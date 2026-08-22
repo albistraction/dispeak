@@ -262,56 +262,51 @@ export default function Home() {
     <main className="retro-shell">
       <audio ref={remoteAudioRef} autoPlay />
       <header className="retro-header">
-        <a className="retro-brand" href="#top">[ CÍRCULO_P2P ]</a>
-        <div className="protocol-line"><span className="green-dot" /> DTLS-SRTP // SEM ANALYTICS // SALA {roomCode}</div>
-        <button className="plain-button" onClick={() => copyText(window.location.href.split("#")[0], "Link-base copiado.")}>copiar link</button>
+        <a className="retro-brand" href="#top">Círculo <small>Party</small></a>
+        <div className="protocol-line"><span className="green-dot" /> Sala privada: <b>{roomCode}</b> &nbsp;|&nbsp; WebRTC</div>
+        <button className="plain-button" onClick={() => copyText(window.location.href.split("#")[0], "Link-base copiado.")}>Copiar endereço</button>
       </header>
 
-      <div className="warning-bar">AVISO :: P2P não significa anonimato total. Participantes podem ver o IP um do outro. Use “somente rede local” para não consultar STUN.</div>
+      <div className="warning-bar"><strong>Aviso de privacidade:</strong> uma conexão P2P pode revelar o endereço IP entre os participantes. O modo de rede local não consulta STUN.</div>
 
       <section className="retro-grid" id="top">
         <div className="main-terminal">
-          <div className="window-title"><span>stream://paramount/player</span><span>{screenSharing ? "● LIVE" : "○ OFFLINE"}</span></div>
+          <div className="window-title"><span>Transmissão da sala</span><span>{screenSharing ? "● AO VIVO" : "○ DESLIGADA"}</span></div>
           <div className="retro-player">
             <video ref={videoRef} autoPlay playsInline className={screenSharing ? "retro-video active" : "retro-video"} />
-            {!screenSharing && <div className="ascii-empty"><pre>{`       .       *       .
-              /\\
-         .   /  \\   .
-            / /\\ \\
-       ____/ /  \\ \\____
-      /__________________\\`}</pre><h1>nenhum stream ativo</h1><p>1. login oficial → 2. compartilhar aba → 3. criar convite p2p</p></div>}
-            <div className="stream-spec">VIDEO 1920×1080 MAX // 30 FPS // AUDIO {shareAudio ? "ON" : "OFF"}</div>
+            {!screenSharing && <div className="ascii-empty"><span className="old-camera">▶</span><h1>Nenhuma transmissão iniciada</h1><p>Faça login, compartilhe a aba e envie o convite ao seu amigo.</p></div>}
+            <div className="stream-spec">Qualidade máxima: 1920×1080 • 30 fps • áudio {shareAudio ? "ligado" : "desligado"}</div>
           </div>
 
           <div className="control-table">
-            <div className="control-step"><b>01</b><div><strong>PARAMOUNT+</strong><small>login fora do Círculo; zero senhas armazenadas</small></div><button onClick={openParamount}>{paramountOpen ? "abrir novamente" : "fazer login"}</button></div>
-            <div className="control-step"><b>02</b><div><strong>TRANSMISSÃO</strong><label><input type="checkbox" checked={shareAudio} onChange={(event) => setShareAudio(event.target.checked)} /> incluir áudio da aba</label></div><button onClick={shareScreen}>{screenSharing ? "trocar tela" : "transmitir"}</button></div>
-            <div className="control-step"><b>03</b><div><strong>CHAMADA DE VOZ</strong><small>{micOn ? (micMuted ? "microfone silenciado" : "microfone pronto") : "eco e ruído reduzidos pelo navegador"}</small></div>{!micOn ? <button onClick={enableMic}>ligar mic</button> : <button onClick={toggleMute}>{micMuted ? "reativar" : "silenciar"}</button>}</div>
+            <div className="control-step"><b>1.</b><div><strong>Paramount+</strong><small>O login acontece no site oficial. Nenhuma senha é armazenada aqui.</small></div><button onClick={openParamount}>{paramountOpen ? "Abrir novamente" : "Fazer login"}</button></div>
+            <div className="control-step"><b>2.</b><div><strong>Compartilhar vídeo</strong><label><input type="checkbox" checked={shareAudio} onChange={(event) => setShareAudio(event.target.checked)} /> Incluir áudio da aba</label></div><button onClick={shareScreen}>{screenSharing ? "Trocar tela" : "Transmitir"}</button></div>
+            <div className="control-step"><b>3.</b><div><strong>Chamada de voz</strong><small>{micOn ? (micMuted ? "Microfone silenciado" : "Microfone pronto") : "Cancelamento de eco e redução de ruído"}</small></div>{!micOn ? <button onClick={enableMic}>Ligar microfone</button> : <button onClick={toggleMute}>{micMuted ? "Reativar" : "Silenciar"}</button>}</div>
           </div>
 
           <div className="privacy-panel">
-            <div><strong>CONEXÃO DIRETA P2P</strong><p>Áudio, tela e chat usam WebRTC. O servidor de deploy só entrega os arquivos do site; o pareamento abaixo é trocado por código.</p></div>
-            <label className="lan-toggle"><input type="checkbox" checked={lanOnly} onChange={(event) => setLanOnly(event.target.checked)} disabled={peerStatus !== "offline"} /> somente rede local (sem STUN)</label>
+            <div><strong>Conexão direta entre vocês</strong><p>Áudio, tela e conversa usam WebRTC. O pareamento é concluído com um código-resposta.</p></div>
+            <label className="lan-toggle"><input type="checkbox" checked={lanOnly} onChange={(event) => setLanOnly(event.target.checked)} disabled={peerStatus !== "offline"} /> Somente rede local</label>
             <div className={`connection-state ${peerStatus}`}><i /> {peerStatus}</div>
           </div>
 
-          {pendingOffer ? <section className="pairing-box join-box"><h2>convite p2p detectado</h2><p>Ligue seu microfone, entre e envie o código-resposta ao anfitrião pela conversa que vocês já usam.</p><button className="action-button" onClick={joinInvite}>ENTRAR NA CHAMADA</button>{answerCode && <textarea readOnly value={answerCode} aria-label="Código de resposta" onFocus={(event) => event.currentTarget.select()} />}</section>
-          : <section className="pairing-box"><h2>abrir sala com um amigo</h2><p>Ative microfone e transmissão antes do convite. Depois envie o link; seu amigo devolverá um código-resposta.</p><button className="action-button" onClick={createInvite}>GERAR + COPIAR CONVITE</button>{inviteLink && <><input readOnly value={inviteLink} aria-label="Link de convite" onFocus={(event) => event.currentTarget.select()} /><div className="answer-row"><input value={answerInput} onChange={(event) => setAnswerInput(event.target.value)} placeholder="cole o código-resposta aqui" aria-label="Código de resposta do amigo" /><button onClick={applyAnswer}>conectar</button></div></>}</section>}
+          {pendingOffer ? <section className="pairing-box join-box"><h2>Você recebeu um convite</h2><p>Ligue seu microfone, entre na sala e envie o código-resposta ao anfitrião.</p><button className="action-button" onClick={joinInvite}>Entrar na chamada</button>{answerCode && <textarea readOnly value={answerCode} aria-label="Código de resposta" onFocus={(event) => event.currentTarget.select()} />}</section>
+          : <section className="pairing-box"><h2>Convidar um amigo</h2><p>Ative o microfone e a transmissão antes de criar o convite. Seu amigo devolverá um código-resposta.</p><button className="action-button" onClick={createInvite}>Gerar e copiar convite</button>{inviteLink && <><input readOnly value={inviteLink} aria-label="Link de convite" onFocus={(event) => event.currentTarget.select()} /><div className="answer-row"><input value={answerInput} onChange={(event) => setAnswerInput(event.target.value)} placeholder="Cole o código-resposta aqui" aria-label="Código de resposta do amigo" /><button onClick={applyAnswer}>Conectar</button></div></>}</section>}
 
-          <div className="bottom-actions"><button onClick={requestVote} disabled={!connected}>[ pedir votação para pausar ]</button><span>{connected ? "2 peers conectados" : "1 peer nesta sala"}</span></div>
+          <div className="bottom-actions"><button onClick={requestVote} disabled={!connected}>Pedir votação para pausar</button><span>{connected ? "2 pessoas conectadas" : "1 pessoa nesta sala"}</span></div>
         </div>
 
         <aside className="chat-terminal">
-          <div className="window-title"><span>chat.dat</span><span>{connected ? "P2P" : "LOCAL"}</span></div>
+          <div className="window-title"><span>Conversa da sala</span><span>{connected ? "CONECTADA" : "SOMENTE LOCAL"}</span></div>
           <div className="peer-list"><div><span className="peer-avatar">EU</span><p><strong>você</strong><small>{micOn ? (micMuted ? "mic mudo" : "voz pronta") : "sem microfone"}</small></p><i /></div>{connected && <div><span className="peer-avatar remote">P2</span><p><strong>amigo</strong><small>voz conectada</small></p><i /></div>}</div>
-          <div className="chat-log">{messages.length === 0 ? <div className="empty-chat">-- nenhuma mensagem --<br />o histórico não é salvo no servidor</div> : messages.map((item) => <article key={item.id} className={item.mine ? "mine" : "theirs"}><header>&lt;{item.name}&gt; <time>{item.time}</time></header><p>{item.text}</p></article>)}</div>
+          <div className="chat-log">{messages.length === 0 ? <div className="empty-chat">Nenhuma mensagem.<br />O histórico não é salvo no servidor.</div> : messages.map((item) => <article key={item.id} className={item.mine ? "mine" : "theirs"}><header>{item.name} <time>{item.time}</time></header><p>{item.text}</p></article>)}</div>
           <form className="retro-chat-form" onSubmit={sendMessage}><label htmlFor="chat-input">mensagem:</label><div><span>&gt;</span><input id="chat-input" value={message} onChange={(event) => setMessage(event.target.value)} placeholder={connected ? "digite para seu amigo" : "conecte o p2p para enviar"} maxLength={500} /><button>ENVIAR</button></div></form>
-          <footer><span>sem cookies de rastreamento</span><span>sem banco de mensagens</span><span>canal de dados criptografado</span></footer>
+          <footer><span>Sem cookies de rastreamento</span><span>Sem histórico no servidor</span><span>Canal criptografado</span></footer>
         </aside>
       </section>
 
-      {vote && <div className="retro-modal"><section><div className="window-title"><span>vote_pause.exe</span><button onClick={() => setVote(null)}>X</button></div><div className="modal-body"><pre>[ || ]</pre><h2>PAUSAR O VÍDEO?</h2><p>Para duas pessoas, os dois votos precisam aprovar.</p><div className="vote-meter"><span style={{ width: `${vote.yes * 50}%` }} /></div><small>SIM: {vote.yes} // NÃO: {vote.no}</small><div><button onClick={() => castVote("yes")} disabled={Boolean(vote.choice)}>SIM, PAUSAR</button><button onClick={() => castVote("no")} disabled={Boolean(vote.choice)}>NÃO</button></div></div></section></div>}
-      {notice && <div className="retro-toast">:: {notice}</div>}
+      {vote && <div className="retro-modal"><section><div className="window-title"><span>Votação para pausar</span><button onClick={() => setVote(null)}>Fechar</button></div><div className="modal-body"><span className="pause-symbol">Ⅱ</span><h2>Pausar o vídeo?</h2><p>Para duas pessoas, os dois votos precisam aprovar.</p><div className="vote-meter"><span style={{ width: `${vote.yes * 50}%` }} /></div><small>Sim: {vote.yes} &nbsp;|&nbsp; Não: {vote.no}</small><div><button onClick={() => castVote("yes")} disabled={Boolean(vote.choice)}>Sim, pausar</button><button onClick={() => castVote("no")} disabled={Boolean(vote.choice)}>Não</button></div></div></section></div>}
+      {notice && <div className="retro-toast">{notice}</div>}
     </main>
   );
 }
