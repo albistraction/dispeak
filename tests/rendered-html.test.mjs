@@ -17,6 +17,7 @@ test("renders the account gate", async () => {
   assert.equal(response.status, 200);
   assert.match(html, /Concord/);
   assert.match(html, /Consultando o servidor/);
+  assert.match(response.headers.get("content-security-policy") ?? "", /wss:\/\/backend-concord-chat-production\.up\.railway\.app/);
 });
 
 test("keeps Paramount credentials outside the app and enables screen audio", async () => {
