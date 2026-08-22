@@ -21,6 +21,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [microphones, setMicrophones] = useState<MicrophoneOption[]>([]);
   const [selectedMicrophone, setSelectedMicrophone] = useState("");
   const [voiceMuted, setVoiceMuted] = useState(false);
+  const [outputMuted, setOutputMuted] = useState(false);
+  const [joinMicMuted, setJoinMicMuted] = useState(false);
+  const [joinOutputMuted, setJoinOutputMuted] = useState(false);
   const roomRef = useRef<RoomClientHandle>(null);
   const localVoiceRef = useRef({ level: 0, muted: false });
 
@@ -38,6 +41,10 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }
 
   useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    setJoinMicMuted(localStorage.getItem("concord-join-mic-muted") === "1");
+    setJoinOutputMuted(localStorage.getItem("concord-join-output-muted") === "1");
+  }, []);
   useEffect(() => {
     let active = true;
     const refresh = async () => {
@@ -88,6 +95,11 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
 
   async function enterVoice(target: Channel) {
     if (!await roomRef.current?.prepareMicrophone()) return;
+    roomRef.current?.setMuted(joinMicMuted);
+    roomRef.current?.setOutputMuted(joinOutputMuted);
+    setVoiceMuted(joinMicMuted);
+    setOutputMuted(joinOutputMuted);
+    localVoiceRef.current = { level: 0, muted: joinMicMuted };
     const devices = (await navigator.mediaDevices.enumerateDevices()).filter((device) => device.kind === "audioinput").map((device, index) => ({ deviceId: device.deviceId, label: device.label || `Microfone ${index + 1}` }));
     setMicrophones(devices);
     if (!selectedMicrophone) setSelectedMicrophone(devices[0]?.deviceId ?? "");
@@ -101,6 +113,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     roomRef.current?.leaveVoice();
     setActiveVoiceChannelId("");
     setVoiceMuted(false);
+    setOutputMuted(false);
     setVoiceMembers((current) => current.filter((member) => member.userId !== user.id));
   }
 
@@ -122,6 +135,22 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     localVoiceRef.current = { ...localVoiceRef.current, muted: next, level: next ? 0 : localVoiceRef.current.level };
   }
 
+  function toggleOutputMute() {
+    const next = !outputMuted;
+    roomRef.current?.setOutputMuted(next);
+    setOutputMuted(next);
+  }
+
+  function updateJoinMicMuted(checked: boolean) {
+    setJoinMicMuted(checked);
+    localStorage.setItem("concord-join-mic-muted", checked ? "1" : "0");
+  }
+
+  function updateJoinOutputMuted(checked: boolean) {
+    setJoinOutputMuted(checked);
+    localStorage.setItem("concord-join-output-muted", checked ? "1" : "0");
+  }
+
   return (
     <main className="community-shell">
       <header className="community-account"><span>Concord &nbsp;|&nbsp; conectado como <b>{user.displayName}</b></span><span>{user.email} &nbsp; <button onClick={onLogout}>Sair</button></span></header>
@@ -140,7 +169,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             <section><div className="channel-heading"><h2>Salas de texto</h2><button onClick={() => setDialog("text")}>+ nova</button></div>{grouped.text.map((item) => <button key={item.id} className={item.id === channel?.id ? "active" : ""} onClick={() => selectText(item)}><span>#</span>{item.name}</button>)}</section>
             <section><div className="channel-heading"><h2>Salas de voz</h2><button onClick={() => setDialog("voice")}>+ nova</button></div>{grouped.voice.map((item) => <div className="voice-tree-item" key={item.id}><button className={`${item.id === channel?.id ? "active" : ""} ${item.id === activeVoiceChannelId ? "joined" : ""}`} onClick={() => void enterVoice(item)}><span>◖</span>{item.name}{item.id === activeVoiceChannelId && <small>conectado</small>}</button><div className="voice-tree-members">{voiceMembers.filter((member) => member.channelId === item.id).map((member) => { const level = member.userId === user.id ? localVoiceRef.current.level : member.level; return <div className={level > 8 && !member.muted ? "talking" : ""} key={member.userId}><i /> <span>{member.displayName}</span><b><em style={{ width: `${member.muted ? 0 : level}%` }} /></b>{member.muted && <small>mudo</small>}</div>; })}</div></div>)}</section>
           </>}
-          <footer className="voice-dock"><div className="voice-dock-status"><i className="online-dot"/><span><b>{user.displayName}</b><small>{activeVoiceChannelId ? `na voz: ${servers.flatMap((item) => item.channels).find((item) => item.id === activeVoiceChannelId)?.name ?? "sala"}` : "fora da chamada"}</small></span></div><label>Microfone<select value={selectedMicrophone} disabled={!activeVoiceChannelId} onChange={(event) => void changeMicrophone(event.target.value)}>{microphones.length ? microphones.map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>) : <option value="">padrão do sistema</option>}</select></label><div className="voice-dock-actions"><button disabled={!activeVoiceChannelId} className={voiceMuted ? "muted" : ""} onClick={toggleVoiceMute}>{voiceMuted ? "Ativar áudio" : "Mutar áudio"}</button><button disabled={!activeVoiceChannelId} className="leave-voice" onClick={() => void leaveVoice()}>Desconectar</button></div></footer>
+          <footer className="voice-dock"><div className="voice-dock-status"><i className="online-dot"/><span><b>{user.displayName}</b><small>{activeVoiceChannelId ? `na voz: ${servers.flatMap((item) => item.channels).find((item) => item.id === activeVoiceChannelId)?.name ?? "sala"}` : "fora da chamada"}</small></span></div><label>Microfone<select value={selectedMicrophone} disabled={!activeVoiceChannelId} onChange={(event) => void changeMicrophone(event.target.value)}>{microphones.length ? microphones.map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>) : <option value="">padrão do sistema</option>}</select></label><div className="join-muted-options"><label><input type="checkbox" checked={joinMicMuted} onChange={(event) => updateJoinMicMuted(event.target.checked)} /> Entrar com microfone mudo</label><label><input type="checkbox" checked={joinOutputMuted} onChange={(event) => updateJoinOutputMuted(event.target.checked)} /> Entrar com som mudo</label></div><div className="voice-dock-actions"><button disabled={!activeVoiceChannelId} className={voiceMuted ? "muted" : ""} onClick={toggleVoiceMute}>{voiceMuted ? "Ativar microfone" : "Mutar microfone"}</button><button disabled={!activeVoiceChannelId} className={outputMuted ? "muted" : ""} onClick={toggleOutputMute}>{outputMuted ? "Ativar som" : "Mutar som"}</button><button disabled={!activeVoiceChannelId} className="leave-voice" onClick={() => void leaveVoice()}>Desconectar</button></div></footer>
         </aside>
         <section className="community-content">
           {channel && server ? <RoomClient ref={roomRef} user={user} serverName={server.name} channel={channel} voiceJoined={activeVoiceChannelId === channel.id} onJoinVoice={() => registerVoice(channel.id)} onLocalVoiceActivity={(level, muted) => { localVoiceRef.current = { level, muted }; setVoiceMuted(muted); }} /> : <div className="empty-community"><h1>Crie um servidor</h1><p>Depois você poderá adicionar salas de texto e de voz.</p></div>}

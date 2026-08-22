@@ -40,7 +40,15 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   assert.match(workspace, /api\/voice\/presence/);
   assert.match(workspace, /voice-tree-members/);
   assert.match(workspace, /voice-dock/);
-  assert.match(workspace, /Mutar áudio/);
+  assert.match(workspace, /Entrar com microfone mudo/);
+  assert.match(workspace, /Entrar com som mudo/);
+  assert.match(workspace, /Mutar microfone/);
+  assert.match(workspace, /Mutar som/);
+  assert.match(room, /setOutputMuted/);
   assert.match(room, /broadcast-panel/);
   assert.match(room, /hidden=\{!screenSharing && !receivingScreen\}/);
+  assert.match(room, /vote_result/);
+  assert.match(room, /playback_state/);
+  assert.match(room, /applyPlaybackState/);
+  assert.match(room, /Retomar vídeo/);
 });
