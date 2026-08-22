@@ -57,12 +57,15 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       <header className="community-account"><span>Círculo Party &nbsp;|&nbsp; conectado como <b>{user.displayName}</b></span><span>{user.email} &nbsp; <button onClick={onLogout}>Sair</button></span></header>
       {adminPanel}
       <div className="community-layout">
-        <nav className="server-rail" aria-label="Servidores">
-          {servers.map((item) => <button key={item.id} className={item.id === serverId ? "active" : ""} title={item.name} onClick={() => { setServerId(item.id); setChannelId(item.channels[0]?.id ?? ""); }}>{item.name.slice(0, 2).toUpperCase()}</button>)}
-          <button className="add-server" title="Criar servidor" onClick={() => setDialog("server")}>+</button>
-        </nav>
         <aside className="channel-list">
-          <div className="channel-server-title"><b>{server?.name ?? "Sem servidor"}</b></div>
+          <div className="channel-server-title"><span><small>Servidor conectado</small><b>{server?.name ?? "Nenhum servidor"}</b></span></div>
+          <div className="server-switcher">
+            <label htmlFor="server-select">Trocar servidor:</label>
+            <select id="server-select" value={serverId} onChange={(event) => { const selected = servers.find((item) => item.id === event.target.value); setServerId(event.target.value); setChannelId(selected?.channels[0]?.id ?? ""); }} disabled={servers.length === 0}>
+              {servers.length === 0 ? <option value="">nenhum cadastrado</option> : servers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+            <button onClick={() => setDialog("server")}>Criar novo servidor…</button>
+          </div>
           {servers.length === 0 ? <div className="no-server"><p>Você ainda não tem um servidor.</p><button onClick={() => setDialog("server")}>Criar o primeiro</button></div> : <>
             <section><div className="channel-heading"><h2>Salas de texto</h2><button onClick={() => setDialog("text")}>+ nova</button></div>{grouped.text.map((item) => <button key={item.id} className={item.id === channel?.id ? "active" : ""} onClick={() => setChannelId(item.id)}><span>#</span>{item.name}</button>)}</section>
             <section><div className="channel-heading"><h2>Salas de voz</h2><button onClick={() => setDialog("voice")}>+ nova</button></div>{grouped.voice.map((item) => <button key={item.id} className={item.id === channel?.id ? "active" : ""} onClick={() => setChannelId(item.id)}><span>◖</span>{item.name}</button>)}</section>
