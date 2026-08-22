@@ -11,6 +11,7 @@ type WireMessage =
   | { type: "vote"; id: string; choice: "yes" | "no" }
   | { type: "vote_result"; id: string; approved: boolean }
   | { type: "playback_state"; paused: boolean }
+  | { type: "screen_state"; active: boolean }
   | { type: "presence"; displayName: string }
   | { type: "voice_activity"; level: number; speaking: boolean };
 
@@ -72,6 +73,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const remoteStreamRef = useRef<MediaStream | null>(null);
   const peerRef = useRef<RTCPeerConnection | null>(null);
   const channelRef = useRef<RTCDataChannel | null>(null);
+  const screenVideoSenderRef = useRef<RTCRtpSender | null>(null);
+  const screenAudioSenderRef = useRef<RTCRtpSender | null>(null);
+  const screenSharingRef = useRef(false);
   const audioContextRef = useRef<AudioContext | null>(null);
   const meterFrameRef = useRef<number | null>(null);
   const lastActivitySentRef = useRef(0);
@@ -160,6 +164,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (data.type === "vote_request") setVote({ id: data.id, yes: 1, no: 0, choice: null });
       if (data.type === "presence") setRemoteName(data.displayName.slice(0, 80));
       if (data.type === "voice_activity") setRemoteMicLevel(Math.max(0, Math.min(100, data.speaking ? data.level : 0)));
+      if (data.type === "screen_state") {
+        setReceivingScreen(data.active);
+      }
       if (data.type === "playback_state") void applyPlaybackState(data.paused, false);
       if (data.type === "vote_result") {
         if (data.approved) void applyPlaybackState(true, false);
@@ -208,6 +215,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     channel.onopen = () => {
       setPeerStatus("connected");
       channel.send(JSON.stringify({ type: "presence", displayName: user.displayName } satisfies WireMessage));
+      channel.send(JSON.stringify({ type: "screen_state", active: screenSharingRef.current } satisfies WireMessage));
       addSystemMessage("canal P2P criptografado conectado");
     };
     channel.onclose = () => { setPeerStatus("offline"); setRemoteMicLevel(0); };
@@ -226,10 +234,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         videoRef.current.srcObject = remote;
         if (!playbackPaused) videoRef.current.play().catch(() => setNotice("Clique em qualquer botão para liberar o áudio remoto."));
       }
-      if (event.track.kind === "video") {
-        setReceivingScreen(true);
-        event.track.addEventListener("ended", () => setReceivingScreen(false));
-      }
     };
     peer.ondatachannel = (event) => bindChannel(event.channel);
     peer.onconnectionstatechange = () => {
@@ -238,7 +242,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (peer.connectionState === "connecting") setPeerStatus("connecting");
     };
     micStreamRef.current?.getTracks().forEach((track) => peer.addTrack(track, micStreamRef.current!));
-    screenStreamRef.current?.getTracks().forEach((track) => peer.addTrack(track, screenStreamRef.current!));
+    const screenVideoTrack = screenStreamRef.current?.getVideoTracks()[0];
+    const screenAudioTrack = screenStreamRef.current?.getAudioTracks()[0];
+    screenVideoSenderRef.current = screenVideoTrack
+      ? peer.addTrack(screenVideoTrack, screenStreamRef.current!)
+      : peer.addTransceiver("video", { direction: "sendrecv" }).sender;
+    screenAudioSenderRef.current = screenAudioTrack
+      ? peer.addTrack(screenAudioTrack, screenStreamRef.current!)
+      : peer.addTransceiver("audio", { direction: "sendrecv" }).sender;
     return peer;
   }
 
@@ -291,6 +302,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     peerRef.current?.close();
     channelRef.current = null;
     peerRef.current = null;
+    screenVideoSenderRef.current = null;
+    screenAudioSenderRef.current = null;
     remoteStreamRef.current?.getTracks().forEach((track) => track.stop());
     remoteStreamRef.current = null;
     setReceivingScreen(false); setRemoteMicLevel(0); setPeerStatus("offline");
@@ -337,20 +350,32 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         audio: shareAudio,
       });
       screenStreamRef.current = stream;
+      await screenVideoSenderRef.current?.replaceTrack(stream.getVideoTracks()[0] ?? null);
+      await screenAudioSenderRef.current?.replaceTrack(stream.getAudioTracks()[0] ?? null);
       if (videoRef.current) { videoRef.current.srcObject = stream; videoRef.current.muted = true; await videoRef.current.play(); }
       setPlaybackPaused(false);
       setScreenSharing(true);
+      screenSharingRef.current = true;
+      if (channelRef.current?.readyState === "open") channelRef.current.send(JSON.stringify({ type: "screen_state", active: true } satisfies WireMessage));
       setShareModal(false);
-      stream.getVideoTracks()[0]?.addEventListener("ended", () => { setScreenSharing(false); screenStreamRef.current = null; });
+      stream.getVideoTracks()[0]?.addEventListener("ended", () => { void stopSharing(); });
       setNotice(`Tela ativa em até 1080p/30 fps ${shareAudio ? "com áudio da aba" : "sem áudio"}.`);
     } catch { setNotice("Compartilhamento cancelado."); }
   }
 
-  function stopSharing() {
+  async function stopSharing() {
+    await screenVideoSenderRef.current?.replaceTrack(null);
+    await screenAudioSenderRef.current?.replaceTrack(null);
     screenStreamRef.current?.getTracks().forEach((track) => track.stop());
     screenStreamRef.current = null;
-    if (videoRef.current) videoRef.current.srcObject = null;
+    if (videoRef.current) {
+      videoRef.current.srcObject = remoteStreamRef.current;
+      videoRef.current.muted = outputMuted;
+      if (remoteStreamRef.current) void videoRef.current.play().catch(() => setNotice("Clique em qualquer botão para liberar o áudio remoto."));
+    }
     setScreenSharing(false);
+    screenSharingRef.current = false;
+    if (channelRef.current?.readyState === "open") channelRef.current.send(JSON.stringify({ type: "screen_state", active: false } satisfies WireMessage));
     setPlaybackPaused(false);
     setNotice("Transmissão encerrada.");
   }
@@ -440,7 +465,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       <header className="retro-header chat-toolbar">
         <a className="retro-brand" href="#top">Concord</a>
         <div className="protocol-line"><span className="green-dot" /> {serverName} / <b>{channel.name}</b></div>
-        <div className="chat-toolbar-actions"><button disabled={channel.kind !== "voice" || !voiceJoined} className={screenSharing ? "stop-button" : ""} onClick={screenSharing ? stopSharing : () => setShareModal(true)}>{screenSharing ? "Parar transmissão" : "Transmitir tela"}</button><button disabled={channel.kind !== "voice" || !voiceJoined} onClick={() => setPairingModal(true)}>Conectar amigo</button>{playbackPaused ? <button disabled={!connected} onClick={() => void applyPlaybackState(false)}>Retomar vídeo</button> : <button disabled={!connected || (!screenSharing && !receivingScreen)} onClick={requestVote}>Votar pausa</button>}</div>
+        <div className="chat-toolbar-actions"><button disabled={channel.kind !== "voice" || !voiceJoined} className={screenSharing ? "stop-button" : ""} onClick={screenSharing ? () => void stopSharing() : () => setShareModal(true)}>{screenSharing ? "Parar transmissão" : "Transmitir tela"}</button><button disabled={channel.kind !== "voice" || !voiceJoined} onClick={() => setPairingModal(true)}>Conectar amigo</button>{playbackPaused ? <button disabled={!connected} onClick={() => void applyPlaybackState(false)}>Retomar vídeo</button> : <button disabled={!connected || (!screenSharing && !receivingScreen)} onClick={requestVote}>Votar pausa</button>}</div>
       </header>
       <section className="chat-first-content" id="top">
         <section className="broadcast-panel" hidden={!screenSharing && !receivingScreen}>

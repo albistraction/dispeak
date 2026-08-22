@@ -23,6 +23,7 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const account = await readFile(new URL("app/page.tsx", root), "utf8");
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const backend = await readFile(new URL("backend/Program.cs", root), "utf8");
   assert.match(room, /paramountplus\.com\/br/);
   assert.match(room, /getDisplayMedia/);
   assert.match(room, /audio: shareAudio/);
@@ -51,4 +52,9 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   assert.match(room, /playback_state/);
   assert.match(room, /applyPlaybackState/);
   assert.match(room, /Retomar vídeo/);
+  assert.match(room, /screen_state/);
+  assert.match(room, /replaceTrack/);
+  assert.match(room, /addTransceiver/);
+  assert.match(backend, /IExceptionHandlerFeature/);
+  assert.match(backend, /TraceId/);
 });

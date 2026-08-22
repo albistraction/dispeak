@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Threading.RateLimiting;
 using Circulo.Api;
+using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.HttpOverrides;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -28,7 +29,14 @@ var forwardedHeaders = new ForwardedHeadersOptions { ForwardedHeaders = Forwarde
 forwardedHeaders.KnownIPNetworks.Clear();
 forwardedHeaders.KnownProxies.Clear();
 app.UseForwardedHeaders(forwardedHeaders);
-app.UseExceptionHandler();
+app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
+{
+    var exception = context.Features.Get<IExceptionHandlerFeature>()?.Error;
+    var traceId = context.TraceIdentifier;
+    app.Logger.LogError(exception, "Erro não tratado no backend. TraceId: {TraceId}; método: {Method}; rota: {Path}", traceId, context.Request.Method, context.Request.Path);
+    context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+    await context.Response.WriteAsJsonAsync(new { message = $"Erro interno no backend. Código: {traceId}", traceId });
+}));
 app.UseCors();
 app.UseRateLimiter();
 
