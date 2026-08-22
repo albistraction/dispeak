@@ -54,8 +54,8 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   assert.match(room, /applyPlaybackState/);
   assert.match(room, /Retomar vídeo/);
   assert.match(room, /screen_state/);
-  assert.match(room, /replaceTrack/);
-  assert.match(room, /addTransceiver/);
+  assert.match(room, /sendAutomaticOffer/);
+  assert.match(room, /removeTrack/);
   assert.match(room, /Conclua Conectar amigo/);
   assert.match(room, /remoteAudioRef/);
   assert.match(room, /Ativar voz/);

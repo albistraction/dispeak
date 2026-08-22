@@ -13,7 +13,8 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
     public async Task RunAsync(Guid channelId, Guid userId, WebSocket socket, CancellationToken cancellationToken)
     {
         var room = _rooms.GetOrAdd(channelId, _ => new());
-        var peers = room.Values.Where(client => client.Socket.State == WebSocketState.Open && client.UserId != userId).ToArray();
+        var connectionId = Guid.NewGuid();
+        var peers = room.Values.Where(client => client.Socket.State == WebSocketState.Open).ToArray();
         if (peers.Length >= 1)
         {
             await SendAsync(new Client(userId, socket, new SemaphoreSlim(1, 1)), new { type = "room_full" }, cancellationToken);
@@ -22,7 +23,7 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
         }
 
         var current = new Client(userId, socket, new SemaphoreSlim(1, 1));
-        room[userId] = current;
+        room[connectionId] = current;
         await SendAsync(current, new { type = "signal_ready" }, cancellationToken);
         foreach (var peer in peers) await SendAsync(peer, new { type = "peer_ready" }, cancellationToken);
 
@@ -46,7 +47,7 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
                 using var document = JsonDocument.Parse(raw);
                 var type = document.RootElement.TryGetProperty("type", out var typeElement) ? typeElement.GetString() : null;
                 if (type is not ("offer" or "answer")) continue;
-                foreach (var peer in room.Values.Where(client => client.UserId != userId && client.Socket.State == WebSocketState.Open))
+                foreach (var peer in room.Where(entry => entry.Key != connectionId && entry.Value.Socket.State == WebSocketState.Open).Select(entry => entry.Value))
                     await SendRawAsync(peer, raw, cancellationToken);
             }
         }
@@ -54,7 +55,7 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
         catch (WebSocketException error) { logger.LogInformation(error, "Sinalização P2P encerrada para {UserId}", userId); }
         finally
         {
-            room.TryRemove(userId, out _);
+            room.TryRemove(connectionId, out _);
             foreach (var peer in room.Values.Where(client => client.Socket.State == WebSocketState.Open))
                 await SendAsync(peer, new { type = "peer_left" }, CancellationToken.None);
             if (room.IsEmpty) _rooms.TryRemove(channelId, out _);

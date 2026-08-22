@@ -292,13 +292,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     micStreamRef.current?.getTracks().forEach((track) => peer.addTrack(track, micStreamRef.current!));
     const screenVideoTrack = screenStreamRef.current?.getVideoTracks()[0];
     const screenAudioTrack = screenStreamRef.current?.getAudioTracks()[0];
-    screenVideoSenderRef.current = screenVideoTrack
-      ? peer.addTrack(screenVideoTrack, screenStreamRef.current!)
-      : peer.addTransceiver("video", { direction: "sendrecv" }).sender;
-    screenAudioSenderRef.current = screenAudioTrack
-      ? peer.addTrack(screenAudioTrack, screenStreamRef.current!)
-      : peer.addTransceiver("audio", { direction: "sendrecv" }).sender;
+    screenVideoSenderRef.current = screenVideoTrack ? peer.addTrack(screenVideoTrack, screenStreamRef.current!) : null;
+    screenAudioSenderRef.current = screenAudioTrack ? peer.addTrack(screenAudioTrack, screenStreamRef.current!) : null;
     return peer;
+  }
+
+  async function sendAutomaticOffer(peer: RTCPeerConnection) {
+    if (signalSocketRef.current?.readyState !== WebSocket.OPEN) return false;
+    const offer = await peer.createOffer();
+    await peer.setLocalDescription(offer);
+    await waitForIce(peer);
+    signalSocketRef.current.send(JSON.stringify({ type: "offer", description: encodeDescription(peer.localDescription!) } satisfies SignalMessage));
+    return true;
   }
 
   async function handleSignalMessage(raw: string) {
@@ -307,14 +312,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (data.type === "peer_ready") {
         const peer = createPeer();
         bindChannel(peer.createDataChannel("concord-voice", { ordered: true }));
-        const offer = await peer.createOffer();
-        await peer.setLocalDescription(offer);
-        await waitForIce(peer);
-        signalSocketRef.current?.send(JSON.stringify({ type: "offer", description: encodeDescription(peer.localDescription!) } satisfies SignalMessage));
+        await sendAutomaticOffer(peer);
         setPeerStatus("connecting");
       }
       if (data.type === "offer") {
-        const peer = createPeer();
+        const peer = peerRef.current ?? createPeer();
         await peer.setRemoteDescription(decodeDescription(data.description));
         const answer = await peer.createAnswer();
         await peer.setLocalDescription(answer);
@@ -431,8 +433,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         audio: shareAudio,
       });
       screenStreamRef.current = stream;
-      await screenVideoSenderRef.current?.replaceTrack(stream.getVideoTracks()[0] ?? null);
-      await screenAudioSenderRef.current?.replaceTrack(stream.getAudioTracks()[0] ?? null);
+      const peer = peerRef.current;
+      const videoTrack = stream.getVideoTracks()[0];
+      const audioTrack = stream.getAudioTracks()[0];
+      if (peer && videoTrack) screenVideoSenderRef.current = peer.addTrack(videoTrack, stream);
+      if (peer && audioTrack) screenAudioSenderRef.current = peer.addTrack(audioTrack, stream);
+      if (peer && !await sendAutomaticOffer(peer)) throw new Error("Sinalização indisponível");
       if (videoRef.current) { videoRef.current.srcObject = stream; videoRef.current.muted = true; await videoRef.current.play(); }
       setPlaybackPaused(false);
       setScreenSharing(true);
@@ -445,8 +451,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   async function stopSharing() {
-    await screenVideoSenderRef.current?.replaceTrack(null);
-    await screenAudioSenderRef.current?.replaceTrack(null);
+    const peer = peerRef.current;
+    if (peer && screenVideoSenderRef.current) peer.removeTrack(screenVideoSenderRef.current);
+    if (peer && screenAudioSenderRef.current) peer.removeTrack(screenAudioSenderRef.current);
+    screenVideoSenderRef.current = null;
+    screenAudioSenderRef.current = null;
+    if (peer) await sendAutomaticOffer(peer);
     screenStreamRef.current?.getTracks().forEach((track) => track.stop());
     screenStreamRef.current = null;
     if (videoRef.current) {
