@@ -24,7 +24,10 @@ builder.Services.AddRateLimiter(options =>
 });
 
 var app = builder.Build();
-app.UseForwardedHeaders(new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto });
+var forwardedHeaders = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto };
+forwardedHeaders.KnownIPNetworks.Clear();
+forwardedHeaders.KnownProxies.Clear();
+app.UseForwardedHeaders(forwardedHeaders);
 app.UseExceptionHandler();
 app.UseCors();
 app.UseRateLimiter();
@@ -47,7 +50,7 @@ app.MapPost("/api/auth/register", async (RegisterRequest input, AppDatabase db, 
     if (result.User.Role == "admin")
     {
         var session = await db.CreateSessionAsync(result.User.Id, ct);
-        SetSessionCookie(context, session.Token, session.Expires, app.Environment.IsDevelopment());
+        SetSessionCookie(context, session.Token, session.Expires);
         return Results.Created("/api/auth/me", new { status = "approved", isFirstAdmin = true, user = PublicUser(result.User) });
     }
 
@@ -65,14 +68,14 @@ app.MapPost("/api/auth/login", async (LoginRequest input, AppDatabase db, HttpCo
     if (stored.User.Status == "pending") return Results.Json(new { message = "Sua conta ainda aguarda aprovação." }, statusCode: 403);
     if (stored.User.Status != "approved") return Results.Json(new { message = "Conta desativada." }, statusCode: 403);
     var session = await db.CreateSessionAsync(stored.User.Id, ct);
-    SetSessionCookie(context, session.Token, session.Expires, app.Environment.IsDevelopment());
+    SetSessionCookie(context, session.Token, session.Expires);
     return Results.Ok(new { user = PublicUser(stored.User) });
 }).RequireRateLimiting("auth");
 
 app.MapPost("/api/auth/logout", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
 {
     if (context.Request.Cookies.TryGetValue("circulo_session", out var token)) await db.DeleteSessionAsync(token, ct);
-    context.Response.Cookies.Delete("circulo_session", CookieOptions(app.Environment.IsDevelopment()));
+    context.Response.Cookies.Delete("circulo_session", CookieOptions(context));
     return Results.NoContent();
 });
 
@@ -160,14 +163,14 @@ static async Task<AppUser?> CurrentUser(HttpContext context, AppDatabase db, Can
 
 static object PublicUser(AppUser user) => new { id = user.Id, displayName = user.DisplayName, email = user.Email, role = user.Role, status = user.Status, createdAt = user.CreatedAt };
 
-static void SetSessionCookie(HttpContext context, string token, DateTimeOffset expires, bool development) =>
-    context.Response.Cookies.Append("circulo_session", token, CookieOptions(development, expires));
+static void SetSessionCookie(HttpContext context, string token, DateTimeOffset expires) =>
+    context.Response.Cookies.Append("circulo_session", token, CookieOptions(context, expires));
 
-static CookieOptions CookieOptions(bool development, DateTimeOffset? expires = null) => new()
+static CookieOptions CookieOptions(HttpContext context, DateTimeOffset? expires = null) => new()
 {
     HttpOnly = true,
-    Secure = !development,
-    SameSite = development ? SameSiteMode.Lax : SameSiteMode.None,
+    Secure = context.Request.IsHttps,
+    SameSite = context.Request.IsHttps ? SameSiteMode.None : SameSiteMode.Lax,
     Expires = expires,
     IsEssential = true,
     Path = "/"

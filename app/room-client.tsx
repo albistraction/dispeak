@@ -8,7 +8,9 @@ type Channel = { id: string; serverId: string; name: string; kind: "text" | "voi
 type ChatMessage = { id: string; channelId: string; userId: string; displayName: string; body: string; createdAt: string };
 type WireMessage =
   | { type: "vote_request"; id: string }
-  | { type: "vote"; id: string; choice: "yes" | "no" };
+  | { type: "vote"; id: string; choice: "yes" | "no" }
+  | { type: "presence"; displayName: string }
+  | { type: "voice_activity"; level: number; speaking: boolean };
 
 const rtcConfig = (lanOnly: boolean): RTCConfiguration => ({
   iceServers: lanOnly ? [] : [{ urls: "stun:stun.cloudflare.com:3478" }],
@@ -52,6 +54,7 @@ export default function RoomClient({ user, serverName, channel }: { user: User; 
   const channelRef = useRef<RTCDataChannel | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const meterFrameRef = useRef<number | null>(null);
+  const lastActivitySentRef = useRef(0);
 
   const [roomCode, setRoomCode] = useState("-------");
   const [paramountOpen, setParamountOpen] = useState(false);
@@ -62,6 +65,8 @@ export default function RoomClient({ user, serverName, channel }: { user: User; 
   const [micOn, setMicOn] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
+  const [remoteMicLevel, setRemoteMicLevel] = useState(0);
+  const [remoteName, setRemoteName] = useState("amigo");
   const [lanOnly, setLanOnly] = useState(false);
   const [peerStatus, setPeerStatus] = useState<"offline" | "waiting" | "connecting" | "connected" | "failed">("offline");
   const [pendingOffer, setPendingOffer] = useState<string | null>(null);
@@ -121,6 +126,8 @@ export default function RoomClient({ user, serverName, channel }: { user: User; 
     try {
       const data = JSON.parse(raw) as WireMessage;
       if (data.type === "vote_request") setVote({ id: data.id, yes: 1, no: 0, choice: null });
+      if (data.type === "presence") setRemoteName(data.displayName.slice(0, 80));
+      if (data.type === "voice_activity") setRemoteMicLevel(Math.max(0, Math.min(100, data.speaking ? data.level : 0)));
       if (data.type === "vote") {
         setVote((current) => {
           if (!current || current.id !== data.id) return current;
@@ -138,8 +145,12 @@ export default function RoomClient({ user, serverName, channel }: { user: User; 
 
   function bindChannel(channel: RTCDataChannel) {
     channelRef.current = channel;
-    channel.onopen = () => { setPeerStatus("connected"); addSystemMessage("canal P2P criptografado conectado"); };
-    channel.onclose = () => setPeerStatus("offline");
+    channel.onopen = () => {
+      setPeerStatus("connected");
+      channel.send(JSON.stringify({ type: "presence", displayName: user.displayName } satisfies WireMessage));
+      addSystemMessage("canal P2P criptografado conectado");
+    };
+    channel.onclose = () => { setPeerStatus("offline"); setRemoteMicLevel(0); };
     channel.onmessage = (event) => handleWireMessage(String(event.data));
   }
 
@@ -184,7 +195,13 @@ export default function RoomClient({ user, serverName, channel }: { user: User; 
       const samples = new Uint8Array(analyser.frequencyBinCount);
       const updateMeter = () => {
         analyser.getByteFrequencyData(samples);
-        setMicLevel(Math.min(100, Math.round(samples.reduce((sum, value) => sum + value, 0) / samples.length * 1.65)));
+        const level = Math.min(100, Math.round(samples.reduce((sum, value) => sum + value, 0) / samples.length * 1.65));
+        setMicLevel(level);
+        const timestamp = performance.now();
+        if (timestamp - lastActivitySentRef.current > 120 && channelRef.current?.readyState === "open") {
+          channelRef.current.send(JSON.stringify({ type: "voice_activity", level, speaking: level > 8 && (stream.getAudioTracks()[0]?.enabled ?? false) } satisfies WireMessage));
+          lastActivitySentRef.current = timestamp;
+        }
         meterFrameRef.current = requestAnimationFrame(updateMeter);
       };
       updateMeter();
@@ -343,7 +360,8 @@ export default function RoomClient({ user, serverName, channel }: { user: User; 
 
         <aside className="chat-terminal">
           <div className="window-title"><span>Conversa da sala</span><span>{connected ? "CONECTADA" : "SOMENTE LOCAL"}</span></div>
-          <div className="peer-list"><div><span className="peer-avatar">EU</span><p><strong>você</strong><small>{micOn ? (micMuted ? "mic mudo" : "voz pronta") : "sem microfone"}</small></p><i /></div>{connected && <div><span className="peer-avatar remote">P2</span><p><strong>amigo</strong><small>voz conectada</small></p><i /></div>}</div>
+          <div className="voice-members-title">Membros na sala de voz <b>{micOn || connected ? (connected ? "2 conectados" : "1 conectado") : "ninguém conectado"}</b></div>
+          <div className="peer-list">{micOn && <div className={micLevel > 8 && !micMuted ? "speaking" : ""}><span className="peer-avatar">EU</span><p><strong>{user.displayName}</strong><small>{micMuted ? "microfone mudo" : "na sala de voz"}</small><span className="peer-mic-meter"><b style={{ width: `${micMuted ? 0 : micLevel}%` }} /></span></p><i /></div>}{connected && <div className={remoteMicLevel > 8 ? "speaking" : ""}><span className="peer-avatar remote">P2</span><p><strong>{remoteName}</strong><small>na sala de voz</small><span className="peer-mic-meter"><b style={{ width: `${remoteMicLevel}%` }} /></span></p><i /></div>}{!micOn && !connected && <small className="no-voice-members">Ligue o microfone para entrar nesta sala.</small>}</div>
           <div className="chat-log">{messages.length === 0 ? <div className="empty-chat">Nenhuma mensagem em #{channel.name}.<br />Comece a conversa desta sala.</div> : messages.map((item) => <article key={item.id} className={item.userId === user.id ? "mine" : "theirs"}><header>{item.displayName} <time>{new Date(item.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time></header><p>{item.body}</p></article>)}</div>
           <form className="retro-chat-form" onSubmit={sendMessage}><label htmlFor="chat-input">mensagem em #{channel.name}:</label><div><span>&gt;</span><input id="chat-input" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="digite uma mensagem" maxLength={1000} /><button>ENVIAR</button></div></form>
           <footer><span>Sem rastreadores</span><span>Histórico desta sala</span><span>Voz P2P criptografada</span></footer>

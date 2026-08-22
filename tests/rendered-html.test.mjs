@@ -33,4 +33,8 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   assert.match(room, /mic-meter/);
   assert.match(workspace, /api\/servers/);
   assert.match(workspace, /Criar sala/);
+  assert.match(workspace, /Salas de texto/);
+  assert.match(workspace, /Salas de voz/);
+  assert.match(room, /voice_activity/);
+  assert.match(room, /remoteMicLevel/);
 });

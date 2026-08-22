@@ -12,7 +12,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [servers, setServers] = useState<Server[]>([]);
   const [serverId, setServerId] = useState("");
   const [channelId, setChannelId] = useState("");
-  const [dialog, setDialog] = useState<"server" | "channel" | null>(null);
+  const [dialog, setDialog] = useState<"server" | "text" | "voice" | null>(null);
   const [error, setError] = useState("");
 
   async function load() {
@@ -44,7 +44,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
 
   async function createChannel(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (!server) return; setError("");
-    const data = Object.fromEntries(new FormData(event.currentTarget));
+    const data = { name: String(new FormData(event.currentTarget).get("name") ?? ""), kind: dialog };
     try {
       const result = await api<{ channel: Channel }>(`/api/servers/${server.id}/channels`, { method: "POST", body: JSON.stringify(data) });
       setServers((current) => current.map((item) => item.id === server.id ? { ...item, channels: [...item.channels, result.channel] } : item));
@@ -62,10 +62,10 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           <button className="add-server" title="Criar servidor" onClick={() => setDialog("server")}>+</button>
         </nav>
         <aside className="channel-list">
-          <div className="channel-server-title"><b>{server?.name ?? "Sem servidor"}</b><button onClick={() => setDialog("channel")} disabled={!server}>+</button></div>
+          <div className="channel-server-title"><b>{server?.name ?? "Sem servidor"}</b></div>
           {servers.length === 0 ? <div className="no-server"><p>Você ainda não tem um servidor.</p><button onClick={() => setDialog("server")}>Criar o primeiro</button></div> : <>
-            <section><h2>Salas de texto</h2>{grouped.text.map((item) => <button key={item.id} className={item.id === channel?.id ? "active" : ""} onClick={() => setChannelId(item.id)}><span>#</span>{item.name}</button>)}</section>
-            <section><h2>Salas de voz</h2>{grouped.voice.map((item) => <button key={item.id} className={item.id === channel?.id ? "active" : ""} onClick={() => setChannelId(item.id)}><span>◖</span>{item.name}</button>)}</section>
+            <section><div className="channel-heading"><h2>Salas de texto</h2><button onClick={() => setDialog("text")}>+ nova</button></div>{grouped.text.map((item) => <button key={item.id} className={item.id === channel?.id ? "active" : ""} onClick={() => setChannelId(item.id)}><span>#</span>{item.name}</button>)}</section>
+            <section><div className="channel-heading"><h2>Salas de voz</h2><button onClick={() => setDialog("voice")}>+ nova</button></div>{grouped.voice.map((item) => <button key={item.id} className={item.id === channel?.id ? "active" : ""} onClick={() => setChannelId(item.id)}><span>◖</span>{item.name}</button>)}</section>
           </>}
           <footer><i className="online-dot"/><span><b>{user.displayName}</b><small>disponível</small></span></footer>
         </aside>
@@ -73,9 +73,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           {channel && server ? <RoomClient key={channel.id} user={user} serverName={server.name} channel={channel} /> : <div className="empty-community"><h1>Crie um servidor</h1><p>Depois você poderá adicionar salas de texto e de voz.</p></div>}
         </section>
       </div>
-      {dialog && <div className="retro-modal"><section><div className="window-title"><span>{dialog === "server" ? "Criar servidor" : "Criar sala"}</span><button onClick={() => setDialog(null)}>Fechar</button></div><form className="classic-dialog" onSubmit={dialog === "server" ? createServer : createChannel}>
+      {dialog && <div className="retro-modal"><section><div className="window-title"><span>{dialog === "server" ? "Criar servidor" : `Criar sala de ${dialog === "text" ? "texto" : "voz"}`}</span><button onClick={() => setDialog(null)}>Fechar</button></div><form className="classic-dialog" onSubmit={dialog === "server" ? createServer : createChannel}>
         <label>{dialog === "server" ? "Nome do servidor" : "Nome da sala"}<input name="name" minLength={2} maxLength={60} autoFocus required /></label>
-        {dialog === "channel" && <label>Tipo<select name="kind" defaultValue="text"><option value="text">Sala de texto</option><option value="voice">Sala de voz</option></select></label>}
         {error && <p className="form-error">{error}</p>}<button className="account-primary">Criar</button>
       </form></section></div>}
     </main>
