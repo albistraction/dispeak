@@ -61,4 +61,7 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   assert.match(room, /Áudio remoto da chamada/);
   assert.match(backend, /IExceptionHandlerFeature/);
   assert.match(backend, /TraceId/);
+  assert.match(backend, /VoiceSignalingRegistry/);
+  assert.match(room, /ws\/voice/);
+  assert.match(room, /peer_ready/);
 });

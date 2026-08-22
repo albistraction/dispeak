@@ -1,0 +1,78 @@
+using System.Collections.Concurrent;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+
+namespace Circulo.Api;
+
+public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logger)
+{
+    private sealed record Client(Guid UserId, WebSocket Socket, SemaphoreSlim SendLock);
+    private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<Guid, Client>> _rooms = new();
+
+    public async Task RunAsync(Guid channelId, Guid userId, WebSocket socket, CancellationToken cancellationToken)
+    {
+        var room = _rooms.GetOrAdd(channelId, _ => new());
+        var peers = room.Values.Where(client => client.Socket.State == WebSocketState.Open && client.UserId != userId).ToArray();
+        if (peers.Length >= 1)
+        {
+            await SendAsync(new Client(userId, socket, new SemaphoreSlim(1, 1)), new { type = "room_full" }, cancellationToken);
+            await socket.CloseAsync(WebSocketCloseStatus.PolicyViolation, "Esta versão conecta duas pessoas por sala.", cancellationToken);
+            return;
+        }
+
+        var current = new Client(userId, socket, new SemaphoreSlim(1, 1));
+        room[userId] = current;
+        await SendAsync(current, new { type = "signal_ready" }, cancellationToken);
+        foreach (var peer in peers) await SendAsync(peer, new { type = "peer_ready" }, cancellationToken);
+
+        var buffer = new byte[16 * 1024];
+        try
+        {
+            while (socket.State == WebSocketState.Open && !cancellationToken.IsCancellationRequested)
+            {
+                using var payload = new MemoryStream();
+                WebSocketReceiveResult result;
+                do
+                {
+                    result = await socket.ReceiveAsync(buffer, cancellationToken);
+                    if (result.MessageType == WebSocketMessageType.Close) return;
+                    if (result.MessageType != WebSocketMessageType.Text) break;
+                    await payload.WriteAsync(buffer.AsMemory(0, result.Count), cancellationToken);
+                } while (!result.EndOfMessage);
+                if (result.MessageType != WebSocketMessageType.Text || payload.Length > 256_000) continue;
+
+                var raw = Encoding.UTF8.GetString(payload.ToArray());
+                using var document = JsonDocument.Parse(raw);
+                var type = document.RootElement.TryGetProperty("type", out var typeElement) ? typeElement.GetString() : null;
+                if (type is not ("offer" or "answer")) continue;
+                foreach (var peer in room.Values.Where(client => client.UserId != userId && client.Socket.State == WebSocketState.Open))
+                    await SendRawAsync(peer, raw, cancellationToken);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (WebSocketException error) { logger.LogInformation(error, "Sinalização P2P encerrada para {UserId}", userId); }
+        finally
+        {
+            room.TryRemove(userId, out _);
+            foreach (var peer in room.Values.Where(client => client.Socket.State == WebSocketState.Open))
+                await SendAsync(peer, new { type = "peer_left" }, CancellationToken.None);
+            if (room.IsEmpty) _rooms.TryRemove(channelId, out _);
+            current.SendLock.Dispose();
+        }
+    }
+
+    private static Task SendAsync(Client client, object message, CancellationToken cancellationToken) =>
+        SendRawAsync(client, JsonSerializer.Serialize(message), cancellationToken);
+
+    private static async Task SendRawAsync(Client client, string message, CancellationToken cancellationToken)
+    {
+        await client.SendLock.WaitAsync(cancellationToken);
+        try
+        {
+            if (client.Socket.State == WebSocketState.Open)
+                await client.Socket.SendAsync(Encoding.UTF8.GetBytes(message), WebSocketMessageType.Text, true, cancellationToken);
+        }
+        finally { client.SendLock.Release(); }
+    }
+}

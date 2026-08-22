@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<AppDatabase>();
+builder.Services.AddSingleton<VoiceSignalingRegistry>();
 builder.Services.AddHttpClient<EmailSender>();
 builder.Services.AddProblemDetails();
 
@@ -29,6 +30,7 @@ var forwardedHeaders = new ForwardedHeadersOptions { ForwardedHeaders = Forwarde
 forwardedHeaders.KnownIPNetworks.Clear();
 forwardedHeaders.KnownProxies.Clear();
 app.UseForwardedHeaders(forwardedHeaders);
+app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });
 app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
 {
     var exception = context.Features.Get<IExceptionHandlerFeature>()?.Error;
@@ -43,6 +45,15 @@ app.UseRateLimiter();
 await app.Services.GetRequiredService<AppDatabase>().InitializeAsync();
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
+
+app.MapGet("/ws/voice/{channelId:guid}", async (Guid channelId, AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context) =>
+{
+    if (!context.WebSockets.IsWebSocketRequest) { context.Response.StatusCode = StatusCodes.Status400BadRequest; return; }
+    var user = await CurrentUser(context, db, context.RequestAborted);
+    if (user is null) { context.Response.StatusCode = StatusCodes.Status401Unauthorized; return; }
+    using var socket = await context.WebSockets.AcceptWebSocketAsync();
+    await signaling.RunAsync(channelId, user.Id, socket, context.RequestAborted);
+});
 
 app.MapPost("/api/auth/register", async (RegisterRequest input, AppDatabase db, EmailSender emailSender, HttpContext context, CancellationToken ct) =>
 {

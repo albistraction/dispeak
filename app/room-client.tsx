@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { api } from "./api-client";
+import { API_URL, api } from "./api-client";
 import type { User } from "./workspace-client";
 
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
@@ -14,6 +14,10 @@ type WireMessage =
   | { type: "screen_state"; active: boolean }
   | { type: "presence"; displayName: string }
   | { type: "voice_activity"; level: number; speaking: boolean };
+
+type SignalMessage =
+  | { type: "signal_ready" | "peer_ready" | "peer_left" | "room_full" }
+  | { type: "offer" | "answer"; description: string };
 
 export type RoomClientHandle = {
   prepareMicrophone(): Promise<boolean>;
@@ -74,6 +78,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const remoteStreamRef = useRef<MediaStream | null>(null);
   const peerRef = useRef<RTCPeerConnection | null>(null);
   const channelRef = useRef<RTCDataChannel | null>(null);
+  const signalSocketRef = useRef<WebSocket | null>(null);
   const screenVideoSenderRef = useRef<RTCRtpSender | null>(null);
   const screenAudioSenderRef = useRef<RTCRtpSender | null>(null);
   const screenSharingRef = useRef(false);
@@ -147,6 +152,19 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (meterFrameRef.current) cancelAnimationFrame(meterFrameRef.current);
     void audioContextRef.current?.close();
   }, []);
+
+  useEffect(() => {
+    if (!voiceJoined || channel.kind !== "voice") return;
+    const signalUrl = `${API_URL.replace(/^http/, "ws")}/ws/voice/${channel.id}`;
+    const socket = new WebSocket(signalUrl);
+    signalSocketRef.current = socket;
+    socket.onmessage = (event) => { void handleSignalMessage(String(event.data)); };
+    socket.onerror = () => setNotice("A sinalização automática de voz falhou. Use Conectar amigo como alternativa.");
+    return () => {
+      if (signalSocketRef.current === socket) signalSocketRef.current = null;
+      socket.close();
+    };
+  }, [voiceJoined, channel.id, channel.kind]);
 
   useImperativeHandle(ref, () => ({
     prepareMicrophone: enableMic,
@@ -281,6 +299,36 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       ? peer.addTrack(screenAudioTrack, screenStreamRef.current!)
       : peer.addTransceiver("audio", { direction: "sendrecv" }).sender;
     return peer;
+  }
+
+  async function handleSignalMessage(raw: string) {
+    try {
+      const data = JSON.parse(raw) as SignalMessage;
+      if (data.type === "peer_ready") {
+        const peer = createPeer();
+        bindChannel(peer.createDataChannel("concord-voice", { ordered: true }));
+        const offer = await peer.createOffer();
+        await peer.setLocalDescription(offer);
+        await waitForIce(peer);
+        signalSocketRef.current?.send(JSON.stringify({ type: "offer", description: encodeDescription(peer.localDescription!) } satisfies SignalMessage));
+        setPeerStatus("connecting");
+      }
+      if (data.type === "offer") {
+        const peer = createPeer();
+        await peer.setRemoteDescription(decodeDescription(data.description));
+        const answer = await peer.createAnswer();
+        await peer.setLocalDescription(answer);
+        await waitForIce(peer);
+        signalSocketRef.current?.send(JSON.stringify({ type: "answer", description: encodeDescription(peer.localDescription!) } satisfies SignalMessage));
+        setPeerStatus("connecting");
+      }
+      if (data.type === "answer" && peerRef.current) {
+        await peerRef.current.setRemoteDescription(decodeDescription(data.description));
+        setPeerStatus("connecting");
+      }
+      if (data.type === "peer_left") resetPeer();
+      if (data.type === "room_full") setNotice("Esta versão conecta duas pessoas por sala de voz.");
+    } catch { setNotice("Não foi possível concluir a conexão automática de voz."); }
   }
 
   async function enableMic(deviceId?: string): Promise<boolean> {
