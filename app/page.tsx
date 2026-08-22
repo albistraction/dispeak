@@ -2,195 +2,316 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 
-type Message = { name: string; text: string; time: string; color: string };
+type ChatMessage = { id: string; mine: boolean; name: string; text: string; time: string };
+type WireMessage =
+  | { type: "chat"; id: string; text: string; time: string }
+  | { type: "vote_request"; id: string }
+  | { type: "vote"; id: string; choice: "yes" | "no" };
 
-const initialMessages: Message[] = [
-  { name: "Bia", text: "Cheguei! Pode dar o play 🍿", time: "21:03", color: "#ff9d6c" },
-  { name: "Rafa", text: "O áudio tá perfeito aqui", time: "21:04", color: "#6fb7ff" },
-  { name: "Nina", text: "Essa abertura é linda demais", time: "21:05", color: "#b8a1ff" },
-];
+const rtcConfig = (lanOnly: boolean): RTCConfiguration => ({
+  iceServers: lanOnly ? [] : [{ urls: "stun:stun.cloudflare.com:3478" }],
+  iceCandidatePoolSize: 4,
+});
 
-const members = [
-  { name: "Lucas", initials: "LU", role: "Anfitrião", color: "#e9c86b" },
-  { name: "Bia", initials: "BI", role: "Assistindo", color: "#ff9d6c" },
-  { name: "Rafa", initials: "RA", role: "Assistindo", color: "#6fb7ff" },
-  { name: "Nina", initials: "NI", role: "Assistindo", color: "#b8a1ff" },
-];
+function encodeDescription(description: RTCSessionDescriptionInit) {
+  const bytes = new TextEncoder().encode(JSON.stringify(description));
+  let binary = "";
+  bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+function decodeDescription(value: string): RTCSessionDescriptionInit {
+  const padded = value.replaceAll("-", "+").replaceAll("_", "/") + "===".slice((value.length + 3) % 4);
+  const binary = atob(padded);
+  return JSON.parse(new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0))));
+}
+
+function waitForIce(peer: RTCPeerConnection) {
+  if (peer.iceGatheringState === "complete") return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const timeout = window.setTimeout(resolve, 6000);
+    const listener = () => {
+      if (peer.iceGatheringState === "complete") {
+        window.clearTimeout(timeout);
+        peer.removeEventListener("icegatheringstatechange", listener);
+        resolve();
+      }
+    };
+    peer.addEventListener("icegatheringstatechange", listener);
+  });
+}
+
+function now() {
+  return new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+}
 
 export default function Home() {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const playerRef = useRef<HTMLDivElement>(null);
-  const [providerConnected, setProviderConnected] = useState(false);
-  const [streaming, setStreaming] = useState(false);
-  const [messages, setMessages] = useState<Message[]>(initialMessages);
+  const remoteAudioRef = useRef<HTMLAudioElement>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const peerRef = useRef<RTCPeerConnection | null>(null);
+  const channelRef = useRef<RTCDataChannel | null>(null);
+
+  const [roomCode, setRoomCode] = useState("-------");
+  const [paramountOpen, setParamountOpen] = useState(false);
+  const [shareAudio, setShareAudio] = useState(true);
+  const [screenSharing, setScreenSharing] = useState(false);
+  const [micOn, setMicOn] = useState(false);
+  const [micMuted, setMicMuted] = useState(false);
+  const [lanOnly, setLanOnly] = useState(false);
+  const [peerStatus, setPeerStatus] = useState<"offline" | "waiting" | "connecting" | "connected" | "failed">("offline");
+  const [pendingOffer, setPendingOffer] = useState<string | null>(null);
+  const [inviteLink, setInviteLink] = useState("");
+  const [answerCode, setAnswerCode] = useState("");
+  const [answerInput, setAnswerInput] = useState("");
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [message, setMessage] = useState("");
-  const [voteOpen, setVoteOpen] = useState(false);
-  const [voteChoice, setVoteChoice] = useState<"yes" | "no" | null>(null);
-  const [votes, setVotes] = useState({ yes: 2, no: 0 });
-  const [copied, setCopied] = useState(false);
   const [notice, setNotice] = useState("");
+  const [vote, setVote] = useState<{ id: string; yes: number; no: number; choice: "yes" | "no" | null } | null>(null);
+
+  useEffect(() => {
+    const existing = sessionStorage.getItem("circulo-room");
+    const generated = existing ?? crypto.randomUUID().slice(0, 7).toUpperCase();
+    sessionStorage.setItem("circulo-room", generated);
+    setRoomCode(generated);
+    setParamountOpen(localStorage.getItem("circulo-paramount-open") === "1");
+    const params = new URLSearchParams(window.location.hash.slice(1));
+    const offer = params.get("join");
+    if (offer) setPendingOffer(offer);
+  }, []);
 
   useEffect(() => {
     if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(""), 3200);
-    return () => window.clearTimeout(timer);
+    const timeout = window.setTimeout(() => setNotice(""), 4200);
+    return () => window.clearTimeout(timeout);
   }, [notice]);
 
-  async function startSharing() {
-    if (!navigator.mediaDevices?.getDisplayMedia) {
-      setNotice("Este navegador não oferece compartilhamento de tela.");
-      return;
+  useEffect(() => () => {
+    screenStreamRef.current?.getTracks().forEach((track) => track.stop());
+    micStreamRef.current?.getTracks().forEach((track) => track.stop());
+    peerRef.current?.close();
+  }, []);
+
+  function addSystemMessage(text: string) {
+    setMessages((current) => [...current, { id: crypto.randomUUID(), mine: false, name: "sistema", text, time: now() }]);
+  }
+
+  function handleWireMessage(raw: string) {
+    try {
+      const data = JSON.parse(raw) as WireMessage;
+      if (data.type === "chat") {
+        setMessages((current) => [...current, { id: data.id, mine: false, name: "amigo", text: data.text, time: data.time }]);
+      }
+      if (data.type === "vote_request") setVote({ id: data.id, yes: 1, no: 0, choice: null });
+      if (data.type === "vote") {
+        setVote((current) => {
+          if (!current || current.id !== data.id) return current;
+          const next = { ...current, [data.choice]: current[data.choice] + 1 };
+          if (next.yes >= 2) {
+            videoRef.current?.pause();
+            setNotice("Votação aprovada: reprodução local pausada.");
+            window.setTimeout(() => setVote(null), 800);
+          }
+          return next;
+        });
+      }
+    } catch { /* descarta mensagens inválidas */ }
+  }
+
+  function bindChannel(channel: RTCDataChannel) {
+    channelRef.current = channel;
+    channel.onopen = () => { setPeerStatus("connected"); addSystemMessage("canal P2P criptografado conectado"); };
+    channel.onclose = () => setPeerStatus("offline");
+    channel.onmessage = (event) => handleWireMessage(String(event.data));
+  }
+
+  function createPeer() {
+    peerRef.current?.close();
+    const peer = new RTCPeerConnection(rtcConfig(lanOnly));
+    peerRef.current = peer;
+    peer.ontrack = (event) => {
+      if (remoteAudioRef.current) {
+        remoteAudioRef.current.srcObject = event.streams[0] ?? new MediaStream([event.track]);
+        remoteAudioRef.current.play().catch(() => setNotice("Clique em qualquer botão para liberar o áudio remoto."));
+      }
+    };
+    peer.ondatachannel = (event) => bindChannel(event.channel);
+    peer.onconnectionstatechange = () => {
+      if (peer.connectionState === "connected") setPeerStatus("connected");
+      if (["failed", "disconnected"].includes(peer.connectionState)) setPeerStatus("failed");
+      if (peer.connectionState === "connecting") setPeerStatus("connecting");
+    };
+    micStreamRef.current?.getTracks().forEach((track) => peer.addTrack(track, micStreamRef.current!));
+    screenStreamRef.current?.getTracks().forEach((track) => peer.addTrack(track, screenStreamRef.current!));
+    return peer;
+  }
+
+  async function enableMic() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+      micStreamRef.current = stream;
+      setMicOn(true);
+      setMicMuted(false);
+      setNotice("Microfone ligado. O áudio só será enviado quando o P2P conectar.");
+    } catch {
+      setNotice("Permissão do microfone negada.");
     }
+  }
+
+  function toggleMute() {
+    const next = !micMuted;
+    micStreamRef.current?.getAudioTracks().forEach((track) => { track.enabled = !next; });
+    setMicMuted(next);
+  }
+
+  async function shareScreen() {
     try {
       const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: {
-          width: { ideal: 1920, max: 1920 },
-          height: { ideal: 1080, max: 1080 },
-          frameRate: { ideal: 30, max: 30 },
-        },
-        audio: true,
+        video: { width: { ideal: 1920, max: 1920 }, height: { ideal: 1080, max: 1080 }, frameRate: { ideal: 30, max: 30 } },
+        audio: shareAudio,
       });
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
-      }
-      setStreaming(true);
-      setProviderConnected(true);
-      setNotice("Transmissão iniciada em até 1080p · 30 fps.");
-      stream.getVideoTracks()[0]?.addEventListener("ended", () => setStreaming(false));
-    } catch {
-      setNotice("Compartilhamento cancelado. Escolha a aba da Paramount+ para continuar.");
-    }
+      screenStreamRef.current = stream;
+      if (videoRef.current) { videoRef.current.srcObject = stream; await videoRef.current.play(); }
+      setScreenSharing(true);
+      stream.getVideoTracks()[0]?.addEventListener("ended", () => { setScreenSharing(false); screenStreamRef.current = null; });
+      setNotice(`Tela ativa em até 1080p/30 fps ${shareAudio ? "com áudio da aba" : "sem áudio"}.`);
+    } catch { setNotice("Compartilhamento cancelado."); }
   }
 
-  function stopSharing() {
-    const stream = videoRef.current?.srcObject as MediaStream | null;
-    stream?.getTracks().forEach((track) => track.stop());
-    if (videoRef.current) videoRef.current.srcObject = null;
-    setStreaming(false);
-    setNotice("Transmissão encerrada.");
+  function openParamount() {
+    window.open("https://www.paramountplus.com/br/", "_blank", "noopener,noreferrer");
+    localStorage.setItem("circulo-paramount-open", "1");
+    setParamountOpen(true);
+    setNotice("Faça login na aba oficial. Sua senha nunca passa pelo Círculo.");
   }
 
-  function requestPauseVote() {
-    setVotes({ yes: 2, no: 0 });
-    setVoteChoice(null);
-    setVoteOpen(true);
+  async function copyText(value: string, success: string) {
+    try { await navigator.clipboard.writeText(value); setNotice(success); }
+    catch { setNotice("Não foi possível copiar automaticamente."); }
   }
 
-  function castVote(choice: "yes" | "no") {
-    if (voteChoice) return;
-    setVoteChoice(choice);
-    const next = { ...votes, [choice]: votes[choice] + 1 };
-    setVotes(next);
-    if (next.yes >= 3) {
-      videoRef.current?.pause();
-      window.setTimeout(() => {
-        setVoteOpen(false);
-        setNotice("Maioria alcançada. O vídeo foi pausado para todos.");
-      }, 700);
-    }
+  async function createInvite() {
+    try {
+      const peer = createPeer();
+      bindChannel(peer.createDataChannel("circulo-chat", { ordered: true }));
+      const offer = await peer.createOffer();
+      await peer.setLocalDescription(offer);
+      await waitForIce(peer);
+      const encoded = encodeDescription(peer.localDescription!);
+      const link = `${window.location.origin}${window.location.pathname}#join=${encoded}`;
+      setInviteLink(link);
+      setPeerStatus("waiting");
+      await copyText(link, "Convite P2P copiado. Envie para seu amigo.");
+    } catch { setPeerStatus("failed"); setNotice("Não foi possível criar o convite P2P."); }
+  }
+
+  async function joinInvite() {
+    if (!pendingOffer) return;
+    try {
+      if (!micStreamRef.current) await enableMic();
+      const peer = createPeer();
+      setPeerStatus("connecting");
+      await peer.setRemoteDescription(decodeDescription(pendingOffer));
+      const answer = await peer.createAnswer();
+      await peer.setLocalDescription(answer);
+      await waitForIce(peer);
+      const encoded = encodeDescription(peer.localDescription!);
+      setAnswerCode(encoded);
+      await copyText(encoded, "Resposta copiada. Envie o código de volta ao anfitrião.");
+    } catch { setPeerStatus("failed"); setNotice("Convite inválido ou incompatível."); }
+  }
+
+  async function applyAnswer() {
+    try {
+      if (!peerRef.current || !answerInput.trim()) throw new Error();
+      await peerRef.current.setRemoteDescription(decodeDescription(answerInput.trim()));
+      setPeerStatus("connecting");
+      setNotice("Resposta aceita. Conectando diretamente…");
+    } catch { setNotice("Código de resposta inválido."); }
   }
 
   function sendMessage(event: FormEvent) {
     event.preventDefault();
-    const clean = message.trim();
-    if (!clean) return;
-    setMessages((current) => [...current, {
-      name: "Lucas", text: clean,
-      time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }), color: "#e9c86b",
-    }]);
+    const text = message.trim();
+    if (!text) return;
+    const item = { id: crypto.randomUUID(), mine: true, name: "você", text, time: now() };
+    setMessages((current) => [...current, item]);
+    if (channelRef.current?.readyState === "open") channelRef.current.send(JSON.stringify({ type: "chat", id: item.id, text, time: item.time } satisfies WireMessage));
+    else setNotice("Mensagem salva só neste aparelho: conecte o P2P para enviar.");
     setMessage("");
   }
 
-  async function copyInvite() {
-    try {
-      await navigator.clipboard.writeText(`${window.location.origin}/sala/NORTE-27`);
-      setCopied(true);
-      setNotice("Link da sala copiado.");
-      window.setTimeout(() => setCopied(false), 2200);
-    } catch {
-      setNotice("Código da sala: NORTE-27");
-    }
+  function requestVote() {
+    const next = { id: crypto.randomUUID(), yes: 1, no: 0, choice: "yes" as const };
+    setVote(next);
+    if (channelRef.current?.readyState === "open") channelRef.current.send(JSON.stringify({ type: "vote_request", id: next.id } satisfies WireMessage));
+    else setNotice("Conecte um amigo antes de abrir votação.");
   }
 
+  function castVote(choice: "yes" | "no") {
+    if (!vote || vote.choice) return;
+    setVote({ ...vote, [choice]: vote[choice] + 1, choice });
+    channelRef.current?.send(JSON.stringify({ type: "vote", id: vote.id, choice } satisfies WireMessage));
+    if (choice === "yes") { videoRef.current?.pause(); setNotice("Seu voto foi enviado."); }
+  }
+
+  const connected = peerStatus === "connected";
+
   return (
-    <main className="app-shell">
-      <header className="topbar">
-        <a className="brand" href="#" aria-label="Círculo Party — início">
-          <span className="brand-mark"><span>★</span></span>
-          <span>CÍRCULO <em>party</em></span>
-        </a>
-        <div className="room-title"><span className="live-dot" /><span>Sala do Lucas</span><small>·</small><span className="room-code">NORTE–27</span></div>
-        <div className="header-actions">
-          <button className="invite-button" onClick={copyInvite}><span>{copied ? "✓" : "+"}</span>{copied ? "Copiado" : "Convidar"}</button>
-          <button className="avatar-button" aria-label="Abrir perfil">LU</button>
-        </div>
+    <main className="retro-shell">
+      <audio ref={remoteAudioRef} autoPlay />
+      <header className="retro-header">
+        <a className="retro-brand" href="#top">[ CÍRCULO_P2P ]</a>
+        <div className="protocol-line"><span className="green-dot" /> DTLS-SRTP // SEM ANALYTICS // SALA {roomCode}</div>
+        <button className="plain-button" onClick={() => copyText(window.location.href.split("#")[0], "Link-base copiado.")}>copiar link</button>
       </header>
 
-      <section className="content-grid">
-        <div className="watch-column">
-          <div className="player" ref={playerRef}>
-            <video ref={videoRef} className={streaming ? "screen-video visible" : "screen-video"} autoPlay playsInline />
-            {!streaming && (
-              <div className="player-placeholder">
-                <div className="aurora aurora-one" /><div className="aurora aurora-two" />
-                <div className="mountain-orbit"><div className="peak" /><span className="orbit-star s1">★</span><span className="orbit-star s2">★</span><span className="orbit-star s3">★</span><span className="orbit-star s4">★</span></div>
-                <div className="placeholder-copy">
-                  <span className="eyebrow">PRONTO PARA COMEÇAR</span>
-                  <h1>Sua sessão, no tempo de todos.</h1>
-                  <p>Abra a Paramount+ em outra aba e compartilhe apenas o player.</p>
-                  <button className="primary-button" onClick={startSharing}><span className="screen-icon">▣</span> Compartilhar player</button>
-                  <button className="text-button" onClick={() => { setProviderConnected(true); setNotice("Conta marcada como conectada para esta demonstração."); }}>
-                    {providerConnected ? "✓ Paramount+ conectada" : "Conectar Paramount+ primeiro"}
-                  </button>
-                </div>
-              </div>
-            )}
-            <div className="quality-badge"><span /> FULL HD <b>30</b> FPS</div>
-            <div className="player-controls">
-              <div className="now-playing"><span className="mini-poster">SNW</span><div><strong>Star Trek: Strange New Worlds</strong><small>T3 · E4 — A Seiva da Vida</small></div></div>
-              <div className="control-actions">
-                <button onClick={requestPauseVote} className="vote-trigger" title="Solicitar votação de pausa"><span>Ⅱ</span> Pedir pausa</button>
-                <button onClick={() => playerRef.current?.requestFullscreen()} aria-label="Tela cheia" className="icon-button">⛶</button>
-                {streaming && <button onClick={stopSharing} aria-label="Encerrar transmissão" className="icon-button stop">■</button>}
-              </div>
-            </div>
+      <div className="warning-bar">AVISO :: P2P não significa anonimato total. Participantes podem ver o IP um do outro. Use “somente rede local” para não consultar STUN.</div>
+
+      <section className="retro-grid" id="top">
+        <div className="main-terminal">
+          <div className="window-title"><span>stream://paramount/player</span><span>{screenSharing ? "● LIVE" : "○ OFFLINE"}</span></div>
+          <div className="retro-player">
+            <video ref={videoRef} autoPlay playsInline className={screenSharing ? "retro-video active" : "retro-video"} />
+            {!screenSharing && <div className="ascii-empty"><pre>{`       .       *       .
+              /\\
+         .   /  \\   .
+            / /\\ \\
+       ____/ /  \\ \\____
+      /__________________\\`}</pre><h1>nenhum stream ativo</h1><p>1. login oficial → 2. compartilhar aba → 3. criar convite p2p</p></div>}
+            <div className="stream-spec">VIDEO 1920×1080 MAX // 30 FPS // AUDIO {shareAudio ? "ON" : "OFF"}</div>
           </div>
 
-          <div className="session-strip">
-            <div className="session-status"><span className={streaming ? "pulse" : "pulse idle"} /><div><strong>{streaming ? "TRANSMITINDO AGORA" : "SALA PRONTA"}</strong><small>{streaming ? "1080p · 30 fps · Latência baixa" : "Aguardando o anfitrião compartilhar"}</small></div></div>
-            <div className="member-stack" aria-label="4 participantes">{members.map((member) => <span key={member.name} style={{ background: member.color }}>{member.initials}</span>)}<b>4 na sala</b></div>
-            <button className="dots-button" aria-label="Mais opções">•••</button>
+          <div className="control-table">
+            <div className="control-step"><b>01</b><div><strong>PARAMOUNT+</strong><small>login fora do Círculo; zero senhas armazenadas</small></div><button onClick={openParamount}>{paramountOpen ? "abrir novamente" : "fazer login"}</button></div>
+            <div className="control-step"><b>02</b><div><strong>TRANSMISSÃO</strong><label><input type="checkbox" checked={shareAudio} onChange={(event) => setShareAudio(event.target.checked)} /> incluir áudio da aba</label></div><button onClick={shareScreen}>{screenSharing ? "trocar tela" : "transmitir"}</button></div>
+            <div className="control-step"><b>03</b><div><strong>CHAMADA DE VOZ</strong><small>{micOn ? (micMuted ? "microfone silenciado" : "microfone pronto") : "eco e ruído reduzidos pelo navegador"}</small></div>{!micOn ? <button onClick={enableMic}>ligar mic</button> : <button onClick={toggleMute}>{micMuted ? "reativar" : "silenciar"}</button>}</div>
           </div>
 
-          <aside className="drm-note"><span>ⓘ</span><p><strong>Conteúdo protegido:</strong> alguns títulos podem aparecer como tela preta por causa do DRM da Paramount+. O Círculo não contorna essa proteção.</p></aside>
+          <div className="privacy-panel">
+            <div><strong>CONEXÃO DIRETA P2P</strong><p>Áudio, tela e chat usam WebRTC. O servidor de deploy só entrega os arquivos do site; o pareamento abaixo é trocado por código.</p></div>
+            <label className="lan-toggle"><input type="checkbox" checked={lanOnly} onChange={(event) => setLanOnly(event.target.checked)} disabled={peerStatus !== "offline"} /> somente rede local (sem STUN)</label>
+            <div className={`connection-state ${peerStatus}`}><i /> {peerStatus}</div>
+          </div>
+
+          {pendingOffer ? <section className="pairing-box join-box"><h2>convite p2p detectado</h2><p>Ligue seu microfone, entre e envie o código-resposta ao anfitrião pela conversa que vocês já usam.</p><button className="action-button" onClick={joinInvite}>ENTRAR NA CHAMADA</button>{answerCode && <textarea readOnly value={answerCode} aria-label="Código de resposta" onFocus={(event) => event.currentTarget.select()} />}</section>
+          : <section className="pairing-box"><h2>abrir sala com um amigo</h2><p>Ative microfone e transmissão antes do convite. Depois envie o link; seu amigo devolverá um código-resposta.</p><button className="action-button" onClick={createInvite}>GERAR + COPIAR CONVITE</button>{inviteLink && <><input readOnly value={inviteLink} aria-label="Link de convite" onFocus={(event) => event.currentTarget.select()} /><div className="answer-row"><input value={answerInput} onChange={(event) => setAnswerInput(event.target.value)} placeholder="cole o código-resposta aqui" aria-label="Código de resposta do amigo" /><button onClick={applyAnswer}>conectar</button></div></>}</section>}
+
+          <div className="bottom-actions"><button onClick={requestVote} disabled={!connected}>[ pedir votação para pausar ]</button><span>{connected ? "2 peers conectados" : "1 peer nesta sala"}</span></div>
         </div>
 
-        <aside className="side-panel">
-          <div className="panel-tabs"><button className="active">Conversa <span>{messages.length}</span></button><button>Pessoas <span>4</span></button></div>
-          <div className="members-row">
-            {members.map((member) => <div className="member" key={member.name} title={`${member.name} — ${member.role}`}><span style={{ background: member.color }}>{member.initials}</span><i /><small>{member.name}</small></div>)}
-            <button className="add-member" onClick={copyInvite} aria-label="Convidar participante">+</button>
-          </div>
-          <div className="chat-day"><span>Hoje · 21:03</span></div>
-          <div className="messages" aria-live="polite">
-            {messages.map((item, index) => <article className="message" key={`${item.time}-${index}`}><span className="message-avatar" style={{ background: item.color }}>{item.name.slice(0, 2).toUpperCase()}</span><div><div className="message-meta"><strong>{item.name}</strong><time>{item.time}</time></div><p>{item.text}</p></div></article>)}
-            <div className="system-message"><span>★</span><p><strong>Sincronização ativa</strong><br />Todos estão no mesmo momento.</p></div>
-          </div>
-          <form className="chat-form" onSubmit={sendMessage}>
-            <label htmlFor="message">Mensagem para a sala</label>
-            <div><input id="message" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Escreva uma mensagem…" maxLength={180} /><button aria-label="Enviar mensagem">↗</button></div>
-            <small>Enter para enviar <span>☺</span></small>
-          </form>
+        <aside className="chat-terminal">
+          <div className="window-title"><span>chat.dat</span><span>{connected ? "P2P" : "LOCAL"}</span></div>
+          <div className="peer-list"><div><span className="peer-avatar">EU</span><p><strong>você</strong><small>{micOn ? (micMuted ? "mic mudo" : "voz pronta") : "sem microfone"}</small></p><i /></div>{connected && <div><span className="peer-avatar remote">P2</span><p><strong>amigo</strong><small>voz conectada</small></p><i /></div>}</div>
+          <div className="chat-log">{messages.length === 0 ? <div className="empty-chat">-- nenhuma mensagem --<br />o histórico não é salvo no servidor</div> : messages.map((item) => <article key={item.id} className={item.mine ? "mine" : "theirs"}><header>&lt;{item.name}&gt; <time>{item.time}</time></header><p>{item.text}</p></article>)}</div>
+          <form className="retro-chat-form" onSubmit={sendMessage}><label htmlFor="chat-input">mensagem:</label><div><span>&gt;</span><input id="chat-input" value={message} onChange={(event) => setMessage(event.target.value)} placeholder={connected ? "digite para seu amigo" : "conecte o p2p para enviar"} maxLength={500} /><button>ENVIAR</button></div></form>
+          <footer><span>sem cookies de rastreamento</span><span>sem banco de mensagens</span><span>canal de dados criptografado</span></footer>
         </aside>
       </section>
 
-      {voteOpen && <div className="vote-backdrop" role="presentation"><section className="vote-card" role="dialog" aria-modal="true" aria-labelledby="vote-title">
-        <button className="close-vote" onClick={() => setVoteOpen(false)} aria-label="Fechar votação">×</button><div className="vote-icon">Ⅱ</div><span className="eyebrow">VOTAÇÃO EM ANDAMENTO</span><h2 id="vote-title">Pausar o vídeo?</h2><p>Nina pediu uma pausa. A maioria decide e a sessão continua sincronizada.</p>
-        <div className="vote-progress"><span style={{ width: `${(votes.yes / 4) * 100}%` }} /></div><div className="vote-count"><strong>{votes.yes} de 4 querem pausar</strong><span>3 votos para aprovar</span></div>
-        <div className="vote-actions"><button className={voteChoice === "yes" ? "selected yes" : "yes"} onClick={() => castVote("yes")}>✓ Pausar <small>{votes.yes}</small></button><button className={voteChoice === "no" ? "selected no" : "no"} onClick={() => castVote("no")}>✕ Continuar <small>{votes.no}</small></button></div><small className="vote-timer">A votação termina em 18s</small>
-      </section></div>}
-      {notice && <div className="toast" role="status"><span>✓</span>{notice}</div>}
+      {vote && <div className="retro-modal"><section><div className="window-title"><span>vote_pause.exe</span><button onClick={() => setVote(null)}>X</button></div><div className="modal-body"><pre>[ || ]</pre><h2>PAUSAR O VÍDEO?</h2><p>Para duas pessoas, os dois votos precisam aprovar.</p><div className="vote-meter"><span style={{ width: `${vote.yes * 50}%` }} /></div><small>SIM: {vote.yes} // NÃO: {vote.no}</small><div><button onClick={() => castVote("yes")} disabled={Boolean(vote.choice)}>SIM, PAUSAR</button><button onClick={() => castVote("no")} disabled={Boolean(vote.choice)}>NÃO</button></div></div></section></div>}
+      {notice && <div className="retro-toast">:: {notice}</div>}
     </main>
   );
 }

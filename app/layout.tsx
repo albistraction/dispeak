@@ -10,14 +10,14 @@ export async function generateMetadata(): Promise<Metadata> {
   const requestHeaders = await headers();
   const host = requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host") ?? "localhost:3000";
   const protocol = requestHeaders.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
-  const imageUrl = `${protocol}://${host}/og.png`;
-  const title = "Círculo Party — Todo mundo no mesmo momento";
-  const description = "Salas sincronizadas, votações de pausa e compartilhamento Full HD a 30 fps.";
+  const imageUrl = `${protocol}://${host}/og-p2p.png`;
+  const title = "CÍRCULO_P2P — voz, tela e chat entre amigos";
+  const description = "Sala privada sem analytics, com voz WebRTC, chat P2P, votação de pausa e compartilhamento 1080p a 30 fps com áudio.";
   return {
     title,
     description,
     icons: { icon: "/favicon.svg", shortcut: "/favicon.svg" },
-    openGraph: { title, description, type: "website", locale: "pt_BR", images: [{ url: imageUrl, width: 1200, height: 630 }] },
+    openGraph: { title, description, type: "website", locale: "pt_BR", images: [{ url: imageUrl, width: 1728, height: 909 }] },
     twitter: { card: "summary_large_image", title, description, images: [imageUrl] },
   };
 }
