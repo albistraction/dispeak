@@ -1,0 +1,127 @@
+using System.ComponentModel.DataAnnotations;
+using System.Threading.RateLimiting;
+using Circulo.Api;
+using Microsoft.AspNetCore.HttpOverrides;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddSingleton<AppDatabase>();
+builder.Services.AddHttpClient<EmailSender>();
+builder.Services.AddProblemDetails();
+
+var allowedOrigins = (builder.Configuration["FRONTEND_URL"] ?? "http://localhost:3000")
+    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
+    .WithOrigins(allowedOrigins)
+    .AllowAnyHeader()
+    .AllowAnyMethod()
+    .AllowCredentials()));
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 12, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+});
+
+var app = builder.Build();
+app.UseForwardedHeaders(new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto });
+app.UseExceptionHandler();
+app.UseCors();
+app.UseRateLimiter();
+
+await app.Services.GetRequiredService<AppDatabase>().InitializeAsync();
+
+app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
+
+app.MapPost("/api/auth/register", async (RegisterRequest input, AppDatabase db, EmailSender emailSender, HttpContext context, CancellationToken ct) =>
+{
+    var name = input.DisplayName?.Trim() ?? "";
+    var address = input.Email?.Trim().ToLowerInvariant() ?? "";
+    if (name.Length is < 2 or > 80) return Results.BadRequest(new { message = "Nome inválido." });
+    if (!new EmailAddressAttribute().IsValid(address)) return Results.BadRequest(new { message = "E-mail inválido." });
+    if (input.Password is null || input.Password.Length < 12 || input.Password.Length > 128) return Results.BadRequest(new { message = "A senha deve ter entre 12 e 128 caracteres." });
+
+    var result = await db.RegisterAsync(new RegisterRequest(name, address, input.Password), ct);
+    if (!result.Created) return Results.Conflict(new { message = "Este e-mail já possui uma conta." });
+
+    if (result.User.Role == "admin")
+    {
+        var session = await db.CreateSessionAsync(result.User.Id, ct);
+        SetSessionCookie(context, session.Token, session.Expires, app.Environment.IsDevelopment());
+        return Results.Created("/api/auth/me", new { status = "approved", isFirstAdmin = true, user = PublicUser(result.User) });
+    }
+
+    var adminEmail = await db.GetAdminEmailAsync(ct);
+    var emailSent = adminEmail is not null && result.ApprovalToken is not null && await emailSender.SendApprovalAsync(adminEmail, result.User, result.ApprovalToken, ct);
+    return Results.Accepted(value: new { status = "pending", emailSent, message = "Pedido enviado ao administrador." });
+}).RequireRateLimiting("auth");
+
+app.MapPost("/api/auth/login", async (LoginRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var email = input.Email?.Trim().ToLowerInvariant() ?? "";
+    var stored = await db.FindByEmailAsync(email, ct);
+    if (stored is null || !PasswordHasher.Verify(input.Password ?? "", stored.PasswordHash, stored.PasswordSalt, stored.PasswordIterations))
+        return Results.Unauthorized();
+    if (stored.User.Status == "pending") return Results.Json(new { message = "Sua conta ainda aguarda aprovação." }, statusCode: 403);
+    if (stored.User.Status != "approved") return Results.Json(new { message = "Conta desativada." }, statusCode: 403);
+    var session = await db.CreateSessionAsync(stored.User.Id, ct);
+    SetSessionCookie(context, session.Token, session.Expires, app.Environment.IsDevelopment());
+    return Results.Ok(new { user = PublicUser(stored.User) });
+}).RequireRateLimiting("auth");
+
+app.MapPost("/api/auth/logout", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    if (context.Request.Cookies.TryGetValue("circulo_session", out var token)) await db.DeleteSessionAsync(token, ct);
+    context.Response.Cookies.Delete("circulo_session", CookieOptions(app.Environment.IsDevelopment()));
+    return Results.NoContent();
+});
+
+app.MapGet("/api/auth/me", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    return user is null ? Results.Unauthorized() : Results.Ok(new { user = PublicUser(user) });
+});
+
+app.MapGet("/api/admin/pending", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var admin = await CurrentUser(context, db, ct);
+    if (admin?.Role != "admin") return Results.Forbid();
+    return Results.Ok(new { users = (await db.ListPendingAsync(ct)).Select(PublicUser) });
+});
+
+app.MapPost("/api/admin/approve", async (ApproveRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var admin = await CurrentUser(context, db, ct);
+    if (admin?.Role != "admin") return Results.Forbid();
+    return await db.ApproveUserAsync(input.UserId, ct) ? Results.Ok(new { approved = true }) : Results.NotFound();
+});
+
+app.MapGet("/api/admin/approve-token", async (string token, AppDatabase db, CancellationToken ct) =>
+{
+    var user = await db.ApproveByTokenAsync(token, ct);
+    var title = user is null ? "Link inválido" : "Conta aprovada";
+    var body = user is null ? "Este link é inválido, expirou ou já foi usado." : $"{System.Net.WebUtility.HtmlEncode(user.DisplayName)} já pode entrar no Círculo Party.";
+    return Results.Content($"<!doctype html><html lang=\"pt-BR\"><meta charset=\"utf-8\"><title>{title}</title><body style=\"font-family:Arial;background:#d7d2c5;padding:40px\"><main style=\"max-width:520px;margin:auto;background:#fff;padding:24px;border:1px solid #777\"><h1>{title}</h1><p>{body}</p></main></body></html>", "text/html");
+});
+
+app.Run();
+
+static async Task<AppUser?> CurrentUser(HttpContext context, AppDatabase db, CancellationToken ct) =>
+    context.Request.Cookies.TryGetValue("circulo_session", out var token) ? await db.GetSessionUserAsync(token, ct) : null;
+
+static object PublicUser(AppUser user) => new { id = user.Id, displayName = user.DisplayName, email = user.Email, role = user.Role, status = user.Status, createdAt = user.CreatedAt };
+
+static void SetSessionCookie(HttpContext context, string token, DateTimeOffset expires, bool development) =>
+    context.Response.Cookies.Append("circulo_session", token, CookieOptions(development, expires));
+
+static CookieOptions CookieOptions(bool development, DateTimeOffset? expires = null) => new()
+{
+    HttpOnly = true,
+    Secure = !development,
+    SameSite = development ? SameSiteMode.Lax : SameSiteMode.None,
+    Expires = expires,
+    IsEssential = true,
+    Path = "/"
+};
+
+public partial class Program;

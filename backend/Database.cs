@@ -1,0 +1,248 @@
+using System.Data;
+using Npgsql;
+
+namespace Circulo.Api;
+
+public sealed class AppDatabase : IAsyncDisposable
+{
+    private readonly NpgsqlDataSource _dataSource;
+
+    public AppDatabase(IConfiguration configuration)
+    {
+        var raw = configuration["DATABASE_URL"] ?? throw new InvalidOperationException("DATABASE_URL não configurada.");
+        _dataSource = NpgsqlDataSource.Create(ToConnectionString(raw));
+    }
+
+    public async Task InitializeAsync(CancellationToken cancellationToken = default)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
+        var statements = new[]
+        {
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                id uuid PRIMARY KEY,
+                display_name varchar(80) NOT NULL,
+                email varchar(320) NOT NULL UNIQUE,
+                password_hash bytea NOT NULL,
+                password_salt bytea NOT NULL,
+                password_iterations integer NOT NULL,
+                role varchar(20) NOT NULL CHECK (role IN ('admin','member')),
+                status varchar(20) NOT NULL CHECK (status IN ('approved','pending','disabled')),
+                created_at timestamptz NOT NULL DEFAULT now(),
+                approved_at timestamptz NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS sessions (
+                token_hash char(64) PRIMARY KEY,
+                user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                expires_at timestamptz NOT NULL,
+                created_at timestamptz NOT NULL DEFAULT now()
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS approval_tokens (
+                token_hash char(64) PRIMARY KEY,
+                user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                expires_at timestamptz NOT NULL,
+                used_at timestamptz NULL,
+                created_at timestamptz NOT NULL DEFAULT now()
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_users_status ON users(status)",
+            "CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id)",
+            "CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at)",
+            "CREATE INDEX IF NOT EXISTS idx_approval_tokens_user_id ON approval_tokens(user_id)"
+        };
+        foreach (var sql in statements)
+        {
+            await using var command = new NpgsqlCommand(sql, connection);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
+
+    public async Task<RegistrationResult> RegisterAsync(RegisterRequest request, CancellationToken cancellationToken)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+
+        await using (var existsCommand = new NpgsqlCommand("SELECT id FROM users WHERE email = @email", connection, transaction))
+        {
+            existsCommand.Parameters.AddWithValue("email", request.Email);
+            if (await existsCommand.ExecuteScalarAsync(cancellationToken) is not null)
+                return new RegistrationResult(null!, null, false);
+        }
+
+        bool adminExists;
+        await using (var adminCommand = new NpgsqlCommand("SELECT EXISTS(SELECT 1 FROM users WHERE role = 'admin')", connection, transaction))
+            adminExists = (bool)(await adminCommand.ExecuteScalarAsync(cancellationToken) ?? false);
+
+        var userId = Guid.NewGuid();
+        var role = adminExists ? "member" : "admin";
+        var status = adminExists ? "pending" : "approved";
+        var (hash, salt, iterations) = PasswordHasher.Hash(request.Password);
+        var createdAt = DateTimeOffset.UtcNow;
+
+        await using (var insert = new NpgsqlCommand("""
+            INSERT INTO users
+            (id, display_name, email, password_hash, password_salt, password_iterations, role, status, created_at, approved_at)
+            VALUES (@id, @name, @email, @hash, @salt, @iterations, @role, @status, @created, @approved)
+            """, connection, transaction))
+        {
+            insert.Parameters.AddWithValue("id", userId);
+            insert.Parameters.AddWithValue("name", request.DisplayName);
+            insert.Parameters.AddWithValue("email", request.Email);
+            insert.Parameters.AddWithValue("hash", hash);
+            insert.Parameters.AddWithValue("salt", salt);
+            insert.Parameters.AddWithValue("iterations", iterations);
+            insert.Parameters.AddWithValue("role", role);
+            insert.Parameters.AddWithValue("status", status);
+            insert.Parameters.AddWithValue("created", createdAt);
+            insert.Parameters.AddWithValue("approved", status == "approved" ? createdAt : DBNull.Value);
+            await insert.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        string? approvalToken = null;
+        if (status == "pending")
+        {
+            approvalToken = PasswordHasher.NewToken();
+            await using var tokenCommand = new NpgsqlCommand("""
+                INSERT INTO approval_tokens
+                (token_hash, user_id, expires_at) VALUES (@hash, @user, @expires)
+                """, connection, transaction);
+            tokenCommand.Parameters.AddWithValue("hash", PasswordHasher.HashToken(approvalToken));
+            tokenCommand.Parameters.AddWithValue("user", userId);
+            tokenCommand.Parameters.AddWithValue("expires", DateTimeOffset.UtcNow.AddDays(7));
+            await tokenCommand.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        var user = new AppUser(userId, request.DisplayName, request.Email, role, status, createdAt);
+        return new RegistrationResult(user, approvalToken, true);
+    }
+
+    public async Task<StoredUser?> FindByEmailAsync(string email, CancellationToken cancellationToken)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand("""
+            SELECT id, display_name, email, role, status, created_at,
+            password_hash, password_salt, password_iterations FROM users WHERE email = @email
+            """, connection);
+        command.Parameters.AddWithValue("email", email);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken)) return null;
+        return ReadStoredUser(reader);
+    }
+
+    public async Task<(string Token, DateTimeOffset Expires)> CreateSessionAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        var token = PasswordHasher.NewToken();
+        var expires = DateTimeOffset.UtcNow.AddDays(30);
+        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (@hash, @user, @expires)", connection);
+        command.Parameters.AddWithValue("hash", PasswordHasher.HashToken(token));
+        command.Parameters.AddWithValue("user", userId);
+        command.Parameters.AddWithValue("expires", expires);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+        return (token, expires);
+    }
+
+    public async Task<AppUser?> GetSessionUserAsync(string token, CancellationToken cancellationToken)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand("""
+            SELECT u.id, u.display_name, u.email, u.role, u.status, u.created_at
+            FROM sessions s JOIN users u ON u.id = s.user_id
+            WHERE s.token_hash = @hash AND s.expires_at > now() AND u.status = 'approved'
+            """, connection);
+        command.Parameters.AddWithValue("hash", PasswordHasher.HashToken(token));
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? ReadUser(reader) : null;
+    }
+
+    public async Task DeleteSessionAsync(string token, CancellationToken cancellationToken)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand("DELETE FROM sessions WHERE token_hash = @hash", connection);
+        command.Parameters.AddWithValue("hash", PasswordHasher.HashToken(token));
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public async Task<string?> GetAdminEmailAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand("SELECT email FROM users WHERE role = 'admin' AND status = 'approved' LIMIT 1", connection);
+        return await command.ExecuteScalarAsync(cancellationToken) as string;
+    }
+
+    public async Task<IReadOnlyList<AppUser>> ListPendingAsync(CancellationToken cancellationToken)
+    {
+        var users = new List<AppUser>();
+        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand("SELECT id, display_name, email, role, status, created_at FROM users WHERE status = 'pending' ORDER BY created_at", connection);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) users.Add(ReadUser(reader));
+        return users;
+    }
+
+    public async Task<bool> ApproveUserAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand("UPDATE users SET status = 'approved', approved_at = now() WHERE id = @id AND status = 'pending'", connection);
+        command.Parameters.AddWithValue("id", userId);
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+    }
+
+    public async Task<AppUser?> ApproveByTokenAsync(string token, CancellationToken cancellationToken)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        Guid? userId = null;
+        await using (var tokenCommand = new NpgsqlCommand("""
+            UPDATE approval_tokens SET used_at = now()
+            WHERE token_hash = @hash AND used_at IS NULL AND expires_at > now() RETURNING user_id
+            """, connection, transaction))
+        {
+            tokenCommand.Parameters.AddWithValue("hash", PasswordHasher.HashToken(token));
+            var result = await tokenCommand.ExecuteScalarAsync(cancellationToken);
+            if (result is Guid id) userId = id;
+        }
+        if (userId is null) return null;
+        await using (var approve = new NpgsqlCommand("UPDATE users SET status = 'approved', approved_at = now() WHERE id = @id", connection, transaction))
+        {
+            approve.Parameters.AddWithValue("id", userId.Value);
+            await approve.ExecuteNonQueryAsync(cancellationToken);
+        }
+        await transaction.CommitAsync(cancellationToken);
+        await using var fetch = new NpgsqlCommand("SELECT id, display_name, email, role, status, created_at FROM users WHERE id = @id", connection);
+        fetch.Parameters.AddWithValue("id", userId.Value);
+        await using var reader = await fetch.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? ReadUser(reader) : null;
+    }
+
+    private static AppUser ReadUser(NpgsqlDataReader reader) => new(
+        reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetFieldValue<DateTimeOffset>(5));
+
+    private static StoredUser ReadStoredUser(NpgsqlDataReader reader) => new(
+        ReadUser(reader), (byte[])reader[6], (byte[])reader[7], reader.GetInt32(8));
+
+    private static string ToConnectionString(string raw)
+    {
+        if (!raw.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase) && !raw.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase)) return raw;
+        var uri = new Uri(raw);
+        var credentials = uri.UserInfo.Split(':', 2);
+        return new NpgsqlConnectionStringBuilder
+        {
+            Host = uri.Host,
+            Port = uri.Port > 0 ? uri.Port : 5432,
+            Database = uri.AbsolutePath.Trim('/'),
+            Username = Uri.UnescapeDataString(credentials[0]),
+            Password = credentials.Length > 1 ? Uri.UnescapeDataString(credentials[1]) : "",
+            SslMode = SslMode.Require,
+            Pooling = true,
+            MaxPoolSize = 20
+        }.ConnectionString;
+    }
+
+    public ValueTask DisposeAsync() => _dataSource.DisposeAsync();
+}

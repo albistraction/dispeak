@@ -1,0 +1,28 @@
+using System.Security.Cryptography;
+
+namespace Circulo.Api;
+
+public static class PasswordHasher
+{
+    public const int Iterations = 310_000;
+    private const int SaltSize = 16;
+    private const int HashSize = 32;
+
+    public static (byte[] Hash, byte[] Salt, int Iterations) Hash(string password)
+    {
+        var salt = RandomNumberGenerator.GetBytes(SaltSize);
+        var hash = Rfc2898DeriveBytes.Pbkdf2(password, salt, Iterations, HashAlgorithmName.SHA256, HashSize);
+        return (hash, salt, Iterations);
+    }
+
+    public static bool Verify(string password, byte[] expectedHash, byte[] salt, int iterations)
+    {
+        var actual = Rfc2898DeriveBytes.Pbkdf2(password, salt, iterations, HashAlgorithmName.SHA256, expectedHash.Length);
+        return CryptographicOperations.FixedTimeEquals(actual, expectedHash);
+    }
+
+    public static string NewToken() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+        .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    public static string HashToken(string token) => Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token)));
+}

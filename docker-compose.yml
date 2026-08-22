@@ -1,0 +1,36 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: circulo
+      POSTGRES_USER: circulo
+      POSTGRES_PASSWORD: desenvolvimento-local
+    volumes:
+      - circulo_postgres:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+
+  backend:
+    build: ./backend
+    environment:
+      DATABASE_URL: Host=postgres;Port=5432;Database=circulo;Username=circulo;Password=desenvolvimento-local
+      FRONTEND_URL: http://localhost:3000
+      PUBLIC_API_URL: http://localhost:8080
+    depends_on:
+      - postgres
+    ports:
+      - "8080:8080"
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8080
+    depends_on:
+      - backend
+    ports:
+      - "3000:3000"
+
+volumes:
+  circulo_postgres:

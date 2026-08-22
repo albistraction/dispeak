@@ -1,61 +1,76 @@
-# CÍRCULO_P2P
+# Círculo Party
 
-Sala privada para assistir a uma aba da Paramount+ com um amigo. A mídia, a chamada de voz e o chat usam WebRTC diretamente entre os dois navegadores; o app não recebe a senha da Paramount+ e não salva mensagens.
+Sala privada para assistir a uma aba da Paramount+ com amigos. A aplicação tem frontend React/Vinext, API ASP.NET Core e PostgreSQL. Tela, áudio, chamada de voz e chat trafegam diretamente entre os dois navegadores por WebRTC; o backend cuida apenas das contas e aprovações.
 
-## O que funciona
+## Funcionalidades
 
-- captura de tela em até 1920×1080 e 30 fps;
-- opção explícita de incluir ou não o áudio da aba;
-- chamada de voz P2P com cancelamento de eco e redução de ruído;
-- silenciar/reativar o microfone;
-- chat pelo `RTCDataChannel`;
-- votação de duas pessoas para pausar;
-- pareamento sem banco de sinalização, usando link de convite e código-resposta;
-- modo internet com STUN ou modo de rede local sem STUN;
-- sem analytics, pixels ou cookies de rastreamento;
-- cabeçalhos de privacidade e segurança no Worker.
+- captura de tela em até 1920×1080, 30 fps e áudio opcional da aba;
+- chamada de voz, chat P2P e votação para pausar;
+- login próprio do Círculo; a senha da Paramount+ continua somente no site oficial;
+- primeira conta criada vira administradora automaticamente;
+- novos cadastros ficam pendentes até o administrador aprovar pelo painel ou pelo link recebido por e-mail;
+- senhas com PBKDF2-SHA256 e sessões em cookie `HttpOnly`;
+- banco PostgreSQL e containers separados para frontend e backend.
 
-## Rodar localmente
+## Rodar com Docker
 
-Requer Node.js 22.13 ou superior.
+```bash
+docker compose up --build
+```
+
+Abra `http://localhost:3000`. No ambiente local o envio de e-mail fica desativado se `RESEND_API_KEY` não estiver configurado; o administrador ainda pode aprovar pelo painel.
+
+## Rodar sem Docker
+
+Requer Node.js 22.13+, .NET 10 e PostgreSQL.
 
 ```bash
 npm install
 npm run dev
 ```
 
-Abra `http://localhost:3000`.
-
-## Fluxo entre dois amigos
-
-1. O anfitrião abre a Paramount+ pelo botão do app e faz login no site oficial.
-2. Liga o microfone e compartilha a aba, escolhendo se quer incluir o áudio.
-3. Gera o convite P2P e envia o link ao amigo.
-4. O amigo abre o link, entra na chamada e envia o código-resposta ao anfitrião.
-5. O anfitrião cola o código-resposta e conclui a conexão.
-
-O código-resposta é necessário porque não existe um servidor central de sinalização. Assim que o pareamento termina, voz, tela e chat trafegam pelo WebRTC.
-
-## Build e deploy
+Em outro terminal, configure as variáveis de `backend/.env.example` no ambiente e execute:
 
 ```bash
-npm run build
-npm run start
+dotnet run --project backend
 ```
 
-O projeto gera um Worker compatível com Cloudflare/Sites em `dist/`. O arquivo `.openai/hosting.json` já contém o projeto de Sites criado para esta aplicação.
+## Deploy no Railway
 
-Para compartilhar com amigos, publique com HTTPS. Microfone e compartilhamento de tela não funcionam em uma página HTTP remota; `localhost` é a exceção de desenvolvimento.
+Crie um projeto no Railway com um banco PostgreSQL e dois serviços ligados ao mesmo repositório.
 
-## Privacidade: limites reais
+### Serviço backend
 
-- WebRTC usa DTLS-SRTP para criptografar a mídia em trânsito.
-- No modo internet, o STUN ajuda a atravessar roteadores e vê o endereço IP usado na consulta.
-- Os dois participantes podem descobrir os endereços de rede um do outro.
-- Sem servidor TURN, algumas redes corporativas, CGNATs ou firewalls podem impedir a conexão.
-- DRM da Paramount+ pode produzir tela preta ou remover o áudio capturado. Este projeto não contorna DRM.
-- Um endereço `.onion` exige executar o build atrás de um serviço oculto Tor administrado por você. Isso não torna o WebRTC anônimo; para evitar vazamento de IP, desative WebRTC e use outra arquitetura de mídia com relay próprio.
+1. Defina o **Root Directory** como `/backend`.
+2. O Railway usará `backend/railway.toml` e `backend/Dockerfile`.
+3. Adicione as variáveis:
+   - `DATABASE_URL`: referência à variável `DATABASE_URL` do serviço PostgreSQL;
+   - `FRONTEND_URL`: domínio público HTTPS do frontend, sem barra final;
+   - `PUBLIC_API_URL`: domínio público HTTPS deste backend, sem barra final;
+   - `RESEND_API_KEY`: chave da API Resend;
+   - `EMAIL_FROM`: remetente verificado, por exemplo `Círculo Party <contas@seudominio.com>`.
+4. Gere um domínio público. A verificação de saúde usa `/health`.
 
-## Escopo atual
+### Serviço frontend
 
-O pareamento é individual: um anfitrião e um amigo. Para grupos, é necessário adicionar uma topologia mesh/SFU e um serviço de sinalização. Não coloque credenciais, tokens ou senhas no código-fonte.
+1. Deixe o **Root Directory** como `/`.
+2. O Railway usará `railway.toml` e `Dockerfile.frontend` automaticamente.
+3. Crie `NEXT_PUBLIC_API_URL` como variável de build, usando o domínio público HTTPS do backend.
+4. Gere o domínio e faça um novo deploy depois de definir a URL da API.
+
+O valor de `NEXT_PUBLIC_API_URL` entra no bundle durante o build. Se o domínio da API mudar, é necessário reconstruir o frontend. Como a sessão usa cookie entre dois domínios Railway, ambos precisam estar em HTTPS e `FRONTEND_URL` deve coincidir exatamente com a origem do navegador.
+
+## Como entram os amigos
+
+1. A primeira pessoa a usar **Solicitar cadastro** vira administradora e já entra.
+2. As demais enviam nome, e-mail e senha e recebem o estado pendente.
+3. O administrador recebe um link por e-mail ou abre a faixa **Administração** no topo da sala.
+4. Depois da aprovação, o amigo entra normalmente e usa o convite P2P da sala.
+
+## Limites importantes
+
+- DRM da Paramount+ pode gerar tela preta ou remover o áudio capturado. O projeto não contorna DRM.
+- WebRTC criptografa o tráfego, mas os participantes podem descobrir o IP um do outro. “P2P” não significa anonimato.
+- Sem TURN, certas redes corporativas, CGNATs ou firewalls podem impedir a conexão.
+- O fluxo atual conecta um anfitrião e um amigo. Grupos maiores exigem sinalização e uma topologia mesh ou SFU.
+- Microfone e compartilhamento de tela exigem HTTPS fora de `localhost`.
