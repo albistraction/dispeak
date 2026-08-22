@@ -68,6 +68,7 @@ function waitForIce(peer: RTCPeerConnection) {
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient({ user, serverName, channel, voiceJoined, onJoinVoice, onLocalVoiceActivity }, ref) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const remoteAudioRef = useRef<HTMLAudioElement>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
@@ -76,6 +77,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const screenVideoSenderRef = useRef<RTCRtpSender | null>(null);
   const screenAudioSenderRef = useRef<RTCRtpSender | null>(null);
   const screenSharingRef = useRef(false);
+  const outputMutedRef = useRef(false);
   const audioContextRef = useRef<AudioContext | null>(null);
   const meterFrameRef = useRef<number | null>(null);
   const lastActivitySentRef = useRef(0);
@@ -89,7 +91,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [receivingScreen, setReceivingScreen] = useState(false);
   const [micOn, setMicOn] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
-  const [outputMuted, setOutputMuted] = useState(false);
+  const [outputMuted, setOutputMutedState] = useState(false);
+  const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
   const [remoteMicLevel, setRemoteMicLevel] = useState(0);
   const [remoteName, setRemoteName] = useState("amigo");
@@ -149,13 +152,34 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     prepareMicrophone: enableMic,
     changeMicrophone: (deviceId) => enableMic(deviceId),
     setMuted: setMicrophoneMuted,
-    setOutputMuted,
+    setOutputMuted: setPlaybackOutputMuted,
     leaveVoice,
     resetPeer,
   }));
 
   function addSystemMessage(text: string) {
     setNotice(text);
+  }
+
+  function setPlaybackOutputMuted(muted: boolean) {
+    outputMutedRef.current = muted;
+    setOutputMutedState(muted);
+    if (remoteAudioRef.current) {
+      remoteAudioRef.current.muted = muted;
+      if (!muted) void playRemoteAudio();
+    }
+  }
+
+  async function playRemoteAudio() {
+    const audio = remoteAudioRef.current;
+    if (!audio?.srcObject) return;
+    try {
+      await audio.play();
+      setAudioPlaybackBlocked(false);
+    } catch {
+      setAudioPlaybackBlocked(true);
+      setNotice("O navegador bloqueou a voz. Clique em Ativar voz.");
+    }
   }
 
   function handleWireMessage(raw: string) {
@@ -232,7 +256,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (!remote.getTracks().some((track) => track.id === event.track.id)) remote.addTrack(event.track);
       if (videoRef.current) {
         videoRef.current.srcObject = remote;
-        if (!playbackPaused) videoRef.current.play().catch(() => setNotice("Clique em qualquer botão para liberar o áudio remoto."));
+        videoRef.current.muted = true;
+        if (!playbackPaused) void videoRef.current.play();
+      }
+      if (remoteAudioRef.current) {
+        remoteAudioRef.current.srcObject = remote;
+        remoteAudioRef.current.muted = outputMutedRef.current;
+        if (!outputMutedRef.current) void playRemoteAudio();
       }
     };
     peer.ondatachannel = (event) => bindChannel(event.channel);
@@ -306,6 +336,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     screenAudioSenderRef.current = null;
     remoteStreamRef.current?.getTracks().forEach((track) => track.stop());
     remoteStreamRef.current = null;
+    if (remoteAudioRef.current) { remoteAudioRef.current.pause(); remoteAudioRef.current.srcObject = null; }
+    setAudioPlaybackBlocked(false);
     setReceivingScreen(false); setRemoteMicLevel(0); setPeerStatus("offline");
     setInviteLink(""); setAnswerCode(""); setAnswerInput("");
   }
@@ -371,8 +403,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     screenStreamRef.current = null;
     if (videoRef.current) {
       videoRef.current.srcObject = remoteStreamRef.current;
-      videoRef.current.muted = outputMuted;
-      if (remoteStreamRef.current) void videoRef.current.play().catch(() => setNotice("Clique em qualquer botão para liberar o áudio remoto."));
+      videoRef.current.muted = true;
+      if (remoteStreamRef.current) void videoRef.current.play();
     }
     setScreenSharing(false);
     screenSharingRef.current = false;
@@ -466,12 +498,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       <header className="retro-header chat-toolbar">
         <a className="retro-brand" href="#top">Concord</a>
         <div className="protocol-line"><span className="green-dot" /> {serverName} / <b>{channel.name}</b></div>
-        <div className="chat-toolbar-actions"><button disabled={channel.kind !== "voice" || !voiceJoined || (!connected && !screenSharing)} title={!connected ? "Conecte um amigo por P2P antes de transmitir" : undefined} className={screenSharing ? "stop-button" : ""} onClick={screenSharing ? () => void stopSharing() : () => setShareModal(true)}>{screenSharing ? "Parar transmissão" : "Transmitir tela"}</button><button disabled={channel.kind !== "voice" || !voiceJoined} onClick={() => setPairingModal(true)}>Conectar amigo</button>{playbackPaused ? <button disabled={!connected} onClick={() => void applyPlaybackState(false)}>Retomar vídeo</button> : <button disabled={!connected || (!screenSharing && !receivingScreen)} onClick={requestVote}>Votar pausa</button>}</div>
+        <div className="chat-toolbar-actions"><button disabled={channel.kind !== "voice" || !voiceJoined || (!connected && !screenSharing)} title={!connected ? "Conecte um amigo por P2P antes de transmitir" : undefined} className={screenSharing ? "stop-button" : ""} onClick={screenSharing ? () => void stopSharing() : () => setShareModal(true)}>{screenSharing ? "Parar transmissão" : "Transmitir tela"}</button><button disabled={channel.kind !== "voice" || !voiceJoined} onClick={() => setPairingModal(true)}>Conectar amigo</button>{audioPlaybackBlocked && <button onClick={() => void playRemoteAudio()}>Ativar voz</button>}{playbackPaused ? <button disabled={!connected} onClick={() => void applyPlaybackState(false)}>Retomar vídeo</button> : <button disabled={!connected || (!screenSharing && !receivingScreen)} onClick={requestVote}>Votar pausa</button>}</div>
       </header>
+      <audio ref={remoteAudioRef} autoPlay muted={outputMuted} aria-label="Áudio remoto da chamada" />
       <section className="chat-first-content" id="top">
         <section className="broadcast-panel" hidden={!screenSharing && !receivingScreen}>
           <div className="window-title"><span>Transmissão de {channel.name}</span><span>● AO VIVO</span></div>
-          <div className="retro-player"><video ref={videoRef} autoPlay playsInline muted={screenSharing || outputMuted} className="retro-video active" /><div className="stream-spec">1920×1080 • 30 fps • áudio {shareAudio ? "ligado" : "desligado"}</div></div>
+          <div className="retro-player"><video ref={videoRef} autoPlay playsInline muted className="retro-video active" /><div className="stream-spec">1920×1080 • 30 fps • áudio {shareAudio ? "ligado" : "desligado"}</div></div>
         </section>
         <section className="chat-terminal primary-chat">
           <div className="window-title"><span>{channel.kind === "text" ? "#" : "◖"} {channel.name}</span><span>{voiceJoined ? (micMuted ? "VOZ — MUDO" : "VOZ CONECTADA") : "CHAT"}</span></div>
