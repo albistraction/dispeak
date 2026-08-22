@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net.WebSockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -8,7 +9,24 @@ namespace Circulo.Api;
 public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logger)
 {
     private sealed record Client(Guid UserId, WebSocket Socket, SemaphoreSlim SendLock);
+    private sealed record Ticket(Guid ChannelId, Guid UserId, DateTimeOffset ExpiresAt);
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<Guid, Client>> _rooms = new();
+    private readonly ConcurrentDictionary<string, Ticket> _tickets = new();
+
+    public string CreateTicket(Guid channelId, Guid userId)
+    {
+        foreach (var expired in _tickets.Where(entry => entry.Value.ExpiresAt < DateTimeOffset.UtcNow).Select(entry => entry.Key))
+            _tickets.TryRemove(expired, out _);
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        _tickets[token] = new Ticket(channelId, userId, DateTimeOffset.UtcNow.AddSeconds(45));
+        return token;
+    }
+
+    public Guid? ConsumeTicket(string token, Guid channelId)
+    {
+        if (!_tickets.TryRemove(token, out var ticket) || ticket.ChannelId != channelId || ticket.ExpiresAt < DateTimeOffset.UtcNow) return null;
+        return ticket.UserId;
+    }
 
     public async Task RunAsync(Guid channelId, Guid userId, WebSocket socket, CancellationToken cancellationToken)
     {

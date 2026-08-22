@@ -155,14 +155,27 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   useEffect(() => {
     if (!voiceJoined || channel.kind !== "voice") return;
-    const signalUrl = `${API_URL.replace(/^http/, "ws")}/ws/voice/${channel.id}`;
-    const socket = new WebSocket(signalUrl);
-    signalSocketRef.current = socket;
-    socket.onmessage = (event) => { void handleSignalMessage(String(event.data)); };
-    socket.onerror = () => setNotice("A sinalização automática de voz falhou. Use Conectar amigo como alternativa.");
+    let cancelled = false;
+    let socket: WebSocket | null = null;
+    void (async () => {
+      try {
+        const result = await api<{ ticket: string }>(`/api/voice/${channel.id}/signal-ticket`, { method: "POST", body: "{}" });
+        if (cancelled) return;
+        const signalUrl = `${API_URL.replace(/^http/, "ws")}/ws/voice/${channel.id}?ticket=${encodeURIComponent(result.ticket)}`;
+        socket = new WebSocket(signalUrl);
+        signalSocketRef.current = socket;
+        socket.onopen = () => setPeerStatus("waiting");
+        socket.onmessage = (event) => { void handleSignalMessage(String(event.data)); };
+        socket.onerror = () => { setPeerStatus("failed"); setNotice("A sinalização automática de voz falhou."); };
+        socket.onclose = () => {
+          if (!peerRef.current || peerRef.current.connectionState !== "connected") setPeerStatus("offline");
+        };
+      } catch { setPeerStatus("failed"); setNotice("Não foi possível autenticar a conexão automática de voz."); }
+    })();
     return () => {
-      if (signalSocketRef.current === socket) signalSocketRef.current = null;
-      socket.close();
+      cancelled = true;
+      if (socket && signalSocketRef.current === socket) signalSocketRef.current = null;
+      socket?.close();
     };
   }, [voiceJoined, channel.id, channel.kind]);
 
@@ -309,6 +322,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   async function handleSignalMessage(raw: string) {
     try {
       const data = JSON.parse(raw) as SignalMessage;
+      if (data.type === "signal_ready") setPeerStatus("waiting");
       if (data.type === "peer_ready") {
         const peer = createPeer();
         bindChannel(peer.createDataChannel("concord-voice", { ordered: true }));
