@@ -87,6 +87,46 @@ public sealed partial class AppDatabase
         return await reader.ReadAsync(ct) ? ReadMessage(reader) : null;
     }
 
+    public async Task<bool> UpsertVoicePresenceAsync(Guid channelId, Guid userId, int level, bool muted, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("""
+            INSERT INTO voice_presence (user_id, channel_id, level, muted)
+            SELECT @user, c.id, @level, @muted FROM community_channels c WHERE c.id=@channel AND c.kind='voice'
+            ON CONFLICT (user_id) DO UPDATE SET
+                channel_id=EXCLUDED.channel_id, level=EXCLUDED.level, muted=EXCLUDED.muted,
+                joined_at=CASE WHEN voice_presence.channel_id=EXCLUDED.channel_id THEN voice_presence.joined_at ELSE now() END,
+                last_seen=now()
+            RETURNING user_id
+            """, connection);
+        command.Parameters.AddWithValue("user", userId); command.Parameters.AddWithValue("channel", channelId);
+        command.Parameters.AddWithValue("level", (short)Math.Clamp(level, 0, 100)); command.Parameters.AddWithValue("muted", muted);
+        return await command.ExecuteScalarAsync(ct) is Guid;
+    }
+
+    public async Task LeaveVoiceAsync(Guid userId, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("DELETE FROM voice_presence WHERE user_id=@user", connection);
+        command.Parameters.AddWithValue("user", userId);
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<VoicePresence>> ListVoicePresenceAsync(CancellationToken ct)
+    {
+        var members = new List<VoicePresence>();
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using (var cleanup = new NpgsqlCommand("DELETE FROM voice_presence WHERE last_seen < now() - interval '12 seconds'", connection))
+            await cleanup.ExecuteNonQueryAsync(ct);
+        await using var command = new NpgsqlCommand("""
+            SELECT p.channel_id, p.user_id, u.display_name, p.level, p.muted, p.joined_at, p.last_seen
+            FROM voice_presence p JOIN users u ON u.id=p.user_id ORDER BY p.joined_at
+            """, connection);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct)) members.Add(new VoicePresence(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetInt16(3), reader.GetBoolean(4), reader.GetFieldValue<DateTimeOffset>(5), reader.GetFieldValue<DateTimeOffset>(6)));
+        return members;
+    }
+
     private static async Task InsertChannelAsync(CommunityChannel channel, NpgsqlConnection connection, NpgsqlTransaction? transaction, CancellationToken ct)
     {
         await using var command = new NpgsqlCommand("INSERT INTO community_channels (id,server_id,name,kind,created_by,created_at) VALUES (@id,@server,@name,@kind,@user,@created)", connection, transaction);

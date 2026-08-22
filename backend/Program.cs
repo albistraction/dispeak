@@ -103,7 +103,7 @@ app.MapGet("/api/admin/approve-token", async (string token, AppDatabase db, Canc
 {
     var user = await db.ApproveByTokenAsync(token, ct);
     var title = user is null ? "Link inválido" : "Conta aprovada";
-    var body = user is null ? "Este link é inválido, expirou ou já foi usado." : $"{System.Net.WebUtility.HtmlEncode(user.DisplayName)} já pode entrar no Círculo Party.";
+    var body = user is null ? "Este link é inválido, expirou ou já foi usado." : $"{System.Net.WebUtility.HtmlEncode(user.DisplayName)} já pode entrar no Concord.";
     return Results.Content($"<!doctype html><html lang=\"pt-BR\"><meta charset=\"utf-8\"><title>{title}</title><body style=\"font-family:Arial;background:#d7d2c5;padding:40px\"><main style=\"max-width:520px;margin:auto;background:#fff;padding:24px;border:1px solid #777\"><h1>{title}</h1><p>{body}</p></main></body></html>", "text/html");
 });
 
@@ -154,6 +154,29 @@ app.MapPost("/api/channels/{channelId:guid}/messages", async (Guid channelId, Po
     if (body.Length is < 1 or > 1000) return Results.BadRequest(new { message = "A mensagem deve ter entre 1 e 1000 caracteres." });
     var message = await db.CreateMessageAsync(channelId, user.Id, body, ct);
     return message is null ? Results.NotFound() : Results.Created($"/api/channels/{channelId}/messages/{message.Id}", new { message });
+});
+
+app.MapGet("/api/voice/presence", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();
+    return Results.Ok(new { members = await db.ListVoicePresenceAsync(ct) });
+});
+
+app.MapPost("/api/voice/{channelId:guid}/presence", async (Guid channelId, VoicePresenceRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    return await db.UpsertVoicePresenceAsync(channelId, user.Id, input.Level, input.Muted, ct)
+        ? Results.Ok(new { joined = true })
+        : Results.NotFound(new { message = "Sala de voz não encontrada." });
+});
+
+app.MapDelete("/api/voice/presence", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    await db.LeaveVoiceAsync(user.Id, ct);
+    return Results.NoContent();
 });
 
 app.Run();

@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { api } from "./api-client";
 import type { User } from "./workspace-client";
 
@@ -11,6 +11,21 @@ type WireMessage =
   | { type: "vote"; id: string; choice: "yes" | "no" }
   | { type: "presence"; displayName: string }
   | { type: "voice_activity"; level: number; speaking: boolean };
+
+export type RoomClientHandle = {
+  prepareMicrophone(): Promise<boolean>;
+  leaveVoice(): void;
+  resetPeer(): void;
+};
+
+type RoomClientProps = {
+  user: User;
+  serverName: string;
+  channel: Channel;
+  voiceJoined: boolean;
+  onJoinVoice(): Promise<boolean>;
+  onLocalVoiceActivity(level: number, muted: boolean): void;
+};
 
 const rtcConfig = (lanOnly: boolean): RTCConfiguration => ({
   iceServers: lanOnly ? [] : [{ urls: "stun:stun.cloudflare.com:3478" }],
@@ -45,7 +60,7 @@ function waitForIce(peer: RTCPeerConnection) {
   });
 }
 
-export default function RoomClient({ user, serverName, channel }: { user: User; serverName: string; channel: Channel }) {
+const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient({ user, serverName, channel, voiceJoined, onJoinVoice, onLocalVoiceActivity }, ref) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
@@ -118,6 +133,12 @@ export default function RoomClient({ user, serverName, channel }: { user: User; 
     void audioContextRef.current?.close();
   }, []);
 
+  useImperativeHandle(ref, () => ({
+    prepareMicrophone: enableMic,
+    leaveVoice,
+    resetPeer,
+  }));
+
   function addSystemMessage(text: string) {
     setNotice(text);
   }
@@ -182,7 +203,8 @@ export default function RoomClient({ user, serverName, channel }: { user: User; 
     return peer;
   }
 
-  async function enableMic() {
+  async function enableMic(): Promise<boolean> {
+    if (micStreamRef.current?.active) return true;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
       micStreamRef.current = stream;
@@ -198,8 +220,10 @@ export default function RoomClient({ user, serverName, channel }: { user: User; 
         const level = Math.min(100, Math.round(samples.reduce((sum, value) => sum + value, 0) / samples.length * 1.65));
         setMicLevel(level);
         const timestamp = performance.now();
-        if (timestamp - lastActivitySentRef.current > 120 && channelRef.current?.readyState === "open") {
-          channelRef.current.send(JSON.stringify({ type: "voice_activity", level, speaking: level > 8 && (stream.getAudioTracks()[0]?.enabled ?? false) } satisfies WireMessage));
+        if (timestamp - lastActivitySentRef.current > 120) {
+          const muted = !(stream.getAudioTracks()[0]?.enabled ?? false);
+          onLocalVoiceActivity(level, muted);
+          if (channelRef.current?.readyState === "open") channelRef.current.send(JSON.stringify({ type: "voice_activity", level, speaking: level > 8 && !muted } satisfies WireMessage));
           lastActivitySentRef.current = timestamp;
         }
         meterFrameRef.current = requestAnimationFrame(updateMeter);
@@ -208,9 +232,43 @@ export default function RoomClient({ user, serverName, channel }: { user: User; 
       setMicOn(true);
       setMicMuted(false);
       setNotice("Microfone ligado. O áudio só será enviado quando o P2P conectar.");
+      return true;
     } catch {
       setNotice("Permissão do microfone negada.");
+      return false;
     }
+  }
+
+  function resetPeer() {
+    channelRef.current?.close();
+    peerRef.current?.close();
+    channelRef.current = null;
+    peerRef.current = null;
+    remoteStreamRef.current?.getTracks().forEach((track) => track.stop());
+    remoteStreamRef.current = null;
+    setReceivingScreen(false); setRemoteMicLevel(0); setPeerStatus("offline");
+    setInviteLink(""); setAnswerCode(""); setAnswerInput("");
+  }
+
+  function leaveVoice() {
+    micStreamRef.current?.getTracks().forEach((track) => track.stop());
+    micStreamRef.current = null;
+    if (meterFrameRef.current) cancelAnimationFrame(meterFrameRef.current);
+    meterFrameRef.current = null;
+    void audioContextRef.current?.close();
+    audioContextRef.current = null;
+    setMicOn(false); setMicMuted(false); setMicLevel(0);
+    onLocalVoiceActivity(0, true);
+    stopSharing();
+    resetPeer();
+  }
+
+  async function joinCurrentVoice() {
+    if (channel.kind !== "voice") { setNotice("Selecione uma sala de voz para entrar."); return false; }
+    if (!await enableMic()) return false;
+    const joined = await onJoinVoice();
+    if (!joined) leaveVoice();
+    return joined;
   }
 
   function toggleMute() {
@@ -220,6 +278,7 @@ export default function RoomClient({ user, serverName, channel }: { user: User; 
   }
 
   async function shareScreen() {
+    if (!voiceJoined || channel.kind !== "voice") { setNotice("Entre nesta sala de voz antes de transmitir."); return; }
     try {
       const stream = await navigator.mediaDevices.getDisplayMedia({
         video: { width: { ideal: 1920, max: 1920 }, height: { ideal: 1080, max: 1080 }, frameRate: { ideal: 30, max: 30 } },
@@ -246,7 +305,7 @@ export default function RoomClient({ user, serverName, channel }: { user: User; 
     window.open("https://www.paramountplus.com/br/", "_blank", "noopener,noreferrer");
     localStorage.setItem("circulo-paramount-open", "1");
     setParamountOpen(true);
-    setNotice("Faça login na aba oficial. Sua senha nunca passa pelo Círculo.");
+    setNotice("Faça login na aba oficial. Sua senha nunca passa pelo Concord.");
   }
 
   async function copyText(value: string, success: string) {
@@ -255,6 +314,7 @@ export default function RoomClient({ user, serverName, channel }: { user: User; 
   }
 
   async function createInvite() {
+    if (!voiceJoined || channel.kind !== "voice") { setNotice("Entre nesta sala de voz antes de criar o convite."); return; }
     try {
       const peer = createPeer();
       bindChannel(peer.createDataChannel("circulo-chat", { ordered: true }));
@@ -272,7 +332,7 @@ export default function RoomClient({ user, serverName, channel }: { user: User; 
   async function joinInvite() {
     if (!pendingOffer) return;
     try {
-      if (!micStreamRef.current) await enableMic();
+      if (!voiceJoined && !await joinCurrentVoice()) return;
       const peer = createPeer();
       setPeerStatus("connecting");
       await peer.setRemoteDescription(decodeDescription(pendingOffer));
@@ -324,7 +384,7 @@ export default function RoomClient({ user, serverName, channel }: { user: User; 
   return (
     <main className="retro-shell">
       <header className="retro-header">
-        <a className="retro-brand" href="#top">Círculo <small>Party</small></a>
+        <a className="retro-brand" href="#top">Concord</a>
         <div className="protocol-line"><span className="green-dot" /> {serverName} / <b>{channel.name}</b> &nbsp;|&nbsp; {roomCode}</div>
         <button className="plain-button" onClick={() => copyText(window.location.href.split("#")[0], "Link-base copiado.")}>Copiar endereço</button>
       </header>
@@ -342,8 +402,8 @@ export default function RoomClient({ user, serverName, channel }: { user: User; 
 
           <div className="control-table">
             <div className="control-step"><b>1.</b><div><strong>Paramount+</strong><small>O login acontece no site oficial. Nenhuma senha é armazenada aqui.</small></div><button onClick={openParamount}>{paramountOpen ? "Abrir novamente" : "Fazer login"}</button></div>
-            <div className="control-step"><b>2.</b><div><strong>Compartilhar vídeo</strong><small>Configuração própria antes do seletor protegido do navegador.</small></div><button className={screenSharing ? "stop-button" : ""} onClick={screenSharing ? stopSharing : () => setShareModal(true)}>{screenSharing ? "Parar transmissão" : "Transmitir"}</button></div>
-            <div className="control-step"><b>3.</b><div><strong>Chamada de voz</strong><small>{micOn ? (micMuted ? "Microfone silenciado" : "Microfone ativo") : "Cancelamento de eco e redução de ruído"}</small>{micOn && <div className="mic-meter" aria-label={`Atividade do microfone: ${micLevel}%`}><span style={{ width: `${micMuted ? 0 : micLevel}%` }} /></div>}</div>{!micOn ? <button onClick={enableMic}>Ligar microfone</button> : <button onClick={toggleMute}>{micMuted ? "Reativar" : "Silenciar"}</button>}</div>
+            <div className="control-step"><b>2.</b><div><strong>Compartilhar vídeo</strong><small>{voiceJoined ? "Visível somente aos membros desta sala de voz." : "Entre nesta sala de voz para transmitir."}</small></div><button disabled={channel.kind !== "voice" || (!voiceJoined && !screenSharing)} className={screenSharing ? "stop-button" : ""} onClick={screenSharing ? stopSharing : () => setShareModal(true)}>{screenSharing ? "Parar transmissão" : "Transmitir"}</button></div>
+            <div className="control-step"><b>3.</b><div><strong>Chamada de voz</strong><small>{voiceJoined ? (micMuted ? "Microfone silenciado" : "Conectado nesta sala") : channel.kind === "voice" ? "Clique para entrar com cancelamento de ruído" : "Selecione uma sala de voz"}</small>{micOn && <div className="mic-meter" aria-label={`Atividade do microfone: ${micLevel}%`}><span style={{ width: `${micMuted ? 0 : micLevel}%` }} /></div>}</div>{voiceJoined ? <button onClick={toggleMute}>{micMuted ? "Reativar" : "Silenciar"}</button> : <button disabled={channel.kind !== "voice"} onClick={joinCurrentVoice}>Entrar na voz</button>}</div>
           </div>
 
           <div className="privacy-panel">
@@ -352,8 +412,8 @@ export default function RoomClient({ user, serverName, channel }: { user: User; 
             <div className={`connection-state ${peerStatus}`}><i /> {peerStatus}</div>
           </div>
 
-          {pendingOffer ? <section className="pairing-box join-box"><h2>Você recebeu um convite</h2><p>Ligue seu microfone, entre na sala e envie o código-resposta ao anfitrião.</p><button className="action-button" onClick={joinInvite}>Entrar na chamada</button>{answerCode && <textarea readOnly value={answerCode} aria-label="Código de resposta" onFocus={(event) => event.currentTarget.select()} />}</section>
-          : <section className="pairing-box"><h2>Convidar um amigo</h2><p>Ative o microfone e a transmissão antes de criar o convite. Seu amigo devolverá um código-resposta.</p><button className="action-button" onClick={createInvite}>Gerar e copiar convite</button>{inviteLink && <><input readOnly value={inviteLink} aria-label="Link de convite" onFocus={(event) => event.currentTarget.select()} /><div className="answer-row"><input value={answerInput} onChange={(event) => setAnswerInput(event.target.value)} placeholder="Cole o código-resposta aqui" aria-label="Código de resposta do amigo" /><button onClick={applyAnswer}>Conectar</button></div></>}</section>}
+          {channel.kind !== "voice" ? <section className="pairing-box"><h2>Sala de texto</h2><p>Chamadas e transmissões ficam disponíveis quando você entra em uma sala de voz na lateral.</p></section> : pendingOffer ? <section className="pairing-box join-box"><h2>Você recebeu um convite</h2><p>Ao entrar, seu nome aparecerá nesta sala de voz e você poderá receber a transmissão.</p><button className="action-button" onClick={joinInvite}>Entrar na chamada</button>{answerCode && <textarea readOnly value={answerCode} aria-label="Código de resposta" onFocus={(event) => event.currentTarget.select()} />}</section>
+          : <section className="pairing-box"><h2>Convidar um amigo desta sala</h2><p>Somente membros que entrarem em {channel.name} poderão concluir a conexão e assistir.</p><button className="action-button" disabled={!voiceJoined} onClick={createInvite}>Gerar e copiar convite</button>{inviteLink && <><input readOnly value={inviteLink} aria-label="Link de convite" onFocus={(event) => event.currentTarget.select()} /><div className="answer-row"><input value={answerInput} onChange={(event) => setAnswerInput(event.target.value)} placeholder="Cole o código-resposta aqui" aria-label="Código de resposta do amigo" /><button onClick={applyAnswer}>Conectar</button></div></>}</section>}
 
           <div className="bottom-actions"><button onClick={requestVote} disabled={!connected}>Pedir votação para pausar</button><span>{connected ? "2 pessoas conectadas" : "1 pessoa nesta sala"}</span></div>
         </div>
@@ -373,4 +433,6 @@ export default function RoomClient({ user, serverName, channel }: { user: User; 
       {notice && <div className="retro-toast">{notice}</div>}
     </main>
   );
-}
+});
+
+export default RoomClient;

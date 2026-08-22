@@ -24,7 +24,7 @@ public sealed class EmailSender(HttpClient httpClient, IConfiguration configurat
             from,
             to = new[] { adminEmail },
             subject = $"Aprovar acesso de {user.DisplayName}",
-            html = $"<h2>Novo pedido no Círculo Party</h2><p><b>{System.Net.WebUtility.HtmlEncode(user.DisplayName)}</b> ({System.Net.WebUtility.HtmlEncode(user.Email)}) pediu acesso.</p><p><a href=\"{approvalUrl}\">Aprovar esta conta</a></p><p>O link expira em 7 dias.</p>"
+            html = $"<h2>Novo pedido no Concord</h2><p><b>{System.Net.WebUtility.HtmlEncode(user.DisplayName)}</b> ({System.Net.WebUtility.HtmlEncode(user.Email)}) pediu acesso.</p><p><a href=\"{approvalUrl}\">Aprovar esta conta</a></p><p>O link expira em 7 dias.</p>"
         });
         using var response = await httpClient.SendAsync(request, cancellationToken);
         if (response.IsSuccessStatusCode) return true;

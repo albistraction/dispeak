@@ -1,12 +1,13 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api-client";
-import RoomClient from "./room-client";
+import RoomClient, { RoomClientHandle } from "./room-client";
 
 export type User = { id: string; displayName: string; email: string; role: "admin" | "member"; status: string; createdAt: string };
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
 type Server = { id: string; name: string; ownerId: string; createdAt: string; channels: Channel[] };
+type VoiceMember = { channelId: string; userId: string; displayName: string; level: number; muted: boolean; joinedAt: string; lastSeen: string };
 
 export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: User; onLogout: () => void; adminPanel?: React.ReactNode }) {
   const [servers, setServers] = useState<Server[]>([]);
@@ -14,6 +15,10 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [channelId, setChannelId] = useState("");
   const [dialog, setDialog] = useState<"server" | "text" | "voice" | null>(null);
   const [error, setError] = useState("");
+  const [activeVoiceChannelId, setActiveVoiceChannelId] = useState("");
+  const [voiceMembers, setVoiceMembers] = useState<VoiceMember[]>([]);
+  const roomRef = useRef<RoomClientHandle>(null);
+  const localVoiceRef = useRef({ level: 0, muted: false });
 
   async function load() {
     try {
@@ -29,6 +34,23 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }
 
   useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    let active = true;
+    const refresh = async () => {
+      try { const result = await api<{ members: VoiceMember[] }>("/api/voice/presence"); if (active) setVoiceMembers(result.members); }
+      catch { /* a sessão pode estar sendo restaurada */ }
+    };
+    void refresh();
+    const interval = window.setInterval(refresh, 1000);
+    return () => { active = false; window.clearInterval(interval); };
+  }, []);
+  useEffect(() => {
+    if (!activeVoiceChannelId) return;
+    const heartbeat = () => void api(`/api/voice/${activeVoiceChannelId}/presence`, { method: "POST", body: JSON.stringify(localVoiceRef.current) }).catch(() => undefined);
+    heartbeat();
+    const interval = window.setInterval(heartbeat, 800);
+    return () => window.clearInterval(interval);
+  }, [activeVoiceChannelId]);
   const server = servers.find((item) => item.id === serverId) ?? null;
   const channel = server?.channels.find((item) => item.id === channelId) ?? server?.channels[0] ?? null;
   const grouped = useMemo(() => ({ text: server?.channels.filter((item) => item.kind === "text") ?? [], voice: server?.channels.filter((item) => item.kind === "voice") ?? [] }), [server]);
@@ -52,9 +74,36 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Falha ao criar sala."); }
   }
 
+  async function registerVoice(channelId: string) {
+    try {
+      await api(`/api/voice/${channelId}/presence`, { method: "POST", body: JSON.stringify(localVoiceRef.current) });
+      setActiveVoiceChannelId(channelId);
+      return true;
+    } catch (caught) { setError(caught instanceof Error ? caught.message : "Falha ao entrar na sala de voz."); return false; }
+  }
+
+  async function enterVoice(target: Channel) {
+    if (!await roomRef.current?.prepareMicrophone()) return;
+    roomRef.current?.resetPeer();
+    if (await registerVoice(target.id)) setChannelId(target.id);
+    else roomRef.current?.leaveVoice();
+  }
+
+  async function leaveVoice() {
+    await api("/api/voice/presence", { method: "DELETE" }).catch(() => undefined);
+    roomRef.current?.leaveVoice();
+    setActiveVoiceChannelId("");
+    setVoiceMembers((current) => current.filter((member) => member.userId !== user.id));
+  }
+
+  function selectText(target: Channel) {
+    roomRef.current?.resetPeer();
+    setChannelId(target.id);
+  }
+
   return (
     <main className="community-shell">
-      <header className="community-account"><span>Círculo Party &nbsp;|&nbsp; conectado como <b>{user.displayName}</b></span><span>{user.email} &nbsp; <button onClick={onLogout}>Sair</button></span></header>
+      <header className="community-account"><span>Concord &nbsp;|&nbsp; conectado como <b>{user.displayName}</b></span><span>{user.email} &nbsp; <button onClick={onLogout}>Sair</button></span></header>
       {adminPanel}
       <div className="community-layout">
         <aside className="channel-list">
@@ -67,13 +116,13 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             <button onClick={() => setDialog("server")}>Criar novo servidor…</button>
           </div>
           {servers.length === 0 ? <div className="no-server"><p>Você ainda não tem um servidor.</p><button onClick={() => setDialog("server")}>Criar o primeiro</button></div> : <>
-            <section><div className="channel-heading"><h2>Salas de texto</h2><button onClick={() => setDialog("text")}>+ nova</button></div>{grouped.text.map((item) => <button key={item.id} className={item.id === channel?.id ? "active" : ""} onClick={() => setChannelId(item.id)}><span>#</span>{item.name}</button>)}</section>
-            <section><div className="channel-heading"><h2>Salas de voz</h2><button onClick={() => setDialog("voice")}>+ nova</button></div>{grouped.voice.map((item) => <button key={item.id} className={item.id === channel?.id ? "active" : ""} onClick={() => setChannelId(item.id)}><span>◖</span>{item.name}</button>)}</section>
+            <section><div className="channel-heading"><h2>Salas de texto</h2><button onClick={() => setDialog("text")}>+ nova</button></div>{grouped.text.map((item) => <button key={item.id} className={item.id === channel?.id ? "active" : ""} onClick={() => selectText(item)}><span>#</span>{item.name}</button>)}</section>
+            <section><div className="channel-heading"><h2>Salas de voz</h2><button onClick={() => setDialog("voice")}>+ nova</button></div>{grouped.voice.map((item) => <div className="voice-tree-item" key={item.id}><button className={`${item.id === channel?.id ? "active" : ""} ${item.id === activeVoiceChannelId ? "joined" : ""}`} onClick={() => void enterVoice(item)}><span>◖</span>{item.name}{item.id === activeVoiceChannelId && <small>conectado</small>}</button><div className="voice-tree-members">{voiceMembers.filter((member) => member.channelId === item.id).map((member) => { const level = member.userId === user.id ? localVoiceRef.current.level : member.level; return <div className={level > 8 && !member.muted ? "talking" : ""} key={member.userId}><i /> <span>{member.displayName}</span><b><em style={{ width: `${member.muted ? 0 : level}%` }} /></b>{member.muted && <small>mudo</small>}</div>; })}</div></div>)}</section>
           </>}
-          <footer><i className="online-dot"/><span><b>{user.displayName}</b><small>disponível</small></span></footer>
+          <footer><i className="online-dot"/><span><b>{user.displayName}</b><small>{activeVoiceChannelId ? `na voz: ${servers.flatMap((item) => item.channels).find((item) => item.id === activeVoiceChannelId)?.name ?? "sala"}` : "disponível"}</small></span>{activeVoiceChannelId && <button className="leave-voice" onClick={() => void leaveVoice()}>sair</button>}</footer>
         </aside>
         <section className="community-content">
-          {channel && server ? <RoomClient key={channel.id} user={user} serverName={server.name} channel={channel} /> : <div className="empty-community"><h1>Crie um servidor</h1><p>Depois você poderá adicionar salas de texto e de voz.</p></div>}
+          {channel && server ? <RoomClient ref={roomRef} user={user} serverName={server.name} channel={channel} voiceJoined={activeVoiceChannelId === channel.id} onJoinVoice={() => registerVoice(channel.id)} onLocalVoiceActivity={(level, muted) => { localVoiceRef.current = { level, muted }; }} /> : <div className="empty-community"><h1>Crie um servidor</h1><p>Depois você poderá adicionar salas de texto e de voz.</p></div>}
         </section>
       </div>
       {dialog && <div className="retro-modal"><section><div className="window-title"><span>{dialog === "server" ? "Criar servidor" : `Criar sala de ${dialog === "text" ? "texto" : "voz"}`}</span><button onClick={() => setDialog(null)}>Fechar</button></div><form className="classic-dialog" onSubmit={dialog === "server" ? createServer : createChannel}>

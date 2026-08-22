@@ -15,7 +15,7 @@ test("renders the account gate", async () => {
   );
   const html = await response.text();
   assert.equal(response.status, 200);
-  assert.match(html, /Círculo Party/);
+  assert.match(html, /Concord/);
   assert.match(html, /Consultando o servidor/);
 });
 
@@ -37,4 +37,6 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   assert.match(workspace, /Salas de voz/);
   assert.match(room, /voice_activity/);
   assert.match(room, /remoteMicLevel/);
+  assert.match(workspace, /api\/voice\/presence/);
+  assert.match(workspace, /voice-tree-members/);
 });

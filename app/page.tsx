@@ -77,12 +77,12 @@ export default function Page() {
     setUser(null);
   }
 
-  if (loading) return <main className="account-page"><section className="account-card"><header>Círculo <em>Party</em></header><div className="account-body"><p>Consultando o servidor…</p></div></section></main>;
+  if (loading) return <main className="account-page"><section className="account-card"><header>Concord</header><div className="account-body"><p>Consultando o servidor…</p></div></section></main>;
 
   if (!user) return (
     <main className="account-page">
       <section className="account-card">
-        <header>Círculo <em>Party</em></header>
+        <header>Concord</header>
         <div className="account-body">
           {pending ? <><h1>Pedido enviado</h1><p>O administrador recebeu seu cadastro. Depois que ele aprovar, volte aqui e entre com seu e-mail e senha.</p><button className="account-primary" onClick={() => { setPending(false); setRegistering(false); }}>Voltar ao login</button></> : <>
             <h1>{registering ? "Pedir uma conta" : "Entrada de membros"}</h1>

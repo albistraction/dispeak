@@ -1,4 +1,4 @@
-# Círculo Party
+# Concord
 
 Sala privada para assistir a uma aba da Paramount+ com amigos. A aplicação tem frontend React/Vinext, API ASP.NET Core e PostgreSQL. Tela, áudio, chamada de voz e chat trafegam diretamente entre os dois navegadores por WebRTC; o backend cuida apenas das contas e aprovações.
 
@@ -10,7 +10,7 @@ Sala privada para assistir a uma aba da Paramount+ com amigos. A aplicação tem
 - histórico persistente e independente em cada sala;
 - medidor de atividade do microfone, silenciar e reativar;
 - modal de configuração da transmissão e botão para encerrá-la;
-- login próprio do Círculo; a senha da Paramount+ continua somente no site oficial;
+- login próprio do Concord; a senha da Paramount+ continua somente no site oficial;
 - primeira conta criada vira administradora automaticamente;
 - novos cadastros ficam pendentes até o administrador aprovar pelo painel ou pelo link recebido por e-mail;
 - senhas com PBKDF2-SHA256 e sessões em cookie `HttpOnly`;
@@ -61,7 +61,7 @@ Crie um projeto no Railway com um banco PostgreSQL e dois serviços ligados ao m
    - `FRONTEND_URL`: domínio público HTTPS do frontend, sem barra final;
    - `PUBLIC_API_URL`: domínio público HTTPS deste backend, sem barra final;
    - `RESEND_API_KEY`: chave da API Resend;
-   - `EMAIL_FROM`: remetente verificado, por exemplo `Círculo Party <contas@seudominio.com>`.
+   - `EMAIL_FROM`: remetente verificado, por exemplo `Concord <contas@seudominio.com>`.
 4. Gere um domínio público. A verificação de saúde usa `/health`.
 
 ### Serviço frontend
@@ -83,7 +83,7 @@ O valor de `NEXT_PUBLIC_API_URL` entra no bundle durante o build. Se o domínio 
 ## Limites importantes
 
 - DRM da Paramount+ pode gerar tela preta ou remover o áudio capturado. O projeto não contorna DRM.
-- O modal do Círculo configura qualidade e áudio, mas navegadores sempre exigem seu próprio seletor protegido para escolher a tela, janela ou aba.
+- O modal do Concord configura qualidade e áudio, mas navegadores sempre exigem seu próprio seletor protegido para escolher a tela, janela ou aba.
 - WebRTC criptografa o tráfego, mas os participantes podem descobrir o IP um do outro. “P2P” não significa anonimato.
 - Sem TURN, certas redes corporativas, CGNATs ou firewalls podem impedir a conexão.
 - O fluxo atual conecta um anfitrião e um amigo. Grupos maiores exigem sinalização e uma topologia mesh ou SFU.
