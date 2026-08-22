@@ -127,6 +127,63 @@ public sealed partial class AppDatabase
         return members;
     }
 
+    public async Task<IReadOnlyList<VoiceRtcPeer>> JoinVoiceRtcAsync(Guid channelId, Guid userId, Guid sessionId, CancellationToken ct)
+    {
+        var peers = new List<VoiceRtcPeer>();
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        await using (var cleanup = new NpgsqlCommand("DELETE FROM voice_rtc_sessions WHERE last_seen < now() - interval '20 seconds'; DELETE FROM voice_rtc_signals WHERE created_at < now() - interval '2 minutes'", connection, transaction))
+            await cleanup.ExecuteNonQueryAsync(ct);
+        await using (var list = new NpgsqlCommand("SELECT s.session_id,s.user_id,u.display_name FROM voice_rtc_sessions s JOIN users u ON u.id=s.user_id WHERE s.channel_id=@channel AND s.session_id<>@session", connection, transaction))
+        {
+            list.Parameters.AddWithValue("channel", channelId); list.Parameters.AddWithValue("session", sessionId);
+            await using var reader = await list.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct)) peers.Add(new VoiceRtcPeer(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2)));
+        }
+        await using (var insert = new NpgsqlCommand("INSERT INTO voice_rtc_sessions (session_id,channel_id,user_id) SELECT @session,c.id,@user FROM community_channels c WHERE c.id=@channel AND c.kind='voice' ON CONFLICT (session_id) DO UPDATE SET last_seen=now()", connection, transaction))
+        {
+            insert.Parameters.AddWithValue("session", sessionId); insert.Parameters.AddWithValue("channel", channelId); insert.Parameters.AddWithValue("user", userId);
+            if (await insert.ExecuteNonQueryAsync(ct) == 0) throw new InvalidOperationException("Sala de voz não encontrada.");
+        }
+        await transaction.CommitAsync(ct);
+        return peers;
+    }
+
+    public async Task HeartbeatVoiceRtcAsync(Guid sessionId, Guid userId, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("UPDATE voice_rtc_sessions SET last_seen=now() WHERE session_id=@session AND user_id=@user", connection);
+        command.Parameters.AddWithValue("session", sessionId); command.Parameters.AddWithValue("user", userId);
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task PostVoiceRtcSignalAsync(Guid channelId, Guid userId, VoiceRtcSignalRequest signal, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("INSERT INTO voice_rtc_signals (channel_id,sender_session_id,target_session_id,type,description) SELECT @channel,@sender,@target,@type,@description FROM voice_rtc_sessions sender, voice_rtc_sessions target WHERE sender.session_id=@sender AND sender.user_id=@user AND target.session_id=@target AND sender.channel_id=@channel AND target.channel_id=@channel", connection);
+        command.Parameters.AddWithValue("channel", channelId); command.Parameters.AddWithValue("sender", signal.SessionId); command.Parameters.AddWithValue("target", signal.TargetSessionId); command.Parameters.AddWithValue("type", signal.Type); command.Parameters.AddWithValue("description", signal.Description); command.Parameters.AddWithValue("user", userId);
+        if (await command.ExecuteNonQueryAsync(ct) == 0) throw new InvalidOperationException("Participante não está mais na sala.");
+    }
+
+    public async Task<IReadOnlyList<VoiceRtcSignal>> ListVoiceRtcSignalsAsync(Guid channelId, Guid userId, Guid sessionId, long after, CancellationToken ct)
+    {
+        var signals = new List<VoiceRtcSignal>();
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("SELECT sig.id,sig.sender_session_id,sig.type,sig.description FROM voice_rtc_signals sig JOIN voice_rtc_sessions target ON target.session_id=sig.target_session_id WHERE sig.channel_id=@channel AND sig.target_session_id=@session AND target.user_id=@user AND sig.id>@after ORDER BY sig.id", connection);
+        command.Parameters.AddWithValue("channel", channelId); command.Parameters.AddWithValue("session", sessionId); command.Parameters.AddWithValue("user", userId); command.Parameters.AddWithValue("after", after);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct)) signals.Add(new VoiceRtcSignal(reader.GetInt64(0), reader.GetGuid(1), reader.GetString(2), reader.GetString(3)));
+        return signals;
+    }
+
+    public async Task LeaveVoiceRtcAsync(Guid sessionId, Guid userId, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("DELETE FROM voice_rtc_sessions WHERE session_id=@session AND user_id=@user", connection);
+        command.Parameters.AddWithValue("session", sessionId); command.Parameters.AddWithValue("user", userId);
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
     private static async Task InsertChannelAsync(CommunityChannel channel, NpgsqlConnection connection, NpgsqlTransaction? transaction, CancellationToken ct)
     {
         await using var command = new NpgsqlCommand("INSERT INTO community_channels (id,server_id,name,kind,created_by,created_at) VALUES (@id,@server,@name,@kind,@user,@created)", connection, transaction);

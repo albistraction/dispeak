@@ -18,6 +18,8 @@ type WireMessage =
 type SignalMessage =
   | { type: "signal_ready" | "peer_ready" | "peer_left" | "room_full" }
   | { type: "offer" | "answer"; description: string };
+type VoiceRtcPeer = { sessionId: string; userId: string; displayName: string };
+type VoiceRtcSignal = { id: number; senderSessionId: string; type: "offer" | "answer"; description: string };
 
 export type RoomClientHandle = {
   prepareMicrophone(): Promise<boolean>;
@@ -79,6 +81,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const peerRef = useRef<RTCPeerConnection | null>(null);
   const channelRef = useRef<RTCDataChannel | null>(null);
   const signalSocketRef = useRef<WebSocket | null>(null);
+  const voiceMeshPeersRef = useRef(new Map<string, RTCPeerConnection>());
+  const voiceMeshAudiosRef = useRef(new Map<string, HTMLAudioElement>());
   const screenVideoSenderRef = useRef<RTCRtpSender | null>(null);
   const screenAudioSenderRef = useRef<RTCRtpSender | null>(null);
   const screenSharingRef = useRef(false);
@@ -155,27 +159,50 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   useEffect(() => {
     if (!voiceJoined || channel.kind !== "voice") return;
-    let cancelled = false;
-    let socket: WebSocket | null = null;
+    let active = true;
+    let after = 0;
+    let polling = false;
+    const sessionId = crypto.randomUUID();
+    const sendSignal = (targetSessionId: string, type: "offer" | "answer", description: RTCSessionDescriptionInit) =>
+      api(`/api/voice/${channel.id}/rtc/signals`, { method: "POST", body: JSON.stringify({ sessionId, targetSessionId, type, description: encodeDescription(description) }) });
+    const offerTo = async (targetSessionId: string) => {
+      const peer = createVoiceMeshPeer(targetSessionId);
+      const offer = await peer.createOffer(); await peer.setLocalDescription(offer); await waitForIce(peer);
+      await sendSignal(targetSessionId, "offer", peer.localDescription!);
+    };
+    const poll = async () => {
+      if (polling) return;
+      polling = true;
+      try {
+        const result = await api<{ signals: VoiceRtcSignal[] }>(`/api/voice/${channel.id}/rtc/signals?sessionId=${sessionId}&after=${after}`);
+        for (const signal of result.signals) {
+          after = Math.max(after, signal.id);
+          const peer = createVoiceMeshPeer(signal.senderSessionId);
+          if (signal.type === "offer") {
+            await peer.setRemoteDescription(decodeDescription(signal.description));
+            const answer = await peer.createAnswer(); await peer.setLocalDescription(answer); await waitForIce(peer);
+            await sendSignal(signal.senderSessionId, "answer", peer.localDescription!);
+          } else if (peer.signalingState === "have-local-offer") await peer.setRemoteDescription(decodeDescription(signal.description));
+        }
+      } catch { if (active) setPeerStatus("failed"); }
+      finally { polling = false; }
+    };
     void (async () => {
       try {
-        const result = await api<{ ticket: string }>(`/api/voice/${channel.id}/signal-ticket`, { method: "POST", body: "{}" });
-        if (cancelled) return;
-        const signalUrl = `${API_URL.replace(/^http/, "ws")}/ws/voice/${channel.id}?ticket=${encodeURIComponent(result.ticket)}`;
-        socket = new WebSocket(signalUrl);
-        signalSocketRef.current = socket;
-        socket.onopen = () => setPeerStatus("waiting");
-        socket.onmessage = (event) => { void handleSignalMessage(String(event.data)); };
-        socket.onerror = () => { setPeerStatus("failed"); setNotice("A sinalização automática de voz falhou."); };
-        socket.onclose = () => {
-          if (!peerRef.current || peerRef.current.connectionState !== "connected") setPeerStatus("offline");
-        };
-      } catch { setPeerStatus("failed"); setNotice("Não foi possível autenticar a conexão automática de voz."); }
+        const joined = await api<{ peers: VoiceRtcPeer[] }>(`/api/voice/${channel.id}/rtc/join`, { method: "POST", body: JSON.stringify({ sessionId }) });
+        if (!active) return;
+        setPeerStatus(joined.peers.length ? "connecting" : "waiting");
+        for (const peer of joined.peers) await offerTo(peer.sessionId);
+        await poll();
+      } catch { if (active) setPeerStatus("failed"); }
     })();
+    const pollInterval = window.setInterval(() => { if (active) void poll(); }, 500);
+    const heartbeat = window.setInterval(() => { if (active) void api(`/api/voice/${channel.id}/rtc/heartbeat`, { method: "POST", body: JSON.stringify({ sessionId }) }); }, 5000);
     return () => {
-      cancelled = true;
-      if (socket && signalSocketRef.current === socket) signalSocketRef.current = null;
-      socket?.close();
+      active = false; window.clearInterval(pollInterval); window.clearInterval(heartbeat);
+      void api(`/api/voice/${channel.id}/rtc?sessionId=${sessionId}`, { method: "DELETE" }).catch(() => undefined);
+      voiceMeshPeersRef.current.forEach((peer) => peer.close()); voiceMeshPeersRef.current.clear();
+      voiceMeshAudiosRef.current.forEach((audio) => { audio.pause(); audio.srcObject = null; }); voiceMeshAudiosRef.current.clear();
     };
   }, [voiceJoined, channel.id, channel.kind]);
 
@@ -199,6 +226,29 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       remoteAudioRef.current.muted = muted;
       if (!muted) void playRemoteAudio();
     }
+    voiceMeshAudiosRef.current.forEach((audio) => { audio.muted = muted; if (!muted) void audio.play(); });
+  }
+
+  function createVoiceMeshPeer(targetSessionId: string) {
+    const existing = voiceMeshPeersRef.current.get(targetSessionId);
+    if (existing) return existing;
+    const peer = new RTCPeerConnection(rtcConfig(lanOnly));
+    voiceMeshPeersRef.current.set(targetSessionId, peer);
+    micStreamRef.current?.getAudioTracks().forEach((track) => peer.addTrack(track, micStreamRef.current!));
+    peer.ontrack = (event) => {
+      const audio = voiceMeshAudiosRef.current.get(targetSessionId) ?? new Audio();
+      voiceMeshAudiosRef.current.set(targetSessionId, audio);
+      audio.autoplay = true; audio.muted = outputMutedRef.current;
+      audio.srcObject = event.streams[0] ?? new MediaStream([event.track]);
+      if (!audio.muted) void audio.play().catch(() => setAudioPlaybackBlocked(true));
+    };
+    peer.onconnectionstatechange = () => {
+      const states = [...voiceMeshPeersRef.current.values()].map((item) => item.connectionState);
+      if (states.includes("connected")) setPeerStatus("connected");
+      else if (states.includes("connecting")) setPeerStatus("connecting");
+      else if (states.includes("failed")) setPeerStatus("failed");
+    };
+    return peer;
   }
 
   async function playRemoteAudio() {
@@ -356,6 +406,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const newTrack = stream.getAudioTracks()[0];
       const sender = peerRef.current?.getSenders().find((item) => item.track?.id === previousTrack?.id);
       if (sender && newTrack) await sender.replaceTrack(newTrack);
+      for (const peer of voiceMeshPeersRef.current.values()) {
+        const voiceSender = peer.getSenders().find((item) => item.track?.kind === "audio");
+        if (voiceSender && newTrack) await voiceSender.replaceTrack(newTrack);
+      }
       previousStream?.getTracks().forEach((track) => track.stop());
       if (meterFrameRef.current) cancelAnimationFrame(meterFrameRef.current);
       void audioContextRef.current?.close();
