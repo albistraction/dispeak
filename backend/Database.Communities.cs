@@ -1,0 +1,101 @@
+using Npgsql;
+
+namespace Circulo.Api;
+
+public sealed partial class AppDatabase
+{
+    public async Task<IReadOnlyList<CommunityServer>> ListServersAsync(CancellationToken ct)
+    {
+        var servers = new List<CommunityServer>();
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var serverCommand = new NpgsqlCommand("SELECT id, name, owner_id, created_at FROM community_servers ORDER BY created_at", connection);
+        await using var reader = await serverCommand.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            servers.Add(new CommunityServer(reader.GetGuid(0), reader.GetString(1), reader.GetGuid(2), reader.GetFieldValue<DateTimeOffset>(3), []));
+        await reader.CloseAsync();
+
+        if (servers.Count == 0) return servers;
+        var channels = new Dictionary<Guid, List<CommunityChannel>>();
+        await using var channelCommand = new NpgsqlCommand("SELECT id, server_id, name, kind, created_by, created_at FROM community_channels ORDER BY created_at", connection);
+        await using var channelReader = await channelCommand.ExecuteReaderAsync(ct);
+        while (await channelReader.ReadAsync(ct))
+        {
+            var channel = ReadChannel(channelReader);
+            if (!channels.TryGetValue(channel.ServerId, out var list)) channels[channel.ServerId] = list = [];
+            list.Add(channel);
+        }
+        return servers.Select(server => server with { Channels = channels.GetValueOrDefault(server.Id, []) }).ToList();
+    }
+
+    public async Task<CommunityServer> CreateServerAsync(string name, Guid ownerId, CancellationToken ct)
+    {
+        var serverId = Guid.NewGuid();
+        var createdAt = DateTimeOffset.UtcNow;
+        var text = new CommunityChannel(Guid.NewGuid(), serverId, "geral", "text", ownerId, createdAt);
+        var voice = new CommunityChannel(Guid.NewGuid(), serverId, "sala principal", "voice", ownerId, createdAt);
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        await using (var command = new NpgsqlCommand("INSERT INTO community_servers (id, name, owner_id, created_at) VALUES (@id,@name,@owner,@created)", connection, transaction))
+        {
+            command.Parameters.AddWithValue("id", serverId); command.Parameters.AddWithValue("name", name);
+            command.Parameters.AddWithValue("owner", ownerId); command.Parameters.AddWithValue("created", createdAt);
+            await command.ExecuteNonQueryAsync(ct);
+        }
+        foreach (var channel in new[] { text, voice }) await InsertChannelAsync(channel, connection, transaction, ct);
+        await transaction.CommitAsync(ct);
+        return new CommunityServer(serverId, name, ownerId, createdAt, [text, voice]);
+    }
+
+    public async Task<CommunityChannel?> CreateChannelAsync(Guid serverId, string name, string kind, Guid userId, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var exists = new NpgsqlCommand("SELECT EXISTS(SELECT 1 FROM community_servers WHERE id=@id)", connection);
+        exists.Parameters.AddWithValue("id", serverId);
+        if (!((bool?)await exists.ExecuteScalarAsync(ct) ?? false)) return null;
+        var channel = new CommunityChannel(Guid.NewGuid(), serverId, name, kind, userId, DateTimeOffset.UtcNow);
+        await InsertChannelAsync(channel, connection, null, ct);
+        return channel;
+    }
+
+    public async Task<IReadOnlyList<ChannelMessage>> ListMessagesAsync(Guid channelId, CancellationToken ct)
+    {
+        var messages = new List<ChannelMessage>();
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("""
+            SELECT m.id, m.channel_id, m.user_id, u.display_name, m.body, m.created_at
+            FROM channel_messages m JOIN users u ON u.id=m.user_id
+            WHERE m.channel_id=@channel ORDER BY m.created_at DESC LIMIT 100
+            """, connection);
+        command.Parameters.AddWithValue("channel", channelId);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct)) messages.Add(ReadMessage(reader));
+        messages.Reverse();
+        return messages;
+    }
+
+    public async Task<ChannelMessage?> CreateMessageAsync(Guid channelId, Guid userId, string body, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("""
+            INSERT INTO channel_messages (id, channel_id, user_id, body)
+            SELECT @id, c.id, @user, @body FROM community_channels c WHERE c.id=@channel
+            RETURNING id, channel_id, user_id, (SELECT display_name FROM users WHERE id=@user), body, created_at
+            """, connection);
+        command.Parameters.AddWithValue("id", Guid.NewGuid()); command.Parameters.AddWithValue("channel", channelId);
+        command.Parameters.AddWithValue("user", userId); command.Parameters.AddWithValue("body", body);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? ReadMessage(reader) : null;
+    }
+
+    private static async Task InsertChannelAsync(CommunityChannel channel, NpgsqlConnection connection, NpgsqlTransaction? transaction, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand("INSERT INTO community_channels (id,server_id,name,kind,created_by,created_at) VALUES (@id,@server,@name,@kind,@user,@created)", connection, transaction);
+        command.Parameters.AddWithValue("id", channel.Id); command.Parameters.AddWithValue("server", channel.ServerId);
+        command.Parameters.AddWithValue("name", channel.Name); command.Parameters.AddWithValue("kind", channel.Kind);
+        command.Parameters.AddWithValue("user", channel.CreatedBy); command.Parameters.AddWithValue("created", channel.CreatedAt);
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    private static CommunityChannel ReadChannel(NpgsqlDataReader reader) => new(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetString(3), reader.GetGuid(4), reader.GetFieldValue<DateTimeOffset>(5));
+    private static ChannelMessage ReadMessage(NpgsqlDataReader reader) => new(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetString(3), reader.GetString(4), reader.GetFieldValue<DateTimeOffset>(5));
+}

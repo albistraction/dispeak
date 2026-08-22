@@ -22,10 +22,15 @@ test("renders the account gate", async () => {
 test("keeps Paramount credentials outside the app and enables screen audio", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const account = await readFile(new URL("app/page.tsx", root), "utf8");
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
   assert.match(room, /paramountplus\.com\/br/);
   assert.match(room, /getDisplayMedia/);
   assert.match(room, /audio: shareAudio/);
   assert.match(room, /frameRate: \{ ideal: 30, max: 30 \}/);
   assert.match(account, /api\/auth\/register/);
   assert.match(account, /api\/admin\/approve/);
+  assert.match(room, /Parar transmissão/);
+  assert.match(room, /mic-meter/);
+  assert.match(workspace, /api\/servers/);
+  assert.match(workspace, /Criar sala/);
 });

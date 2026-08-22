@@ -104,6 +104,55 @@ app.MapGet("/api/admin/approve-token", async (string token, AppDatabase db, Canc
     return Results.Content($"<!doctype html><html lang=\"pt-BR\"><meta charset=\"utf-8\"><title>{title}</title><body style=\"font-family:Arial;background:#d7d2c5;padding:40px\"><main style=\"max-width:520px;margin:auto;background:#fff;padding:24px;border:1px solid #777\"><h1>{title}</h1><p>{body}</p></main></body></html>", "text/html");
 });
 
+app.MapGet("/api/servers", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();
+    return Results.Ok(new { servers = await db.ListServersAsync(ct) });
+});
+
+app.MapPost("/api/servers", async (CreateServerRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    var name = input.Name?.Trim() ?? "";
+    if (name.Length is < 2 or > 60) return Results.BadRequest(new { message = "O nome do servidor deve ter entre 2 e 60 caracteres." });
+    return Results.Created("/api/servers", new { server = await db.CreateServerAsync(name, user.Id, ct) });
+});
+
+app.MapPost("/api/servers/{serverId:guid}/channels", async (Guid serverId, CreateChannelRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    var name = input.Name?.Trim().ToLowerInvariant() ?? "";
+    var kind = input.Kind?.Trim().ToLowerInvariant() ?? "";
+    if (name.Length is < 2 or > 60 || (kind != "text" && kind != "voice")) return Results.BadRequest(new { message = "Dados da sala inválidos." });
+    try
+    {
+        var channel = await db.CreateChannelAsync(serverId, name, kind, user.Id, ct);
+        return channel is null ? Results.NotFound() : Results.Created($"/api/channels/{channel.Id}", new { channel });
+    }
+    catch (Npgsql.PostgresException error) when (error.SqlState == Npgsql.PostgresErrorCodes.UniqueViolation)
+    {
+        return Results.Conflict(new { message = "Já existe uma sala com esse nome." });
+    }
+});
+
+app.MapGet("/api/channels/{channelId:guid}/messages", async (Guid channelId, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();
+    return Results.Ok(new { messages = await db.ListMessagesAsync(channelId, ct) });
+});
+
+app.MapPost("/api/channels/{channelId:guid}/messages", async (Guid channelId, PostMessageRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    var body = input.Body?.Trim() ?? "";
+    if (body.Length is < 1 or > 1000) return Results.BadRequest(new { message = "A mensagem deve ter entre 1 e 1000 caracteres." });
+    var message = await db.CreateMessageAsync(channelId, user.Id, body, ct);
+    return message is null ? Results.NotFound() : Results.Created($"/api/channels/{channelId}/messages/{message.Id}", new { message });
+});
+
 app.Run();
 
 static async Task<AppUser?> CurrentUser(HttpContext context, AppDatabase db, CancellationToken ct) =>

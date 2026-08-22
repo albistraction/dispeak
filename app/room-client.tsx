@@ -1,10 +1,12 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
+import { api } from "./api-client";
+import type { User } from "./workspace-client";
 
-type ChatMessage = { id: string; mine: boolean; name: string; text: string; time: string };
+type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
+type ChatMessage = { id: string; channelId: string; userId: string; displayName: string; body: string; createdAt: string };
 type WireMessage =
-  | { type: "chat"; id: string; text: string; time: string }
   | { type: "vote_request"; id: string }
   | { type: "vote"; id: string; choice: "yes" | "no" };
 
@@ -41,24 +43,25 @@ function waitForIce(peer: RTCPeerConnection) {
   });
 }
 
-function now() {
-  return new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-}
-
-export default function RoomClient() {
+export default function RoomClient({ user, serverName, channel }: { user: User; serverName: string; channel: Channel }) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const remoteAudioRef = useRef<HTMLAudioElement>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
   const peerRef = useRef<RTCPeerConnection | null>(null);
   const channelRef = useRef<RTCDataChannel | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const meterFrameRef = useRef<number | null>(null);
 
   const [roomCode, setRoomCode] = useState("-------");
   const [paramountOpen, setParamountOpen] = useState(false);
   const [shareAudio, setShareAudio] = useState(true);
+  const [shareModal, setShareModal] = useState(false);
   const [screenSharing, setScreenSharing] = useState(false);
+  const [receivingScreen, setReceivingScreen] = useState(false);
   const [micOn, setMicOn] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
   const [lanOnly, setLanOnly] = useState(false);
   const [peerStatus, setPeerStatus] = useState<"offline" | "waiting" | "connecting" | "connected" | "failed">("offline");
   const [pendingOffer, setPendingOffer] = useState<string | null>(null);
@@ -71,15 +74,29 @@ export default function RoomClient() {
   const [vote, setVote] = useState<{ id: string; yes: number; no: number; choice: "yes" | "no" | null } | null>(null);
 
   useEffect(() => {
-    const existing = sessionStorage.getItem("circulo-room");
-    const generated = existing ?? crypto.randomUUID().slice(0, 7).toUpperCase();
-    sessionStorage.setItem("circulo-room", generated);
+    const storageKey = `circulo-room-${channel.id}`;
+    const existing = sessionStorage.getItem(storageKey);
+    const generated = existing ?? channel.id.slice(0, 7).toUpperCase();
+    sessionStorage.setItem(storageKey, generated);
     setRoomCode(generated);
     setParamountOpen(localStorage.getItem("circulo-paramount-open") === "1");
     const params = new URLSearchParams(window.location.hash.slice(1));
     const offer = params.get("join");
     if (offer) setPendingOffer(offer);
-  }, []);
+  }, [channel.id]);
+
+  useEffect(() => {
+    let active = true;
+    const loadMessages = async () => {
+      try {
+        const result = await api<{ messages: ChatMessage[] }>(`/api/channels/${channel.id}/messages`);
+        if (active) setMessages(result.messages);
+      } catch { /* a conexão pode estar iniciando */ }
+    };
+    void loadMessages();
+    const interval = window.setInterval(loadMessages, 3000);
+    return () => { active = false; window.clearInterval(interval); };
+  }, [channel.id]);
 
   useEffect(() => {
     if (!notice) return;
@@ -91,18 +108,18 @@ export default function RoomClient() {
     screenStreamRef.current?.getTracks().forEach((track) => track.stop());
     micStreamRef.current?.getTracks().forEach((track) => track.stop());
     peerRef.current?.close();
+    remoteStreamRef.current?.getTracks().forEach((track) => track.stop());
+    if (meterFrameRef.current) cancelAnimationFrame(meterFrameRef.current);
+    void audioContextRef.current?.close();
   }, []);
 
   function addSystemMessage(text: string) {
-    setMessages((current) => [...current, { id: crypto.randomUUID(), mine: false, name: "sistema", text, time: now() }]);
+    setNotice(text);
   }
 
   function handleWireMessage(raw: string) {
     try {
       const data = JSON.parse(raw) as WireMessage;
-      if (data.type === "chat") {
-        setMessages((current) => [...current, { id: data.id, mine: false, name: "amigo", text: data.text, time: data.time }]);
-      }
       if (data.type === "vote_request") setVote({ id: data.id, yes: 1, no: 0, choice: null });
       if (data.type === "vote") {
         setVote((current) => {
@@ -131,9 +148,16 @@ export default function RoomClient() {
     const peer = new RTCPeerConnection(rtcConfig(lanOnly));
     peerRef.current = peer;
     peer.ontrack = (event) => {
-      if (remoteAudioRef.current) {
-        remoteAudioRef.current.srcObject = event.streams[0] ?? new MediaStream([event.track]);
-        remoteAudioRef.current.play().catch(() => setNotice("Clique em qualquer botão para liberar o áudio remoto."));
+      const remote = remoteStreamRef.current ?? new MediaStream();
+      remoteStreamRef.current = remote;
+      if (!remote.getTracks().some((track) => track.id === event.track.id)) remote.addTrack(event.track);
+      if (videoRef.current) {
+        videoRef.current.srcObject = remote;
+        videoRef.current.play().catch(() => setNotice("Clique em qualquer botão para liberar o áudio remoto."));
+      }
+      if (event.track.kind === "video") {
+        setReceivingScreen(true);
+        event.track.addEventListener("ended", () => setReceivingScreen(false));
       }
     };
     peer.ondatachannel = (event) => bindChannel(event.channel);
@@ -151,6 +175,19 @@ export default function RoomClient() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
       micStreamRef.current = stream;
+      const audioContext = new AudioContext();
+      const source = audioContext.createMediaStreamSource(stream);
+      const analyser = audioContext.createAnalyser();
+      analyser.fftSize = 256;
+      source.connect(analyser);
+      audioContextRef.current = audioContext;
+      const samples = new Uint8Array(analyser.frequencyBinCount);
+      const updateMeter = () => {
+        analyser.getByteFrequencyData(samples);
+        setMicLevel(Math.min(100, Math.round(samples.reduce((sum, value) => sum + value, 0) / samples.length * 1.65)));
+        meterFrameRef.current = requestAnimationFrame(updateMeter);
+      };
+      updateMeter();
       setMicOn(true);
       setMicMuted(false);
       setNotice("Microfone ligado. O áudio só será enviado quando o P2P conectar.");
@@ -174,9 +211,18 @@ export default function RoomClient() {
       screenStreamRef.current = stream;
       if (videoRef.current) { videoRef.current.srcObject = stream; await videoRef.current.play(); }
       setScreenSharing(true);
+      setShareModal(false);
       stream.getVideoTracks()[0]?.addEventListener("ended", () => { setScreenSharing(false); screenStreamRef.current = null; });
       setNotice(`Tela ativa em até 1080p/30 fps ${shareAudio ? "com áudio da aba" : "sem áudio"}.`);
     } catch { setNotice("Compartilhamento cancelado."); }
+  }
+
+  function stopSharing() {
+    screenStreamRef.current?.getTracks().forEach((track) => track.stop());
+    screenStreamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setScreenSharing(false);
+    setNotice("Transmissão encerrada.");
   }
 
   function openParamount() {
@@ -199,7 +245,7 @@ export default function RoomClient() {
       await peer.setLocalDescription(offer);
       await waitForIce(peer);
       const encoded = encodeDescription(peer.localDescription!);
-      const link = `${window.location.origin}${window.location.pathname}#join=${encoded}`;
+      const link = `${window.location.origin}${window.location.pathname}#channel=${channel.id}&join=${encoded}`;
       setInviteLink(link);
       setPeerStatus("waiting");
       await copyText(link, "Convite P2P copiado. Envie para seu amigo.");
@@ -231,15 +277,15 @@ export default function RoomClient() {
     } catch { setNotice("Código de resposta inválido."); }
   }
 
-  function sendMessage(event: FormEvent) {
+  async function sendMessage(event: FormEvent) {
     event.preventDefault();
     const text = message.trim();
     if (!text) return;
-    const item = { id: crypto.randomUUID(), mine: true, name: "você", text, time: now() };
-    setMessages((current) => [...current, item]);
-    if (channelRef.current?.readyState === "open") channelRef.current.send(JSON.stringify({ type: "chat", id: item.id, text, time: item.time } satisfies WireMessage));
-    else setNotice("Mensagem salva só neste aparelho: conecte o P2P para enviar.");
-    setMessage("");
+    try {
+      const result = await api<{ message: ChatMessage }>(`/api/channels/${channel.id}/messages`, { method: "POST", body: JSON.stringify({ body: text }) });
+      setMessages((current) => [...current.filter((item) => item.id !== result.message.id), result.message]);
+      setMessage("");
+    } catch { setNotice("Não foi possível enviar a mensagem ao servidor."); }
   }
 
   function requestVote() {
@@ -260,10 +306,9 @@ export default function RoomClient() {
 
   return (
     <main className="retro-shell">
-      <audio ref={remoteAudioRef} autoPlay />
       <header className="retro-header">
         <a className="retro-brand" href="#top">Círculo <small>Party</small></a>
-        <div className="protocol-line"><span className="green-dot" /> Sala privada: <b>{roomCode}</b> &nbsp;|&nbsp; WebRTC</div>
+        <div className="protocol-line"><span className="green-dot" /> {serverName} / <b>{channel.name}</b> &nbsp;|&nbsp; {roomCode}</div>
         <button className="plain-button" onClick={() => copyText(window.location.href.split("#")[0], "Link-base copiado.")}>Copiar endereço</button>
       </header>
 
@@ -271,17 +316,17 @@ export default function RoomClient() {
 
       <section className="retro-grid" id="top">
         <div className="main-terminal">
-          <div className="window-title"><span>Transmissão da sala</span><span>{screenSharing ? "● AO VIVO" : "○ DESLIGADA"}</span></div>
+        <div className="window-title"><span>Transmissão da sala</span><span>{screenSharing || receivingScreen ? "● AO VIVO" : "○ DESLIGADA"}</span></div>
           <div className="retro-player">
-            <video ref={videoRef} autoPlay playsInline className={screenSharing ? "retro-video active" : "retro-video"} />
-            {!screenSharing && <div className="ascii-empty"><span className="old-camera">▶</span><h1>Nenhuma transmissão iniciada</h1><p>Faça login, compartilhe a aba e envie o convite ao seu amigo.</p></div>}
+            <video ref={videoRef} autoPlay playsInline className={screenSharing || receivingScreen ? "retro-video active" : "retro-video"} />
+            {!screenSharing && !receivingScreen && <div className="ascii-empty"><span className="old-camera">▶</span><h1>Nenhuma transmissão iniciada</h1><p>Faça login, compartilhe a aba e envie o convite ao seu amigo.</p></div>}
             <div className="stream-spec">Qualidade máxima: 1920×1080 • 30 fps • áudio {shareAudio ? "ligado" : "desligado"}</div>
           </div>
 
           <div className="control-table">
             <div className="control-step"><b>1.</b><div><strong>Paramount+</strong><small>O login acontece no site oficial. Nenhuma senha é armazenada aqui.</small></div><button onClick={openParamount}>{paramountOpen ? "Abrir novamente" : "Fazer login"}</button></div>
-            <div className="control-step"><b>2.</b><div><strong>Compartilhar vídeo</strong><label><input type="checkbox" checked={shareAudio} onChange={(event) => setShareAudio(event.target.checked)} /> Incluir áudio da aba</label></div><button onClick={shareScreen}>{screenSharing ? "Trocar tela" : "Transmitir"}</button></div>
-            <div className="control-step"><b>3.</b><div><strong>Chamada de voz</strong><small>{micOn ? (micMuted ? "Microfone silenciado" : "Microfone pronto") : "Cancelamento de eco e redução de ruído"}</small></div>{!micOn ? <button onClick={enableMic}>Ligar microfone</button> : <button onClick={toggleMute}>{micMuted ? "Reativar" : "Silenciar"}</button>}</div>
+            <div className="control-step"><b>2.</b><div><strong>Compartilhar vídeo</strong><small>Configuração própria antes do seletor protegido do navegador.</small></div><button className={screenSharing ? "stop-button" : ""} onClick={screenSharing ? stopSharing : () => setShareModal(true)}>{screenSharing ? "Parar transmissão" : "Transmitir"}</button></div>
+            <div className="control-step"><b>3.</b><div><strong>Chamada de voz</strong><small>{micOn ? (micMuted ? "Microfone silenciado" : "Microfone ativo") : "Cancelamento de eco e redução de ruído"}</small>{micOn && <div className="mic-meter" aria-label={`Atividade do microfone: ${micLevel}%`}><span style={{ width: `${micMuted ? 0 : micLevel}%` }} /></div>}</div>{!micOn ? <button onClick={enableMic}>Ligar microfone</button> : <button onClick={toggleMute}>{micMuted ? "Reativar" : "Silenciar"}</button>}</div>
           </div>
 
           <div className="privacy-panel">
@@ -299,13 +344,14 @@ export default function RoomClient() {
         <aside className="chat-terminal">
           <div className="window-title"><span>Conversa da sala</span><span>{connected ? "CONECTADA" : "SOMENTE LOCAL"}</span></div>
           <div className="peer-list"><div><span className="peer-avatar">EU</span><p><strong>você</strong><small>{micOn ? (micMuted ? "mic mudo" : "voz pronta") : "sem microfone"}</small></p><i /></div>{connected && <div><span className="peer-avatar remote">P2</span><p><strong>amigo</strong><small>voz conectada</small></p><i /></div>}</div>
-          <div className="chat-log">{messages.length === 0 ? <div className="empty-chat">Nenhuma mensagem.<br />O histórico não é salvo no servidor.</div> : messages.map((item) => <article key={item.id} className={item.mine ? "mine" : "theirs"}><header>{item.name} <time>{item.time}</time></header><p>{item.text}</p></article>)}</div>
-          <form className="retro-chat-form" onSubmit={sendMessage}><label htmlFor="chat-input">mensagem:</label><div><span>&gt;</span><input id="chat-input" value={message} onChange={(event) => setMessage(event.target.value)} placeholder={connected ? "digite para seu amigo" : "conecte o p2p para enviar"} maxLength={500} /><button>ENVIAR</button></div></form>
-          <footer><span>Sem cookies de rastreamento</span><span>Sem histórico no servidor</span><span>Canal criptografado</span></footer>
+          <div className="chat-log">{messages.length === 0 ? <div className="empty-chat">Nenhuma mensagem em #{channel.name}.<br />Comece a conversa desta sala.</div> : messages.map((item) => <article key={item.id} className={item.userId === user.id ? "mine" : "theirs"}><header>{item.displayName} <time>{new Date(item.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time></header><p>{item.body}</p></article>)}</div>
+          <form className="retro-chat-form" onSubmit={sendMessage}><label htmlFor="chat-input">mensagem em #{channel.name}:</label><div><span>&gt;</span><input id="chat-input" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="digite uma mensagem" maxLength={1000} /><button>ENVIAR</button></div></form>
+          <footer><span>Sem rastreadores</span><span>Histórico desta sala</span><span>Voz P2P criptografada</span></footer>
         </aside>
       </section>
 
       {vote && <div className="retro-modal"><section><div className="window-title"><span>Votação para pausar</span><button onClick={() => setVote(null)}>Fechar</button></div><div className="modal-body"><span className="pause-symbol">Ⅱ</span><h2>Pausar o vídeo?</h2><p>Para duas pessoas, os dois votos precisam aprovar.</p><div className="vote-meter"><span style={{ width: `${vote.yes * 50}%` }} /></div><small>Sim: {vote.yes} &nbsp;|&nbsp; Não: {vote.no}</small><div><button onClick={() => castVote("yes")} disabled={Boolean(vote.choice)}>Sim, pausar</button><button onClick={() => castVote("no")} disabled={Boolean(vote.choice)}>Não</button></div></div></section></div>}
+      {shareModal && <div className="retro-modal"><section className="share-dialog"><div className="window-title"><span>Transmitir para {channel.name}</span><button onClick={() => setShareModal(false)}>Fechar</button></div><div className="modal-body"><span className="old-camera">▶</span><h2>Configurar transmissão</h2><p>Depois de confirmar, o navegador abrirá a seleção protegida de tela, janela ou aba.</p><div className="share-options"><label><span>Qualidade</span><select defaultValue="1080"><option value="1080">Full HD — 1080p</option></select></label><label><span>Quadros</span><select defaultValue="30"><option value="30">30 fps</option></select></label><label className="audio-option"><input type="checkbox" checked={shareAudio} onChange={(event) => setShareAudio(event.target.checked)} /> Compartilhar também o áudio da aba</label></div><button className="account-primary" onClick={shareScreen}>Abrir seletor de tela</button></div></section></div>}
       {notice && <div className="retro-toast">{notice}</div>}
     </main>
   );

@@ -6,6 +6,10 @@ Sala privada para assistir a uma aba da Paramount+ com amigos. A aplicação tem
 
 - captura de tela em até 1920×1080, 30 fps e áudio opcional da aba;
 - chamada de voz, chat P2P e votação para pausar;
+- servidores e salas de texto ou voz criados pelos próprios usuários;
+- histórico persistente e independente em cada sala;
+- medidor de atividade do microfone, silenciar e reativar;
+- modal de configuração da transmissão e botão para encerrá-la;
 - login próprio do Círculo; a senha da Paramount+ continua somente no site oficial;
 - primeira conta criada vira administradora automaticamente;
 - novos cadastros ficam pendentes até o administrador aprovar pelo painel ou pelo link recebido por e-mail;
@@ -19,6 +23,15 @@ docker compose up --build
 ```
 
 Abra `http://localhost:3000`. No ambiente local o envio de e-mail fica desativado se `RESEND_API_KEY` não estiver configurado; o administrador ainda pode aprovar pelo painel.
+
+No WSL, entre na pasta montada antes de iniciar:
+
+```bash
+cd /mnt/c/Users/lucas/Documents/ChatGPT/finneCall
+docker compose up --build
+```
+
+Para ativar os e-mails no Compose, exporte `RESEND_API_KEY` e `EMAIL_FROM` no mesmo terminal antes de subir os serviços.
 
 ## Rodar sem Docker
 
@@ -70,6 +83,7 @@ O valor de `NEXT_PUBLIC_API_URL` entra no bundle durante o build. Se o domínio 
 ## Limites importantes
 
 - DRM da Paramount+ pode gerar tela preta ou remover o áudio capturado. O projeto não contorna DRM.
+- O modal do Círculo configura qualidade e áudio, mas navegadores sempre exigem seu próprio seletor protegido para escolher a tela, janela ou aba.
 - WebRTC criptografa o tráfego, mas os participantes podem descobrir o IP um do outro. “P2P” não significa anonimato.
 - Sem TURN, certas redes corporativas, CGNATs ou firewalls podem impedir a conexão.
 - O fluxo atual conecta um anfitrião e um amigo. Grupos maiores exigem sinalização e uma topologia mesh ou SFU.

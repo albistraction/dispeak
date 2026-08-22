@@ -21,3 +21,10 @@ public sealed record StoredUser(
 );
 
 public sealed record RegistrationResult(AppUser User, string? ApprovalToken, bool Created);
+
+public sealed record CreateServerRequest(string Name);
+public sealed record CreateChannelRequest(string Name, string Kind);
+public sealed record PostMessageRequest(string Body);
+public sealed record CommunityChannel(Guid Id, Guid ServerId, string Name, string Kind, Guid CreatedBy, DateTimeOffset CreatedAt);
+public sealed record CommunityServer(Guid Id, string Name, Guid OwnerId, DateTimeOffset CreatedAt, IReadOnlyList<CommunityChannel> Channels);
+public sealed record ChannelMessage(Guid Id, Guid ChannelId, Guid UserId, string DisplayName, string Body, DateTimeOffset CreatedAt);

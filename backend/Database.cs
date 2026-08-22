@@ -3,7 +3,7 @@ using Npgsql;
 
 namespace Circulo.Api;
 
-public sealed class AppDatabase : IAsyncDisposable
+public sealed partial class AppDatabase : IAsyncDisposable
 {
     private readonly NpgsqlDataSource _dataSource;
 
@@ -53,6 +53,37 @@ public sealed class AppDatabase : IAsyncDisposable
             "CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id)",
             "CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at)",
             "CREATE INDEX IF NOT EXISTS idx_approval_tokens_user_id ON approval_tokens(user_id)"
+            ,
+            """
+            CREATE TABLE IF NOT EXISTS community_servers (
+                id uuid PRIMARY KEY,
+                name varchar(60) NOT NULL,
+                owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                created_at timestamptz NOT NULL DEFAULT now()
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS community_channels (
+                id uuid PRIMARY KEY,
+                server_id uuid NOT NULL REFERENCES community_servers(id) ON DELETE CASCADE,
+                name varchar(60) NOT NULL,
+                kind varchar(10) NOT NULL CHECK (kind IN ('text','voice')),
+                created_by uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                created_at timestamptz NOT NULL DEFAULT now(),
+                UNIQUE(server_id, name, kind)
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS channel_messages (
+                id uuid PRIMARY KEY,
+                channel_id uuid NOT NULL REFERENCES community_channels(id) ON DELETE CASCADE,
+                user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                body varchar(1000) NOT NULL,
+                created_at timestamptz NOT NULL DEFAULT now()
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_channels_server ON community_channels(server_id, created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_messages_channel ON channel_messages(channel_id, created_at DESC)"
         };
         foreach (var sql in statements)
         {

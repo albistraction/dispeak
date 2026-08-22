@@ -7,6 +7,11 @@ services:
       POSTGRES_PASSWORD: desenvolvimento-local
     volumes:
       - circulo_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U circulo -d circulo"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
     ports:
       - "5432:5432"
 
@@ -16,8 +21,11 @@ services:
       DATABASE_URL: Host=postgres;Port=5432;Database=circulo;Username=circulo;Password=desenvolvimento-local
       FRONTEND_URL: http://localhost:3000
       PUBLIC_API_URL: http://localhost:8080
+      RESEND_API_KEY: "${RESEND_API_KEY:-}"
+      EMAIL_FROM: "${EMAIL_FROM:-}"
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
     ports:
       - "8080:8080"
 
