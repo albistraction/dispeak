@@ -1,4 +1,4 @@
-# Concord
+# Concord Chat
 
 Sala privada para assistir a uma aba da Paramount+ com amigos. A aplicação tem frontend React/Vinext, API ASP.NET Core e PostgreSQL. Tela, áudio, chamada de voz e chat trafegam diretamente entre os dois navegadores por WebRTC; o backend cuida apenas das contas e aprovações.
 
@@ -27,7 +27,7 @@ Abra `http://localhost:3000`. No ambiente local o envio de e-mail fica desativad
 No WSL, entre na pasta montada antes de iniciar:
 
 ```bash
-cd /mnt/c/Users/lucas/Documents/ChatGPT/finneCall
+cd /caminho/onde/voce/clonou/concord-chat
 docker compose up --build
 ```
 
