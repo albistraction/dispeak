@@ -344,6 +344,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   async function shareScreen() {
     if (!voiceJoined || channel.kind !== "voice") { setNotice("Entre nesta sala de voz antes de transmitir."); return; }
+    if (channelRef.current?.readyState !== "open") { setShareModal(false); setNotice("Conclua Conectar amigo antes de iniciar a transmissão."); return; }
     try {
       const stream = await navigator.mediaDevices.getDisplayMedia({
         video: { width: { ideal: 1920, max: 1920 }, height: { ideal: 1080, max: 1080 }, frameRate: { ideal: 30, max: 30 } },
@@ -465,7 +466,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       <header className="retro-header chat-toolbar">
         <a className="retro-brand" href="#top">Concord</a>
         <div className="protocol-line"><span className="green-dot" /> {serverName} / <b>{channel.name}</b></div>
-        <div className="chat-toolbar-actions"><button disabled={channel.kind !== "voice" || !voiceJoined} className={screenSharing ? "stop-button" : ""} onClick={screenSharing ? () => void stopSharing() : () => setShareModal(true)}>{screenSharing ? "Parar transmissão" : "Transmitir tela"}</button><button disabled={channel.kind !== "voice" || !voiceJoined} onClick={() => setPairingModal(true)}>Conectar amigo</button>{playbackPaused ? <button disabled={!connected} onClick={() => void applyPlaybackState(false)}>Retomar vídeo</button> : <button disabled={!connected || (!screenSharing && !receivingScreen)} onClick={requestVote}>Votar pausa</button>}</div>
+        <div className="chat-toolbar-actions"><button disabled={channel.kind !== "voice" || !voiceJoined || (!connected && !screenSharing)} title={!connected ? "Conecte um amigo por P2P antes de transmitir" : undefined} className={screenSharing ? "stop-button" : ""} onClick={screenSharing ? () => void stopSharing() : () => setShareModal(true)}>{screenSharing ? "Parar transmissão" : "Transmitir tela"}</button><button disabled={channel.kind !== "voice" || !voiceJoined} onClick={() => setPairingModal(true)}>Conectar amigo</button>{playbackPaused ? <button disabled={!connected} onClick={() => void applyPlaybackState(false)}>Retomar vídeo</button> : <button disabled={!connected || (!screenSharing && !receivingScreen)} onClick={requestVote}>Votar pausa</button>}</div>
       </header>
       <section className="chat-first-content" id="top">
         <section className="broadcast-panel" hidden={!screenSharing && !receivingScreen}>
