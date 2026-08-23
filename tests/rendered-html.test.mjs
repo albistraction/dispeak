@@ -50,7 +50,7 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   assert.match(workspace, /Mutar som/);
   assert.match(room, /setOutputMuted/);
   assert.match(room, /broadcast-panel/);
-  assert.match(room, /hidden=\{!screenSharing && !receivingScreen\}/);
+  assert.match(room, /hidden=\{!screenSharing && !receivingScreen && !syncSession\}/);
   assert.match(room, /vote_result/);
   assert.match(room, /playback_state/);
   assert.match(room, /applyPlaybackState/);
@@ -74,4 +74,71 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   assert.match(signaling, /peer_left/);
   assert.doesNotMatch(packageJson, /livekit/i);
   assert.match(room, /voiceMeshPeersRef/);
+});
+
+test("limita o upload da malha e otimiza a tela para vídeo", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+
+  // a matemática do orçamento vive em screen-quality.ts e tem teste próprio em
+  // screen-quality.test.mjs; aqui só se garante que o componente está ligado nela
+  assert.match(room, /from "\.\/screen-quality"/);
+  assert.match(room, /screenEncodingFor\(peerCount, fractionLost\)/);
+  assert.match(room, /encodings\[0\]\.maxBitrate = encoding\.maxBitrate/);
+  assert.match(room, /encodings\[0\]\.scaleResolutionDownBy = encoding\.scaleResolutionDownBy/);
+  assert.match(room, /degradationPreference = "maintain-framerate"/);
+
+  // tela otimizada para movimento, não para texto; áudio fora do processamento de voz
+  assert.match(room, /contentHint = "motion"/);
+  assert.match(room, /contentHint = "music"/);
+
+  // adaptação por par usando a perda relatada pelo receptor
+  assert.match(room, /remote-inbound-rtp/);
+  assert.match(room, /fractionLost/);
+
+  // um par que entra no meio da transmissão precisa redistribuir o orçamento na
+  // hora, senão o upload estoura o teto até o próximo ciclo do afinador
+  assert.match(room, /connectionState === "connected" && screenSharingRef\.current\) void tuneScreenSenders\(\)/);
+
+  // o afinador precisa parar junto com a transmissão e no desmonte
+  assert.match(room, /clearInterval\(screenTuneTimerRef\.current\)/);
+  assert.ok((room.match(/stopScreenTuning\(\)/g) ?? []).length >= 3, "stopScreenTuning deve ser chamado ao parar a transmissão e ao desmontar");
+
+  // a topologia continua P2P em malha: nada de servidor de mídia
+  assert.match(room, /voiceMeshPeersRef/);
+  assert.match(room, /stun:stun\.l\.google\.com:19302/);
+});
+
+test("sessão sincronizada não transmite vídeo e mantém o arquivo local", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+
+  // a matemática mora em playback-sync.ts e tem teste próprio; aqui é a ligação
+  assert.match(room, /from "\.\/playback-sync"/);
+  assert.match(room, /receiveSyncState|correctSyncDrift/);
+
+  // protocolo de controle: só posição trafega, nunca mídia
+  for (const tipo of ["sync_start", "sync_state", "sync_ready", "sync_stop"]) {
+    assert.match(room, new RegExp(`type: "${tipo}"`), `falta a mensagem ${tipo}`);
+  }
+  assert.doesNotMatch(room, /sync_state[^}]*stream/, "sync_state não pode carregar mídia");
+
+  // o arquivo vira object URL local — nunca sai da máquina
+  assert.match(room, /URL\.createObjectURL\(file\)/);
+  assert.match(room, /accept="video\/\*"/);
+  assert.match(room, /O arquivo permanece no seu computador/);
+
+  // object URL precisa ser revogado, senão o arquivo fica preso na memória
+  assert.ok((room.match(/revokeObjectURL/g) ?? []).length >= 3, "revokeObjectURL faltando em algum caminho de saída");
+
+  // só o condutor emite; seguidor nunca vira fonte
+  assert.match(room, /if \(!session\?\.conductor \|\| !player\) return;/);
+  assert.match(room, /session\.conductor \|\| !syncFileRef\.current\) return;/);
+
+  // deriva corrigida continuamente pelo timeupdate, não só no heartbeat
+  assert.match(room, /onTimeUpdate=/);
+
+  // aviso de arquivo diferente entre participantes
+  assert.match(room, /arquivo diferente/);
+
+  // o heartbeat precisa parar ao encerrar e no desmonte
+  assert.ok((room.match(/stopSyncHeartbeat\(\)/g) ?? []).length >= 3, "stopSyncHeartbeat faltando em algum caminho");
 });

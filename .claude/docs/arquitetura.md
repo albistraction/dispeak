@@ -1,0 +1,185 @@
+# Arquitetura — Concord
+
+## Visão geral
+
+Três processos, dois deploys hoje (Railway) e três containers em `docker-compose`.
+
+```
+┌────────────────────────────┐        ┌──────────────────────────────┐
+│ Frontend (porta 3000)      │        │ Backend (porta 8080)         │
+│ React 19 + vinext (Vite/RSC)│  HTTP  │ ASP.NET Core 10 minimal API  │
+│ roda como Cloudflare Worker │◄──────►│ namespace Circulo.Api        │
+│ worker/index.ts (headers)   │  WS    │ Npgsql cru, sem EF           │
+└────────────┬───────────────┘        └──────────────┬───────────────┘
+             │                                       │
+             │  WebRTC P2P (mesh) — mídia nunca      │ SQL
+             │  passa pelo backend                   ▼
+             │                          ┌──────────────────────────┐
+        ┌────▼────┐  ◄──────────────►   │ PostgreSQL 17            │
+        │ outro   │      voz + tela     │ db: circulo              │
+        │ browser │      + datachannel  └──────────────────────────┘
+        └─────────┘
+```
+
+Princípio central: **o backend nunca vê mídia.** Ele guarda contas, servidores,
+salas e chat, e serve apenas como *signaling server* (troca de SDP/ICE via
+WebSocket, nada persistido). Áudio, vídeo de tela e mensagens de controle
+(votação, playback) trafegam por WebRTC direto entre navegadores.
+
+## Camadas e arquivos
+
+### Frontend — `app/`
+
+| Arquivo | Papel |
+|---|---|
+| `app/layout.tsx` | Único **server component**. Metadata/OG dinâmico a partir dos headers. `lang="pt-BR"`. |
+| `app/page.tsx` | `"use client"`. Portão de conta: login, pedido de cadastro, estado pendente, `AdminPanel` de aprovação. Decide entre gate e `WorkspaceClient`. |
+| `app/workspace-client.tsx` | Casca da comunidade: lista de servidores, salas de texto/voz, presença de voz (poll 1 s), heartbeat de presença (800 ms), dock de microfone, diálogos de criação. Guarda o `RoomClientHandle` via ref. |
+| `app/room-client.tsx` | O núcleo. Sinalização WS, malha WebRTC, microfone + medidor, compartilhamento de tela, datachannel (votação/playback/screen_state), chat da sala, player e modais. **~700 linhas — é o arquivo mais sensível do projeto.** |
+| `app/api-client.ts` | `API_URL` + `api<T>()`. Todo acesso HTTP ao backend passa por aqui. |
+| `app/globals.css` | O design system inteiro. Ver `design-system.md`. |
+| `app/chatgpt-auth.ts` | Resíduo do template. Não usado pelo app. |
+
+### Borda — `worker/index.ts`
+
+Entrada Cloudflare Worker. Otimização de imagem + **todos os headers de
+segurança**, incluindo a CSP. Qualquer origem nova (WebSocket, API, mídia)
+precisa entrar na CSP aqui, senão quebra em produção e o teste falha.
+
+### Backend — `backend/`
+
+| Arquivo | Papel |
+|---|---|
+| `Program.cs` | Todos os endpoints inline, CORS, rate limiter (`auth`: 12/min por IP), forwarded headers, exception handler com TraceId, helpers `CurrentUser` / `PublicUser` / `SetSessionCookie`. |
+| `Database.cs` | Conexão Npgsql, `InitializeAsync()` com a lista de `CREATE TABLE IF NOT EXISTS` (migração idempotente), usuários, sessões, tokens de aprovação. |
+| `Database.Communities.cs` | Servidores, salas, mensagens, presença de voz. |
+| `VoiceSignaling.cs` | `VoiceSignalingRegistry`: tickets de uso único (45 s), salas em memória (`ConcurrentDictionary`), roteamento de `offer`/`answer`/`ice_candidate` para o `targetSessionId`, eventos `signal_ready`/`peer_joined`/`peer_left`. Nada vai ao Postgres. |
+| `Models.cs` | Todos os `record` de request/response. |
+| `PasswordHasher.cs` | PBKDF2-SHA256. |
+| `EmailSender.cs` | Resend; desativado se `RESEND_API_KEY` vazio. |
+
+### Banco — Postgres
+
+Schema criado em código (`Database.InitializeAsync`), **não** por migrations em
+arquivo. Tabelas: `users`, `sessions`, `approval_tokens`, `community_servers`,
+`community_channels`, `channel_messages`, `voice_presence`.
+
+> `db/`, `drizzle/`, `drizzle.config.ts` e `examples/` são resíduo do template
+> vinext (Cloudflare D1). **Não são usados.** Não construir nada em cima deles.
+
+## Contratos de API (estado atual)
+
+Autenticação por cookie `circulo_session` (`HttpOnly`, `SameSite=None` em HTTPS).
+Erro sempre como `{ "message": "texto em pt-BR" }`.
+
+```
+GET    /health
+POST   /api/auth/register        → 201 (1º admin) | 202 pending | 409
+POST   /api/auth/login           → 200 | 401 | 403
+POST   /api/auth/logout          → 204
+GET    /api/auth/me              → 200 | 401
+GET    /api/admin/pending        → 200 | 403
+POST   /api/admin/approve        → 200 | 403 | 404
+GET    /api/admin/approve-token  → HTML
+GET    /api/servers              → 200 | 401
+POST   /api/servers              → 201 | 400
+POST   /api/servers/{id}/channels→ 201 | 400 | 404 | 409
+GET    /api/channels/{id}/messages
+POST   /api/channels/{id}/messages
+GET    /api/voice/presence
+POST   /api/voice/{channelId}/presence
+DELETE /api/voice/presence
+POST   /api/voice/{channelId}/signal-ticket → { ticket, sessionId }
+GET    /ws/voice/{channelId}?ticket=…       → WebSocket
+```
+
+## Protocolo de sinalização (WebSocket)
+
+Servidor → cliente: `signal_ready { sessionId, peers[] }`, `peer_joined`, `peer_left`.
+Cliente → servidor → par alvo: `offer` / `answer` (`description`), `ice_candidate`
+(`candidate`), sempre com `targetSessionId`. Payload máximo 256 KB; qualquer
+outro `type` é descartado silenciosamente.
+
+## Protocolo de aplicação (RTCDataChannel)
+
+Definido em `room-client.tsx` como `WireMessage`:
+`vote_request`, `vote`, `vote_result`, `playback_state`, `screen_state`.
+
+## Controle de qualidade da malha (`room-client.tsx`)
+
+A malha multiplica o upload de quem transmite pelo número de pares. Quatro
+mecanismos contêm isso, todos no cliente e sem servidor de mídia:
+
+| Constante / campo | Papel |
+|---|---|
+| `SCREEN_UPLOAD_BUDGET_KBPS` (6000) | Teto total de upload, **dividido pelo número de pares**. Entrar mais gente reduz cada fluxo em vez de saturar a conexão |
+| `SCREEN_MIN_KBPS` / `SCREEN_MAX_KBPS` | Piso (600) e teto (2500) por fluxo, para o orçamento não gerar valores absurdos |
+| `contentHint = "motion"` / `"music"` | Captura de tela é otimizada para detalhe/texto por padrão — errado para vídeo. Corrige imagem e áudio |
+| `degradationPreference = "maintain-framerate"` | Sob pressão, cai resolução em vez de travar o movimento |
+| `tuneScreenSenders()` a cada 4 s | Lê `fractionLost` de `remote-inbound-rtp` por par e **penaliza só quem está perdendo pacote** (−40%), para que uma conexão ruim não arraste os demais |
+
+`startScreenTuning()` liga o ciclo ao começar a transmitir; `stopScreenTuning()`
+é chamado em `stopCurrentScreen` e no desmonte. Quem entra na sala durante uma
+transmissão é absorvido no ciclo seguinte, porque o orçamento é recalculado a
+partir do tamanho de `screenMeshSendersRef`.
+
+## Sessão sincronizada de arquivo local (`playback-sync.ts` + `room-client.tsx`)
+
+Alternativa à transmissão: **nenhum vídeo trafega**. Cada participante abre a
+própria cópia do arquivo (`URL.createObjectURL`) e só a posição de reprodução
+circula pelo datachannel que já existia. Custo de banda zero, qualidade original,
+sem limite de participantes.
+
+**Papéis.** Quem inicia vira **condutor** — só ele tem `controls` no player e só
+ele emite `sync_state`. Os demais são seguidores e nunca viram fonte.
+
+**Protocolo** (novas `WireMessage`): `sync_start` (abre a sessão e anuncia o
+arquivo), `sync_state` (posição + pausado, a cada `SYNC_HEARTBEAT_MS` = 2 s e
+imediatamente em play/pause/seek do condutor), `sync_ready` (participante abriu
+seu arquivo), `sync_stop`.
+
+**Correção de deriva** — a matemática está em `app/playback-sync.ts`, testada em
+`tests/playback-sync.test.mjs`:
+
+| Diferença | Ação |
+|---|---|
+| ≤ 0,3 s (`SYNC_SOFT_DRIFT_SECONDS`) | nada — zona morta, evita oscilação |
+| 0,3 s a 2 s | ajusta `playbackRate`, no máximo ±10% (acima disso o áudio distorce) |
+| > 2 s (`SYNC_HARD_DRIFT_SECONDS`) | `currentTime` direto, nunca negativo |
+
+`expectedPosition` conta o tempo decorrido **pelo relógio local** de propósito:
+relógios de máquinas diferentes não são confiáveis entre si, e o trânsito pelo
+datachannel é pequeno demais para justificar sincronizar relógios. A correção roda
+no `timeupdate` do vídeo (~4×/s), não só quando chega heartbeat.
+
+**Conferência de arquivo.** `sameFile` compara nome e tamanho — não prova que é o
+mesmo conteúdo, mas pega o engano comum de abrir outro episódio ou outra cópia. A
+divergência aparece no `.stream-spec`.
+
+## Fluxos-chave
+
+**Entrar na voz:** `enterVoice` → `prepareMicrophone` (getUserMedia) → `POST
+/presence` → efeito dispara `POST /signal-ticket` → abre WS → `signal_ready` →
+cria `RTCPeerConnection` para cada par → mesh formada.
+
+**Transmitir tela:** exige estar na sala de voz **e** WS aberto → `getDisplayMedia`
+(1080p/30) → `addTrack` em cada peer → `renegotiatePeer` em todos → `screen_state:true`
+pelo datachannel.
+
+**Pausar:** `requestVote` → maioria simples entre pares com datachannel aberto →
+`playback_state` → todos pausam.
+
+## Deploy
+
+- **Frontend:** Railway root `/`, `Dockerfile.frontend`, build arg `NEXT_PUBLIC_API_URL`
+  (entra no bundle — mudar a URL da API exige rebuild).
+- **Backend:** Railway root `/backend`, `backend/Dockerfile`, health em `/health`.
+- Cookie cross-domain exige **HTTPS nos dois** e `FRONTEND_URL` idêntico à origem.
+
+## Limites conhecidos (assumidos pelo projeto)
+
+- Mesh: upload cresce linearmente com participantes. Bom só para grupos pequenos.
+- Só STUN público (Google), **sem TURN** → NAT simétrico/CGNAT quebra o P2P.
+- DRM de serviços de streaming pode gerar tela preta ou remover áudio. **O projeto
+  não contorna DRM e não deve passar a contornar.**
+- P2P revela IP entre participantes.
