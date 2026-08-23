@@ -142,3 +142,26 @@ test("sessão sincronizada não transmite vídeo e mantém o arquivo local", asy
   // o heartbeat precisa parar ao encerrar e no desmonte
   assert.ok((room.match(/stopSyncHeartbeat\(\)/g) ?? []).length >= 3, "stopSyncHeartbeat faltando em algum caminho");
 });
+
+test("abre o endereço e já chama o seletor, mantendo a escolha com o navegador", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+
+  // campo de endereço genérico: qualquer site, não só um serviço fixo
+  assert.match(room, /openAndShare/);
+  assert.match(room, /id="share-url"/);
+  assert.match(room, /Abrir e transmitir/);
+
+  // window.open só aceita http(s): javascript:/data: executariam código na origem
+  assert.match(room, /url\.protocol === "http:" \|\| url\.protocol === "https:"/);
+  assert.match(room, /normalizeShareUrl/);
+
+  // o seletor prioriza aba, esconde a aba do próprio Concord e permite trocar
+  // de aba no meio da sessão sem derrubar a transmissão
+  assert.match(room, /displaySurface: "browser"/);
+  assert.match(room, /selfBrowserSurface: "exclude"/);
+  assert.match(room, /surfaceSwitching: "include"/);
+
+  // a escolha final continua sendo do navegador — o app nunca captura sozinho
+  assert.match(room, /getDisplayMedia/);
+  assert.doesNotMatch(room, /getDisplayMedia[\s\S]{0,400}preferCurrentTab: true/);
+});
