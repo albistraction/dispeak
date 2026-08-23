@@ -92,30 +92,9 @@ public sealed partial class AppDatabase : IAsyncDisposable
                 last_seen timestamptz NOT NULL DEFAULT now()
             )
             """,
-            """
-            CREATE TABLE IF NOT EXISTS voice_rtc_sessions (
-                session_id uuid PRIMARY KEY,
-                channel_id uuid NOT NULL REFERENCES community_channels(id) ON DELETE CASCADE,
-                user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                last_seen timestamptz NOT NULL DEFAULT now()
-            )
-            """,
-            """
-            CREATE TABLE IF NOT EXISTS voice_rtc_signals (
-                id bigserial PRIMARY KEY,
-                channel_id uuid NOT NULL REFERENCES community_channels(id) ON DELETE CASCADE,
-                sender_session_id uuid NOT NULL,
-                target_session_id uuid NOT NULL,
-                type varchar(10) NOT NULL CHECK (type IN ('offer','answer')),
-                description text NOT NULL,
-                created_at timestamptz NOT NULL DEFAULT now()
-            )
-            """,
             "CREATE INDEX IF NOT EXISTS idx_channels_server ON community_channels(server_id, created_at)",
             "CREATE INDEX IF NOT EXISTS idx_messages_channel ON channel_messages(channel_id, created_at DESC)",
             "CREATE INDEX IF NOT EXISTS idx_voice_presence_channel ON voice_presence(channel_id, last_seen DESC)"
-            ,"CREATE INDEX IF NOT EXISTS idx_voice_rtc_sessions_channel ON voice_rtc_sessions(channel_id,last_seen)",
-            "CREATE INDEX IF NOT EXISTS idx_voice_rtc_signals_target ON voice_rtc_signals(target_session_id,id)"
         };
         foreach (var sql in statements)
         {

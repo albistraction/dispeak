@@ -30,7 +30,3 @@ public sealed record CommunityServer(Guid Id, string Name, Guid OwnerId, DateTim
 public sealed record ChannelMessage(Guid Id, Guid ChannelId, Guid UserId, string DisplayName, string Body, DateTimeOffset CreatedAt);
 public sealed record VoicePresenceRequest(int Level, bool Muted);
 public sealed record VoicePresence(Guid ChannelId, Guid UserId, string DisplayName, int Level, bool Muted, DateTimeOffset JoinedAt, DateTimeOffset LastSeen);
-public sealed record VoiceRtcJoinRequest(Guid SessionId);
-public sealed record VoiceRtcSignalRequest(Guid SessionId, Guid TargetSessionId, string Type, string Description);
-public sealed record VoiceRtcPeer(Guid SessionId, Guid UserId, string DisplayName);
-public sealed record VoiceRtcSignal(long Id, Guid SenderSessionId, string Type, string Description);

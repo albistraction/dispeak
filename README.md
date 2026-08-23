@@ -1,11 +1,13 @@
 # Concord Chat
 
-Sala privada para assistir a uma aba da Paramount+ com amigos. A aplicação tem frontend React/Vinext, API ASP.NET Core e PostgreSQL. Tela, áudio, chamada de voz e chat trafegam diretamente entre os dois navegadores por WebRTC; o backend cuida apenas das contas e aprovações.
+Sala privada para assistir a uma aba da Paramount+ com amigos. A aplicação tem frontend React/Vinext, API ASP.NET Core e PostgreSQL. Tela e chamada de voz trafegam diretamente entre os navegadores por WebRTC P2P em malha. O backend mantém contas, salas e chat e usa WebSocket apenas para sinalizar as conexões WebRTC.
 
 ## Funcionalidades
 
 - captura de tela em até 1920×1080, 30 fps e áudio opcional da aba;
-- chamada de voz, chat P2P e votação para pausar;
+- chamada de voz P2P para vários participantes e votação para pausar;
+- sinalização instantânea por WebSocket, sem gravar SDP ou ICE no PostgreSQL;
+- servidores STUN públicos do Google para descoberta de endereços;
 - servidores e salas de texto ou voz criados pelos próprios usuários;
 - histórico persistente e independente em cada sala;
 - medidor de atividade do microfone, silenciar e reativar;
@@ -78,13 +80,13 @@ O valor de `NEXT_PUBLIC_API_URL` entra no bundle durante o build. Se o domínio 
 1. A primeira pessoa a usar **Solicitar cadastro** vira administradora e já entra.
 2. As demais enviam nome, e-mail e senha e recebem o estado pendente.
 3. O administrador recebe um link por e-mail ou abre a faixa **Administração** no topo da sala.
-4. Depois da aprovação, o amigo entra normalmente e usa o convite P2P da sala.
+4. Depois da aprovação, o amigo entra normalmente, abre o link copiado da sala e clica na sala de voz.
 
 ## Limites importantes
 
 - DRM da Paramount+ pode gerar tela preta ou remover o áudio capturado. O projeto não contorna DRM.
 - O modal do Concord configura qualidade e áudio, mas navegadores sempre exigem seu próprio seletor protegido para escolher a tela, janela ou aba.
 - WebRTC criptografa o tráfego, mas os participantes podem descobrir o IP um do outro. “P2P” não significa anonimato.
-- Sem TURN, certas redes corporativas, CGNATs ou firewalls podem impedir a conexão.
-- O fluxo atual conecta um anfitrião e um amigo. Grupos maiores exigem sinalização e uma topologia mesh ou SFU.
+- Os STUN públicos do Google ajudam a criar a conexão direta, mas não substituem TURN. Certas redes corporativas, NATs simétricos, CGNATs ou firewalls ainda podem impedir o P2P.
+- A sala usa topologia mesh: cada participante envia mídia diretamente a todos os demais. Funciona bem para grupos pequenos, mas o consumo de upload cresce a cada pessoa adicionada.
 - Microfone e compartilhamento de tela exigem HTTPS fora de `localhost`.

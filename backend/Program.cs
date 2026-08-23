@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<AppDatabase>();
+builder.Services.AddSingleton<VoiceSignalingRegistry>();
 builder.Services.AddHttpClient<EmailSender>();
 builder.Services.AddProblemDetails();
 
@@ -29,6 +30,7 @@ var forwardedHeaders = new ForwardedHeadersOptions { ForwardedHeaders = Forwarde
 forwardedHeaders.KnownIPNetworks.Clear();
 forwardedHeaders.KnownProxies.Clear();
 app.UseForwardedHeaders(forwardedHeaders);
+app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });
 app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
 {
     var exception = context.Features.Get<IExceptionHandlerFeature>()?.Error;
@@ -44,30 +46,19 @@ await app.Services.GetRequiredService<AppDatabase>().InitializeAsync();
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
-app.MapPost("/api/voice/{channelId:guid}/rtc/join", async (Guid channelId, VoiceRtcJoinRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+app.MapPost("/api/voice/{channelId:guid}/signal-ticket", async (Guid channelId, AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>
 {
-    var user = await CurrentUser(context, db, ct); if (user is null) return Results.Unauthorized();
-    return Results.Ok(new { peers = await db.JoinVoiceRtcAsync(channelId, user.Id, input.SessionId, ct) });
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    if (!await db.VoiceChannelExistsAsync(channelId, ct)) return Results.NotFound(new { message = "Sala de voz não encontrada." });
+    var ticket = signaling.CreateTicket(channelId, user);
+    return Results.Ok(new { ticket = ticket.Token, sessionId = ticket.SessionId });
 });
-app.MapPost("/api/voice/{channelId:guid}/rtc/heartbeat", async (Guid channelId, VoiceRtcJoinRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+
+app.MapGet("/ws/voice/{channelId:guid}", async (Guid channelId, VoiceSignalingRegistry signaling, HttpContext context) =>
 {
-    var user = await CurrentUser(context, db, ct); if (user is null) return Results.Unauthorized();
-    await db.HeartbeatVoiceRtcAsync(input.SessionId, user.Id, ct); return Results.Ok();
-});
-app.MapGet("/api/voice/{channelId:guid}/rtc/signals", async (Guid channelId, Guid sessionId, long after, AppDatabase db, HttpContext context, CancellationToken ct) =>
-{
-    var user = await CurrentUser(context, db, ct); return user is null ? Results.Unauthorized() : Results.Ok(new { signals = await db.ListVoiceRtcSignalsAsync(channelId, user.Id, sessionId, after, ct) });
-});
-app.MapPost("/api/voice/{channelId:guid}/rtc/signals", async (Guid channelId, VoiceRtcSignalRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
-{
-    var user = await CurrentUser(context, db, ct); if (user is null) return Results.Unauthorized();
-    if (input.Type is not ("offer" or "answer") || input.Description.Length > 250_000) return Results.BadRequest();
-    await db.PostVoiceRtcSignalAsync(channelId, user.Id, input, ct); return Results.Accepted();
-});
-app.MapDelete("/api/voice/{channelId:guid}/rtc", async (Guid channelId, Guid sessionId, AppDatabase db, HttpContext context, CancellationToken ct) =>
-{
-    var user = await CurrentUser(context, db, ct); if (user is null) return Results.Unauthorized();
-    await db.LeaveVoiceRtcAsync(sessionId, user.Id, ct); return Results.NoContent();
+    if (!context.WebSockets.IsWebSocketRequest) { context.Response.StatusCode = StatusCodes.Status400BadRequest; return; }
+    await signaling.AcceptAsync(channelId, context.Request.Query["ticket"].ToString(), context);
 });
 
 app.MapPost("/api/auth/register", async (RegisterRequest input, AppDatabase db, EmailSender emailSender, HttpContext context, CancellationToken ct) =>
