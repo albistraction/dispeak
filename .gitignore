@@ -45,3 +45,7 @@ yarn-error.log*
 /.nuget-packages/
 /backend/bin/
 /backend/obj/
+/tests/backend/bin/
+/tests/backend/obj/
+tsconfig.tsbuildinfo
+.vs/
