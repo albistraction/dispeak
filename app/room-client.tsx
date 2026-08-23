@@ -97,7 +97,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const syncHeartbeatRef = useRef<number | null>(null);
   const lastSyncRef = useRef<{ position: number; paused: boolean; at: number } | null>(null);
 
-  const [paramountOpen, setParamountOpen] = useState(false);
+  const [shareUrl, setShareUrl] = useState("");
+  const [lastUrl, setLastUrl] = useState("");
   const [shareAudio, setShareAudio] = useState(true);
   const [shareModal, setShareModal] = useState(false);
   const [screenSharing, setScreenSharing] = useState(false);
@@ -126,7 +127,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     : 0;
 
   useEffect(() => {
-    setParamountOpen(localStorage.getItem("circulo-paramount-open") === "1");
+    setLastUrl(localStorage.getItem("concord-ultima-url") ?? "");
   }, []);
 
   useEffect(() => {
@@ -741,7 +742,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const stream = await navigator.mediaDevices.getDisplayMedia({
         video: { width: { ideal: 1920, max: 1920 }, height: { ideal: 1080, max: 1080 }, frameRate: { ideal: 30, max: 30 } },
         audio: shareAudio,
-      });
+        // Prioriza a aba no seletor, esconde a própria aba do Concord da lista e
+        // deixa trocar de aba no meio da sessão sem parar a transmissão.
+        displaySurface: "browser",
+        selfBrowserSurface: "exclude",
+        surfaceSwitching: "include",
+      } as DisplayMediaStreamOptions);
       screenStreamRef.current = stream;
       applyScreenContentHints(stream);
 
@@ -855,10 +861,30 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   function openParamount() {
-    window.open("https://www.paramountplus.com/br/", "_blank", "noopener,noreferrer");
-    localStorage.setItem("circulo-paramount-open", "1");
-    setParamountOpen(true);
-    setNotice("Faça login na aba oficial. Sua senha nunca passa pelo Concord.");
+    void openAndShare("https://www.paramountplus.com/br/");
+  }
+
+  // Só http(s): `javascript:` e `data:` numa window.open seriam execução de
+  // código na origem que abriu.
+  function normalizeShareUrl(raw: string): string | null {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try {
+      const url = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+      return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
+    } catch { return null; }
+  }
+
+  // Abre o site numa aba e já chama o seletor do navegador, para a pessoa não
+  // precisar sair do Concord, abrir a aba à mão e voltar.
+  async function openAndShare(raw: string) {
+    const url = normalizeShareUrl(raw);
+    if (!url) { setNotice("Endereço inválido. Use um link http:// ou https://."); return; }
+    window.open(url, "_blank", "noopener,noreferrer");
+    localStorage.setItem("concord-ultima-url", url);
+    setLastUrl(url);
+    setNotice("Aba aberta. Escolha-a no seletor do navegador para começar a transmitir.");
+    await shareScreen();
   }
 
   async function copyInvite() {
@@ -929,7 +955,16 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       </section>
 
       {vote && <div className="retro-modal"><section><div className="window-title"><span>Votação para pausar</span><button onClick={() => setVote(null)}>Fechar</button></div><div className="modal-body"><span className="pause-symbol">Ⅱ</span><h2>Pausar a transmissão?</h2><p>A maioria dos participantes da chamada precisa aprovar.</p><div className="vote-meter"><span style={{ width: `${Math.min(100, vote.yes / Math.max(1, vote.total) * 100)}%` }} /></div><small>Sim: {vote.yes} &nbsp;|&nbsp; Não: {vote.no} &nbsp;|&nbsp; Participantes: {vote.total}</small><div><button onClick={() => castVote("yes")} disabled={Boolean(vote.choice)}>Sim, pausar</button><button onClick={() => castVote("no")} disabled={Boolean(vote.choice)}>Não</button></div></div></section></div>}
-      {shareModal && <div className="retro-modal"><section className="share-dialog"><div className="window-title"><span>Transmitir para {channel.name}</span><button onClick={() => setShareModal(false)}>Fechar</button></div><div className="modal-body"><span className="old-camera">▶</span><h2>Escolher o que transmitir</h2><p>Abra a Paramount+ primeiro ou compartilhe qualquer tela. A seleção final é protegida pelo navegador.</p><div className="share-source"><button onClick={openParamount}>{paramountOpen ? "Abrir Paramount+ novamente" : "Abrir e fazer login na Paramount+"}</button><small>A senha permanece somente no site oficial.</small></div><div className="share-options"><label><span>Qualidade</span><select defaultValue="1080"><option value="1080">Full HD — 1080p</option></select></label><label><span>Quadros</span><select defaultValue="30"><option value="30">30 fps</option></select></label><label className="audio-option"><input type="checkbox" checked={shareAudio} onChange={(event) => setShareAudio(event.target.checked)} /> Compartilhar também o áudio da aba</label></div><button className="account-primary" onClick={() => void shareScreen()}>Escolher tela ou aba</button></div></section></div>}
+      {shareModal && <div className="retro-modal"><section className="share-dialog"><div className="window-title"><span>Transmitir para {channel.name}</span><button onClick={() => setShareModal(false)}>Fechar</button></div><div className="modal-body"><span className="old-camera">▶</span><h2>Navegar junto</h2><p>Digite um endereço: o Concord abre a aba e já chama o seletor do navegador. Depois é só continuar navegando — todo mundo vê a mesma aba, ao vivo.</p>
+        <form className="classic-dialog" onSubmit={(event) => { event.preventDefault(); void openAndShare(shareUrl); }}>
+          <label htmlFor="share-url">Endereço para abrir e transmitir
+            <input id="share-url" name="url" type="text" inputMode="url" placeholder="youtube.com/watch?v=…" value={shareUrl} onChange={(event) => setShareUrl(event.target.value)} autoComplete="off" />
+          </label>
+          <button className="account-primary">Abrir e transmitir</button>
+        </form>
+        <div className="share-source"><button onClick={openParamount}>Paramount+</button><small>A senha permanece somente no site oficial.</small></div>
+        {lastUrl && <div className="share-source"><button onClick={() => void openAndShare(lastUrl)}>Abrir o último: {lastUrl.replace(/^https?:\/\//, "").slice(0, 38)}</button><small>Reabre o endereço da sessão anterior.</small></div>}
+        <div className="share-options"><label><span>Qualidade</span><select defaultValue="1080"><option value="1080">Full HD — 1080p</option></select></label><label><span>Quadros</span><select defaultValue="30"><option value="30">30 fps</option></select></label><label className="audio-option"><input type="checkbox" checked={shareAudio} onChange={(event) => setShareAudio(event.target.checked)} /> Compartilhar também o áudio da aba</label></div><button className="plain-button" onClick={() => void shareScreen()}>Já tenho a aba aberta — escolher agora</button></div></section></div>}
       {syncModal && <div className="retro-modal"><section className="share-dialog"><div className="window-title"><span>{syncSession && !syncSession.conductor ? "Entrar na sessão sincronizada" : "Abrir sessão sincronizada"}</span><button onClick={() => setSyncModal(false)}>Fechar</button></div><div className="modal-body">
         <span className="old-camera">▶</span>
         <h2>{syncSession && !syncSession.conductor ? "Abra a sua cópia" : "Assistir junto, sem transmitir"}</h2>
