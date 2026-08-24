@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api-client";
 import RoomClient, { RoomClientHandle } from "./room-client";
+import { playUiSound, primeUiSounds } from "./ui-sounds";
 
 export type User = { id: string; displayName: string; email: string; role: "admin" | "member"; status: string; createdAt: string };
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
@@ -94,6 +95,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }
 
   async function enterVoice(target: Channel) {
+    primeUiSounds();
     if (!await roomRef.current?.prepareMicrophone()) return;
     roomRef.current?.setMuted(joinMicMuted);
     roomRef.current?.setOutputMuted(joinOutputMuted);
@@ -103,11 +105,16 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     const devices = (await navigator.mediaDevices.enumerateDevices()).filter((device) => device.kind === "audioinput").map((device, index) => ({ deviceId: device.deviceId, label: device.label || `Microfone ${index + 1}` }));
     setMicrophones(devices);
     if (!selectedMicrophone) setSelectedMicrophone(devices[0]?.deviceId ?? "");
-    if (await registerVoice(target.id)) setChannelId(target.id);
+    if (await registerVoice(target.id)) {
+      setChannelId(target.id);
+      playUiSound("voice-enter");
+    }
     else roomRef.current?.leaveVoice();
   }
 
   async function leaveVoice() {
+    primeUiSounds();
+    if (activeVoiceChannelId) playUiSound("voice-leave");
     await api("/api/voice/presence", { method: "DELETE" }).catch(() => undefined);
     roomRef.current?.leaveVoice();
     setActiveVoiceChannelId("");

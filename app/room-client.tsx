@@ -4,6 +4,7 @@ import { FormEvent, forwardRef, useEffect, useImperativeHandle, useRef, useState
 import { API_URL, api } from "./api-client";
 import { SCREEN_TUNE_INTERVAL_MS, screenEncodingFor } from "./screen-quality";
 import { SYNC_HEARTBEAT_MS, correctionFor, expectedPosition, formatPosition, normalizeMediaUrl } from "./playback-sync";
+import { playUiSound, primeUiSounds } from "./ui-sounds";
 import type { User } from "./workspace-client";
 
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
@@ -60,8 +61,7 @@ type RoomClientProps = {
   onLocalVoiceActivity(level: number, muted: boolean): void;
 };
 
-const rtcConfig: RTCConfiguration = {
-  iceServers: [
+const publicStunServers: RTCIceServer[] = [
     {
       urls: [
         "stun:stun.l.google.com:19302",
@@ -69,6 +69,7 @@ const rtcConfig: RTCConfiguration = {
         "stun:stun2.l.google.com:19302",
         "stun:stun3.l.google.com:19302",
         "stun:stun4.l.google.com:19302",
+        "stun:stun.cloudflare.com:3478",
         "stun:stun01.sipphone.com",
         "stun:stun.ekiga.net",
         "stun:stun.fwdnet.net",
@@ -85,10 +86,37 @@ const rtcConfig: RTCConfiguration = {
         "stun:stun.xten.com",
       ],
     },
-  ],
+];
+
+const baseRtcConfig: RTCConfiguration = {
+  iceServers: publicStunServers,
   iceCandidatePoolSize: 10,
+  iceTransportPolicy: "all",
 };
 
+type TurnConfiguration = {
+  turnConfigured?: boolean;
+  iceServers?: RTCIceServer[];
+  turnExpiresAt?: string | null;
+};
+
+function safeTurnServers(value: unknown): RTCIceServer[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((candidate) => {
+    if (!candidate || typeof candidate !== "object") return [];
+    const raw = candidate as { urls?: unknown; username?: unknown; credential?: unknown };
+    const candidateUrls = typeof raw.urls === "string" ? [raw.urls] : Array.isArray(raw.urls) ? raw.urls : [];
+    const urls = candidateUrls.filter((url): url is string => typeof url === "string" && /^(stun|turn|turns):/i.test(url));
+    if (!urls.length) return [];
+    const hasTurn = urls.some((url) => /^turns?:/i.test(url));
+    if (hasTurn && (typeof raw.username !== "string" || typeof raw.credential !== "string")) return [];
+    return [{
+      urls,
+      ...(typeof raw.username === "string" ? { username: raw.username } : {}),
+      ...(typeof raw.credential === "string" ? { credential: raw.credential } : {}),
+    } satisfies RTCIceServer];
+  });
+}
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
   { user, serverName, channel, activeVoiceChannelId, onLocalVoiceActivity },
@@ -96,6 +124,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const screenAudioRef = useRef<HTMLAudioElement>(null);
+  const screenVolumeRef = useRef(1);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const remoteScreenStreamRef = useRef<MediaStream | null>(null);
   const remoteScreenOwnerRef = useRef<string | null>(null);
@@ -103,6 +132,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const micStreamRef = useRef<MediaStream | null>(null);
   const voiceSuppressorRef = useRef<VoiceSuppressorHandle | null>(null);
   const signalSocketRef = useRef<WebSocket | null>(null);
+  const rtcConfigRef = useRef<RTCConfiguration>(baseRtcConfig);
   const voiceMeshPeersRef = useRef(new Map<string, RTCPeerConnection>());
   const voiceMeshChannelsRef = useRef(new Map<string, RTCDataChannel>());
   const voiceMeshAudiosRef = useRef(new Map<string, HTMLAudioElement>());
@@ -132,6 +162,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [receivingScreen, setReceivingScreen] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
   const [outputMuted, setOutputMutedState] = useState(false);
+  const [screenVolume, setScreenVolume] = useState(1);
   const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
   const [peerStatus, setPeerStatus] = useState<"offline" | "waiting" | "connecting" | "connected" | "failed">("offline");
@@ -154,6 +185,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   useEffect(() => {
     setLastUrl(localStorage.getItem("concord-ultima-url") ?? "");
+    const savedVolume = Number(localStorage.getItem("concord-screen-volume"));
+    if (Number.isFinite(savedVolume) && savedVolume >= 0 && savedVolume <= 1) {
+      screenVolumeRef.current = savedVolume;
+      setScreenVolume(savedVolume);
+    }
   }, []);
 
   useEffect(() => {
@@ -184,7 +220,47 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     let active = true;
     let socket: WebSocket | null = null;
     let reconnectTimer: number | null = null;
+    let turnRefreshTimer: number | null = null;
     let reconnectAttempt = 0;
+
+    const installIceConfiguration = (configuration: TurnConfiguration) => {
+      const turnServers = safeTurnServers(configuration.iceServers);
+      // Uma falha momentânea ao renovar não deve apagar credenciais que ainda
+      // estão válidas em pares já conectados. A próxima tentativa ocorre em 1 min.
+      if (configuration.turnConfigured && turnServers.length === 0) return;
+      const nextConfig: RTCConfiguration = {
+        ...baseRtcConfig,
+        iceServers: [...publicStunServers, ...turnServers],
+      };
+      rtcConfigRef.current = nextConfig;
+      for (const [sessionId, peer] of voiceMeshPeersRef.current) {
+        peer.setConfiguration(nextConfig);
+        if (peer.iceConnectionState === "failed" || peer.iceConnectionState === "disconnected") void restartIcePeer(sessionId);
+      }
+    };
+
+    const scheduleTurnRefresh = (configuration: TurnConfiguration) => {
+      if (turnRefreshTimer !== null) window.clearTimeout(turnRefreshTimer);
+      turnRefreshTimer = null;
+      if (!configuration.turnConfigured) return;
+      const expiresAt = configuration.turnExpiresAt ? Date.parse(configuration.turnExpiresAt) : Number.NaN;
+      const delay = Number.isFinite(expiresAt)
+        ? Math.max(60_000, expiresAt - Date.now() - 5 * 60_000)
+        : 60_000;
+      turnRefreshTimer = window.setTimeout(() => void refreshTurnConfiguration(), delay);
+    };
+
+    const refreshTurnConfiguration = async () => {
+      try {
+        const configuration = await api<TurnConfiguration>(`/api/voice/${activeVoiceChannelId}/ice-servers`);
+        if (!active) return;
+        installIceConfiguration(configuration);
+        scheduleTurnRefresh(configuration);
+      } catch {
+        if (!active) return;
+        turnRefreshTimer = window.setTimeout(() => void refreshTurnConfiguration(), 60_000);
+      }
+    };
 
     const scheduleReconnect = () => {
       if (!active || reconnectTimer !== null) return;
@@ -199,8 +275,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
     const connectSocket = async () => {
       try {
-        const result = await api<{ ticket: string; sessionId: string }>(`/api/voice/${activeVoiceChannelId}/signal-ticket`, { method: "POST" });
+        const result = await api<{ ticket: string; sessionId: string } & TurnConfiguration>(`/api/voice/${activeVoiceChannelId}/signal-ticket`, { method: "POST" });
         if (!active) return;
+        installIceConfiguration(result);
+        scheduleTurnRefresh(result);
         localSessionIdRef.current = result.sessionId;
         const webSocketBase = API_URL.replace(/^http:/, "ws:").replace(/^https:/, "wss:");
         const nextSocket = new WebSocket(`${webSocketBase}/ws/voice/${activeVoiceChannelId}?ticket=${encodeURIComponent(result.ticket)}`);
@@ -234,6 +312,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     return () => {
       active = false;
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      if (turnRefreshTimer !== null) window.clearTimeout(turnRefreshTimer);
       if (socket?.readyState === WebSocket.OPEN) socket.close(1000, "saindo da sala");
       else socket?.close();
       if (signalSocketRef.current === socket) signalSocketRef.current = null;
@@ -277,10 +356,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       return;
     }
     if (data.type === "peer_joined") {
+      playUiSound("voice-enter");
       setPeerStatus("connecting");
       return;
     }
     if (data.type === "peer_left") {
+      playUiSound("voice-leave");
       removeVoicePeer(data.sessionId);
       updatePeerStatus();
       return;
@@ -377,7 +458,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const existing = voiceMeshPeersRef.current.get(targetSessionId);
     if (existing) return existing;
 
-    const peer = new RTCPeerConnection(rtcConfig);
+    const peer = new RTCPeerConnection(rtcConfigRef.current);
     voiceMeshPeersRef.current.set(targetSessionId, peer);
 
     const micTrack = micStreamRef.current?.getAudioTracks()[0];
@@ -448,6 +529,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       }
       if (screenAudioRef.current) {
         screenAudioRef.current.srcObject = stream;
+        screenAudioRef.current.volume = screenVolumeRef.current;
         screenAudioRef.current.muted = outputMutedRef.current;
         if (!outputMutedRef.current) void screenAudioRef.current.play().catch(() => setAudioPlaybackBlocked(true));
       }
@@ -525,7 +607,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const data = JSON.parse(raw) as WireMessage;
       if (data.type === "screen_state") {
         if (!data.active) clearRemoteScreen();
-        else setReceivingScreen(true);
+        else {
+          playUiSound("stream-start");
+          setReceivingScreen(true);
+        }
         return;
       }
       if (data.type === "playback_state") { void applyPlaybackState(data.paused, false); return; }
@@ -599,6 +684,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (!muted && screenAudioRef.current.srcObject) void screenAudioRef.current.play().catch(() => setAudioPlaybackBlocked(true));
     }
     if (!muted) void playRemoteAudio();
+  }
+
+  function changeScreenVolume(value: number) {
+    const next = Math.min(1, Math.max(0, value));
+    screenVolumeRef.current = next;
+    setScreenVolume(next);
+    localStorage.setItem("concord-screen-volume", String(next));
+    if (screenAudioRef.current) screenAudioRef.current.volume = next;
   }
 
   async function playRemoteAudio() {
@@ -933,6 +1026,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   async function shareScreen() {
+    primeUiSounds();
     if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de transmitir."); return; }
     if (signalSocketRef.current?.readyState !== WebSocket.OPEN) {
       setShareModal(false);
@@ -973,6 +1067,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       setScreenSharing(true);
       screenSharingRef.current = true;
       broadcastWire({ type: "screen_state", active: true });
+      playUiSound("stream-start");
       setShareModal(false);
       stream.getVideoTracks()[0]?.addEventListener("ended", () => { if (screenSharingRef.current) void stopSharing(); });
       setNotice(`Tela P2P ativa em até 1080p/30 fps ${shareAudio ? "com áudio" : "sem áudio"}.`);
@@ -1149,7 +1244,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               <track kind="captions" label="Sem legendas disponíveis" />
             </video>
             {syncSession && !syncMedia && <div className="ascii-empty"><span className="old-camera">▶</span><h1>Player indisponível</h1><p>Não foi possível carregar <b>{syncSession.mediaTitle}</b>.</p><button className="account-primary" onClick={() => { setSyncUrl(syncSession.mediaUrl); setSyncModal(true); }}>Tentar novamente</button></div>}
+          </div>
+          <div className="stream-statusbar">
             <div className="stream-spec">{syncSession ? <>URL direta • mídia não passa pelo Concord • {formatPosition(syncPosition)}{syncSession.conductor && ` • ${Object.keys(syncReady).length} conectado(s)`}</> : <>até 1920×1080 • 30 fps • áudio {shareAudio ? "ligado" : "desligado"}</>}</div>
+            {receivingScreen && !syncSession && <label className="screen-volume" htmlFor="screen-volume">
+              <span>Som da transmissão</span>
+              <input id="screen-volume" type="range" min="0" max="100" step="1" value={Math.round(screenVolume * 100)} onChange={(event) => changeScreenVolume(Number(event.target.value) / 100)} aria-label="Volume da transmissão de tela" />
+              <b>{outputMuted ? "MUDO" : `${Math.round(screenVolume * 100)}%`}</b>
+            </label>}
           </div>
         </section>
         <section className="chat-terminal primary-chat">

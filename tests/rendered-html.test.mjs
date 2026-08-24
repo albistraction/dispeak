@@ -84,6 +84,45 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   assert.match(room, /disposeVoiceSuppressor/);
 });
 
+test("emite TURN temporário somente pelo backend autenticado", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const backend = await readFile(new URL("backend/Program.cs", root), "utf8");
+  const turnService = await readFile(new URL("backend/CloudflareTurnService.cs", root), "utf8");
+  const frontendEnv = await readFile(new URL(".env.example", root), "utf8");
+
+  assert.match(backend, /CloudflareTurnService/);
+  assert.match(backend, /api\/voice\/\{channelId:guid\}\/ice-servers/);
+  assert.match(room, /safeTurnServers/);
+  assert.match(room, /turnExpiresAt/);
+  assert.match(room, /peer\.setConfiguration\(nextConfig\)/);
+  assert.match(turnService, /CLOUDFLARE_TURN_KEY_ID/);
+  assert.match(turnService, /CLOUDFLARE_TURN_API_TOKEN/);
+  assert.match(turnService, /generate-ice-servers/);
+  assert.doesNotMatch(frontendEnv, /CLOUDFLARE_TURN|TURN_API_TOKEN/);
+  assert.doesNotMatch(room, /CLOUDFLARE_TURN|TURN_API_TOKEN/);
+});
+
+test("toca eventos da sala, separa a tarja e controla o volume da tela", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const sounds = await readFile(new URL("app/ui-sounds.ts", root), "utf8");
+  const styles = await readFile(new URL("app/globals.css", root), "utf8");
+
+  for (const event of ["voice-enter", "voice-leave", "stream-start"]) {
+    assert.match(sounds, new RegExp(`"${event}"`));
+  }
+  assert.match(workspace, /playUiSound\("voice-enter"\)/);
+  assert.match(workspace, /playUiSound\("voice-leave"\)/);
+  assert.match(room, /playUiSound\("stream-start"\)/);
+  assert.match(room, /stun:stun\.cloudflare\.com:3478/);
+  assert.doesNotMatch(room, /username:\s*"xxxx"|credential:\s*"yyyy"/);
+
+  assert.match(room, /<\/div>\s*<div className="stream-statusbar">/);
+  assert.doesNotMatch(styles, /\.stream-spec\s*\{[^}]*position:\s*absolute/);
+  assert.match(room, /id="screen-volume" type="range"/);
+  assert.match(room, /screenAudioRef\.current\.volume = next/);
+});
+
 test("limita o upload da malha e otimiza a tela para vídeo", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
 

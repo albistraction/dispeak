@@ -25,6 +25,9 @@ services:
       PUBLIC_API_URL: http://localhost:8080
       RESEND_API_KEY: "${RESEND_API_KEY:-}"
       EMAIL_FROM: "${EMAIL_FROM:-}"
+      CLOUDFLARE_TURN_KEY_ID: "${CLOUDFLARE_TURN_KEY_ID:-}"
+      CLOUDFLARE_TURN_API_TOKEN: "${CLOUDFLARE_TURN_API_TOKEN:-}"
+      CLOUDFLARE_TURN_TTL_SECONDS: "${CLOUDFLARE_TURN_TTL_SECONDS:-3600}"
     depends_on:
       postgres:
         condition: service_healthy

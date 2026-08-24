@@ -8,6 +8,11 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<AppDatabase>();
 builder.Services.AddSingleton<VoiceSignalingRegistry>();
 builder.Services.AddHttpClient<EmailSender>();
+builder.Services.AddHttpClient<CloudflareTurnService>(client =>
+{
+    client.BaseAddress = new Uri("https://rtc.live.cloudflare.com/");
+    client.Timeout = TimeSpan.FromSeconds(6);
+});
 builder.Services.AddProblemDetails();
 
 var allowedOrigins = (builder.Configuration["FRONTEND_URL"] ?? "http://localhost:3000")
@@ -23,6 +28,9 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 12, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("turn", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 
 var app = builder.Build();
@@ -46,14 +54,30 @@ await app.Services.GetRequiredService<AppDatabase>().InitializeAsync();
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
-app.MapPost("/api/voice/{channelId:guid}/signal-ticket", async (Guid channelId, AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>
+app.MapPost("/api/voice/{channelId:guid}/signal-ticket", async (Guid channelId, AppDatabase db, VoiceSignalingRegistry signaling, CloudflareTurnService turn, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
     if (!await db.VoiceChannelExistsAsync(channelId, ct)) return Results.NotFound(new { message = "Sala de voz não encontrada." });
     var ticket = signaling.CreateTicket(channelId, user);
-    return Results.Ok(new { ticket = ticket.Token, sessionId = ticket.SessionId });
-});
+    var ice = await turn.GetConfigurationAsync(ct);
+    return Results.Ok(new
+    {
+        ticket = ticket.Token,
+        sessionId = ticket.SessionId,
+        turnConfigured = ice.Configured,
+        iceServers = ice.IceServers,
+        turnExpiresAt = ice.ExpiresAt
+    });
+}).RequireRateLimiting("turn");
+
+app.MapGet("/api/voice/{channelId:guid}/ice-servers", async (Guid channelId, AppDatabase db, CloudflareTurnService turn, HttpContext context, CancellationToken ct) =>
+{
+    if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();
+    if (!await db.VoiceChannelExistsAsync(channelId, ct)) return Results.NotFound(new { message = "Sala de voz não encontrada." });
+    var ice = await turn.GetConfigurationAsync(ct);
+    return Results.Ok(new { turnConfigured = ice.Configured, iceServers = ice.IceServers, turnExpiresAt = ice.ExpiresAt });
+}).RequireRateLimiting("turn");
 
 app.MapGet("/ws/voice/{channelId:guid}", async (Guid channelId, VoiceSignalingRegistry signaling, HttpContext context) =>
 {
