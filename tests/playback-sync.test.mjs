@@ -7,7 +7,7 @@ import {
   correctionFor,
   expectedPosition,
   formatPosition,
-  sameFile,
+  normalizeMediaUrl,
 } from "../app/playback-sync.ts";
 
 test("pausado, a posição esperada não anda com o tempo", () => {
@@ -96,14 +96,13 @@ test("sempre devolve uma taxa de reprodução utilizável", () => {
   }
 });
 
-test("compara arquivos por nome e tamanho", () => {
-  const arquivo = { name: "filme.mkv", size: 1234567 };
-  assert.ok(sameFile(arquivo, { name: "filme.mkv", size: 1234567 }));
-  assert.ok(!sameFile(arquivo, { name: "filme.mkv", size: 7654321 }), "tamanho diferente");
-  assert.ok(!sameFile(arquivo, { name: "outro.mkv", size: 1234567 }), "nome diferente");
-  assert.ok(!sameFile(arquivo, null));
-  assert.ok(!sameFile(null, arquivo));
-  assert.ok(!sameFile(null, null));
+test("aceita somente endereços http e https para o player", () => {
+  assert.equal(normalizeMediaUrl("https://cdn.example/video.mp4"), "https://cdn.example/video.mp4");
+  assert.equal(normalizeMediaUrl("cdn.example/video.webm"), "https://cdn.example/video.webm");
+  assert.equal(normalizeMediaUrl("javascript:alert(1)"), null);
+  assert.equal(normalizeMediaUrl("data:video/mp4;base64,AAAA"), null);
+  assert.equal(normalizeMediaUrl(""), null);
+  assert.equal(normalizeMediaUrl(`https://example.com/${"a".repeat(2049)}`), null);
 });
 
 test("formata a posição para leitura humana", () => {

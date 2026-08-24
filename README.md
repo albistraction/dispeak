@@ -5,10 +5,12 @@ Sala privada para assistir a uma aba da Paramount+ com amigos. A aplicação tem
 ## Funcionalidades
 
 - captura de tela em até 1920×1080, 30 fps e áudio opcional da aba, otimizada para movimento e com bitrate adaptado por participante;
-- sessão sincronizada de arquivo local: cada um abre a própria cópia e o Concord mantém todos no mesmo ponto, sem transmitir vídeo;
+- player sincronizado por URL direta: cada navegador carrega a mídia da origem e o Concord mantém todos no mesmo ponto, sem upload de arquivo;
 - chamada de voz P2P para vários participantes e votação para pausar;
+- supressão local de ruído com RNNoise em WebAssembly, compressor de voz e fallback para o filtro nativo do navegador;
 - sinalização instantânea por WebSocket, sem gravar SDP ou ICE no PostgreSQL;
-- servidores STUN públicos do Google para descoberta de endereços;
+- servidores STUN públicos do Google e fallbacks configuráveis para descoberta de endereços;
+- recuperação automática do WebSocket e reinício de ICE quando a rota P2P muda;
 - servidores e salas de texto ou voz criados pelos próprios usuários;
 - histórico persistente e independente em cada sala;
 - medidor de atividade do microfone, silenciar e reativar;
@@ -87,7 +89,8 @@ O valor de `NEXT_PUBLIC_API_URL` entra no bundle durante o build. Se o domínio 
 
 - DRM da Paramount+ pode gerar tela preta ou remover o áudio capturado. O projeto não contorna DRM.
 - O modal do Concord configura qualidade e áudio, mas navegadores sempre exigem seu próprio seletor protegido para escolher a tela, janela ou aba.
+- O player sincronizado aceita URLs diretas de mídia compatíveis com o elemento de vídeo do navegador, como MP4 e WebM. Páginas de serviços como YouTube ou Paramount+ devem ser usadas pela transmissão de tela; o Concord não contorna DRM nem controla players externos.
 - WebRTC criptografa o tráfego, mas os participantes podem descobrir o IP um do outro. “P2P” não significa anonimato.
-- Os STUN públicos do Google ajudam a criar a conexão direta, mas não substituem TURN. Certas redes corporativas, NATs simétricos, CGNATs ou firewalls ainda podem impedir o P2P.
+- Os STUN públicos do Google ficam em primeiro lugar; servidores públicos adicionais são apenas tentativas de fallback e podem ficar indisponíveis sem aviso. STUN não substitui TURN: certas redes corporativas, NATs simétricos, CGNATs ou firewalls ainda podem impedir o P2P.
 - A sala usa topologia mesh: cada participante envia mídia diretamente a todos os demais. Funciona bem para grupos pequenos, mas o consumo de upload cresce a cada pessoa adicionada. Para conter isso, a transmissão de tela respeita um orçamento de upload de 6 Mbps dividido entre os participantes: entrar mais gente reduz a qualidade de cada fluxo em vez de saturar a conexão de quem transmite.
 - Microfone e compartilhamento de tela exigem HTTPS fora de `localhost`.
