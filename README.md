@@ -4,8 +4,7 @@ Sala privada para assistir a uma aba da Paramount+ com amigos. A aplicação tem
 
 ## Funcionalidades
 
-- captura de tela em até 1920×1080, 30 fps e áudio opcional da aba, otimizada para movimento e com bitrate adaptado por participante;
-- sessão sincronizada de arquivo local: cada um abre a própria cópia e o Concord mantém todos no mesmo ponto, sem transmitir vídeo;
+- captura de tela em até 1920×1080, 30 fps e áudio opcional da aba;
 - chamada de voz P2P para vários participantes e votação para pausar;
 - sinalização instantânea por WebSocket, sem gravar SDP ou ICE no PostgreSQL;
 - servidores STUN públicos do Google para descoberta de endereços;
@@ -89,5 +88,5 @@ O valor de `NEXT_PUBLIC_API_URL` entra no bundle durante o build. Se o domínio 
 - O modal do Concord configura qualidade e áudio, mas navegadores sempre exigem seu próprio seletor protegido para escolher a tela, janela ou aba.
 - WebRTC criptografa o tráfego, mas os participantes podem descobrir o IP um do outro. “P2P” não significa anonimato.
 - Os STUN públicos do Google ajudam a criar a conexão direta, mas não substituem TURN. Certas redes corporativas, NATs simétricos, CGNATs ou firewalls ainda podem impedir o P2P.
-- A sala usa topologia mesh: cada participante envia mídia diretamente a todos os demais. Funciona bem para grupos pequenos, mas o consumo de upload cresce a cada pessoa adicionada. Para conter isso, a transmissão de tela respeita um orçamento de upload de 6 Mbps dividido entre os participantes: entrar mais gente reduz a qualidade de cada fluxo em vez de saturar a conexão de quem transmite.
+- A sala usa topologia mesh: cada participante envia mídia diretamente a todos os demais. Funciona bem para grupos pequenos, mas o consumo de upload cresce a cada pessoa adicionada.
 - Microfone e compartilhamento de tela exigem HTTPS fora de `localhost`.
