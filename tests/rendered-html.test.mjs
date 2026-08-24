@@ -123,6 +123,22 @@ test("toca eventos da sala, separa a tarja e controla o volume da tela", async (
   assert.match(room, /screenAudioRef\.current\.volume = next/);
 });
 
+test("republica a tela após reconexão e remove presença abandonada", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const backend = await readFile(new URL("backend/Program.cs", root), "utf8");
+  const database = await readFile(new URL("backend/Database.Communities.cs", root), "utf8");
+
+  assert.match(room, /screenSharingRef\.current\) void renegotiatePeer\(targetSessionId\)/);
+  assert.match(workspace, /VOICE_PRESENCE_STALE_MS = 6_000/);
+  assert.match(workspace, /cache: "no-store"/);
+  assert.match(workspace, /addEventListener\("pagehide", leaveOnPageHide\)/);
+  assert.match(workspace, /navigator\.sendBeacon/);
+  assert.match(backend, /api\/voice\/presence\/leave/);
+  assert.match(backend, /no-store, no-cache, must-revalidate/);
+  assert.match(database, /interval '5 seconds'/);
+});
+
 test("limita o upload da malha e otimiza a tela para vídeo", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
 

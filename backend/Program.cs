@@ -208,6 +208,7 @@ app.MapPost("/api/channels/{channelId:guid}/messages", async (Guid channelId, Po
 app.MapGet("/api/voice/presence", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
 {
     if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();
+    context.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
     return Results.Ok(new { members = await db.ListVoicePresenceAsync(ct) });
 });
 
@@ -221,6 +222,14 @@ app.MapPost("/api/voice/{channelId:guid}/presence", async (Guid channelId, Voice
 });
 
 app.MapDelete("/api/voice/presence", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    await db.LeaveVoiceAsync(user.Id, ct);
+    return Results.NoContent();
+});
+
+app.MapPost("/api/voice/presence/leave", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
