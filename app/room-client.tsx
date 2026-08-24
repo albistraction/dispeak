@@ -2,8 +2,6 @@
 
 import { FormEvent, forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { API_URL, api } from "./api-client";
-import { SCREEN_TUNE_INTERVAL_MS, screenEncodingFor } from "./screen-quality";
-import { SYNC_HEARTBEAT_MS, correctionFor, expectedPosition, formatPosition, sameFile } from "./playback-sync";
 import type { User } from "./workspace-client";
 
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
@@ -23,14 +21,7 @@ type WireMessage =
   | { type: "vote"; id: string; choice: VoteChoice }
   | { type: "vote_result"; id: string; approved: boolean }
   | { type: "playback_state"; paused: boolean }
-  | { type: "screen_state"; active: boolean }
-  | { type: "sync_start"; id: string; fileName: string; fileSize: number }
-  | { type: "sync_state"; id: string; positionSeconds: number; paused: boolean }
-  | { type: "sync_ready"; id: string; fileName: string; fileSize: number }
-  | { type: "sync_stop"; id: string };
-
-type SyncFile = { name: string; size: number; url: string };
-type SyncSession = { id: string; conductor: boolean; fileName: string; fileSize: number };
+  | { type: "screen_state"; active: boolean };
 
 type ScreenSenders = { video?: RTCRtpSender; audio?: RTCRtpSender };
 
@@ -65,7 +56,6 @@ const rtcConfig: RTCConfiguration = {
   iceCandidatePoolSize: 10,
 };
 
-
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
   { user, serverName, channel, activeVoiceChannelId, onLocalVoiceActivity },
   ref,
@@ -91,11 +81,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const meterFrameRef = useRef<number | null>(null);
   const lastActivitySentRef = useRef(0);
   const resolvedVotesRef = useRef(new Set<string>());
-  const screenTuneTimerRef = useRef<number | null>(null);
-  const syncFileRef = useRef<SyncFile | null>(null);
-  const syncSessionRef = useRef<SyncSession | null>(null);
-  const syncHeartbeatRef = useRef<number | null>(null);
-  const lastSyncRef = useRef<{ position: number; paused: boolean; at: number } | null>(null);
 
   const [paramountOpen, setParamountOpen] = useState(false);
   const [shareAudio, setShareAudio] = useState(true);
@@ -112,18 +97,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [notice, setNotice] = useState("");
   const [vote, setVote] = useState<VoteState | null>(null);
   const [playbackPaused, setPlaybackPaused] = useState(false);
-  const [syncSession, setSyncSession] = useState<SyncSession | null>(null);
-  const [syncFile, setSyncFile] = useState<SyncFile | null>(null);
-  const [syncModal, setSyncModal] = useState(false);
-  const [syncReady, setSyncReady] = useState<Record<string, { name: string; size: number }>>({});
-  const [syncPosition, setSyncPosition] = useState(0);
 
   const isCurrentVoiceChannel = Boolean(activeVoiceChannelId) && activeVoiceChannelId === channel.id;
   const connected = peerStatus === "connected";
-  // Quantos participantes abriram um arquivo que não bate com o do condutor.
-  const syncConflitos = syncSession
-    ? Object.values(syncReady).filter((item) => !sameFile(item, { name: syncSession.fileName, size: syncSession.fileSize })).length
-    : 0;
 
   useEffect(() => {
     setParamountOpen(localStorage.getItem("circulo-paramount-open") === "1");
@@ -193,9 +169,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }, [activeVoiceChannelId]);
 
   useEffect(() => () => {
-    stopScreenTuning();
-    stopSyncHeartbeat();
-    if (syncFileRef.current) URL.revokeObjectURL(syncFileRef.current.url);
     stopMicrophoneMeter();
     micStreamRef.current?.getTracks().forEach((track) => track.stop());
     signalSocketRef.current?.close();
@@ -309,13 +282,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     };
     peer.ondatachannel = (event) => bindControlChannel(targetSessionId, event.channel);
     peer.ontrack = (event) => attachRemoteTrack(targetSessionId, event);
-    peer.onconnectionstatechange = () => {
-      updatePeerStatus();
-      // Mais um par significa mais uma cópia do vídeo saindo daqui. Redistribui o
-      // orçamento assim que ele conecta, senão a transmissão fica estourando o
-      // teto até o próximo ciclo do afinador.
-      if (peer.connectionState === "connected" && screenSharingRef.current) void tuneScreenSenders();
-    };
+    peer.onconnectionstatechange = updatePeerStatus;
     return peer;
   }
 
@@ -330,7 +297,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       setPeerStatus("connected");
       dataChannel.send(JSON.stringify({ type: "screen_state", active: screenSharingRef.current } satisfies WireMessage));
     };
-    dataChannel.onmessage = (event) => handleWireMessage(String(event.data), targetSessionId);
+    dataChannel.onmessage = (event) => handleWireMessage(String(event.data));
     dataChannel.onclose = () => {
       if (voiceMeshChannelsRef.current.get(targetSessionId) === dataChannel) voiceMeshChannelsRef.current.delete(targetSessionId);
       updatePeerStatus();
@@ -398,7 +365,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     voiceMeshMicSendersRef.current.delete(sessionId);
     screenMeshSendersRef.current.delete(sessionId);
     pendingIceRef.current.delete(sessionId);
-    setSyncReady((current) => { if (!(sessionId in current)) return current; const next = { ...current }; delete next[sessionId]; return next; });
     if (remoteScreenOwnerRef.current === sessionId) clearRemoteScreen();
   }
 
@@ -419,7 +385,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     return sent;
   }
 
-  function handleWireMessage(raw: string, senderSessionId: string) {
+  function handleWireMessage(raw: string) {
     try {
       const data = JSON.parse(raw) as WireMessage;
       if (data.type === "screen_state") {
@@ -428,30 +394,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         return;
       }
       if (data.type === "playback_state") { void applyPlaybackState(data.paused, false); return; }
-      if (data.type === "sync_start") {
-        syncSessionRef.current = { id: data.id, conductor: false, fileName: data.fileName, fileSize: data.fileSize };
-        setSyncSession(syncSessionRef.current);
-        setSyncReady({});
-        setSyncModal(true);
-        setNotice(`Sessão sincronizada aberta com "${data.fileName}". Abra a sua cópia do arquivo.`);
-        return;
-      }
-      if (data.type === "sync_state") {
-        if (syncSessionRef.current?.id !== data.id) return;
-        receiveSyncState(data.positionSeconds, data.paused);
-        return;
-      }
-      if (data.type === "sync_ready") {
-        if (syncSessionRef.current?.id !== data.id) return;
-        setSyncReady((current) => ({ ...current, [senderSessionId]: { name: data.fileName, size: data.fileSize } }));
-        return;
-      }
-      if (data.type === "sync_stop") {
-        if (syncSessionRef.current?.id !== data.id) return;
-        stopSyncSession(false);
-        setNotice("O condutor encerrou a sessão sincronizada.");
-        return;
-      }
       if (data.type === "vote_request") {
         setVote({ id: data.id, yes: 1, no: 0, choice: null, total: Math.max(1, data.total) });
         return;
@@ -574,161 +516,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     onLocalVoiceActivity(muted ? 0 : micLevel, muted);
   }
 
-  // ————— sessão sincronizada de arquivo local —————
-  // Ninguém transmite vídeo: cada um abre a própria cópia e só a posição de
-  // reprodução trafega pelo datachannel. Custo de banda zero e sincronia melhor
-  // do que qualquer streaming, ao preço de todo mundo precisar ter o arquivo.
-
-  function selectSyncFile(file: File) {
-    if (syncFileRef.current) URL.revokeObjectURL(syncFileRef.current.url);
-    const chosen: SyncFile = { name: file.name, size: file.size, url: URL.createObjectURL(file) };
-    syncFileRef.current = chosen;
-    setSyncFile(chosen);
-    const player = videoRef.current;
-    if (player) {
-      player.srcObject = null;
-      player.src = chosen.url;
-      player.muted = false;
-      player.load();
-    }
-    const session = syncSessionRef.current;
-    if (session) broadcastWire({ type: "sync_ready", id: session.id, fileName: chosen.name, fileSize: chosen.size });
-    setSyncModal(false);
-    return chosen;
-  }
-
-  function startSyncSession(file: File) {
-    const chosen = selectSyncFile(file);
-    const session: SyncSession = { id: crypto.randomUUID(), conductor: true, fileName: chosen.name, fileSize: chosen.size };
-    syncSessionRef.current = session;
-    setSyncSession(session);
-    setSyncReady({});
-    broadcastWire({ type: "sync_start", id: session.id, fileName: chosen.name, fileSize: chosen.size });
-    startSyncHeartbeat();
-    setNotice("Sessão sincronizada aberta. Peça para cada um abrir a própria cópia do arquivo.");
-  }
-
-  function stopSyncSession(broadcast = true) {
-    const session = syncSessionRef.current;
-    stopSyncHeartbeat();
-    if (session && broadcast && session.conductor) broadcastWire({ type: "sync_stop", id: session.id });
-    syncSessionRef.current = null;
-    setSyncSession(null);
-    setSyncReady({});
-    setSyncPosition(0);
-    const player = videoRef.current;
-    if (player) { player.pause(); player.removeAttribute("src"); player.playbackRate = 1; player.load(); }
-    if (syncFileRef.current) URL.revokeObjectURL(syncFileRef.current.url);
-    syncFileRef.current = null;
-    setSyncFile(null);
-  }
-
-  // Só o condutor emite; os demais apenas corrigem contra o que recebem.
-  function startSyncHeartbeat() {
-    stopSyncHeartbeat();
-    const beat = () => {
-      const session = syncSessionRef.current;
-      const player = videoRef.current;
-      if (!session?.conductor || !player) return;
-      setSyncPosition(player.currentTime);
-      broadcastWire({ type: "sync_state", id: session.id, positionSeconds: player.currentTime, paused: player.paused });
-    };
-    beat();
-    syncHeartbeatRef.current = window.setInterval(beat, SYNC_HEARTBEAT_MS);
-  }
-
-  function stopSyncHeartbeat() {
-    if (syncHeartbeatRef.current !== null) window.clearInterval(syncHeartbeatRef.current);
-    syncHeartbeatRef.current = null;
-  }
-
-  // Ações do condutor propagam na hora, sem esperar o próximo heartbeat.
-  function announceSyncNow() {
-    const session = syncSessionRef.current;
-    const player = videoRef.current;
-    if (!session?.conductor || !player) return;
-    broadcastWire({ type: "sync_state", id: session.id, positionSeconds: player.currentTime, paused: player.paused });
-  }
-
-  // Chega a cada heartbeat do condutor: guarda a referência e trata play/pause.
-  function receiveSyncState(positionSeconds: number, paused: boolean) {
-    const player = videoRef.current;
-    const session = syncSessionRef.current;
-    if (!player || !session || session.conductor || !syncFileRef.current) return;
-
-    lastSyncRef.current = { position: positionSeconds, paused, at: Date.now() };
-    if (paused && !player.paused) player.pause();
-    else if (!paused && player.paused) void player.play().catch(() => setNotice("O navegador bloqueou a reprodução. Clique no vídeo para liberar."));
-    correctSyncDrift();
-  }
-
-  // Roda também no `timeupdate` do vídeo (~4x/s), então a deriva é corrigida de
-  // forma contínua entre um heartbeat e outro, e não só de 2 em 2 segundos.
-  function correctSyncDrift() {
-    const player = videoRef.current;
-    const session = syncSessionRef.current;
-    const reference = lastSyncRef.current;
-    if (!player || !session || session.conductor || !reference) return;
-
-    const expected = expectedPosition(reference.position, reference.paused, (Date.now() - reference.at) / 1000);
-    setSyncPosition(expected);
-    const correction = correctionFor(expected, player.currentTime);
-    if (correction.action === "seek") player.currentTime = correction.to;
-    if (player.playbackRate !== correction.playbackRate) player.playbackRate = correction.playbackRate;
-  }
-
-  // A captura de tela chega otimizada para detalhe/texto, o que gasta bitrate com
-  // nitidez e engasga no movimento. Para assistir vídeo o que importa é fluidez, e
-  // o áudio deve pular o processamento pensado para voz.
-  function applyScreenContentHints(stream: MediaStream) {
-    const videoTrack = stream.getVideoTracks()[0];
-    if (videoTrack) videoTrack.contentHint = "motion";
-    const audioTrack = stream.getAudioTracks()[0];
-    if (audioTrack) audioTrack.contentHint = "music";
-  }
-
-  // Divide o orçamento de upload entre os pares e penaliza só quem está perdendo
-  // pacote, para que uma conexão ruim não arraste a qualidade dos demais.
-  async function applyScreenEncoding(sender: RTCRtpSender, peerCount: number, fractionLost: number) {
-    try {
-      const parameters = sender.getParameters();
-      if (!parameters.encodings?.length) return;
-      const encoding = screenEncodingFor(peerCount, fractionLost);
-      parameters.encodings[0].maxBitrate = encoding.maxBitrate;
-      parameters.encodings[0].scaleResolutionDownBy = encoding.scaleResolutionDownBy;
-      parameters.degradationPreference = "maintain-framerate";
-      await sender.setParameters(parameters);
-    } catch { /* o par pode estar renegociando ou já ter saído */ }
-  }
-
-  async function packetLossOf(sender: RTCRtpSender) {
-    try {
-      for (const entry of (await sender.getStats()).values())
-        if (entry.type === "remote-inbound-rtp" && typeof entry.fractionLost === "number") return entry.fractionLost;
-    } catch { /* estatística indisponível enquanto a conexão sobe */ }
-    return 0;
-  }
-
-  async function tuneScreenSenders() {
-    const peerCount = screenMeshSendersRef.current.size;
-    if (peerCount === 0) return;
-    for (const senders of screenMeshSendersRef.current.values()) {
-      if (!senders.video) continue;
-      await applyScreenEncoding(senders.video, peerCount, await packetLossOf(senders.video));
-    }
-  }
-
-  function startScreenTuning() {
-    stopScreenTuning();
-    void tuneScreenSenders();
-    screenTuneTimerRef.current = window.setInterval(() => void tuneScreenSenders(), SCREEN_TUNE_INTERVAL_MS);
-  }
-
-  function stopScreenTuning() {
-    if (screenTuneTimerRef.current !== null) window.clearInterval(screenTuneTimerRef.current);
-    screenTuneTimerRef.current = null;
-  }
-
   async function shareScreen() {
     if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de transmitir."); return; }
     if (signalSocketRef.current?.readyState !== WebSocket.OPEN) {
@@ -743,7 +530,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         audio: shareAudio,
       });
       screenStreamRef.current = stream;
-      applyScreenContentHints(stream);
 
       for (const [sessionId, peer] of voiceMeshPeersRef.current) {
         const senders: ScreenSenders = {};
@@ -754,7 +540,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         screenMeshSendersRef.current.set(sessionId, senders);
       }
       await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
-      startScreenTuning();
 
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
@@ -780,7 +565,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   async function stopCurrentScreen(renegotiate: boolean) {
     if (!screenStreamRef.current && !screenSharingRef.current) return;
-    stopScreenTuning();
     for (const [sessionId, senders] of screenMeshSendersRef.current) {
       const peer = voiceMeshPeersRef.current.get(sessionId);
       if (!peer) continue;
@@ -887,7 +671,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         <div className="protocol-line"><span className="green-dot" /> {serverName} / <b>{channel.name}</b></div>
         <div className="chat-toolbar-actions">
           <button disabled={!isCurrentVoiceChannel || peerStatus === "offline" || peerStatus === "failed"} title={!isCurrentVoiceChannel ? "Entre nesta sala de voz para transmitir" : undefined} className={screenSharing ? "stop-button" : ""} onClick={screenSharing ? () => void stopSharing() : () => setShareModal(true)}>{screenSharing ? "Parar transmissão" : "Transmitir tela"}</button>
-          <button disabled={!activeVoiceChannelId} className={syncSession ? "stop-button" : ""} title={!activeVoiceChannelId ? "Entre na sala de voz para abrir uma sessão" : undefined} onClick={syncSession ? () => stopSyncSession() : () => setSyncModal(true)}>{syncSession ? "Encerrar sessão" : "Sessão sincronizada"}</button>
           <button disabled={!activeVoiceChannelId} onClick={() => void copyInvite()}>Copiar convite</button>
           {audioPlaybackBlocked && <button onClick={() => void playRemoteAudio()}>Ativar voz</button>}
           {playbackPaused ? <button disabled={!activeVoiceChannelId} onClick={() => void applyPlaybackState(false)}>Retomar vídeo</button> : <button disabled={!connected || (!screenSharing && !receivingScreen)} onClick={requestVote}>Votar pausa</button>}
@@ -895,30 +678,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       </header>
       <audio ref={screenAudioRef} autoPlay muted={outputMuted} aria-label="Áudio remoto da transmissão" />
       <section className="chat-first-content" id="top">
-        <section className="broadcast-panel" hidden={!screenSharing && !receivingScreen && !syncSession}>
-          <div className="window-title">
-            <span>{syncSession ? `Sessão sincronizada de ${channel.name}` : `Transmissão de ${channel.name}`}</span>
-            <span>{syncSession ? (syncSession.conductor ? "◆ CONDUZINDO" : "◆ SINCRONIZADO") : "● AO VIVO — P2P"}</span>
-          </div>
-          <div className="retro-player">
-            <video
-              ref={videoRef}
-              autoPlay={!syncSession}
-              playsInline
-              muted={!syncSession}
-              controls={Boolean(syncSession?.conductor)}
-              className="retro-video active"
-              onPlay={announceSyncNow}
-              onPause={announceSyncNow}
-              onSeeked={announceSyncNow}
-              onTimeUpdate={() => { if (syncSessionRef.current?.conductor) setSyncPosition(videoRef.current?.currentTime ?? 0); else correctSyncDrift(); }}
-            >
-              {/* O conteúdo é tela compartilhada ou arquivo do usuário, então não há legenda para embutir. */}
-              <track kind="captions" label="Sem legendas disponíveis" />
-            </video>
-            {syncSession && !syncFile && <div className="ascii-empty"><span className="old-camera">▶</span><h1>Abra a sua cópia</h1><p>O condutor iniciou uma sessão com <b>{syncSession.fileName}</b>.</p><button className="account-primary" onClick={() => setSyncModal(true)}>Escolher arquivo</button></div>}
-            <div className="stream-spec">{syncSession ? <>arquivo local • nada é transmitido • {formatPosition(syncPosition)}{syncSession.conductor && ` • ${Object.keys(syncReady).length} pronto(s)`}{syncConflitos > 0 && ` • ⚠ ${syncConflitos} com arquivo diferente`}{syncFile && !sameFile(syncFile, { name: syncSession.fileName, size: syncSession.fileSize }) && " • ⚠ seu arquivo é diferente do condutor"}</> : <>até 1920×1080 • 30 fps • áudio {shareAudio ? "ligado" : "desligado"}</>}</div>
-          </div>
+        <section className="broadcast-panel" hidden={!screenSharing && !receivingScreen}>
+          <div className="window-title"><span>Transmissão de {channel.name}</span><span>● AO VIVO — P2P</span></div>
+          <div className="retro-player"><video ref={videoRef} autoPlay playsInline muted className="retro-video active" /><div className="stream-spec">até 1920×1080 • 30 fps • áudio {shareAudio ? "ligado" : "desligado"}</div></div>
         </section>
         <section className="chat-terminal primary-chat">
           <div className="window-title"><span>{channel.kind === "text" ? "#" : "◖"} {channel.name}</span><span>{activeVoiceChannelId ? (micMuted ? "VOZ — MUDO" : `P2P — ${peerStatus.toUpperCase()}`) : "CHAT"}</span></div>
@@ -930,18 +692,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
       {vote && <div className="retro-modal"><section><div className="window-title"><span>Votação para pausar</span><button onClick={() => setVote(null)}>Fechar</button></div><div className="modal-body"><span className="pause-symbol">Ⅱ</span><h2>Pausar a transmissão?</h2><p>A maioria dos participantes da chamada precisa aprovar.</p><div className="vote-meter"><span style={{ width: `${Math.min(100, vote.yes / Math.max(1, vote.total) * 100)}%` }} /></div><small>Sim: {vote.yes} &nbsp;|&nbsp; Não: {vote.no} &nbsp;|&nbsp; Participantes: {vote.total}</small><div><button onClick={() => castVote("yes")} disabled={Boolean(vote.choice)}>Sim, pausar</button><button onClick={() => castVote("no")} disabled={Boolean(vote.choice)}>Não</button></div></div></section></div>}
       {shareModal && <div className="retro-modal"><section className="share-dialog"><div className="window-title"><span>Transmitir para {channel.name}</span><button onClick={() => setShareModal(false)}>Fechar</button></div><div className="modal-body"><span className="old-camera">▶</span><h2>Escolher o que transmitir</h2><p>Abra a Paramount+ primeiro ou compartilhe qualquer tela. A seleção final é protegida pelo navegador.</p><div className="share-source"><button onClick={openParamount}>{paramountOpen ? "Abrir Paramount+ novamente" : "Abrir e fazer login na Paramount+"}</button><small>A senha permanece somente no site oficial.</small></div><div className="share-options"><label><span>Qualidade</span><select defaultValue="1080"><option value="1080">Full HD — 1080p</option></select></label><label><span>Quadros</span><select defaultValue="30"><option value="30">30 fps</option></select></label><label className="audio-option"><input type="checkbox" checked={shareAudio} onChange={(event) => setShareAudio(event.target.checked)} /> Compartilhar também o áudio da aba</label></div><button className="account-primary" onClick={() => void shareScreen()}>Escolher tela ou aba</button></div></section></div>}
-      {syncModal && <div className="retro-modal"><section className="share-dialog"><div className="window-title"><span>{syncSession && !syncSession.conductor ? "Entrar na sessão sincronizada" : "Abrir sessão sincronizada"}</span><button onClick={() => setSyncModal(false)}>Fechar</button></div><div className="modal-body">
-        <span className="old-camera">▶</span>
-        <h2>{syncSession && !syncSession.conductor ? "Abra a sua cópia" : "Assistir junto, sem transmitir"}</h2>
-        <p>{syncSession && !syncSession.conductor
-          ? <>O condutor está com <b>{syncSession.fileName}</b>. Abra o mesmo arquivo no seu computador — o vídeo não sai da sua máquina, só a posição de reprodução é sincronizada.</>
-          : <>Cada participante abre a própria cópia do arquivo e o Concord mantém todo mundo no mesmo ponto. Nada de vídeo trafega pela rede, então a qualidade é a original e não há limite de participantes.</>}</p>
-        <div className="share-source">
-          <label className="account-primary" htmlFor="sync-file">Escolher arquivo de vídeo</label>
-          <input id="sync-file" type="file" accept="video/*" style={{ display: "none" }} onChange={(event) => { const file = event.target.files?.[0]; if (file) { if (syncSession && !syncSession.conductor) selectSyncFile(file); else startSyncSession(file); } event.target.value = ""; }} />
-          <small>O arquivo permanece no seu computador.</small>
-        </div>
-      </div></section></div>}
       {notice && <div className="retro-toast">{notice}</div>}
     </main>
   );
