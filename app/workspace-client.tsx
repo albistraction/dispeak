@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "./api-client";
+import { API_URL, api } from "./api-client";
 import RoomClient, { RoomClientHandle } from "./room-client";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
 
@@ -10,6 +10,7 @@ type Channel = { id: string; serverId: string; name: string; kind: "text" | "voi
 type Server = { id: string; name: string; ownerId: string; createdAt: string; channels: Channel[] };
 type VoiceMember = { channelId: string; userId: string; displayName: string; level: number; muted: boolean; joinedAt: string; lastSeen: string };
 type MicrophoneOption = { deviceId: string; label: string };
+const VOICE_PRESENCE_STALE_MS = 6_000;
 
 export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: User; onLogout: () => void; adminPanel?: React.ReactNode }) {
   const [servers, setServers] = useState<Server[]>([]);
@@ -49,7 +50,12 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   useEffect(() => {
     let active = true;
     const refresh = async () => {
-      try { const result = await api<{ members: VoiceMember[] }>("/api/voice/presence"); if (active) setVoiceMembers(result.members); }
+      const isFresh = (member: VoiceMember) => Date.now() - Date.parse(member.lastSeen) < VOICE_PRESENCE_STALE_MS;
+      setVoiceMembers((current) => current.filter(isFresh));
+      try {
+        const result = await api<{ members: VoiceMember[] }>("/api/voice/presence", { cache: "no-store" });
+        if (active) setVoiceMembers(result.members.filter(isFresh));
+      }
       catch { /* a sessão pode estar sendo restaurada */ }
     };
     void refresh();
@@ -62,6 +68,16 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     heartbeat();
     const interval = window.setInterval(heartbeat, 800);
     return () => window.clearInterval(interval);
+  }, [activeVoiceChannelId]);
+  useEffect(() => {
+    if (!activeVoiceChannelId) return;
+    const leaveOnPageHide = () => {
+      const endpoint = `${API_URL}/api/voice/presence/leave`;
+      if (!navigator.sendBeacon(endpoint, new Blob([], { type: "text/plain" })))
+        void fetch(endpoint, { method: "POST", credentials: "include", keepalive: true, cache: "no-store" });
+    };
+    window.addEventListener("pagehide", leaveOnPageHide);
+    return () => window.removeEventListener("pagehide", leaveOnPageHide);
   }, [activeVoiceChannelId]);
   const server = servers.find((item) => item.id === serverId) ?? null;
   const channel = server?.channels.find((item) => item.id === channelId) ?? server?.channels[0] ?? null;

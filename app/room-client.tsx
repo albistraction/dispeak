@@ -500,6 +500,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     dataChannel.onopen = () => {
       setPeerStatus("connected");
       dataChannel.send(JSON.stringify({ type: "screen_state", active: screenSharingRef.current } satisfies WireMessage));
+      // Quem entra no meio da transmissão oferece somente as faixas que já
+      // conhece. Uma resposta WebRTC não pode inventar a seção de vídeo; assim
+      // que o canal abre, o transmissor faz uma nova oferta com tela + áudio.
+      if (screenSharingRef.current) void renegotiatePeer(targetSessionId);
       const session = syncSessionRef.current;
       if (session?.conductor) {
         dataChannel.send(JSON.stringify({ type: "sync_start", id: session.id, mediaUrl: session.mediaUrl, mediaTitle: session.mediaTitle } satisfies WireMessage));
