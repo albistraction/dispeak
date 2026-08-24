@@ -18,6 +18,7 @@ test("renders the account gate", async () => {
   assert.match(html, /Concord/);
   assert.match(html, /Consultando o servidor/);
   assert.match(response.headers.get("content-security-policy") ?? "", /wss:\/\/backend-concord-chat-production\.up\.railway\.app/);
+  assert.match(response.headers.get("content-security-policy") ?? "", /wasm-unsafe-eval/);
 });
 
 test("keeps Paramount credentials outside the app and enables screen audio", async () => {
@@ -59,6 +60,9 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   assert.match(room, /signal-ticket/);
   assert.match(room, /new WebSocket/);
   assert.match(room, /stun:stun\.l\.google\.com:19302/);
+  assert.match(room, /stun:stunserver\.org/);
+  assert.match(room, /scheduleReconnect/);
+  assert.match(room, /createOffer\(\{ iceRestart: true \}\)/);
   assert.match(room, /ice_candidate/);
   assert.match(room, /removeTrack/);
   assert.doesNotMatch(room, /Conclua Conectar amigo/);
@@ -74,6 +78,10 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   assert.match(signaling, /peer_left/);
   assert.doesNotMatch(packageJson, /livekit/i);
   assert.match(room, /voiceMeshPeersRef/);
+  assert.match(room, /RnnoiseWorkletNode/);
+  assert.match(room, /rnnoise_simd\.wasm\?url/);
+  assert.match(room, /createDynamicsCompressor/);
+  assert.match(room, /disposeVoiceSuppressor/);
 });
 
 test("limita o upload da malha e otimiza a tela para vídeo", async () => {
@@ -108,7 +116,7 @@ test("limita o upload da malha e otimiza a tela para vídeo", async () => {
   assert.match(room, /stun:stun\.l\.google\.com:19302/);
 });
 
-test("sessão sincronizada não transmite vídeo e mantém o arquivo local", async () => {
+test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
 
   // a matemática mora em playback-sync.ts e tem teste próprio; aqui é a ligação
@@ -121,23 +129,22 @@ test("sessão sincronizada não transmite vídeo e mantém o arquivo local", asy
   }
   assert.doesNotMatch(room, /sync_state[^}]*stream/, "sync_state não pode carregar mídia");
 
-  // o arquivo vira object URL local — nunca sai da máquina
-  assert.match(room, /URL\.createObjectURL\(file\)/);
-  assert.match(room, /accept="video\/\*"/);
-  assert.match(room, /O arquivo permanece no seu computador/);
-
-  // object URL precisa ser revogado, senão o arquivo fica preso na memória
-  assert.ok((room.match(/revokeObjectURL/g) ?? []).length >= 3, "revokeObjectURL faltando em algum caminho de saída");
+  // o condutor fornece uma URL de mídia; não existe mais upload/object URL
+  assert.match(room, /id="sync-url"/);
+  assert.match(room, /normalizeMediaUrl/);
+  assert.match(room, /mediaUrl/);
+  assert.doesNotMatch(room, /type="file"/);
+  assert.doesNotMatch(room, /URL\.createObjectURL/);
 
   // só o condutor emite; seguidor nunca vira fonte
   assert.match(room, /if \(!session\?\.conductor \|\| !player\) return;/);
-  assert.match(room, /session\.conductor \|\| !syncFileRef\.current\) return;/);
+  assert.match(room, /session\.conductor \|\| !syncMediaRef\.current\) return;/);
 
   // deriva corrigida continuamente pelo timeupdate, não só no heartbeat
   assert.match(room, /onTimeUpdate=/);
 
-  // aviso de arquivo diferente entre participantes
-  assert.match(room, /arquivo diferente/);
+  // quem entra depois recebe a origem e o estado atuais pelo canal desse par
+  assert.match(room, /dataChannel\.send\(JSON\.stringify\(\{ type: "sync_start"/);
 
   // o heartbeat precisa parar ao encerrar e no desmonte
   assert.ok((room.match(/stopSyncHeartbeat\(\)/g) ?? []).length >= 3, "stopSyncHeartbeat faltando em algum caminho");

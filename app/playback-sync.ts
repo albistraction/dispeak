@@ -1,4 +1,4 @@
-// Regras de sincronia da sessão de arquivo local.
+// Regras de sincronia da sessão de player por URL.
 // Ficam fora do componente para poderem ser testadas sem navegador: é a
 // aritmética que decide se o vídeo de alguém deve pular, acelerar ou ficar quieto.
 
@@ -41,11 +41,15 @@ export function correctionFor(expectedSeconds: number, actualSeconds: number): S
   return { action: "rate", playbackRate: Number((1 + adjust).toFixed(3)) };
 }
 
-// Mesmo nome e mesmo tamanho não provam que o arquivo é o mesmo, mas pegam o
-// engano comum de alguém abrir outra cópia ou outro episódio.
-export function sameFile(a: { name: string; size: number } | null, b: { name: string; size: number } | null): boolean {
-  if (!a || !b) return false;
-  return a.size === b.size && a.name === b.name;
+export function normalizeMediaUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048) return null;
+  try {
+    const url = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
+  } catch {
+    return null;
+  }
 }
 
 export function formatPosition(totalSeconds: number): string {

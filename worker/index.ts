@@ -47,7 +47,7 @@ const worker = {
     secured.headers.set("X-Frame-Options", "DENY");
     secured.headers.set("Permissions-Policy", "camera=(), microphone=(self), display-capture=(self), geolocation=(), browsing-topics=()");
     secured.headers.set("Cross-Origin-Opener-Policy", "same-origin");
-    secured.headers.set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' https: wss://backend-concord-chat-production.up.railway.app http://localhost:* ws://localhost:*; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'self'");
+    secured.headers.set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob: https: http:; connect-src 'self' https: wss://backend-concord-chat-production.up.railway.app http://localhost:* ws://localhost:*; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'self'");
     return secured;
   },
 };

@@ -3,7 +3,7 @@
 import { FormEvent, forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { API_URL, api } from "./api-client";
 import { SCREEN_TUNE_INTERVAL_MS, screenEncodingFor } from "./screen-quality";
-import { SYNC_HEARTBEAT_MS, correctionFor, expectedPosition, formatPosition, sameFile } from "./playback-sync";
+import { SYNC_HEARTBEAT_MS, correctionFor, expectedPosition, formatPosition, normalizeMediaUrl } from "./playback-sync";
 import type { User } from "./workspace-client";
 
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
@@ -24,13 +24,23 @@ type WireMessage =
   | { type: "vote_result"; id: string; approved: boolean }
   | { type: "playback_state"; paused: boolean }
   | { type: "screen_state"; active: boolean }
-  | { type: "sync_start"; id: string; fileName: string; fileSize: number }
+  | { type: "sync_start"; id: string; mediaUrl: string; mediaTitle: string }
   | { type: "sync_state"; id: string; positionSeconds: number; paused: boolean }
-  | { type: "sync_ready"; id: string; fileName: string; fileSize: number }
+  | { type: "sync_ready"; id: string; mediaUrl: string }
   | { type: "sync_stop"; id: string };
 
-type SyncFile = { name: string; size: number; url: string };
-type SyncSession = { id: string; conductor: boolean; fileName: string; fileSize: number };
+type SyncMedia = { title: string; url: string };
+type SyncSession = { id: string; conductor: boolean; mediaUrl: string; mediaTitle: string };
+
+type VoiceSuppressorHandle = {
+  rawStream: MediaStream;
+  outputStream: MediaStream;
+  context: AudioContext;
+  source: MediaStreamAudioSourceNode;
+  suppressor: AudioWorkletNode & { destroy(): void };
+  compressor: DynamicsCompressorNode;
+  destination: MediaStreamAudioDestinationNode;
+};
 
 type ScreenSenders = { video?: RTCRtpSender; audio?: RTCRtpSender };
 
@@ -59,6 +69,20 @@ const rtcConfig: RTCConfiguration = {
         "stun:stun2.l.google.com:19302",
         "stun:stun3.l.google.com:19302",
         "stun:stun4.l.google.com:19302",
+        "stun:stun01.sipphone.com",
+        "stun:stun.ekiga.net",
+        "stun:stun.fwdnet.net",
+        "stun:stun.ideasip.com",
+        "stun:stun.iptel.org",
+        "stun:stun.rixtelecom.se",
+        "stun:stun.schlund.de",
+        "stun:stunserver.org",
+        "stun:stun.softjoys.com",
+        "stun:stun.voiparound.com",
+        "stun:stun.voipbuster.com",
+        "stun:stun.voipstunt.com",
+        "stun:stun.voxgratia.org",
+        "stun:stun.xten.com",
       ],
     },
   ],
@@ -77,6 +101,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const remoteScreenOwnerRef = useRef<string | null>(null);
   const remoteScreenStreamIdsRef = useRef(new Set<string>());
   const micStreamRef = useRef<MediaStream | null>(null);
+  const voiceSuppressorRef = useRef<VoiceSuppressorHandle | null>(null);
   const signalSocketRef = useRef<WebSocket | null>(null);
   const voiceMeshPeersRef = useRef(new Map<string, RTCPeerConnection>());
   const voiceMeshChannelsRef = useRef(new Map<string, RTCDataChannel>());
@@ -84,6 +109,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const voiceMeshMicSendersRef = useRef(new Map<string, RTCRtpSender>());
   const screenMeshSendersRef = useRef(new Map<string, ScreenSenders>());
   const pendingIceRef = useRef(new Map<string, RTCIceCandidateInit[]>());
+  const iceRestartTimersRef = useRef(new Map<string, number>());
+  const localSessionIdRef = useRef("");
   const screenSharingRef = useRef(false);
   const outputMutedRef = useRef(false);
   const micMutedRef = useRef(false);
@@ -92,7 +119,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const lastActivitySentRef = useRef(0);
   const resolvedVotesRef = useRef(new Set<string>());
   const screenTuneTimerRef = useRef<number | null>(null);
-  const syncFileRef = useRef<SyncFile | null>(null);
+  const syncMediaRef = useRef<SyncMedia | null>(null);
   const syncSessionRef = useRef<SyncSession | null>(null);
   const syncHeartbeatRef = useRef<number | null>(null);
   const lastSyncRef = useRef<{ position: number; paused: boolean; at: number } | null>(null);
@@ -114,17 +141,16 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [vote, setVote] = useState<VoteState | null>(null);
   const [playbackPaused, setPlaybackPaused] = useState(false);
   const [syncSession, setSyncSession] = useState<SyncSession | null>(null);
-  const [syncFile, setSyncFile] = useState<SyncFile | null>(null);
+  const [syncMedia, setSyncMedia] = useState<SyncMedia | null>(null);
+  const [syncUrl, setSyncUrl] = useState("");
   const [syncModal, setSyncModal] = useState(false);
-  const [syncReady, setSyncReady] = useState<Record<string, { name: string; size: number }>>({});
+  const [syncReady, setSyncReady] = useState<Record<string, string>>({});
   const [syncPosition, setSyncPosition] = useState(0);
+  const [voiceSuppressionMode, setVoiceSuppressionMode] = useState<"off" | "loading" | "rnnoise" | "browser">("off");
 
   const isCurrentVoiceChannel = Boolean(activeVoiceChannelId) && activeVoiceChannelId === channel.id;
   const connected = peerStatus === "connected";
-  // Quantos participantes abriram um arquivo que não bate com o do condutor.
-  const syncConflitos = syncSession
-    ? Object.values(syncReady).filter((item) => !sameFile(item, { name: syncSession.fileName, size: syncSession.fileSize })).length
-    : 0;
+  const voiceSuppressionLabel = voiceSuppressionMode === "rnnoise" ? "RNNOISE" : voiceSuppressionMode === "browser" ? "FILTRO NATIVO" : "VOZ";
 
   useEffect(() => {
     setLastUrl(localStorage.getItem("concord-ultima-url") ?? "");
@@ -157,37 +183,61 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
     let active = true;
     let socket: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
+    let reconnectAttempt = 0;
 
-    void (async () => {
+    const scheduleReconnect = () => {
+      if (!active || reconnectTimer !== null) return;
+      const delay = Math.min(1000 * (2 ** reconnectAttempt), 8000);
+      reconnectAttempt += 1;
+      setPeerStatus("connecting");
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = null;
+        void connectSocket();
+      }, delay);
+    };
+
+    const connectSocket = async () => {
       try {
         const result = await api<{ ticket: string; sessionId: string }>(`/api/voice/${activeVoiceChannelId}/signal-ticket`, { method: "POST" });
         if (!active) return;
+        localSessionIdRef.current = result.sessionId;
         const webSocketBase = API_URL.replace(/^http:/, "ws:").replace(/^https:/, "wss:");
-        socket = new WebSocket(`${webSocketBase}/ws/voice/${activeVoiceChannelId}?ticket=${encodeURIComponent(result.ticket)}`);
-        signalSocketRef.current = socket;
+        const nextSocket = new WebSocket(`${webSocketBase}/ws/voice/${activeVoiceChannelId}?ticket=${encodeURIComponent(result.ticket)}`);
+        socket = nextSocket;
+        signalSocketRef.current = nextSocket;
         setPeerStatus("connecting");
 
-        socket.onmessage = (event) => { void handleSignalMessage(JSON.parse(String(event.data)) as SignalMessage); };
-        socket.onerror = () => { if (active) setPeerStatus("failed"); };
-        socket.onclose = () => {
-          if (!active || signalSocketRef.current !== socket) return;
+        nextSocket.onopen = () => { reconnectAttempt = 0; };
+        nextSocket.onmessage = (event) => {
+          try { void handleSignalMessage(JSON.parse(String(event.data)) as SignalMessage); }
+          catch { setNotice("A chamada recebeu uma mensagem de sinalização inválida."); }
+        };
+        nextSocket.onerror = () => { if (active) setPeerStatus("connecting"); };
+        nextSocket.onclose = () => {
+          if (!active || signalSocketRef.current !== nextSocket) return;
           signalSocketRef.current = null;
+          localSessionIdRef.current = "";
           closeVoiceMesh();
-          setPeerStatus("failed");
-          setNotice("A sinalização WebSocket da chamada foi encerrada.");
+          setNotice("A sinalização caiu. Tentando reconectar a chamada…");
+          scheduleReconnect();
         };
       } catch (error) {
         if (!active) return;
-        setPeerStatus("failed");
-        setNotice(error instanceof Error ? error.message : "Não foi possível abrir a sinalização WebSocket.");
+        setNotice(error instanceof Error ? `${error.message} Tentando novamente…` : "Não foi possível abrir a sinalização. Tentando novamente…");
+        scheduleReconnect();
       }
-    })();
+    };
+
+    void connectSocket();
 
     return () => {
       active = false;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       if (socket?.readyState === WebSocket.OPEN) socket.close(1000, "saindo da sala");
       else socket?.close();
       if (signalSocketRef.current === socket) signalSocketRef.current = null;
+      localSessionIdRef.current = "";
       closeVoiceMesh();
       stopCurrentScreen(false);
     };
@@ -196,8 +246,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   useEffect(() => () => {
     stopScreenTuning();
     stopSyncHeartbeat();
-    if (syncFileRef.current) URL.revokeObjectURL(syncFileRef.current.url);
     stopMicrophoneMeter();
+    disposeVoiceSuppressor();
     micStreamRef.current?.getTracks().forEach((track) => track.stop());
     signalSocketRef.current?.close();
     closeVoiceMesh();
@@ -221,6 +271,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   async function handleSignalMessage(data: SignalMessage) {
     if (data.type === "signal_ready") {
+      localSessionIdRef.current = data.sessionId;
       setPeerStatus(data.peers.length ? "connecting" : "waiting");
       for (const peer of data.peers) await offerToPeer(peer.sessionId);
       return;
@@ -285,6 +336,43 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     sendSignal({ type: "offer", targetSessionId, description: peer.localDescription });
   }
 
+  async function restartIcePeer(targetSessionId: string) {
+    const peer = voiceMeshPeersRef.current.get(targetSessionId);
+    const localSessionId = localSessionIdRef.current;
+    if (!peer || !localSessionId) return;
+    if (peer.signalingState !== "stable" || signalSocketRef.current?.readyState !== WebSocket.OPEN) return;
+
+    try {
+      peer.restartIce();
+      const offer = await peer.createOffer({ iceRestart: true });
+      await peer.setLocalDescription(offer);
+      sendSignal({ type: "offer", targetSessionId, description: peer.localDescription });
+      setPeerStatus("connecting");
+      setNotice("A rota P2P mudou. Reconectando o áudio e a transmissão…");
+    } catch {
+      setPeerStatus("failed");
+    }
+  }
+
+  function handleIceConnectionState(targetSessionId: string, peer: RTCPeerConnection) {
+    const previousTimer = iceRestartTimersRef.current.get(targetSessionId);
+    if (previousTimer !== undefined) {
+      window.clearTimeout(previousTimer);
+      iceRestartTimersRef.current.delete(targetSessionId);
+    }
+
+    if (peer.iceConnectionState === "failed" || peer.iceConnectionState === "disconnected") {
+      const isPrimaryRestarter = localSessionIdRef.current.localeCompare(targetSessionId) < 0;
+      const baseDelay = peer.iceConnectionState === "failed" ? 0 : 4000;
+      const delay = baseDelay + (isPrimaryRestarter ? 0 : 2500);
+      const timer = window.setTimeout(() => {
+        iceRestartTimersRef.current.delete(targetSessionId);
+        if (peer.iceConnectionState === "disconnected" || peer.iceConnectionState === "failed") void restartIcePeer(targetSessionId);
+      }, delay);
+      iceRestartTimersRef.current.set(targetSessionId, timer);
+    }
+  }
+
   function createVoiceMeshPeer(targetSessionId: string) {
     const existing = voiceMeshPeersRef.current.get(targetSessionId);
     if (existing) return existing;
@@ -317,6 +405,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // teto até o próximo ciclo do afinador.
       if (peer.connectionState === "connected" && screenSharingRef.current) void tuneScreenSenders();
     };
+    peer.oniceconnectionstatechange = () => handleIceConnectionState(targetSessionId, peer);
     return peer;
   }
 
@@ -330,6 +419,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     dataChannel.onopen = () => {
       setPeerStatus("connected");
       dataChannel.send(JSON.stringify({ type: "screen_state", active: screenSharingRef.current } satisfies WireMessage));
+      const session = syncSessionRef.current;
+      if (session?.conductor) {
+        dataChannel.send(JSON.stringify({ type: "sync_start", id: session.id, mediaUrl: session.mediaUrl, mediaTitle: session.mediaTitle } satisfies WireMessage));
+        const player = videoRef.current;
+        if (player) dataChannel.send(JSON.stringify({ type: "sync_state", id: session.id, positionSeconds: player.currentTime, paused: player.paused } satisfies WireMessage));
+      }
     };
     dataChannel.onmessage = (event) => handleWireMessage(String(event.data), targetSessionId);
     dataChannel.onclose = () => {
@@ -389,6 +484,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   function removeVoicePeer(sessionId: string) {
+    const restartTimer = iceRestartTimersRef.current.get(sessionId);
+    if (restartTimer !== undefined) window.clearTimeout(restartTimer);
+    iceRestartTimersRef.current.delete(sessionId);
     voiceMeshChannelsRef.current.get(sessionId)?.close();
     voiceMeshChannelsRef.current.delete(sessionId);
     voiceMeshPeersRef.current.get(sessionId)?.close();
@@ -405,6 +503,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   function closeVoiceMesh() {
     for (const sessionId of [...voiceMeshPeersRef.current.keys()]) removeVoicePeer(sessionId);
+    iceRestartTimersRef.current.forEach((timer) => window.clearTimeout(timer));
+    iceRestartTimersRef.current.clear();
     voiceMeshPeersRef.current.clear();
     voiceMeshChannelsRef.current.clear();
     clearRemoteScreen();
@@ -430,11 +530,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       }
       if (data.type === "playback_state") { void applyPlaybackState(data.paused, false); return; }
       if (data.type === "sync_start") {
-        syncSessionRef.current = { id: data.id, conductor: false, fileName: data.fileName, fileSize: data.fileSize };
+        syncSessionRef.current = { id: data.id, conductor: false, mediaUrl: data.mediaUrl, mediaTitle: data.mediaTitle };
         setSyncSession(syncSessionRef.current);
         setSyncReady({});
-        setSyncModal(true);
-        setNotice(`Sessão sincronizada aberta com "${data.fileName}". Abra a sua cópia do arquivo.`);
+        setSyncUrl(data.mediaUrl);
+        loadSyncMedia(data.mediaUrl);
+        setNotice(`Sessão sincronizada aberta com "${data.mediaTitle}".`);
         return;
       }
       if (data.type === "sync_state") {
@@ -444,7 +545,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       }
       if (data.type === "sync_ready") {
         if (syncSessionRef.current?.id !== data.id) return;
-        setSyncReady((current) => ({ ...current, [senderSessionId]: { name: data.fileName, size: data.fileSize } }));
+        setSyncReady((current) => ({ ...current, [senderSessionId]: data.mediaUrl }));
         return;
       }
       if (data.type === "sync_stop") {
@@ -514,29 +615,119 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   async function enableMic(deviceId?: string): Promise<boolean> {
     if (micStreamRef.current?.active && !deviceId) return true;
+    let capturedStream: MediaStream | null = null;
+    let nextSuppressor: VoiceSuppressorHandle | null = null;
     try {
       const previousStream = micStreamRef.current;
-      const stream = await navigator.mediaDevices.getUserMedia({
+      const previousSuppressor = voiceSuppressorRef.current;
+      setVoiceSuppressionMode("loading");
+      capturedStream = await navigator.mediaDevices.getUserMedia({
         audio: {
           deviceId: deviceId ? { exact: deviceId } : undefined,
           echoCancellation: true,
-          noiseSuppression: true,
+          noiseSuppression: false,
           autoGainControl: true,
+          channelCount: 1,
         },
         video: false,
       });
-      const newTrack = stream.getAudioTracks()[0];
+
+      let outgoingStream = capturedStream;
+      try {
+        nextSuppressor = await createVoiceSuppressor(capturedStream);
+        outgoingStream = nextSuppressor.outputStream;
+        setVoiceSuppressionMode("rnnoise");
+      } catch {
+        capturedStream.getTracks().forEach((track) => track.stop());
+        capturedStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            deviceId: deviceId ? { exact: deviceId } : undefined,
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+            channelCount: 1,
+          },
+          video: false,
+        });
+        outgoingStream = capturedStream;
+        setVoiceSuppressionMode("browser");
+      }
+
+      const newTrack = outgoingStream.getAudioTracks()[0];
+      if (!newTrack) throw new Error("O microfone não criou uma faixa de áudio.");
+      newTrack.contentHint = "speech";
       await Promise.all([...voiceMeshMicSendersRef.current.values()].map((sender) => sender.replaceTrack(newTrack)));
-      previousStream?.getTracks().forEach((track) => track.stop());
-      micStreamRef.current = stream;
+      if (previousSuppressor) disposeVoiceSuppressor(previousSuppressor);
+      else previousStream?.getTracks().forEach((track) => track.stop());
+      voiceSuppressorRef.current = nextSuppressor;
+      micStreamRef.current = outgoingStream;
       newTrack.enabled = !micMutedRef.current;
-      startMicrophoneMeter(stream);
-      setNotice(voiceMeshPeersRef.current.size ? "Microfone alterado na chamada P2P." : "Microfone pronto para entrar na chamada.");
+      startMicrophoneMeter(outgoingStream);
+      setNotice(nextSuppressor ? "Microfone pronto com supressão RNNoise local." : "Microfone pronto com supressão de ruído do navegador.");
       return true;
     } catch {
+      if (nextSuppressor) disposeVoiceSuppressor(nextSuppressor);
+      else capturedStream?.getTracks().forEach((track) => track.stop());
+      setVoiceSuppressionMode("off");
       setNotice("Permissão do microfone negada ou dispositivo indisponível.");
       return false;
     }
+  }
+
+  async function createVoiceSuppressor(rawStream: MediaStream): Promise<VoiceSuppressorHandle> {
+    const context = new AudioContext({ sampleRate: 48000 });
+    let source: MediaStreamAudioSourceNode | null = null;
+    let suppressor: (AudioWorkletNode & { destroy(): void }) | null = null;
+    let compressor: DynamicsCompressorNode | null = null;
+    let destination: MediaStreamAudioDestinationNode | null = null;
+    try {
+      const [{ loadRnnoise, RnnoiseWorkletNode }, workletModule, wasmModule, simdModule] = await Promise.all([
+        import("@sapphi-red/web-noise-suppressor"),
+        import("@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url"),
+        import("@sapphi-red/web-noise-suppressor/rnnoise.wasm?url"),
+        import("@sapphi-red/web-noise-suppressor/rnnoise_simd.wasm?url"),
+      ]);
+      await context.resume();
+      const wasmBinary = await loadRnnoise({ url: workletUrl(wasmModule), simdUrl: workletUrl(simdModule) });
+      await context.audioWorklet.addModule(workletUrl(workletModule));
+      source = context.createMediaStreamSource(rawStream);
+      suppressor = new RnnoiseWorkletNode(context, { wasmBinary, maxChannels: 1 });
+      compressor = context.createDynamicsCompressor();
+      compressor.threshold.value = -24;
+      compressor.knee.value = 18;
+      compressor.ratio.value = 3;
+      compressor.attack.value = 0.004;
+      compressor.release.value = 0.22;
+      destination = context.createMediaStreamDestination();
+      source.connect(suppressor).connect(compressor).connect(destination);
+      if (!destination.stream.getAudioTracks()[0]) throw new Error("RNNoise não criou saída de áudio.");
+      return { rawStream, outputStream: destination.stream, context, source, suppressor, compressor, destination };
+    } catch (error) {
+      source?.disconnect();
+      suppressor?.destroy();
+      suppressor?.disconnect();
+      compressor?.disconnect();
+      destination?.disconnect();
+      void context.close();
+      throw error;
+    }
+  }
+
+  function workletUrl(module: { default?: string } | string): string {
+    return typeof module === "string" ? module : module.default ?? "";
+  }
+
+  function disposeVoiceSuppressor(handle = voiceSuppressorRef.current) {
+    if (!handle) return;
+    handle.source.disconnect();
+    handle.suppressor.destroy();
+    handle.suppressor.disconnect();
+    handle.compressor.disconnect();
+    handle.destination.disconnect();
+    handle.outputStream.getTracks().forEach((track) => track.stop());
+    handle.rawStream.getTracks().forEach((track) => track.stop());
+    void handle.context.close();
+    if (voiceSuppressorRef.current === handle) voiceSuppressorRef.current = null;
   }
 
   function startMicrophoneMeter(stream: MediaStream) {
@@ -575,38 +766,50 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     onLocalVoiceActivity(muted ? 0 : micLevel, muted);
   }
 
-  // ————— sessão sincronizada de arquivo local —————
-  // Ninguém transmite vídeo: cada um abre a própria cópia e só a posição de
-  // reprodução trafega pelo datachannel. Custo de banda zero e sincronia melhor
-  // do que qualquer streaming, ao preço de todo mundo precisar ter o arquivo.
+  // ————— sessão sincronizada por URL de mídia —————
+  // Cada navegador busca o vídeo diretamente na origem informada. Pelo P2P
+  // trafegam somente URL, posição e estado de play/pause, nunca os bytes da mídia.
 
-  function selectSyncFile(file: File) {
-    if (syncFileRef.current) URL.revokeObjectURL(syncFileRef.current.url);
-    const chosen: SyncFile = { name: file.name, size: file.size, url: URL.createObjectURL(file) };
-    syncFileRef.current = chosen;
-    setSyncFile(chosen);
+  function mediaTitle(mediaUrl: string) {
+    try {
+      const url = new URL(mediaUrl);
+      return decodeURIComponent(url.pathname.split("/").filter(Boolean).at(-1) ?? url.hostname).slice(0, 80);
+    } catch {
+      return "Player compartilhado";
+    }
+  }
+
+  function loadSyncMedia(rawUrl: string) {
+    const mediaUrl = normalizeMediaUrl(rawUrl);
+    if (!mediaUrl) {
+      setNotice("Link de mídia inválido. Use um endereço direto http:// ou https://.");
+      return null;
+    }
+    const chosen: SyncMedia = { title: mediaTitle(mediaUrl), url: mediaUrl };
+    syncMediaRef.current = chosen;
+    setSyncMedia(chosen);
+    setSyncUrl(mediaUrl);
     const player = videoRef.current;
     if (player) {
       player.srcObject = null;
-      player.src = chosen.url;
+      player.src = mediaUrl;
       player.muted = false;
       player.load();
     }
-    const session = syncSessionRef.current;
-    if (session) broadcastWire({ type: "sync_ready", id: session.id, fileName: chosen.name, fileSize: chosen.size });
     setSyncModal(false);
     return chosen;
   }
 
-  function startSyncSession(file: File) {
-    const chosen = selectSyncFile(file);
-    const session: SyncSession = { id: crypto.randomUUID(), conductor: true, fileName: chosen.name, fileSize: chosen.size };
+  function startSyncSession(rawUrl: string) {
+    const chosen = loadSyncMedia(rawUrl);
+    if (!chosen) return;
+    const session: SyncSession = { id: crypto.randomUUID(), conductor: true, mediaUrl: chosen.url, mediaTitle: chosen.title };
     syncSessionRef.current = session;
     setSyncSession(session);
     setSyncReady({});
-    broadcastWire({ type: "sync_start", id: session.id, fileName: chosen.name, fileSize: chosen.size });
+    broadcastWire({ type: "sync_start", id: session.id, mediaUrl: session.mediaUrl, mediaTitle: session.mediaTitle });
     startSyncHeartbeat();
-    setNotice("Sessão sincronizada aberta. Peça para cada um abrir a própria cópia do arquivo.");
+    setNotice("Player sincronizado aberto. Todos carregarão o mesmo link diretamente.");
   }
 
   function stopSyncSession(broadcast = true) {
@@ -619,9 +822,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setSyncPosition(0);
     const player = videoRef.current;
     if (player) { player.pause(); player.removeAttribute("src"); player.playbackRate = 1; player.load(); }
-    if (syncFileRef.current) URL.revokeObjectURL(syncFileRef.current.url);
-    syncFileRef.current = null;
-    setSyncFile(null);
+    syncMediaRef.current = null;
+    setSyncMedia(null);
   }
 
   // Só o condutor emite; os demais apenas corrigem contra o que recebem.
@@ -655,7 +857,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   function receiveSyncState(positionSeconds: number, paused: boolean) {
     const player = videoRef.current;
     const session = syncSessionRef.current;
-    if (!player || !session || session.conductor || !syncFileRef.current) return;
+    if (!player || !session || session.conductor || !syncMediaRef.current) return;
 
     lastSyncRef.current = { position: positionSeconds, paused, at: Date.now() };
     if (paused && !player.paused) player.pause();
@@ -850,12 +1052,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     signalSocketRef.current = null;
     closeVoiceMesh();
     void stopCurrentScreen(false);
-    micStreamRef.current?.getTracks().forEach((track) => track.stop());
+    if (voiceSuppressorRef.current) disposeVoiceSuppressor();
+    else micStreamRef.current?.getTracks().forEach((track) => track.stop());
     micStreamRef.current = null;
     stopMicrophoneMeter();
     clearRemoteScreen();
     setMicMuted(false);
     micMutedRef.current = false;
+    setVoiceSuppressionMode("off");
     setMicLevel(0);
     onLocalVoiceActivity(0, true);
   }
@@ -938,16 +1142,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               onPause={announceSyncNow}
               onSeeked={announceSyncNow}
               onTimeUpdate={() => { if (syncSessionRef.current?.conductor) setSyncPosition(videoRef.current?.currentTime ?? 0); else correctSyncDrift(); }}
+              onCanPlay={() => { const session = syncSessionRef.current; const media = syncMediaRef.current; if (session && media) broadcastWire({ type: "sync_ready", id: session.id, mediaUrl: media.url }); }}
+              onError={() => { if (syncSessionRef.current) { syncMediaRef.current = null; setSyncMedia(null); setNotice("Esse endereço não pôde ser reproduzido. Use uma URL direta de vídeo compatível com o navegador."); } }}
             >
-              {/* O conteúdo é tela compartilhada ou arquivo do usuário, então não há legenda para embutir. */}
+              {/* O conteúdo é tela compartilhada ou mídia remota, então não há legenda para embutir. */}
               <track kind="captions" label="Sem legendas disponíveis" />
             </video>
-            {syncSession && !syncFile && <div className="ascii-empty"><span className="old-camera">▶</span><h1>Abra a sua cópia</h1><p>O condutor iniciou uma sessão com <b>{syncSession.fileName}</b>.</p><button className="account-primary" onClick={() => setSyncModal(true)}>Escolher arquivo</button></div>}
-            <div className="stream-spec">{syncSession ? <>arquivo local • nada é transmitido • {formatPosition(syncPosition)}{syncSession.conductor && ` • ${Object.keys(syncReady).length} pronto(s)`}{syncConflitos > 0 && ` • ⚠ ${syncConflitos} com arquivo diferente`}{syncFile && !sameFile(syncFile, { name: syncSession.fileName, size: syncSession.fileSize }) && " • ⚠ seu arquivo é diferente do condutor"}</> : <>até 1920×1080 • 30 fps • áudio {shareAudio ? "ligado" : "desligado"}</>}</div>
+            {syncSession && !syncMedia && <div className="ascii-empty"><span className="old-camera">▶</span><h1>Player indisponível</h1><p>Não foi possível carregar <b>{syncSession.mediaTitle}</b>.</p><button className="account-primary" onClick={() => { setSyncUrl(syncSession.mediaUrl); setSyncModal(true); }}>Tentar novamente</button></div>}
+            <div className="stream-spec">{syncSession ? <>URL direta • mídia não passa pelo Concord • {formatPosition(syncPosition)}{syncSession.conductor && ` • ${Object.keys(syncReady).length} conectado(s)`}</> : <>até 1920×1080 • 30 fps • áudio {shareAudio ? "ligado" : "desligado"}</>}</div>
           </div>
         </section>
         <section className="chat-terminal primary-chat">
-          <div className="window-title"><span>{channel.kind === "text" ? "#" : "◖"} {channel.name}</span><span>{activeVoiceChannelId ? (micMuted ? "VOZ — MUDO" : `P2P — ${peerStatus.toUpperCase()}`) : "CHAT"}</span></div>
+          <div className="window-title"><span>{channel.kind === "text" ? "#" : "◖"} {channel.name}</span><span>{activeVoiceChannelId ? (micMuted ? "VOZ — MUDO" : `P2P — ${peerStatus.toUpperCase()} • ${voiceSuppressionLabel}`) : "CHAT"}</span></div>
           <div className="chat-log">{messages.length === 0 ? <div className="empty-chat">Nenhuma mensagem em #{channel.name}.<br />Comece a conversa desta sala.</div> : messages.map((item) => <article key={item.id} className={item.userId === user.id ? "mine" : "theirs"}><header>{item.displayName} <time>{new Date(item.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time></header><p>{item.body}</p></article>)}</div>
           <form className="retro-chat-form" onSubmit={sendMessage}><label htmlFor="chat-input">mensagem em #{channel.name}:</label><div><span>&gt;</span><input id="chat-input" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="digite uma mensagem" maxLength={1000} /><button>ENVIAR</button></div></form>
           <footer><span>Sem analytics</span><span>Histórico desta sala</span><span>Voz WebRTC P2P criptografada</span><span>Sinalização WebSocket</span></footer>
@@ -965,17 +1171,19 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         <div className="share-source"><button onClick={openParamount}>Paramount+</button><small>A senha permanece somente no site oficial.</small></div>
         {lastUrl && <div className="share-source"><button onClick={() => void openAndShare(lastUrl)}>Abrir o último: {lastUrl.replace(/^https?:\/\//, "").slice(0, 38)}</button><small>Reabre o endereço da sessão anterior.</small></div>}
         <div className="share-options"><label><span>Qualidade</span><select defaultValue="1080"><option value="1080">Full HD — 1080p</option></select></label><label><span>Quadros</span><select defaultValue="30"><option value="30">30 fps</option></select></label><label className="audio-option"><input type="checkbox" checked={shareAudio} onChange={(event) => setShareAudio(event.target.checked)} /> Compartilhar também o áudio da aba</label></div><button className="plain-button" onClick={() => void shareScreen()}>Já tenho a aba aberta — escolher agora</button></div></section></div>}
-      {syncModal && <div className="retro-modal"><section className="share-dialog"><div className="window-title"><span>{syncSession && !syncSession.conductor ? "Entrar na sessão sincronizada" : "Abrir sessão sincronizada"}</span><button onClick={() => setSyncModal(false)}>Fechar</button></div><div className="modal-body">
+      {syncModal && <div className="retro-modal"><section className="share-dialog"><div className="window-title"><span>{syncSession && !syncSession.conductor ? "Recarregar player sincronizado" : "Abrir player sincronizado"}</span><button onClick={() => setSyncModal(false)}>Fechar</button></div><div className="modal-body">
         <span className="old-camera">▶</span>
-        <h2>{syncSession && !syncSession.conductor ? "Abra a sua cópia" : "Assistir junto, sem transmitir"}</h2>
+        <h2>{syncSession && !syncSession.conductor ? "Recarregar o mesmo link" : "Assistir pelo mesmo player"}</h2>
         <p>{syncSession && !syncSession.conductor
-          ? <>O condutor está com <b>{syncSession.fileName}</b>. Abra o mesmo arquivo no seu computador — o vídeo não sai da sua máquina, só a posição de reprodução é sincronizada.</>
-          : <>Cada participante abre a própria cópia do arquivo e o Concord mantém todo mundo no mesmo ponto. Nada de vídeo trafega pela rede, então a qualidade é a original e não há limite de participantes.</>}</p>
-        <div className="share-source">
-          <label className="account-primary" htmlFor="sync-file">Escolher arquivo de vídeo</label>
-          <input id="sync-file" type="file" accept="video/*" style={{ display: "none" }} onChange={(event) => { const file = event.target.files?.[0]; if (file) { if (syncSession && !syncSession.conductor) selectSyncFile(file); else startSyncSession(file); } event.target.value = ""; }} />
-          <small>O arquivo permanece no seu computador.</small>
-        </div>
+          ? <>O condutor compartilhou <b>{syncSession.mediaTitle}</b>. O Concord carrega esse endereço diretamente no seu navegador e sincroniza somente posição, play e pausa.</>
+          : <>Cole um link direto de vídeo, como MP4 ou WebM. Cada participante baixa a mídia da origem; o Concord não faz upload nem retransmite o arquivo.</>}</p>
+        <form className="classic-dialog" onSubmit={(event) => { event.preventDefault(); if (syncSession && !syncSession.conductor) loadSyncMedia(syncUrl); else startSyncSession(syncUrl); }}>
+          <label htmlFor="sync-url">URL direta do player
+            <input id="sync-url" name="sync-url" type="url" inputMode="url" placeholder="https://cdn.exemplo.com/video.mp4" value={syncUrl} onChange={(event) => setSyncUrl(event.target.value)} autoComplete="off" required />
+          </label>
+          <button className="account-primary">{syncSession && !syncSession.conductor ? "Recarregar player" : "Iniciar sessão"}</button>
+        </form>
+        <small>Links de páginas como YouTube ou Paramount+ não são vídeo direto; para esses serviços use “Transmitir tela”. URLs com token serão compartilhadas com os participantes da sala.</small>
       </div></section></div>}
       {notice && <div className="retro-toast">{notice}</div>}
     </main>
