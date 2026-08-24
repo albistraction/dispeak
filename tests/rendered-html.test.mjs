@@ -134,6 +134,12 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.match(workspace, /cache: "no-store"/);
   assert.match(workspace, /addEventListener\("pagehide", leaveOnPageHide\)/);
   assert.match(workspace, /navigator\.sendBeacon/);
+  assert.match(workspace, /member\.userId !== user\.id \|\| item\.id === activeVoiceChannelId/);
+  assert.ok(
+    workspace.indexOf('setActiveVoiceChannelId("");', workspace.indexOf("async function leaveVoice")) <
+      workspace.indexOf('api("/api/voice/presence", { method: "DELETE"', workspace.indexOf("async function leaveVoice")),
+    "a interface deve remover o próprio usuário antes de esperar a rede",
+  );
   assert.match(backend, /api\/voice\/presence\/leave/);
   assert.match(backend, /no-store, no-cache, must-revalidate/);
   assert.match(database, /interval '5 seconds'/);
