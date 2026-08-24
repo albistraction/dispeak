@@ -50,6 +50,20 @@ const rtcConfig: RTCConfiguration = {
         "stun:stun2.l.google.com:19302",
         "stun:stun3.l.google.com:19302",
         "stun:stun4.l.google.com:19302",
+        "stun:stun01.sipphone.com",
+        "stun:stun.ekiga.net",
+        "stun:stun.fwdnet.net",
+        "stun:stun.ideasip.com",
+        "stun:stun.iptel.org",
+        "stun:stun.rixtelecom.se",
+        "stun:stun.schlund.de",
+        "stun:stunserver.org",
+        "stun:stun.softjoys.com",
+        "stun:stun.voiparound.com",
+        "stun:stun.voipbuster.com",
+        "stun:stun.voipstunt.com",
+        "stun:stun.voxgratia.org",
+        "stun:stun.xten.com",
       ],
     },
   ],
@@ -74,6 +88,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const voiceMeshMicSendersRef = useRef(new Map<string, RTCRtpSender>());
   const screenMeshSendersRef = useRef(new Map<string, ScreenSenders>());
   const pendingIceRef = useRef(new Map<string, RTCIceCandidateInit[]>());
+  const iceRestartTimersRef = useRef(new Map<string, number>());
+  const localSessionIdRef = useRef("");
   const screenSharingRef = useRef(false);
   const outputMutedRef = useRef(false);
   const micMutedRef = useRef(false);
@@ -132,37 +148,61 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
     let active = true;
     let socket: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
+    let reconnectAttempt = 0;
 
-    void (async () => {
+    const scheduleReconnect = () => {
+      if (!active || reconnectTimer !== null) return;
+      const delay = Math.min(1000 * (2 ** reconnectAttempt), 8000);
+      reconnectAttempt += 1;
+      setPeerStatus("connecting");
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = null;
+        void connectSocket();
+      }, delay);
+    };
+
+    const connectSocket = async () => {
       try {
         const result = await api<{ ticket: string; sessionId: string }>(`/api/voice/${activeVoiceChannelId}/signal-ticket`, { method: "POST" });
         if (!active) return;
+        localSessionIdRef.current = result.sessionId;
         const webSocketBase = API_URL.replace(/^http:/, "ws:").replace(/^https:/, "wss:");
-        socket = new WebSocket(`${webSocketBase}/ws/voice/${activeVoiceChannelId}?ticket=${encodeURIComponent(result.ticket)}`);
-        signalSocketRef.current = socket;
+        const nextSocket = new WebSocket(`${webSocketBase}/ws/voice/${activeVoiceChannelId}?ticket=${encodeURIComponent(result.ticket)}`);
+        socket = nextSocket;
+        signalSocketRef.current = nextSocket;
         setPeerStatus("connecting");
 
-        socket.onmessage = (event) => { void handleSignalMessage(JSON.parse(String(event.data)) as SignalMessage); };
-        socket.onerror = () => { if (active) setPeerStatus("failed"); };
-        socket.onclose = () => {
-          if (!active || signalSocketRef.current !== socket) return;
+        nextSocket.onopen = () => { reconnectAttempt = 0; };
+        nextSocket.onmessage = (event) => {
+          try { void handleSignalMessage(JSON.parse(String(event.data)) as SignalMessage); }
+          catch { setNotice("A chamada recebeu uma mensagem de sinalização inválida."); }
+        };
+        nextSocket.onerror = () => { if (active) setPeerStatus("connecting"); };
+        nextSocket.onclose = () => {
+          if (!active || signalSocketRef.current !== nextSocket) return;
           signalSocketRef.current = null;
+          localSessionIdRef.current = "";
           closeVoiceMesh();
-          setPeerStatus("failed");
-          setNotice("A sinalização WebSocket da chamada foi encerrada.");
+          setNotice("A sinalização caiu. Tentando reconectar a chamada…");
+          scheduleReconnect();
         };
       } catch (error) {
         if (!active) return;
-        setPeerStatus("failed");
-        setNotice(error instanceof Error ? error.message : "Não foi possível abrir a sinalização WebSocket.");
+        setNotice(error instanceof Error ? `${error.message} Tentando novamente…` : "Não foi possível abrir a sinalização. Tentando novamente…");
+        scheduleReconnect();
       }
-    })();
+    };
+
+    void connectSocket();
 
     return () => {
       active = false;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       if (socket?.readyState === WebSocket.OPEN) socket.close(1000, "saindo da sala");
       else socket?.close();
       if (signalSocketRef.current === socket) signalSocketRef.current = null;
+      localSessionIdRef.current = "";
       closeVoiceMesh();
       stopCurrentScreen(false);
     };
@@ -193,6 +233,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   async function handleSignalMessage(data: SignalMessage) {
     if (data.type === "signal_ready") {
+      localSessionIdRef.current = data.sessionId;
       setPeerStatus(data.peers.length ? "connecting" : "waiting");
       for (const peer of data.peers) await offerToPeer(peer.sessionId);
       return;
@@ -257,6 +298,43 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     sendSignal({ type: "offer", targetSessionId, description: peer.localDescription });
   }
 
+  async function restartIcePeer(targetSessionId: string) {
+    const peer = voiceMeshPeersRef.current.get(targetSessionId);
+    const localSessionId = localSessionIdRef.current;
+    if (!peer || !localSessionId) return;
+    if (peer.signalingState !== "stable" || signalSocketRef.current?.readyState !== WebSocket.OPEN) return;
+
+    try {
+      peer.restartIce();
+      const offer = await peer.createOffer({ iceRestart: true });
+      await peer.setLocalDescription(offer);
+      sendSignal({ type: "offer", targetSessionId, description: peer.localDescription });
+      setPeerStatus("connecting");
+      setNotice("A rota P2P mudou. Reconectando o áudio e a transmissão…");
+    } catch {
+      setPeerStatus("failed");
+    }
+  }
+
+  function handleIceConnectionState(targetSessionId: string, peer: RTCPeerConnection) {
+    const previousTimer = iceRestartTimersRef.current.get(targetSessionId);
+    if (previousTimer !== undefined) {
+      window.clearTimeout(previousTimer);
+      iceRestartTimersRef.current.delete(targetSessionId);
+    }
+
+    if (peer.iceConnectionState === "failed" || peer.iceConnectionState === "disconnected") {
+      const isPrimaryRestarter = localSessionIdRef.current.localeCompare(targetSessionId) < 0;
+      const baseDelay = peer.iceConnectionState === "failed" ? 0 : 4000;
+      const delay = baseDelay + (isPrimaryRestarter ? 0 : 2500);
+      const timer = window.setTimeout(() => {
+        iceRestartTimersRef.current.delete(targetSessionId);
+        if (peer.iceConnectionState === "disconnected" || peer.iceConnectionState === "failed") void restartIcePeer(targetSessionId);
+      }, delay);
+      iceRestartTimersRef.current.set(targetSessionId, timer);
+    }
+  }
+
   function createVoiceMeshPeer(targetSessionId: string) {
     const existing = voiceMeshPeersRef.current.get(targetSessionId);
     if (existing) return existing;
@@ -283,6 +361,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     peer.ondatachannel = (event) => bindControlChannel(targetSessionId, event.channel);
     peer.ontrack = (event) => attachRemoteTrack(targetSessionId, event);
     peer.onconnectionstatechange = updatePeerStatus;
+    peer.oniceconnectionstatechange = () => handleIceConnectionState(targetSessionId, peer);
     return peer;
   }
 
@@ -355,6 +434,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   function removeVoicePeer(sessionId: string) {
+    const restartTimer = iceRestartTimersRef.current.get(sessionId);
+    if (restartTimer !== undefined) window.clearTimeout(restartTimer);
+    iceRestartTimersRef.current.delete(sessionId);
     voiceMeshChannelsRef.current.get(sessionId)?.close();
     voiceMeshChannelsRef.current.delete(sessionId);
     voiceMeshPeersRef.current.get(sessionId)?.close();
@@ -370,6 +452,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   function closeVoiceMesh() {
     for (const sessionId of [...voiceMeshPeersRef.current.keys()]) removeVoicePeer(sessionId);
+    iceRestartTimersRef.current.forEach((timer) => window.clearTimeout(timer));
+    iceRestartTimersRef.current.clear();
     voiceMeshPeersRef.current.clear();
     voiceMeshChannelsRef.current.clear();
     clearRemoteScreen();

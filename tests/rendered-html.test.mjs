@@ -59,6 +59,9 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   assert.match(room, /signal-ticket/);
   assert.match(room, /new WebSocket/);
   assert.match(room, /stun:stun\.l\.google\.com:19302/);
+  assert.match(room, /stun:stunserver\.org/);
+  assert.match(room, /scheduleReconnect/);
+  assert.match(room, /createOffer\(\{ iceRestart: true \}\)/);
   assert.match(room, /ice_candidate/);
   assert.match(room, /removeTrack/);
   assert.doesNotMatch(room, /Conclua Conectar amigo/);
