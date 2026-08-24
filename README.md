@@ -66,7 +66,10 @@ Crie um projeto no Railway com um banco PostgreSQL e dois serviços ligados ao m
    - `FRONTEND_URL`: domínio público HTTPS do frontend, sem barra final;
    - `PUBLIC_API_URL`: domínio público HTTPS deste backend, sem barra final;
    - `RESEND_API_KEY`: chave da API Resend;
-   - `EMAIL_FROM`: remetente verificado, por exemplo `Concord <contas@seudominio.com>`.
+   - `EMAIL_FROM`: remetente verificado, por exemplo `Concord <contas@seudominio.com>`;
+   - `CLOUDFLARE_TURN_KEY_ID`: ID da chave TURN criada no Cloudflare Realtime;
+   - `CLOUDFLARE_TURN_API_TOKEN`: token secreto associado à chave TURN;
+   - `CLOUDFLARE_TURN_TTL_SECONDS`: opcional, `3600` por padrão (mínimo 300, máximo 172800).
 4. Gere um domínio público. A verificação de saúde usa `/health`.
 
 ### Serviço frontend
@@ -77,6 +80,8 @@ Crie um projeto no Railway com um banco PostgreSQL e dois serviços ligados ao m
 4. Gere o domínio e faça um novo deploy depois de definir a URL da API.
 
 O valor de `NEXT_PUBLIC_API_URL` entra no bundle durante o build. Se o domínio da API mudar, é necessário reconstruir o frontend. Como a sessão usa cookie entre dois domínios Railway, ambos precisam estar em HTTPS e `FRONTEND_URL` deve coincidir exatamente com a origem do navegador.
+
+As variáveis `CLOUDFLARE_TURN_*` pertencem **somente ao backend**. Nunca use o prefixo `NEXT_PUBLIC_` nelas. O backend troca o token secreto por usuário e senha TURN temporários; apenas essas credenciais curtas chegam ao navegador, pois o próprio WebRTC precisa delas para autenticar no relay. Elas são renovadas antes de expirar sem interromper a sala.
 
 ## Como entram os amigos
 
@@ -91,6 +96,6 @@ O valor de `NEXT_PUBLIC_API_URL` entra no bundle durante o build. Se o domínio 
 - O modal do Concord configura qualidade e áudio, mas navegadores sempre exigem seu próprio seletor protegido para escolher a tela, janela ou aba.
 - O player sincronizado aceita URLs diretas de mídia compatíveis com o elemento de vídeo do navegador, como MP4 e WebM. Páginas de serviços como YouTube ou Paramount+ devem ser usadas pela transmissão de tela; o Concord não contorna DRM nem controla players externos.
 - WebRTC criptografa o tráfego, mas os participantes podem descobrir o IP um do outro. “P2P” não significa anonimato.
-- Os STUN públicos do Google ficam em primeiro lugar; servidores públicos adicionais são apenas tentativas de fallback e podem ficar indisponíveis sem aviso. STUN não substitui TURN: certas redes corporativas, NATs simétricos, CGNATs ou firewalls ainda podem impedir o P2P.
+- Os STUN públicos do Google ficam em primeiro lugar; servidores públicos adicionais são apenas tentativas de fallback e podem ficar indisponíveis sem aviso. Quando a conexão direta é bloqueada por NAT simétrico, CGNAT ou firewall, o WebRTC passa automaticamente a mídia pelo TURN da Cloudflare. Sem o ID e o token `CLOUDFLARE_TURN_*`, o sistema volta ao comportamento STUN/P2P anterior.
 - A sala usa topologia mesh: cada participante envia mídia diretamente a todos os demais. Funciona bem para grupos pequenos, mas o consumo de upload cresce a cada pessoa adicionada. Para conter isso, a transmissão de tela respeita um orçamento de upload de 6 Mbps dividido entre os participantes: entrar mais gente reduz a qualidade de cada fluxo em vez de saturar a conexão de quem transmite.
 - Microfone e compartilhamento de tela exigem HTTPS fora de `localhost`.
