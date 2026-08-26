@@ -10,7 +10,38 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
 {
     public sealed record SignalingTicket(string Token, Guid SessionId);
     private sealed record Ticket(Guid ChannelId, Guid SessionId, Guid UserId, string DisplayName, DateTimeOffset ExpiresAt);
-    private sealed record Client(Guid SessionId, Guid UserId, string DisplayName, WebSocket Socket, SemaphoreSlim SendLock);
+    private sealed class Client(Guid sessionId, Guid userId, string displayName, WebSocket socket)
+    {
+        private readonly long _joinedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        private long _lastSeen = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        private int _level;
+        private int _muted;
+
+        public Guid SessionId { get; } = sessionId;
+        public Guid UserId { get; } = userId;
+        public string DisplayName { get; } = displayName;
+        public WebSocket Socket { get; } = socket;
+        public SemaphoreSlim SendLock { get; } = new(1, 1);
+        public long LastSeen => Interlocked.Read(ref _lastSeen);
+
+        public void UpdatePresence(int level, bool muted)
+        {
+            Volatile.Write(ref _level, Math.Clamp(level, 0, 100));
+            Volatile.Write(ref _muted, muted ? 1 : 0);
+            Interlocked.Exchange(ref _lastSeen, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        }
+
+        public void MarkLeft() => Interlocked.Exchange(ref _lastSeen, 0);
+
+        public VoicePresence Snapshot(Guid channelId) => new(
+            channelId,
+            UserId,
+            DisplayName,
+            Volatile.Read(ref _level),
+            Volatile.Read(ref _muted) == 1,
+            DateTimeOffset.FromUnixTimeMilliseconds(_joinedAt),
+            DateTimeOffset.FromUnixTimeMilliseconds(LastSeen));
+    }
 
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<Guid, Client>> _rooms = new();
     private readonly ConcurrentDictionary<string, Ticket> _tickets = new();
@@ -25,6 +56,37 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
         var sessionId = Guid.NewGuid();
         _tickets[token] = new Ticket(channelId, sessionId, user.Id, user.DisplayName, now.AddSeconds(45));
         return new SignalingTicket(token, sessionId);
+    }
+
+    public IReadOnlyList<VoicePresence> ListPresence()
+    {
+        var cutoff = DateTimeOffset.UtcNow.AddSeconds(-6).ToUnixTimeMilliseconds();
+        return _rooms
+            .SelectMany(room => room.Value.Values.Select(client => (ChannelId: room.Key, Client: client)))
+            .Where(entry => entry.Client.Socket.State == WebSocketState.Open && entry.Client.LastSeen >= cutoff)
+            .GroupBy(entry => entry.Client.UserId)
+            .Select(group => group.OrderByDescending(entry => entry.Client.LastSeen).First())
+            .Select(entry => entry.Client.Snapshot(entry.ChannelId))
+            .OrderBy(member => member.JoinedAt)
+            .ToArray();
+    }
+
+    public bool UpdatePresence(Guid channelId, Guid userId, int level, bool muted)
+    {
+        if (!_rooms.TryGetValue(channelId, out var room)) return false;
+        var updated = false;
+        foreach (var client in room.Values.Where(client => client.UserId == userId && client.Socket.State == WebSocketState.Open))
+        {
+            client.UpdatePresence(level, muted);
+            updated = true;
+        }
+        return updated;
+    }
+
+    public void MarkUserLeft(Guid userId)
+    {
+        foreach (var client in _rooms.Values.SelectMany(room => room.Values).Where(client => client.UserId == userId))
+            client.MarkLeft();
     }
 
     private Ticket? ConsumeTicket(string token, Guid channelId)
@@ -50,7 +112,7 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
     private async Task RunAsync(Guid channelId, Ticket ticket, WebSocket socket, CancellationToken cancellationToken)
     {
         var room = _rooms.GetOrAdd(channelId, _ => new ConcurrentDictionary<Guid, Client>());
-        var current = new Client(ticket.SessionId, ticket.UserId, ticket.DisplayName, socket, new SemaphoreSlim(1, 1));
+        var current = new Client(ticket.SessionId, ticket.UserId, ticket.DisplayName, socket);
         var peers = room.Values.Where(client => client.Socket.State == WebSocketState.Open).ToArray();
         room[ticket.SessionId] = current;
 
@@ -101,6 +163,13 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
         using var document = JsonDocument.Parse(raw);
         var root = document.RootElement;
         var type = root.TryGetProperty("type", out var typeElement) ? typeElement.GetString() : null;
+        if (type == "presence_update")
+        {
+            var level = root.TryGetProperty("level", out var levelElement) && levelElement.TryGetInt32(out var value) ? value : 0;
+            var muted = root.TryGetProperty("muted", out var mutedElement) && mutedElement.ValueKind is JsonValueKind.True or JsonValueKind.False && mutedElement.GetBoolean();
+            sender.UpdatePresence(level, muted);
+            return;
+        }
         if (type is not ("offer" or "answer" or "ice_candidate")) return;
         if (!root.TryGetProperty("targetSessionId", out var targetElement) || !targetElement.TryGetGuid(out var targetSessionId)) return;
         if (!room.TryGetValue(targetSessionId, out var target) || target.Socket.State != WebSocketState.Open) return;

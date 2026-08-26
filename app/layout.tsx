@@ -16,7 +16,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title,
     description,
-    icons: { icon: "/favicon.svg", shortcut: "/favicon.svg" },
+    icons: { icon: "/concord-mark.png", shortcut: "/concord-mark.png" },
     openGraph: { title, description, type: "website", locale: "pt_BR", images: [{ url: imageUrl, width: 1728, height: 909 }] },
     twitter: { card: "summary_large_image", title, description, images: [imageUrl] },
   };

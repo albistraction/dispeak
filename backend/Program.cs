@@ -205,34 +205,37 @@ app.MapPost("/api/channels/{channelId:guid}/messages", async (Guid channelId, Po
     return message is null ? Results.NotFound() : Results.Created($"/api/channels/{channelId}/messages/{message.Id}", new { message });
 });
 
-app.MapGet("/api/voice/presence", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
+app.MapGet("/api/voice/presence", async (AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>
 {
     if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();
     context.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
-    return Results.Ok(new { members = await db.ListVoicePresenceAsync(ct) });
+    return Results.Ok(new { members = signaling.ListPresence() });
 });
 
-app.MapPost("/api/voice/{channelId:guid}/presence", async (Guid channelId, VoicePresenceRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+app.MapPost("/api/voice/{channelId:guid}/presence", async (Guid channelId, VoicePresenceRequest input, AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
-    return await db.UpsertVoicePresenceAsync(channelId, user.Id, input.Level, input.Muted, ct)
-        ? Results.Ok(new { joined = true })
-        : Results.NotFound(new { message = "Sala de voz não encontrada." });
+    if (!await db.UpsertVoicePresenceAsync(channelId, user.Id, input.Level, input.Muted, ct))
+        return Results.NotFound(new { message = "Sala de voz não encontrada." });
+    signaling.UpdatePresence(channelId, user.Id, input.Level, input.Muted);
+    return Results.Ok(new { joined = true });
 });
 
-app.MapDelete("/api/voice/presence", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
+app.MapDelete("/api/voice/presence", async (AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
+    signaling.MarkUserLeft(user.Id);
     await db.LeaveVoiceAsync(user.Id, ct);
     return Results.NoContent();
 });
 
-app.MapPost("/api/voice/presence/leave", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
+app.MapPost("/api/voice/presence/leave", async (AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
+    signaling.MarkUserLeft(user.Id);
     await db.LeaveVoiceAsync(user.Id, ct);
     return Results.NoContent();
 });

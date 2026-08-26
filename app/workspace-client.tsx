@@ -64,7 +64,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }, []);
   useEffect(() => {
     if (!activeVoiceChannelId) return;
-    const heartbeat = () => void api(`/api/voice/${activeVoiceChannelId}/presence`, { method: "POST", body: JSON.stringify(localVoiceRef.current) }).catch(() => undefined);
+    const heartbeat = () => roomRef.current?.updatePresence(localVoiceRef.current.level, localVoiceRef.current.muted);
     heartbeat();
     const interval = window.setInterval(heartbeat, 800);
     return () => window.clearInterval(interval);
@@ -174,23 +174,30 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
 
   return (
     <main className="community-shell">
-      <header className="community-account"><span>Concord &nbsp;|&nbsp; conectado como <b>{user.displayName}</b></span><span>{user.email} &nbsp; <button onClick={onLogout}>Sair</button></span></header>
+      <header className="community-account"><span className="account-logo-lockup"><img src="/concord-mark.png" alt="" /><b>Concord</b><small>conectado como {user.displayName}</small></span><span>{user.email} &nbsp; <button onClick={onLogout}>Sair</button></span></header>
       {adminPanel}
       <div className="community-layout">
         <aside className="channel-list">
-          <div className="channel-server-title"><span><small>Servidor conectado</small><b>{server?.name ?? "Nenhum servidor"}</b></span></div>
-          <div className="server-switcher">
-            <label htmlFor="server-select">Trocar servidor:</label>
-            <select id="server-select" value={serverId} onChange={(event) => { const selected = servers.find((item) => item.id === event.target.value); setServerId(event.target.value); setChannelId(selected?.channels[0]?.id ?? ""); }} disabled={servers.length === 0}>
-              {servers.length === 0 ? <option value="">nenhum cadastrado</option> : servers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
-            <button onClick={() => setDialog("server")}>Criar novo servidor…</button>
+          <div className="channel-scroll">
+            <div className="channel-server-title"><span><small>Servidor conectado</small><b>{server?.name ?? "Nenhum servidor"}</b></span></div>
+            <div className="server-switcher">
+              <label htmlFor="server-select">Trocar servidor:</label>
+              <select id="server-select" value={serverId} onChange={(event) => { const selected = servers.find((item) => item.id === event.target.value); setServerId(event.target.value); setChannelId(selected?.channels[0]?.id ?? ""); }} disabled={servers.length === 0}>
+                {servers.length === 0 ? <option value="">nenhum cadastrado</option> : servers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+              <button onClick={() => setDialog("server")}>Criar novo servidor…</button>
+            </div>
+            {servers.length === 0 ? <div className="no-server"><p>Você ainda não tem um servidor.</p><button onClick={() => setDialog("server")}>Criar o primeiro</button></div> : <>
+              <section><div className="channel-heading"><h2>Salas de texto</h2><button onClick={() => setDialog("text")}>+ nova</button></div>{grouped.text.map((item) => <button key={item.id} className={item.id === channel?.id ? "active" : ""} onClick={() => selectText(item)}><span>#</span>{item.name}</button>)}</section>
+              <section><div className="channel-heading"><h2>Salas de voz</h2><button onClick={() => setDialog("voice")}>+ nova</button></div>{grouped.voice.map((item) => <div className="voice-tree-item" key={item.id}><button className={`${item.id === channel?.id ? "active" : ""} ${item.id === activeVoiceChannelId ? "joined" : ""}`} onClick={() => void enterVoice(item)}><span>◖</span>{item.name}{item.id === activeVoiceChannelId && <small>conectado</small>}</button><div className="voice-tree-members">{voiceMembers.filter((member) => member.channelId === item.id && (member.userId !== user.id || item.id === activeVoiceChannelId)).map((member) => { const level = member.userId === user.id ? localVoiceRef.current.level : member.level; return <div className={level > 8 && !member.muted ? "talking" : ""} key={member.userId}><i /> <span>{member.displayName}</span><b><em style={{ width: `${member.muted ? 0 : level}%` }} /></b>{member.muted && <small>mudo</small>}</div>; })}</div></div>)}</section>
+            </>}
           </div>
-          {servers.length === 0 ? <div className="no-server"><p>Você ainda não tem um servidor.</p><button onClick={() => setDialog("server")}>Criar o primeiro</button></div> : <>
-            <section><div className="channel-heading"><h2>Salas de texto</h2><button onClick={() => setDialog("text")}>+ nova</button></div>{grouped.text.map((item) => <button key={item.id} className={item.id === channel?.id ? "active" : ""} onClick={() => selectText(item)}><span>#</span>{item.name}</button>)}</section>
-            <section><div className="channel-heading"><h2>Salas de voz</h2><button onClick={() => setDialog("voice")}>+ nova</button></div>{grouped.voice.map((item) => <div className="voice-tree-item" key={item.id}><button className={`${item.id === channel?.id ? "active" : ""} ${item.id === activeVoiceChannelId ? "joined" : ""}`} onClick={() => void enterVoice(item)}><span>◖</span>{item.name}{item.id === activeVoiceChannelId && <small>conectado</small>}</button><div className="voice-tree-members">{voiceMembers.filter((member) => member.channelId === item.id && (member.userId !== user.id || item.id === activeVoiceChannelId)).map((member) => { const level = member.userId === user.id ? localVoiceRef.current.level : member.level; return <div className={level > 8 && !member.muted ? "talking" : ""} key={member.userId}><i /> <span>{member.displayName}</span><b><em style={{ width: `${member.muted ? 0 : level}%` }} /></b>{member.muted && <small>mudo</small>}</div>; })}</div></div>)}</section>
-          </>}
-          <footer className="voice-dock"><div className="voice-dock-status"><i className="online-dot"/><span><b>{user.displayName}</b><small>{activeVoiceChannelId ? `na voz: ${servers.flatMap((item) => item.channels).find((item) => item.id === activeVoiceChannelId)?.name ?? "sala"}` : "fora da chamada"}</small></span></div><label>Microfone<select value={selectedMicrophone} disabled={!activeVoiceChannelId} onChange={(event) => void changeMicrophone(event.target.value)}>{microphones.length ? microphones.map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>) : <option value="">padrão do sistema</option>}</select></label><div className="join-muted-options"><label><input type="checkbox" checked={joinMicMuted} onChange={(event) => updateJoinMicMuted(event.target.checked)} /> Entrar com microfone mudo</label><label><input type="checkbox" checked={joinOutputMuted} onChange={(event) => updateJoinOutputMuted(event.target.checked)} /> Entrar com som mudo</label></div><div className="voice-dock-actions"><button disabled={!activeVoiceChannelId} className={voiceMuted ? "muted" : ""} onClick={toggleVoiceMute}>{voiceMuted ? "Ativar microfone" : "Mutar microfone"}</button><button disabled={!activeVoiceChannelId} className={outputMuted ? "muted" : ""} onClick={toggleOutputMute}>{outputMuted ? "Ativar som" : "Mutar som"}</button><button disabled={!activeVoiceChannelId} className="leave-voice" onClick={() => void leaveVoice()}>Desconectar</button></div></footer>
+          <footer className="voice-dock">
+            <div className="voice-dock-status"><i className="online-dot"/><span><b>{user.displayName}</b><small>{activeVoiceChannelId ? `na voz: ${servers.flatMap((item) => item.channels).find((item) => item.id === activeVoiceChannelId)?.name ?? "sala"}` : "fora da chamada"}</small></span></div>
+            <label>Microfone<select value={selectedMicrophone} disabled={!activeVoiceChannelId} onChange={(event) => void changeMicrophone(event.target.value)}>{microphones.length ? microphones.map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>) : <option value="">padrão do sistema</option>}</select></label>
+            <div className="join-quick-controls"><small>Ao entrar</small><button type="button" className={joinMicMuted ? "active" : ""} aria-pressed={joinMicMuted} aria-label={joinMicMuted ? "Entrar com microfone mudo" : "Entrar com microfone ligado"} title={joinMicMuted ? "Microfone começa mudo" : "Microfone começa ligado"} onClick={() => updateJoinMicMuted(!joinMicMuted)}><span className="dock-icon dock-mic" aria-hidden="true" /></button><button type="button" className={joinOutputMuted ? "active" : ""} aria-pressed={joinOutputMuted} aria-label={joinOutputMuted ? "Entrar com som mudo" : "Entrar com som ligado"} title={joinOutputMuted ? "Som começa mudo" : "Som começa ligado"} onClick={() => updateJoinOutputMuted(!joinOutputMuted)}><span className="dock-icon dock-speaker" aria-hidden="true" /></button></div>
+            <div className="voice-dock-actions"><button disabled={!activeVoiceChannelId} className={voiceMuted ? "muted" : ""} onClick={toggleVoiceMute}>{voiceMuted ? "Ativar microfone" : "Mutar microfone"}</button><button disabled={!activeVoiceChannelId} className={outputMuted ? "muted" : ""} onClick={toggleOutputMute}>{outputMuted ? "Ativar som" : "Mutar som"}</button><button disabled={!activeVoiceChannelId} className="leave-voice" onClick={() => void leaveVoice()}>Desconectar</button></div>
+          </footer>
         </aside>
         <section className="community-content">
           {channel && server ? <RoomClient ref={roomRef} user={user} serverName={server.name} channel={channel} activeVoiceChannelId={activeVoiceChannelId} onLocalVoiceActivity={(level, muted) => { localVoiceRef.current = { level, muted }; setVoiceMuted(muted); }} /> : <div className="empty-community"><h1>Crie um servidor</h1><p>Depois você poderá adicionar salas de texto e de voz.</p></div>}
