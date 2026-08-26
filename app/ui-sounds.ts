@@ -1,4 +1,19 @@
 export type UiSound = "voice-enter" | "voice-leave" | "stream-start" | "mic-mute" | "mic-unmute" | "audio-mute" | "audio-unmute";
+type UiTone = [frequency: number, delay: number, duration: number];
+type UiSoundProfile = { tones: UiTone[]; wave: OscillatorType; volume: number };
+
+export const UI_SOUND_PROFILES: Record<UiSound, UiSoundProfile> = {
+  // Entrada: três notas curtas, claras e sempre ascendentes.
+  "voice-enter": { tones: [[523.25, 0, 0.07], [659.25, 0.055, 0.085], [783.99, 0.12, 0.16]], wave: "sine", volume: 0.052 },
+  // Saída: queda mais grave, triangular e com uma cauda longa. Não compartilha
+  // a mesma silhueta sonora da entrada, então funciona mesmo sem olhar a tela.
+  "voice-leave": { tones: [[392, 0, 0.08], [293.66, 0.075, 0.11], [196, 0.165, 0.2]], wave: "triangle", volume: 0.055 },
+  "stream-start": { tones: [[329.63, 0, 0.07], [440, 0.065, 0.08], [659.25, 0.135, 0.16]], wave: "triangle", volume: 0.045 },
+  "mic-mute": { tones: [[329.63, 0, 0.065], [220, 0.055, 0.1]], wave: "sine", volume: 0.045 },
+  "mic-unmute": { tones: [[220, 0, 0.065], [329.63, 0.055, 0.1]], wave: "sine", volume: 0.045 },
+  "audio-mute": { tones: [[246.94, 0, 0.07], [164.81, 0.06, 0.12]], wave: "sine", volume: 0.045 },
+  "audio-unmute": { tones: [[164.81, 0, 0.07], [246.94, 0.06, 0.12]], wave: "sine", volume: 0.045 },
+};
 
 let sharedContext: AudioContext | null = null;
 
@@ -17,27 +32,19 @@ export function playUiSound(sound: UiSound) {
   const context = primeUiSounds();
   if (!context) return;
 
-  const patterns: Record<UiSound, Array<[frequency: number, delay: number, duration: number]>> = {
-    "voice-enter": [[392, 0, 0.09], [587.33, 0.075, 0.14]],
-    "voice-leave": [[523.25, 0, 0.09], [329.63, 0.075, 0.15]],
-    "stream-start": [[329.63, 0, 0.07], [440, 0.065, 0.08], [659.25, 0.135, 0.16]],
-    "mic-mute": [[329.63, 0, 0.065], [220, 0.055, 0.1]],
-    "mic-unmute": [[220, 0, 0.065], [329.63, 0.055, 0.1]],
-    "audio-mute": [[246.94, 0, 0.07], [164.81, 0.06, 0.12]],
-    "audio-unmute": [[164.81, 0, 0.07], [246.94, 0.06, 0.12]],
-  };
+  const profile = UI_SOUND_PROFILES[sound];
 
   const startAt = context.currentTime + 0.015;
-  for (const [frequency, delay, duration] of patterns[sound]) {
+  for (const [frequency, delay, duration] of profile.tones) {
     const oscillator = context.createOscillator();
     const gain = context.createGain();
     const toneStart = startAt + delay;
     const toneEnd = toneStart + duration;
 
-    oscillator.type = sound === "stream-start" ? "triangle" : "sine";
+    oscillator.type = profile.wave;
     oscillator.frequency.setValueAtTime(frequency, toneStart);
     gain.gain.setValueAtTime(0.0001, toneStart);
-    gain.gain.exponentialRampToValueAtTime(0.045, toneStart + 0.012);
+    gain.gain.exponentialRampToValueAtTime(profile.volume, toneStart + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.0001, toneEnd);
     oscillator.connect(gain).connect(context.destination);
     oscillator.start(toneStart);
