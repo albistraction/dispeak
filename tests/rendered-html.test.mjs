@@ -209,13 +209,20 @@ test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async 
 
   // só o condutor emite; seguidor nunca vira fonte
   assert.match(room, /if \(!session\?\.conductor \|\| !player\) return;/);
-  assert.match(room, /session\.conductor \|\| !syncMediaRef\.current\) return;/);
+  assert.match(room, /if \(!session \|\| session\.conductor\) return;/);
 
   // deriva corrigida continuamente pelo timeupdate, não só no heartbeat
   assert.match(room, /onTimeUpdate=/);
 
   // quem entra depois recebe a origem e o estado atuais pelo canal desse par
-  assert.match(room, /dataChannel\.send\(JSON\.stringify\(\{ type: "sync_start"/);
+  assert.match(room, /dataChannel\.send\(JSON\.stringify\(\{\s*type: "sync_start"/);
+  assert.match(room, /shouldReloadSyncMedia/);
+  assert.match(room, /onLoadedMetadata=\{applyPendingSyncState\}/);
+
+  // todos recebem um player utilizável, inclusive volume e tela cheia
+  assert.match(room, /controls=\{Boolean\(syncSession\)\}/);
+  assert.match(room, /Som do player/);
+  assert.match(room, /togglePlayerFullscreen/);
 
   // o heartbeat precisa parar ao encerrar e no desmonte
   assert.ok((room.match(/stopSyncHeartbeat\(\)/g) ?? []).length >= 3, "stopSyncHeartbeat faltando em algum caminho");
