@@ -152,6 +152,8 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.match(styles, /grid-template-rows:minmax\(0,1fr\) auto/);
   assert.match(styles, /\.channel-scroll \{[^}]*overflow-y:auto/);
   assert.match(workspace, /className="join-quick-controls"/);
+  assert.match(workspace, /onClick=\{activeVoiceChannelId \? toggleVoiceMute/);
+  assert.match(workspace, /activeVoiceChannelId && <button type="button" className="disconnect-voice"/);
   assert.match(workspace, /concord-mark\.png/);
 });
 

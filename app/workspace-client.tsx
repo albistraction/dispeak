@@ -153,6 +153,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     const next = !voiceMuted;
     roomRef.current?.setMuted(next);
     setVoiceMuted(next);
+    updateJoinMicMuted(next);
     localVoiceRef.current = { ...localVoiceRef.current, muted: next, level: next ? 0 : localVoiceRef.current.level };
   }
 
@@ -160,6 +161,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     const next = !outputMuted;
     roomRef.current?.setOutputMuted(next);
     setOutputMuted(next);
+    updateJoinOutputMuted(next);
   }
 
   function updateJoinMicMuted(checked: boolean) {
@@ -171,6 +173,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     setJoinOutputMuted(checked);
     localStorage.setItem("concord-join-output-muted", checked ? "1" : "0");
   }
+
+  const micControlMuted = activeVoiceChannelId ? voiceMuted : joinMicMuted;
+  const outputControlMuted = activeVoiceChannelId ? outputMuted : joinOutputMuted;
 
   return (
     <main className="community-shell">
@@ -195,7 +200,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           <footer className="voice-dock">
             <div className="voice-dock-status"><i className="online-dot"/><span><b>{user.displayName}</b><small>{activeVoiceChannelId ? `na voz: ${servers.flatMap((item) => item.channels).find((item) => item.id === activeVoiceChannelId)?.name ?? "sala"}` : "fora da chamada"}</small></span></div>
             <label>Microfone<select value={selectedMicrophone} disabled={!activeVoiceChannelId} onChange={(event) => void changeMicrophone(event.target.value)}>{microphones.length ? microphones.map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>) : <option value="">padrão do sistema</option>}</select></label>
-            {!activeVoiceChannelId ? <div className="join-quick-controls"><small>Ao entrar</small><button type="button" className={joinMicMuted ? "active" : ""} aria-pressed={joinMicMuted} aria-label={joinMicMuted ? "Entrar com microfone mudo" : "Entrar com microfone ligado"} title={joinMicMuted ? "Microfone começa mudo" : "Microfone começa ligado"} onClick={() => updateJoinMicMuted(!joinMicMuted)}><span className="dock-icon" aria-hidden="true"><i className="dock-mic" /></span></button><button type="button" className={joinOutputMuted ? "active" : ""} aria-pressed={joinOutputMuted} aria-label={joinOutputMuted ? "Entrar com som mudo" : "Entrar com som ligado"} title={joinOutputMuted ? "Som começa mudo" : "Som começa ligado"} onClick={() => updateJoinOutputMuted(!joinOutputMuted)}><span className="dock-icon" aria-hidden="true"><i className="dock-speaker" /></span></button></div> : <div className="voice-dock-actions"><button className={voiceMuted ? "muted" : ""} onClick={toggleVoiceMute}>{voiceMuted ? "Ativar microfone" : "Mutar microfone"}</button><button className={outputMuted ? "muted" : ""} onClick={toggleOutputMute}>{outputMuted ? "Ativar som" : "Mutar som"}</button><button className="leave-voice" onClick={() => void leaveVoice()}>Desconectar</button></div>}
+            <div className="join-quick-controls"><small>Áudio</small><button type="button" className={micControlMuted ? "active" : ""} aria-pressed={micControlMuted} aria-label={micControlMuted ? "Ativar microfone" : "Mutar microfone"} title={activeVoiceChannelId ? (micControlMuted ? "Ativar microfone" : "Mutar microfone") : (micControlMuted ? "Entrar com microfone mudo" : "Entrar com microfone ligado")} onClick={activeVoiceChannelId ? toggleVoiceMute : () => updateJoinMicMuted(!joinMicMuted)}><span className="dock-icon" aria-hidden="true"><i className="dock-mic" /></span></button><button type="button" className={outputControlMuted ? "active" : ""} aria-pressed={outputControlMuted} aria-label={outputControlMuted ? "Ativar som" : "Mutar som"} title={activeVoiceChannelId ? (outputControlMuted ? "Ativar som" : "Mutar som") : (outputControlMuted ? "Entrar com som mudo" : "Entrar com som ligado")} onClick={activeVoiceChannelId ? toggleOutputMute : () => updateJoinOutputMuted(!joinOutputMuted)}><span className="dock-icon" aria-hidden="true"><i className="dock-speaker" /></span></button>{activeVoiceChannelId && <button type="button" className="disconnect-voice" aria-label="Desconectar da sala de voz" title="Desconectar" onClick={() => void leaveVoice()}><span aria-hidden="true">×</span></button>}</div>
           </footer>
         </aside>
         <section className="community-content">
