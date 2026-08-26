@@ -15,6 +15,9 @@
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
+    "@fortawesome/fontawesome-svg-core": "^7.3.1",
+    "@fortawesome/free-solid-svg-icons": "^7.3.1",
+    "@fortawesome/react-fontawesome": "^3.5.0",
     "@sapphi-red/web-noise-suppressor": "0.4.0",
     "drizzle-orm": "0.45.2",
     "react": "19.2.6",
