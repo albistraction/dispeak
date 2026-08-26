@@ -88,10 +88,12 @@ public sealed partial class AppDatabase : IAsyncDisposable
                 channel_id uuid NOT NULL REFERENCES community_channels(id) ON DELETE CASCADE,
                 level smallint NOT NULL DEFAULT 0 CHECK (level BETWEEN 0 AND 100),
                 muted boolean NOT NULL DEFAULT false,
+                output_muted boolean NOT NULL DEFAULT false,
                 joined_at timestamptz NOT NULL DEFAULT now(),
                 last_seen timestamptz NOT NULL DEFAULT now()
             )
             """,
+            "ALTER TABLE voice_presence ADD COLUMN IF NOT EXISTS output_muted boolean NOT NULL DEFAULT false",
             "CREATE INDEX IF NOT EXISTS idx_channels_server ON community_channels(server_id, created_at)",
             "CREATE INDEX IF NOT EXISTS idx_messages_channel ON channel_messages(channel_id, created_at DESC)",
             "CREATE INDEX IF NOT EXISTS idx_voice_presence_channel ON voice_presence(channel_id, last_seen DESC)"

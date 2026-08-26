@@ -52,7 +52,7 @@ export type RoomClientHandle = {
   changeMicrophone(deviceId: string): Promise<boolean>;
   setMuted(muted: boolean): void;
   setOutputMuted(muted: boolean): void;
-  updatePresence(level: number, muted: boolean): void;
+  updatePresence(level: number, muted: boolean, outputMuted: boolean): void;
   leaveVoice(): void;
 };
 
@@ -343,7 +343,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     changeMicrophone: enableMic,
     setMuted: setMicrophoneMuted,
     setOutputMuted: setPlaybackOutputMuted,
-    updatePresence: (level, muted) => { sendSignal({ type: "presence_update", level, muted }); },
+    updatePresence: (level, muted, outputMuted) => { sendSignal({ type: "presence_update", level, muted, outputMuted }); },
     leaveVoice,
   }));
 

@@ -16,6 +16,7 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
         private long _lastSeen = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         private int _level;
         private int _muted;
+        private int _outputMuted;
 
         public Guid SessionId { get; } = sessionId;
         public Guid UserId { get; } = userId;
@@ -24,10 +25,11 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
         public SemaphoreSlim SendLock { get; } = new(1, 1);
         public long LastSeen => Interlocked.Read(ref _lastSeen);
 
-        public void UpdatePresence(int level, bool muted)
+        public void UpdatePresence(int level, bool muted, bool outputMuted)
         {
             Volatile.Write(ref _level, Math.Clamp(level, 0, 100));
             Volatile.Write(ref _muted, muted ? 1 : 0);
+            Volatile.Write(ref _outputMuted, outputMuted ? 1 : 0);
             Interlocked.Exchange(ref _lastSeen, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         }
 
@@ -39,6 +41,7 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
             DisplayName,
             Volatile.Read(ref _level),
             Volatile.Read(ref _muted) == 1,
+            Volatile.Read(ref _outputMuted) == 1,
             DateTimeOffset.FromUnixTimeMilliseconds(_joinedAt),
             DateTimeOffset.FromUnixTimeMilliseconds(LastSeen));
     }
@@ -71,13 +74,13 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
             .ToArray();
     }
 
-    public bool UpdatePresence(Guid channelId, Guid userId, int level, bool muted)
+    public bool UpdatePresence(Guid channelId, Guid userId, int level, bool muted, bool outputMuted)
     {
         if (!_rooms.TryGetValue(channelId, out var room)) return false;
         var updated = false;
         foreach (var client in room.Values.Where(client => client.UserId == userId && client.Socket.State == WebSocketState.Open))
         {
-            client.UpdatePresence(level, muted);
+            client.UpdatePresence(level, muted, outputMuted);
             updated = true;
         }
         return updated;
@@ -167,7 +170,8 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
         {
             var level = root.TryGetProperty("level", out var levelElement) && levelElement.TryGetInt32(out var value) ? value : 0;
             var muted = root.TryGetProperty("muted", out var mutedElement) && mutedElement.ValueKind is JsonValueKind.True or JsonValueKind.False && mutedElement.GetBoolean();
-            sender.UpdatePresence(level, muted);
+            var outputMuted = root.TryGetProperty("outputMuted", out var outputMutedElement) && outputMutedElement.ValueKind is JsonValueKind.True or JsonValueKind.False && outputMutedElement.GetBoolean();
+            sender.UpdatePresence(level, muted, outputMuted);
             return;
         }
         if (type is not ("offer" or "answer" or "ice_candidate")) return;
