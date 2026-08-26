@@ -18,6 +18,18 @@ export type SyncCorrection =
   | { action: "rate"; playbackRate: number }
   | { action: "none"; playbackRate: 1 };
 
+// Um `sync_start` pode chegar novamente quando o datachannel é recriado. Se a
+// sessão e a mídia são as mesmas, recarregar o elemento <video> o devolveria a
+// 00:00 antes do próximo heartbeat.
+export function shouldReloadSyncMedia(
+  currentSessionId: string | undefined,
+  currentMediaUrl: string | undefined,
+  nextSessionId: string,
+  nextMediaUrl: string,
+): boolean {
+  return currentSessionId !== nextSessionId || currentMediaUrl !== nextMediaUrl;
+}
+
 // Onde o condutor deveria estar agora, contando o tempo decorrido desde que a
 // mensagem chegou. Usa só o relógio local de propósito: os relógios das máquinas
 // não são confiáveis entre si, e o trânsito pelo datachannel é pequeno o bastante

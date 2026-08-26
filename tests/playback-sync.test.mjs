@@ -8,7 +8,14 @@ import {
   expectedPosition,
   formatPosition,
   normalizeMediaUrl,
+  shouldReloadSyncMedia,
 } from "../app/playback-sync.ts";
+
+test("não recarrega a mesma sessão quando um novo canal de controle abre", () => {
+  assert.equal(shouldReloadSyncMedia("sessao-1", "https://cdn.example/filme.mp4", "sessao-1", "https://cdn.example/filme.mp4"), false);
+  assert.equal(shouldReloadSyncMedia("sessao-1", "https://cdn.example/filme.mp4", "sessao-2", "https://cdn.example/filme.mp4"), true);
+  assert.equal(shouldReloadSyncMedia("sessao-1", "https://cdn.example/filme.mp4", "sessao-1", "https://cdn.example/outro.mp4"), true);
+});
 
 test("pausado, a posição esperada não anda com o tempo", () => {
   assert.equal(expectedPosition(120, true, 0), 120);
