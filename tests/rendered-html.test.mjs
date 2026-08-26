@@ -109,11 +109,13 @@ test("toca eventos da sala, separa a tarja e controla o volume da tela", async (
   const sounds = await readFile(new URL("app/ui-sounds.ts", root), "utf8");
   const styles = await readFile(new URL("app/globals.css", root), "utf8");
 
-  for (const event of ["voice-enter", "voice-leave", "stream-start"]) {
+  for (const event of ["voice-enter", "voice-leave", "stream-start", "mic-mute", "mic-unmute", "audio-mute", "audio-unmute"]) {
     assert.match(sounds, new RegExp(`"${event}"`));
   }
   assert.match(workspace, /playUiSound\("voice-enter"\)/);
   assert.match(workspace, /playUiSound\("voice-leave"\)/);
+  assert.match(workspace, /playUiSound\(next \? "mic-mute" : "mic-unmute"\)/);
+  assert.match(workspace, /playUiSound\(next \? "audio-mute" : "audio-unmute"\)/);
   assert.match(room, /playUiSound\("stream-start"\)/);
   assert.match(room, /stun:stun\.cloudflare\.com:3478/);
   assert.doesNotMatch(room, /username:\s*"xxxx"|credential:\s*"yyyy"/);
@@ -152,7 +154,8 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.match(styles, /grid-template-rows:minmax\(0,1fr\) auto/);
   assert.match(styles, /\.channel-scroll \{[^}]*overflow-y:auto/);
   assert.match(workspace, /className="join-quick-controls"/);
-  assert.match(workspace, /onClick=\{activeVoiceChannelId \? toggleVoiceMute/);
+  assert.match(workspace, /onClick=\{toggleMicrophoneControl\}/);
+  assert.match(workspace, /onClick=\{toggleOutputControl\}/);
   assert.match(workspace, /activeVoiceChannelId && <button type="button" className="disconnect-voice"/);
   assert.match(workspace, /FontAwesomeIcon/);
   assert.match(workspace, /faMicrophoneSlash/);
@@ -161,6 +164,11 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.doesNotMatch(workspace, /dock-mic|dock-speaker|dock-hangup/);
   assert.match(room, /faDisplay/);
   assert.match(room, /faExpand/);
+  assert.match(room, /presence_update", level, muted, outputMuted/);
+  assert.match(workspace, /voice-presence-ring/);
+  assert.match(workspace, /deafened-indicator/);
+  assert.match(workspace, /if \(next\) \{\s*roomRef\.current\?\.setMuted\(true\)/);
+  assert.match(signaling, /outputMuted/);
   assert.match(workspace, /concord-mark\.png/);
 });
 
