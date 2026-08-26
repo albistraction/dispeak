@@ -154,6 +154,13 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.match(workspace, /className="join-quick-controls"/);
   assert.match(workspace, /onClick=\{activeVoiceChannelId \? toggleVoiceMute/);
   assert.match(workspace, /activeVoiceChannelId && <button type="button" className="disconnect-voice"/);
+  assert.match(workspace, /FontAwesomeIcon/);
+  assert.match(workspace, /faMicrophoneSlash/);
+  assert.match(workspace, /faVolumeXmark/);
+  assert.match(workspace, /faPhone/);
+  assert.doesNotMatch(workspace, /dock-mic|dock-speaker|dock-hangup/);
+  assert.match(room, /faDisplay/);
+  assert.match(room, /faExpand/);
   assert.match(workspace, /concord-mark\.png/);
 });
 

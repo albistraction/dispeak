@@ -1,6 +1,8 @@
 "use client";
 
 import { FormEvent, forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { faDisplay, faExpand, faStop } from "@fortawesome/free-solid-svg-icons";
 import { API_URL, api } from "./api-client";
 import { SCREEN_TUNE_INTERVAL_MS, screenEncodingFor } from "./screen-quality";
 import { SYNC_HEARTBEAT_MS, correctionFor, expectedPosition, formatPosition, normalizeMediaUrl, shouldReloadSyncMedia } from "./playback-sync";
@@ -1263,7 +1265,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       <header className="retro-header chat-toolbar">
         <div className="room-context"><small>Servidor / canal</small><b><span className="green-dot" />{serverName} / {channel.name}</b></div>
         <div className="chat-toolbar-actions">
-          <button disabled={!isCurrentVoiceChannel || peerStatus === "offline" || peerStatus === "failed"} title={!isCurrentVoiceChannel ? "Entre nesta sala de voz para transmitir" : undefined} className={screenSharing ? "stop-button" : ""} onClick={screenSharing ? () => void stopSharing() : () => setShareModal(true)}>{screenSharing ? "Parar transmissão" : "Transmitir tela"}</button>
+          <button disabled={!isCurrentVoiceChannel || peerStatus === "offline" || peerStatus === "failed"} title={!isCurrentVoiceChannel ? "Entre nesta sala de voz para transmitir" : undefined} className={screenSharing ? "stop-button" : ""} onClick={screenSharing ? () => void stopSharing() : () => setShareModal(true)}><FontAwesomeIcon className="button-icon" icon={screenSharing ? faStop : faDisplay} fixedWidth />{screenSharing ? "Parar transmissão" : "Transmitir tela"}</button>
           <button disabled={!activeVoiceChannelId} className={syncSession ? "stop-button" : ""} title={!activeVoiceChannelId ? "Entre na sala de voz para abrir uma sessão" : undefined} onClick={syncSession ? () => stopSyncSession() : () => setSyncModal(true)}>{syncSession ? "Encerrar sessão" : "Sessão sincronizada"}</button>
           <button disabled={!activeVoiceChannelId} onClick={() => void copyInvite()}>Copiar convite</button>
           {audioPlaybackBlocked && <button onClick={() => void playRemoteAudio()}>Ativar voz</button>}
@@ -1306,7 +1308,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 <input id="screen-volume" type="range" min="0" max="100" step="1" value={Math.round(screenVolume * 100)} onChange={(event) => changeScreenVolume(Number(event.target.value) / 100)} aria-label={syncSession ? "Volume do player sincronizado" : "Volume da transmissão de tela"} />
                 <b>{outputMuted ? "MUDO" : `${Math.round(screenVolume * 100)}%`}</b>
               </label>
-              {syncSession && <button className="player-fullscreen" type="button" onClick={() => void togglePlayerFullscreen()}>Tela cheia</button>}
+              {syncSession && <button className="player-fullscreen" type="button" onClick={() => void togglePlayerFullscreen()}><FontAwesomeIcon className="button-icon" icon={faExpand} fixedWidth />Tela cheia</button>}
             </div>}
           </div>
         </section>
