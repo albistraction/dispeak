@@ -50,6 +50,7 @@ export type RoomClientHandle = {
   changeMicrophone(deviceId: string): Promise<boolean>;
   setMuted(muted: boolean): void;
   setOutputMuted(muted: boolean): void;
+  updatePresence(level: number, muted: boolean): void;
   leaveVoice(): void;
 };
 
@@ -178,9 +179,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [syncReady, setSyncReady] = useState<Record<string, string>>({});
   const [syncPosition, setSyncPosition] = useState(0);
   const [voiceSuppressionMode, setVoiceSuppressionMode] = useState<"off" | "loading" | "rnnoise" | "browser">("off");
+  const [chatOpenDuringBroadcast, setChatOpenDuringBroadcast] = useState(false);
 
   const isCurrentVoiceChannel = Boolean(activeVoiceChannelId) && activeVoiceChannelId === channel.id;
   const connected = peerStatus === "connected";
+  const broadcastActive = screenSharing || receivingScreen || Boolean(syncSession);
   const voiceSuppressionLabel = voiceSuppressionMode === "rnnoise" ? "RNNOISE" : voiceSuppressionMode === "browser" ? "FILTRO NATIVO" : "VOZ";
 
   useEffect(() => {
@@ -338,6 +341,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     changeMicrophone: enableMic,
     setMuted: setMicrophoneMuted,
     setOutputMuted: setPlaybackOutputMuted,
+    updatePresence: (level, muted) => { sendSignal({ type: "presence_update", level, muted }); },
     leaveVoice,
   }));
 
@@ -1212,7 +1216,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   return (
     <main className="retro-shell chat-first-shell">
       <header className="retro-header chat-toolbar">
-        <a className="retro-brand" href="#top">Concord</a>
+        <a className="retro-brand" href="#top"><img src="/concord-mark.png" alt="" /><span>Concord</span></a>
         <div className="protocol-line"><span className="green-dot" /> {serverName} / <b>{channel.name}</b></div>
         <div className="chat-toolbar-actions">
           <button disabled={!isCurrentVoiceChannel || peerStatus === "offline" || peerStatus === "failed"} title={!isCurrentVoiceChannel ? "Entre nesta sala de voz para transmitir" : undefined} className={screenSharing ? "stop-button" : ""} onClick={screenSharing ? () => void stopSharing() : () => setShareModal(true)}>{screenSharing ? "Parar transmissão" : "Transmitir tela"}</button>
@@ -1223,11 +1227,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         </div>
       </header>
       <audio ref={screenAudioRef} autoPlay muted={outputMuted} aria-label="Áudio remoto da transmissão" />
-      <section className="chat-first-content" id="top">
-        <section className="broadcast-panel" hidden={!screenSharing && !receivingScreen && !syncSession}>
+      <section className={`chat-first-content${broadcastActive ? " has-broadcast" : ""}`} id="top">
+        <section className="broadcast-panel" hidden={!broadcastActive}>
           <div className="window-title">
             <span>{syncSession ? `Sessão sincronizada de ${channel.name}` : `Transmissão de ${channel.name}`}</span>
-            <span>{syncSession ? (syncSession.conductor ? "◆ CONDUZINDO" : "◆ SINCRONIZADO") : "● AO VIVO — P2P"}</span>
+            <div className="broadcast-title-actions"><button type="button" aria-expanded={chatOpenDuringBroadcast} onClick={() => setChatOpenDuringBroadcast((open) => !open)}>{chatOpenDuringBroadcast ? "Ocultar chat" : "Abrir chat"}</button><span>{syncSession ? (syncSession.conductor ? "◆ CONDUZINDO" : "◆ SINCRONIZADO") : "● AO VIVO — P2P"}</span></div>
           </div>
           <div className="retro-player">
             <video
@@ -1258,7 +1262,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             </label>}
           </div>
         </section>
-        <section className="chat-terminal primary-chat">
+        <section className="chat-terminal primary-chat" hidden={broadcastActive && !chatOpenDuringBroadcast}>
           <div className="window-title"><span>{channel.kind === "text" ? "#" : "◖"} {channel.name}</span><span>{activeVoiceChannelId ? (micMuted ? "VOZ — MUDO" : `P2P — ${peerStatus.toUpperCase()} • ${voiceSuppressionLabel}`) : "CHAT"}</span></div>
           <div className="chat-log">{messages.length === 0 ? <div className="empty-chat">Nenhuma mensagem em #{channel.name}.<br />Comece a conversa desta sala.</div> : messages.map((item) => <article key={item.id} className={item.userId === user.id ? "mine" : "theirs"}><header>{item.displayName} <time>{new Date(item.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time></header><p>{item.body}</p></article>)}</div>
           <form className="retro-chat-form" onSubmit={sendMessage}><label htmlFor="chat-input">mensagem em #{channel.name}:</label><div><span>&gt;</span><input id="chat-input" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="digite uma mensagem" maxLength={1000} /><button>ENVIAR</button></div></form>

@@ -51,7 +51,8 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   assert.match(workspace, /Mutar som/);
   assert.match(room, /setOutputMuted/);
   assert.match(room, /broadcast-panel/);
-  assert.match(room, /hidden=\{!screenSharing && !receivingScreen && !syncSession\}/);
+  assert.match(room, /hidden=\{!broadcastActive\}/);
+  assert.match(room, /chatOpenDuringBroadcast \? "Ocultar chat" : "Abrir chat"/);
   assert.match(room, /vote_result/);
   assert.match(room, /playback_state/);
   assert.match(room, /applyPlaybackState/);
@@ -127,7 +128,8 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
   const backend = await readFile(new URL("backend/Program.cs", root), "utf8");
-  const database = await readFile(new URL("backend/Database.Communities.cs", root), "utf8");
+  const signaling = await readFile(new URL("backend/VoiceSignaling.cs", root), "utf8");
+  const styles = await readFile(new URL("app/globals.css", root), "utf8");
 
   assert.match(room, /screenSharingRef\.current\) void renegotiatePeer\(targetSessionId\)/);
   assert.match(workspace, /VOICE_PRESENCE_STALE_MS = 6_000/);
@@ -142,7 +144,15 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   );
   assert.match(backend, /api\/voice\/presence\/leave/);
   assert.match(backend, /no-store, no-cache, must-revalidate/);
-  assert.match(database, /interval '5 seconds'/);
+  assert.match(backend, /signaling\.ListPresence\(\)/);
+  assert.match(room, /type: "presence_update"/);
+  assert.match(signaling, /Socket\.State == WebSocketState\.Open/);
+  assert.match(signaling, /AddSeconds\(-6\)/);
+  assert.match(signaling, /room\.TryRemove\(ticket\.SessionId/);
+  assert.match(styles, /grid-template-rows:minmax\(0,1fr\) auto/);
+  assert.match(styles, /\.channel-scroll \{[^}]*overflow-y:auto/);
+  assert.match(workspace, /className="join-quick-controls"/);
+  assert.match(workspace, /concord-mark\.png/);
 });
 
 test("limita o upload da malha e otimiza a tela para vídeo", async () => {
