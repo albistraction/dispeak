@@ -12,7 +12,7 @@ type Channel = { id: string; serverId: string; name: string; kind: "text" | "voi
 type Server = { id: string; name: string; ownerId: string; createdAt: string; channels: Channel[] };
 type VoiceMember = { channelId: string; userId: string; displayName: string; level: number; muted: boolean; outputMuted: boolean; joinedAt: string; lastSeen: string };
 type MicrophoneOption = { deviceId: string; label: string };
-const VOICE_PRESENCE_STALE_MS = 6_000;
+const VOICE_PRESENCE_STALE_MS = 12_000;
 
 export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: User; onLogout: () => void; adminPanel?: React.ReactNode }) {
   const [servers, setServers] = useState<Server[]>([]);
@@ -30,6 +30,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [joinOutputMuted, setJoinOutputMuted] = useState(false);
   const roomRef = useRef<RoomClientHandle>(null);
   const localVoiceRef = useRef({ level: 0, muted: false, outputMuted: false });
+  const activeVoiceChannelRef = useRef("");
+  const presenceHeartbeatPendingRef = useRef<Promise<void> | null>(null);
 
   async function load() {
     try {
@@ -69,10 +71,29 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }, []);
   useEffect(() => {
     if (!activeVoiceChannelId) return;
-    const heartbeat = () => roomRef.current?.updatePresence(localVoiceRef.current.level, localVoiceRef.current.muted, localVoiceRef.current.outputMuted);
-    heartbeat();
-    const interval = window.setInterval(heartbeat, 800);
-    return () => window.clearInterval(interval);
+    const websocketHeartbeat = () => {
+      if (activeVoiceChannelRef.current !== activeVoiceChannelId) return;
+      roomRef.current?.updatePresence(localVoiceRef.current.level, localVoiceRef.current.muted, localVoiceRef.current.outputMuted);
+    };
+    const databaseHeartbeat = () => {
+      if (activeVoiceChannelRef.current !== activeVoiceChannelId || presenceHeartbeatPendingRef.current) return;
+      const pending = api(`/api/voice/${activeVoiceChannelId}/presence`, {
+        method: "POST",
+        body: JSON.stringify(localVoiceRef.current),
+        cache: "no-store",
+      }).then(() => undefined).catch(() => undefined).finally(() => {
+        if (presenceHeartbeatPendingRef.current === pending) presenceHeartbeatPendingRef.current = null;
+      });
+      presenceHeartbeatPendingRef.current = pending;
+    };
+    websocketHeartbeat();
+    databaseHeartbeat();
+    const websocketInterval = window.setInterval(websocketHeartbeat, 800);
+    const databaseInterval = window.setInterval(databaseHeartbeat, 1500);
+    return () => {
+      window.clearInterval(websocketInterval);
+      window.clearInterval(databaseInterval);
+    };
   }, [activeVoiceChannelId]);
   useEffect(() => {
     if (!activeVoiceChannelId) return;
@@ -110,6 +131,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   async function registerVoice(channelId: string) {
     try {
       await api(`/api/voice/${channelId}/presence`, { method: "POST", body: JSON.stringify(localVoiceRef.current) });
+      activeVoiceChannelRef.current = channelId;
       setActiveVoiceChannelId(channelId);
       return true;
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Falha ao entrar na sala de voz."); return false; }
@@ -138,11 +160,13 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     primeUiSounds();
     if (activeVoiceChannelId) playUiSound("voice-leave");
     roomRef.current?.leaveVoice();
+    activeVoiceChannelRef.current = "";
     setActiveVoiceChannelId("");
     setVoiceMuted(false);
     setOutputMuted(false);
     localVoiceRef.current = { level: 0, muted: false, outputMuted: false };
     setVoiceMembers((current) => current.filter((member) => member.userId !== user.id));
+    await presenceHeartbeatPendingRef.current;
     await api("/api/voice/presence", { method: "DELETE" }).catch(() => undefined);
   }
 

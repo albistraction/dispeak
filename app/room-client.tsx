@@ -2,9 +2,9 @@
 
 import { FormEvent, forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faDisplay, faExpand, faStop } from "@fortawesome/free-solid-svg-icons";
+import { faClone, faCompress, faDisplay, faExpand, faPause, faPlay, faStop, faVolumeHigh, faVolumeXmark } from "@fortawesome/free-solid-svg-icons";
 import { API_URL, api } from "./api-client";
-import { SCREEN_TUNE_INTERVAL_MS, screenEncodingFor } from "./screen-quality";
+import { SCREEN_TUNE_INTERVAL_MS, screenEncodingFor, type ScreenQualityProfile } from "./screen-quality";
 import { SYNC_HEARTBEAT_MS, correctionFor, expectedPosition, formatPosition, normalizeMediaUrl, shouldReloadSyncMedia } from "./playback-sync";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
 import type { User } from "./workspace-client";
@@ -46,6 +46,15 @@ type VoiceSuppressorHandle = {
 };
 
 type ScreenSenders = { video?: RTCRtpSender; audio?: RTCRtpSender };
+
+type ConcordDisplayMediaOptions = DisplayMediaStreamOptions & {
+  monitorTypeSurfaces?: "include" | "exclude";
+  preferCurrentTab?: boolean;
+  selfBrowserSurface?: "include" | "exclude";
+  surfaceSwitching?: "include" | "exclude";
+  systemAudio?: "include" | "exclude";
+  windowAudio?: "exclude" | "window" | "system";
+};
 
 export type RoomClientHandle = {
   prepareMicrophone(deviceId?: string): Promise<boolean>;
@@ -128,6 +137,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const videoRef = useRef<HTMLVideoElement>(null);
   const screenAudioRef = useRef<HTMLAudioElement>(null);
   const screenVolumeRef = useRef(1);
+  const previousScreenVolumeRef = useRef(1);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const remoteScreenStreamRef = useRef<MediaStream | null>(null);
   const remoteScreenOwnerRef = useRef<string | null>(null);
@@ -152,6 +162,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const lastActivitySentRef = useRef(0);
   const resolvedVotesRef = useRef(new Set<string>());
   const screenTuneTimerRef = useRef<number | null>(null);
+  const screenProfileRef = useRef<ScreenQualityProfile>("clarity");
   const syncMediaRef = useRef<SyncMedia | null>(null);
   const syncSessionRef = useRef<SyncSession | null>(null);
   const syncHeartbeatRef = useRef<number | null>(null);
@@ -160,12 +171,17 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [shareUrl, setShareUrl] = useState("");
   const [lastUrl, setLastUrl] = useState("");
   const [shareAudio, setShareAudio] = useState(true);
+  const [shareProfile, setShareProfile] = useState<ScreenQualityProfile>("clarity");
   const [shareModal, setShareModal] = useState(false);
   const [screenSharing, setScreenSharing] = useState(false);
   const [receivingScreen, setReceivingScreen] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
   const [outputMuted, setOutputMutedState] = useState(false);
   const [screenVolume, setScreenVolume] = useState(1);
+  const [screenHasAudio, setScreenHasAudio] = useState(false);
+  const [playerFullscreen, setPlayerFullscreen] = useState(false);
+  const [pictureInPicture, setPictureInPicture] = useState(false);
+  const [pictureInPictureSupported, setPictureInPictureSupported] = useState(false);
   const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
   const [peerStatus, setPeerStatus] = useState<"offline" | "waiting" | "connecting" | "connected" | "failed">("offline");
@@ -180,6 +196,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [syncModal, setSyncModal] = useState(false);
   const [syncReady, setSyncReady] = useState<Record<string, string>>({});
   const [syncPosition, setSyncPosition] = useState(0);
+  const [syncDuration, setSyncDuration] = useState(0);
+  const [syncPlayerPaused, setSyncPlayerPaused] = useState(true);
   const [voiceSuppressionMode, setVoiceSuppressionMode] = useState<"off" | "loading" | "rnnoise" | "browser">("off");
   const [chatOpenDuringBroadcast, setChatOpenDuringBroadcast] = useState(false);
 
@@ -193,7 +211,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const savedVolume = Number(localStorage.getItem("concord-screen-volume"));
     if (Number.isFinite(savedVolume) && savedVolume >= 0 && savedVolume <= 1) {
       screenVolumeRef.current = savedVolume;
+      if (savedVolume > 0) previousScreenVolumeRef.current = savedVolume;
       setScreenVolume(savedVolume);
+    }
+    const savedProfile = localStorage.getItem("concord-screen-profile");
+    if (savedProfile === "clarity" || savedProfile === "game") {
+      screenProfileRef.current = savedProfile;
+      setShareProfile(savedProfile);
     }
   }, []);
 
@@ -215,6 +239,22 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const timeout = window.setTimeout(() => setNotice(""), 4200);
     return () => window.clearTimeout(timeout);
   }, [notice]);
+
+  useEffect(() => {
+    const player = videoRef.current;
+    setPictureInPictureSupported(Boolean(document.pictureInPictureEnabled && player && typeof player.requestPictureInPicture === "function"));
+    const updateFullscreen = () => setPlayerFullscreen(Boolean(document.fullscreenElement));
+    const enterPictureInPicture = () => setPictureInPicture(true);
+    const leavePictureInPicture = () => setPictureInPicture(false);
+    document.addEventListener("fullscreenchange", updateFullscreen);
+    player?.addEventListener("enterpictureinpicture", enterPictureInPicture);
+    player?.addEventListener("leavepictureinpicture", leavePictureInPicture);
+    return () => {
+      document.removeEventListener("fullscreenchange", updateFullscreen);
+      player?.removeEventListener("enterpictureinpicture", enterPictureInPicture);
+      player?.removeEventListener("leavepictureinpicture", leavePictureInPicture);
+    };
+  }, []);
 
   useEffect(() => {
     if (!activeVoiceChannelId) {
@@ -549,6 +589,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         screenAudioRef.current.muted = outputMutedRef.current;
         if (!outputMutedRef.current) void screenAudioRef.current.play().catch(() => setAudioPlaybackBlocked(true));
       }
+      setScreenHasAudio(stream.getAudioTracks().length > 0);
       setReceivingScreen(true);
       event.track.addEventListener("ended", () => clearRemoteScreen(stream));
       return;
@@ -569,6 +610,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     remoteScreenOwnerRef.current = null;
     if (videoRef.current && !screenSharingRef.current) videoRef.current.srcObject = null;
     if (screenAudioRef.current) { screenAudioRef.current.pause(); screenAudioRef.current.srcObject = null; }
+    setScreenHasAudio(false);
     setReceivingScreen(false);
     setPlaybackPaused(false);
   }
@@ -635,6 +677,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         const nextSession = { id: data.id, conductor: false, mediaUrl: data.mediaUrl, mediaTitle: data.mediaTitle };
         syncSessionRef.current = nextSession;
         setSyncSession(nextSession);
+        setSyncPlayerPaused(data.paused);
         setSyncUrl(data.mediaUrl);
         if (reloadMedia) {
           setSyncReady({});
@@ -712,10 +755,21 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   function changeScreenVolume(value: number) {
     const next = Math.min(1, Math.max(0, value));
     screenVolumeRef.current = next;
+    if (next > 0) previousScreenVolumeRef.current = next;
     setScreenVolume(next);
     localStorage.setItem("concord-screen-volume", String(next));
     if (screenAudioRef.current) screenAudioRef.current.volume = next;
     if (syncSessionRef.current && videoRef.current) videoRef.current.volume = next;
+  }
+
+  function toggleMediaAudio() {
+    changeScreenVolume(screenVolumeRef.current > 0 ? 0 : Math.max(0.1, previousScreenVolumeRef.current));
+  }
+
+  function changeShareProfile(profile: ScreenQualityProfile) {
+    screenProfileRef.current = profile;
+    setShareProfile(profile);
+    localStorage.setItem("concord-screen-profile", profile);
   }
 
   async function togglePlayerFullscreen() {
@@ -724,6 +778,20 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       else await videoRef.current?.closest<HTMLElement>(".retro-player")?.requestFullscreen();
     } catch {
       setNotice("O navegador não permitiu abrir o player em tela cheia.");
+    }
+  }
+
+  async function togglePictureInPicture() {
+    const player = videoRef.current;
+    if (!player || !("pictureInPictureEnabled" in document) || !document.pictureInPictureEnabled || typeof player.requestPictureInPicture !== "function") {
+      setNotice("Este navegador não oferece Picture-in-Picture pelo botão do site.");
+      return;
+    }
+    try {
+      if (document.pictureInPictureElement) await document.exitPictureInPicture();
+      else await player.requestPictureInPicture();
+    } catch {
+      setNotice("O navegador não permitiu abrir o vídeo em Picture-in-Picture.");
     }
   }
 
@@ -923,6 +991,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       player.muted = outputMutedRef.current;
       player.load();
     }
+    setSyncDuration(0);
+    setSyncPlayerPaused(true);
     setSyncModal(false);
     return chosen;
   }
@@ -955,6 +1025,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setSyncSession(null);
     setSyncReady({});
     setSyncPosition(0);
+    setSyncDuration(0);
+    setSyncPlayerPaused(true);
     lastSyncRef.current = null;
     const player = videoRef.current;
     if (player) { player.pause(); player.removeAttribute("src"); player.playbackRate = 1; player.load(); }
@@ -996,6 +1068,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
     lastSyncRef.current = { position: positionSeconds, paused, at: Date.now() };
     setSyncPosition(expectedPosition(positionSeconds, paused, 0));
+    setSyncPlayerPaused(paused);
     applyPendingSyncState();
   }
 
@@ -1028,12 +1101,65 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (player.playbackRate !== correction.playbackRate) player.playbackRate = correction.playbackRate;
   }
 
-  // A captura de tela chega otimizada para detalhe/texto, o que gasta bitrate com
-  // nitidez e engasga no movimento. Para assistir vídeo o que importa é fluidez, e
-  // o áudio deve pular o processamento pensado para voz.
+  function handleSyncPlay() {
+    if (!syncSessionRef.current) return;
+    setSyncPlayerPaused(false);
+    announceSyncNow();
+  }
+
+  function handleSyncPause() {
+    if (!syncSessionRef.current) return;
+    setSyncPlayerPaused(true);
+    const session = syncSessionRef.current;
+    if (session?.conductor) announceSyncNow();
+    else if (lastSyncRef.current && !lastSyncRef.current.paused)
+      window.setTimeout(applyPendingSyncState, 0);
+  }
+
+  function handleSyncSeeked() {
+    if (!syncSessionRef.current) return;
+    if (syncSessionRef.current?.conductor) announceSyncNow();
+    else correctSyncDrift();
+  }
+
+  function handleSyncMetadata() {
+    if (!syncSessionRef.current) return;
+    const duration = videoRef.current?.duration ?? 0;
+    setSyncDuration(Number.isFinite(duration) ? duration : 0);
+    applyPendingSyncState();
+  }
+
+  async function toggleConductorPlayback() {
+    const player = videoRef.current;
+    if (!syncSessionRef.current?.conductor || !player) return;
+    try {
+      if (player.paused) await player.play();
+      else player.pause();
+    } catch {
+      setNotice("O navegador bloqueou a reprodução deste endereço.");
+    }
+  }
+
+  function seekConductor(position: number) {
+    const player = videoRef.current;
+    if (!syncSessionRef.current?.conductor || !player || !Number.isFinite(position)) return;
+    player.currentTime = Math.max(0, Math.min(position, Number.isFinite(player.duration) ? player.duration : position));
+    setSyncPosition(player.currentTime);
+  }
+
+  function unlockFollowerPlayback() {
+    const player = videoRef.current;
+    const session = syncSessionRef.current;
+    const reference = lastSyncRef.current;
+    if (!player || !session || session.conductor || !reference || reference.paused || !player.paused) return;
+    void player.play().catch(() => setNotice("O navegador ainda bloqueou a reprodução. Use o botão de áudio e tente novamente."));
+  }
+
+  // Nitidez preserva pixels de desktop/filme; jogo avisa ao encoder que movimento
+  // e cadência importam mais. O áudio pula o processamento pensado para voz.
   function applyScreenContentHints(stream: MediaStream) {
     const videoTrack = stream.getVideoTracks()[0];
-    if (videoTrack) videoTrack.contentHint = "motion";
+    if (videoTrack) videoTrack.contentHint = screenProfileRef.current === "game" ? "motion" : "detail";
     const audioTrack = stream.getAudioTracks()[0];
     if (audioTrack) audioTrack.contentHint = "music";
   }
@@ -1044,10 +1170,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     try {
       const parameters = sender.getParameters();
       if (!parameters.encodings?.length) return;
-      const encoding = screenEncodingFor(peerCount, fractionLost);
+      const encoding = screenEncodingFor(peerCount, fractionLost, screenProfileRef.current);
       parameters.encodings[0].maxBitrate = encoding.maxBitrate;
       parameters.encodings[0].scaleResolutionDownBy = encoding.scaleResolutionDownBy;
-      parameters.degradationPreference = "maintain-framerate";
+      parameters.encodings[0].maxFramerate = encoding.maxFramerate;
+      parameters.degradationPreference = encoding.degradationPreference;
       await sender.setParameters(parameters);
     } catch { /* o par pode estar renegociando ou já ter saído */ }
   }
@@ -1089,17 +1216,37 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       return;
     }
 
+    let stream: MediaStream;
     try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({
+      const options: ConcordDisplayMediaOptions = {
         video: { width: { ideal: 1920, max: 1920 }, height: { ideal: 1080, max: 1080 }, frameRate: { ideal: 30, max: 30 } },
         audio: shareAudio,
-        // Prioriza a aba no seletor, esconde a própria aba do Concord da lista e
-        // deixa trocar de aba no meio da sessão sem parar a transmissão.
-        displaySurface: "browser",
+        // Não fixa "browser": tela inteira, janela e guia precisam aparecer no
+        // seletor. Os campos extras são apenas dicas e navegadores antigos podem
+        // ignorá-los sem perder a captura básica de vídeo.
+        monitorTypeSurfaces: "include",
+        preferCurrentTab: false,
         selfBrowserSurface: "exclude",
         surfaceSwitching: "include",
-      } as DisplayMediaStreamOptions);
+        systemAudio: shareAudio ? "include" : "exclude",
+        windowAudio: shareAudio ? "system" : "exclude",
+      };
+      stream = await navigator.mediaDevices.getDisplayMedia(options);
+    } catch (caught) {
+      const name = caught instanceof DOMException ? caught.name : "";
+      if (name === "NotAllowedError") setNotice("Compartilhamento negado ou cancelado no seletor do navegador.");
+      else if (name === "NotReadableError") setNotice("A tela foi escolhida, mas o sistema bloqueou a captura. Verifique a permissão de gravação de tela do navegador.");
+      else if (name === "InvalidStateError") setNotice("Mantenha esta página em foco e clique novamente em Transmitir tela.");
+      else if (name === "NotFoundError") setNotice("O navegador não encontrou tela ou janela disponível para compartilhar.");
+      else setNotice(`Não foi possível capturar a tela${name ? ` (${name})` : ""}. Tente sem áudio ou em outro navegador.`);
+      return;
+    }
+
+    try {
       screenStreamRef.current = stream;
+      screenSharingRef.current = true;
+      setScreenSharing(true);
+      setScreenHasAudio(stream.getAudioTracks().length > 0);
       applyScreenContentHints(stream);
 
       for (const [sessionId, peer] of voiceMeshPeersRef.current) {
@@ -1119,15 +1266,19 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         await videoRef.current.play();
       }
       setPlaybackPaused(false);
-      setScreenSharing(true);
-      screenSharingRef.current = true;
       broadcastWire({ type: "screen_state", active: true });
       playUiSound("stream-start");
       setShareModal(false);
       stream.getVideoTracks()[0]?.addEventListener("ended", () => { if (screenSharingRef.current) void stopSharing(); });
-      setNotice(`Tela P2P ativa em até 1080p/30 fps ${shareAudio ? "com áudio" : "sem áudio"}.`);
-    } catch {
-      setNotice("Compartilhamento cancelado.");
+      const hasAudio = stream.getAudioTracks().length > 0;
+      const profileLabel = screenProfileRef.current === "game" ? "perfil Jogo" : "Máxima nitidez";
+      setNotice(hasAudio
+        ? `Tela P2P ativa em Full HD/30 fps, ${profileLabel}, com áudio.`
+        : `Tela P2P ativa em Full HD/30 fps, ${profileLabel}, sem áudio${shareAudio ? " — essa fonte/navegador não forneceu áudio." : "."}`);
+    } catch (caught) {
+      await stopCurrentScreen(true).catch(() => undefined);
+      const name = caught instanceof DOMException ? caught.name : "";
+      setNotice(`A tela foi capturada, mas não pôde ser publicada na chamada${name ? ` (${name})` : ""}.`);
     }
   }
 
@@ -1157,6 +1308,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       videoRef.current.muted = true;
       if (remoteScreenStreamRef.current) void videoRef.current.play();
     }
+    setScreenHasAudio((remoteScreenStreamRef.current?.getAudioTracks().length ?? 0) > 0);
     setPlaybackPaused(false);
   }
 
@@ -1272,7 +1424,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           {playbackPaused ? <button disabled={!activeVoiceChannelId} onClick={() => void applyPlaybackState(false)}>Retomar vídeo</button> : <button disabled={!connected || (!screenSharing && !receivingScreen)} onClick={requestVote}>Votar pausa</button>}
         </div>
       </header>
-      <audio ref={screenAudioRef} autoPlay muted={outputMuted} aria-label="Áudio remoto da transmissão" />
+      <audio ref={screenAudioRef} autoPlay muted={outputMuted} aria-label="Áudio remoto da transmissão"><track kind="captions" label="Sem legendas disponíveis" /></audio>
       <section className={`chat-first-content${broadcastActive ? " has-broadcast" : ""}`} id="top">
         <section className="broadcast-panel" hidden={!broadcastActive}>
           <div className="window-title">
@@ -1285,13 +1437,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               autoPlay={!syncSession}
               playsInline
               muted={syncSession ? outputMuted : true}
-              controls={Boolean(syncSession)}
+              controls={false}
               className="retro-video active"
-              onPlay={announceSyncNow}
-              onPause={announceSyncNow}
-              onSeeked={announceSyncNow}
+              onClick={unlockFollowerPlayback}
+              onPlay={handleSyncPlay}
+              onPause={handleSyncPause}
+              onSeeked={handleSyncSeeked}
               onTimeUpdate={() => { if (syncSessionRef.current?.conductor) setSyncPosition(videoRef.current?.currentTime ?? 0); else correctSyncDrift(); }}
-              onLoadedMetadata={applyPendingSyncState}
+              onLoadedMetadata={handleSyncMetadata}
               onCanPlay={() => { applyPendingSyncState(); const session = syncSessionRef.current; const media = syncMediaRef.current; if (session && media) broadcastWire({ type: "sync_ready", id: session.id, mediaUrl: media.url }); }}
               onError={() => { if (syncSessionRef.current) { syncMediaRef.current = null; setSyncMedia(null); setNotice("Esse endereço não pôde ser reproduzido. Use uma URL direta de vídeo compatível com o navegador."); } }}
             >
@@ -1299,17 +1452,24 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               <track kind="captions" label="Sem legendas disponíveis" />
             </video>
             {syncSession && !syncMedia && <div className="ascii-empty"><span className="old-camera">▶</span><h1>Player indisponível</h1><p>Não foi possível carregar <b>{syncSession.mediaTitle}</b>.</p><button className="account-primary" onClick={() => { setSyncUrl(syncSession.mediaUrl); setSyncModal(true); }}>Tentar novamente</button></div>}
+            {broadcastActive && <img className="player-watermark" src="/concord-mark.png" alt="" aria-hidden="true" />}
+            {broadcastActive && <div className="player-controlbar">
+              {syncSession?.conductor && <div className="sync-conductor-controls">
+                <button type="button" onClick={() => void toggleConductorPlayback()} aria-label={syncPlayerPaused ? "Reproduzir para todos" : "Pausar para todos"} title={syncPlayerPaused ? "Reproduzir para todos" : "Pausar para todos"}><FontAwesomeIcon icon={syncPlayerPaused ? faPlay : faPause} fixedWidth /></button>
+                <input type="range" min="0" max={Math.max(0, syncDuration)} step="0.1" value={Math.min(syncPosition, Math.max(0, syncDuration))} disabled={!syncDuration} onChange={(event) => seekConductor(Number(event.target.value))} aria-label="Posição sincronizada do filme" />
+                <time>{formatPosition(syncPosition)}</time>
+              </div>}
+              <div className="local-media-controls" aria-label="Controles locais do player">
+                <button type="button" className={screenVolume === 0 || outputMuted ? "active" : ""} onClick={toggleMediaAudio} aria-label={screenVolume === 0 ? "Ativar áudio da transmissão" : "Mutar áudio da transmissão"} title={outputMuted ? "O áudio geral da chamada está mutado" : (screenVolume === 0 ? "Ativar áudio local" : "Mutar áudio local")}><FontAwesomeIcon icon={screenVolume === 0 || outputMuted ? faVolumeXmark : faVolumeHigh} fixedWidth /></button>
+                <input type="range" min="0" max="100" step="1" value={Math.round(screenVolume * 100)} onChange={(event) => changeScreenVolume(Number(event.target.value) / 100)} aria-label={syncSession ? "Volume local do player sincronizado" : "Volume local da transmissão de tela"} />
+                <span>{outputMuted ? "MUDO" : `${Math.round(screenVolume * 100)}%`}</span>
+                <button type="button" className={pictureInPicture ? "active" : ""} disabled={!pictureInPictureSupported} onClick={() => void togglePictureInPicture()} aria-label={pictureInPicture ? "Fechar Picture-in-Picture" : "Abrir Picture-in-Picture"} title={pictureInPictureSupported ? (pictureInPicture ? "Fechar Picture-in-Picture" : "Picture-in-Picture") : "Picture-in-Picture indisponível neste navegador"}><FontAwesomeIcon icon={faClone} fixedWidth /></button>
+                <button type="button" className={playerFullscreen ? "active" : ""} onClick={() => void togglePlayerFullscreen()} aria-label={playerFullscreen ? "Sair da tela cheia" : "Abrir em tela cheia"} title={playerFullscreen ? "Sair da tela cheia" : "Tela cheia"}><FontAwesomeIcon icon={playerFullscreen ? faCompress : faExpand} fixedWidth /></button>
+              </div>
+            </div>}
           </div>
           <div className="stream-statusbar">
-            <div className="stream-spec">{syncSession ? <>URL direta • mídia não passa pelo Concord • {formatPosition(syncPosition)}{syncSession.conductor && ` • ${Object.keys(syncReady).length} conectado(s)`}</> : <>até 1920×1080 • 30 fps • áudio {shareAudio ? "ligado" : "desligado"}</>}</div>
-            {(syncSession || receivingScreen) && <div className="player-output-controls">
-              <label className="screen-volume" htmlFor="screen-volume">
-                <span>{syncSession ? "Som do player" : "Som da transmissão"}</span>
-                <input id="screen-volume" type="range" min="0" max="100" step="1" value={Math.round(screenVolume * 100)} onChange={(event) => changeScreenVolume(Number(event.target.value) / 100)} aria-label={syncSession ? "Volume do player sincronizado" : "Volume da transmissão de tela"} />
-                <b>{outputMuted ? "MUDO" : `${Math.round(screenVolume * 100)}%`}</b>
-              </label>
-              {syncSession && <button className="player-fullscreen" type="button" onClick={() => void togglePlayerFullscreen()}><FontAwesomeIcon className="button-icon" icon={faExpand} fixedWidth />Tela cheia</button>}
-            </div>}
+            <div className="stream-spec">{syncSession ? <>URL direta • mídia não passa pelo Concord{syncSession.conductor && ` • ${Object.keys(syncReady).length} conectado(s)`}</> : <>Full HD • 30 fps • {shareProfile === "game" ? "Jogo/fluidez" : "Máxima nitidez"} • áudio {screenHasAudio ? "ligado" : "indisponível/desligado"}</>}</div>
           </div>
         </section>
         <section className="chat-terminal primary-chat" hidden={broadcastActive && !chatOpenDuringBroadcast}>
@@ -1321,7 +1481,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       </section>
 
       {vote && <div className="retro-modal"><section><div className="window-title"><span>Votação para pausar</span><button onClick={() => setVote(null)}>Fechar</button></div><div className="modal-body"><span className="pause-symbol">Ⅱ</span><h2>Pausar a transmissão?</h2><p>A maioria dos participantes da chamada precisa aprovar.</p><div className="vote-meter"><span style={{ width: `${Math.min(100, vote.yes / Math.max(1, vote.total) * 100)}%` }} /></div><small>Sim: {vote.yes} &nbsp;|&nbsp; Não: {vote.no} &nbsp;|&nbsp; Participantes: {vote.total}</small><div><button onClick={() => castVote("yes")} disabled={Boolean(vote.choice)}>Sim, pausar</button><button onClick={() => castVote("no")} disabled={Boolean(vote.choice)}>Não</button></div></div></section></div>}
-      {shareModal && <div className="retro-modal"><section className="share-dialog"><div className="window-title"><span>Transmitir para {channel.name}</span><button onClick={() => setShareModal(false)}>Fechar</button></div><div className="modal-body"><span className="old-camera">▶</span><h2>Navegar junto</h2><p>Digite um endereço: o Concord abre a aba e já chama o seletor do navegador. Depois é só continuar navegando — todo mundo vê a mesma aba, ao vivo.</p>
+      {shareModal && <div className="retro-modal"><section className="share-dialog"><div className="window-title"><span>Transmitir para {channel.name}</span><button onClick={() => setShareModal(false)}>Fechar</button></div><div className="modal-body"><span className="old-camera">▶</span><h2>Navegar junto</h2><p>Digite um endereço: o Concord abre a página e chama o seletor do navegador. Você pode escolher tela inteira, janela ou guia.</p>
         <form className="classic-dialog" onSubmit={(event) => { event.preventDefault(); void openAndShare(shareUrl); }}>
           <label htmlFor="share-url">Endereço para abrir e transmitir
             <input id="share-url" name="url" type="text" inputMode="url" placeholder="youtube.com/watch?v=…" value={shareUrl} onChange={(event) => setShareUrl(event.target.value)} autoComplete="off" />
@@ -1330,7 +1490,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         </form>
         <div className="share-source"><button onClick={openParamount}>Paramount+</button><small>A senha permanece somente no site oficial.</small></div>
         {lastUrl && <div className="share-source"><button onClick={() => void openAndShare(lastUrl)}>Abrir o último: {lastUrl.replace(/^https?:\/\//, "").slice(0, 38)}</button><small>Reabre o endereço da sessão anterior.</small></div>}
-        <div className="share-options"><label><span>Qualidade</span><select defaultValue="1080"><option value="1080">Full HD — 1080p</option></select></label><label><span>Quadros</span><select defaultValue="30"><option value="30">30 fps</option></select></label><label className="audio-option"><input type="checkbox" checked={shareAudio} onChange={(event) => setShareAudio(event.target.checked)} /> Compartilhar também o áudio da aba</label></div><button className="plain-button" onClick={() => void shareScreen()}>Já tenho a aba aberta — escolher agora</button></div></section></div>}
+        <div className="share-options"><label><span>Perfil</span><select value={shareProfile} onChange={(event) => changeShareProfile(event.target.value as ScreenQualityProfile)}><option value="clarity">Máxima nitidez — até 8 Mbps</option><option value="game">Jogo — fluidez até 6 Mbps</option></select></label><label><span>Formato</span><select defaultValue="1080-30"><option value="1080-30">Full HD — 30 fps</option></select></label><small className="profile-help">{shareProfile === "game" ? "Prioriza quadros estáveis e reduz a resolução antes de congelar quando a rede aperta." : "Mantém 1080p e mais detalhe; exige mais GPU e upload do transmissor."}</small><label className="audio-option"><input type="checkbox" checked={shareAudio} onChange={(event) => setShareAudio(event.target.checked)} /> Solicitar também o áudio da fonte</label></div><button className="plain-button" onClick={() => void shareScreen()}>Escolher tela, janela ou guia</button></div></section></div>}
       {syncModal && <div className="retro-modal"><section className="share-dialog"><div className="window-title"><span>{syncSession && !syncSession.conductor ? "Recarregar player sincronizado" : "Abrir player sincronizado"}</span><button onClick={() => setSyncModal(false)}>Fechar</button></div><div className="modal-body">
         <span className="old-camera">▶</span>
         <h2>{syncSession && !syncSession.conductor ? "Recarregar o mesmo link" : "Assistir pelo mesmo player"}</h2>

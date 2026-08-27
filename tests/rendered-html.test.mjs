@@ -122,8 +122,10 @@ test("toca eventos da sala, separa a tarja e controla o volume da tela", async (
 
   assert.match(room, /<\/div>\s*<div className="stream-statusbar">/);
   assert.doesNotMatch(styles, /\.stream-spec\s*\{[^}]*position:\s*absolute/);
-  assert.match(room, /id="screen-volume" type="range"/);
+  assert.match(room, /aria-label=\{syncSession \? "Volume local do player sincronizado"/);
   assert.match(room, /screenAudioRef\.current\.volume = next/);
+  assert.match(room, /toggleMediaAudio/);
+  assert.match(room, /player-watermark/);
 });
 
 test("republica a tela após reconexão e remove presença abandonada", async () => {
@@ -134,7 +136,7 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   const styles = await readFile(new URL("app/globals.css", root), "utf8");
 
   assert.match(room, /screenSharingRef\.current\) void renegotiatePeer\(targetSessionId\)/);
-  assert.match(workspace, /VOICE_PRESENCE_STALE_MS = 6_000/);
+  assert.match(workspace, /VOICE_PRESENCE_STALE_MS = 12_000/);
   assert.match(workspace, /cache: "no-store"/);
   assert.match(workspace, /addEventListener\("pagehide", leaveOnPageHide\)/);
   assert.match(workspace, /navigator\.sendBeacon/);
@@ -146,7 +148,9 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   );
   assert.match(backend, /api\/voice\/presence\/leave/);
   assert.match(backend, /no-store, no-cache, must-revalidate/);
-  assert.match(backend, /signaling\.ListPresence\(\)/);
+  assert.match(backend, /db\.ListVoicePresenceAsync\(ct\)/);
+  assert.match(workspace, /databaseHeartbeat/);
+  assert.match(workspace, /window\.setInterval\(databaseHeartbeat, 1500\)/);
   assert.match(room, /type: "presence_update"/);
   assert.match(signaling, /Socket\.State == WebSocketState\.Open/);
   assert.match(signaling, /AddSeconds\(-6\)/);
@@ -174,18 +178,26 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
 
 test("limita o upload da malha e otimiza a tela para vídeo", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const quality = await readFile(new URL("app/screen-quality.ts", root), "utf8");
 
   // a matemática do orçamento vive em screen-quality.ts e tem teste próprio em
   // screen-quality.test.mjs; aqui só se garante que o componente está ligado nela
   assert.match(room, /from "\.\/screen-quality"/);
-  assert.match(room, /screenEncodingFor\(peerCount, fractionLost\)/);
+  assert.match(room, /screenEncodingFor\(peerCount, fractionLost, screenProfileRef\.current\)/);
   assert.match(room, /encodings\[0\]\.maxBitrate = encoding\.maxBitrate/);
   assert.match(room, /encodings\[0\]\.scaleResolutionDownBy = encoding\.scaleResolutionDownBy/);
-  assert.match(room, /degradationPreference = "maintain-framerate"/);
+  assert.match(room, /parameters\.degradationPreference = encoding\.degradationPreference/);
+  assert.match(room, /maxFramerate = encoding\.maxFramerate/);
+  assert.match(quality, /game \? "maintain-framerate" : "maintain-resolution"/);
 
   // tela otimizada para movimento, não para texto; áudio fora do processamento de voz
-  assert.match(room, /contentHint = "motion"/);
+  assert.match(room, /contentHint = screenProfileRef\.current === "game" \? "motion" : "detail"/);
   assert.match(room, /contentHint = "music"/);
+
+  // os dois perfis aparecem na interface e a escolha persiste neste navegador
+  assert.match(room, /Máxima nitidez — até 8 Mbps/);
+  assert.match(room, /Jogo — fluidez até 6 Mbps/);
+  assert.match(room, /concord-screen-profile/);
 
   // adaptação por par usando a perda relatada pelo receptor
   assert.match(room, /remote-inbound-rtp/);
@@ -234,12 +246,17 @@ test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async 
   // quem entra depois recebe a origem e o estado atuais pelo canal desse par
   assert.match(room, /dataChannel\.send\(JSON\.stringify\(\{\s*type: "sync_start"/);
   assert.match(room, /shouldReloadSyncMedia/);
-  assert.match(room, /onLoadedMetadata=\{applyPendingSyncState\}/);
+  assert.match(room, /onLoadedMetadata=\{handleSyncMetadata\}/);
+  assert.match(room, /function handleSyncMetadata\(\)[\s\S]*applyPendingSyncState\(\)/);
 
-  // todos recebem um player utilizável, inclusive volume e tela cheia
-  assert.match(room, /controls=\{Boolean\(syncSession\)\}/);
-  assert.match(room, /Som do player/);
+  // seguidores não recebem controles nativos de pausa; os controles locais não
+  // trafegam pelo protocolo e continuam disponíveis também na tela compartilhada
+  assert.match(room, /controls=\{false\}/);
+  assert.match(room, /local-media-controls/);
+  assert.match(room, /toggleMediaAudio/);
   assert.match(room, /togglePlayerFullscreen/);
+  assert.match(room, /togglePictureInPicture/);
+  assert.match(room, /else if \(lastSyncRef\.current && !lastSyncRef\.current\.paused\)/);
 
   // o heartbeat precisa parar ao encerrar e no desmonte
   assert.ok((room.match(/stopSyncHeartbeat\(\)/g) ?? []).length >= 3, "stopSyncHeartbeat faltando em algum caminho");
@@ -257,13 +274,14 @@ test("abre o endereço e já chama o seletor, mantendo a escolha com o navegador
   assert.match(room, /url\.protocol === "http:" \|\| url\.protocol === "https:"/);
   assert.match(room, /normalizeShareUrl/);
 
-  // o seletor prioriza aba, esconde a aba do próprio Concord e permite trocar
-  // de aba no meio da sessão sem derrubar a transmissão
-  assert.match(room, /displaySurface: "browser"/);
+  // o seletor oferece tela, janela e guia, sem forçar a guia como origem
+  assert.match(room, /monitorTypeSurfaces: "include"/);
+  assert.match(room, /preferCurrentTab: false/);
   assert.match(room, /selfBrowserSurface: "exclude"/);
   assert.match(room, /surfaceSwitching: "include"/);
+  assert.doesNotMatch(room, /displaySurface: "browser"/);
 
   // a escolha final continua sendo do navegador — o app nunca captura sozinho
   assert.match(room, /getDisplayMedia/);
-  assert.doesNotMatch(room, /getDisplayMedia[\s\S]{0,400}preferCurrentTab: true/);
+  assert.doesNotMatch(room, /preferCurrentTab: true/);
 });

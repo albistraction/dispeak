@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  SCREEN_HALF_RESOLUTION_BELOW_KBPS,
+  GAME_LOSS_THRESHOLD,
+  GAME_MAX_KBPS,
+  GAME_MIN_KBPS,
+  SCREEN_LOSS_PENALTY,
   SCREEN_LOSS_THRESHOLD,
   SCREEN_MAX_KBPS,
   SCREEN_MIN_KBPS,
@@ -15,20 +18,20 @@ test("divide o orçamento de upload entre os participantes", () => {
   // com poucos pares o teto por fluxo manda, não o orçamento
   assert.equal(kbps(screenEncodingFor(1, 0)), SCREEN_MAX_KBPS);
   assert.equal(kbps(screenEncodingFor(2, 0)), SCREEN_MAX_KBPS);
+  assert.equal(kbps(screenEncodingFor(4, 0)), SCREEN_MAX_KBPS);
 
   // a partir daí o orçamento passa a apertar cada fluxo
-  assert.equal(kbps(screenEncodingFor(3, 0)), SCREEN_UPLOAD_BUDGET_KBPS / 3);
-  assert.equal(kbps(screenEncodingFor(4, 0)), SCREEN_UPLOAD_BUDGET_KBPS / 4);
-  assert.equal(kbps(screenEncodingFor(6, 0)), SCREEN_UPLOAD_BUDGET_KBPS / 6);
+  assert.equal(kbps(screenEncodingFor(5, 0)), Math.round(SCREEN_UPLOAD_BUDGET_KBPS / 5));
+  assert.equal(kbps(screenEncodingFor(6, 0)), Math.round(SCREEN_UPLOAD_BUDGET_KBPS / 6));
 });
 
 // O orçamento vale enquanto couber acima do piso por fluxo. Passando disso, o
 // piso vence de propósito: dividir mais só produziria vídeo inassistível para
 // todo mundo. O ponto de virada é orçamento / piso.
-const PARES_ATE_ONDE_O_ORCAMENTO_MANDA = SCREEN_UPLOAD_BUDGET_KBPS / SCREEN_MIN_KBPS;
+const PARES_ATE_ONDE_O_ORCAMENTO_MANDA = Math.floor(SCREEN_UPLOAD_BUDGET_KBPS / SCREEN_MIN_KBPS);
 
 test("o orçamento de upload é respeitado enquanto o piso permitir", () => {
-  for (let peers = 3; peers <= PARES_ATE_ONDE_O_ORCAMENTO_MANDA; peers += 1) {
+  for (let peers = Math.ceil(SCREEN_UPLOAD_BUDGET_KBPS / SCREEN_MAX_KBPS); peers <= PARES_ATE_ONDE_O_ORCAMENTO_MANDA; peers += 1) {
     const total = kbps(screenEncodingFor(peers, 0)) * peers;
     // a folga de `peers` kbps absorve o arredondamento da divisão
     assert.ok(total <= SCREEN_UPLOAD_BUDGET_KBPS + peers, `com ${peers} pares o total foi ${total} kbps`);
@@ -36,18 +39,13 @@ test("o orçamento de upload é respeitado enquanto o piso permitir", () => {
 });
 
 test("acima do ponto de virada o piso vence o orçamento, e isso é deliberado", () => {
-  const virada = PARES_ATE_ONDE_O_ORCAMENTO_MANDA;
-  assert.equal(kbps(screenEncodingFor(virada, 0)), SCREEN_MIN_KBPS);
-  assert.equal(kbps(screenEncodingFor(virada, 0)) * virada, SCREEN_UPLOAD_BUDGET_KBPS);
-
-  // passando da virada cada fluxo trava no piso e o total cresce
-  const acima = virada + 1;
+  const acima = PARES_ATE_ONDE_O_ORCAMENTO_MANDA + 1;
   assert.equal(kbps(screenEncodingFor(acima, 0)), SCREEN_MIN_KBPS);
   assert.ok(kbps(screenEncodingFor(acima, 0)) * acima > SCREEN_UPLOAD_BUDGET_KBPS);
 });
 
 test("respeita o piso por fluxo mesmo com muita gente", () => {
-  // 20 pares dariam 300 kbps pelo orçamento puro; o piso impede vídeo inassistível
+  // O piso impede que grupos grandes recebam vídeo completamente inassistível.
   assert.equal(kbps(screenEncodingFor(20, 0)), SCREEN_MIN_KBPS);
   assert.equal(kbps(screenEncodingFor(100, 0)), SCREEN_MIN_KBPS);
 });
@@ -60,7 +58,7 @@ test("penaliza apenas quem está perdendo pacote", () => {
   // no limiar ainda não penaliza: a comparação é estritamente maior
   assert.equal(noLimite.maxBitrate, saudavel.maxBitrate);
   assert.ok(perdendo.maxBitrate < saudavel.maxBitrate, "perda acima do limiar deve reduzir o bitrate");
-  assert.equal(kbps(perdendo), Math.round(kbps(saudavel) * 0.6));
+  assert.equal(kbps(perdendo), Math.round(kbps(saudavel) * SCREEN_LOSS_PENALTY));
 });
 
 test("a penalidade nunca derruba abaixo do piso", () => {
@@ -68,11 +66,31 @@ test("a penalidade nunca derruba abaixo do piso", () => {
   assert.equal(kbps(screenEncodingFor(100, 1)), SCREEN_MIN_KBPS);
 });
 
-test("cai para metade da resolução quando o bitrate fica baixo", () => {
+test("preserva Full HD mesmo quando o bitrate precisa baixar", () => {
   assert.equal(screenEncodingFor(1, 0).scaleResolutionDownBy, 1);
-  assert.equal(screenEncodingFor(4, 0).scaleResolutionDownBy, 1); // 1500 kbps
-  assert.equal(screenEncodingFor(6, 0).scaleResolutionDownBy, 2); // 1000 kbps
-  assert.ok(kbps(screenEncodingFor(6, 0)) < SCREEN_HALF_RESOLUTION_BELOW_KBPS);
+  assert.equal(screenEncodingFor(6, 0).scaleResolutionDownBy, 1);
+  assert.equal(screenEncodingFor(30, 1).scaleResolutionDownBy, 1);
+});
+
+test("perfil de jogo prioriza fluidez e reduz resolução sob pressão", () => {
+  const saudavel = screenEncodingFor(1, 0, "game");
+  const perdendo = screenEncodingFor(4, GAME_LOSS_THRESHOLD + 0.01, "game");
+
+  assert.equal(kbps(saudavel), GAME_MAX_KBPS);
+  assert.equal(saudavel.degradationPreference, "maintain-framerate");
+  assert.equal(saudavel.maxFramerate, 30);
+  assert.equal(saudavel.scaleResolutionDownBy, 1);
+  assert.ok(kbps(perdendo) >= GAME_MIN_KBPS && kbps(perdendo) < GAME_MAX_KBPS);
+  assert.equal(perdendo.scaleResolutionDownBy, 1.5);
+});
+
+test("perfil de nitidez nunca reduz a resolução e mantém prioridade visual", () => {
+  for (const peers of [1, 4, 8, 20]) {
+    const encoding = screenEncodingFor(peers, 0.5, "clarity");
+    assert.equal(encoding.degradationPreference, "maintain-resolution");
+    assert.equal(encoding.scaleResolutionDownBy, 1);
+    assert.equal(encoding.maxFramerate, 30);
+  }
 });
 
 test("entrar mais gente nunca aumenta o bitrate de cada fluxo", () => {
@@ -99,7 +117,7 @@ test("sempre devolve números utilizáveis pela WebRTC", () => {
     for (const loss of [0, 0.02, 0.05, 0.3, 1]) {
       const { maxBitrate, scaleResolutionDownBy } = screenEncodingFor(peers, loss);
       assert.ok(Number.isInteger(maxBitrate) && maxBitrate > 0, `maxBitrate inválido em ${peers}/${loss}`);
-      assert.ok([1, 2].includes(scaleResolutionDownBy), `escala inválida em ${peers}/${loss}`);
+      assert.equal(scaleResolutionDownBy, 1, `escala inválida em ${peers}/${loss}`);
       assert.ok(maxBitrate >= SCREEN_MIN_KBPS * 1000 && maxBitrate <= SCREEN_MAX_KBPS * 1000);
     }
   }

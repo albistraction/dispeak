@@ -2,28 +2,51 @@
 // Ficam fora do componente para poderem ser testadas sem navegador: é aritmética
 // pura, e é ela que decide quanto upload cada participante custa a quem transmite.
 
-// O orçamento é dividido entre os pares, mas o piso por fluxo vence quando os
-// dois conflitam: acima de SCREEN_UPLOAD_BUDGET_KBPS / SCREEN_MIN_KBPS pares
-// (hoje 10) o upload total passa do orçamento de propósito, porque dividir mais
-// só produziria vídeo inassistível para todo mundo.
-export const SCREEN_UPLOAD_BUDGET_KBPS = 6000;
-export const SCREEN_MIN_KBPS = 600;
-export const SCREEN_MAX_KBPS = 2500;
-export const SCREEN_LOSS_THRESHOLD = 0.05;
-export const SCREEN_LOSS_PENALTY = 0.6;
-export const SCREEN_HALF_RESOLUTION_BELOW_KBPS = 1200;
+// O Concord é usado por grupos pequenos e prioriza uma imagem 1080p legível.
+// Cada par pode receber até 8 Mbps; com quatro espectadores o transmissor usa
+// até 32 Mbps de upload. O piso evita que uma entrada nova derrube todo mundo
+// para um vídeo borrado, mas a malha P2P ainda depende do upload real do host.
+export const SCREEN_UPLOAD_BUDGET_KBPS = 32000;
+export const SCREEN_MIN_KBPS = 3000;
+export const SCREEN_MAX_KBPS = 8000;
+export const SCREEN_LOSS_THRESHOLD = 0.08;
+export const SCREEN_LOSS_PENALTY = 0.8;
 export const SCREEN_TUNE_INTERVAL_MS = 4000;
 
-export type ScreenEncoding = { maxBitrate: number; scaleResolutionDownBy: number };
+export const GAME_UPLOAD_BUDGET_KBPS = 24000;
+export const GAME_MIN_KBPS = 2000;
+export const GAME_MAX_KBPS = 6000;
+export const GAME_LOSS_THRESHOLD = 0.04;
+export const GAME_LOSS_PENALTY = 0.65;
+export const GAME_DOWNSCALE_BELOW_KBPS = 4000;
+
+export type ScreenQualityProfile = "clarity" | "game";
+export type ScreenEncoding = {
+  maxBitrate: number;
+  maxFramerate: number;
+  scaleResolutionDownBy: number;
+  degradationPreference: RTCDegradationPreference;
+};
 
 // `peerCount` e `fractionLost` vêm de getStats e da malha, então podem chegar
 // ausentes ou absurdos enquanto a conexão sobe; qualquer entrada inválida cai no
 // caso conservador de um par sem perda.
-export function screenEncodingFor(peerCount: number, fractionLost: number): ScreenEncoding {
+export function screenEncodingFor(peerCount: number, fractionLost: number, profile: ScreenQualityProfile = "clarity"): ScreenEncoding {
   const peers = Number.isFinite(peerCount) && peerCount > 0 ? Math.floor(peerCount) : 1;
   const loss = Number.isFinite(fractionLost) && fractionLost > 0 ? fractionLost : 0;
-  const share = Math.round(SCREEN_UPLOAD_BUDGET_KBPS / peers);
-  const target = Math.min(SCREEN_MAX_KBPS, Math.max(SCREEN_MIN_KBPS, share));
-  const kbps = loss > SCREEN_LOSS_THRESHOLD ? Math.max(SCREEN_MIN_KBPS, Math.round(target * SCREEN_LOSS_PENALTY)) : target;
-  return { maxBitrate: kbps * 1000, scaleResolutionDownBy: kbps < SCREEN_HALF_RESOLUTION_BELOW_KBPS ? 2 : 1 };
+  const game = profile === "game";
+  const budget = game ? GAME_UPLOAD_BUDGET_KBPS : SCREEN_UPLOAD_BUDGET_KBPS;
+  const min = game ? GAME_MIN_KBPS : SCREEN_MIN_KBPS;
+  const max = game ? GAME_MAX_KBPS : SCREEN_MAX_KBPS;
+  const lossThreshold = game ? GAME_LOSS_THRESHOLD : SCREEN_LOSS_THRESHOLD;
+  const lossPenalty = game ? GAME_LOSS_PENALTY : SCREEN_LOSS_PENALTY;
+  const share = Math.round(budget / peers);
+  const target = Math.min(max, Math.max(min, share));
+  const kbps = loss > lossThreshold ? Math.max(min, Math.round(target * lossPenalty)) : target;
+  return {
+    maxBitrate: kbps * 1000,
+    maxFramerate: 30,
+    scaleResolutionDownBy: game && kbps < GAME_DOWNSCALE_BELOW_KBPS ? 1.5 : 1,
+    degradationPreference: game ? "maintain-framerate" : "maintain-resolution",
+  };
 }
