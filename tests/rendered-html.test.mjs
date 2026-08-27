@@ -31,7 +31,7 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   const packageJson = await readFile(new URL("package.json", root), "utf8");
   assert.match(room, /paramountplus\.com\/br/);
   assert.match(room, /getDisplayMedia/);
-  assert.match(room, /audio: shareAudio/);
+  assert.match(room, /audio: shareAudio \? \{ echoCancellation: false, noiseSuppression: false, autoGainControl: false \} : false/);
   assert.match(room, /frameRate: \{ ideal: 30, max: 30 \}/);
   assert.match(account, /api\/auth\/register/);
   assert.match(account, /api\/admin\/approve/);
@@ -46,13 +46,22 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   assert.match(workspace, /Remover sala de voz/);
   assert.match(workspace, /Remover definitivamente/);
   assert.match(workspace, /server\.ownerId === user\.id \|\| user\.role === "admin"/);
-  assert.match(room, /echoCancellation: true/);
-  assert.match(room, /noiseSuppression: true/);
+  assert.match(workspace, /target\?\.serverId \?\? \(serverId \|\| result\.servers\[0\]\?\.id \|\| ""\)/);
+  assert.match(room, /echoCancellation: settings\.echoCancellation/);
+  assert.match(room, /usesNativeNoiseSuppression\(settings\.noiseSuppression\)/);
+  assert.match(room, /autoGainControl: settings\.autoGainControl/);
   assert.match(workspace, /api\/voice\/presence/);
   assert.match(workspace, /voice-tree-members/);
   assert.match(workspace, /voice-dock/);
   assert.match(workspace, /Entrar com microfone mudo/);
   assert.match(workspace, /Entrar com som mudo/);
+  assert.match(workspace, /Configurações pessoais/);
+  assert.match(workspace, /Leve — filtro nativo/);
+  assert.match(workspace, /Equilibrada — RNNoise/);
+  assert.match(workspace, /Forte — RNNoise \+ gate/);
+  assert.match(workspace, /Áudio de mídia preservado/);
+  assert.match(workspace, /concord-voice-settings/);
+  assert.match(workspace, /applyVoiceSettings/);
   assert.match(workspace, /Mutar microfone/);
   assert.match(workspace, /Mutar som/);
   assert.match(room, /setOutputMuted/);
@@ -97,7 +106,14 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   assert.match(room, /RnnoiseWorkletNode/);
   assert.match(room, /rnnoise_simd\.wasm\?url/);
   assert.match(room, /createDynamicsCompressor/);
+  assert.match(room, /destination\.channelCount = 1/);
+  assert.match(room, /compressor\.channelCount = 1/);
+  assert.match(room, /STRONG_GATE_THRESHOLD_DB/);
+  assert.match(room, /highPass\.frequency\.value = 95/);
+  assert.match(room, /gate\.gain\.setTargetAtTime/);
   assert.match(room, /disposeVoiceSuppressor/);
+  const shareScreenSource = room.slice(room.indexOf("async function shareScreen"), room.indexOf("async function stopSharing"));
+  assert.doesNotMatch(shareScreenSource, /createVoiceSuppressor|microphoneConstraints/, "o áudio da tela não pode passar pelos filtros de voz");
 });
 
 test("emite TURN temporário somente pelo backend autenticado", async () => {
@@ -139,6 +155,15 @@ test("toca eventos da sala, separa a tarja e controla o volume da tela", async (
   assert.doesNotMatch(styles, /\.stream-spec\s*\{[^}]*position:\s*absolute/);
   assert.match(room, /aria-label=\{syncSession \? "Volume local do player sincronizado"/);
   assert.match(room, /screenAudioRef\.current\.volume = next/);
+  assert.match(room, /remoteTrackStreamsRef/);
+  assert.match(room, /pendingRemoteAudioTimersRef/);
+  assert.match(room, /audio\.srcObject = new MediaStream\(tracks\)/);
+  assert.match(room, /screenAudioRef\.current\.play\(\)/);
+  assert.ok(
+    room.indexOf('broadcastWire({ type: "screen_state", active: true })', room.indexOf("async function shareScreen")) <
+      room.indexOf("for (const [sessionId, peer]", room.indexOf("async function shareScreen")),
+    "o receptor deve saber da tela antes de receber a nova faixa de áudio",
+  );
   assert.match(room, /toggleMediaAudio/);
   assert.match(room, /player-watermark/);
 });
@@ -273,7 +298,9 @@ test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async 
   assert.match(room, /togglePlayerFullscreen/);
   assert.match(room, /togglePictureInPicture/);
   assert.match(room, /const watchingBroadcast = receivingScreen \|\| Boolean\(syncSession && !syncSession\.conductor\)/);
-  assert.match(room, /const showLocalMediaControls = !screenSharing && \(receivingScreen \|\| Boolean\(syncSession\)\)/);
+  assert.match(room, /const ownsBroadcast = screenSharing \|\| conductingSyncSession/);
+  assert.match(room, /const playerControlsAutoHide = watchingBroadcast \|\| conductingSyncSession/);
+  assert.match(room, /const showLocalMediaControls = !ownsBroadcast && \(receivingScreen \|\| Boolean\(syncSession\)\)/);
   assert.match(room, /playerControlsTimerRef[\s\S]*setPlayerControlsVisible\(false\)/);
   assert.match(room, /onPointerMove=\{revealPlayerControls\}/);
   assert.match(room, /auto-hide[\s\S]*is-hidden/);

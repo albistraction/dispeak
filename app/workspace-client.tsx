@@ -2,10 +2,11 @@
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faHeadphones, faMicrophone, faMicrophoneSlash, faPhone, faTrashCan, faVolumeHigh, faVolumeXmark } from "@fortawesome/free-solid-svg-icons";
+import { faGear, faHeadphones, faMicrophone, faMicrophoneSlash, faPhone, faTrashCan, faVolumeHigh, faVolumeXmark } from "@fortawesome/free-solid-svg-icons";
 import { API_URL, api } from "./api-client";
 import RoomClient, { RoomClientHandle } from "./room-client";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
+import { DEFAULT_VOICE_SETTINGS, normalizeVoiceSettings, type VoiceSettings } from "./voice-settings";
 
 export type User = { id: string; displayName: string; email: string; role: "admin" | "member"; status: string; createdAt: string };
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
@@ -33,6 +34,10 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [outputMuted, setOutputMuted] = useState(false);
   const [joinMicMuted, setJoinMicMuted] = useState(false);
   const [joinOutputMuted, setJoinOutputMuted] = useState(false);
+  const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(DEFAULT_VOICE_SETTINGS);
+  const [settingsDraft, setSettingsDraft] = useState<VoiceSettings | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSaving, setSettingsSaving] = useState(false);
   const roomRef = useRef<RoomClientHandle>(null);
   const localVoiceRef = useRef({ level: 0, muted: false, outputMuted: false });
   const activeVoiceChannelRef = useRef("");
@@ -44,7 +49,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       setServers(result.servers);
       const hashChannel = new URLSearchParams(window.location.hash.slice(1)).get("channel");
       const target = result.servers.flatMap((server) => server.channels).find((channel) => channel.id === hashChannel);
-      const nextServer = target?.serverId ?? serverId ?? result.servers[0]?.id ?? "";
+      const nextServer = target?.serverId ?? (serverId || result.servers[0]?.id || "");
       setServerId(nextServer);
       const available = result.servers.find((server) => server.id === nextServer)?.channels ?? [];
       setChannelId(target?.id ?? (available.some((channel) => channel.id === channelId) ? channelId : available[0]?.id ?? ""));
@@ -57,6 +62,10 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     const savedMicMuted = savedOutputMuted || localStorage.getItem("concord-join-mic-muted") === "1";
     setJoinMicMuted(savedMicMuted);
     setJoinOutputMuted(savedOutputMuted);
+    setSelectedMicrophone(localStorage.getItem("concord-microphone-device") ?? "");
+    try {
+      setVoiceSettings(normalizeVoiceSettings(JSON.parse(localStorage.getItem("concord-voice-settings") ?? "null")));
+    } catch { setVoiceSettings({ ...DEFAULT_VOICE_SETTINGS }); }
     if (savedOutputMuted) localStorage.setItem("concord-join-mic-muted", "1");
   }, []);
   useEffect(() => {
@@ -178,18 +187,53 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Falha ao entrar na sala de voz."); return false; }
   }
 
+  async function refreshMicrophones() {
+    const devices = (await navigator.mediaDevices.enumerateDevices())
+      .filter((device) => device.kind === "audioinput")
+      .map((device, index) => ({ deviceId: device.deviceId, label: device.label || `Microfone ${index + 1}` }));
+    setMicrophones(devices);
+    const preferred = devices.some((device) => device.deviceId === selectedMicrophone) ? selectedMicrophone : devices[0]?.deviceId ?? "";
+    setSelectedMicrophone(preferred);
+    if (preferred) localStorage.setItem("concord-microphone-device", preferred);
+    return preferred;
+  }
+
+  async function openSettings() {
+    setError("");
+    setSettingsDraft({ ...voiceSettings });
+    setSettingsOpen(true);
+    await refreshMicrophones().catch(() => undefined);
+  }
+
+  async function saveSettings(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!settingsDraft || settingsSaving) return;
+    setSettingsSaving(true);
+    setError("");
+    try {
+      if (activeVoiceChannelId && !await roomRef.current?.applyVoiceSettings(settingsDraft, selectedMicrophone || undefined))
+        throw new Error("Não foi possível aplicar as configurações ao microfone atual.");
+      setVoiceSettings(settingsDraft);
+      localStorage.setItem("concord-voice-settings", JSON.stringify(settingsDraft));
+      if (selectedMicrophone) localStorage.setItem("concord-microphone-device", selectedMicrophone);
+      setSettingsOpen(false);
+      setSettingsDraft(null);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Falha ao salvar configurações.");
+    } finally { setSettingsSaving(false); }
+  }
+
   async function enterVoice(target: Channel) {
     primeUiSounds();
-    if (!await roomRef.current?.prepareMicrophone()) return;
+    const preferredMicrophone = await refreshMicrophones().catch(() => selectedMicrophone);
+    if (!await roomRef.current?.prepareMicrophone(preferredMicrophone || undefined)) return;
     const startsMicMuted = joinMicMuted || joinOutputMuted;
     roomRef.current?.setMuted(startsMicMuted);
     roomRef.current?.setOutputMuted(joinOutputMuted);
     setVoiceMuted(startsMicMuted);
     setOutputMuted(joinOutputMuted);
     localVoiceRef.current = { level: 0, muted: startsMicMuted, outputMuted: joinOutputMuted };
-    const devices = (await navigator.mediaDevices.enumerateDevices()).filter((device) => device.kind === "audioinput").map((device, index) => ({ deviceId: device.deviceId, label: device.label || `Microfone ${index + 1}` }));
-    setMicrophones(devices);
-    if (!selectedMicrophone) setSelectedMicrophone(devices[0]?.deviceId ?? "");
+    await refreshMicrophones().catch(() => undefined);
     if (await registerVoice(target.id)) {
       setChannelId(target.id);
       playUiSound("voice-enter");
@@ -219,6 +263,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     const previous = selectedMicrophone;
     setSelectedMicrophone(deviceId);
     if (!await roomRef.current?.changeMicrophone(deviceId)) setSelectedMicrophone(previous);
+    else localStorage.setItem("concord-microphone-device", deviceId);
   }
 
   function toggleVoiceMute() {
@@ -278,7 +323,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
 
   return (
     <main className="community-shell">
-      <header className="community-account"><span className="account-logo-lockup"><img src="/concord-mark.png" alt="" /><b>Concord</b><small>conectado como {user.displayName}</small></span><span>{user.email} &nbsp; <button onClick={onLogout}>Sair</button></span></header>
+      <header className="community-account"><span className="account-logo-lockup"><img src="/concord-mark.png" alt="" /><b>Concord</b><small>conectado como {user.displayName}</small></span><span className="account-actions"><span>{user.email}</span><button onClick={() => void openSettings()}><FontAwesomeIcon icon={faGear} fixedWidth /> Configurações</button><button onClick={onLogout}>Sair</button></span></header>
       {adminPanel}
       <div className="community-layout">
         <aside className="channel-list">
@@ -303,12 +348,18 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           </footer>
         </aside>
         <section className="community-content">
-          {channel && server ? <RoomClient ref={roomRef} user={user} serverName={server.name} channel={channel} activeVoiceChannelId={activeVoiceChannelId} onVoiceChannelUnavailable={() => { void leaveVoice(); void load(); }} onLocalVoiceActivity={(level, muted) => { localVoiceRef.current = { ...localVoiceRef.current, level, muted }; setVoiceMuted(muted); }} /> : <div className="empty-community"><h1>Crie um servidor</h1><p>Depois você poderá adicionar salas de texto e de voz.</p></div>}
+          {channel && server ? <RoomClient ref={roomRef} user={user} serverName={server.name} channel={channel} activeVoiceChannelId={activeVoiceChannelId} voiceSettings={voiceSettings} onVoiceChannelUnavailable={() => { void leaveVoice(); void load(); }} onLocalVoiceActivity={(level, muted) => { localVoiceRef.current = { ...localVoiceRef.current, level, muted }; setVoiceMuted(muted); }} /> : <div className="empty-community"><h1>Crie um servidor</h1><p>Depois você poderá adicionar salas de texto e de voz.</p></div>}
         </section>
       </div>
       {dialog && <div className="retro-modal"><section><div className="window-title"><span>{dialog === "server" ? "Criar servidor" : `Criar sala de ${dialog === "text" ? "texto" : "voz"}`}</span><button onClick={() => setDialog(null)}>Fechar</button></div><form className="classic-dialog" onSubmit={dialog === "server" ? createServer : createChannel}>
         <label>{dialog === "server" ? "Nome do servidor" : "Nome da sala"}<input name="name" minLength={2} maxLength={60} autoFocus required /></label>
         {error && <p className="form-error">{error}</p>}<button className="account-primary">Criar</button>
+      </form></section></div>}
+      {settingsOpen && settingsDraft && <div className="retro-modal settings-modal"><section><div className="window-title"><span>Configurações pessoais</span><button disabled={settingsSaving} onClick={() => { setSettingsOpen(false); setSettingsDraft(null); setError(""); }}>Fechar</button></div><form className="settings-dialog" onSubmit={saveSettings}>
+        <fieldset><legend>Voz e microfone</legend><label>Microfone<select value={selectedMicrophone} onChange={(event) => setSelectedMicrophone(event.target.value)}>{microphones.length ? microphones.map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>) : <option value="">padrão do sistema</option>}</select></label><label>Supressão de ruído<select value={settingsDraft.noiseSuppression} onChange={(event) => setSettingsDraft((current) => current ? { ...current, noiseSuppression: event.target.value as VoiceSettings["noiseSuppression"] } : current)}><option value="light">Leve — filtro nativo</option><option value="balanced">Equilibrada — RNNoise</option><option value="strong">Forte — RNNoise + gate</option></select></label>{settingsDraft.noiseSuppression === "strong" && <label>Sensibilidade do gate<select value={settingsDraft.noiseGate} onChange={(event) => setSettingsDraft((current) => current ? { ...current, noiseGate: event.target.value as VoiceSettings["noiseGate"] } : current)}><option value="gentle">Suave — preserva mais a voz</option><option value="medium">Média</option><option value="aggressive">Alta — corta mais ruído</option></select></label>}<div className="settings-checks"><label><input type="checkbox" checked={settingsDraft.echoCancellation} onChange={(event) => setSettingsDraft((current) => current ? { ...current, echoCancellation: event.target.checked } : current)} /> Cancelamento de eco</label><label><input type="checkbox" checked={settingsDraft.autoGainControl} onChange={(event) => setSettingsDraft((current) => current ? { ...current, autoGainControl: event.target.checked } : current)} /> Ganho automático do microfone</label></div><p className="settings-help">O modo forte combina o filtro nativo, RNNoise, corte de graves e um gate local. Em microfones ruins ele pode cortar finais de palavras.</p></fieldset>
+        <fieldset><legend>Ao entrar em uma chamada</legend><div className="settings-checks"><label><input type="checkbox" checked={joinMicMuted} disabled={joinOutputMuted} onChange={(event) => updateJoinMicMuted(event.target.checked)} /> Entrar com microfone mudo</label><label><input type="checkbox" checked={joinOutputMuted} onChange={(event) => { if (event.target.checked) updateJoinMicMuted(true); updateJoinOutputMuted(event.target.checked); }} /> Entrar sem ouvir áudio</label></div></fieldset>
+        <aside className="media-isolation-note"><b>Áudio de mídia preservado</b><span>Esses filtros processam somente seu microfone. Filmes, URLs diretas e áudio da tela compartilhada não passam pelo supressor.</span></aside>
+        {error && <p className="form-error">{error}</p>}<div className="settings-actions"><button type="button" disabled={settingsSaving} onClick={() => { setSettingsOpen(false); setSettingsDraft(null); setError(""); }}>Cancelar</button><button className="account-primary" disabled={settingsSaving}>{settingsSaving ? "Aplicando…" : "Salvar e aplicar"}</button></div>
       </form></section></div>}
       {deleteTarget && <div className="retro-modal"><section><div className="window-title"><span>Confirmar remoção</span><button disabled={deleting} onClick={() => { setDeleteTarget(null); setError(""); }}>Fechar</button></div><div className="classic-dialog delete-dialog"><span className="delete-symbol"><FontAwesomeIcon icon={faTrashCan} /></span><h2>Remover {deleteTarget.kind === "server" ? "servidor" : "sala"}?</h2><p><b>{deleteTarget.name}</b> será removido permanentemente.</p><p>{deleteTarget.kind === "server" ? "Todas as salas, mensagens e chamadas deste servidor também serão apagadas." : `As mensagens${deleteTarget.channelKind === "voice" ? " e a chamada ativa" : ""} desta sala também serão apagadas.`}</p>{error && <p className="form-error">{error}</p>}<div className="delete-actions"><button type="button" disabled={deleting} onClick={() => { setDeleteTarget(null); setError(""); }}>Cancelar</button><button type="button" className="danger-button" disabled={deleting} onClick={() => void confirmDeletion()}>{deleting ? "Removendo…" : "Remover definitivamente"}</button></div></div></section></div>}
     </main>
