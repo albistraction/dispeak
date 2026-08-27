@@ -7,6 +7,7 @@ import { API_URL, api } from "./api-client";
 import { SCREEN_TUNE_INTERVAL_MS, screenEncodingFor, type ScreenQualityProfile } from "./screen-quality";
 import { SYNC_HEARTBEAT_MS, correctionFor, expectedPosition, formatPosition, normalizeMediaUrl, shouldReloadSyncMedia } from "./playback-sync";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
+import { STRONG_GATE_THRESHOLD_DB, usesNativeNoiseSuppression, usesRnnoise, type VoiceSettings } from "./voice-settings";
 import type { User } from "./workspace-client";
 
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
@@ -43,6 +44,10 @@ type VoiceSuppressorHandle = {
   suppressor: AudioWorkletNode & { destroy(): void };
   compressor: DynamicsCompressorNode;
   destination: MediaStreamAudioDestinationNode;
+  highPass?: BiquadFilterNode;
+  gate?: GainNode;
+  gateAnalyser?: AnalyserNode;
+  gateTimer?: number;
 };
 
 type ScreenSenders = { video?: RTCRtpSender; audio?: RTCRtpSender };
@@ -59,6 +64,7 @@ type ConcordDisplayMediaOptions = DisplayMediaStreamOptions & {
 export type RoomClientHandle = {
   prepareMicrophone(deviceId?: string): Promise<boolean>;
   changeMicrophone(deviceId: string): Promise<boolean>;
+  applyVoiceSettings(settings: VoiceSettings, deviceId?: string): Promise<boolean>;
   setMuted(muted: boolean): void;
   setOutputMuted(muted: boolean): void;
   updatePresence(level: number, muted: boolean, outputMuted: boolean): void;
@@ -70,6 +76,7 @@ type RoomClientProps = {
   serverName: string;
   channel: Channel;
   activeVoiceChannelId: string;
+  voiceSettings: VoiceSettings;
   onLocalVoiceActivity(level: number, muted: boolean): void;
   onVoiceChannelUnavailable(): void;
 };
@@ -132,7 +139,7 @@ function safeTurnServers(value: unknown): RTCIceServer[] {
 }
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, serverName, channel, activeVoiceChannelId, onLocalVoiceActivity, onVoiceChannelUnavailable },
+  { user, serverName, channel, activeVoiceChannelId, voiceSettings, onLocalVoiceActivity, onVoiceChannelUnavailable },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -144,6 +151,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const remoteScreenStreamRef = useRef<MediaStream | null>(null);
   const remoteScreenOwnerRef = useRef<string | null>(null);
   const remoteScreenStreamIdsRef = useRef(new Set<string>());
+  const remoteTrackStreamsRef = useRef(new Map<string, MediaStream>());
+  const pendingRemoteAudioTimersRef = useRef(new Map<string, number>());
   const micStreamRef = useRef<MediaStream | null>(null);
   const voiceSuppressorRef = useRef<VoiceSuppressorHandle | null>(null);
   const signalSocketRef = useRef<WebSocket | null>(null);
@@ -201,15 +210,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [syncPosition, setSyncPosition] = useState(0);
   const [syncDuration, setSyncDuration] = useState(0);
   const [syncPlayerPaused, setSyncPlayerPaused] = useState(true);
-  const [voiceSuppressionMode, setVoiceSuppressionMode] = useState<"off" | "loading" | "rnnoise" | "browser">("off");
+  const [voiceSuppressionMode, setVoiceSuppressionMode] = useState<"off" | "loading" | "rnnoise" | "strong" | "browser">("off");
   const [chatOpenDuringBroadcast, setChatOpenDuringBroadcast] = useState(false);
 
   const isCurrentVoiceChannel = Boolean(activeVoiceChannelId) && activeVoiceChannelId === channel.id;
   const connected = peerStatus === "connected";
   const broadcastActive = screenSharing || receivingScreen || Boolean(syncSession);
+  const conductingSyncSession = Boolean(syncSession?.conductor);
+  const ownsBroadcast = screenSharing || conductingSyncSession;
   const watchingBroadcast = receivingScreen || Boolean(syncSession && !syncSession.conductor);
-  const showLocalMediaControls = !screenSharing && (receivingScreen || Boolean(syncSession));
-  const voiceSuppressionLabel = voiceSuppressionMode === "rnnoise" ? "RNNOISE" : voiceSuppressionMode === "browser" ? "FILTRO NATIVO" : "VOZ";
+  const playerControlsAutoHide = watchingBroadcast || conductingSyncSession;
+  const showLocalMediaControls = !ownsBroadcast && (receivingScreen || Boolean(syncSession));
+  const voiceSuppressionLabel = voiceSuppressionMode === "strong" ? "SUPRESSÃO FORTE" : voiceSuppressionMode === "rnnoise" ? "RNNOISE" : voiceSuppressionMode === "browser" ? "FILTRO NATIVO" : "VOZ";
 
   useEffect(() => {
     setLastUrl(localStorage.getItem("concord-ultima-url") ?? "");
@@ -249,13 +261,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (playerControlsTimerRef.current !== null) window.clearTimeout(playerControlsTimerRef.current);
     playerControlsTimerRef.current = null;
     setPlayerControlsVisible(true);
-    if (!watchingBroadcast) return;
+    if (!playerControlsAutoHide) return;
     playerControlsTimerRef.current = window.setTimeout(() => setPlayerControlsVisible(false), 2800);
     return () => {
       if (playerControlsTimerRef.current !== null) window.clearTimeout(playerControlsTimerRef.current);
       playerControlsTimerRef.current = null;
     };
-  }, [watchingBroadcast, syncSession?.id]);
+  }, [playerControlsAutoHide, syncSession?.id]);
 
   useEffect(() => {
     const player = videoRef.current;
@@ -401,8 +413,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }, []);
 
   useImperativeHandle(ref, () => ({
-    prepareMicrophone: enableMic,
-    changeMicrophone: enableMic,
+    prepareMicrophone: (deviceId) => enableMic(deviceId, voiceSettings),
+    changeMicrophone: (deviceId) => enableMic(deviceId, voiceSettings, true),
+    applyVoiceSettings: (settings, deviceId) => enableMic(deviceId, settings, true),
     setMuted: setMicrophoneMuted,
     setOutputMuted: setPlaybackOutputMuted,
     updatePresence: (level, muted, outputMuted) => { sendSignal({ type: "presence_update", level, muted, outputMuted }); },
@@ -593,36 +606,78 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   function attachRemoteTrack(targetSessionId: string, event: RTCTrackEvent) {
-    const stream = event.streams[0] ?? new MediaStream([event.track]);
+    const announcedStream = event.streams[0];
+    const streamKey = `${targetSessionId}:${announcedStream?.id ?? event.track.id}`;
+    const stream = remoteTrackStreamsRef.current.get(streamKey) ?? new MediaStream();
+    remoteTrackStreamsRef.current.set(streamKey, stream);
+    for (const track of announcedStream?.getTracks() ?? [event.track])
+      if (!stream.getTracks().some((current) => current.id === track.id)) stream.addTrack(track);
+    if (!stream.getTracks().some((current) => current.id === event.track.id)) stream.addTrack(event.track);
     const isScreenStream = event.track.kind === "video" || stream.getVideoTracks().length > 0 || remoteScreenStreamIdsRef.current.has(stream.id);
 
     if (isScreenStream) {
+      const pendingAudio = pendingRemoteAudioTimersRef.current.get(streamKey);
+      if (pendingAudio !== undefined) window.clearTimeout(pendingAudio);
+      pendingRemoteAudioTimersRef.current.delete(streamKey);
       remoteScreenStreamIdsRef.current.add(stream.id);
       remoteScreenStreamRef.current = stream;
       remoteScreenOwnerRef.current = targetSessionId;
+      const mistakenVoiceAudio = voiceMeshAudiosRef.current.get(targetSessionId);
+      if (mistakenVoiceAudio?.srcObject === stream) {
+        mistakenVoiceAudio.pause();
+        mistakenVoiceAudio.srcObject = null;
+        voiceMeshAudiosRef.current.delete(targetSessionId);
+      }
       if (videoRef.current && !screenSharingRef.current) {
         videoRef.current.srcObject = stream;
         videoRef.current.muted = true;
         if (!playbackPaused) void videoRef.current.play();
       }
-      if (screenAudioRef.current) {
-        screenAudioRef.current.srcObject = stream;
-        screenAudioRef.current.volume = screenVolumeRef.current;
-        screenAudioRef.current.muted = outputMutedRef.current;
-        if (!outputMutedRef.current) void screenAudioRef.current.play().catch(() => setAudioPlaybackBlocked(true));
-      }
-      setScreenHasAudio(stream.getAudioTracks().length > 0);
+      bindRemoteScreenAudio(stream);
       setReceivingScreen(true);
-      event.track.addEventListener("ended", () => clearRemoteScreen(stream));
+      event.track.addEventListener("ended", () => {
+        stream.removeTrack(event.track);
+        if (event.track.kind === "video") clearRemoteScreen(stream);
+        else if (remoteScreenStreamRef.current?.id === stream.id) bindRemoteScreenAudio(stream);
+        if (stream.getTracks().length === 0) remoteTrackStreamsRef.current.delete(streamKey);
+      });
       return;
     }
 
-    const audio = voiceMeshAudiosRef.current.get(targetSessionId) ?? new Audio();
-    voiceMeshAudiosRef.current.set(targetSessionId, audio);
-    audio.autoplay = true;
+    const previousTimer = pendingRemoteAudioTimersRef.current.get(streamKey);
+    if (previousTimer !== undefined) window.clearTimeout(previousTimer);
+    const timer = window.setTimeout(() => {
+      pendingRemoteAudioTimersRef.current.delete(streamKey);
+      if (stream.getVideoTracks().length > 0 || remoteScreenStreamIdsRef.current.has(stream.id)) {
+        bindRemoteScreenAudio(stream);
+        return;
+      }
+      const audio = voiceMeshAudiosRef.current.get(targetSessionId) ?? new Audio();
+      voiceMeshAudiosRef.current.set(targetSessionId, audio);
+      audio.autoplay = true;
+      audio.muted = outputMutedRef.current;
+      audio.srcObject = stream;
+      if (!audio.muted) void audio.play().then(() => setAudioPlaybackBlocked(false)).catch(() => setAudioPlaybackBlocked(true));
+    }, 180);
+    pendingRemoteAudioTimersRef.current.set(streamKey, timer);
+  }
+
+  function bindRemoteScreenAudio(stream: MediaStream) {
+    const audio = screenAudioRef.current;
+    const tracks = stream.getAudioTracks().filter((track) => track.readyState === "live");
+    setScreenHasAudio(tracks.length > 0);
+    if (!audio) return;
+    if (tracks.length === 0) {
+      audio.pause();
+      audio.srcObject = null;
+      return;
+    }
+    const currentTracks = (audio.srcObject as MediaStream | null)?.getAudioTracks() ?? [];
+    if (currentTracks.length !== tracks.length || currentTracks.some((track, index) => track.id !== tracks[index]?.id))
+      audio.srcObject = new MediaStream(tracks);
+    audio.volume = screenVolumeRef.current;
     audio.muted = outputMutedRef.current;
-    audio.srcObject = stream;
-    if (!audio.muted) void audio.play().catch(() => setAudioPlaybackBlocked(true));
+    if (!audio.muted) void audio.play().then(() => setAudioPlaybackBlocked(false)).catch(() => setAudioPlaybackBlocked(true));
   }
 
   function clearRemoteScreen(stream?: MediaStream) {
@@ -656,6 +711,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const audio = voiceMeshAudiosRef.current.get(sessionId);
     if (audio) { audio.pause(); audio.srcObject = null; }
     voiceMeshAudiosRef.current.delete(sessionId);
+    for (const key of remoteTrackStreamsRef.current.keys()) {
+      if (!key.startsWith(`${sessionId}:`)) continue;
+      remoteTrackStreamsRef.current.delete(key);
+      const timer = pendingRemoteAudioTimersRef.current.get(key);
+      if (timer !== undefined) window.clearTimeout(timer);
+      pendingRemoteAudioTimersRef.current.delete(key);
+    }
     voiceMeshMicSendersRef.current.delete(sessionId);
     screenMeshSendersRef.current.delete(sessionId);
     pendingIceRef.current.delete(sessionId);
@@ -780,7 +842,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (next > 0) previousScreenVolumeRef.current = next;
     setScreenVolume(next);
     localStorage.setItem("concord-screen-volume", String(next));
-    if (screenAudioRef.current) screenAudioRef.current.volume = next;
+    if (screenAudioRef.current) {
+      screenAudioRef.current.volume = next;
+      if (next > 0 && !outputMutedRef.current && screenAudioRef.current.srcObject)
+        void screenAudioRef.current.play().then(() => setAudioPlaybackBlocked(false)).catch(() => setAudioPlaybackBlocked(true));
+    }
     if (syncSessionRef.current && videoRef.current) videoRef.current.volume = next;
   }
 
@@ -792,7 +858,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setPlayerControlsVisible(true);
     if (playerControlsTimerRef.current !== null) window.clearTimeout(playerControlsTimerRef.current);
     playerControlsTimerRef.current = null;
-    if (!watchingBroadcast) return;
+    if (!playerControlsAutoHide) return;
     playerControlsTimerRef.current = window.setTimeout(() => {
       const player = videoRef.current?.closest<HTMLElement>(".retro-player");
       if (player?.contains(document.activeElement)) return;
@@ -841,8 +907,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }
   }
 
-  async function enableMic(deviceId?: string): Promise<boolean> {
-    if (micStreamRef.current?.active && !deviceId) return true;
+  async function enableMic(deviceId?: string, settings: VoiceSettings = voiceSettings, force = false): Promise<boolean> {
+    if (micStreamRef.current?.active && !deviceId && !force) return true;
     let capturedStream: MediaStream | null = null;
     let nextSuppressor: VoiceSuppressorHandle | null = null;
     try {
@@ -850,34 +916,26 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const previousSuppressor = voiceSuppressorRef.current;
       setVoiceSuppressionMode("loading");
       capturedStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          deviceId: deviceId ? { exact: deviceId } : undefined,
-          echoCancellation: true,
-          noiseSuppression: false,
-          autoGainControl: true,
-          channelCount: 1,
-        },
+        audio: microphoneConstraints(deviceId, settings),
         video: false,
       });
 
       let outgoingStream = capturedStream;
-      try {
-        nextSuppressor = await createVoiceSuppressor(capturedStream);
-        outgoingStream = nextSuppressor.outputStream;
-        setVoiceSuppressionMode("rnnoise");
-      } catch {
-        capturedStream.getTracks().forEach((track) => track.stop());
-        capturedStream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            deviceId: deviceId ? { exact: deviceId } : undefined,
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-            channelCount: 1,
-          },
-          video: false,
-        });
-        outgoingStream = capturedStream;
+      if (usesRnnoise(settings.noiseSuppression)) {
+        try {
+          nextSuppressor = await createVoiceSuppressor(capturedStream, settings);
+          outgoingStream = nextSuppressor.outputStream;
+          setVoiceSuppressionMode(settings.noiseSuppression === "strong" ? "strong" : "rnnoise");
+        } catch {
+          capturedStream.getTracks().forEach((track) => track.stop());
+          capturedStream = await navigator.mediaDevices.getUserMedia({
+            audio: microphoneConstraints(deviceId, settings, true),
+            video: false,
+          });
+          outgoingStream = capturedStream;
+          setVoiceSuppressionMode("browser");
+        }
+      } else {
         setVoiceSuppressionMode("browser");
       }
 
@@ -891,7 +949,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       micStreamRef.current = outgoingStream;
       newTrack.enabled = !micMutedRef.current;
       startMicrophoneMeter(outgoingStream);
-      setNotice(nextSuppressor ? "Microfone pronto com supressão RNNoise local." : "Microfone pronto com supressão de ruído do navegador.");
+      const profileLabel = settings.noiseSuppression === "strong" ? "forte" : settings.noiseSuppression === "balanced" ? "equilibrada" : "leve";
+      setNotice(`Microfone pronto com supressão ${profileLabel}.`);
       return true;
     } catch {
       if (nextSuppressor) disposeVoiceSuppressor(nextSuppressor);
@@ -902,12 +961,27 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }
   }
 
-  async function createVoiceSuppressor(rawStream: MediaStream): Promise<VoiceSuppressorHandle> {
+  function microphoneConstraints(deviceId: string | undefined, settings: VoiceSettings, forceNativeNoiseSuppression = false): MediaTrackConstraints {
+    return {
+      deviceId: deviceId ? { exact: deviceId } : undefined,
+      echoCancellation: settings.echoCancellation,
+      noiseSuppression: forceNativeNoiseSuppression || usesNativeNoiseSuppression(settings.noiseSuppression),
+      autoGainControl: settings.autoGainControl,
+      channelCount: 1,
+      sampleRate: { ideal: 48000 },
+    };
+  }
+
+  async function createVoiceSuppressor(rawStream: MediaStream, settings: VoiceSettings): Promise<VoiceSuppressorHandle> {
     const context = new AudioContext({ sampleRate: 48000 });
     let source: MediaStreamAudioSourceNode | null = null;
     let suppressor: (AudioWorkletNode & { destroy(): void }) | null = null;
     let compressor: DynamicsCompressorNode | null = null;
     let destination: MediaStreamAudioDestinationNode | null = null;
+    let highPass: BiquadFilterNode | null = null;
+    let gate: GainNode | null = null;
+    let gateAnalyser: AnalyserNode | null = null;
+    let gateTimer: number | undefined;
     try {
       const [{ loadRnnoise, RnnoiseWorkletNode }, workletModule, wasmModule, simdModule] = await Promise.all([
         import("@sapphi-red/web-noise-suppressor"),
@@ -920,21 +994,62 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       await context.audioWorklet.addModule(workletUrl(workletModule));
       source = context.createMediaStreamSource(rawStream);
       suppressor = new RnnoiseWorkletNode(context, { wasmBinary, maxChannels: 1 });
+      suppressor.channelCount = 1;
+      suppressor.channelCountMode = "explicit";
+      suppressor.channelInterpretation = "speakers";
       compressor = context.createDynamicsCompressor();
+      compressor.channelCount = 1;
+      compressor.channelCountMode = "explicit";
+      compressor.channelInterpretation = "speakers";
       compressor.threshold.value = -24;
       compressor.knee.value = 18;
       compressor.ratio.value = 3;
       compressor.attack.value = 0.004;
       compressor.release.value = 0.22;
       destination = context.createMediaStreamDestination();
-      source.connect(suppressor).connect(compressor).connect(destination);
+      destination.channelCount = 1;
+      if (settings.noiseSuppression === "strong") {
+        highPass = context.createBiquadFilter();
+        highPass.type = "highpass";
+        highPass.frequency.value = 95;
+        highPass.Q.value = 0.7;
+        highPass.channelCount = 1;
+        highPass.channelCountMode = "explicit";
+        gate = context.createGain();
+        gate.gain.value = 1;
+        gateAnalyser = context.createAnalyser();
+        gateAnalyser.fftSize = 256;
+        source.connect(highPass).connect(suppressor).connect(compressor);
+        compressor.connect(gate).connect(destination);
+        compressor.connect(gateAnalyser);
+        const samples = new Float32Array(gateAnalyser.fftSize);
+        const threshold = STRONG_GATE_THRESHOLD_DB[settings.noiseGate];
+        gateTimer = window.setInterval(() => {
+          if (!gate || !gateAnalyser || context.state === "closed") return;
+          gateAnalyser.getFloatTimeDomainData(samples);
+          const rms = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length);
+          const levelDb = 20 * Math.log10(Math.max(rms, 0.00001));
+          const open = levelDb >= threshold;
+          gate.gain.setTargetAtTime(open ? 1 : 0.06, context.currentTime, open ? 0.008 : 0.12);
+        }, 40);
+      } else source.connect(suppressor).connect(compressor).connect(destination);
       if (!destination.stream.getAudioTracks()[0]) throw new Error("RNNoise não criou saída de áudio.");
-      return { rawStream, outputStream: destination.stream, context, source, suppressor, compressor, destination };
+      return {
+        rawStream, outputStream: destination.stream, context, source, suppressor, compressor, destination,
+        ...(highPass ? { highPass } : {}),
+        ...(gate ? { gate } : {}),
+        ...(gateAnalyser ? { gateAnalyser } : {}),
+        ...(gateTimer !== undefined ? { gateTimer } : {}),
+      };
     } catch (error) {
+      if (gateTimer !== undefined) window.clearInterval(gateTimer);
       source?.disconnect();
+      highPass?.disconnect();
       suppressor?.destroy();
       suppressor?.disconnect();
       compressor?.disconnect();
+      gate?.disconnect();
+      gateAnalyser?.disconnect();
       destination?.disconnect();
       void context.close();
       throw error;
@@ -947,10 +1062,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   function disposeVoiceSuppressor(handle = voiceSuppressorRef.current) {
     if (!handle) return;
+    if (handle.gateTimer !== undefined) window.clearInterval(handle.gateTimer);
     handle.source.disconnect();
+    handle.highPass?.disconnect();
     handle.suppressor.destroy();
     handle.suppressor.disconnect();
     handle.compressor.disconnect();
+    handle.gate?.disconnect();
+    handle.gateAnalyser?.disconnect();
     handle.destination.disconnect();
     handle.outputStream.getTracks().forEach((track) => track.stop());
     handle.rawStream.getTracks().forEach((track) => track.stop());
@@ -1254,7 +1373,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     try {
       const options: ConcordDisplayMediaOptions = {
         video: { width: { ideal: 1920, max: 1920 }, height: { ideal: 1080, max: 1080 }, frameRate: { ideal: 30, max: 30 } },
-        audio: shareAudio,
+        audio: shareAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false,
         // Não fixa "browser": tela inteira, janela e guia precisam aparecer no
         // seletor. Os campos extras são apenas dicas e navegadores antigos podem
         // ignorá-los sem perder a captura básica de vídeo.
@@ -1282,6 +1401,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       setScreenSharing(true);
       setScreenHasAudio(stream.getAudioTracks().length > 0);
       applyScreenContentHints(stream);
+      broadcastWire({ type: "screen_state", active: true });
 
       for (const [sessionId, peer] of voiceMeshPeersRef.current) {
         const senders: ScreenSenders = {};
@@ -1300,7 +1420,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         await videoRef.current.play();
       }
       setPlaybackPaused(false);
-      broadcastWire({ type: "screen_state", active: true });
       playUiSound("stream-start");
       setShareModal(false);
       stream.getVideoTracks()[0]?.addEventListener("ended", () => { if (screenSharingRef.current) void stopSharing(); });
@@ -1487,7 +1606,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             </video>
             {syncSession && !syncMedia && <div className="ascii-empty"><span className="old-camera">▶</span><h1>Player indisponível</h1><p>Não foi possível carregar <b>{syncSession.mediaTitle}</b>.</p><button className="account-primary" onClick={() => { setSyncUrl(syncSession.mediaUrl); setSyncModal(true); }}>Tentar novamente</button></div>}
             {broadcastActive && <img className="player-watermark" src="/concord-mark.png" alt="" aria-hidden="true" />}
-            {broadcastActive && (syncSession?.conductor || showLocalMediaControls) && <div className={`player-controlbar${watchingBroadcast ? ` auto-hide${playerControlsVisible ? " is-visible" : " is-hidden"}` : ""}`}>
+            {broadcastActive && (syncSession?.conductor || showLocalMediaControls) && <div className={`player-controlbar${playerControlsAutoHide ? ` auto-hide${playerControlsVisible ? " is-visible" : " is-hidden"}` : ""}`}>
               {syncSession?.conductor && <div className="sync-conductor-controls">
                 <button type="button" onClick={() => void toggleConductorPlayback()} aria-label={syncPlayerPaused ? "Reproduzir para todos" : "Pausar para todos"} title={syncPlayerPaused ? "Reproduzir para todos" : "Pausar para todos"}><FontAwesomeIcon icon={syncPlayerPaused ? faPlay : faPause} fixedWidth /></button>
                 <input type="range" min="0" max={Math.max(0, syncDuration)} step="0.1" value={Math.min(syncPosition, Math.max(0, syncDuration))} disabled={!syncDuration} onChange={(event) => seekConductor(Number(event.target.value))} aria-label="Posição sincronizada do filme" />
