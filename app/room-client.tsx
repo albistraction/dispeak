@@ -7,6 +7,7 @@ import { API_URL, api } from "./api-client";
 import { SCREEN_TUNE_INTERVAL_MS, screenEncodingFor, type ScreenQualityProfile } from "./screen-quality";
 import { SYNC_HEARTBEAT_MS, correctionFor, expectedPosition, formatPosition, normalizeMediaUrl, shouldReloadSyncMedia } from "./playback-sync";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
+import { displayAudioConstraints, ownCallAudioIsolationConfirmed, shouldAcceptRemoteScreenStop } from "./screen-capture";
 import { STRONG_GATE_THRESHOLD_DB, usesNativeNoiseSuppression, usesRnnoise, type VoiceSettings } from "./voice-settings";
 import type { User } from "./workspace-client";
 
@@ -219,8 +220,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const conductingSyncSession = Boolean(syncSession?.conductor);
   const ownsBroadcast = screenSharing || conductingSyncSession;
   const watchingBroadcast = receivingScreen || Boolean(syncSession && !syncSession.conductor);
-  const playerControlsAutoHide = watchingBroadcast || conductingSyncSession;
-  const showLocalMediaControls = !ownsBroadcast && (receivingScreen || Boolean(syncSession));
+  const showViewerControls = watchingBroadcast && !ownsBroadcast;
+  const playerControlsAutoHide = showViewerControls;
   const voiceSuppressionLabel = voiceSuppressionMode === "strong" ? "SUPRESSÃO FORTE" : voiceSuppressionMode === "rnnoise" ? "RNNOISE" : voiceSuppressionMode === "browser" ? "FILTRO NATIVO" : "VOZ";
 
   useEffect(() => {
@@ -685,7 +686,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (stream && remoteScreenStreamRef.current?.id !== stream.id) return;
     remoteScreenStreamRef.current = null;
     remoteScreenOwnerRef.current = null;
-    if (videoRef.current && !screenSharingRef.current) videoRef.current.srcObject = null;
+    // Tela compartilhada e URL sincronizada usam o mesmo <video>. Limpar o
+    // srcObject enquanto existe uma sessão por URL reinicia alguns navegadores
+    // no 00:00, mesmo que srcObject já seja null.
+    if (videoRef.current && !screenSharingRef.current && !syncSessionRef.current) videoRef.current.srcObject = null;
     if (screenAudioRef.current) { screenAudioRef.current.pause(); screenAudioRef.current.srcObject = null; }
     setScreenHasAudio(false);
     setReceivingScreen(false);
@@ -748,8 +752,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     try {
       const data = JSON.parse(raw) as WireMessage;
       if (data.type === "screen_state") {
-        if (!data.active) clearRemoteScreen();
+        if (!data.active) {
+          // Todo novo participante abre o canal anunciando `active: false`.
+          // Só o dono da tela atual pode encerrá-la; assim a entrada de outra
+          // pessoa não limpa o elemento usado pela sessão sincronizada.
+          if (shouldAcceptRemoteScreenStop(remoteScreenOwnerRef.current, senderSessionId)) clearRemoteScreen();
+        }
         else {
+          remoteScreenOwnerRef.current = senderSessionId;
           playUiSound("stream-start");
           setReceivingScreen(true);
         }
@@ -1371,9 +1381,16 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
     let stream: MediaStream;
     try {
+      const supportedAudioConstraints = navigator.mediaDevices.getSupportedConstraints() as MediaTrackSupportedConstraints & {
+        restrictOwnAudio?: boolean;
+        suppressLocalAudioPlayback?: boolean;
+      };
       const options: ConcordDisplayMediaOptions = {
         video: { width: { ideal: 1920, max: 1920 }, height: { ideal: 1080, max: 1080 }, frameRate: { ideal: 30, max: 30 } },
-        audio: shareAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false,
+        // `restrictOwnAudio` pede ao navegador que retire da captura tudo que
+        // nasce nesta aba (vozes da call e sons do Concord), preservando o som
+        // da guia, janela ou jogo escolhido.
+        audio: shareAudio ? displayAudioConstraints(supportedAudioConstraints) : false,
         // Não fixa "browser": tela inteira, janela e guia precisam aparecer no
         // seletor. Os campos extras são apenas dicas e navegadores antigos podem
         // ignorá-los sem perder a captura básica de vídeo.
@@ -1382,7 +1399,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         selfBrowserSurface: "exclude",
         surfaceSwitching: "include",
         systemAudio: shareAudio ? "include" : "exclude",
-        windowAudio: shareAudio ? "system" : "exclude",
+        // Em navegadores compatíveis, uma janela envia somente o áudio daquela
+        // janela, em vez da mixagem inteira do sistema onde a call também toca.
+        windowAudio: shareAudio ? "window" : "exclude",
       };
       stream = await navigator.mediaDevices.getDisplayMedia(options);
     } catch (caught) {
@@ -1424,9 +1443,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       setShareModal(false);
       stream.getVideoTracks()[0]?.addEventListener("ended", () => { if (screenSharingRef.current) void stopSharing(); });
       const hasAudio = stream.getAudioTracks().length > 0;
+      const callAudioIsolationConfirmed = !hasAudio || ownCallAudioIsolationConfirmed(stream.getAudioTracks()[0].getSettings());
       const profileLabel = screenProfileRef.current === "game" ? "perfil Jogo" : "Máxima nitidez";
       setNotice(hasAudio
-        ? `Tela P2P ativa em Full HD/30 fps, ${profileLabel}, com áudio.`
+        ? callAudioIsolationConfirmed
+          ? `Tela P2P ativa em Full HD/30 fps, ${profileLabel}, com áudio e voz da call isolada.`
+          : `Tela P2P ativa em Full HD/30 fps, ${profileLabel}, com áudio. Para garantir que a call não seja enviada, compartilhe somente a guia ou janela do conteúdo.`
         : `Tela P2P ativa em Full HD/30 fps, ${profileLabel}, sem áudio${shareAudio ? " — essa fonte/navegador não forneceu áudio." : "."}`);
     } catch (caught) {
       await stopCurrentScreen(true).catch(() => undefined);
@@ -1462,7 +1484,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (remoteScreenStreamRef.current) void videoRef.current.play();
     }
     setScreenHasAudio((remoteScreenStreamRef.current?.getAudioTracks().length ?? 0) > 0);
-    setPlaybackPaused(false);
+    if (!syncSessionRef.current) setPlaybackPaused(false);
   }
 
   async function applyPlaybackState(paused: boolean, broadcast = true) {
@@ -1606,13 +1628,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             </video>
             {syncSession && !syncMedia && <div className="ascii-empty"><span className="old-camera">▶</span><h1>Player indisponível</h1><p>Não foi possível carregar <b>{syncSession.mediaTitle}</b>.</p><button className="account-primary" onClick={() => { setSyncUrl(syncSession.mediaUrl); setSyncModal(true); }}>Tentar novamente</button></div>}
             {broadcastActive && <img className="player-watermark" src="/concord-mark.png" alt="" aria-hidden="true" />}
-            {broadcastActive && (syncSession?.conductor || showLocalMediaControls) && <div className={`player-controlbar${playerControlsAutoHide ? ` auto-hide${playerControlsVisible ? " is-visible" : " is-hidden"}` : ""}`}>
+            {broadcastActive && (conductingSyncSession || showViewerControls) && <div className={`player-controlbar${playerControlsAutoHide ? ` auto-hide${playerControlsVisible ? " is-visible" : " is-hidden"}` : ""}`}>
               {syncSession?.conductor && <div className="sync-conductor-controls">
                 <button type="button" onClick={() => void toggleConductorPlayback()} aria-label={syncPlayerPaused ? "Reproduzir para todos" : "Pausar para todos"} title={syncPlayerPaused ? "Reproduzir para todos" : "Pausar para todos"}><FontAwesomeIcon icon={syncPlayerPaused ? faPlay : faPause} fixedWidth /></button>
                 <input type="range" min="0" max={Math.max(0, syncDuration)} step="0.1" value={Math.min(syncPosition, Math.max(0, syncDuration))} disabled={!syncDuration} onChange={(event) => seekConductor(Number(event.target.value))} aria-label="Posição sincronizada do filme" />
                 <time>{formatPosition(syncPosition)}</time>
               </div>}
-              {showLocalMediaControls && <div className="local-media-controls" aria-label="Controles locais do player">
+              {showViewerControls && <div className="local-media-controls" aria-label="Controles locais do espectador">
                 <button type="button" className={screenVolume === 0 || outputMuted ? "active" : ""} onClick={toggleMediaAudio} aria-label={screenVolume === 0 ? "Ativar áudio da transmissão" : "Mutar áudio da transmissão"} title={outputMuted ? "O áudio geral da chamada está mutado" : (screenVolume === 0 ? "Ativar áudio local" : "Mutar áudio local")}><FontAwesomeIcon icon={screenVolume === 0 || outputMuted ? faVolumeXmark : faVolumeHigh} fixedWidth /></button>
                 <input type="range" min="0" max="100" step="1" value={Math.round(screenVolume * 100)} onChange={(event) => changeScreenVolume(Number(event.target.value) / 100)} aria-label={syncSession ? "Volume local do player sincronizado" : "Volume local da transmissão de tela"} />
                 <span>{outputMuted ? "MUDO" : `${Math.round(screenVolume * 100)}%`}</span>
@@ -1643,7 +1665,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         </form>
         <div className="share-source"><button onClick={openParamount}>Paramount+</button><small>A senha permanece somente no site oficial.</small></div>
         {lastUrl && <div className="share-source"><button onClick={() => void openAndShare(lastUrl)}>Abrir o último: {lastUrl.replace(/^https?:\/\//, "").slice(0, 38)}</button><small>Reabre o endereço da sessão anterior.</small></div>}
-        <div className="share-options"><label><span>Perfil</span><select value={shareProfile} onChange={(event) => changeShareProfile(event.target.value as ScreenQualityProfile)}><option value="clarity">Máxima nitidez — até 8 Mbps</option><option value="game">Jogo — fluidez até 6 Mbps</option></select></label><label><span>Formato</span><select defaultValue="1080-30"><option value="1080-30">Full HD — 30 fps</option></select></label><small className="profile-help">{shareProfile === "game" ? "Prioriza quadros estáveis e reduz a resolução antes de congelar quando a rede aperta." : "Mantém 1080p e mais detalhe; exige mais GPU e upload do transmissor."}</small><label className="audio-option"><input type="checkbox" checked={shareAudio} onChange={(event) => setShareAudio(event.target.checked)} /> Solicitar também o áudio da fonte</label></div><button className="plain-button" onClick={() => void shareScreen()}>Escolher tela, janela ou guia</button></div></section></div>}
+        <div className="share-options"><label><span>Perfil</span><select value={shareProfile} onChange={(event) => changeShareProfile(event.target.value as ScreenQualityProfile)}><option value="clarity">Máxima nitidez — até 8 Mbps</option><option value="game">Jogo — fluidez até 6 Mbps</option></select></label><label><span>Formato</span><select defaultValue="1080-30"><option value="1080-30">Full HD — 30 fps</option></select></label><small className="profile-help">{shareProfile === "game" ? "Prioriza quadros estáveis e reduz a resolução antes de congelar quando a rede aperta." : "Mantém 1080p e mais detalhe; exige mais GPU e upload do transmissor."}</small><label className="audio-option"><input type="checkbox" checked={shareAudio} onChange={(event) => setShareAudio(event.target.checked)} /> Solicitar também o áudio da fonte</label><small className="profile-help">O Concord solicita ao navegador que remova as vozes da call da captura. Para garantia máxima em navegadores sem esse recurso, compartilhe somente a guia ou janela do filme/jogo.</small></div><button className="plain-button" onClick={() => void shareScreen()}>Escolher tela, janela ou guia</button></div></section></div>}
       {syncModal && <div className="retro-modal"><section className="share-dialog"><div className="window-title"><span>{syncSession && !syncSession.conductor ? "Recarregar player sincronizado" : "Abrir player sincronizado"}</span><button onClick={() => setSyncModal(false)}>Fechar</button></div><div className="modal-body">
         <span className="old-camera">▶</span>
         <h2>{syncSession && !syncSession.conductor ? "Recarregar o mesmo link" : "Assistir pelo mesmo player"}</h2>
