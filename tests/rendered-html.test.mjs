@@ -31,7 +31,7 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   const packageJson = await readFile(new URL("package.json", root), "utf8");
   assert.match(room, /paramountplus\.com\/br/);
   assert.match(room, /getDisplayMedia/);
-  assert.match(room, /audio: shareAudio \? \{ echoCancellation: false, noiseSuppression: false, autoGainControl: false \} : false/);
+  assert.match(room, /audio: shareAudio \? displayAudioConstraints\(supportedAudioConstraints\) : false/);
   assert.match(room, /frameRate: \{ ideal: 30, max: 30 \}/);
   assert.match(account, /api\/auth\/register/);
   assert.match(account, /api\/admin\/approve/);
@@ -208,6 +208,12 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.doesNotMatch(workspace, /dock-mic|dock-speaker|dock-hangup/);
   assert.match(room, /faDisplay/);
   assert.match(room, /faExpand/);
+  assert.match(room, /showViewerControls && <div className="local-media-controls" aria-label="Controles locais do espectador">/);
+  assert.doesNotMatch(room, /showLocalMediaControls/);
+  assert.match(room, /displayAudioConstraints\(supportedAudioConstraints\)/);
+  assert.match(room, /windowAudio: shareAudio \? "window" : "exclude"/);
+  assert.match(room, /shouldAcceptRemoteScreenStop\(remoteScreenOwnerRef\.current, senderSessionId\)/);
+  assert.match(room, /!screenSharingRef\.current && !syncSessionRef\.current/);
   assert.match(room, /presence_update", level, muted, outputMuted/);
   assert.match(workspace, /voice-presence-ring/);
   assert.match(workspace, /deafened-indicator/);
@@ -299,8 +305,8 @@ test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async 
   assert.match(room, /togglePictureInPicture/);
   assert.match(room, /const watchingBroadcast = receivingScreen \|\| Boolean\(syncSession && !syncSession\.conductor\)/);
   assert.match(room, /const ownsBroadcast = screenSharing \|\| conductingSyncSession/);
-  assert.match(room, /const playerControlsAutoHide = watchingBroadcast \|\| conductingSyncSession/);
-  assert.match(room, /const showLocalMediaControls = !ownsBroadcast && \(receivingScreen \|\| Boolean\(syncSession\)\)/);
+  assert.match(room, /const showViewerControls = watchingBroadcast && !ownsBroadcast/);
+  assert.match(room, /const playerControlsAutoHide = showViewerControls/);
   assert.match(room, /playerControlsTimerRef[\s\S]*setPlayerControlsVisible\(false\)/);
   assert.match(room, /onPointerMove=\{revealPlayerControls\}/);
   assert.match(room, /auto-hide[\s\S]*is-hidden/);
