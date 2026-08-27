@@ -124,7 +124,7 @@ public sealed partial class AppDatabase
     {
         var members = new List<VoicePresence>();
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
-        await using (var cleanup = new NpgsqlCommand("DELETE FROM voice_presence WHERE last_seen < now() - interval '5 seconds'", connection))
+        await using (var cleanup = new NpgsqlCommand("DELETE FROM voice_presence WHERE last_seen < now() - interval '10 seconds'", connection))
             await cleanup.ExecuteNonQueryAsync(ct);
         await using var command = new NpgsqlCommand("""
             SELECT p.channel_id, p.user_id, u.display_name, p.level, p.muted, p.output_muted, p.joined_at, p.last_seen
