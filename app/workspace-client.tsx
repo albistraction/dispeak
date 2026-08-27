@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faHeadphones, faMicrophone, faMicrophoneSlash, faPhone, faVolumeHigh, faVolumeXmark } from "@fortawesome/free-solid-svg-icons";
+import { faHeadphones, faMicrophone, faMicrophoneSlash, faPhone, faTrashCan, faVolumeHigh, faVolumeXmark } from "@fortawesome/free-solid-svg-icons";
 import { API_URL, api } from "./api-client";
 import RoomClient, { RoomClientHandle } from "./room-client";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
@@ -12,6 +12,9 @@ type Channel = { id: string; serverId: string; name: string; kind: "text" | "voi
 type Server = { id: string; name: string; ownerId: string; createdAt: string; channels: Channel[] };
 type VoiceMember = { channelId: string; userId: string; displayName: string; level: number; muted: boolean; outputMuted: boolean; joinedAt: string; lastSeen: string };
 type MicrophoneOption = { deviceId: string; label: string };
+type DeleteTarget =
+  | { kind: "server"; id: string; name: string }
+  | { kind: "channel"; id: string; serverId: string; name: string; channelKind: "text" | "voice" };
 const VOICE_PRESENCE_STALE_MS = 12_000;
 
 export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: User; onLogout: () => void; adminPanel?: React.ReactNode }) {
@@ -19,6 +22,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [serverId, setServerId] = useState("");
   const [channelId, setChannelId] = useState("");
   const [dialog, setDialog] = useState<"server" | "text" | "voice" | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
   const [activeVoiceChannelId, setActiveVoiceChannelId] = useState("");
   const [voiceMembers, setVoiceMembers] = useState<VoiceMember[]>([]);
@@ -108,6 +113,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const server = servers.find((item) => item.id === serverId) ?? null;
   const channel = server?.channels.find((item) => item.id === channelId) ?? server?.channels[0] ?? null;
   const grouped = useMemo(() => ({ text: server?.channels.filter((item) => item.kind === "text") ?? [], voice: server?.channels.filter((item) => item.kind === "voice") ?? [] }), [server]);
+  const canManageServer = Boolean(server && (server.ownerId === user.id || user.role === "admin"));
 
   async function createServer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setError("");
@@ -126,6 +132,41 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       setServers((current) => current.map((item) => item.id === server.id ? { ...item, channels: [...item.channels, result.channel] } : item));
       setChannelId(result.channel.id); setDialog(null);
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Falha ao criar sala."); }
+  }
+
+  function requestChannelDeletion(target: Channel) {
+    setError("");
+    setDeleteTarget({ kind: "channel", id: target.id, serverId: target.serverId, name: target.name, channelKind: target.kind });
+  }
+
+  async function confirmDeletion() {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    setError("");
+    try {
+      if (deleteTarget.kind === "server") {
+        const removed = servers.find((item) => item.id === deleteTarget.id);
+        if (removed?.channels.some((item) => item.id === activeVoiceChannelId)) await leaveVoice();
+        await api<void>(`/api/servers/${deleteTarget.id}`, { method: "DELETE" });
+        const remaining = servers.filter((item) => item.id !== deleteTarget.id);
+        const nextServer = remaining[0] ?? null;
+        setServers(remaining);
+        setServerId(nextServer?.id ?? "");
+        setChannelId(nextServer?.channels[0]?.id ?? "");
+      } else {
+        if (activeVoiceChannelId === deleteTarget.id) await leaveVoice();
+        await api<void>(`/api/channels/${deleteTarget.id}`, { method: "DELETE" });
+        const currentServer = servers.find((item) => item.id === deleteTarget.serverId);
+        const remainingChannels = currentServer?.channels.filter((item) => item.id !== deleteTarget.id) ?? [];
+        setServers((current) => current.map((item) => item.id === deleteTarget.serverId ? { ...item, channels: remainingChannels } : item));
+        if (channelId === deleteTarget.id) setChannelId(remainingChannels[0]?.id ?? "");
+      }
+      setDeleteTarget(null);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Não foi possível remover este item.");
+    } finally {
+      setDeleting(false);
+    }
   }
 
   async function registerVoice(channelId: string) {
@@ -248,11 +289,11 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               <select id="server-select" value={serverId} onChange={(event) => { const selected = servers.find((item) => item.id === event.target.value); setServerId(event.target.value); setChannelId(selected?.channels[0]?.id ?? ""); }} disabled={servers.length === 0}>
                 {servers.length === 0 ? <option value="">nenhum cadastrado</option> : servers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
-              <button onClick={() => setDialog("server")}>Criar novo servidor…</button>
+              <div className="server-switcher-actions"><button onClick={() => setDialog("server")}>Criar novo servidor…</button>{canManageServer && <button className="danger-link" onClick={() => { if (server) { setError(""); setDeleteTarget({ kind: "server", id: server.id, name: server.name }); } }}>Remover servidor…</button>}</div>
             </div>
             {servers.length === 0 ? <div className="no-server"><p>Você ainda não tem um servidor.</p><button onClick={() => setDialog("server")}>Criar o primeiro</button></div> : <>
-              <section><div className="channel-heading"><h2>Salas de texto</h2><button onClick={() => setDialog("text")}>+ nova</button></div>{grouped.text.map((item) => <button key={item.id} className={item.id === channel?.id ? "active" : ""} onClick={() => selectText(item)}><span>#</span>{item.name}</button>)}</section>
-              <section><div className="channel-heading"><h2>Salas de voz</h2><button onClick={() => setDialog("voice")}>+ nova</button></div>{grouped.voice.map((item) => <div className="voice-tree-item" key={item.id}><button className={`${item.id === channel?.id ? "active" : ""} ${item.id === activeVoiceChannelId ? "joined" : ""}`} onClick={() => void enterVoice(item)}><span>◖</span>{item.name}{item.id === activeVoiceChannelId && <small>conectado</small>}</button><div className="voice-tree-members">{voiceMembers.filter((member) => member.channelId === item.id && (member.userId !== user.id || item.id === activeVoiceChannelId)).map((member) => { const isLocal = member.userId === user.id; const level = isLocal ? localVoiceRef.current.level : member.level; const memberMuted = isLocal ? localVoiceRef.current.muted : member.muted; const memberOutputMuted = isLocal ? localVoiceRef.current.outputMuted : member.outputMuted; return <div className={`${level > 8 && !memberMuted ? "talking" : ""}${memberMuted ? " mic-muted" : ""}${memberOutputMuted ? " deafened" : ""}`} key={member.userId}><i className={`voice-presence-ring${memberMuted ? " muted" : ""}`} style={{ "--voice-level": `${memberMuted ? 100 : Math.max(8, level)}%` } as React.CSSProperties} /> <span>{member.displayName}</span>{memberOutputMuted && <span className="deafened-indicator" title="Áudio totalmente mutado" aria-label="Áudio totalmente mutado"><FontAwesomeIcon icon={faHeadphones} /></span>}{memberMuted && <small>mudo</small>}</div>; })}</div></div>)}</section>
+              <section><div className="channel-heading"><h2>Salas de texto</h2><button onClick={() => setDialog("text")}>+ nova</button></div>{grouped.text.map((item) => <div className="channel-row" key={item.id}><button className={`channel-primary ${item.id === channel?.id ? "active" : ""}`} onClick={() => selectText(item)}><span>#</span>{item.name}</button>{(canManageServer || item.createdBy === user.id) && <button className="channel-delete" onClick={() => requestChannelDeletion(item)} aria-label={`Remover sala de texto ${item.name}`} title="Remover sala"><FontAwesomeIcon icon={faTrashCan} fixedWidth /></button>}</div>)}</section>
+              <section><div className="channel-heading"><h2>Salas de voz</h2><button onClick={() => setDialog("voice")}>+ nova</button></div>{grouped.voice.map((item) => <div className="voice-tree-item" key={item.id}><div className="channel-row"><button className={`channel-primary ${item.id === channel?.id ? "active" : ""} ${item.id === activeVoiceChannelId ? "joined" : ""}`} onClick={() => void enterVoice(item)}><span>◖</span>{item.name}{item.id === activeVoiceChannelId && <small>conectado</small>}</button>{(canManageServer || item.createdBy === user.id) && <button className="channel-delete" onClick={() => requestChannelDeletion(item)} aria-label={`Remover sala de voz ${item.name}`} title="Remover sala"><FontAwesomeIcon icon={faTrashCan} fixedWidth /></button>}</div><div className="voice-tree-members">{voiceMembers.filter((member) => member.channelId === item.id && (member.userId !== user.id || item.id === activeVoiceChannelId)).map((member) => { const isLocal = member.userId === user.id; const level = isLocal ? localVoiceRef.current.level : member.level; const memberMuted = isLocal ? localVoiceRef.current.muted : member.muted; const memberOutputMuted = isLocal ? localVoiceRef.current.outputMuted : member.outputMuted; return <div className={`${level > 8 && !memberMuted ? "talking" : ""}${memberMuted ? " mic-muted" : ""}${memberOutputMuted ? " deafened" : ""}`} key={member.userId}><i className={`voice-presence-ring${memberMuted ? " muted" : ""}`} style={{ "--voice-level": `${memberMuted ? 100 : Math.max(8, level)}%` } as React.CSSProperties} /> <span>{member.displayName}</span>{memberOutputMuted && <span className="deafened-indicator" title="Áudio totalmente mutado" aria-label="Áudio totalmente mutado"><FontAwesomeIcon icon={faHeadphones} /></span>}{memberMuted && <small>mudo</small>}</div>; })}</div></div>)}</section>
             </>}
           </div>
           <footer className="voice-dock">
@@ -262,13 +303,14 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           </footer>
         </aside>
         <section className="community-content">
-          {channel && server ? <RoomClient ref={roomRef} user={user} serverName={server.name} channel={channel} activeVoiceChannelId={activeVoiceChannelId} onLocalVoiceActivity={(level, muted) => { localVoiceRef.current = { ...localVoiceRef.current, level, muted }; setVoiceMuted(muted); }} /> : <div className="empty-community"><h1>Crie um servidor</h1><p>Depois você poderá adicionar salas de texto e de voz.</p></div>}
+          {channel && server ? <RoomClient ref={roomRef} user={user} serverName={server.name} channel={channel} activeVoiceChannelId={activeVoiceChannelId} onVoiceChannelUnavailable={() => { void leaveVoice(); void load(); }} onLocalVoiceActivity={(level, muted) => { localVoiceRef.current = { ...localVoiceRef.current, level, muted }; setVoiceMuted(muted); }} /> : <div className="empty-community"><h1>Crie um servidor</h1><p>Depois você poderá adicionar salas de texto e de voz.</p></div>}
         </section>
       </div>
       {dialog && <div className="retro-modal"><section><div className="window-title"><span>{dialog === "server" ? "Criar servidor" : `Criar sala de ${dialog === "text" ? "texto" : "voz"}`}</span><button onClick={() => setDialog(null)}>Fechar</button></div><form className="classic-dialog" onSubmit={dialog === "server" ? createServer : createChannel}>
         <label>{dialog === "server" ? "Nome do servidor" : "Nome da sala"}<input name="name" minLength={2} maxLength={60} autoFocus required /></label>
         {error && <p className="form-error">{error}</p>}<button className="account-primary">Criar</button>
       </form></section></div>}
+      {deleteTarget && <div className="retro-modal"><section><div className="window-title"><span>Confirmar remoção</span><button disabled={deleting} onClick={() => { setDeleteTarget(null); setError(""); }}>Fechar</button></div><div className="classic-dialog delete-dialog"><span className="delete-symbol"><FontAwesomeIcon icon={faTrashCan} /></span><h2>Remover {deleteTarget.kind === "server" ? "servidor" : "sala"}?</h2><p><b>{deleteTarget.name}</b> será removido permanentemente.</p><p>{deleteTarget.kind === "server" ? "Todas as salas, mensagens e chamadas deste servidor também serão apagadas." : `As mensagens${deleteTarget.channelKind === "voice" ? " e a chamada ativa" : ""} desta sala também serão apagadas.`}</p>{error && <p className="form-error">{error}</p>}<div className="delete-actions"><button type="button" disabled={deleting} onClick={() => { setDeleteTarget(null); setError(""); }}>Cancelar</button><button type="button" className="danger-button" disabled={deleting} onClick={() => void confirmDeletion()}>{deleting ? "Removendo…" : "Remover definitivamente"}</button></div></div></section></div>}
     </main>
   );
 }

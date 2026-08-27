@@ -71,6 +71,7 @@ type RoomClientProps = {
   channel: Channel;
   activeVoiceChannelId: string;
   onLocalVoiceActivity(level: number, muted: boolean): void;
+  onVoiceChannelUnavailable(): void;
 };
 
 const publicStunServers: RTCIceServer[] = [
@@ -131,13 +132,14 @@ function safeTurnServers(value: unknown): RTCIceServer[] {
 }
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, serverName, channel, activeVoiceChannelId, onLocalVoiceActivity },
+  { user, serverName, channel, activeVoiceChannelId, onLocalVoiceActivity, onVoiceChannelUnavailable },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const screenAudioRef = useRef<HTMLAudioElement>(null);
   const screenVolumeRef = useRef(1);
   const previousScreenVolumeRef = useRef(1);
+  const playerControlsTimerRef = useRef<number | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const remoteScreenStreamRef = useRef<MediaStream | null>(null);
   const remoteScreenOwnerRef = useRef<string | null>(null);
@@ -179,6 +181,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [outputMuted, setOutputMutedState] = useState(false);
   const [screenVolume, setScreenVolume] = useState(1);
   const [screenHasAudio, setScreenHasAudio] = useState(false);
+  const [playerControlsVisible, setPlayerControlsVisible] = useState(true);
   const [playerFullscreen, setPlayerFullscreen] = useState(false);
   const [pictureInPicture, setPictureInPicture] = useState(false);
   const [pictureInPictureSupported, setPictureInPictureSupported] = useState(false);
@@ -204,6 +207,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const isCurrentVoiceChannel = Boolean(activeVoiceChannelId) && activeVoiceChannelId === channel.id;
   const connected = peerStatus === "connected";
   const broadcastActive = screenSharing || receivingScreen || Boolean(syncSession);
+  const watchingBroadcast = receivingScreen || Boolean(syncSession && !syncSession.conductor);
+  const showLocalMediaControls = !screenSharing && (receivingScreen || Boolean(syncSession));
   const voiceSuppressionLabel = voiceSuppressionMode === "rnnoise" ? "RNNOISE" : voiceSuppressionMode === "browser" ? "FILTRO NATIVO" : "VOZ";
 
   useEffect(() => {
@@ -239,6 +244,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const timeout = window.setTimeout(() => setNotice(""), 4200);
     return () => window.clearTimeout(timeout);
   }, [notice]);
+
+  useEffect(() => {
+    if (playerControlsTimerRef.current !== null) window.clearTimeout(playerControlsTimerRef.current);
+    playerControlsTimerRef.current = null;
+    setPlayerControlsVisible(true);
+    if (!watchingBroadcast) return;
+    playerControlsTimerRef.current = window.setTimeout(() => setPlayerControlsVisible(false), 2800);
+    return () => {
+      if (playerControlsTimerRef.current !== null) window.clearTimeout(playerControlsTimerRef.current);
+      playerControlsTimerRef.current = null;
+    };
+  }, [watchingBroadcast, syncSession?.id]);
 
   useEffect(() => {
     const player = videoRef.current;
@@ -337,11 +354,16 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           catch { setNotice("A chamada recebeu uma mensagem de sinalização inválida."); }
         };
         nextSocket.onerror = () => { if (active) setPeerStatus("connecting"); };
-        nextSocket.onclose = () => {
+        nextSocket.onclose = (event) => {
           if (!active || signalSocketRef.current !== nextSocket) return;
           signalSocketRef.current = null;
           localSessionIdRef.current = "";
           closeVoiceMesh();
+          if (event.code === 4004) {
+            setNotice("Esta sala de voz foi removida.");
+            onVoiceChannelUnavailable();
+            return;
+          }
           setNotice("A sinalização caiu. Tentando reconectar a chamada…");
           scheduleReconnect();
         };
@@ -764,6 +786,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   function toggleMediaAudio() {
     changeScreenVolume(screenVolumeRef.current > 0 ? 0 : Math.max(0.1, previousScreenVolumeRef.current));
+  }
+
+  function revealPlayerControls() {
+    setPlayerControlsVisible(true);
+    if (playerControlsTimerRef.current !== null) window.clearTimeout(playerControlsTimerRef.current);
+    playerControlsTimerRef.current = null;
+    if (!watchingBroadcast) return;
+    playerControlsTimerRef.current = window.setTimeout(() => {
+      const player = videoRef.current?.closest<HTMLElement>(".retro-player");
+      if (player?.contains(document.activeElement)) return;
+      setPlayerControlsVisible(false);
+    }, 2800);
   }
 
   function changeShareProfile(profile: ScreenQualityProfile) {
@@ -1431,7 +1465,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             <span>{syncSession ? `Sessão sincronizada de ${channel.name}` : `Transmissão de ${channel.name}`}</span>
             <div className="broadcast-title-actions"><button type="button" aria-expanded={chatOpenDuringBroadcast} onClick={() => setChatOpenDuringBroadcast((open) => !open)}>{chatOpenDuringBroadcast ? "Ocultar chat" : "Abrir chat"}</button><span>{syncSession ? (syncSession.conductor ? "◆ CONDUZINDO" : "◆ SINCRONIZADO") : "● AO VIVO — P2P"}</span></div>
           </div>
-          <div className="retro-player">
+          <div className="retro-player" onPointerMove={revealPlayerControls} onPointerDown={revealPlayerControls} onFocusCapture={revealPlayerControls} onBlurCapture={revealPlayerControls}>
             <video
               ref={videoRef}
               autoPlay={!syncSession}
@@ -1453,19 +1487,19 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             </video>
             {syncSession && !syncMedia && <div className="ascii-empty"><span className="old-camera">▶</span><h1>Player indisponível</h1><p>Não foi possível carregar <b>{syncSession.mediaTitle}</b>.</p><button className="account-primary" onClick={() => { setSyncUrl(syncSession.mediaUrl); setSyncModal(true); }}>Tentar novamente</button></div>}
             {broadcastActive && <img className="player-watermark" src="/concord-mark.png" alt="" aria-hidden="true" />}
-            {broadcastActive && <div className="player-controlbar">
+            {broadcastActive && (syncSession?.conductor || showLocalMediaControls) && <div className={`player-controlbar${watchingBroadcast ? ` auto-hide${playerControlsVisible ? " is-visible" : " is-hidden"}` : ""}`}>
               {syncSession?.conductor && <div className="sync-conductor-controls">
                 <button type="button" onClick={() => void toggleConductorPlayback()} aria-label={syncPlayerPaused ? "Reproduzir para todos" : "Pausar para todos"} title={syncPlayerPaused ? "Reproduzir para todos" : "Pausar para todos"}><FontAwesomeIcon icon={syncPlayerPaused ? faPlay : faPause} fixedWidth /></button>
                 <input type="range" min="0" max={Math.max(0, syncDuration)} step="0.1" value={Math.min(syncPosition, Math.max(0, syncDuration))} disabled={!syncDuration} onChange={(event) => seekConductor(Number(event.target.value))} aria-label="Posição sincronizada do filme" />
                 <time>{formatPosition(syncPosition)}</time>
               </div>}
-              <div className="local-media-controls" aria-label="Controles locais do player">
+              {showLocalMediaControls && <div className="local-media-controls" aria-label="Controles locais do player">
                 <button type="button" className={screenVolume === 0 || outputMuted ? "active" : ""} onClick={toggleMediaAudio} aria-label={screenVolume === 0 ? "Ativar áudio da transmissão" : "Mutar áudio da transmissão"} title={outputMuted ? "O áudio geral da chamada está mutado" : (screenVolume === 0 ? "Ativar áudio local" : "Mutar áudio local")}><FontAwesomeIcon icon={screenVolume === 0 || outputMuted ? faVolumeXmark : faVolumeHigh} fixedWidth /></button>
                 <input type="range" min="0" max="100" step="1" value={Math.round(screenVolume * 100)} onChange={(event) => changeScreenVolume(Number(event.target.value) / 100)} aria-label={syncSession ? "Volume local do player sincronizado" : "Volume local da transmissão de tela"} />
                 <span>{outputMuted ? "MUDO" : `${Math.round(screenVolume * 100)}%`}</span>
                 <button type="button" className={pictureInPicture ? "active" : ""} disabled={!pictureInPictureSupported} onClick={() => void togglePictureInPicture()} aria-label={pictureInPicture ? "Fechar Picture-in-Picture" : "Abrir Picture-in-Picture"} title={pictureInPictureSupported ? (pictureInPicture ? "Fechar Picture-in-Picture" : "Picture-in-Picture") : "Picture-in-Picture indisponível neste navegador"}><FontAwesomeIcon icon={faClone} fixedWidth /></button>
                 <button type="button" className={playerFullscreen ? "active" : ""} onClick={() => void togglePlayerFullscreen()} aria-label={playerFullscreen ? "Sair da tela cheia" : "Abrir em tela cheia"} title={playerFullscreen ? "Sair da tela cheia" : "Tela cheia"}><FontAwesomeIcon icon={playerFullscreen ? faCompress : faExpand} fixedWidth /></button>
-              </div>
+              </div>}
             </div>}
           </div>
           <div className="stream-statusbar">

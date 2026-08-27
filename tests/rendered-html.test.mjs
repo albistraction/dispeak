@@ -26,6 +26,7 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   const account = await readFile(new URL("app/page.tsx", root), "utf8");
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
   const backend = await readFile(new URL("backend/Program.cs", root), "utf8");
+  const communities = await readFile(new URL("backend/Database.Communities.cs", root), "utf8");
   const signaling = await readFile(new URL("backend/VoiceSignaling.cs", root), "utf8");
   const packageJson = await readFile(new URL("package.json", root), "utf8");
   assert.match(room, /paramountplus\.com\/br/);
@@ -40,6 +41,11 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   assert.match(workspace, /Criar sala/);
   assert.match(workspace, /Salas de texto/);
   assert.match(workspace, /Salas de voz/);
+  assert.match(workspace, /Remover servidor/);
+  assert.match(workspace, /Remover sala de texto/);
+  assert.match(workspace, /Remover sala de voz/);
+  assert.match(workspace, /Remover definitivamente/);
+  assert.match(workspace, /server\.ownerId === user\.id \|\| user\.role === "admin"/);
   assert.match(room, /echoCancellation: true/);
   assert.match(room, /noiseSuppression: true/);
   assert.match(workspace, /api\/voice\/presence/);
@@ -75,6 +81,15 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   assert.match(backend, /TraceId/);
   assert.match(backend, /UseWebSockets/);
   assert.match(backend, /signal-ticket/);
+  assert.match(backend, /MapDelete\("\/api\/servers\/\{serverId:guid\}"/);
+  assert.match(backend, /MapDelete\("\/api\/channels\/\{channelId:guid\}"/);
+  assert.match(communities, /DeleteServerAsync/);
+  assert.match(communities, /DeleteChannelAsync/);
+  assert.match(communities, /owner_id=@user OR @admin/);
+  assert.match(signaling, /CloseRoomAsync/);
+  assert.match(signaling, /WebSocketCloseStatus\)4004/);
+  assert.match(room, /event\.code === 4004/);
+  assert.match(workspace, /onVoiceChannelUnavailable/);
   assert.match(signaling, /targetSessionId/);
   assert.match(signaling, /peer_left/);
   assert.doesNotMatch(packageJson, /livekit/i);
@@ -218,6 +233,7 @@ test("limita o upload da malha e otimiza a tela para vídeo", async () => {
 
 test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
 
   // a matemática mora em playback-sync.ts e tem teste próprio; aqui é a ligação
   assert.match(room, /from "\.\/playback-sync"/);
@@ -256,6 +272,12 @@ test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async 
   assert.match(room, /toggleMediaAudio/);
   assert.match(room, /togglePlayerFullscreen/);
   assert.match(room, /togglePictureInPicture/);
+  assert.match(room, /const watchingBroadcast = receivingScreen \|\| Boolean\(syncSession && !syncSession\.conductor\)/);
+  assert.match(room, /const showLocalMediaControls = !screenSharing && \(receivingScreen \|\| Boolean\(syncSession\)\)/);
+  assert.match(room, /playerControlsTimerRef[\s\S]*setPlayerControlsVisible\(false\)/);
+  assert.match(room, /onPointerMove=\{revealPlayerControls\}/);
+  assert.match(room, /auto-hide[\s\S]*is-hidden/);
+  assert.match(css, /\.player-controlbar\.auto-hide\.is-hidden[^}]*opacity:0[^}]*pointer-events:none/);
   assert.match(room, /else if \(lastSyncRef\.current && !lastSyncRef\.current\.paused\)/);
 
   // o heartbeat precisa parar ao encerrar e no desmonte
