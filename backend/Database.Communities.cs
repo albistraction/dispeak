@@ -57,6 +57,49 @@ public sealed partial class AppDatabase
         return channel;
     }
 
+    public async Task<IReadOnlyList<Guid>?> DeleteServerAsync(Guid serverId, Guid userId, bool isAdmin, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        await using (var allowed = new NpgsqlCommand("SELECT EXISTS(SELECT 1 FROM community_servers WHERE id=@server AND (owner_id=@user OR @admin))", connection, transaction))
+        {
+            allowed.Parameters.AddWithValue("server", serverId);
+            allowed.Parameters.AddWithValue("user", userId);
+            allowed.Parameters.AddWithValue("admin", isAdmin);
+            if (!((bool?)await allowed.ExecuteScalarAsync(ct) ?? false)) return null;
+        }
+
+        var channelIds = new List<Guid>();
+        await using (var channels = new NpgsqlCommand("SELECT id FROM community_channels WHERE server_id=@server", connection, transaction))
+        {
+            channels.Parameters.AddWithValue("server", serverId);
+            await using var reader = await channels.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct)) channelIds.Add(reader.GetGuid(0));
+        }
+        await using (var delete = new NpgsqlCommand("DELETE FROM community_servers WHERE id=@server", connection, transaction))
+        {
+            delete.Parameters.AddWithValue("server", serverId);
+            await delete.ExecuteNonQueryAsync(ct);
+        }
+        await transaction.CommitAsync(ct);
+        return channelIds;
+    }
+
+    public async Task<bool> DeleteChannelAsync(Guid channelId, Guid userId, bool isAdmin, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("""
+            DELETE FROM community_channels c USING community_servers s
+            WHERE c.id=@channel AND c.server_id=s.id
+              AND (c.created_by=@user OR s.owner_id=@user OR @admin)
+            RETURNING c.id
+            """, connection);
+        command.Parameters.AddWithValue("channel", channelId);
+        command.Parameters.AddWithValue("user", userId);
+        command.Parameters.AddWithValue("admin", isAdmin);
+        return await command.ExecuteScalarAsync(ct) is Guid;
+    }
+
     public async Task<IReadOnlyList<ChannelMessage>> ListMessagesAsync(Guid channelId, CancellationToken ct)
     {
         var messages = new List<ChannelMessage>();

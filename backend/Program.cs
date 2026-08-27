@@ -189,6 +189,26 @@ app.MapPost("/api/servers/{serverId:guid}/channels", async (Guid serverId, Creat
     }
 });
 
+app.MapDelete("/api/servers/{serverId:guid}", async (Guid serverId, AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    var deletedChannels = await db.DeleteServerAsync(serverId, user.Id, user.Role == "admin", ct);
+    if (deletedChannels is null) return Results.Json(new { message = "Somente o dono do servidor ou um administrador pode removê-lo." }, statusCode: StatusCodes.Status403Forbidden);
+    foreach (var channelId in deletedChannels) await signaling.CloseRoomAsync(channelId);
+    return Results.NoContent();
+});
+
+app.MapDelete("/api/channels/{channelId:guid}", async (Guid channelId, AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    if (!await db.DeleteChannelAsync(channelId, user.Id, user.Role == "admin", ct))
+        return Results.Json(new { message = "Somente quem criou a sala, o dono do servidor ou um administrador pode removê-la." }, statusCode: StatusCodes.Status403Forbidden);
+    await signaling.CloseRoomAsync(channelId);
+    return Results.NoContent();
+});
+
 app.MapGet("/api/channels/{channelId:guid}/messages", async (Guid channelId, AppDatabase db, HttpContext context, CancellationToken ct) =>
 {
     if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();

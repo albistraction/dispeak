@@ -92,6 +92,21 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
             client.MarkLeft();
     }
 
+    public async Task CloseRoomAsync(Guid channelId)
+    {
+        foreach (var ticket in _tickets.Where(entry => entry.Value.ChannelId == channelId).Select(entry => entry.Key))
+            _tickets.TryRemove(ticket, out _);
+        if (!_rooms.TryRemove(channelId, out var room)) return;
+        foreach (var client in room.Values)
+        {
+            client.MarkLeft();
+            if (client.Socket.State != WebSocketState.Open) continue;
+            try { await client.Socket.CloseOutputAsync((WebSocketCloseStatus)4004, "Sala removida", CancellationToken.None); }
+            catch (WebSocketException) { }
+            finally { client.Socket.Abort(); }
+        }
+    }
+
     private Ticket? ConsumeTicket(string token, Guid channelId)
     {
         if (!_tickets.TryRemove(token, out var ticket) || ticket.ChannelId != channelId || ticket.ExpiresAt <= DateTimeOffset.UtcNow)
