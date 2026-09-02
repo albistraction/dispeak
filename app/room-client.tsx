@@ -7,7 +7,7 @@ import { API_URL, api } from "./api-client";
 import { SCREEN_TUNE_INTERVAL_MS, screenEncodingFor, type ScreenQualityProfile } from "./screen-quality";
 import { SYNC_HEARTBEAT_MS, correctionFor, expectedPosition, formatPosition, normalizeMediaUrl, shouldReloadSyncMedia } from "./playback-sync";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
-import { displayAudioConstraints, ownCallAudioIsolationConfirmed, shouldAcceptRemoteScreenStop } from "./screen-capture";
+import { displayAudioConstraints, ownCallAudioIsolationConfirmed } from "./screen-capture";
 import { STRONG_GATE_THRESHOLD_DB, usesNativeNoiseSuppression, usesRnnoise, type VoiceSettings } from "./voice-settings";
 import type { User, VoiceMember } from "./workspace-client";
 
@@ -156,6 +156,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const streamVideoRef = useRef<HTMLVideoElement>(null);
   const screenAudioRef = useRef<HTMLAudioElement>(null);
   const screenVolumeRef = useRef(1);
   const previousScreenVolumeRef = useRef(1);
@@ -165,6 +166,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const remoteScreenStreamRef = useRef<MediaStream | null>(null);
   const remoteScreenOwnerRef = useRef<string | null>(null);
   const remoteScreenStreamIdsRef = useRef(new Set<string>());
+  const remoteBroadcastsRef = useRef<RemoteBroadcast[]>([]);
+  const stoppedBroadcastsRef = useRef(new Set<string>());
+  const selectedViewRef = useRef("");
   const remoteTrackStreamsRef = useRef(new Map<string, MediaStream>());
   const pendingRemoteAudioTimersRef = useRef(new Map<string, number>());
   const persistedMediaUrlsRef = useRef(new Set<string>());
@@ -245,10 +249,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const connected = peerStatus === "connected";
   const broadcastActive = screenSharing || cameraSharing || receivingScreen || remoteBroadcasts.length > 0 || Boolean(syncSession);
   const conductingSyncSession = Boolean(syncSession?.conductor);
-  const ownsBroadcast = screenSharing || conductingSyncSession;
-  const watchingBroadcast = receivingScreen || Boolean(syncSession && !syncSession.conductor);
-  const showViewerControls = watchingBroadcast && !ownsBroadcast;
-  const playerControlsAutoHide = showViewerControls;
+  const selectedRemoteBroadcast = remoteBroadcasts.find((item) => item.id === selectedBroadcastId) ?? null;
+  const viewingSyncSession = Boolean(syncSession && selectedBroadcastId === "sync");
+  const viewingRemoteBroadcast = Boolean(selectedRemoteBroadcast);
+  const watchingBroadcast = viewingSyncSession || viewingRemoteBroadcast;
+  const showViewerControls = watchingBroadcast;
+  const playerControlsAutoHide = showViewerControls && !(viewingSyncSession && conductingSyncSession);
   const voiceSuppressionLabel = voiceSuppressionMode === "strong" ? "SUPRESSÃO FORTE" : voiceSuppressionMode === "rnnoise" ? "RNNOISE" : voiceSuppressionMode === "browser" ? "FILTRO NATIVO" : "VOZ";
 
   useEffect(() => {
@@ -283,6 +289,16 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     api<{ stickers: UserSticker[] }>("/api/stickers").then((result) => setStickers(result.stickers)).catch(() => undefined);
   }, []);
 
+  useEffect(() => { remoteBroadcastsRef.current = remoteBroadcasts; }, [remoteBroadcasts]);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      const stale = remoteBroadcastsRef.current.filter((item) => !item.stream.active || item.stream.getVideoTracks().every((track) => track.readyState === "ended"));
+      for (const item of stale) removeRemoteBroadcast(item.id);
+    }, 1800);
+    return () => window.clearInterval(interval);
+  }, []);
+
   useEffect(() => {
     if (!notice) return;
     const timeout = window.setTimeout(() => setNotice(""), 4200);
@@ -302,18 +318,23 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }, [playerControlsAutoHide, syncSession?.id]);
 
   useEffect(() => {
-    const player = videoRef.current;
-    setPictureInPictureSupported(Boolean(document.pictureInPictureEnabled && player && typeof player.requestPictureInPicture === "function"));
+    const syncPlayer = videoRef.current;
+    const streamPlayer = streamVideoRef.current;
+    setPictureInPictureSupported(Boolean(document.pictureInPictureEnabled && ((syncPlayer && typeof syncPlayer.requestPictureInPicture === "function") || (streamPlayer && typeof streamPlayer.requestPictureInPicture === "function"))));
     const updateFullscreen = () => setPlayerFullscreen(Boolean(document.fullscreenElement));
     const enterPictureInPicture = () => setPictureInPicture(true);
     const leavePictureInPicture = () => setPictureInPicture(false);
     document.addEventListener("fullscreenchange", updateFullscreen);
-    player?.addEventListener("enterpictureinpicture", enterPictureInPicture);
-    player?.addEventListener("leavepictureinpicture", leavePictureInPicture);
+    syncPlayer?.addEventListener("enterpictureinpicture", enterPictureInPicture);
+    syncPlayer?.addEventListener("leavepictureinpicture", leavePictureInPicture);
+    streamPlayer?.addEventListener("enterpictureinpicture", enterPictureInPicture);
+    streamPlayer?.addEventListener("leavepictureinpicture", leavePictureInPicture);
     return () => {
       document.removeEventListener("fullscreenchange", updateFullscreen);
-      player?.removeEventListener("enterpictureinpicture", enterPictureInPicture);
-      player?.removeEventListener("leavepictureinpicture", leavePictureInPicture);
+      syncPlayer?.removeEventListener("enterpictureinpicture", enterPictureInPicture);
+      syncPlayer?.removeEventListener("leavepictureinpicture", leavePictureInPicture);
+      streamPlayer?.removeEventListener("enterpictureinpicture", enterPictureInPicture);
+      streamPlayer?.removeEventListener("leavepictureinpicture", leavePictureInPicture);
     };
   }, []);
 
@@ -692,6 +713,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const announcement = mediaAnnouncementsRef.current.get(`${targetSessionId}:${stream.id}`);
       const kind = announcement?.kind ?? "screen";
       const broadcastId = `${targetSessionId}:${stream.id}`;
+      if (stoppedBroadcastsRef.current.has(broadcastId)) return;
       setRemoteBroadcasts((current) => [...current.filter((item) => item.id !== broadcastId), {
         id: broadcastId,
         sessionId: targetSessionId,
@@ -700,33 +722,25 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         kind,
         stream,
       }]);
-      setSelectedBroadcastId((current) => current || broadcastId);
       const pendingAudio = pendingRemoteAudioTimersRef.current.get(streamKey);
       if (pendingAudio !== undefined) window.clearTimeout(pendingAudio);
       pendingRemoteAudioTimersRef.current.delete(streamKey);
       remoteScreenStreamIdsRef.current.add(stream.id);
-      remoteScreenStreamRef.current = stream;
-      remoteScreenOwnerRef.current = targetSessionId;
       const mistakenVoiceAudio = voiceMeshAudiosRef.current.get(targetSessionId);
       if (mistakenVoiceAudio?.srcObject === stream) {
         mistakenVoiceAudio.pause();
         mistakenVoiceAudio.srcObject = null;
         voiceMeshAudiosRef.current.delete(targetSessionId);
       }
-      if (videoRef.current && !screenSharingRef.current) {
-        videoRef.current.srcObject = stream;
-        videoRef.current.muted = true;
-        if (!playbackPaused) void videoRef.current.play();
-      }
-      bindRemoteScreenAudio(stream);
+      const receivedBroadcast = { id: broadcastId, sessionId: targetSessionId, userId: peerInfo?.userId ?? targetSessionId, displayName: announcement?.displayName ?? peerInfo?.displayName ?? "Participante", kind, stream } satisfies RemoteBroadcast;
+      if ((!selectedViewRef.current && !syncSessionRef.current) || selectedViewRef.current === broadcastId) selectBroadcast(receivedBroadcast);
       setReceivingScreen(true);
       event.track.addEventListener("ended", () => {
         stream.removeTrack(event.track);
         if (event.track.kind === "video") {
-          setRemoteBroadcasts((current) => current.filter((item) => item.id !== broadcastId));
-          clearRemoteScreen(stream);
+          removeRemoteBroadcast(broadcastId);
         }
-        else if (remoteScreenStreamRef.current?.id === stream.id) bindRemoteScreenAudio(stream);
+        else if (remoteScreenStreamRef.current?.id === stream.id && selectedViewRef.current === broadcastId) bindRemoteScreenAudio(stream);
         if (stream.getTracks().length === 0) remoteTrackStreamsRef.current.delete(streamKey);
       });
       return;
@@ -737,7 +751,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const timer = window.setTimeout(() => {
       pendingRemoteAudioTimersRef.current.delete(streamKey);
       if (stream.getVideoTracks().length > 0 || remoteScreenStreamIdsRef.current.has(stream.id)) {
-        bindRemoteScreenAudio(stream);
+        if (selectedViewRef.current === `${targetSessionId}:${stream.id}`) bindRemoteScreenAudio(stream);
         return;
       }
       const audio = voiceMeshAudiosRef.current.get(targetSessionId) ?? new Audio();
@@ -764,7 +778,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (currentTracks.length !== tracks.length || currentTracks.some((track, index) => track.id !== tracks[index]?.id))
       audio.srcObject = new MediaStream(tracks);
     audio.volume = screenVolumeRef.current;
-    audio.muted = outputMutedRef.current;
+    audio.muted = outputMutedRef.current || screenVolumeRef.current === 0 || selectedViewRef.current === "sync";
     if (!audio.muted) void audio.play().then(() => setAudioPlaybackBlocked(false)).catch(() => setAudioPlaybackBlocked(true));
   }
 
@@ -776,10 +790,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     // Tela compartilhada e URL sincronizada usam o mesmo <video>. Limpar o
     // srcObject enquanto existe uma sessão por URL reinicia alguns navegadores
     // no 00:00, mesmo que srcObject já seja null.
-    if (videoRef.current && !screenSharingRef.current && !syncSessionRef.current) videoRef.current.srcObject = null;
+    if (streamVideoRef.current && !screenSharingRef.current) streamVideoRef.current.srcObject = null;
     if (screenAudioRef.current) { screenAudioRef.current.pause(); screenAudioRef.current.srcObject = null; }
     setScreenHasAudio(false);
-    setReceivingScreen(false);
     setPlaybackPaused(false);
   }
 
@@ -813,10 +826,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     screenMeshSendersRef.current.delete(sessionId);
     cameraMeshSendersRef.current.delete(sessionId);
     for (const key of mediaAnnouncementsRef.current.keys()) if (key.startsWith(`${sessionId}:`)) mediaAnnouncementsRef.current.delete(key);
-    setRemoteBroadcasts((current) => current.filter((item) => item.sessionId !== sessionId));
+    const removedSelection = selectedViewRef.current.startsWith(`${sessionId}:`);
+    const remainingBroadcasts = remoteBroadcastsRef.current.filter((item) => item.sessionId !== sessionId);
+    remoteBroadcastsRef.current = remainingBroadcasts;
+    setRemoteBroadcasts(remainingBroadcasts);
+    setReceivingScreen(remainingBroadcasts.some((item) => item.kind === "screen"));
     pendingIceRef.current.delete(sessionId);
     setSyncReady((current) => { if (!(sessionId in current)) return current; const next = { ...current }; delete next[sessionId]; return next; });
-    if (remoteScreenOwnerRef.current === sessionId) clearRemoteScreen();
+    if (removedSelection) selectFallbackSource(selectedViewRef.current, remainingBroadcasts);
+    else if (remoteScreenOwnerRef.current === sessionId) clearRemoteScreen();
   }
 
   function closeVoiceMesh() {
@@ -827,7 +845,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     voiceMeshChannelsRef.current.clear();
     voicePeerInfoBySessionRef.current.clear();
     mediaAnnouncementsRef.current.clear();
+    stoppedBroadcastsRef.current.clear();
+    remoteBroadcastsRef.current = [];
     setRemoteBroadcasts([]);
+    setReceivingScreen(false);
+    selectedViewRef.current = "";
     setSelectedBroadcastId("");
     clearRemoteScreen();
     setPeerStatus("offline");
@@ -847,15 +869,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const data = JSON.parse(raw) as WireMessage;
       if (data.type === "screen_state") {
         if (!data.active) {
-          // Todo novo participante abre o canal anunciando `active: false`.
-          // Só o dono da tela atual pode encerrá-la; assim a entrada de outra
-          // pessoa não limpa o elemento usado pela sessão sincronizada.
-          if (shouldAcceptRemoteScreenStop(remoteScreenOwnerRef.current, senderSessionId)) clearRemoteScreen();
+          // Fallback legado para clientes que ainda não enviam media_state: só
+          // remove telas desse remetente, nunca a sessão ou telas de terceiros.
+          for (const [key, announcement] of mediaAnnouncementsRef.current)
+            if (key.startsWith(`${senderSessionId}:`) && announcement.kind === "screen") removeRemoteBroadcast(key);
         }
         else {
-          remoteScreenOwnerRef.current = senderSessionId;
           playUiSound("stream-start");
-          setReceivingScreen(true);
         }
         return;
       }
@@ -867,25 +887,37 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         setSyncSession(nextSession);
         setSyncPlayerPaused(data.paused);
         setSyncUrl(data.mediaUrl);
+        const shouldSelectSync = !selectedViewRef.current || selectedViewRef.current === "sync";
         if (reloadMedia) {
           setSyncReady({});
           lastSyncRef.current = null;
           loadSyncMedia(data.mediaUrl);
           setNotice(`Sessão sincronizada aberta com "${data.mediaTitle}".`);
         }
+        if (shouldSelectSync) selectSyncView();
         receiveSyncState(data.positionSeconds, data.paused);
         return;
       }
       if (data.type === "media_state") {
         const key = `${senderSessionId}:${data.streamId}`;
         if (data.active) {
+          stoppedBroadcastsRef.current.delete(key);
+          let replacesSelected = false;
+          for (const [previousKey, announcement] of mediaAnnouncementsRef.current) {
+            if (previousKey !== key && previousKey.startsWith(`${senderSessionId}:`) && announcement.kind === data.kind) {
+              if (selectedViewRef.current === previousKey) replacesSelected = true;
+              mediaAnnouncementsRef.current.delete(previousKey);
+              stoppedBroadcastsRef.current.add(previousKey);
+            }
+          }
+          if (replacesSelected) { selectedViewRef.current = key; setSelectedBroadcastId(key); }
           mediaAnnouncementsRef.current.set(key, { kind: data.kind, displayName: data.displayName });
-          setRemoteBroadcasts((current) => current.map((item) => item.id === key ? { ...item, kind: data.kind, displayName: data.displayName } : item));
+          setRemoteBroadcasts((current) => current
+            .filter((item) => item.id === key || item.sessionId !== senderSessionId || item.kind !== data.kind)
+            .map((item) => item.id === key ? { ...item, kind: data.kind, displayName: data.displayName } : item));
           if (data.kind === "screen") playUiSound("stream-start");
         } else {
-          mediaAnnouncementsRef.current.delete(key);
-          setRemoteBroadcasts((current) => current.filter((item) => item.id !== key));
-          setSelectedBroadcastId((current) => current === key ? "" : current);
+          removeRemoteBroadcast(key);
         }
         return;
       }
@@ -946,10 +978,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (!muted) void audio.play().catch(() => setAudioPlaybackBlocked(true));
     });
     if (screenAudioRef.current) {
-      screenAudioRef.current.muted = muted;
-      if (!muted && screenAudioRef.current.srcObject) void screenAudioRef.current.play().catch(() => setAudioPlaybackBlocked(true));
+      screenAudioRef.current.muted = muted || selectedViewRef.current === "sync";
+      if (!screenAudioRef.current.muted && screenAudioRef.current.srcObject) void screenAudioRef.current.play().catch(() => setAudioPlaybackBlocked(true));
     }
-    if (syncSessionRef.current && videoRef.current) videoRef.current.muted = muted;
+    if (syncSessionRef.current && videoRef.current) videoRef.current.muted = muted || screenVolumeRef.current === 0 || selectedViewRef.current !== "sync";
     if (!muted) void playRemoteAudio();
   }
 
@@ -961,13 +993,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     localStorage.setItem("concord-screen-volume", String(next));
     if (screenAudioRef.current) {
       screenAudioRef.current.volume = next;
-      if (next > 0 && !outputMutedRef.current && screenAudioRef.current.srcObject)
+      screenAudioRef.current.muted = outputMutedRef.current || selectedViewRef.current === "sync" || next === 0;
+      if (next > 0 && !screenAudioRef.current.muted && screenAudioRef.current.srcObject)
         void screenAudioRef.current.play().then(() => setAudioPlaybackBlocked(false)).catch(() => setAudioPlaybackBlocked(true));
     }
     if (syncSessionRef.current && videoRef.current) {
       videoRef.current.volume = next;
-      videoRef.current.muted = outputMutedRef.current || next === 0;
-      if (next > 0 && !outputMutedRef.current && syncPlaybackExpected() && videoRef.current.paused)
+      videoRef.current.muted = outputMutedRef.current || next === 0 || selectedViewRef.current !== "sync";
+      if (next > 0 && !videoRef.current.muted && syncPlaybackExpected() && videoRef.current.paused)
         void videoRef.current.play().then(() => setAudioPlaybackBlocked(false)).catch(() => setAudioPlaybackBlocked(true));
     }
   }
@@ -982,7 +1015,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     playerControlsTimerRef.current = null;
     if (!playerControlsAutoHide) return;
     playerControlsTimerRef.current = window.setTimeout(() => {
-      const player = videoRef.current?.closest<HTMLElement>(".retro-player");
+      const player = activePlayerElement()?.closest<HTMLElement>(".retro-player");
       if (player?.contains(document.activeElement)) return;
       setPlayerControlsVisible(false);
     }, 2800);
@@ -997,14 +1030,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   async function togglePlayerFullscreen() {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
-      else await videoRef.current?.closest<HTMLElement>(".retro-player")?.requestFullscreen();
+      else await activePlayerElement()?.closest<HTMLElement>(".retro-player")?.requestFullscreen();
     } catch {
       setNotice("O navegador não permitiu abrir o player em tela cheia.");
     }
   }
 
   async function togglePictureInPicture() {
-    const player = videoRef.current;
+    const player = activePlayerElement();
     if (!player || !("pictureInPictureEnabled" in document) || !document.pictureInPictureEnabled || typeof player.requestPictureInPicture !== "function") {
       setNotice("Este navegador não oferece Picture-in-Picture pelo botão do site.");
       return;
@@ -1020,11 +1053,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   async function playRemoteAudio() {
     try {
       const plays = [...voiceMeshAudiosRef.current.values()].filter((audio) => audio.srcObject).map((audio) => audio.play());
-      if (screenAudioRef.current?.srcObject) plays.push(screenAudioRef.current.play());
+      if (screenAudioRef.current?.srcObject && selectedViewRef.current !== "sync") plays.push(screenAudioRef.current.play());
       const syncPlayer = syncSessionRef.current ? videoRef.current : null;
       if (syncPlayer) {
         syncPlayer.volume = screenVolumeRef.current;
-        syncPlayer.muted = outputMutedRef.current || screenVolumeRef.current === 0;
+        syncPlayer.muted = outputMutedRef.current || screenVolumeRef.current === 0 || selectedViewRef.current !== "sync";
         if (!syncPlayer.muted && syncPlaybackExpected() && syncPlayer.paused) plays.push(syncPlayer.play());
       }
       await Promise.all(plays);
@@ -1087,6 +1120,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       setNotice("Permissão do microfone negada ou dispositivo indisponível.");
       return false;
     }
+  }
+
+  function activePlayerElement() {
+    return selectedViewRef.current === "sync" ? videoRef.current : streamVideoRef.current;
   }
 
   function syncPlaybackExpected() {
@@ -1276,7 +1313,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       player.srcObject = null;
       player.src = mediaUrl;
       player.volume = screenVolumeRef.current;
-      player.muted = outputMutedRef.current || screenVolumeRef.current === 0;
+      player.muted = outputMutedRef.current || screenVolumeRef.current === 0 || selectedViewRef.current !== "sync";
       player.load();
     }
     setSyncDuration(0);
@@ -1291,6 +1328,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const session: SyncSession = { id: crypto.randomUUID(), conductor: true, mediaUrl: chosen.url, mediaTitle: chosen.title };
     syncSessionRef.current = session;
     setSyncSession(session);
+    selectSyncView();
     setSyncReady({});
     const player = videoRef.current;
     broadcastWire({
@@ -1320,6 +1358,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (player) { player.pause(); player.removeAttribute("src"); player.playbackRate = 1; player.load(); }
     syncMediaRef.current = null;
     setSyncMedia(null);
+    if (selectedViewRef.current === "sync") selectFallbackSource("sync");
   }
 
   // Só o condutor emite; os demais apenas corrigem contra o que recebem.
@@ -1445,7 +1484,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const reference = lastSyncRef.current;
     if (!player || !session || session.conductor || !reference) return;
     player.volume = screenVolumeRef.current;
-    player.muted = outputMutedRef.current || screenVolumeRef.current === 0;
+    player.muted = outputMutedRef.current || screenVolumeRef.current === 0 || selectedViewRef.current !== "sync";
     if (reference.paused || !player.paused) {
       setAudioPlaybackBlocked(false);
       return;
@@ -1588,11 +1627,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
       startScreenTuning();
 
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        videoRef.current.muted = true;
-        await videoRef.current.play();
-      }
+      if (!selectedViewRef.current) selectLocalBroadcast(stream, "local-screen");
       setPlaybackPaused(false);
       playUiSound("stream-start");
       setShareModal(false);
@@ -1635,12 +1670,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     broadcastWire({ type: "screen_state", active: false });
     if (streamId) broadcastWire({ type: "media_state", kind: "screen", active: false, streamId, displayName: user.displayName });
     if (renegotiate) await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
-    if (videoRef.current) {
-      videoRef.current.srcObject = remoteScreenStreamRef.current;
-      videoRef.current.muted = true;
-      if (remoteScreenStreamRef.current) void videoRef.current.play();
-    }
-    setScreenHasAudio((remoteScreenStreamRef.current?.getAudioTracks().length ?? 0) > 0);
+    if (selectedViewRef.current === "local-screen") selectFallbackSource("local-screen");
     if (!syncSessionRef.current) setPlaybackPaused(false);
   }
 
@@ -1651,6 +1681,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } }, audio: false });
       cameraStreamRef.current = stream;
       setCameraSharing(true);
+      if (!selectedViewRef.current) selectLocalBroadcast(stream, "local-camera");
       broadcastWire({ type: "media_state", kind: "camera", active: true, streamId: stream.id, displayName: user.displayName });
       for (const [sessionId, peer] of voiceMeshPeersRef.current) {
         const track = stream.getVideoTracks()[0];
@@ -1670,25 +1701,83 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     cameraStreamRef.current = null;
     stream.getTracks().forEach((track) => track.stop());
     setCameraSharing(false);
+    if (selectedViewRef.current === "local-camera") selectFallbackSource("local-camera");
     broadcastWire({ type: "media_state", kind: "camera", active: false, streamId: stream.id, displayName: user.displayName });
     if (renegotiate) await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
   }
 
+  function selectSyncView() {
+    if (!syncSessionRef.current) return;
+    selectedViewRef.current = "sync";
+    setSelectedBroadcastId("sync");
+    remoteScreenStreamRef.current = null;
+    remoteScreenOwnerRef.current = null;
+    if (screenAudioRef.current) { screenAudioRef.current.muted = true; screenAudioRef.current.pause(); }
+    const player = videoRef.current;
+    if (player) {
+      player.volume = screenVolumeRef.current;
+      player.muted = outputMutedRef.current || screenVolumeRef.current === 0;
+      applyPendingSyncState();
+      if (!player.muted && syncPlaybackExpected() && player.paused) void player.play().catch(() => setAudioPlaybackBlocked(true));
+    }
+  }
+
+  function selectLocalBroadcast(stream: MediaStream, sourceId: "local-screen" | "local-camera") {
+    selectedViewRef.current = sourceId;
+    setSelectedBroadcastId(sourceId);
+    remoteScreenStreamRef.current = null;
+    remoteScreenOwnerRef.current = null;
+    if (streamVideoRef.current) {
+      streamVideoRef.current.srcObject = stream;
+      streamVideoRef.current.muted = true;
+      void streamVideoRef.current.play().catch(() => undefined);
+    }
+    if (screenAudioRef.current) { screenAudioRef.current.pause(); screenAudioRef.current.srcObject = null; }
+    setScreenHasAudio(stream.getAudioTracks().length > 0);
+  }
+
   function selectBroadcast(item: RemoteBroadcast) {
+    selectedViewRef.current = item.id;
     setSelectedBroadcastId(item.id);
     remoteScreenStreamRef.current = item.stream;
     remoteScreenOwnerRef.current = item.sessionId;
-    if (videoRef.current) {
-      videoRef.current.srcObject = item.stream;
-      videoRef.current.muted = true;
-      void videoRef.current.play().catch(() => undefined);
+    if (streamVideoRef.current) {
+      streamVideoRef.current.srcObject = item.stream;
+      streamVideoRef.current.muted = true;
+      void streamVideoRef.current.play().catch(() => undefined);
     }
     bindRemoteScreenAudio(item.stream);
   }
 
+  function removeRemoteBroadcast(broadcastId: string) {
+    stoppedBroadcastsRef.current.add(broadcastId);
+    mediaAnnouncementsRef.current.delete(broadcastId);
+    remoteTrackStreamsRef.current.delete(broadcastId);
+    const remaining = remoteBroadcastsRef.current.filter((item) => item.id !== broadcastId);
+    remoteBroadcastsRef.current = remaining;
+    setRemoteBroadcasts(remaining);
+    setReceivingScreen(remaining.some((item) => item.kind === "screen"));
+    if (selectedViewRef.current === broadcastId) selectFallbackSource(broadcastId, remaining);
+  }
+
+  function selectFallbackSource(removedId = "", candidates = remoteBroadcastsRef.current.filter((item) => item.id !== removedId)) {
+    if (syncSessionRef.current) { selectSyncView(); return; }
+    if (screenStreamRef.current) { selectLocalBroadcast(screenStreamRef.current, "local-screen"); return; }
+    if (cameraStreamRef.current) { selectLocalBroadcast(cameraStreamRef.current, "local-camera"); return; }
+    const next = candidates[0];
+    if (next) { selectBroadcast(next); return; }
+    selectedViewRef.current = "";
+    setSelectedBroadcastId("");
+    remoteScreenStreamRef.current = null;
+    remoteScreenOwnerRef.current = null;
+    if (streamVideoRef.current) streamVideoRef.current.srcObject = null;
+    if (screenAudioRef.current) { screenAudioRef.current.pause(); screenAudioRef.current.srcObject = null; }
+    setScreenHasAudio(false);
+  }
+
   async function applyPlaybackState(paused: boolean, broadcast = true) {
     screenStreamRef.current?.getTracks().forEach((track) => { track.enabled = !paused; });
-    const player = videoRef.current;
+    const player = streamVideoRef.current;
     if (paused) player?.pause();
     else if (player?.srcObject) {
       try { await player.play(); }
@@ -1846,21 +1935,21 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           {playbackPaused ? <button disabled={!activeVoiceChannelId} onClick={() => void applyPlaybackState(false)}>Retomar vídeo</button> : <button disabled={!connected || (!screenSharing && !receivingScreen)} onClick={requestVote}>Votar pausa</button>}
         </div>
       </header>
-      <audio ref={screenAudioRef} autoPlay muted={outputMuted} aria-label="Áudio remoto da transmissão"><track kind="captions" label="Sem legendas disponíveis" /></audio>
+      <audio ref={screenAudioRef} autoPlay muted={outputMuted || selectedBroadcastId === "sync" || screenVolume === 0} aria-label="Áudio remoto da transmissão"><track kind="captions" label="Sem legendas disponíveis" /></audio>
       <section className={`chat-first-content${broadcastActive ? " has-broadcast" : ""}`} id="top">
         <section className="broadcast-panel" hidden={!broadcastActive}>
           <div className="window-title">
-            <span>{syncSession ? `Sessão sincronizada de ${channel.name}` : `Transmissão de ${channel.name}`}</span>
-            <div className="broadcast-title-actions"><button type="button" aria-expanded={chatOpenDuringBroadcast} onClick={() => setChatOpenDuringBroadcast((open) => !open)}>{chatOpenDuringBroadcast ? "Ocultar chat" : "Abrir chat"}</button><span>{syncSession ? (syncSession.conductor ? "◆ CONDUZINDO" : "◆ SINCRONIZADO") : "● AO VIVO — P2P"}</span></div>
+            <span>{viewingSyncSession ? `Sessão sincronizada de ${channel.name}` : selectedRemoteBroadcast ? `${selectedRemoteBroadcast.displayName} — ${selectedRemoteBroadcast.kind === "screen" ? "tela" : "webcam"}` : `Transmissões de ${channel.name}`}</span>
+            <div className="broadcast-title-actions"><button type="button" aria-expanded={chatOpenDuringBroadcast} onClick={() => setChatOpenDuringBroadcast((open) => !open)}>{chatOpenDuringBroadcast ? "Ocultar chat" : "Abrir chat"}</button><span>{viewingSyncSession ? (syncSession?.conductor ? "◆ CONDUZINDO" : "◆ SINCRONIZADO") : selectedBroadcastId ? "● AO VIVO — P2P" : "ESCOLHA UMA FONTE"}</span></div>
           </div>
           <div className="retro-player" onPointerMove={revealPlayerControls} onPointerDown={revealPlayerControls} onFocusCapture={revealPlayerControls} onBlurCapture={revealPlayerControls}>
             <video
               ref={videoRef}
-              autoPlay={!syncSession}
+              autoPlay={false}
               playsInline
-              muted={syncSession ? (outputMuted || screenVolume === 0) : true}
+              muted={outputMuted || screenVolume === 0 || !viewingSyncSession}
               controls={false}
-              className="retro-video active"
+              className={`retro-video${viewingSyncSession ? " active" : ""}`}
               onClick={unlockFollowerPlayback}
               onPlay={handleSyncPlay}
               onPause={handleSyncPause}
@@ -1873,10 +1962,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               {/* O conteúdo é tela compartilhada ou mídia remota, então não há legenda para embutir. */}
               <track kind="captions" label="Sem legendas disponíveis" />
             </video>
-            {syncSession && !syncMedia && <div className="ascii-empty"><span className="old-camera">▶</span><h1>Player indisponível</h1><p>Não foi possível carregar <b>{syncSession.mediaTitle}</b>.</p><button className="account-primary" onClick={() => { setSyncUrl(syncSession.mediaUrl); setSyncModal(true); }}>Tentar novamente</button></div>}
+            <video ref={streamVideoRef} autoPlay playsInline muted controls={false} className={`retro-video${selectedBroadcastId && selectedBroadcastId !== "sync" ? " active" : ""}`}><track kind="captions" label="Sem legendas disponíveis" /></video>
+            {viewingSyncSession && syncSession && !syncMedia && <div className="ascii-empty"><span className="old-camera">▶</span><h1>Player indisponível</h1><p>Não foi possível carregar <b>{syncSession.mediaTitle}</b>.</p><button className="account-primary" onClick={() => { setSyncUrl(syncSession.mediaUrl); setSyncModal(true); }}>Tentar novamente</button></div>}
+            {!selectedBroadcastId && <div className="ascii-empty"><span className="old-camera">▶</span><h1>Escolha o que assistir</h1><p>A sessão e as transmissões continuam disponíveis abaixo.</p></div>}
             {broadcastActive && <img className="player-watermark" src="/concord-mark.png" alt="" aria-hidden="true" />}
-            {broadcastActive && (conductingSyncSession || showViewerControls) && <div className={`player-controlbar${playerControlsAutoHide ? ` auto-hide${playerControlsVisible ? " is-visible" : " is-hidden"}` : ""}`}>
-              {syncSession?.conductor && <div className="sync-conductor-controls">
+            {broadcastActive && ((viewingSyncSession && conductingSyncSession) || showViewerControls) && <div className={`player-controlbar${playerControlsAutoHide ? ` auto-hide${playerControlsVisible ? " is-visible" : " is-hidden"}` : ""}`}>
+              {viewingSyncSession && syncSession?.conductor && <div className="sync-conductor-controls">
                 <button type="button" onClick={() => void toggleConductorPlayback()} aria-label={syncPlayerPaused ? "Reproduzir para todos" : "Pausar para todos"} title={syncPlayerPaused ? "Reproduzir para todos" : "Pausar para todos"}><FontAwesomeIcon icon={syncPlayerPaused ? faPlay : faPause} fixedWidth /></button>
                 <input type="range" min="0" max={Math.max(0, syncDuration)} step="0.1" value={Math.min(syncPosition, Math.max(0, syncDuration))} disabled={!syncDuration} onChange={(event) => seekConductor(Number(event.target.value))} aria-label="Posição sincronizada do filme" />
                 <time>{formatPosition(syncPosition)}</time>
@@ -1891,9 +1982,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             </div>}
           </div>
           <div className="stream-statusbar">
-            <div className="stream-spec">{syncSession ? <>URL direta • mídia não passa pelo Concord{syncSession.conductor && ` • ${Object.keys(syncReady).length} conectado(s)`}</> : <>Full HD • 30 fps • {shareProfile === "game" ? "Jogo/fluidez" : "Máxima nitidez"} • áudio {screenHasAudio ? "ligado" : "indisponível/desligado"}</>}</div>
+            <div className="stream-spec">{viewingSyncSession && syncSession ? <>URL direta • mídia não passa pelo Concord{syncSession.conductor && ` • ${Object.keys(syncReady).length} conectado(s)`}</> : <>Fonte escolhida localmente • Full HD até 30 fps • áudio {screenHasAudio ? "ligado" : "indisponível/desligado"}</>}</div>
           </div>
-          {!syncSession && <div className="broadcast-grid" aria-label="Transmissões disponíveis">{screenStreamRef.current && <MediaTile stream={screenStreamRef.current} label={`${user.displayName} — tela`} kind="screen" selected={screenSharing} onSelect={() => { if (videoRef.current && screenStreamRef.current) { videoRef.current.srcObject = screenStreamRef.current; videoRef.current.muted = true; void videoRef.current.play(); } }} />}{cameraStreamRef.current && <MediaTile stream={cameraStreamRef.current} label={`${user.displayName} — webcam`} kind="camera" selected={cameraSharing && !screenSharing} onSelect={() => { if (videoRef.current && cameraStreamRef.current) { videoRef.current.srcObject = cameraStreamRef.current; videoRef.current.muted = true; void videoRef.current.play(); } }} />}{remoteBroadcasts.map((item) => <MediaTile key={item.id} stream={item.stream} label={`${item.displayName} — ${item.kind === "screen" ? "tela" : "webcam"}`} kind={item.kind} selected={selectedBroadcastId === item.id} onSelect={() => selectBroadcast(item)} />)}</div>}
+          <div className="broadcast-grid" aria-label="Fontes disponíveis">{syncSession && <SourceTile label={`Sessão — ${syncSession.mediaTitle}`} selected={viewingSyncSession} onSelect={selectSyncView} />}{screenStreamRef.current && <MediaTile stream={screenStreamRef.current} label={`${user.displayName} — tela`} kind="screen" selected={selectedBroadcastId === "local-screen"} onSelect={() => { if (screenStreamRef.current) selectLocalBroadcast(screenStreamRef.current, "local-screen"); }} />}{cameraStreamRef.current && <MediaTile stream={cameraStreamRef.current} label={`${user.displayName} — webcam`} kind="camera" selected={selectedBroadcastId === "local-camera"} onSelect={() => { if (cameraStreamRef.current) selectLocalBroadcast(cameraStreamRef.current, "local-camera"); }} />}{remoteBroadcasts.map((item) => <MediaTile key={item.id} stream={item.stream} label={`${item.displayName} — ${item.kind === "screen" ? "tela" : "webcam"}`} kind={item.kind} selected={selectedBroadcastId === item.id} onSelect={() => selectBroadcast(item)} />)}</div>
         </section>
         <section className="chat-terminal primary-chat" hidden={broadcastActive && !chatOpenDuringBroadcast}>
           <div className="window-title"><span>{channel.kind === "text" ? "#" : "◖"} {channel.name}</span><span>{activeVoiceChannelId ? (micMuted ? "VOZ — MUDO" : `P2P — ${peerStatus.toUpperCase()} • ${voiceSuppressionLabel}`) : "CHAT"}</span></div>
@@ -1945,4 +2036,8 @@ function MediaTile({ stream, label, kind, selected, onSelect }: { stream: MediaS
     return () => { if (preview.srcObject === stream) preview.srcObject = null; };
   }, [stream]);
   return <button type="button" className={`broadcast-tile${selected ? " selected" : ""}`} onClick={onSelect}><video ref={previewRef} autoPlay playsInline muted /><span>{kind === "screen" ? <FontAwesomeIcon icon={faDisplay} /> : <FontAwesomeIcon icon={faVideo} />} {label}</span></button>;
+}
+
+function SourceTile({ label, selected, onSelect }: { label: string; selected: boolean; onSelect(): void }) {
+  return <button type="button" className={`broadcast-tile sync-source${selected ? " selected" : ""}`} onClick={onSelect}><span className="sync-source-symbol"><FontAwesomeIcon icon={faPlay} /></span><span>◆ {label}</span></button>;
 }

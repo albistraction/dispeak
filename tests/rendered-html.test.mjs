@@ -217,8 +217,11 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.doesNotMatch(room, /showLocalMediaControls/);
   assert.match(room, /displayAudioConstraints\(supportedAudioConstraints\)/);
   assert.match(room, /windowAudio: shareAudio \? "system" : "exclude"/);
-  assert.match(room, /shouldAcceptRemoteScreenStop\(remoteScreenOwnerRef\.current, senderSessionId\)/);
-  assert.match(room, /!screenSharingRef\.current && !syncSessionRef\.current/);
+  assert.match(room, /stoppedBroadcastsRef\.current\.add\(broadcastId\)/);
+  assert.match(room, /item\.stream\.active \|\| item\.stream\.getVideoTracks\(\)\.every/);
+  assert.match(room, /previousKey\.startsWith\(`\$\{senderSessionId\}:`\)/);
+  assert.match(room, /removeRemoteBroadcast\(key\)/);
+  assert.match(room, /!selectedViewRef\.current && !syncSessionRef\.current/);
   assert.match(room, /presence_update", level, muted, outputMuted/);
   assert.match(workspace, /voice-presence-ring/);
   assert.match(workspace, /deafened-indicator/);
@@ -305,25 +308,52 @@ test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async 
   assert.match(room, /onLoadedMetadata=\{handleSyncMetadata\}/);
   assert.match(room, /function handleSyncMetadata\(\)[\s\S]*applyPendingSyncState\(\)/);
 
-  // seguidores não recebem controles nativos de pausa; os controles locais não
-  // trafegam pelo protocolo e continuam disponíveis também na tela compartilhada
+  // ninguém recebe controles nativos: o condutor controla a linha do tempo e
+  // cada usuário controla localmente volume, PiP e tela cheia
   assert.match(room, /controls=\{false\}/);
   assert.match(room, /local-media-controls/);
   assert.match(room, /toggleMediaAudio/);
   assert.match(room, /togglePlayerFullscreen/);
   assert.match(room, /togglePictureInPicture/);
-  assert.match(room, /const watchingBroadcast = receivingScreen \|\| Boolean\(syncSession && !syncSession\.conductor\)/);
-  assert.match(room, /const ownsBroadcast = screenSharing \|\| conductingSyncSession/);
-  assert.match(room, /const showViewerControls = watchingBroadcast && !ownsBroadcast/);
-  assert.match(room, /const playerControlsAutoHide = showViewerControls/);
+  assert.match(room, /const viewingSyncSession = Boolean\(syncSession && selectedBroadcastId === "sync"\)/);
+  assert.match(room, /const viewingRemoteBroadcast = Boolean\(selectedRemoteBroadcast\)/);
+  assert.match(room, /const showViewerControls = watchingBroadcast;/);
+  assert.match(room, /const playerControlsAutoHide = showViewerControls && !\(viewingSyncSession && conductingSyncSession\)/);
   assert.match(room, /playerControlsTimerRef[\s\S]*setPlayerControlsVisible\(false\)/);
   assert.match(room, /onPointerMove=\{revealPlayerControls\}/);
   assert.match(room, /auto-hide[\s\S]*is-hidden/);
   assert.match(css, /\.player-controlbar\.auto-hide\.is-hidden[^}]*opacity:0[^}]*pointer-events:none/);
   assert.match(room, /else if \(lastSyncRef\.current && !lastSyncRef\.current\.paused\)/);
 
+  // URL sincronizada e WebRTC vivem em players distintos. Assim uma nova
+  // transmissão não desmonta nem reinicia o filme que já estava em andamento.
+  assert.match(room, /const streamVideoRef = useRef<HTMLVideoElement>\(null\)/);
+  assert.match(room, /ref=\{videoRef\}[\s\S]*ref=\{streamVideoRef\}/);
+  assert.doesNotMatch(room, /videoRef\.current\.srcObject = (?:stream|item\.stream)/);
+  assert.match(room, /function selectSyncView\(\)/);
+  assert.match(room, /function selectBroadcast\(item: RemoteBroadcast\)/);
+  assert.match(room, /<SourceTile label=\{`Sessão — \$\{syncSession\.mediaTitle\}`\}/);
+
   // o heartbeat precisa parar ao encerrar e no desmonte
   assert.ok((room.match(/stopSyncHeartbeat\(\)/g) ?? []).length >= 3, "stopSyncHeartbeat faltando em algum caminho");
+});
+
+test("mantém as fontes independentes, elimina transmissões fantasmas e organiza as ferramentas do chat", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+
+  assert.match(room, /const stoppedBroadcastsRef = useRef\(new Set<string>\(\)\)/);
+  assert.match(room, /function removeRemoteBroadcast\(broadcastId: string\)/);
+  assert.match(room, /function selectFallbackSource\(/);
+  assert.match(room, /event\.track\.addEventListener\("ended"/);
+  assert.match(room, /event\.track\.kind === "video"\) \{\s*removeRemoteBroadcast\(broadcastId\)/);
+  assert.match(room, /remoteBroadcasts\.map\(\(item\) => <MediaTile key=\{item\.id\}/);
+  assert.match(room, /if \(\(!selectedViewRef\.current && !syncSessionRef\.current\) \|\| selectedViewRef\.current === broadcastId\) selectBroadcast/);
+  assert.match(room, /audio\.muted = outputMutedRef\.current \|\| screenVolumeRef\.current === 0 \|\| selectedViewRef\.current === "sync"/);
+
+  assert.match(css, /\.chat-tools \{ padding:10px!important; gap:10px!important;/);
+  assert.match(css, /\.chat-tools>\.emoji-strip \{ padding:6px; border:1px solid/);
+  assert.match(css, /\.chat-tools>\.sticker-create \{ padding-top:10px; align-items:end; border-top:1px dotted/);
 });
 
 test("oferece múltiplas telas, webcam, conversas privadas e mídia no chat", async () => {
