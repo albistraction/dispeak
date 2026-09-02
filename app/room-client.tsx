@@ -15,6 +15,7 @@ import type { User, VoiceMember } from "./workspace-client";
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
 type ChatMessage = { id: string; channelId?: string; conversationId?: string; userId: string; displayName: string; body: string; createdAt: string; mediaUrl?: string | null; mediaKind?: "image" | "gif" | "sticker" | null };
 type UserSticker = { id: string; userId: string; name: string; url: string; createdAt: string };
+type TenorGif = { id: string; url: string; previewUrl: string; description: string };
 type ChatMediaTab = "gifs" | "stickers" | "emoji";
 const CHAT_EMOJIS = ["😀","😂","❤️","👍","🎉","👀","🔥","🤝","😅","🤔","🥹","😍","😎","😭","😡","👏","🙏","💀","🤡","🤯","😴","🫡","💚","✨","🚀","🎮","🍿","🎬","📺","🔒"];
 const MEDIA_CDN_URL = (process.env.NEXT_PUBLIC_MEDIA_CDN_URL ?? "").replace(/\/$/, "");
@@ -230,6 +231,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [chatMediaTab, setChatMediaTab] = useState<ChatMediaTab>("stickers");
   const [mediaSearch, setMediaSearch] = useState("");
   const [stickerComposerOpen, setStickerComposerOpen] = useState(false);
+  const [gifQuery, setGifQuery] = useState("");
+  const [gifResults, setGifResults] = useState<TenorGif[]>([]);
+  const [gifNext, setGifNext] = useState("");
+  const [gifLoading, setGifLoading] = useState(false);
+  const [gifError, setGifError] = useState("");
   const [mediaUrl, setMediaUrl] = useState("");
   const [stickers, setStickers] = useState<UserSticker[]>([]);
   const [stickerName, setStickerName] = useState("");
@@ -293,6 +299,27 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   useEffect(() => {
     api<{ stickers: UserSticker[] }>("/api/stickers").then((result) => setStickers(result.stickers)).catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    if (!chatToolsOpen || chatMediaTab !== "gifs") return;
+    const query = gifQuery.trim();
+    if (query.length < 2) { setGifResults([]); setGifNext(""); setGifError(""); return; }
+    const controller = new AbortController();
+    const timeout = window.setTimeout(async () => {
+      setGifLoading(true);
+      setGifError("");
+      try {
+        const result = await api<{ results: TenorGif[]; next?: string }>(`/api/gifs/search?q=${encodeURIComponent(query)}`, { signal: controller.signal });
+        setGifResults(result.results);
+        setGifNext(result.next ?? "");
+      } catch (caught) {
+        if (!(caught instanceof DOMException && caught.name === "AbortError")) setGifError(caught instanceof Error ? caught.message : "Não foi possível buscar GIFs.");
+      } finally {
+        if (!controller.signal.aborted) setGifLoading(false);
+      }
+    }, 350);
+    return () => { window.clearTimeout(timeout); controller.abort(); };
+  }, [chatMediaTab, chatToolsOpen, gifQuery]);
 
   useEffect(() => { remoteBroadcastsRef.current = remoteBroadcasts; }, [remoteBroadcasts]);
 
@@ -1924,6 +1951,33 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     } catch { setNotice("Não foi possível enviar a figurinha."); }
   }
 
+  async function sendTenorGif(gif: TenorGif) {
+    if (mediaUploading) return;
+    setMediaUploading(true);
+    try {
+      const persistedUrl = await persistMediaUrl(gif.url);
+      const result = await api<{ message: ChatMessage }>(messageEndpoint, { method: "POST", body: JSON.stringify({ body: "", mediaUrl: persistedUrl, mediaKind: "gif" }) });
+      setMessages((current) => [...current.filter((item) => item.id !== result.message.id), result.message]);
+      setChatToolsOpen(false);
+    } catch (caught) {
+      setNotice(caught instanceof Error ? caught.message : "Não foi possível enviar o GIF.");
+    } finally { setMediaUploading(false); }
+  }
+
+  async function loadMoreGifs() {
+    const query = gifQuery.trim();
+    if (query.length < 2 || !gifNext || gifLoading) return;
+    setGifLoading(true);
+    setGifError("");
+    try {
+      const result = await api<{ results: TenorGif[]; next?: string }>(`/api/gifs/search?q=${encodeURIComponent(query)}&pos=${encodeURIComponent(gifNext)}`);
+      setGifResults((current) => [...current, ...result.results.filter((item) => !current.some((existing) => existing.id === item.id))]);
+      setGifNext(result.next ?? "");
+    } catch (caught) {
+      setGifError(caught instanceof Error ? caught.message : "Não foi possível carregar mais GIFs.");
+    } finally { setGifLoading(false); }
+  }
+
   async function addSticker() {
     try {
       const persistedUrl = await persistMediaUrl(stickerUrl.trim());
@@ -2050,11 +2104,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 </div>
               </div>}
               {chatMediaTab === "gifs" && <div className="gif-picker-pane">
-                <b>Enviar GIF ou imagem</b>
-                <label className="file-upload">Escolher um arquivo<input type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "message"); event.currentTarget.value = ""; }} /></label>
-                <span className="picker-separator">ou</span>
-                <label>Colar URL HTTPS<input value={mediaUrl} onChange={(event) => setMediaUrl(event.target.value)} placeholder="https://…/imagem.gif" inputMode="url" /></label>
-                <small>O anexo será enviado junto com a próxima mensagem.</small>
+                <label className="tenor-search"><span>⌕</span><input value={gifQuery} onChange={(event) => setGifQuery(event.target.value)} placeholder="Buscar no Tenor" autoFocus /></label>
+                {gifQuery.trim().length < 2 && <div className="gif-picker-empty"><b>Encontre um GIF</b><span>Digite pelo menos dois caracteres para pesquisar.</span></div>}
+                {gifLoading && gifResults.length === 0 && <div className="gif-picker-empty"><b>Buscando…</b><span>Consultando o Tenor.</span></div>}
+                {gifError && <div className="gif-picker-error">{gifError}</div>}
+                {gifResults.length > 0 && <div className="tenor-results">{gifResults.map((gif) => <button type="button" key={gif.id} title={gif.description} disabled={mediaUploading} onClick={() => void sendTenorGif(gif)}><img src={gif.previewUrl} alt={gif.description} loading="lazy" /></button>)}</div>}
+                {gifResults.length > 0 && <footer><small>Powered by Tenor</small>{gifNext && <button type="button" disabled={gifLoading} onClick={() => void loadMoreGifs()}>{gifLoading ? "Carregando…" : "Mais GIFs"}</button>}</footer>}
               </div>}
               {mediaUploading && <small className="upload-state">Enviando e persistindo no R2…</small>}
             </div>}

@@ -33,6 +33,7 @@ services:
       CLOUDFLARE_R2_SECRET_ACCESS_KEY: "${CLOUDFLARE_R2_SECRET_ACCESS_KEY:-}"
       CLOUDFLARE_R2_BUCKET: "${CLOUDFLARE_R2_BUCKET:-concord-media}"
       CLOUDFLARE_R2_PUBLIC_URL: "${CLOUDFLARE_R2_PUBLIC_URL:-}"
+      TENOR_API_KEY: "${TENOR_API_KEY:-}"
     depends_on:
       postgres:
         condition: service_healthy

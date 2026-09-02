@@ -356,7 +356,7 @@ test("mantém as fontes independentes, elimina transmissões fantasmas e organiz
   assert.match(room, /chatMediaTab === "emoji"/);
   assert.match(room, /Buscar figurinha/);
   assert.match(room, /\+ Criar figurinha/);
-  assert.match(css, /\.retro-chat-form>\.chat-tools \{ width:min\(470px,calc\(100% - 20px\)\)/);
+  assert.match(css, /\.retro-chat-form>\.chat-tools \{ width:auto; max-width:470px/);
   assert.match(css, /\.media-picker-tabs \{/);
   assert.match(css, /\.sticker-picker-grid \{ flex:1; grid-template-columns:repeat\(5/);
 });
@@ -431,6 +431,7 @@ test("persiste imagens, GIFs e figurinhas no Cloudflare R2 sem expor segredos", 
   const apiClient = await readFile(new URL("app/api-client.ts", root), "utf8");
   const program = await readFile(new URL("backend/Program.cs", root), "utf8");
   const storage = await readFile(new URL("backend/CloudflareR2Service.cs", root), "utf8");
+  const tenor = await readFile(new URL("backend/TenorGifService.cs", root), "utf8");
   const frontendEnv = await readFile(new URL(".env.example", root), "utf8");
   const backendEnv = await readFile(new URL("backend/.env.example", root), "utf8");
 
@@ -441,9 +442,16 @@ test("persiste imagens, GIFs e figurinhas no Cloudflare R2 sem expor segredos", 
   assert.match(room, /persistMediaUrl\(attachment\)/);
   assert.match(room, /persistMediaUrl\(stickerUrl\.trim\(\)\)/);
   assert.match(room, /persistMediaUrl\(sticker\.url\)/);
-  assert.match(room, /Enviar GIF ou imagem/);
+  assert.match(room, /Buscar no Tenor/);
   assert.match(room, /NEXT_PUBLIC_MEDIA_CDN_URL/);
   assert.match(room, /resolveDisplayedMediaUrl\(url, MEDIA_CDN_URL, API_URL\)/);
+  assert.match(room, /\/api\/gifs\/search\?q=/);
+  assert.match(room, /Powered by Tenor/);
+  assert.match(program, /api\/gifs\/search/);
+  assert.match(program, /RequireRateLimiting\("media-search"\)/);
+  assert.match(tenor, /tenor\.googleapis\.com|v2\/search/);
+  assert.match(tenor, /contentfilter=medium/);
+  assert.match(tenor, /media_filter=gif,mediumgif,tinygif/);
   assert.match(apiClient, /body instanceof FormData/);
 
   assert.match(storage, /MaxBytes = 8 \* 1024 \* 1024/);
