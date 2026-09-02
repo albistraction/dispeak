@@ -9,15 +9,16 @@ import { SYNC_HEARTBEAT_MS, correctionFor, expectedPosition, formatPosition, nor
 import { playUiSound, primeUiSounds } from "./ui-sounds";
 import { displayAudioConstraints, ownCallAudioIsolationConfirmed, shouldAcceptRemoteScreenStop } from "./screen-capture";
 import { STRONG_GATE_THRESHOLD_DB, usesNativeNoiseSuppression, usesRnnoise, type VoiceSettings } from "./voice-settings";
-import type { User } from "./workspace-client";
+import type { User, VoiceMember } from "./workspace-client";
 
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
 type ChatMessage = { id: string; channelId: string; userId: string; displayName: string; body: string; createdAt: string };
-type PeerInfo = { sessionId: string; userId: string; displayName: string };
+type PeerInfo = { sessionId: string; userId: string; displayName: string; level?: number; muted?: boolean; outputMuted?: boolean; joinedAt?: string; lastSeen?: string };
 type SignalMessage =
   | { type: "signal_ready"; sessionId: string; peers: PeerInfo[] }
-  | { type: "peer_joined"; sessionId: string; userId: string; displayName: string }
-  | { type: "peer_left"; sessionId: string }
+  | ({ type: "peer_joined" } & PeerInfo)
+  | { type: "peer_left"; sessionId: string; userId: string }
+  | ({ type: "presence_state" } & PeerInfo)
   | { type: "offer" | "answer"; senderSessionId: string; description: RTCSessionDescriptionInit }
   | { type: "ice_candidate"; senderSessionId: string; candidate: RTCIceCandidateInit };
 
@@ -78,6 +79,8 @@ type RoomClientProps = {
   channel: Channel;
   activeVoiceChannelId: string;
   voiceSettings: VoiceSettings;
+  onVoicePresenceUpsert(member: VoiceMember): void;
+  onVoicePresenceRemove(userId: string): void;
   onLocalVoiceActivity(level: number, muted: boolean): void;
   onVoiceChannelUnavailable(): void;
 };
@@ -140,7 +143,7 @@ function safeTurnServers(value: unknown): RTCIceServer[] {
 }
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, serverName, channel, activeVoiceChannelId, voiceSettings, onLocalVoiceActivity, onVoiceChannelUnavailable },
+  { user, serverName, channel, activeVoiceChannelId, voiceSettings, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onVoiceChannelUnavailable },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -162,6 +165,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const voiceMeshChannelsRef = useRef(new Map<string, RTCDataChannel>());
   const voiceMeshAudiosRef = useRef(new Map<string, HTMLAudioElement>());
   const voiceMeshMicSendersRef = useRef(new Map<string, RTCRtpSender>());
+  const voicePeerInfoBySessionRef = useRef(new Map<string, PeerInfo>());
   const screenMeshSendersRef = useRef(new Map<string, ScreenSenders>());
   const pendingIceRef = useRef(new Map<string, RTCIceCandidateInit[]>());
   const iceRestartTimersRef = useRef(new Map<string, number>());
@@ -361,7 +365,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         signalSocketRef.current = nextSocket;
         setPeerStatus("connecting");
 
-        nextSocket.onopen = () => { reconnectAttempt = 0; };
+        nextSocket.onopen = () => {
+          reconnectAttempt = 0;
+          nextSocket.send(JSON.stringify({ type: "presence_update", level: 0, muted: micMutedRef.current, outputMuted: outputMutedRef.current }));
+        };
         nextSocket.onmessage = (event) => {
           try { void handleSignalMessage(JSON.parse(String(event.data)) as SignalMessage); }
           catch { setNotice("A chamada recebeu uma mensagem de sinalização inválida."); }
@@ -430,19 +437,49 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     return true;
   }
 
+  function voiceMemberFromPeer(peer: PeerInfo): VoiceMember {
+    const now = new Date().toISOString();
+    return {
+      channelId: activeVoiceChannelId,
+      userId: peer.userId,
+      displayName: peer.displayName,
+      level: peer.level ?? 0,
+      muted: peer.muted ?? false,
+      outputMuted: peer.outputMuted ?? false,
+      joinedAt: peer.joinedAt ?? now,
+      lastSeen: peer.lastSeen ?? now,
+    };
+  }
+
   async function handleSignalMessage(data: SignalMessage) {
     if (data.type === "signal_ready") {
       localSessionIdRef.current = data.sessionId;
       setPeerStatus(data.peers.length ? "connecting" : "waiting");
-      for (const peer of data.peers) await offerToPeer(peer.sessionId);
+      voicePeerInfoBySessionRef.current.clear();
+      for (const peer of data.peers) {
+        voicePeerInfoBySessionRef.current.set(peer.sessionId, peer);
+        onVoicePresenceUpsert(voiceMemberFromPeer(peer));
+        await offerToPeer(peer.sessionId);
+      }
       return;
     }
     if (data.type === "peer_joined") {
+      voicePeerInfoBySessionRef.current.set(data.sessionId, data);
+      onVoicePresenceUpsert(voiceMemberFromPeer(data));
       playUiSound("voice-enter");
       setPeerStatus("connecting");
       return;
     }
+    if (data.type === "presence_state") {
+      voicePeerInfoBySessionRef.current.set(data.sessionId, data);
+      onVoicePresenceUpsert(voiceMemberFromPeer(data));
+      return;
+    }
     if (data.type === "peer_left") {
+      const departed = voicePeerInfoBySessionRef.current.get(data.sessionId);
+      voicePeerInfoBySessionRef.current.delete(data.sessionId);
+      const userId = departed?.userId ?? data.userId;
+      if (![...voicePeerInfoBySessionRef.current.values()].some((peer) => peer.userId === userId)) onVoicePresenceRemove(userId);
       playUiSound("voice-leave");
       removeVoicePeer(data.sessionId);
       updatePeerStatus();
@@ -735,6 +772,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     iceRestartTimersRef.current.clear();
     voiceMeshPeersRef.current.clear();
     voiceMeshChannelsRef.current.clear();
+    voicePeerInfoBySessionRef.current.clear();
     clearRemoteScreen();
     setPeerStatus("offline");
   }
@@ -857,7 +895,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (next > 0 && !outputMutedRef.current && screenAudioRef.current.srcObject)
         void screenAudioRef.current.play().then(() => setAudioPlaybackBlocked(false)).catch(() => setAudioPlaybackBlocked(true));
     }
-    if (syncSessionRef.current && videoRef.current) videoRef.current.volume = next;
+    if (syncSessionRef.current && videoRef.current) {
+      videoRef.current.volume = next;
+      videoRef.current.muted = outputMutedRef.current || next === 0;
+      if (next > 0 && !outputMutedRef.current && syncPlaybackExpected() && videoRef.current.paused)
+        void videoRef.current.play().then(() => setAudioPlaybackBlocked(false)).catch(() => setAudioPlaybackBlocked(true));
+    }
   }
 
   function toggleMediaAudio() {
@@ -909,6 +952,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     try {
       const plays = [...voiceMeshAudiosRef.current.values()].filter((audio) => audio.srcObject).map((audio) => audio.play());
       if (screenAudioRef.current?.srcObject) plays.push(screenAudioRef.current.play());
+      const syncPlayer = syncSessionRef.current ? videoRef.current : null;
+      if (syncPlayer) {
+        syncPlayer.volume = screenVolumeRef.current;
+        syncPlayer.muted = outputMutedRef.current || screenVolumeRef.current === 0;
+        if (!syncPlayer.muted && syncPlaybackExpected() && syncPlayer.paused) plays.push(syncPlayer.play());
+      }
       await Promise.all(plays);
       setAudioPlaybackBlocked(false);
     } catch {
@@ -969,6 +1018,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       setNotice("Permissão do microfone negada ou dispositivo indisponível.");
       return false;
     }
+  }
+
+  function syncPlaybackExpected() {
+    const session = syncSessionRef.current;
+    if (!session) return false;
+    if (session.conductor) return !syncPlayerPaused;
+    return lastSyncRef.current?.paused === false;
   }
 
   function microphoneConstraints(deviceId: string | undefined, settings: VoiceSettings, forceNativeNoiseSuppression = false): MediaTrackConstraints {
@@ -1151,7 +1207,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       player.srcObject = null;
       player.src = mediaUrl;
       player.volume = screenVolumeRef.current;
-      player.muted = outputMutedRef.current;
+      player.muted = outputMutedRef.current || screenVolumeRef.current === 0;
       player.load();
     }
     setSyncDuration(0);
@@ -1245,7 +1301,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (!player || !session || session.conductor || !reference || !syncMediaRef.current || player.readyState < HTMLMediaElement.HAVE_METADATA) return;
 
     if (reference.paused && !player.paused) player.pause();
-    else if (!reference.paused && player.paused) void player.play().catch(() => setNotice("O navegador bloqueou a reprodução. Clique no vídeo para liberar."));
+    else if (!reference.paused && player.paused) void player.play().then(() => setAudioPlaybackBlocked(false)).catch(() => {
+      setAudioPlaybackBlocked(true);
+      setNotice("O navegador bloqueou a reprodução com áudio. Clique em Ativar áudio.");
+    });
     correctSyncDrift();
   }
 
@@ -1299,6 +1358,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (player.paused) await player.play();
       else player.pause();
     } catch {
+      setAudioPlaybackBlocked(true);
       setNotice("O navegador bloqueou a reprodução deste endereço.");
     }
   }
@@ -1314,8 +1374,17 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const player = videoRef.current;
     const session = syncSessionRef.current;
     const reference = lastSyncRef.current;
-    if (!player || !session || session.conductor || !reference || reference.paused || !player.paused) return;
-    void player.play().catch(() => setNotice("O navegador ainda bloqueou a reprodução. Use o botão de áudio e tente novamente."));
+    if (!player || !session || session.conductor || !reference) return;
+    player.volume = screenVolumeRef.current;
+    player.muted = outputMutedRef.current || screenVolumeRef.current === 0;
+    if (reference.paused || !player.paused) {
+      setAudioPlaybackBlocked(false);
+      return;
+    }
+    void player.play().then(() => setAudioPlaybackBlocked(false)).catch(() => {
+      setAudioPlaybackBlocked(true);
+      setNotice("O navegador ainda bloqueou a reprodução. Clique em Ativar áudio.");
+    });
   }
 
   // Nitidez preserva pixels de desktop/filme; jogo avisa ao encoder que movimento
@@ -1334,11 +1403,26 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const parameters = sender.getParameters();
       if (!parameters.encodings?.length) return;
       const encoding = screenEncodingFor(peerCount, fractionLost, screenProfileRef.current);
-      parameters.encodings[0].maxBitrate = encoding.maxBitrate;
-      parameters.encodings[0].scaleResolutionDownBy = encoding.scaleResolutionDownBy;
-      parameters.encodings[0].maxFramerate = encoding.maxFramerate;
+      const outgoing = parameters.encodings[0] as RTCRtpEncodingParameters & {
+        priority?: "very-low" | "low" | "medium" | "high";
+        networkPriority?: "very-low" | "low" | "medium" | "high";
+      };
+      outgoing.maxBitrate = encoding.maxBitrate;
+      outgoing.scaleResolutionDownBy = encoding.scaleResolutionDownBy;
+      outgoing.maxFramerate = encoding.maxFramerate;
+      outgoing.priority = "high";
+      outgoing.networkPriority = "high";
       parameters.degradationPreference = encoding.degradationPreference;
-      await sender.setParameters(parameters);
+      try {
+        await sender.setParameters(parameters);
+      } catch {
+        // Firefox e Chromium antigos podem rejeitar os hints de prioridade.
+        // Repete com os parâmetros WebRTC universais em vez de perder toda a
+        // adaptação de bitrate/resolução.
+        delete outgoing.priority;
+        delete outgoing.networkPriority;
+        await sender.setParameters(parameters);
+      }
     } catch { /* o par pode estar renegociando ou já ter saído */ }
   }
 
@@ -1399,9 +1483,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         selfBrowserSurface: "exclude",
         surfaceSwitching: "include",
         systemAudio: shareAudio ? "include" : "exclude",
-        // Em navegadores compatíveis, uma janela envia somente o áudio daquela
-        // janela, em vez da mixagem inteira do sistema onde a call também toca.
-        windowAudio: shareAudio ? "window" : "exclude",
+        // O modo system é necessário para jogos e para janelas que não expõem
+        // uma faixa própria. `restrictOwnAudio`, quando suportado, continua
+        // retirando da captura as vozes reproduzidas pelo próprio Concord.
+        windowAudio: shareAudio ? "system" : "exclude",
       };
       stream = await navigator.mediaDevices.getDisplayMedia(options);
     } catch (caught) {
@@ -1595,7 +1680,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           <button disabled={!isCurrentVoiceChannel || peerStatus === "offline" || peerStatus === "failed"} title={!isCurrentVoiceChannel ? "Entre nesta sala de voz para transmitir" : undefined} className={screenSharing ? "stop-button" : ""} onClick={screenSharing ? () => void stopSharing() : () => setShareModal(true)}><FontAwesomeIcon className="button-icon" icon={screenSharing ? faStop : faDisplay} fixedWidth />{screenSharing ? "Parar transmissão" : "Transmitir tela"}</button>
           <button disabled={!activeVoiceChannelId} className={syncSession ? "stop-button" : ""} title={!activeVoiceChannelId ? "Entre na sala de voz para abrir uma sessão" : undefined} onClick={syncSession ? () => stopSyncSession() : () => setSyncModal(true)}>{syncSession ? "Encerrar sessão" : "Sessão sincronizada"}</button>
           <button disabled={!activeVoiceChannelId} onClick={() => void copyInvite()}>Copiar convite</button>
-          {audioPlaybackBlocked && <button onClick={() => void playRemoteAudio()}>Ativar voz</button>}
+          {audioPlaybackBlocked && <button onClick={() => void playRemoteAudio()}>Ativar áudio</button>}
           {playbackPaused ? <button disabled={!activeVoiceChannelId} onClick={() => void applyPlaybackState(false)}>Retomar vídeo</button> : <button disabled={!connected || (!screenSharing && !receivingScreen)} onClick={requestVote}>Votar pausa</button>}
         </div>
       </header>
@@ -1611,7 +1696,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               ref={videoRef}
               autoPlay={!syncSession}
               playsInline
-              muted={syncSession ? outputMuted : true}
+              muted={syncSession ? (outputMuted || screenVolume === 0) : true}
               controls={false}
               className="retro-video active"
               onClick={unlockFollowerPlayback}
@@ -1665,7 +1750,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         </form>
         <div className="share-source"><button onClick={openParamount}>Paramount+</button><small>A senha permanece somente no site oficial.</small></div>
         {lastUrl && <div className="share-source"><button onClick={() => void openAndShare(lastUrl)}>Abrir o último: {lastUrl.replace(/^https?:\/\//, "").slice(0, 38)}</button><small>Reabre o endereço da sessão anterior.</small></div>}
-        <div className="share-options"><label><span>Perfil</span><select value={shareProfile} onChange={(event) => changeShareProfile(event.target.value as ScreenQualityProfile)}><option value="clarity">Máxima nitidez — até 8 Mbps</option><option value="game">Jogo — fluidez até 6 Mbps</option></select></label><label><span>Formato</span><select defaultValue="1080-30"><option value="1080-30">Full HD — 30 fps</option></select></label><small className="profile-help">{shareProfile === "game" ? "Prioriza quadros estáveis e reduz a resolução antes de congelar quando a rede aperta." : "Mantém 1080p e mais detalhe; exige mais GPU e upload do transmissor."}</small><label className="audio-option"><input type="checkbox" checked={shareAudio} onChange={(event) => setShareAudio(event.target.checked)} /> Solicitar também o áudio da fonte</label><small className="profile-help">O Concord solicita ao navegador que remova as vozes da call da captura. Para garantia máxima em navegadores sem esse recurso, compartilhe somente a guia ou janela do filme/jogo.</small></div><button className="plain-button" onClick={() => void shareScreen()}>Escolher tela, janela ou guia</button></div></section></div>}
+        <div className="share-options"><label><span>Perfil</span><select value={shareProfile} onChange={(event) => changeShareProfile(event.target.value as ScreenQualityProfile)}><option value="clarity">Máxima nitidez — até 8 Mbps</option><option value="game">Jogo — fluidez até 4,5 Mbps</option></select></label><label><span>Formato</span><select defaultValue="1080-30"><option value="1080-30">Full HD — 30 fps</option></select></label><small className="profile-help">{shareProfile === "game" ? "Prioriza quadros estáveis e reduz a resolução antes de congelar quando a rede aperta." : "Mantém 1080p e mais detalhe; exige mais GPU e upload do transmissor."}</small><label className="audio-option"><input type="checkbox" checked={shareAudio} onChange={(event) => setShareAudio(event.target.checked)} /> Solicitar também o áudio da fonte</label><small className="profile-help">O Concord solicita ao navegador que remova as vozes da call da captura. Para garantia máxima em navegadores sem esse recurso, compartilhe somente a guia ou janela do filme/jogo.</small></div><button className="plain-button" onClick={() => void shareScreen()}>Escolher tela, janela ou guia</button></div></section></div>}
       {syncModal && <div className="retro-modal"><section className="share-dialog"><div className="window-title"><span>{syncSession && !syncSession.conductor ? "Recarregar player sincronizado" : "Abrir player sincronizado"}</span><button onClick={() => setSyncModal(false)}>Fechar</button></div><div className="modal-body">
         <span className="old-camera">▶</span>
         <h2>{syncSession && !syncSession.conductor ? "Recarregar o mesmo link" : "Assistir pelo mesmo player"}</h2>

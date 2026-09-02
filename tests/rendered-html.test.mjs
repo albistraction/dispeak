@@ -159,6 +159,9 @@ test("toca eventos da sala, separa a tarja e controla o volume da tela", async (
   assert.match(room, /pendingRemoteAudioTimersRef/);
   assert.match(room, /audio\.srcObject = new MediaStream\(tracks\)/);
   assert.match(room, /screenAudioRef\.current\.play\(\)/);
+  assert.match(room, /syncPlayer\.volume = screenVolumeRef\.current/);
+  assert.match(room, /syncPlayer\.muted = outputMutedRef\.current \|\| screenVolumeRef\.current === 0/);
+  assert.match(room, /syncPlaybackExpected\(\)/);
   assert.ok(
     room.indexOf('broadcastWire({ type: "screen_state", active: true })', room.indexOf("async function shareScreen")) <
       room.indexOf("for (const [sessionId, peer]", room.indexOf("async function shareScreen")),
@@ -176,7 +179,8 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   const styles = await readFile(new URL("app/globals.css", root), "utf8");
 
   assert.match(room, /screenSharingRef\.current\) void renegotiatePeer\(targetSessionId\)/);
-  assert.match(workspace, /VOICE_PRESENCE_STALE_MS = 12_000/);
+  assert.match(workspace, /REALTIME_PRESENCE_GRACE_MS = 12_000/);
+  assert.doesNotMatch(workspace, /Date\.now\(\) - Date\.parse\(member\.lastSeen\)/);
   assert.match(workspace, /cache: "no-store"/);
   assert.match(workspace, /addEventListener\("pagehide", leaveOnPageHide\)/);
   assert.match(workspace, /navigator\.sendBeacon/);
@@ -189,6 +193,7 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.match(backend, /api\/voice\/presence\/leave/);
   assert.match(backend, /no-store, no-cache, must-revalidate/);
   assert.match(backend, /db\.ListVoicePresenceAsync\(ct\)/);
+  assert.match(backend, /Concat\(signaling\.ListPresence\(\)\)/);
   assert.match(workspace, /databaseHeartbeat/);
   assert.match(workspace, /window\.setInterval\(databaseHeartbeat, 1500\)/);
   assert.match(room, /type: "presence_update"/);
@@ -211,7 +216,7 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.match(room, /showViewerControls && <div className="local-media-controls" aria-label="Controles locais do espectador">/);
   assert.doesNotMatch(room, /showLocalMediaControls/);
   assert.match(room, /displayAudioConstraints\(supportedAudioConstraints\)/);
-  assert.match(room, /windowAudio: shareAudio \? "window" : "exclude"/);
+  assert.match(room, /windowAudio: shareAudio \? "system" : "exclude"/);
   assert.match(room, /shouldAcceptRemoteScreenStop\(remoteScreenOwnerRef\.current, senderSessionId\)/);
   assert.match(room, /!screenSharingRef\.current && !syncSessionRef\.current/);
   assert.match(room, /presence_update", level, muted, outputMuted/);
@@ -219,6 +224,9 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.match(workspace, /deafened-indicator/);
   assert.match(workspace, /if \(next\) \{\s*roomRef\.current\?\.setMuted\(true\)/);
   assert.match(signaling, /outputMuted/);
+  assert.match(signaling, /type = "presence_state"/);
+  assert.match(signaling, /TrySendAsync/);
+  assert.ok((signaling.match(/await TrySendAsync\(peer/g) ?? []).length >= 2, "entrada e saída não podem falhar por causa de outro socket encerrado");
   assert.match(workspace, /concord-mark\.png/);
 });
 
@@ -230,8 +238,9 @@ test("limita o upload da malha e otimiza a tela para vídeo", async () => {
   // screen-quality.test.mjs; aqui só se garante que o componente está ligado nela
   assert.match(room, /from "\.\/screen-quality"/);
   assert.match(room, /screenEncodingFor\(peerCount, fractionLost, screenProfileRef\.current\)/);
-  assert.match(room, /encodings\[0\]\.maxBitrate = encoding\.maxBitrate/);
-  assert.match(room, /encodings\[0\]\.scaleResolutionDownBy = encoding\.scaleResolutionDownBy/);
+  assert.match(room, /outgoing\.maxBitrate = encoding\.maxBitrate/);
+  assert.match(room, /outgoing\.scaleResolutionDownBy = encoding\.scaleResolutionDownBy/);
+  assert.match(room, /outgoing\.networkPriority = "high"/);
   assert.match(room, /parameters\.degradationPreference = encoding\.degradationPreference/);
   assert.match(room, /maxFramerate = encoding\.maxFramerate/);
   assert.match(quality, /game \? "maintain-framerate" : "maintain-resolution"/);
@@ -242,7 +251,7 @@ test("limita o upload da malha e otimiza a tela para vídeo", async () => {
 
   // os dois perfis aparecem na interface e a escolha persiste neste navegador
   assert.match(room, /Máxima nitidez — até 8 Mbps/);
-  assert.match(room, /Jogo — fluidez até 6 Mbps/);
+  assert.match(room, /Jogo — fluidez até 4,5 Mbps/);
   assert.match(room, /concord-screen-profile/);
 
   // adaptação por par usando a perda relatada pelo receptor
