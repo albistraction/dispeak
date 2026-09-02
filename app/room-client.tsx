@@ -97,30 +97,8 @@ type RoomClientProps = {
 };
 
 const publicStunServers: RTCIceServer[] = [
-    {
-      urls: [
-        "stun:stun.l.google.com:19302",
-        "stun:stun1.l.google.com:19302",
-        "stun:stun2.l.google.com:19302",
-        "stun:stun3.l.google.com:19302",
-        "stun:stun4.l.google.com:19302",
-        "stun:stun.cloudflare.com:3478",
-        "stun:stun01.sipphone.com",
-        "stun:stun.ekiga.net",
-        "stun:stun.fwdnet.net",
-        "stun:stun.ideasip.com",
-        "stun:stun.iptel.org",
-        "stun:stun.rixtelecom.se",
-        "stun:stun.schlund.de",
-        "stun:stunserver.org",
-        "stun:stun.softjoys.com",
-        "stun:stun.voiparound.com",
-        "stun:stun.voipbuster.com",
-        "stun:stun.voipstunt.com",
-        "stun:stun.voxgratia.org",
-        "stun:stun.xten.com",
-      ],
-    },
+  { urls: "stun:stun.cloudflare.com:3478" },
+  { urls: "stun:stun.l.google.com:19302" },
 ];
 
 const baseRtcConfig: RTCConfiguration = {
@@ -141,14 +119,17 @@ function safeTurnServers(value: unknown): RTCIceServer[] {
     if (!candidate || typeof candidate !== "object") return [];
     const raw = candidate as { urls?: unknown; username?: unknown; credential?: unknown };
     const candidateUrls = typeof raw.urls === "string" ? [raw.urls] : Array.isArray(raw.urls) ? raw.urls : [];
-    const urls = candidateUrls.filter((url): url is string => typeof url === "string" && /^(stun|turn|turns):/i.test(url));
+    const available = candidateUrls.filter((url): url is string => typeof url === "string" && /^turns?:turn\.cloudflare\.com:/i.test(url));
+    if (!available.length || typeof raw.username !== "string" || typeof raw.credential !== "string") return [];
+    const udp = available.find((url) => /^turn:/i.test(url) && /transport=udp/i.test(url));
+    const secureTcp = available.find((url) => /^turns:/i.test(url));
+    const plainTcp = available.find((url) => /^turn:/i.test(url) && /transport=tcp/i.test(url));
+    const urls = [udp, secureTcp ?? plainTcp].filter((url, index, items): url is string => Boolean(url) && items.indexOf(url) === index);
     if (!urls.length) return [];
-    const hasTurn = urls.some((url) => /^turns?:/i.test(url));
-    if (hasTurn && (typeof raw.username !== "string" || typeof raw.credential !== "string")) return [];
     return [{
       urls,
-      ...(typeof raw.username === "string" ? { username: raw.username } : {}),
-      ...(typeof raw.credential === "string" ? { credential: raw.credential } : {}),
+      username: raw.username,
+      credential: raw.credential,
     } satisfies RTCIceServer];
   });
 }
@@ -389,7 +370,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (configuration.turnConfigured && turnServers.length === 0) return;
       const nextConfig: RTCConfiguration = {
         ...baseRtcConfig,
-        iceServers: [...publicStunServers, ...turnServers],
+        iceServers: [publicStunServers[0], ...turnServers, ...publicStunServers.slice(1)],
       };
       rtcConfigRef.current = nextConfig;
       for (const [sessionId, peer] of voiceMeshPeersRef.current) {
