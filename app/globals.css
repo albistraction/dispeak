@@ -1414,3 +1414,98 @@ button:active:not(:disabled) { transform: translateY(1px); }
   .has-broadcast.broadcast-chat-open>.primary-chat { border-left: 0; border-top: 1px solid var(--border-strong); }
   .media-picker .emoji-picker-grid { grid-template-columns: repeat(auto-fill,minmax(42px,1fr)) !important; }
 }
+
+/* Dark theme completeness — legacy surfaces must not leak the light palette */
+.community-shell[data-theme="dark"] .primary-chat .window-title,
+.community-shell[data-theme="dark"] .window-title {
+  border-color: #454740;
+  background: #2b2c28;
+  color: #e8e4db;
+}
+.community-shell[data-theme="dark"] .chat-log article {
+  border-left-color: #55574f;
+  background: rgba(45,46,41,.92);
+}
+.community-shell[data-theme="dark"] .chat-log article.mine {
+  border-left-color: #78927e;
+  background: rgba(42,56,47,.94);
+}
+.community-shell[data-theme="dark"] .channel-row>.channel-primary:hover,
+.community-shell[data-theme="dark"] .channel-row>.channel-primary.active {
+  background: #383a34;
+  color: #f1ede4;
+  box-shadow: inset 3px 0 var(--mineral);
+}
+.community-shell[data-theme="dark"] .channel-row>.channel-primary>span { color: #9b9b93; }
+.community-shell[data-theme="dark"] .channel-row:hover>.channel-delete,
+.community-shell[data-theme="dark"] .channel-row>.channel-delete:focus-visible,
+.community-shell[data-theme="dark"] .direct-call-button:hover { background: #383a34; }
+.community-shell[data-theme="dark"] .voice-tree-members { border-color: #4a4c45; }
+.community-shell[data-theme="dark"] .voice-tree-members>div.deafened { background: #3b302e; }
+.community-shell[data-theme="dark"] .empty-community,
+.community-shell[data-theme="dark"] .no-server { color: #aaa79e; }
+.community-shell[data-theme="dark"] .no-server button,
+.community-shell[data-theme="dark"] .friends-empty button,
+.community-shell[data-theme="dark"] .settings-actions button,
+.community-shell[data-theme="dark"] .delete-actions button:not(.danger-button),
+.community-shell[data-theme="dark"] .gif-picker-pane>footer button,
+.community-shell[data-theme="dark"] .sticker-picker-pane>header button,
+.community-shell[data-theme="dark"] .admin-panel button {
+  border-color: #55574f;
+  background: #30312c;
+  color: #dedad1;
+}
+.community-shell[data-theme="dark"] .no-server button:hover,
+.community-shell[data-theme="dark"] .friends-empty button:hover,
+.community-shell[data-theme="dark"] .settings-actions button:hover,
+.community-shell[data-theme="dark"] .delete-actions button:not(.danger-button):hover,
+.community-shell[data-theme="dark"] .gif-picker-pane>footer button:hover,
+.community-shell[data-theme="dark"] .sticker-picker-pane>header button:hover,
+.community-shell[data-theme="dark"] .admin-panel button:hover { background: #3b3d36; color: #fff; }
+.community-shell[data-theme="dark"] .modal-body h2,
+.community-shell[data-theme="dark"] .delete-dialog h2,
+.community-shell[data-theme="dark"] .incoming-call h2 { color: #eeeae1; }
+.community-shell[data-theme="dark"] .modal-body p,
+.community-shell[data-theme="dark"] .modal-body>small,
+.community-shell[data-theme="dark"] .delete-dialog p,
+.community-shell[data-theme="dark"] .incoming-call p,
+.community-shell[data-theme="dark"] .people-picker>button small { color: #aaa79e; }
+.community-shell[data-theme="dark"] .pause-symbol,
+.community-shell[data-theme="dark"] .incoming-avatar {
+  border-color: #5a5c54;
+  background: #343630;
+  color: #d9d5cc;
+}
+.community-shell[data-theme="dark"] .vote-meter { border-color: #565850; background: #171815; }
+.community-shell[data-theme="dark"] .share-source {
+  border-color: #625b42;
+  background: #343125;
+  color: #e2d7b4;
+}
+.community-shell[data-theme="dark"] .share-source small { color: #b9ad86; }
+.community-shell[data-theme="dark"] .share-source button { border-color: #716848; background: #403b2c; color: #eee3c1; }
+.community-shell[data-theme="dark"] .app-form :where(label,.form-field),
+.community-shell[data-theme="dark"] .settings-dialog legend,
+.community-shell[data-theme="dark"] .settings-checks label,
+.community-shell[data-theme="dark"] .form-cluster>label { color: #c6c2b9; }
+.community-shell[data-theme="dark"] .app-form :where(button,.account-primary):not(.danger-button),
+.community-shell[data-theme="dark"] .form-primary {
+  border-color: #5d6157;
+  background: #343630;
+  color: #e9e5dc;
+}
+.community-shell[data-theme="dark"] .app-form .account-primary,
+.community-shell[data-theme="dark"] .app-form .form-primary,
+.community-shell[data-theme="dark"] .form-primary { border-color: #6f8c76; background: #5d7764; color: #fff; }
+.community-shell[data-theme="dark"] .form-error,
+.community-shell[data-theme="dark"] .app-form .form-error { border-color: #77443f; background: #452925; color: #f0b3ad !important; }
+.community-shell[data-theme="dark"] .chat-composer>.composer-attachment { border-color: #4f6856; background: #29362e; color: #b9d0be; }
+.community-shell[data-theme="dark"] .media-file-button,
+.community-shell[data-theme="dark"] .file-upload,
+.community-shell[data-theme="dark"] .sticker-file { border-color: #5a5c54; background: #20211e; color: #d0cdc4; }
+.community-shell[data-theme="dark"] .media-file-button:hover,
+.community-shell[data-theme="dark"] .file-upload:hover,
+.community-shell[data-theme="dark"] .sticker-file:hover { border-color: #74776d; background: #33352f; }
+.community-shell[data-theme="dark"] .media-picker .sticker-picker-grid button:hover,
+.community-shell[data-theme="dark"] .media-picker .emoji-picker-grid button:hover { border-color: #62655b !important; background: #353730 !important; }
+.community-shell[data-theme="dark"] .gif-picker-error { border-color: #885049; background: #432925; color: #efb0aa; }
