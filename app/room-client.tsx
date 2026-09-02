@@ -2007,7 +2007,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         </div>
       </header>
       <audio ref={screenAudioRef} autoPlay muted={outputMuted || selectedBroadcastId === "sync" || screenVolume === 0} aria-label="Áudio remoto da transmissão"><track kind="captions" label="Sem legendas disponíveis" /></audio>
-      <section className={`chat-first-content${broadcastActive ? " has-broadcast" : ""}`} id="top">
+      <section className={`chat-first-content${broadcastActive ? " has-broadcast" : ""}${broadcastActive && chatOpenDuringBroadcast ? " broadcast-chat-open" : ""}`} id="top">
         <section className="broadcast-panel" hidden={!broadcastActive}>
           <div className="window-title">
             <span>{viewingSyncSession ? `Sessão sincronizada de ${channel.name}` : selectedRemoteBroadcast ? `${selectedRemoteBroadcast.displayName} — ${selectedRemoteBroadcast.kind === "screen" ? "tela" : "webcam"}` : `Transmissões de ${channel.name}`}</span>
