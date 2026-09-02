@@ -2,7 +2,7 @@
 
 import { FormEvent, forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faClone, faCompress, faDisplay, faExpand, faPause, faPlay, faStop, faVolumeHigh, faVolumeXmark } from "@fortawesome/free-solid-svg-icons";
+import { faClone, faCompress, faDisplay, faExpand, faPause, faPlay, faStop, faVideo, faVideoSlash, faVolumeHigh, faVolumeXmark } from "@fortawesome/free-solid-svg-icons";
 import { API_URL, api } from "./api-client";
 import { SCREEN_TUNE_INTERVAL_MS, screenEncodingFor, type ScreenQualityProfile } from "./screen-quality";
 import { SYNC_HEARTBEAT_MS, correctionFor, expectedPosition, formatPosition, normalizeMediaUrl, shouldReloadSyncMedia } from "./playback-sync";
@@ -12,7 +12,9 @@ import { STRONG_GATE_THRESHOLD_DB, usesNativeNoiseSuppression, usesRnnoise, type
 import type { User, VoiceMember } from "./workspace-client";
 
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
-type ChatMessage = { id: string; channelId: string; userId: string; displayName: string; body: string; createdAt: string };
+type ChatMessage = { id: string; channelId?: string; conversationId?: string; userId: string; displayName: string; body: string; createdAt: string; mediaUrl?: string | null; mediaKind?: "image" | "gif" | "sticker" | null };
+type UserSticker = { id: string; userId: string; name: string; url: string; createdAt: string };
+const proxiedMediaUrl = (url: string) => `${API_URL}/api/media/proxy?url=${encodeURIComponent(url)}`;
 type PeerInfo = { sessionId: string; userId: string; displayName: string; level?: number; muted?: boolean; outputMuted?: boolean; joinedAt?: string; lastSeen?: string };
 type SignalMessage =
   | { type: "signal_ready"; sessionId: string; peers: PeerInfo[] }
@@ -30,6 +32,7 @@ type WireMessage =
   | { type: "vote_result"; id: string; approved: boolean }
   | { type: "playback_state"; paused: boolean }
   | { type: "screen_state"; active: boolean }
+  | { type: "media_state"; kind: "screen" | "camera"; active: boolean; streamId: string; displayName: string }
   | { type: "sync_start"; id: string; mediaUrl: string; mediaTitle: string; positionSeconds: number; paused: boolean }
   | { type: "sync_state"; id: string; positionSeconds: number; paused: boolean }
   | { type: "sync_ready"; id: string; mediaUrl: string }
@@ -53,6 +56,7 @@ type VoiceSuppressorHandle = {
 };
 
 type ScreenSenders = { video?: RTCRtpSender; audio?: RTCRtpSender };
+type RemoteBroadcast = { id: string; sessionId: string; userId: string; displayName: string; kind: "screen" | "camera"; stream: MediaStream };
 
 type ConcordDisplayMediaOptions = DisplayMediaStreamOptions & {
   monitorTypeSurfaces?: "include" | "exclude";
@@ -78,6 +82,8 @@ type RoomClientProps = {
   serverName: string;
   channel: Channel;
   activeVoiceChannelId: string;
+  callRoomId?: string;
+  messageScope?: "channel" | "direct";
   voiceSettings: VoiceSettings;
   onVoicePresenceUpsert(member: VoiceMember): void;
   onVoicePresenceRemove(userId: string): void;
@@ -143,7 +149,7 @@ function safeTurnServers(value: unknown): RTCIceServer[] {
 }
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, serverName, channel, activeVoiceChannelId, voiceSettings, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onVoiceChannelUnavailable },
+  { user, serverName, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onVoiceChannelUnavailable },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -152,6 +158,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const previousScreenVolumeRef = useRef(1);
   const playerControlsTimerRef = useRef<number | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
   const remoteScreenStreamRef = useRef<MediaStream | null>(null);
   const remoteScreenOwnerRef = useRef<string | null>(null);
   const remoteScreenStreamIdsRef = useRef(new Set<string>());
@@ -167,6 +174,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const voiceMeshMicSendersRef = useRef(new Map<string, RTCRtpSender>());
   const voicePeerInfoBySessionRef = useRef(new Map<string, PeerInfo>());
   const screenMeshSendersRef = useRef(new Map<string, ScreenSenders>());
+  const cameraMeshSendersRef = useRef(new Map<string, RTCRtpSender>());
+  const mediaAnnouncementsRef = useRef(new Map<string, { kind: "screen" | "camera"; displayName: string }>());
   const pendingIceRef = useRef(new Map<string, RTCIceCandidateInit[]>());
   const iceRestartTimersRef = useRef(new Map<string, number>());
   const localSessionIdRef = useRef("");
@@ -190,7 +199,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [shareProfile, setShareProfile] = useState<ScreenQualityProfile>("clarity");
   const [shareModal, setShareModal] = useState(false);
   const [screenSharing, setScreenSharing] = useState(false);
+  const [cameraSharing, setCameraSharing] = useState(false);
   const [receivingScreen, setReceivingScreen] = useState(false);
+  const [remoteBroadcasts, setRemoteBroadcasts] = useState<RemoteBroadcast[]>([]);
+  const [selectedBroadcastId, setSelectedBroadcastId] = useState("");
   const [micMuted, setMicMuted] = useState(false);
   const [outputMuted, setOutputMutedState] = useState(false);
   const [screenVolume, setScreenVolume] = useState(1);
@@ -204,6 +216,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [peerStatus, setPeerStatus] = useState<"offline" | "waiting" | "connecting" | "connected" | "failed">("offline");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [message, setMessage] = useState("");
+  const [chatToolsOpen, setChatToolsOpen] = useState(false);
+  const [mediaUrl, setMediaUrl] = useState("");
+  const [stickers, setStickers] = useState<UserSticker[]>([]);
+  const [stickerName, setStickerName] = useState("");
+  const [stickerUrl, setStickerUrl] = useState("");
   const [notice, setNotice] = useState("");
   const [vote, setVote] = useState<VoteState | null>(null);
   const [playbackPaused, setPlaybackPaused] = useState(false);
@@ -218,9 +235,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [voiceSuppressionMode, setVoiceSuppressionMode] = useState<"off" | "loading" | "rnnoise" | "strong" | "browser">("off");
   const [chatOpenDuringBroadcast, setChatOpenDuringBroadcast] = useState(false);
 
-  const isCurrentVoiceChannel = Boolean(activeVoiceChannelId) && activeVoiceChannelId === channel.id;
+  const isCurrentVoiceChannel = Boolean(activeVoiceChannelId) && activeVoiceChannelId === callRoomId;
+  const messageEndpoint = messageScope === "direct" ? `/api/direct/${channel.id}/messages` : `/api/channels/${channel.id}/messages`;
   const connected = peerStatus === "connected";
-  const broadcastActive = screenSharing || receivingScreen || Boolean(syncSession);
+  const broadcastActive = screenSharing || cameraSharing || receivingScreen || remoteBroadcasts.length > 0 || Boolean(syncSession);
   const conductingSyncSession = Boolean(syncSession?.conductor);
   const ownsBroadcast = screenSharing || conductingSyncSession;
   const watchingBroadcast = receivingScreen || Boolean(syncSession && !syncSession.conductor);
@@ -247,14 +265,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     let active = true;
     const loadMessages = async () => {
       try {
-        const result = await api<{ messages: ChatMessage[] }>(`/api/channels/${channel.id}/messages`);
+        const result = await api<{ messages: ChatMessage[] }>(messageEndpoint);
         if (active) setMessages(result.messages);
       } catch { /* a sessão pode estar sendo restaurada */ }
     };
     void loadMessages();
     const interval = window.setInterval(loadMessages, 3000);
     return () => { active = false; window.clearInterval(interval); };
-  }, [channel.id]);
+  }, [channel.id, messageEndpoint, messageScope]);
+
+  useEffect(() => {
+    api<{ stickers: UserSticker[] }>("/api/stickers").then((result) => setStickers(result.stickers)).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     if (!notice) return;
@@ -331,7 +353,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
     const refreshTurnConfiguration = async () => {
       try {
-        const configuration = await api<TurnConfiguration>(`/api/voice/${activeVoiceChannelId}/ice-servers`);
+        const configuration = await api<TurnConfiguration>(`/api/calls/${activeVoiceChannelId}/ice-servers`);
         if (!active) return;
         installIceConfiguration(configuration);
         scheduleTurnRefresh(configuration);
@@ -354,13 +376,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
     const connectSocket = async () => {
       try {
-        const result = await api<{ ticket: string; sessionId: string } & TurnConfiguration>(`/api/voice/${activeVoiceChannelId}/signal-ticket`, { method: "POST" });
+        const result = await api<{ ticket: string; sessionId: string } & TurnConfiguration>(`/api/calls/${activeVoiceChannelId}/signal-ticket`, { method: "POST" });
         if (!active) return;
         installIceConfiguration(result);
         scheduleTurnRefresh(result);
         localSessionIdRef.current = result.sessionId;
         const webSocketBase = API_URL.replace(/^http:/, "ws:").replace(/^https:/, "wss:");
-        const nextSocket = new WebSocket(`${webSocketBase}/ws/voice/${activeVoiceChannelId}?ticket=${encodeURIComponent(result.ticket)}`);
+        const nextSocket = new WebSocket(`${webSocketBase}/ws/calls/${activeVoiceChannelId}?ticket=${encodeURIComponent(result.ticket)}`);
         socket = nextSocket;
         signalSocketRef.current = nextSocket;
         setPeerStatus("connecting");
@@ -406,6 +428,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       localSessionIdRef.current = "";
       closeVoiceMesh();
       stopCurrentScreen(false);
+      void stopCamera(false);
     };
   }, [activeVoiceChannelId]);
 
@@ -418,6 +441,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     signalSocketRef.current?.close();
     closeVoiceMesh();
     stopCurrentScreen(false);
+    void stopCamera(false);
   }, []);
 
   useImperativeHandle(ref, () => ({
@@ -592,6 +616,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (audioTrack) senders.audio = peer.addTrack(audioTrack, screen);
       screenMeshSendersRef.current.set(targetSessionId, senders);
     }
+    const camera = cameraStreamRef.current;
+    const cameraTrack = camera?.getVideoTracks()[0];
+    if (camera && cameraTrack) cameraMeshSendersRef.current.set(targetSessionId, peer.addTrack(cameraTrack, camera));
 
     peer.onicecandidate = (event) => {
       if (event.candidate) sendSignal({ type: "ice_candidate", targetSessionId, candidate: event.candidate.toJSON() });
@@ -619,6 +646,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     dataChannel.onopen = () => {
       setPeerStatus("connected");
       dataChannel.send(JSON.stringify({ type: "screen_state", active: screenSharingRef.current } satisfies WireMessage));
+      if (screenStreamRef.current) dataChannel.send(JSON.stringify({ type: "media_state", kind: "screen", active: true, streamId: screenStreamRef.current.id, displayName: user.displayName } satisfies WireMessage));
+      if (cameraStreamRef.current) dataChannel.send(JSON.stringify({ type: "media_state", kind: "camera", active: true, streamId: cameraStreamRef.current.id, displayName: user.displayName } satisfies WireMessage));
       // Quem entra no meio da transmissão oferece somente as faixas que já
       // conhece. Uma resposta WebRTC não pode inventar a seção de vídeo; assim
       // que o canal abre, o transmissor faz uma nova oferta com tela + áudio.
@@ -654,6 +683,19 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const isScreenStream = event.track.kind === "video" || stream.getVideoTracks().length > 0 || remoteScreenStreamIdsRef.current.has(stream.id);
 
     if (isScreenStream) {
+      const peerInfo = voicePeerInfoBySessionRef.current.get(targetSessionId);
+      const announcement = mediaAnnouncementsRef.current.get(`${targetSessionId}:${stream.id}`);
+      const kind = announcement?.kind ?? "screen";
+      const broadcastId = `${targetSessionId}:${stream.id}`;
+      setRemoteBroadcasts((current) => [...current.filter((item) => item.id !== broadcastId), {
+        id: broadcastId,
+        sessionId: targetSessionId,
+        userId: peerInfo?.userId ?? targetSessionId,
+        displayName: announcement?.displayName ?? peerInfo?.displayName ?? "Participante",
+        kind,
+        stream,
+      }]);
+      setSelectedBroadcastId((current) => current || broadcastId);
       const pendingAudio = pendingRemoteAudioTimersRef.current.get(streamKey);
       if (pendingAudio !== undefined) window.clearTimeout(pendingAudio);
       pendingRemoteAudioTimersRef.current.delete(streamKey);
@@ -675,7 +717,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       setReceivingScreen(true);
       event.track.addEventListener("ended", () => {
         stream.removeTrack(event.track);
-        if (event.track.kind === "video") clearRemoteScreen(stream);
+        if (event.track.kind === "video") {
+          setRemoteBroadcasts((current) => current.filter((item) => item.id !== broadcastId));
+          clearRemoteScreen(stream);
+        }
         else if (remoteScreenStreamRef.current?.id === stream.id) bindRemoteScreenAudio(stream);
         if (stream.getTracks().length === 0) remoteTrackStreamsRef.current.delete(streamKey);
       });
@@ -761,6 +806,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }
     voiceMeshMicSendersRef.current.delete(sessionId);
     screenMeshSendersRef.current.delete(sessionId);
+    cameraMeshSendersRef.current.delete(sessionId);
+    for (const key of mediaAnnouncementsRef.current.keys()) if (key.startsWith(`${sessionId}:`)) mediaAnnouncementsRef.current.delete(key);
+    setRemoteBroadcasts((current) => current.filter((item) => item.sessionId !== sessionId));
     pendingIceRef.current.delete(sessionId);
     setSyncReady((current) => { if (!(sessionId in current)) return current; const next = { ...current }; delete next[sessionId]; return next; });
     if (remoteScreenOwnerRef.current === sessionId) clearRemoteScreen();
@@ -773,6 +821,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     voiceMeshPeersRef.current.clear();
     voiceMeshChannelsRef.current.clear();
     voicePeerInfoBySessionRef.current.clear();
+    mediaAnnouncementsRef.current.clear();
+    setRemoteBroadcasts([]);
+    setSelectedBroadcastId("");
     clearRemoteScreen();
     setPeerStatus("offline");
   }
@@ -818,6 +869,19 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           setNotice(`Sessão sincronizada aberta com "${data.mediaTitle}".`);
         }
         receiveSyncState(data.positionSeconds, data.paused);
+        return;
+      }
+      if (data.type === "media_state") {
+        const key = `${senderSessionId}:${data.streamId}`;
+        if (data.active) {
+          mediaAnnouncementsRef.current.set(key, { kind: data.kind, displayName: data.displayName });
+          setRemoteBroadcasts((current) => current.map((item) => item.id === key ? { ...item, kind: data.kind, displayName: data.displayName } : item));
+          if (data.kind === "screen") playUiSound("stream-start");
+        } else {
+          mediaAnnouncementsRef.current.delete(key);
+          setRemoteBroadcasts((current) => current.filter((item) => item.id !== key));
+          setSelectedBroadcastId((current) => current === key ? "" : current);
+        }
         return;
       }
       if (data.type === "sync_state") {
@@ -1506,6 +1570,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       setScreenHasAudio(stream.getAudioTracks().length > 0);
       applyScreenContentHints(stream);
       broadcastWire({ type: "screen_state", active: true });
+      broadcastWire({ type: "media_state", kind: "screen", active: true, streamId: stream.id, displayName: user.displayName });
 
       for (const [sessionId, peer] of voiceMeshPeersRef.current) {
         const senders: ScreenSenders = {};
@@ -1549,6 +1614,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   async function stopCurrentScreen(renegotiate: boolean) {
     if (!screenStreamRef.current && !screenSharingRef.current) return;
+    const streamId = screenStreamRef.current?.id ?? "";
     stopScreenTuning();
     for (const [sessionId, senders] of screenMeshSendersRef.current) {
       const peer = voiceMeshPeersRef.current.get(sessionId);
@@ -1562,6 +1628,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setScreenSharing(false);
     screenSharingRef.current = false;
     broadcastWire({ type: "screen_state", active: false });
+    if (streamId) broadcastWire({ type: "media_state", kind: "screen", active: false, streamId, displayName: user.displayName });
     if (renegotiate) await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
     if (videoRef.current) {
       videoRef.current.srcObject = remoteScreenStreamRef.current;
@@ -1570,6 +1637,48 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }
     setScreenHasAudio((remoteScreenStreamRef.current?.getAudioTracks().length ?? 0) > 0);
     if (!syncSessionRef.current) setPlaybackPaused(false);
+  }
+
+  async function toggleCamera() {
+    if (cameraStreamRef.current) { await stopCamera(true); return; }
+    if (!isCurrentVoiceChannel) { setNotice("Entre nesta chamada antes de ligar a câmera."); return; }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } }, audio: false });
+      cameraStreamRef.current = stream;
+      setCameraSharing(true);
+      broadcastWire({ type: "media_state", kind: "camera", active: true, streamId: stream.id, displayName: user.displayName });
+      for (const [sessionId, peer] of voiceMeshPeersRef.current) {
+        const track = stream.getVideoTracks()[0];
+        if (track) cameraMeshSendersRef.current.set(sessionId, peer.addTrack(track, stream));
+      }
+      await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
+      stream.getVideoTracks()[0]?.addEventListener("ended", () => { if (cameraStreamRef.current === stream) void stopCamera(true); });
+      setNotice("Webcam publicada para os participantes da chamada.");
+    } catch { setNotice("Não foi possível acessar a webcam."); }
+  }
+
+  async function stopCamera(renegotiate: boolean) {
+    const stream = cameraStreamRef.current;
+    if (!stream) return;
+    for (const [sessionId, sender] of cameraMeshSendersRef.current) voiceMeshPeersRef.current.get(sessionId)?.removeTrack(sender);
+    cameraMeshSendersRef.current.clear();
+    cameraStreamRef.current = null;
+    stream.getTracks().forEach((track) => track.stop());
+    setCameraSharing(false);
+    broadcastWire({ type: "media_state", kind: "camera", active: false, streamId: stream.id, displayName: user.displayName });
+    if (renegotiate) await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
+  }
+
+  function selectBroadcast(item: RemoteBroadcast) {
+    setSelectedBroadcastId(item.id);
+    remoteScreenStreamRef.current = item.stream;
+    remoteScreenOwnerRef.current = item.sessionId;
+    if (videoRef.current) {
+      videoRef.current.srcObject = item.stream;
+      videoRef.current.muted = true;
+      void videoRef.current.play().catch(() => undefined);
+    }
+    bindRemoteScreenAudio(item.stream);
   }
 
   async function applyPlaybackState(paused: boolean, broadcast = true) {
@@ -1614,6 +1723,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     signalSocketRef.current = null;
     closeVoiceMesh();
     void stopCurrentScreen(false);
+    void stopCamera(false);
     if (voiceSuppressorRef.current) disposeVoiceSuppressor();
     else micStreamRef.current?.getTracks().forEach((track) => track.stop());
     micStreamRef.current = null;
@@ -1664,12 +1774,32 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   async function sendMessage(event: FormEvent) {
     event.preventDefault();
     const text = message.trim();
-    if (!text) return;
+    const attachment = mediaUrl.trim();
+    if (!text && !attachment) return;
     try {
-      const result = await api<{ message: ChatMessage }>(`/api/channels/${channel.id}/messages`, { method: "POST", body: JSON.stringify({ body: text }) });
+      const result = await api<{ message: ChatMessage }>(messageEndpoint, { method: "POST", body: JSON.stringify({ body: text, mediaUrl: attachment || null, mediaKind: attachment ? (/\.gif(?:$|\?)/i.test(attachment) ? "gif" : "image") : null }) });
       setMessages((current) => [...current.filter((item) => item.id !== result.message.id), result.message]);
       setMessage("");
+      setMediaUrl("");
+      setChatToolsOpen(false);
     } catch { setNotice("Não foi possível enviar a mensagem ao servidor."); }
+  }
+
+  async function sendSticker(sticker: UserSticker) {
+    try {
+      const result = await api<{ message: ChatMessage }>(messageEndpoint, { method: "POST", body: JSON.stringify({ body: "", mediaUrl: sticker.url, mediaKind: "sticker" }) });
+      setMessages((current) => [...current.filter((item) => item.id !== result.message.id), result.message]);
+      setChatToolsOpen(false);
+    } catch { setNotice("Não foi possível enviar a figurinha."); }
+  }
+
+  async function addSticker() {
+    try {
+      const result = await api<{ sticker: UserSticker }>("/api/stickers", { method: "POST", body: JSON.stringify({ name: stickerName, url: stickerUrl }) });
+      setStickers((current) => [...current, result.sticker]);
+      setStickerName("");
+      setStickerUrl("");
+    } catch { setNotice("Use um nome e uma URL HTTPS válida para a figurinha."); }
   }
 
   return (
@@ -1678,6 +1808,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         <div className="room-context"><small>Servidor / canal</small><b><span className="green-dot" />{serverName} / {channel.name}</b></div>
         <div className="chat-toolbar-actions">
           <button disabled={!isCurrentVoiceChannel || peerStatus === "offline" || peerStatus === "failed"} title={!isCurrentVoiceChannel ? "Entre nesta sala de voz para transmitir" : undefined} className={screenSharing ? "stop-button" : ""} onClick={screenSharing ? () => void stopSharing() : () => setShareModal(true)}><FontAwesomeIcon className="button-icon" icon={screenSharing ? faStop : faDisplay} fixedWidth />{screenSharing ? "Parar transmissão" : "Transmitir tela"}</button>
+          <button disabled={!isCurrentVoiceChannel || peerStatus === "offline" || peerStatus === "failed"} className={cameraSharing ? "stop-button" : ""} onClick={() => void toggleCamera()}><FontAwesomeIcon className="button-icon" icon={cameraSharing ? faVideoSlash : faVideo} fixedWidth />{cameraSharing ? "Desligar webcam" : "Webcam"}</button>
           <button disabled={!activeVoiceChannelId} className={syncSession ? "stop-button" : ""} title={!activeVoiceChannelId ? "Entre na sala de voz para abrir uma sessão" : undefined} onClick={syncSession ? () => stopSyncSession() : () => setSyncModal(true)}>{syncSession ? "Encerrar sessão" : "Sessão sincronizada"}</button>
           <button disabled={!activeVoiceChannelId} onClick={() => void copyInvite()}>Copiar convite</button>
           {audioPlaybackBlocked && <button onClick={() => void playRemoteAudio()}>Ativar áudio</button>}
@@ -1731,11 +1862,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           <div className="stream-statusbar">
             <div className="stream-spec">{syncSession ? <>URL direta • mídia não passa pelo Concord{syncSession.conductor && ` • ${Object.keys(syncReady).length} conectado(s)`}</> : <>Full HD • 30 fps • {shareProfile === "game" ? "Jogo/fluidez" : "Máxima nitidez"} • áudio {screenHasAudio ? "ligado" : "indisponível/desligado"}</>}</div>
           </div>
+          {!syncSession && <div className="broadcast-grid" aria-label="Transmissões disponíveis">{screenStreamRef.current && <MediaTile stream={screenStreamRef.current} label={`${user.displayName} — tela`} kind="screen" selected={screenSharing} onSelect={() => { if (videoRef.current && screenStreamRef.current) { videoRef.current.srcObject = screenStreamRef.current; videoRef.current.muted = true; void videoRef.current.play(); } }} />}{cameraStreamRef.current && <MediaTile stream={cameraStreamRef.current} label={`${user.displayName} — webcam`} kind="camera" selected={cameraSharing && !screenSharing} onSelect={() => { if (videoRef.current && cameraStreamRef.current) { videoRef.current.srcObject = cameraStreamRef.current; videoRef.current.muted = true; void videoRef.current.play(); } }} />}{remoteBroadcasts.map((item) => <MediaTile key={item.id} stream={item.stream} label={`${item.displayName} — ${item.kind === "screen" ? "tela" : "webcam"}`} kind={item.kind} selected={selectedBroadcastId === item.id} onSelect={() => selectBroadcast(item)} />)}</div>}
         </section>
         <section className="chat-terminal primary-chat" hidden={broadcastActive && !chatOpenDuringBroadcast}>
           <div className="window-title"><span>{channel.kind === "text" ? "#" : "◖"} {channel.name}</span><span>{activeVoiceChannelId ? (micMuted ? "VOZ — MUDO" : `P2P — ${peerStatus.toUpperCase()} • ${voiceSuppressionLabel}`) : "CHAT"}</span></div>
-          <div className="chat-log">{messages.length === 0 ? <div className="empty-chat">Nenhuma mensagem em #{channel.name}.<br />Comece a conversa desta sala.</div> : messages.map((item) => <article key={item.id} className={item.userId === user.id ? "mine" : "theirs"}><header>{item.displayName} <time>{new Date(item.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time></header><p>{item.body}</p></article>)}</div>
-          <form className="retro-chat-form" onSubmit={sendMessage}><label htmlFor="chat-input">mensagem em #{channel.name}:</label><div><span>&gt;</span><input id="chat-input" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="digite uma mensagem" maxLength={1000} /><button>ENVIAR</button></div></form>
+          <div className="chat-log">{messages.length === 0 ? <div className="empty-chat">Nenhuma mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}.<br />Comece a conversa desta sala.</div> : messages.map((item) => <article key={item.id} className={item.userId === user.id ? "mine" : "theirs"}><header>{item.displayName} <time>{new Date(item.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time></header>{item.body && <p>{item.body}</p>}{item.mediaUrl && <a className={`chat-media ${item.mediaKind === "sticker" ? "sticker" : ""}`} href={proxiedMediaUrl(item.mediaUrl)} target="_blank" rel="noreferrer"><img src={proxiedMediaUrl(item.mediaUrl)} alt={item.mediaKind === "sticker" ? "Figurinha enviada" : "Imagem enviada no chat"} loading="lazy" /></a>}</article>)}</div>
+          <form className="retro-chat-form" onSubmit={sendMessage}><label htmlFor="chat-input">mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}:</label>{chatToolsOpen && <div className="chat-tools"><div className="emoji-strip">{["😀","😂","❤️","👍","🎉","👀","🔥","🤝","😅","🤔"].map((emoji) => <button type="button" key={emoji} onClick={() => setMessage((current) => `${current}${emoji}`)}>{emoji}</button>)}</div><label>Imagem ou GIF por URL HTTPS<input value={mediaUrl} onChange={(event) => setMediaUrl(event.target.value)} placeholder="https://…/imagem.gif" inputMode="url" /></label>{stickers.length > 0 && <div className="sticker-strip">{stickers.map((sticker) => <button type="button" key={sticker.id} title={sticker.name} onClick={() => void sendSticker(sticker)}><img src={proxiedMediaUrl(sticker.url)} alt={sticker.name} /></button>)}</div>}<div className="sticker-create"><input value={stickerName} onChange={(event) => setStickerName(event.target.value)} placeholder="nome da figurinha" maxLength={60} /><input value={stickerUrl} onChange={(event) => setStickerUrl(event.target.value)} placeholder="URL HTTPS da figurinha" inputMode="url" /><button type="button" disabled={!stickerName.trim() || !stickerUrl.trim()} onClick={() => void addSticker()}>Salvar figurinha</button></div></div>}<div><button type="button" className="chat-tool-toggle" aria-expanded={chatToolsOpen} onClick={() => setChatToolsOpen((open) => !open)}>☺ GIF</button><input id="chat-input" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="digite uma mensagem" maxLength={1000} /><button>ENVIAR</button></div></form>
           <footer><span>Sem analytics</span><span>Histórico desta sala</span><span>Voz WebRTC P2P criptografada</span><span>Sinalização WebSocket</span></footer>
         </section>
       </section>
@@ -1771,3 +1903,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 });
 
 export default RoomClient;
+
+function MediaTile({ stream, label, kind, selected, onSelect }: { stream: MediaStream; label: string; kind: "screen" | "camera"; selected: boolean; onSelect(): void }) {
+  const previewRef = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const preview = previewRef.current;
+    if (!preview) return;
+    preview.srcObject = stream;
+    void preview.play().catch(() => undefined);
+    return () => { if (preview.srcObject === stream) preview.srcObject = null; };
+  }, [stream]);
+  return <button type="button" className={`broadcast-tile${selected ? " selected" : ""}`} onClick={onSelect}><video ref={previewRef} autoPlay playsInline muted /><span>{kind === "screen" ? <FontAwesomeIcon icon={faDisplay} /> : <FontAwesomeIcon icon={faVideo} />} {label}</span></button>;
+}

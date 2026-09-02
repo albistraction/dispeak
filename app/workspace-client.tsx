@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faGear, faHeadphones, faMicrophone, faMicrophoneSlash, faPhone, faTrashCan, faVolumeHigh, faVolumeXmark } from "@fortawesome/free-solid-svg-icons";
+import { faComment, faGear, faHeadphones, faMicrophone, faMicrophoneSlash, faPhone, faTrashCan, faUserPlus, faVolumeHigh, faVolumeXmark } from "@fortawesome/free-solid-svg-icons";
 import { API_URL, api } from "./api-client";
 import RoomClient, { RoomClientHandle } from "./room-client";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
@@ -11,6 +11,7 @@ import { DEFAULT_VOICE_SETTINGS, normalizeVoiceSettings, type VoiceSettings } fr
 export type User = { id: string; displayName: string; email: string; role: "admin" | "member"; status: string; createdAt: string };
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
 type Server = { id: string; name: string; ownerId: string; createdAt: string; channels: Channel[] };
+type DirectConversation = { id: string; otherUserId: string; otherDisplayName: string; createdAt: string };
 export type VoiceMember = { channelId: string; userId: string; displayName: string; level: number; muted: boolean; outputMuted: boolean; joinedAt: string; lastSeen: string };
 type MicrophoneOption = { deviceId: string; label: string };
 type DeleteTarget =
@@ -22,11 +23,16 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [servers, setServers] = useState<Server[]>([]);
   const [serverId, setServerId] = useState("");
   const [channelId, setChannelId] = useState("");
+  const [people, setPeople] = useState<User[]>([]);
+  const [directConversations, setDirectConversations] = useState<DirectConversation[]>([]);
+  const [directId, setDirectId] = useState("");
+  const [peopleOpen, setPeopleOpen] = useState(false);
   const [dialog, setDialog] = useState<"server" | "text" | "voice" | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
   const [activeVoiceChannelId, setActiveVoiceChannelId] = useState("");
+  const [activeVoicePrivate, setActiveVoicePrivate] = useState(false);
   const [voiceMembers, setVoiceMembers] = useState<VoiceMember[]>([]);
   const [microphones, setMicrophones] = useState<MicrophoneOption[]>([]);
   const [selectedMicrophone, setSelectedMicrophone] = useState("");
@@ -47,8 +53,13 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
 
   async function load() {
     try {
-      const result = await api<{ servers: Server[] }>("/api/servers");
+      const [result, social] = await Promise.all([
+        api<{ servers: Server[] }>("/api/servers"),
+        Promise.all([api<{ users: User[] }>("/api/users"), api<{ conversations: DirectConversation[] }>("/api/direct")]),
+      ]);
       setServers(result.servers);
+      setPeople(social[0].users);
+      setDirectConversations(social[1].conversations);
       const hashChannel = new URLSearchParams(window.location.hash.slice(1)).get("channel");
       const target = result.servers.flatMap((server) => server.channels).find((channel) => channel.id === hashChannel);
       const nextServer = target?.serverId ?? (serverId || result.servers[0]?.id || "");
@@ -101,7 +112,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       if (activeVoiceChannelRef.current !== activeVoiceChannelId) return;
       roomRef.current?.updatePresence(localVoiceRef.current.level, localVoiceRef.current.muted, localVoiceRef.current.outputMuted);
     };
-    const databaseHeartbeat = () => {
+      const databaseHeartbeat = () => {
+        if (activeVoicePrivate) return;
       if (activeVoiceChannelRef.current !== activeVoiceChannelId || presenceHeartbeatPendingRef.current) return;
       const pending = api(`/api/voice/${activeVoiceChannelId}/presence`, {
         method: "POST",
@@ -120,7 +132,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       window.clearInterval(websocketInterval);
       window.clearInterval(databaseInterval);
     };
-  }, [activeVoiceChannelId]);
+  }, [activeVoiceChannelId, activeVoicePrivate]);
   useEffect(() => {
     if (!activeVoiceChannelId) return;
     const leaveOnPageHide = () => {
@@ -133,6 +145,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }, [activeVoiceChannelId]);
   const server = servers.find((item) => item.id === serverId) ?? null;
   const channel = server?.channels.find((item) => item.id === channelId) ?? server?.channels[0] ?? null;
+  const direct = directConversations.find((item) => item.id === directId) ?? null;
+  const directChannel: Channel | null = direct ? { id: direct.id, serverId: "direct", name: direct.otherDisplayName, kind: "text", createdBy: user.id, createdAt: direct.createdAt } : null;
   const grouped = useMemo(() => ({ text: server?.channels.filter((item) => item.kind === "text") ?? [], voice: server?.channels.filter((item) => item.kind === "voice") ?? [] }), [server]);
   const canManageServer = Boolean(server && (server.ownerId === user.id || user.role === "admin"));
 
@@ -190,11 +204,14 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     }
   }
 
-  async function registerVoice(channelId: string) {
+  async function registerVoice(channelId: string, isPrivate = false) {
     try {
-      await api(`/api/voice/${channelId}/presence`, { method: "POST", body: JSON.stringify(localVoiceRef.current) });
+      if (isPrivate && activeVoiceChannelRef.current && !activeVoicePrivate)
+        await api("/api/voice/presence", { method: "DELETE" }).catch(() => undefined);
+      if (!isPrivate) await api(`/api/voice/${channelId}/presence`, { method: "POST", body: JSON.stringify(localVoiceRef.current) });
       activeVoiceChannelRef.current = channelId;
       setActiveVoiceChannelId(channelId);
+      setActiveVoicePrivate(isPrivate);
       upsertRealtimePresence({
         channelId,
         userId: user.id,
@@ -258,9 +275,37 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     await refreshMicrophones().catch(() => undefined);
     if (await registerVoice(target.id)) {
       setChannelId(target.id);
+      setDirectId("");
       playUiSound("voice-enter");
     }
     else roomRef.current?.leaveVoice();
+  }
+
+  async function enterPrivate(target: DirectConversation) {
+    primeUiSounds();
+    setDirectId(target.id);
+    setChannelId("");
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+    const preferredMicrophone = await refreshMicrophones().catch(() => selectedMicrophone);
+    if (!await roomRef.current?.prepareMicrophone(preferredMicrophone || undefined)) return;
+    const startsMicMuted = joinMicMuted || joinOutputMuted;
+    roomRef.current?.setMuted(startsMicMuted);
+    roomRef.current?.setOutputMuted(joinOutputMuted);
+    setVoiceMuted(startsMicMuted);
+    setOutputMuted(joinOutputMuted);
+    localVoiceRef.current = { level: 0, muted: startsMicMuted, outputMuted: joinOutputMuted };
+    if (await registerVoice(target.id, true)) playUiSound("voice-enter");
+    else roomRef.current?.leaveVoice();
+  }
+
+  async function startDirect(other: User) {
+    try {
+      const result = await api<{ conversation: DirectConversation }>("/api/direct", { method: "POST", body: JSON.stringify({ userId: other.id }) });
+      setDirectConversations((current) => [...current.filter((item) => item.id !== result.conversation.id), result.conversation]);
+      setDirectId(result.conversation.id);
+      setChannelId("");
+      setPeopleOpen(false);
+    } catch (caught) { setError(caught instanceof Error ? caught.message : "Não foi possível abrir a conversa privada."); }
   }
 
   async function leaveVoice() {
@@ -269,6 +314,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     roomRef.current?.leaveVoice();
     activeVoiceChannelRef.current = "";
     setActiveVoiceChannelId("");
+    setActiveVoicePrivate(false);
     setVoiceMuted(false);
     setOutputMuted(false);
     localVoiceRef.current = { level: 0, muted: false, outputMuted: false };
@@ -281,6 +327,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
 
   function selectText(target: Channel) {
     setChannelId(target.id);
+    setDirectId("");
   }
 
   function upsertRealtimePresence(member: VoiceMember) {
@@ -368,7 +415,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             <div className="channel-server-title"><span><small>Servidor conectado</small><b>{server?.name ?? "Nenhum servidor"}</b></span></div>
             <div className="server-switcher">
               <label htmlFor="server-select">Trocar servidor:</label>
-              <select id="server-select" value={serverId} onChange={(event) => { const selected = servers.find((item) => item.id === event.target.value); setServerId(event.target.value); setChannelId(selected?.channels[0]?.id ?? ""); }} disabled={servers.length === 0}>
+              <select id="server-select" value={serverId} onChange={(event) => { const selected = servers.find((item) => item.id === event.target.value); setServerId(event.target.value); setChannelId(selected?.channels[0]?.id ?? ""); setDirectId(""); }} disabled={servers.length === 0}>
                 {servers.length === 0 ? <option value="">nenhum cadastrado</option> : servers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
               <div className="server-switcher-actions"><button onClick={() => setDialog("server")}>Criar novo servidor…</button>{canManageServer && <button className="danger-link" onClick={() => { if (server) { setError(""); setDeleteTarget({ kind: "server", id: server.id, name: server.name }); } }}>Remover servidor…</button>}</div>
@@ -376,16 +423,17 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             {servers.length === 0 ? <div className="no-server"><p>Você ainda não tem um servidor.</p><button onClick={() => setDialog("server")}>Criar o primeiro</button></div> : <>
               <section><div className="channel-heading"><h2>Salas de texto</h2><button onClick={() => setDialog("text")}>+ nova</button></div>{grouped.text.map((item) => <div className="channel-row" key={item.id}><button className={`channel-primary ${item.id === channel?.id ? "active" : ""}`} onClick={() => selectText(item)}><span>#</span>{item.name}</button>{(canManageServer || item.createdBy === user.id) && <button className="channel-delete" onClick={() => requestChannelDeletion(item)} aria-label={`Remover sala de texto ${item.name}`} title="Remover sala"><FontAwesomeIcon icon={faTrashCan} fixedWidth /></button>}</div>)}</section>
               <section><div className="channel-heading"><h2>Salas de voz</h2><button onClick={() => setDialog("voice")}>+ nova</button></div>{grouped.voice.map((item) => <div className="voice-tree-item" key={item.id}><div className="channel-row"><button className={`channel-primary ${item.id === channel?.id ? "active" : ""} ${item.id === activeVoiceChannelId ? "joined" : ""}`} onClick={() => void enterVoice(item)}><span>◖</span>{item.name}{item.id === activeVoiceChannelId && <small>conectado</small>}</button>{(canManageServer || item.createdBy === user.id) && <button className="channel-delete" onClick={() => requestChannelDeletion(item)} aria-label={`Remover sala de voz ${item.name}`} title="Remover sala"><FontAwesomeIcon icon={faTrashCan} fixedWidth /></button>}</div><div className="voice-tree-members">{voiceMembers.filter((member) => member.channelId === item.id && (member.userId !== user.id || item.id === activeVoiceChannelId)).map((member) => { const isLocal = member.userId === user.id; const level = isLocal ? localVoiceRef.current.level : member.level; const memberMuted = isLocal ? localVoiceRef.current.muted : member.muted; const memberOutputMuted = isLocal ? localVoiceRef.current.outputMuted : member.outputMuted; return <div className={`${level > 8 && !memberMuted ? "talking" : ""}${memberMuted ? " mic-muted" : ""}${memberOutputMuted ? " deafened" : ""}`} key={member.userId}><i className={`voice-presence-ring${memberMuted ? " muted" : ""}`} style={{ "--voice-level": `${memberMuted ? 100 : Math.max(8, level)}%` } as React.CSSProperties} /> <span>{member.displayName}</span>{memberOutputMuted && <span className="deafened-indicator" title="Áudio totalmente mutado" aria-label="Áudio totalmente mutado"><FontAwesomeIcon icon={faHeadphones} /></span>}{memberMuted && <small>mudo</small>}</div>; })}</div></div>)}</section>
+              <section className="direct-section"><div className="channel-heading"><h2>Conversas privadas</h2><button onClick={() => setPeopleOpen(true)}><FontAwesomeIcon icon={faUserPlus} /> nova</button></div>{directConversations.length === 0 && <small className="direct-empty">Nenhuma conversa privada.</small>}{directConversations.map((item) => { const inCall = voiceMembers.some((member) => member.userId === item.otherUserId); return <div className="voice-tree-item direct-row" key={item.id}><div className="channel-row"><button className={`channel-primary ${item.id === directId ? "active" : ""}`} onClick={() => { setDirectId(item.id); setChannelId(""); }}><span><FontAwesomeIcon icon={faComment} /></span>{item.otherDisplayName}<small className={inCall ? "person-in-call" : "person-out-call"}>{inCall ? "em chamada" : "fora"}</small></button><button className="direct-call-button" onClick={() => void enterPrivate(item)} aria-label={`Ligar para ${item.otherDisplayName}`} title="Iniciar chamada privada"><FontAwesomeIcon className="hangup-icon" icon={faPhone} fixedWidth /></button></div><div className="voice-tree-members">{voiceMembers.filter((member) => member.channelId === item.id).map((member) => <div key={member.userId}><i className={`voice-presence-ring${member.muted ? " muted" : ""}`} style={{ "--voice-level": `${member.muted ? 100 : Math.max(8, member.level)}%` } as React.CSSProperties} /><span>{member.displayName}</span></div>)}</div></div>; })}</section>
             </>}
           </div>
           <footer className="voice-dock">
-            <div className="voice-dock-status"><i className="online-dot"/><span><b>{user.displayName}</b><small>{activeVoiceChannelId ? `na voz: ${servers.flatMap((item) => item.channels).find((item) => item.id === activeVoiceChannelId)?.name ?? "sala"}` : "fora da chamada"}</small></span></div>
+            <div className="voice-dock-status"><i className="online-dot"/><span><b>{user.displayName}</b><small>{activeVoiceChannelId ? `na voz: ${activeVoicePrivate ? directConversations.find((item) => item.id === activeVoiceChannelId)?.otherDisplayName ?? "privada" : servers.flatMap((item) => item.channels).find((item) => item.id === activeVoiceChannelId)?.name ?? "sala"}` : "fora da chamada"}</small></span></div>
             <label>Microfone<select value={selectedMicrophone} disabled={!activeVoiceChannelId} onChange={(event) => void changeMicrophone(event.target.value)}>{microphones.length ? microphones.map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>) : <option value="">padrão do sistema</option>}</select></label>
             <div className="join-quick-controls"><small>Áudio</small><button type="button" className={micControlMuted ? "active" : ""} disabled={outputControlMuted} aria-pressed={micControlMuted} aria-label={micControlMuted ? "Ativar microfone" : "Mutar microfone"} title={outputControlMuted ? "Ative o áudio antes de ativar o microfone" : (activeVoiceChannelId ? (micControlMuted ? "Ativar microfone" : "Mutar microfone") : (micControlMuted ? "Entrar com microfone mudo" : "Entrar com microfone ligado"))} onClick={toggleMicrophoneControl}><FontAwesomeIcon icon={micControlMuted ? faMicrophoneSlash : faMicrophone} fixedWidth /></button><button type="button" className={outputControlMuted ? "active" : ""} aria-pressed={outputControlMuted} aria-label={outputControlMuted ? "Ativar som" : "Mutar som"} title={activeVoiceChannelId ? (outputControlMuted ? "Ativar som" : "Mutar som e microfone") : (outputControlMuted ? "Entrar com som mudo" : "Entrar com som e microfone mudos")} onClick={toggleOutputControl}><FontAwesomeIcon icon={outputControlMuted ? faVolumeXmark : faVolumeHigh} fixedWidth /></button>{activeVoiceChannelId && <button type="button" className="disconnect-voice" aria-label="Desconectar da sala de voz" title="Desconectar" onClick={() => void leaveVoice()}><FontAwesomeIcon className="hangup-icon" icon={faPhone} fixedWidth /></button>}</div>
           </footer>
         </aside>
         <section className="community-content">
-          {channel && server ? <RoomClient ref={roomRef} user={user} serverName={server.name} channel={channel} activeVoiceChannelId={activeVoiceChannelId} voiceSettings={voiceSettings} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void leaveVoice(); void load(); }} onLocalVoiceActivity={(level, muted) => { localVoiceRef.current = { ...localVoiceRef.current, level, muted }; setVoiceMuted(muted); }} /> : <div className="empty-community"><h1>Crie um servidor</h1><p>Depois você poderá adicionar salas de texto e de voz.</p></div>}
+          {directChannel ? <RoomClient ref={roomRef} user={user} serverName="Conversa privada" channel={directChannel} messageScope="direct" callRoomId={directChannel.id} activeVoiceChannelId={activeVoiceChannelId} voiceSettings={voiceSettings} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void leaveVoice(); void load(); }} onLocalVoiceActivity={(level, muted) => { localVoiceRef.current = { ...localVoiceRef.current, level, muted }; setVoiceMuted(muted); }} /> : channel && server ? <RoomClient ref={roomRef} user={user} serverName={server.name} channel={channel} callRoomId={channel.id} activeVoiceChannelId={activeVoiceChannelId} voiceSettings={voiceSettings} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void leaveVoice(); void load(); }} onLocalVoiceActivity={(level, muted) => { localVoiceRef.current = { ...localVoiceRef.current, level, muted }; setVoiceMuted(muted); }} /> : <div className="empty-community"><h1>Crie um servidor</h1><p>Depois você poderá adicionar salas de texto e de voz.</p></div>}
         </section>
       </div>
       {dialog && <div className="retro-modal"><section><div className="window-title"><span>{dialog === "server" ? "Criar servidor" : `Criar sala de ${dialog === "text" ? "texto" : "voz"}`}</span><button onClick={() => setDialog(null)}>Fechar</button></div><form className="classic-dialog" onSubmit={dialog === "server" ? createServer : createChannel}>
@@ -398,6 +446,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
         <aside className="media-isolation-note"><b>Áudio de mídia preservado</b><span>Esses filtros processam somente seu microfone. Filmes, URLs diretas e áudio da tela compartilhada não passam pelo supressor.</span></aside>
         {error && <p className="form-error">{error}</p>}<div className="settings-actions"><button type="button" disabled={settingsSaving} onClick={() => { setSettingsOpen(false); setSettingsDraft(null); setError(""); }}>Cancelar</button><button className="account-primary" disabled={settingsSaving}>{settingsSaving ? "Aplicando…" : "Salvar e aplicar"}</button></div>
       </form></section></div>}
+      {peopleOpen && <div className="retro-modal"><section><div className="window-title"><span>Nova conversa privada</span><button onClick={() => setPeopleOpen(false)}>Fechar</button></div><div className="people-picker">{people.length === 0 ? <p>Nenhum outro usuário aprovado.</p> : people.map((person) => <button key={person.id} onClick={() => void startDirect(person)}><i className={voiceMembers.some((member) => member.userId === person.id) ? "online-dot" : "offline-dot"} /><span><b>{person.displayName}</b><small>{voiceMembers.some((member) => member.userId === person.id) ? "em uma chamada" : "fora da chamada"}</small></span><FontAwesomeIcon icon={faComment} /></button>)}</div></section></div>}
       {deleteTarget && <div className="retro-modal"><section><div className="window-title"><span>Confirmar remoção</span><button disabled={deleting} onClick={() => { setDeleteTarget(null); setError(""); }}>Fechar</button></div><div className="classic-dialog delete-dialog"><span className="delete-symbol"><FontAwesomeIcon icon={faTrashCan} /></span><h2>Remover {deleteTarget.kind === "server" ? "servidor" : "sala"}?</h2><p><b>{deleteTarget.name}</b> será removido permanentemente.</p><p>{deleteTarget.kind === "server" ? "Todas as salas, mensagens e chamadas deste servidor também serão apagadas." : `As mensagens${deleteTarget.channelKind === "voice" ? " e a chamada ativa" : ""} desta sala também serão apagadas.`}</p>{error && <p className="form-error">{error}</p>}<div className="delete-actions"><button type="button" disabled={deleting} onClick={() => { setDeleteTarget(null); setError(""); }}>Cancelar</button><button type="button" className="danger-button" disabled={deleting} onClick={() => void confirmDeletion()}>{deleting ? "Removendo…" : "Remover definitivamente"}</button></div></div></section></div>}
     </main>
   );

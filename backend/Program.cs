@@ -8,6 +8,8 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<AppDatabase>();
 builder.Services.AddSingleton<VoiceSignalingRegistry>();
 builder.Services.AddHttpClient<EmailSender>();
+builder.Services.AddHttpClient<MediaProxyService>(client => client.Timeout = TimeSpan.FromSeconds(8))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
 builder.Services.AddHttpClient<CloudflareTurnService>(client =>
 {
     client.BaseAddress = new Uri("https://rtc.live.cloudflare.com/");
@@ -54,6 +56,16 @@ await app.Services.GetRequiredService<AppDatabase>().InitializeAsync();
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
+app.MapGet("/api/media/proxy", async (string url, AppDatabase db, MediaProxyService media, HttpContext context, CancellationToken ct) =>
+{
+    if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();
+    var result = await media.DownloadAsync(url, ct);
+    if (result is null) return Results.NotFound(new { message = "Imagem indisponível ou bloqueada por segurança." });
+    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    context.Response.Headers.CacheControl = "private, max-age=300";
+    return Results.File(result.Data, result.ContentType);
+});
+
 app.MapPost("/api/voice/{channelId:guid}/signal-ticket", async (Guid channelId, AppDatabase db, VoiceSignalingRegistry signaling, CloudflareTurnService turn, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
@@ -83,6 +95,31 @@ app.MapGet("/ws/voice/{channelId:guid}", async (Guid channelId, VoiceSignalingRe
 {
     if (!context.WebSockets.IsWebSocketRequest) { context.Response.StatusCode = StatusCodes.Status400BadRequest; return; }
     await signaling.AcceptAsync(channelId, context.Request.Query["ticket"].ToString(), context);
+});
+
+app.MapPost("/api/calls/{roomId:guid}/signal-ticket", async (Guid roomId, AppDatabase db, VoiceSignalingRegistry signaling, CloudflareTurnService turn, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    if (!await db.CanAccessCallAsync(roomId, user.Id, ct)) return Results.NotFound(new { message = "Chamada não encontrada." });
+    var ticket = signaling.CreateTicket(roomId, user);
+    var ice = await turn.GetConfigurationAsync(ct);
+    return Results.Ok(new { ticket = ticket.Token, sessionId = ticket.SessionId, turnConfigured = ice.Configured, iceServers = ice.IceServers, turnExpiresAt = ice.ExpiresAt });
+}).RequireRateLimiting("turn");
+
+app.MapGet("/api/calls/{roomId:guid}/ice-servers", async (Guid roomId, AppDatabase db, CloudflareTurnService turn, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    if (!await db.CanAccessCallAsync(roomId, user.Id, ct)) return Results.NotFound(new { message = "Chamada não encontrada." });
+    var ice = await turn.GetConfigurationAsync(ct);
+    return Results.Ok(new { turnConfigured = ice.Configured, iceServers = ice.IceServers, turnExpiresAt = ice.ExpiresAt });
+}).RequireRateLimiting("turn");
+
+app.MapGet("/ws/calls/{roomId:guid}", async (Guid roomId, VoiceSignalingRegistry signaling, HttpContext context) =>
+{
+    if (!context.WebSockets.IsWebSocketRequest) { context.Response.StatusCode = StatusCodes.Status400BadRequest; return; }
+    await signaling.AcceptAsync(roomId, context.Request.Query["ticket"].ToString(), context);
 });
 
 app.MapPost("/api/auth/register", async (RegisterRequest input, AppDatabase db, EmailSender emailSender, HttpContext context, CancellationToken ct) =>
@@ -162,6 +199,60 @@ app.MapGet("/api/servers", async (AppDatabase db, HttpContext context, Cancellat
     return Results.Ok(new { servers = await db.ListServersAsync(ct) });
 });
 
+app.MapGet("/api/users", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var current = await CurrentUser(context, db, ct);
+    if (current is null) return Results.Unauthorized();
+    return Results.Ok(new { users = (await db.ListApprovedUsersAsync(ct)).Where(user => user.Id != current.Id).Select(PublicUser) });
+});
+
+app.MapGet("/api/direct", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    return user is null ? Results.Unauthorized() : Results.Ok(new { conversations = await db.ListDirectConversationsAsync(user.Id, ct) });
+});
+
+app.MapPost("/api/direct", async (CreateDirectConversationRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    var conversation = await db.GetOrCreateDirectConversationAsync(user.Id, input.UserId, ct);
+    return conversation is null ? Results.BadRequest(new { message = "Usuário inválido para conversa privada." }) : Results.Ok(new { conversation });
+});
+
+app.MapGet("/api/direct/{conversationId:guid}/messages", async (Guid conversationId, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    var messages = await db.ListDirectMessagesAsync(conversationId, user.Id, ct);
+    return messages is null ? Results.NotFound() : Results.Ok(new { messages });
+});
+
+app.MapPost("/api/direct/{conversationId:guid}/messages", async (Guid conversationId, PostMessageRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    var validation = ValidateMessage(input);
+    if (validation.Error is not null) return Results.BadRequest(new { message = validation.Error });
+    var message = await db.CreateDirectMessageAsync(conversationId, user.Id, validation.Body, validation.MediaUrl, validation.MediaKind, ct);
+    return message is null ? Results.NotFound() : Results.Created($"/api/direct/{conversationId}/messages/{message.Id}", new { message });
+});
+
+app.MapGet("/api/stickers", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    return user is null ? Results.Unauthorized() : Results.Ok(new { stickers = await db.ListStickersAsync(user.Id, ct) });
+});
+
+app.MapPost("/api/stickers", async (CreateStickerRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    var name = input.Name?.Trim() ?? "";
+    if (name.Length is < 1 or > 60 || !ValidMediaUrl(input.Url)) return Results.BadRequest(new { message = "Nome ou endereço da figurinha inválido." });
+    return Results.Created("/api/stickers", new { sticker = await db.CreateStickerAsync(user.Id, name, input.Url.Trim(), ct) });
+});
+
 app.MapPost("/api/servers", async (CreateServerRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
@@ -219,9 +310,9 @@ app.MapPost("/api/channels/{channelId:guid}/messages", async (Guid channelId, Po
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
-    var body = input.Body?.Trim() ?? "";
-    if (body.Length is < 1 or > 1000) return Results.BadRequest(new { message = "A mensagem deve ter entre 1 e 1000 caracteres." });
-    var message = await db.CreateMessageAsync(channelId, user.Id, body, ct);
+    var validation = ValidateMessage(input);
+    if (validation.Error is not null) return Results.BadRequest(new { message = validation.Error });
+    var message = await db.CreateMessageAsync(channelId, user.Id, validation.Body, validation.MediaUrl, validation.MediaKind, ct);
     return message is null ? Results.NotFound() : Results.Created($"/api/channels/{channelId}/messages/{message.Id}", new { message });
 });
 
@@ -274,6 +365,21 @@ static async Task<AppUser?> CurrentUser(HttpContext context, AppDatabase db, Can
     context.Request.Cookies.TryGetValue("circulo_session", out var token) ? await db.GetSessionUserAsync(token, ct) : null;
 
 static object PublicUser(AppUser user) => new { id = user.Id, displayName = user.DisplayName, email = user.Email, role = user.Role, status = user.Status, createdAt = user.CreatedAt };
+
+static (string Body, string? MediaUrl, string? MediaKind, string? Error) ValidateMessage(PostMessageRequest input)
+{
+    var body = input.Body?.Trim() ?? "";
+    var mediaUrl = string.IsNullOrWhiteSpace(input.MediaUrl) ? null : input.MediaUrl.Trim();
+    var mediaKind = string.IsNullOrWhiteSpace(input.MediaKind) ? null : input.MediaKind.Trim().ToLowerInvariant();
+    if (body.Length > 1000) return (body, mediaUrl, mediaKind, "A mensagem pode ter no máximo 1000 caracteres.");
+    if (mediaUrl is not null && (!ValidMediaUrl(mediaUrl) || mediaKind is not ("image" or "gif" or "sticker")))
+        return (body, mediaUrl, mediaKind, "Mídia inválida. Use uma URL HTTPS de imagem ou GIF.");
+    if (body.Length == 0 && mediaUrl is null) return (body, mediaUrl, mediaKind, "Digite uma mensagem ou escolha uma mídia.");
+    return (body, mediaUrl, mediaKind, null);
+}
+
+static bool ValidMediaUrl(string? raw) => Uri.TryCreate(raw, UriKind.Absolute, out var uri)
+    && uri.Scheme == Uri.UriSchemeHttps && raw!.Length <= 2048;
 
 static void SetSessionCookie(HttpContext context, string token, DateTimeOffset expires) =>
     context.Response.Cookies.Append("circulo_session", token, CookieOptions(context, expires));
