@@ -326,6 +326,38 @@ test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async 
   assert.ok((room.match(/stopSyncHeartbeat\(\)/g) ?? []).length >= 3, "stopSyncHeartbeat faltando em algum caminho");
 });
 
+test("oferece múltiplas telas, webcam, conversas privadas e mídia no chat", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const program = await readFile(new URL("backend/Program.cs", root), "utf8");
+  const database = await readFile(new URL("backend/Database.cs", root), "utf8");
+  const direct = await readFile(new URL("backend/Database.Direct.cs", root), "utf8");
+  const worker = await readFile(new URL("worker/index.ts", root), "utf8");
+  const mediaProxy = await readFile(new URL("backend/MediaProxyService.cs", root), "utf8");
+
+  assert.match(room, /type: "media_state"/);
+  assert.match(room, /navigator\.mediaDevices\.getUserMedia\(\{ video:/);
+  assert.match(room, /remoteBroadcasts\.map/);
+  assert.match(room, /function MediaTile/);
+  assert.match(room, /Webcam publicada/);
+  assert.match(room, /messageScope === "direct"/);
+  assert.match(room, /mediaKind: "sticker"/);
+  assert.match(room, /emoji-strip/);
+  assert.match(workspace, /Conversas privadas/);
+  assert.match(workspace, /fora da chamada/);
+  assert.match(workspace, /enterPrivate/);
+  assert.match(program, /api\/calls\/\{roomId:guid\}\/signal-ticket/);
+  assert.match(program, /api\/direct\/\{conversationId:guid\}\/messages/);
+  assert.match(program, /api\/stickers/);
+  assert.match(program, /api\/media\/proxy/);
+  assert.match(direct, /CanAccessCallAsync/);
+  assert.match(database, /CREATE TABLE IF NOT EXISTS direct_messages/);
+  assert.match(database, /CREATE TABLE IF NOT EXISTS user_stickers/);
+  assert.match(worker, /img-src 'self' data: https:/);
+  assert.match(mediaProxy, /addresses\.Any\(IsPrivate\)/);
+  assert.doesNotMatch(mediaProxy, /image\/svg/);
+});
+
 test("abre o endereço e já chama o seletor, mantendo a escolha com o navegador", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
 

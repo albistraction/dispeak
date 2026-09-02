@@ -24,9 +24,14 @@ public sealed record RegistrationResult(AppUser User, string? ApprovalToken, boo
 
 public sealed record CreateServerRequest(string Name);
 public sealed record CreateChannelRequest(string Name, string Kind);
-public sealed record PostMessageRequest(string Body);
+public sealed record PostMessageRequest(string Body, string? MediaUrl = null, string? MediaKind = null);
 public sealed record CommunityChannel(Guid Id, Guid ServerId, string Name, string Kind, Guid CreatedBy, DateTimeOffset CreatedAt);
 public sealed record CommunityServer(Guid Id, string Name, Guid OwnerId, DateTimeOffset CreatedAt, IReadOnlyList<CommunityChannel> Channels);
-public sealed record ChannelMessage(Guid Id, Guid ChannelId, Guid UserId, string DisplayName, string Body, DateTimeOffset CreatedAt);
+public sealed record ChannelMessage(Guid Id, Guid ChannelId, Guid UserId, string DisplayName, string Body, DateTimeOffset CreatedAt, string? MediaUrl = null, string? MediaKind = null);
+public sealed record CreateDirectConversationRequest(Guid UserId);
+public sealed record DirectConversation(Guid Id, Guid OtherUserId, string OtherDisplayName, DateTimeOffset CreatedAt);
+public sealed record DirectMessage(Guid Id, Guid ConversationId, Guid UserId, string DisplayName, string Body, DateTimeOffset CreatedAt, string? MediaUrl, string? MediaKind);
+public sealed record CreateStickerRequest(string Name, string Url);
+public sealed record UserSticker(Guid Id, Guid UserId, string Name, string Url, DateTimeOffset CreatedAt);
 public sealed record VoicePresenceRequest(int Level, bool Muted, bool OutputMuted);
 public sealed record VoicePresence(Guid ChannelId, Guid UserId, string DisplayName, int Level, bool Muted, bool OutputMuted, DateTimeOffset JoinedAt, DateTimeOffset LastSeen);

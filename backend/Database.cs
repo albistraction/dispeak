@@ -79,6 +79,44 @@ public sealed partial class AppDatabase : IAsyncDisposable
                 channel_id uuid NOT NULL REFERENCES community_channels(id) ON DELETE CASCADE,
                 user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 body varchar(1000) NOT NULL,
+                media_url varchar(2048) NULL,
+                media_kind varchar(20) NULL,
+                created_at timestamptz NOT NULL DEFAULT now()
+            )
+            """,
+            "ALTER TABLE channel_messages ADD COLUMN IF NOT EXISTS media_url varchar(2048) NULL",
+            "ALTER TABLE channel_messages ADD COLUMN IF NOT EXISTS media_kind varchar(20) NULL",
+            """
+            CREATE TABLE IF NOT EXISTS direct_conversations (
+                id uuid PRIMARY KEY,
+                created_at timestamptz NOT NULL DEFAULT now()
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS direct_participants (
+                conversation_id uuid NOT NULL REFERENCES direct_conversations(id) ON DELETE CASCADE,
+                user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                joined_at timestamptz NOT NULL DEFAULT now(),
+                PRIMARY KEY (conversation_id, user_id)
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS direct_messages (
+                id uuid PRIMARY KEY,
+                conversation_id uuid NOT NULL REFERENCES direct_conversations(id) ON DELETE CASCADE,
+                user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                body varchar(1000) NOT NULL DEFAULT '',
+                media_url varchar(2048) NULL,
+                media_kind varchar(20) NULL,
+                created_at timestamptz NOT NULL DEFAULT now()
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS user_stickers (
+                id uuid PRIMARY KEY,
+                user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                name varchar(60) NOT NULL,
+                url varchar(2048) NOT NULL,
                 created_at timestamptz NOT NULL DEFAULT now()
             )
             """,
@@ -96,6 +134,9 @@ public sealed partial class AppDatabase : IAsyncDisposable
             "ALTER TABLE voice_presence ADD COLUMN IF NOT EXISTS output_muted boolean NOT NULL DEFAULT false",
             "CREATE INDEX IF NOT EXISTS idx_channels_server ON community_channels(server_id, created_at)",
             "CREATE INDEX IF NOT EXISTS idx_messages_channel ON channel_messages(channel_id, created_at DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_direct_participant_user ON direct_participants(user_id, joined_at)",
+            "CREATE INDEX IF NOT EXISTS idx_direct_messages_conversation ON direct_messages(conversation_id, created_at DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_user_stickers_user ON user_stickers(user_id, created_at)",
             "CREATE INDEX IF NOT EXISTS idx_voice_presence_channel ON voice_presence(channel_id, last_seen DESC)"
         };
         foreach (var sql in statements)
