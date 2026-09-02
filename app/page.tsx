@@ -87,7 +87,7 @@ export default function Page() {
           {pending ? <><h1>Pedido enviado</h1><p>O administrador recebeu seu cadastro. Depois que ele aprovar, volte aqui e entre com seu e-mail e senha.</p><button className="account-primary" onClick={() => { setPending(false); setRegistering(false); }}>Voltar ao login</button></> : <>
             <h1>{registering ? "Pedir uma conta" : "Entrada de membros"}</h1>
             <p>{registering ? "A primeira conta criada vira administradora. As próximas só entram após aprovação." : "Área reservada para o dono da sala e seus amigos aprovados."}</p>
-            <form className="account-form" onSubmit={submit}>
+            <form className="account-form app-form" onSubmit={submit}>
               {registering && <label>Nome<input name="displayName" minLength={2} maxLength={80} autoComplete="name" required /></label>}
               <label>E-mail<input name="email" type="email" autoComplete="email" required /></label>
               <label>Senha<input name="password" type="password" minLength={12} maxLength={128} autoComplete={registering ? "new-password" : "current-password"} required /></label>
