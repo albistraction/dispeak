@@ -351,9 +351,14 @@ test("mantém as fontes independentes, elimina transmissões fantasmas e organiz
   assert.match(room, /if \(\(!selectedViewRef\.current && !syncSessionRef\.current\) \|\| selectedViewRef\.current === broadcastId\) selectBroadcast/);
   assert.match(room, /audio\.muted = outputMutedRef\.current \|\| screenVolumeRef\.current === 0 \|\| selectedViewRef\.current === "sync"/);
 
-  assert.match(css, /\.chat-tools \{ padding:10px!important; gap:10px!important;/);
-  assert.match(css, /\.chat-tools>\.emoji-strip \{ padding:6px; border:1px solid/);
-  assert.match(css, /\.chat-tools>\.sticker-create \{ padding-top:10px; align-items:end; border-top:1px dotted/);
+  assert.match(room, /chatMediaTab === "gifs"/);
+  assert.match(room, /chatMediaTab === "stickers"/);
+  assert.match(room, /chatMediaTab === "emoji"/);
+  assert.match(room, /Buscar figurinha/);
+  assert.match(room, /\+ Criar figurinha/);
+  assert.match(css, /\.retro-chat-form>\.chat-tools \{ width:min\(470px,calc\(100% - 20px\)\)/);
+  assert.match(css, /\.media-picker-tabs \{/);
+  assert.match(css, /\.sticker-picker-grid \{ flex:1; grid-template-columns:repeat\(5/);
 });
 
 test("oferece múltiplas telas, webcam, conversas privadas e mídia no chat", async () => {
@@ -366,13 +371,18 @@ test("oferece múltiplas telas, webcam, conversas privadas e mídia no chat", as
   const mediaProxy = await readFile(new URL("backend/MediaProxyService.cs", root), "utf8");
 
   assert.match(room, /type: "media_state"/);
-  assert.match(room, /navigator\.mediaDevices\.getUserMedia\(\{ video:/);
+  assert.match(room, /navigator\.mediaDevices\.getUserMedia\(\{ video: true, audio: false \}\)/);
+  assert.match(room, /videoTrack\.applyConstraints\(\{/);
+  assert.match(room, /Permissão da webcam negada/);
+  assert.match(room, /Nenhuma webcam foi encontrada/);
+  assert.match(room, /A webcam está ocupada ou bloqueada por outro aplicativo/);
+  assert.match(room, /cameraStarting \? "Abrindo webcam…"/);
   assert.match(room, /remoteBroadcasts\.map/);
   assert.match(room, /function MediaTile/);
   assert.match(room, /Webcam publicada/);
   assert.match(room, /messageScope === "direct"/);
   assert.match(room, /mediaKind: "sticker"/);
-  assert.match(room, /emoji-strip/);
+  assert.match(room, /emoji-picker-grid/);
   assert.match(workspace, /Chats privados/);
   assert.match(workspace, /fora da chamada/);
   assert.match(workspace, /connectPrivateVoice/);
@@ -431,12 +441,14 @@ test("persiste imagens, GIFs e figurinhas no Cloudflare R2 sem expor segredos", 
   assert.match(room, /persistMediaUrl\(attachment\)/);
   assert.match(room, /persistMediaUrl\(stickerUrl\.trim\(\)\)/);
   assert.match(room, /persistMediaUrl\(sticker\.url\)/);
-  assert.match(room, /Enviar imagem ou GIF ao CDN/);
+  assert.match(room, /Enviar GIF ou imagem/);
   assert.match(room, /NEXT_PUBLIC_MEDIA_CDN_URL/);
+  assert.match(room, /resolveDisplayedMediaUrl\(url, MEDIA_CDN_URL, API_URL\)/);
   assert.match(apiClient, /body instanceof FormData/);
 
   assert.match(storage, /MaxBytes = 8 \* 1024 \* 1024/);
   assert.match(storage, /r2\.cloudflarestorage\.com/);
+  assert.match(storage, /publicUri\.Host\.EndsWith\("\.r2\.cloudflarestorage\.com"/);
   assert.match(storage, /AuthenticationRegion = "auto"/);
   assert.match(storage, /DisablePayloadSigning = true/);
   assert.match(storage, /DisableDefaultChecksumValidation = true/);

@@ -4,6 +4,7 @@ import { FormEvent, forwardRef, useEffect, useImperativeHandle, useRef, useState
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faClone, faCompress, faDisplay, faExpand, faPause, faPlay, faStop, faVideo, faVideoSlash, faVolumeHigh, faVolumeXmark } from "@fortawesome/free-solid-svg-icons";
 import { API_URL, api } from "./api-client";
+import { displayedMediaUrl as resolveDisplayedMediaUrl } from "./media-url";
 import { SCREEN_TUNE_INTERVAL_MS, screenEncodingFor, type ScreenQualityProfile } from "./screen-quality";
 import { SYNC_HEARTBEAT_MS, correctionFor, expectedPosition, formatPosition, normalizeMediaUrl, shouldReloadSyncMedia } from "./playback-sync";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
@@ -14,10 +15,10 @@ import type { User, VoiceMember } from "./workspace-client";
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
 type ChatMessage = { id: string; channelId?: string; conversationId?: string; userId: string; displayName: string; body: string; createdAt: string; mediaUrl?: string | null; mediaKind?: "image" | "gif" | "sticker" | null };
 type UserSticker = { id: string; userId: string; name: string; url: string; createdAt: string };
+type ChatMediaTab = "gifs" | "stickers" | "emoji";
+const CHAT_EMOJIS = ["😀","😂","❤️","👍","🎉","👀","🔥","🤝","😅","🤔","🥹","😍","😎","😭","😡","👏","🙏","💀","🤡","🤯","😴","🫡","💚","✨","🚀","🎮","🍿","🎬","📺","🔒"];
 const MEDIA_CDN_URL = (process.env.NEXT_PUBLIC_MEDIA_CDN_URL ?? "").replace(/\/$/, "");
-const displayedMediaUrl = (url: string) => MEDIA_CDN_URL && url.startsWith(`${MEDIA_CDN_URL}/`)
-  ? url
-  : `${API_URL}/api/media/proxy?url=${encodeURIComponent(url)}`;
+const displayedMediaUrl = (url: string) => resolveDisplayedMediaUrl(url, MEDIA_CDN_URL, API_URL);
 type PeerInfo = { sessionId: string; userId: string; displayName: string; level?: number; muted?: boolean; outputMuted?: boolean; joinedAt?: string; lastSeen?: string };
 type SignalMessage =
   | { type: "signal_ready"; sessionId: string; peers: PeerInfo[] }
@@ -208,6 +209,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [shareModal, setShareModal] = useState(false);
   const [screenSharing, setScreenSharing] = useState(false);
   const [cameraSharing, setCameraSharing] = useState(false);
+  const [cameraStarting, setCameraStarting] = useState(false);
   const [receivingScreen, setReceivingScreen] = useState(false);
   const [remoteBroadcasts, setRemoteBroadcasts] = useState<RemoteBroadcast[]>([]);
   const [selectedBroadcastId, setSelectedBroadcastId] = useState("");
@@ -225,6 +227,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [message, setMessage] = useState("");
   const [chatToolsOpen, setChatToolsOpen] = useState(false);
+  const [chatMediaTab, setChatMediaTab] = useState<ChatMediaTab>("stickers");
+  const [mediaSearch, setMediaSearch] = useState("");
+  const [stickerComposerOpen, setStickerComposerOpen] = useState(false);
   const [mediaUrl, setMediaUrl] = useState("");
   const [stickers, setStickers] = useState<UserSticker[]>([]);
   const [stickerName, setStickerName] = useState("");
@@ -1677,20 +1682,50 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   async function toggleCamera() {
     if (cameraStreamRef.current) { await stopCamera(true); return; }
     if (!isCurrentVoiceChannel) { setNotice("Entre nesta chamada antes de ligar a câmera."); return; }
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      setNotice("A webcam só pode ser aberta em uma página HTTPS e em um navegador compatível.");
+      return;
+    }
+    setCameraStarting(true);
+    let capturedStream: MediaStream | null = null;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } }, audio: false });
+      // Pedir `video: true` primeiro faz o navegador exibir a permissão sem
+      // rejeitar câmeras antigas por causa de uma resolução específica.
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      capturedStream = stream;
+      const videoTrack = stream.getVideoTracks()[0];
+      if (!videoTrack) {
+        stream.getTracks().forEach((track) => track.stop());
+        throw new DOMException("Nenhuma faixa de vídeo disponível.", "NotFoundError");
+      }
+      await videoTrack.applyConstraints({
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 30, max: 30 },
+      }).catch(() => undefined);
+      videoTrack.contentHint = "motion";
       cameraStreamRef.current = stream;
       setCameraSharing(true);
       if (!selectedViewRef.current) selectLocalBroadcast(stream, "local-camera");
       broadcastWire({ type: "media_state", kind: "camera", active: true, streamId: stream.id, displayName: user.displayName });
       for (const [sessionId, peer] of voiceMeshPeersRef.current) {
-        const track = stream.getVideoTracks()[0];
-        if (track) cameraMeshSendersRef.current.set(sessionId, peer.addTrack(track, stream));
+        cameraMeshSendersRef.current.set(sessionId, peer.addTrack(videoTrack, stream));
       }
       await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
-      stream.getVideoTracks()[0]?.addEventListener("ended", () => { if (cameraStreamRef.current === stream) void stopCamera(true); });
+      videoTrack.addEventListener("ended", () => { if (cameraStreamRef.current === stream) void stopCamera(true); });
       setNotice("Webcam publicada para os participantes da chamada.");
-    } catch { setNotice("Não foi possível acessar a webcam."); }
+    } catch (caught) {
+      if (capturedStream && cameraStreamRef.current === capturedStream) await stopCamera(false);
+      else capturedStream?.getTracks().forEach((track) => track.stop());
+      const name = caught instanceof DOMException ? caught.name : "";
+      if (name === "NotAllowedError" || name === "SecurityError") setNotice("Permissão da webcam negada. Libere a câmera nas permissões deste site e tente novamente.");
+      else if (name === "NotFoundError" || name === "DevicesNotFoundError") setNotice("Nenhuma webcam foi encontrada. Verifique se ela está conectada e habilitada no sistema.");
+      else if (name === "NotReadableError" || name === "TrackStartError") setNotice("A webcam está ocupada ou bloqueada por outro aplicativo. Feche-o e tente novamente.");
+      else if (name === "OverconstrainedError" || name === "ConstraintNotSatisfiedError") setNotice("A webcam não suporta o formato solicitado.");
+      else setNotice(`Não foi possível abrir a webcam${name ? ` (${name})` : ""}.`);
+    } finally {
+      setCameraStarting(false);
+    }
   }
 
   async function stopCamera(renegotiate: boolean) {
@@ -1896,6 +1931,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       setStickers((current) => [...current, result.sticker]);
       setStickerName("");
       setStickerUrl("");
+      setStickerComposerOpen(false);
     } catch { setNotice("Use um nome e uma URL HTTPS válida para a figurinha."); }
   }
 
@@ -1928,7 +1964,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         <div className="room-context"><small>Servidor / canal</small><b><span className="green-dot" />{serverName} / {channel.name}</b></div>
         <div className="chat-toolbar-actions">
           <button disabled={!isCurrentVoiceChannel || peerStatus === "offline" || peerStatus === "failed"} title={!isCurrentVoiceChannel ? "Entre nesta sala de voz para transmitir" : undefined} className={screenSharing ? "stop-button" : ""} onClick={screenSharing ? () => void stopSharing() : () => setShareModal(true)}><FontAwesomeIcon className="button-icon" icon={screenSharing ? faStop : faDisplay} fixedWidth />{screenSharing ? "Parar transmissão" : "Transmitir tela"}</button>
-          <button disabled={!isCurrentVoiceChannel || peerStatus === "offline" || peerStatus === "failed"} className={cameraSharing ? "stop-button" : ""} onClick={() => void toggleCamera()}><FontAwesomeIcon className="button-icon" icon={cameraSharing ? faVideoSlash : faVideo} fixedWidth />{cameraSharing ? "Desligar webcam" : "Webcam"}</button>
+          <button disabled={cameraStarting || !isCurrentVoiceChannel || peerStatus === "offline" || peerStatus === "failed"} className={cameraSharing ? "stop-button" : ""} onClick={() => void toggleCamera()}><FontAwesomeIcon className="button-icon" icon={cameraSharing ? faVideoSlash : faVideo} fixedWidth />{cameraStarting ? "Abrindo webcam…" : cameraSharing ? "Desligar webcam" : "Webcam"}</button>
           <button disabled={!activeVoiceChannelId} className={syncSession ? "stop-button" : ""} title={!activeVoiceChannelId ? "Entre na sala de voz para abrir uma sessão" : undefined} onClick={syncSession ? () => stopSyncSession() : () => setSyncModal(true)}>{syncSession ? "Encerrar sessão" : "Sessão sincronizada"}</button>
           <button disabled={!activeVoiceChannelId} onClick={() => void copyInvite()}>Copiar convite</button>
           {audioPlaybackBlocked && <button onClick={() => void playRemoteAudio()}>Ativar áudio</button>}
@@ -1989,7 +2025,41 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         <section className="chat-terminal primary-chat" hidden={broadcastActive && !chatOpenDuringBroadcast}>
           <div className="window-title"><span>{channel.kind === "text" ? "#" : "◖"} {channel.name}</span><span>{activeVoiceChannelId ? (micMuted ? "VOZ — MUDO" : `P2P — ${peerStatus.toUpperCase()} • ${voiceSuppressionLabel}`) : "CHAT"}</span></div>
           <div className="chat-log">{messages.length === 0 ? <div className="empty-chat">Nenhuma mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}.<br />Comece a conversa desta sala.</div> : messages.map((item) => <article key={item.id} className={item.userId === user.id ? "mine" : "theirs"}><header>{item.displayName} <time>{new Date(item.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time></header>{item.body && <p>{item.body}</p>}{item.mediaUrl && <a className={`chat-media ${item.mediaKind === "sticker" ? "sticker" : ""}`} href={displayedMediaUrl(item.mediaUrl)} target="_blank" rel="noreferrer"><img src={displayedMediaUrl(item.mediaUrl)} alt={item.mediaKind === "sticker" ? "Figurinha enviada" : "Imagem enviada no chat"} loading="lazy" /></a>}</article>)}</div>
-          <form className="retro-chat-form" onSubmit={sendMessage}><label htmlFor="chat-input">mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}:</label>{chatToolsOpen && <div className="chat-tools"><div className="emoji-strip">{["😀","😂","❤️","👍","🎉","👀","🔥","🤝","😅","🤔"].map((emoji) => <button type="button" key={emoji} onClick={() => setMessage((current) => `${current}${emoji}`)}>{emoji}</button>)}</div><label className="file-upload">Enviar imagem ou GIF ao CDN<input type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "message"); event.currentTarget.value = ""; }} /></label><label>Ou usar URL HTTPS<input value={mediaUrl} onChange={(event) => setMediaUrl(event.target.value)} placeholder="https://…/imagem.gif" inputMode="url" /></label>{mediaUploading && <small className="upload-state">Enviando e persistindo no R2…</small>}{stickers.length > 0 && <div className="sticker-strip">{stickers.map((sticker) => <button type="button" key={sticker.id} title={sticker.name} onClick={() => void sendSticker(sticker)}><img src={displayedMediaUrl(sticker.url)} alt={sticker.name} /></button>)}</div>}<div className="sticker-create"><input value={stickerName} onChange={(event) => setStickerName(event.target.value)} placeholder="nome da figurinha" maxLength={60} /><input value={stickerUrl} onChange={(event) => setStickerUrl(event.target.value)} placeholder="URL ou arquivo abaixo" inputMode="url" /><label className="sticker-file">Arquivo<input type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "sticker"); event.currentTarget.value = ""; }} /></label><button type="button" disabled={!stickerName.trim() || !stickerUrl.trim() || mediaUploading} onClick={() => void addSticker()}>Salvar figurinha</button></div></div>}<div><button type="button" className="chat-tool-toggle" aria-expanded={chatToolsOpen} onClick={() => setChatToolsOpen((open) => !open)}>☺ GIF</button><input id="chat-input" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="digite uma mensagem" maxLength={1000} /><button>ENVIAR</button></div></form>
+          <form className="retro-chat-form" onSubmit={sendMessage}>
+            <label htmlFor="chat-input">mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}:</label>
+            {chatToolsOpen && <div className="chat-tools" role="dialog" aria-label="Emojis, GIFs e figurinhas">
+              <nav className="media-picker-tabs" aria-label="Tipo de mídia">
+                <button type="button" className={chatMediaTab === "gifs" ? "active" : ""} onClick={() => setChatMediaTab("gifs")}>GIFs</button>
+                <button type="button" className={chatMediaTab === "stickers" ? "active" : ""} onClick={() => setChatMediaTab("stickers")}>Figurinhas</button>
+                <button type="button" className={chatMediaTab === "emoji" ? "active" : ""} onClick={() => setChatMediaTab("emoji")}>Emoji</button>
+                <button type="button" className="media-picker-close" onClick={() => setChatToolsOpen(false)} aria-label="Fechar seletor">×</button>
+              </nav>
+              {chatMediaTab !== "gifs" && <label className="media-picker-search"><span>⌕</span><input value={mediaSearch} onChange={(event) => setMediaSearch(event.target.value)} placeholder={chatMediaTab === "stickers" ? "Buscar figurinha" : "Buscar emoji"} autoFocus /></label>}
+              {chatMediaTab === "emoji" && <div className="emoji-picker-grid" aria-label="Emojis">{CHAT_EMOJIS.filter((emoji) => !mediaSearch || emoji.includes(mediaSearch)).map((emoji) => <button type="button" key={emoji} onClick={() => setMessage((current) => `${current}${emoji}`)}>{emoji}</button>)}</div>}
+              {chatMediaTab === "stickers" && <div className="sticker-picker-pane">
+                <header><b>Suas figurinhas</b><button type="button" onClick={() => setStickerComposerOpen((open) => !open)}>{stickerComposerOpen ? "Cancelar" : "+ Criar figurinha"}</button></header>
+                {stickerComposerOpen && <div className="sticker-create">
+                  <input value={stickerName} onChange={(event) => setStickerName(event.target.value)} placeholder="Nome da figurinha" maxLength={60} />
+                  <input value={stickerUrl} onChange={(event) => setStickerUrl(event.target.value)} placeholder="URL HTTPS da imagem" inputMode="url" />
+                  <label className="sticker-file">Escolher arquivo<input type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "sticker"); event.currentTarget.value = ""; }} /></label>
+                  <button type="button" disabled={!stickerName.trim() || !stickerUrl.trim() || mediaUploading} onClick={() => void addSticker()}>Salvar</button>
+                </div>}
+                <div className="sticker-picker-grid">
+                  {stickers.filter((sticker) => sticker.name.toLocaleLowerCase("pt-BR").includes(mediaSearch.trim().toLocaleLowerCase("pt-BR"))).map((sticker) => <button type="button" key={sticker.id} title={sticker.name} onClick={() => void sendSticker(sticker)}><img src={displayedMediaUrl(sticker.url)} alt={sticker.name} /><span>{sticker.name}</span></button>)}
+                  {stickers.length === 0 && !stickerComposerOpen && <p>Você ainda não criou nenhuma figurinha.</p>}
+                </div>
+              </div>}
+              {chatMediaTab === "gifs" && <div className="gif-picker-pane">
+                <b>Enviar GIF ou imagem</b>
+                <label className="file-upload">Escolher um arquivo<input type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "message"); event.currentTarget.value = ""; }} /></label>
+                <span className="picker-separator">ou</span>
+                <label>Colar URL HTTPS<input value={mediaUrl} onChange={(event) => setMediaUrl(event.target.value)} placeholder="https://…/imagem.gif" inputMode="url" /></label>
+                <small>O anexo será enviado junto com a próxima mensagem.</small>
+              </div>}
+              {mediaUploading && <small className="upload-state">Enviando e persistindo no R2…</small>}
+            </div>}
+            <div><button type="button" className="chat-tool-toggle" aria-expanded={chatToolsOpen} onClick={() => setChatToolsOpen((open) => !open)}>☺ Mídia</button><input id="chat-input" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="digite uma mensagem" maxLength={1000} /><button>ENVIAR</button></div>
+          </form>
           <footer><span>Sem analytics</span><span>Histórico desta sala</span><span>Voz WebRTC P2P criptografada</span><span>Sinalização WebSocket</span></footer>
         </section>
       </section>
