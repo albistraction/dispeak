@@ -351,12 +351,18 @@ test("mantém as fontes independentes, elimina transmissões fantasmas e organiz
   const css = await readFile(new URL("app/globals.css", root), "utf8");
 
   assert.match(room, /const stoppedBroadcastsRef = useRef\(new Set<string>\(\)\)/);
+  assert.match(room, /function upsertRemoteBroadcast\(incoming: RemoteBroadcast\)/);
+  assert.match(room, /item\.userId === incoming\.userId && item\.kind === incoming\.kind/);
+  assert.match(room, /function commitRemoteBroadcasts\(next: RemoteBroadcast\[\]\)/);
+  assert.match(room, /remoteBroadcastsRef\.current = next;\s*setRemoteBroadcasts\(next\)/);
+  assert.match(room, /function discardRemoteBroadcastResources[\s\S]*item\.stream\.getTracks\(\)\.forEach\(\(track\) => track\.stop\(\)\)/);
+  assert.match(room, /item\.userId === senderUserId && item\.kind === data\.kind/);
   assert.match(room, /function removeRemoteBroadcast\(broadcastId: string\)/);
   assert.match(room, /function selectFallbackSource\(/);
   assert.match(room, /event\.track\.addEventListener\("ended"/);
   assert.match(room, /event\.track\.kind === "video"\) \{\s*removeRemoteBroadcast\(broadcastId\)/);
   assert.match(room, /remoteBroadcasts\.filter\(\(item\) => item\.id !== selectedBroadcastId\)\.map\(\(item\) => <MediaTile key=\{item\.id\}/);
-  assert.match(room, /if \(\(!selectedViewRef\.current && !syncSessionRef\.current\) \|\| selectedViewRef\.current === broadcastId\) selectBroadcast/);
+  assert.match(room, /if \(\(!selectedViewRef\.current && !syncSessionRef\.current\) \|\| selectedViewRef\.current === incoming\.id \|\| replacesSelected\) selectBroadcast/);
   assert.match(room, /audio\.muted = outputMutedRef\.current \|\| screenVolumeRef\.current === 0 \|\| selectedViewRef\.current === "sync"/);
 
   assert.match(room, /chatMediaTab === "gifs"/);
