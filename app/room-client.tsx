@@ -248,6 +248,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const showViewerControls = watchingBroadcast;
   const playerControlsAutoHide = showViewerControls && !(viewingSyncSession && conductingSyncSession);
   const voiceSuppressionLabel = voiceSuppressionMode === "strong" ? "SUPRESSÃO FORTE" : voiceSuppressionMode === "rnnoise" ? "RNNOISE" : voiceSuppressionMode === "browser" ? "FILTRO NATIVO" : "VOZ";
+  const alternativeBroadcastCount = Number(Boolean(syncSession && selectedBroadcastId !== "sync"))
+    + Number(Boolean(screenStreamRef.current && selectedBroadcastId !== "local-screen"))
+    + Number(Boolean(cameraStreamRef.current && selectedBroadcastId !== "local-camera"))
+    + remoteBroadcasts.filter((item) => item.id !== selectedBroadcastId).length;
 
   useEffect(() => {
     setLastUrl(localStorage.getItem("concord-ultima-url") ?? "");
@@ -2055,7 +2059,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           <div className="stream-statusbar">
             <div className="stream-spec">{viewingSyncSession && syncSession ? <>URL direta • mídia não passa pelo Concord{syncSession.conductor && ` • ${Object.keys(syncReady).length} conectado(s)`}</> : <>Fonte escolhida localmente • Full HD até 30 fps • áudio {screenHasAudio ? "ligado" : "indisponível/desligado"}</>}</div>
           </div>
-          <div className="broadcast-grid" aria-label="Fontes disponíveis">{syncSession && <SourceTile label={`Sessão — ${syncSession.mediaTitle}`} selected={viewingSyncSession} onSelect={selectSyncView} />}{screenStreamRef.current && <MediaTile stream={screenStreamRef.current} label={`${user.displayName} — tela`} kind="screen" selected={selectedBroadcastId === "local-screen"} onSelect={() => { if (screenStreamRef.current) selectLocalBroadcast(screenStreamRef.current, "local-screen"); }} />}{cameraStreamRef.current && <MediaTile stream={cameraStreamRef.current} label={`${user.displayName} — webcam`} kind="camera" selected={selectedBroadcastId === "local-camera"} onSelect={() => { if (cameraStreamRef.current) selectLocalBroadcast(cameraStreamRef.current, "local-camera"); }} />}{remoteBroadcasts.map((item) => <MediaTile key={item.id} stream={item.stream} label={`${item.displayName} — ${item.kind === "screen" ? "tela" : "webcam"}`} kind={item.kind} selected={selectedBroadcastId === item.id} onSelect={() => selectBroadcast(item)} />)}</div>
+          {alternativeBroadcastCount > 0 && <div className="broadcast-grid" aria-label="Outras fontes disponíveis">{syncSession && selectedBroadcastId !== "sync" && <SourceTile label={`Sessão — ${syncSession.mediaTitle}`} selected={false} onSelect={selectSyncView} />}{screenStreamRef.current && selectedBroadcastId !== "local-screen" && <MediaTile stream={screenStreamRef.current} label={`${user.displayName} — tela`} kind="screen" selected={false} onSelect={() => { if (screenStreamRef.current) selectLocalBroadcast(screenStreamRef.current, "local-screen"); }} />}{cameraStreamRef.current && selectedBroadcastId !== "local-camera" && <MediaTile stream={cameraStreamRef.current} label={`${user.displayName} — webcam`} kind="camera" selected={false} onSelect={() => { if (cameraStreamRef.current) selectLocalBroadcast(cameraStreamRef.current, "local-camera"); }} />}{remoteBroadcasts.filter((item) => item.id !== selectedBroadcastId).map((item) => <MediaTile key={item.id} stream={item.stream} label={`${item.displayName} — ${item.kind === "screen" ? "tela" : "webcam"}`} kind={item.kind} selected={false} onSelect={() => selectBroadcast(item)} />)}</div>}
         </section>
         <section className="chat-terminal primary-chat" hidden={broadcastActive && !chatOpenDuringBroadcast}>
           <div className="window-title"><span>{channel.kind === "text" ? "#" : "◖"} {channel.name}</span><span>{activeVoiceChannelId ? (micMuted ? "VOZ — MUDO" : `P2P — ${peerStatus.toUpperCase()} • ${voiceSuppressionLabel}`) : "CHAT"}</span></div>

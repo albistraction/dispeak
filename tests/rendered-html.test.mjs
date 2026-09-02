@@ -355,7 +355,7 @@ test("mantém as fontes independentes, elimina transmissões fantasmas e organiz
   assert.match(room, /function selectFallbackSource\(/);
   assert.match(room, /event\.track\.addEventListener\("ended"/);
   assert.match(room, /event\.track\.kind === "video"\) \{\s*removeRemoteBroadcast\(broadcastId\)/);
-  assert.match(room, /remoteBroadcasts\.map\(\(item\) => <MediaTile key=\{item\.id\}/);
+  assert.match(room, /remoteBroadcasts\.filter\(\(item\) => item\.id !== selectedBroadcastId\)\.map\(\(item\) => <MediaTile key=\{item\.id\}/);
   assert.match(room, /if \(\(!selectedViewRef\.current && !syncSessionRef\.current\) \|\| selectedViewRef\.current === broadcastId\) selectBroadcast/);
   assert.match(room, /audio\.muted = outputMutedRef\.current \|\| screenVolumeRef\.current === 0 \|\| selectedViewRef\.current === "sync"/);
 
@@ -387,7 +387,10 @@ test("oferece múltiplas telas, webcam, conversas privadas e mídia no chat", as
   assert.match(room, /Nenhuma webcam foi encontrada/);
   assert.match(room, /A webcam está ocupada ou bloqueada por outro aplicativo/);
   assert.match(room, /cameraStarting \? "Abrindo webcam…"/);
-  assert.match(room, /remoteBroadcasts\.map/);
+  assert.match(room, /const alternativeBroadcastCount =/);
+  assert.match(room, /alternativeBroadcastCount > 0 && <div className="broadcast-grid"/);
+  assert.match(room, /remoteBroadcasts\.filter\(\(item\) => item\.id !== selectedBroadcastId\)\.map/);
+  assert.match(room, /screenStreamRef\.current && selectedBroadcastId !== "local-screen"/);
   assert.match(room, /function MediaTile/);
   assert.match(room, /Webcam publicada/);
   assert.match(room, /messageScope === "direct"/);
