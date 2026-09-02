@@ -731,14 +731,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const kind = announcement?.kind ?? "screen";
       const broadcastId = `${targetSessionId}:${stream.id}`;
       if (stoppedBroadcastsRef.current.has(broadcastId)) return;
-      setRemoteBroadcasts((current) => [...current.filter((item) => item.id !== broadcastId), {
+      const receivedBroadcast = {
         id: broadcastId,
         sessionId: targetSessionId,
         userId: peerInfo?.userId ?? targetSessionId,
         displayName: announcement?.displayName ?? peerInfo?.displayName ?? "Participante",
         kind,
         stream,
-      }]);
+      } satisfies RemoteBroadcast;
+      upsertRemoteBroadcast(receivedBroadcast);
       const pendingAudio = pendingRemoteAudioTimersRef.current.get(streamKey);
       if (pendingAudio !== undefined) window.clearTimeout(pendingAudio);
       pendingRemoteAudioTimersRef.current.delete(streamKey);
@@ -749,9 +750,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         mistakenVoiceAudio.srcObject = null;
         voiceMeshAudiosRef.current.delete(targetSessionId);
       }
-      const receivedBroadcast = { id: broadcastId, sessionId: targetSessionId, userId: peerInfo?.userId ?? targetSessionId, displayName: announcement?.displayName ?? peerInfo?.displayName ?? "Participante", kind, stream } satisfies RemoteBroadcast;
-      if ((!selectedViewRef.current && !syncSessionRef.current) || selectedViewRef.current === broadcastId) selectBroadcast(receivedBroadcast);
-      setReceivingScreen(true);
       event.track.addEventListener("ended", () => {
         stream.removeTrack(event.track);
         if (event.track.kind === "video") {
@@ -919,19 +917,26 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         const key = `${senderSessionId}:${data.streamId}`;
         if (data.active) {
           stoppedBroadcastsRef.current.delete(key);
+          const senderUserId = voicePeerInfoBySessionRef.current.get(senderSessionId)?.userId ?? senderSessionId;
           let replacesSelected = false;
           for (const [previousKey, announcement] of mediaAnnouncementsRef.current) {
-            if (previousKey !== key && previousKey.startsWith(`${senderSessionId}:`) && announcement.kind === data.kind) {
+            const previousSessionId = previousKey.slice(0, previousKey.indexOf(":"));
+            const previousUserId = voicePeerInfoBySessionRef.current.get(previousSessionId)?.userId;
+            if (previousKey !== key && announcement.kind === data.kind && (previousUserId === senderUserId || previousKey.startsWith(`${senderSessionId}:`))) {
               if (selectedViewRef.current === previousKey) replacesSelected = true;
               mediaAnnouncementsRef.current.delete(previousKey);
               stoppedBroadcastsRef.current.add(previousKey);
             }
           }
+          const superseded = remoteBroadcastsRef.current.filter((item) => item.id !== key && item.userId === senderUserId && item.kind === data.kind);
+          if (superseded.some((item) => item.id === selectedViewRef.current)) replacesSelected = true;
+          for (const item of superseded) discardRemoteBroadcastResources(item);
+          const remaining = remoteBroadcastsRef.current.filter((item) => !superseded.some((old) => old.id === item.id));
+          commitRemoteBroadcasts(remaining);
           if (replacesSelected) { selectedViewRef.current = key; setSelectedBroadcastId(key); }
           mediaAnnouncementsRef.current.set(key, { kind: data.kind, displayName: data.displayName });
-          setRemoteBroadcasts((current) => current
-            .filter((item) => item.id === key || item.sessionId !== senderSessionId || item.kind !== data.kind)
-            .map((item) => item.id === key ? { ...item, kind: data.kind, displayName: data.displayName } : item));
+          const received = remoteBroadcastsRef.current.find((item) => item.id === key);
+          if (received) upsertRemoteBroadcast({ ...received, userId: senderUserId, kind: data.kind, displayName: data.displayName });
           if (data.kind === "screen") playUiSound("stream-start");
         } else {
           removeRemoteBroadcast(key);
@@ -1797,14 +1802,43 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   function removeRemoteBroadcast(broadcastId: string) {
-    stoppedBroadcastsRef.current.add(broadcastId);
-    mediaAnnouncementsRef.current.delete(broadcastId);
-    remoteTrackStreamsRef.current.delete(broadcastId);
+    const removed = remoteBroadcastsRef.current.find((item) => item.id === broadcastId);
+    if (removed) discardRemoteBroadcastResources(removed);
+    else {
+      stoppedBroadcastsRef.current.add(broadcastId);
+      mediaAnnouncementsRef.current.delete(broadcastId);
+      remoteTrackStreamsRef.current.delete(broadcastId);
+    }
     const remaining = remoteBroadcastsRef.current.filter((item) => item.id !== broadcastId);
-    remoteBroadcastsRef.current = remaining;
-    setRemoteBroadcasts(remaining);
-    setReceivingScreen(remaining.some((item) => item.kind === "screen"));
+    commitRemoteBroadcasts(remaining);
     if (selectedViewRef.current === broadcastId) selectFallbackSource(broadcastId, remaining);
+  }
+
+  function discardRemoteBroadcastResources(item: RemoteBroadcast) {
+    stoppedBroadcastsRef.current.add(item.id);
+    mediaAnnouncementsRef.current.delete(item.id);
+    remoteTrackStreamsRef.current.delete(item.id);
+    remoteScreenStreamIdsRef.current.delete(item.stream.id);
+    item.stream.getTracks().forEach((track) => track.stop());
+    const timer = pendingRemoteAudioTimersRef.current.get(item.id);
+    if (timer !== undefined) window.clearTimeout(timer);
+    pendingRemoteAudioTimersRef.current.delete(item.id);
+  }
+
+  function commitRemoteBroadcasts(next: RemoteBroadcast[]) {
+    remoteBroadcastsRef.current = next;
+    setRemoteBroadcasts(next);
+    setReceivingScreen(next.some((item) => item.kind === "screen"));
+  }
+
+  function upsertRemoteBroadcast(incoming: RemoteBroadcast) {
+    stoppedBroadcastsRef.current.delete(incoming.id);
+    const superseded = remoteBroadcastsRef.current.filter((item) => item.id !== incoming.id && item.userId === incoming.userId && item.kind === incoming.kind);
+    for (const item of superseded) discardRemoteBroadcastResources(item);
+    const next = [...remoteBroadcastsRef.current.filter((item) => item.id !== incoming.id && !superseded.some((old) => old.id === item.id)), incoming];
+    const replacesSelected = superseded.some((item) => item.id === selectedViewRef.current);
+    commitRemoteBroadcasts(next);
+    if ((!selectedViewRef.current && !syncSessionRef.current) || selectedViewRef.current === incoming.id || replacesSelected) selectBroadcast(incoming);
   }
 
   function selectFallbackSource(removedId = "", candidates = remoteBroadcastsRef.current.filter((item) => item.id !== removedId)) {
