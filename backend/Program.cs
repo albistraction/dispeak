@@ -11,9 +11,9 @@ builder.Services.AddSingleton<CloudflareR2Service>();
 builder.Services.AddHttpClient<EmailSender>();
 builder.Services.AddHttpClient<MediaProxyService>(client => client.Timeout = TimeSpan.FromSeconds(8))
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
-builder.Services.AddHttpClient<TenorGifService>(client =>
+builder.Services.AddHttpClient<GiphyGifService>(client =>
 {
-    client.BaseAddress = new Uri("https://tenor.googleapis.com/");
+    client.BaseAddress = new Uri("https://api.giphy.com/");
     client.Timeout = TimeSpan.FromSeconds(8);
 });
 builder.Services.AddHttpClient<CloudflareTurnService>(client =>
@@ -75,15 +75,23 @@ app.MapGet("/api/media/proxy", async (string url, AppDatabase db, MediaProxyServ
     return Results.File(result.Data, result.ContentType);
 });
 
-app.MapGet("/api/gifs/search", async (string? q, string? pos, AppDatabase db, TenorGifService tenor, HttpContext context, CancellationToken ct) =>
+app.MapGet("/api/gifs/search", async (string? q, string? pos, AppDatabase db, GiphyGifService giphy, HttpContext context, CancellationToken ct) =>
 {
     if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();
-    if (!tenor.IsConfigured) return Results.Json(new { message = "Busca de GIFs ainda não configurada no backend." }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    if (!giphy.IsConfigured) return Results.Json(new { message = "Busca de GIFs ainda não configurada no backend." }, statusCode: StatusCodes.Status503ServiceUnavailable);
     var query = (q ?? "").Trim();
     if (query.Length is < 2 or > 80) return Results.BadRequest(new { message = "Digite entre 2 e 80 caracteres para buscar GIFs." });
     if ((pos?.Length ?? 0) > 200) return Results.BadRequest(new { message = "Paginação inválida." });
-    var result = await tenor.SearchAsync(query, pos, ct);
-    return result is null ? Results.Json(new { message = "O Tenor não respondeu à busca." }, statusCode: StatusCodes.Status502BadGateway) : Results.Ok(result);
+    var result = await giphy.SearchAsync(query, pos, ct);
+    return result is null ? Results.Json(new { message = "O Giphy não respondeu à busca." }, statusCode: StatusCodes.Status502BadGateway) : Results.Ok(result);
+}).RequireRateLimiting("media-search");
+
+app.MapGet("/api/gifs/featured", async (AppDatabase db, GiphyGifService giphy, HttpContext context, CancellationToken ct) =>
+{
+    if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();
+    if (!giphy.IsConfigured) return Results.Json(new { message = "Busca de GIFs ainda não configurada no backend." }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    var result = await giphy.FeaturedAsync(ct);
+    return result is null ? Results.Json(new { message = "O Giphy não respondeu à busca." }, statusCode: StatusCodes.Status502BadGateway) : Results.Ok(result);
 }).RequireRateLimiting("media-search");
 
 app.MapPost("/api/media/upload", async (IFormFile file, AppDatabase db, CloudflareR2Service storage, HttpContext context, CancellationToken ct) =>

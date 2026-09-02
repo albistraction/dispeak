@@ -75,7 +75,7 @@ Crie um projeto no Railway com um banco PostgreSQL e dois serviços ligados ao m
    - `CLOUDFLARE_R2_SECRET_ACCESS_KEY`: segredo do token R2;
    - `CLOUDFLARE_R2_BUCKET`: nome do bucket, por exemplo `concord-media`;
    - `CLOUDFLARE_R2_PUBLIC_URL`: domínio público HTTPS do bucket, sem barra final (`r2.dev` ou domínio próprio).
-   - `TENOR_API_KEY`: chave da API Tenor usada somente pelo backend para pesquisar GIFs.
+   - `GIPHY_API_KEY`: chave da API Giphy usada somente pelo backend para pesquisar GIFs.
 4. Gere um domínio público. A verificação de saúde usa `/health`.
 
 ### Serviço frontend
