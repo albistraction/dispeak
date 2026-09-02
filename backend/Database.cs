@@ -112,6 +112,19 @@ public sealed partial class AppDatabase : IAsyncDisposable
             )
             """,
             """
+            CREATE TABLE IF NOT EXISTS private_calls (
+                id uuid PRIMARY KEY,
+                conversation_id uuid NOT NULL REFERENCES direct_conversations(id) ON DELETE CASCADE,
+                caller_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                callee_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                status varchar(20) NOT NULL CHECK (status IN ('ringing','accepted','rejected','ended')),
+                created_at timestamptz NOT NULL DEFAULT now(),
+                answered_at timestamptz NULL,
+                ended_at timestamptz NULL,
+                CHECK (caller_id <> callee_id)
+            )
+            """,
+            """
             CREATE TABLE IF NOT EXISTS user_stickers (
                 id uuid PRIMARY KEY,
                 user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -136,6 +149,7 @@ public sealed partial class AppDatabase : IAsyncDisposable
             "CREATE INDEX IF NOT EXISTS idx_messages_channel ON channel_messages(channel_id, created_at DESC)",
             "CREATE INDEX IF NOT EXISTS idx_direct_participant_user ON direct_participants(user_id, joined_at)",
             "CREATE INDEX IF NOT EXISTS idx_direct_messages_conversation ON direct_messages(conversation_id, created_at DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_private_calls_participants ON private_calls(caller_id, callee_id, status, created_at DESC)",
             "CREATE INDEX IF NOT EXISTS idx_user_stickers_user ON user_stickers(user_id, created_at)",
             "CREATE INDEX IF NOT EXISTS idx_voice_presence_channel ON voice_presence(channel_id, last_seen DESC)"
         };

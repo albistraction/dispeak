@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<AppDatabase>();
 builder.Services.AddSingleton<VoiceSignalingRegistry>();
+builder.Services.AddSingleton<CloudflareR2Service>();
 builder.Services.AddHttpClient<EmailSender>();
 builder.Services.AddHttpClient<MediaProxyService>(client => client.Timeout = TimeSpan.FromSeconds(8))
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
@@ -64,6 +65,30 @@ app.MapGet("/api/media/proxy", async (string url, AppDatabase db, MediaProxyServ
     context.Response.Headers["X-Content-Type-Options"] = "nosniff";
     context.Response.Headers.CacheControl = "private, max-age=300";
     return Results.File(result.Data, result.ContentType);
+});
+
+app.MapPost("/api/media/upload", async (IFormFile file, AppDatabase db, CloudflareR2Service storage, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    if (!storage.IsConfigured) return Results.Json(new { message = "Armazenamento R2 ainda não configurado no backend." }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    var stored = await storage.UploadAsync(user.Id, file, ct);
+    return stored is null
+        ? Results.BadRequest(new { message = "Arquivo inválido. Use PNG, JPEG, GIF, WebP ou AVIF com até 8 MB." })
+        : Results.Ok(new { media = stored });
+}).DisableAntiforgery();
+
+app.MapPost("/api/media/import", async (ImportMediaRequest input, AppDatabase db, MediaProxyService proxy, CloudflareR2Service storage, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    if (!storage.IsConfigured) return Results.Json(new { message = "Armazenamento R2 ainda não configurado no backend." }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    var downloaded = await proxy.DownloadAsync(input.Url ?? "", ct);
+    if (downloaded is null) return Results.BadRequest(new { message = "Não foi possível importar essa imagem HTTPS." });
+    var stored = await storage.UploadBytesAsync(user.Id, downloaded.Data, ct);
+    return stored is null
+        ? Results.BadRequest(new { message = "Arquivo inválido. Use PNG, JPEG, GIF, WebP ou AVIF com até 8 MB." })
+        : Results.Ok(new { media = stored });
 });
 
 app.MapPost("/api/voice/{channelId:guid}/signal-ticket", async (Guid channelId, AppDatabase db, VoiceSignalingRegistry signaling, CloudflareTurnService turn, HttpContext context, CancellationToken ct) =>
@@ -218,6 +243,31 @@ app.MapPost("/api/direct", async (CreateDirectConversationRequest input, AppData
     if (user is null) return Results.Unauthorized();
     var conversation = await db.GetOrCreateDirectConversationAsync(user.Id, input.UserId, ct);
     return conversation is null ? Results.BadRequest(new { message = "Usuário inválido para conversa privada." }) : Results.Ok(new { conversation });
+});
+
+app.MapGet("/api/private-calls/active", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    context.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+    return Results.Ok(new { call = await db.GetActivePrivateCallAsync(user.Id, ct) });
+});
+
+app.MapPost("/api/direct/{conversationId:guid}/calls", async (Guid conversationId, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    var call = await db.CreatePrivateCallAsync(conversationId, user.Id, ct);
+    return call is null ? Results.NotFound(new { message = "Conversa privada não encontrada." }) : Results.Created($"/api/private-calls/{call.Id}", new { call });
+});
+
+app.MapPost("/api/private-calls/{callId:guid}/{action}", async (Guid callId, string action, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    if (action is not ("accept" or "reject" or "end")) return Results.NotFound();
+    var call = await db.UpdatePrivateCallAsync(callId, user.Id, action, ct);
+    return call is null ? Results.Conflict(new { message = "Esta chamada já foi respondida ou encerrada." }) : Results.Ok(new { call });
 });
 
 app.MapGet("/api/direct/{conversationId:guid}/messages", async (Guid conversationId, AppDatabase db, HttpContext context, CancellationToken ct) =>

@@ -70,6 +70,11 @@ Crie um projeto no Railway com um banco PostgreSQL e dois serviços ligados ao m
    - `CLOUDFLARE_TURN_KEY_ID`: ID da chave TURN criada no Cloudflare Realtime;
    - `CLOUDFLARE_TURN_API_TOKEN`: token secreto associado à chave TURN;
    - `CLOUDFLARE_TURN_TTL_SECONDS`: opcional, `3600` por padrão (mínimo 300, máximo 172800).
+   - `CLOUDFLARE_R2_ACCOUNT_ID`: ID da conta Cloudflare;
+   - `CLOUDFLARE_R2_ACCESS_KEY_ID`: Access Key ID de um token R2 limitado ao bucket;
+   - `CLOUDFLARE_R2_SECRET_ACCESS_KEY`: segredo do token R2;
+   - `CLOUDFLARE_R2_BUCKET`: nome do bucket, por exemplo `concord-media`;
+   - `CLOUDFLARE_R2_PUBLIC_URL`: domínio público HTTPS do bucket, sem barra final (`r2.dev` ou domínio próprio).
 4. Gere um domínio público. A verificação de saúde usa `/health`.
 
 ### Serviço frontend
@@ -77,11 +82,23 @@ Crie um projeto no Railway com um banco PostgreSQL e dois serviços ligados ao m
 1. Deixe o **Root Directory** como `/`.
 2. O Railway usará `railway.toml` e `Dockerfile.frontend` automaticamente.
 3. Crie `NEXT_PUBLIC_API_URL` como variável de build, usando o domínio público HTTPS do backend.
-4. Gere o domínio e faça um novo deploy depois de definir a URL da API.
+4. Crie `NEXT_PUBLIC_MEDIA_CDN_URL` como variável de build com o mesmo valor de `CLOUDFLARE_R2_PUBLIC_URL`. É apenas o endereço público do CDN, nunca uma chave.
+5. Gere o domínio e faça um novo deploy depois de definir as URLs.
 
 O valor de `NEXT_PUBLIC_API_URL` entra no bundle durante o build. Se o domínio da API mudar, é necessário reconstruir o frontend. Como a sessão usa cookie entre dois domínios Railway, ambos precisam estar em HTTPS e `FRONTEND_URL` deve coincidir exatamente com a origem do navegador.
 
 As variáveis `CLOUDFLARE_TURN_*` pertencem **somente ao backend**. Nunca use o prefixo `NEXT_PUBLIC_` nelas. O backend troca o token secreto por usuário e senha TURN temporários; apenas essas credenciais curtas chegam ao navegador, pois o próprio WebRTC precisa delas para autenticar no relay. Elas são renovadas antes de expirar sem interromper a sala.
+
+As variáveis `CLOUDFLARE_R2_ACCESS_KEY_ID` e `CLOUDFLARE_R2_SECRET_ACCESS_KEY` também pertencem **somente ao backend**. O frontend envia o arquivo autenticado ao backend, que valida os bytes e grava no R2. O PostgreSQL guarda a URL permanente junto da mensagem ou figurinha; o arquivo continua no bucket após restart e novo deploy. `NEXT_PUBLIC_MEDIA_CDN_URL` não é segredo: serve apenas para o navegador reconhecer e carregar diretamente os objetos do domínio público do bucket.
+
+### Preparar o armazenamento de imagens no Cloudflare R2
+
+1. Em **Storage & databases → R2**, crie um bucket Standard chamado `concord-media`.
+2. Em **Manage R2 API Tokens**, crie um token com **Object Read & Write** limitado somente a esse bucket e copie o Access Key ID e Secret Access Key para o backend no Railway.
+3. No bucket, habilite acesso público por um domínio próprio ou pelo endereço de desenvolvimento `r2.dev` e use esse endereço em `CLOUDFLARE_R2_PUBLIC_URL`.
+4. Use o mesmo endereço em `NEXT_PUBLIC_MEDIA_CDN_URL` no serviço frontend e faça um novo deploy dos dois serviços.
+
+Uploads aceitos: PNG, JPEG, GIF, WebP e AVIF de até 8 MB. O backend confere a assinatura real do arquivo, não apenas a extensão enviada pelo navegador. Endereços HTTPS colados no chat ou na criação de figurinhas também são baixados pelo backend e copiados para o R2 antes de o registro ser salvo, evitando depender do servidor de origem.
 
 ## Como entram os amigos
 

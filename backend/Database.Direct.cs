@@ -109,6 +109,78 @@ public sealed partial class AppDatabase
         return await reader.ReadAsync(ct) ? ReadDirectMessage(reader) : null;
     }
 
+    public async Task<PrivateCall?> CreatePrivateCallAsync(Guid conversationId, Guid callerId, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        Guid? calleeId;
+        await using (var participant = new NpgsqlCommand("SELECT user_id FROM direct_participants WHERE conversation_id=@conversation AND user_id<>@caller LIMIT 1", connection, transaction))
+        {
+            participant.Parameters.AddWithValue("conversation", conversationId);
+            participant.Parameters.AddWithValue("caller", callerId);
+            calleeId = await participant.ExecuteScalarAsync(ct) as Guid?;
+        }
+        if (calleeId is null) return null;
+        await using (var endPrevious = new NpgsqlCommand("UPDATE private_calls SET status='ended', ended_at=now() WHERE status IN ('ringing','accepted') AND (caller_id=@caller OR callee_id=@caller)", connection, transaction))
+        {
+            endPrevious.Parameters.AddWithValue("caller", callerId);
+            await endPrevious.ExecuteNonQueryAsync(ct);
+        }
+        var id = Guid.NewGuid();
+        await using (var create = new NpgsqlCommand("INSERT INTO private_calls(id,conversation_id,caller_id,callee_id,status) VALUES (@id,@conversation,@caller,@callee,'ringing')", connection, transaction))
+        {
+            create.Parameters.AddWithValue("id", id);
+            create.Parameters.AddWithValue("conversation", conversationId);
+            create.Parameters.AddWithValue("caller", callerId);
+            create.Parameters.AddWithValue("callee", calleeId.Value);
+            await create.ExecuteNonQueryAsync(ct);
+        }
+        await transaction.CommitAsync(ct);
+        return await GetPrivateCallAsync(id, callerId, ct);
+    }
+
+    public async Task<PrivateCall?> GetActivePrivateCallAsync(Guid userId, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using (var expire = new NpgsqlCommand("UPDATE private_calls SET status='ended', ended_at=now() WHERE status='ringing' AND created_at < now() - interval '60 seconds'", connection))
+            await expire.ExecuteNonQueryAsync(ct);
+        await using var command = new NpgsqlCommand($"{PrivateCallSelect} WHERE (c.caller_id=@user OR c.callee_id=@user) AND c.status IN ('ringing','accepted') ORDER BY c.created_at DESC LIMIT 1", connection);
+        command.Parameters.AddWithValue("user", userId);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? ReadPrivateCall(reader) : null;
+    }
+
+    public async Task<PrivateCall?> GetPrivateCallAsync(Guid callId, Guid userId, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand($"{PrivateCallSelect} WHERE c.id=@id AND (c.caller_id=@user OR c.callee_id=@user)", connection);
+        command.Parameters.AddWithValue("id", callId);
+        command.Parameters.AddWithValue("user", userId);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? ReadPrivateCall(reader) : null;
+    }
+
+    public async Task<PrivateCall?> UpdatePrivateCallAsync(Guid callId, Guid userId, string action, CancellationToken ct)
+    {
+        var assignment = action switch
+        {
+            "accept" => "status='accepted', answered_at=now()",
+            "reject" => "status='rejected', ended_at=now()",
+            "end" => "status='ended', ended_at=now()",
+            _ => null,
+        };
+        if (assignment is null) return null;
+        var permission = action is "accept" or "reject" ? "callee_id=@user AND status='ringing'" : "(caller_id=@user OR callee_id=@user) AND status IN ('ringing','accepted')";
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using (var command = new NpgsqlCommand($"UPDATE private_calls SET {assignment} WHERE id=@id AND {permission}", connection))
+        {
+            command.Parameters.AddWithValue("id", callId);
+            command.Parameters.AddWithValue("user", userId);
+            if (await command.ExecuteNonQueryAsync(ct) == 0) return null;
+        }
+        return await GetPrivateCallAsync(callId, userId, ct);
+    }
+
     public async Task<IReadOnlyList<UserSticker>> ListStickersAsync(Guid userId, CancellationToken ct)
     {
         var stickers = new List<UserSticker>();
@@ -139,4 +211,11 @@ public sealed partial class AppDatabase
     }
 
     private static DirectMessage ReadDirectMessage(NpgsqlDataReader reader) => new(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetString(3), reader.GetString(4), reader.GetFieldValue<DateTimeOffset>(5), reader.IsDBNull(6) ? null : reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetString(7));
+
+    private const string PrivateCallSelect = """
+        SELECT c.id,c.conversation_id,c.caller_id,caller.display_name,c.callee_id,callee.display_name,c.status,c.created_at,c.answered_at,c.ended_at
+        FROM private_calls c JOIN users caller ON caller.id=c.caller_id JOIN users callee ON callee.id=c.callee_id
+        """;
+
+    private static PrivateCall ReadPrivateCall(NpgsqlDataReader reader) => new(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetString(3), reader.GetGuid(4), reader.GetString(5), reader.GetString(6), reader.GetFieldValue<DateTimeOffset>(7), reader.IsDBNull(8) ? null : reader.GetFieldValue<DateTimeOffset>(8), reader.IsDBNull(9) ? null : reader.GetFieldValue<DateTimeOffset>(9));
 }
