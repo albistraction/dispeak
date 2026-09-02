@@ -372,6 +372,8 @@ test("oferece múltiplas telas, webcam, conversas privadas e mídia no chat", as
 
   assert.match(room, /type: "media_state"/);
   assert.match(room, /navigator\.mediaDevices\.getUserMedia\(\{ video: true, audio: false \}\)/);
+  assert.match(worker, /Permissions-Policy", "camera=\(self\), microphone=\(self\), display-capture=\(self\)/);
+  assert.doesNotMatch(worker, /Permissions-Policy", "camera=\(\)/);
   assert.match(room, /videoTrack\.applyConstraints\(\{/);
   assert.match(room, /Permissão da webcam negada/);
   assert.match(room, /Nenhuma webcam foi encontrada/);
