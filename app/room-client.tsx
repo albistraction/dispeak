@@ -1,8 +1,8 @@
 "use client";
 
-import { FormEvent, forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { FormEvent, Fragment, forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faImage, faMagnifyingGlass, faPaperclip, faPaperPlane, faPause, faPhone, faPlay, faStop, faThumbtack, faUserPlus, faVideo, faVideoSlash, faVolumeHigh, faVolumeXmark, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faImage, faMagnifyingGlass, faPaperclip, faPaperPlane, faPause, faPhone, faPlay, faStop, faUserPlus, faVideo, faVolumeHigh, faVolumeXmark, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { API_URL, api } from "./api-client";
 import { displayedMediaUrl as resolveDisplayedMediaUrl } from "./media-url";
 import { SCREEN_TUNE_INTERVAL_MS, screenEncodingFor, type ScreenQualityProfile } from "./screen-quality";
@@ -21,6 +21,21 @@ const CHAT_EMOJIS = ["😀","😂","❤️","👍","🎉","👀","🔥","🤝","
 const GIF_DISCOVERY_TERMS = ["Favoritos", "GIFs em alta", "hello", "lol", "love", "happy birthday"];
 const MEDIA_CDN_URL = (process.env.NEXT_PUBLIC_MEDIA_CDN_URL ?? "").replace(/\/$/, "");
 const displayedMediaUrl = (url: string) => resolveDisplayedMediaUrl(url, MEDIA_CDN_URL, API_URL);
+
+function messageDayKey(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+function formatMessageDay(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Data desconhecida";
+  const today = new Date();
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  if (messageDayKey(value) === messageDayKey(today.toISOString())) return "Hoje";
+  if (messageDayKey(value) === messageDayKey(yesterday.toISOString())) return "Ontem";
+  return date.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long", year: "numeric" });
+}
 type PeerInfo = { sessionId: string; userId: string; displayName: string; level?: number; muted?: boolean; outputMuted?: boolean; joinedAt?: string; lastSeen?: string };
 type SignalMessage =
   | { type: "signal_ready"; sessionId: string; peers: PeerInfo[] }
@@ -80,6 +95,9 @@ export type RoomClientHandle = {
   setMuted(muted: boolean): void;
   setOutputMuted(muted: boolean): void;
   updatePresence(level: number, muted: boolean, outputMuted: boolean): void;
+  toggleScreenShare(): void;
+  toggleCamera(): void;
+  toggleSyncSession(): void;
   leaveVoice(): void;
 };
 
@@ -98,6 +116,7 @@ type RoomClientProps = {
   onVoicePresenceUpsert(member: VoiceMember): void;
   onVoicePresenceRemove(userId: string): void;
   onLocalVoiceActivity(level: number, muted: boolean): void;
+  onMediaStateChange?(state: { screen: boolean; camera: boolean; movie: boolean }): void;
   onVoiceChannelUnavailable(): void;
 };
 
@@ -140,12 +159,13 @@ function safeTurnServers(value: unknown): RTCIceServer[] {
 }
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, serverName, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, privateCallActive = false, onStartPrivateCall, onOpenPeople, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onVoiceChannelUnavailable },
+  { user, serverName, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, privateCallActive = false, onStartPrivateCall, onOpenPeople, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamVideoRef = useRef<HTMLVideoElement>(null);
   const screenAudioRef = useRef<HTMLAudioElement>(null);
+  const chatLogRef = useRef<HTMLDivElement>(null);
   const screenVolumeRef = useRef(1);
   const previousScreenVolumeRef = useRef(1);
   const playerControlsTimerRef = useRef<number | null>(null);
@@ -188,6 +208,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const syncSessionRef = useRef<SyncSession | null>(null);
   const syncHeartbeatRef = useRef<number | null>(null);
   const lastSyncRef = useRef<{ position: number; paused: boolean; at: number } | null>(null);
+  const knownMessageIdsRef = useRef<Set<string> | null>(null);
+  const onMediaStateChangeRef = useRef(onMediaStateChange);
+  onMediaStateChangeRef.current = onMediaStateChange;
 
   const [shareUrl, setShareUrl] = useState("");
   const [lastUrl, setLastUrl] = useState("");
@@ -280,20 +303,36 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   useEffect(() => {
     let active = true;
+    knownMessageIdsRef.current = null;
     const loadMessages = async () => {
       try {
         const result = await api<{ messages: ChatMessage[] }>(messageEndpoint);
-        if (active) setMessages(result.messages);
+        if (!active) return;
+        const known = knownMessageIdsRef.current;
+        if (known && result.messages.some((item) => !known.has(item.id) && item.userId !== user.id)) playUiSound("message");
+        knownMessageIdsRef.current = new Set(result.messages.map((item) => item.id));
+        setMessages(result.messages);
       } catch { /* a sessão pode estar sendo restaurada */ }
     };
     void loadMessages();
     const interval = window.setInterval(loadMessages, 3000);
     return () => { active = false; window.clearInterval(interval); };
-  }, [channel.id, messageEndpoint, messageScope]);
+  }, [channel.id, messageEndpoint, messageScope, user.id]);
+
+  useEffect(() => {
+    onMediaStateChangeRef.current?.({ screen: screenSharing, camera: cameraSharing, movie: Boolean(syncSession) });
+  }, [cameraSharing, screenSharing, syncSession]);
+
+  useEffect(() => () => onMediaStateChangeRef.current?.({ screen: false, camera: false, movie: false }), []);
 
   useEffect(() => {
     api<{ stickers: UserSticker[] }>("/api/stickers").then((result) => setStickers(result.stickers)).catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    const log = chatLogRef.current;
+    if (log) log.scrollTop = log.scrollHeight;
+  }, [channel.id, messageSearch, messages.length]);
 
   useEffect(() => {
     if (!chatToolsOpen || chatMediaTab !== "gifs") return;
@@ -513,6 +552,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setMuted: setMicrophoneMuted,
     setOutputMuted: setPlaybackOutputMuted,
     updatePresence: (level, muted, outputMuted) => { sendSignal({ type: "presence_update", level, muted, outputMuted }); },
+    toggleScreenShare: () => { if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de transmitir."); return; } if (screenSharingRef.current) void stopSharing(); else setShareModal(true); },
+    toggleCamera: () => { if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de ligar a webcam."); return; } if (!cameraStarting) void toggleCamera(); },
+    toggleSyncSession: () => { if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de abrir um filme."); return; } if (syncSessionRef.current) stopSyncSession(); else setSyncModal(true); },
     leaveVoice,
   }));
 
@@ -1973,6 +2015,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     try {
       if (attachment) attachment = await persistMediaUrl(attachment);
       const result = await api<{ message: ChatMessage }>(messageEndpoint, { method: "POST", body: JSON.stringify({ body: text, mediaUrl: attachment || null, mediaKind: attachment ? (/\.gif(?:$|\?)/i.test(attachment) ? "gif" : "image") : null }) });
+      knownMessageIdsRef.current?.add(result.message.id);
       setMessages((current) => [...current.filter((item) => item.id !== result.message.id), result.message]);
       setMessage("");
       setMediaUrl("");
@@ -1984,6 +2027,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     try {
       const persistedUrl = await persistMediaUrl(sticker.url);
       const result = await api<{ message: ChatMessage }>(messageEndpoint, { method: "POST", body: JSON.stringify({ body: "", mediaUrl: persistedUrl, mediaKind: "sticker" }) });
+      knownMessageIdsRef.current?.add(result.message.id);
       setMessages((current) => [...current.filter((item) => item.id !== result.message.id), result.message]);
       setChatToolsOpen(false);
     } catch { setNotice("Não foi possível enviar a figurinha."); }
@@ -1995,6 +2039,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     try {
       const persistedUrl = await persistMediaUrl(gif.url);
       const result = await api<{ message: ChatMessage }>(messageEndpoint, { method: "POST", body: JSON.stringify({ body: "", mediaUrl: persistedUrl, mediaKind: "gif" }) });
+      knownMessageIdsRef.current?.add(result.message.id);
       setMessages((current) => [...current.filter((item) => item.id !== result.message.id), result.message]);
       setChatToolsOpen(false);
     } catch (caught) {
@@ -2056,8 +2101,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         <div className="direct-chat-peer"><i className="online-dot" /><span><b>{directPeerName ?? channel.name}</b><small>Conversa privada</small></span></div>
         <nav className="direct-chat-actions" aria-label={`Ações da conversa com ${directPeerName ?? channel.name}`}>
           <button type="button" disabled={privateCallActive} onClick={onStartPrivateCall} aria-label={`Ligar para ${directPeerName ?? channel.name}`} title={privateCallActive ? "Ligação em andamento" : "Iniciar ligação de voz"}><FontAwesomeIcon icon={faPhone} /></button>
-          <button type="button" disabled={!isCurrentVoiceChannel || cameraStarting} className={cameraSharing ? "active" : ""} onClick={() => void toggleCamera()} aria-label={cameraSharing ? "Desligar webcam" : "Ligar webcam"} title={!isCurrentVoiceChannel ? "Entre na ligação antes de ligar a webcam" : cameraSharing ? "Desligar webcam" : "Ligar webcam"}><FontAwesomeIcon icon={cameraSharing ? faVideoSlash : faVideo} /></button>
-          <button type="button" disabled={!isCurrentVoiceChannel} className={screenSharing ? "active" : ""} onClick={screenSharing ? () => void stopSharing() : () => setShareModal(true)} aria-label={screenSharing ? "Parar transmissão" : "Transmitir tela"} title={!isCurrentVoiceChannel ? "Entre na ligação antes de transmitir" : screenSharing ? "Parar transmissão" : "Transmitir tela"}><FontAwesomeIcon icon={screenSharing ? faStop : faThumbtack} /></button>
           <button type="button" onClick={onOpenPeople} aria-label="Iniciar outra conversa" title="Iniciar outra conversa"><FontAwesomeIcon icon={faUserPlus} /></button>
           <button type="button" onClick={() => setNotice(`Conversa privada com ${directPeerName ?? channel.name}.`)} aria-label="Ver informações do amigo" title="Informações do amigo"><FontAwesomeIcon icon={faCircleUser} /></button>
         </nav>
@@ -2065,9 +2108,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       </header> : <header className="retro-header chat-toolbar">
         <div className="room-context"><small>Servidor / canal</small><b><span className="green-dot" />{serverName} / {channel.name}</b></div>
         <div className="chat-toolbar-actions">
-          <button disabled={!isCurrentVoiceChannel || peerStatus === "offline" || peerStatus === "failed"} title={!isCurrentVoiceChannel ? "Entre nesta sala de voz para transmitir" : undefined} className={screenSharing ? "stop-button" : ""} onClick={screenSharing ? () => void stopSharing() : () => setShareModal(true)}><FontAwesomeIcon className="button-icon" icon={screenSharing ? faStop : faDisplay} fixedWidth />{screenSharing ? "Parar transmissão" : "Transmitir tela"}</button>
-          <button disabled={cameraStarting || !isCurrentVoiceChannel || peerStatus === "offline" || peerStatus === "failed"} className={cameraSharing ? "stop-button" : ""} onClick={() => void toggleCamera()}><FontAwesomeIcon className="button-icon" icon={cameraSharing ? faVideoSlash : faVideo} fixedWidth />{cameraStarting ? "Abrindo webcam…" : cameraSharing ? "Desligar webcam" : "Webcam"}</button>
-          <button disabled={!activeVoiceChannelId} className={syncSession ? "stop-button" : ""} title={!activeVoiceChannelId ? "Entre na sala de voz para abrir uma sessão" : undefined} onClick={syncSession ? () => stopSyncSession() : () => setSyncModal(true)}>{syncSession ? "Encerrar sessão" : "Sessão sincronizada"}</button>
           <button disabled={!activeVoiceChannelId} onClick={() => void copyInvite()}>Copiar convite</button>
           {audioPlaybackBlocked && <button onClick={() => void playRemoteAudio()}>Ativar áudio</button>}
           {playbackPaused ? <button disabled={!activeVoiceChannelId} onClick={() => void applyPlaybackState(false)}>Retomar vídeo</button> : <button disabled={!connected || (!screenSharing && !receivingScreen)} onClick={requestVote}>Votar pausa</button>}
@@ -2126,7 +2166,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         </section>
         <section className="chat-terminal primary-chat" hidden={broadcastActive && !chatOpenDuringBroadcast}>
           <div className="window-title"><span>{channel.kind === "text" ? "#" : "◖"} {channel.name}</span><span>{activeVoiceChannelId ? (micMuted ? "VOZ — MUDO" : `P2P — ${peerStatus.toUpperCase()} • ${voiceSuppressionLabel}`) : "CHAT"}</span></div>
-          <div className="chat-log">{visibleMessages.length === 0 ? <div className="empty-chat">{messageSearch.trim() ? "Nenhuma mensagem encontrada nesta conversa." : <>Nenhuma mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}.<br />Comece a conversa desta sala.</>}</div> : visibleMessages.map((item) => <article key={item.id} className={item.userId === user.id ? "mine" : "theirs"}><header>{item.displayName} <time>{new Date(item.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time></header>{item.body && <p>{item.body}</p>}{item.mediaUrl && <a className={`chat-media ${item.mediaKind === "sticker" ? "sticker" : ""}`} href={displayedMediaUrl(item.mediaUrl)} target="_blank" rel="noreferrer"><img src={displayedMediaUrl(item.mediaUrl)} alt={item.mediaKind === "sticker" ? "Figurinha enviada" : "Imagem enviada no chat"} loading="lazy" /></a>}</article>)}</div>
+          <div className="chat-log" ref={chatLogRef}>{visibleMessages.length === 0 ? <div className="empty-chat">{messageSearch.trim() ? "Nenhuma mensagem encontrada nesta conversa." : <>Nenhuma mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}.<br />Comece a conversa desta sala.</>}</div> : visibleMessages.map((item, index) => <Fragment key={item.id}>{(index === 0 || messageDayKey(visibleMessages[index - 1].createdAt) !== messageDayKey(item.createdAt)) && <div className="chat-day-separator"><span>{formatMessageDay(item.createdAt)}</span></div>}<article className={item.userId === user.id ? "mine" : "theirs"}><header>{item.displayName} <time dateTime={item.createdAt} title={new Date(item.createdAt).toLocaleString("pt-BR")}>{new Date(item.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time></header>{item.body && <p>{item.body}</p>}{item.mediaUrl && <a className={`chat-media ${item.mediaKind === "sticker" ? "sticker" : ""}`} href={displayedMediaUrl(item.mediaUrl)} target="_blank" rel="noreferrer"><img src={displayedMediaUrl(item.mediaUrl)} alt={item.mediaKind === "sticker" ? "Figurinha enviada" : "Imagem enviada no chat"} loading="lazy" /></a>}</article></Fragment>)}</div>
           <form className="retro-chat-form chat-composer" onSubmit={sendMessage}>
             <label className="composer-label" htmlFor="chat-input">Mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}</label>
             {chatToolsOpen && <div className="chat-tools media-picker" role="dialog" aria-label="Adicionar mídia à mensagem">
