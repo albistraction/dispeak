@@ -11,6 +11,11 @@ builder.Services.AddSingleton<CloudflareR2Service>();
 builder.Services.AddHttpClient<EmailSender>();
 builder.Services.AddHttpClient<MediaProxyService>(client => client.Timeout = TimeSpan.FromSeconds(8))
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+builder.Services.AddHttpClient<TenorGifService>(client =>
+{
+    client.BaseAddress = new Uri("https://tenor.googleapis.com/");
+    client.Timeout = TimeSpan.FromSeconds(8);
+});
 builder.Services.AddHttpClient<CloudflareTurnService>(client =>
 {
     client.BaseAddress = new Uri("https://rtc.live.cloudflare.com/");
@@ -34,6 +39,9 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("turn", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("media-search", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 
 var app = builder.Build();
@@ -66,6 +74,17 @@ app.MapGet("/api/media/proxy", async (string url, AppDatabase db, MediaProxyServ
     context.Response.Headers.CacheControl = "private, max-age=300";
     return Results.File(result.Data, result.ContentType);
 });
+
+app.MapGet("/api/gifs/search", async (string? q, string? pos, AppDatabase db, TenorGifService tenor, HttpContext context, CancellationToken ct) =>
+{
+    if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();
+    if (!tenor.IsConfigured) return Results.Json(new { message = "Busca de GIFs ainda não configurada no backend." }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    var query = (q ?? "").Trim();
+    if (query.Length is < 2 or > 80) return Results.BadRequest(new { message = "Digite entre 2 e 80 caracteres para buscar GIFs." });
+    if ((pos?.Length ?? 0) > 200) return Results.BadRequest(new { message = "Paginação inválida." });
+    var result = await tenor.SearchAsync(query, pos, ct);
+    return result is null ? Results.Json(new { message = "O Tenor não respondeu à busca." }, statusCode: StatusCodes.Status502BadGateway) : Results.Ok(result);
+}).RequireRateLimiting("media-search");
 
 app.MapPost("/api/media/upload", async (IFormFile file, AppDatabase db, CloudflareR2Service storage, HttpContext context, CancellationToken ct) =>
 {
