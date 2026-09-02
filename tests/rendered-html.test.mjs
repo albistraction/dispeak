@@ -68,6 +68,7 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   assert.match(room, /broadcast-panel/);
   assert.match(room, /hidden=\{!broadcastActive\}/);
   assert.match(room, /chatOpenDuringBroadcast \? "Ocultar chat" : "Abrir chat"/);
+  assert.match(room, /broadcastActive && chatOpenDuringBroadcast \? " broadcast-chat-open"/);
   assert.match(room, /vote_result/);
   assert.match(room, /playback_state/);
   assert.match(room, /applyPlaybackState/);
@@ -327,6 +328,9 @@ test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async 
   assert.match(room, /onPointerMove=\{revealPlayerControls\}/);
   assert.match(room, /auto-hide[\s\S]*is-hidden/);
   assert.match(css, /\.player-controlbar\.auto-hide\.is-hidden[^}]*opacity:0[^}]*pointer-events:none/);
+  assert.match(css, /\.chat-first-content\.has-broadcast:not\(\.broadcast-chat-open\) \{ overflow:hidden/);
+  assert.match(css, /\.has-broadcast \.broadcast-grid[^}]*overflow-x:auto[^}]*grid-auto-flow:column/);
+  assert.match(css, /\.has-broadcast \.broadcast-panel \.retro-video \{ object-position:center center/);
   assert.match(room, /else if \(lastSyncRef\.current && !lastSyncRef\.current\.paused\)/);
 
   // URL sincronizada e WebRTC vivem em players distintos. Assim uma nova
