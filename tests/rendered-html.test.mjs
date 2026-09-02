@@ -35,7 +35,7 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   assert.match(room, /frameRate: \{ ideal: 30, max: 30 \}/);
   assert.match(account, /api\/auth\/register/);
   assert.match(account, /api\/admin\/approve/);
-  assert.match(room, /Parar transmissão/);
+  assert.match(workspace, /Parar transmissão de tela/);
   assert.match(room, /changeMicrophone/);
   assert.match(workspace, /api\/servers/);
   assert.match(workspace, /Criar sala/);
@@ -392,7 +392,8 @@ test("oferece múltiplas telas, webcam, conversas privadas e mídia no chat", as
   assert.match(room, /Permissão da webcam negada/);
   assert.match(room, /Nenhuma webcam foi encontrada/);
   assert.match(room, /A webcam está ocupada ou bloqueada por outro aplicativo/);
-  assert.match(room, /cameraStarting \? "Abrindo webcam…"/);
+  assert.match(room, /toggleCamera: \(\) =>/);
+  assert.match(workspace, /aria-label=\{mediaState\.camera \? "Desligar webcam" : "Ligar webcam"\}/);
   assert.match(room, /const alternativeBroadcastCount =/);
   assert.match(room, /alternativeBroadcastCount > 0 && <div className="broadcast-grid"/);
   assert.match(room, /remoteBroadcasts\.filter\(\(item\) => item\.id !== selectedBroadcastId\)\.map/);
@@ -523,4 +524,27 @@ test("abre o endereço e já chama o seletor, mantendo a escolha com o navegador
   // a escolha final continua sendo do navegador — o app nunca captura sozinho
   assert.match(room, /getDisplayMedia/);
   assert.doesNotMatch(room, /preferCurrentTab: true/);
+});
+
+test("mantém o compositor visível, organiza mídia no dock e oferece tema e datas", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const sounds = await readFile(new URL("app/ui-sounds.ts", root), "utf8");
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+
+  assert.match(room, /chat-day-separator/);
+  assert.match(room, /formatMessageDay\(item\.createdAt\)/);
+  assert.match(room, /playUiSound\("message"\)/);
+  assert.match(room, /toggleScreenShare\(\): void/);
+  assert.match(room, /toggleSyncSession\(\): void/);
+  assert.match(workspace, /voice-dock-controls/);
+  assert.match(workspace, /faDisplay/);
+  assert.match(workspace, /faVideo/);
+  assert.match(workspace, /faFilm/);
+  assert.match(workspace, /data-theme=\{theme\}/);
+  assert.match(workspace, /concord-theme/);
+  assert.match(sounds, /"message": \{ tones:/);
+  assert.match(css, /\.primary-chat>\.chat-log \{/);
+  assert.match(css, /\.community-shell\[data-theme="dark"\]/);
+  assert.match(css, /grid-template-columns: repeat\(auto-fill,minmax\(46px,1fr\)\)/);
 });
