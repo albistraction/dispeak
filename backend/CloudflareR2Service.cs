@@ -21,7 +21,8 @@ public sealed class CloudflareR2Service : IDisposable
         _bucket = configuration["CLOUDFLARE_R2_BUCKET"]?.Trim();
         _publicUrl = configuration["CLOUDFLARE_R2_PUBLIC_URL"]?.Trim().TrimEnd('/');
         if (string.IsNullOrWhiteSpace(accountId) || string.IsNullOrWhiteSpace(accessKey) || string.IsNullOrWhiteSpace(secretKey)
-            || string.IsNullOrWhiteSpace(_bucket) || !Uri.TryCreate(_publicUrl, UriKind.Absolute, out var publicUri) || publicUri.Scheme != Uri.UriSchemeHttps) return;
+            || string.IsNullOrWhiteSpace(_bucket) || !Uri.TryCreate(_publicUrl, UriKind.Absolute, out var publicUri)
+            || publicUri.Scheme != Uri.UriSchemeHttps || publicUri.Host.EndsWith(".r2.cloudflarestorage.com", StringComparison.OrdinalIgnoreCase)) return;
 
         _client = new AmazonS3Client(new BasicAWSCredentials(accessKey, secretKey), new AmazonS3Config
         {
