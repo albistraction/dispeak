@@ -462,6 +462,10 @@ test("persiste imagens, GIFs e figurinhas no Cloudflare R2 sem expor segredos", 
   assert.match(room, /persistMediaUrl\(stickerUrl\.trim\(\)\)/);
   assert.match(room, /persistMediaUrl\(sticker\.url\)/);
   assert.match(room, /Buscar no Tenor/);
+  assert.match(room, /ChatMediaTab = "gifs" \| "stickers" \| "emoji" \| "upload"/);
+  assert.match(room, /className="retro-chat-form chat-composer"/);
+  assert.match(room, /uploadMedia\(file, "message"\)/);
+  assert.match(room, /Imagem pronta para enviar/);
   assert.match(room, /NEXT_PUBLIC_MEDIA_CDN_URL/);
   assert.match(room, /resolveDisplayedMediaUrl\(url, MEDIA_CDN_URL, API_URL\)/);
   assert.match(room, /\/api\/gifs\/search\?q=/);

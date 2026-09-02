@@ -2,7 +2,7 @@
 
 import { FormEvent, forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faClone, faCompress, faDisplay, faExpand, faPause, faPlay, faStop, faVideo, faVideoSlash, faVolumeHigh, faVolumeXmark } from "@fortawesome/free-solid-svg-icons";
+import { faClone, faCompress, faDisplay, faExpand, faImage, faMagnifyingGlass, faPaperclip, faPaperPlane, faPause, faPlay, faStop, faVideo, faVideoSlash, faVolumeHigh, faVolumeXmark, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { API_URL, api } from "./api-client";
 import { displayedMediaUrl as resolveDisplayedMediaUrl } from "./media-url";
 import { SCREEN_TUNE_INTERVAL_MS, screenEncodingFor, type ScreenQualityProfile } from "./screen-quality";
@@ -16,7 +16,7 @@ type Channel = { id: string; serverId: string; name: string; kind: "text" | "voi
 type ChatMessage = { id: string; channelId?: string; conversationId?: string; userId: string; displayName: string; body: string; createdAt: string; mediaUrl?: string | null; mediaKind?: "image" | "gif" | "sticker" | null };
 type UserSticker = { id: string; userId: string; name: string; url: string; createdAt: string };
 type TenorGif = { id: string; url: string; previewUrl: string; description: string };
-type ChatMediaTab = "gifs" | "stickers" | "emoji";
+type ChatMediaTab = "gifs" | "stickers" | "emoji" | "upload";
 const CHAT_EMOJIS = ["😀","😂","❤️","👍","🎉","👀","🔥","🤝","😅","🤔","🥹","😍","😎","😭","😡","👏","🙏","💀","🤡","🤯","😴","🫡","💚","✨","🚀","🎮","🍿","🎬","📺","🔒"];
 const MEDIA_CDN_URL = (process.env.NEXT_PUBLIC_MEDIA_CDN_URL ?? "").replace(/\/$/, "");
 const displayedMediaUrl = (url: string) => resolveDisplayedMediaUrl(url, MEDIA_CDN_URL, API_URL);
@@ -2098,24 +2098,25 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         <section className="chat-terminal primary-chat" hidden={broadcastActive && !chatOpenDuringBroadcast}>
           <div className="window-title"><span>{channel.kind === "text" ? "#" : "◖"} {channel.name}</span><span>{activeVoiceChannelId ? (micMuted ? "VOZ — MUDO" : `P2P — ${peerStatus.toUpperCase()} • ${voiceSuppressionLabel}`) : "CHAT"}</span></div>
           <div className="chat-log">{messages.length === 0 ? <div className="empty-chat">Nenhuma mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}.<br />Comece a conversa desta sala.</div> : messages.map((item) => <article key={item.id} className={item.userId === user.id ? "mine" : "theirs"}><header>{item.displayName} <time>{new Date(item.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time></header>{item.body && <p>{item.body}</p>}{item.mediaUrl && <a className={`chat-media ${item.mediaKind === "sticker" ? "sticker" : ""}`} href={displayedMediaUrl(item.mediaUrl)} target="_blank" rel="noreferrer"><img src={displayedMediaUrl(item.mediaUrl)} alt={item.mediaKind === "sticker" ? "Figurinha enviada" : "Imagem enviada no chat"} loading="lazy" /></a>}</article>)}</div>
-          <form className="retro-chat-form" onSubmit={sendMessage}>
-            <label htmlFor="chat-input">mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}:</label>
-            {chatToolsOpen && <div className="chat-tools" role="dialog" aria-label="Emojis, GIFs e figurinhas">
+          <form className="retro-chat-form chat-composer" onSubmit={sendMessage}>
+            <label className="composer-label" htmlFor="chat-input">Mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}</label>
+            {chatToolsOpen && <div className="chat-tools media-picker" role="dialog" aria-label="Adicionar mídia à mensagem">
               <nav className="media-picker-tabs" aria-label="Tipo de mídia">
                 <button type="button" className={chatMediaTab === "gifs" ? "active" : ""} onClick={() => setChatMediaTab("gifs")}>GIFs</button>
                 <button type="button" className={chatMediaTab === "stickers" ? "active" : ""} onClick={() => setChatMediaTab("stickers")}>Figurinhas</button>
                 <button type="button" className={chatMediaTab === "emoji" ? "active" : ""} onClick={() => setChatMediaTab("emoji")}>Emoji</button>
-                <button type="button" className="media-picker-close" onClick={() => setChatToolsOpen(false)} aria-label="Fechar seletor">×</button>
+                <button type="button" className={chatMediaTab === "upload" ? "active" : ""} onClick={() => setChatMediaTab("upload")}>Imagem</button>
+                <button type="button" className="media-picker-close" onClick={() => setChatToolsOpen(false)} aria-label="Fechar seletor" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button>
               </nav>
-              {chatMediaTab !== "gifs" && <label className="media-picker-search"><span>⌕</span><input value={mediaSearch} onChange={(event) => setMediaSearch(event.target.value)} placeholder={chatMediaTab === "stickers" ? "Buscar figurinha" : "Buscar emoji"} autoFocus /></label>}
-              {chatMediaTab === "emoji" && <div className="emoji-picker-grid" aria-label="Emojis">{CHAT_EMOJIS.filter((emoji) => !mediaSearch || emoji.includes(mediaSearch)).map((emoji) => <button type="button" key={emoji} onClick={() => setMessage((current) => `${current}${emoji}`)}>{emoji}</button>)}</div>}
+              {(chatMediaTab === "stickers" || chatMediaTab === "emoji") && <label className="media-picker-search"><FontAwesomeIcon icon={faMagnifyingGlass} /><span className="visually-hidden">Buscar</span><input value={mediaSearch} onChange={(event) => setMediaSearch(event.target.value)} placeholder={chatMediaTab === "stickers" ? "Buscar figurinha" : "Buscar emoji"} /></label>}
+              {chatMediaTab === "emoji" && <div className="emoji-picker-grid" aria-label="Emojis">{CHAT_EMOJIS.filter((emoji) => !mediaSearch || emoji.includes(mediaSearch)).map((emoji) => <button type="button" key={emoji} aria-label={`Adicionar ${emoji}`} onClick={() => setMessage((current) => `${current}${emoji}`)}>{emoji}</button>)}</div>}
               {chatMediaTab === "stickers" && <div className="sticker-picker-pane">
                 <header><b>Suas figurinhas</b><button type="button" onClick={() => setStickerComposerOpen((open) => !open)}>{stickerComposerOpen ? "Cancelar" : "+ Criar figurinha"}</button></header>
-                {stickerComposerOpen && <div className="sticker-create">
-                  <input value={stickerName} onChange={(event) => setStickerName(event.target.value)} placeholder="Nome da figurinha" maxLength={60} />
-                  <input value={stickerUrl} onChange={(event) => setStickerUrl(event.target.value)} placeholder="URL HTTPS da imagem" inputMode="url" />
-                  <label className="sticker-file">Escolher arquivo<input type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "sticker"); event.currentTarget.value = ""; }} /></label>
-                  <button type="button" disabled={!stickerName.trim() || !stickerUrl.trim() || mediaUploading} onClick={() => void addSticker()}>Salvar</button>
+                {stickerComposerOpen && <div className="sticker-create form-cluster">
+                  <label><span>Nome</span><input value={stickerName} onChange={(event) => setStickerName(event.target.value)} placeholder="Ex.: reação" maxLength={60} /></label>
+                  <label><span>Endereço da imagem</span><input value={stickerUrl} onChange={(event) => setStickerUrl(event.target.value)} placeholder="https://…" inputMode="url" /></label>
+                  <label className="media-file-button"><FontAwesomeIcon icon={faImage} /><span>{mediaUploading ? "Enviando…" : "Escolher arquivo"}</span><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "sticker"); event.currentTarget.value = ""; }} /></label>
+                  <button type="button" className="form-primary" disabled={!stickerName.trim() || !stickerUrl.trim() || mediaUploading} onClick={() => void addSticker()}>Salvar figurinha</button>
                 </div>}
                 <div className="sticker-picker-grid">
                   {stickers.filter((sticker) => sticker.name.toLocaleLowerCase("pt-BR").includes(mediaSearch.trim().toLocaleLowerCase("pt-BR"))).map((sticker) => <button type="button" key={sticker.id} title={sticker.name} onClick={() => void sendSticker(sticker)}><img src={displayedMediaUrl(sticker.url)} alt={sticker.name} /><span>{sticker.name}</span></button>)}
@@ -2123,16 +2124,24 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 </div>
               </div>}
               {chatMediaTab === "gifs" && <div className="gif-picker-pane">
-                <label className="tenor-search"><span>⌕</span><input value={gifQuery} onChange={(event) => setGifQuery(event.target.value)} placeholder="Buscar no Tenor" autoFocus /></label>
+                <label className="tenor-search"><FontAwesomeIcon icon={faMagnifyingGlass} /><span className="visually-hidden">Buscar GIF</span><input value={gifQuery} onChange={(event) => setGifQuery(event.target.value)} placeholder="Buscar no Tenor" /></label>
                 {gifQuery.trim().length < 2 && <div className="gif-picker-empty"><b>Encontre um GIF</b><span>Digite pelo menos dois caracteres para pesquisar.</span></div>}
                 {gifLoading && gifResults.length === 0 && <div className="gif-picker-empty"><b>Buscando…</b><span>Consultando o Tenor.</span></div>}
                 {gifError && <div className="gif-picker-error">{gifError}</div>}
                 {gifResults.length > 0 && <div className="tenor-results">{gifResults.map((gif) => <button type="button" key={gif.id} title={gif.description} disabled={mediaUploading} onClick={() => void sendTenorGif(gif)}><img src={gif.previewUrl} alt={gif.description} loading="lazy" /></button>)}</div>}
                 {gifResults.length > 0 && <footer><small>Powered by Tenor</small>{gifNext && <button type="button" disabled={gifLoading} onClick={() => void loadMoreGifs()}>{gifLoading ? "Carregando…" : "Mais GIFs"}</button>}</footer>}
               </div>}
-              {mediaUploading && <small className="upload-state">Enviando e persistindo no R2…</small>}
+              {chatMediaTab === "upload" && <div className="upload-picker-pane">
+                <div className="upload-picker-heading"><FontAwesomeIcon icon={faImage} /><span><b>Adicionar imagem</b><small>PNG, JPG, GIF, WebP ou AVIF</small></span></div>
+                <label className="media-file-button upload-file-button"><FontAwesomeIcon icon={faPaperclip} /><span>{mediaUploading ? "Enviando para o Concord…" : "Escolher arquivo"}</span><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "message"); event.currentTarget.value = ""; }} /></label>
+                <span className="upload-divider">ou use um endereço seguro</span>
+                <label className="form-field"><span>URL HTTPS</span><input value={mediaUrl} onChange={(event) => setMediaUrl(event.target.value)} placeholder="https://…/imagem.png" inputMode="url" /></label>
+                <small>A imagem será anexada quando você enviar a mensagem.</small>
+              </div>}
+              {mediaUploading && <small className="upload-state">Salvando no armazenamento privado do Concord…</small>}
             </div>}
-            <div><button type="button" className="chat-tool-toggle" aria-expanded={chatToolsOpen} onClick={() => setChatToolsOpen((open) => !open)}>☺ Mídia</button><input id="chat-input" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="digite uma mensagem" maxLength={1000} /><button>ENVIAR</button></div>
+            {mediaUrl && <div className="composer-attachment"><FontAwesomeIcon icon={faImage} /><span>Imagem pronta para enviar</span><button type="button" onClick={() => setMediaUrl("")} aria-label="Remover imagem" title="Remover imagem"><FontAwesomeIcon icon={faXmark} /></button></div>}
+            <div className="composer-row"><button type="button" className="chat-tool-toggle" aria-expanded={chatToolsOpen} aria-label="Adicionar mídia" title="Adicionar mídia" onClick={() => setChatToolsOpen((open) => !open)}><FontAwesomeIcon icon={chatToolsOpen ? faXmark : faPaperclip} /><span>Mídia</span></button><input id="chat-input" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Escreva uma mensagem…" maxLength={1000} /><button className="composer-send" aria-label="Enviar mensagem"><span>Enviar</span><FontAwesomeIcon icon={faPaperPlane} /></button></div>
           </form>
           <footer><span>Sem analytics</span><span>Histórico desta sala</span><span>Voz WebRTC P2P criptografada</span><span>Sinalização WebSocket</span></footer>
         </section>
@@ -2140,7 +2149,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
       {vote && <div className="retro-modal"><section><div className="window-title"><span>Votação para pausar</span><button onClick={() => setVote(null)}>Fechar</button></div><div className="modal-body"><span className="pause-symbol">Ⅱ</span><h2>Pausar a transmissão?</h2><p>A maioria dos participantes da chamada precisa aprovar.</p><div className="vote-meter"><span style={{ width: `${Math.min(100, vote.yes / Math.max(1, vote.total) * 100)}%` }} /></div><small>Sim: {vote.yes} &nbsp;|&nbsp; Não: {vote.no} &nbsp;|&nbsp; Participantes: {vote.total}</small><div><button onClick={() => castVote("yes")} disabled={Boolean(vote.choice)}>Sim, pausar</button><button onClick={() => castVote("no")} disabled={Boolean(vote.choice)}>Não</button></div></div></section></div>}
       {shareModal && <div className="retro-modal"><section className="share-dialog"><div className="window-title"><span>Transmitir para {channel.name}</span><button onClick={() => setShareModal(false)}>Fechar</button></div><div className="modal-body"><span className="old-camera">▶</span><h2>Navegar junto</h2><p>Digite um endereço: o Concord abre a página e chama o seletor do navegador. Você pode escolher tela inteira, janela ou guia.</p>
-        <form className="classic-dialog" onSubmit={(event) => { event.preventDefault(); void openAndShare(shareUrl); }}>
+        <form className="classic-dialog app-form" onSubmit={(event) => { event.preventDefault(); void openAndShare(shareUrl); }}>
           <label htmlFor="share-url">Endereço para abrir e transmitir
             <input id="share-url" name="url" type="text" inputMode="url" placeholder="youtube.com/watch?v=…" value={shareUrl} onChange={(event) => setShareUrl(event.target.value)} autoComplete="off" />
           </label>
@@ -2155,7 +2164,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         <p>{syncSession && !syncSession.conductor
           ? <>O condutor compartilhou <b>{syncSession.mediaTitle}</b>. O Concord carrega esse endereço diretamente no seu navegador e sincroniza somente posição, play e pausa.</>
           : <>Cole um link direto de vídeo, como MP4 ou WebM. Cada participante baixa a mídia da origem; o Concord não faz upload nem retransmite o arquivo.</>}</p>
-        <form className="classic-dialog" onSubmit={(event) => { event.preventDefault(); if (syncSession && !syncSession.conductor) loadSyncMedia(syncUrl); else startSyncSession(syncUrl); }}>
+        <form className="classic-dialog app-form" onSubmit={(event) => { event.preventDefault(); if (syncSession && !syncSession.conductor) loadSyncMedia(syncUrl); else startSyncSession(syncUrl); }}>
           <label htmlFor="sync-url">URL direta do player
             <input id="sync-url" name="sync-url" type="url" inputMode="url" placeholder="https://cdn.exemplo.com/video.mp4" value={syncUrl} onChange={(event) => setSyncUrl(event.target.value)} autoComplete="off" required />
           </label>
