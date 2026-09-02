@@ -11,11 +11,11 @@ export const SCREEN_MIN_KBPS = 3000;
 export const SCREEN_MAX_KBPS = 8000;
 export const SCREEN_LOSS_THRESHOLD = 0.08;
 export const SCREEN_LOSS_PENALTY = 0.8;
-export const SCREEN_TUNE_INTERVAL_MS = 4000;
+export const SCREEN_TUNE_INTERVAL_MS = 1500;
 
-export const GAME_UPLOAD_BUDGET_KBPS = 24000;
-export const GAME_MIN_KBPS = 2000;
-export const GAME_MAX_KBPS = 6000;
+export const GAME_UPLOAD_BUDGET_KBPS = 16000;
+export const GAME_MIN_KBPS = 1500;
+export const GAME_MAX_KBPS = 4500;
 export const GAME_LOSS_THRESHOLD = 0.04;
 export const GAME_LOSS_PENALTY = 0.65;
 export const GAME_DOWNSCALE_BELOW_KBPS = 4000;
@@ -46,7 +46,10 @@ export function screenEncodingFor(peerCount: number, fractionLost: number, profi
   return {
     maxBitrate: kbps * 1000,
     maxFramerate: 30,
-    scaleResolutionDownBy: game && kbps < GAME_DOWNSCALE_BELOW_KBPS ? 1.5 : 1,
+    // Uma única codificação de gameplay em 1080p30 ainda é viável. A partir do
+    // segundo espectador, a malha exige outra codificação simultânea; 720p30
+    // evita saturar encoder/upload e é muito mais estável que quadros congelados.
+    scaleResolutionDownBy: game && (peers > 1 || kbps < GAME_DOWNSCALE_BELOW_KBPS) ? 1.5 : 1,
     degradationPreference: game ? "maintain-framerate" : "maintain-resolution",
   };
 }

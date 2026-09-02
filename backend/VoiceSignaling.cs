@@ -138,11 +138,39 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
         {
             type = "signal_ready",
             sessionId = ticket.SessionId,
-            peers = peers.Select(peer => new { sessionId = peer.SessionId, userId = peer.UserId, displayName = peer.DisplayName })
+            peers = peers.Select(peer =>
+            {
+                var presence = peer.Snapshot(channelId);
+                return new
+                {
+                    sessionId = peer.SessionId,
+                    userId = peer.UserId,
+                    displayName = peer.DisplayName,
+                    level = presence.Level,
+                    muted = presence.Muted,
+                    outputMuted = presence.OutputMuted,
+                    joinedAt = presence.JoinedAt,
+                    lastSeen = presence.LastSeen
+                };
+            })
         }, cancellationToken);
 
         foreach (var peer in peers)
-            await SendAsync(peer, new { type = "peer_joined", sessionId = ticket.SessionId, userId = ticket.UserId, displayName = ticket.DisplayName }, cancellationToken);
+        {
+            var presence = current.Snapshot(channelId);
+            await TrySendAsync(peer, new
+            {
+                type = "peer_joined",
+                sessionId = ticket.SessionId,
+                userId = ticket.UserId,
+                displayName = ticket.DisplayName,
+                level = presence.Level,
+                muted = presence.Muted,
+                outputMuted = presence.OutputMuted,
+                joinedAt = presence.JoinedAt,
+                lastSeen = presence.LastSeen
+            }, cancellationToken);
+        }
 
         var buffer = new byte[16 * 1024];
         try
@@ -160,7 +188,7 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
                 } while (!result.EndOfMessage);
 
                 if (result.MessageType != WebSocketMessageType.Text || payload.Length > 256_000) continue;
-                await RouteSignalAsync(room, current, Encoding.UTF8.GetString(payload.ToArray()), cancellationToken);
+                await RouteSignalAsync(channelId, room, current, Encoding.UTF8.GetString(payload.ToArray()), cancellationToken);
             }
         }
         catch (OperationCanceledException) { }
@@ -170,13 +198,13 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
         {
             room.TryRemove(ticket.SessionId, out _);
             foreach (var peer in room.Values.Where(client => client.Socket.State == WebSocketState.Open))
-                await SendAsync(peer, new { type = "peer_left", sessionId = ticket.SessionId }, CancellationToken.None);
+                await TrySendAsync(peer, new { type = "peer_left", sessionId = ticket.SessionId, userId = ticket.UserId }, CancellationToken.None);
             if (room.IsEmpty) _rooms.TryRemove(channelId, out _);
             current.SendLock.Dispose();
         }
     }
 
-    private static async Task RouteSignalAsync(ConcurrentDictionary<Guid, Client> room, Client sender, string raw, CancellationToken cancellationToken)
+    private static async Task RouteSignalAsync(Guid channelId, ConcurrentDictionary<Guid, Client> room, Client sender, string raw, CancellationToken cancellationToken)
     {
         using var document = JsonDocument.Parse(raw);
         var root = document.RootElement;
@@ -187,6 +215,22 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
             var muted = root.TryGetProperty("muted", out var mutedElement) && mutedElement.ValueKind is JsonValueKind.True or JsonValueKind.False && mutedElement.GetBoolean();
             var outputMuted = root.TryGetProperty("outputMuted", out var outputMutedElement) && outputMutedElement.ValueKind is JsonValueKind.True or JsonValueKind.False && outputMutedElement.GetBoolean();
             sender.UpdatePresence(level, muted, outputMuted);
+            var presence = sender.Snapshot(channelId);
+            var update = new
+            {
+                type = "presence_state",
+                sessionId = sender.SessionId,
+                userId = sender.UserId,
+                displayName = sender.DisplayName,
+                level = presence.Level,
+                muted = presence.Muted,
+                outputMuted = presence.OutputMuted,
+                joinedAt = presence.JoinedAt,
+                lastSeen = presence.LastSeen
+            };
+            await Task.WhenAll(room.Values
+                .Where(client => client.SessionId != sender.SessionId && client.Socket.State == WebSocketState.Open)
+                .Select(client => TrySendAsync(client, update, cancellationToken)));
             return;
         }
         if (type is not ("offer" or "answer" or "ice_candidate")) return;
@@ -209,6 +253,14 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
 
     private static Task SendAsync(Client client, object message, CancellationToken cancellationToken) =>
         SendRawAsync(client, JsonSerializer.Serialize(message), cancellationToken);
+
+    private static async Task TrySendAsync(Client client, object message, CancellationToken cancellationToken)
+    {
+        try { await SendAsync(client, message, cancellationToken); }
+        catch (OperationCanceledException) { }
+        catch (WebSocketException) { }
+        catch (ObjectDisposedException) { }
+    }
 
     private static async Task SendRawAsync(Client client, string message, CancellationToken cancellationToken)
     {

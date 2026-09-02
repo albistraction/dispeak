@@ -225,13 +225,19 @@ app.MapPost("/api/channels/{channelId:guid}/messages", async (Guid channelId, Po
     return message is null ? Results.NotFound() : Results.Created($"/api/channels/{channelId}/messages/{message.Id}", new { message });
 });
 
-app.MapGet("/api/voice/presence", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
+app.MapGet("/api/voice/presence", async (AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>
 {
     if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();
     context.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
-    // A memória do WebSocket pertence a uma única instância. O Postgres é a
-    // fonte compartilhada e continua correto após restart ou mais de uma réplica.
-    return Results.Ok(new { members = await db.ListVoicePresenceAsync(ct) });
+    // Postgres cobre reinícios e réplicas; a memória do WebSocket cobre a janela
+    // entre a conexão abrir e o próximo heartbeat persistido.
+    var members = (await db.ListVoicePresenceAsync(ct))
+        .Concat(signaling.ListPresence())
+        .GroupBy(member => member.UserId)
+        .Select(group => group.OrderByDescending(member => member.LastSeen).First())
+        .OrderBy(member => member.JoinedAt)
+        .ToArray();
+    return Results.Ok(new { members });
 });
 
 app.MapPost("/api/voice/{channelId:guid}/presence", async (Guid channelId, VoicePresenceRequest input, AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>

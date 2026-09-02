@@ -11,12 +11,12 @@ import { DEFAULT_VOICE_SETTINGS, normalizeVoiceSettings, type VoiceSettings } fr
 export type User = { id: string; displayName: string; email: string; role: "admin" | "member"; status: string; createdAt: string };
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
 type Server = { id: string; name: string; ownerId: string; createdAt: string; channels: Channel[] };
-type VoiceMember = { channelId: string; userId: string; displayName: string; level: number; muted: boolean; outputMuted: boolean; joinedAt: string; lastSeen: string };
+export type VoiceMember = { channelId: string; userId: string; displayName: string; level: number; muted: boolean; outputMuted: boolean; joinedAt: string; lastSeen: string };
 type MicrophoneOption = { deviceId: string; label: string };
 type DeleteTarget =
   | { kind: "server"; id: string; name: string }
   | { kind: "channel"; id: string; serverId: string; name: string; channelKind: "text" | "voice" };
-const VOICE_PRESENCE_STALE_MS = 12_000;
+const REALTIME_PRESENCE_GRACE_MS = 12_000;
 
 export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: User; onLogout: () => void; adminPanel?: React.ReactNode }) {
   const [servers, setServers] = useState<Server[]>([]);
@@ -42,6 +42,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const localVoiceRef = useRef({ level: 0, muted: false, outputMuted: false });
   const activeVoiceChannelRef = useRef("");
   const presenceHeartbeatPendingRef = useRef<Promise<void> | null>(null);
+  const realtimePresenceRef = useRef(new Map<string, { member: VoiceMember; receivedAt: number }>());
+  const departedPresenceRef = useRef(new Map<string, number>());
 
   async function load() {
     try {
@@ -71,16 +73,26 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   useEffect(() => {
     let active = true;
     const refresh = async () => {
-      const isFresh = (member: VoiceMember) => Date.now() - Date.parse(member.lastSeen) < VOICE_PRESENCE_STALE_MS;
-      setVoiceMembers((current) => current.filter(isFresh));
       try {
         const result = await api<{ members: VoiceMember[] }>("/api/voice/presence", { cache: "no-store" });
-        if (active) setVoiceMembers(result.members.filter(isFresh));
+        if (!active) return;
+        const now = Date.now();
+        const merged = new Map(result.members
+          .filter((member) => now - (departedPresenceRef.current.get(member.userId) ?? -Infinity) >= REALTIME_PRESENCE_GRACE_MS)
+          .map((member) => [member.userId, member]));
+        realtimePresenceRef.current.forEach(({ member, receivedAt }, userId) => {
+          if (now - receivedAt < REALTIME_PRESENCE_GRACE_MS) merged.set(userId, member);
+          else realtimePresenceRef.current.delete(userId);
+        });
+        departedPresenceRef.current.forEach((departedAt, userId) => {
+          if (now - departedAt >= REALTIME_PRESENCE_GRACE_MS) departedPresenceRef.current.delete(userId);
+        });
+        setVoiceMembers([...merged.values()].sort((left, right) => Date.parse(left.joinedAt) - Date.parse(right.joinedAt)));
       }
       catch { /* a sessão pode estar sendo restaurada */ }
     };
     void refresh();
-    const interval = window.setInterval(refresh, 1000);
+    const interval = window.setInterval(refresh, 3000);
     return () => { active = false; window.clearInterval(interval); };
   }, []);
   useEffect(() => {
@@ -183,6 +195,16 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       await api(`/api/voice/${channelId}/presence`, { method: "POST", body: JSON.stringify(localVoiceRef.current) });
       activeVoiceChannelRef.current = channelId;
       setActiveVoiceChannelId(channelId);
+      upsertRealtimePresence({
+        channelId,
+        userId: user.id,
+        displayName: user.displayName,
+        level: localVoiceRef.current.level,
+        muted: localVoiceRef.current.muted,
+        outputMuted: localVoiceRef.current.outputMuted,
+        joinedAt: new Date().toISOString(),
+        lastSeen: new Date().toISOString(),
+      });
       return true;
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Falha ao entrar na sala de voz."); return false; }
   }
@@ -250,6 +272,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     setVoiceMuted(false);
     setOutputMuted(false);
     localVoiceRef.current = { level: 0, muted: false, outputMuted: false };
+    realtimePresenceRef.current.delete(user.id);
+    departedPresenceRef.current.set(user.id, Date.now());
     setVoiceMembers((current) => current.filter((member) => member.userId !== user.id));
     await presenceHeartbeatPendingRef.current;
     await api("/api/voice/presence", { method: "DELETE" }).catch(() => undefined);
@@ -257,6 +281,19 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
 
   function selectText(target: Channel) {
     setChannelId(target.id);
+  }
+
+  function upsertRealtimePresence(member: VoiceMember) {
+    departedPresenceRef.current.delete(member.userId);
+    realtimePresenceRef.current.set(member.userId, { member, receivedAt: Date.now() });
+    setVoiceMembers((current) => [...current.filter((item) => item.userId !== member.userId), member]
+      .sort((left, right) => Date.parse(left.joinedAt) - Date.parse(right.joinedAt)));
+  }
+
+  function removeRealtimePresence(userId: string) {
+    realtimePresenceRef.current.delete(userId);
+    departedPresenceRef.current.set(userId, Date.now());
+    setVoiceMembers((current) => current.filter((member) => member.userId !== userId));
   }
 
   async function changeMicrophone(deviceId: string) {
@@ -348,7 +385,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           </footer>
         </aside>
         <section className="community-content">
-          {channel && server ? <RoomClient ref={roomRef} user={user} serverName={server.name} channel={channel} activeVoiceChannelId={activeVoiceChannelId} voiceSettings={voiceSettings} onVoiceChannelUnavailable={() => { void leaveVoice(); void load(); }} onLocalVoiceActivity={(level, muted) => { localVoiceRef.current = { ...localVoiceRef.current, level, muted }; setVoiceMuted(muted); }} /> : <div className="empty-community"><h1>Crie um servidor</h1><p>Depois você poderá adicionar salas de texto e de voz.</p></div>}
+          {channel && server ? <RoomClient ref={roomRef} user={user} serverName={server.name} channel={channel} activeVoiceChannelId={activeVoiceChannelId} voiceSettings={voiceSettings} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void leaveVoice(); void load(); }} onLocalVoiceActivity={(level, muted) => { localVoiceRef.current = { ...localVoiceRef.current, level, muted }; setVoiceMuted(muted); }} /> : <div className="empty-community"><h1>Crie um servidor</h1><p>Depois você poderá adicionar salas de texto e de voz.</p></div>}
         </section>
       </div>
       {dialog && <div className="retro-modal"><section><div className="window-title"><span>{dialog === "server" ? "Criar servidor" : `Criar sala de ${dialog === "text" ? "texto" : "voz"}`}</span><button onClick={() => setDialog(null)}>Fechar</button></div><form className="classic-dialog" onSubmit={dialog === "server" ? createServer : createChannel}>

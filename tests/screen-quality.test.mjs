@@ -74,12 +74,14 @@ test("preserva Full HD mesmo quando o bitrate precisa baixar", () => {
 
 test("perfil de jogo prioriza fluidez e reduz resolução sob pressão", () => {
   const saudavel = screenEncodingFor(1, 0, "game");
+  const doisEspectadores = screenEncodingFor(2, 0, "game");
   const perdendo = screenEncodingFor(4, GAME_LOSS_THRESHOLD + 0.01, "game");
 
   assert.equal(kbps(saudavel), GAME_MAX_KBPS);
   assert.equal(saudavel.degradationPreference, "maintain-framerate");
   assert.equal(saudavel.maxFramerate, 30);
   assert.equal(saudavel.scaleResolutionDownBy, 1);
+  assert.equal(doisEspectadores.scaleResolutionDownBy, 1.5);
   assert.ok(kbps(perdendo) >= GAME_MIN_KBPS && kbps(perdendo) < GAME_MAX_KBPS);
   assert.equal(perdendo.scaleResolutionDownBy, 1.5);
 });
