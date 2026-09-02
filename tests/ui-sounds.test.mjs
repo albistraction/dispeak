@@ -13,3 +13,13 @@ test("entrada sobe e saída desce com assinaturas claramente diferentes", () => 
   assert.notEqual(enter.wave, leave.wave);
   assert.ok(leave.tones.at(-1)[1] + leave.tones.at(-1)[2] > enter.tones.at(-1)[1] + enter.tones.at(-1)[2]);
 });
+
+test("toque privado tem duas batidas e retorno diferente para quem liga", () => {
+  const incoming = UI_SOUND_PROFILES["call-ring"];
+  const outgoing = UI_SOUND_PROFILES["call-outgoing"];
+  assert.equal(incoming.tones.length, 4);
+  assert.equal(outgoing.tones.length, 4);
+  assert.equal(incoming.tones[0][1], incoming.tones[1][1]);
+  assert.ok(incoming.tones[2][1] > incoming.tones[0][1]);
+  assert.notEqual(incoming.wave, outgoing.wave);
+});

@@ -28,6 +28,11 @@ services:
       CLOUDFLARE_TURN_KEY_ID: "${CLOUDFLARE_TURN_KEY_ID:-}"
       CLOUDFLARE_TURN_API_TOKEN: "${CLOUDFLARE_TURN_API_TOKEN:-}"
       CLOUDFLARE_TURN_TTL_SECONDS: "${CLOUDFLARE_TURN_TTL_SECONDS:-3600}"
+      CLOUDFLARE_R2_ACCOUNT_ID: "${CLOUDFLARE_R2_ACCOUNT_ID:-}"
+      CLOUDFLARE_R2_ACCESS_KEY_ID: "${CLOUDFLARE_R2_ACCESS_KEY_ID:-}"
+      CLOUDFLARE_R2_SECRET_ACCESS_KEY: "${CLOUDFLARE_R2_SECRET_ACCESS_KEY:-}"
+      CLOUDFLARE_R2_BUCKET: "${CLOUDFLARE_R2_BUCKET:-concord-media}"
+      CLOUDFLARE_R2_PUBLIC_URL: "${CLOUDFLARE_R2_PUBLIC_URL:-}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -40,6 +45,7 @@ services:
       dockerfile: Dockerfile.frontend
       args:
         NEXT_PUBLIC_API_URL: http://localhost:8080
+        NEXT_PUBLIC_MEDIA_CDN_URL: "${NEXT_PUBLIC_MEDIA_CDN_URL:-}"
     depends_on:
       - backend
     ports:

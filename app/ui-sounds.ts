@@ -1,4 +1,4 @@
-export type UiSound = "voice-enter" | "voice-leave" | "stream-start" | "mic-mute" | "mic-unmute" | "audio-mute" | "audio-unmute";
+export type UiSound = "voice-enter" | "voice-leave" | "stream-start" | "mic-mute" | "mic-unmute" | "audio-mute" | "audio-unmute" | "call-ring" | "call-outgoing";
 type UiTone = [frequency: number, delay: number, duration: number];
 type UiSoundProfile = { tones: UiTone[]; wave: OscillatorType; volume: number };
 
@@ -13,6 +13,10 @@ export const UI_SOUND_PROFILES: Record<UiSound, UiSoundProfile> = {
   "mic-unmute": { tones: [[220, 0, 0.065], [329.63, 0.055, 0.1]], wave: "sine", volume: 0.045 },
   "audio-mute": { tones: [[246.94, 0, 0.07], [164.81, 0.06, 0.12]], wave: "sine", volume: 0.045 },
   "audio-unmute": { tones: [[164.81, 0, 0.07], [246.94, 0.06, 0.12]], wave: "sine", volume: 0.045 },
+  // Campainha eletromecânica: duas frequências simultâneas, duas batidas.
+  "call-ring": { tones: [[420, 0, 0.82], [500, 0, 0.82], [420, 1.05, 0.82], [500, 1.05, 0.82]], wave: "square", volume: 0.022 },
+  // Retorno ouvido por quem ligou, mais abafado que a campainha recebida.
+  "call-outgoing": { tones: [[440, 0, 0.72], [480, 0, 0.72], [440, 1.02, 0.72], [480, 1.02, 0.72]], wave: "sine", volume: 0.032 },
 };
 
 let sharedContext: AudioContext | null = null;

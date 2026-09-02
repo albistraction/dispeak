@@ -289,7 +289,7 @@ test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async 
   assert.match(room, /id="sync-url"/);
   assert.match(room, /normalizeMediaUrl/);
   assert.match(room, /mediaUrl/);
-  assert.doesNotMatch(room, /type="file"/);
+  assert.doesNotMatch(room, /id="sync-file"|syncFile|sync-file/);
   assert.doesNotMatch(room, /URL\.createObjectURL/);
 
   // só o condutor emite; seguidor nunca vira fonte
@@ -343,9 +343,9 @@ test("oferece múltiplas telas, webcam, conversas privadas e mídia no chat", as
   assert.match(room, /messageScope === "direct"/);
   assert.match(room, /mediaKind: "sticker"/);
   assert.match(room, /emoji-strip/);
-  assert.match(workspace, /Conversas privadas/);
+  assert.match(workspace, /Chats privados/);
   assert.match(workspace, /fora da chamada/);
-  assert.match(workspace, /enterPrivate/);
+  assert.match(workspace, /connectPrivateVoice/);
   assert.match(program, /api\/calls\/\{roomId:guid\}\/signal-ticket/);
   assert.match(program, /api\/direct\/\{conversationId:guid\}\/messages/);
   assert.match(program, /api\/stickers/);
@@ -356,6 +356,69 @@ test("oferece múltiplas telas, webcam, conversas privadas e mídia no chat", as
   assert.match(worker, /img-src 'self' data: https:/);
   assert.match(mediaProxy, /addresses\.Any\(IsPrivate\)/);
   assert.doesNotMatch(mediaProxy, /image\/svg/);
+});
+
+test("ligações privadas tocam e só conectam o destinatário depois do aceite", async () => {
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const sounds = await readFile(new URL("app/ui-sounds.ts", root), "utf8");
+  const program = await readFile(new URL("backend/Program.cs", root), "utf8");
+  const database = await readFile(new URL("backend/Database.cs", root), "utf8");
+  const direct = await readFile(new URL("backend/Database.Direct.cs", root), "utf8");
+
+  assert.match(workspace, /> Amigos/);
+  assert.match(workspace, /workspaceMode === "friends"/);
+  assert.match(workspace, /private-call-stage/);
+  assert.match(workspace, /Ligação recebida/);
+  assert.match(workspace, /acceptPrivateCall/);
+  assert.match(workspace, /rejectPrivateCall/);
+  assert.match(workspace, /endPrivateCall/);
+  assert.match(workspace, /call-ring/);
+  assert.match(workspace, /call-outgoing/);
+  assert.match(workspace, /await connectPrivateVoice\(target\)/);
+  assert.match(program, /api\/direct\/\{conversationId:guid\}\/calls/);
+  assert.match(program, /api\/private-calls\/active/);
+  assert.match(program, /"accept" or "reject" or "end"/);
+  assert.match(database, /CREATE TABLE IF NOT EXISTS private_calls/);
+  assert.match(direct, /status='accepted'/);
+  assert.match(direct, /callee_id=@user AND status='ringing'/);
+  assert.match(direct, /interval '60 seconds'/);
+  assert.match(sounds, /"call-ring"/);
+  assert.match(sounds, /"call-outgoing"/);
+});
+
+test("persiste imagens, GIFs e figurinhas no Cloudflare R2 sem expor segredos", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const apiClient = await readFile(new URL("app/api-client.ts", root), "utf8");
+  const program = await readFile(new URL("backend/Program.cs", root), "utf8");
+  const storage = await readFile(new URL("backend/CloudflareR2Service.cs", root), "utf8");
+  const frontendEnv = await readFile(new URL(".env.example", root), "utf8");
+  const backendEnv = await readFile(new URL("backend/.env.example", root), "utf8");
+
+  assert.match(program, /api\/media\/upload/);
+  assert.match(program, /api\/media\/import/);
+  assert.match(program, /CurrentUser/);
+  assert.match(room, /new FormData\(\)/);
+  assert.match(room, /persistMediaUrl\(attachment\)/);
+  assert.match(room, /persistMediaUrl\(stickerUrl\.trim\(\)\)/);
+  assert.match(room, /persistMediaUrl\(sticker\.url\)/);
+  assert.match(room, /Enviar imagem ou GIF ao CDN/);
+  assert.match(room, /NEXT_PUBLIC_MEDIA_CDN_URL/);
+  assert.match(apiClient, /body instanceof FormData/);
+
+  assert.match(storage, /MaxBytes = 8 \* 1024 \* 1024/);
+  assert.match(storage, /r2\.cloudflarestorage\.com/);
+  assert.match(storage, /AuthenticationRegion = "auto"/);
+  assert.match(storage, /DisablePayloadSigning = true/);
+  assert.match(storage, /DisableDefaultChecksumValidation = true/);
+  assert.match(storage, /CacheControl = "public, max-age=31536000, immutable"/);
+  assert.match(storage, /Detect\(bytes\)/);
+  assert.doesNotMatch(storage, /file\.ContentType/);
+
+  assert.match(frontendEnv, /NEXT_PUBLIC_MEDIA_CDN_URL=/);
+  assert.doesNotMatch(frontendEnv, /ACCESS_KEY|SECRET_ACCESS_KEY/);
+  for (const variable of ["CLOUDFLARE_R2_ACCOUNT_ID", "CLOUDFLARE_R2_ACCESS_KEY_ID", "CLOUDFLARE_R2_SECRET_ACCESS_KEY", "CLOUDFLARE_R2_BUCKET", "CLOUDFLARE_R2_PUBLIC_URL"]) {
+    assert.match(backendEnv, new RegExp(variable));
+  }
 });
 
 test("abre o endereço e já chama o seletor, mantendo a escolha com o navegador", async () => {

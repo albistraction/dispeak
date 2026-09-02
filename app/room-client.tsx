@@ -14,7 +14,10 @@ import type { User, VoiceMember } from "./workspace-client";
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
 type ChatMessage = { id: string; channelId?: string; conversationId?: string; userId: string; displayName: string; body: string; createdAt: string; mediaUrl?: string | null; mediaKind?: "image" | "gif" | "sticker" | null };
 type UserSticker = { id: string; userId: string; name: string; url: string; createdAt: string };
-const proxiedMediaUrl = (url: string) => `${API_URL}/api/media/proxy?url=${encodeURIComponent(url)}`;
+const MEDIA_CDN_URL = (process.env.NEXT_PUBLIC_MEDIA_CDN_URL ?? "").replace(/\/$/, "");
+const displayedMediaUrl = (url: string) => MEDIA_CDN_URL && url.startsWith(`${MEDIA_CDN_URL}/`)
+  ? url
+  : `${API_URL}/api/media/proxy?url=${encodeURIComponent(url)}`;
 type PeerInfo = { sessionId: string; userId: string; displayName: string; level?: number; muted?: boolean; outputMuted?: boolean; joinedAt?: string; lastSeen?: string };
 type SignalMessage =
   | { type: "signal_ready"; sessionId: string; peers: PeerInfo[] }
@@ -164,6 +167,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const remoteScreenStreamIdsRef = useRef(new Set<string>());
   const remoteTrackStreamsRef = useRef(new Map<string, MediaStream>());
   const pendingRemoteAudioTimersRef = useRef(new Map<string, number>());
+  const persistedMediaUrlsRef = useRef(new Set<string>());
   const micStreamRef = useRef<MediaStream | null>(null);
   const voiceSuppressorRef = useRef<VoiceSuppressorHandle | null>(null);
   const signalSocketRef = useRef<WebSocket | null>(null);
@@ -221,6 +225,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [stickers, setStickers] = useState<UserSticker[]>([]);
   const [stickerName, setStickerName] = useState("");
   const [stickerUrl, setStickerUrl] = useState("");
+  const [mediaUploading, setMediaUploading] = useState(false);
   const [notice, setNotice] = useState("");
   const [vote, setVote] = useState<VoteState | null>(null);
   const [playbackPaused, setPlaybackPaused] = useState(false);
@@ -1774,9 +1779,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   async function sendMessage(event: FormEvent) {
     event.preventDefault();
     const text = message.trim();
-    const attachment = mediaUrl.trim();
+    let attachment = mediaUrl.trim();
     if (!text && !attachment) return;
     try {
+      if (attachment) attachment = await persistMediaUrl(attachment);
       const result = await api<{ message: ChatMessage }>(messageEndpoint, { method: "POST", body: JSON.stringify({ body: text, mediaUrl: attachment || null, mediaKind: attachment ? (/\.gif(?:$|\?)/i.test(attachment) ? "gif" : "image") : null }) });
       setMessages((current) => [...current.filter((item) => item.id !== result.message.id), result.message]);
       setMessage("");
@@ -1787,7 +1793,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   async function sendSticker(sticker: UserSticker) {
     try {
-      const result = await api<{ message: ChatMessage }>(messageEndpoint, { method: "POST", body: JSON.stringify({ body: "", mediaUrl: sticker.url, mediaKind: "sticker" }) });
+      const persistedUrl = await persistMediaUrl(sticker.url);
+      const result = await api<{ message: ChatMessage }>(messageEndpoint, { method: "POST", body: JSON.stringify({ body: "", mediaUrl: persistedUrl, mediaKind: "sticker" }) });
       setMessages((current) => [...current.filter((item) => item.id !== result.message.id), result.message]);
       setChatToolsOpen(false);
     } catch { setNotice("Não foi possível enviar a figurinha."); }
@@ -1795,11 +1802,35 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   async function addSticker() {
     try {
-      const result = await api<{ sticker: UserSticker }>("/api/stickers", { method: "POST", body: JSON.stringify({ name: stickerName, url: stickerUrl }) });
+      const persistedUrl = await persistMediaUrl(stickerUrl.trim());
+      const result = await api<{ sticker: UserSticker }>("/api/stickers", { method: "POST", body: JSON.stringify({ name: stickerName, url: persistedUrl }) });
       setStickers((current) => [...current, result.sticker]);
       setStickerName("");
       setStickerUrl("");
     } catch { setNotice("Use um nome e uma URL HTTPS válida para a figurinha."); }
+  }
+
+  async function uploadMedia(file: File, target: "message" | "sticker") {
+    if (!file || mediaUploading) return;
+    setMediaUploading(true);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const result = await api<{ media: { url: string; contentType: string; size: number } }>("/api/media/upload", { method: "POST", body: form });
+      persistedMediaUrlsRef.current.add(result.media.url);
+      if (target === "sticker") setStickerUrl(result.media.url);
+      else setMediaUrl(result.media.url);
+      setNotice("Arquivo salvo no armazenamento CDN do Concord.");
+    } catch (caught) {
+      setNotice(caught instanceof Error ? caught.message : "Não foi possível enviar o arquivo.");
+    } finally { setMediaUploading(false); }
+  }
+
+  async function persistMediaUrl(url: string) {
+    if (persistedMediaUrlsRef.current.has(url) || (MEDIA_CDN_URL && url.startsWith(`${MEDIA_CDN_URL}/`))) return url;
+    const result = await api<{ media: { url: string; contentType: string; size: number } }>("/api/media/import", { method: "POST", body: JSON.stringify({ url }) });
+    persistedMediaUrlsRef.current.add(result.media.url);
+    return result.media.url;
   }
 
   return (
@@ -1866,8 +1897,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         </section>
         <section className="chat-terminal primary-chat" hidden={broadcastActive && !chatOpenDuringBroadcast}>
           <div className="window-title"><span>{channel.kind === "text" ? "#" : "◖"} {channel.name}</span><span>{activeVoiceChannelId ? (micMuted ? "VOZ — MUDO" : `P2P — ${peerStatus.toUpperCase()} • ${voiceSuppressionLabel}`) : "CHAT"}</span></div>
-          <div className="chat-log">{messages.length === 0 ? <div className="empty-chat">Nenhuma mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}.<br />Comece a conversa desta sala.</div> : messages.map((item) => <article key={item.id} className={item.userId === user.id ? "mine" : "theirs"}><header>{item.displayName} <time>{new Date(item.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time></header>{item.body && <p>{item.body}</p>}{item.mediaUrl && <a className={`chat-media ${item.mediaKind === "sticker" ? "sticker" : ""}`} href={proxiedMediaUrl(item.mediaUrl)} target="_blank" rel="noreferrer"><img src={proxiedMediaUrl(item.mediaUrl)} alt={item.mediaKind === "sticker" ? "Figurinha enviada" : "Imagem enviada no chat"} loading="lazy" /></a>}</article>)}</div>
-          <form className="retro-chat-form" onSubmit={sendMessage}><label htmlFor="chat-input">mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}:</label>{chatToolsOpen && <div className="chat-tools"><div className="emoji-strip">{["😀","😂","❤️","👍","🎉","👀","🔥","🤝","😅","🤔"].map((emoji) => <button type="button" key={emoji} onClick={() => setMessage((current) => `${current}${emoji}`)}>{emoji}</button>)}</div><label>Imagem ou GIF por URL HTTPS<input value={mediaUrl} onChange={(event) => setMediaUrl(event.target.value)} placeholder="https://…/imagem.gif" inputMode="url" /></label>{stickers.length > 0 && <div className="sticker-strip">{stickers.map((sticker) => <button type="button" key={sticker.id} title={sticker.name} onClick={() => void sendSticker(sticker)}><img src={proxiedMediaUrl(sticker.url)} alt={sticker.name} /></button>)}</div>}<div className="sticker-create"><input value={stickerName} onChange={(event) => setStickerName(event.target.value)} placeholder="nome da figurinha" maxLength={60} /><input value={stickerUrl} onChange={(event) => setStickerUrl(event.target.value)} placeholder="URL HTTPS da figurinha" inputMode="url" /><button type="button" disabled={!stickerName.trim() || !stickerUrl.trim()} onClick={() => void addSticker()}>Salvar figurinha</button></div></div>}<div><button type="button" className="chat-tool-toggle" aria-expanded={chatToolsOpen} onClick={() => setChatToolsOpen((open) => !open)}>☺ GIF</button><input id="chat-input" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="digite uma mensagem" maxLength={1000} /><button>ENVIAR</button></div></form>
+          <div className="chat-log">{messages.length === 0 ? <div className="empty-chat">Nenhuma mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}.<br />Comece a conversa desta sala.</div> : messages.map((item) => <article key={item.id} className={item.userId === user.id ? "mine" : "theirs"}><header>{item.displayName} <time>{new Date(item.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time></header>{item.body && <p>{item.body}</p>}{item.mediaUrl && <a className={`chat-media ${item.mediaKind === "sticker" ? "sticker" : ""}`} href={displayedMediaUrl(item.mediaUrl)} target="_blank" rel="noreferrer"><img src={displayedMediaUrl(item.mediaUrl)} alt={item.mediaKind === "sticker" ? "Figurinha enviada" : "Imagem enviada no chat"} loading="lazy" /></a>}</article>)}</div>
+          <form className="retro-chat-form" onSubmit={sendMessage}><label htmlFor="chat-input">mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}:</label>{chatToolsOpen && <div className="chat-tools"><div className="emoji-strip">{["😀","😂","❤️","👍","🎉","👀","🔥","🤝","😅","🤔"].map((emoji) => <button type="button" key={emoji} onClick={() => setMessage((current) => `${current}${emoji}`)}>{emoji}</button>)}</div><label className="file-upload">Enviar imagem ou GIF ao CDN<input type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "message"); event.currentTarget.value = ""; }} /></label><label>Ou usar URL HTTPS<input value={mediaUrl} onChange={(event) => setMediaUrl(event.target.value)} placeholder="https://…/imagem.gif" inputMode="url" /></label>{mediaUploading && <small className="upload-state">Enviando e persistindo no R2…</small>}{stickers.length > 0 && <div className="sticker-strip">{stickers.map((sticker) => <button type="button" key={sticker.id} title={sticker.name} onClick={() => void sendSticker(sticker)}><img src={displayedMediaUrl(sticker.url)} alt={sticker.name} /></button>)}</div>}<div className="sticker-create"><input value={stickerName} onChange={(event) => setStickerName(event.target.value)} placeholder="nome da figurinha" maxLength={60} /><input value={stickerUrl} onChange={(event) => setStickerUrl(event.target.value)} placeholder="URL ou arquivo abaixo" inputMode="url" /><label className="sticker-file">Arquivo<input type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "sticker"); event.currentTarget.value = ""; }} /></label><button type="button" disabled={!stickerName.trim() || !stickerUrl.trim() || mediaUploading} onClick={() => void addSticker()}>Salvar figurinha</button></div></div>}<div><button type="button" className="chat-tool-toggle" aria-expanded={chatToolsOpen} onClick={() => setChatToolsOpen((open) => !open)}>☺ GIF</button><input id="chat-input" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="digite uma mensagem" maxLength={1000} /><button>ENVIAR</button></div></form>
           <footer><span>Sem analytics</span><span>Histórico desta sala</span><span>Voz WebRTC P2P criptografada</span><span>Sinalização WebSocket</span></footer>
         </section>
       </section>

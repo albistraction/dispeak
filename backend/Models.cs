@@ -30,8 +30,10 @@ public sealed record CommunityServer(Guid Id, string Name, Guid OwnerId, DateTim
 public sealed record ChannelMessage(Guid Id, Guid ChannelId, Guid UserId, string DisplayName, string Body, DateTimeOffset CreatedAt, string? MediaUrl = null, string? MediaKind = null);
 public sealed record CreateDirectConversationRequest(Guid UserId);
 public sealed record DirectConversation(Guid Id, Guid OtherUserId, string OtherDisplayName, DateTimeOffset CreatedAt);
+public sealed record PrivateCall(Guid Id, Guid ConversationId, Guid CallerId, string CallerDisplayName, Guid CalleeId, string CalleeDisplayName, string Status, DateTimeOffset CreatedAt, DateTimeOffset? AnsweredAt, DateTimeOffset? EndedAt);
 public sealed record DirectMessage(Guid Id, Guid ConversationId, Guid UserId, string DisplayName, string Body, DateTimeOffset CreatedAt, string? MediaUrl, string? MediaKind);
 public sealed record CreateStickerRequest(string Name, string Url);
+public sealed record ImportMediaRequest(string? Url);
 public sealed record UserSticker(Guid Id, Guid UserId, string Name, string Url, DateTimeOffset CreatedAt);
 public sealed record VoicePresenceRequest(int Level, bool Muted, bool OutputMuted);
 public sealed record VoicePresence(Guid ChannelId, Guid UserId, string DisplayName, int Level, bool Muted, bool OutputMuted, DateTimeOffset JoinedAt, DateTimeOffset LastSeen);
