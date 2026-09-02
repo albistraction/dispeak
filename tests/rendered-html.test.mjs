@@ -75,8 +75,8 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   assert.match(room, /screen_state/);
   assert.match(room, /signal-ticket/);
   assert.match(room, /new WebSocket/);
+  assert.match(room, /stun:stun\.cloudflare\.com:3478/);
   assert.match(room, /stun:stun\.l\.google\.com:19302/);
-  assert.match(room, /stun:stunserver\.org/);
   assert.match(room, /scheduleReconnect/);
   assert.match(room, /createOffer\(\{ iceRestart: true \}\)/);
   assert.match(room, /ice_candidate/);
@@ -127,6 +127,10 @@ test("emite TURN temporário somente pelo backend autenticado", async () => {
   assert.match(room, /safeTurnServers/);
   assert.match(room, /turnExpiresAt/);
   assert.match(room, /peer\.setConfiguration\(nextConfig\)/);
+  assert.match(room, /\{ urls: "stun:stun\.cloudflare\.com:3478" \}[\s\S]*\{ urls: "stun:stun\.l\.google\.com:19302" \}/);
+  assert.match(room, /iceServers: \[publicStunServers\[0\], \.\.\.turnServers, \.\.\.publicStunServers\.slice\(1\)\]/);
+  assert.match(room, /const urls = \[udp, secureTcp \?\? plainTcp\]/);
+  assert.doesNotMatch(room, /stun[1-4]\.l\.google\.com|stun01\.sipphone|stun\.ekiga|stunserver\.org/);
   assert.match(turnService, /CLOUDFLARE_TURN_KEY_ID/);
   assert.match(turnService, /CLOUDFLARE_TURN_API_TOKEN/);
   assert.match(turnService, /generate-ice-servers/);
