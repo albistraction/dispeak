@@ -122,7 +122,7 @@ app.MapPost("/api/voice/{channelId:guid}/signal-ticket", async (Guid channelId, 
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
-    if (!await db.VoiceChannelExistsAsync(channelId, ct)) return Results.NotFound(new { message = "Sala de voz não encontrada." });
+    if (!await db.VoiceChannelExistsAsync(channelId, user.Id, ct)) return Results.NotFound(new { message = "Sala de voz não encontrada." });
     var ticket = signaling.CreateTicket(channelId, user);
     var ice = await turn.GetConfigurationAsync(ct);
     return Results.Ok(new
@@ -137,8 +137,9 @@ app.MapPost("/api/voice/{channelId:guid}/signal-ticket", async (Guid channelId, 
 
 app.MapGet("/api/voice/{channelId:guid}/ice-servers", async (Guid channelId, AppDatabase db, CloudflareTurnService turn, HttpContext context, CancellationToken ct) =>
 {
-    if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();
-    if (!await db.VoiceChannelExistsAsync(channelId, ct)) return Results.NotFound(new { message = "Sala de voz não encontrada." });
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    if (!await db.VoiceChannelExistsAsync(channelId, user.Id, ct)) return Results.NotFound(new { message = "Sala de voz não encontrada." });
     var ice = await turn.GetConfigurationAsync(ct);
     return Results.Ok(new { turnConfigured = ice.Configured, iceServers = ice.IceServers, turnExpiresAt = ice.ExpiresAt });
 }).RequireRateLimiting("turn");
@@ -247,8 +248,67 @@ app.MapGet("/api/admin/approve-token", async (string token, AppDatabase db, Canc
 
 app.MapGet("/api/servers", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
 {
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    return Results.Ok(new { servers = await db.ListServersAsync(user.Id, ct) });
+});
+
+app.MapGet("/api/profile", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    return user is null ? Results.Unauthorized() : Results.Ok(new { user = PublicUser(user) });
+});
+
+app.MapGet("/api/profiles/{userId:guid}", async (Guid userId, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
     if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();
-    return Results.Ok(new { servers = await db.ListServersAsync(ct) });
+    var profile = await db.GetProfileAsync(userId, ct);
+    return profile is null ? Results.NotFound() : Results.Ok(new { user = PublicUser(profile) });
+});
+
+app.MapPatch("/api/profile", async (UpdateProfileRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    var name = input.DisplayName?.Trim() ?? "";
+    var bio = CleanOptional(input.Bio);
+    var avatar = CleanOptional(input.AvatarUrl);
+    var banner = CleanOptional(input.BannerUrl);
+    var accent = ValidAccent(input.AccentColor) ? input.AccentColor!.ToLowerInvariant() : "#68806e";
+    if (name.Length is < 2 or > 80 || (bio?.Length ?? 0) > 280 || !ValidOptionalMediaUrl(avatar) || !ValidOptionalMediaUrl(banner))
+        return Results.BadRequest(new { message = "Os dados do perfil são inválidos." });
+    var updated = await db.UpdateProfileAsync(user.Id, name, bio, avatar, banner, accent, ct);
+    return updated is null ? Results.NotFound() : Results.Ok(new { user = PublicUser(updated) });
+});
+
+app.MapGet("/api/friends", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    return user is null ? Results.Unauthorized() : Results.Ok(await db.GetFriendOverviewAsync(user.Id, ct));
+});
+
+app.MapPost("/api/friends/requests", async (CreateFriendRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    return await db.SendFriendRequestAsync(user.Id, input.UserId, ct)
+        ? Results.Accepted(value: new { sent = true })
+        : Results.Conflict(new { message = "Já existe uma amizade ou solicitação entre vocês." });
+});
+
+app.MapPost("/api/friends/requests/{requestId:guid}/{action}", async (Guid requestId, string action, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    if (action is not ("accept" or "reject")) return Results.NotFound();
+    return await db.RespondFriendRequestAsync(requestId, user.Id, action == "accept", ct) ? Results.Ok(new { accepted = action == "accept" }) : Results.NotFound();
+});
+
+app.MapDelete("/api/friends/{friendId:guid}", async (Guid friendId, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    return await db.RemoveFriendAsync(user.Id, friendId, ct) ? Results.NoContent() : Results.NotFound();
 });
 
 app.MapGet("/api/users", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
@@ -339,6 +399,38 @@ app.MapPost("/api/servers", async (CreateServerRequest input, AppDatabase db, Ht
     return Results.Created("/api/servers", new { server = await db.CreateServerAsync(name, user.Id, ct) });
 });
 
+app.MapPatch("/api/servers/{serverId:guid}", async (Guid serverId, UpdateServerProfileRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    var name = input.Name?.Trim() ?? "";
+    var description = CleanOptional(input.Description);
+    var icon = CleanOptional(input.IconUrl);
+    var banner = CleanOptional(input.BannerUrl);
+    var accent = ValidAccent(input.AccentColor) ? input.AccentColor!.ToLowerInvariant() : "#68806e";
+    if (name.Length is < 2 or > 60 || (description?.Length ?? 0) > 280 || !ValidOptionalMediaUrl(icon) || !ValidOptionalMediaUrl(banner))
+        return Results.BadRequest(new { message = "Os dados do servidor são inválidos." });
+    var updated = await db.UpdateServerProfileAsync(serverId, user.Id, user.Role == "admin", name, description, icon, banner, accent, ct);
+    return updated is null ? Results.Forbid() : Results.Ok(new { server = updated });
+});
+
+app.MapPost("/api/servers/{serverId:guid}/invites", async (Guid serverId, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    var invite = await db.CreateServerInviteAsync(serverId, user.Id, ct);
+    return invite is null ? Results.NotFound() : Results.Ok(new { invite });
+});
+
+app.MapPost("/api/invites/{token}/accept", async (string token, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    if (token.Length is < 20 or > 200) return Results.BadRequest(new { message = "Convite inválido." });
+    var serverId = await db.AcceptServerInviteAsync(token, user.Id, ct);
+    return serverId is null ? Results.NotFound(new { message = "Convite inválido ou expirado." }) : Results.Ok(new { serverId });
+});
+
 app.MapPost("/api/servers/{serverId:guid}/channels", async (Guid serverId, CreateChannelRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
@@ -379,8 +471,10 @@ app.MapDelete("/api/channels/{channelId:guid}", async (Guid channelId, AppDataba
 
 app.MapGet("/api/channels/{channelId:guid}/messages", async (Guid channelId, AppDatabase db, HttpContext context, CancellationToken ct) =>
 {
-    if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();
-    return Results.Ok(new { messages = await db.ListMessagesAsync(channelId, ct) });
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    var messages = await db.ListMessagesAsync(channelId, user.Id, ct);
+    return messages is null ? Results.NotFound() : Results.Ok(new { messages });
 });
 
 app.MapPost("/api/channels/{channelId:guid}/messages", async (Guid channelId, PostMessageRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
@@ -395,12 +489,14 @@ app.MapPost("/api/channels/{channelId:guid}/messages", async (Guid channelId, Po
 
 app.MapGet("/api/voice/presence", async (AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>
 {
-    if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
     context.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
     // Postgres cobre reinícios e réplicas; a memória do WebSocket cobre a janela
     // entre a conexão abrir e o próximo heartbeat persistido.
-    var members = (await db.ListVoicePresenceAsync(ct))
-        .Concat(signaling.ListPresence())
+    var accessibleChannels = await db.ListAccessibleVoiceChannelIdsAsync(user.Id, ct);
+    var members = (await db.ListVoicePresenceAsync(user.Id, ct))
+        .Concat(signaling.ListPresence().Where(member => accessibleChannels.Contains(member.ChannelId)))
         .GroupBy(member => member.UserId)
         .Select(group => group.OrderByDescending(member => member.LastSeen).First())
         .OrderBy(member => member.JoinedAt)
@@ -441,7 +537,7 @@ app.Run();
 static async Task<AppUser?> CurrentUser(HttpContext context, AppDatabase db, CancellationToken ct) =>
     context.Request.Cookies.TryGetValue("circulo_session", out var token) ? await db.GetSessionUserAsync(token, ct) : null;
 
-static object PublicUser(AppUser user) => new { id = user.Id, displayName = user.DisplayName, email = user.Email, role = user.Role, status = user.Status, createdAt = user.CreatedAt };
+static object PublicUser(AppUser user) => new { id = user.Id, displayName = user.DisplayName, email = user.Email, role = user.Role, status = user.Status, createdAt = user.CreatedAt, avatarUrl = user.AvatarUrl, bannerUrl = user.BannerUrl, bio = user.Bio, accentColor = user.AccentColor };
 
 static (string Body, string? MediaUrl, string? MediaKind, string? Error) ValidateMessage(PostMessageRequest input)
 {
@@ -457,6 +553,10 @@ static (string Body, string? MediaUrl, string? MediaKind, string? Error) Validat
 
 static bool ValidMediaUrl(string? raw) => Uri.TryCreate(raw, UriKind.Absolute, out var uri)
     && uri.Scheme == Uri.UriSchemeHttps && raw!.Length <= 2048;
+
+static bool ValidOptionalMediaUrl(string? raw) => raw is null || ValidMediaUrl(raw);
+static bool ValidAccent(string? raw) => raw is not null && System.Text.RegularExpressions.Regex.IsMatch(raw, "^#[0-9a-fA-F]{6}$");
+static string? CleanOptional(string? raw) => string.IsNullOrWhiteSpace(raw) ? null : raw.Trim();
 
 static void SetSessionCookie(HttpContext context, string token, DateTimeOffset expires) =>
     context.Response.Cookies.Append("circulo_session", token, CookieOptions(context, expires));

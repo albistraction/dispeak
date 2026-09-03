@@ -36,7 +36,7 @@ function formatMessageDay(value: string) {
   if (messageDayKey(value) === messageDayKey(yesterday.toISOString())) return "Ontem";
   return date.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long", year: "numeric" });
 }
-type PeerInfo = { sessionId: string; userId: string; displayName: string; level?: number; muted?: boolean; outputMuted?: boolean; joinedAt?: string; lastSeen?: string };
+type PeerInfo = { sessionId: string; userId: string; displayName: string; avatarUrl?: string | null; accentColor?: string; level?: number; muted?: boolean; outputMuted?: boolean; joinedAt?: string; lastSeen?: string };
 type SignalMessage =
   | { type: "signal_ready"; sessionId: string; peers: PeerInfo[] }
   | ({ type: "peer_joined" } & PeerInfo)
@@ -574,6 +574,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       level: peer.level ?? 0,
       muted: peer.muted ?? false,
       outputMuted: peer.outputMuted ?? false,
+      avatarUrl: peer.avatarUrl ?? null,
+      accentColor: peer.accentColor ?? "#68806e",
       joinedAt: peer.joinedAt ?? now,
       lastSeen: peer.lastSeen ?? now,
     };
@@ -1990,10 +1992,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   async function copyInvite() {
-    const link = `${window.location.origin}${window.location.pathname}#channel=${activeVoiceChannelId || channel.id}`;
+    if (channel.serverId === "direct") { setNotice("Convites de servidor não estão disponíveis em chamadas privadas."); return; }
     try {
+      const result = await api<{ invite: { token: string } }>(`/api/servers/${channel.serverId}/invites`, { method: "POST" });
+      const link = `${window.location.origin}${window.location.pathname}#invite=${encodeURIComponent(result.invite.token)}&channel=${activeVoiceChannelId || channel.id}`;
       await navigator.clipboard.writeText(link);
-      setNotice("Link da sala copiado. Seu amigo entra após fazer login no Concord.");
+      setNotice("Convite copiado. Ao abrir o link, seu amigo entra automaticamente no servidor.");
     } catch { setNotice("Não foi possível copiar o link automaticamente."); }
   }
 

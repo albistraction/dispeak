@@ -4,19 +4,25 @@ namespace Circulo.Api;
 
 public sealed partial class AppDatabase
 {
-    public async Task<IReadOnlyList<CommunityServer>> ListServersAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<CommunityServer>> ListServersAsync(Guid userId, CancellationToken ct)
     {
         var servers = new List<CommunityServer>();
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
-        await using var serverCommand = new NpgsqlCommand("SELECT id, name, owner_id, created_at FROM community_servers ORDER BY created_at", connection);
+        await using var serverCommand = new NpgsqlCommand("""
+            SELECT s.id,s.name,s.owner_id,s.created_at,s.description,s.icon_url,s.banner_url,s.accent_color
+            FROM community_servers s JOIN server_members m ON m.server_id=s.id
+            WHERE m.user_id=@user ORDER BY m.joined_at
+            """, connection);
+        serverCommand.Parameters.AddWithValue("user", userId);
         await using var reader = await serverCommand.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
-            servers.Add(new CommunityServer(reader.GetGuid(0), reader.GetString(1), reader.GetGuid(2), reader.GetFieldValue<DateTimeOffset>(3), []));
+            servers.Add(new CommunityServer(reader.GetGuid(0), reader.GetString(1), reader.GetGuid(2), reader.GetFieldValue<DateTimeOffset>(3), [], reader.IsDBNull(4) ? null : reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetString(5), reader.IsDBNull(6) ? null : reader.GetString(6), reader.GetString(7)));
         await reader.CloseAsync();
 
         if (servers.Count == 0) return servers;
         var channels = new Dictionary<Guid, List<CommunityChannel>>();
-        await using var channelCommand = new NpgsqlCommand("SELECT id, server_id, name, kind, created_by, created_at FROM community_channels ORDER BY created_at", connection);
+        await using var channelCommand = new NpgsqlCommand("SELECT id, server_id, name, kind, created_by, created_at FROM community_channels WHERE server_id=ANY(@servers) ORDER BY created_at", connection);
+        channelCommand.Parameters.AddWithValue("servers", servers.Select(server => server.Id).ToArray());
         await using var channelReader = await channelCommand.ExecuteReaderAsync(ct);
         while (await channelReader.ReadAsync(ct))
         {
@@ -42,6 +48,11 @@ public sealed partial class AppDatabase
             await command.ExecuteNonQueryAsync(ct);
         }
         foreach (var channel in new[] { text, voice }) await InsertChannelAsync(channel, connection, transaction, ct);
+        await using (var member = new NpgsqlCommand("INSERT INTO server_members(server_id,user_id,joined_at) VALUES (@server,@user,@created)", connection, transaction))
+        {
+            member.Parameters.AddWithValue("server", serverId); member.Parameters.AddWithValue("user", ownerId); member.Parameters.AddWithValue("created", createdAt);
+            await member.ExecuteNonQueryAsync(ct);
+        }
         await transaction.CommitAsync(ct);
         return new CommunityServer(serverId, name, ownerId, createdAt, [text, voice]);
     }
@@ -49,8 +60,8 @@ public sealed partial class AppDatabase
     public async Task<CommunityChannel?> CreateChannelAsync(Guid serverId, string name, string kind, Guid userId, CancellationToken ct)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
-        await using var exists = new NpgsqlCommand("SELECT EXISTS(SELECT 1 FROM community_servers WHERE id=@id)", connection);
-        exists.Parameters.AddWithValue("id", serverId);
+        await using var exists = new NpgsqlCommand("SELECT EXISTS(SELECT 1 FROM server_members WHERE server_id=@id AND user_id=@user)", connection);
+        exists.Parameters.AddWithValue("id", serverId); exists.Parameters.AddWithValue("user", userId);
         if (!((bool?)await exists.ExecuteScalarAsync(ct) ?? false)) return null;
         var channel = new CommunityChannel(Guid.NewGuid(), serverId, name, kind, userId, DateTimeOffset.UtcNow);
         await InsertChannelAsync(channel, connection, null, ct);
@@ -100,8 +111,9 @@ public sealed partial class AppDatabase
         return await command.ExecuteScalarAsync(ct) is Guid;
     }
 
-    public async Task<IReadOnlyList<ChannelMessage>> ListMessagesAsync(Guid channelId, CancellationToken ct)
+    public async Task<IReadOnlyList<ChannelMessage>?> ListMessagesAsync(Guid channelId, Guid userId, CancellationToken ct)
     {
+        if (!await CanAccessChannelAsync(channelId, userId, ct)) return null;
         var messages = new List<ChannelMessage>();
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
         await using var command = new NpgsqlCommand("""
@@ -121,7 +133,8 @@ public sealed partial class AppDatabase
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
         await using var command = new NpgsqlCommand("""
             INSERT INTO channel_messages (id, channel_id, user_id, body, media_url, media_kind)
-            SELECT @id, c.id, @user, @body, @mediaUrl, @mediaKind FROM community_channels c WHERE c.id=@channel
+            SELECT @id, c.id, @user, @body, @mediaUrl, @mediaKind FROM community_channels c
+            JOIN server_members sm ON sm.server_id=c.server_id AND sm.user_id=@user WHERE c.id=@channel
             RETURNING id, channel_id, user_id, (SELECT display_name FROM users WHERE id=@user), body, created_at, media_url, media_kind
             """, connection);
         command.Parameters.AddWithValue("id", Guid.NewGuid()); command.Parameters.AddWithValue("channel", channelId);
@@ -136,7 +149,8 @@ public sealed partial class AppDatabase
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
         await using var command = new NpgsqlCommand("""
             INSERT INTO voice_presence (user_id, channel_id, level, muted, output_muted)
-            SELECT @user, c.id, @level, @muted, @outputMuted FROM community_channels c WHERE c.id=@channel AND c.kind='voice'
+            SELECT @user, c.id, @level, @muted, @outputMuted FROM community_channels c
+            JOIN server_members sm ON sm.server_id=c.server_id AND sm.user_id=@user WHERE c.id=@channel AND c.kind='voice'
             ON CONFLICT (user_id) DO UPDATE SET
                 channel_id=EXCLUDED.channel_id, level=EXCLUDED.level, muted=EXCLUDED.muted, output_muted=EXCLUDED.output_muted,
                 joined_at=CASE WHEN voice_presence.channel_id=EXCLUDED.channel_id THEN voice_presence.joined_at ELSE now() END,
@@ -148,11 +162,11 @@ public sealed partial class AppDatabase
         return await command.ExecuteScalarAsync(ct) is Guid;
     }
 
-    public async Task<bool> VoiceChannelExistsAsync(Guid channelId, CancellationToken ct)
+    public async Task<bool> VoiceChannelExistsAsync(Guid channelId, Guid userId, CancellationToken ct)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
-        await using var command = new NpgsqlCommand("SELECT EXISTS(SELECT 1 FROM community_channels WHERE id=@channel AND kind='voice')", connection);
-        command.Parameters.AddWithValue("channel", channelId);
+        await using var command = new NpgsqlCommand("SELECT EXISTS(SELECT 1 FROM community_channels c JOIN server_members sm ON sm.server_id=c.server_id WHERE c.id=@channel AND c.kind='voice' AND sm.user_id=@user)", connection);
+        command.Parameters.AddWithValue("channel", channelId); command.Parameters.AddWithValue("user", userId);
         return (bool?)await command.ExecuteScalarAsync(ct) ?? false;
     }
 
@@ -164,19 +178,42 @@ public sealed partial class AppDatabase
         await command.ExecuteNonQueryAsync(ct);
     }
 
-    public async Task<IReadOnlyList<VoicePresence>> ListVoicePresenceAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<VoicePresence>> ListVoicePresenceAsync(Guid viewerId, CancellationToken ct)
     {
         var members = new List<VoicePresence>();
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
         await using (var cleanup = new NpgsqlCommand("DELETE FROM voice_presence WHERE last_seen < now() - interval '10 seconds'", connection))
             await cleanup.ExecuteNonQueryAsync(ct);
         await using var command = new NpgsqlCommand("""
-            SELECT p.channel_id, p.user_id, u.display_name, p.level, p.muted, p.output_muted, p.joined_at, p.last_seen
-            FROM voice_presence p JOIN users u ON u.id=p.user_id ORDER BY p.joined_at
+            SELECT p.channel_id,p.user_id,u.display_name,p.level,p.muted,p.output_muted,p.joined_at,p.last_seen,u.avatar_url,u.accent_color
+            FROM voice_presence p JOIN users u ON u.id=p.user_id
+            JOIN community_channels c ON c.id=p.channel_id
+            JOIN server_members sm ON sm.server_id=c.server_id AND sm.user_id=@viewer
+            ORDER BY p.joined_at
             """, connection);
+        command.Parameters.AddWithValue("viewer", viewerId);
         await using var reader = await command.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct)) members.Add(new VoicePresence(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetInt16(3), reader.GetBoolean(4), reader.GetBoolean(5), reader.GetFieldValue<DateTimeOffset>(6), reader.GetFieldValue<DateTimeOffset>(7)));
+        while (await reader.ReadAsync(ct)) members.Add(new VoicePresence(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetInt16(3), reader.GetBoolean(4), reader.GetBoolean(5), reader.GetFieldValue<DateTimeOffset>(6), reader.GetFieldValue<DateTimeOffset>(7), reader.IsDBNull(8) ? null : reader.GetString(8), reader.GetString(9)));
         return members;
+    }
+
+    public async Task<HashSet<Guid>> ListAccessibleVoiceChannelIdsAsync(Guid userId, CancellationToken ct)
+    {
+        var ids = new HashSet<Guid>();
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("SELECT c.id FROM community_channels c JOIN server_members sm ON sm.server_id=c.server_id WHERE sm.user_id=@user AND c.kind='voice'", connection);
+        command.Parameters.AddWithValue("user", userId);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct)) ids.Add(reader.GetGuid(0));
+        return ids;
+    }
+
+    public async Task<bool> CanAccessChannelAsync(Guid channelId, Guid userId, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("SELECT EXISTS(SELECT 1 FROM community_channels c JOIN server_members sm ON sm.server_id=c.server_id WHERE c.id=@channel AND sm.user_id=@user)", connection);
+        command.Parameters.AddWithValue("channel", channelId); command.Parameters.AddWithValue("user", userId);
+        return (bool?)await command.ExecuteScalarAsync(ct) ?? false;
     }
 
     private static async Task InsertChannelAsync(CommunityChannel channel, NpgsqlConnection connection, NpgsqlTransaction? transaction, CancellationToken ct)

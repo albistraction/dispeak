@@ -9,8 +9,8 @@ namespace Circulo.Api;
 public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logger)
 {
     public sealed record SignalingTicket(string Token, Guid SessionId);
-    private sealed record Ticket(Guid ChannelId, Guid SessionId, Guid UserId, string DisplayName, DateTimeOffset ExpiresAt);
-    private sealed class Client(Guid sessionId, Guid userId, string displayName, WebSocket socket)
+    private sealed record Ticket(Guid ChannelId, Guid SessionId, Guid UserId, string DisplayName, string? AvatarUrl, string AccentColor, DateTimeOffset ExpiresAt);
+    private sealed class Client(Guid sessionId, Guid userId, string displayName, string? avatarUrl, string accentColor, WebSocket socket)
     {
         private readonly long _joinedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         private long _lastSeen = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -21,6 +21,8 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
         public Guid SessionId { get; } = sessionId;
         public Guid UserId { get; } = userId;
         public string DisplayName { get; } = displayName;
+        public string? AvatarUrl { get; } = avatarUrl;
+        public string AccentColor { get; } = accentColor;
         public WebSocket Socket { get; } = socket;
         public SemaphoreSlim SendLock { get; } = new(1, 1);
         public long LastSeen => Interlocked.Read(ref _lastSeen);
@@ -43,7 +45,9 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
             Volatile.Read(ref _muted) == 1,
             Volatile.Read(ref _outputMuted) == 1,
             DateTimeOffset.FromUnixTimeMilliseconds(_joinedAt),
-            DateTimeOffset.FromUnixTimeMilliseconds(LastSeen));
+            DateTimeOffset.FromUnixTimeMilliseconds(LastSeen),
+            AvatarUrl,
+            AccentColor);
     }
 
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<Guid, Client>> _rooms = new();
@@ -57,7 +61,7 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
 
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
         var sessionId = Guid.NewGuid();
-        _tickets[token] = new Ticket(channelId, sessionId, user.Id, user.DisplayName, now.AddSeconds(45));
+        _tickets[token] = new Ticket(channelId, sessionId, user.Id, user.DisplayName, user.AvatarUrl, user.AccentColor, now.AddSeconds(45));
         return new SignalingTicket(token, sessionId);
     }
 
@@ -130,7 +134,7 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
     private async Task RunAsync(Guid channelId, Ticket ticket, WebSocket socket, CancellationToken cancellationToken)
     {
         var room = _rooms.GetOrAdd(channelId, _ => new ConcurrentDictionary<Guid, Client>());
-        var current = new Client(ticket.SessionId, ticket.UserId, ticket.DisplayName, socket);
+        var current = new Client(ticket.SessionId, ticket.UserId, ticket.DisplayName, ticket.AvatarUrl, ticket.AccentColor, socket);
         var peers = room.Values.Where(client => client.Socket.State == WebSocketState.Open).ToArray();
         room[ticket.SessionId] = current;
 
@@ -149,6 +153,8 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
                     level = presence.Level,
                     muted = presence.Muted,
                     outputMuted = presence.OutputMuted,
+                    avatarUrl = presence.AvatarUrl,
+                    accentColor = presence.AccentColor,
                     joinedAt = presence.JoinedAt,
                     lastSeen = presence.LastSeen
                 };
@@ -167,6 +173,8 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
                 level = presence.Level,
                 muted = presence.Muted,
                 outputMuted = presence.OutputMuted,
+                avatarUrl = presence.AvatarUrl,
+                accentColor = presence.AccentColor,
                 joinedAt = presence.JoinedAt,
                 lastSeen = presence.LastSeen
             }, cancellationToken);
@@ -225,6 +233,8 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
                 level = presence.Level,
                 muted = presence.Muted,
                 outputMuted = presence.OutputMuted,
+                avatarUrl = presence.AvatarUrl,
+                accentColor = presence.AccentColor,
                 joinedAt = presence.JoinedAt,
                 lastSeen = presence.LastSeen
             };

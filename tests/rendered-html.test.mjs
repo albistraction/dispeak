@@ -42,7 +42,7 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(workspace, /Criar sala/);
   assert.match(workspace, /Salas de texto/);
   assert.match(workspace, /Salas de voz/);
-  assert.match(workspace, /Remover servidor/);
+  assert.match(workspace, /Remover \{deleteTarget\.kind === "server" \? "servidor" : "sala"\}/);
   assert.match(workspace, /Remover sala de texto/);
   assert.match(workspace, /Remover sala de voz/);
   assert.match(workspace, /Remover definitivamente/);
@@ -198,8 +198,8 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   );
   assert.match(backend, /api\/voice\/presence\/leave/);
   assert.match(backend, /no-store, no-cache, must-revalidate/);
-  assert.match(backend, /db\.ListVoicePresenceAsync\(ct\)/);
-  assert.match(backend, /Concat\(signaling\.ListPresence\(\)\)/);
+  assert.match(backend, /db\.ListVoicePresenceAsync\(user\.Id, ct\)/);
+  assert.match(backend, /Concat\(signaling\.ListPresence\(\)\.Where\(member => accessibleChannels\.Contains\(member\.ChannelId\)\)\)/);
   assert.match(workspace, /databaseHeartbeat/);
   assert.match(workspace, /window\.setInterval\(databaseHeartbeat, 1500\)/);
   assert.match(room, /type: "presence_update"/);
@@ -229,7 +229,7 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.match(room, /removeRemoteBroadcast\(key\)/);
   assert.match(room, /!selectedViewRef\.current && !syncSessionRef\.current/);
   assert.match(room, /presence_update", level, muted, outputMuted/);
-  assert.match(workspace, /voice-presence-ring/);
+  assert.match(workspace, /voice-member-avatar profile-open-button/);
   assert.match(workspace, /deafened-indicator/);
   assert.match(workspace, /if \(next\) \{\s*roomRef\.current\?\.setMuted\(true\)/);
   assert.match(signaling, /outputMuted/);
@@ -237,6 +237,26 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.match(signaling, /TrySendAsync/);
   assert.ok((signaling.match(/await TrySendAsync\(peer/g) ?? []).length >= 2, "entrada e saída não podem falhar por causa de outro socket encerrado");
   assert.match(workspace, /concord-mark\.png/);
+});
+
+test("mantém servidores privados e libera chat somente depois da amizade", async () => {
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const backend = await readFile(new URL("backend/Program.cs", root), "utf8");
+  const database = await readFile(new URL("backend/Database.cs", root), "utf8");
+  const communities = await readFile(new URL("backend/Database.Communities.cs", root), "utf8");
+  const direct = await readFile(new URL("backend/Database.Direct.cs", root), "utf8");
+
+  assert.match(database, /CREATE TABLE IF NOT EXISTS server_members/);
+  assert.match(database, /CREATE TABLE IF NOT EXISTS friend_requests/);
+  assert.match(communities, /JOIN server_members m ON m\.server_id=s\.id/);
+  assert.match(direct, /friend_requests f WHERE f\.status='accepted'/);
+  assert.match(backend, /MapPost\("\/api\/servers\/\{serverId:guid\}\/invites"/);
+  assert.match(backend, /MapPost\("\/api\/invites\/\{token\}\/accept"/);
+  assert.match(backend, /MapPatch\("\/api\/profile"/);
+  assert.match(workspace, /api\/friends\/requests/);
+  assert.match(workspace, /api\/invites\/\$\{encodeURIComponent\(invite\)\}\/accept/);
+  assert.match(workspace, /public-profile-card/);
+  assert.match(workspace, /avatarUrl: profileUser\.avatarUrl/);
 });
 
 test("limita o upload da malha e otimiza a tela para vídeo", async () => {
