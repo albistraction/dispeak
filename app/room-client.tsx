@@ -5,6 +5,7 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faImage, faMagnifyingGlass, faPaperclip, faPaperPlane, faPause, faPhone, faPlay, faUserPlus, faVideo, faVolumeHigh, faVolumeXmark, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { API_URL, api } from "./api-client";
 import { displayedMediaUrl as resolveDisplayedMediaUrl } from "./media-url";
+import { dismissOnBackdrop } from "./overlay-utils";
 import { SCREEN_TUNE_INTERVAL_MS, screenEncodingFor, type ScreenQualityProfile } from "./screen-quality";
 import { SYNC_HEARTBEAT_MS, correctionFor, expectedPosition, formatPosition, normalizeMediaUrl, shouldReloadSyncMedia } from "./playback-sync";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
@@ -345,7 +346,26 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     return () => { active = false; window.clearTimeout(timer); };
   }, [mentionEndpoint, mentionQuery]);
 
-  useEffect(() => { setMentionQuery(null); setMentionCandidates([]); }, [channel.id, messageScope]);
+  useEffect(() => {
+    setMentionQuery(null);
+    setMentionCandidates([]);
+    closeMediaPicker();
+  }, [channel.id, messageScope]);
+
+  useEffect(() => {
+    if (!chatToolsOpen && mentionQuery === null) return;
+    const dismissFloatingPanels = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (chatToolsOpen && !target.closest(".media-picker, .chat-tool-toggle")) closeMediaPicker();
+      if (mentionQuery !== null && !target.closest(".mention-suggestions, #chat-input")) {
+        setMentionQuery(null);
+        setMentionCandidates([]);
+      }
+    };
+    document.addEventListener("pointerdown", dismissFloatingPanels, true);
+    return () => document.removeEventListener("pointerdown", dismissFloatingPanels, true);
+  }, [chatToolsOpen, mentionQuery]);
 
   useEffect(() => {
     onMediaStateChangeRef.current?.({ screen: screenSharing, camera: cameraSharing, movie: Boolean(syncSession) });
@@ -2035,6 +2055,30 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setMentionQuery(match ? match[1].toLowerCase() : null);
   }
 
+  function resetMediaPicker() {
+    setChatMediaTab("gifs");
+    setMediaSearch("");
+    setGifQuery("");
+    setGifResults([]);
+    setGifFeatured([]);
+    setGifNext("");
+    setGifLoading(false);
+    setGifError("");
+    setStickerComposerOpen(false);
+    setStickerName("");
+    setStickerUrl("");
+  }
+
+  function closeMediaPicker() {
+    setChatToolsOpen(false);
+    resetMediaPicker();
+  }
+
+  function toggleMediaPicker() {
+    if (chatToolsOpen) closeMediaPicker();
+    else setChatToolsOpen(true);
+  }
+
   function insertMention(candidate: MentionCandidate) {
     setMessage((current) => current.replace(/(^|\s)@[a-z0-9._-]*$/i, `$1@${candidate.username} `));
     setMentionQuery(null);
@@ -2056,7 +2100,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       setMentionQuery(null);
       setMentionCandidates([]);
       setMediaUrl("");
-      setChatToolsOpen(false);
+      closeMediaPicker();
     } catch { setNotice("Não foi possível enviar a mensagem ao servidor."); }
   }
 
@@ -2066,7 +2110,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const result = await api<{ message: ChatMessage }>(messageEndpoint, { method: "POST", body: JSON.stringify({ body: "", mediaUrl: persistedUrl, mediaKind: "sticker" }) });
       knownMessageIdsRef.current?.add(result.message.id);
       setMessages((current) => [...current.filter((item) => item.id !== result.message.id), result.message]);
-      setChatToolsOpen(false);
+      closeMediaPicker();
     } catch { setNotice("Não foi possível enviar a figurinha."); }
   }
 
@@ -2078,7 +2122,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const result = await api<{ message: ChatMessage }>(messageEndpoint, { method: "POST", body: JSON.stringify({ body: "", mediaUrl: persistedUrl, mediaKind: "gif" }) });
       knownMessageIdsRef.current?.add(result.message.id);
       setMessages((current) => [...current.filter((item) => item.id !== result.message.id), result.message]);
-      setChatToolsOpen(false);
+      closeMediaPicker();
     } catch (caught) {
       setNotice(caught instanceof Error ? caught.message : "Não foi possível enviar o GIF.");
     } finally { setMediaUploading(false); }
@@ -2211,7 +2255,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 <button type="button" className={chatMediaTab === "gifs" ? "active" : ""} onClick={() => setChatMediaTab("gifs")}>GIFs</button>
                 <button type="button" className={chatMediaTab === "stickers" ? "active" : ""} onClick={() => setChatMediaTab("stickers")}>Figurinhas</button>
                 <button type="button" className={chatMediaTab === "emoji" ? "active" : ""} onClick={() => setChatMediaTab("emoji")}>Emoji</button>
-                <button type="button" className="media-picker-close" onClick={() => setChatToolsOpen(false)} aria-label="Fechar seletor" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button>
+                <button type="button" className="media-picker-close" onClick={closeMediaPicker} aria-label="Fechar seletor" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button>
               </nav>
               {(chatMediaTab === "stickers" || chatMediaTab === "emoji") && <label className="media-picker-search"><FontAwesomeIcon icon={faMagnifyingGlass} /><span className="visually-hidden">Buscar</span><input value={mediaSearch} onChange={(event) => setMediaSearch(event.target.value)} placeholder={chatMediaTab === "stickers" ? "Buscar figurinha" : "Buscar emoji"} /></label>}
               {chatMediaTab === "emoji" && <div className="emoji-picker-grid" aria-label="Emojis">{CHAT_EMOJIS.filter((emoji) => !mediaSearch || emoji.includes(mediaSearch)).map((emoji) => <button type="button" key={emoji} aria-label={`Adicionar ${emoji}`} onClick={() => setMessage((current) => `${current}${emoji}`)}>{emoji}</button>)}</div>}
@@ -2240,14 +2284,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             </div>}
             {mediaUrl && <div className="composer-attachment"><FontAwesomeIcon icon={faImage} /><span>Imagem pronta para enviar</span><button type="button" onClick={() => setMediaUrl("")} aria-label="Remover imagem" title="Remover imagem"><FontAwesomeIcon icon={faXmark} /></button></div>}
             {mentionQuery !== null && <div className="mention-suggestions" role="listbox" aria-label="Pessoas para mencionar">{mentionCandidates.length > 0 ? mentionCandidates.map((candidate) => <button type="button" role="option" key={candidate.id} onClick={() => insertMention(candidate)}><span className="mention-candidate-avatar">{candidate.avatarUrl ? <img src={displayedMediaUrl(candidate.avatarUrl)} alt="" /> : candidate.displayName.slice(0, 2).toUpperCase()}</span><span><b>{candidate.displayName}</b><small>@{candidate.username}</small></span></button>) : <small>Nenhuma pessoa encontrada com @{mentionQuery}</small>}</div>}
-            <div className="composer-row"><label className="composer-file-button" aria-label="Anexar imagem" title="Anexar imagem"><FontAwesomeIcon icon={faPaperclip} /><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "message"); event.currentTarget.value = ""; }} /></label><button type="button" className="chat-tool-toggle" aria-expanded={chatToolsOpen} aria-label="Abrir GIFs, figurinhas e emojis" title="GIFs, figurinhas e emojis" onClick={() => setChatToolsOpen((open) => !open)}><FontAwesomeIcon icon={chatToolsOpen ? faXmark : faFaceSmile} /></button><input ref={messageInputRef} id="chat-input" value={message} onChange={(event) => changeMessage(event.target.value)} placeholder="Escreva uma mensagem… Use @ para mencionar" maxLength={1000} /><button className="composer-send" aria-label="Enviar mensagem"><span>Enviar</span><FontAwesomeIcon icon={faPaperPlane} /></button></div>
+            <div className="composer-row"><label className="composer-file-button" aria-label="Anexar imagem" title="Anexar imagem"><FontAwesomeIcon icon={faPaperclip} /><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "message"); event.currentTarget.value = ""; }} /></label><button type="button" className="chat-tool-toggle" aria-expanded={chatToolsOpen} aria-label="Abrir GIFs, figurinhas e emojis" title="GIFs, figurinhas e emojis" onClick={toggleMediaPicker}><FontAwesomeIcon icon={chatToolsOpen ? faXmark : faFaceSmile} /></button><input ref={messageInputRef} id="chat-input" value={message} onChange={(event) => changeMessage(event.target.value)} placeholder="Escreva uma mensagem… Use @ para mencionar" maxLength={1000} /><button className="composer-send" aria-label="Enviar mensagem"><span>Enviar</span><FontAwesomeIcon icon={faPaperPlane} /></button></div>
           </form>
           <footer><span>Sem analytics</span><span>Histórico desta sala</span><span>Voz WebRTC P2P criptografada</span><span>Sinalização WebSocket</span></footer>
         </section>
       </section>
 
-      {vote && <div className="retro-modal"><section><div className="window-title"><span>Votação para pausar</span><button onClick={() => setVote(null)}>Fechar</button></div><div className="modal-body"><span className="pause-symbol">Ⅱ</span><h2>Pausar a transmissão?</h2><p>A maioria dos participantes da chamada precisa aprovar.</p><div className="vote-meter"><span style={{ width: `${Math.min(100, vote.yes / Math.max(1, vote.total) * 100)}%` }} /></div><small>Sim: {vote.yes} &nbsp;|&nbsp; Não: {vote.no} &nbsp;|&nbsp; Participantes: {vote.total}</small><div><button onClick={() => castVote("yes")} disabled={Boolean(vote.choice)}>Sim, pausar</button><button onClick={() => castVote("no")} disabled={Boolean(vote.choice)}>Não</button></div></div></section></div>}
-      {shareModal && <div className="retro-modal"><section className="share-dialog screen-share-dialog"><div className="window-title"><span>Transmitir para {channel.name}</span><button type="button" onClick={() => setShareModal(false)}>Fechar</button></div><div className="modal-body share-modal-body">
+      {vote && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => setVote(null))}><section><div className="window-title"><span>Votação para pausar</span><button onClick={() => setVote(null)}>Fechar</button></div><div className="modal-body"><span className="pause-symbol">Ⅱ</span><h2>Pausar a transmissão?</h2><p>A maioria dos participantes da chamada precisa aprovar.</p><div className="vote-meter"><span style={{ width: `${Math.min(100, vote.yes / Math.max(1, vote.total) * 100)}%` }} /></div><small>Sim: {vote.yes} &nbsp;|&nbsp; Não: {vote.no} &nbsp;|&nbsp; Participantes: {vote.total}</small><div><button onClick={() => castVote("yes")} disabled={Boolean(vote.choice)}>Sim, pausar</button><button onClick={() => castVote("no")} disabled={Boolean(vote.choice)}>Não</button></div></div></section></div>}
+      {shareModal && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => setShareModal(false))}><section className="share-dialog screen-share-dialog"><div className="window-title"><span>Transmitir para {channel.name}</span><button type="button" onClick={() => setShareModal(false)}>Fechar</button></div><div className="modal-body share-modal-body">
         <header className="share-modal-intro"><span className="share-modal-icon"><FontAwesomeIcon icon={faDisplay} /></span><div><h2>Escolha o que transmitir</h2><p>Compartilhe uma tela, janela ou guia com as pessoas desta sala.</p></div></header>
         <section className="share-modal-section" aria-labelledby="share-quality-title">
           <div className="share-modal-section-title"><div><b id="share-quality-title">Qualidade e áudio</b><small>Ajuste o perfil antes de abrir o seletor do navegador.</small></div></div>
@@ -2269,7 +2313,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         </section>
         <footer className="share-modal-actions"><button type="button" className="share-cancel" onClick={() => setShareModal(false)}>Cancelar</button><button type="button" className="share-start" onClick={() => void shareScreen()}><FontAwesomeIcon icon={faDisplay} /> Escolher tela, janela ou guia</button></footer>
       </div></section></div>}
-      {syncModal && <div className="retro-modal"><section className="share-dialog"><div className="window-title"><span>{syncSession && !syncSession.conductor ? "Recarregar player sincronizado" : "Abrir player sincronizado"}</span><button onClick={() => setSyncModal(false)}>Fechar</button></div><div className="modal-body">
+      {syncModal && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => setSyncModal(false))}><section className="share-dialog"><div className="window-title"><span>{syncSession && !syncSession.conductor ? "Recarregar player sincronizado" : "Abrir player sincronizado"}</span><button onClick={() => setSyncModal(false)}>Fechar</button></div><div className="modal-body">
         <span className="old-camera">▶</span>
         <h2>{syncSession && !syncSession.conductor ? "Recarregar o mesmo link" : "Assistir pelo mesmo player"}</h2>
         <p>{syncSession && !syncSession.conductor

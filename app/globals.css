@@ -2411,3 +2411,16 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .retro-modal { z-index:var(--layer-modal); }
 .incoming-call-modal { z-index:var(--layer-urgent-modal); }
 .retro-toast { z-index:var(--layer-toast); }
+
+/* A private call reduces the chat's containing box; fixing the picker to the viewport
+   keeps it above the call and broadcast surfaces instead of clipping its upper half. */
+.private-workspace.has-private-call .chat-composer>.media-picker {
+  width:min(580px,calc(100vw - 24px));
+  max-width:none;
+  height:min(480px,calc(100dvh - 92px));
+  position:fixed;
+  z-index:calc(var(--layer-popover) + 10);
+  right:12px;
+  bottom:48px;
+  left:auto;
+}

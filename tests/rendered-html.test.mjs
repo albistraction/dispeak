@@ -635,3 +635,23 @@ test("mantém popups e modais acima do conteúdo sem cortar a sidebar", async ()
   assert.match(css, /\.retro-modal\s*\{\s*z-index:var\(--layer-modal\)/);
   assert.match(css, /\.incoming-call-modal\s*\{\s*z-index:var\(--layer-urgent-modal\)/);
 });
+
+test("fecha sobreposições fora do conteúdo e reinicia a busca de mídia", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+
+  for (const source of [room, workspace]) {
+    const modalOpenings = source.match(/<div className="retro-modal[^>]*>/g) ?? [];
+    assert.ok(modalOpenings.length > 0);
+    for (const opening of modalOpenings) assert.match(opening, /onPointerDown=/);
+  }
+  assert.match(room, /function closeMediaPicker\(\)/);
+  assert.match(room, /setMediaSearch\(""\)/);
+  assert.match(room, /setGifQuery\(""\)/);
+  assert.match(room, /setGifResults\(\[\]\)/);
+  assert.match(room, /document\.addEventListener\("pointerdown", dismissFloatingPanels, true\)/);
+  assert.match(workspace, /\.notification-panel, \.notification-bell/);
+  assert.match(workspace, /\.own-profile-popover, \.own-profile-trigger/);
+  assert.match(css, /\.private-workspace\.has-private-call \.chat-composer>\.media-picker[\s\S]*?position:fixed/);
+});
