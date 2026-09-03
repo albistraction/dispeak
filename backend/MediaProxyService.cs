@@ -19,7 +19,7 @@ public sealed class MediaProxyService(HttpClient client)
         using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
         if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaxBytes) return null;
         var contentType = response.Content.Headers.ContentType?.MediaType ?? "";
-        if (contentType.ToLowerInvariant() is not ("image/png" or "image/jpeg" or "image/gif" or "image/webp" or "image/avif")) return null;
+        if (contentType.ToLowerInvariant() is not ("image/png" or "image/jpeg" or "image/gif" or "image/webp" or "image/avif" or "audio/webm" or "audio/ogg")) return null;
         await using var source = await response.Content.ReadAsStreamAsync(ct);
         using var target = new MemoryStream();
         var buffer = new byte[32 * 1024];

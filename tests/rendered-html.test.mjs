@@ -475,7 +475,7 @@ test("oferece múltiplas telas, webcam, conversas privadas e mídia no chat", as
   assert.match(room, /Webcam publicada/);
   assert.match(room, /messageScope === "direct"/);
   assert.match(room, /mediaKind: "sticker"/);
-  assert.match(room, /emoji-picker-grid/);
+  assert.match(room, /complete-emoji-picker/);
   assert.match(workspace, /Chats privados/);
   assert.match(workspace, /fora da chamada/);
   assert.match(workspace, /connectPrivateVoice/);
@@ -675,8 +675,8 @@ test("abre o perfil pelo autor e persiste reações de emoji e figurinha", async
   const css = await readFile(new URL("app/globals.css", root), "utf8");
 
   assert.match(room, /className="chat-message-author"/);
-  assert.match(room, /onOpenProfile\?\.\(item\.userId\)/);
-  assert.match(workspace, /onOpenProfile=\{\(userId\) => void openProfile\(userId\)\}/);
+  assert.match(room, /onOpenProfile\?\.\(item\.userId, \{ left: box\.left/);
+  assert.match(workspace, /onOpenProfile=\{\(userId, anchor\) => void openProfile\(userId, anchor\)\}/);
   assert.match(room, /message-reaction-picker/);
   assert.match(room, /toggleMessageReaction/);
   assert.match(room, /reaction\.kind === "sticker"/);
@@ -715,4 +715,24 @@ test("mostra ações no hover e persiste edição e resposta", async () => {
   assert.match(program, /MapPatch\("\/api\/channels\/\{channelId:guid\}\/messages\/\{messageId:guid\}"/);
   assert.match(program, /MapPatch\("\/api\/direct\/\{conversationId:guid\}\/messages\/\{messageId:guid\}"/);
   assert.match(css, /\.chat-log article:hover>\.message-hover-actions[\s\S]*?opacity:1/);
+});
+
+test("oferece emojis completos, digitação efêmera, áudio compacto e perfis ancorados", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const program = await readFile(new URL("backend/Program.cs", root), "utf8");
+  const r2 = await readFile(new URL("backend/CloudflareR2Service.cs", root), "utf8");
+  const pkg = JSON.parse(await readFile(new URL("package.json", root), "utf8"));
+
+  assert.equal(pkg.dependencies["emoji-picker-react"], "4.19.1");
+  assert.match(room, /lazy\(\(\) => import\("\.\/complete-emoji-picker"\)\)/);
+  assert.match(room, /audioBitsPerSecond: 24_000/);
+  assert.match(room, /mediaKind: "audio"/);
+  assert.match(room, /typingEndpoint/);
+  assert.match(program, /api\/channels\/\{channelId:guid\}\/typing/);
+  assert.match(program, /api\/direct\/\{conversationId:guid\}\/typing/);
+  assert.match(r2, /"webm", "audio\/webm"/);
+  assert.match(workspace, /profile-card-popover/);
+  assert.match(workspace, /theme-icon-toggle/);
+  assert.match(workspace, /channel-server-title.*editable/);
 });

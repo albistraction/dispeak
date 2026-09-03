@@ -20,6 +20,7 @@
     "@fortawesome/react-fontawesome": "^3.5.0",
     "@sapphi-red/web-noise-suppressor": "0.4.0",
     "drizzle-orm": "0.45.2",
+    "emoji-picker-react": "4.19.1",
     "react": "19.2.6",
     "react-dom": "19.2.6"
   },
