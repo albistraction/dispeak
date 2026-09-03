@@ -126,11 +126,15 @@ public sealed partial class AppDatabase : IAsyncDisposable
                 body varchar(1000) NOT NULL,
                 media_url varchar(2048) NULL,
                 media_kind varchar(20) NULL,
+                edited_at timestamptz NULL,
+                reply_to_message_id uuid NULL REFERENCES channel_messages(id) ON DELETE SET NULL,
                 created_at timestamptz NOT NULL DEFAULT now()
             )
             """,
             "ALTER TABLE channel_messages ADD COLUMN IF NOT EXISTS media_url varchar(2048) NULL",
             "ALTER TABLE channel_messages ADD COLUMN IF NOT EXISTS media_kind varchar(20) NULL",
+            "ALTER TABLE channel_messages ADD COLUMN IF NOT EXISTS edited_at timestamptz NULL",
+            "ALTER TABLE channel_messages ADD COLUMN IF NOT EXISTS reply_to_message_id uuid NULL REFERENCES channel_messages(id) ON DELETE SET NULL",
             """
             CREATE TABLE IF NOT EXISTS direct_conversations (
                 id uuid PRIMARY KEY,
@@ -171,9 +175,13 @@ public sealed partial class AppDatabase : IAsyncDisposable
                 body varchar(1000) NOT NULL DEFAULT '',
                 media_url varchar(2048) NULL,
                 media_kind varchar(20) NULL,
+                edited_at timestamptz NULL,
+                reply_to_message_id uuid NULL REFERENCES direct_messages(id) ON DELETE SET NULL,
                 created_at timestamptz NOT NULL DEFAULT now()
             )
             """,
+            "ALTER TABLE direct_messages ADD COLUMN IF NOT EXISTS edited_at timestamptz NULL",
+            "ALTER TABLE direct_messages ADD COLUMN IF NOT EXISTS reply_to_message_id uuid NULL REFERENCES direct_messages(id) ON DELETE SET NULL",
             """
             CREATE TABLE IF NOT EXISTS chat_mentions (
                 id uuid PRIMARY KEY,
@@ -241,8 +249,10 @@ public sealed partial class AppDatabase : IAsyncDisposable
             "CREATE INDEX IF NOT EXISTS idx_server_invites_server ON server_invites(server_id, expires_at)",
             "CREATE INDEX IF NOT EXISTS idx_friend_requests_receiver ON friend_requests(receiver_id, status, created_at)",
             "CREATE INDEX IF NOT EXISTS idx_messages_channel ON channel_messages(channel_id, created_at DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_messages_reply ON channel_messages(reply_to_message_id) WHERE reply_to_message_id IS NOT NULL",
             "CREATE INDEX IF NOT EXISTS idx_direct_participant_user ON direct_participants(user_id, joined_at)",
             "CREATE INDEX IF NOT EXISTS idx_direct_messages_conversation ON direct_messages(conversation_id, created_at DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_direct_messages_reply ON direct_messages(reply_to_message_id) WHERE reply_to_message_id IS NOT NULL",
             "CREATE INDEX IF NOT EXISTS idx_chat_mentions_recipient ON chat_mentions(recipient_user_id, read_at, created_at DESC)",
             "CREATE INDEX IF NOT EXISTS idx_private_calls_participants ON private_calls(caller_id, callee_id, status, created_at DESC)",
             "CREATE INDEX IF NOT EXISTS idx_user_stickers_user ON user_stickers(user_id, created_at)",

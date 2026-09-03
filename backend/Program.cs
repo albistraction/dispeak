@@ -394,9 +394,22 @@ app.MapPost("/api/direct/{conversationId:guid}/messages", async (Guid conversati
     if (user is null) return Results.Unauthorized();
     var validation = ValidateMessage(input);
     if (validation.Error is not null) return Results.BadRequest(new { message = validation.Error });
-    var message = await db.CreateDirectMessageAsync(conversationId, user.Id, validation.Body, validation.MediaUrl, validation.MediaKind, ct);
+    var message = await db.CreateDirectMessageAsync(conversationId, user.Id, validation.Body, validation.MediaUrl, validation.MediaKind, input.ReplyToMessageId, ct);
     if (message is not null) await db.CreateDirectMentionsAsync(message.Id, user.Id, ExtractMentionUsernames(message.Body), ct);
     return message is null ? Results.NotFound() : Results.Created($"/api/direct/{conversationId}/messages/{message.Id}", new { message });
+});
+
+app.MapPatch("/api/direct/{conversationId:guid}/messages/{messageId:guid}", async (Guid conversationId, Guid messageId, EditMessageRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    var body = input.Body?.Trim() ?? "";
+    if (body.Length is < 1 or > 1000) return Results.BadRequest(new { message = "A mensagem editada deve ter entre 1 e 1000 caracteres." });
+    var message = await db.EditDirectMessageAsync(conversationId, messageId, user.Id, body, ct);
+    if (message is null) return Results.NotFound(new { message = "Mensagem não encontrada ou não pertence a você." });
+    await db.ClearMessageMentionsAsync(message.Id, user.Id, true, ct);
+    await db.CreateDirectMentionsAsync(message.Id, user.Id, ExtractMentionUsernames(message.Body), ct);
+    return Results.Ok(new { message });
 });
 
 app.MapPost("/api/direct/{conversationId:guid}/messages/{messageId:guid}/reactions", async (Guid conversationId, Guid messageId, ToggleMessageReactionRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
@@ -524,9 +537,22 @@ app.MapPost("/api/channels/{channelId:guid}/messages", async (Guid channelId, Po
     if (user is null) return Results.Unauthorized();
     var validation = ValidateMessage(input);
     if (validation.Error is not null) return Results.BadRequest(new { message = validation.Error });
-    var message = await db.CreateMessageAsync(channelId, user.Id, validation.Body, validation.MediaUrl, validation.MediaKind, ct);
+    var message = await db.CreateMessageAsync(channelId, user.Id, validation.Body, validation.MediaUrl, validation.MediaKind, input.ReplyToMessageId, ct);
     if (message is not null) await db.CreateChannelMentionsAsync(message.Id, user.Id, ExtractMentionUsernames(message.Body), ct);
     return message is null ? Results.NotFound() : Results.Created($"/api/channels/{channelId}/messages/{message.Id}", new { message });
+});
+
+app.MapPatch("/api/channels/{channelId:guid}/messages/{messageId:guid}", async (Guid channelId, Guid messageId, EditMessageRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    var body = input.Body?.Trim() ?? "";
+    if (body.Length is < 1 or > 1000) return Results.BadRequest(new { message = "A mensagem editada deve ter entre 1 e 1000 caracteres." });
+    var message = await db.EditMessageAsync(channelId, messageId, user.Id, body, ct);
+    if (message is null) return Results.NotFound(new { message = "Mensagem não encontrada ou não pertence a você." });
+    await db.ClearMessageMentionsAsync(message.Id, user.Id, false, ct);
+    await db.CreateChannelMentionsAsync(message.Id, user.Id, ExtractMentionUsernames(message.Body), ct);
+    return Results.Ok(new { message });
 });
 
 app.MapPost("/api/channels/{channelId:guid}/messages/{messageId:guid}/reactions", async (Guid channelId, Guid messageId, ToggleMessageReactionRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
