@@ -1,6 +1,25 @@
 @import "tailwindcss";
 
-:root { --page:#cbc7bc; --paper:#f4f1e8; --box:#fffdf7; --border:#999489; --dark:#45423d; --brown:#584b3c; --green:#3f6546; --link:#365b7a; --muted:#726e66; --danger:#8a302b; }
+:root {
+  --page:#cbc7bc;
+  --paper:#f4f1e8;
+  --box:#fffdf7;
+  --border:#999489;
+  --dark:#45423d;
+  --brown:#584b3c;
+  --green:#3f6546;
+  --link:#365b7a;
+  --muted:#726e66;
+  --danger:#8a302b;
+  --layer-content:0;
+  --layer-sticky:100;
+  --layer-picker:400;
+  --layer-popover:600;
+  --layer-notifications:700;
+  --layer-modal:1000;
+  --layer-urgent-modal:1100;
+  --layer-toast:1200;
+}
 * { box-sizing:border-box; }
 html { background:var(--page); color-scheme:light; }
 body { margin:0; min-width:320px; background:linear-gradient(#bdb9af,#d8d4ca 180px) fixed; color:#292825; font:13px Arial,Helvetica,sans-serif; }
@@ -2374,3 +2393,21 @@ button:active:not(:disabled) { transform: translateY(1px); }
   background:#393a35;
   color:#e7e3da;
 }
+
+/* Shared overlay hierarchy: content < pickers < popovers < notifications < modals < alerts. */
+.community-layout { position:relative; }
+.community-content { position:relative; z-index:var(--layer-content); }
+.channel-list {
+  z-index:var(--layer-sticky);
+  overflow:visible;
+}
+.community-content .retro-header { z-index:var(--layer-sticky); }
+.retro-chat-form>.chat-tools,
+.chat-composer>.media-picker { z-index:var(--layer-picker); }
+.mention-suggestions { z-index:calc(var(--layer-picker) + 10); }
+.own-profile-popover { z-index:var(--layer-popover); }
+.presence-menu { z-index:1; }
+.notification-panel { z-index:var(--layer-notifications); }
+.retro-modal { z-index:var(--layer-modal); }
+.incoming-call-modal { z-index:var(--layer-urgent-modal); }
+.retro-toast { z-index:var(--layer-toast); }
