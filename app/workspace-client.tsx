@@ -452,7 +452,6 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   function toggleVoiceMute() {
     if (outputMuted) return;
     const next = !voiceMuted;
-    roomRef.current?.setMuted(next);
     setVoiceMuted(next);
     updateJoinMicMuted(next);
     localVoiceRef.current = { ...localVoiceRef.current, muted: next, level: next ? 0 : localVoiceRef.current.level };
