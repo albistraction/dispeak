@@ -621,3 +621,17 @@ test("mantém o compositor visível, organiza mídia no dock e oferece tema e da
   assert.match(css, /\.community-shell\[data-theme="dark"\]/);
   assert.match(css, /grid-template-columns: repeat\(auto-fill,minmax\(46px,1fr\)\)/);
 });
+
+test("mantém popups e modais acima do conteúdo sem cortar a sidebar", async () => {
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+
+  assert.match(css, /--layer-picker:400/);
+  assert.match(css, /--layer-popover:600/);
+  assert.match(css, /--layer-notifications:700/);
+  assert.match(css, /--layer-modal:1000/);
+  assert.match(css, /--layer-urgent-modal:1100/);
+  assert.match(css, /--layer-toast:1200/);
+  assert.match(css, /\.channel-list\s*\{[\s\S]*?overflow:visible/);
+  assert.match(css, /\.retro-modal\s*\{\s*z-index:var\(--layer-modal\)/);
+  assert.match(css, /\.incoming-call-modal\s*\{\s*z-index:var\(--layer-urgent-modal\)/);
+});
