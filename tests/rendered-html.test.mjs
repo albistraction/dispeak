@@ -282,6 +282,9 @@ test("separa @nome imutável do nome de exibição e avisa novas solicitações"
   assert.match(workspace, /Definido no cadastro e não pode ser alterado/);
   assert.match(workspace, /own-profile-popover/);
   assert.match(workspace, /PRESENCE_LABELS/);
+  assert.match(workspace, /presence-menu-trigger/);
+  assert.match(workspace, /Copiar ID do usuário/);
+  assert.match(workspace, /Abrir chamada de voz/);
   assert.doesNotMatch(workspace, /Buscar pelo nome único/);
   assert.doesNotMatch(workspace, /<h2>Seus amigos<\/h2>/);
   assert.match(workspace, /notification-bell/);

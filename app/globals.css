@@ -2128,3 +2128,158 @@ button:active:not(:disabled) { transform: translateY(1px); }
 @media (max-width:720px) {
   .mention-suggestions { right:8px; left:8px; }
 }
+
+/* Layered self-profile card, following the compact account-card pattern */
+.own-profile-popover {
+  width:286px;
+  max-width:calc(100vw - 16px);
+  left:8px;
+  bottom:calc(100% + 8px);
+  padding:0;
+  overflow:visible;
+  border-color:#696960;
+  border-radius:8px;
+  background:#e4dfd5;
+}
+.own-profile-banner {
+  height:96px;
+  margin:0;
+  border-radius:7px 7px 0 0;
+  background-color:#171815;
+}
+.own-profile-body { padding:0 10px 10px; }
+.own-profile-identity {
+  min-height:112px;
+  margin:-41px 0 0;
+  padding:0 2px 12px;
+  display:grid;
+  align-items:initial;
+  gap:0;
+  border:0;
+}
+.own-profile-identity .profile-avatar {
+  width:68px;
+  height:68px;
+  border:5px solid #e4dfd5;
+  box-shadow:0 1px 2px rgba(0,0,0,.25);
+}
+.own-profile-identity .presence-avatar>i { width:16px; height:16px; right:2px; bottom:2px; border-width:3px; border-color:#e4dfd5; }
+.own-profile-identity>span:last-child { margin-top:9px; padding:0; display:grid; gap:2px; }
+.own-profile-identity b { color:#2f302b; font:700 18px/1.1 var(--font-display); }
+.own-profile-identity small { color:#69655e; font:600 10px var(--font-interface); }
+.own-profile-note {
+  max-width:174px;
+  min-height:38px;
+  margin:0;
+  padding:9px 11px;
+  position:absolute;
+  top:61px;
+  left:91px;
+  border:1px solid #bcb5aa;
+  border-radius:5px 12px 12px 12px;
+  background:#f1ece3;
+  color:#625e57;
+  font:italic 9px/1.45 var(--font-interface);
+  box-shadow:0 3px 12px rgba(0,0,0,.12);
+}
+.own-profile-voice,
+.own-profile-actions,
+.own-profile-utility { margin-top:8px; border:1px solid #c9c2b7; border-radius:7px; background:#eee9df; }
+.own-profile-voice { padding:9px; }
+.own-profile-voice>header { display:flex; align-items:center; justify-content:space-between; color:#69655e; font-size:8px; text-transform:uppercase; }
+.own-profile-voice>header>span { letter-spacing:2px; }
+.own-profile-voice>div { min-height:48px; margin:7px 0; display:flex; align-items:center; gap:9px; }
+.voice-activity-symbol { width:38px; height:38px; flex:none; display:grid; place-items:center; border-radius:6px; background:#d9d5cb; color:#607765; }
+.own-profile-voice>div>span:last-child { min-width:0; display:grid; gap:3px; }
+.own-profile-voice>div b,
+.own-profile-voice>div small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.own-profile-voice>div b { color:#383934; font-size:10px; }
+.own-profile-voice>div small { color:#777168; font-size:8px; }
+.own-profile-voice>button { width:100%; min-height:33px; border:1px solid #b8b1a6; border-radius:4px; background:#ded9cf; color:#41423d; font:700 9px var(--font-interface); }
+.own-profile-actions,
+.own-profile-utility { padding:5px; }
+.own-profile-actions>button,
+.own-profile-utility>button {
+  width:100%;
+  min-height:37px;
+  padding:0 8px;
+  display:grid;
+  grid-template-columns:18px minmax(0,1fr) auto;
+  gap:7px;
+  align-items:center;
+  border:0;
+  border-radius:4px;
+  background:transparent;
+  color:#555650;
+  font:600 10px var(--font-interface);
+  text-align:left;
+  box-shadow:none;
+}
+.own-profile-actions>button:hover,
+.own-profile-utility>button:hover { background:#dbd6cc; color:#30312c; }
+.own-profile-actions>button+button { border-top:1px solid #d4cec3; border-radius:0 0 4px 4px; }
+.own-profile-actions .presence-dot { justify-self:center; }
+.own-profile-actions .presence-menu-trigger>svg { color:#7b776f; }
+.own-profile-utility { margin-top:8px; }
+.presence-menu {
+  width:280px;
+  padding:6px;
+  position:absolute;
+  z-index:3;
+  left:calc(100% + 8px);
+  bottom:0;
+  border:1px solid #696960;
+  border-radius:8px;
+  background:#e9e4da;
+  box-shadow:0 16px 42px rgba(0,0,0,.38);
+}
+.presence-menu>button {
+  width:100%;
+  min-height:55px;
+  padding:7px 8px;
+  display:grid;
+  grid-template-columns:16px minmax(0,1fr) 16px;
+  gap:7px;
+  align-items:center;
+  border:0;
+  border-radius:5px;
+  background:transparent;
+  color:#34352f;
+  text-align:left;
+  box-shadow:none;
+}
+.presence-menu>button:hover,
+.presence-menu>button.active { background:#d7d2c8; }
+.presence-menu>button>span { min-width:0; display:grid; gap:3px; }
+.presence-menu>button b { font:700 10px var(--font-interface); }
+.presence-menu>button small { color:#747067; font:8px/1.35 var(--font-interface); white-space:normal; }
+.presence-menu>button>svg { color:#617766; }
+.community-shell[data-theme="dark"] .own-profile-popover { border-color:#3d3e39; background:#242520; }
+.community-shell[data-theme="dark"] .own-profile-banner { background-color:#090a08; }
+.community-shell[data-theme="dark"] .own-profile-identity .profile-avatar,
+.community-shell[data-theme="dark"] .own-profile-identity .presence-avatar>i { border-color:#242520; }
+.community-shell[data-theme="dark"] .own-profile-identity b { color:#f0ece3; }
+.community-shell[data-theme="dark"] .own-profile-identity small { color:#aaa79e; }
+.community-shell[data-theme="dark"] .own-profile-note { border-color:#41423d; background:#30312c; color:#c4c0b7; }
+.community-shell[data-theme="dark"] .own-profile-voice,
+.community-shell[data-theme="dark"] .own-profile-actions,
+.community-shell[data-theme="dark"] .own-profile-utility { border-color:#3d3e39; background:#2d2e29; }
+.community-shell[data-theme="dark"] .own-profile-voice>header,
+.community-shell[data-theme="dark"] .own-profile-voice>div small { color:#aaa79e; }
+.community-shell[data-theme="dark"] .voice-activity-symbol { background:#252621; color:#91aa96; }
+.community-shell[data-theme="dark"] .own-profile-voice>div b { color:#eeeae1; }
+.community-shell[data-theme="dark"] .own-profile-voice>button { border-color:#494b44; background:#393a35; color:#e7e3da; }
+.community-shell[data-theme="dark"] .own-profile-actions>button,
+.community-shell[data-theme="dark"] .own-profile-utility>button { color:#ccc8bf; }
+.community-shell[data-theme="dark"] .own-profile-actions>button:hover,
+.community-shell[data-theme="dark"] .own-profile-utility>button:hover { background:#393a35; color:#fff; }
+.community-shell[data-theme="dark"] .own-profile-actions>button+button { border-color:#3d3e39; }
+.community-shell[data-theme="dark"] .presence-menu { border-color:#3d3e39; background:#292a26; }
+.community-shell[data-theme="dark"] .presence-menu>button { color:#eeeae1; }
+.community-shell[data-theme="dark"] .presence-menu>button:hover,
+.community-shell[data-theme="dark"] .presence-menu>button.active { background:#383934; }
+.community-shell[data-theme="dark"] .presence-menu>button small { color:#aaa79e; }
+
+@media (max-width:560px) {
+  .presence-menu { width:100%; left:0; bottom:52px; }
+}
