@@ -14,7 +14,8 @@ import { STRONG_GATE_THRESHOLD_DB, usesNativeNoiseSuppression, usesRnnoise, type
 import type { User, VoiceMember } from "./workspace-client";
 
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
-type ChatMessage = { id: string; channelId?: string; conversationId?: string; userId: string; displayName: string; body: string; createdAt: string; mediaUrl?: string | null; mediaKind?: "image" | "gif" | "sticker" | null };
+type MessageReaction = { kind: "emoji" | "sticker"; value: string; count: number; reactedByMe: boolean };
+type ChatMessage = { id: string; channelId?: string; conversationId?: string; userId: string; displayName: string; body: string; createdAt: string; mediaUrl?: string | null; mediaKind?: "image" | "gif" | "sticker" | null; reactions?: MessageReaction[] | null };
 type UserSticker = { id: string; userId: string; name: string; url: string; createdAt: string };
 type GifResult = { id: string; url: string; previewUrl: string; description: string };
 type MentionCandidate = { id: string; displayName: string; username: string; avatarUrl?: string | null };
@@ -124,6 +125,7 @@ type RoomClientProps = {
   privateCallActive?: boolean;
   onStartPrivateCall?: () => void;
   onOpenPeople?: () => void;
+  onOpenProfile?(userId: string): void;
   onVoicePresenceUpsert(member: VoiceMember): void;
   onVoicePresenceRemove(userId: string): void;
   onLocalVoiceActivity(level: number, muted: boolean): void;
@@ -170,7 +172,7 @@ function safeTurnServers(value: unknown): RTCIceServer[] {
 }
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, serverName, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, privateCallActive = false, onStartPrivateCall, onOpenPeople, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable },
+  { user, serverName, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, privateCallActive = false, onStartPrivateCall, onOpenPeople, onOpenProfile, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -253,6 +255,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [messageSearch, setMessageSearch] = useState("");
   const [chatToolsOpen, setChatToolsOpen] = useState(false);
   const [chatMediaTab, setChatMediaTab] = useState<ChatMediaTab>("gifs");
+  const [reactionPicker, setReactionPicker] = useState<{ messageId: string; left: number; top: number } | null>(null);
+  const [reactionTab, setReactionTab] = useState<"emoji" | "sticker">("emoji");
   const [mediaSearch, setMediaSearch] = useState("");
   const [stickerComposerOpen, setStickerComposerOpen] = useState(false);
   const [gifQuery, setGifQuery] = useState("");
@@ -350,10 +354,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setMentionQuery(null);
     setMentionCandidates([]);
     closeMediaPicker();
+    closeReactionPicker();
   }, [channel.id, messageScope]);
 
   useEffect(() => {
-    if (!chatToolsOpen && mentionQuery === null) return;
+    if (!chatToolsOpen && mentionQuery === null && reactionPicker === null) return;
     const dismissFloatingPanels = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Element)) return;
@@ -362,10 +367,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         setMentionQuery(null);
         setMentionCandidates([]);
       }
+      if (reactionPicker && !target.closest(".message-reaction-picker, .message-reaction-add")) closeReactionPicker();
     };
     document.addEventListener("pointerdown", dismissFloatingPanels, true);
     return () => document.removeEventListener("pointerdown", dismissFloatingPanels, true);
-  }, [chatToolsOpen, mentionQuery]);
+  }, [chatToolsOpen, mentionQuery, reactionPicker]);
 
   useEffect(() => {
     onMediaStateChangeRef.current?.({ screen: screenSharing, camera: cameraSharing, movie: Boolean(syncSession) });
@@ -2079,6 +2085,34 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     else setChatToolsOpen(true);
   }
 
+  function closeReactionPicker() {
+    setReactionPicker(null);
+    setReactionTab("emoji");
+  }
+
+  function openReactionPicker(messageId: string, target: HTMLButtonElement) {
+    if (reactionPicker?.messageId === messageId) { closeReactionPicker(); return; }
+    const box = target.getBoundingClientRect();
+    const width = Math.min(316, window.innerWidth - 20);
+    const estimatedHeight = 250;
+    setReactionTab("emoji");
+    setReactionPicker({
+      messageId,
+      left: Math.max(10, Math.min(box.left, window.innerWidth - width - 10)),
+      top: Math.max(10, box.bottom + estimatedHeight > window.innerHeight ? box.top - estimatedHeight - 6 : box.bottom + 6),
+    });
+  }
+
+  async function toggleMessageReaction(messageId: string, kind: "emoji" | "sticker", value: string, closeAfter = false) {
+    try {
+      const result = await api<{ reactions: MessageReaction[] }>(`${messageEndpoint}/${messageId}/reactions`, { method: "POST", body: JSON.stringify({ kind, value }) });
+      setMessages((current) => current.map((item) => item.id === messageId ? { ...item, reactions: result.reactions } : item));
+      if (closeAfter) closeReactionPicker();
+    } catch (caught) {
+      setNotice(caught instanceof Error ? caught.message : "Não foi possível registrar a reação.");
+    }
+  }
+
   function insertMention(candidate: MentionCandidate) {
     setMessage((current) => current.replace(/(^|\s)@[a-z0-9._-]*$/i, `$1@${candidate.username} `));
     setMentionQuery(null);
@@ -2247,7 +2281,22 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         </section>
         <section className="chat-terminal primary-chat" hidden={broadcastActive && !chatOpenDuringBroadcast}>
           <div className="window-title"><span>{channel.kind === "text" ? "#" : "◖"} {channel.name}</span><span>{activeVoiceChannelId ? (micMuted ? "VOZ — MUDO" : `P2P — ${peerStatus.toUpperCase()} • ${voiceSuppressionLabel}`) : "CHAT"}</span></div>
-          <div className="chat-log" ref={chatLogRef}>{visibleMessages.length === 0 ? <div className="empty-chat">{messageSearch.trim() ? "Nenhuma mensagem encontrada nesta conversa." : <>Nenhuma mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}.<br />Comece a conversa desta sala.</>}</div> : visibleMessages.map((item, index) => <Fragment key={item.id}>{(index === 0 || messageDayKey(visibleMessages[index - 1].createdAt) !== messageDayKey(item.createdAt)) && <div className="chat-day-separator"><span>{formatMessageDay(item.createdAt)}</span></div>}<article className={`${item.userId === user.id ? "mine" : "theirs"}${messageMentionsUsername(item.body, user.username) ? " mentions-me" : ""}`}><header>{item.displayName} <time dateTime={item.createdAt} title={new Date(item.createdAt).toLocaleString("pt-BR")}>{new Date(item.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time></header>{item.body && <p>{renderMessageBody(item.body, user.username)}</p>}{item.mediaUrl && <a className={`chat-media ${item.mediaKind === "sticker" ? "sticker" : ""}`} href={displayedMediaUrl(item.mediaUrl)} target="_blank" rel="noreferrer"><img src={displayedMediaUrl(item.mediaUrl)} alt={item.mediaKind === "sticker" ? "Figurinha enviada" : "Imagem enviada no chat"} loading="lazy" /></a>}</article></Fragment>)}</div>
+          <div className="chat-log" ref={chatLogRef}>{visibleMessages.length === 0 ? <div className="empty-chat">{messageSearch.trim() ? "Nenhuma mensagem encontrada nesta conversa." : <>Nenhuma mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}.<br />Comece a conversa desta sala.</>}</div> : visibleMessages.map((item, index) => <Fragment key={item.id}>
+            {(index === 0 || messageDayKey(visibleMessages[index - 1].createdAt) !== messageDayKey(item.createdAt)) && <div className="chat-day-separator"><span>{formatMessageDay(item.createdAt)}</span></div>}
+            <article className={`${item.userId === user.id ? "mine" : "theirs"}${messageMentionsUsername(item.body, user.username) ? " mentions-me" : ""}`}>
+              <header>
+                <button type="button" className="chat-message-author" onClick={() => onOpenProfile?.(item.userId)} title={`Ver perfil de ${item.displayName}`}>{item.displayName}</button>
+                <span className="chat-message-meta"><time dateTime={item.createdAt} title={new Date(item.createdAt).toLocaleString("pt-BR")}>{new Date(item.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time><button type="button" className="message-reaction-add" onClick={(event) => openReactionPicker(item.id, event.currentTarget)} aria-label={`Reagir à mensagem de ${item.displayName}`} title="Adicionar reação"><FontAwesomeIcon icon={faFaceSmile} /></button></span>
+              </header>
+              {item.body && <p>{renderMessageBody(item.body, user.username)}</p>}
+              {item.mediaUrl && <a className={`chat-media ${item.mediaKind === "sticker" ? "sticker" : ""}`} href={displayedMediaUrl(item.mediaUrl)} target="_blank" rel="noreferrer"><img src={displayedMediaUrl(item.mediaUrl)} alt={item.mediaKind === "sticker" ? "Figurinha enviada" : "Imagem enviada no chat"} loading="lazy" /></a>}
+              {Boolean(item.reactions?.length) && <div className="message-reactions" aria-label="Reações à mensagem">{item.reactions?.map((reaction) => <button type="button" key={`${reaction.kind}-${reaction.value}`} className={reaction.reactedByMe ? "reacted" : ""} onClick={() => void toggleMessageReaction(item.id, reaction.kind, reaction.value)} title={reaction.reactedByMe ? "Remover sua reação" : "Adicionar esta reação"}>{reaction.kind === "sticker" ? <img src={displayedMediaUrl(reaction.value)} alt="Figurinha" /> : <span>{reaction.value}</span>}<b>{reaction.count}</b></button>)}</div>}
+            </article>
+          </Fragment>)}</div>
+          {reactionPicker && <aside className="message-reaction-picker" role="dialog" aria-label="Escolher reação" style={{ left: reactionPicker.left, top: reactionPicker.top }}>
+            <header><button type="button" className={reactionTab === "emoji" ? "active" : ""} onClick={() => setReactionTab("emoji")}>Emoji</button><button type="button" className={reactionTab === "sticker" ? "active" : ""} onClick={() => setReactionTab("sticker")}>Figurinhas</button><button type="button" className="reaction-picker-close" onClick={closeReactionPicker} aria-label="Fechar"><FontAwesomeIcon icon={faXmark} /></button></header>
+            {reactionTab === "emoji" ? <div className="reaction-emoji-grid">{CHAT_EMOJIS.map((emoji) => <button type="button" key={emoji} onClick={() => void toggleMessageReaction(reactionPicker.messageId, "emoji", emoji, true)} aria-label={`Reagir com ${emoji}`}>{emoji}</button>)}</div> : <div className="reaction-sticker-grid">{stickers.map((sticker) => <button type="button" key={sticker.id} onClick={() => void toggleMessageReaction(reactionPicker.messageId, "sticker", sticker.url, true)} title={sticker.name}><img src={displayedMediaUrl(sticker.url)} alt={sticker.name} /></button>)}{stickers.length === 0 && <p>Crie uma figurinha no botão de mídia para reagir com ela.</p>}</div>}
+          </aside>}
           <form className="retro-chat-form chat-composer" onSubmit={sendMessage}>
             <label className="composer-label" htmlFor="chat-input">Mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}</label>
             {chatToolsOpen && <div className="chat-tools media-picker" role="dialog" aria-label="Adicionar mídia à mensagem">
