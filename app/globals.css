@@ -2681,25 +2681,9 @@ button:active:not(:disabled) { transform: translateY(1px); }
   --epr-search-border-color:#8b9489;
   --epr-search-border-color-active:#6f9279;
   --epr-search-input-border-radius:5px;
-  --epr-category-navigation-button-size:34px;
   --epr-emoji-size:26px;
   --epr-emoji-padding:6px;
 }
-.complete-emoji-picker .epr-category-nav {
-  min-height:42px!important;
-  padding:3px 9px 5px!important;
-  gap:2px!important;
-}
-.complete-emoji-picker .epr-category-nav .epr-cat-btn {
-  width:var(--epr-category-navigation-button-size)!important;
-  height:var(--epr-category-navigation-button-size)!important;
-  flex:1 1 0!important;
-  display:grid!important;
-  place-items:center!important;
-  border-radius:5px!important;
-}
-.complete-emoji-picker .epr-category-nav .epr-cat-btn:hover,
-.complete-emoji-picker .epr-category-nav .epr-cat-btn.epr-active { background-color:var(--epr-hover-bg-color)!important; }
 .complete-emoji-picker .epr-body { min-height:0!important; }
 .complete-emoji-picker .epr-emoji-category-label {
   min-height:32px!important;
@@ -2731,7 +2715,12 @@ button:active:not(:disabled) { transform: translateY(1px); }
   background:#242520!important;
 }
 .community-shell[data-theme="dark"] .emoji-picker-loading { color:#aaa79e; }
-.chat-composer>.composer-row { grid-template-columns:42px 42px 42px minmax(80px,1fr) 42px; }
+.chat-composer>.composer-row { grid-template-columns:42px 42px 42px minmax(80px,1fr) minmax(88px,auto); }
+.chat-composer>.composer-row>.composer-send {
+  min-width:88px;
+  padding-inline:12px;
+  white-space:nowrap;
+}
 .chat-composer>.composer-row>.voice-record-button {
   width:42px;
   min-width:42px;
@@ -2793,8 +2782,9 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .community-shell[data-theme="dark"] .friends-list .add-friend-button { border-color:#55574f; background:transparent; }
 .community-shell[data-theme="dark"] .friends-list .add-friend-button:hover { background:#343630; }
 
-@media(max-width:600px) {
+@media(max-width:680px) {
   .chat-composer>.composer-row { grid-template-columns:38px 38px 38px minmax(70px,1fr) 40px; }
+  .chat-composer>.composer-row>.composer-send { min-width:40px; padding-inline:0; }
   .chat-composer>.composer-row>.voice-record-button { width:38px; min-width:38px; }
   .voice-recording>small { display:none; }
 }
