@@ -1712,3 +1712,65 @@ button:active:not(:disabled) { transform: translateY(1px); }
   color: #aaa89f;
   opacity: .62;
 }
+
+/* Compact modern player — keeps the Concord palette and behavior */
+.retro-player {
+  border-color: #30322c;
+  background: #050605;
+  box-shadow: inset 0 0 90px rgba(0,0,0,.78);
+}
+.player-controlbar {
+  left: 16px;
+  right: 16px;
+  bottom: 14px;
+  min-height: 48px;
+  padding: 6px 8px;
+  gap: 8px;
+  border: 1px solid rgba(226,224,214,.16);
+  border-radius: 8px;
+  background: linear-gradient(180deg,rgba(37,39,34,.86),rgba(18,19,17,.92));
+  box-shadow: 0 8px 28px rgba(0,0,0,.42);
+  backdrop-filter: blur(14px) saturate(.8);
+}
+.player-controlbar button {
+  width: 34px;
+  height: 34px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: #e8e5dc;
+  box-shadow: none;
+}
+.player-controlbar button:hover {
+  border-color: rgba(225,222,212,.18);
+  background: rgba(255,255,255,.1);
+  color: #fff;
+}
+.player-controlbar button.active { border-color: #9b625a; background: #6d3d37; color: #fff; }
+.player-controlbar button svg { width: 13px; height: 13px; }
+.player-controlbar input[type="range"] {
+  height: 18px;
+  accent-color: #91aa96;
+  cursor: pointer;
+}
+.player-controlbar input[type="range"]::-webkit-slider-runnable-track { height: 3px; border-radius: 3px; background: #777b70; }
+.player-controlbar input[type="range"]::-webkit-slider-thumb { margin-top: -5px; }
+.sync-conductor-controls time,
+.local-media-controls>span { color: #c8c7bf; font: 10px var(--font-code); }
+.player-watermark { right: 18px; bottom: 70px; width: 38px; opacity: .3; }
+.stream-statusbar {
+  min-height: 36px;
+  padding: 0 12px;
+  border-color: #34362f;
+  background: #1a1b18;
+  color: #aaa9a1;
+}
+.player-controlbar.auto-hide { transition: opacity .22s ease, transform .22s ease; }
+.player-controlbar.auto-hide.is-hidden { transform: translateY(12px); }
+.retro-player:fullscreen .player-controlbar { left: 22px; right: 22px; bottom: 18px; }
+.retro-player:fullscreen .player-watermark { bottom: 78px; }
+
+@media (max-width: 720px) {
+  .player-controlbar { left: 8px; right: 8px; bottom: 8px; }
+  .player-watermark { right: 12px; bottom: 78px; }
+}
