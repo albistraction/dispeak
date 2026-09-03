@@ -2,7 +2,7 @@
 
 import { FormEvent, Fragment, forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faImage, faMagnifyingGlass, faPaperclip, faPaperPlane, faPause, faPhone, faPlay, faStop, faUserPlus, faVideo, faVolumeHigh, faVolumeXmark, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faImage, faMagnifyingGlass, faPaperclip, faPaperPlane, faPause, faPhone, faPlay, faUserPlus, faVideo, faVolumeHigh, faVolumeXmark, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { API_URL, api } from "./api-client";
 import { displayedMediaUrl as resolveDisplayedMediaUrl } from "./media-url";
 import { SCREEN_TUNE_INTERVAL_MS, screenEncodingFor, type ScreenQualityProfile } from "./screen-quality";
@@ -1972,10 +1972,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     onLocalVoiceActivity(0, true);
   }
 
-  function openParamount() {
-    void openAndShare("https://www.paramountplus.com/br/");
-  }
-
   // Só http(s): `javascript:` e `data:` numa window.open seriam execução de
   // código na origem que abriu.
   function normalizeShareUrl(raw: string): string | null {
@@ -2209,16 +2205,28 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       </section>
 
       {vote && <div className="retro-modal"><section><div className="window-title"><span>Votação para pausar</span><button onClick={() => setVote(null)}>Fechar</button></div><div className="modal-body"><span className="pause-symbol">Ⅱ</span><h2>Pausar a transmissão?</h2><p>A maioria dos participantes da chamada precisa aprovar.</p><div className="vote-meter"><span style={{ width: `${Math.min(100, vote.yes / Math.max(1, vote.total) * 100)}%` }} /></div><small>Sim: {vote.yes} &nbsp;|&nbsp; Não: {vote.no} &nbsp;|&nbsp; Participantes: {vote.total}</small><div><button onClick={() => castVote("yes")} disabled={Boolean(vote.choice)}>Sim, pausar</button><button onClick={() => castVote("no")} disabled={Boolean(vote.choice)}>Não</button></div></div></section></div>}
-      {shareModal && <div className="retro-modal"><section className="share-dialog"><div className="window-title"><span>Transmitir para {channel.name}</span><button onClick={() => setShareModal(false)}>Fechar</button></div><div className="modal-body"><span className="old-camera">▶</span><h2>Navegar junto</h2><p>Digite um endereço: o Concord abre a página e chama o seletor do navegador. Você pode escolher tela inteira, janela ou guia.</p>
-        <form className="classic-dialog app-form" onSubmit={(event) => { event.preventDefault(); void openAndShare(shareUrl); }}>
-          <label htmlFor="share-url">Endereço para abrir e transmitir
-            <input id="share-url" name="url" type="text" inputMode="url" placeholder="youtube.com/watch?v=…" value={shareUrl} onChange={(event) => setShareUrl(event.target.value)} autoComplete="off" />
-          </label>
-          <button className="account-primary">Abrir e transmitir</button>
-        </form>
-        <div className="share-source"><button onClick={openParamount}>Paramount+</button><small>A senha permanece somente no site oficial.</small></div>
-        {lastUrl && <div className="share-source"><button onClick={() => void openAndShare(lastUrl)}>Abrir o último: {lastUrl.replace(/^https?:\/\//, "").slice(0, 38)}</button><small>Reabre o endereço da sessão anterior.</small></div>}
-        <div className="share-options"><label><span>Perfil</span><select value={shareProfile} onChange={(event) => changeShareProfile(event.target.value as ScreenQualityProfile)}><option value="clarity">Máxima nitidez — até 8 Mbps</option><option value="game">Jogo — fluidez até 4,5 Mbps</option></select></label><label><span>Formato</span><select defaultValue="1080-30"><option value="1080-30">Full HD — 30 fps</option></select></label><small className="profile-help">{shareProfile === "game" ? "Prioriza quadros estáveis e reduz a resolução antes de congelar quando a rede aperta." : "Mantém 1080p e mais detalhe; exige mais GPU e upload do transmissor."}</small><label className="audio-option"><input type="checkbox" checked={shareAudio} onChange={(event) => setShareAudio(event.target.checked)} /> Solicitar também o áudio da fonte</label><small className="profile-help">O Concord solicita ao navegador que remova as vozes da call da captura. Para garantia máxima em navegadores sem esse recurso, compartilhe somente a guia ou janela do filme/jogo.</small></div><button className="plain-button" onClick={() => void shareScreen()}>Escolher tela, janela ou guia</button></div></section></div>}
+      {shareModal && <div className="retro-modal"><section className="share-dialog screen-share-dialog"><div className="window-title"><span>Transmitir para {channel.name}</span><button type="button" onClick={() => setShareModal(false)}>Fechar</button></div><div className="modal-body share-modal-body">
+        <header className="share-modal-intro"><span className="share-modal-icon"><FontAwesomeIcon icon={faDisplay} /></span><div><h2>Escolha o que transmitir</h2><p>Compartilhe uma tela, janela ou guia com as pessoas desta sala.</p></div></header>
+        <section className="share-modal-section" aria-labelledby="share-quality-title">
+          <div className="share-modal-section-title"><div><b id="share-quality-title">Qualidade e áudio</b><small>Ajuste o perfil antes de abrir o seletor do navegador.</small></div></div>
+          <div className="share-options">
+            <label><span>Perfil de transmissão</span><select value={shareProfile} onChange={(event) => changeShareProfile(event.target.value as ScreenQualityProfile)}><option value="clarity">Máxima nitidez — até 8 Mbps</option><option value="game">Jogo — fluidez até 4,5 Mbps</option></select></label>
+            <label><span>Formato</span><select defaultValue="1080-30"><option value="1080-30">Full HD — 30 fps</option></select></label>
+            <small className="profile-help">{shareProfile === "game" ? "Prioriza quadros estáveis e reduz a resolução antes de congelar quando a rede aperta." : "Mantém 1080p e mais detalhe; exige mais GPU e upload do transmissor."}</small>
+            <label className="audio-option"><input type="checkbox" checked={shareAudio} onChange={(event) => setShareAudio(event.target.checked)} /><span><b>Compartilhar áudio da fonte</b><small>Recomendado para vídeos, música e jogos.</small></span></label>
+            <small className="profile-help">O Concord solicita ao navegador que remova as vozes da chamada. Para melhor isolamento, escolha somente a guia ou a janela do conteúdo.</small>
+          </div>
+        </section>
+        <section className="share-modal-section share-link-section" aria-labelledby="share-link-title">
+          <div className="share-modal-section-title"><div><b id="share-link-title">Abrir um endereço antes</b><small>Opcional — abre o site em outra guia e depois chama o seletor.</small></div></div>
+          <form className="share-url-form app-form" onSubmit={(event) => { event.preventDefault(); void openAndShare(shareUrl); }}>
+            <label htmlFor="share-url"><span>Endereço</span><input id="share-url" name="url" type="text" inputMode="url" placeholder="youtube.com/watch?v=…" value={shareUrl} onChange={(event) => setShareUrl(event.target.value)} autoComplete="off" /></label>
+            <button className="account-primary">Abrir e transmitir</button>
+          </form>
+          {lastUrl && <button type="button" className="share-last-url" onClick={() => void openAndShare(lastUrl)}><span>Abrir novamente</span><small>{lastUrl.replace(/^https?:\/\//, "").slice(0, 58)}</small></button>}
+        </section>
+        <footer className="share-modal-actions"><button type="button" className="share-cancel" onClick={() => setShareModal(false)}>Cancelar</button><button type="button" className="share-start" onClick={() => void shareScreen()}><FontAwesomeIcon icon={faDisplay} /> Escolher tela, janela ou guia</button></footer>
+      </div></section></div>}
       {syncModal && <div className="retro-modal"><section className="share-dialog"><div className="window-title"><span>{syncSession && !syncSession.conductor ? "Recarregar player sincronizado" : "Abrir player sincronizado"}</span><button onClick={() => setSyncModal(false)}>Fechar</button></div><div className="modal-body">
         <span className="old-camera">▶</span>
         <h2>{syncSession && !syncSession.conductor ? "Recarregar o mesmo link" : "Assistir pelo mesmo player"}</h2>

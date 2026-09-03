@@ -1509,3 +1509,153 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .community-shell[data-theme="dark"] .media-picker .sticker-picker-grid button:hover,
 .community-shell[data-theme="dark"] .media-picker .emoji-picker-grid button:hover { border-color: #62655b !important; background: #353730 !important; }
 .community-shell[data-theme="dark"] .gif-picker-error { border-color: #885049; background: #432925; color: #efb0aa; }
+
+/* Screen sharing dialog */
+.retro-modal>.screen-share-dialog {
+  width: min(680px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+}
+.share-modal-body {
+  max-height: calc(100dvh - 78px);
+  padding: 24px;
+  overflow-y: auto;
+  display: grid;
+  gap: 16px;
+  text-align: left;
+}
+.share-modal-intro {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.share-modal-icon {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1px solid #8a9b89;
+  border-radius: 5px;
+  background: #dde6dc;
+  color: #48634f;
+  font-size: 18px;
+}
+.share-modal-intro h2 { margin: 0 0 4px; font: 650 20px var(--font-display); color: #34352f; }
+.share-modal-intro p { margin: 0; color: #777168; font-size: 11px; line-height: 1.45; }
+.share-modal-section {
+  padding: 16px;
+  border: 1px solid #b6afa3;
+  border-radius: 5px;
+  background: #e8e3d9;
+}
+.share-modal-section-title { margin-bottom: 13px; }
+.share-modal-section-title>div { display: grid; gap: 3px; }
+.share-modal-section-title b { color: #3d3e38; font: 650 12px var(--font-display); }
+.share-modal-section-title small { color: #777269; font-size: 9px; line-height: 1.4; }
+.share-modal-body .share-options {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  grid-template-columns: minmax(0,1.5fr) minmax(150px,.8fr);
+}
+.share-modal-body .share-options label { min-width: 0; }
+.share-modal-body .share-options select { width: 100%; }
+.share-modal-body .share-options .profile-help {
+  margin: 0;
+  border: 0;
+  border-left: 2px solid #aaa296;
+  border-radius: 0;
+  background: rgba(255,253,248,.58);
+}
+.share-modal-body .share-options .audio-option {
+  min-height: 52px;
+  padding: 10px 11px;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  border: 1px solid #b7b0a4;
+  border-radius: 4px;
+  background: #f5f1e8;
+  cursor: pointer;
+}
+.share-modal-body .audio-option input { margin: 2px 0 0; flex: none; }
+.share-modal-body .audio-option>span { display: grid; gap: 2px; }
+.share-modal-body .audio-option b { color: #42433d; font-size: 10px; }
+.share-modal-body .audio-option small { color: #777269; font-size: 9px; font-weight: 400; line-height: 1.35; }
+.share-url-form {
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: end;
+  gap: 10px;
+  background: transparent;
+}
+.share-url-form label { min-width: 0; display: grid; gap: 5px; }
+.share-url-form input { width: 100%; }
+.share-url-form .account-primary { min-height: 38px; margin: 0; white-space: nowrap; }
+.share-last-url {
+  width: 100%;
+  margin-top: 9px;
+  padding: 9px 10px !important;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: 1px solid #b1aa9e !important;
+  border-radius: 4px !important;
+  background: #f4f0e7 !important;
+  color: #45463f !important;
+  box-shadow: none !important;
+  text-align: left;
+}
+.share-last-url span { flex: none; font-size: 9px; font-weight: 700; }
+.share-last-url small { min-width: 0; overflow: hidden; color: #7d786f; font: 9px var(--font-code); text-overflow: ellipsis; white-space: nowrap; }
+.share-modal-actions {
+  position: sticky;
+  bottom: -24px;
+  margin: 0 -24px -24px;
+  padding: 14px 24px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  border-top: 1px solid #b8b1a5;
+  background: #ded8cd;
+}
+.share-modal-actions button {
+  min-height: 38px;
+  margin: 0;
+  padding: 0 14px;
+  border-radius: 4px;
+  box-shadow: none;
+}
+.share-modal-actions .share-cancel { border-color: #999287; background: #eeeae1; color: #4b4c46; }
+.share-modal-actions .share-start { border-color: #46624d; background: #58765f; color: #fff; }
+.share-modal-actions .share-start svg { margin-right: 6px; }
+.share-modal-actions .share-start:hover { background: #46634f; }
+
+.community-shell[data-theme="dark"] .share-modal-icon { border-color: #58705d; background: #2d3b31; color: #b7ceb9; }
+.community-shell[data-theme="dark"] .share-modal-intro h2,
+.community-shell[data-theme="dark"] .share-modal-section-title b,
+.community-shell[data-theme="dark"] .share-modal-body .audio-option b { color: #ece8df; }
+.community-shell[data-theme="dark"] .share-modal-intro p,
+.community-shell[data-theme="dark"] .share-modal-section-title small,
+.community-shell[data-theme="dark"] .share-modal-body .audio-option small { color: #aaa79e; }
+.community-shell[data-theme="dark"] .share-modal-section { border-color: #4b4d45; background: #30312c; }
+.community-shell[data-theme="dark"] .share-modal-body .share-options .profile-help { border-color: #5b5e55; background: #242520; color: #aaa79e; }
+.community-shell[data-theme="dark"] .share-modal-body .share-options .audio-option { border-color: #55574f; background: #20211e; }
+.community-shell[data-theme="dark"] .share-last-url { border-color: #55574f !important; background: #20211e !important; color: #ddd9d0 !important; }
+.community-shell[data-theme="dark"] .share-last-url small { color: #98978f; }
+.community-shell[data-theme="dark"] .share-modal-actions { border-color: #454740; background: #20211e; }
+.community-shell[data-theme="dark"] .share-modal-actions .share-cancel { border-color: #55574f; background: #30312c; color: #dedad1; }
+
+@media (max-width: 600px) {
+  .retro-modal { padding: 10px; }
+  .retro-modal>.screen-share-dialog { width: 100%; max-height: calc(100dvh - 20px); }
+  .share-modal-body { max-height: calc(100dvh - 64px); padding: 16px; gap: 12px; }
+  .share-modal-body .share-options,
+  .share-url-form { grid-template-columns: 1fr; }
+  .share-url-form .account-primary { width: 100%; }
+  .share-modal-actions { bottom: -16px; margin: 0 -16px -16px; padding: 12px 16px; }
+  .share-modal-actions button { flex: 1; padding-inline: 9px; }
+}

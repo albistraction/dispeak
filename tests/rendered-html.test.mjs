@@ -21,7 +21,7 @@ test("renders the account gate", async () => {
   assert.match(response.headers.get("content-security-policy") ?? "", /wasm-unsafe-eval/);
 });
 
-test("keeps Paramount credentials outside the app and enables screen audio", async () => {
+test("keeps provider credentials outside the app and enables screen audio", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const account = await readFile(new URL("app/page.tsx", root), "utf8");
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
@@ -29,7 +29,8 @@ test("keeps Paramount credentials outside the app and enables screen audio", asy
   const communities = await readFile(new URL("backend/Database.Communities.cs", root), "utf8");
   const signaling = await readFile(new URL("backend/VoiceSignaling.cs", root), "utf8");
   const packageJson = await readFile(new URL("package.json", root), "utf8");
-  assert.match(room, /paramountplus\.com\/br/);
+  assert.doesNotMatch(room, /paramountplus\.com\/br/);
+  assert.match(room, /share-modal-body/);
   assert.match(room, /getDisplayMedia/);
   assert.match(room, /audio: shareAudio \? displayAudioConstraints\(supportedAudioConstraints\) : false/);
   assert.match(room, /frameRate: \{ ideal: 30, max: 30 \}/);
