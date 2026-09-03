@@ -736,3 +736,18 @@ test("oferece emojis completos, digitação efêmera, áudio compacto e perfis a
   assert.match(workspace, /theme-icon-toggle/);
   assert.match(workspace, /channel-server-title.*editable/);
 });
+
+test("isola o seletor de emojis dos controles globais e evita popover cortado", async () => {
+  const picker = await readFile(new URL("app/complete-emoji-picker.tsx", root), "utf8");
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+
+  assert.match(picker, /height = "100%"/);
+  assert.match(room, /const width = Math\.min\(360, window\.innerWidth - 20\)/);
+  assert.match(room, /const estimatedHeight = Math\.min\(390, window\.innerHeight - 20\)/);
+  assert.match(css, /\.message-reaction-picker \{[\s\S]*?height:min\(390px,calc\(100dvh - 20px\)\)/);
+  assert.match(css, /\.retro-chat-form button:not\(\.EmojiPickerReact button\)/);
+  assert.match(css, /\.retro-chat-form input:not\(\.EmojiPickerReact input\)/);
+  assert.match(css, /--epr-search-input-height:40px/);
+  assert.match(css, /\.complete-emoji-picker \.epr-category-nav \.epr-cat-btn[\s\S]*?background-color/);
+});

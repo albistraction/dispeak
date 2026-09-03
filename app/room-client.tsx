@@ -2147,8 +2147,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   function openReactionPicker(messageId: string, target: HTMLButtonElement) {
     if (reactionPicker?.messageId === messageId) { closeReactionPicker(); return; }
     const box = target.getBoundingClientRect();
-    const width = Math.min(316, window.innerWidth - 20);
-    const estimatedHeight = 250;
+    const width = Math.min(360, window.innerWidth - 20);
+    const estimatedHeight = Math.min(390, window.innerHeight - 20);
     setReactionTab("emoji");
     setReactionPicker({
       messageId,
@@ -2471,7 +2471,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           </Fragment>)}</div>
           {reactionPicker && <aside className="message-reaction-picker" role="dialog" aria-label="Escolher reação" style={{ left: reactionPicker.left, top: reactionPicker.top }}>
             <header><button type="button" className={reactionTab === "emoji" ? "active" : ""} onClick={() => setReactionTab("emoji")}>Emoji</button><button type="button" className={reactionTab === "sticker" ? "active" : ""} onClick={() => setReactionTab("sticker")}>Figurinhas</button><button type="button" className="reaction-picker-close" onClick={closeReactionPicker} aria-label="Fechar"><FontAwesomeIcon icon={faXmark} /></button></header>
-            {reactionTab === "emoji" ? <div className="complete-emoji-picker compact"><Suspense fallback={<div className="emoji-picker-loading">Carregando emojis…</div>}><CompleteEmojiPicker height={300} onSelect={(emoji) => void toggleMessageReaction(reactionPicker.messageId, "emoji", emoji.emoji, true)} /></Suspense></div> : <div className="reaction-sticker-grid">{stickers.map((sticker) => <button type="button" key={sticker.id} onClick={() => void toggleMessageReaction(reactionPicker.messageId, "sticker", sticker.url, true)} title={sticker.name}><img src={displayedMediaUrl(sticker.url)} alt={sticker.name} /></button>)}{stickers.length === 0 && <p>Crie uma figurinha no botão de mídia para reagir com ela.</p>}</div>}
+            {reactionTab === "emoji" ? <div className="complete-emoji-picker compact"><Suspense fallback={<div className="emoji-picker-loading">Carregando emojis…</div>}><CompleteEmojiPicker onSelect={(emoji) => void toggleMessageReaction(reactionPicker.messageId, "emoji", emoji.emoji, true)} /></Suspense></div> : <div className="reaction-sticker-grid">{stickers.map((sticker) => <button type="button" key={sticker.id} onClick={() => void toggleMessageReaction(reactionPicker.messageId, "sticker", sticker.url, true)} title={sticker.name}><img src={displayedMediaUrl(sticker.url)} alt={sticker.name} /></button>)}{stickers.length === 0 && <p>Crie uma figurinha no botão de mídia para reagir com ela.</p>}</div>}
           </aside>}
           <form className="retro-chat-form chat-composer" onSubmit={sendMessage}>
             <label className="composer-label" htmlFor="chat-input">Mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}</label>
@@ -2483,7 +2483,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 <button type="button" className="media-picker-close" onClick={closeMediaPicker} aria-label="Fechar seletor" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button>
               </nav>
               {chatMediaTab === "stickers" && <label className="media-picker-search"><FontAwesomeIcon icon={faMagnifyingGlass} /><span className="visually-hidden">Buscar</span><input value={mediaSearch} onChange={(event) => setMediaSearch(event.target.value)} placeholder="Buscar figurinha" /></label>}
-              {chatMediaTab === "emoji" && <div className="complete-emoji-picker" aria-label="Emojis"><Suspense fallback={<div className="emoji-picker-loading">Carregando emojis…</div>}><CompleteEmojiPicker height={350} onSelect={addEmoji} /></Suspense></div>}
+              {chatMediaTab === "emoji" && <div className="complete-emoji-picker" aria-label="Emojis"><Suspense fallback={<div className="emoji-picker-loading">Carregando emojis…</div>}><CompleteEmojiPicker onSelect={addEmoji} /></Suspense></div>}
               {chatMediaTab === "stickers" && <div className="sticker-picker-pane">
                 <header><b>Suas figurinhas</b><button type="button" onClick={() => setStickerComposerOpen((open) => !open)}>{stickerComposerOpen ? "Cancelar" : "+ Criar figurinha"}</button></header>
                 {stickerComposerOpen && <div className="sticker-create form-cluster">
