@@ -9,7 +9,7 @@ public sealed partial class AppDatabase
     {
         var users = new List<AppUser>();
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
-        await using var command = new NpgsqlCommand("SELECT id, display_name, email, role, status, created_at FROM users WHERE status='approved' ORDER BY display_name", connection);
+        await using var command = new NpgsqlCommand("SELECT id,display_name,email,role,status,created_at,avatar_url,banner_url,bio,accent_color FROM users WHERE status='approved' ORDER BY display_name", connection);
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct)) users.Add(ReadUser(reader));
         return users;
@@ -20,16 +20,18 @@ public sealed partial class AppDatabase
         var conversations = new List<DirectConversation>();
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
         await using var command = new NpgsqlCommand("""
-            SELECT c.id, other_user.id, other_user.display_name, c.created_at
+            SELECT c.id,other_user.id,other_user.display_name,c.created_at,other_user.avatar_url,other_user.bio,other_user.accent_color
             FROM direct_conversations c
             JOIN direct_participants mine ON mine.conversation_id=c.id AND mine.user_id=@user
             JOIN direct_participants other ON other.conversation_id=c.id AND other.user_id<>@user
             JOIN users other_user ON other_user.id=other.user_id AND other_user.status='approved'
+            WHERE EXISTS(SELECT 1 FROM friend_requests f WHERE f.status='accepted'
+              AND ((f.sender_id=@user AND f.receiver_id=other.user_id) OR (f.receiver_id=@user AND f.sender_id=other.user_id)))
             ORDER BY c.created_at
             """, connection);
         command.Parameters.AddWithValue("user", userId);
         await using var reader = await command.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct)) conversations.Add(new(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetFieldValue<DateTimeOffset>(3)));
+        while (await reader.ReadAsync(ct)) conversations.Add(new(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetFieldValue<DateTimeOffset>(3), reader.IsDBNull(4) ? null : reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetString(5), reader.GetString(6)));
         return conversations;
     }
 
@@ -38,6 +40,11 @@ public sealed partial class AppDatabase
         if (userId == otherUserId) return null;
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        await using (var friendship = new NpgsqlCommand("SELECT EXISTS(SELECT 1 FROM friend_requests WHERE status='accepted' AND ((sender_id=@user AND receiver_id=@other) OR (sender_id=@other AND receiver_id=@user)))", connection, transaction))
+        {
+            friendship.Parameters.AddWithValue("user", userId); friendship.Parameters.AddWithValue("other", otherUserId);
+            if (!((bool?)await friendship.ExecuteScalarAsync(ct) ?? false)) return null;
+        }
         Guid? conversationId = null;
         await using (var find = new NpgsqlCommand("""
             SELECT p.conversation_id FROM direct_participants p
@@ -60,18 +67,20 @@ public sealed partial class AppDatabase
             await create.ExecuteNonQueryAsync(ct);
         }
         await transaction.CommitAsync(ct);
-        await using var fetch = new NpgsqlCommand("SELECT id, display_name FROM users WHERE id=@other", connection);
+        await using var fetch = new NpgsqlCommand("SELECT id,display_name,avatar_url,bio,accent_color FROM users WHERE id=@other", connection);
         fetch.Parameters.AddWithValue("other", otherUserId);
         await using var reader = await fetch.ExecuteReaderAsync(ct);
-        return await reader.ReadAsync(ct) ? new(conversationId.Value, reader.GetGuid(0), reader.GetString(1), DateTimeOffset.UtcNow) : null;
+        return await reader.ReadAsync(ct) ? new(conversationId.Value, reader.GetGuid(0), reader.GetString(1), DateTimeOffset.UtcNow, reader.IsDBNull(2) ? null : reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetString(4)) : null;
     }
 
     public async Task<bool> CanAccessCallAsync(Guid roomId, Guid userId, CancellationToken ct)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
         await using var command = new NpgsqlCommand("""
-            SELECT EXISTS(SELECT 1 FROM community_channels WHERE id=@room AND kind='voice')
-                OR EXISTS(SELECT 1 FROM direct_participants WHERE conversation_id=@room AND user_id=@user)
+            SELECT EXISTS(SELECT 1 FROM community_channels c JOIN server_members sm ON sm.server_id=c.server_id WHERE c.id=@room AND c.kind='voice' AND sm.user_id=@user)
+                OR EXISTS(SELECT 1 FROM direct_participants mine JOIN direct_participants other ON other.conversation_id=mine.conversation_id AND other.user_id<>@user
+                  WHERE mine.conversation_id=@room AND mine.user_id=@user AND EXISTS(SELECT 1 FROM friend_requests f WHERE f.status='accepted'
+                    AND ((f.sender_id=@user AND f.receiver_id=other.user_id) OR (f.receiver_id=@user AND f.sender_id=other.user_id))))
             """, connection);
         command.Parameters.AddWithValue("room", roomId); command.Parameters.AddWithValue("user", userId);
         return (bool?)await command.ExecuteScalarAsync(ct) ?? false;
@@ -96,11 +105,11 @@ public sealed partial class AppDatabase
 
     public async Task<DirectMessage?> CreateDirectMessageAsync(Guid conversationId, Guid userId, string body, string? mediaUrl, string? mediaKind, CancellationToken ct)
     {
+        if (!await IsDirectParticipantAsync(conversationId, userId, ct)) return null;
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
         await using var command = new NpgsqlCommand("""
             INSERT INTO direct_messages(id,conversation_id,user_id,body,media_url,media_kind)
             SELECT @id,@conversation,@user,@body,@mediaUrl,@mediaKind
-            WHERE EXISTS(SELECT 1 FROM direct_participants WHERE conversation_id=@conversation AND user_id=@user)
             RETURNING id,conversation_id,user_id,(SELECT display_name FROM users WHERE id=@user),body,created_at,media_url,media_kind
             """, connection);
         command.Parameters.AddWithValue("id", Guid.NewGuid()); command.Parameters.AddWithValue("conversation", conversationId); command.Parameters.AddWithValue("user", userId);
@@ -114,7 +123,12 @@ public sealed partial class AppDatabase
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         Guid? calleeId;
-        await using (var participant = new NpgsqlCommand("SELECT user_id FROM direct_participants WHERE conversation_id=@conversation AND user_id<>@caller LIMIT 1", connection, transaction))
+        await using (var participant = new NpgsqlCommand("""
+            SELECT p.user_id FROM direct_participants p WHERE p.conversation_id=@conversation AND p.user_id<>@caller
+            AND EXISTS(SELECT 1 FROM direct_participants mine WHERE mine.conversation_id=@conversation AND mine.user_id=@caller)
+            AND EXISTS(SELECT 1 FROM friend_requests f WHERE f.status='accepted'
+              AND ((f.sender_id=@caller AND f.receiver_id=p.user_id) OR (f.receiver_id=@caller AND f.sender_id=p.user_id))) LIMIT 1
+            """, connection, transaction))
         {
             participant.Parameters.AddWithValue("conversation", conversationId);
             participant.Parameters.AddWithValue("caller", callerId);
@@ -205,7 +219,13 @@ public sealed partial class AppDatabase
     private async Task<bool> IsDirectParticipantAsync(Guid conversationId, Guid userId, CancellationToken ct)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
-        await using var command = new NpgsqlCommand("SELECT EXISTS(SELECT 1 FROM direct_participants WHERE conversation_id=@conversation AND user_id=@user)", connection);
+        await using var command = new NpgsqlCommand("""
+            SELECT EXISTS(SELECT 1 FROM direct_participants mine
+            JOIN direct_participants other ON other.conversation_id=mine.conversation_id AND other.user_id<>@user
+            WHERE mine.conversation_id=@conversation AND mine.user_id=@user
+              AND EXISTS(SELECT 1 FROM friend_requests f WHERE f.status='accepted'
+                AND ((f.sender_id=@user AND f.receiver_id=other.user_id) OR (f.receiver_id=@user AND f.sender_id=other.user_id))))
+            """, connection);
         command.Parameters.AddWithValue("conversation", conversationId); command.Parameters.AddWithValue("user", userId);
         return (bool?)await command.ExecuteScalarAsync(ct) ?? false;
     }

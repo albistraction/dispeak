@@ -32,6 +32,10 @@ public sealed partial class AppDatabase : IAsyncDisposable
                 approved_at timestamptz NULL
             )
             """,
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url varchar(2048) NULL",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS banner_url varchar(2048) NULL",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS bio varchar(280) NULL",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS accent_color varchar(7) NOT NULL DEFAULT '#68806e'",
             """
             CREATE TABLE IF NOT EXISTS sessions (
                 token_hash char(64) PRIMARY KEY,
@@ -59,6 +63,28 @@ public sealed partial class AppDatabase : IAsyncDisposable
                 id uuid PRIMARY KEY,
                 name varchar(60) NOT NULL,
                 owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                created_at timestamptz NOT NULL DEFAULT now()
+            )
+            """,
+            "ALTER TABLE community_servers ADD COLUMN IF NOT EXISTS description varchar(280) NULL",
+            "ALTER TABLE community_servers ADD COLUMN IF NOT EXISTS icon_url varchar(2048) NULL",
+            "ALTER TABLE community_servers ADD COLUMN IF NOT EXISTS banner_url varchar(2048) NULL",
+            "ALTER TABLE community_servers ADD COLUMN IF NOT EXISTS accent_color varchar(7) NOT NULL DEFAULT '#68806e'",
+            """
+            CREATE TABLE IF NOT EXISTS server_members (
+                server_id uuid NOT NULL REFERENCES community_servers(id) ON DELETE CASCADE,
+                user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                joined_at timestamptz NOT NULL DEFAULT now(),
+                PRIMARY KEY (server_id, user_id)
+            )
+            """,
+            "INSERT INTO server_members(server_id,user_id) SELECT id,owner_id FROM community_servers ON CONFLICT DO NOTHING",
+            """
+            CREATE TABLE IF NOT EXISTS server_invites (
+                token_hash char(64) PRIMARY KEY,
+                server_id uuid NOT NULL REFERENCES community_servers(id) ON DELETE CASCADE,
+                created_by uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                expires_at timestamptz NOT NULL,
                 created_at timestamptz NOT NULL DEFAULT now()
             )
             """,
@@ -93,12 +119,30 @@ public sealed partial class AppDatabase : IAsyncDisposable
             )
             """,
             """
+            CREATE TABLE IF NOT EXISTS friend_requests (
+                id uuid PRIMARY KEY,
+                sender_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                receiver_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                status varchar(20) NOT NULL CHECK (status IN ('pending','accepted','rejected')),
+                created_at timestamptz NOT NULL DEFAULT now(),
+                responded_at timestamptz NULL,
+                CHECK (sender_id <> receiver_id)
+            )
+            """,
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_friend_pair ON friend_requests(LEAST(sender_id::text,receiver_id::text),GREATEST(sender_id::text,receiver_id::text)) WHERE status IN ('pending','accepted')",
+            """
             CREATE TABLE IF NOT EXISTS direct_participants (
                 conversation_id uuid NOT NULL REFERENCES direct_conversations(id) ON DELETE CASCADE,
                 user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 joined_at timestamptz NOT NULL DEFAULT now(),
                 PRIMARY KEY (conversation_id, user_id)
             )
+            """,
+            """
+            INSERT INTO friend_requests(id,sender_id,receiver_id,status,created_at,responded_at)
+            SELECT gen_random_uuid(), MIN(p.user_id::text)::uuid, MAX(p.user_id::text)::uuid, 'accepted', MIN(p.joined_at), MIN(p.joined_at)
+            FROM direct_participants p GROUP BY p.conversation_id HAVING count(*)=2
+            ON CONFLICT DO NOTHING
             """,
             """
             CREATE TABLE IF NOT EXISTS direct_messages (
@@ -146,6 +190,9 @@ public sealed partial class AppDatabase : IAsyncDisposable
             """,
             "ALTER TABLE voice_presence ADD COLUMN IF NOT EXISTS output_muted boolean NOT NULL DEFAULT false",
             "CREATE INDEX IF NOT EXISTS idx_channels_server ON community_channels(server_id, created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_server_members_user ON server_members(user_id, joined_at)",
+            "CREATE INDEX IF NOT EXISTS idx_server_invites_server ON server_invites(server_id, expires_at)",
+            "CREATE INDEX IF NOT EXISTS idx_friend_requests_receiver ON friend_requests(receiver_id, status, created_at)",
             "CREATE INDEX IF NOT EXISTS idx_messages_channel ON channel_messages(channel_id, created_at DESC)",
             "CREATE INDEX IF NOT EXISTS idx_direct_participant_user ON direct_participants(user_id, joined_at)",
             "CREATE INDEX IF NOT EXISTS idx_direct_messages_conversation ON direct_messages(conversation_id, created_at DESC)",
@@ -224,7 +271,7 @@ public sealed partial class AppDatabase : IAsyncDisposable
     {
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
         await using var command = new NpgsqlCommand("""
-            SELECT id, display_name, email, role, status, created_at,
+            SELECT id, display_name, email, role, status, created_at, avatar_url, banner_url, bio, accent_color,
             password_hash, password_salt, password_iterations FROM users WHERE email = @email
             """, connection);
         command.Parameters.AddWithValue("email", email);
@@ -250,7 +297,7 @@ public sealed partial class AppDatabase : IAsyncDisposable
     {
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
         await using var command = new NpgsqlCommand("""
-            SELECT u.id, u.display_name, u.email, u.role, u.status, u.created_at
+            SELECT u.id, u.display_name, u.email, u.role, u.status, u.created_at, u.avatar_url, u.banner_url, u.bio, u.accent_color
             FROM sessions s JOIN users u ON u.id = s.user_id
             WHERE s.token_hash = @hash AND s.expires_at > now() AND u.status = 'approved'
             """, connection);
@@ -278,7 +325,7 @@ public sealed partial class AppDatabase : IAsyncDisposable
     {
         var users = new List<AppUser>();
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
-        await using var command = new NpgsqlCommand("SELECT id, display_name, email, role, status, created_at FROM users WHERE status = 'pending' ORDER BY created_at", connection);
+        await using var command = new NpgsqlCommand("SELECT id, display_name, email, role, status, created_at, avatar_url, banner_url, bio, accent_color FROM users WHERE status = 'pending' ORDER BY created_at", connection);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken)) users.Add(ReadUser(reader));
         return users;
@@ -313,17 +360,18 @@ public sealed partial class AppDatabase : IAsyncDisposable
             await approve.ExecuteNonQueryAsync(cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
-        await using var fetch = new NpgsqlCommand("SELECT id, display_name, email, role, status, created_at FROM users WHERE id = @id", connection);
+        await using var fetch = new NpgsqlCommand("SELECT id, display_name, email, role, status, created_at, avatar_url, banner_url, bio, accent_color FROM users WHERE id = @id", connection);
         fetch.Parameters.AddWithValue("id", userId.Value);
         await using var reader = await fetch.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken) ? ReadUser(reader) : null;
     }
 
     private static AppUser ReadUser(NpgsqlDataReader reader) => new(
-        reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetFieldValue<DateTimeOffset>(5));
+        reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetFieldValue<DateTimeOffset>(5),
+        reader.IsDBNull(6) ? null : reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetString(7), reader.IsDBNull(8) ? null : reader.GetString(8), reader.GetString(9));
 
     private static StoredUser ReadStoredUser(NpgsqlDataReader reader) => new(
-        ReadUser(reader), (byte[])reader[6], (byte[])reader[7], reader.GetInt32(8));
+        ReadUser(reader), (byte[])reader[10], (byte[])reader[11], reader.GetInt32(12));
 
     private static string ToConnectionString(string raw)
     {

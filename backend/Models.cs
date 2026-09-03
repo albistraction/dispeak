@@ -10,7 +10,11 @@ public sealed record AppUser(
     string Email,
     string Role,
     string Status,
-    DateTimeOffset CreatedAt
+    DateTimeOffset CreatedAt,
+    string? AvatarUrl = null,
+    string? BannerUrl = null,
+    string? Bio = null,
+    string AccentColor = "#68806e"
 );
 
 public sealed record StoredUser(
@@ -22,18 +26,25 @@ public sealed record StoredUser(
 
 public sealed record RegistrationResult(AppUser User, string? ApprovalToken, bool Created);
 
+public sealed record UpdateProfileRequest(string DisplayName, string? Bio, string? AvatarUrl, string? BannerUrl, string? AccentColor);
 public sealed record CreateServerRequest(string Name);
+public sealed record UpdateServerProfileRequest(string Name, string? Description, string? IconUrl, string? BannerUrl, string? AccentColor);
 public sealed record CreateChannelRequest(string Name, string Kind);
 public sealed record PostMessageRequest(string Body, string? MediaUrl = null, string? MediaKind = null);
 public sealed record CommunityChannel(Guid Id, Guid ServerId, string Name, string Kind, Guid CreatedBy, DateTimeOffset CreatedAt);
-public sealed record CommunityServer(Guid Id, string Name, Guid OwnerId, DateTimeOffset CreatedAt, IReadOnlyList<CommunityChannel> Channels);
+public sealed record CommunityServer(Guid Id, string Name, Guid OwnerId, DateTimeOffset CreatedAt, IReadOnlyList<CommunityChannel> Channels, string? Description = null, string? IconUrl = null, string? BannerUrl = null, string AccentColor = "#68806e");
 public sealed record ChannelMessage(Guid Id, Guid ChannelId, Guid UserId, string DisplayName, string Body, DateTimeOffset CreatedAt, string? MediaUrl = null, string? MediaKind = null);
 public sealed record CreateDirectConversationRequest(Guid UserId);
-public sealed record DirectConversation(Guid Id, Guid OtherUserId, string OtherDisplayName, DateTimeOffset CreatedAt);
+public sealed record DirectConversation(Guid Id, Guid OtherUserId, string OtherDisplayName, DateTimeOffset CreatedAt, string? OtherAvatarUrl = null, string? OtherBio = null, string AccentColor = "#68806e");
+public sealed record CreateFriendRequest(Guid UserId);
+public sealed record FriendSummary(Guid Id, string DisplayName, string? AvatarUrl, string? Bio, string AccentColor);
+public sealed record FriendRequestSummary(Guid Id, Guid UserId, string DisplayName, string? AvatarUrl, DateTimeOffset CreatedAt);
+public sealed record FriendOverview(IReadOnlyList<FriendSummary> Friends, IReadOnlyList<FriendRequestSummary> Incoming, IReadOnlyList<FriendRequestSummary> Outgoing, IReadOnlyList<FriendSummary> Suggestions);
+public sealed record ServerInvite(string Token, Guid ServerId, DateTimeOffset ExpiresAt);
 public sealed record PrivateCall(Guid Id, Guid ConversationId, Guid CallerId, string CallerDisplayName, Guid CalleeId, string CalleeDisplayName, string Status, DateTimeOffset CreatedAt, DateTimeOffset? AnsweredAt, DateTimeOffset? EndedAt);
 public sealed record DirectMessage(Guid Id, Guid ConversationId, Guid UserId, string DisplayName, string Body, DateTimeOffset CreatedAt, string? MediaUrl, string? MediaKind);
 public sealed record CreateStickerRequest(string Name, string Url);
 public sealed record ImportMediaRequest(string? Url);
 public sealed record UserSticker(Guid Id, Guid UserId, string Name, string Url, DateTimeOffset CreatedAt);
 public sealed record VoicePresenceRequest(int Level, bool Muted, bool OutputMuted);
-public sealed record VoicePresence(Guid ChannelId, Guid UserId, string DisplayName, int Level, bool Muted, bool OutputMuted, DateTimeOffset JoinedAt, DateTimeOffset LastSeen);
+public sealed record VoicePresence(Guid ChannelId, Guid UserId, string DisplayName, int Level, bool Muted, bool OutputMuted, DateTimeOffset JoinedAt, DateTimeOffset LastSeen, string? AvatarUrl = null, string AccentColor = "#68806e");
