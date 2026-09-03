@@ -2317,6 +2317,22 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .channel-list footer.voice-dock .own-profile-popover .profile-avatar {
   display:grid;
 }
+.channel-list footer.voice-dock .own-profile-popover .own-profile-identity>.presence-avatar,
+.channel-list footer.voice-dock .own-profile-popover .own-profile-identity>.presence-avatar>.profile-avatar {
+  width:68px;
+  min-width:68px;
+  height:68px;
+  min-height:68px;
+  aspect-ratio:1;
+  flex:0 0 68px;
+  border-radius:50%;
+}
+.channel-list footer.voice-dock .own-profile-popover .own-profile-identity>.presence-avatar>.profile-avatar>img {
+  width:100%;
+  height:100%;
+  object-fit:cover;
+  border-radius:50%;
+}
 .channel-list footer.voice-dock .own-profile-popover .own-profile-identity {
   padding:0 2px 12px;
   display:grid;

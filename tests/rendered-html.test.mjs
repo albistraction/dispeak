@@ -655,3 +655,12 @@ test("fecha sobreposições fora do conteúdo e reinicia a busca de mídia", asy
   assert.match(workspace, /\.own-profile-popover, \.own-profile-trigger/);
   assert.match(css, /\.private-workspace\.has-private-call \.chat-composer>\.media-picker[\s\S]*?position:fixed/);
 });
+
+test("preserva a foto do perfil pessoal perfeitamente circular", async () => {
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+
+  assert.match(css, /\.own-profile-identity>\.presence-avatar>\.profile-avatar[\s\S]*?width:68px/);
+  assert.match(css, /\.own-profile-identity>\.presence-avatar>\.profile-avatar[\s\S]*?height:68px/);
+  assert.match(css, /\.own-profile-identity>\.presence-avatar>\.profile-avatar[\s\S]*?aspect-ratio:1/);
+  assert.match(css, /\.own-profile-identity>\.presence-avatar>\.profile-avatar>img[\s\S]*?object-fit:cover/);
+});
