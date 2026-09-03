@@ -31,7 +31,7 @@ function AdminPanel() {
       {message && <p>{message}</p>}
       {users.length === 0 ? <p>Nenhum cadastro aguardando aprovação.</p> : users.map((user) => (
         <div className="approval-row" key={user.id}>
-          <span><b>{user.displayName}</b><small>{user.email}</small></span>
+          <span><b>{user.displayName}</b><small>@{user.username} · {user.email}</small></span>
           <button onClick={() => approve(user.id)}>Aprovar conta</button>
         </div>
       ))}
@@ -88,7 +88,7 @@ export default function Page() {
             <h1>{registering ? "Pedir uma conta" : "Entrada de membros"}</h1>
             <p>{registering ? "A primeira conta criada vira administradora. As próximas só entram após aprovação." : "Área reservada para o dono da sala e seus amigos aprovados."}</p>
             <form className="account-form app-form" onSubmit={submit}>
-              {registering && <label>Nome único no Concord<input name="displayName" minLength={2} maxLength={80} autoComplete="username" required /></label>}
+              {registering && <><label>Nome de exibição<input name="displayName" minLength={2} maxLength={80} autoComplete="name" required /></label><label>Nome de usuário <small>Seu @nome permanente</small><span className="username-field"><b>@</b><input name="username" minLength={3} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,31}" autoComplete="username" required /></span></label></>}
               <label>E-mail<input name="email" type="email" autoComplete="email" required /></label>
               <label>Senha<input name="password" type="password" minLength={12} maxLength={128} autoComplete={registering ? "new-password" : "current-password"} required /></label>
               {error && <p className="form-error">{error}</p>}

@@ -8,7 +8,7 @@ public sealed partial class AppDatabase
     public async Task<AppUser?> GetProfileAsync(Guid userId, CancellationToken ct)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
-        await using var command = new NpgsqlCommand("SELECT id,display_name,email,role,status,created_at,avatar_url,banner_url,bio,accent_color FROM users WHERE id=@user AND status='approved'", connection);
+        await using var command = new NpgsqlCommand("SELECT id,display_name,email,role,status,created_at,avatar_url,banner_url,bio,accent_color,username,presence_status FROM users WHERE id=@user AND status='approved'", connection);
         command.Parameters.AddWithValue("user", userId);
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? ReadUser(reader) : null;
@@ -20,7 +20,7 @@ public sealed partial class AppDatabase
         await using var command = new NpgsqlCommand("""
             UPDATE users SET display_name=@name,bio=@bio,avatar_url=@avatar,banner_url=@banner,accent_color=@accent
             WHERE id=@user AND status='approved'
-            RETURNING id,display_name,email,role,status,created_at,avatar_url,banner_url,bio,accent_color
+            RETURNING id,display_name,email,role,status,created_at,avatar_url,banner_url,bio,accent_color,username,presence_status
             """, connection);
         command.Parameters.AddWithValue("user", userId); command.Parameters.AddWithValue("name", displayName);
         command.Parameters.AddWithValue("bio", (object?)bio ?? DBNull.Value); command.Parameters.AddWithValue("avatar", (object?)avatarUrl ?? DBNull.Value);
@@ -37,7 +37,7 @@ public sealed partial class AppDatabase
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
 
         await using (var command = new NpgsqlCommand("""
-            SELECT u.id,u.display_name,u.avatar_url,u.bio,u.accent_color
+            SELECT u.id,u.display_name,u.username,u.avatar_url,u.bio,u.accent_color,u.presence_status
             FROM friend_requests f JOIN users u ON u.id=CASE WHEN f.sender_id=@user THEN f.receiver_id ELSE f.sender_id END
             WHERE f.status='accepted' AND (f.sender_id=@user OR f.receiver_id=@user) ORDER BY u.display_name
             """, connection))
@@ -47,7 +47,7 @@ public sealed partial class AppDatabase
             while (await reader.ReadAsync(ct)) friends.Add(ReadFriend(reader));
         }
         await using (var command = new NpgsqlCommand("""
-            SELECT f.id,u.id,u.display_name,u.avatar_url,f.created_at,f.sender_id=@user
+            SELECT f.id,u.id,u.display_name,u.username,u.avatar_url,f.created_at,f.sender_id=@user
             FROM friend_requests f JOIN users u ON u.id=CASE WHEN f.sender_id=@user THEN f.receiver_id ELSE f.sender_id END
             WHERE f.status='pending' AND (f.sender_id=@user OR f.receiver_id=@user) ORDER BY f.created_at DESC
             """, connection))
@@ -56,27 +56,26 @@ public sealed partial class AppDatabase
             await using var reader = await command.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
             {
-                var item = new FriendRequestSummary(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetFieldValue<DateTimeOffset>(4));
-                (reader.GetBoolean(5) ? outgoing : incoming).Add(item);
+                var item = new FriendRequestSummary(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetString(4), reader.GetFieldValue<DateTimeOffset>(5));
+                (reader.GetBoolean(6) ? outgoing : incoming).Add(item);
             }
         }
         return new(friends, incoming, outgoing);
     }
 
-    public async Task<bool> IsDisplayNameAvailableAsync(string displayName, Guid? exceptUserId, CancellationToken ct)
+    public async Task<bool> IsUsernameAvailableAsync(string username, CancellationToken ct)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
-        await using var command = new NpgsqlCommand("SELECT NOT EXISTS(SELECT 1 FROM users WHERE lower(display_name)=lower(@name) AND (@except IS NULL OR id<>@except))", connection);
-        command.Parameters.AddWithValue("name", displayName);
-        command.Parameters.Add("except", NpgsqlTypes.NpgsqlDbType.Uuid).Value = (object?)exceptUserId ?? DBNull.Value;
+        await using var command = new NpgsqlCommand("SELECT NOT EXISTS(SELECT 1 FROM users WHERE lower(username)=lower(@username))", connection);
+        command.Parameters.AddWithValue("username", username);
         return (bool?)await command.ExecuteScalarAsync(ct) ?? false;
     }
 
-    public async Task<UserSearchResult?> SearchUserByDisplayNameAsync(Guid viewerId, string displayName, CancellationToken ct)
+    public async Task<UserSearchResult?> SearchUserByUsernameAsync(Guid viewerId, string username, CancellationToken ct)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
         await using var command = new NpgsqlCommand("""
-            SELECT u.id,u.display_name,u.avatar_url,u.bio,u.accent_color,
+            SELECT u.id,u.display_name,u.username,u.avatar_url,u.bio,u.accent_color,u.presence_status,
               CASE
                 WHEN f.status='accepted' THEN 'friend'
                 WHEN f.status='pending' AND f.sender_id=@viewer THEN 'outgoing'
@@ -89,15 +88,28 @@ public sealed partial class AppDatabase
               WHERE (sender_id=@viewer AND receiver_id=u.id) OR (receiver_id=@viewer AND sender_id=u.id)
               ORDER BY CASE status WHEN 'accepted' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, created_at DESC LIMIT 1
             ) f ON true
-            WHERE u.status='approved' AND u.id<>@viewer AND lower(u.display_name)=lower(@name)
+            WHERE u.status='approved' AND u.id<>@viewer AND lower(u.username)=lower(@username)
             LIMIT 1
             """, connection);
         command.Parameters.AddWithValue("viewer", viewerId);
-        command.Parameters.AddWithValue("name", displayName);
+        command.Parameters.AddWithValue("username", username);
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct)
-            ? new(reader.GetGuid(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetString(4), reader.GetString(5))
+            ? new(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetString(4), reader.GetString(5), reader.GetString(6), reader.GetString(7))
             : null;
+    }
+
+    public async Task<AppUser?> UpdatePresenceStatusAsync(Guid userId, string status, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("""
+            UPDATE users SET presence_status=@status WHERE id=@user AND status='approved'
+            RETURNING id,display_name,email,role,status,created_at,avatar_url,banner_url,bio,accent_color,username,presence_status
+            """, connection);
+        command.Parameters.AddWithValue("user", userId);
+        command.Parameters.AddWithValue("status", status);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? ReadUser(reader) : null;
     }
 
     public async Task<bool> SendFriendRequestAsync(Guid senderId, Guid receiverId, CancellationToken ct)
@@ -180,5 +192,5 @@ public sealed partial class AppDatabase
         return await reader.ReadAsync(ct) ? new(reader.GetGuid(0), reader.GetString(1), reader.GetGuid(2), reader.GetFieldValue<DateTimeOffset>(3), [], reader.IsDBNull(4) ? null : reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetString(5), reader.IsDBNull(6) ? null : reader.GetString(6), reader.GetString(7)) : null;
     }
 
-    private static FriendSummary ReadFriend(NpgsqlDataReader reader) => new(reader.GetGuid(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetString(4));
+    private static FriendSummary ReadFriend(NpgsqlDataReader reader) => new(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetString(4), reader.GetString(5), reader.GetString(6));
 }

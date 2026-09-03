@@ -1,6 +1,6 @@
 namespace Circulo.Api;
 
-public sealed record RegisterRequest(string DisplayName, string Email, string Password);
+public sealed record RegisterRequest(string DisplayName, string Username, string Email, string Password);
 public sealed record LoginRequest(string Email, string Password);
 public sealed record ApproveRequest(Guid UserId);
 
@@ -14,7 +14,9 @@ public sealed record AppUser(
     string? AvatarUrl = null,
     string? BannerUrl = null,
     string? Bio = null,
-    string AccentColor = "#68806e"
+    string AccentColor = "#68806e",
+    string Username = "",
+    string PresenceStatus = "online"
 );
 
 public sealed record StoredUser(
@@ -27,6 +29,7 @@ public sealed record StoredUser(
 public sealed record RegistrationResult(AppUser User, string? ApprovalToken, bool Created);
 
 public sealed record UpdateProfileRequest(string DisplayName, string? Bio, string? AvatarUrl, string? BannerUrl, string? AccentColor);
+public sealed record UpdatePresenceStatusRequest(string Status);
 public sealed record CreateServerRequest(string Name);
 public sealed record UpdateServerProfileRequest(string Name, string? Description, string? IconUrl, string? BannerUrl, string? AccentColor);
 public sealed record CreateChannelRequest(string Name, string Kind);
@@ -37,10 +40,10 @@ public sealed record ChannelMessage(Guid Id, Guid ChannelId, Guid UserId, string
 public sealed record CreateDirectConversationRequest(Guid UserId);
 public sealed record DirectConversation(Guid Id, Guid OtherUserId, string OtherDisplayName, DateTimeOffset CreatedAt, string? OtherAvatarUrl = null, string? OtherBio = null, string AccentColor = "#68806e");
 public sealed record CreateFriendRequest(Guid UserId);
-public sealed record FriendSummary(Guid Id, string DisplayName, string? AvatarUrl, string? Bio, string AccentColor);
-public sealed record FriendRequestSummary(Guid Id, Guid UserId, string DisplayName, string? AvatarUrl, DateTimeOffset CreatedAt);
+public sealed record FriendSummary(Guid Id, string DisplayName, string Username, string? AvatarUrl, string? Bio, string AccentColor, string PresenceStatus);
+public sealed record FriendRequestSummary(Guid Id, Guid UserId, string DisplayName, string Username, string? AvatarUrl, DateTimeOffset CreatedAt);
 public sealed record FriendOverview(IReadOnlyList<FriendSummary> Friends, IReadOnlyList<FriendRequestSummary> Incoming, IReadOnlyList<FriendRequestSummary> Outgoing);
-public sealed record UserSearchResult(Guid Id, string DisplayName, string? AvatarUrl, string? Bio, string AccentColor, string Relationship);
+public sealed record UserSearchResult(Guid Id, string DisplayName, string Username, string? AvatarUrl, string? Bio, string AccentColor, string PresenceStatus, string Relationship);
 public sealed record ServerInvite(string Token, Guid ServerId, DateTimeOffset ExpiresAt);
 public sealed record PrivateCall(Guid Id, Guid ConversationId, Guid CallerId, string CallerDisplayName, Guid CalleeId, string CalleeDisplayName, string Status, DateTimeOffset CreatedAt, DateTimeOffset? AnsweredAt, DateTimeOffset? EndedAt);
 public sealed record DirectMessage(Guid Id, Guid ConversationId, Guid UserId, string DisplayName, string Body, DateTimeOffset CreatedAt, string? MediaUrl, string? MediaKind);

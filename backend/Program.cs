@@ -181,16 +181,18 @@ app.MapGet("/ws/calls/{roomId:guid}", async (Guid roomId, VoiceSignalingRegistry
 app.MapPost("/api/auth/register", async (RegisterRequest input, AppDatabase db, EmailSender emailSender, HttpContext context, CancellationToken ct) =>
 {
     var name = input.DisplayName?.Trim() ?? "";
+    var username = input.Username?.Trim().TrimStart('@').ToLowerInvariant() ?? "";
     var address = input.Email?.Trim().ToLowerInvariant() ?? "";
     if (name.Length is < 2 or > 80) return Results.BadRequest(new { message = "Nome inválido." });
+    if (!ValidUsername(username)) return Results.BadRequest(new { message = "O nome de usuário deve ter de 3 a 32 caracteres e usar apenas letras, números, ponto, hífen ou sublinhado." });
     if (!new EmailAddressAttribute().IsValid(address)) return Results.BadRequest(new { message = "E-mail inválido." });
     if (input.Password is null || input.Password.Length < 12 || input.Password.Length > 128) return Results.BadRequest(new { message = "A senha deve ter entre 12 e 128 caracteres." });
 
-    if (!await db.IsDisplayNameAvailableAsync(name, null, ct)) return Results.Conflict(new { message = "Este nome de usuário já está em uso." });
+    if (!await db.IsUsernameAvailableAsync(username, ct)) return Results.Conflict(new { message = "Este @nome já está em uso." });
     RegistrationResult result;
-    try { result = await db.RegisterAsync(new RegisterRequest(name, address, input.Password), ct); }
-    catch (Npgsql.PostgresException error) when (error.SqlState == Npgsql.PostgresErrorCodes.UniqueViolation && error.ConstraintName == "idx_users_display_name_unique")
-    { return Results.Conflict(new { message = "Este nome de usuário já está em uso." }); }
+    try { result = await db.RegisterAsync(new RegisterRequest(name, username, address, input.Password), ct); }
+    catch (Npgsql.PostgresException error) when (error.SqlState == Npgsql.PostgresErrorCodes.UniqueViolation && error.ConstraintName == "idx_users_username_unique")
+    { return Results.Conflict(new { message = "Este @nome já está em uso." }); }
     if (!result.Created) return Results.Conflict(new { message = "Este e-mail já possui uma conta." });
 
     if (result.User.Role == "admin")
@@ -284,11 +286,18 @@ app.MapPatch("/api/profile", async (UpdateProfileRequest input, AppDatabase db, 
     var accent = ValidAccent(input.AccentColor) ? input.AccentColor!.ToLowerInvariant() : "#68806e";
     if (name.Length is < 2 or > 80 || (bio?.Length ?? 0) > 280 || !ValidOptionalMediaUrl(avatar) || !ValidOptionalMediaUrl(banner))
         return Results.BadRequest(new { message = "Os dados do perfil são inválidos." });
-    if (!await db.IsDisplayNameAvailableAsync(name, user.Id, ct)) return Results.Conflict(new { message = "Este nome de usuário já está em uso." });
-    AppUser? updated;
-    try { updated = await db.UpdateProfileAsync(user.Id, name, bio, avatar, banner, accent, ct); }
-    catch (Npgsql.PostgresException error) when (error.SqlState == Npgsql.PostgresErrorCodes.UniqueViolation && error.ConstraintName == "idx_users_display_name_unique")
-    { return Results.Conflict(new { message = "Este nome de usuário já está em uso." }); }
+    var updated = await db.UpdateProfileAsync(user.Id, name, bio, avatar, banner, accent, ct);
+    return updated is null ? Results.NotFound() : Results.Ok(new { user = PublicUser(updated) });
+});
+
+app.MapPatch("/api/profile/status", async (UpdatePresenceStatusRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    var status = input.Status?.Trim().ToLowerInvariant() ?? "";
+    if (status is not ("online" or "away" or "busy" or "do_not_disturb" or "invisible"))
+        return Results.BadRequest(new { message = "Status inválido." });
+    var updated = await db.UpdatePresenceStatusAsync(user.Id, status, ct);
     return updated is null ? Results.NotFound() : Results.Ok(new { user = PublicUser(updated) });
 });
 
@@ -326,9 +335,9 @@ app.MapGet("/api/users/search", async (string? q, AppDatabase db, HttpContext co
 {
     var current = await CurrentUser(context, db, ct);
     if (current is null) return Results.Unauthorized();
-    var name = q?.Trim() ?? "";
-    if (name.Length is < 2 or > 80) return Results.BadRequest(new { message = "Digite o nome exato do usuário." });
-    var found = await db.SearchUserByDisplayNameAsync(current.Id, name, ct);
+    var username = q?.Trim().TrimStart('@').ToLowerInvariant() ?? "";
+    if (!ValidUsername(username)) return Results.BadRequest(new { message = "Digite um @nome válido." });
+    var found = await db.SearchUserByUsernameAsync(current.Id, username, ct);
     return found is null ? Results.NotFound(new { message = "Usuário não encontrado." }) : Results.Ok(new { user = found });
 }).RequireRateLimiting("user-search");
 
@@ -551,7 +560,8 @@ app.Run();
 static async Task<AppUser?> CurrentUser(HttpContext context, AppDatabase db, CancellationToken ct) =>
     context.Request.Cookies.TryGetValue("circulo_session", out var token) ? await db.GetSessionUserAsync(token, ct) : null;
 
-static object PublicUser(AppUser user) => new { id = user.Id, displayName = user.DisplayName, email = user.Email, role = user.Role, status = user.Status, createdAt = user.CreatedAt, avatarUrl = user.AvatarUrl, bannerUrl = user.BannerUrl, bio = user.Bio, accentColor = user.AccentColor };
+static object PublicUser(AppUser user) => new { id = user.Id, displayName = user.DisplayName, username = user.Username, email = user.Email, role = user.Role, status = user.Status, presenceStatus = user.PresenceStatus, createdAt = user.CreatedAt, avatarUrl = user.AvatarUrl, bannerUrl = user.BannerUrl, bio = user.Bio, accentColor = user.AccentColor };
+static bool ValidUsername(string username) => System.Text.RegularExpressions.Regex.IsMatch(username, "^[a-z0-9][a-z0-9._-]{2,31}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
 static (string Body, string? MediaUrl, string? MediaKind, string? Error) ValidateMessage(PostMessageRequest input)
 {

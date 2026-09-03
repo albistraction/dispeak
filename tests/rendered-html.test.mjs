@@ -259,21 +259,31 @@ test("mantém servidores privados e libera chat somente depois da amizade", asyn
   assert.match(workspace, /avatarUrl: profileUser\.avatarUrl/);
 });
 
-test("busca amigos somente pelo nome único e avisa novas solicitações", async () => {
+test("separa @nome imutável do nome de exibição e avisa novas solicitações", async () => {
   const account = await readFile(new URL("app/page.tsx", root), "utf8");
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
   const backend = await readFile(new URL("backend/Program.cs", root), "utf8");
   const database = await readFile(new URL("backend/Database.cs", root), "utf8");
   const social = await readFile(new URL("backend/Database.Social.cs", root), "utf8");
 
-  assert.match(account, /Nome único no Concord/);
-  assert.match(database, /idx_users_display_name_unique ON users\(lower\(display_name\)\)/);
+  assert.match(account, /Nome de exibição/);
+  assert.match(account, /name="username"/);
+  assert.match(account, /Seu @nome permanente/);
+  assert.match(database, /idx_users_username_unique ON users\(lower\(username\)\)/);
+  assert.match(database, /DROP INDEX IF EXISTS idx_users_display_name_unique/);
   assert.match(backend, /MapGet\("\/api\/users\/search"/);
+  assert.match(backend, /MapPatch\("\/api\/profile\/status"/);
   assert.doesNotMatch(backend, /MapGet\("\/api\/users"/);
-  assert.match(social, /lower\(u\.display_name\)=lower\(@name\)/);
+  assert.match(social, /lower\(u\.username\)=lower\(@username\)/);
+  assert.doesNotMatch(social, /UPDATE users SET username/);
   assert.doesNotMatch(social, /ORDER BY u\.display_name LIMIT 50/);
   assert.match(workspace, /Nenhuma conta é exibida até você fazer uma busca/);
   assert.match(workspace, /Não encontramos esse usuário/);
+  assert.match(workspace, /Definido no cadastro e não pode ser alterado/);
+  assert.match(workspace, /own-profile-popover/);
+  assert.match(workspace, /PRESENCE_LABELS/);
+  assert.doesNotMatch(workspace, /Buscar pelo nome único/);
+  assert.doesNotMatch(workspace, /<h2>Seus amigos<\/h2>/);
   assert.match(workspace, /notification-bell/);
   assert.match(workspace, /incomingRequestIdsRef/);
   assert.match(workspace, /playUiSound\("message"\)/);
