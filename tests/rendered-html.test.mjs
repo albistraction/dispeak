@@ -664,3 +664,28 @@ test("preserva a foto do perfil pessoal perfeitamente circular", async () => {
   assert.match(css, /\.own-profile-identity>\.presence-avatar>\.profile-avatar[\s\S]*?aspect-ratio:1/);
   assert.match(css, /\.own-profile-identity>\.presence-avatar>\.profile-avatar>img[\s\S]*?object-fit:cover/);
 });
+
+test("abre o perfil pelo autor e persiste reações de emoji e figurinha", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const models = await readFile(new URL("backend/Models.cs", root), "utf8");
+  const database = await readFile(new URL("backend/Database.cs", root), "utf8");
+  const reactions = await readFile(new URL("backend/Database.Reactions.cs", root), "utf8");
+  const program = await readFile(new URL("backend/Program.cs", root), "utf8");
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+
+  assert.match(room, /className="chat-message-author"/);
+  assert.match(room, /onOpenProfile\?\.\(item\.userId\)/);
+  assert.match(workspace, /onOpenProfile=\{\(userId\) => void openProfile\(userId\)\}/);
+  assert.match(room, /message-reaction-picker/);
+  assert.match(room, /toggleMessageReaction/);
+  assert.match(room, /reaction\.kind === "sticker"/);
+  assert.match(models, /record MessageReaction/);
+  assert.match(database, /CREATE TABLE IF NOT EXISTS message_reactions/);
+  assert.match(database, /CHECK \(num_nonnulls\(channel_message_id, direct_message_id\) = 1\)/);
+  assert.match(reactions, /ToggleChannelMessageReactionAsync/);
+  assert.match(reactions, /ToggleDirectMessageReactionAsync/);
+  assert.match(program, /\/api\/channels\/\{channelId:guid\}\/messages\/\{messageId:guid\}\/reactions/);
+  assert.match(program, /\/api\/direct\/\{conversationId:guid\}\/messages\/\{messageId:guid\}\/reactions/);
+  assert.match(css, /\.message-reaction-picker[\s\S]*?position:fixed/);
+});

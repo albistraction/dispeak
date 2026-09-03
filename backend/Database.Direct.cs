@@ -99,8 +99,10 @@ public sealed partial class AppDatabase
         command.Parameters.AddWithValue("conversation", conversationId);
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct)) messages.Add(ReadDirectMessage(reader));
+        await reader.CloseAsync();
         messages.Reverse();
-        return messages;
+        var reactions = await ListMessageReactionsAsync(connection, messages.Select(message => message.Id).ToArray(), userId, true, ct);
+        return messages.Select(message => message with { Reactions = reactions.GetValueOrDefault(message.Id) ?? [] }).ToList();
     }
 
     public async Task<DirectMessage?> CreateDirectMessageAsync(Guid conversationId, Guid userId, string body, string? mediaUrl, string? mediaKind, CancellationToken ct)

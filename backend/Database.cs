@@ -211,6 +211,20 @@ public sealed partial class AppDatabase : IAsyncDisposable
             )
             """,
             """
+            CREATE TABLE IF NOT EXISTS message_reactions (
+                id uuid PRIMARY KEY,
+                channel_message_id uuid NULL REFERENCES channel_messages(id) ON DELETE CASCADE,
+                direct_message_id uuid NULL REFERENCES direct_messages(id) ON DELETE CASCADE,
+                user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                kind varchar(10) NOT NULL CHECK (kind IN ('emoji','sticker')),
+                value varchar(2048) NOT NULL,
+                created_at timestamptz NOT NULL DEFAULT now(),
+                CHECK (num_nonnulls(channel_message_id, direct_message_id) = 1),
+                UNIQUE (user_id, channel_message_id, kind, value),
+                UNIQUE (user_id, direct_message_id, kind, value)
+            )
+            """,
+            """
             CREATE TABLE IF NOT EXISTS voice_presence (
                 user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
                 channel_id uuid NOT NULL REFERENCES community_channels(id) ON DELETE CASCADE,
@@ -232,6 +246,8 @@ public sealed partial class AppDatabase : IAsyncDisposable
             "CREATE INDEX IF NOT EXISTS idx_chat_mentions_recipient ON chat_mentions(recipient_user_id, read_at, created_at DESC)",
             "CREATE INDEX IF NOT EXISTS idx_private_calls_participants ON private_calls(caller_id, callee_id, status, created_at DESC)",
             "CREATE INDEX IF NOT EXISTS idx_user_stickers_user ON user_stickers(user_id, created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_reactions_channel_message ON message_reactions(channel_message_id, created_at) WHERE channel_message_id IS NOT NULL",
+            "CREATE INDEX IF NOT EXISTS idx_reactions_direct_message ON message_reactions(direct_message_id, created_at) WHERE direct_message_id IS NOT NULL",
             "CREATE INDEX IF NOT EXISTS idx_voice_presence_channel ON voice_presence(channel_id, last_seen DESC)"
         };
         foreach (var sql in statements)

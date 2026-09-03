@@ -399,6 +399,16 @@ app.MapPost("/api/direct/{conversationId:guid}/messages", async (Guid conversati
     return message is null ? Results.NotFound() : Results.Created($"/api/direct/{conversationId}/messages/{message.Id}", new { message });
 });
 
+app.MapPost("/api/direct/{conversationId:guid}/messages/{messageId:guid}/reactions", async (Guid conversationId, Guid messageId, ToggleMessageReactionRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    var reaction = ValidateReaction(input);
+    if (reaction.Error is not null) return Results.BadRequest(new { message = reaction.Error });
+    var reactions = await db.ToggleDirectMessageReactionAsync(conversationId, messageId, user.Id, reaction.Kind, reaction.Value, ct);
+    return reactions is null ? Results.NotFound(new { message = "Mensagem ou figurinha não encontrada." }) : Results.Ok(new { reactions });
+});
+
 app.MapGet("/api/direct/{conversationId:guid}/mentions", async (Guid conversationId, string? q, AppDatabase db, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
@@ -519,6 +529,16 @@ app.MapPost("/api/channels/{channelId:guid}/messages", async (Guid channelId, Po
     return message is null ? Results.NotFound() : Results.Created($"/api/channels/{channelId}/messages/{message.Id}", new { message });
 });
 
+app.MapPost("/api/channels/{channelId:guid}/messages/{messageId:guid}/reactions", async (Guid channelId, Guid messageId, ToggleMessageReactionRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    var reaction = ValidateReaction(input);
+    if (reaction.Error is not null) return Results.BadRequest(new { message = reaction.Error });
+    var reactions = await db.ToggleChannelMessageReactionAsync(channelId, messageId, user.Id, reaction.Kind, reaction.Value, ct);
+    return reactions is null ? Results.NotFound(new { message = "Mensagem ou figurinha não encontrada." }) : Results.Ok(new { reactions });
+});
+
 app.MapGet("/api/channels/{channelId:guid}/mentions", async (Guid channelId, string? q, AppDatabase db, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
@@ -609,6 +629,17 @@ static (string Body, string? MediaUrl, string? MediaKind, string? Error) Validat
         return (body, mediaUrl, mediaKind, "Mídia inválida. Use uma URL HTTPS de imagem ou GIF.");
     if (body.Length == 0 && mediaUrl is null) return (body, mediaUrl, mediaKind, "Digite uma mensagem ou escolha uma mídia.");
     return (body, mediaUrl, mediaKind, null);
+}
+
+static (string Kind, string Value, string? Error) ValidateReaction(ToggleMessageReactionRequest input)
+{
+    var kind = input.Kind?.Trim().ToLowerInvariant() ?? "";
+    var value = input.Value?.Trim() ?? "";
+    if (kind is not ("emoji" or "sticker")) return (kind, value, "Tipo de reação inválido.");
+    if (kind == "emoji" && (value.Length is < 1 or > 32)) return (kind, value, "Emoji inválido.");
+    if (kind == "sticker" && (value.Length is < 1 or > 2048 || !Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http")))
+        return (kind, value, "Figurinha inválida.");
+    return (kind, value, null);
 }
 
 static bool ValidMediaUrl(string? raw) => Uri.TryCreate(raw, UriKind.Absolute, out var uri)

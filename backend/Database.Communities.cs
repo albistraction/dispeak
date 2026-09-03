@@ -124,8 +124,10 @@ public sealed partial class AppDatabase
         command.Parameters.AddWithValue("channel", channelId);
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct)) messages.Add(ReadMessage(reader));
+        await reader.CloseAsync();
         messages.Reverse();
-        return messages;
+        var reactions = await ListMessageReactionsAsync(connection, messages.Select(message => message.Id).ToArray(), userId, false, ct);
+        return messages.Select(message => message with { Reactions = reactions.GetValueOrDefault(message.Id) ?? [] }).ToList();
     }
 
     public async Task<ChannelMessage?> CreateMessageAsync(Guid channelId, Guid userId, string body, string? mediaUrl, string? mediaKind, CancellationToken ct)
