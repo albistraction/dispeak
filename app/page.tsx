@@ -88,7 +88,7 @@ export default function Page() {
             <h1>{registering ? "Pedir uma conta" : "Entrada de membros"}</h1>
             <p>{registering ? "A primeira conta criada vira administradora. As próximas só entram após aprovação." : "Área reservada para o dono da sala e seus amigos aprovados."}</p>
             <form className="account-form app-form" onSubmit={submit}>
-              {registering && <label>Nome<input name="displayName" minLength={2} maxLength={80} autoComplete="name" required /></label>}
+              {registering && <label>Nome único no Concord<input name="displayName" minLength={2} maxLength={80} autoComplete="username" required /></label>}
               <label>E-mail<input name="email" type="email" autoComplete="email" required /></label>
               <label>Senha<input name="password" type="password" minLength={12} maxLength={128} autoComplete={registering ? "new-password" : "current-password"} required /></label>
               {error && <p className="form-error">{error}</p>}

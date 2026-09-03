@@ -37,6 +37,15 @@ public sealed partial class AppDatabase : IAsyncDisposable
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS bio varchar(280) NULL",
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS accent_color varchar(7) NOT NULL DEFAULT '#68806e'",
             """
+            WITH ranked AS (
+                SELECT id,display_name,row_number() OVER (PARTITION BY lower(display_name) ORDER BY created_at,id) AS position
+                FROM users
+            )
+            UPDATE users u SET display_name=left(u.display_name,43) || '~' || u.id::text
+            FROM ranked r WHERE u.id=r.id AND r.position>1
+            """,
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_display_name_unique ON users(lower(display_name))",
+            """
             CREATE TABLE IF NOT EXISTS sessions (
                 token_hash char(64) PRIMARY KEY,
                 user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,

@@ -42,6 +42,9 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("media-search", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("user-search", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 
 var app = builder.Build();
@@ -183,7 +186,11 @@ app.MapPost("/api/auth/register", async (RegisterRequest input, AppDatabase db, 
     if (!new EmailAddressAttribute().IsValid(address)) return Results.BadRequest(new { message = "E-mail inválido." });
     if (input.Password is null || input.Password.Length < 12 || input.Password.Length > 128) return Results.BadRequest(new { message = "A senha deve ter entre 12 e 128 caracteres." });
 
-    var result = await db.RegisterAsync(new RegisterRequest(name, address, input.Password), ct);
+    if (!await db.IsDisplayNameAvailableAsync(name, null, ct)) return Results.Conflict(new { message = "Este nome de usuário já está em uso." });
+    RegistrationResult result;
+    try { result = await db.RegisterAsync(new RegisterRequest(name, address, input.Password), ct); }
+    catch (Npgsql.PostgresException error) when (error.SqlState == Npgsql.PostgresErrorCodes.UniqueViolation && error.ConstraintName == "idx_users_display_name_unique")
+    { return Results.Conflict(new { message = "Este nome de usuário já está em uso." }); }
     if (!result.Created) return Results.Conflict(new { message = "Este e-mail já possui uma conta." });
 
     if (result.User.Role == "admin")
@@ -277,7 +284,11 @@ app.MapPatch("/api/profile", async (UpdateProfileRequest input, AppDatabase db, 
     var accent = ValidAccent(input.AccentColor) ? input.AccentColor!.ToLowerInvariant() : "#68806e";
     if (name.Length is < 2 or > 80 || (bio?.Length ?? 0) > 280 || !ValidOptionalMediaUrl(avatar) || !ValidOptionalMediaUrl(banner))
         return Results.BadRequest(new { message = "Os dados do perfil são inválidos." });
-    var updated = await db.UpdateProfileAsync(user.Id, name, bio, avatar, banner, accent, ct);
+    if (!await db.IsDisplayNameAvailableAsync(name, user.Id, ct)) return Results.Conflict(new { message = "Este nome de usuário já está em uso." });
+    AppUser? updated;
+    try { updated = await db.UpdateProfileAsync(user.Id, name, bio, avatar, banner, accent, ct); }
+    catch (Npgsql.PostgresException error) when (error.SqlState == Npgsql.PostgresErrorCodes.UniqueViolation && error.ConstraintName == "idx_users_display_name_unique")
+    { return Results.Conflict(new { message = "Este nome de usuário já está em uso." }); }
     return updated is null ? Results.NotFound() : Results.Ok(new { user = PublicUser(updated) });
 });
 
@@ -311,12 +322,15 @@ app.MapDelete("/api/friends/{friendId:guid}", async (Guid friendId, AppDatabase 
     return await db.RemoveFriendAsync(user.Id, friendId, ct) ? Results.NoContent() : Results.NotFound();
 });
 
-app.MapGet("/api/users", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
+app.MapGet("/api/users/search", async (string? q, AppDatabase db, HttpContext context, CancellationToken ct) =>
 {
     var current = await CurrentUser(context, db, ct);
     if (current is null) return Results.Unauthorized();
-    return Results.Ok(new { users = (await db.ListApprovedUsersAsync(ct)).Where(user => user.Id != current.Id).Select(PublicUser) });
-});
+    var name = q?.Trim() ?? "";
+    if (name.Length is < 2 or > 80) return Results.BadRequest(new { message = "Digite o nome exato do usuário." });
+    var found = await db.SearchUserByDisplayNameAsync(current.Id, name, ct);
+    return found is null ? Results.NotFound(new { message = "Usuário não encontrado." }) : Results.Ok(new { user = found });
+}).RequireRateLimiting("user-search");
 
 app.MapGet("/api/direct", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
 {
