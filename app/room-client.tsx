@@ -16,11 +16,21 @@ type Channel = { id: string; serverId: string; name: string; kind: "text" | "voi
 type ChatMessage = { id: string; channelId?: string; conversationId?: string; userId: string; displayName: string; body: string; createdAt: string; mediaUrl?: string | null; mediaKind?: "image" | "gif" | "sticker" | null };
 type UserSticker = { id: string; userId: string; name: string; url: string; createdAt: string };
 type GifResult = { id: string; url: string; previewUrl: string; description: string };
+type MentionCandidate = { id: string; displayName: string; username: string; avatarUrl?: string | null };
 type ChatMediaTab = "gifs" | "stickers" | "emoji";
 const CHAT_EMOJIS = ["😀","😂","❤️","👍","🎉","👀","🔥","🤝","😅","🤔","🥹","😍","😎","😭","😡","👏","🙏","💀","🤡","🤯","😴","🫡","💚","✨","🚀","🎮","🍿","🎬","📺","🔒"];
 const GIF_DISCOVERY_TERMS = ["Favoritos", "GIFs em alta", "hello", "lol", "love", "happy birthday"];
 const MEDIA_CDN_URL = (process.env.NEXT_PUBLIC_MEDIA_CDN_URL ?? "").replace(/\/$/, "");
 const displayedMediaUrl = (url: string) => resolveDisplayedMediaUrl(url, MEDIA_CDN_URL, API_URL);
+
+function renderMessageBody(body: string, ownUsername: string) {
+  return body.split(/(@[a-z0-9][a-z0-9._-]{2,31})/gi).map((part, index) => /^@[a-z0-9][a-z0-9._-]{2,31}$/i.test(part)
+    ? <mark className={part.slice(1).toLowerCase() === ownUsername.toLowerCase() ? "mention own" : "mention"} key={`${part}-${index}`}>{part}</mark>
+    : <Fragment key={`text-${index}`}>{part}</Fragment>);
+}
+function messageMentionsUsername(body: string, username: string) {
+  return body.split(/[^a-z0-9._@-]+/i).some((part) => part.toLowerCase() === `@${username.toLowerCase()}`);
+}
 
 function messageDayKey(value: string) {
   const date = new Date(value);
@@ -209,6 +219,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const syncHeartbeatRef = useRef<number | null>(null);
   const lastSyncRef = useRef<{ position: number; paused: boolean; at: number } | null>(null);
   const knownMessageIdsRef = useRef<Set<string> | null>(null);
+  const messageInputRef = useRef<HTMLInputElement>(null);
   const onMediaStateChangeRef = useRef(onMediaStateChange);
   onMediaStateChangeRef.current = onMediaStateChange;
 
@@ -236,6 +247,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [peerStatus, setPeerStatus] = useState<"offline" | "waiting" | "connecting" | "connected" | "failed">("offline");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [message, setMessage] = useState("");
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionCandidates, setMentionCandidates] = useState<MentionCandidate[]>([]);
   const [messageSearch, setMessageSearch] = useState("");
   const [chatToolsOpen, setChatToolsOpen] = useState(false);
   const [chatMediaTab, setChatMediaTab] = useState<ChatMediaTab>("gifs");
@@ -268,6 +281,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   const isCurrentVoiceChannel = Boolean(activeVoiceChannelId) && activeVoiceChannelId === callRoomId;
   const messageEndpoint = messageScope === "direct" ? `/api/direct/${channel.id}/messages` : `/api/channels/${channel.id}/messages`;
+  const mentionEndpoint = messageScope === "direct" ? `/api/direct/${channel.id}/mentions` : `/api/channels/${channel.id}/mentions`;
   const connected = peerStatus === "connected";
   const broadcastActive = screenSharing || cameraSharing || receivingScreen || remoteBroadcasts.length > 0 || Boolean(syncSession);
   const conductingSyncSession = Boolean(syncSession?.conductor);
@@ -318,6 +332,20 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const interval = window.setInterval(loadMessages, 3000);
     return () => { active = false; window.clearInterval(interval); };
   }, [channel.id, messageEndpoint, messageScope, user.id]);
+
+  useEffect(() => {
+    if (mentionQuery === null) { setMentionCandidates([]); return; }
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      try {
+        const result = await api<{ users: MentionCandidate[] }>(`${mentionEndpoint}?q=${encodeURIComponent(mentionQuery)}`, { cache: "no-store" });
+        if (active) setMentionCandidates(result.users);
+      } catch { if (active) setMentionCandidates([]); }
+    }, 120);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [mentionEndpoint, mentionQuery]);
+
+  useEffect(() => { setMentionQuery(null); setMentionCandidates([]); }, [channel.id, messageScope]);
 
   useEffect(() => {
     onMediaStateChangeRef.current?.({ screen: screenSharing, camera: cameraSharing, movie: Boolean(syncSession) });
@@ -2001,6 +2029,19 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     } catch { setNotice("Não foi possível copiar o link automaticamente."); }
   }
 
+  function changeMessage(next: string) {
+    setMessage(next);
+    const match = next.match(/(?:^|\s)@([a-z0-9._-]*)$/i);
+    setMentionQuery(match ? match[1].toLowerCase() : null);
+  }
+
+  function insertMention(candidate: MentionCandidate) {
+    setMessage((current) => current.replace(/(^|\s)@[a-z0-9._-]*$/i, `$1@${candidate.username} `));
+    setMentionQuery(null);
+    setMentionCandidates([]);
+    window.setTimeout(() => messageInputRef.current?.focus(), 0);
+  }
+
   async function sendMessage(event: FormEvent) {
     event.preventDefault();
     const text = message.trim();
@@ -2012,6 +2053,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       knownMessageIdsRef.current?.add(result.message.id);
       setMessages((current) => [...current.filter((item) => item.id !== result.message.id), result.message]);
       setMessage("");
+      setMentionQuery(null);
+      setMentionCandidates([]);
       setMediaUrl("");
       setChatToolsOpen(false);
     } catch { setNotice("Não foi possível enviar a mensagem ao servidor."); }
@@ -2160,7 +2203,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         </section>
         <section className="chat-terminal primary-chat" hidden={broadcastActive && !chatOpenDuringBroadcast}>
           <div className="window-title"><span>{channel.kind === "text" ? "#" : "◖"} {channel.name}</span><span>{activeVoiceChannelId ? (micMuted ? "VOZ — MUDO" : `P2P — ${peerStatus.toUpperCase()} • ${voiceSuppressionLabel}`) : "CHAT"}</span></div>
-          <div className="chat-log" ref={chatLogRef}>{visibleMessages.length === 0 ? <div className="empty-chat">{messageSearch.trim() ? "Nenhuma mensagem encontrada nesta conversa." : <>Nenhuma mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}.<br />Comece a conversa desta sala.</>}</div> : visibleMessages.map((item, index) => <Fragment key={item.id}>{(index === 0 || messageDayKey(visibleMessages[index - 1].createdAt) !== messageDayKey(item.createdAt)) && <div className="chat-day-separator"><span>{formatMessageDay(item.createdAt)}</span></div>}<article className={item.userId === user.id ? "mine" : "theirs"}><header>{item.displayName} <time dateTime={item.createdAt} title={new Date(item.createdAt).toLocaleString("pt-BR")}>{new Date(item.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time></header>{item.body && <p>{item.body}</p>}{item.mediaUrl && <a className={`chat-media ${item.mediaKind === "sticker" ? "sticker" : ""}`} href={displayedMediaUrl(item.mediaUrl)} target="_blank" rel="noreferrer"><img src={displayedMediaUrl(item.mediaUrl)} alt={item.mediaKind === "sticker" ? "Figurinha enviada" : "Imagem enviada no chat"} loading="lazy" /></a>}</article></Fragment>)}</div>
+          <div className="chat-log" ref={chatLogRef}>{visibleMessages.length === 0 ? <div className="empty-chat">{messageSearch.trim() ? "Nenhuma mensagem encontrada nesta conversa." : <>Nenhuma mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}.<br />Comece a conversa desta sala.</>}</div> : visibleMessages.map((item, index) => <Fragment key={item.id}>{(index === 0 || messageDayKey(visibleMessages[index - 1].createdAt) !== messageDayKey(item.createdAt)) && <div className="chat-day-separator"><span>{formatMessageDay(item.createdAt)}</span></div>}<article className={`${item.userId === user.id ? "mine" : "theirs"}${messageMentionsUsername(item.body, user.username) ? " mentions-me" : ""}`}><header>{item.displayName} <time dateTime={item.createdAt} title={new Date(item.createdAt).toLocaleString("pt-BR")}>{new Date(item.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time></header>{item.body && <p>{renderMessageBody(item.body, user.username)}</p>}{item.mediaUrl && <a className={`chat-media ${item.mediaKind === "sticker" ? "sticker" : ""}`} href={displayedMediaUrl(item.mediaUrl)} target="_blank" rel="noreferrer"><img src={displayedMediaUrl(item.mediaUrl)} alt={item.mediaKind === "sticker" ? "Figurinha enviada" : "Imagem enviada no chat"} loading="lazy" /></a>}</article></Fragment>)}</div>
           <form className="retro-chat-form chat-composer" onSubmit={sendMessage}>
             <label className="composer-label" htmlFor="chat-input">Mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}</label>
             {chatToolsOpen && <div className="chat-tools media-picker" role="dialog" aria-label="Adicionar mídia à mensagem">
@@ -2196,7 +2239,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               {mediaUploading && <small className="upload-state">Salvando no armazenamento privado do Concord…</small>}
             </div>}
             {mediaUrl && <div className="composer-attachment"><FontAwesomeIcon icon={faImage} /><span>Imagem pronta para enviar</span><button type="button" onClick={() => setMediaUrl("")} aria-label="Remover imagem" title="Remover imagem"><FontAwesomeIcon icon={faXmark} /></button></div>}
-            <div className="composer-row"><label className="composer-file-button" aria-label="Anexar imagem" title="Anexar imagem"><FontAwesomeIcon icon={faPaperclip} /><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "message"); event.currentTarget.value = ""; }} /></label><button type="button" className="chat-tool-toggle" aria-expanded={chatToolsOpen} aria-label="Abrir GIFs, figurinhas e emojis" title="GIFs, figurinhas e emojis" onClick={() => setChatToolsOpen((open) => !open)}><FontAwesomeIcon icon={chatToolsOpen ? faXmark : faFaceSmile} /></button><input id="chat-input" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Escreva uma mensagem…" maxLength={1000} /><button className="composer-send" aria-label="Enviar mensagem"><span>Enviar</span><FontAwesomeIcon icon={faPaperPlane} /></button></div>
+            {mentionQuery !== null && <div className="mention-suggestions" role="listbox" aria-label="Pessoas para mencionar">{mentionCandidates.length > 0 ? mentionCandidates.map((candidate) => <button type="button" role="option" key={candidate.id} onClick={() => insertMention(candidate)}><span className="mention-candidate-avatar">{candidate.avatarUrl ? <img src={displayedMediaUrl(candidate.avatarUrl)} alt="" /> : candidate.displayName.slice(0, 2).toUpperCase()}</span><span><b>{candidate.displayName}</b><small>@{candidate.username}</small></span></button>) : <small>Nenhuma pessoa encontrada com @{mentionQuery}</small>}</div>}
+            <div className="composer-row"><label className="composer-file-button" aria-label="Anexar imagem" title="Anexar imagem"><FontAwesomeIcon icon={faPaperclip} /><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "message"); event.currentTarget.value = ""; }} /></label><button type="button" className="chat-tool-toggle" aria-expanded={chatToolsOpen} aria-label="Abrir GIFs, figurinhas e emojis" title="GIFs, figurinhas e emojis" onClick={() => setChatToolsOpen((open) => !open)}><FontAwesomeIcon icon={chatToolsOpen ? faXmark : faFaceSmile} /></button><input ref={messageInputRef} id="chat-input" value={message} onChange={(event) => changeMessage(event.target.value)} placeholder="Escreva uma mensagem… Use @ para mencionar" maxLength={1000} /><button className="composer-send" aria-label="Enviar mensagem"><span>Enviar</span><FontAwesomeIcon icon={faPaperPlane} /></button></div>
           </form>
           <footer><span>Sem analytics</span><span>Histórico desta sala</span><span>Voz WebRTC P2P criptografada</span><span>Sinalização WebSocket</span></footer>
         </section>

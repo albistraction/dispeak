@@ -18,6 +18,7 @@ type FriendSummary = { id: string; displayName: string; username: string; avatar
 type FriendRequestSummary = { id: string; userId: string; displayName: string; username: string; avatarUrl?: string | null; createdAt: string };
 type FriendOverview = { friends: FriendSummary[]; incoming: FriendRequestSummary[]; outgoing: FriendRequestSummary[] };
 type UserSearchResult = FriendSummary & { relationship: "none" | "friend" | "incoming" | "outgoing" };
+type MentionNotification = { id: string; senderUserId: string; senderDisplayName: string; senderUsername: string; senderAvatarUrl?: string | null; body: string; sourceKind: "channel" | "direct"; sourceId: string; serverId?: string | null; sourceName: string; createdAt: string; readAt?: string | null };
 type PrivateCall = { id: string; conversationId: string; callerId: string; callerDisplayName: string; calleeId: string; calleeDisplayName: string; status: "ringing" | "accepted" | "rejected" | "ended"; createdAt: string; answeredAt?: string | null; endedAt?: string | null };
 export type VoiceMember = { channelId: string; userId: string; displayName: string; avatarUrl?: string | null; accentColor?: string; level: number; muted: boolean; outputMuted: boolean; joinedAt: string; lastSeen: string };
 type MicrophoneOption = { deviceId: string; label: string };
@@ -46,6 +47,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [privateCall, setPrivateCall] = useState<PrivateCall | null>(null);
   const [peopleOpen, setPeopleOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [mentionNotifications, setMentionNotifications] = useState<MentionNotification[]>([]);
   const [profileView, setProfileView] = useState<User | null>(null);
   const [ownProfileOpen, setOwnProfileOpen] = useState(false);
   const [friendSearch, setFriendSearch] = useState("");
@@ -83,12 +85,21 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const departedPresenceRef = useRef(new Map<string, number>());
   const privateCallRef = useRef<PrivateCall | null>(null);
   const incomingRequestIdsRef = useRef<Set<string> | null>(null);
+  const unreadMentionIdsRef = useRef<Set<string> | null>(null);
 
   function applySocialOverview(overview: FriendOverview) {
     const previous = incomingRequestIdsRef.current;
     if (previous && overview.incoming.some((request) => !previous.has(request.id))) playUiSound("message");
     incomingRequestIdsRef.current = new Set(overview.incoming.map((request) => request.id));
     setSocial(overview);
+  }
+
+  function applyMentionNotifications(notifications: MentionNotification[]) {
+    const unread = notifications.filter((item) => !item.readAt);
+    const previous = unreadMentionIdsRef.current;
+    if (previous && unread.some((item) => !previous.has(item.id))) playUiSound("message");
+    unreadMentionIdsRef.current = new Set(unread.map((item) => item.id));
+    setMentionNotifications(notifications);
   }
 
   async function load() {
@@ -157,6 +168,18 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       } catch { /* mantém o último estado durante falhas transitórias */ }
     };
     const interval = window.setInterval(refresh, 4000);
+    return () => { active = false; window.clearInterval(interval); };
+  }, []);
+  useEffect(() => {
+    let active = true;
+    const refresh = async () => {
+      try {
+        const result = await api<{ notifications: MentionNotification[] }>("/api/notifications", { cache: "no-store" });
+        if (active) applyMentionNotifications(result.notifications);
+      } catch { /* mantém as notificações atuais durante falhas transitórias */ }
+    };
+    void refresh();
+    const interval = window.setInterval(refresh, 3000);
     return () => { active = false; window.clearInterval(interval); };
   }, []);
   useEffect(() => {
@@ -469,6 +492,23 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     catch (caught) { setError(caught instanceof Error ? caught.message : "Não foi possível responder à solicitação."); }
   }
 
+  async function openMentionNotification(notification: MentionNotification) {
+    setMentionNotifications((current) => current.map((item) => item.id === notification.id ? { ...item, readAt: item.readAt ?? new Date().toISOString() } : item));
+    unreadMentionIdsRef.current?.delete(notification.id);
+    setNotificationsOpen(false);
+    if (notification.sourceKind === "direct") {
+      setWorkspaceMode("friends");
+      setDirectId(notification.sourceId);
+      setChannelId("");
+    } else {
+      setWorkspaceMode("servers");
+      setServerId(notification.serverId ?? "");
+      setChannelId(notification.sourceId);
+      setDirectId("");
+    }
+    await api(`/api/notifications/${notification.id}/read`, { method: "POST" }).catch(() => undefined);
+  }
+
   async function enterVoice(target: Channel) {
     primeUiSounds();
     const preferredMicrophone = await refreshMicrophones().catch(() => selectedMicrophone);
@@ -666,6 +706,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const privatePeerConnected = Boolean(privateCall && voiceMembers.some((member) => member.channelId === privateCall.conversationId && member.userId === privateCallOtherId));
   const visibleRoomId = workspaceMode === "friends" ? directChannel?.id : channel?.id;
   const mediaControlsAvailable = Boolean(activeVoiceChannelId && activeVoiceChannelId === visibleRoomId);
+  const unreadMentionCount = mentionNotifications.filter((item) => !item.readAt).length;
+  const notificationCount = social.incoming.length + unreadMentionCount;
 
   function toggleTheme() {
     const next = theme === "dark" ? "light" : "dark";
@@ -675,8 +717,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
 
   return (
     <main className="community-shell" data-theme={theme} onPointerDownCapture={() => primeUiSounds()}>
-      <header className="community-account"><span className="account-logo-lockup"><img src="/concord-mark.png" alt="" /><b>Concord</b><small>conectado como {profileUser.displayName}</small></span><nav className="workspace-tabs" aria-label="Áreas do Concord"><button className={workspaceMode === "servers" ? "active" : ""} onClick={() => setWorkspaceMode("servers")}>Servidores</button><button className={workspaceMode === "friends" ? "active" : ""} onClick={() => setWorkspaceMode("friends")}><FontAwesomeIcon icon={faUsers} fixedWidth /> Amigos{privateCall?.status === "ringing" && privateCall.calleeId === user.id ? <i /> : null}</button></nav><span className="account-actions"><span>{profileUser.email}</span><button className={`notification-bell${social.incoming.length ? " has-notifications" : ""}`} onClick={() => setNotificationsOpen((current) => !current)} aria-label={social.incoming.length ? `${social.incoming.length} solicitações de amizade` : "Nenhuma notificação"} title="Notificações"><FontAwesomeIcon icon={faBell} fixedWidth />{social.incoming.length > 0 && <b>{social.incoming.length > 99 ? "99+" : social.incoming.length}</b>}</button><button onClick={toggleTheme} aria-label={theme === "dark" ? "Usar tema claro" : "Usar tema escuro"} title={theme === "dark" ? "Tema claro" : "Tema escuro"}><FontAwesomeIcon icon={theme === "dark" ? faSun : faMoon} fixedWidth /> {theme === "dark" ? "Claro" : "Escuro"}</button><button onClick={() => void openSettings()}><FontAwesomeIcon icon={faGear} fixedWidth /> Configurações</button><button onClick={onLogout}>Sair</button></span></header>
-      {notificationsOpen && <aside className="notification-panel" aria-label="Notificações"><header><span><FontAwesomeIcon icon={faBell} /> Solicitações</span><button onClick={() => setNotificationsOpen(false)} aria-label="Fechar notificações"><FontAwesomeIcon icon={faXmark} /></button></header>{social.incoming.length === 0 ? <p><b>Tudo tranquilo.</b><small>Nenhum pedido de amizade pendente.</small></p> : social.incoming.map((request) => <article key={request.id}><ProfileAvatar name={request.displayName} url={request.avatarUrl} /><span><b>{request.displayName}</b><small>quer adicionar você</small></span><button className="accept-friend" onClick={() => void respondFriendRequest(request.id, true)} aria-label={`Aceitar ${request.displayName}`}><FontAwesomeIcon icon={faCheck} /></button><button className="reject-friend" onClick={() => void respondFriendRequest(request.id, false)} aria-label={`Recusar ${request.displayName}`}><FontAwesomeIcon icon={faXmark} /></button></article>)}</aside>}
+      <header className="community-account"><span className="account-logo-lockup"><img src="/concord-mark.png" alt="" /><b>Concord</b><small>conectado como {profileUser.displayName}</small></span><nav className="workspace-tabs" aria-label="Áreas do Concord"><button className={workspaceMode === "servers" ? "active" : ""} onClick={() => setWorkspaceMode("servers")}>Servidores</button><button className={workspaceMode === "friends" ? "active" : ""} onClick={() => setWorkspaceMode("friends")}><FontAwesomeIcon icon={faUsers} fixedWidth /> Amigos{privateCall?.status === "ringing" && privateCall.calleeId === user.id ? <i /> : null}</button></nav><span className="account-actions"><span>{profileUser.email}</span><button className={`notification-bell${notificationCount ? " has-notifications" : ""}`} onClick={() => setNotificationsOpen((current) => !current)} aria-label={notificationCount ? `${notificationCount} notificações` : "Nenhuma notificação"} title="Notificações"><FontAwesomeIcon icon={faBell} fixedWidth />{notificationCount > 0 && <b>{notificationCount > 99 ? "99+" : notificationCount}</b>}</button><button onClick={toggleTheme} aria-label={theme === "dark" ? "Usar tema claro" : "Usar tema escuro"} title={theme === "dark" ? "Tema claro" : "Tema escuro"}><FontAwesomeIcon icon={theme === "dark" ? faSun : faMoon} fixedWidth /> {theme === "dark" ? "Claro" : "Escuro"}</button><button onClick={() => void openSettings()}><FontAwesomeIcon icon={faGear} fixedWidth /> Configurações</button><button onClick={onLogout}>Sair</button></span></header>
+      {notificationsOpen && <aside className="notification-panel" aria-label="Notificações"><header><span><FontAwesomeIcon icon={faBell} /> Notificações</span><button onClick={() => setNotificationsOpen(false)} aria-label="Fechar notificações"><FontAwesomeIcon icon={faXmark} /></button></header>{notificationCount === 0 && <p><b>Tudo tranquilo.</b><small>Nenhuma menção ou solicitação pendente.</small></p>}{mentionNotifications.length > 0 && <section className="mention-notifications"><h3>Menções</h3>{mentionNotifications.map((notification) => <button key={notification.id} className={notification.readAt ? "read" : "unread"} onClick={() => void openMentionNotification(notification)}><ProfileAvatar name={notification.senderDisplayName} url={notification.senderAvatarUrl} /><span><b>{notification.senderDisplayName} mencionou você</b><small>{notification.sourceKind === "channel" ? `#${notification.sourceName}` : "Conversa privada"} · {notification.body}</small></span><time>{new Date(notification.createdAt).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}</time></button>)}</section>}{social.incoming.length > 0 && <section className="friend-request-notifications"><h3>Pedidos de amizade</h3>{social.incoming.map((request) => <article key={request.id}><ProfileAvatar name={request.displayName} url={request.avatarUrl} /><span><b>{request.displayName}</b><small>@{request.username} quer adicionar você</small></span><button className="accept-friend" onClick={() => void respondFriendRequest(request.id, true)} aria-label={`Aceitar ${request.displayName}`}><FontAwesomeIcon icon={faCheck} /></button><button className="reject-friend" onClick={() => void respondFriendRequest(request.id, false)} aria-label={`Recusar ${request.displayName}`}><FontAwesomeIcon icon={faXmark} /></button></article>)}</section>}</aside>}
       {adminPanel}
       <div className="community-layout">
         <aside className="channel-list">
@@ -695,7 +737,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             </>}</> : <section className="direct-section friends-list"><div className="channel-heading"><h2>Chats privados</h2></div><button className="add-friend-button" onClick={() => setPeopleOpen(true)}><span><FontAwesomeIcon icon={faUserPlus} /></span><span><b>Adicionar amigo</b></span></button>{social.incoming.length > 0 && <button className="friend-request-alert" onClick={() => setNotificationsOpen(true)}><FontAwesomeIcon icon={faBell} /> {social.incoming.length} solicitação(ões) pendente(s)</button>}{directConversations.length === 0 && <small className="direct-empty">Seus chats aparecem após aceitar uma amizade.</small>}{directConversations.map((item) => { const isCurrentCall = privateCall?.conversationId === item.id; return <div className="voice-tree-item direct-row" key={item.id}><div className="channel-row"><button className={`channel-primary ${item.id === directId ? "active" : ""}`} onClick={() => { setDirectId(item.id); setChannelId(""); }}><ProfileAvatar className="direct-avatar" name={item.otherDisplayName} url={item.otherAvatarUrl} accent={item.accentColor} />{item.otherDisplayName}<small className={isCurrentCall ? "person-in-call" : "person-out-call"}>{isCurrentCall ? (privateCall?.status === "ringing" ? "chamando" : "em ligação") : "chat"}</small></button><button className={`direct-call-button ${isCurrentCall ? "active" : ""}`} disabled={Boolean(privateCall)} onClick={() => void startPrivateCall(item)} aria-label={`Ligar para ${item.otherDisplayName}`} title="Iniciar ligação privada"><FontAwesomeIcon icon={faPhone} fixedWidth /></button></div></div>; })}</section>}
           </div>
           <footer className="voice-dock">
-            {ownProfileOpen && <aside className="own-profile-popover" style={{ "--profile-accent": profileUser.accentColor ?? "#68806e" } as React.CSSProperties}><div className="own-profile-banner" style={{ backgroundImage: profileUser.bannerUrl ? `linear-gradient(90deg,rgba(22,23,20,.18),rgba(22,23,20,.05)),url(${profileMediaUrl(profileUser.bannerUrl)})` : undefined }} /><div className="own-profile-identity"><span className={`presence-avatar ${profileUser.presenceStatus}`}><ProfileAvatar name={profileUser.displayName} url={profileUser.avatarUrl} accent={profileUser.accentColor} /><i /></span><span><b>{profileUser.displayName}</b><small>@{profileUser.username}</small></span></div><label className="presence-selector"><span className={`presence-dot ${profileUser.presenceStatus}`} />Status<select value={profileUser.presenceStatus} onChange={(event) => void updatePresenceStatus(event.target.value as PresenceStatus)}>{Object.entries(PRESENCE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><button className="edit-own-profile" onClick={() => { setOwnProfileOpen(false); void openSettings(); }}><FontAwesomeIcon icon={faPen} /> Editar perfil</button></aside>}
+            {ownProfileOpen && <aside className="own-profile-popover" style={{ "--profile-accent": profileUser.accentColor ?? "#68806e" } as React.CSSProperties}><div className="own-profile-banner" style={{ backgroundImage: profileUser.bannerUrl ? `linear-gradient(90deg,rgba(22,23,20,.18),rgba(22,23,20,.05)),url(${profileMediaUrl(profileUser.bannerUrl)})` : undefined }} /><div className="own-profile-identity"><span className={`presence-avatar ${profileUser.presenceStatus}`}><ProfileAvatar name={profileUser.displayName} url={profileUser.avatarUrl} accent={profileUser.accentColor} /><i /></span><span><b>{profileUser.displayName}</b><small>@{profileUser.username}</small></span></div><label className="presence-selector"><span><i className={`presence-dot ${profileUser.presenceStatus}`} /><b>Status</b></span><select aria-label="Seu status" value={profileUser.presenceStatus} onChange={(event) => void updatePresenceStatus(event.target.value as PresenceStatus)}>{Object.entries(PRESENCE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><button className="edit-own-profile" onClick={() => { setOwnProfileOpen(false); void openSettings(); }}><FontAwesomeIcon icon={faPen} /> Editar perfil</button></aside>}
             <button type="button" className="voice-dock-status own-profile-trigger" onClick={() => setOwnProfileOpen((current) => !current)} aria-expanded={ownProfileOpen} title={activeVoiceChannelId ? "Conectado à chamada" : "fora da chamada"}><span className={`presence-avatar ${profileUser.presenceStatus}`}><ProfileAvatar className="dock-avatar" name={profileUser.displayName} url={profileUser.avatarUrl} accent={profileUser.accentColor} /><i /></span><span><b>{profileUser.displayName}</b><small>@{profileUser.username}</small></span></button>
             <label>Microfone<select value={selectedMicrophone} disabled={!activeVoiceChannelId} onChange={(event) => void changeMicrophone(event.target.value)}>{microphones.length ? microphones.map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>) : <option value="">padrão do sistema</option>}</select></label>
             <div className="voice-dock-controls"><small>Áudio e mídia</small><div className="join-quick-controls"><button type="button" className={micControlMuted ? "active" : ""} disabled={outputControlMuted} aria-pressed={micControlMuted} aria-label={micControlMuted ? "Ativar microfone" : "Mutar microfone"} title={outputControlMuted ? "Ative o áudio antes de ativar o microfone" : (activeVoiceChannelId ? (micControlMuted ? "Ativar microfone" : "Mutar microfone") : (micControlMuted ? "Entrar com microfone mudo" : "Entrar com microfone ligado"))} onClick={toggleMicrophoneControl}><FontAwesomeIcon icon={micControlMuted ? faMicrophoneSlash : faMicrophone} fixedWidth /></button><button type="button" className={outputControlMuted ? "active" : ""} aria-pressed={outputControlMuted} aria-label={outputControlMuted ? "Ativar som" : "Mutar som"} title={activeVoiceChannelId ? (outputControlMuted ? "Ativar som" : "Mutar som e microfone") : (outputControlMuted ? "Entrar com som mudo" : "Entrar com som e microfone mudos")} onClick={toggleOutputControl}><FontAwesomeIcon icon={outputControlMuted ? faVolumeXmark : faVolumeHigh} fixedWidth /></button><span className="voice-control-divider" aria-hidden="true" /><button type="button" className={mediaState.screen ? "media-active" : ""} disabled={!mediaControlsAvailable} aria-pressed={mediaState.screen} aria-label={mediaState.screen ? "Parar transmissão de tela" : "Transmitir tela"} title={mediaControlsAvailable ? (mediaState.screen ? "Parar transmissão de tela" : "Transmitir tela") : "Entre na sala exibida para transmitir"} onClick={() => roomRef.current?.toggleScreenShare()}><FontAwesomeIcon icon={faDisplay} fixedWidth /></button><button type="button" className={mediaState.camera ? "media-active" : ""} disabled={!mediaControlsAvailable} aria-pressed={mediaState.camera} aria-label={mediaState.camera ? "Desligar webcam" : "Ligar webcam"} title={mediaControlsAvailable ? (mediaState.camera ? "Desligar webcam" : "Ligar webcam") : "Entre na sala exibida para usar a webcam"} onClick={() => roomRef.current?.toggleCamera()}><FontAwesomeIcon icon={faVideo} fixedWidth /></button><button type="button" className={mediaState.movie ? "media-active" : ""} disabled={!mediaControlsAvailable} aria-pressed={mediaState.movie} aria-label={mediaState.movie ? "Encerrar sessão de filme" : "Abrir sessão de filme"} title={mediaControlsAvailable ? (mediaState.movie ? "Encerrar sessão sincronizada" : "Sessão sincronizada") : "Entre na sala exibida para abrir um filme"} onClick={() => roomRef.current?.toggleSyncSession()}><FontAwesomeIcon icon={faFilm} fixedWidth /></button>{activeVoiceChannelId && <button type="button" className="disconnect-voice" aria-label={activeVoicePrivate ? "Encerrar ligação privada" : "Desconectar da sala de voz"} title={activeVoicePrivate ? "Encerrar ligação" : "Desconectar"} onClick={() => void (activeVoicePrivate ? endPrivateCall() : leaveVoice())}><FontAwesomeIcon className="hangup-icon" icon={faPhone} fixedWidth /></button>}</div></div>
