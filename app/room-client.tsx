@@ -854,7 +854,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (currentTracks.length !== tracks.length || currentTracks.some((track, index) => track.id !== tracks[index]?.id))
       audio.srcObject = new MediaStream(tracks);
     audio.volume = screenVolumeRef.current;
-    audio.muted = outputMutedRef.current || screenVolumeRef.current === 0 || selectedViewRef.current === "sync";
+    audio.muted = screenVolumeRef.current === 0 || selectedViewRef.current === "sync";
     if (!audio.muted) void audio.play().then(() => setAudioPlaybackBlocked(false)).catch(() => setAudioPlaybackBlocked(true));
   }
 
@@ -1060,12 +1060,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       audio.muted = muted;
       if (!muted) void audio.play().catch(() => setAudioPlaybackBlocked(true));
     });
-    if (screenAudioRef.current) {
-      screenAudioRef.current.muted = muted || selectedViewRef.current === "sync";
-      if (!screenAudioRef.current.muted && screenAudioRef.current.srcObject) void screenAudioRef.current.play().catch(() => setAudioPlaybackBlocked(true));
-    }
-    if (syncSessionRef.current && videoRef.current) videoRef.current.muted = muted || screenVolumeRef.current === 0 || selectedViewRef.current !== "sync";
-    if (!muted) void playRemoteAudio();
   }
 
   function changeScreenVolume(value: number) {
@@ -1076,13 +1070,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     localStorage.setItem("concord-screen-volume", String(next));
     if (screenAudioRef.current) {
       screenAudioRef.current.volume = next;
-      screenAudioRef.current.muted = outputMutedRef.current || selectedViewRef.current === "sync" || next === 0;
+      screenAudioRef.current.muted = selectedViewRef.current === "sync" || next === 0;
       if (next > 0 && !screenAudioRef.current.muted && screenAudioRef.current.srcObject)
         void screenAudioRef.current.play().then(() => setAudioPlaybackBlocked(false)).catch(() => setAudioPlaybackBlocked(true));
     }
     if (syncSessionRef.current && videoRef.current) {
       videoRef.current.volume = next;
-      videoRef.current.muted = outputMutedRef.current || next === 0 || selectedViewRef.current !== "sync";
+      videoRef.current.muted = next === 0 || selectedViewRef.current !== "sync";
       if (next > 0 && !videoRef.current.muted && syncPlaybackExpected() && videoRef.current.paused)
         void videoRef.current.play().then(() => setAudioPlaybackBlocked(false)).catch(() => setAudioPlaybackBlocked(true));
     }
@@ -1140,7 +1134,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const syncPlayer = syncSessionRef.current ? videoRef.current : null;
       if (syncPlayer) {
         syncPlayer.volume = screenVolumeRef.current;
-        syncPlayer.muted = outputMutedRef.current || screenVolumeRef.current === 0 || selectedViewRef.current !== "sync";
+        syncPlayer.muted = screenVolumeRef.current === 0 || selectedViewRef.current !== "sync";
         if (!syncPlayer.muted && syncPlaybackExpected() && syncPlayer.paused) plays.push(syncPlayer.play());
       }
       await Promise.all(plays);
@@ -1396,7 +1390,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       player.srcObject = null;
       player.src = mediaUrl;
       player.volume = screenVolumeRef.current;
-      player.muted = outputMutedRef.current || screenVolumeRef.current === 0 || selectedViewRef.current !== "sync";
+      player.muted = screenVolumeRef.current === 0 || selectedViewRef.current !== "sync";
       player.load();
     }
     setSyncDuration(0);
@@ -1567,7 +1561,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const reference = lastSyncRef.current;
     if (!player || !session || session.conductor || !reference) return;
     player.volume = screenVolumeRef.current;
-    player.muted = outputMutedRef.current || screenVolumeRef.current === 0 || selectedViewRef.current !== "sync";
+    player.muted = screenVolumeRef.current === 0 || selectedViewRef.current !== "sync";
     if (reference.paused || !player.paused) {
       setAudioPlaybackBlocked(false);
       return;
@@ -1829,7 +1823,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const player = videoRef.current;
     if (player) {
       player.volume = screenVolumeRef.current;
-      player.muted = outputMutedRef.current || screenVolumeRef.current === 0;
+      player.muted = screenVolumeRef.current === 0;
       applyPendingSyncState();
       if (!player.muted && syncPlaybackExpected() && player.paused) void player.play().catch(() => setAudioPlaybackBlocked(true));
     }
@@ -2109,7 +2103,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           {playbackPaused ? <button disabled={!activeVoiceChannelId} onClick={() => void applyPlaybackState(false)}>Retomar vídeo</button> : <button disabled={!connected || (!screenSharing && !receivingScreen)} onClick={requestVote}>Votar pausa</button>}
         </div>
       </header>}
-      <audio ref={screenAudioRef} autoPlay muted={outputMuted || selectedBroadcastId === "sync" || screenVolume === 0} aria-label="Áudio remoto da transmissão"><track kind="captions" label="Sem legendas disponíveis" /></audio>
+      <audio ref={screenAudioRef} autoPlay muted={selectedBroadcastId === "sync" || screenVolume === 0} aria-label="Áudio remoto da transmissão"><track kind="captions" label="Sem legendas disponíveis" /></audio>
       <section className={`chat-first-content${broadcastActive ? " has-broadcast" : ""}${broadcastActive && chatOpenDuringBroadcast ? " broadcast-chat-open" : ""}`} id="top">
         <section className="broadcast-panel" hidden={!broadcastActive}>
           <div className="window-title">
@@ -2121,7 +2115,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               ref={videoRef}
               autoPlay={false}
               playsInline
-              muted={outputMuted || screenVolume === 0 || !viewingSyncSession}
+              muted={screenVolume === 0 || !viewingSyncSession}
               controls={false}
               className={`retro-video${viewingSyncSession ? " active" : ""}`}
               onClick={unlockFollowerPlayback}
@@ -2147,9 +2141,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 <time>{formatPosition(syncPosition)}</time>
               </div>}
               {showViewerControls && <div className="local-media-controls" aria-label="Controles locais do espectador">
-                <button type="button" className={screenVolume === 0 || outputMuted ? "active" : ""} onClick={toggleMediaAudio} aria-label={screenVolume === 0 ? "Ativar áudio da transmissão" : "Mutar áudio da transmissão"} title={outputMuted ? "O áudio geral da chamada está mutado" : (screenVolume === 0 ? "Ativar áudio local" : "Mutar áudio local")}><FontAwesomeIcon icon={screenVolume === 0 || outputMuted ? faVolumeXmark : faVolumeHigh} fixedWidth /></button>
+                <button type="button" className={screenVolume === 0 ? "active" : ""} onClick={toggleMediaAudio} aria-label={screenVolume === 0 ? "Ativar áudio da transmissão" : "Mutar áudio da transmissão"} title={screenVolume === 0 ? "Ativar áudio local" : "Mutar áudio local"}><FontAwesomeIcon icon={screenVolume === 0 ? faVolumeXmark : faVolumeHigh} fixedWidth /></button>
                 <input type="range" min="0" max="100" step="1" value={Math.round(screenVolume * 100)} onChange={(event) => changeScreenVolume(Number(event.target.value) / 100)} aria-label={syncSession ? "Volume local do player sincronizado" : "Volume local da transmissão de tela"} />
-                <span>{outputMuted ? "MUDO" : `${Math.round(screenVolume * 100)}%`}</span>
+                <span>{Math.round(screenVolume * 100)}%</span>
                 <button type="button" className={pictureInPicture ? "active" : ""} disabled={!pictureInPictureSupported} onClick={() => void togglePictureInPicture()} aria-label={pictureInPicture ? "Fechar Picture-in-Picture" : "Abrir Picture-in-Picture"} title={pictureInPictureSupported ? (pictureInPicture ? "Fechar Picture-in-Picture" : "Picture-in-Picture") : "Picture-in-Picture indisponível neste navegador"}><FontAwesomeIcon icon={faClone} fixedWidth /></button>
                 <button type="button" className={playerFullscreen ? "active" : ""} onClick={() => void togglePlayerFullscreen()} aria-label={playerFullscreen ? "Sair da tela cheia" : "Abrir em tela cheia"} title={playerFullscreen ? "Sair da tela cheia" : "Tela cheia"}><FontAwesomeIcon icon={playerFullscreen ? faCompress : faExpand} fixedWidth /></button>
               </div>}

@@ -468,7 +468,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       localVoiceRef.current = { ...localVoiceRef.current, level: 0, muted: true, outputMuted: true };
     } else localVoiceRef.current = { ...localVoiceRef.current, outputMuted: false };
     roomRef.current?.setOutputMuted(next);
-    //    setOutputMuted(next);
+    setOutputMuted(next);
     updateJoinOutputMuted(next);
     playUiSound(next ? "audio-mute" : "audio-unmute");
   }
