@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faBell, faCheck, faDisplay, faFilm, faGear, faHeadphones, faMagnifyingGlass, faMicrophone, faMicrophoneSlash, faMoon, faPen, faPhone, faPhoneSlash, faSun, faTrashCan, faUserPlus, faUsers, faVideo, faVolumeHigh, faVolumeXmark, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faBell, faCheck, faChevronRight, faCopy, faDisplay, faFilm, faGear, faHeadphones, faMagnifyingGlass, faMicrophone, faMicrophoneSlash, faMoon, faPen, faPhone, faPhoneSlash, faSun, faTrashCan, faUserPlus, faUsers, faVideo, faVolumeHigh, faVolumeXmark, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { API_URL, api } from "./api-client";
 import { displayedMediaUrl as resolveDisplayedMediaUrl } from "./media-url";
 import RoomClient, { RoomClientHandle } from "./room-client";
@@ -50,6 +50,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [mentionNotifications, setMentionNotifications] = useState<MentionNotification[]>([]);
   const [profileView, setProfileView] = useState<User | null>(null);
   const [ownProfileOpen, setOwnProfileOpen] = useState(false);
+  const [presenceMenuOpen, setPresenceMenuOpen] = useState(false);
+  const [profileIdCopied, setProfileIdCopied] = useState(false);
   const [friendSearch, setFriendSearch] = useState("");
   const [friendSearchResult, setFriendSearchResult] = useState<UserSearchResult | null>(null);
   const [friendSearchStatus, setFriendSearchStatus] = useState<"idle" | "loading" | "found" | "missing">("idle");
@@ -382,6 +384,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     try {
       const result = await api<{ user: User }>("/api/profile/status", { method: "PATCH", body: JSON.stringify({ status }) });
       setProfileUser(result.user);
+      setPresenceMenuOpen(false);
     } catch (caught) {
       setProfileUser(previous);
       setError(caught instanceof Error ? caught.message : "Não foi possível alterar o status.");
@@ -708,6 +711,36 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const mediaControlsAvailable = Boolean(activeVoiceChannelId && activeVoiceChannelId === visibleRoomId);
   const unreadMentionCount = mentionNotifications.filter((item) => !item.readAt).length;
   const notificationCount = social.incoming.length + unreadMentionCount;
+  const activeVoiceLabel = activeVoiceChannelId
+    ? activeVoicePrivate
+      ? directConversations.find((item) => item.id === activeVoiceChannelId)?.otherDisplayName ?? "Chamada privada"
+      : servers.flatMap((item) => item.channels).find((item) => item.id === activeVoiceChannelId)?.name ?? "Sala de voz"
+    : "";
+
+  function focusActiveVoice() {
+    if (!activeVoiceChannelId) return;
+    setOwnProfileOpen(false);
+    setPresenceMenuOpen(false);
+    if (activeVoicePrivate) {
+      setWorkspaceMode("friends");
+      setDirectId(activeVoiceChannelId);
+      setChannelId("");
+      return;
+    }
+    const targetServer = servers.find((item) => item.channels.some((channel) => channel.id === activeVoiceChannelId));
+    if (targetServer) {
+      setWorkspaceMode("servers");
+      setServerId(targetServer.id);
+      setChannelId(activeVoiceChannelId);
+      setDirectId("");
+    }
+  }
+
+  async function copyOwnUserId() {
+    await navigator.clipboard.writeText(profileUser.id);
+    setProfileIdCopied(true);
+    window.setTimeout(() => setProfileIdCopied(false), 1800);
+  }
 
   function toggleTheme() {
     const next = theme === "dark" ? "light" : "dark";
@@ -737,8 +770,27 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             </>}</> : <section className="direct-section friends-list"><div className="channel-heading"><h2>Chats privados</h2></div><button className="add-friend-button" onClick={() => setPeopleOpen(true)}><span><FontAwesomeIcon icon={faUserPlus} /></span><span><b>Adicionar amigo</b></span></button>{social.incoming.length > 0 && <button className="friend-request-alert" onClick={() => setNotificationsOpen(true)}><FontAwesomeIcon icon={faBell} /> {social.incoming.length} solicitação(ões) pendente(s)</button>}{directConversations.length === 0 && <small className="direct-empty">Seus chats aparecem após aceitar uma amizade.</small>}{directConversations.map((item) => { const isCurrentCall = privateCall?.conversationId === item.id; return <div className="voice-tree-item direct-row" key={item.id}><div className="channel-row"><button className={`channel-primary ${item.id === directId ? "active" : ""}`} onClick={() => { setDirectId(item.id); setChannelId(""); }}><ProfileAvatar className="direct-avatar" name={item.otherDisplayName} url={item.otherAvatarUrl} accent={item.accentColor} />{item.otherDisplayName}<small className={isCurrentCall ? "person-in-call" : "person-out-call"}>{isCurrentCall ? (privateCall?.status === "ringing" ? "chamando" : "em ligação") : "chat"}</small></button><button className={`direct-call-button ${isCurrentCall ? "active" : ""}`} disabled={Boolean(privateCall)} onClick={() => void startPrivateCall(item)} aria-label={`Ligar para ${item.otherDisplayName}`} title="Iniciar ligação privada"><FontAwesomeIcon icon={faPhone} fixedWidth /></button></div></div>; })}</section>}
           </div>
           <footer className="voice-dock">
-            {ownProfileOpen && <aside className="own-profile-popover" style={{ "--profile-accent": profileUser.accentColor ?? "#68806e" } as React.CSSProperties}><div className="own-profile-banner" style={{ backgroundImage: profileUser.bannerUrl ? `linear-gradient(90deg,rgba(22,23,20,.18),rgba(22,23,20,.05)),url(${profileMediaUrl(profileUser.bannerUrl)})` : undefined }} /><div className="own-profile-identity"><span className={`presence-avatar ${profileUser.presenceStatus}`}><ProfileAvatar name={profileUser.displayName} url={profileUser.avatarUrl} accent={profileUser.accentColor} /><i /></span><span><b>{profileUser.displayName}</b><small>@{profileUser.username}</small></span></div><label className="presence-selector"><span><i className={`presence-dot ${profileUser.presenceStatus}`} /><b>Status</b></span><select aria-label="Seu status" value={profileUser.presenceStatus} onChange={(event) => void updatePresenceStatus(event.target.value as PresenceStatus)}>{Object.entries(PRESENCE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><button className="edit-own-profile" onClick={() => { setOwnProfileOpen(false); void openSettings(); }}><FontAwesomeIcon icon={faPen} /> Editar perfil</button></aside>}
-            <button type="button" className="voice-dock-status own-profile-trigger" onClick={() => setOwnProfileOpen((current) => !current)} aria-expanded={ownProfileOpen} title={activeVoiceChannelId ? "Conectado à chamada" : "fora da chamada"}><span className={`presence-avatar ${profileUser.presenceStatus}`}><ProfileAvatar className="dock-avatar" name={profileUser.displayName} url={profileUser.avatarUrl} accent={profileUser.accentColor} /><i /></span><span><b>{profileUser.displayName}</b><small>@{profileUser.username}</small></span></button>
+            {ownProfileOpen && <aside className="own-profile-popover" style={{ "--profile-accent": profileUser.accentColor ?? "#68806e" } as React.CSSProperties}>
+              <div className="own-profile-banner" style={{ backgroundImage: profileUser.bannerUrl ? `linear-gradient(90deg,rgba(22,23,20,.18),rgba(22,23,20,.05)),url(${profileMediaUrl(profileUser.bannerUrl)})` : undefined }} />
+              <div className="own-profile-body">
+                <div className="own-profile-identity"><span className={`presence-avatar ${profileUser.presenceStatus}`}><ProfileAvatar name={profileUser.displayName} url={profileUser.avatarUrl} accent={profileUser.accentColor} /><i /></span><span><b>{profileUser.displayName}</b><small>@{profileUser.username}</small></span></div>
+                {profileUser.bio && <p className="own-profile-note">{profileUser.bio}</p>}
+                {activeVoiceChannelId && <section className="own-profile-voice"><header><b>Em voz</b><span>•••</span></header><div><span className="voice-activity-symbol"><FontAwesomeIcon icon={faVolumeHigh} /></span><span><b>{activeVoicePrivate ? "Chamada privada" : activeVoiceLabel}</b><small>{activeVoicePrivate ? `com ${activeVoiceLabel}` : `em ${server?.name ?? "servidor"}`}</small></span></div><button type="button" onClick={focusActiveVoice}>Abrir chamada de voz</button></section>}
+                <section className="own-profile-actions">
+                  <button type="button" onClick={() => { setOwnProfileOpen(false); setPresenceMenuOpen(false); void openSettings(); }}><FontAwesomeIcon icon={faPen} /><span>Editar perfil</span></button>
+                  <button type="button" className="presence-menu-trigger" aria-expanded={presenceMenuOpen} onClick={() => setPresenceMenuOpen((current) => !current)}><i className={`presence-dot ${profileUser.presenceStatus}`} /><span>{PRESENCE_LABELS[profileUser.presenceStatus]}</span><FontAwesomeIcon icon={faChevronRight} /></button>
+                </section>
+                <section className="own-profile-utility"><button type="button" onClick={() => void copyOwnUserId()}><FontAwesomeIcon icon={faCopy} /><span>{profileIdCopied ? "ID copiado" : "Copiar ID do usuário"}</span></button></section>
+              </div>
+              {presenceMenuOpen && <aside className="presence-menu" aria-label="Escolher status">{([
+                ["online", "Disponível", "Você aparece disponível"],
+                ["away", "Ausente", "Você aparece ausente"],
+                ["busy", "Ocupado", "Você está ocupado"],
+                ["do_not_disturb", "Não incomodar", "Mostra que você não quer ser interrompido"],
+                ["invisible", "Invisível", "Você aparece offline"],
+              ] as [PresenceStatus, string, string][]).map(([status, label, description]) => <button type="button" className={profileUser.presenceStatus === status ? "active" : ""} key={status} onClick={() => void updatePresenceStatus(status)}><i className={`presence-dot ${status}`} /><span><b>{label}</b><small>{description}</small></span>{profileUser.presenceStatus === status && <FontAwesomeIcon icon={faCheck} />}</button>)}</aside>}
+            </aside>}
+            <button type="button" className="voice-dock-status own-profile-trigger" onClick={() => { if (ownProfileOpen) setPresenceMenuOpen(false); setOwnProfileOpen(!ownProfileOpen); }} aria-expanded={ownProfileOpen} title={activeVoiceChannelId ? "Conectado à chamada" : "fora da chamada"}><span className={`presence-avatar ${profileUser.presenceStatus}`}><ProfileAvatar className="dock-avatar" name={profileUser.displayName} url={profileUser.avatarUrl} accent={profileUser.accentColor} /><i /></span><span><b>{profileUser.displayName}</b><small>@{profileUser.username}</small></span></button>
             <label>Microfone<select value={selectedMicrophone} disabled={!activeVoiceChannelId} onChange={(event) => void changeMicrophone(event.target.value)}>{microphones.length ? microphones.map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>) : <option value="">padrão do sistema</option>}</select></label>
             <div className="voice-dock-controls"><small>Áudio e mídia</small><div className="join-quick-controls"><button type="button" className={micControlMuted ? "active" : ""} disabled={outputControlMuted} aria-pressed={micControlMuted} aria-label={micControlMuted ? "Ativar microfone" : "Mutar microfone"} title={outputControlMuted ? "Ative o áudio antes de ativar o microfone" : (activeVoiceChannelId ? (micControlMuted ? "Ativar microfone" : "Mutar microfone") : (micControlMuted ? "Entrar com microfone mudo" : "Entrar com microfone ligado"))} onClick={toggleMicrophoneControl}><FontAwesomeIcon icon={micControlMuted ? faMicrophoneSlash : faMicrophone} fixedWidth /></button><button type="button" className={outputControlMuted ? "active" : ""} aria-pressed={outputControlMuted} aria-label={outputControlMuted ? "Ativar som" : "Mutar som"} title={activeVoiceChannelId ? (outputControlMuted ? "Ativar som" : "Mutar som e microfone") : (outputControlMuted ? "Entrar com som mudo" : "Entrar com som e microfone mudos")} onClick={toggleOutputControl}><FontAwesomeIcon icon={outputControlMuted ? faVolumeXmark : faVolumeHigh} fixedWidth /></button><span className="voice-control-divider" aria-hidden="true" /><button type="button" className={mediaState.screen ? "media-active" : ""} disabled={!mediaControlsAvailable} aria-pressed={mediaState.screen} aria-label={mediaState.screen ? "Parar transmissão de tela" : "Transmitir tela"} title={mediaControlsAvailable ? (mediaState.screen ? "Parar transmissão de tela" : "Transmitir tela") : "Entre na sala exibida para transmitir"} onClick={() => roomRef.current?.toggleScreenShare()}><FontAwesomeIcon icon={faDisplay} fixedWidth /></button><button type="button" className={mediaState.camera ? "media-active" : ""} disabled={!mediaControlsAvailable} aria-pressed={mediaState.camera} aria-label={mediaState.camera ? "Desligar webcam" : "Ligar webcam"} title={mediaControlsAvailable ? (mediaState.camera ? "Desligar webcam" : "Ligar webcam") : "Entre na sala exibida para usar a webcam"} onClick={() => roomRef.current?.toggleCamera()}><FontAwesomeIcon icon={faVideo} fixedWidth /></button><button type="button" className={mediaState.movie ? "media-active" : ""} disabled={!mediaControlsAvailable} aria-pressed={mediaState.movie} aria-label={mediaState.movie ? "Encerrar sessão de filme" : "Abrir sessão de filme"} title={mediaControlsAvailable ? (mediaState.movie ? "Encerrar sessão sincronizada" : "Sessão sincronizada") : "Entre na sala exibida para abrir um filme"} onClick={() => roomRef.current?.toggleSyncSession()}><FontAwesomeIcon icon={faFilm} fixedWidth /></button>{activeVoiceChannelId && <button type="button" className="disconnect-voice" aria-label={activeVoicePrivate ? "Encerrar ligação privada" : "Desconectar da sala de voz"} title={activeVoicePrivate ? "Encerrar ligação" : "Desconectar"} onClick={() => void (activeVoicePrivate ? endPrivateCall() : leaveVoice())}><FontAwesomeIcon className="hangup-icon" icon={faPhone} fixedWidth /></button>}</div></div>
           </footer>
