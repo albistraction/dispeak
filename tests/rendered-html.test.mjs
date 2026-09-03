@@ -259,6 +259,26 @@ test("mantém servidores privados e libera chat somente depois da amizade", asyn
   assert.match(workspace, /avatarUrl: profileUser\.avatarUrl/);
 });
 
+test("busca amigos somente pelo nome único e avisa novas solicitações", async () => {
+  const account = await readFile(new URL("app/page.tsx", root), "utf8");
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const backend = await readFile(new URL("backend/Program.cs", root), "utf8");
+  const database = await readFile(new URL("backend/Database.cs", root), "utf8");
+  const social = await readFile(new URL("backend/Database.Social.cs", root), "utf8");
+
+  assert.match(account, /Nome único no Concord/);
+  assert.match(database, /idx_users_display_name_unique ON users\(lower\(display_name\)\)/);
+  assert.match(backend, /MapGet\("\/api\/users\/search"/);
+  assert.doesNotMatch(backend, /MapGet\("\/api\/users"/);
+  assert.match(social, /lower\(u\.display_name\)=lower\(@name\)/);
+  assert.doesNotMatch(social, /ORDER BY u\.display_name LIMIT 50/);
+  assert.match(workspace, /Nenhuma conta é exibida até você fazer uma busca/);
+  assert.match(workspace, /Não encontramos esse usuário/);
+  assert.match(workspace, /notification-bell/);
+  assert.match(workspace, /incomingRequestIdsRef/);
+  assert.match(workspace, /playUiSound\("message"\)/);
+});
+
 test("limita o upload da malha e otimiza a tela para vídeo", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const quality = await readFile(new URL("app/screen-quality.ts", root), "utf8");

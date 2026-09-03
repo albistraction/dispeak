@@ -39,7 +39,8 @@ public sealed record DirectConversation(Guid Id, Guid OtherUserId, string OtherD
 public sealed record CreateFriendRequest(Guid UserId);
 public sealed record FriendSummary(Guid Id, string DisplayName, string? AvatarUrl, string? Bio, string AccentColor);
 public sealed record FriendRequestSummary(Guid Id, Guid UserId, string DisplayName, string? AvatarUrl, DateTimeOffset CreatedAt);
-public sealed record FriendOverview(IReadOnlyList<FriendSummary> Friends, IReadOnlyList<FriendRequestSummary> Incoming, IReadOnlyList<FriendRequestSummary> Outgoing, IReadOnlyList<FriendSummary> Suggestions);
+public sealed record FriendOverview(IReadOnlyList<FriendSummary> Friends, IReadOnlyList<FriendRequestSummary> Incoming, IReadOnlyList<FriendRequestSummary> Outgoing);
+public sealed record UserSearchResult(Guid Id, string DisplayName, string? AvatarUrl, string? Bio, string AccentColor, string Relationship);
 public sealed record ServerInvite(string Token, Guid ServerId, DateTimeOffset ExpiresAt);
 public sealed record PrivateCall(Guid Id, Guid ConversationId, Guid CallerId, string CallerDisplayName, Guid CalleeId, string CalleeDisplayName, string Status, DateTimeOffset CreatedAt, DateTimeOffset? AnsweredAt, DateTimeOffset? EndedAt);
 public sealed record DirectMessage(Guid Id, Guid ConversationId, Guid UserId, string DisplayName, string Body, DateTimeOffset CreatedAt, string? MediaUrl, string? MediaKind);
