@@ -395,7 +395,15 @@ app.MapPost("/api/direct/{conversationId:guid}/messages", async (Guid conversati
     var validation = ValidateMessage(input);
     if (validation.Error is not null) return Results.BadRequest(new { message = validation.Error });
     var message = await db.CreateDirectMessageAsync(conversationId, user.Id, validation.Body, validation.MediaUrl, validation.MediaKind, ct);
+    if (message is not null) await db.CreateDirectMentionsAsync(message.Id, user.Id, ExtractMentionUsernames(message.Body), ct);
     return message is null ? Results.NotFound() : Results.Created($"/api/direct/{conversationId}/messages/{message.Id}", new { message });
+});
+
+app.MapGet("/api/direct/{conversationId:guid}/mentions", async (Guid conversationId, string? q, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    return Results.Ok(new { users = await db.SearchDirectMentionCandidatesAsync(conversationId, user.Id, CleanMentionQuery(q), ct) });
 });
 
 app.MapGet("/api/stickers", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
@@ -507,7 +515,28 @@ app.MapPost("/api/channels/{channelId:guid}/messages", async (Guid channelId, Po
     var validation = ValidateMessage(input);
     if (validation.Error is not null) return Results.BadRequest(new { message = validation.Error });
     var message = await db.CreateMessageAsync(channelId, user.Id, validation.Body, validation.MediaUrl, validation.MediaKind, ct);
+    if (message is not null) await db.CreateChannelMentionsAsync(message.Id, user.Id, ExtractMentionUsernames(message.Body), ct);
     return message is null ? Results.NotFound() : Results.Created($"/api/channels/{channelId}/messages/{message.Id}", new { message });
+});
+
+app.MapGet("/api/channels/{channelId:guid}/mentions", async (Guid channelId, string? q, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    return Results.Ok(new { users = await db.SearchChannelMentionCandidatesAsync(channelId, user.Id, CleanMentionQuery(q), ct) });
+});
+
+app.MapGet("/api/notifications", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    return user is null ? Results.Unauthorized() : Results.Ok(new { notifications = await db.ListMentionNotificationsAsync(user.Id, ct) });
+});
+
+app.MapPost("/api/notifications/{notificationId:guid}/read", async (Guid notificationId, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    return await db.MarkMentionReadAsync(notificationId, user.Id, ct) ? Results.NoContent() : Results.NotFound();
 });
 
 app.MapGet("/api/voice/presence", async (AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>
@@ -562,6 +591,13 @@ static async Task<AppUser?> CurrentUser(HttpContext context, AppDatabase db, Can
 
 static object PublicUser(AppUser user) => new { id = user.Id, displayName = user.DisplayName, username = user.Username, email = user.Email, role = user.Role, status = user.Status, presenceStatus = user.PresenceStatus, createdAt = user.CreatedAt, avatarUrl = user.AvatarUrl, bannerUrl = user.BannerUrl, bio = user.Bio, accentColor = user.AccentColor };
 static bool ValidUsername(string username) => System.Text.RegularExpressions.Regex.IsMatch(username, "^[a-z0-9][a-z0-9._-]{2,31}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+static string CleanMentionQuery(string? query)
+{
+    var cleaned = (query ?? "").Trim().TrimStart('@').ToLowerInvariant();
+    return cleaned.Length > 32 || !System.Text.RegularExpressions.Regex.IsMatch(cleaned, "^[a-z0-9._-]*$", System.Text.RegularExpressions.RegexOptions.CultureInvariant) ? "__invalid__" : cleaned;
+}
+static string[] ExtractMentionUsernames(string body) => System.Text.RegularExpressions.Regex.Matches(body, "(?<![a-z0-9._-])@([a-z0-9][a-z0-9._-]{2,31})", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)
+    .Select(match => match.Groups[1].Value.ToLowerInvariant()).Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToArray();
 
 static (string Body, string? MediaUrl, string? MediaKind, string? Error) ValidateMessage(PostMessageRequest input)
 {

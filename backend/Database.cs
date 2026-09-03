@@ -175,6 +175,20 @@ public sealed partial class AppDatabase : IAsyncDisposable
             )
             """,
             """
+            CREATE TABLE IF NOT EXISTS chat_mentions (
+                id uuid PRIMARY KEY,
+                recipient_user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                sender_user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                channel_message_id uuid NULL REFERENCES channel_messages(id) ON DELETE CASCADE,
+                direct_message_id uuid NULL REFERENCES direct_messages(id) ON DELETE CASCADE,
+                created_at timestamptz NOT NULL DEFAULT now(),
+                read_at timestamptz NULL,
+                CHECK (num_nonnulls(channel_message_id, direct_message_id) = 1),
+                UNIQUE (recipient_user_id, channel_message_id),
+                UNIQUE (recipient_user_id, direct_message_id)
+            )
+            """,
+            """
             CREATE TABLE IF NOT EXISTS private_calls (
                 id uuid PRIMARY KEY,
                 conversation_id uuid NOT NULL REFERENCES direct_conversations(id) ON DELETE CASCADE,
@@ -215,6 +229,7 @@ public sealed partial class AppDatabase : IAsyncDisposable
             "CREATE INDEX IF NOT EXISTS idx_messages_channel ON channel_messages(channel_id, created_at DESC)",
             "CREATE INDEX IF NOT EXISTS idx_direct_participant_user ON direct_participants(user_id, joined_at)",
             "CREATE INDEX IF NOT EXISTS idx_direct_messages_conversation ON direct_messages(conversation_id, created_at DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_chat_mentions_recipient ON chat_mentions(recipient_user_id, read_at, created_at DESC)",
             "CREATE INDEX IF NOT EXISTS idx_private_calls_participants ON private_calls(caller_id, callee_id, status, created_at DESC)",
             "CREATE INDEX IF NOT EXISTS idx_user_stickers_user ON user_stickers(user_id, created_at)",
             "CREATE INDEX IF NOT EXISTS idx_voice_presence_channel ON voice_presence(channel_id, last_seen DESC)"

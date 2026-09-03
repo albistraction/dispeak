@@ -289,6 +289,25 @@ test("separa @nome imutável do nome de exibição e avisa novas solicitações"
   assert.match(workspace, /playUiSound\("message"\)/);
 });
 
+test("notifica menções válidas e oferece autocomplete por membros da conversa", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const backend = await readFile(new URL("backend/Program.cs", root), "utf8");
+  const database = await readFile(new URL("backend/Database.cs", root), "utf8");
+  const notifications = await readFile(new URL("backend/Database.Notifications.cs", root), "utf8");
+
+  assert.match(database, /CREATE TABLE IF NOT EXISTS chat_mentions/);
+  assert.match(notifications, /JOIN server_members member/);
+  assert.match(notifications, /JOIN direct_participants member/);
+  assert.match(backend, /ExtractMentionUsernames/);
+  assert.match(backend, /MapGet\("\/api\/notifications"/);
+  assert.match(backend, /MapPost\("\/api\/notifications\/\{notificationId:guid\}\/read"/);
+  assert.match(room, /mention-suggestions/);
+  assert.match(room, /renderMessageBody/);
+  assert.match(workspace, /mentionNotifications/);
+  assert.match(workspace, /openMentionNotification/);
+});
+
 test("limita o upload da malha e otimiza a tela para vídeo", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const quality = await readFile(new URL("app/screen-quality.ts", root), "utf8");
