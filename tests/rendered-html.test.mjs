@@ -166,7 +166,7 @@ test("toca eventos da sala, separa a tarja e controla o volume da tela", async (
   assert.match(room, /audio\.srcObject = new MediaStream\(tracks\)/);
   assert.match(room, /screenAudioRef\.current\.play\(\)/);
   assert.match(room, /syncPlayer\.volume = screenVolumeRef\.current/);
-  assert.match(room, /syncPlayer\.muted = outputMutedRef\.current \|\| screenVolumeRef\.current === 0/);
+  assert.match(room, /syncPlayer\.muted = screenVolumeRef\.current === 0/);
   assert.match(room, /syncPlaybackExpected\(\)/);
   assert.ok(
     room.indexOf('broadcastWire({ type: "screen_state", active: true })', room.indexOf("async function shareScreen")) <
@@ -364,7 +364,7 @@ test("mantém as fontes independentes, elimina transmissões fantasmas e organiz
   assert.match(room, /event\.track\.kind === "video"\) \{\s*removeRemoteBroadcast\(broadcastId\)/);
   assert.match(room, /remoteBroadcasts\.filter\(\(item\) => item\.id !== selectedBroadcastId\)\.map\(\(item\) => <MediaTile key=\{item\.id\}/);
   assert.match(room, /if \(\(!selectedViewRef\.current && !syncSessionRef\.current\) \|\| selectedViewRef\.current === incoming\.id \|\| replacesSelected\) selectBroadcast/);
-  assert.match(room, /audio\.muted = outputMutedRef\.current \|\| screenVolumeRef\.current === 0 \|\| selectedViewRef\.current === "sync"/);
+  assert.match(room, /audio\.muted = screenVolumeRef\.current === 0 \|\| selectedViewRef\.current === "sync"/);
 
   assert.match(room, /chatMediaTab === "gifs"/);
   assert.match(room, /chatMediaTab === "stickers"/);
