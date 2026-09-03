@@ -66,7 +66,7 @@ button:disabled { cursor:not-allowed; opacity:.48; }
 .bottom-actions { padding:11px 2px 2px; display:flex; align-items:center; justify-content:space-between; color:#77736d; font-size:10px; }.bottom-actions button { border:0; background:none; padding:0; color:var(--link); text-decoration:underline; font-weight:400; }.bottom-actions button:hover { color:#1f425f; }
 .peer-list { padding:10px; display:flex; flex-wrap:wrap; gap:8px; background:#f4f1e9; border-bottom:1px solid #bbb5aa; }.peer-list>div { min-width:145px; display:grid; grid-template-columns:32px 1fr 8px; gap:7px; align-items:center; }.peer-avatar { width:32px; height:32px; display:grid; place-items:center; border:1px solid #777167; background:linear-gradient(#e6e0d2,#c8c0ae); color:#4f4a41; font-weight:700; font-size:9px; }.peer-avatar.remote { background:linear-gradient(#e8e7d8,#c5c9b5); }.peer-list p { margin:0; display:flex; flex-direction:column; gap:2px; }.peer-list strong { color:#49453f; font-size:10px; }.peer-list small { color:#858077; font-size:9px; }.peer-list i { width:7px; height:7px; border-radius:50%; background:#6ea273; border:1px solid #406444; }
 .chat-log { flex:1; overflow:auto; padding:13px; background:#fffdf8; }.empty-chat { margin-top:38px; color:#99938a; text-align:center; font:italic 11px Georgia,serif; line-height:1.7; }.chat-log article { margin-bottom:12px; }.chat-log article header { padding-bottom:2px; color:#516b84; border-bottom:1px dotted #ccc6bb; font-weight:700; font-size:10px; }.chat-log article.theirs header { color:#675c3e; }.chat-log time { float:right; color:#a29d94; font-weight:400; }.chat-log article p { margin:4px 0 0; color:#44413c; line-height:1.45; overflow-wrap:anywhere; }
-.retro-chat-form { padding:10px; border-top:1px solid #aaa59a; background:#ddd8cc; }.retro-chat-form>label { display:block; margin-bottom:4px; color:#625e57; font-size:10px; font-weight:700; }.retro-chat-form>div { display:grid; grid-template-columns:14px 1fr auto; align-items:center; }.retro-chat-form>div>span { color:#6c675e; }.retro-chat-form input { min-width:0; padding:7px; border:1px solid #9e988c; background:#fff; color:#333; outline:0; }.retro-chat-form button { align-self:stretch; margin-left:5px; padding:0 9px; border:1px solid #77736b; background:linear-gradient(#faf9f4,#d5d0c5); color:#36332f; font-size:9px; font-weight:700; }.chat-terminal footer { padding:8px 10px; display:flex; flex-wrap:wrap; gap:5px 9px; border-top:1px solid #aaa59a; background:#cec8bc; color:#6f6a61; font-size:8px; }.chat-terminal footer span:before { content:"✓ "; color:#49734f; }
+.retro-chat-form { padding:10px; border-top:1px solid #aaa59a; background:#ddd8cc; }.retro-chat-form>label { display:block; margin-bottom:4px; color:#625e57; font-size:10px; font-weight:700; }.retro-chat-form>div { display:grid; grid-template-columns:14px 1fr auto; align-items:center; }.retro-chat-form>div>span { color:#6c675e; }.retro-chat-form input:not(.EmojiPickerReact input) { min-width:0; padding:7px; border:1px solid #9e988c; background:#fff; color:#333; outline:0; }.retro-chat-form button:not(.EmojiPickerReact button) { align-self:stretch; margin-left:5px; padding:0 9px; border:1px solid #77736b; background:linear-gradient(#faf9f4,#d5d0c5); color:#36332f; font-size:9px; font-weight:700; }.chat-terminal footer { padding:8px 10px; display:flex; flex-wrap:wrap; gap:5px 9px; border-top:1px solid #aaa59a; background:#cec8bc; color:#6f6a61; font-size:8px; }.chat-terminal footer span:before { content:"✓ "; color:#49734f; }
 .retro-modal { position:fixed; inset:0; z-index:50; display:grid; place-items:center; padding:18px; background:rgba(35,32,27,.68); }.retro-modal>section { width:min(390px,100%); background:var(--box); border:1px solid #59554e; box-shadow:0 8px 28px rgba(0,0,0,.45); }.retro-modal .window-title button { border:0; background:none; color:#fff; padding:0; font-size:9px; }.modal-body { padding:24px; text-align:center; }.pause-symbol { width:42px; height:42px; margin:0 auto 12px; display:grid; place-items:center; border:1px solid #9b9488; border-radius:50%; background:#eeeae1; color:#5a554d; font:bold 18px Georgia,serif; }.modal-body h2 { margin:0; font:700 20px Georgia,serif; color:#403b34; }.modal-body p { color:#787168; font-size:11px; }.vote-meter { height:10px; margin:17px 0 6px; border:1px solid #777269; background:#ddd8ce; }.vote-meter span { display:block; height:100%; background:linear-gradient(#7ba27b,#4d714f); transition:width .25s; }.modal-body>small { color:#777168; }.modal-body>div:last-child { margin-top:17px; display:flex; justify-content:center; gap:7px; }
 .retro-toast { position:fixed; left:50%; bottom:18px; z-index:70; max-width:calc(100% - 30px); padding:9px 13px; transform:translateX(-50%); border:1px solid #615d55; border-radius:2px; background:#fffdf7; color:#423e38; box-shadow:0 3px 10px rgba(0,0,0,.3); font-size:11px; }
 @media(max-width:900px){body{background:var(--paper)}.retro-shell{border:0;box-shadow:none}.retro-grid{grid-template-columns:1fr}.main-terminal{border-right:0}.chat-terminal{height:620px;position:static;border-top:1px solid #888}.protocol-line{display:none}.retro-player{height:55vw;min-height:370px}}
@@ -433,7 +433,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
 }
 .retro-chat-form>label { margin-bottom: 7px; color: #656157; font-size: 10px; letter-spacing: .025em; }
 .retro-chat-form>div { gap: 7px; }
-.retro-chat-form input {
+.retro-chat-form input:not(.EmojiPickerReact input) {
   min-height: 42px;
   padding: 0 13px;
   border: 1px solid #a7a094;
@@ -442,8 +442,8 @@ button:active:not(:disabled) { transform: translateY(1px); }
   color: #2a2b27;
   box-shadow: inset 0 1px 2px rgba(40,36,30,.05);
 }
-.retro-chat-form input:focus { border-color: #5e7b7d; outline: 0; box-shadow: 0 0 0 3px rgba(70,110,114,.13); }
-.retro-chat-form button {
+.retro-chat-form input:not(.EmojiPickerReact input):focus { border-color: #5e7b7d; outline: 0; box-shadow: 0 0 0 3px rgba(70,110,114,.13); }
+.retro-chat-form button:not(.EmojiPickerReact button) {
   min-height: 42px;
   margin: 0;
   padding: 0 14px;
@@ -2595,8 +2595,9 @@ button:active:not(:disabled) { transform: translateY(1px); }
 }
 .chat-composer>.composer-reply>button:hover { background:rgba(50,60,52,.08); color:#333a34; }
 .message-reaction-picker {
-  width:min(316px,calc(100vw - 20px));
-  max-height:min(270px,calc(100dvh - 20px));
+  width:min(360px,calc(100vw - 20px));
+  height:min(390px,calc(100dvh - 20px));
+  max-height:calc(100dvh - 20px);
   position:fixed;
   z-index:calc(var(--layer-popover) + 20);
   overflow:hidden;
@@ -2651,10 +2652,19 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .community-shell[data-theme="dark"] .reaction-sticker-grid>button:hover { border-color:#5d6057; background:#353730; }
 .community-shell[data-theme="dark"] .reaction-sticker-grid>p { color:#aaa9a1; }
 
-/* Complete Unicode emoji picker, compact voice notes and ephemeral typing state */
-.complete-emoji-picker { min-height:0; overflow:hidden; }
+/* Complete Unicode emoji picker, isolated from the legacy form controls above. */
+.complete-emoji-picker {
+  width:100%;
+  min-height:0;
+  flex:1 1 auto;
+  overflow:hidden;
+  display:flex;
+}
 .complete-emoji-picker .EmojiPickerReact {
   width:100%!important;
+  height:100%!important;
+  min-width:0!important;
+  min-height:0!important;
   border:0!important;
   border-radius:0!important;
   background:#f2eee5!important;
@@ -2666,8 +2676,49 @@ button:active:not(:disabled) { transform: translateY(1px); }
   --epr-text-color:#30322d;
   --epr-hover-bg-color:#ddd8ce;
   --epr-focus-bg-color:#d5ded3;
+  --epr-search-input-height:40px;
+  --epr-header-padding:10px;
+  --epr-search-border-color:#8b9489;
+  --epr-search-border-color-active:#6f9279;
+  --epr-search-input-border-radius:5px;
+  --epr-category-navigation-button-size:34px;
+  --epr-emoji-size:26px;
+  --epr-emoji-padding:6px;
 }
-.complete-emoji-picker.compact .EmojiPickerReact { height:300px!important; }
+.complete-emoji-picker .epr-category-nav {
+  min-height:42px!important;
+  padding:3px 9px 5px!important;
+  gap:2px!important;
+}
+.complete-emoji-picker .epr-category-nav .epr-cat-btn {
+  width:var(--epr-category-navigation-button-size)!important;
+  height:var(--epr-category-navigation-button-size)!important;
+  flex:1 1 0!important;
+  display:grid!important;
+  place-items:center!important;
+  border-radius:5px!important;
+}
+.complete-emoji-picker .epr-category-nav .epr-cat-btn:hover,
+.complete-emoji-picker .epr-category-nav .epr-cat-btn.epr-active { background-color:var(--epr-hover-bg-color)!important; }
+.complete-emoji-picker .epr-body { min-height:0!important; }
+.complete-emoji-picker .epr-emoji-category-label {
+  min-height:32px!important;
+  padding:0 12px!important;
+  display:flex!important;
+  align-items:center!important;
+  background:var(--epr-category-label-bg-color)!important;
+  color:var(--epr-text-color)!important;
+  font:650 12px/1 var(--font-interface)!important;
+}
+.complete-emoji-picker .epr-emoji-category-content { padding:4px 8px 8px!important; }
+.complete-emoji-picker .epr-emoji-category-content .epr-emoji {
+  width:calc(var(--epr-emoji-size) + 12px)!important;
+  height:calc(var(--epr-emoji-size) + 12px)!important;
+  border-radius:5px!important;
+}
+.complete-emoji-picker .epr-emoji-category-content .epr-emoji:hover,
+.complete-emoji-picker .epr-emoji-category-content .epr-emoji:focus-visible { background:var(--epr-hover-bg-color)!important; }
+.complete-emoji-picker .epr-emoji-native { font-size:var(--epr-emoji-size)!important; }
 .emoji-picker-loading { height:170px; display:grid; place-items:center; color:#6e6b63; font-size:10px; }
 .community-shell[data-theme="dark"] .complete-emoji-picker .EmojiPickerReact {
   --epr-bg-color:#242520;
