@@ -9,7 +9,7 @@ public sealed partial class AppDatabase
     {
         var users = new List<AppUser>();
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
-        await using var command = new NpgsqlCommand("SELECT id,display_name,email,role,status,created_at,avatar_url,banner_url,bio,accent_color FROM users WHERE status='approved' ORDER BY display_name", connection);
+        await using var command = new NpgsqlCommand("SELECT id,display_name,email,role,status,created_at,avatar_url,banner_url,bio,accent_color,username,presence_status FROM users WHERE status='approved' ORDER BY display_name", connection);
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct)) users.Add(ReadUser(reader));
         return users;

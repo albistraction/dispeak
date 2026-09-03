@@ -36,15 +36,25 @@ public sealed partial class AppDatabase : IAsyncDisposable
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS banner_url varchar(2048) NULL",
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS bio varchar(280) NULL",
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS accent_color varchar(7) NOT NULL DEFAULT '#68806e'",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS username varchar(32) NULL",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS presence_status varchar(20) NOT NULL DEFAULT 'online'",
             """
-            WITH ranked AS (
-                SELECT id,display_name,row_number() OVER (PARTITION BY lower(display_name) ORDER BY created_at,id) AS position
-                FROM users
+            WITH candidates AS (
+                SELECT id,
+                  trim(both '_' from left(regexp_replace(lower(display_name),'[^a-z0-9._-]+','_','g'),32)) AS candidate
+                FROM users WHERE username IS NULL
+            ), ranked AS (
+                SELECT id,candidate,row_number() OVER (PARTITION BY candidate ORDER BY id) AS position FROM candidates
             )
-            UPDATE users u SET display_name=left(u.display_name,43) || '~' || u.id::text
-            FROM ranked r WHERE u.id=r.id AND r.position>1
+            UPDATE users u SET username=CASE
+              WHEN length(r.candidate)>=3 AND r.position=1 THEN r.candidate
+              WHEN length(r.candidate)>=3 THEN left(r.candidate,25) || '_' || substr(replace(u.id::text,'-',''),1,6)
+              ELSE 'user_' || substr(replace(u.id::text,'-',''),1,12)
+            END FROM ranked r WHERE u.id=r.id
             """,
-            "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_display_name_unique ON users(lower(display_name))",
+            "ALTER TABLE users ALTER COLUMN username SET NOT NULL",
+            "DROP INDEX IF EXISTS idx_users_display_name_unique",
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_unique ON users(lower(username))",
             """
             CREATE TABLE IF NOT EXISTS sessions (
                 token_hash char(64) PRIMARY KEY,
@@ -240,12 +250,13 @@ public sealed partial class AppDatabase : IAsyncDisposable
 
         await using (var insert = new NpgsqlCommand("""
             INSERT INTO users
-            (id, display_name, email, password_hash, password_salt, password_iterations, role, status, created_at, approved_at)
-            VALUES (@id, @name, @email, @hash, @salt, @iterations, @role, @status, @created, @approved)
+            (id, display_name, username, email, password_hash, password_salt, password_iterations, role, status, created_at, approved_at)
+            VALUES (@id, @name, @username, @email, @hash, @salt, @iterations, @role, @status, @created, @approved)
             """, connection, transaction))
         {
             insert.Parameters.AddWithValue("id", userId);
             insert.Parameters.AddWithValue("name", request.DisplayName);
+            insert.Parameters.AddWithValue("username", request.Username);
             insert.Parameters.AddWithValue("email", request.Email);
             insert.Parameters.AddWithValue("hash", hash);
             insert.Parameters.AddWithValue("salt", salt);
@@ -272,7 +283,7 @@ public sealed partial class AppDatabase : IAsyncDisposable
         }
 
         await transaction.CommitAsync(cancellationToken);
-        var user = new AppUser(userId, request.DisplayName, request.Email, role, status, createdAt);
+        var user = new AppUser(userId, request.DisplayName, request.Email, role, status, createdAt, Username: request.Username);
         return new RegistrationResult(user, approvalToken, true);
     }
 
@@ -280,7 +291,7 @@ public sealed partial class AppDatabase : IAsyncDisposable
     {
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
         await using var command = new NpgsqlCommand("""
-            SELECT id, display_name, email, role, status, created_at, avatar_url, banner_url, bio, accent_color,
+            SELECT id, display_name, email, role, status, created_at, avatar_url, banner_url, bio, accent_color, username, presence_status,
             password_hash, password_salt, password_iterations FROM users WHERE email = @email
             """, connection);
         command.Parameters.AddWithValue("email", email);
@@ -306,7 +317,7 @@ public sealed partial class AppDatabase : IAsyncDisposable
     {
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
         await using var command = new NpgsqlCommand("""
-            SELECT u.id, u.display_name, u.email, u.role, u.status, u.created_at, u.avatar_url, u.banner_url, u.bio, u.accent_color
+            SELECT u.id, u.display_name, u.email, u.role, u.status, u.created_at, u.avatar_url, u.banner_url, u.bio, u.accent_color, u.username, u.presence_status
             FROM sessions s JOIN users u ON u.id = s.user_id
             WHERE s.token_hash = @hash AND s.expires_at > now() AND u.status = 'approved'
             """, connection);
@@ -334,7 +345,7 @@ public sealed partial class AppDatabase : IAsyncDisposable
     {
         var users = new List<AppUser>();
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
-        await using var command = new NpgsqlCommand("SELECT id, display_name, email, role, status, created_at, avatar_url, banner_url, bio, accent_color FROM users WHERE status = 'pending' ORDER BY created_at", connection);
+        await using var command = new NpgsqlCommand("SELECT id, display_name, email, role, status, created_at, avatar_url, banner_url, bio, accent_color, username, presence_status FROM users WHERE status = 'pending' ORDER BY created_at", connection);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken)) users.Add(ReadUser(reader));
         return users;
@@ -369,7 +380,7 @@ public sealed partial class AppDatabase : IAsyncDisposable
             await approve.ExecuteNonQueryAsync(cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
-        await using var fetch = new NpgsqlCommand("SELECT id, display_name, email, role, status, created_at, avatar_url, banner_url, bio, accent_color FROM users WHERE id = @id", connection);
+        await using var fetch = new NpgsqlCommand("SELECT id, display_name, email, role, status, created_at, avatar_url, banner_url, bio, accent_color, username, presence_status FROM users WHERE id = @id", connection);
         fetch.Parameters.AddWithValue("id", userId.Value);
         await using var reader = await fetch.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken) ? ReadUser(reader) : null;
@@ -377,10 +388,10 @@ public sealed partial class AppDatabase : IAsyncDisposable
 
     private static AppUser ReadUser(NpgsqlDataReader reader) => new(
         reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetFieldValue<DateTimeOffset>(5),
-        reader.IsDBNull(6) ? null : reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetString(7), reader.IsDBNull(8) ? null : reader.GetString(8), reader.GetString(9));
+        reader.IsDBNull(6) ? null : reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetString(7), reader.IsDBNull(8) ? null : reader.GetString(8), reader.GetString(9), reader.GetString(10), reader.GetString(11));
 
     private static StoredUser ReadStoredUser(NpgsqlDataReader reader) => new(
-        ReadUser(reader), (byte[])reader[10], (byte[])reader[11], reader.GetInt32(12));
+        ReadUser(reader), (byte[])reader[12], (byte[])reader[13], reader.GetInt32(14));
 
     private static string ToConnectionString(string raw)
     {
