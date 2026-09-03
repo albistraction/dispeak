@@ -452,6 +452,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   function toggleVoiceMute() {
     if (outputMuted) return;
     const next = !voiceMuted;
+    roomRef.current?.setMuted(next);
     setVoiceMuted(next);
     updateJoinMicMuted(next);
     localVoiceRef.current = { ...localVoiceRef.current, muted: next, level: next ? 0 : localVoiceRef.current.level };
@@ -467,7 +468,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       localVoiceRef.current = { ...localVoiceRef.current, level: 0, muted: true, outputMuted: true };
     } else localVoiceRef.current = { ...localVoiceRef.current, outputMuted: false };
     roomRef.current?.setOutputMuted(next);
-    setOutputMuted(next);
+    //    setOutputMuted(next);
     updateJoinOutputMuted(next);
     playUiSound(next ? "audio-mute" : "audio-unmute");
   }
