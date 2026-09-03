@@ -5,6 +5,8 @@ namespace Circulo.Api;
 
 public sealed partial class AppDatabase
 {
+    public Task<bool> CanAccessDirectConversationAsync(Guid conversationId, Guid userId, CancellationToken ct) => IsDirectParticipantAsync(conversationId, userId, ct);
+
     public async Task<IReadOnlyList<AppUser>> ListApprovedUsersAsync(CancellationToken ct)
     {
         var users = new List<AppUser>();

@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<AppDatabase>();
 builder.Services.AddSingleton<VoiceSignalingRegistry>();
+builder.Services.AddSingleton<ChatTypingRegistry>();
 builder.Services.AddSingleton<CloudflareR2Service>();
 builder.Services.AddHttpClient<EmailSender>();
 builder.Services.AddHttpClient<MediaProxyService>(client => client.Timeout = TimeSpan.FromSeconds(8))
@@ -104,7 +105,7 @@ app.MapPost("/api/media/upload", async (IFormFile file, AppDatabase db, Cloudfla
     if (!storage.IsConfigured) return Results.Json(new { message = "Armazenamento R2 ainda não configurado no backend." }, statusCode: StatusCodes.Status503ServiceUnavailable);
     var stored = await storage.UploadAsync(user.Id, file, ct);
     return stored is null
-        ? Results.BadRequest(new { message = "Arquivo inválido. Use PNG, JPEG, GIF, WebP ou AVIF com até 8 MB." })
+        ? Results.BadRequest(new { message = "Arquivo inválido. Use imagem ou áudio WebM/Ogg com até 8 MB." })
         : Results.Ok(new { media = stored });
 }).DisableAntiforgery();
 
@@ -399,6 +400,16 @@ app.MapPost("/api/direct/{conversationId:guid}/messages", async (Guid conversati
     return message is null ? Results.NotFound() : Results.Created($"/api/direct/{conversationId}/messages/{message.Id}", new { message });
 });
 
+app.MapMethods("/api/direct/{conversationId:guid}/typing", new[] { "GET", "POST", "DELETE" }, async (Guid conversationId, AppDatabase db, ChatTypingRegistry typing, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    if (!await db.CanAccessDirectConversationAsync(conversationId, user.Id, ct)) return Results.NotFound();
+    if (HttpMethods.IsPost(context.Request.Method)) typing.Touch("direct", conversationId, user);
+    if (HttpMethods.IsDelete(context.Request.Method)) typing.Clear("direct", conversationId, user.Id);
+    return Results.Ok(new { users = typing.List("direct", conversationId, user.Id) });
+});
+
 app.MapPatch("/api/direct/{conversationId:guid}/messages/{messageId:guid}", async (Guid conversationId, Guid messageId, EditMessageRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
@@ -542,6 +553,16 @@ app.MapPost("/api/channels/{channelId:guid}/messages", async (Guid channelId, Po
     return message is null ? Results.NotFound() : Results.Created($"/api/channels/{channelId}/messages/{message.Id}", new { message });
 });
 
+app.MapMethods("/api/channels/{channelId:guid}/typing", new[] { "GET", "POST", "DELETE" }, async (Guid channelId, AppDatabase db, ChatTypingRegistry typing, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    if (!await db.CanAccessChannelAsync(channelId, user.Id, ct)) return Results.NotFound();
+    if (HttpMethods.IsPost(context.Request.Method)) typing.Touch("channel", channelId, user);
+    if (HttpMethods.IsDelete(context.Request.Method)) typing.Clear("channel", channelId, user.Id);
+    return Results.Ok(new { users = typing.List("channel", channelId, user.Id) });
+});
+
 app.MapPatch("/api/channels/{channelId:guid}/messages/{messageId:guid}", async (Guid channelId, Guid messageId, EditMessageRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
@@ -651,8 +672,8 @@ static (string Body, string? MediaUrl, string? MediaKind, string? Error) Validat
     var mediaUrl = string.IsNullOrWhiteSpace(input.MediaUrl) ? null : input.MediaUrl.Trim();
     var mediaKind = string.IsNullOrWhiteSpace(input.MediaKind) ? null : input.MediaKind.Trim().ToLowerInvariant();
     if (body.Length > 1000) return (body, mediaUrl, mediaKind, "A mensagem pode ter no máximo 1000 caracteres.");
-    if (mediaUrl is not null && (!ValidMediaUrl(mediaUrl) || mediaKind is not ("image" or "gif" or "sticker")))
-        return (body, mediaUrl, mediaKind, "Mídia inválida. Use uma URL HTTPS de imagem ou GIF.");
+    if (mediaUrl is not null && (!ValidMediaUrl(mediaUrl) || mediaKind is not ("image" or "gif" or "sticker" or "audio")))
+        return (body, mediaUrl, mediaKind, "Mídia inválida. Use uma URL HTTPS de imagem, GIF, figurinha ou áudio.");
     if (body.Length == 0 && mediaUrl is null) return (body, mediaUrl, mediaKind, "Digite uma mensagem ou escolha uma mídia.");
     return (body, mediaUrl, mediaKind, null);
 }

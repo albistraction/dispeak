@@ -1,9 +1,11 @@
 "use client";
 
-import { FormEvent, Fragment, forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { FormEvent, Fragment, Suspense, forwardRef, lazy, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faImage, faMagnifyingGlass, faPaperclip, faPaperPlane, faPause, faPen, faPhone, faPlay, faReply, faUserPlus, faVideo, faVolumeHigh, faVolumeXmark, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faImage, faMagnifyingGlass, faMicrophone, faPaperclip, faPaperPlane, faPause, faPen, faPhone, faPlay, faReply, faStop, faUserPlus, faVideo, faVolumeHigh, faVolumeXmark, faXmark } from "@fortawesome/free-solid-svg-icons";
+import type { EmojiClickData } from "emoji-picker-react";
 import { API_URL, api } from "./api-client";
+import ChatVoiceNote from "./chat-voice-note";
 import { displayedMediaUrl as resolveDisplayedMediaUrl } from "./media-url";
 import { dismissOnBackdrop } from "./overlay-utils";
 import { SCREEN_TUNE_INTERVAL_MS, screenEncodingFor, type ScreenQualityProfile } from "./screen-quality";
@@ -15,17 +17,17 @@ import type { User, VoiceMember } from "./workspace-client";
 
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
 type MessageReaction = { kind: "emoji" | "sticker"; value: string; count: number; reactedByMe: boolean };
-type MessageReply = { id: string; userId: string; displayName: string; body: string; mediaKind?: "image" | "gif" | "sticker" | null };
-type ChatMessage = { id: string; channelId?: string; conversationId?: string; userId: string; displayName: string; body: string; createdAt: string; mediaUrl?: string | null; mediaKind?: "image" | "gif" | "sticker" | null; reactions?: MessageReaction[] | null; editedAt?: string | null; replyTo?: MessageReply | null };
+type MessageReply = { id: string; userId: string; displayName: string; body: string; mediaKind?: "image" | "gif" | "sticker" | "audio" | null };
+type ChatMessage = { id: string; channelId?: string; conversationId?: string; userId: string; displayName: string; body: string; createdAt: string; mediaUrl?: string | null; mediaKind?: "image" | "gif" | "sticker" | "audio" | null; reactions?: MessageReaction[] | null; editedAt?: string | null; replyTo?: MessageReply | null };
 type UserSticker = { id: string; userId: string; name: string; url: string; createdAt: string };
 type GifResult = { id: string; url: string; previewUrl: string; description: string };
 type MentionCandidate = { id: string; displayName: string; username: string; avatarUrl?: string | null };
 type ChatMediaTab = "gifs" | "stickers" | "emoji";
-const CHAT_EMOJIS = ["😀","😂","❤️","👍","🎉","👀","🔥","🤝","😅","🤔","🥹","😍","😎","😭","😡","👏","🙏","💀","🤡","🤯","😴","🫡","💚","✨","🚀","🎮","🍿","🎬","📺","🔒"];
 const QUICK_REACTIONS = ["❤️", "😂", "👍"] as const;
 const GIF_DISCOVERY_TERMS = ["Favoritos", "GIFs em alta", "hello", "lol", "love", "happy birthday"];
 const MEDIA_CDN_URL = (process.env.NEXT_PUBLIC_MEDIA_CDN_URL ?? "").replace(/\/$/, "");
 const displayedMediaUrl = (url: string) => resolveDisplayedMediaUrl(url, MEDIA_CDN_URL, API_URL);
+const CompleteEmojiPicker = lazy(() => import("./complete-emoji-picker"));
 
 function renderMessageBody(body: string, ownUsername: string) {
   return body.split(/(@[a-z0-9][a-z0-9._-]{2,31})/gi).map((part, index) => /^@[a-z0-9][a-z0-9._-]{2,31}$/i.test(part)
@@ -127,7 +129,7 @@ type RoomClientProps = {
   privateCallActive?: boolean;
   onStartPrivateCall?: () => void;
   onOpenPeople?: () => void;
-  onOpenProfile?(userId: string): void;
+  onOpenProfile?(userId: string, anchor?: { left: number; right: number; top: number; bottom: number }): void;
   onVoicePresenceUpsert(member: VoiceMember): void;
   onVoicePresenceRemove(userId: string): void;
   onLocalVoiceActivity(level: number, muted: boolean): void;
@@ -195,6 +197,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const remoteTrackStreamsRef = useRef(new Map<string, MediaStream>());
   const pendingRemoteAudioTimersRef = useRef(new Map<string, number>());
   const persistedMediaUrlsRef = useRef(new Set<string>());
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordingStreamRef = useRef<MediaStream | null>(null);
+  const recordingChunksRef = useRef<Blob[]>([]);
+  const recordingTimerRef = useRef<number | null>(null);
+  const cancelRecordingRef = useRef(false);
+  const typingStopTimerRef = useRef<number | null>(null);
+  const lastTypingTouchRef = useRef(0);
   const micStreamRef = useRef<MediaStream | null>(null);
   const voiceSuppressorRef = useRef<VoiceSuppressorHandle | null>(null);
   const signalSocketRef = useRef<WebSocket | null>(null);
@@ -275,6 +284,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [stickerName, setStickerName] = useState("");
   const [stickerUrl, setStickerUrl] = useState("");
   const [mediaUploading, setMediaUploading] = useState(false);
+  const [recordingAudio, setRecordingAudio] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [typingUsers, setTypingUsers] = useState<{ userId: string; displayName: string }[]>([]);
   const [notice, setNotice] = useState("");
   const [vote, setVote] = useState<VoteState | null>(null);
   const [playbackPaused, setPlaybackPaused] = useState(false);
@@ -291,6 +303,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   const isCurrentVoiceChannel = Boolean(activeVoiceChannelId) && activeVoiceChannelId === callRoomId;
   const messageEndpoint = messageScope === "direct" ? `/api/direct/${channel.id}/messages` : `/api/channels/${channel.id}/messages`;
+  const typingEndpoint = `${messageEndpoint.replace(/\/messages$/, "")}/typing`;
   const mentionEndpoint = messageScope === "direct" ? `/api/direct/${channel.id}/mentions` : `/api/channels/${channel.id}/mentions`;
   const connected = peerStatus === "connected";
   const broadcastActive = screenSharing || cameraSharing || receivingScreen || remoteBroadcasts.length > 0 || Boolean(syncSession);
@@ -342,6 +355,24 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const interval = window.setInterval(loadMessages, 3000);
     return () => { active = false; window.clearInterval(interval); };
   }, [channel.id, messageEndpoint, messageScope, user.id]);
+
+  useEffect(() => {
+    let active = true;
+    const refreshTyping = async () => {
+      try {
+        const result = await api<{ users: { userId: string; displayName: string }[] }>(typingEndpoint, { cache: "no-store" });
+        if (active) setTypingUsers(result.users);
+      } catch { if (active) setTypingUsers([]); }
+    };
+    void refreshTyping();
+    const interval = window.setInterval(refreshTyping, 1200);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      if (typingStopTimerRef.current) window.clearTimeout(typingStopTimerRef.current);
+      void api(typingEndpoint, { method: "DELETE" }).catch(() => undefined);
+    };
+  }, [typingEndpoint]);
 
   useEffect(() => {
     if (mentionQuery === null) { setMentionCandidates([]); return; }
@@ -2067,6 +2098,21 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setMessage(next);
     const match = next.match(/(?:^|\s)@([a-z0-9._-]*)$/i);
     setMentionQuery(match ? match[1].toLowerCase() : null);
+    if (typingStopTimerRef.current) window.clearTimeout(typingStopTimerRef.current);
+    if (!next.trim()) {
+      void api(typingEndpoint, { method: "DELETE" }).catch(() => undefined);
+      return;
+    }
+    if (Date.now() - lastTypingTouchRef.current > 1000) {
+      lastTypingTouchRef.current = Date.now();
+      void api(typingEndpoint, { method: "POST" }).catch(() => undefined);
+    }
+    typingStopTimerRef.current = window.setTimeout(() => void api(typingEndpoint, { method: "DELETE" }).catch(() => undefined), 1800);
+  }
+
+  function addEmoji(emoji: EmojiClickData) {
+    setMessage((current) => `${current}${emoji.emoji}`);
+    window.setTimeout(() => messageInputRef.current?.focus(), 0);
   }
 
   function resetMediaPicker() {
@@ -2177,12 +2223,85 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       knownMessageIdsRef.current?.add(result.message.id);
       setMessages((current) => [...current.filter((item) => item.id !== result.message.id), result.message]);
       setMessage("");
+      void api(typingEndpoint, { method: "DELETE" }).catch(() => undefined);
       setMentionQuery(null);
       setMentionCandidates([]);
       setMediaUrl("");
       setReplyingTo(null);
       closeMediaPicker();
     } catch { setNotice("Não foi possível enviar a mensagem ao servidor."); }
+  }
+
+  function clearRecordingResources() {
+    if (recordingTimerRef.current) window.clearInterval(recordingTimerRef.current);
+    recordingTimerRef.current = null;
+    recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
+    recordingStreamRef.current = null;
+    recorderRef.current = null;
+    setRecordingAudio(false);
+  }
+
+  async function persistAudioMessage(file: File) {
+    setMediaUploading(true);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const uploaded = await api<{ media: { url: string; contentType: string; size: number } }>("/api/media/upload", { method: "POST", body: form });
+      const result = await api<{ message: ChatMessage }>(messageEndpoint, { method: "POST", body: JSON.stringify({ body: "", mediaUrl: uploaded.media.url, mediaKind: "audio", replyToMessageId: replyingTo?.id ?? null }) });
+      knownMessageIdsRef.current?.add(result.message.id);
+      setMessages((current) => [...current.filter((item) => item.id !== result.message.id), result.message]);
+      setReplyingTo(null);
+      setNotice(`Áudio enviado (${Math.max(1, Math.round(uploaded.media.size / 1024))} KB).`);
+    } catch (caught) {
+      setNotice(caught instanceof Error ? caught.message : "Não foi possível enviar o áudio.");
+    } finally { setMediaUploading(false); }
+  }
+
+  async function startAudioRecording() {
+    if (recordingAudio || mediaUploading) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setNotice("Este navegador não oferece gravação de áudio compatível.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }, video: false });
+      const mimeType = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/webm"].find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
+      const recorder = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 24_000 });
+      recordingStreamRef.current = stream;
+      recorderRef.current = recorder;
+      recordingChunksRef.current = [];
+      cancelRecordingRef.current = false;
+      setRecordingSeconds(0);
+      setRecordingAudio(true);
+      recorder.ondataavailable = (event) => { if (event.data.size) recordingChunksRef.current.push(event.data); };
+      recorder.onstop = () => {
+        const cancelled = cancelRecordingRef.current;
+        const type = recorder.mimeType || mimeType || "audio/webm";
+        const blob = new Blob(recordingChunksRef.current, { type });
+        recordingChunksRef.current = [];
+        clearRecordingResources();
+        if (!cancelled && blob.size > 0) {
+          const extension = type.includes("ogg") ? "ogg" : "webm";
+          void persistAudioMessage(new File([blob], `voz-${Date.now()}.${extension}`, { type }));
+        }
+      };
+      recorder.start(1000);
+      recordingTimerRef.current = window.setInterval(() => setRecordingSeconds((current) => {
+        const next = current + 1;
+        if (next >= 120) window.setTimeout(() => stopAudioRecording(false), 0);
+        return Math.min(120, next);
+      }), 1000);
+    } catch (caught) {
+      clearRecordingResources();
+      setNotice(caught instanceof Error && caught.name === "NotAllowedError" ? "Permissão do microfone negada para gravar a mensagem." : "Não foi possível iniciar a gravação.");
+    }
+  }
+
+  function stopAudioRecording(cancel: boolean) {
+    cancelRecordingRef.current = cancel;
+    const recorder = recorderRef.current;
+    if (recorder?.state === "recording") recorder.stop();
+    else clearRecordingResources();
   }
 
   async function sendSticker(sticker: UserSticker) {
@@ -2341,18 +2460,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 {item.userId === user.id && Boolean(item.body) && <button type="button" onClick={() => startEditing(item)} aria-label="Editar mensagem" title="Editar mensagem"><FontAwesomeIcon icon={faPen} /></button>}
               </nav>
               <header>
-                <button type="button" className="chat-message-author" onClick={() => onOpenProfile?.(item.userId)} title={`Ver perfil de ${item.displayName}`}>{item.displayName}</button>
+                <button type="button" className="chat-message-author" onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); onOpenProfile?.(item.userId, { left: box.left, right: box.right, top: box.top, bottom: box.bottom }); }} title={`Ver perfil de ${item.displayName}`}>{item.displayName}</button>
                 <span className="chat-message-meta"><time dateTime={item.createdAt} title={new Date(item.createdAt).toLocaleString("pt-BR")}>{new Date(item.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time>{item.editedAt && <small className="edited-marker" title={new Date(item.editedAt).toLocaleString("pt-BR")}>(editada)</small>}</span>
               </header>
               {item.replyTo && <button type="button" className="message-reply-reference" onClick={() => focusReferencedMessage(item.replyTo!.id)}><FontAwesomeIcon icon={faReply} /><span><b>{item.replyTo.displayName}</b><small>{item.replyTo.body || (item.replyTo.mediaKind === "sticker" ? "Figurinha" : "Mídia")}</small></span></button>}
               {editingMessage?.id === item.id ? <form className="message-edit-form" onSubmit={saveEditedMessage}><input value={editBody} onChange={(event) => setEditBody(event.target.value)} maxLength={1000} autoFocus onKeyDown={(event) => { if (event.key === "Escape") cancelEditing(); }} aria-label="Editar mensagem" /><span><small>Enter para salvar · Esc para cancelar</small><button type="button" onClick={cancelEditing}>Cancelar</button><button type="submit" disabled={!editBody.trim()}>Salvar</button></span></form> : item.body && <p>{renderMessageBody(item.body, user.username)}</p>}
-              {item.mediaUrl && <a className={`chat-media ${item.mediaKind === "sticker" ? "sticker" : ""}`} href={displayedMediaUrl(item.mediaUrl)} target="_blank" rel="noreferrer"><img src={displayedMediaUrl(item.mediaUrl)} alt={item.mediaKind === "sticker" ? "Figurinha enviada" : "Imagem enviada no chat"} loading="lazy" /></a>}
+              {item.mediaUrl && (item.mediaKind === "audio" ? <div className="chat-audio-message"><span><FontAwesomeIcon icon={faMicrophone} /></span><ChatVoiceNote url={displayedMediaUrl(item.mediaUrl)} label={`Mensagem de voz de ${item.displayName}`} /></div> : <a className={`chat-media ${item.mediaKind === "sticker" ? "sticker" : ""}`} href={displayedMediaUrl(item.mediaUrl)} target="_blank" rel="noreferrer"><img src={displayedMediaUrl(item.mediaUrl)} alt={item.mediaKind === "sticker" ? "Figurinha enviada" : "Imagem enviada no chat"} loading="lazy" /></a>)}
               {Boolean(item.reactions?.length) && <div className="message-reactions" aria-label="Reações à mensagem">{item.reactions?.map((reaction) => <button type="button" key={`${reaction.kind}-${reaction.value}`} className={reaction.reactedByMe ? "reacted" : ""} onClick={() => void toggleMessageReaction(item.id, reaction.kind, reaction.value)} title={reaction.reactedByMe ? "Remover sua reação" : "Adicionar esta reação"}>{reaction.kind === "sticker" ? <img src={displayedMediaUrl(reaction.value)} alt="Figurinha" /> : <span>{reaction.value}</span>}<b>{reaction.count}</b></button>)}</div>}
             </article>
           </Fragment>)}</div>
           {reactionPicker && <aside className="message-reaction-picker" role="dialog" aria-label="Escolher reação" style={{ left: reactionPicker.left, top: reactionPicker.top }}>
             <header><button type="button" className={reactionTab === "emoji" ? "active" : ""} onClick={() => setReactionTab("emoji")}>Emoji</button><button type="button" className={reactionTab === "sticker" ? "active" : ""} onClick={() => setReactionTab("sticker")}>Figurinhas</button><button type="button" className="reaction-picker-close" onClick={closeReactionPicker} aria-label="Fechar"><FontAwesomeIcon icon={faXmark} /></button></header>
-            {reactionTab === "emoji" ? <div className="reaction-emoji-grid">{CHAT_EMOJIS.map((emoji) => <button type="button" key={emoji} onClick={() => void toggleMessageReaction(reactionPicker.messageId, "emoji", emoji, true)} aria-label={`Reagir com ${emoji}`}>{emoji}</button>)}</div> : <div className="reaction-sticker-grid">{stickers.map((sticker) => <button type="button" key={sticker.id} onClick={() => void toggleMessageReaction(reactionPicker.messageId, "sticker", sticker.url, true)} title={sticker.name}><img src={displayedMediaUrl(sticker.url)} alt={sticker.name} /></button>)}{stickers.length === 0 && <p>Crie uma figurinha no botão de mídia para reagir com ela.</p>}</div>}
+            {reactionTab === "emoji" ? <div className="complete-emoji-picker compact"><Suspense fallback={<div className="emoji-picker-loading">Carregando emojis…</div>}><CompleteEmojiPicker height={300} onSelect={(emoji) => void toggleMessageReaction(reactionPicker.messageId, "emoji", emoji.emoji, true)} /></Suspense></div> : <div className="reaction-sticker-grid">{stickers.map((sticker) => <button type="button" key={sticker.id} onClick={() => void toggleMessageReaction(reactionPicker.messageId, "sticker", sticker.url, true)} title={sticker.name}><img src={displayedMediaUrl(sticker.url)} alt={sticker.name} /></button>)}{stickers.length === 0 && <p>Crie uma figurinha no botão de mídia para reagir com ela.</p>}</div>}
           </aside>}
           <form className="retro-chat-form chat-composer" onSubmit={sendMessage}>
             <label className="composer-label" htmlFor="chat-input">Mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}</label>
@@ -2363,8 +2482,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 <button type="button" className={chatMediaTab === "emoji" ? "active" : ""} onClick={() => setChatMediaTab("emoji")}>Emoji</button>
                 <button type="button" className="media-picker-close" onClick={closeMediaPicker} aria-label="Fechar seletor" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button>
               </nav>
-              {(chatMediaTab === "stickers" || chatMediaTab === "emoji") && <label className="media-picker-search"><FontAwesomeIcon icon={faMagnifyingGlass} /><span className="visually-hidden">Buscar</span><input value={mediaSearch} onChange={(event) => setMediaSearch(event.target.value)} placeholder={chatMediaTab === "stickers" ? "Buscar figurinha" : "Buscar emoji"} /></label>}
-              {chatMediaTab === "emoji" && <div className="emoji-picker-grid" aria-label="Emojis">{CHAT_EMOJIS.filter((emoji) => !mediaSearch || emoji.includes(mediaSearch)).map((emoji) => <button type="button" key={emoji} aria-label={`Adicionar ${emoji}`} onClick={() => setMessage((current) => `${current}${emoji}`)}>{emoji}</button>)}</div>}
+              {chatMediaTab === "stickers" && <label className="media-picker-search"><FontAwesomeIcon icon={faMagnifyingGlass} /><span className="visually-hidden">Buscar</span><input value={mediaSearch} onChange={(event) => setMediaSearch(event.target.value)} placeholder="Buscar figurinha" /></label>}
+              {chatMediaTab === "emoji" && <div className="complete-emoji-picker" aria-label="Emojis"><Suspense fallback={<div className="emoji-picker-loading">Carregando emojis…</div>}><CompleteEmojiPicker height={350} onSelect={addEmoji} /></Suspense></div>}
               {chatMediaTab === "stickers" && <div className="sticker-picker-pane">
                 <header><b>Suas figurinhas</b><button type="button" onClick={() => setStickerComposerOpen((open) => !open)}>{stickerComposerOpen ? "Cancelar" : "+ Criar figurinha"}</button></header>
                 {stickerComposerOpen && <div className="sticker-create form-cluster">
@@ -2391,7 +2510,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             {replyingTo && <div className="composer-reply"><FontAwesomeIcon icon={faReply} /><span><small>Respondendo a</small><b>{replyingTo.displayName}</b><em>{replyingTo.body || (replyingTo.mediaKind === "sticker" ? "Figurinha" : "Mídia")}</em></span><button type="button" onClick={() => setReplyingTo(null)} aria-label="Cancelar resposta" title="Cancelar resposta"><FontAwesomeIcon icon={faXmark} /></button></div>}
             {mediaUrl && <div className="composer-attachment"><FontAwesomeIcon icon={faImage} /><span>Imagem pronta para enviar</span><button type="button" onClick={() => setMediaUrl("")} aria-label="Remover imagem" title="Remover imagem"><FontAwesomeIcon icon={faXmark} /></button></div>}
             {mentionQuery !== null && <div className="mention-suggestions" role="listbox" aria-label="Pessoas para mencionar">{mentionCandidates.length > 0 ? mentionCandidates.map((candidate) => <button type="button" role="option" key={candidate.id} onClick={() => insertMention(candidate)}><span className="mention-candidate-avatar">{candidate.avatarUrl ? <img src={displayedMediaUrl(candidate.avatarUrl)} alt="" /> : candidate.displayName.slice(0, 2).toUpperCase()}</span><span><b>{candidate.displayName}</b><small>@{candidate.username}</small></span></button>) : <small>Nenhuma pessoa encontrada com @{mentionQuery}</small>}</div>}
-            <div className="composer-row"><label className="composer-file-button" aria-label="Anexar imagem" title="Anexar imagem"><FontAwesomeIcon icon={faPaperclip} /><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "message"); event.currentTarget.value = ""; }} /></label><button type="button" className="chat-tool-toggle" aria-expanded={chatToolsOpen} aria-label="Abrir GIFs, figurinhas e emojis" title="GIFs, figurinhas e emojis" onClick={toggleMediaPicker}><FontAwesomeIcon icon={chatToolsOpen ? faXmark : faFaceSmile} /></button><input ref={messageInputRef} id="chat-input" value={message} onChange={(event) => changeMessage(event.target.value)} placeholder="Escreva uma mensagem… Use @ para mencionar" maxLength={1000} /><button className="composer-send" aria-label="Enviar mensagem"><span>Enviar</span><FontAwesomeIcon icon={faPaperPlane} /></button></div>
+            {typingUsers.length > 0 && <div className="typing-indicator"><i><span /><span /><span /></i><b>{typingUsers.length === 1 ? typingUsers[0].displayName : `${typingUsers.slice(0, 2).map((person) => person.displayName).join(" e ")}${typingUsers.length > 2 ? ` e mais ${typingUsers.length - 2}` : ""}`}</b> {typingUsers.length === 1 ? "está digitando" : "estão digitando"}</div>}
+            {recordingAudio && <div className="voice-recording"><i /><b>Gravando voz</b><time>{Math.floor(recordingSeconds / 60)}:{String(recordingSeconds % 60).padStart(2, "0")}</time><small>Opus 24 kbps</small><button type="button" onClick={() => stopAudioRecording(true)}>Cancelar</button><button type="button" className="recording-finish" onClick={() => stopAudioRecording(false)}><FontAwesomeIcon icon={faStop} /> Enviar</button></div>}
+            <div className="composer-row"><label className="composer-file-button" aria-label="Anexar imagem" title="Anexar imagem"><FontAwesomeIcon icon={faPaperclip} /><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading || recordingAudio} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "message"); event.currentTarget.value = ""; }} /></label><button type="button" className="chat-tool-toggle" aria-expanded={chatToolsOpen} aria-label="Abrir GIFs, figurinhas e emojis" title="GIFs, figurinhas e emojis" onClick={toggleMediaPicker}><FontAwesomeIcon icon={chatToolsOpen ? faXmark : faFaceSmile} /></button><button type="button" className={`voice-record-button${recordingAudio ? " recording" : ""}`} disabled={mediaUploading} onClick={() => recordingAudio ? stopAudioRecording(false) : void startAudioRecording()} aria-label={recordingAudio ? "Parar e enviar gravação" : "Gravar mensagem de voz"} title={recordingAudio ? "Parar e enviar" : "Gravar mensagem de voz"}><FontAwesomeIcon icon={recordingAudio ? faStop : faMicrophone} /></button><input ref={messageInputRef} id="chat-input" value={message} onChange={(event) => changeMessage(event.target.value)} placeholder="Escreva uma mensagem… Use @ para mencionar" maxLength={1000} disabled={recordingAudio} /><button className="composer-send" aria-label="Enviar mensagem" disabled={recordingAudio}><span>Enviar</span><FontAwesomeIcon icon={faPaperPlane} /></button></div>
           </form>
           <footer><span>Sem analytics</span><span>Histórico desta sala</span><span>Voz WebRTC P2P criptografada</span><span>Sinalização WebSocket</span></footer>
         </section>
