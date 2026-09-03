@@ -2,7 +2,7 @@
 
 import { FormEvent, Fragment, forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faImage, faMagnifyingGlass, faPaperclip, faPaperPlane, faPause, faPhone, faPlay, faUserPlus, faVideo, faVolumeHigh, faVolumeXmark, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faImage, faMagnifyingGlass, faPaperclip, faPaperPlane, faPause, faPen, faPhone, faPlay, faReply, faUserPlus, faVideo, faVolumeHigh, faVolumeXmark, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { API_URL, api } from "./api-client";
 import { displayedMediaUrl as resolveDisplayedMediaUrl } from "./media-url";
 import { dismissOnBackdrop } from "./overlay-utils";
@@ -15,12 +15,14 @@ import type { User, VoiceMember } from "./workspace-client";
 
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
 type MessageReaction = { kind: "emoji" | "sticker"; value: string; count: number; reactedByMe: boolean };
-type ChatMessage = { id: string; channelId?: string; conversationId?: string; userId: string; displayName: string; body: string; createdAt: string; mediaUrl?: string | null; mediaKind?: "image" | "gif" | "sticker" | null; reactions?: MessageReaction[] | null };
+type MessageReply = { id: string; userId: string; displayName: string; body: string; mediaKind?: "image" | "gif" | "sticker" | null };
+type ChatMessage = { id: string; channelId?: string; conversationId?: string; userId: string; displayName: string; body: string; createdAt: string; mediaUrl?: string | null; mediaKind?: "image" | "gif" | "sticker" | null; reactions?: MessageReaction[] | null; editedAt?: string | null; replyTo?: MessageReply | null };
 type UserSticker = { id: string; userId: string; name: string; url: string; createdAt: string };
 type GifResult = { id: string; url: string; previewUrl: string; description: string };
 type MentionCandidate = { id: string; displayName: string; username: string; avatarUrl?: string | null };
 type ChatMediaTab = "gifs" | "stickers" | "emoji";
 const CHAT_EMOJIS = ["😀","😂","❤️","👍","🎉","👀","🔥","🤝","😅","🤔","🥹","😍","😎","😭","😡","👏","🙏","💀","🤡","🤯","😴","🫡","💚","✨","🚀","🎮","🍿","🎬","📺","🔒"];
+const QUICK_REACTIONS = ["❤️", "😂", "👍"] as const;
 const GIF_DISCOVERY_TERMS = ["Favoritos", "GIFs em alta", "hello", "lol", "love", "happy birthday"];
 const MEDIA_CDN_URL = (process.env.NEXT_PUBLIC_MEDIA_CDN_URL ?? "").replace(/\/$/, "");
 const displayedMediaUrl = (url: string) => resolveDisplayedMediaUrl(url, MEDIA_CDN_URL, API_URL);
@@ -257,6 +259,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [chatMediaTab, setChatMediaTab] = useState<ChatMediaTab>("gifs");
   const [reactionPicker, setReactionPicker] = useState<{ messageId: string; left: number; top: number } | null>(null);
   const [reactionTab, setReactionTab] = useState<"emoji" | "sticker">("emoji");
+  const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
+  const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null);
+  const [editBody, setEditBody] = useState("");
   const [mediaSearch, setMediaSearch] = useState("");
   const [stickerComposerOpen, setStickerComposerOpen] = useState(false);
   const [gifQuery, setGifQuery] = useState("");
@@ -355,6 +360,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setMentionCandidates([]);
     closeMediaPicker();
     closeReactionPicker();
+    setReplyingTo(null);
+    setEditingMessage(null);
+    setEditBody("");
   }, [channel.id, messageScope]);
 
   useEffect(() => {
@@ -2113,6 +2121,44 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }
   }
 
+  function startReply(messageToReply: ChatMessage) {
+    setEditingMessage(null);
+    setEditBody("");
+    setReplyingTo(messageToReply);
+    window.setTimeout(() => messageInputRef.current?.focus(), 0);
+  }
+
+  function startEditing(messageToEdit: ChatMessage) {
+    if (!messageToEdit.body) return;
+    setReplyingTo(null);
+    setEditingMessage(messageToEdit);
+    setEditBody(messageToEdit.body);
+  }
+
+  function cancelEditing() {
+    setEditingMessage(null);
+    setEditBody("");
+  }
+
+  async function saveEditedMessage(event: FormEvent) {
+    event.preventDefault();
+    if (!editingMessage || !editBody.trim()) return;
+    try {
+      const result = await api<{ message: ChatMessage }>(`${messageEndpoint}/${editingMessage.id}`, { method: "PATCH", body: JSON.stringify({ body: editBody.trim() }) });
+      setMessages((current) => current.map((item) => item.id === editingMessage.id ? { ...result.message, reactions: item.reactions ?? [] } : item));
+      cancelEditing();
+    } catch (caught) {
+      setNotice(caught instanceof Error ? caught.message : "Não foi possível editar a mensagem.");
+    }
+  }
+
+  function focusReferencedMessage(messageId: string) {
+    const target = document.getElementById(`message-${messageId}`);
+    target?.scrollIntoView({ behavior: "smooth", block: "center" });
+    target?.classList.add("message-highlight");
+    window.setTimeout(() => target?.classList.remove("message-highlight"), 1400);
+  }
+
   function insertMention(candidate: MentionCandidate) {
     setMessage((current) => current.replace(/(^|\s)@[a-z0-9._-]*$/i, `$1@${candidate.username} `));
     setMentionQuery(null);
@@ -2127,13 +2173,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (!text && !attachment) return;
     try {
       if (attachment) attachment = await persistMediaUrl(attachment);
-      const result = await api<{ message: ChatMessage }>(messageEndpoint, { method: "POST", body: JSON.stringify({ body: text, mediaUrl: attachment || null, mediaKind: attachment ? (/\.gif(?:$|\?)/i.test(attachment) ? "gif" : "image") : null }) });
+      const result = await api<{ message: ChatMessage }>(messageEndpoint, { method: "POST", body: JSON.stringify({ body: text, mediaUrl: attachment || null, mediaKind: attachment ? (/\.gif(?:$|\?)/i.test(attachment) ? "gif" : "image") : null, replyToMessageId: replyingTo?.id ?? null }) });
       knownMessageIdsRef.current?.add(result.message.id);
       setMessages((current) => [...current.filter((item) => item.id !== result.message.id), result.message]);
       setMessage("");
       setMentionQuery(null);
       setMentionCandidates([]);
       setMediaUrl("");
+      setReplyingTo(null);
       closeMediaPicker();
     } catch { setNotice("Não foi possível enviar a mensagem ao servidor."); }
   }
@@ -2141,9 +2188,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   async function sendSticker(sticker: UserSticker) {
     try {
       const persistedUrl = await persistMediaUrl(sticker.url);
-      const result = await api<{ message: ChatMessage }>(messageEndpoint, { method: "POST", body: JSON.stringify({ body: "", mediaUrl: persistedUrl, mediaKind: "sticker" }) });
+      const result = await api<{ message: ChatMessage }>(messageEndpoint, { method: "POST", body: JSON.stringify({ body: "", mediaUrl: persistedUrl, mediaKind: "sticker", replyToMessageId: replyingTo?.id ?? null }) });
       knownMessageIdsRef.current?.add(result.message.id);
       setMessages((current) => [...current.filter((item) => item.id !== result.message.id), result.message]);
+      setReplyingTo(null);
       closeMediaPicker();
     } catch { setNotice("Não foi possível enviar a figurinha."); }
   }
@@ -2153,9 +2201,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setMediaUploading(true);
     try {
       const persistedUrl = await persistMediaUrl(gif.url);
-      const result = await api<{ message: ChatMessage }>(messageEndpoint, { method: "POST", body: JSON.stringify({ body: "", mediaUrl: persistedUrl, mediaKind: "gif" }) });
+      const result = await api<{ message: ChatMessage }>(messageEndpoint, { method: "POST", body: JSON.stringify({ body: "", mediaUrl: persistedUrl, mediaKind: "gif", replyToMessageId: replyingTo?.id ?? null }) });
       knownMessageIdsRef.current?.add(result.message.id);
       setMessages((current) => [...current.filter((item) => item.id !== result.message.id), result.message]);
+      setReplyingTo(null);
       closeMediaPicker();
     } catch (caught) {
       setNotice(caught instanceof Error ? caught.message : "Não foi possível enviar o GIF.");
@@ -2283,12 +2332,20 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           <div className="window-title"><span>{channel.kind === "text" ? "#" : "◖"} {channel.name}</span><span>{activeVoiceChannelId ? (micMuted ? "VOZ — MUDO" : `P2P — ${peerStatus.toUpperCase()} • ${voiceSuppressionLabel}`) : "CHAT"}</span></div>
           <div className="chat-log" ref={chatLogRef}>{visibleMessages.length === 0 ? <div className="empty-chat">{messageSearch.trim() ? "Nenhuma mensagem encontrada nesta conversa." : <>Nenhuma mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}.<br />Comece a conversa desta sala.</>}</div> : visibleMessages.map((item, index) => <Fragment key={item.id}>
             {(index === 0 || messageDayKey(visibleMessages[index - 1].createdAt) !== messageDayKey(item.createdAt)) && <div className="chat-day-separator"><span>{formatMessageDay(item.createdAt)}</span></div>}
-            <article className={`${item.userId === user.id ? "mine" : "theirs"}${messageMentionsUsername(item.body, user.username) ? " mentions-me" : ""}`}>
+            <article id={`message-${item.id}`} className={`${item.userId === user.id ? "mine" : "theirs"}${messageMentionsUsername(item.body, user.username) ? " mentions-me" : ""}`}>
+              <nav className="message-hover-actions" aria-label={`Ações da mensagem de ${item.displayName}`}>
+                {QUICK_REACTIONS.map((emoji) => <button type="button" className="quick-reaction" key={emoji} onClick={() => void toggleMessageReaction(item.id, "emoji", emoji)} aria-label={`Reagir com ${emoji}`} title={`Reagir com ${emoji}`}>{emoji}</button>)}
+                <button type="button" className="message-reaction-add" onClick={(event) => openReactionPicker(item.id, event.currentTarget)} aria-label="Mais reações" title="Mais reações"><FontAwesomeIcon icon={faFaceSmile} /></button>
+                <span />
+                <button type="button" onClick={() => startReply(item)} aria-label="Responder" title="Responder"><FontAwesomeIcon icon={faReply} /></button>
+                {item.userId === user.id && Boolean(item.body) && <button type="button" onClick={() => startEditing(item)} aria-label="Editar mensagem" title="Editar mensagem"><FontAwesomeIcon icon={faPen} /></button>}
+              </nav>
               <header>
                 <button type="button" className="chat-message-author" onClick={() => onOpenProfile?.(item.userId)} title={`Ver perfil de ${item.displayName}`}>{item.displayName}</button>
-                <span className="chat-message-meta"><time dateTime={item.createdAt} title={new Date(item.createdAt).toLocaleString("pt-BR")}>{new Date(item.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time><button type="button" className="message-reaction-add" onClick={(event) => openReactionPicker(item.id, event.currentTarget)} aria-label={`Reagir à mensagem de ${item.displayName}`} title="Adicionar reação"><FontAwesomeIcon icon={faFaceSmile} /></button></span>
+                <span className="chat-message-meta"><time dateTime={item.createdAt} title={new Date(item.createdAt).toLocaleString("pt-BR")}>{new Date(item.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time>{item.editedAt && <small className="edited-marker" title={new Date(item.editedAt).toLocaleString("pt-BR")}>(editada)</small>}</span>
               </header>
-              {item.body && <p>{renderMessageBody(item.body, user.username)}</p>}
+              {item.replyTo && <button type="button" className="message-reply-reference" onClick={() => focusReferencedMessage(item.replyTo!.id)}><FontAwesomeIcon icon={faReply} /><span><b>{item.replyTo.displayName}</b><small>{item.replyTo.body || (item.replyTo.mediaKind === "sticker" ? "Figurinha" : "Mídia")}</small></span></button>}
+              {editingMessage?.id === item.id ? <form className="message-edit-form" onSubmit={saveEditedMessage}><input value={editBody} onChange={(event) => setEditBody(event.target.value)} maxLength={1000} autoFocus onKeyDown={(event) => { if (event.key === "Escape") cancelEditing(); }} aria-label="Editar mensagem" /><span><small>Enter para salvar · Esc para cancelar</small><button type="button" onClick={cancelEditing}>Cancelar</button><button type="submit" disabled={!editBody.trim()}>Salvar</button></span></form> : item.body && <p>{renderMessageBody(item.body, user.username)}</p>}
               {item.mediaUrl && <a className={`chat-media ${item.mediaKind === "sticker" ? "sticker" : ""}`} href={displayedMediaUrl(item.mediaUrl)} target="_blank" rel="noreferrer"><img src={displayedMediaUrl(item.mediaUrl)} alt={item.mediaKind === "sticker" ? "Figurinha enviada" : "Imagem enviada no chat"} loading="lazy" /></a>}
               {Boolean(item.reactions?.length) && <div className="message-reactions" aria-label="Reações à mensagem">{item.reactions?.map((reaction) => <button type="button" key={`${reaction.kind}-${reaction.value}`} className={reaction.reactedByMe ? "reacted" : ""} onClick={() => void toggleMessageReaction(item.id, reaction.kind, reaction.value)} title={reaction.reactedByMe ? "Remover sua reação" : "Adicionar esta reação"}>{reaction.kind === "sticker" ? <img src={displayedMediaUrl(reaction.value)} alt="Figurinha" /> : <span>{reaction.value}</span>}<b>{reaction.count}</b></button>)}</div>}
             </article>
@@ -2331,6 +2388,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               </div>}
               {mediaUploading && <small className="upload-state">Salvando no armazenamento privado do Concord…</small>}
             </div>}
+            {replyingTo && <div className="composer-reply"><FontAwesomeIcon icon={faReply} /><span><small>Respondendo a</small><b>{replyingTo.displayName}</b><em>{replyingTo.body || (replyingTo.mediaKind === "sticker" ? "Figurinha" : "Mídia")}</em></span><button type="button" onClick={() => setReplyingTo(null)} aria-label="Cancelar resposta" title="Cancelar resposta"><FontAwesomeIcon icon={faXmark} /></button></div>}
             {mediaUrl && <div className="composer-attachment"><FontAwesomeIcon icon={faImage} /><span>Imagem pronta para enviar</span><button type="button" onClick={() => setMediaUrl("")} aria-label="Remover imagem" title="Remover imagem"><FontAwesomeIcon icon={faXmark} /></button></div>}
             {mentionQuery !== null && <div className="mention-suggestions" role="listbox" aria-label="Pessoas para mencionar">{mentionCandidates.length > 0 ? mentionCandidates.map((candidate) => <button type="button" role="option" key={candidate.id} onClick={() => insertMention(candidate)}><span className="mention-candidate-avatar">{candidate.avatarUrl ? <img src={displayedMediaUrl(candidate.avatarUrl)} alt="" /> : candidate.displayName.slice(0, 2).toUpperCase()}</span><span><b>{candidate.displayName}</b><small>@{candidate.username}</small></span></button>) : <small>Nenhuma pessoa encontrada com @{mentionQuery}</small>}</div>}
             <div className="composer-row"><label className="composer-file-button" aria-label="Anexar imagem" title="Anexar imagem"><FontAwesomeIcon icon={faPaperclip} /><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "message"); event.currentTarget.value = ""; }} /></label><button type="button" className="chat-tool-toggle" aria-expanded={chatToolsOpen} aria-label="Abrir GIFs, figurinhas e emojis" title="GIFs, figurinhas e emojis" onClick={toggleMediaPicker}><FontAwesomeIcon icon={chatToolsOpen ? faXmark : faFaceSmile} /></button><input ref={messageInputRef} id="chat-input" value={message} onChange={(event) => changeMessage(event.target.value)} placeholder="Escreva uma mensagem… Use @ para mencionar" maxLength={1000} /><button className="composer-send" aria-label="Enviar mensagem"><span>Enviar</span><FontAwesomeIcon icon={faPaperPlane} /></button></div>

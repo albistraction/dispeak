@@ -92,8 +92,11 @@ public sealed partial class AppDatabase
         var messages = new List<DirectMessage>();
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
         await using var command = new NpgsqlCommand("""
-            SELECT m.id, m.conversation_id, m.user_id, u.display_name, m.body, m.created_at, m.media_url, m.media_kind
+            SELECT m.id, m.conversation_id, m.user_id, u.display_name, m.body, m.created_at, m.media_url, m.media_kind, m.edited_at,
+                   reply.id, reply.user_id, reply_user.display_name, reply.body, reply.media_kind
             FROM direct_messages m JOIN users u ON u.id=m.user_id
+            LEFT JOIN direct_messages reply ON reply.id=m.reply_to_message_id
+            LEFT JOIN users reply_user ON reply_user.id=reply.user_id
             WHERE m.conversation_id=@conversation ORDER BY m.created_at DESC LIMIT 100
             """, connection);
         command.Parameters.AddWithValue("conversation", conversationId);
@@ -105,17 +108,50 @@ public sealed partial class AppDatabase
         return messages.Select(message => message with { Reactions = reactions.GetValueOrDefault(message.Id) ?? [] }).ToList();
     }
 
-    public async Task<DirectMessage?> CreateDirectMessageAsync(Guid conversationId, Guid userId, string body, string? mediaUrl, string? mediaKind, CancellationToken ct)
+    public async Task<DirectMessage?> CreateDirectMessageAsync(Guid conversationId, Guid userId, string body, string? mediaUrl, string? mediaKind, Guid? replyToMessageId, CancellationToken ct)
     {
         if (!await IsDirectParticipantAsync(conversationId, userId, ct)) return null;
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
         await using var command = new NpgsqlCommand("""
-            INSERT INTO direct_messages(id,conversation_id,user_id,body,media_url,media_kind)
-            SELECT @id,@conversation,@user,@body,@mediaUrl,@mediaKind
-            RETURNING id,conversation_id,user_id,(SELECT display_name FROM users WHERE id=@user),body,created_at,media_url,media_kind
+            WITH inserted AS (
+              INSERT INTO direct_messages(id,conversation_id,user_id,body,media_url,media_kind,reply_to_message_id)
+              SELECT @id,@conversation,@user,@body,@mediaUrl,@mediaKind,@reply
+              WHERE @reply IS NULL OR EXISTS(SELECT 1 FROM direct_messages target WHERE target.id=@reply AND target.conversation_id=@conversation)
+              RETURNING *
+            )
+            SELECT m.id,m.conversation_id,m.user_id,u.display_name,m.body,m.created_at,m.media_url,m.media_kind,m.edited_at,
+                   reply.id,reply.user_id,reply_user.display_name,reply.body,reply.media_kind
+            FROM inserted m JOIN users u ON u.id=m.user_id
+            LEFT JOIN direct_messages reply ON reply.id=m.reply_to_message_id
+            LEFT JOIN users reply_user ON reply_user.id=reply.user_id
             """, connection);
         command.Parameters.AddWithValue("id", Guid.NewGuid()); command.Parameters.AddWithValue("conversation", conversationId); command.Parameters.AddWithValue("user", userId);
         command.Parameters.AddWithValue("body", body); command.Parameters.AddWithValue("mediaUrl", (object?)mediaUrl ?? DBNull.Value); command.Parameters.AddWithValue("mediaKind", (object?)mediaKind ?? DBNull.Value);
+        command.Parameters.AddWithValue("reply", NpgsqlTypes.NpgsqlDbType.Uuid, (object?)replyToMessageId ?? DBNull.Value);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? ReadDirectMessage(reader) : null;
+    }
+
+    public async Task<DirectMessage?> EditDirectMessageAsync(Guid conversationId, Guid messageId, Guid userId, string body, CancellationToken ct)
+    {
+        if (!await IsDirectParticipantAsync(conversationId, userId, ct)) return null;
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("""
+            WITH updated AS (
+              UPDATE direct_messages SET body=@body,edited_at=now()
+              WHERE id=@message AND conversation_id=@conversation AND user_id=@user
+              RETURNING *
+            )
+            SELECT m.id,m.conversation_id,m.user_id,u.display_name,m.body,m.created_at,m.media_url,m.media_kind,m.edited_at,
+                   reply.id,reply.user_id,reply_user.display_name,reply.body,reply.media_kind
+            FROM updated m JOIN users u ON u.id=m.user_id
+            LEFT JOIN direct_messages reply ON reply.id=m.reply_to_message_id
+            LEFT JOIN users reply_user ON reply_user.id=reply.user_id
+            """, connection);
+        command.Parameters.AddWithValue("message", messageId);
+        command.Parameters.AddWithValue("conversation", conversationId);
+        command.Parameters.AddWithValue("user", userId);
+        command.Parameters.AddWithValue("body", body);
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? ReadDirectMessage(reader) : null;
     }
@@ -232,7 +268,11 @@ public sealed partial class AppDatabase
         return (bool?)await command.ExecuteScalarAsync(ct) ?? false;
     }
 
-    private static DirectMessage ReadDirectMessage(NpgsqlDataReader reader) => new(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetString(3), reader.GetString(4), reader.GetFieldValue<DateTimeOffset>(5), reader.IsDBNull(6) ? null : reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetString(7));
+    private static DirectMessage ReadDirectMessage(NpgsqlDataReader reader) => new(
+        reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetString(3), reader.GetString(4), reader.GetFieldValue<DateTimeOffset>(5),
+        reader.IsDBNull(6) ? null : reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetString(7), null,
+        reader.IsDBNull(8) ? null : reader.GetFieldValue<DateTimeOffset>(8),
+        reader.IsDBNull(9) ? null : new MessageReply(reader.GetGuid(9), reader.GetGuid(10), reader.GetString(11), reader.GetString(12), reader.IsDBNull(13) ? null : reader.GetString(13)));
 
     private const string PrivateCallSelect = """
         SELECT c.id,c.conversation_id,c.caller_id,caller.display_name,c.callee_id,callee.display_name,c.status,c.created_at,c.answered_at,c.ended_at

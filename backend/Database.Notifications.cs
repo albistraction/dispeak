@@ -87,6 +87,17 @@ public sealed partial class AppDatabase
         await command.ExecuteNonQueryAsync(ct);
     }
 
+    public async Task ClearMessageMentionsAsync(Guid messageId, Guid senderId, bool direct, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        var column = direct ? "direct_message_id" : "channel_message_id";
+        var table = direct ? "direct_messages" : "channel_messages";
+        await using var command = new NpgsqlCommand($"DELETE FROM chat_mentions WHERE {column}=@message AND EXISTS(SELECT 1 FROM {table} m WHERE m.id=@message AND m.user_id=@sender)", connection);
+        command.Parameters.AddWithValue("message", messageId);
+        command.Parameters.AddWithValue("sender", senderId);
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
     public async Task<IReadOnlyList<MentionNotification>> ListMentionNotificationsAsync(Guid userId, CancellationToken ct)
     {
         var notifications = new List<MentionNotification>();

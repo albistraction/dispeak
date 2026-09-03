@@ -689,3 +689,30 @@ test("abre o perfil pelo autor e persiste reações de emoji e figurinha", async
   assert.match(program, /\/api\/direct\/\{conversationId:guid\}\/messages\/\{messageId:guid\}\/reactions/);
   assert.match(css, /\.message-reaction-picker[\s\S]*?position:fixed/);
 });
+
+test("mostra ações no hover e persiste edição e resposta", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const models = await readFile(new URL("backend/Models.cs", root), "utf8");
+  const database = await readFile(new URL("backend/Database.cs", root), "utf8");
+  const communities = await readFile(new URL("backend/Database.Communities.cs", root), "utf8");
+  const direct = await readFile(new URL("backend/Database.Direct.cs", root), "utf8");
+  const program = await readFile(new URL("backend/Program.cs", root), "utf8");
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+
+  assert.match(room, /const QUICK_REACTIONS = \["❤️", "😂", "👍"\]/);
+  assert.match(room, /className="message-hover-actions"/);
+  assert.match(room, /startReply\(item\)/);
+  assert.match(room, /startEditing\(item\)/);
+  assert.match(room, /className="edited-marker"/);
+  assert.match(room, /className="message-reply-reference"/);
+  assert.match(room, /replyToMessageId: replyingTo\?\.id \?\? null/);
+  assert.match(models, /record EditMessageRequest/);
+  assert.match(models, /record MessageReply/);
+  assert.match(database, /reply_to_message_id uuid NULL REFERENCES channel_messages/);
+  assert.match(database, /reply_to_message_id uuid NULL REFERENCES direct_messages/);
+  assert.match(communities, /EditMessageAsync/);
+  assert.match(direct, /EditDirectMessageAsync/);
+  assert.match(program, /MapPatch\("\/api\/channels\/\{channelId:guid\}\/messages\/\{messageId:guid\}"/);
+  assert.match(program, /MapPatch\("\/api\/direct\/\{conversationId:guid\}\/messages\/\{messageId:guid\}"/);
+  assert.match(css, /\.chat-log article:hover>\.message-hover-actions[\s\S]*?opacity:1/);
+});
