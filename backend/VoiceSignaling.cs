@@ -243,6 +243,23 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
                 .Select(client => TrySendAsync(client, update, cancellationToken)));
             return;
         }
+        if (type == "media_stop")
+        {
+            var kind = root.TryGetProperty("kind", out var kindElement) ? kindElement.GetString() : null;
+            var streamId = root.TryGetProperty("streamId", out var streamElement) ? streamElement.GetString() : null;
+            if (kind is not ("screen" or "camera") || string.IsNullOrWhiteSpace(streamId) || streamId.Length > 180) return;
+            var update = new
+            {
+                type = "media_stop",
+                senderSessionId = sender.SessionId,
+                kind,
+                streamId
+            };
+            await Task.WhenAll(room.Values
+                .Where(client => client.SessionId != sender.SessionId && client.Socket.State == WebSocketState.Open)
+                .Select(client => TrySendAsync(client, update, cancellationToken)));
+            return;
+        }
         if (type is not ("offer" or "answer" or "ice_candidate")) return;
         if (!root.TryGetProperty("targetSessionId", out var targetElement) || !targetElement.TryGetGuid(out var targetSessionId)) return;
         if (!room.TryGetValue(targetSessionId, out var target) || target.Socket.State != WebSocketState.Open) return;

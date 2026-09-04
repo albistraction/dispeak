@@ -94,6 +94,7 @@ type SignalMessage =
   | ({ type: "peer_joined" } & PeerInfo)
   | { type: "peer_left"; sessionId: string; userId: string }
   | ({ type: "presence_state" } & PeerInfo)
+  | { type: "media_stop"; senderSessionId: string; kind: "screen" | "camera"; streamId: string }
   | { type: "offer" | "answer"; senderSessionId: string; description: RTCSessionDescriptionInit }
   | { type: "ice_candidate"; senderSessionId: string; candidate: RTCIceCandidateInit };
 
@@ -858,6 +859,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       updatePeerStatus();
       return;
     }
+    if (data.type === "media_stop") {
+      removeRemoteBroadcastsByOwner(data.senderSessionId, data.kind, data.streamId);
+      return;
+    }
 
     const peer = createVoiceMeshPeer(data.senderSessionId);
     if (data.type === "ice_candidate") {
@@ -1198,8 +1203,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         if (!data.active) {
           // Fallback legado para clientes que ainda não enviam media_state: só
           // remove telas desse remetente, nunca a sessão ou telas de terceiros.
-          for (const [key, announcement] of mediaAnnouncementsRef.current)
-            if (key.startsWith(`${senderSessionId}:`) && announcement.kind === "screen") removeRemoteBroadcast(key);
+          removeRemoteBroadcastsByOwner(senderSessionId, "screen");
         }
         else {
           playUiSound("stream-start");
@@ -1264,7 +1268,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           if (received) upsertRemoteBroadcast({ ...received, userId: senderUserId, kind: data.kind, displayName: data.displayName });
           if (data.kind === "screen") playUiSound("stream-start");
         } else {
-          removeRemoteBroadcast(key);
+          removeRemoteBroadcastsByOwner(senderSessionId, data.kind, data.streamId);
         }
         return;
       }
@@ -2298,6 +2302,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     screenSharingRef.current = false;
     broadcastWire({ type: "screen_state", active: false });
     if (streamId) broadcastWire({ type: "media_state", kind: "screen", active: false, streamId, displayName: user.displayName });
+    if (streamId) sendSignal({ type: "media_stop", kind: "screen", streamId });
     if (renegotiate) await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
     if (selectedViewRef.current === "local-screen") selectFallbackSource("local-screen");
     if (!syncSessionRef.current) setPlaybackPaused(false);
@@ -2362,6 +2367,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setCameraSharing(false);
     if (selectedViewRef.current === "local-camera") selectFallbackSource("local-camera");
     broadcastWire({ type: "media_state", kind: "camera", active: false, streamId: stream.id, displayName: user.displayName });
+    sendSignal({ type: "media_stop", kind: "camera", streamId: stream.id });
     if (renegotiate) await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
   }
 
@@ -2419,6 +2425,39 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const remaining = remoteBroadcastsRef.current.filter((item) => item.id !== broadcastId);
     commitRemoteBroadcasts(remaining);
     if (selectedViewRef.current === broadcastId) selectFallbackSource(broadcastId, remaining);
+  }
+
+  function removeRemoteBroadcastsByOwner(sessionId: string, kind: "screen" | "camera", streamId = "") {
+    const exactId = streamId ? `${sessionId}:${streamId}` : "";
+    // A parada pode chegar pelo WebSocket depois de uma nova transmissão já
+    // ter sido anunciada pelo DataChannel. Nesse caso ela só vale para o ID
+    // antigo; sem anúncio mais novo, removemos também qualquer faixa congelada
+    // do mesmo participante/tipo, mesmo que o navegador tenha trocado o ID.
+    const hasNewerAnnouncement = Boolean(exactId) && [...mediaAnnouncementsRef.current]
+      .some(([id, announcement]) => id !== exactId && id.startsWith(`${sessionId}:`) && announcement.kind === kind);
+    const removeEveryOwnedTrack = !exactId || !hasNewerAnnouncement;
+    const removedIds = new Set(
+      remoteBroadcastsRef.current
+        .filter((item) => item.id === exactId || (removeEveryOwnedTrack && item.sessionId === sessionId && item.kind === kind))
+        .map((item) => item.id),
+    );
+    if (exactId) removedIds.add(exactId);
+    for (const [id, announcement] of mediaAnnouncementsRef.current)
+      if (id === exactId || (removeEveryOwnedTrack && id.startsWith(`${sessionId}:`) && announcement.kind === kind)) removedIds.add(id);
+
+    for (const item of remoteBroadcastsRef.current)
+      if (removedIds.has(item.id)) discardRemoteBroadcastResources(item);
+    for (const id of removedIds) {
+      stoppedBroadcastsRef.current.add(id);
+      mediaAnnouncementsRef.current.delete(id);
+      remoteTrackStreamsRef.current.delete(id);
+    }
+
+    const selectedWasRemoved = removedIds.has(selectedViewRef.current);
+    const remaining = remoteBroadcastsRef.current.filter((item) => !removedIds.has(item.id));
+    commitRemoteBroadcasts(remaining);
+    if (selectedWasRemoved) selectFallbackSource(selectedViewRef.current, remaining);
+    else if (removeEveryOwnedTrack && remoteScreenOwnerRef.current === sessionId && kind === "screen") clearRemoteScreen();
   }
 
   function discardRemoteBroadcastResources(item: RemoteBroadcast) {
