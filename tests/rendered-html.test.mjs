@@ -489,6 +489,10 @@ test("mantém as fontes independentes, elimina transmissões fantasmas e organiz
   assert.match(room, /if \(\(!selectedViewRef\.current && !syncSessionRef\.current\) \|\| selectedViewRef\.current === incoming\.id \|\| replacesSelected\) selectBroadcast/);
   assert.match(room, /audio\.muted = screenVolumeRef\.current === 0 \|\| selectedViewRef\.current === "sync"/);
 
+  // Par que cai (ou fecha a aba sem avisar via media_state) precisa liberar a
+  // faixa remota, senão o quadradinho na matriz pode reter o último quadro.
+  assert.match(room, /function removeVoicePeer\(sessionId: string\)[\s\S]*for \(const item of remoteBroadcastsRef\.current\) if \(item\.sessionId === sessionId\) discardRemoteBroadcastResources\(item\);[\s\S]*commitRemoteBroadcasts\(remainingBroadcasts\);/);
+
   assert.match(room, /chatMediaTab === "gifs"/);
   assert.match(room, /chatMediaTab === "stickers"/);
   assert.match(room, /chatMediaTab === "emoji"/);
