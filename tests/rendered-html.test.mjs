@@ -986,16 +986,23 @@ test("catálogo FilmesJr usa credenciais somente no backend e convive com URL di
   assert.match(service, /configuration\["FILMESJR_PASSWORD"\]/);
   assert.match(service, /AuthenticationHeaderValue\("Bearer", _accessToken\)/);
   assert.match(program, /MapGet\("\/api\/filmesjr\/search"/);
+  assert.match(program, /MapGet\("\/api\/filmesjr\/featured"/);
   assert.match(program, /MapGet\("\/api\/filmesjr\/titles\/\{id\}"/);
   assert.match(backendEnv, /FILMESJR_API_URL=/);
   assert.match(backendEnv, /FILMESJR_EMAIL=/);
   assert.match(backendEnv, /FILMESJR_PASSWORD=/);
 
   assert.match(room, /api<\{ results: FilmesJrTitle\[\] \}>\(`\/api\/filmesjr\/search/);
+  assert.match(room, /api<\{ results: FilmesJrTitle\[\] \}>\("\/api\/filmesjr\/featured"/);
   assert.match(room, /api<\{ title: FilmesJrTitle \}>\(`\/api\/filmesjr\/titles\//);
+  assert.match(room, /onEnded=\{playNextFilmesJrEpisode\}/);
+  assert.match(room, /filmesJrQueueRef\.current = \{ title, playbacks: ordered, currentIndex \}/);
+  assert.match(room, /Próximo episódio: \$\{next\.label\}/);
   assert.match(room, /id="sync-url"/, "link direto continua disponível");
   assert.doesNotMatch(room, /FILMESJR_(?:EMAIL|PASSWORD)/, "segredo não pode entrar no bundle do navegador");
   assert.match(css, /\.catalog-search-results \{/);
+  assert.match(css, /\.catalog-detail-hero \{/);
+  assert.match(css, /\.catalog-episode-row \{/);
   assert.match(css, /\.catalog-playbacks \{/);
 });
 

@@ -28,7 +28,7 @@ public class FilmesJrCatalogServiceTests
         var handler = new QueueHandler(
             Json(HttpStatusCode.OK, """{"accessToken":"bearer-secreto","expiresIn":3600}"""),
             Json(HttpStatusCode.OK, """
-            {"items":[{"id":"de305d54-75b4-431b-adb2-eb6b9e546014","name":"Meu filme","year":2026,"images":{"backdropUrl":"https://img.example/capa.jpg"},"videoUrl":"https://video.example/filme.mp4","backupVideoUrl":"https://video.example/backup.mp4","durationMinutes":110}]}
+            {"items":[{"id":"de305d54-75b4-431b-adb2-eb6b9e546014","name":"Meu filme","year":2026,"genres":["Mistério"],"streamingProviderNames":["Biblioteca"],"images":{"backdropUrl":"https://img.example/capa.jpg"},"videoUrl":"https://video.example/filme.mp4","backupVideoUrl":"https://video.example/backup.mp4","durationMinutes":110}]}
             """)
         );
         var service = CreateService(handler, ConfiguredValues());
@@ -38,6 +38,9 @@ public class FilmesJrCatalogServiceTests
         var title = Assert.Single(result!.Results);
         Assert.Equal("Meu filme", title.Name);
         Assert.Equal("https://img.example/capa.jpg", title.ImageUrl);
+        Assert.Equal("https://img.example/capa.jpg", title.BackdropUrl);
+        Assert.Equal("Mistério", Assert.Single(title.Genres));
+        Assert.Equal("Biblioteca", Assert.Single(title.StreamingProviders));
         Assert.Equal("https://video.example/filme.mp4", Assert.Single(title.Playbacks).Url);
         Assert.Equal("Bearer bearer-secreto", handler.Requests[1].Authorization);
         Assert.Contains("catalog/titles/search/meu%20filme", handler.Requests[1].Uri);
@@ -61,7 +64,23 @@ public class FilmesJrCatalogServiceTests
         Assert.True(title.IsSeries);
         var episode = Assert.Single(title.Playbacks);
         Assert.Equal("T02 E03 — O retorno", episode.Label);
+        Assert.Equal("O retorno", episode.Name);
         Assert.Equal(42, episode.DurationMinutes);
+    }
+
+    [Fact]
+    public async Task Abertura_do_catalogo_carrega_os_primeiros_titulos()
+    {
+        var handler = new QueueHandler(
+            Json(HttpStatusCode.OK, """{"accessToken":"token"}"""),
+            Json(HttpStatusCode.OK, """{"items":[{"id":"titulo-1","name":"Em destaque","videoUrl":"https://video.example/destaque.mp4"}]}""")
+        );
+        var service = CreateService(handler, ConfiguredValues());
+
+        var result = await service.BrowseAsync(CancellationToken.None);
+
+        Assert.Equal("Em destaque", Assert.Single(result!.Results).Name);
+        Assert.Contains("catalog/titles?page=1&pageSize=18", handler.Requests[1].Uri);
     }
 
     private static FilmesJrCatalogService CreateService(QueueHandler handler, Dictionary<string, string?> values)

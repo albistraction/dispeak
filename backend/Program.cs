@@ -125,6 +125,14 @@ app.MapGet("/api/filmesjr/search", async (string? q, AppDatabase db, FilmesJrCat
     return result is null ? Results.Json(new { message = "O catálogo privado não respondeu à busca." }, statusCode: StatusCodes.Status502BadGateway) : Results.Ok(result);
 }).RequireRateLimiting("media-search");
 
+app.MapGet("/api/filmesjr/featured", async (AppDatabase db, FilmesJrCatalogService filmes, HttpContext context, CancellationToken ct) =>
+{
+    if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();
+    if (!filmes.IsConfigured) return Results.Json(new { message = "Catálogo privado ainda não configurado no backend." }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    var result = await filmes.BrowseAsync(ct);
+    return result is null ? Results.Json(new { message = "O catálogo privado não respondeu." }, statusCode: StatusCodes.Status502BadGateway) : Results.Ok(result);
+}).RequireRateLimiting("media-search");
+
 app.MapGet("/api/filmesjr/titles/{id}", async (string id, AppDatabase db, FilmesJrCatalogService filmes, HttpContext context, CancellationToken ct) =>
 {
     if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();
