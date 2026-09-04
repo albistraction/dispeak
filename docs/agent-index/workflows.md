@@ -123,7 +123,10 @@ existentes.
    malha**.
 4. Condutor emite `sync_state` a cada 2000ms e em toda ação; seguidores
    corrigem deriva conforme a tabela em [media-and-webrtc.md](media-and-webrtc.md).
-5. `sync_stop` encerra a sessão para todos.
+5. Em uma série do FilmesJr, o condutor mantém a fila ordenada por temporada e
+   episódio; `ended` abre o item seguinte com um novo `sync_start`, de modo que
+   todos trocam juntos sem expor a conta do catálogo.
+6. `sync_stop` encerra a sessão para todos.
 
 ## Upload e exibição de mídia `[MODULE:MEDIA]`
 

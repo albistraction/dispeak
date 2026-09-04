@@ -7,11 +7,13 @@ namespace Circulo.Api;
 
 public sealed record FilmesJrPlayback(
     string Label,
+    string? Name,
     string Url,
     string? BackupUrl,
     int? SeasonNumber,
     int? EpisodeNumber,
-    int? DurationMinutes
+    int? DurationMinutes,
+    string? ImageUrl
 );
 
 public sealed record FilmesJrTitle(
@@ -20,7 +22,10 @@ public sealed record FilmesJrTitle(
     int? Year,
     bool IsSeries,
     string? ImageUrl,
+    string? BackdropUrl,
     string? Description,
+    IReadOnlyList<string> Genres,
+    IReadOnlyList<string> StreamingProviders,
     IReadOnlyList<FilmesJrPlayback> Playbacks
 );
 
@@ -63,6 +68,29 @@ public sealed class FilmesJrCatalogService(HttpClient client, IConfiguration con
         catch (Exception exception) when (exception is HttpRequestException or JsonException or NotSupportedException)
         {
             logger.LogWarning(exception, "Falha ao buscar na API FilmesJr");
+            return null;
+        }
+    }
+
+    public async Task<FilmesJrSearchResult?> BrowseAsync(CancellationToken ct)
+    {
+        if (!IsConfigured) return null;
+        try
+        {
+            using var response = await SendAuthorizedAsync(
+                () => new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri!, "catalog/titles?page=1&pageSize=18")), ct);
+            if (response is null) return null;
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                using var fallback = await SendAuthorizedAsync(
+                    () => new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri!, "browse/titles?page=1&pageSize=18")), ct);
+                return fallback?.IsSuccessStatusCode == true ? await ParseSearchAsync(fallback, ct) : null;
+            }
+            return response.IsSuccessStatusCode ? await ParseSearchAsync(response, ct) : null;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or JsonException or NotSupportedException)
+        {
+            logger.LogWarning(exception, "Falha ao abrir o catálogo da API FilmesJr");
             return null;
         }
     }
@@ -185,7 +213,7 @@ public sealed class FilmesJrCatalogService(HttpClient client, IConfiguration con
         if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(id)) return null;
 
         var playbacks = new List<FilmesJrPlayback>();
-        AddPlayback(playbacks, entity, "Filme", null, null);
+        AddPlayback(playbacks, entity, "Filme", null, null, null);
         if (TryGet(entity, "seasons", out var seasons) && seasons.ValueKind == JsonValueKind.Array)
         {
             foreach (var season in seasons.EnumerateArray())
@@ -197,7 +225,7 @@ public sealed class FilmesJrCatalogService(HttpClient client, IConfiguration con
                     var episodeNumber = ReadInt(episode, "number", "episodeNumber", "episode_number");
                     var episodeName = ReadString(episode, "name", "title");
                     var label = $"T{seasonNumber ?? 0:00} E{episodeNumber ?? 0:00}" + (string.IsNullOrWhiteSpace(episodeName) ? "" : $" — {episodeName}");
-                    AddPlayback(playbacks, episode, label, seasonNumber, episodeNumber);
+                    AddPlayback(playbacks, episode, label, episodeName, seasonNumber, episodeNumber);
                 }
             }
         }
@@ -207,8 +235,12 @@ public sealed class FilmesJrCatalogService(HttpClient client, IConfiguration con
             || string.Equals(type, "series", StringComparison.OrdinalIgnoreCase)
             || string.Equals(type, "tv", StringComparison.OrdinalIgnoreCase);
         var isSeries = ReadBool(entity, "isSeries", "is_series") ?? inferredSeries;
-        var image = ReadNestedString(entity, "images", "backdropUrl", "backdrop_url", "posterUrl", "poster_url", "logoFullUrl", "logoBigUrl", "logoUrl")
-            ?? ReadString(entity, "imageUrl", "image_url", "thumbnailUrl", "thumbnail_url", "backdropUrl", "posterUrl");
+        var backdrop = ReadNestedString(entity, "images", "backdropUrl", "backdrop_url")
+            ?? ReadString(entity, "backdropUrl", "backdrop_url");
+        var image = ReadNestedString(entity, "images", "posterUrl", "poster_url", "coverUrl", "cover_url")
+            ?? ReadString(entity, "imageUrl", "image_url", "thumbnailUrl", "thumbnail_url", "posterUrl", "poster_url", "coverUrl", "cover_url")
+            ?? backdrop
+            ?? ReadNestedString(entity, "images", "logoFullUrl", "logoBigUrl", "logoUrl");
 
         return new(
             id,
@@ -216,18 +248,23 @@ public sealed class FilmesJrCatalogService(HttpClient client, IConfiguration con
             ReadInt(entity, "year", "releaseYear", "release_year"),
             isSeries,
             ValidHttpsUrl(image),
+            ValidHttpsUrl(backdrop) ?? ValidHttpsUrl(image),
             ReadString(entity, "description", "overview", "synopsis"),
+            ReadStringList(entity, "genres", "genreNames", "genre_names"),
+            ReadStringList(entity, "streamingProviders", "streamingProviderNames", "streaming_provider_names", "providers"),
             playbacks
         );
     }
 
-    private static void AddPlayback(List<FilmesJrPlayback> target, JsonElement source, string label, int? season, int? episode)
+    private static void AddPlayback(List<FilmesJrPlayback> target, JsonElement source, string label, string? name, int? season, int? episode)
     {
         var primary = ValidMediaUrl(ReadString(source, "videoUrl", "video_url", "streamUrl", "stream_url", "playbackUrl", "playback_url"));
         var backup = ValidMediaUrl(ReadString(source, "backupVideoUrl", "backup_video_url", "backupUrl", "backup_url"));
         var url = primary ?? backup;
         if (url is null) return;
-        target.Add(new(label, url, primary is null ? null : backup, season, episode, ReadInt(source, "durationMinutes", "duration_minutes")));
+        var image = ReadNestedString(source, "images", "backdropUrl", "backdrop_url", "thumbnailUrl", "thumbnail_url")
+            ?? ReadString(source, "imageUrl", "image_url", "thumbnailUrl", "thumbnail_url", "backdropUrl", "backdrop_url");
+        target.Add(new(label, name, url, primary is null ? null : backup, season, episode, ReadInt(source, "durationMinutes", "duration_minutes"), ValidHttpsUrl(image)));
     }
 
     private static IEnumerable<JsonElement> FindItems(JsonElement root)
@@ -281,6 +318,30 @@ public sealed class FilmesJrCatalogService(HttpClient client, IConfiguration con
 
     private static string? ReadNestedString(JsonElement value, string objectName, params string[] names) =>
         TryGet(value, objectName, out var nested) ? ReadString(nested, names) : null;
+
+    private static IReadOnlyList<string> ReadStringList(JsonElement value, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            if (!TryGet(value, name, out var result)) continue;
+            if (result.ValueKind == JsonValueKind.String)
+                return (result.GetString() ?? "")
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Where(item => item.Length > 0)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Take(8)
+                    .ToArray();
+            if (result.ValueKind != JsonValueKind.Array) continue;
+            return result.EnumerateArray()
+                .Select(item => item.ValueKind == JsonValueKind.String ? item.GetString() : ReadString(item, "name", "title", "label"))
+                .Where(item => !string.IsNullOrWhiteSpace(item))
+                .Select(item => item!.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(8)
+                .ToArray();
+        }
+        return [];
+    }
 
     private static int? ReadInt(JsonElement value, params string[] names)
     {

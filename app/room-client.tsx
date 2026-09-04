@@ -22,8 +22,9 @@ type ChatMessage = { id: string; channelId?: string; conversationId?: string; us
 type UserSticker = { id: string; userId: string; name: string; url: string; createdAt: string };
 type GifResult = { id: string; url: string; previewUrl: string; description: string };
 type YouTubeVideo = { videoId: string; title: string; channelTitle: string; thumbnailUrl: string };
-type FilmesJrPlayback = { label: string; url: string; backupUrl?: string | null; seasonNumber?: number | null; episodeNumber?: number | null; durationMinutes?: number | null };
-type FilmesJrTitle = { id: string; name: string; year?: number | null; isSeries: boolean; imageUrl?: string | null; description?: string | null; playbacks: FilmesJrPlayback[] };
+type FilmesJrPlayback = { label: string; name?: string | null; url: string; backupUrl?: string | null; seasonNumber?: number | null; episodeNumber?: number | null; durationMinutes?: number | null; imageUrl?: string | null };
+type FilmesJrTitle = { id: string; name: string; year?: number | null; isSeries: boolean; imageUrl?: string | null; backdropUrl?: string | null; description?: string | null; genres?: string[]; streamingProviders?: string[]; playbacks: FilmesJrPlayback[] };
+type FilmesJrQueue = { title: FilmesJrTitle; playbacks: FilmesJrPlayback[]; currentIndex: number };
 type MentionCandidate = { id: string; displayName: string; username: string; avatarUrl?: string | null };
 type ChatMediaTab = "gifs" | "stickers" | "emoji";
 const QUICK_REACTIONS = ["❤️", "😂", "👍"] as const;
@@ -257,6 +258,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const syncMediaRef = useRef<SyncMedia | null>(null);
   const syncSessionRef = useRef<SyncSession | null>(null);
   const syncHeartbeatRef = useRef<number | null>(null);
+  const filmesJrQueueRef = useRef<FilmesJrQueue | null>(null);
+  const syncAutoplayRef = useRef(false);
   const lastSyncRef = useRef<{ position: number; paused: boolean; at: number } | null>(null);
   const youtubeContainerRef = useRef<HTMLDivElement>(null);
   const youtubePlayerRef = useRef<YouTubePlayerInstance | null>(null);
@@ -331,8 +334,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [youtubeSearching, setYoutubeSearching] = useState(false);
   const [youtubeSearchError, setYoutubeSearchError] = useState("");
   const [filmesJrQuery, setFilmesJrQuery] = useState("");
+  const [filmesJrFeatured, setFilmesJrFeatured] = useState<FilmesJrTitle[]>([]);
   const [filmesJrResults, setFilmesJrResults] = useState<FilmesJrTitle[]>([]);
   const [filmesJrSelected, setFilmesJrSelected] = useState<FilmesJrTitle | null>(null);
+  const [filmesJrSelectedSeason, setFilmesJrSelectedSeason] = useState<number | null>(null);
   const [filmesJrSearching, setFilmesJrSearching] = useState(false);
   const [filmesJrSearchError, setFilmesJrSearchError] = useState("");
   const [syncReady, setSyncReady] = useState<Record<string, string>>({});
@@ -363,6 +368,17 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const visibleMessages = messageScope === "direct" && messageSearch.trim()
     ? messages.filter((item) => `${item.displayName} ${item.body}`.toLocaleLowerCase("pt-BR").includes(messageSearch.trim().toLocaleLowerCase("pt-BR")))
     : messages;
+  const filmesJrVisibleTitles = filmesJrQuery.trim().length >= 2 ? filmesJrResults : filmesJrFeatured;
+  const filmesJrSeasons = filmesJrSelected
+    ? [...new Set(filmesJrSelected.playbacks.map((item) => item.seasonNumber).filter((value): value is number => value !== null && value !== undefined))].sort((left, right) => left - right)
+    : [];
+  const filmesJrActiveSeason = filmesJrSelectedSeason ?? filmesJrSeasons[0] ?? null;
+  const filmesJrVisiblePlaybacks = filmesJrSelected
+    ? filmesJrSelected.playbacks
+      .filter((item) => filmesJrActiveSeason === null || item.seasonNumber === filmesJrActiveSeason)
+      .sort((left, right) => (left.episodeNumber ?? 0) - (right.episodeNumber ?? 0))
+    : [];
+  const filmesJrLeadPlayback = filmesJrVisiblePlaybacks[0] ?? filmesJrSelected?.playbacks[0] ?? null;
 
   useEffect(() => {
     setLastUrl(localStorage.getItem("concord-ultima-url") ?? "");
@@ -519,6 +535,20 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }, [syncModal, youtubeQuery]);
 
   useEffect(() => {
+    if (!syncModal || (syncSession && !syncSession.conductor) || filmesJrFeatured.length || filmesJrQuery.trim().length >= 2) return;
+    const controller = new AbortController();
+    setFilmesJrSearching(true);
+    setFilmesJrSearchError("");
+    api<{ results: FilmesJrTitle[] }>("/api/filmesjr/featured", { signal: controller.signal })
+      .then((result) => setFilmesJrFeatured(result.results))
+      .catch((caught) => {
+        if (!(caught instanceof DOMException && caught.name === "AbortError")) setFilmesJrSearchError(caught instanceof Error ? caught.message : "Não foi possível abrir o catálogo privado.");
+      })
+      .finally(() => { if (!controller.signal.aborted) setFilmesJrSearching(false); });
+    return () => controller.abort();
+  }, [filmesJrFeatured.length, filmesJrQuery, syncModal, syncSession]);
+
+  useEffect(() => {
     if (!syncModal || (syncSession && !syncSession.conductor)) return;
     const query = filmesJrQuery.trim();
     if (query.length < 2) { setFilmesJrResults([]); setFilmesJrSearchError(""); return; }
@@ -527,6 +557,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       setFilmesJrSearching(true);
       setFilmesJrSearchError("");
       setFilmesJrSelected(null);
+      setFilmesJrSelectedSeason(null);
       try {
         const result = await api<{ results: FilmesJrTitle[] }>(`/api/filmesjr/search?q=${encodeURIComponent(query)}`, { signal: controller.signal });
         setFilmesJrResults(result.results);
@@ -1142,6 +1173,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (data.type === "playback_state") { void applyPlaybackState(data.paused, false); return; }
       if (data.type === "sync_start") {
         const kind: SyncKind = data.kind === "youtube" ? "youtube" : "video";
+        filmesJrQueueRef.current = null;
+        syncAutoplayRef.current = false;
         const reloadMedia = shouldReloadSyncMedia(syncSessionRef.current?.id, syncMediaRef.current?.url, data.id, data.mediaUrl);
         const nextSession: SyncSession = { id: data.id, conductor: false, mediaUrl: data.mediaUrl, mediaTitle: data.mediaTitle, kind };
         syncSessionRef.current = nextSession;
@@ -1664,8 +1697,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   function startSyncSession(rawUrl: string, preferredTitle?: string) {
+    startSyncSessionWithOptions(rawUrl, preferredTitle);
+  }
+
+  function startSyncSessionWithOptions(rawUrl: string, preferredTitle?: string, options?: { keepCatalogQueue?: boolean; autoplay?: boolean }) {
+    if (!options?.keepCatalogQueue) filmesJrQueueRef.current = null;
+    syncAutoplayRef.current = Boolean(options?.autoplay);
     const chosen = loadSyncMedia(rawUrl, preferredTitle);
-    if (!chosen) return;
+    if (!chosen) { syncAutoplayRef.current = false; return; }
     const session: SyncSession = { id: crypto.randomUUID(), conductor: true, mediaUrl: chosen.url, mediaTitle: chosen.title, kind: "video" };
     syncSessionRef.current = session;
     setSyncSession(session);
@@ -1678,7 +1717,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       mediaUrl: session.mediaUrl,
       mediaTitle: session.mediaTitle,
       positionSeconds: player?.currentTime ?? 0,
-      paused: player?.paused ?? true,
+      paused: !options?.autoplay,
       kind: "video",
     });
     startSyncHeartbeat();
@@ -1691,8 +1730,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     try {
       const result = await api<{ title: FilmesJrTitle }>(`/api/filmesjr/titles/${encodeURIComponent(title.id)}`);
       setFilmesJrSelected(result.title);
+      setFilmesJrSelectedSeason(result.title.playbacks.find((item) => item.seasonNumber !== null && item.seasonNumber !== undefined)?.seasonNumber ?? null);
     } catch (caught) {
-      if (title.playbacks.length) setFilmesJrSelected(title);
+      if (title.playbacks.length) {
+        setFilmesJrSelected(title);
+        setFilmesJrSelectedSeason(title.playbacks.find((item) => item.seasonNumber !== null && item.seasonNumber !== undefined)?.seasonNumber ?? null);
+      }
       else setFilmesJrSearchError(caught instanceof Error ? caught.message : "Não foi possível abrir esse título.");
     } finally {
       setFilmesJrSearching(false);
@@ -1702,8 +1745,38 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   function startFilmesJrPlayback(title: FilmesJrTitle, playback: FilmesJrPlayback, useBackup = false) {
     const url = useBackup ? playback.backupUrl : playback.url;
     if (!url) { setNotice("Essa fonte alternativa não está disponível."); return; }
+    const ordered = [...title.playbacks].sort((left, right) =>
+      (left.seasonNumber ?? 0) - (right.seasonNumber ?? 0)
+      || (left.episodeNumber ?? 0) - (right.episodeNumber ?? 0));
+    const currentIndex = Math.max(0, ordered.findIndex((item) => item.url === playback.url && item.seasonNumber === playback.seasonNumber && item.episodeNumber === playback.episodeNumber));
+    filmesJrQueueRef.current = { title, playbacks: ordered, currentIndex };
     const suffix = title.isSeries ? ` — ${playback.label}` : "";
-    startSyncSession(url, `${title.name}${suffix}`);
+    startSyncSessionWithOptions(url, `${title.name}${suffix}`, { keepCatalogQueue: true, autoplay: true });
+  }
+
+  function playNextFilmesJrEpisode() {
+    const queue = filmesJrQueueRef.current;
+    if (!queue || !syncSessionRef.current?.conductor) return;
+    const next = queue.playbacks[queue.currentIndex + 1];
+    if (!next) {
+      setNotice("Você chegou ao último episódio disponível.");
+      return;
+    }
+    startFilmesJrPlayback(queue.title, next);
+    setNotice(`Próximo episódio: ${next.label}`);
+  }
+
+  function handleSyncCanPlay() {
+    applyPendingSyncState();
+    const session = syncSessionRef.current;
+    const media = syncMediaRef.current;
+    if (session && media) broadcastWire({ type: "sync_ready", id: session.id, mediaUrl: media.url });
+    if (!session?.conductor || !syncAutoplayRef.current) return;
+    syncAutoplayRef.current = false;
+    void videoRef.current?.play().then(() => setAudioPlaybackBlocked(false)).catch(() => {
+      setAudioPlaybackBlocked(true);
+      setNotice("O navegador bloqueou o início automático. Clique em reproduzir.");
+    });
   }
 
   // Carrega a IFrame Player API oficial do YouTube uma única vez por sessão de
@@ -1748,6 +1821,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   function startYoutubeSync(rawUrl: string) {
     const videoId = extractYouTubeVideoId(rawUrl);
     if (!videoId) { setNotice("Não reconheci esse link como um vídeo do YouTube."); return; }
+    filmesJrQueueRef.current = null;
+    syncAutoplayRef.current = false;
     const previousPlayer = videoRef.current;
     if (previousPlayer) { previousPlayer.pause(); previousPlayer.removeAttribute("src"); previousPlayer.playbackRate = 1; previousPlayer.load(); }
     const chosen: SyncMedia = { title: "Vídeo do YouTube", url: `https://www.youtube.com/watch?v=${videoId}` };
@@ -1776,6 +1851,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setFilmesJrQuery("");
     setFilmesJrResults([]);
     setFilmesJrSelected(null);
+    setFilmesJrSelectedSeason(null);
     setFilmesJrSearchError("");
   }
 
@@ -1784,6 +1860,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     stopSyncHeartbeat();
     if (session && broadcast && session.conductor) broadcastWire({ type: "sync_stop", id: session.id });
     syncSessionRef.current = null;
+    filmesJrQueueRef.current = null;
+    syncAutoplayRef.current = false;
     setSyncSession(null);
     setSyncReady({});
     setSyncPosition(0);
@@ -2763,7 +2841,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               onSeeked={handleSyncSeeked}
               onTimeUpdate={() => { if (syncSessionRef.current?.conductor) setSyncPosition(videoRef.current?.currentTime ?? 0); else correctSyncDrift(); }}
               onLoadedMetadata={handleSyncMetadata}
-              onCanPlay={() => { applyPendingSyncState(); const session = syncSessionRef.current; const media = syncMediaRef.current; if (session && media) broadcastWire({ type: "sync_ready", id: session.id, mediaUrl: media.url }); }}
+              onCanPlay={handleSyncCanPlay}
+              onEnded={playNextFilmesJrEpisode}
               onError={() => { if (syncSessionRef.current) { syncMediaRef.current = null; setSyncMedia(null); setNotice("Esse endereço não pôde ser reproduzido. Use uma URL direta de vídeo compatível com o navegador."); } }}
             >
               {/* O conteúdo é tela compartilhada ou mídia remota, então não há legenda para embutir. */}
@@ -2894,45 +2973,86 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         </section>
         <footer className="share-modal-actions"><button type="button" className="share-cancel" onClick={() => setShareModal(false)}>Cancelar</button><button type="button" className="share-start" onClick={() => void shareScreen()}><FontAwesomeIcon icon={faDisplay} /> Escolher tela, janela ou guia</button></footer>
       </div></section></div>}
-      {syncModal && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, closeSyncModal)}><section className="share-dialog sync-player-dialog"><div className="window-title"><span>{syncSession && !syncSession.conductor ? "Recarregar player sincronizado" : "Abrir player sincronizado"}</span><button type="button" className="modal-close" onClick={closeSyncModal} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="modal-body">
-        <span className="old-camera">▶</span>
-        <h2>{syncSession && !syncSession.conductor ? "Recarregar o mesmo link" : "Assistir pelo mesmo player"}</h2>
-        <p>{syncSession && !syncSession.conductor
-          ? <>O condutor compartilhou <b>{syncSession.mediaTitle}</b>. {syncSession.kind === "youtube" ? "O Concord reabre o player oficial do YouTube e sincroniza posição, play e pausa." : "O Concord carrega esse endereço diretamente no seu navegador e sincroniza somente posição, play e pausa."}</>
-          : <>Escolha algo no seu catálogo privado, cole um link direto de vídeo (MP4, WebM) ou use o YouTube. Cada participante carrega a mídia direto da origem; o Concord sincroniza somente posição, play e pausa.</>}</p>
-        {!(syncSession && !syncSession.conductor) && <section className="filmesjr-search app-form" aria-labelledby="filmesjr-title">
-          <header className="catalog-search-heading"><div><b id="filmesjr-title">Catálogo privado</b><small>Acesso feito pelo backend do Concord, sem expor sua conta.</small></div>{filmesJrSelected && <button type="button" onClick={() => setFilmesJrSelected(null)}>Voltar aos resultados</button>}</header>
-          <label className="youtube-search-box" htmlFor="filmesjr-search-input"><FontAwesomeIcon icon={faMagnifyingGlass} /><span className="visually-hidden">Buscar filme ou série no catálogo privado</span><input id="filmesjr-search-input" value={filmesJrQuery} onChange={(event) => setFilmesJrQuery(event.target.value)} placeholder="Buscar filme ou série" autoComplete="off" /></label>
-          {filmesJrSearching && <p className="youtube-search-status">Consultando catálogo…</p>}
-          {filmesJrSearchError && <p className="form-error">{filmesJrSearchError}</p>}
-          {filmesJrSelected ? <article className="catalog-title-details">
-            <div className="catalog-title-summary">{filmesJrSelected.imageUrl && <img src={filmesJrSelected.imageUrl} alt="" loading="lazy" />}<div><h3>{filmesJrSelected.name}</h3><small>{[filmesJrSelected.isSeries ? "Série" : "Filme", filmesJrSelected.year].filter(Boolean).join(" • ")}</small>{filmesJrSelected.description && <p>{filmesJrSelected.description}</p>}</div></div>
-            {filmesJrSelected.playbacks.length > 0 ? <div className="catalog-playbacks">{filmesJrSelected.playbacks.map((playback) => <div key={`${playback.seasonNumber ?? 0}-${playback.episodeNumber ?? 0}-${playback.url}`}><button type="button" onClick={() => startFilmesJrPlayback(filmesJrSelected, playback)}><FontAwesomeIcon icon={faPlay} /><span>{playback.label}</span>{playback.durationMinutes && <small>{playback.durationMinutes} min</small>}</button>{playback.backupUrl && <button type="button" className="catalog-backup" onClick={() => startFilmesJrPlayback(filmesJrSelected, playback, true)}>Fonte alternativa</button>}</div>)}</div> : <p className="youtube-search-status">Esse título não trouxe uma URL de reprodução compatível.</p>}
-          </article> : filmesJrResults.length > 0 && <div className="catalog-search-results">{filmesJrResults.map((title) => <button type="button" key={title.id} className="catalog-search-tile" onClick={() => void selectFilmesJrTitle(title)}>{title.imageUrl ? <img src={title.imageUrl} alt="" loading="lazy" /> : <span className="catalog-image-placeholder"><FontAwesomeIcon icon={faPlay} /></span>}<span><b>{title.name}</b><small>{[title.isSeries ? "Série" : "Filme", title.year].filter(Boolean).join(" • ")}</small></span></button>)}</div>}
-        </section>}
-        {!(syncSession && !syncSession.conductor) && <div className="sync-source-divider"><span>ou</span></div>}
-        {!(syncSession && !syncSession.conductor) && <div className="youtube-search app-form">
-          <label className="youtube-search-box" htmlFor="youtube-search-input"><FontAwesomeIcon icon={faMagnifyingGlass} /><span className="visually-hidden">Buscar vídeo no YouTube</span><input id="youtube-search-input" value={youtubeQuery} onChange={(event) => setYoutubeQuery(event.target.value)} placeholder="Ou busque um vídeo do YouTube" autoComplete="off" /></label>
-          {youtubeSearching && <p className="youtube-search-status">Buscando…</p>}
-          {youtubeSearchError && <p className="form-error">{youtubeSearchError}</p>}
-          {youtubeResults.length > 0 && <div className="youtube-search-results">{youtubeResults.map((video) => <button type="button" key={video.videoId} className="youtube-search-tile" title={video.title} onClick={() => startYoutubeSync(`https://www.youtube.com/watch?v=${video.videoId}`)}><img src={video.thumbnailUrl} alt="" loading="lazy" /><span><b>{video.title}</b><small>{video.channelTitle}</small></span></button>)}</div>}
-        </div>}
-        <form className="classic-dialog app-form" onSubmit={(event) => {
-          event.preventDefault();
-          const youtubeId = extractYouTubeVideoId(syncUrl);
-          if (syncSession && !syncSession.conductor) {
-            if (syncSession.kind === "youtube" && youtubeId) { void createYoutubePlayer(youtubeId, false); setSyncModal(false); }
-            else loadSyncMedia(syncUrl);
-          } else if (youtubeId) startYoutubeSync(syncUrl);
-          else startSyncSession(syncUrl);
-        }}>
-          <label htmlFor="sync-url">URL direta do vídeo ou link do YouTube
-            <input id="sync-url" name="sync-url" type="url" inputMode="url" placeholder="https://cdn.exemplo.com/video.mp4 ou https://youtube.com/watch?v=…" value={syncUrl} onChange={(event) => setSyncUrl(event.target.value)} autoComplete="off" required />
-          </label>
-          <button className="account-primary">{syncSession && !syncSession.conductor ? "Recarregar player" : "Iniciar sessão"}</button>
-        </form>
-        <small>As credenciais do catálogo ficam apenas no backend. A URL escolhida precisa ser compartilhada com os participantes para que cada navegador reproduza a mídia. YouTube usa o player oficial embutido. Para serviços com DRM, use “Transmitir tela”.</small>
-      </div></section></div>}
+      {syncModal && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, closeSyncModal)}>
+        <section className={`share-dialog sync-player-dialog${filmesJrSelected ? " catalog-detail-open" : ""}`}>
+          <div className="window-title">
+            <span>{syncSession && !syncSession.conductor ? "Recarregar player sincronizado" : filmesJrSelected ? filmesJrSelected.name : "Escolher o que assistir"}</span>
+            <button type="button" className="modal-close" onClick={closeSyncModal} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button>
+          </div>
+          <div className="modal-body">
+            {syncSession && !syncSession.conductor ? <div className="sync-follower-reload">
+              <span className="old-camera">▶</span>
+              <h2>Recarregar o mesmo link</h2>
+              <p>O condutor compartilhou <b>{syncSession.mediaTitle}</b>. {syncSession.kind === "youtube" ? "O Concord reabre o player oficial do YouTube e sincroniza posição, play e pausa." : "O Concord carrega esse endereço diretamente no seu navegador e sincroniza somente posição, play e pausa."}</p>
+            </div> : <section className="filmesjr-search" aria-labelledby="filmesjr-title">
+              {filmesJrSelected ? <article className="catalog-title-details">
+                <div className="catalog-detail-hero" style={(filmesJrSelected.backdropUrl || filmesJrSelected.imageUrl) ? { backgroundImage: `url(${filmesJrSelected.backdropUrl || filmesJrSelected.imageUrl})` } : undefined}>
+                  <button type="button" className="catalog-back-button" onClick={() => { setFilmesJrSelected(null); setFilmesJrSelectedSeason(null); }} aria-label="Voltar ao catálogo">← Catálogo</button>
+                </div>
+                <div className="catalog-detail-content">
+                  <h2 id="filmesjr-title">{filmesJrSelected.name}</h2>
+                  <div className="catalog-title-meta">
+                    <span>{filmesJrSelected.isSeries ? "Série" : "Filme"}</span>
+                    {filmesJrSelected.year && <span>{filmesJrSelected.year}</span>}
+                    {filmesJrSelected.genres?.map((genre) => <span key={genre}>{genre}</span>)}
+                    {filmesJrSelected.streamingProviders?.map((provider) => <span key={provider}>{provider}</span>)}
+                  </div>
+                  {filmesJrLeadPlayback && <div className="catalog-primary-actions">
+                    <button type="button" className="catalog-primary-play" onClick={() => startFilmesJrPlayback(filmesJrSelected, filmesJrLeadPlayback)}><FontAwesomeIcon icon={faPlay} /> {filmesJrSelected.isSeries ? `Assistir T${filmesJrLeadPlayback.seasonNumber ?? 1}E${filmesJrLeadPlayback.episodeNumber ?? 1}` : "Assistir agora"}</button>
+                    <span>O próximo episódio começa automaticamente</span>
+                  </div>}
+                  {filmesJrSelected.description && <p className="catalog-description">{filmesJrSelected.description}</p>}
+                  <div className="catalog-episodes-heading">
+                    <h3>{filmesJrSelected.isSeries ? "Episódios" : "Reprodução"}</h3>
+                    {filmesJrSeasons.length > 0 && <label><span className="visually-hidden">Temporada</span><select value={filmesJrActiveSeason ?? ""} onChange={(event) => setFilmesJrSelectedSeason(Number(event.target.value))}>{filmesJrSeasons.map((season) => <option key={season} value={season}>Temporada {season}</option>)}</select></label>}
+                  </div>
+                  {filmesJrVisiblePlaybacks.length > 0 ? <div className="catalog-playbacks">{filmesJrVisiblePlaybacks.map((playback, index) => <div className="catalog-episode-row" key={`${playback.seasonNumber ?? 0}-${playback.episodeNumber ?? 0}-${playback.url}`}>
+                    <button type="button" className="catalog-episode-main" onClick={() => startFilmesJrPlayback(filmesJrSelected, playback)}>
+                      <span className="catalog-episode-number">{playback.episodeNumber ?? index + 1}</span>
+                      {(playback.imageUrl || filmesJrSelected.backdropUrl || filmesJrSelected.imageUrl) ? <img src={playback.imageUrl || filmesJrSelected.backdropUrl || filmesJrSelected.imageUrl || ""} alt="" loading="lazy" /> : <span className="catalog-episode-placeholder"><FontAwesomeIcon icon={faPlay} /></span>}
+                      <span className="catalog-episode-copy"><b>{playback.name || playback.label}</b><small>{playback.label}</small></span>
+                      {playback.durationMinutes && <time>{playback.durationMinutes} min</time>}
+                    </button>
+                    {playback.backupUrl && <button type="button" className="catalog-backup" onClick={() => startFilmesJrPlayback(filmesJrSelected, playback, true)}>Fonte 2</button>}
+                  </div>)}</div> : <p className="catalog-empty">Esse título não trouxe uma URL de reprodução compatível.</p>}
+                </div>
+              </article> : <>
+                <header className="catalog-search-heading"><div><b id="filmesjr-title">Catálogo privado</b><small>Filmes e séries disponíveis na sua biblioteca</small></div><span>Conta protegida pelo backend</span></header>
+                <label className="catalog-search-box" htmlFor="filmesjr-search-input"><FontAwesomeIcon icon={faMagnifyingGlass} /><span className="visually-hidden">Buscar filme ou série no catálogo privado</span><input id="filmesjr-search-input" value={filmesJrQuery} onChange={(event) => setFilmesJrQuery(event.target.value)} placeholder="Buscar filme ou série" autoComplete="off" /></label>
+                {filmesJrSearching && <p className="catalog-loading">Consultando catálogo…</p>}
+                {filmesJrSearchError && <p className="form-error">{filmesJrSearchError}</p>}
+                {!filmesJrSearching && !filmesJrSearchError && filmesJrVisibleTitles.length === 0 && <p className="catalog-empty">Nenhum título apareceu por aqui. Use a busca para encontrar um filme ou uma série.</p>}
+                {filmesJrVisibleTitles.length > 0 && <div className="catalog-search-results">{filmesJrVisibleTitles.map((title) => <button type="button" key={title.id} className="catalog-search-tile" onClick={() => void selectFilmesJrTitle(title)}>{title.imageUrl ? <img src={title.imageUrl} alt="" loading="lazy" /> : <span className="catalog-image-placeholder"><FontAwesomeIcon icon={faPlay} /></span>}<span><b>{title.name}</b><small>{[title.isSeries ? "Série" : "Filme", title.year].filter(Boolean).join(" • ")}</small></span></button>)}</div>}
+              </>}
+            </section>}
+
+            {!(syncSession && !syncSession.conductor) && !filmesJrSelected && <>
+              <div className="sync-source-divider"><span>ou use outra fonte</span></div>
+              <div className="youtube-search app-form">
+                <label className="youtube-search-box" htmlFor="youtube-search-input"><FontAwesomeIcon icon={faMagnifyingGlass} /><span className="visually-hidden">Buscar vídeo no YouTube</span><input id="youtube-search-input" value={youtubeQuery} onChange={(event) => setYoutubeQuery(event.target.value)} placeholder="Buscar no YouTube" autoComplete="off" /></label>
+                {youtubeSearching && <p className="youtube-search-status">Buscando…</p>}
+                {youtubeSearchError && <p className="form-error">{youtubeSearchError}</p>}
+                {youtubeResults.length > 0 && <div className="youtube-search-results">{youtubeResults.map((video) => <button type="button" key={video.videoId} className="youtube-search-tile" title={video.title} onClick={() => startYoutubeSync(`https://www.youtube.com/watch?v=${video.videoId}`)}><img src={video.thumbnailUrl} alt="" loading="lazy" /><span><b>{video.title}</b><small>{video.channelTitle}</small></span></button>)}</div>}
+              </div>
+            </>}
+
+            {(!filmesJrSelected || (syncSession && !syncSession.conductor)) && <form className="classic-dialog sync-url-form app-form" onSubmit={(event) => {
+              event.preventDefault();
+              const youtubeId = extractYouTubeVideoId(syncUrl);
+              if (syncSession && !syncSession.conductor) {
+                if (syncSession.kind === "youtube" && youtubeId) { void createYoutubePlayer(youtubeId, false); setSyncModal(false); }
+                else loadSyncMedia(syncUrl);
+              } else if (youtubeId) startYoutubeSync(syncUrl);
+              else startSyncSession(syncUrl);
+            }}>
+              <label htmlFor="sync-url">URL direta do vídeo ou link do YouTube
+                <input id="sync-url" name="sync-url" type="url" inputMode="url" placeholder="https://cdn.exemplo.com/video.mp4" value={syncUrl} onChange={(event) => setSyncUrl(event.target.value)} autoComplete="off" required />
+              </label>
+              <button className="account-primary">{syncSession && !syncSession.conductor ? "Recarregar player" : "Iniciar sessão"}</button>
+            </form>}
+          </div>
+        </section>
+      </div>}
       {notice && <div className="retro-toast">{notice}</div>}
     </main>
   );
