@@ -12,7 +12,7 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   noiseSuppression: "strong",
   echoCancellation: true,
   autoGainControl: true,
-  noiseGate: "medium",
+  noiseGate: "aggressive",
 };
 
 export const STRONG_GATE_THRESHOLD_DB: Record<NoiseGateLevel, number> = {
@@ -20,6 +20,12 @@ export const STRONG_GATE_THRESHOLD_DB: Record<NoiseGateLevel, number> = {
   medium: -48,
   aggressive: -42,
 };
+
+// Cliques de teclado são picos curtos (poucos ms) que podem cruzar o threshold
+// do gate por um instante sem serem fala de verdade. Exigir esse tempo mínimo
+// contínuo acima do threshold antes de abrir o gate distingue "clique" de
+// "início de frase" — fechar continua imediato (não tem hold time).
+export const STRONG_GATE_HOLD_MS = 70;
 
 // Timbre do microfone, pensado para soar mais parecido com o processamento
 // "cheio" do Discord/Krisp: corta rumble e o "boom" de proximidade (grave
@@ -33,6 +39,14 @@ export const MIC_PROXIMITY_CUT_Q = 1;
 export const MIC_PRESENCE_HZ = 4000;
 export const MIC_PRESENCE_DB = 2.5;
 export const MIC_PRESENCE_Q = 1;
+
+// Cliques de teclado (mecânico ou de membrana) concentram energia numa faixa
+// larga de médios-agudos, tipicamente ~2-6kHz — bem perto do realce de
+// presença acima. Um corte estreito antes do realce evita que o boost some
+// energia justo onde o clique vive, sem tocar nos graves/médios da voz.
+export const MIC_CLICK_CUT_HZ = 3000;
+export const MIC_CLICK_CUT_DB = -4;
+export const MIC_CLICK_CUT_Q = 1.4;
 
 // O padrão do navegador para Opus de voz mono fica bem abaixo disso e soa fino
 // e comprimido perto do que o Discord entrega numa chamada normal.

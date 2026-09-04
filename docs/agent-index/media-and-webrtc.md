@@ -187,6 +187,24 @@ outra lib de mídia de terceiro.
 `[ENV:CLOUDFLARE_TURN_TTL_SECONDS]` (backend, TURN). Nenhuma env var do lado
 do cliente controla mídia diretamente.
 
+## Catálogo privado FilmesJr
+
+`[MODULE:FILMESJR]` é uma origem adicional para `[MODULE:PLAYBACK_SYNC]`, ao
+lado da URL colada e do player oficial do YouTube. O frontend chama somente
+`[ENDPOINT:GET:/api/filmesjr/search]` e
+`[ENDPOINT:GET:/api/filmesjr/titles/{id}]`. O
+[`backend/FilmesJrCatalogService.cs`](../../backend/FilmesJrCatalogService.cs)
+autentica server-to-server com `[ENV:FILMESJR_EMAIL]` e
+`[ENV:FILMESJR_PASSWORD]`, mantém Bearer/refresh token em memória e normaliza filme,
+série, temporada, episódio, imagens e URLs de reprodução.
+
+Ao escolher uma reprodução, `startFilmesJrPlayback` chama
+`startSyncSession(url, titulo)`. Depois disso o protocolo é exatamente o da
+URL direta: `[EVENT:sync_start]` leva a URL, título, posição e pausa aos
+outros participantes; nenhum byte do vídeo passa pelo backend ou pelo
+WebRTC. O Bearer da FilmesJr nunca é enviado. Portanto a URL de reprodução
+precisa funcionar diretamente ou ser assinada pela API de origem.
+
 ## Testes
 
 `tests/screen-quality.test.mjs` (o mais exaustivo do repo — 13 casos:

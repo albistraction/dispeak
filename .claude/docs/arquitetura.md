@@ -140,16 +140,24 @@ partir do tamanho de `screenMeshSendersRef`.
 ## Timbre e bitrate da voz (`room-client.tsx` + `voice-settings.ts`)
 
 `createVoiceSuppressor` monta uma cadeia Web Audio (`highPass` → RNNoise, se o
-perfil usa → `proximityCut` → `presenceBoost` → `DynamicsCompressor` → gate, só
-no perfil forte) para todo perfil de supressão, inclusive "light" — só o WASM
-do RNNoise (a parte cara de CPU) fica condicionado a `usesRnnoise`. As
+perfil usa → `proximityCut` → `clickCut` → `presenceBoost` → `DynamicsCompressor`
+→ gate, só no perfil forte) para todo perfil de supressão, inclusive "light" —
+só o WASM do RNNoise (a parte cara de CPU) fica condicionado a `usesRnnoise`.
+`clickCut` é um corte estreito peaking (~3kHz) antes do realce de presença,
+para não amplificar justo a faixa onde vive o ruído de clique de teclado. As
 constantes de tuning (`MIC_HIGHPASS_HZ`, `MIC_PROXIMITY_CUT_HZ/DB`,
-`MIC_PRESENCE_HZ/DB`, `MIC_MAX_BITRATE_BPS`) vivem em `voice-settings.ts` para
-ficarem testáveis fora do navegador. `tuneMicEncoding()` fixa `maxBitrate` no
-`RTCRtpSender` do microfone assim que ele é criado em `createVoiceMeshPeer`
-(um sender por par novo na malha) e de novo após cada `replaceTrack` em
-`enableMic`, porque o padrão do navegador para Opus de voz é bem mais magro
-que isso.
+`MIC_CLICK_CUT_HZ/DB/Q`, `MIC_PRESENCE_HZ/DB`, `MIC_MAX_BITRATE_BPS`) vivem em
+`voice-settings.ts` para ficarem testáveis fora do navegador. `tuneMicEncoding()`
+fixa `maxBitrate` no `RTCRtpSender` do microfone assim que ele é criado em
+`createVoiceMeshPeer` (um sender por par novo na malha) e de novo após cada
+`replaceTrack` em `enableMic`, porque o padrão do navegador para Opus de voz é
+bem mais magro que isso.
+
+O gate do perfil forte (padrão, sensibilidade `noiseGate: "aggressive"`) mede
+RMS por `AnalyserNode` a cada 40ms e só abre depois que o nível fica **acima
+do threshold por `STRONG_GATE_HOLD_MS` (70ms) contínuos** — cliques de teclado
+são picos de poucos ms e não sustentam esse tempo, então nunca abrem o gate.
+Fechar continua imediato (sem hold), assim que o nível cai abaixo do threshold.
 
 ## Sessão sincronizada de arquivo local (`playback-sync.ts` + `room-client.tsx`)
 

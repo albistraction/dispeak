@@ -25,6 +25,7 @@ do contexto do `backend/Dockerfile` de produção para não inflar a imagem).
 |---|---|
 | [`PasswordHasherTests.cs`](../../tests/backend/PasswordHasherTests.cs) | hash/verify, salt novo por chamada, rejeição por senha/salt/iteração errada, custo travado em 310k, formato/unicidade/determinismo de tokens — boa cobertura |
 | [`CloudflareTurnServiceTests.cs`](../../tests/backend/CloudflareTurnServiceTests.cs) | sem credencial não chama a API; troca token por credenciais sem vazar segredo na resposta pública; filtra servidor não-Cloudflare — usa `HttpMessageHandler` fake, sem rede real |
+| [`FilmesJrCatalogServiceTests.cs`](../../tests/backend/FilmesJrCatalogServiceTests.cs) | sem configuração não chama a API; login e Bearer ficam no backend; normaliza filme, imagem, fonte alternativa e episódios de série com `HttpMessageHandler` fake |
 | [`VoiceSignalingTests.cs`](../../tests/backend/VoiceSignalingTests.cs) | só `CreateTicket`: entropia/formato do token, unicidade em volume, sessão por ticket, isolamento por sala, token não vaza dado, emissão em massa não lança |
 
 ## Lacunas de cobertura (confirmadas, não hipotéticas)

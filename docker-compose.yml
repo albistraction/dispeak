@@ -34,6 +34,10 @@ services:
       CLOUDFLARE_R2_BUCKET: "${CLOUDFLARE_R2_BUCKET:-concord-media}"
       CLOUDFLARE_R2_PUBLIC_URL: "${CLOUDFLARE_R2_PUBLIC_URL:-}"
       GIPHY_API_KEY: "${GIPHY_API_KEY:-}"
+      YOUTUBE_API_KEY: "${YOUTUBE_API_KEY:-}"
+      FILMESJR_API_URL: "${FILMESJR_API_URL:-}"
+      FILMESJR_EMAIL: "${FILMESJR_EMAIL:-}"
+      FILMESJR_PASSWORD: "${FILMESJR_PASSWORD:-}"
     depends_on:
       postgres:
         condition: service_healthy

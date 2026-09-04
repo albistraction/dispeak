@@ -112,14 +112,18 @@ existentes.
 
 ## Sessão sincronizada `[MODULE:PLAYBACK_SYNC]`
 
-1. Quem cola a URL (ou escolhe um vídeo do YouTube) vira **condutor**
-   (`sync_start` pelo datachannel, anuncia `mediaUrl`/`mediaTitle`/`kind`).
-2. Cada participante abre a própria cópia (`<video src>` direto, ou
+1. Quem cola a URL, escolhe um vídeo do YouTube ou seleciona filme/episódio
+   no catálogo FilmesJr vira **condutor** (`sync_start` pelo datachannel,
+   anuncia `mediaUrl`/`mediaTitle`/`kind`).
+2. Para FilmesJr, o frontend consulta os endpoints internos
+   `/api/filmesjr/*`; o backend faz login na API paga, guarda o Bearer em
+   memória e devolve somente catálogo normalizado e a URL escolhida.
+3. Cada participante abre a própria cópia (`<video src>` direto, ou
    `IFrame Player API` para YouTube) — **nenhum byte de vídeo trafega pela
    malha**.
-3. Condutor emite `sync_state` a cada 2000ms e em toda ação; seguidores
+4. Condutor emite `sync_state` a cada 2000ms e em toda ação; seguidores
    corrigem deriva conforme a tabela em [media-and-webrtc.md](media-and-webrtc.md).
-4. `sync_stop` encerra a sessão para todos.
+5. `sync_stop` encerra a sessão para todos.
 
 ## Upload e exibição de mídia `[MODULE:MEDIA]`
 

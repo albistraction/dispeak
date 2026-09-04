@@ -2,7 +2,7 @@
 
 `[MODULE:AUTH]` `[MODULE:SERVERS]` `[MODULE:FRIENDS]` `[MODULE:DIRECT]`
 `[MODULE:NOTIFICATIONS]` `[MODULE:REACTIONS]` `[MODULE:VOICE]`
-`[MODULE:MEDIA]`
+`[MODULE:MEDIA]` `[MODULE:FILMESJR]`
 
 Todos os endpoints estão inline em
 [`backend/Program.cs`](../../backend/Program.cs). "Auth" = precisa de sessão
@@ -21,6 +21,8 @@ objeto nomeado (nunca array na raiz); erro sempre
 | GET | `[ENDPOINT:GET:/api/gifs/search]` | sim | `media-search` | query `q`, `pos` | `GiphyGifSearch{results,next}` | Program.cs:87 | `app/room-client.tsx` (busca de GIF no chat) |
 | GET | `[ENDPOINT:GET:/api/gifs/featured]` | sim | `media-search` | — | idem | Program.cs:98 | `app/room-client.tsx` |
 | GET | `[ENDPOINT:GET:/api/youtube/search]` | sim | `media-search` | query `q` | `YouTubeSearchResult{results}` | Program.cs:106 | `app/room-client.tsx` (Watch Together) |
+| GET | `[ENDPOINT:GET:/api/filmesjr/search]` | sim | `media-search` | query `q` | `FilmesJrSearchResult{results}` | Program.cs | `app/room-client.tsx` (catálogo privado no player sincronizado) |
+| GET | `[ENDPOINT:GET:/api/filmesjr/titles/{id}]` | sim | `media-search` | id interno UUID ou externalId | `{title: FilmesJrTitle}` | Program.cs | `app/room-client.tsx` (filme/temporadas/episódios) |
 | POST | `[ENDPOINT:POST:/api/media/upload]` | sim | — | multipart `IFormFile` | `{media: StoredMedia}` | Program.cs:116 | `app/room-client.tsx` (anexo de chat), `app/workspace-client.tsx` (avatar/banner/ícone de servidor) |
 | POST | `[ENDPOINT:POST:/api/media/import]` | sim | — | `ImportMediaRequest{Url}` | `{media}` | Program.cs:127 | `app/room-client.tsx` (colar link vira figurinha/imagem) |
 
