@@ -51,6 +51,7 @@ public sealed record UserSearchResult(Guid Id, string DisplayName, string Userna
 public sealed record MentionCandidate(Guid Id, string DisplayName, string Username, string? AvatarUrl);
 public sealed record MentionNotification(Guid Id, Guid SenderUserId, string SenderDisplayName, string SenderUsername, string? SenderAvatarUrl, string Body, string SourceKind, Guid SourceId, Guid? ServerId, string SourceName, DateTimeOffset CreatedAt, DateTimeOffset? ReadAt);
 public sealed record ServerInvite(string Token, Guid ServerId, DateTimeOffset ExpiresAt);
+public sealed record ServerMember(Guid Id, string DisplayName, string Username, string? AvatarUrl, string AccentColor, string PresenceStatus, bool IsOwner, DateTimeOffset JoinedAt);
 public sealed record PrivateCall(Guid Id, Guid ConversationId, Guid CallerId, string CallerDisplayName, Guid CalleeId, string CalleeDisplayName, string Status, DateTimeOffset CreatedAt, DateTimeOffset? AnsweredAt, DateTimeOffset? EndedAt);
 public sealed record DirectMessage(Guid Id, Guid ConversationId, Guid UserId, string DisplayName, string Body, DateTimeOffset CreatedAt, string? MediaUrl, string? MediaKind, IReadOnlyList<MessageReaction>? Reactions = null, DateTimeOffset? EditedAt = null, MessageReply? ReplyTo = null);
 public sealed record CreateStickerRequest(string Name, string Url);

@@ -33,6 +33,26 @@ public sealed partial class AppDatabase
         return servers.Select(server => server with { Channels = channels.GetValueOrDefault(server.Id, []) }).ToList();
     }
 
+    public async Task<IReadOnlyList<ServerMember>?> ListServerMembersAsync(Guid serverId, Guid viewerId, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var access = new NpgsqlCommand("SELECT s.owner_id FROM community_servers s JOIN server_members m ON m.server_id=s.id WHERE s.id=@server AND m.user_id=@viewer", connection);
+        access.Parameters.AddWithValue("server", serverId); access.Parameters.AddWithValue("viewer", viewerId);
+        var ownerId = await access.ExecuteScalarAsync(ct) as Guid?;
+        if (ownerId is null) return null;
+        var members = new List<ServerMember>();
+        await using var command = new NpgsqlCommand("""
+            SELECT u.id,u.display_name,u.username,u.avatar_url,u.accent_color,u.presence_status,m.joined_at
+            FROM server_members m JOIN users u ON u.id=m.user_id
+            WHERE m.server_id=@server ORDER BY (u.id=@owner) DESC, u.display_name
+            """, connection);
+        command.Parameters.AddWithValue("server", serverId); command.Parameters.AddWithValue("owner", ownerId.Value);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            members.Add(new ServerMember(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetString(4), reader.GetString(5), reader.GetGuid(0) == ownerId.Value, reader.GetFieldValue<DateTimeOffset>(6)));
+        return members;
+    }
+
     public async Task<CommunityServer> CreateServerAsync(string name, Guid ownerId, CancellationToken ct)
     {
         var serverId = Guid.NewGuid();
