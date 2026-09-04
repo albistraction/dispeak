@@ -2,7 +2,53 @@
 
 O visual é intencional: interface de software desktop do início dos anos 2000 —
 papel bege, molduras de janela com gradiente cinza, títulos em Georgia serif,
-botões com relevo, tudo compacto e denso.
+botões com relevo — mas **evoluindo para uma execução mais moderna e organizada**
+(cantos arredondados, mais respiro, hierarquia mais clara, "sensação" de app
+tipo Discord), sem trocar paleta, fontes ou identidade retrô. O tema não mudou;
+o polimento sim.
+
+## Segunda camada de tokens ("Concord interface system")
+
+A partir de `app/globals.css` linha ~126 existe um **segundo `:root`** com o
+conjunto de tokens realmente usado na maior parte da UI moderna (sobrepõe o
+primeiro onde os nomes coincidem, ex.: `--danger`):
+
+```css
+--ink:#1d1f1b            /* fundo escuro (topbars, modais)   */
+--ink-raised:#292b26
+--mineral:#68806e        /* verde de ação, variação de --green */
+--mineral-bright:#87a18c
+--mineral-soft:#dbe3d9
+--signal:#bb6256
+--signal-soft:#ecd8d4
+--warning:#9c7c3e
+--danger:#95493f
+--shadow-low / --shadow-high
+--font-interface:"Segoe UI Variable Text",...
+--font-display:Bahnschrift,...
+```
+
+Prefira estes tokens em UI nova. O catálogo de cores no topo deste arquivo
+(`--green`, `--dark`, `--brown`...) ainda existe e ainda é usado em trechos
+mais antigos do CSS — não precisa migrar tudo de uma vez, mas **não crie um
+terceiro sistema de cor**: reuse um dos dois.
+
+## Cantos e espaçamento (passada de modernização em andamento)
+
+- `--form-radius` (definido em `.app-form`) subiu de `4px` para `8px` — afeta
+  todo input/select/textarea/botão dentro de `.app-form`, `.form-cluster` e
+  `.upload-picker-pane` de uma vez.
+- Modais (`.retro-modal>section`) usam `border-radius:14px`; `.modal-body`,
+  `.classic-dialog`, `.settings-dialog`, `.social-dialog` ganharam mais padding.
+- Itens de lista (`.channel-row>.channel-primary`, `.voice-tree-item>button`,
+  linhas de `.social-dialog`, mensagens em `.chat-log article`) usam
+  `border-radius:8px` e ganham um leve destaque no `:hover`, para dar a
+  sensação de lista clicável (tipo Discord) em vez de linha de planilha.
+- Avatares **continuam círculo perfeito** (`.profile-avatar { border-radius:50% }`)
+  — não mexer nisso.
+- Essa passada cobriu: modais, formulários, linhas de canal/membro, área de
+  chat, player e mídia. Ainda **não** cobriu a cada componente do app (é um
+  trabalho incremental, ver `arquitetura.md` se quiser continuar por área).
 
 ## Regra número 1
 
@@ -31,9 +77,15 @@ linha, agrupadas por componente) e **na seção do componente correspondente**.
 --danger:#8a302b
 ```
 
-Tipografia: corpo `13px Arial/Helvetica`; títulos e marca em `Georgia, serif`;
-campos técnicos (SDP, tokens) em `"Courier New", monospace`.
-`color-scheme: light` — **o app é light-only por design. Não adicione dark mode.**
+Tipografia: corpo `13px Arial/Helvetica` (áreas modernas usam `--font-interface`/
+`--font-display`); títulos e marca em `Georgia, serif`; campos técnicos (SDP,
+tokens) em `"Courier New", monospace`.
+Existe um alternador de tema claro/escuro (`data-theme` em `.community-shell`,
+persistido em `localStorage concord-theme`). **Não é dark mode do sistema
+operacional, é uma escolha do usuário dentro do app** — regras `.community-shell[data-theme="dark"] ...`
+espalhadas pelo `globals.css` cobrem essa variação. Continue tratando as duas
+variantes (claro e escuro) como a mesma identidade, sem inventar paleta nova
+para nenhuma delas.
 
 ## Catálogo de componentes
 
@@ -62,7 +114,8 @@ Sala ativa recebe `.active`; sala de voz em que você está recebe também `.joi
 Mensagem própria = `<article className="mine">`, alheia = `"theirs"`.
 
 ### Voz
-`.peer-list`, `.peer-avatar`, `.mic-meter`, `.peer-mic-meter`,
+`.voice-tree-members`, `.voice-member-avatar` (anel de fala pulsante via
+`@keyframes voice-talking-pulse` quando `.talking`), `.mic-meter`,
 `.voice-members-title`, `.connection-state` (+ `.waiting|.connecting|.connected|.failed`).
 
 ### Conta
@@ -71,17 +124,19 @@ Mensagem própria = `<article className="mine">`, alheia = `"theirs"`.
 `.admin-panel`, `.approval-row`.
 
 ### Sobreposições
-`.retro-modal` (grid centralizado sobre fundo `rgba(35,32,27,.68)`),
-`.classic-dialog`, `.share-dialog`, `.pairing-dialog`, `.modal-body`,
-`.pause-symbol`, `.vote-meter`, `.retro-toast`.
+`.retro-modal` (grid centralizado sobre fundo escurecido com blur, cantos
+`14px`), `.classic-dialog`, `.settings-dialog`, `.social-dialog`,
+`.share-dialog`, `.pairing-dialog`, `.modal-body`, `.pause-symbol`,
+`.vote-meter`, `.retro-toast`.
 
 ## Padrões de composição
 
-**Modal** — sempre esta forma:
+**Modal** — sempre esta forma, com o **× no canto para fechar** (nunca texto
+"Fechar" — todo `.window-title` de modal usa `.modal-close` + `faXmark`):
 ```jsx
 <div className="retro-modal">
   <section>
-    <div className="window-title"><span>Título</span><button onClick={close}>Fechar</button></div>
+    <div className="window-title"><span>Título</span><button type="button" className="modal-close" onClick={close} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div>
     <div className="modal-body">…</div>   {/* ou <form className="classic-dialog"> */}
   </section>
 </div>

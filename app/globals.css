@@ -707,7 +707,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
 }
 .app-form {
   --form-height: 42px;
-  --form-radius: 4px;
+  --form-radius: 8px;
   --form-border: #aaa397;
   --form-focus: #527477;
   color: var(--text);
@@ -1189,12 +1189,11 @@ button:active:not(:disabled) { transform: translateY(1px); }
   border: 1px solid rgba(255,255,255,.22) !important;
   border-radius: 50%;
   background: rgba(15,16,13,.55) !important;
-  color: #aeb0a6;
+  color: #f0a51d !important;
   font-size: 11px !important;
 }
-.gif-favorite-toggle:hover { background: rgba(15,16,13,.78) !important; color: #fff; }
+.gif-favorite-toggle:hover { background: rgba(15,16,13,.78) !important; }
 .gif-favorite-toggle svg { fill: none; stroke: currentColor; stroke-width: 34px; }
-.gif-favorite-toggle.active { color: var(--warning); }
 .gif-favorite-toggle.active svg { fill: currentColor; stroke: none; }
 .gif-subtabs { display: flex; gap: 4px; padding: 0 13px 8px; }
 .gif-subtabs button { padding: 5px 11px !important; border: 1px solid #494b43 !important; border-radius: 4px !important; background: transparent !important; color: #aeb0a6 !important; font-size: 10px !important; font-weight: 700; }
@@ -2765,6 +2764,11 @@ button:active:not(:disabled) { transform: translateY(1px); }
   background:#242520!important;
 }
 .community-shell[data-theme="dark"] .emoji-picker-loading { color:#aaa79e; }
+/* força a cor do campo de busca do emoji direto no elemento — não depende da variável CSS que a lib pode sobrescrever internamente */
+.complete-emoji-picker input[type="text"] { color:#30322d!important; background-color:#fffdf7!important; }
+.complete-emoji-picker input[type="text"]::placeholder { color:#726e66!important; opacity:1!important; }
+.community-shell[data-theme="dark"] .complete-emoji-picker input[type="text"] { color:#efebe2!important; background-color:#171814!important; }
+.community-shell[data-theme="dark"] .complete-emoji-picker input[type="text"]::placeholder { color:#aaa79e!important; opacity:1!important; }
 .chat-composer>.composer-row { grid-template-columns:42px 42px 42px minmax(80px,1fr) minmax(88px,auto); }
 .chat-composer>.composer-row>.composer-send {
   min-width:88px;
@@ -2783,6 +2787,40 @@ button:active:not(:disabled) { transform: translateY(1px); }
   background:#e8e3d9;
   color:#5e625a;
 }
+
+/* Passada de modernização — cantos mais arredondados e mais respiro, mesma paleta/fontes do "Concord interface system" (ver ~linha 126). Documentado em design-system.md. */
+.retro-modal>section { border-radius: 14px; }
+.retro-modal .window-title { padding: 0 18px; }
+.modal-body { padding: 32px; }
+.classic-dialog { padding: 26px; }
+.settings-dialog { padding: 24px; }
+.settings-dialog fieldset { border-radius: 8px; }
+.social-dialog { padding: 20px; }
+.social-dialog article { border-radius: 8px; border-bottom: 0; }
+.social-dialog article:hover { background: rgba(48,49,44,.04); }
+.delete-symbol, .share-modal-icon, .incoming-avatar { border-radius: 10px; }
+.pause-symbol { border-radius: 10px; }
+.account-card { border-radius: 12px; }
+.account-form input, .app-form :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),select,textarea) { border-radius: 8px; }
+
+.channel-row>.channel-primary, .voice-tree-item>button, .channel-primary { border-radius: 8px; }
+.channel-row>.channel-primary.active, .channel-primary.active { box-shadow: none; background: var(--mineral-soft); }
+.voice-tree-members>div { border-radius: 8px; }
+.join-quick-controls button, .community-account button, .chat-toolbar-actions button, .share-source button, .plain-button { border-radius: 8px; }
+.server-switcher select, .voice-dock select { border-radius: 8px; }
+
+.chat-log { padding: 20px; }
+.chat-log article { margin-bottom: 18px; padding: 6px 10px; border-radius: 8px; }
+.chat-log article:hover { background: rgba(48,49,44,.035); }
+.community-shell[data-theme="dark"] .chat-log article:hover { background: rgba(255,255,255,.03); }
+.retro-chat-form { border-radius: 0; }
+.chat-composer>.composer-row>.composer-file-button, .chat-composer>.composer-row>.chat-tool-toggle, .chat-composer>.composer-row>.composer-send, .chat-composer>.composer-row>.voice-record-button { border-radius: 8px; }
+.chat-composer>.media-picker { border-radius: 10px; }
+.gif-tile, .media-picker .sticker-picker-grid button, .media-picker .emoji-picker-grid button { border-radius: 8px; }
+
+.retro-player { border-radius: 10px 10px 0 0; }
+.broadcast-tile { border-radius: 8px; }
+.private-call-participants article { border-radius: 10px; }
 .chat-composer>.composer-row>.voice-record-button.recording { border-color:#a45149; background:#ead6d2; color:#9b352d; }
 .community-shell[data-theme="dark"] .chat-composer>.composer-row>.voice-record-button { border-color:#55574f; background:#242520; color:#c1c0b8; }
 .community-shell[data-theme="dark"] .chat-composer>.composer-row>.voice-record-button.recording { border-color:#a95a51; background:#4a2d29; color:#ffb1a8; }

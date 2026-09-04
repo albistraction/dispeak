@@ -22,6 +22,7 @@ type UserSearchResult = FriendSummary & { relationship: "none" | "friend" | "inc
 type MentionNotification = { id: string; senderUserId: string; senderDisplayName: string; senderUsername: string; senderAvatarUrl?: string | null; body: string; sourceKind: "channel" | "direct"; sourceId: string; serverId?: string | null; sourceName: string; createdAt: string; readAt?: string | null };
 type PrivateCall = { id: string; conversationId: string; callerId: string; callerDisplayName: string; calleeId: string; calleeDisplayName: string; status: "ringing" | "accepted" | "rejected" | "ended"; createdAt: string; answeredAt?: string | null; endedAt?: string | null };
 export type VoiceMember = { channelId: string; userId: string; displayName: string; avatarUrl?: string | null; accentColor?: string; level: number; muted: boolean; outputMuted: boolean; joinedAt: string; lastSeen: string };
+type ServerMember = { id: string; displayName: string; username: string; avatarUrl?: string | null; accentColor?: string; presenceStatus: PresenceStatus; isOwner: boolean; joinedAt: string };
 type MicrophoneOption = { deviceId: string; label: string };
 type DeleteTarget =
   | { kind: "server"; id: string; name: string }
@@ -59,6 +60,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [friendSearchStatus, setFriendSearchStatus] = useState<"idle" | "loading" | "found" | "missing">("idle");
   const [friendSearchError, setFriendSearchError] = useState("");
   const [dialog, setDialog] = useState<"server" | "text" | "voice" | null>(null);
+  const [membersOpen, setMembersOpen] = useState(false);
+  const [members, setMembers] = useState<ServerMember[]>([]);
+  const [membersLoading, setMembersLoading] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
@@ -451,6 +455,20 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     setServerSettingsOpen(true);
   }
 
+  async function openMembers() {
+    if (!server) return;
+    setError("");
+    setMembersOpen(true);
+    setMembersLoading(true);
+    try {
+      const result = await api<{ members: ServerMember[] }>(`/api/servers/${server.id}/members`);
+      setMembers(result.members);
+    } catch (caught) { setError(caught instanceof Error ? caught.message : "Não foi possível carregar os membros."); }
+    finally { setMembersLoading(false); }
+  }
+
+  function closeMembersModal() { setMembersOpen(false); }
+
   async function saveServerProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!server || !serverDraft) return;
@@ -820,7 +838,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               <select id="server-select" value={serverId} onChange={(event) => { const selected = servers.find((item) => item.id === event.target.value); setServerId(event.target.value); setChannelId(selected?.channels[0]?.id ?? ""); setDirectId(""); setWorkspaceMode("servers"); }} disabled={servers.length === 0}>
                 {servers.length === 0 ? <option value="">nenhum cadastrado</option> : servers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
-              <div className="server-switcher-actions"><button onClick={() => setDialog("server")}>Criar servidor…</button>{canManageServer && <button onClick={openServerSettings}><FontAwesomeIcon icon={faPen} /> Perfil</button>}{canManageServer && <button className="danger-link" onClick={() => { if (server) { setError(""); setDeleteTarget({ kind: "server", id: server.id, name: server.name }); } }}>Remover…</button>}</div>
+              <div className="server-switcher-actions"><button onClick={() => setDialog("server")}>Criar servidor…</button>{server && <button onClick={() => void openMembers()}><FontAwesomeIcon icon={faUsers} /> Membros</button>}{canManageServer && <button onClick={openServerSettings}><FontAwesomeIcon icon={faPen} /> Perfil</button>}{canManageServer && <button className="danger-link" onClick={() => { if (server) { setError(""); setDeleteTarget({ kind: "server", id: server.id, name: server.name }); } }}>Remover…</button>}</div>
             </div>
             {servers.length === 0 ? <div className="no-server"><p>Você ainda não tem um servidor.</p><button onClick={() => setDialog("server")}>Criar o primeiro</button></div> : <>
               <section><div className="channel-heading"><h2>Salas de texto</h2><button onClick={() => setDialog("text")}>+ nova</button></div>{grouped.text.map((item) => <div className="channel-row" key={item.id}><button className={`channel-primary ${item.id === channel?.id ? "active" : ""}`} onClick={() => selectText(item)}><span>#</span>{item.name}</button>{(canManageServer || item.createdBy === user.id) && <button className="channel-delete" onClick={() => requestChannelDeletion(item)} aria-label={`Remover sala de texto ${item.name}`} title="Remover sala"><FontAwesomeIcon icon={faTrashCan} fixedWidth /></button>}</div>)}</section>
@@ -875,6 +893,12 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
         {error && <p className="form-error">{error}</p>}
         {social.incoming.length > 0 && <section><h2>Solicitações recebidas</h2>{social.incoming.map((request) => <article key={request.id}><button className="profile-open-button" onClick={() => void openProfile(request.userId)} aria-label={`Ver perfil de ${request.displayName}`}><ProfileAvatar name={request.displayName} url={request.avatarUrl} /></button><span><b>{request.displayName}</b><small>@{request.username}</small></span><button className="accept-friend" onClick={() => void respondFriendRequest(request.id, true)} aria-label={`Aceitar ${request.displayName}`}><FontAwesomeIcon icon={faCheck} /></button><button className="reject-friend" onClick={() => void respondFriendRequest(request.id, false)} aria-label={`Recusar ${request.displayName}`}><FontAwesomeIcon icon={faXmark} /></button></article>)}</section>}
         {social.outgoing.length > 0 && <section><h2>Aguardando resposta</h2>{social.outgoing.map((request) => <article key={request.id}><button className="profile-open-button" onClick={() => void openProfile(request.userId)} aria-label={`Ver perfil de ${request.displayName}`}><ProfileAvatar name={request.displayName} url={request.avatarUrl} /></button><span><b>{request.displayName}</b><small>@{request.username}</small></span></article>)}</section>}
+      </div></section></div>}
+      {membersOpen && <div className="retro-modal social-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, closeMembersModal)}><section><div className="window-title"><span>Membros{server ? ` de ${server.name}` : ""}</span><button type="button" className="modal-close" onClick={closeMembersModal} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="social-dialog">
+        <section><h2>{membersLoading ? "Carregando…" : `${members.length} membro${members.length === 1 ? "" : "s"}`}</h2>
+          {!membersLoading && members.map((member) => <article key={member.id}><button className="profile-open-button" onClick={() => void openProfile(member.id)} aria-label={`Ver perfil de ${member.displayName}`}><ProfileAvatar name={member.displayName} url={member.avatarUrl} accent={member.accentColor} /></button><span><b>{member.displayName}</b><small>@{member.username} · {PRESENCE_LABELS[member.presenceStatus]}</small></span>{member.isOwner && <span className="friend-relationship friend">Dono do servidor</span>}</article>)}
+        </section>
+        {error && <p className="form-error">{error}</p>}
       </div></section></div>}
       {profileView && <aside className="profile-card-popover" role="dialog" aria-label={`Perfil de ${profileView.displayName}`} style={profileAnchor ? { left: profileAnchor.left, top: profileAnchor.top } : undefined}><button className="profile-popover-close" onClick={() => { setProfileView(null); setProfileAnchor(null); }} aria-label="Fechar perfil"><FontAwesomeIcon icon={faXmark} /></button><article className="public-profile-card" style={{ "--profile-accent": profileView.accentColor ?? "#68806e" } as React.CSSProperties}><div className="public-profile-banner" style={{ backgroundImage: profileView.bannerUrl ? `linear-gradient(90deg,rgba(22,23,20,.22),rgba(22,23,20,.08)),url(${profileMediaUrl(profileView.bannerUrl)})` : undefined }} /><span className={`presence-avatar public ${profileView.presenceStatus}`}><ProfileAvatar name={profileView.displayName} url={profileView.avatarUrl} accent={profileView.accentColor} /><i /></span><div className="public-profile-copy"><h2>{profileView.displayName}</h2><small>@{profileView.username} · {PRESENCE_LABELS[profileView.presenceStatus]}</small><p>{profileView.bio || "Este usuário ainda não escreveu uma apresentação."}</p></div></article></aside>}
       {deleteTarget && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, closeDeleteModal)}><section><div className="window-title"><span>Confirmar remoção</span><button type="button" className="modal-close" disabled={deleting} onClick={closeDeleteModal} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="classic-dialog delete-dialog"><span className="delete-symbol"><FontAwesomeIcon icon={faTrashCan} /></span><h2>Remover {deleteTarget.kind === "server" ? "servidor" : "sala"}?</h2><p><b>{deleteTarget.name}</b> será removido permanentemente.</p><p>{deleteTarget.kind === "server" ? "Todas as salas, mensagens e chamadas deste servidor também serão apagadas." : `As mensagens${deleteTarget.channelKind === "voice" ? " e a chamada ativa" : ""} desta sala também serão apagadas.`}</p>{error && <p className="form-error">{error}</p>}<div className="delete-actions"><button type="button" disabled={deleting} onClick={closeDeleteModal}>Cancelar</button><button type="button" className="danger-button" disabled={deleting} onClick={() => void confirmDeletion()}>{deleting ? "Removendo…" : "Remover definitivamente"}</button></div></div></section></div>}

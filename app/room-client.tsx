@@ -2400,7 +2400,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       </header> : <header className="retro-header chat-toolbar">
         <div className="room-context"><small>Servidor / canal</small><b><span className="green-dot" />{serverName} / {channel.name}</b></div>
         <div className="chat-toolbar-actions">
-          <button disabled={!activeVoiceChannelId} onClick={() => void copyInvite()}>Copiar convite</button>
+          <button onClick={() => void copyInvite()}>Copiar convite</button>
           {audioPlaybackBlocked && <button onClick={() => void playRemoteAudio()}>Ativar áudio</button>}
           {playbackPaused ? <button disabled={!activeVoiceChannelId} onClick={() => void applyPlaybackState(false)}>Retomar vídeo</button> : <button disabled={!connected || (!screenSharing && !receivingScreen)} onClick={requestVote}>Votar pausa</button>}
         </div>

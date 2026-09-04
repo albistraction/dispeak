@@ -479,6 +479,14 @@ app.MapPatch("/api/servers/{serverId:guid}", async (Guid serverId, UpdateServerP
     return updated is null ? Results.Forbid() : Results.Ok(new { server = updated });
 });
 
+app.MapGet("/api/servers/{serverId:guid}/members", async (Guid serverId, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    var members = await db.ListServerMembersAsync(serverId, user.Id, ct);
+    return members is null ? Results.NotFound(new { message = "Servidor não encontrado." }) : Results.Ok(new { members });
+});
+
 app.MapPost("/api/servers/{serverId:guid}/invites", async (Guid serverId, AppDatabase db, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);

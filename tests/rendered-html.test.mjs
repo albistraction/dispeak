@@ -745,10 +745,30 @@ test("favorita GIFs de verdade numa aba pessoal, vazia até o usuário marcar al
   assert.match(room, /faStar/);
   assert.match(room, /className="gif-favorite-toggle/);
 
-  assert.match(css, /\.gif-favorite-toggle \{/);
-  assert.match(css, /\.gif-favorite-toggle\.active \{ color: var\(--warning\); \}/);
+  assert.match(css, /\.gif-favorite-toggle \{[\s\S]*?color: #f0a51d !important;/);
   assert.match(css, /\.gif-favorite-toggle\.active svg \{ fill: currentColor; stroke: none; \}/);
   assert.match(css, /\.gif-subtabs button\.active \{/);
+});
+
+test("força o contraste do campo de busca de emoji direto no elemento e lista membros do servidor", async () => {
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const program = await readFile(new URL("backend/Program.cs", root), "utf8");
+  const database = await readFile(new URL("backend/Database.Communities.cs", root), "utf8");
+  const models = await readFile(new URL("backend/Models.cs", root), "utf8");
+
+  assert.match(css, /\.complete-emoji-picker input\[type="text"\] \{ color:#30322d!important; background-color:#fffdf7!important; \}/);
+  assert.match(css, /community-shell\[data-theme="dark"\] \.complete-emoji-picker input\[type="text"\] \{ color:#efebe2!important; background-color:#171814!important; \}/);
+
+  assert.doesNotMatch(room, /disabled=\{!activeVoiceChannelId\} onClick=\{\(\) => void copyInvite\(\)\}/);
+
+  assert.match(program, /MapGet\("\/api\/servers\/\{serverId:guid\}\/members"/);
+  assert.match(database, /ListServerMembersAsync/);
+  assert.match(models, /record ServerMember\(/);
+  assert.match(workspace, /async function openMembers\(\)/);
+  assert.match(workspace, /api<\{ members: ServerMember\[\] \}>\(`\/api\/servers\/\$\{server\.id\}\/members`\)/);
+  assert.match(workspace, /className="retro-modal social-modal" role="dialog" aria-modal="true" onPointerDown=\{\(event\) => dismissOnBackdrop\(event, closeMembersModal\)\}/);
 });
 
 test("mostra ações no hover e persiste edição e resposta", async () => {

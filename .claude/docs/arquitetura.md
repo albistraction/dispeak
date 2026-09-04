@@ -83,6 +83,7 @@ POST   /api/admin/approve        → 200 | 403 | 404
 GET    /api/admin/approve-token  → HTML
 GET    /api/servers              → 200 | 401
 POST   /api/servers              → 201 | 400
+GET    /api/servers/{id}/members → 200 | 401 | 404 (lista quem já está no servidor)
 POST   /api/servers/{id}/channels→ 201 | 400 | 404 | 409
 GET    /api/channels/{id}/messages
 POST   /api/channels/{id}/messages
