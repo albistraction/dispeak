@@ -965,7 +965,7 @@ test("busca vídeos do YouTube por dentro do Concord, com debounce e degradaçã
 
   // frontend: debounce, resultado clicável reaproveita startYoutubeSync com o videoId já pronto
   assert.match(room, /const timeout = window\.setTimeout\(async \(\) => \{\s*setYoutubeSearching\(true\)/);
-  assert.match(room, /}, 400\);\s*return \(\) => \{ window\.clearTimeout\(timeout\); controller\.abort\(\); \};\s*\}, \[syncModal, youtubeQuery\]\);/);
+  assert.match(room, /}, 400\);\s*return \(\) => \{ window\.clearTimeout\(timeout\); controller\.abort\(\); \};\s*\}, \[syncModal, syncSourceTab, youtubeQuery\]\);/);
   assert.match(room, /api<\{ results: YouTubeVideo\[\] \}>\(`\/api\/youtube\/search\?q=\$\{encodeURIComponent\(query\)\}`/);
   assert.match(room, /onClick=\{\(\) => startYoutubeSync\(`https:\/\/www\.youtube\.com\/watch\?v=\$\{video\.videoId\}`\)\}/);
   assert.match(room, /id="sync-url"/, "colar link direto continua funcionando junto da busca");
@@ -998,11 +998,14 @@ test("catálogo FilmesJr usa credenciais somente no backend e convive com URL di
   assert.match(room, /onEnded=\{playNextFilmesJrEpisode\}/);
   assert.match(room, /filmesJrQueueRef\.current = \{ title, playbacks: ordered, currentIndex \}/);
   assert.match(room, /Próximo episódio: \$\{next\.label\}/);
+  assert.match(room, /className="sync-source-tabs"/, "fontes alternativas devem ocupar abas em vez de blocos empilhados");
+  assert.match(room, /catalogEpisodeName\(playback, index\)/, "episódios devem receber nomes legíveis");
   assert.match(room, /id="sync-url"/, "link direto continua disponível");
   assert.doesNotMatch(room, /FILMESJR_(?:EMAIL|PASSWORD)/, "segredo não pode entrar no bundle do navegador");
   assert.match(css, /\.catalog-search-results \{/);
   assert.match(css, /\.catalog-detail-hero \{/);
   assert.match(css, /\.catalog-episode-row \{/);
+  assert.match(css, /\.sync-player-dialog \.catalog-episode-main \{/);
   assert.match(css, /\.catalog-playbacks \{/);
 });
 
