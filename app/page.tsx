@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
-import { api } from "./api-client";
+import { api, ApiError, onSessionExpired } from "./api-client";
 import WorkspaceClient, { User } from "./workspace-client";
 
 function AdminPanel() {
@@ -54,6 +54,16 @@ export default function Page() {
       .finally(() => setLoading(false));
   }, []);
 
+  useEffect(() => {
+    /* uma ação fora do login voltou 401: reconfirma a sessão em vez de deixar o erro só no modal aberto */
+    onSessionExpired(() => {
+      api<{ user: User }>("/api/auth/me")
+        .then((result) => setUser(result.user))
+        .catch(() => { setUser(null); setError("Sua sessão expirou. Entre novamente."); });
+    });
+    return () => onSessionExpired(null);
+  }, []);
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
@@ -68,7 +78,7 @@ export default function Page() {
         const result = await api<{ user: User }>("/api/auth/login", { method: "POST", body: JSON.stringify(values) });
         setUser(result.user);
       }
-    } catch (caught) { setError(caught instanceof Error ? caught.message : "Falha de conexão com o servidor."); }
+    } catch (caught) { setError(caught instanceof ApiError && caught.status === 401 ? "E-mail ou senha incorretos." : caught instanceof Error ? caught.message : "Falha de conexão com o servidor."); }
     finally { setBusy(false); }
   }
 

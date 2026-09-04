@@ -2,7 +2,7 @@
 
 import { FormEvent, Fragment, Suspense, forwardRef, lazy, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faImage, faMagnifyingGlass, faMicrophone, faPaperclip, faPaperPlane, faPause, faPen, faPhone, faPlay, faReply, faStop, faUserPlus, faVideo, faVolumeHigh, faVolumeXmark, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faImage, faMagnifyingGlass, faMicrophone, faPaperclip, faPaperPlane, faPause, faPen, faPhone, faPlay, faReply, faStar, faStop, faUserPlus, faVideo, faVolumeHigh, faVolumeXmark, faXmark } from "@fortawesome/free-solid-svg-icons";
 import type { EmojiClickData } from "emoji-picker-react";
 import { API_URL, api } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
@@ -24,7 +24,8 @@ type GifResult = { id: string; url: string; previewUrl: string; description: str
 type MentionCandidate = { id: string; displayName: string; username: string; avatarUrl?: string | null };
 type ChatMediaTab = "gifs" | "stickers" | "emoji";
 const QUICK_REACTIONS = ["❤️", "😂", "👍"] as const;
-const GIF_DISCOVERY_TERMS = ["Favoritos", "GIFs em alta", "hello", "lol", "love", "happy birthday"];
+const GIF_DISCOVERY_TERMS = ["GIFs em alta", "hello", "lol", "love", "happy birthday"];
+const GIF_FAVORITES_KEY = "concord-gif-favorites";
 const MEDIA_CDN_URL = (process.env.NEXT_PUBLIC_MEDIA_CDN_URL ?? "").replace(/\/$/, "");
 const displayedMediaUrl = (url: string) => resolveDisplayedMediaUrl(url, MEDIA_CDN_URL, API_URL);
 const CompleteEmojiPicker = lazy(() => import("./complete-emoji-picker"));
@@ -279,6 +280,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [gifNext, setGifNext] = useState("");
   const [gifLoading, setGifLoading] = useState(false);
   const [gifError, setGifError] = useState("");
+  const [gifSubTab, setGifSubTab] = useState<"discover" | "favorites">("discover");
+  const [gifFavorites, setGifFavorites] = useState<GifResult[]>(() => { try { return JSON.parse(localStorage.getItem(GIF_FAVORITES_KEY) ?? "[]"); } catch { return []; } });
   const [mediaUrl, setMediaUrl] = useState("");
   const [stickers, setStickers] = useState<UserSticker[]>([]);
   const [stickerName, setStickerName] = useState("");
@@ -456,6 +459,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       .catch(() => undefined);
     return () => controller.abort();
   }, [chatMediaTab, chatToolsOpen, gifFeatured.length, gifQuery]);
+
+  useEffect(() => { localStorage.setItem(GIF_FAVORITES_KEY, JSON.stringify(gifFavorites)); }, [gifFavorites]);
 
   useEffect(() => { remoteBroadcastsRef.current = remoteBroadcasts; }, [remoteBroadcasts]);
 
@@ -2124,6 +2129,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setGifNext("");
     setGifLoading(false);
     setGifError("");
+    setGifSubTab("discover");
     setStickerComposerOpen(false);
     setStickerName("");
     setStickerUrl("");
@@ -2330,6 +2336,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     } finally { setMediaUploading(false); }
   }
 
+  function isGifFavorite(id: string) { return gifFavorites.some((item) => item.id === id); }
+  function toggleGifFavorite(gif: GifResult) { setGifFavorites((current) => current.some((item) => item.id === gif.id) ? current.filter((item) => item.id !== gif.id) : [gif, ...current]); }
+
   async function loadMoreGifs() {
     const query = gifQuery.trim();
     if (query.length < 2 || !gifNext || gifLoading) return;
@@ -2499,10 +2508,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               </div>}
               {chatMediaTab === "gifs" && <div className="gif-picker-pane">
                 <label className="giphy-search"><FontAwesomeIcon icon={faMagnifyingGlass} /><span className="visually-hidden">Buscar GIF</span><input value={gifQuery} onChange={(event) => setGifQuery(event.target.value)} placeholder="Buscar no Giphy" /></label>
-                {gifQuery.trim().length < 2 && <div className="gif-discovery-grid">{GIF_DISCOVERY_TERMS.map((term, index) => <button type="button" key={term} onClick={() => setGifQuery(term === "GIFs em alta" ? "em alta" : term.toLocaleLowerCase("pt-BR"))}>{gifFeatured[index] && <img src={gifFeatured[index].previewUrl} alt="" loading="lazy" />}<span>{term}</span></button>)}</div>}
+                {gifQuery.trim().length < 2 && <nav className="gif-subtabs" aria-label="Modo de exibição de GIFs">
+                  <button type="button" className={gifSubTab === "discover" ? "active" : ""} onClick={() => setGifSubTab("discover")}>Descobrir</button>
+                  <button type="button" className={gifSubTab === "favorites" ? "active" : ""} onClick={() => setGifSubTab("favorites")}>Favoritos</button>
+                </nav>}
+                {gifQuery.trim().length < 2 && gifSubTab === "discover" && <div className="gif-discovery-grid">{GIF_DISCOVERY_TERMS.map((term, index) => <button type="button" key={term} onClick={() => setGifQuery(term === "GIFs em alta" ? "em alta" : term.toLocaleLowerCase("pt-BR"))}>{gifFeatured[index] && <img src={gifFeatured[index].previewUrl} alt="" loading="lazy" />}<span>{term}</span></button>)}</div>}
+                {gifQuery.trim().length < 2 && gifSubTab === "favorites" && (gifFavorites.length === 0 ? <div className="gif-picker-empty"><b>Nenhum favorito ainda</b><span>Toque na estrela de um GIF para guardá-lo aqui.</span></div> : <div className="gif-results">{gifFavorites.map((gif) => <div className="gif-tile" key={gif.id}><button type="button" className="gif-send" title={gif.description} disabled={mediaUploading} onClick={() => void sendGif(gif)}><img src={gif.previewUrl} alt={gif.description} loading="lazy" /></button><button type="button" className="gif-favorite-toggle active" onClick={() => toggleGifFavorite(gif)} aria-label="Remover dos favoritos" title="Remover dos favoritos"><FontAwesomeIcon icon={faStar} /></button></div>)}</div>)}
                 {gifLoading && gifResults.length === 0 && <div className="gif-picker-empty"><b>Buscando…</b><span>Consultando o Giphy.</span></div>}
                 {gifError && <div className="gif-picker-error">{gifError}</div>}
-                {gifResults.length > 0 && <div className="gif-results">{gifResults.map((gif) => <button type="button" key={gif.id} title={gif.description} disabled={mediaUploading} onClick={() => void sendGif(gif)}><img src={gif.previewUrl} alt={gif.description} loading="lazy" /></button>)}</div>}
+                {gifResults.length > 0 && <div className="gif-results">{gifResults.map((gif) => <div className="gif-tile" key={gif.id}><button type="button" className="gif-send" title={gif.description} disabled={mediaUploading} onClick={() => void sendGif(gif)}><img src={gif.previewUrl} alt={gif.description} loading="lazy" /></button><button type="button" className={`gif-favorite-toggle${isGifFavorite(gif.id) ? " active" : ""}`} onClick={() => toggleGifFavorite(gif)} aria-label={isGifFavorite(gif.id) ? "Remover dos favoritos" : "Adicionar aos favoritos"} title={isGifFavorite(gif.id) ? "Remover dos favoritos" : "Adicionar aos favoritos"}><FontAwesomeIcon icon={faStar} /></button></div>)}</div>}
                 <footer><small>Powered by GIPHY</small>{gifResults.length > 0 && gifNext && <button type="button" disabled={gifLoading} onClick={() => void loadMoreGifs()}>{gifLoading ? "Carregando…" : "Mais GIFs"}</button>}</footer>
               </div>}
               {mediaUploading && <small className="upload-state">Salvando no armazenamento privado do Concord…</small>}
@@ -2518,8 +2532,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         </section>
       </section>
 
-      {vote && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => setVote(null))}><section><div className="window-title"><span>Votação para pausar</span><button onClick={() => setVote(null)}>Fechar</button></div><div className="modal-body"><span className="pause-symbol">Ⅱ</span><h2>Pausar a transmissão?</h2><p>A maioria dos participantes da chamada precisa aprovar.</p><div className="vote-meter"><span style={{ width: `${Math.min(100, vote.yes / Math.max(1, vote.total) * 100)}%` }} /></div><small>Sim: {vote.yes} &nbsp;|&nbsp; Não: {vote.no} &nbsp;|&nbsp; Participantes: {vote.total}</small><div><button onClick={() => castVote("yes")} disabled={Boolean(vote.choice)}>Sim, pausar</button><button onClick={() => castVote("no")} disabled={Boolean(vote.choice)}>Não</button></div></div></section></div>}
-      {shareModal && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => setShareModal(false))}><section className="share-dialog screen-share-dialog"><div className="window-title"><span>Transmitir para {channel.name}</span><button type="button" onClick={() => setShareModal(false)}>Fechar</button></div><div className="modal-body share-modal-body">
+      {vote && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => setVote(null))}><section><div className="window-title"><span>Votação para pausar</span><button type="button" className="modal-close" onClick={() => setVote(null)} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="modal-body"><span className="pause-symbol">Ⅱ</span><h2>Pausar a transmissão?</h2><p>A maioria dos participantes da chamada precisa aprovar.</p><div className="vote-meter"><span style={{ width: `${Math.min(100, vote.yes / Math.max(1, vote.total) * 100)}%` }} /></div><small>Sim: {vote.yes} &nbsp;|&nbsp; Não: {vote.no} &nbsp;|&nbsp; Participantes: {vote.total}</small><div><button onClick={() => castVote("yes")} disabled={Boolean(vote.choice)}>Sim, pausar</button><button onClick={() => castVote("no")} disabled={Boolean(vote.choice)}>Não</button></div></div></section></div>}
+      {shareModal && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => setShareModal(false))}><section className="share-dialog screen-share-dialog"><div className="window-title"><span>Transmitir para {channel.name}</span><button type="button" className="modal-close" onClick={() => setShareModal(false)} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="modal-body share-modal-body">
         <header className="share-modal-intro"><span className="share-modal-icon"><FontAwesomeIcon icon={faDisplay} /></span><div><h2>Escolha o que transmitir</h2><p>Compartilhe uma tela, janela ou guia com as pessoas desta sala.</p></div></header>
         <section className="share-modal-section" aria-labelledby="share-quality-title">
           <div className="share-modal-section-title"><div><b id="share-quality-title">Qualidade e áudio</b><small>Ajuste o perfil antes de abrir o seletor do navegador.</small></div></div>
@@ -2541,7 +2555,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         </section>
         <footer className="share-modal-actions"><button type="button" className="share-cancel" onClick={() => setShareModal(false)}>Cancelar</button><button type="button" className="share-start" onClick={() => void shareScreen()}><FontAwesomeIcon icon={faDisplay} /> Escolher tela, janela ou guia</button></footer>
       </div></section></div>}
-      {syncModal && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => setSyncModal(false))}><section className="share-dialog"><div className="window-title"><span>{syncSession && !syncSession.conductor ? "Recarregar player sincronizado" : "Abrir player sincronizado"}</span><button onClick={() => setSyncModal(false)}>Fechar</button></div><div className="modal-body">
+      {syncModal && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => setSyncModal(false))}><section className="share-dialog"><div className="window-title"><span>{syncSession && !syncSession.conductor ? "Recarregar player sincronizado" : "Abrir player sincronizado"}</span><button type="button" className="modal-close" onClick={() => setSyncModal(false)} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="modal-body">
         <span className="old-camera">▶</span>
         <h2>{syncSession && !syncSession.conductor ? "Recarregar o mesmo link" : "Assistir pelo mesmo player"}</h2>
         <p>{syncSession && !syncSession.conductor

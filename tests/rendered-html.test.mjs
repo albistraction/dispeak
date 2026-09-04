@@ -690,6 +690,67 @@ test("abre o perfil pelo autor e persiste reações de emoji e figurinha", async
   assert.match(css, /\.message-reaction-picker[\s\S]*?position:fixed/);
 });
 
+test("não confunde sessão expirada com senha incorreta e oferece caminho de volta ao login", async () => {
+  const apiClient = await readFile(new URL("app/api-client.ts", root), "utf8");
+  const account = await readFile(new URL("app/page.tsx", root), "utf8");
+
+  assert.match(apiClient, /"Sessão expirada\. Entre novamente\."/);
+  assert.doesNotMatch(apiClient, /E-mail ou senha incorretos/);
+  assert.match(apiClient, /export function onSessionExpired/);
+  assert.match(apiClient, /export class ApiError extends Error/);
+  assert.match(apiClient, /isMutation && !SESSION_EXEMPT_PATHS\.has\(path\)/);
+  assert.match(account, /caught instanceof ApiError && caught\.status === 401 \? "E-mail ou senha incorretos\." /);
+  assert.match(account, /onSessionExpired\(\(\) => \{/);
+  assert.match(account, /"Sua sessão expirou\. Entre novamente\."/);
+});
+
+test("unifica o fechamento de modais com um botão em x e moderniza o indicador de fala e o seletor de emoji", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const emojiPicker = await readFile(new URL("app/complete-emoji-picker.tsx", root), "utf8");
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+
+  for (const source of [room, workspace]) assert.doesNotMatch(source, />Fechar<\/button>/);
+  const modalCloseButtons = [...room.matchAll(/className="window-title">.*?<\/div>/g), ...workspace.matchAll(/className="window-title">.*?<\/div>/g)];
+  assert.ok(modalCloseButtons.length > 0);
+  assert.match(css, /\.retro-modal \.window-title button\.modal-close \{/);
+
+  assert.doesNotMatch(emojiPicker, /Theme\.AUTO/);
+  assert.match(emojiPicker, /function readAppTheme\(\)/);
+  assert.match(emojiPicker, /useState<Theme>\(\(\) => readAppTheme\(\)\)/);
+  assert.match(emojiPicker, /MutationObserver/);
+
+  assert.doesNotMatch(workspace, /--voice-level/);
+  assert.match(css, /@keyframes voice-talking-pulse/);
+  assert.match(css, /\.voice-tree-members>div\.talking \.voice-member-avatar:before/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\n {2}\.voice-tree-members>div\.talking \.voice-member-avatar:before/);
+
+  assert.match(css, /\.danger-button \{ border: 1px solid #7a382f !important; border-radius: var\(--form-radius, 4px\); background: var\(--danger\) !important;/);
+  assert.match(css, /\.delete-symbol \{ width: 44px; height: 44px; margin: 0 auto 4px; border: 1px solid #b98f89; border-radius: 5px; background: var\(--signal-soft\); color: var\(--danger\);/);
+});
+
+test("favorita GIFs de verdade numa aba pessoal, vazia até o usuário marcar algo", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+
+  assert.doesNotMatch(room, /GIF_DISCOVERY_TERMS = \[\s*"Favoritos"/);
+  assert.match(room, /const GIF_DISCOVERY_TERMS = \["GIFs em alta", "hello", "lol", "love", "happy birthday"\];/);
+  assert.match(room, /const GIF_FAVORITES_KEY = "concord-gif-favorites";/);
+  assert.match(room, /useState<GifResult\[\]>\(\(\) => \{ try \{ return JSON\.parse\(localStorage\.getItem\(GIF_FAVORITES_KEY\) \?\? "\[\]"\); \} catch \{ return \[\]; \} \}\)/);
+  assert.match(room, /localStorage\.setItem\(GIF_FAVORITES_KEY, JSON\.stringify\(gifFavorites\)\)/);
+  assert.match(room, /function isGifFavorite\(id: string\)/);
+  assert.match(room, /function toggleGifFavorite\(gif: GifResult\)/);
+  assert.match(room, /className="gif-subtabs"/);
+  assert.match(room, /Nenhum favorito ainda/);
+  assert.match(room, /faStar/);
+  assert.match(room, /className="gif-favorite-toggle/);
+
+  assert.match(css, /\.gif-favorite-toggle \{/);
+  assert.match(css, /\.gif-favorite-toggle\.active \{ color: var\(--warning\); \}/);
+  assert.match(css, /\.gif-favorite-toggle\.active svg \{ fill: currentColor; stroke: none; \}/);
+  assert.match(css, /\.gif-subtabs button\.active \{/);
+});
+
 test("mostra ações no hover e persiste edição e resposta", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const models = await readFile(new URL("backend/Models.cs", root), "utf8");
