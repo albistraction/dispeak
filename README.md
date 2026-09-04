@@ -8,7 +8,7 @@ Sala privada para assistir a uma aba da Paramount+ com amigos. A aplicação tem
 - player sincronizado por URL direta: cada navegador carrega a mídia da origem e o Concord mantém todos no mesmo ponto, sem upload de arquivo;
 - Watch Together do YouTube: player oficial embutido (IFrame Player API) sincronizado do mesmo jeito, com busca de vídeos por dentro do Concord (opcional, exige `YOUTUBE_API_KEY`) além de colar o link direto;
 - chamada de voz P2P para vários participantes e votação para pausar;
-- supressão local de ruído com RNNoise em WebAssembly, compressor de voz e fallback para o filtro nativo do navegador;
+- supressão local de ruído com RNNoise em WebAssembly, corte de rumble/proximidade, realce de nitidez, compressor de voz e bitrate de voz mais alto para um timbre mais cheio (fallback para o filtro nativo do navegador quando falha);
 - sinalização instantânea por WebSocket, sem gravar SDP ou ICE no PostgreSQL;
 - servidores STUN públicos do Google e fallbacks configuráveis para descoberta de endereços;
 - recuperação automática do WebSocket e reinício de ICE quando a rota P2P muda;
