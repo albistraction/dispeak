@@ -892,3 +892,27 @@ test("isola o seletor de emojis dos controles globais e evita popover cortado", 
   assert.doesNotMatch(css, /\.complete-emoji-picker \.epr-category-nav \.epr-cat-btn/);
   assert.match(css, /\.chat-composer>\.composer-row>\.composer-send \{[\s\S]*?min-width:88px/);
 });
+
+test("segunda passada de modernização dá profundidade, espaçamento e hierarquia real além de cantos arredondados", async () => {
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+
+  // sombra separando as camadas (sidebar/toolbar/composer), não só um filete de 1px
+  assert.match(css, /\.channel-list \{ box-shadow: 2px 0 16px rgba\(20,19,16,\.1\); \}/);
+  assert.match(css, /\.chat-toolbar \{ box-shadow: 0 2px 10px rgba\(20,19,16,\.14\); \}/);
+  assert.match(css, /community-shell\[data-theme="dark"\] \.channel-list \{ box-shadow: 2px 0 16px rgba\(0,0,0,\.35\); \}/);
+
+  // espaçamento revisado na sidebar, não só nos pontos tocados na rodada anterior
+  assert.match(css, /\.channel-row>\.channel-primary \{ min-height: 42px; padding: 0 12px; gap: 11px; font-size: 13px; \}/);
+  assert.match(css, /\.voice-tree-members>div \{ min-height: 36px; padding: 5px 9px; gap: 8px; \}/);
+
+  // hierarquia tipográfica: nome do autor mais perto do corpo, timestamp claramente secundário
+  assert.match(css, /\.chat-message-author \{ font-size: 13px; letter-spacing: \.01em; \}/);
+  assert.match(css, /\.chat-message-meta time \{ color: #a29d92; font-size: 9\.5px; letter-spacing: \.01em; \}/);
+
+  // estados interativos com transição e foco visível em itens de lista/ícones
+  assert.match(css, /\.icon-action:active:not\(:disabled\)/);
+  assert.match(css, /\.channel-row>\.channel-primary:focus-visible, \.voice-tree-item>button:focus-visible, \.icon-action:focus-visible, \.chat-toolbar-actions button:focus-visible \{/);
+
+  // popovers com o mesmo raio generoso dos modais, não outra geração de UI
+  assert.match(css, /\.notification-panel, \.own-profile-popover, \.profile-card-popover, \.message-reaction-picker \{ border-radius: 10px; \}/);
+});

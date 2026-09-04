@@ -33,22 +33,49 @@ Prefira estes tokens em UI nova. O catálogo de cores no topo deste arquivo
 mais antigos do CSS — não precisa migrar tudo de uma vez, mas **não crie um
 terceiro sistema de cor**: reuse um dos dois.
 
-## Cantos e espaçamento (passada de modernização em andamento)
+## Modernização visual (duas passadas, mesmo tema)
 
-- `--form-radius` (definido em `.app-form`) subiu de `4px` para `8px` — afeta
-  todo input/select/textarea/botão dentro de `.app-form`, `.form-cluster` e
-  `.upload-picker-pane` de uma vez.
-- Modais (`.retro-modal>section`) usam `border-radius:14px`; `.modal-body`,
-  `.classic-dialog`, `.settings-dialog`, `.social-dialog` ganharam mais padding.
-- Itens de lista (`.channel-row>.channel-primary`, `.voice-tree-item>button`,
-  linhas de `.social-dialog`, mensagens em `.chat-log article`) usam
-  `border-radius:8px` e ganham um leve destaque no `:hover`, para dar a
-  sensação de lista clicável (tipo Discord) em vez de linha de planilha.
+**Passada 1** — só cantos e um pouco de padding: `--form-radius` (definido em
+`.app-form`) subiu de `4px` para `8px`; modais (`.retro-modal>section`) foram
+para `border-radius:14px`; alguns componentes ganharam `border-radius:8px`.
+Isso sozinho **não foi suficiente** — o app continuava parecendo "igual",
+porque cantos arredondados sem profundidade/hierarquia não mudam a sensação.
+
+**Passada 2** — o que realmente muda a percepção, sem trocar paleta/fonte:
+
+- **Profundidade real**: `.channel-list`, `.chat-toolbar` e `.retro-chat-form`
+  ganharam `box-shadow` de verdade (não só um filete de 1px) separando
+  sidebar / topo / composer do conteúdo — é isso que dá sensação de camada.
+  Modais e popovers (`.notification-panel`, `.own-profile-popover`,
+  `.profile-card-popover`, `.message-reaction-picker`) foram unificados no
+  mesmo `border-radius:10-14px` — antes cada um tinha um raio diferente e
+  parecia UI de gerações distintas dentro do mesmo app.
+- **Espaçamento revisado por área**, não só nos pontos tocados antes:
+  `.channel-server-title`, `.channel-row>.channel-primary`,
+  `.voice-tree-item>button`, `.voice-tree-members>div`,
+  `.channel-list footer.voice-dock`, `.chat-log`, `.chat-composer` — todos com
+  padding/gap maiores e mais consistentes entre si.
+- **Hierarquia tipográfica no chat**: `.chat-message-author` ficou perto do
+  tamanho do corpo da mensagem (13px, `font-weight:750`, já existia);
+  `.chat-message-meta time` (o horário) ficou visivelmente menor e mais claro
+  — antes nome e timestamp brigavam pelo mesmo peso visual.
+- **Estados interativos**: toda ação de ícone solto (`.icon-action`,
+  `.chat-toolbar-actions button`, `.direct-chat-actions button`) ganhou
+  transição de 140ms e um `scale(.93)` sutil no `:active`; itens de lista e
+  botões de ícone ganharam `:focus-visible` com contorno visível
+  (`--mineral-bright`), não só o outline genérico do body.
+- Ícones FontAwesome dentro de barras de ação (`.chat-toolbar-actions`,
+  `.direct-chat-actions`, `.server-switcher-actions .icon-action`) foram
+  padronizados em `13px` — antes variavam por herdar `1em` do contexto.
 - Avatares **continuam círculo perfeito** (`.profile-avatar { border-radius:50% }`)
   — não mexer nisso.
-- Essa passada cobriu: modais, formulários, linhas de canal/membro, área de
-  chat, player e mídia. Ainda **não** cobriu a cada componente do app (é um
-  trabalho incremental, ver `arquitetura.md` se quiser continuar por área).
+
+**O que ainda não foi feito** (fora do escopo de uma passada de CSS): avatar
+por mensagem no chat (hoje só mostra nome + horário; adicionar avatar exige
+o backend passar `avatarUrl`/`accentColor` junto de cada mensagem, que hoje
+não trafega — é mudança de contrato de API, não só de CSS). Se for pedido,
+avaliar como tarefa própria, tocando `Models.cs`/`Database.Communities.cs`/
+`Database.Direct.cs` e os dois lados do frontend.
 
 ## Regra número 1
 
