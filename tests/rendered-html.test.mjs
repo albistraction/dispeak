@@ -238,7 +238,7 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.match(room, /stoppedBroadcastsRef\.current\.add\(broadcastId\)/);
   assert.match(room, /item\.stream\.active \|\| item\.stream\.getVideoTracks\(\)\.every/);
   assert.match(room, /previousKey\.startsWith\(`\$\{senderSessionId\}:`\)/);
-  assert.match(room, /removeRemoteBroadcast\(key\)/);
+  assert.match(room, /removeRemoteBroadcastsByOwner\(senderSessionId, data\.kind, data\.streamId\)/);
   assert.match(room, /!selectedViewRef\.current && !syncSessionRef\.current/);
   assert.match(room, /presence_update", level, muted, outputMuted/);
   assert.match(workspace, /voice-member-avatar profile-open-button/);
@@ -473,6 +473,7 @@ test("Watch Together do YouTube reaproveita o protocolo genérico de sincronia s
 test("mantém as fontes independentes, elimina transmissões fantasmas e organiza as ferramentas do chat", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const css = await readFile(new URL("app/globals.css", root), "utf8");
+  const signaling = await readFile(new URL("backend/VoiceSignaling.cs", root), "utf8");
 
   assert.match(room, /const stoppedBroadcastsRef = useRef\(new Set<string>\(\)\)/);
   assert.match(room, /function upsertRemoteBroadcast\(incoming: RemoteBroadcast\)/);
@@ -482,6 +483,11 @@ test("mantém as fontes independentes, elimina transmissões fantasmas e organiz
   assert.match(room, /function discardRemoteBroadcastResources[\s\S]*item\.stream\.getTracks\(\)\.forEach\(\(track\) => track\.stop\(\)\)/);
   assert.match(room, /item\.userId === senderUserId && item\.kind === data\.kind/);
   assert.match(room, /function removeRemoteBroadcast\(broadcastId: string\)/);
+  assert.match(room, /function removeRemoteBroadcastsByOwner\(sessionId: string, kind: "screen" \| "camera", streamId = ""\)/);
+  assert.match(room, /sendSignal\(\{ type: "media_stop", kind: "screen", streamId \}\)/);
+  assert.match(room, /sendSignal\(\{ type: "media_stop", kind: "camera", streamId: stream\.id \}\)/);
+  assert.match(signaling, /if \(type == "media_stop"\)/);
+  assert.match(signaling, /senderSessionId = sender\.SessionId/);
   assert.match(room, /function selectFallbackSource\(/);
   assert.match(room, /event\.track\.addEventListener\("ended"/);
   assert.match(room, /event\.track\.kind === "video"\) \{\s*removeRemoteBroadcast\(broadcastId\)/);
