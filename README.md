@@ -6,6 +6,7 @@ Sala privada para assistir a uma aba da Paramount+ com amigos. A aplicação tem
 
 - captura de tela em até 1920×1080, 30 fps e áudio opcional da aba, otimizada para movimento e com bitrate adaptado por participante;
 - player sincronizado por URL direta: cada navegador carrega a mídia da origem e o Concord mantém todos no mesmo ponto, sem upload de arquivo;
+- Watch Together do YouTube: player oficial embutido (IFrame Player API) sincronizado do mesmo jeito, com busca de vídeos por dentro do Concord (opcional, exige `YOUTUBE_API_KEY`) além de colar o link direto;
 - chamada de voz P2P para vários participantes e votação para pausar;
 - supressão local de ruído com RNNoise em WebAssembly, compressor de voz e fallback para o filtro nativo do navegador;
 - sinalização instantânea por WebSocket, sem gravar SDP ou ICE no PostgreSQL;
@@ -76,6 +77,7 @@ Crie um projeto no Railway com um banco PostgreSQL e dois serviços ligados ao m
    - `CLOUDFLARE_R2_BUCKET`: nome do bucket, por exemplo `concord-media`;
    - `CLOUDFLARE_R2_PUBLIC_URL`: domínio público HTTPS do bucket, sem barra final (`r2.dev` ou domínio próprio).
    - `GIPHY_API_KEY`: chave da API Giphy usada somente pelo backend para pesquisar GIFs.
+   - `YOUTUBE_API_KEY`: chave da YouTube Data API v3, usada somente pelo backend para pesquisar vídeos no Watch Together. Sem ela, a busca degrada graciosamente (mensagem de indisponível); colar o link direto do vídeo continua funcionando normalmente.
 4. Gere um domínio público. A verificação de saúde usa `/health`.
 
 ### Serviço frontend
@@ -112,7 +114,7 @@ Uploads aceitos: PNG, JPEG, GIF, WebP e AVIF de até 8 MB. O backend confere a a
 
 - DRM da Paramount+ pode gerar tela preta ou remover o áudio capturado. O projeto não contorna DRM.
 - O modal do Concord configura qualidade e áudio, mas navegadores sempre exigem seu próprio seletor protegido para escolher a tela, janela ou aba.
-- O player sincronizado aceita URLs diretas de mídia compatíveis com o elemento de vídeo do navegador, como MP4 e WebM. Páginas de serviços como YouTube ou Paramount+ devem ser usadas pela transmissão de tela; o Concord não contorna DRM nem controla players externos.
+- O player sincronizado aceita URLs diretas de mídia compatíveis com o elemento de vídeo do navegador, como MP4 e WebM, ou um link/vídeo do YouTube (player oficial embutido). Outros serviços de streaming como a Paramount+ devem ser usados pela transmissão de tela; o Concord não contorna DRM nem controla players externos.
 - WebRTC criptografa o tráfego, mas os participantes podem descobrir o IP um do outro. “P2P” não significa anonimato.
 - O STUN da Cloudflare fica em primeiro lugar e há somente um STUN do Google como fallback. Quando a conexão direta é bloqueada por NAT simétrico, CGNAT ou firewall, o WebRTC tenta no máximo duas rotas TURN temporárias da Cloudflare: UDP e TLS/TCP. Sem o ID e o token `CLOUDFLARE_TURN_*`, o sistema volta ao comportamento STUN/P2P anterior.
 - A sala usa topologia mesh: cada participante envia mídia diretamente a todos os demais. Funciona bem para grupos pequenos, mas o consumo de upload cresce a cada pessoa adicionada. Para conter isso, a transmissão de tela respeita um orçamento de upload de 6 Mbps dividido entre os participantes: entrar mais gente reduz a qualidade de cada fluxo em vez de saturar a conexão de quem transmite.

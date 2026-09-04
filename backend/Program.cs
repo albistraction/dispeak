@@ -17,6 +17,11 @@ builder.Services.AddHttpClient<GiphyGifService>(client =>
     client.BaseAddress = new Uri("https://api.giphy.com/");
     client.Timeout = TimeSpan.FromSeconds(8);
 });
+builder.Services.AddHttpClient<YouTubeSearchService>(client =>
+{
+    client.BaseAddress = new Uri("https://www.googleapis.com/youtube/v3/");
+    client.Timeout = TimeSpan.FromSeconds(8);
+});
 builder.Services.AddHttpClient<CloudflareTurnService>(client =>
 {
     client.BaseAddress = new Uri("https://rtc.live.cloudflare.com/");
@@ -96,6 +101,16 @@ app.MapGet("/api/gifs/featured", async (AppDatabase db, GiphyGifService giphy, H
     if (!giphy.IsConfigured) return Results.Json(new { message = "Busca de GIFs ainda não configurada no backend." }, statusCode: StatusCodes.Status503ServiceUnavailable);
     var result = await giphy.FeaturedAsync(ct);
     return result is null ? Results.Json(new { message = "O Giphy não respondeu à busca." }, statusCode: StatusCodes.Status502BadGateway) : Results.Ok(result);
+}).RequireRateLimiting("media-search");
+
+app.MapGet("/api/youtube/search", async (string? q, AppDatabase db, YouTubeSearchService youtube, HttpContext context, CancellationToken ct) =>
+{
+    if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();
+    if (!youtube.IsConfigured) return Results.Json(new { message = "Busca de vídeos do YouTube ainda não configurada no backend." }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    var query = (q ?? "").Trim();
+    if (query.Length is < 2 or > 100) return Results.BadRequest(new { message = "Digite entre 2 e 100 caracteres para buscar vídeos." });
+    var result = await youtube.SearchAsync(query, ct);
+    return result is null ? Results.Json(new { message = "O YouTube não respondeu à busca." }, statusCode: StatusCodes.Status502BadGateway) : Results.Ok(result);
 }).RequireRateLimiting("media-search");
 
 app.MapPost("/api/media/upload", async (IFormFile file, AppDatabase db, CloudflareR2Service storage, HttpContext context, CancellationToken ct) =>

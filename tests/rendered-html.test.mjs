@@ -916,3 +916,34 @@ test("segunda passada de modernização dá profundidade, espaçamento e hierarq
   // popovers com o mesmo raio generoso dos modais, não outra geração de UI
   assert.match(css, /\.notification-panel, \.own-profile-popover, \.profile-card-popover, \.message-reaction-picker \{ border-radius: 10px; \}/);
 });
+
+test("busca vídeos do YouTube por dentro do Concord, com debounce e degradação graciosa sem a chave", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+  const program = await readFile(new URL("backend/Program.cs", root), "utf8");
+  const service = await readFile(new URL("backend/YouTubeSearchService.cs", root), "utf8");
+  const backendEnv = await readFile(new URL("backend/.env.example", root), "utf8");
+  const worker = await readFile(new URL("worker/index.ts", root), "utf8");
+
+  // backend: mesmo padrão do GiphyGifService — chave via configuration, IsConfigured, degrada com 503
+  assert.match(service, /configuration\["YOUTUBE_API_KEY"\]/);
+  assert.match(service, /public bool IsConfigured/);
+  assert.match(program, /MapGet\("\/api\/youtube\/search"/);
+  assert.match(program, /if \(!youtube\.IsConfigured\) return Results\.Json\(new \{ message = "Busca de vídeos do YouTube ainda não configurada no backend\." \}, statusCode: StatusCodes\.Status503ServiceUnavailable\);/);
+  assert.match(program, /\}\)\.RequireRateLimiting\("media-search"\);\s*\n\s*app\.MapPost\("\/api\/media\/upload"/);
+  assert.match(backendEnv, /YOUTUBE_API_KEY=/);
+
+  // busca nunca chama o Google direto do navegador — só o próprio backend
+  assert.doesNotMatch(room, /googleapis\.com/);
+  assert.doesNotMatch(worker, /googleapis\.com/);
+
+  // frontend: debounce, resultado clicável reaproveita startYoutubeSync com o videoId já pronto
+  assert.match(room, /const timeout = window\.setTimeout\(async \(\) => \{\s*setYoutubeSearching\(true\)/);
+  assert.match(room, /}, 400\);\s*return \(\) => \{ window\.clearTimeout\(timeout\); controller\.abort\(\); \};\s*\}, \[syncModal, youtubeQuery\]\);/);
+  assert.match(room, /api<\{ results: YouTubeVideo\[\] \}>\(`\/api\/youtube\/search\?q=\$\{encodeURIComponent\(query\)\}`/);
+  assert.match(room, /onClick=\{\(\) => startYoutubeSync\(`https:\/\/www\.youtube\.com\/watch\?v=\$\{video\.videoId\}`\)\}/);
+  assert.match(room, /id="sync-url"/, "colar link direto continua funcionando junto da busca");
+
+  assert.match(css, /\.youtube-search-tile \{/);
+  assert.match(css, /\.youtube-search-results \{/);
+});

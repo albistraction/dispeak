@@ -21,6 +21,7 @@ type MessageReply = { id: string; userId: string; displayName: string; body: str
 type ChatMessage = { id: string; channelId?: string; conversationId?: string; userId: string; displayName: string; body: string; createdAt: string; mediaUrl?: string | null; mediaKind?: "image" | "gif" | "sticker" | "audio" | null; reactions?: MessageReaction[] | null; editedAt?: string | null; replyTo?: MessageReply | null };
 type UserSticker = { id: string; userId: string; name: string; url: string; createdAt: string };
 type GifResult = { id: string; url: string; previewUrl: string; description: string };
+type YouTubeVideo = { videoId: string; title: string; channelTitle: string; thumbnailUrl: string };
 type MentionCandidate = { id: string; displayName: string; username: string; avatarUrl?: string | null };
 type ChatMediaTab = "gifs" | "stickers" | "emoji";
 const QUICK_REACTIONS = ["❤️", "😂", "👍"] as const;
@@ -320,6 +321,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [syncMedia, setSyncMedia] = useState<SyncMedia | null>(null);
   const [syncUrl, setSyncUrl] = useState("");
   const [syncModal, setSyncModal] = useState(false);
+  const [youtubeQuery, setYoutubeQuery] = useState("");
+  const [youtubeResults, setYoutubeResults] = useState<YouTubeVideo[]>([]);
+  const [youtubeSearching, setYoutubeSearching] = useState(false);
+  const [youtubeSearchError, setYoutubeSearchError] = useState("");
   const [syncReady, setSyncReady] = useState<Record<string, string>>({});
   const [syncPosition, setSyncPosition] = useState(0);
   const [syncDuration, setSyncDuration] = useState(0);
@@ -482,6 +487,26 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       .catch(() => undefined);
     return () => controller.abort();
   }, [chatMediaTab, chatToolsOpen, gifFeatured.length, gifQuery]);
+
+  useEffect(() => {
+    if (!syncModal) return;
+    const query = youtubeQuery.trim();
+    if (query.length < 2) { setYoutubeResults([]); setYoutubeSearchError(""); return; }
+    const controller = new AbortController();
+    const timeout = window.setTimeout(async () => {
+      setYoutubeSearching(true);
+      setYoutubeSearchError("");
+      try {
+        const result = await api<{ results: YouTubeVideo[] }>(`/api/youtube/search?q=${encodeURIComponent(query)}`, { signal: controller.signal });
+        setYoutubeResults(result.results);
+      } catch (caught) {
+        if (!(caught instanceof DOMException && caught.name === "AbortError")) setYoutubeSearchError(caught instanceof Error ? caught.message : "Não foi possível buscar vídeos.");
+      } finally {
+        if (!controller.signal.aborted) setYoutubeSearching(false);
+      }
+    }, 400);
+    return () => { window.clearTimeout(timeout); controller.abort(); };
+  }, [syncModal, youtubeQuery]);
 
   useEffect(() => { localStorage.setItem(GIF_FAVORITES_KEY, JSON.stringify(gifFavorites)); }, [gifFavorites]);
 
@@ -1619,6 +1644,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setNotice("Watch Together aberto. O YouTube oficial toca igual para todo mundo.");
   }
 
+  function closeSyncModal() {
+    setSyncModal(false);
+    setYoutubeQuery("");
+    setYoutubeResults([]);
+    setYoutubeSearchError("");
+  }
+
   function stopSyncSession(broadcast = true) {
     const session = syncSessionRef.current;
     stopSyncHeartbeat();
@@ -2713,12 +2745,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         </section>
         <footer className="share-modal-actions"><button type="button" className="share-cancel" onClick={() => setShareModal(false)}>Cancelar</button><button type="button" className="share-start" onClick={() => void shareScreen()}><FontAwesomeIcon icon={faDisplay} /> Escolher tela, janela ou guia</button></footer>
       </div></section></div>}
-      {syncModal && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => setSyncModal(false))}><section className="share-dialog"><div className="window-title"><span>{syncSession && !syncSession.conductor ? "Recarregar player sincronizado" : "Abrir player sincronizado"}</span><button type="button" className="modal-close" onClick={() => setSyncModal(false)} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="modal-body">
+      {syncModal && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, closeSyncModal)}><section className="share-dialog"><div className="window-title"><span>{syncSession && !syncSession.conductor ? "Recarregar player sincronizado" : "Abrir player sincronizado"}</span><button type="button" className="modal-close" onClick={closeSyncModal} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="modal-body">
         <span className="old-camera">▶</span>
         <h2>{syncSession && !syncSession.conductor ? "Recarregar o mesmo link" : "Assistir pelo mesmo player"}</h2>
         <p>{syncSession && !syncSession.conductor
           ? <>O condutor compartilhou <b>{syncSession.mediaTitle}</b>. {syncSession.kind === "youtube" ? "O Concord reabre o player oficial do YouTube e sincroniza posição, play e pausa." : "O Concord carrega esse endereço diretamente no seu navegador e sincroniza somente posição, play e pausa."}</>
           : <>Cole um link direto de vídeo (MP4, WebM) ou um link do YouTube. Cada participante carrega a mídia direto da origem — do próprio arquivo ou do player oficial do YouTube; o Concord nunca faz upload, retransmite ou baixa o vídeo.</>}</p>
+        {!(syncSession && !syncSession.conductor) && <div className="youtube-search app-form">
+          <label className="youtube-search-box" htmlFor="youtube-search-input"><FontAwesomeIcon icon={faMagnifyingGlass} /><span className="visually-hidden">Buscar vídeo no YouTube</span><input id="youtube-search-input" value={youtubeQuery} onChange={(event) => setYoutubeQuery(event.target.value)} placeholder="Ou busque um vídeo do YouTube" autoComplete="off" /></label>
+          {youtubeSearching && <p className="youtube-search-status">Buscando…</p>}
+          {youtubeSearchError && <p className="form-error">{youtubeSearchError}</p>}
+          {youtubeResults.length > 0 && <div className="youtube-search-results">{youtubeResults.map((video) => <button type="button" key={video.videoId} className="youtube-search-tile" title={video.title} onClick={() => startYoutubeSync(`https://www.youtube.com/watch?v=${video.videoId}`)}><img src={video.thumbnailUrl} alt="" loading="lazy" /><span><b>{video.title}</b><small>{video.channelTitle}</small></span></button>)}</div>}
+        </div>}
         <form className="classic-dialog app-form" onSubmit={(event) => {
           event.preventDefault();
           const youtubeId = extractYouTubeVideoId(syncUrl);

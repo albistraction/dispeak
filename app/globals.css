@@ -2962,3 +2962,22 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .own-profile-trigger { border-radius: 8px; transition: background-color .14s ease; }
 .own-profile-trigger:hover { background: rgba(255,255,255,.4); }
 .community-shell[data-theme="dark"] .own-profile-trigger:hover { background: rgba(255,255,255,.06); }
+
+/* Busca de vídeos do YouTube dentro do modal "Assistir pelo mesmo player" — */
+/* mesma linguagem visual leve do modal (não a cromada escura do media picker). */
+.youtube-search { margin: -2px 0 6px; text-align: left; }
+.youtube-search-box { display: grid; grid-template-columns: 20px minmax(0,1fr); gap: 8px; align-items: center; padding: 0 12px; border: 1px solid var(--form-border, #aaa397); border-radius: var(--form-radius, 8px); background: #fffdf8; color: #726e66; }
+.youtube-search-box input { height: 40px; padding: 0; border: 0; background: transparent; box-shadow: none; }
+.youtube-search-status { margin: 10px 0 0; color: #777168; font-size: 11px; }
+.youtube-search-results { max-height: 260px; margin-top: 12px; padding-right: 2px; overflow-y: auto; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+.youtube-search-tile { min-width: 0; padding: 0; display: flex; flex-direction: column; overflow: hidden; border: 1px solid #b9b2a5; border-radius: 8px; background: #fffdf8; color: inherit; text-align: left; cursor: pointer; }
+.youtube-search-tile:hover { border-color: #6f9279; }
+.youtube-search-tile img { width: 100%; aspect-ratio: 16/9; display: block; object-fit: cover; background: #000; }
+.youtube-search-tile>span { min-width: 0; padding: 7px 9px 9px; display: grid; gap: 2px; }
+.youtube-search-tile b { overflow: hidden; color: #34352f; font-size: 11px; font-weight: 650; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.youtube-search-tile small { overflow: hidden; color: #79756c; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.community-shell[data-theme="dark"] .youtube-search-box { background: #191a17; color: #aaa79e; }
+.community-shell[data-theme="dark"] .youtube-search-tile { border-color: #55574f; background: #191a17; }
+.community-shell[data-theme="dark"] .youtube-search-tile b { color: #f0ece3; }
+.community-shell[data-theme="dark"] .youtube-search-tile small { color: #aaa79e; }
+@media(max-width:560px) { .youtube-search-results { grid-template-columns: 1fr; } }
