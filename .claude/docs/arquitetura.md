@@ -157,6 +157,34 @@ no `timeupdate` do vídeo (~4×/s), não só quando chega heartbeat.
 mesmo conteúdo, mas pega o engano comum de abrir outro episódio ou outra cópia. A
 divergência aparece no `.stream-spec`.
 
+### Watch Together do YouTube — segundo "kind" da mesma sessão
+
+`SyncSession` ganhou um campo `kind: "video" | "youtube"` e `sync_start` carrega
+esse `kind` na mensagem. **O protocolo é o mesmo** (`sync_start`/`sync_state`,
+condutor/seguidor, `expectedPosition`/`correctionFor` de `playback-sync.ts`) —
+só o *player* por trás muda:
+
+- `kind: "video"` — inalterado: `<video ref={videoRef}>` tocando a URL direta.
+- `kind: "youtube"` — carrega a **IFrame Player API oficial** do YouTube
+  (`https://www.youtube.com/iframe_api`, uma vez por sessão de navegador) e
+  instancia `new YT.Player(...)` dentro de `youtubeContainerRef`. O condutor
+  recebe `controls:1` (usa a barra do próprio YouTube — com anúncio normal,
+  sem bloqueio); o seguidor recebe `controls:0` (nunca vira fonte, mesma regra
+  do `<video>`). Como iframe não emite `timeupdate`, o seguidor corrige deriva
+  por `setInterval` de 500 ms (`correctYoutubeDrift`) em vez do evento do vídeo.
+  `extractYouTubeVideoId` (em `playback-sync.ts`, testado) reconhece
+  `watch?v=`, `youtu.be/`, `/embed/`, `/shorts/`, `/live/`.
+
+Os dois `kind` coexistem no mesmo componente e nunca se misturam numa sessão —
+trocar de um vídeo direto para um link do YouTube (ou vice-versa) limpa o
+player anterior (`destroyYoutubePlayer()` / limpar `videoRef.current.src`)
+antes de abrir o novo. **O backend não participa em nenhum dos dois casos** —
+tudo viaja pelo datachannel P2P que já existia.
+
+CSP: `frame-src` e `script-src` em `worker/index.ts` liberam
+`https://www.youtube.com` (e `https://www.youtube-nocookie.com` no `frame-src`)
+especificamente para isso.
+
 ## Fluxos-chave
 
 **Entrar na voz:** `enterVoice` → `prepareMicrophone` (getUserMedia) → `POST

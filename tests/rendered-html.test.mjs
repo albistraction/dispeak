@@ -19,6 +19,8 @@ test("renders the account gate", async () => {
   assert.match(html, /Consultando o servidor/);
   assert.match(response.headers.get("content-security-policy") ?? "", /wss:\/\/backend-concord-chat-production\.up\.railway\.app/);
   assert.match(response.headers.get("content-security-policy") ?? "", /wasm-unsafe-eval/);
+  assert.match(response.headers.get("content-security-policy") ?? "", /frame-src https:\/\/www\.youtube\.com https:\/\/www\.youtube-nocookie\.com/);
+  assert.match(response.headers.get("content-security-policy") ?? "", /script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https:\/\/www\.youtube\.com/);
 });
 
 test("keeps provider credentials outside the app and enables screen audio", async () => {
@@ -374,7 +376,7 @@ test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async 
   assert.doesNotMatch(room, /URL\.createObjectURL/);
 
   // só o condutor emite; seguidor nunca vira fonte
-  assert.match(room, /if \(!session\?\.conductor \|\| !player\) return;/);
+  assert.match(room, /function announceSyncNow\(\) \{\s*const session = syncSessionRef\.current;\s*if \(!session\?\.conductor\) return;/);
   assert.match(room, /if \(!session \|\| session\.conductor\) return;/);
 
   // deriva corrigida continuamente pelo timeupdate, não só no heartbeat
@@ -417,6 +419,45 @@ test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async 
 
   // o heartbeat precisa parar ao encerrar e no desmonte
   assert.ok((room.match(/stopSyncHeartbeat\(\)/g) ?? []).length >= 3, "stopSyncHeartbeat faltando em algum caminho");
+});
+
+test("Watch Together do YouTube reaproveita o protocolo genérico de sincronia sem quebrar o player de URL direta", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const playbackSync = await readFile(new URL("app/playback-sync.ts", root), "utf8");
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+  const worker = await readFile(new URL("worker/index.ts", root), "utf8");
+
+  // a URL direta continua existindo do jeito que já era: <video> tocando arquivo
+  assert.match(room, /function startSyncSession\(rawUrl: string\)/);
+  assert.match(room, /player\.src = mediaUrl/);
+  assert.match(room, /kind: "video"/);
+
+  // YouTube é um caminho novo, não substitui o antigo — nunca extrai vídeo,
+  // só controla o player oficial embutido via IFrame Player API
+  assert.match(playbackSync, /export function extractYouTubeVideoId/);
+  assert.match(room, /function startYoutubeSync\(rawUrl: string\)/);
+  assert.match(room, /https:\/\/www\.youtube\.com\/iframe_api/);
+  assert.match(room, /new YT\.Player\(youtubeContainerRef\.current/);
+  assert.doesNotMatch(room, /ytdl|youtube-dl|extractStream|\.m3u8/i, "não pode existir extração de stream do YouTube");
+
+  // os dois caminhos compartilham o mesmo protocolo de sinalização (P2P, nunca backend)
+  assert.match(room, /kind\?: SyncKind/);
+  assert.match(room, /type SyncKind = "video" \| "youtube"/);
+  assert.match(room, /function receiveSyncState\(positionSeconds: number, paused: boolean\)/);
+  assert.match(room, /if \(session\.kind === "youtube"\) applyPendingYoutubeState\(\);\s*else applyPendingSyncState\(\);/);
+
+  // seguidor de YouTube também nunca vira fonte, mesma regra do player nativo
+  assert.match(room, /function applyPendingYoutubeState\(\)[\s\S]*if \(!player \|\| !session \|\| session\.conductor \|\| !reference\) return;/);
+  assert.match(room, /playerVars: \{ controls: conductor \? 1 : 0/);
+
+  // player oficial embutido, nunca contorna anúncio nem DRM
+  assert.doesNotMatch(room, /adblock|skipAd|removeAd/i);
+
+  // CSP precisa liberar a origem do YouTube para o iframe e o script da API
+  assert.match(worker, /frame-src https:\/\/www\.youtube\.com https:\/\/www\.youtube-nocookie\.com/);
+  assert.match(worker, /script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https:\/\/www\.youtube\.com/);
+
+  assert.match(css, /\.youtube-sync-player \{/);
 });
 
 test("mantém as fontes independentes, elimina transmissões fantasmas e organiza as ferramentas do chat", async () => {

@@ -9,7 +9,7 @@ import ChatVoiceNote from "./chat-voice-note";
 import { displayedMediaUrl as resolveDisplayedMediaUrl } from "./media-url";
 import { dismissOnBackdrop } from "./overlay-utils";
 import { SCREEN_TUNE_INTERVAL_MS, screenEncodingFor, type ScreenQualityProfile } from "./screen-quality";
-import { SYNC_HEARTBEAT_MS, correctionFor, expectedPosition, formatPosition, normalizeMediaUrl, shouldReloadSyncMedia } from "./playback-sync";
+import { SYNC_HEARTBEAT_MS, correctionFor, expectedPosition, extractYouTubeVideoId, formatPosition, normalizeMediaUrl, shouldReloadSyncMedia } from "./playback-sync";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
 import { displayAudioConstraints, ownCallAudioIsolationConfirmed } from "./screen-capture";
 import { STRONG_GATE_THRESHOLD_DB, usesNativeNoiseSuppression, usesRnnoise, type VoiceSettings } from "./voice-settings";
@@ -71,13 +71,32 @@ type WireMessage =
   | { type: "playback_state"; paused: boolean }
   | { type: "screen_state"; active: boolean }
   | { type: "media_state"; kind: "screen" | "camera"; active: boolean; streamId: string; displayName: string }
-  | { type: "sync_start"; id: string; mediaUrl: string; mediaTitle: string; positionSeconds: number; paused: boolean }
+  | { type: "sync_start"; id: string; mediaUrl: string; mediaTitle: string; positionSeconds: number; paused: boolean; kind?: SyncKind }
   | { type: "sync_state"; id: string; positionSeconds: number; paused: boolean }
   | { type: "sync_ready"; id: string; mediaUrl: string }
   | { type: "sync_stop"; id: string };
 
+// Assinatura mínima da IFrame Player API oficial do YouTube que este arquivo
+// realmente usa — evita depender de um pacote de tipos só para isso.
+type YouTubePlayerState = -1 | 0 | 1 | 2 | 3 | 5;
+type YouTubePlayerInstance = {
+  getCurrentTime(): number;
+  getPlayerState(): YouTubePlayerState;
+  playVideo(): void;
+  pauseVideo(): void;
+  seekTo(seconds: number, allowSeekAhead: boolean): void;
+  setPlaybackRate(rate: number): void;
+  destroy(): void;
+};
+type YouTubeApi = { Player: new (element: HTMLElement, options: Record<string, unknown>) => YouTubePlayerInstance };
+declare global { interface Window { YT?: YouTubeApi; onYouTubeIframeAPIReady?: () => void } }
+
 type SyncMedia = { title: string; url: string };
-type SyncSession = { id: string; conductor: boolean; mediaUrl: string; mediaTitle: string };
+// "video": <video> HTML5 tocando URL direta de arquivo (não passa pelo backend).
+// "youtube": IFrame Player API oficial do YouTube — nem o link vira arquivo,
+// nem o backend chega a ver o vídeo; só id, posição e play/pause trafegam.
+type SyncKind = "video" | "youtube";
+type SyncSession = { id: string; conductor: boolean; mediaUrl: string; mediaTitle: string; kind: SyncKind };
 
 type VoiceSuppressorHandle = {
   rawStream: MediaStream;
@@ -233,6 +252,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const syncSessionRef = useRef<SyncSession | null>(null);
   const syncHeartbeatRef = useRef<number | null>(null);
   const lastSyncRef = useRef<{ position: number; paused: boolean; at: number } | null>(null);
+  const youtubeContainerRef = useRef<HTMLDivElement>(null);
+  const youtubePlayerRef = useRef<YouTubePlayerInstance | null>(null);
+  const youtubeApiPromiseRef = useRef<Promise<YouTubeApi> | null>(null);
+  const youtubeCorrectionRef = useRef<number | null>(null);
   const knownMessageIdsRef = useRef<Set<string> | null>(null);
   const messageInputRef = useRef<HTMLInputElement>(null);
   const onMediaStateChangeRef = useRef(onMediaStateChange);
@@ -634,6 +657,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   useEffect(() => () => {
     stopScreenTuning();
     stopSyncHeartbeat();
+    destroyYoutubePlayer();
     stopMicrophoneMeter();
     disposeVoiceSuppressor();
     micStreamRef.current?.getTracks().forEach((track) => track.stop());
@@ -1057,8 +1081,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       }
       if (data.type === "playback_state") { void applyPlaybackState(data.paused, false); return; }
       if (data.type === "sync_start") {
+        const kind: SyncKind = data.kind === "youtube" ? "youtube" : "video";
         const reloadMedia = shouldReloadSyncMedia(syncSessionRef.current?.id, syncMediaRef.current?.url, data.id, data.mediaUrl);
-        const nextSession = { id: data.id, conductor: false, mediaUrl: data.mediaUrl, mediaTitle: data.mediaTitle };
+        const nextSession: SyncSession = { id: data.id, conductor: false, mediaUrl: data.mediaUrl, mediaTitle: data.mediaTitle, kind };
         syncSessionRef.current = nextSession;
         setSyncSession(nextSession);
         setSyncPlayerPaused(data.paused);
@@ -1067,7 +1092,17 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         if (reloadMedia) {
           setSyncReady({});
           lastSyncRef.current = null;
-          loadSyncMedia(data.mediaUrl);
+          if (kind === "youtube") {
+            const videoId = extractYouTubeVideoId(data.mediaUrl);
+            const previousPlayer = videoRef.current;
+            if (previousPlayer) { previousPlayer.pause(); previousPlayer.removeAttribute("src"); previousPlayer.playbackRate = 1; previousPlayer.load(); }
+            syncMediaRef.current = { title: data.mediaTitle, url: data.mediaUrl };
+            setSyncMedia(syncMediaRef.current);
+            setSyncDuration(0);
+            if (videoId) void createYoutubePlayer(videoId, false);
+          } else {
+            loadSyncMedia(data.mediaUrl);
+          }
           setNotice(`Sessão sincronizada aberta com "${data.mediaTitle}".`);
         }
         if (shouldSelectSync) selectSyncView();
@@ -1481,6 +1516,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       setNotice("Link de mídia inválido. Use um endereço direto http:// ou https://.");
       return null;
     }
+    destroyYoutubePlayer();
     const chosen: SyncMedia = { title: mediaTitle(mediaUrl), url: mediaUrl };
     syncMediaRef.current = chosen;
     setSyncMedia(chosen);
@@ -1502,7 +1538,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   function startSyncSession(rawUrl: string) {
     const chosen = loadSyncMedia(rawUrl);
     if (!chosen) return;
-    const session: SyncSession = { id: crypto.randomUUID(), conductor: true, mediaUrl: chosen.url, mediaTitle: chosen.title };
+    const session: SyncSession = { id: crypto.randomUUID(), conductor: true, mediaUrl: chosen.url, mediaTitle: chosen.title, kind: "video" };
     syncSessionRef.current = session;
     setSyncSession(session);
     selectSyncView();
@@ -1515,9 +1551,72 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       mediaTitle: session.mediaTitle,
       positionSeconds: player?.currentTime ?? 0,
       paused: player?.paused ?? true,
+      kind: "video",
     });
     startSyncHeartbeat();
     setNotice("Player sincronizado aberto. Todos carregarão o mesmo link diretamente.");
+  }
+
+  // Carrega a IFrame Player API oficial do YouTube uma única vez por sessão de
+  // navegador (o script fica em cache entre aberturas do player). Nunca extrai
+  // ou baixa o vídeo — só controla o player embutido do próprio YouTube.
+  function ensureYouTubeApi(): Promise<YouTubeApi> {
+    if (window.YT?.Player) return Promise.resolve(window.YT);
+    if (youtubeApiPromiseRef.current) return youtubeApiPromiseRef.current;
+    const promise = new Promise<YouTubeApi>((resolve) => {
+      const previous = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => { previous?.(); if (window.YT) resolve(window.YT); };
+      if (!document.querySelector('script[src="https://www.youtube.com/iframe_api"]')) {
+        const script = document.createElement("script");
+        script.src = "https://www.youtube.com/iframe_api";
+        document.head.appendChild(script);
+      }
+    });
+    youtubeApiPromiseRef.current = promise;
+    return promise;
+  }
+
+  function destroyYoutubePlayer() {
+    stopYoutubeFollowerCorrection();
+    if (youtubePlayerRef.current) { try { youtubePlayerRef.current.destroy(); } catch { /* iframe já pode ter sumido do DOM */ } }
+    youtubePlayerRef.current = null;
+  }
+
+  async function createYoutubePlayer(videoId: string, conductor: boolean) {
+    const YT = await ensureYouTubeApi();
+    if (syncSessionRef.current?.kind !== "youtube" || !youtubeContainerRef.current) return;
+    destroyYoutubePlayer();
+    youtubePlayerRef.current = new YT.Player(youtubeContainerRef.current, {
+      videoId,
+      playerVars: { controls: conductor ? 1 : 0, disablekb: conductor ? 0 : 1, modestbranding: 1, rel: 0, playsinline: 1 },
+      events: {
+        onReady: () => { if (!conductor) startYoutubeFollowerCorrection(); else applyPendingYoutubeState(); },
+        onStateChange: (event: { data: YouTubePlayerState }) => { if (conductor) announceSyncNow(); else if (event.data === 1 || event.data === 2) applyPendingYoutubeState(); },
+      },
+    });
+  }
+
+  function startYoutubeSync(rawUrl: string) {
+    const videoId = extractYouTubeVideoId(rawUrl);
+    if (!videoId) { setNotice("Não reconheci esse link como um vídeo do YouTube."); return; }
+    const previousPlayer = videoRef.current;
+    if (previousPlayer) { previousPlayer.pause(); previousPlayer.removeAttribute("src"); previousPlayer.playbackRate = 1; previousPlayer.load(); }
+    const chosen: SyncMedia = { title: "Vídeo do YouTube", url: `https://www.youtube.com/watch?v=${videoId}` };
+    syncMediaRef.current = chosen;
+    setSyncMedia(chosen);
+    setSyncUrl(chosen.url);
+    setSyncDuration(0);
+    setSyncPlayerPaused(true);
+    setSyncModal(false);
+    const session: SyncSession = { id: crypto.randomUUID(), conductor: true, mediaUrl: chosen.url, mediaTitle: chosen.title, kind: "youtube" };
+    syncSessionRef.current = session;
+    setSyncSession(session);
+    selectSyncView();
+    setSyncReady({});
+    broadcastWire({ type: "sync_start", id: session.id, mediaUrl: session.mediaUrl, mediaTitle: session.mediaTitle, positionSeconds: 0, paused: true, kind: "youtube" });
+    void createYoutubePlayer(videoId, true);
+    startSyncHeartbeat();
+    setNotice("Watch Together aberto. O YouTube oficial toca igual para todo mundo.");
   }
 
   function stopSyncSession(broadcast = true) {
@@ -1533,6 +1632,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     lastSyncRef.current = null;
     const player = videoRef.current;
     if (player) { player.pause(); player.removeAttribute("src"); player.playbackRate = 1; player.load(); }
+    destroyYoutubePlayer();
     syncMediaRef.current = null;
     setSyncMedia(null);
     if (selectedViewRef.current === "sync") selectFallbackSource("sync");
@@ -1543,8 +1643,17 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     stopSyncHeartbeat();
     const beat = () => {
       const session = syncSessionRef.current;
+      if (!session?.conductor) return;
+      if (session.kind === "youtube") {
+        const player = youtubePlayerRef.current;
+        if (!player) return;
+        const position = player.getCurrentTime();
+        setSyncPosition(position);
+        broadcastWire({ type: "sync_state", id: session.id, positionSeconds: position, paused: player.getPlayerState() !== 1 });
+        return;
+      }
       const player = videoRef.current;
-      if (!session?.conductor || !player) return;
+      if (!player) return;
       setSyncPosition(player.currentTime);
       broadcastWire({ type: "sync_state", id: session.id, positionSeconds: player.currentTime, paused: player.paused });
     };
@@ -1560,8 +1669,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // Ações do condutor propagam na hora, sem esperar o próximo heartbeat.
   function announceSyncNow() {
     const session = syncSessionRef.current;
+    if (!session?.conductor) return;
+    if (session.kind === "youtube") {
+      const player = youtubePlayerRef.current;
+      if (!player) return;
+      broadcastWire({ type: "sync_state", id: session.id, positionSeconds: player.getCurrentTime(), paused: player.getPlayerState() !== 1 });
+      return;
+    }
     const player = videoRef.current;
-    if (!session?.conductor || !player) return;
+    if (!player) return;
     broadcastWire({ type: "sync_state", id: session.id, positionSeconds: player.currentTime, paused: player.paused });
   }
 
@@ -1573,7 +1689,48 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     lastSyncRef.current = { position: positionSeconds, paused, at: Date.now() };
     setSyncPosition(expectedPosition(positionSeconds, paused, 0));
     setSyncPlayerPaused(paused);
-    applyPendingSyncState();
+    if (session.kind === "youtube") applyPendingYoutubeState();
+    else applyPendingSyncState();
+  }
+
+  // Equivalentes de applyPendingSyncState/correctSyncDrift para o player do
+  // YouTube: mesma matemática de deriva, só trocando HTMLVideoElement pela
+  // IFrame Player API (não há evento `timeupdate` em iframe, por isso o
+  // acompanhamento roda por intervalo em vez de evento do player).
+  function applyPendingYoutubeState() {
+    const player = youtubePlayerRef.current;
+    const session = syncSessionRef.current;
+    const reference = lastSyncRef.current;
+    if (!player || !session || session.conductor || !reference) return;
+    const playing = player.getPlayerState() === 1;
+    if (reference.paused && playing) player.pauseVideo();
+    else if (!reference.paused && !playing) player.playVideo();
+    correctYoutubeDrift();
+  }
+
+  function correctYoutubeDrift() {
+    const player = youtubePlayerRef.current;
+    const session = syncSessionRef.current;
+    const reference = lastSyncRef.current;
+    if (!player || !session || session.conductor || !reference) return;
+    const expected = expectedPosition(reference.position, reference.paused, (Date.now() - reference.at) / 1000);
+    setSyncPosition(expected);
+    const correction = correctionFor(expected, player.getCurrentTime());
+    if (correction.action === "seek") player.seekTo(correction.to, true);
+    // o YouTube só aceita um conjunto fixo de taxas (getAvailablePlaybackRates);
+    // ele arredonda sozinho para a mais próxima — pequenas derivas viram "seek".
+    player.setPlaybackRate(correction.playbackRate);
+  }
+
+  function startYoutubeFollowerCorrection() {
+    stopYoutubeFollowerCorrection();
+    applyPendingYoutubeState();
+    youtubeCorrectionRef.current = window.setInterval(correctYoutubeDrift, 500);
+  }
+
+  function stopYoutubeFollowerCorrection() {
+    if (youtubeCorrectionRef.current !== null) window.clearInterval(youtubeCorrectionRef.current);
+    youtubeCorrectionRef.current = null;
   }
 
   // O estado pode chegar antes de o navegador conhecer a duração da mídia.
@@ -2419,7 +2576,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               playsInline
               muted={screenVolume === 0 || !viewingSyncSession}
               controls={false}
-              className={`retro-video${viewingSyncSession ? " active" : ""}`}
+              className={`retro-video${viewingSyncSession && syncSession?.kind !== "youtube" ? " active" : ""}`}
               onClick={unlockFollowerPlayback}
               onPlay={handleSyncPlay}
               onPause={handleSyncPause}
@@ -2433,10 +2590,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               <track kind="captions" label="Sem legendas disponíveis" />
             </video>
             <video ref={streamVideoRef} autoPlay playsInline muted controls={false} className={`retro-video${selectedBroadcastId && selectedBroadcastId !== "sync" ? " active" : ""}`}><track kind="captions" label="Sem legendas disponíveis" /></video>
+            <div ref={youtubeContainerRef} className={`youtube-sync-player${viewingSyncSession && syncSession?.kind === "youtube" ? " active" : ""}`} aria-label={syncSession?.kind === "youtube" ? `Player do YouTube — ${syncSession.mediaTitle}` : undefined} />
             {viewingSyncSession && syncSession && !syncMedia && <div className="ascii-empty"><span className="old-camera">▶</span><h1>Player indisponível</h1><p>Não foi possível carregar <b>{syncSession.mediaTitle}</b>.</p><button className="account-primary" onClick={() => { setSyncUrl(syncSession.mediaUrl); setSyncModal(true); }}>Tentar novamente</button></div>}
             {!selectedBroadcastId && <div className="ascii-empty"><span className="old-camera">▶</span><h1>Escolha o que assistir</h1><p>A sessão e as transmissões continuam disponíveis abaixo.</p></div>}
             {broadcastActive && <img className="player-watermark" src="/concord-mark.png" alt="" aria-hidden="true" />}
-            {broadcastActive && ((viewingSyncSession && conductingSyncSession) || showViewerControls) && <div className={`player-controlbar${playerControlsAutoHide ? ` auto-hide${playerControlsVisible ? " is-visible" : " is-hidden"}` : ""}`}>
+            {broadcastActive && !(viewingSyncSession && syncSession?.kind === "youtube") && ((viewingSyncSession && conductingSyncSession) || showViewerControls) && <div className={`player-controlbar${playerControlsAutoHide ? ` auto-hide${playerControlsVisible ? " is-visible" : " is-hidden"}` : ""}`}>
               {viewingSyncSession && syncSession?.conductor && <div className="sync-conductor-controls">
                 <button type="button" onClick={() => void toggleConductorPlayback()} aria-label={syncPlayerPaused ? "Reproduzir para todos" : "Pausar para todos"} title={syncPlayerPaused ? "Reproduzir para todos" : "Pausar para todos"}><FontAwesomeIcon icon={syncPlayerPaused ? faPlay : faPause} fixedWidth /></button>
                 <input type="range" min="0" max={Math.max(0, syncDuration)} step="0.1" value={Math.min(syncPosition, Math.max(0, syncDuration))} disabled={!syncDuration} onChange={(event) => seekConductor(Number(event.target.value))} aria-label="Posição sincronizada do filme" />
@@ -2452,7 +2610,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             </div>}
           </div>
           <div className="stream-statusbar">
-            <div className="stream-spec">{viewingSyncSession && syncSession ? <>URL direta • mídia não passa pelo Concord{syncSession.conductor && ` • ${Object.keys(syncReady).length} conectado(s)`}</> : <>Fonte escolhida localmente • Full HD até 30 fps • áudio {screenHasAudio ? "ligado" : "indisponível/desligado"}</>}</div>
+            <div className="stream-spec">{viewingSyncSession && syncSession ? <>{syncSession.kind === "youtube" ? "Player oficial do YouTube" : "URL direta"} • mídia não passa pelo Concord{syncSession.conductor && ` • ${Object.keys(syncReady).length} conectado(s)`}</> : <>Fonte escolhida localmente • Full HD até 30 fps • áudio {screenHasAudio ? "ligado" : "indisponível/desligado"}</>}</div>
           </div>
           {alternativeBroadcastCount > 0 && <div className="broadcast-grid" aria-label="Outras fontes disponíveis">{syncSession && selectedBroadcastId !== "sync" && <SourceTile label={`Sessão — ${syncSession.mediaTitle}`} selected={false} onSelect={selectSyncView} />}{screenStreamRef.current && selectedBroadcastId !== "local-screen" && <MediaTile stream={screenStreamRef.current} label={`${user.displayName} — tela`} kind="screen" selected={false} onSelect={() => { if (screenStreamRef.current) selectLocalBroadcast(screenStreamRef.current, "local-screen"); }} />}{cameraStreamRef.current && selectedBroadcastId !== "local-camera" && <MediaTile stream={cameraStreamRef.current} label={`${user.displayName} — webcam`} kind="camera" selected={false} onSelect={() => { if (cameraStreamRef.current) selectLocalBroadcast(cameraStreamRef.current, "local-camera"); }} />}{remoteBroadcasts.filter((item) => item.id !== selectedBroadcastId).map((item) => <MediaTile key={item.id} stream={item.stream} label={`${item.displayName} — ${item.kind === "screen" ? "tela" : "webcam"}`} kind={item.kind} selected={false} onSelect={() => selectBroadcast(item)} />)}</div>}
         </section>
@@ -2559,15 +2717,23 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         <span className="old-camera">▶</span>
         <h2>{syncSession && !syncSession.conductor ? "Recarregar o mesmo link" : "Assistir pelo mesmo player"}</h2>
         <p>{syncSession && !syncSession.conductor
-          ? <>O condutor compartilhou <b>{syncSession.mediaTitle}</b>. O Concord carrega esse endereço diretamente no seu navegador e sincroniza somente posição, play e pausa.</>
-          : <>Cole um link direto de vídeo, como MP4 ou WebM. Cada participante baixa a mídia da origem; o Concord não faz upload nem retransmite o arquivo.</>}</p>
-        <form className="classic-dialog app-form" onSubmit={(event) => { event.preventDefault(); if (syncSession && !syncSession.conductor) loadSyncMedia(syncUrl); else startSyncSession(syncUrl); }}>
-          <label htmlFor="sync-url">URL direta do player
-            <input id="sync-url" name="sync-url" type="url" inputMode="url" placeholder="https://cdn.exemplo.com/video.mp4" value={syncUrl} onChange={(event) => setSyncUrl(event.target.value)} autoComplete="off" required />
+          ? <>O condutor compartilhou <b>{syncSession.mediaTitle}</b>. {syncSession.kind === "youtube" ? "O Concord reabre o player oficial do YouTube e sincroniza posição, play e pausa." : "O Concord carrega esse endereço diretamente no seu navegador e sincroniza somente posição, play e pausa."}</>
+          : <>Cole um link direto de vídeo (MP4, WebM) ou um link do YouTube. Cada participante carrega a mídia direto da origem — do próprio arquivo ou do player oficial do YouTube; o Concord nunca faz upload, retransmite ou baixa o vídeo.</>}</p>
+        <form className="classic-dialog app-form" onSubmit={(event) => {
+          event.preventDefault();
+          const youtubeId = extractYouTubeVideoId(syncUrl);
+          if (syncSession && !syncSession.conductor) {
+            if (syncSession.kind === "youtube" && youtubeId) { void createYoutubePlayer(youtubeId, false); setSyncModal(false); }
+            else loadSyncMedia(syncUrl);
+          } else if (youtubeId) startYoutubeSync(syncUrl);
+          else startSyncSession(syncUrl);
+        }}>
+          <label htmlFor="sync-url">URL direta do vídeo ou link do YouTube
+            <input id="sync-url" name="sync-url" type="url" inputMode="url" placeholder="https://cdn.exemplo.com/video.mp4 ou https://youtube.com/watch?v=…" value={syncUrl} onChange={(event) => setSyncUrl(event.target.value)} autoComplete="off" required />
           </label>
           <button className="account-primary">{syncSession && !syncSession.conductor ? "Recarregar player" : "Iniciar sessão"}</button>
         </form>
-        <small>Links de páginas como YouTube ou Paramount+ não são vídeo direto; para esses serviços use “Transmitir tela”. URLs com token serão compartilhadas com os participantes da sala.</small>
+        <small>YouTube usa o player oficial embutido (com os anúncios normais dele). Para outros serviços de streaming como Paramount+, que não têm player embutido nem vídeo direto, use “Transmitir tela”. URLs com token serão compartilhadas com os participantes da sala.</small>
       </div></section></div>}
       {notice && <div className="retro-toast">{notice}</div>}
     </main>
