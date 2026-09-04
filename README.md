@@ -6,13 +6,15 @@ Sala privada para assistir a uma aba da Paramount+ com amigos. A aplicação tem
 
 - captura de tela em até 1920×1080, 30 fps e áudio opcional da aba, otimizada para movimento e com bitrate adaptado por participante;
 - player sincronizado por URL direta: cada navegador carrega a mídia da origem e o Concord mantém todos no mesmo ponto, sem upload de arquivo;
+- catálogo privado FilmesJr integrado ao mesmo player: busca filmes/séries e escolhe episódios dentro do Concord, enquanto login e Bearer ficam somente no backend;
 - Watch Together do YouTube: player oficial embutido (IFrame Player API) sincronizado do mesmo jeito, com busca de vídeos por dentro do Concord (opcional, exige `YOUTUBE_API_KEY`) além de colar o link direto;
 - chamada de voz P2P para vários participantes e votação para pausar;
-- supressão local de ruído com RNNoise em WebAssembly, corte de rumble/proximidade, realce de nitidez, compressor de voz e bitrate de voz mais alto para um timbre mais cheio, com o modo forte (RNNoise + gate) como padrão (fallback para o filtro nativo do navegador quando falha);
+- supressão local de ruído com RNNoise em WebAssembly, corte de rumble/proximidade, corte estreito na faixa de clique de teclado, realce de nitidez, compressor de voz e bitrate de voz mais alto para um timbre mais cheio, com o modo forte (RNNoise + gate com hold time de 70ms contra picos curtos como clique de teclado) como padrão (fallback para o filtro nativo do navegador quando falha);
 - sinalização instantânea por WebSocket, sem gravar SDP ou ICE no PostgreSQL;
 - servidores STUN públicos do Google e fallbacks configuráveis para descoberta de endereços;
 - recuperação automática do WebSocket e reinício de ICE quando a rota P2P muda;
 - servidores e salas de texto ou voz criados pelos próprios usuários;
+- tela de Amigos em largura cheia com abas (Disponível, Todos, Pendente, Adicionar amigo), busca, lista completa com avatar/status/mensagem/remover amizade e coluna "Ativo agora" (sala de voz ou ligação privada);
 - lista de amigos aceitos abre conversa privada com um clique, no modal de amigos e no seletor de chats privados;
 - convite de servidor restrito a amigos: escolher "Convidar" na lista de amigos gera o link e já o envia como mensagem na conversa privada;
 - convite por link mostra uma prévia do servidor (nome, ícone e quantidade de membros) antes de confirmar a entrada, em vez de entrar automaticamente;
@@ -81,6 +83,9 @@ Crie um projeto no Railway com um banco PostgreSQL e dois serviços ligados ao m
    - `CLOUDFLARE_R2_PUBLIC_URL`: domínio público HTTPS do bucket, sem barra final (`r2.dev` ou domínio próprio).
    - `GIPHY_API_KEY`: chave da API Giphy usada somente pelo backend para pesquisar GIFs.
    - `YOUTUBE_API_KEY`: chave da YouTube Data API v3, usada somente pelo backend para pesquisar vídeos no Watch Together. Sem ela, a busca degrada graciosamente (mensagem de indisponível); colar o link direto do vídeo continua funcionando normalmente.
+   - `FILMESJR_API_URL`: URL base HTTPS da sua API FilmesJr (inclua o prefixo da API, se houver).
+   - `FILMESJR_EMAIL`: e-mail da sua conta paga na API FilmesJr, somente no backend.
+   - `FILMESJR_PASSWORD`: senha da sua conta paga na API FilmesJr, somente no backend.
 4. Gere um domínio público. A verificação de saúde usa `/health`.
 
 ### Serviço frontend
@@ -96,6 +101,8 @@ O valor de `NEXT_PUBLIC_API_URL` entra no bundle durante o build. Se o domínio 
 As variáveis `CLOUDFLARE_TURN_*` pertencem **somente ao backend**. Nunca use o prefixo `NEXT_PUBLIC_` nelas. O backend troca o token secreto por usuário e senha TURN temporários; apenas essas credenciais curtas chegam ao navegador, pois o próprio WebRTC precisa delas para autenticar no relay. Elas são renovadas antes de expirar sem interromper a sala.
 
 As variáveis `CLOUDFLARE_R2_ACCESS_KEY_ID` e `CLOUDFLARE_R2_SECRET_ACCESS_KEY` também pertencem **somente ao backend**. O frontend envia o arquivo autenticado ao backend, que valida os bytes e grava no R2. O PostgreSQL guarda a URL permanente junto da mensagem ou figurinha; o arquivo continua no bucket após restart e novo deploy. `NEXT_PUBLIC_MEDIA_CDN_URL` não é segredo: serve apenas para o navegador reconhecer e carregar diretamente os objetos do domínio público do bucket.
+
+As variáveis `FILMESJR_*` pertencem **somente ao backend**. O backend entra na API com sua conta, mantém o Bearer em memória e devolve ao navegador apenas dados normalizados do catálogo e a URL de reprodução escolhida. Não crie versões `NEXT_PUBLIC_` dessas variáveis. Como o player é direto, essa URL é enviada aos participantes da sessão; ela precisa ser uma URL pública ou assinada que funcione no elemento `<video>` sem cabeçalho Bearer.
 
 ### Preparar o armazenamento de imagens no Cloudflare R2
 

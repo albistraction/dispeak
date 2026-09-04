@@ -77,6 +77,8 @@ essa diretiva específica — nem toda diretiva tem asserção própria, ver
 | `[ENV:CLOUDFLARE_R2_ACCOUNT_ID]` / `_ACCESS_KEY_ID` / `_SECRET_ACCESS_KEY` / `_BUCKET` / `_PUBLIC_URL` | upload de mídia (S3-compatível) | endpoints de upload respondem 503 |
 | `[ENV:GIPHY_API_KEY]` | busca de GIF | busca responde 503 |
 | `[ENV:YOUTUBE_API_KEY]` | busca de vídeo no Watch Together | busca degrada, colar link direto ainda funciona |
+| `[ENV:FILMESJR_API_URL]` | URL base HTTPS da API paga de catálogo/reprodução | catálogo privado responde 503 |
+| `[ENV:FILMESJR_EMAIL]` / `[ENV:FILMESJR_PASSWORD]` | conta usada no login server-to-server; nunca vai ao frontend | catálogo privado responde 503 |
 | `[ENV:PORT]` | porta de bind (lido só pelo `Dockerfile`, não por `IConfiguration`) | default 8080 |
 
 ## Variáveis de ambiente — frontend (build args, Railway serviço `/`)
@@ -93,6 +95,16 @@ bucket, acesso público via domínio próprio ou `r2.dev`, mesmo endereço em
 `CLOUDFLARE_R2_PUBLIC_URL` (backend) e `NEXT_PUBLIC_MEDIA_CDN_URL`
 (frontend). Uploads aceitos: PNG/JPEG/GIF/WebP/AVIF até 8MB, assinatura real
 validada pelo backend (não a extensão).
+
+## Catálogo privado FilmesJr
+
+Configure `FILMESJR_API_URL`, `FILMESJR_EMAIL` e `FILMESJR_PASSWORD` somente
+no serviço backend. `FilmesJrCatalogService` faz `/auth/login`, guarda o
+Bearer e o refresh token apenas em memória, tenta `/auth/refresh` após
+expiração/401 e refaz o login se necessário. O frontend
+nunca recebe e-mail, senha ou access token. A URL de vídeo selecionada é a
+única informação sensível ao fluxo que chega aos participantes, porque cada
+navegador precisa carregá-la diretamente no `<video>` sincronizado.
 
 ## Testes relacionados a deploy
 

@@ -44,7 +44,7 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(workspace, /Criar sala/);
   assert.match(workspace, /Salas de texto/);
   assert.match(workspace, /Salas de voz/);
-  assert.match(workspace, /Remover \{deleteTarget\.kind === "server" \? "servidor" : "sala"\}/);
+  assert.match(workspace, /deleteTarget\.kind === "server" \? "Remover servidor\?" : deleteTarget\.kind === "channel" \? "Remover sala\?" : "Desfazer amizade\?"/);
   assert.match(workspace, /Remover sala de texto/);
   assert.match(workspace, /Remover sala de voz/);
   assert.match(workspace, /Remover definitivamente/);
@@ -438,7 +438,7 @@ test("Watch Together do YouTube reaproveita o protocolo genérico de sincronia s
   const worker = await readFile(new URL("worker/index.ts", root), "utf8");
 
   // a URL direta continua existindo do jeito que já era: <video> tocando arquivo
-  assert.match(room, /function startSyncSession\(rawUrl: string\)/);
+  assert.match(room, /function startSyncSession\(rawUrl: string, preferredTitle\?: string\)/);
   assert.match(room, /player\.src = mediaUrl/);
   assert.match(room, /kind: "video"/);
 
@@ -648,6 +648,22 @@ test("abre o endereço e já chama o seletor, mantendo a escolha com o navegador
   // a escolha final continua sendo do navegador — o app nunca captura sozinho
   assert.match(room, /getDisplayMedia/);
   assert.doesNotMatch(room, /preferCurrentTab: true/);
+});
+
+test("orienta sobre áudio de jogos ao transmitir tela", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+
+  // perfil Jogo inverte a orientação padrão: tela inteira é mais confiável
+  // que guia/janela específica para trazer o áudio de jogos
+  assert.match(room, /shareProfile === "game" && <small className="profile-help">Para jogos, prefira <b>"Tela inteira"<\/b>/);
+  assert.match(room, /limitação do navegador\/sistema operacional, não do Concord/);
+
+  // o aviso de falta de áudio fica específico quando a captura foi por
+  // janela\/aplicativo, que é onde o Chrome mais falha em trazer o loopback
+  const shareScreenSource = room.slice(room.indexOf("async function shareScreen"), room.indexOf("async function stopSharing"));
+  assert.match(shareScreenSource, /getVideoTracks\(\)\[0\]\?\.getSettings\(\)\.displaySurface/);
+  assert.match(shareScreenSource, /displaySurface === "window" \|\| displaySurface === "application"/);
+  assert.match(shareScreenSource, /janelas específicas costumam não trazer som de jogos/);
 });
 
 test("mantém o compositor visível, organiza mídia no dock e oferece tema e datas", async () => {
@@ -958,6 +974,31 @@ test("busca vídeos do YouTube por dentro do Concord, com debounce e degradaçã
   assert.match(css, /\.youtube-search-results \{/);
 });
 
+test("catálogo FilmesJr usa credenciais somente no backend e convive com URL direta", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+  const program = await readFile(new URL("backend/Program.cs", root), "utf8");
+  const service = await readFile(new URL("backend/FilmesJrCatalogService.cs", root), "utf8");
+  const backendEnv = await readFile(new URL("backend/.env.example", root), "utf8");
+
+  assert.match(service, /configuration\["FILMESJR_API_URL"\]/);
+  assert.match(service, /configuration\["FILMESJR_EMAIL"\]/);
+  assert.match(service, /configuration\["FILMESJR_PASSWORD"\]/);
+  assert.match(service, /AuthenticationHeaderValue\("Bearer", _accessToken\)/);
+  assert.match(program, /MapGet\("\/api\/filmesjr\/search"/);
+  assert.match(program, /MapGet\("\/api\/filmesjr\/titles\/\{id\}"/);
+  assert.match(backendEnv, /FILMESJR_API_URL=/);
+  assert.match(backendEnv, /FILMESJR_EMAIL=/);
+  assert.match(backendEnv, /FILMESJR_PASSWORD=/);
+
+  assert.match(room, /api<\{ results: FilmesJrTitle\[\] \}>\(`\/api\/filmesjr\/search/);
+  assert.match(room, /api<\{ title: FilmesJrTitle \}>\(`\/api\/filmesjr\/titles\//);
+  assert.match(room, /id="sync-url"/, "link direto continua disponível");
+  assert.doesNotMatch(room, /FILMESJR_(?:EMAIL|PASSWORD)/, "segredo não pode entrar no bundle do navegador");
+  assert.match(css, /\.catalog-search-results \{/);
+  assert.match(css, /\.catalog-playbacks \{/);
+});
+
 test("supressão de ruído forte por padrão, lista de amigos clicável, convite a servidor via amizade e prévia de convite", async () => {
   const voiceSettings = await readFile(new URL("app/voice-settings.ts", root), "utf8");
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
@@ -970,8 +1011,8 @@ test("supressão de ruído forte por padrão, lista de amigos clicável, convite
   assert.match(voiceSettings, /noiseSuppression: "strong",/);
 
   // 2. lista de amigos aparece e chama startDirect (antes era código morto, sem gatilho de UI)
-  assert.match(workspace, /Seus amigos/);
-  assert.match(workspace, /social\.friends\.map\(\(friend\) => <article key=\{friend\.id\}>[\s\S]*?onClick=\{\(\) => void startDirect\(friend\)\}/);
+  assert.match(workspace, /className="friends-hub-list"/);
+  assert.match(workspace, /friendsHubList\.map\(\(friend\) => <li key=\{friend\.id\}>[\s\S]*?onClick=\{\(\) => void startDirect\(friend\)\}/);
   assert.match(workspace, /onClick=\{\(\) => void startDirect\(friendSearchResult\)\}/);
 
   // 3. convidar amigos para o servidor a partir do modal de membros, restrito a quem já é amigo
@@ -994,4 +1035,59 @@ test("supressão de ruído forte por padrão, lista de amigos clicável, convite
   assert.match(workspace, /async function confirmPendingInvite\(\)/);
   assert.match(workspace, /className="retro-modal invite-preview-modal"/);
   assert.match(css, /\.invite-preview-dialog \{/);
+});
+
+test("tela de Amigos em largura cheia (abas, busca, ativo agora) e gate com hold time contra clique de teclado", async () => {
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const voiceSettings = await readFile(new URL("app/voice-settings.ts", root), "utf8");
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+
+  // 1. abas da tela de Amigos: Disponível / Todos / Pendente / Adicionar amigo
+  assert.match(workspace, /const \[friendsTab, setFriendsTab\] = useState<"online" \| "all" \| "pending">\("online"\)/);
+  assert.match(workspace, /className="friends-hub-tabs" role="tablist"/);
+  assert.match(workspace, />Disponível<\/button>/);
+  assert.match(workspace, />Todos<\/button>/);
+  assert.match(workspace, /onClick=\{\(\) => setFriendsTab\("pending"\)\}>Pendente/);
+  assert.match(workspace, /className="friends-hub-add" onClick=\{\(\) => setPeopleOpen\(true\)\}/);
+  // "Disponível" reaproveita presenceStatus === "online", já que o Concord não tem conceito de offline real
+  assert.match(workspace, /social\.friends\.filter\(\(friend\) => friend\.presenceStatus === "online"\)/);
+
+  // 2. busca client-side dentro da lista já carregada, sem endpoint novo
+  assert.match(workspace, /const \[friendsFilter, setFriendsFilter\] = useState\(""\)/);
+  assert.match(workspace, /id="friends-filter" value=\{friendsFilter\}/);
+  assert.match(workspace, /const matchesFriendsFilter = \(person: \{ displayName: string; username: string \}\)/);
+
+  // 3. lista de amigos em largura cheia com avatar, status, mensagem e menu de mais ações
+  assert.match(workspace, /className="friends-hub-list"/);
+  assert.match(workspace, /onClick=\{\(\) => void startDirect\(friend\)\}/);
+  assert.match(workspace, /title="Enviar mensagem"/);
+  assert.match(workspace, /faEllipsisVertical/);
+  assert.match(workspace, /function requestFriendRemoval\(friend: FriendSummary\)/);
+  assert.match(workspace, /Remover amizade/);
+  assert.match(workspace, /\{ kind: "friend"; id: string; name: string \}/);
+  assert.match(workspace, /await api<void>\(`\/api\/friends\/\$\{deleteTarget\.id\}`, \{ method: "DELETE" \}\)/);
+
+  // 4. coluna "Ativo agora" cruza voiceMembers (sala de voz) e privateCall (ligação privada)
+  assert.match(workspace, /className="friends-active-now"/);
+  assert.match(workspace, /const activeFriends = useMemo\(\(\) => social\.friends\.map/);
+  assert.match(workspace, /privateCall\.status === "accepted" && \(privateCall\.callerId === friend\.id \|\| privateCall\.calleeId === friend\.id\)/);
+
+  assert.match(css, /\.friends-hub \{/);
+  assert.match(css, /\.friends-active-now \{/);
+  assert.match(css, /@media\(max-width:1050px\) \{ \.friends-hub \{ grid-template-columns: minmax\(0,1fr\); \} \.friends-active-now \{ display: none; \} \}/);
+
+  // 5. hold time no gate do modo forte: cliques de teclado (picos curtos) não sustentam o
+  // threshold por tempo suficiente para abrir o gate, então nunca deixam passar o ruído
+  assert.match(voiceSettings, /export const STRONG_GATE_HOLD_MS = 70;/);
+  assert.match(voiceSettings, /noiseGate: "aggressive",/);
+  assert.match(room, /STRONG_GATE_HOLD_MS/);
+  assert.match(room, /let aboveSince: number \| null = null;/);
+  assert.match(room, /if \(!gateOpen && now - aboveSince >= STRONG_GATE_HOLD_MS \/ 1000\) gateOpen = true;/);
+
+  // 6. corte estreito na faixa de clique de teclado (~3kHz), antes do realce de presença
+  assert.match(voiceSettings, /export const MIC_CLICK_CUT_HZ = 3000;/);
+  assert.match(room, /clickCut\.frequency\.value = MIC_CLICK_CUT_HZ/);
+  assert.match(room, /chainEnd\.connect\(proximityCut\)\.connect\(clickCut\)\.connect\(presenceBoost\)\.connect\(compressor\);/);
+  assert.match(workspace, /~70&nbsp;ms de fala sustentada/);
 });

@@ -20,8 +20,9 @@ nunca vê mídia**, só sinaliza as conexões.
 - **Upload de mídia**: Cloudflare R2 (S3-compatível), com proxy de download
   autenticado e defesa SSRF.
 - **Integrações opcionais**: Resend (e-mail de aprovação), Giphy (GIFs),
-  YouTube Data API (busca de vídeo no Watch Together) — todas degradam
-  graciosamente sem a chave.
+  YouTube Data API (busca de vídeo no Watch Together) e FilmesJr (catálogo
+  privado autenticado server-to-server) — todas degradam graciosamente sem
+  configuração.
 
 ## Comandos
 

@@ -12,7 +12,7 @@ import { SCREEN_TUNE_INTERVAL_MS, screenEncodingFor, type ScreenQualityProfile }
 import { SYNC_HEARTBEAT_MS, correctionFor, expectedPosition, extractYouTubeVideoId, formatPosition, normalizeMediaUrl, shouldReloadSyncMedia } from "./playback-sync";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
 import { displayAudioConstraints, ownCallAudioIsolationConfirmed } from "./screen-capture";
-import { MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_MAX_BITRATE_BPS, MIC_PRESENCE_DB, MIC_PRESENCE_HZ, MIC_PRESENCE_Q, MIC_PROXIMITY_CUT_DB, MIC_PROXIMITY_CUT_HZ, MIC_PROXIMITY_CUT_Q, STRONG_GATE_THRESHOLD_DB, usesNativeNoiseSuppression, usesRnnoise, type VoiceSettings } from "./voice-settings";
+import { MIC_CLICK_CUT_DB, MIC_CLICK_CUT_HZ, MIC_CLICK_CUT_Q, MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_MAX_BITRATE_BPS, MIC_PRESENCE_DB, MIC_PRESENCE_HZ, MIC_PRESENCE_Q, MIC_PROXIMITY_CUT_DB, MIC_PROXIMITY_CUT_HZ, MIC_PROXIMITY_CUT_Q, STRONG_GATE_HOLD_MS, STRONG_GATE_THRESHOLD_DB, usesNativeNoiseSuppression, usesRnnoise, type VoiceSettings } from "./voice-settings";
 import type { User, VoiceMember } from "./workspace-client";
 
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
@@ -22,6 +22,8 @@ type ChatMessage = { id: string; channelId?: string; conversationId?: string; us
 type UserSticker = { id: string; userId: string; name: string; url: string; createdAt: string };
 type GifResult = { id: string; url: string; previewUrl: string; description: string };
 type YouTubeVideo = { videoId: string; title: string; channelTitle: string; thumbnailUrl: string };
+type FilmesJrPlayback = { label: string; url: string; backupUrl?: string | null; seasonNumber?: number | null; episodeNumber?: number | null; durationMinutes?: number | null };
+type FilmesJrTitle = { id: string; name: string; year?: number | null; isSeries: boolean; imageUrl?: string | null; description?: string | null; playbacks: FilmesJrPlayback[] };
 type MentionCandidate = { id: string; displayName: string; username: string; avatarUrl?: string | null };
 type ChatMediaTab = "gifs" | "stickers" | "emoji";
 const QUICK_REACTIONS = ["❤️", "😂", "👍"] as const;
@@ -108,6 +110,7 @@ type VoiceSuppressorHandle = {
   destination: MediaStreamAudioDestinationNode;
   highPass: BiquadFilterNode;
   proximityCut: BiquadFilterNode;
+  clickCut: BiquadFilterNode;
   presenceBoost: BiquadFilterNode;
   suppressor?: AudioWorkletNode & { destroy(): void };
   gate?: GainNode;
@@ -327,6 +330,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [youtubeResults, setYoutubeResults] = useState<YouTubeVideo[]>([]);
   const [youtubeSearching, setYoutubeSearching] = useState(false);
   const [youtubeSearchError, setYoutubeSearchError] = useState("");
+  const [filmesJrQuery, setFilmesJrQuery] = useState("");
+  const [filmesJrResults, setFilmesJrResults] = useState<FilmesJrTitle[]>([]);
+  const [filmesJrSelected, setFilmesJrSelected] = useState<FilmesJrTitle | null>(null);
+  const [filmesJrSearching, setFilmesJrSearching] = useState(false);
+  const [filmesJrSearchError, setFilmesJrSearchError] = useState("");
   const [syncReady, setSyncReady] = useState<Record<string, string>>({});
   const [syncPosition, setSyncPosition] = useState(0);
   const [syncDuration, setSyncDuration] = useState(0);
@@ -509,6 +517,27 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }, 400);
     return () => { window.clearTimeout(timeout); controller.abort(); };
   }, [syncModal, youtubeQuery]);
+
+  useEffect(() => {
+    if (!syncModal || (syncSession && !syncSession.conductor)) return;
+    const query = filmesJrQuery.trim();
+    if (query.length < 2) { setFilmesJrResults([]); setFilmesJrSearchError(""); return; }
+    const controller = new AbortController();
+    const timeout = window.setTimeout(async () => {
+      setFilmesJrSearching(true);
+      setFilmesJrSearchError("");
+      setFilmesJrSelected(null);
+      try {
+        const result = await api<{ results: FilmesJrTitle[] }>(`/api/filmesjr/search?q=${encodeURIComponent(query)}`, { signal: controller.signal });
+        setFilmesJrResults(result.results);
+      } catch (caught) {
+        if (!(caught instanceof DOMException && caught.name === "AbortError")) setFilmesJrSearchError(caught instanceof Error ? caught.message : "Não foi possível consultar o catálogo privado.");
+      } finally {
+        if (!controller.signal.aborted) setFilmesJrSearching(false);
+      }
+    }, 350);
+    return () => { window.clearTimeout(timeout); controller.abort(); };
+  }, [filmesJrQuery, syncModal, syncSession]);
 
   useEffect(() => { localStorage.setItem(GIF_FAVORITES_KEY, JSON.stringify(gifFavorites)); }, [gifFavorites]);
 
@@ -1393,6 +1422,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     let source: MediaStreamAudioSourceNode | null = null;
     let highPass: BiquadFilterNode | null = null;
     let proximityCut: BiquadFilterNode | null = null;
+    let clickCut: BiquadFilterNode | null = null;
     let presenceBoost: BiquadFilterNode | null = null;
     let suppressor: (AudioWorkletNode & { destroy(): void }) | null = null;
     let compressor: DynamicsCompressorNode | null = null;
@@ -1421,6 +1451,17 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       proximityCut.gain.value = MIC_PROXIMITY_CUT_DB;
       proximityCut.channelCount = 1;
       proximityCut.channelCountMode = "explicit";
+
+      // Corte estreito na faixa típica de clique de teclado (~2-6kHz), antes
+      // do realce de presença logo abaixo — sem isso o boost de nitidez
+      // amplifica justo a banda onde o ruído de digitação vive.
+      clickCut = context.createBiquadFilter();
+      clickCut.type = "peaking";
+      clickCut.frequency.value = MIC_CLICK_CUT_HZ;
+      clickCut.Q.value = MIC_CLICK_CUT_Q;
+      clickCut.gain.value = MIC_CLICK_CUT_DB;
+      clickCut.channelCount = 1;
+      clickCut.channelCountMode = "explicit";
 
       presenceBoost = context.createBiquadFilter();
       presenceBoost.type = "peaking";
@@ -1461,7 +1502,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         chainEnd.connect(suppressor);
         chainEnd = suppressor;
       }
-      chainEnd.connect(proximityCut).connect(presenceBoost).connect(compressor);
+      chainEnd.connect(proximityCut).connect(clickCut).connect(presenceBoost).connect(compressor);
 
       if (settings.noiseSuppression === "strong") {
         gate = context.createGain();
@@ -1472,21 +1513,35 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         compressor.connect(gateAnalyser);
         const samples = new Float32Array(gateAnalyser.fftSize);
         const threshold = STRONG_GATE_THRESHOLD_DB[settings.noiseGate];
+        // Hold time: só considera "é fala" (e abre o gate) depois que o nível
+        // fica contínuo acima do threshold por STRONG_GATE_HOLD_MS. Cliques de
+        // teclado são picos de poucos ms — não sustentam esse tempo, então o
+        // gate nunca chega a abrir para eles. Fechar continua imediato assim
+        // que o nível cai abaixo do threshold, sem hold.
+        let aboveSince: number | null = null;
+        let gateOpen = false;
         gateTimer = window.setInterval(() => {
           if (!gate || !gateAnalyser || context.state === "closed") return;
           gateAnalyser.getFloatTimeDomainData(samples);
           const rms = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length);
           const levelDb = 20 * Math.log10(Math.max(rms, 0.00001));
-          const open = levelDb >= threshold;
+          const now = context.currentTime;
+          if (levelDb >= threshold) {
+            if (aboveSince === null) aboveSince = now;
+            if (!gateOpen && now - aboveSince >= STRONG_GATE_HOLD_MS / 1000) gateOpen = true;
+          } else {
+            aboveSince = null;
+            gateOpen = false;
+          }
           // Abertura mais lenta que o fechamento evita o gate soar como um clique
           // abrupto no começo de cada frase.
-          gate.gain.setTargetAtTime(open ? 1 : 0.06, context.currentTime, open ? 0.015 : 0.12);
+          gate.gain.setTargetAtTime(gateOpen ? 1 : 0.06, now, gateOpen ? 0.015 : 0.12);
         }, 40);
       } else compressor.connect(destination);
 
       if (!destination.stream.getAudioTracks()[0]) throw new Error("O processamento de voz não criou saída de áudio.");
       return {
-        rawStream, outputStream: destination.stream, context, source, highPass, proximityCut, presenceBoost, compressor, destination,
+        rawStream, outputStream: destination.stream, context, source, highPass, proximityCut, clickCut, presenceBoost, compressor, destination,
         ...(suppressor ? { suppressor } : {}),
         ...(gate ? { gate } : {}),
         ...(gateAnalyser ? { gateAnalyser } : {}),
@@ -1497,6 +1552,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       source?.disconnect();
       highPass?.disconnect();
       proximityCut?.disconnect();
+      clickCut?.disconnect();
       presenceBoost?.disconnect();
       suppressor?.destroy();
       suppressor?.disconnect();
@@ -1519,6 +1575,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     handle.source.disconnect();
     handle.highPass.disconnect();
     handle.proximityCut.disconnect();
+    handle.clickCut.disconnect();
     handle.presenceBoost.disconnect();
     handle.suppressor?.destroy();
     handle.suppressor?.disconnect();
@@ -1581,14 +1638,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }
   }
 
-  function loadSyncMedia(rawUrl: string) {
+  function loadSyncMedia(rawUrl: string, preferredTitle?: string) {
     const mediaUrl = normalizeMediaUrl(rawUrl);
     if (!mediaUrl) {
       setNotice("Link de mídia inválido. Use um endereço direto http:// ou https://.");
       return null;
     }
     destroyYoutubePlayer();
-    const chosen: SyncMedia = { title: mediaTitle(mediaUrl), url: mediaUrl };
+    const chosen: SyncMedia = { title: preferredTitle?.trim().slice(0, 120) || mediaTitle(mediaUrl), url: mediaUrl };
     syncMediaRef.current = chosen;
     setSyncMedia(chosen);
     setSyncUrl(mediaUrl);
@@ -1606,8 +1663,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     return chosen;
   }
 
-  function startSyncSession(rawUrl: string) {
-    const chosen = loadSyncMedia(rawUrl);
+  function startSyncSession(rawUrl: string, preferredTitle?: string) {
+    const chosen = loadSyncMedia(rawUrl, preferredTitle);
     if (!chosen) return;
     const session: SyncSession = { id: crypto.randomUUID(), conductor: true, mediaUrl: chosen.url, mediaTitle: chosen.title, kind: "video" };
     syncSessionRef.current = session;
@@ -1626,6 +1683,27 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     });
     startSyncHeartbeat();
     setNotice("Player sincronizado aberto. Todos carregarão o mesmo link diretamente.");
+  }
+
+  async function selectFilmesJrTitle(title: FilmesJrTitle) {
+    setFilmesJrSearching(true);
+    setFilmesJrSearchError("");
+    try {
+      const result = await api<{ title: FilmesJrTitle }>(`/api/filmesjr/titles/${encodeURIComponent(title.id)}`);
+      setFilmesJrSelected(result.title);
+    } catch (caught) {
+      if (title.playbacks.length) setFilmesJrSelected(title);
+      else setFilmesJrSearchError(caught instanceof Error ? caught.message : "Não foi possível abrir esse título.");
+    } finally {
+      setFilmesJrSearching(false);
+    }
+  }
+
+  function startFilmesJrPlayback(title: FilmesJrTitle, playback: FilmesJrPlayback, useBackup = false) {
+    const url = useBackup ? playback.backupUrl : playback.url;
+    if (!url) { setNotice("Essa fonte alternativa não está disponível."); return; }
+    const suffix = title.isSeries ? ` — ${playback.label}` : "";
+    startSyncSession(url, `${title.name}${suffix}`);
   }
 
   // Carrega a IFrame Player API oficial do YouTube uma única vez por sessão de
@@ -1695,6 +1773,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setYoutubeQuery("");
     setYoutubeResults([]);
     setYoutubeSearchError("");
+    setFilmesJrQuery("");
+    setFilmesJrResults([]);
+    setFilmesJrSelected(null);
+    setFilmesJrSearchError("");
   }
 
   function stopSyncSession(broadcast = true) {
@@ -2059,11 +2141,19 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const hasAudio = stream.getAudioTracks().length > 0;
       const callAudioIsolationConfirmed = !hasAudio || ownCallAudioIsolationConfirmed(stream.getAudioTracks()[0].getSettings());
       const profileLabel = screenProfileRef.current === "game" ? "perfil Jogo" : "Máxima nitidez";
+      // `displaySurface` indica se a captura foi de guia, janela/aplicativo ou
+      // monitor inteiro. Janela/aplicativo é o modo em que o Chrome mais falha
+      // em trazer áudio de sistema (loopback), sobretudo para jogos — limitação
+      // do navegador/SO, não algo que o Concord consegue contornar via JS.
+      const displaySurface = stream.getVideoTracks()[0]?.getSettings().displaySurface;
+      const noAudioReason = !shareAudio ? "." : displaySurface === "window" || displaySurface === "application"
+        ? " — janelas específicas costumam não trazer som de jogos no seu navegador. Tente transmitir novamente escolhendo \"Tela inteira\"."
+        : " — essa fonte/navegador não forneceu áudio.";
       setNotice(hasAudio
         ? callAudioIsolationConfirmed
           ? `Tela P2P ativa em Full HD/30 fps, ${profileLabel}, com áudio e voz da call isolada.`
           : `Tela P2P ativa em Full HD/30 fps, ${profileLabel}, com áudio. Para garantir que a call não seja enviada, compartilhe somente a guia ou janela do conteúdo.`
-        : `Tela P2P ativa em Full HD/30 fps, ${profileLabel}, sem áudio${shareAudio ? " — essa fonte/navegador não forneceu áudio." : "."}`);
+        : `Tela P2P ativa em Full HD/30 fps, ${profileLabel}, sem áudio${noAudioReason}`);
     } catch (caught) {
       await stopCurrentScreen(true).catch(() => undefined);
       const name = caught instanceof DOMException ? caught.name : "";
@@ -2791,6 +2881,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             <small className="profile-help">{shareProfile === "game" ? "Prioriza quadros estáveis e reduz a resolução antes de congelar quando a rede aperta." : "Mantém 1080p e mais detalhe; exige mais GPU e upload do transmissor."}</small>
             <label className="audio-option"><input type="checkbox" checked={shareAudio} onChange={(event) => setShareAudio(event.target.checked)} /><span><b>Compartilhar áudio da fonte</b><small>Recomendado para vídeos, música e jogos.</small></span></label>
             <small className="profile-help">O Concord solicita ao navegador que remova as vozes da chamada. Para melhor isolamento, escolha somente a guia ou a janela do conteúdo.</small>
+            {shareProfile === "game" && <small className="profile-help">Para jogos, prefira <b>"Tela inteira"</b> no seletor do navegador: janelas específicas costumam não trazer o áudio do jogo. É uma limitação do navegador/sistema operacional, não do Concord — em jogos com áudio exclusivo em tela cheia, mesmo assim pode não haver captura possível.</small>}
           </div>
         </section>
         <section className="share-modal-section share-link-section" aria-labelledby="share-link-title">
@@ -2803,12 +2894,23 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         </section>
         <footer className="share-modal-actions"><button type="button" className="share-cancel" onClick={() => setShareModal(false)}>Cancelar</button><button type="button" className="share-start" onClick={() => void shareScreen()}><FontAwesomeIcon icon={faDisplay} /> Escolher tela, janela ou guia</button></footer>
       </div></section></div>}
-      {syncModal && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, closeSyncModal)}><section className="share-dialog"><div className="window-title"><span>{syncSession && !syncSession.conductor ? "Recarregar player sincronizado" : "Abrir player sincronizado"}</span><button type="button" className="modal-close" onClick={closeSyncModal} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="modal-body">
+      {syncModal && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, closeSyncModal)}><section className="share-dialog sync-player-dialog"><div className="window-title"><span>{syncSession && !syncSession.conductor ? "Recarregar player sincronizado" : "Abrir player sincronizado"}</span><button type="button" className="modal-close" onClick={closeSyncModal} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="modal-body">
         <span className="old-camera">▶</span>
         <h2>{syncSession && !syncSession.conductor ? "Recarregar o mesmo link" : "Assistir pelo mesmo player"}</h2>
         <p>{syncSession && !syncSession.conductor
           ? <>O condutor compartilhou <b>{syncSession.mediaTitle}</b>. {syncSession.kind === "youtube" ? "O Concord reabre o player oficial do YouTube e sincroniza posição, play e pausa." : "O Concord carrega esse endereço diretamente no seu navegador e sincroniza somente posição, play e pausa."}</>
-          : <>Cole um link direto de vídeo (MP4, WebM) ou um link do YouTube. Cada participante carrega a mídia direto da origem — do próprio arquivo ou do player oficial do YouTube; o Concord nunca faz upload, retransmite ou baixa o vídeo.</>}</p>
+          : <>Escolha algo no seu catálogo privado, cole um link direto de vídeo (MP4, WebM) ou use o YouTube. Cada participante carrega a mídia direto da origem; o Concord sincroniza somente posição, play e pausa.</>}</p>
+        {!(syncSession && !syncSession.conductor) && <section className="filmesjr-search app-form" aria-labelledby="filmesjr-title">
+          <header className="catalog-search-heading"><div><b id="filmesjr-title">Catálogo privado</b><small>Acesso feito pelo backend do Concord, sem expor sua conta.</small></div>{filmesJrSelected && <button type="button" onClick={() => setFilmesJrSelected(null)}>Voltar aos resultados</button>}</header>
+          <label className="youtube-search-box" htmlFor="filmesjr-search-input"><FontAwesomeIcon icon={faMagnifyingGlass} /><span className="visually-hidden">Buscar filme ou série no catálogo privado</span><input id="filmesjr-search-input" value={filmesJrQuery} onChange={(event) => setFilmesJrQuery(event.target.value)} placeholder="Buscar filme ou série" autoComplete="off" /></label>
+          {filmesJrSearching && <p className="youtube-search-status">Consultando catálogo…</p>}
+          {filmesJrSearchError && <p className="form-error">{filmesJrSearchError}</p>}
+          {filmesJrSelected ? <article className="catalog-title-details">
+            <div className="catalog-title-summary">{filmesJrSelected.imageUrl && <img src={filmesJrSelected.imageUrl} alt="" loading="lazy" />}<div><h3>{filmesJrSelected.name}</h3><small>{[filmesJrSelected.isSeries ? "Série" : "Filme", filmesJrSelected.year].filter(Boolean).join(" • ")}</small>{filmesJrSelected.description && <p>{filmesJrSelected.description}</p>}</div></div>
+            {filmesJrSelected.playbacks.length > 0 ? <div className="catalog-playbacks">{filmesJrSelected.playbacks.map((playback) => <div key={`${playback.seasonNumber ?? 0}-${playback.episodeNumber ?? 0}-${playback.url}`}><button type="button" onClick={() => startFilmesJrPlayback(filmesJrSelected, playback)}><FontAwesomeIcon icon={faPlay} /><span>{playback.label}</span>{playback.durationMinutes && <small>{playback.durationMinutes} min</small>}</button>{playback.backupUrl && <button type="button" className="catalog-backup" onClick={() => startFilmesJrPlayback(filmesJrSelected, playback, true)}>Fonte alternativa</button>}</div>)}</div> : <p className="youtube-search-status">Esse título não trouxe uma URL de reprodução compatível.</p>}
+          </article> : filmesJrResults.length > 0 && <div className="catalog-search-results">{filmesJrResults.map((title) => <button type="button" key={title.id} className="catalog-search-tile" onClick={() => void selectFilmesJrTitle(title)}>{title.imageUrl ? <img src={title.imageUrl} alt="" loading="lazy" /> : <span className="catalog-image-placeholder"><FontAwesomeIcon icon={faPlay} /></span>}<span><b>{title.name}</b><small>{[title.isSeries ? "Série" : "Filme", title.year].filter(Boolean).join(" • ")}</small></span></button>)}</div>}
+        </section>}
+        {!(syncSession && !syncSession.conductor) && <div className="sync-source-divider"><span>ou</span></div>}
         {!(syncSession && !syncSession.conductor) && <div className="youtube-search app-form">
           <label className="youtube-search-box" htmlFor="youtube-search-input"><FontAwesomeIcon icon={faMagnifyingGlass} /><span className="visually-hidden">Buscar vídeo no YouTube</span><input id="youtube-search-input" value={youtubeQuery} onChange={(event) => setYoutubeQuery(event.target.value)} placeholder="Ou busque um vídeo do YouTube" autoComplete="off" /></label>
           {youtubeSearching && <p className="youtube-search-status">Buscando…</p>}
@@ -2829,7 +2931,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           </label>
           <button className="account-primary">{syncSession && !syncSession.conductor ? "Recarregar player" : "Iniciar sessão"}</button>
         </form>
-        <small>YouTube usa o player oficial embutido (com os anúncios normais dele). Para outros serviços de streaming como Paramount+, que não têm player embutido nem vídeo direto, use “Transmitir tela”. URLs com token serão compartilhadas com os participantes da sala.</small>
+        <small>As credenciais do catálogo ficam apenas no backend. A URL escolhida precisa ser compartilhada com os participantes para que cada navegador reproduza a mídia. YouTube usa o player oficial embutido. Para serviços com DRM, use “Transmitir tela”.</small>
       </div></section></div>}
       {notice && <div className="retro-toast">{notice}</div>}
     </main>

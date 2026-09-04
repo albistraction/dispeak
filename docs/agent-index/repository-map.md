@@ -47,6 +47,7 @@ finneCall/
 │   ├── MediaProxyService.cs           # proxy de download de mídia com defesa SSRF
 │   ├── GiphyGifService.cs             # busca de GIFs (Giphy)
 │   ├── YouTubeSearchService.cs        # busca de vídeos (YouTube Data API)
+│   ├── FilmesJrCatalogService.cs       # login Bearer + catálogo privado normalizado
 │   ├── EmailSender.cs                 # e-mail de aprovação via Resend
 │   ├── PasswordHasher.cs              # PBKDF2-SHA256
 │   ├── Models.cs                      # DTOs (record) de request/response

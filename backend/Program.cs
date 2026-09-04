@@ -22,6 +22,8 @@ builder.Services.AddHttpClient<YouTubeSearchService>(client =>
     client.BaseAddress = new Uri("https://www.googleapis.com/youtube/v3/");
     client.Timeout = TimeSpan.FromSeconds(8);
 });
+builder.Services.AddHttpClient<FilmesJrCatalogService>(client => client.Timeout = TimeSpan.FromSeconds(12))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
 builder.Services.AddHttpClient<CloudflareTurnService>(client =>
 {
     client.BaseAddress = new Uri("https://rtc.live.cloudflare.com/");
@@ -111,6 +113,25 @@ app.MapGet("/api/youtube/search", async (string? q, AppDatabase db, YouTubeSearc
     if (query.Length is < 2 or > 100) return Results.BadRequest(new { message = "Digite entre 2 e 100 caracteres para buscar vídeos." });
     var result = await youtube.SearchAsync(query, ct);
     return result is null ? Results.Json(new { message = "O YouTube não respondeu à busca." }, statusCode: StatusCodes.Status502BadGateway) : Results.Ok(result);
+}).RequireRateLimiting("media-search");
+
+app.MapGet("/api/filmesjr/search", async (string? q, AppDatabase db, FilmesJrCatalogService filmes, HttpContext context, CancellationToken ct) =>
+{
+    if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();
+    if (!filmes.IsConfigured) return Results.Json(new { message = "Catálogo privado ainda não configurado no backend." }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    var query = (q ?? "").Trim();
+    if (query.Length is < 2 or > 100) return Results.BadRequest(new { message = "Digite entre 2 e 100 caracteres para buscar no catálogo." });
+    var result = await filmes.SearchAsync(query, ct);
+    return result is null ? Results.Json(new { message = "O catálogo privado não respondeu à busca." }, statusCode: StatusCodes.Status502BadGateway) : Results.Ok(result);
+}).RequireRateLimiting("media-search");
+
+app.MapGet("/api/filmesjr/titles/{id}", async (string id, AppDatabase db, FilmesJrCatalogService filmes, HttpContext context, CancellationToken ct) =>
+{
+    if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();
+    if (!filmes.IsConfigured) return Results.Json(new { message = "Catálogo privado ainda não configurado no backend." }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    if (string.IsNullOrWhiteSpace(id) || id.Length > 160) return Results.BadRequest(new { message = "Identificador de título inválido." });
+    var title = await filmes.GetTitleAsync(id.Trim(), ct);
+    return title is null ? Results.NotFound(new { message = "Título indisponível no catálogo privado." }) : Results.Ok(new { title });
 }).RequireRateLimiting("media-search");
 
 app.MapPost("/api/media/upload", async (IFormFile file, AppDatabase db, CloudflareR2Service storage, HttpContext context, CancellationToken ct) =>
