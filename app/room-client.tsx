@@ -1152,10 +1152,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     cameraMeshSendersRef.current.delete(sessionId);
     for (const key of mediaAnnouncementsRef.current.keys()) if (key.startsWith(`${sessionId}:`)) mediaAnnouncementsRef.current.delete(key);
     const removedSelection = selectedViewRef.current.startsWith(`${sessionId}:`);
+    // Um par que cai (ou fecha a aba) nunca manda media_state:false — sem isso
+    // a faixa remota some da malha mas fica sem stop() explícito, e a matriz
+    // pode reter o último quadro enquanto o navegador não libera a track.
+    for (const item of remoteBroadcastsRef.current) if (item.sessionId === sessionId) discardRemoteBroadcastResources(item);
     const remainingBroadcasts = remoteBroadcastsRef.current.filter((item) => item.sessionId !== sessionId);
-    remoteBroadcastsRef.current = remainingBroadcasts;
-    setRemoteBroadcasts(remainingBroadcasts);
-    setReceivingScreen(remainingBroadcasts.some((item) => item.kind === "screen"));
+    commitRemoteBroadcasts(remainingBroadcasts);
     pendingIceRef.current.delete(sessionId);
     setSyncReady((current) => { if (!(sessionId in current)) return current; const next = { ...current }; delete next[sessionId]; return next; });
     if (removedSelection) selectFallbackSource(selectedViewRef.current, remainingBroadcasts);
