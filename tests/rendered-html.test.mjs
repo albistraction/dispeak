@@ -344,7 +344,7 @@ test("limita o upload da malha e otimiza a tela para vídeo", async () => {
 
   // os dois perfis aparecem na interface e a escolha persiste neste navegador
   assert.match(room, /Máxima nitidez — até 8 Mbps/);
-  assert.match(room, /Jogo — fluidez até 4,5 Mbps/);
+  assert.match(room, /Jogo do Windows — tela inteira, até 4,5 Mbps/);
   assert.match(room, /concord-screen-profile/);
 
   // adaptação por par usando a perda relatada pelo receptor
@@ -665,15 +665,18 @@ test("orienta sobre áudio de jogos ao transmitir tela", async () => {
 
   // perfil Jogo inverte a orientação padrão: tela inteira é mais confiável
   // que guia/janela específica para trazer o áudio de jogos
-  assert.match(room, /shareProfile === "game" && <small className="profile-help">Para jogos, prefira <b>"Tela inteira"<\/b>/);
-  assert.match(room, /limitação do navegador\/sistema operacional, não do Concord/);
+  assert.match(room, /shareProfile === "game" \? \{ displaySurface: "monitor" \} : \{\}/);
+  assert.match(room, /shareProfile === "game" && <small className="profile-help game-capture-note"><b>Jogo fora do navegador:<\/b>/);
+  assert.match(room, /Tela inteira<\/b> e ative <b>Compartilhar áudio do sistema/);
 
   // o aviso de falta de áudio fica específico quando a captura foi por
   // janela\/aplicativo, que é onde o Chrome mais falha em trazer o loopback
   const shareScreenSource = room.slice(room.indexOf("async function shareScreen"), room.indexOf("async function stopSharing"));
   assert.match(shareScreenSource, /getVideoTracks\(\)\[0\]\?\.getSettings\(\)\.displaySurface/);
   assert.match(shareScreenSource, /displaySurface === "window" \|\| displaySurface === "application"/);
-  assert.match(shareScreenSource, /janelas específicas costumam não trazer som de jogos/);
+  assert.match(shareScreenSource, /if \(shareAudio && !capturedAudio\)/);
+  assert.match(shareScreenSource, /stream\.getTracks\(\)\.forEach\(\(track\) => track\.stop\(\)\)/);
+  assert.match(shareScreenSource, /A janela do jogo não forneceu áudio/);
 });
 
 test("mantém o compositor visível, organiza mídia no dock e oferece tema e datas", async () => {

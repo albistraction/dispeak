@@ -1620,6 +1620,8 @@ button:active:not(:disabled) { transform: translateY(1px); }
   border-radius: 0;
   background: rgba(255,253,248,.58);
 }
+.share-modal-body .share-options .game-capture-note { border-left-color: #768c79; background: #e0e8df; color: #3f5544; }
+.share-audio-warning { grid-column: 1/-1; margin: 0; padding: 11px 12px; border: 1px solid #a96055; border-radius: 5px; background: #f0d9d4; color: #713b34; font-size: 10px; font-weight: 650; line-height: 1.5; }
 .share-modal-body .share-options .audio-option {
   min-height: 52px;
   padding: 10px 11px;
@@ -1694,6 +1696,8 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .community-shell[data-theme="dark"] .share-modal-body .audio-option small { color: #aaa79e; }
 .community-shell[data-theme="dark"] .share-modal-section { border-color: #4b4d45; background: #30312c; }
 .community-shell[data-theme="dark"] .share-modal-body .share-options .profile-help { border-color: #5b5e55; background: #242520; color: #aaa79e; }
+.community-shell[data-theme="dark"] .share-modal-body .share-options .game-capture-note { border-left-color: #79927e; background: #28322a; color: #c5d6c8; }
+.community-shell[data-theme="dark"] .share-audio-warning { border-color: #8d554c; background: #432b27; color: #f0c3bc; }
 .community-shell[data-theme="dark"] .share-modal-body .share-options .audio-option { border-color: #55574f; background: #20211e; }
 .community-shell[data-theme="dark"] .share-last-url { border-color: #55574f !important; background: #20211e !important; color: #ddd9d0 !important; }
 .community-shell[data-theme="dark"] .share-last-url small { color: #98978f; }

@@ -307,6 +307,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [shareAudio, setShareAudio] = useState(true);
   const [shareProfile, setShareProfile] = useState<ScreenQualityProfile>("clarity");
   const [shareModal, setShareModal] = useState(false);
+  const [shareCaptureError, setShareCaptureError] = useState("");
   const [screenSharing, setScreenSharing] = useState(false);
   const [cameraSharing, setCameraSharing] = useState(false);
   const [cameraStarting, setCameraStarting] = useState(false);
@@ -796,7 +797,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setMuted: setMicrophoneMuted,
     setOutputMuted: setPlaybackOutputMuted,
     updatePresence: (level, muted, outputMuted) => { sendSignal({ type: "presence_update", level, muted, outputMuted }); },
-    toggleScreenShare: () => { if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de transmitir."); return; } if (screenSharingRef.current) void stopSharing(); else setShareModal(true); },
+    toggleScreenShare: () => { if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de transmitir."); return; } if (screenSharingRef.current) void stopSharing(); else { setShareCaptureError(""); setShareModal(true); } },
     toggleCamera: () => { if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de ligar a webcam."); return; } if (!cameraStarting) void toggleCamera(); },
     toggleSyncSession: () => { if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de abrir um filme."); return; } if (syncSessionRef.current) stopSyncSession(); else setSyncModal(true); },
     leaveVoice,
@@ -2189,6 +2190,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   async function shareScreen() {
     primeUiSounds();
+    setShareCaptureError("");
     if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de transmitir."); return; }
     if (signalSocketRef.current?.readyState !== WebSocket.OPEN) {
       setShareModal(false);
@@ -2203,7 +2205,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         suppressLocalAudioPlayback?: boolean;
       };
       const options: ConcordDisplayMediaOptions = {
-        video: { width: { ideal: 1920, max: 1920 }, height: { ideal: 1080, max: 1080 }, frameRate: { ideal: 30, max: 30 } },
+        video: {
+          width: { ideal: 1920, max: 1920 },
+          height: { ideal: 1080, max: 1080 },
+          frameRate: { ideal: 30, max: 30 },
+          ...(shareProfile === "game" ? { displaySurface: "monitor" } : {}),
+        },
         // `restrictOwnAudio` pede ao navegador que retire da captura tudo que
         // nasce nesta aba (vozes da call e sons do Concord), preservando o som
         // da guia, janela ou jogo escolhido.
@@ -2229,6 +2236,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       else if (name === "InvalidStateError") setNotice("Mantenha esta página em foco e clique novamente em Transmitir tela.");
       else if (name === "NotFoundError") setNotice("O navegador não encontrou tela ou janela disponível para compartilhar.");
       else setNotice(`Não foi possível capturar a tela${name ? ` (${name})` : ""}. Tente sem áudio ou em outro navegador.`);
+      return;
+    }
+
+    const displaySurface = stream.getVideoTracks()[0]?.getSettings().displaySurface;
+    const capturedAudio = stream.getAudioTracks().length > 0;
+    if (shareAudio && !capturedAudio) {
+      stream.getTracks().forEach((track) => track.stop());
+      const guidance = displaySurface === "window" || displaySurface === "application"
+        ? "A janela do jogo não forneceu áudio. Escolha Tela inteira e marque Compartilhar áudio do sistema no seletor."
+        : "O navegador não forneceu áudio do sistema. Marque Compartilhar áudio do sistema no seletor ou desative a opção de áudio para transmitir sem som.";
+      setShareCaptureError(guidance);
+      setNotice(guidance);
       return;
     }
 
@@ -2264,7 +2283,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // monitor inteiro. Janela/aplicativo é o modo em que o Chrome mais falha
       // em trazer áudio de sistema (loopback), sobretudo para jogos — limitação
       // do navegador/SO, não algo que o Concord consegue contornar via JS.
-      const displaySurface = stream.getVideoTracks()[0]?.getSettings().displaySurface;
       const noAudioReason = !shareAudio ? "." : displaySurface === "window" || displaySurface === "application"
         ? " — janelas específicas costumam não trazer som de jogos no seu navegador. Tente transmitir novamente escolhendo \"Tela inteira\"."
         : " — essa fonte/navegador não forneceu áudio.";
@@ -3026,17 +3044,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       </section>
 
       {vote && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => setVote(null))}><section><div className="window-title"><span>Votação para pausar</span><button type="button" className="modal-close" onClick={() => setVote(null)} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="modal-body"><span className="pause-symbol">Ⅱ</span><h2>Pausar a transmissão?</h2><p>A maioria dos participantes da chamada precisa aprovar.</p><div className="vote-meter"><span style={{ width: `${Math.min(100, vote.yes / Math.max(1, vote.total) * 100)}%` }} /></div><small>Sim: {vote.yes} &nbsp;|&nbsp; Não: {vote.no} &nbsp;|&nbsp; Participantes: {vote.total}</small><div><button onClick={() => castVote("yes")} disabled={Boolean(vote.choice)}>Sim, pausar</button><button onClick={() => castVote("no")} disabled={Boolean(vote.choice)}>Não</button></div></div></section></div>}
-      {shareModal && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => setShareModal(false))}><section className="share-dialog screen-share-dialog"><div className="window-title"><span>Transmitir para {channel.name}</span><button type="button" className="modal-close" onClick={() => setShareModal(false)} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="modal-body share-modal-body">
+      {shareModal && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => { setShareCaptureError(""); setShareModal(false); })}><section className="share-dialog screen-share-dialog"><div className="window-title"><span>Transmitir para {channel.name}</span><button type="button" className="modal-close" onClick={() => { setShareCaptureError(""); setShareModal(false); }} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="modal-body share-modal-body">
         <header className="share-modal-intro"><span className="share-modal-icon"><FontAwesomeIcon icon={faDisplay} /></span><div><h2>Escolha o que transmitir</h2><p>Compartilhe uma tela, janela ou guia com as pessoas desta sala.</p></div></header>
         <section className="share-modal-section" aria-labelledby="share-quality-title">
           <div className="share-modal-section-title"><div><b id="share-quality-title">Qualidade e áudio</b><small>Ajuste o perfil antes de abrir o seletor do navegador.</small></div></div>
           <div className="share-options">
-            <label><span>Perfil de transmissão</span><select value={shareProfile} onChange={(event) => changeShareProfile(event.target.value as ScreenQualityProfile)}><option value="clarity">Máxima nitidez — até 8 Mbps</option><option value="game">Jogo — fluidez até 4,5 Mbps</option></select></label>
+            <label><span>Perfil de transmissão</span><select value={shareProfile} onChange={(event) => { setShareCaptureError(""); changeShareProfile(event.target.value as ScreenQualityProfile); }}><option value="clarity">Máxima nitidez — até 8 Mbps</option><option value="game">Jogo do Windows — tela inteira, até 4,5 Mbps</option></select></label>
             <label><span>Formato</span><select defaultValue="1080-30"><option value="1080-30">Full HD — 30 fps</option></select></label>
             <small className="profile-help">{shareProfile === "game" ? "Prioriza quadros estáveis e reduz a resolução antes de congelar quando a rede aperta." : "Mantém 1080p e mais detalhe; exige mais GPU e upload do transmissor."}</small>
-            <label className="audio-option"><input type="checkbox" checked={shareAudio} onChange={(event) => setShareAudio(event.target.checked)} /><span><b>Compartilhar áudio da fonte</b><small>Recomendado para vídeos, música e jogos.</small></span></label>
-            <small className="profile-help">O Concord solicita ao navegador que remova as vozes da chamada. Para melhor isolamento, escolha somente a guia ou a janela do conteúdo.</small>
-            {shareProfile === "game" && <small className="profile-help">Para jogos, prefira <b>"Tela inteira"</b> no seletor do navegador: janelas específicas costumam não trazer o áudio do jogo. É uma limitação do navegador/sistema operacional, não do Concord — em jogos com áudio exclusivo em tela cheia, mesmo assim pode não haver captura possível.</small>}
+            <label className="audio-option"><input type="checkbox" checked={shareAudio} onChange={(event) => { setShareCaptureError(""); setShareAudio(event.target.checked); }} /><span><b>Compartilhar áudio da fonte</b><small>Para jogos desktop, exige Tela inteira + áudio do sistema.</small></span></label>
+            <small className="profile-help">O Concord solicita ao navegador que retire as vozes desta chamada. O isolamento depende do suporte do navegador.</small>
+            {shareProfile === "game" && <small className="profile-help game-capture-note"><b>Jogo fora do navegador:</b> na próxima tela escolha <b>Tela inteira</b> e ative <b>Compartilhar áudio do sistema</b>. Capturar somente a janela do jogo normalmente entrega vídeo sem som.</small>}
+            {shareCaptureError && <p className="share-audio-warning" role="alert">{shareCaptureError}</p>}
           </div>
         </section>
         <section className="share-modal-section share-link-section" aria-labelledby="share-link-title">
@@ -3047,7 +3066,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           </form>
           {lastUrl && <button type="button" className="share-last-url" onClick={() => void openAndShare(lastUrl)}><span>Abrir novamente</span><small>{lastUrl.replace(/^https?:\/\//, "").slice(0, 58)}</small></button>}
         </section>
-        <footer className="share-modal-actions"><button type="button" className="share-cancel" onClick={() => setShareModal(false)}>Cancelar</button><button type="button" className="share-start" onClick={() => void shareScreen()}><FontAwesomeIcon icon={faDisplay} /> Escolher tela, janela ou guia</button></footer>
+        <footer className="share-modal-actions"><button type="button" className="share-cancel" onClick={() => { setShareCaptureError(""); setShareModal(false); }}>Cancelar</button><button type="button" className="share-start" onClick={() => void shareScreen()}><FontAwesomeIcon icon={faDisplay} /> {shareProfile === "game" ? "Escolher tela inteira" : "Escolher tela, janela ou guia"}</button></footer>
       </div></section></div>}
       {syncModal && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, closeSyncModal)}>
         <section className={`share-dialog sync-player-dialog${filmesJrSelected ? " catalog-detail-open" : ""}`}>
