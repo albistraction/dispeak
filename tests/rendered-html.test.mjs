@@ -771,6 +771,24 @@ test("força o contraste do campo de busca de emoji direto no elemento e lista m
   assert.match(workspace, /className="retro-modal social-modal" role="dialog" aria-modal="true" onPointerDown=\{\(event\) => dismissOnBackdrop\(event, closeMembersModal\)\}/);
 });
 
+test("moderniza upload de avatar/banner e troca ações do servidor por ícones sem o atalho redundante de Perfil", async () => {
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+
+  assert.match(workspace, /className="avatar-upload-trigger"/);
+  assert.match(workspace, /className="avatar-upload-overlay" aria-hidden="true"/);
+  assert.match(workspace, /className="banner-upload-trigger"/);
+  assert.doesNotMatch(workspace, /className="profile-asset-actions"/);
+  assert.match(css, /\.avatar-upload-trigger:hover \.avatar-upload-overlay, \.avatar-upload-trigger:focus-within \.avatar-upload-overlay \{ opacity: 1; \}/);
+
+  assert.match(workspace, /<button type="button" className="icon-action" onClick=\{\(\) => setDialog\("server"\)\} aria-label="Criar servidor" title="Criar servidor">/);
+  assert.match(workspace, /<button type="button" className="icon-action" onClick=\{\(\) => void openMembers\(\)\} aria-label="Ver membros" title="Ver membros">/);
+  assert.doesNotMatch(workspace, />Perfil<\/button>/);
+  assert.match(css, /\.server-switcher-actions \.icon-action \{/);
+
+  assert.match(workspace, /server\?\.ownerId === user\.id \? openServerSettings : undefined/);
+});
+
 test("mostra ações no hover e persiste edição e resposta", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const models = await readFile(new URL("backend/Models.cs", root), "utf8");
