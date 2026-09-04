@@ -22,6 +22,12 @@ para assistir junto, com voz e chat).
 O arquivo `CLAUDE.md` na raiz é o ponto de entrada carregado automaticamente e
 aponta para estes documentos.
 
+Para navegação pesquisável por qualquer agente (endpoints, tabelas, símbolos,
+fluxos, riscos de cada área), veja o índice em
+[`docs/agent-index/README.md`](../docs/agent-index/README.md) e o `AGENTS.md`
+na raiz — complementam, e em pontos onde divergem, corrigem, os três
+documentos acima.
+
 ## Agente ativo
 
 | Agente | Arquivo | Função |

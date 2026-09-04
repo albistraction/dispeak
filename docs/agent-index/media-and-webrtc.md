@@ -1,0 +1,213 @@
+# Mídia e WebRTC — voz, tela, webcam, sincronia de player
+
+`[MODULE:VOICE]` `[MODULE:SCREEN_SHARE]` `[MODULE:MEDIA]` `[MODULE:PLAYBACK_SYNC]`
+
+## Responsabilidade
+
+Tudo relacionado a captura, processamento e transporte de mídia em tempo
+real. **Regra central do projeto**: o backend nunca vê bytes de áudio/vídeo
+de chamada — só sinaliza (ver [realtime.md](realtime.md)) e emite
+credenciais TURN efêmeras. Concentrado quase inteiro em
+[`app/room-client.tsx`](../../app/room-client.tsx), com apoio de
+`voice-settings.ts`, `screen-capture.ts`, `screen-quality.ts` e
+`playback-sync.ts`.
+
+## Topologia: mesh P2P (não SFU)
+
+Cada participante envia mídia diretamente a todos os demais
+(`RTCPeerConnection` por par). Funciona bem para grupos pequenos; upload
+cresce linearmente com participantes. Há um plano parado/futuro de SFU em
+`.claude/plans/transmissao-unica-sfu.md` — **não implementado ainda**, não
+confundir com o comportamento atual.
+
+## Captura de microfone
+
+Pipeline em `enableMic`/`microphoneConstraints`/`createVoiceSuppressor`
+(`app/room-client.tsx`):
+
+1. `getUserMedia` com `echoCancellation`/`noiseSuppression`(nativo)/
+   `autoGainControl` configuráveis por `[SYMBOL:VoiceSettings]`
+   (`app/voice-settings.ts`), `channelCount:1`, `sampleRate:{ideal:48000}`.
+2. Cadeia Web Audio, roda para **todos** os perfis de supressão:
+   `source → highPass (MIC_HIGHPASS_HZ/Q) → [RNNoise worklet, só se
+   usesRnnoise(profile)] → proximityCut → presenceBoost → compressor →
+   destination`. No perfil `"strong"` insere um gate (analyser + GainNode)
+   entre `compressor` e `destination`.
+3. `[SYMBOL:tuneMicEncoding]` fixa `maxBitrate = MIC_MAX_BITRATE_BPS`
+   (64000) no `RTCRtpSender` via `setParameters` — chamado ao criar cada
+   par novo e após cada `replaceTrack`.
+4. Fallback: se a cadeia Web Audio falhar (ex.: `AudioWorklet`
+   indisponível), volta para o stream nativo puro do navegador
+   (`voiceSuppressionMode="browser"`).
+
+Estados de `[SYMBOL:voiceSuppressionMode]`: `off | loading | rnnoise |
+strong | shaped | browser`. Todas as constantes de tuning (frequências, dB,
+bitrate) vivem em [`app/voice-settings.ts`](../../app/voice-settings.ts),
+testadas em `tests/voice-settings.test.mjs`.
+
+## Webcam
+
+Fluxo simples e isolado: `toggleCamera`/`stopCamera`. `getUserMedia({video:
+true, audio:false})` → `applyConstraints` para 1280×720/30fps →
+`contentHint="motion"`. Sem nenhum processamento de imagem. Adiciona a
+track a cada peer existente (`cameraMeshSendersRef`) e renegocia.
+
+## Compartilhamento de tela
+
+`shareScreen()`: exige estar na sala de voz **e** WebSocket aberto.
+`getDisplayMedia` com opções extra não padronizadas
+(`monitorTypeSurfaces`, `preferCurrentTab`, `selfBrowserSurface`,
+`surfaceSwitching`, `systemAudio`, `windowAudio` — tipo local
+`ConcordDisplayMediaOptions`). Áudio da aba usa
+`displayAudioConstraints()`/`restrictOwnAudio` de
+[`app/screen-capture.ts`](../../app/screen-capture.ts) para tentar isolar a
+própria chamada de voz do áudio compartilhado.
+
+`applyScreenContentHints`: vídeo com `contentHint` `"motion"` (perfil jogo)
+ou `"detail"` (perfil nitidez); áudio sempre `"music"`.
+
+### Orçamento de upload (controle de qualidade da malha)
+
+De [`app/screen-quality.ts`](../../app/screen-quality.ts): perfil `clarity`
+(32 Mbps totais, piso 3 Mbps, teto 8 Mbps por fluxo) e `game` (16 Mbps
+totais, piso 1.5, teto 4.5). `screenEncodingFor(peerCount, fractionLost,
+profile)` divide o orçamento pelo número de pares e **penaliza só quem está
+perdendo pacote** (lido de `remote-inbound-rtp` a cada ciclo). Aplicado via
+`applyScreenEncoding`/`tuneScreenSenders`, com `priority`/
+`networkPriority:"high"` e fallback se o navegador rejeitar esses campos.
+`degradationPreference:"maintain-framerate"` — sob pressão, cai resolução
+em vez de travar o movimento.
+
+## Áudio da transmissão
+
+Sempre `contentHint="music"` (não passa pelos filtros de voz — regra
+verificada por teste em `tests/rendered-html.test.mjs`: "o áudio da tela
+não pode passar pelos filtros de voz").
+
+## Criação de peers e signaling
+
+Ver [realtime.md](realtime.md) para o protocolo completo do WebSocket de
+sinalização. Resumo do lado WebRTC:
+
+- `[SYMBOL:createVoiceMeshPeer]` cria `RTCPeerConnection`, adiciona a track
+  de microfone (com `tuneMicEncoding`), replica tracks de tela/câmera já
+  ativas para o par novo, e liga `onicecandidate`/`ondatachannel`/`ontrack`/
+  `onconnectionstatechange`/`oniceconnectionstatechange`.
+- `[SYMBOL:offerToPeer]` cria o par, garante o datachannel de controle
+  (`"concord-control"`, `ordered:true`) e manda a oferta.
+- `[SYMBOL:renegotiatePeer]` só ocorre se `signalingState==="stable"` —
+  chamada ao iniciar/parar tela e webcam, e quando um par novo abre canal
+  durante transmissão ativa.
+- `[SYMBOL:removeVoicePeer]` fecha datachannel+peer e limpa todos os `Map`/
+  `Set` associados àquele `sessionId` (áudio, tracks remotas, timers
+  pendentes, senders, anúncios de mídia).
+
+## STUN e TURN
+
+STUN público fixo: Cloudflare primeiro, um STUN do Google como fallback.
+TURN é **temporário e opcional**: `POST /api/calls/{roomId}/signal-ticket`
+e `GET /api/calls/{roomId}/ice-servers` devolvem credenciais efêmeras
+geradas por `[SYMBOL:CloudflareTurnService]` (backend) — renovadas antes de
+expirar via `scheduleTurnRefresh` (mínimo 60s, ou `expiresAt - agora -
+5min`). `installIceConfiguration`/`safeTurnServers` no cliente filtram para
+aceitar só URLs `turn(s):turn.cloudflare.com:...` (defesa contra resposta
+adulterada). Sem `CLOUDFLARE_TURN_KEY_ID`/`CLOUDFLARE_TURN_API_TOKEN`, o
+sistema volta a STUN/P2P puro — WebRTC tenta no máximo duas rotas TURN
+(UDP e TLS/TCP) quando configurado.
+
+## Renegociação
+
+Ver `renegotiatePeer` acima. Disparada por: início/fim de compartilhamento
+de tela, início/fim de webcam, entrada de par novo durante transmissão
+ativa (detectado tanto em `createVoiceMeshPeer` quanto em
+`onconnectionstatechange`).
+
+## Entrada e saída de participantes
+
+Entrada: `[EVENT:peer_joined]` (WS) → `offerToPeer` → oferta/resposta/ICE
+via sinalização → `ontrack` popula `remoteBroadcastsRef`. Saída:
+`[EVENT:peer_left]` (WS) ou `oniceconnectionstatechange` →
+`removeVoicePeer` → limpeza completa.
+
+## Limpeza de streams e tracks
+
+`stopCurrentScreen`/`stopSharing`: remove a track de cada peer
+(`RTCRtpSender.replaceTrack(null)`/`removeTrack`), para o ciclo de tuning
+de bitrate, para as tracks locais (`MediaStreamTrack.stop()`), avisa via
+`media_state`/`screen_state` (datachannel), renegocia. `disposeVoiceSuppressor`
+desconecta todos os nós Web Audio, para o timer do gate, para as tracks de
+saída e da fonte, fecha o `AudioContext`.
+
+## Sincronização de player (`[MODULE:PLAYBACK_SYNC]`)
+
+**Nenhum vídeo trafega pela malha** — cada participante abre a própria
+cópia (URL direta) ou o player oficial do YouTube; só a posição de
+reprodução circula pelo datachannel que já existe. Dois `kind` no mesmo
+protocolo:
+
+- `"video"` — elemento `<video>` com `src` direto
+  (`loadSyncMedia`/`startSyncSession`).
+- `"youtube"` — IFrame Player API oficial, script carregado uma vez por
+  sessão de navegador (`ensureYouTubeApi`), instanciado dentro de um
+  `<div ref={youtubeContainerRef}>`.
+
+Condutor (`session.conductor===true`, quem inicia) emite `[EVENT:sync_state]`
+a cada `SYNC_HEARTBEAT_MS` (2000ms, `startSyncHeartbeat`) e imediatamente em
+play/pause/seek. Seguidor corrige deriva: vídeo direto via evento
+`timeupdate` (~4×/s), YouTube via `setInterval` de 500ms
+(`correctYoutubeDrift`, porque iframe não emite `timeupdate`). Matemática de
+correção pura em [`app/playback-sync.ts`](../../app/playback-sync.ts),
+testada em `tests/playback-sync.test.mjs`:
+
+| Diferença | Ação |
+|---|---|
+| ≤ 0,3s (`SYNC_SOFT_DRIFT_SECONDS`) | nada — zona morta, evita oscilação |
+| 0,3s a 2s | ajusta `playbackRate`, máximo ±10% (`SYNC_MAX_RATE_ADJUST`) |
+| > 2s (`SYNC_HARD_DRIFT_SECONDS`) | seek direto, nunca negativo |
+
+## Controles locais vs. controles sincronizados
+
+| Controle | Local (por participante) | Sincronizado |
+|---|---|---|
+| volume de reprodução, PiP | ✅ local | — |
+| play/pause/seek do vídeo direto | — | ✅ só o condutor emite, seguidores recebem |
+| barra do player do YouTube | condutor tem `controls:1` (barra real do YouTube) | seguidor tem `controls:0`, nunca vira fonte |
+| mudo/volume do próprio microfone | ✅ local | — |
+| votação de pausa (transmissão de tela) | — | ✅ maioria simples via `vote_request`/`vote`/`vote_result` |
+| qualidade/perfil de tela compartilhada | ✅ local (quem compartilha escolhe) | orçamento de bitrate se adapta automaticamente por par |
+
+## Dependências externas
+
+`@sapphi-red/web-noise-suppressor` (RNNoise WASM, import dinâmico). Nenhuma
+outra lib de mídia de terceiro.
+
+## Variáveis de ambiente
+
+`[ENV:CLOUDFLARE_TURN_KEY_ID]`, `[ENV:CLOUDFLARE_TURN_API_TOKEN]`,
+`[ENV:CLOUDFLARE_TURN_TTL_SECONDS]` (backend, TURN). Nenhuma env var do lado
+do cliente controla mídia diretamente.
+
+## Testes
+
+`tests/screen-quality.test.mjs` (o mais exaustivo do repo — 13 casos:
+divisão de orçamento, monotonicidade, perda de pacote, perfis), `tests/
+screen-capture.test.mjs`, `tests/voice-settings.test.mjs`, `tests/
+playback-sync.test.mjs`, `tests/backend/CloudflareTurnServiceTests.cs`.
+`tests/rendered-html.test.mjs` trava por regex dezenas de invariantes desse
+código (ex.: highpass rodando para todos os perfis, TURN nunca vazando
+segredo). Ver [testing.md](testing.md).
+
+## Riscos e efeitos colaterais
+
+- Toda a cadeia Web Audio do microfone roda atrás de `try/catch` com
+  fallback silencioso — um erro de tuning não quebra a chamada, só degrada
+  a voz sem aviso visível; testar de ouvido é necessário além dos testes
+  automatizados.
+- Renegociação/senders de tela são sensíveis a ordem — remover/adicionar
+  tracks fora da sequência esperada gera oferta/resposta inconsistente.
+- Trocar de `kind` de sync (vídeo↔YouTube) exige que o cleanup do anterior
+  rode antes do novo iniciar — ponto frágil a qualquer refactor de
+  `stopSyncSession`/`handleWireMessage`.
+- Mudar nomes de mensagem (`SignalMessage`/`WireMessage`) exige espelhar o
+  backend (`VoiceSignaling.cs`) e o cliente ao mesmo tempo — mensagem
+  desconhecida é descartada silenciosamente dos dois lados.

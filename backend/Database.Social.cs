@@ -163,6 +163,21 @@ public sealed partial class AppDatabase
         return await command.ExecuteScalarAsync(ct) is Guid ? new(token, serverId, expires) : null;
     }
 
+    public async Task<InvitePreviewServer?> PreviewServerInviteAsync(string token, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("""
+            SELECT s.id,s.name,s.icon_url,s.banner_url,(SELECT count(*) FROM server_members WHERE server_id=s.id)
+            FROM server_invites i JOIN community_servers s ON s.id=i.server_id
+            WHERE i.token_hash=@hash AND i.expires_at>now()
+            """, connection);
+        command.Parameters.AddWithValue("hash", PasswordHasher.HashToken(token));
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct)
+            ? new(reader.GetGuid(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3), (int)reader.GetInt64(4))
+            : null;
+    }
+
     public async Task<Guid?> AcceptServerInviteAsync(string token, Guid userId, CancellationToken ct)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(ct);

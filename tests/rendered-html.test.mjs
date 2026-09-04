@@ -957,3 +957,41 @@ test("busca vídeos do YouTube por dentro do Concord, com debounce e degradaçã
   assert.match(css, /\.youtube-search-tile \{/);
   assert.match(css, /\.youtube-search-results \{/);
 });
+
+test("supressão de ruído forte por padrão, lista de amigos clicável, convite a servidor via amizade e prévia de convite", async () => {
+  const voiceSettings = await readFile(new URL("app/voice-settings.ts", root), "utf8");
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const program = await readFile(new URL("backend/Program.cs", root), "utf8");
+  const social = await readFile(new URL("backend/Database.Social.cs", root), "utf8");
+  const models = await readFile(new URL("backend/Models.cs", root), "utf8");
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+
+  // 1. supressão de ruído forte como padrão
+  assert.match(voiceSettings, /noiseSuppression: "strong",/);
+
+  // 2. lista de amigos aparece e chama startDirect (antes era código morto, sem gatilho de UI)
+  assert.match(workspace, /Seus amigos/);
+  assert.match(workspace, /social\.friends\.map\(\(friend\) => <article key=\{friend\.id\}>[\s\S]*?onClick=\{\(\) => void startDirect\(friend\)\}/);
+  assert.match(workspace, /onClick=\{\(\) => void startDirect\(friendSearchResult\)\}/);
+
+  // 3. convidar amigos para o servidor a partir do modal de membros, restrito a quem já é amigo
+  assert.match(workspace, /Convidar amigos/);
+  assert.match(workspace, /async function inviteFriendToServer\(friend: FriendSummary\)/);
+  assert.match(workspace, /social\.friends\.filter\(\(friend\) => !members\.some\(\(member\) => member\.id === friend\.id\)\)/);
+  assert.match(workspace, /api<\{ invite: \{ token: string \} \}>\(`\/api\/servers\/\$\{server\.id\}\/invites`, \{ method: "POST" \}\)/);
+  assert.match(workspace, /api<\{ conversation: DirectConversation \}>\("\/api\/direct", \{ method: "POST", body: JSON\.stringify\(\{ userId: friend\.id \}\) \}\)/);
+  assert.match(workspace, /api\(`\/api\/direct\/\$\{conversationResult\.conversation\.id\}\/messages`, \{ method: "POST", body: JSON\.stringify\(\{ body: link \}\) \}\)/);
+
+  // 4. prévia de convite antes de entrar (backend não consome o token, frontend confirma explicitamente)
+  assert.match(program, /MapGet\("\/api\/invites\/\{token\}\/preview"/);
+  assert.match(social, /PreviewServerInviteAsync/);
+  assert.match(social, /WHERE i\.token_hash=@hash AND i\.expires_at>now\(\)/);
+  assert.match(models, /record InvitePreviewServer\(/);
+  assert.match(workspace, /const \[pendingInvite, setPendingInvite\] = useState<PendingInvite \| null>\(null\)/);
+  assert.match(workspace, /api<\{ server: InvitePreviewServer \}>\(`\/api\/invites\/\$\{encodeURIComponent\(invite\)\}\/preview`/);
+  assert.doesNotMatch(workspace, /const invite = hash\.get\("invite"\);\s*if \(invite\) \{\s*try \{\s*await api\(`\/api\/invites\/\$\{encodeURIComponent\(invite\)\}\/accept`/);
+  assert.match(workspace, /function cancelPendingInvite\(\)/);
+  assert.match(workspace, /async function confirmPendingInvite\(\)/);
+  assert.match(workspace, /className="retro-modal invite-preview-modal"/);
+  assert.match(css, /\.invite-preview-dialog \{/);
+});

@@ -1,0 +1,73 @@
+# Testes — o que cada suíte cobre e o que não cobre
+
+## Responsabilidade
+
+Duas suítes independentes: frontend (`tests/*.test.mjs`, Node test runner
+nativo, `npm test` = `npm run build && node --test`) e backend
+(`tests/backend/`, xunit, `npm run test:backend`, projeto separado **fora**
+do contexto do `backend/Dockerfile` de produção para não inflar a imagem).
+
+## Frontend (`tests/*.test.mjs`)
+
+| Arquivo | Estilo | Cobre |
+|---|---|---|
+| [`rendered-html.test.mjs`](../../tests/rendered-html.test.mjs) (959 linhas) | render real do worker (1º teste) + **regex sobre código-fonte** (o resto) | A suíte mais importante do repo — trava dezenas de invariantes contra remoção acidental: CSP, cadeia de áudio do microfone (highpass/proximityCut/presenceBoost/bitrate), orçamento de tela, amizades/convites, DMs/chamada privada, notificações/menções, reações, edição/reply de mensagem, digitação, upload R2 (assinatura real de bytes), busca de GIF/YouTube, TURN, webcam, perfil público, tema, camadas `z-index`. |
+| [`playback-sync.test.mjs`](../../tests/playback-sync.test.mjs) | comportamento real | zona morta de correção, teto de ±10% de `playbackRate`, todos os formatos de link do YouTube, formatação de tempo, robustez a `NaN`/`Infinity`/`null` |
+| [`screen-capture.test.mjs`](../../tests/screen-capture.test.mjs) | comportamento real | constraints de áudio da tela, confirmação de isolamento, autorização de encerrar tela remota |
+| [`screen-quality.test.mjs`](../../tests/screen-quality.test.mjs) | comportamento real | orçamento de upload: divisão por par, ponto de virada orçamento-vs-piso, penalidade por perda de pacote, monotonicidade, perfis `clarity`/`game`, robustez a `getStats` inválido — o mais exaustivo (13 casos) |
+| [`voice-settings.test.mjs`](../../tests/voice-settings.test.mjs) | comportamento real | thresholds do gate, timbre (highpass/proximity-cut/presence), faixa do bitrate de voz |
+| [`ui-sounds.test.mjs`](../../tests/ui-sounds.test.mjs) | comportamento real | assinatura sonora ascendente (entrada) vs. descendente (saída), toque privado com duas batidas |
+| [`media-url.test.mjs`](../../tests/media-url.test.mjs) | comportamento real, técnica própria (`esbuild.transform` + `data:` URL em vez de import direto do `.ts`) | resolução de URL exibível (CDN direto, remapeamento de URL antiga, proxy autenticado) |
+
+## Backend (`tests/backend/`, xunit)
+
+| Arquivo | Cobre |
+|---|---|
+| [`PasswordHasherTests.cs`](../../tests/backend/PasswordHasherTests.cs) | hash/verify, salt novo por chamada, rejeição por senha/salt/iteração errada, custo travado em 310k, formato/unicidade/determinismo de tokens — boa cobertura |
+| [`CloudflareTurnServiceTests.cs`](../../tests/backend/CloudflareTurnServiceTests.cs) | sem credencial não chama a API; troca token por credenciais sem vazar segredo na resposta pública; filtra servidor não-Cloudflare — usa `HttpMessageHandler` fake, sem rede real |
+| [`VoiceSignalingTests.cs`](../../tests/backend/VoiceSignalingTests.cs) | só `CreateTicket`: entropia/formato do token, unicidade em volume, sessão por ticket, isolamento por sala, token não vaza dado, emissão em massa não lança |
+
+## Lacunas de cobertura (confirmadas, não hipotéticas)
+
+- **`AppDatabase` inteiro** (`backend/Database*.cs`) — nenhum teste de
+  integração contra Postgres real.
+- **`Program.cs`** — nenhum endpoint HTTP testado fim-a-fim.
+- `CloudflareR2Service`, `GiphyGifService`, `YouTubeSearchService`,
+  `EmailSender`, `MediaProxyService`, `ChatTypingRegistry` — sem teste.
+- `VoiceSignalingRegistry.AcceptAsync`, roteamento de mensagens WS,
+  `CloseRoomAsync`, `ListPresence` — sem teste (só `CreateTicket` é
+  coberto).
+
+## Padrão de teste do projeto (de `.claude/docs/convencoes.md`, confirmado no código)
+
+Dois estilos coexistem deliberadamente: (a) render real + asserção sobre
+HTML/headers; (b) **regex sobre o código-fonte**, que garante que uma
+invariante não sumiu (ex.: `assert.match(room, /getDisplayMedia/)`) — isso
+protege contra *remoção* de feature, não contra bug de *comportamento*.
+Regra prática do projeto: lógica pura deve sair do componente para um
+módulo próprio (`playback-sync.ts`, `screen-quality.ts`, etc.) e ganhar
+teste executável de comportamento real — por isso os módulos de apoio têm
+testes mais fortes que o próprio `room-client.tsx`.
+
+## Como rodar
+
+```bash
+npm run build && npm test    # frontend — precisa Node >=22.18.0
+npm run test:backend         # backend — precisa .NET 10 SDK
+npm run lint                 # eslint flat config, precisa passar limpo
+```
+
+## Riscos e efeitos colaterais
+
+- Feature nova sem pelo menos uma asserção nova em
+  `tests/rendered-html.test.mjs` (ou um teste dedicado) não tem rede de
+  segurança contra remoção acidental futura.
+- Extrair lógica de um componente para um módulo próprio **exige** revisar
+  as asserções de regex existentes que apontavam para o código antigo —
+  elas passam a falhar apontando para um símbolo que se moveu.
+- `tests/media-url.test.mjs` usa uma técnica de import diferente de todos
+  os outros (`esbuild.transform`) sem explicação documentada — motivo não
+  confirmado, ver [unresolved.md](unresolved.md).
+- Ausência total de teste de integração com Postgres real é o maior ponto
+  cego do projeto — mudanças em `Database.*.cs` dependem só de revisão
+  manual e teste manual da UI.

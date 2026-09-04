@@ -519,6 +519,15 @@ app.MapPost("/api/invites/{token}/accept", async (string token, AppDatabase db, 
     return serverId is null ? Results.NotFound(new { message = "Convite inválido ou expirado." }) : Results.Ok(new { serverId });
 });
 
+app.MapGet("/api/invites/{token}/preview", async (string token, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    if (token.Length is < 20 or > 200) return Results.BadRequest(new { message = "Convite inválido." });
+    var preview = await db.PreviewServerInviteAsync(token, ct);
+    return preview is null ? Results.NotFound(new { message = "Convite inválido ou expirado." }) : Results.Ok(new { server = preview });
+});
+
 app.MapPost("/api/servers/{serverId:guid}/channels", async (Guid serverId, CreateChannelRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
