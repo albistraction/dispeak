@@ -1,5 +1,14 @@
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080").replace(/\/$/, "");
 
+/* rotas do próprio fluxo de login/cadastro tratam seu 401 com mensagem específica; não devem disparar o bounce de sessão expirada */
+const SESSION_EXEMPT_PATHS = new Set(["/api/auth/login", "/api/auth/register", "/api/auth/logout"]);
+let sessionExpiredHandler: (() => void) | null = null;
+export function onSessionExpired(handler: (() => void) | null) { sessionExpiredHandler = handler; }
+
+export class ApiError extends Error {
+  constructor(message: string, public status: number) { super(message); }
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const isFormData = init?.body instanceof FormData;
   const response = await fetch(`${API_URL}${path}`, {
@@ -9,7 +18,9 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(body.message ?? (response.status === 401 ? "E-mail ou senha incorretos." : "Não foi possível concluir a operação."));
+    const isMutation = (init?.method ?? "GET").toUpperCase() !== "GET";
+    if (response.status === 401 && isMutation && !SESSION_EXEMPT_PATHS.has(path)) sessionExpiredHandler?.();
+    throw new ApiError(body.message ?? (response.status === 401 ? "Sessão expirada. Entre novamente." : "Não foi possível concluir a operação."), response.status);
   }
   return response.status === 204 ? (undefined as T) : response.json();
 }
