@@ -2889,3 +2889,76 @@ button:active:not(:disabled) { transform: translateY(1px); }
   .chat-composer>.composer-row>.voice-record-button { width:38px; min-width:38px; }
   .voice-recording>small { display:none; }
 }
+
+/* ————— Passada de modernização 2 — profundidade, espaçamento, tipografia e ————— */
+/* estados interativos de verdade, não só cantos arredondados. Mesma paleta e   */
+/* fontes de sempre (tokens de ~linha 126); documentado em design-system.md.    */
+
+/* Hierarquia de superfícies: sombra real separa sidebar/conteúdo/composer em  */
+/* vez de só uma borda de 1px — é o que dá sensação de camada, tipo Discord.   */
+.channel-list { box-shadow: 2px 0 16px rgba(20,19,16,.1); }
+.chat-toolbar { box-shadow: 0 2px 10px rgba(20,19,16,.14); }
+.retro-chat-form { box-shadow: 0 -3px 14px rgba(20,19,16,.06); }
+.community-shell[data-theme="dark"] .channel-list { box-shadow: 2px 0 16px rgba(0,0,0,.35); }
+.community-shell[data-theme="dark"] .chat-toolbar { box-shadow: 0 2px 10px rgba(0,0,0,.35); }
+.community-shell[data-theme="dark"] .retro-chat-form { box-shadow: 0 -3px 14px rgba(0,0,0,.22); }
+
+/* Espaçamento mais generoso e consistente na sidebar de servidores/canais */
+.channel-server-title { min-height: 72px; padding: 14px 18px; }
+.channel-list section { padding: 18px 12px 4px; }
+.channel-heading { margin: 2px 8px 9px; }
+.channel-row { margin: 3px 0; }
+.channel-row>.channel-primary { min-height: 42px; padding: 0 12px; gap: 11px; font-size: 13px; }
+.voice-tree-item>button { min-height: 42px; padding: 0 12px; gap: 11px; font-size: 13px; }
+.voice-tree-members { margin: 3px 0 10px 30px; padding-left: 8px; }
+.voice-tree-members>div { min-height: 36px; padding: 5px 9px; gap: 8px; }
+.channel-list footer.voice-dock { padding: 14px; gap: 11px; }
+
+/* Hierarquia tipográfica do chat: nome do autor mais perto do tamanho do corpo   */
+/* e bem mais escuro/pesado que o timestamp, que agora é claramente secundário.  */
+.chat-log { padding: 24px 26px; }
+.chat-log article { max-width: min(720px, 90%); margin-bottom: 14px; padding: 9px 14px 12px; border-left-width: 3px; box-shadow: 0 1px 2px rgba(20,19,16,.04); }
+.chat-log article:hover { box-shadow: 0 3px 10px rgba(20,19,16,.08); }
+.chat-log article header { padding-bottom: 6px; font-size: 12.5px; }
+.chat-message-author { font-size: 13px; letter-spacing: .01em; }
+.chat-message-meta time { color: #a29d92; font-size: 9.5px; letter-spacing: .01em; }
+.chat-log article p { margin-top: 2px; font-size: 13.5px; line-height: 1.62; }
+.chat-day-separator { margin: 22px 0 14px; }
+.community-shell[data-theme="dark"] .chat-message-meta time { color: #8f8c83; }
+
+/* Composer com mais respiro e alvo de clique maior para os ícones */
+.chat-composer { padding: 16px 18px 18px; }
+.chat-composer>.composer-label { margin-bottom: 9px; }
+.chat-composer>.composer-row { gap: 8px; }
+
+/* Consistência de ícone: mesma caixa de clique e peso visual em toda ação de   */
+/* ícone solto (barra do servidor, toolbar da sala, notificações, avatar).      */
+.icon-action, .server-switcher-actions .icon-action, .chat-toolbar-actions button, .direct-chat-actions button, .notification-bell, .modal-close, .banner-upload-trigger {
+  transition: background-color .14s ease, color .14s ease, border-color .14s ease, transform .1s ease;
+}
+.icon-action:active:not(:disabled), .chat-toolbar-actions button:active:not(:disabled), .direct-chat-actions button:active:not(:disabled) { transform: scale(.93); }
+.chat-toolbar-actions button svg, .direct-chat-actions button svg { width: 13px; height: 13px; }
+.server-switcher-actions .icon-action svg { width: 13px; height: 13px; }
+
+/* Estado ativo/foco visível em qualquer item de lista clicável, não só hover */
+.channel-row>.channel-primary:focus-visible, .voice-tree-item>button:focus-visible, .icon-action:focus-visible, .chat-toolbar-actions button:focus-visible {
+  outline: 2px solid var(--mineral-bright);
+  outline-offset: -2px;
+}
+
+/* Popovers e cards flutuantes ganham o mesmo raio generoso dos modais, para   */
+/* não parecer um componente de outra geração da UI dentro do mesmo app.       */
+.notification-panel, .own-profile-popover, .profile-card-popover, .message-reaction-picker { border-radius: 10px; }
+.notification-panel>article, .friend-request-notifications article, .mention-notifications button { border-radius: 8px; }
+
+/* Seletor de emoji/GIF: mesmo respiro e raio do resto da passada de modernização */
+.media-picker-tabs { padding: 8px 10px; }
+.media-picker .media-picker-search, .media-picker .giphy-search, .media-picker .tenor-search { border-radius: 8px; }
+.reaction-emoji-grid>button, .reaction-sticker-grid>button { border-radius: 6px; }
+
+/* Sala de voz: cartão de participante com mais ar e o próprio avatar como   */
+/* âncora visual central da linha, igual ao resto da lista de canais.        */
+.voice-dock-status { padding: 2px 0; }
+.own-profile-trigger { border-radius: 8px; transition: background-color .14s ease; }
+.own-profile-trigger:hover { background: rgba(255,255,255,.4); }
+.community-shell[data-theme="dark"] .own-profile-trigger:hover { background: rgba(255,255,255,.06); }
