@@ -90,9 +90,22 @@ POST   /api/channels/{id}/messages
 GET    /api/voice/presence
 POST   /api/voice/{channelId}/presence
 DELETE /api/voice/presence
-POST   /api/voice/{channelId}/signal-ticket → { ticket, sessionId }
-GET    /ws/voice/{channelId}?ticket=…       → WebSocket
+POST   /api/voice/presence/leave
+POST   /api/calls/{roomId}/signal-ticket → { ticket, sessionId, turnConfigured, iceServers, turnExpiresAt }
+GET    /api/calls/{roomId}/ice-servers
+GET    /ws/calls/{roomId}?ticket=…       → WebSocket
 ```
+
+> ⚠️ Correção (2026-09-04): a sinalização de voz e de chamada privada usa
+> `/api/calls/{roomId}/...` e `/ws/calls/{roomId}` — confirmado por leitura
+> direta de `app/room-client.tsx`. As rotas `/api/voice/{channelId}/signal-ticket`,
+> `/api/voice/{channelId}/ice-servers` e `/ws/voice/{channelId}` ainda existem
+> em `backend/Program.cs` mas não têm consumidor confirmado no frontend
+> atual — ver [`docs/agent-index/unresolved.md`](../../docs/agent-index/unresolved.md).
+> Muitas outras áreas do sistema (amizades, DMs, chamada privada,
+> notificações, reações, digitação, GIF/YouTube search, R2, TURN) não estão
+> documentadas neste arquivo — ver o índice completo em
+> [`docs/agent-index/README.md`](../../docs/agent-index/README.md).
 
 ## Protocolo de sinalização (WebSocket)
 

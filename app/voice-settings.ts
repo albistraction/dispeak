@@ -9,7 +9,7 @@ export type VoiceSettings = {
 };
 
 export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
-  noiseSuppression: "balanced",
+  noiseSuppression: "strong",
   echoCancellation: true,
   autoGainControl: true,
   noiseGate: "medium",

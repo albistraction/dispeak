@@ -1,0 +1,175 @@
+# Frontend — `app/`
+
+`[MODULE:CHAT]` `[MODULE:FRIENDS]` `[MODULE:DIRECT]` `[MODULE:NOTIFICATIONS]`
+`[MODULE:REACTIONS]` `[MODULE:SERVERS]` `[MODULE:VOICE]` `[MODULE:SCREEN_SHARE]`
+`[MODULE:PLAYBACK_SYNC]`
+
+## Responsabilidade
+
+Todo o frontend roda em [`app/`](../../app) como React 19 client components
+(exceto `layout.tsx`), servido por vinext/Vite e publicado como Cloudflare
+Worker ([`worker/index.ts`](../../worker/index.ts)). Não há
+Redux/Context/Zustand/React Query — comunicação pai↔filho é imperativa via
+`forwardRef`+`useImperativeHandle`, dados chegam por polling HTTP através de
+`api<T>()`.
+
+## Diretórios e arquivos
+
+Ver árvore comentada em [repository-map.md](repository-map.md). Os quatro
+arquivos centrais:
+
+### `[SYMBOL:api]` — [`app/api-client.ts`](../../app/api-client.ts) (26 linhas)
+
+Único ponto de `fetch` do app. `API_URL` = `NEXT_PUBLIC_API_URL` (bake-time,
+não runtime). `api<T>(path, init)`: sempre `credentials:"include"`;
+`Content-Type: application/json` a menos que o body seja `FormData`; erro
+`401` numa mutação (fora de `/api/auth/login|register|logout`) dispara
+`onSessionExpired(handler)` (singleton em nível de módulo); `204` vira
+`undefined`; qualquer erro lança `ApiError(message, status)` com a mensagem
+pt-BR do backend ou um fallback.
+
+### [`app/page.tsx`](../../app/page.tsx) (115 linhas) — `[MODULE:AUTH]`
+
+Portão de conta. Componente local `AdminPanel()` (não exportado, linhas
+7-40): lista pendentes (`GET /api/admin/pending`) e aprova
+(`POST /api/admin/approve`). `Page()`: um único `<form>` alterna
+login/registro; ao montar, tenta `GET /api/auth/me` e registra o handler de
+sessão expirada (`onSessionExpired`). Decide entre a tela de gate e
+`<WorkspaceClient>`. Fluxo completo em [workflows.md](workflows.md) e
+[authentication.md](authentication.md).
+
+### [`app/layout.tsx`](../../app/layout.tsx) (26 linhas)
+
+Único server component. `generateMetadata()` monta OG/title a partir de
+`x-forwarded-host`/`x-forwarded-proto` (headers da requisição). Sem lógica
+de negócio.
+
+### [`app/workspace-client.tsx`](../../app/workspace-client.tsx) (907 linhas) — casca da comunidade
+
+Orquestra tudo que não é a sala em si: lista de servidores/salas
+(`[MODULE:SERVERS]`), amizades (`[MODULE:FRIENDS]`), **metadados** de
+conversas diretas (`[MODULE:DIRECT]` — o *conteúdo* do chat de DM é
+renderizado por `RoomClient` com `messageScope="direct"`, não aqui), ligação
+privada (chamada de voz 1:1 sobre uma DM), notificações/menções
+(`[MODULE:NOTIFICATIONS]`), presença de voz (mescla poll REST + eventos
+vindos do WS via `RoomClient`), dock de microfone, perfil/avatar/banner
+(upload R2), tema claro/escuro, e recebe `AdminPanel` como prop de
+`page.tsx`. Guarda `RoomClientHandle` via `roomRef` e o dirige
+imperativamente: `prepareMicrophone`, `setMuted`, `setOutputMuted`,
+`toggleScreenShare`, `toggleCamera`, `toggleSyncSession`, `leaveVoice`,
+`updatePresence`, `applyVoiceSettings`, `changeMicrophone`.
+
+**Polling desta camada**: servidores/amigos/DMs no `load()` inicial + poll
+de social a cada 4000ms, chamada privada ativa a cada 1000ms, notificações
+a cada 3000ms, presença de voz REST a cada 3000ms, heartbeat de presença ao
+backend a cada 1500ms, heartbeat de presença "quente" via
+`RoomClient.updatePresence` a cada 800ms (bate com o padrão de
+`.claude/docs/convencoes.md`).
+
+**`localStorage`** (prefixo `concord-`): `concord-theme`,
+`concord-join-output-muted`, `concord-join-mic-muted`,
+`concord-microphone-device`, `concord-voice-settings`. Chaves antigas com
+prefixo `circulo-` podem existir para usuários antigos e **nunca devem ser
+renomeadas** (regra explícita de `convencoes.md`).
+
+**Mecanismo de presença** (o trecho mais frágil do arquivo): mescla a
+leitura REST (`voice_presence` no Postgres) com dois `Map` locais —
+`realtimePresenceRef` (atualizado por eventos WS repassados por
+`RoomClient`) e `departedPresenceRef` (marca "saiu agora" por 12s para não
+ressuscitar uma linha de banco desatualizada). Condição de corrida detalhada
+em [realtime.md](realtime.md).
+
+### [`app/room-client.tsx`](../../app/room-client.tsx) (2855 linhas) — o núcleo
+
+`[MODULE:VOICE]` `[MODULE:SCREEN_SHARE]` `[MODULE:CHAT]` `[MODULE:REACTIONS]`
+`[MODULE:PLAYBACK_SYNC]`
+
+Arquivo mais sensível do projeto. Exporta `RoomClient`
+(`forwardRef<RoomClientHandle, RoomClientProps>`) e o tipo
+`[SYMBOL:RoomClientHandle]`:
+
+```text
+{ prepareMicrophone, changeMicrophone, applyVoiceSettings, setMuted,
+  setOutputMuted, updatePresence, toggleScreenShare, toggleCamera,
+  toggleSyncSession, leaveVoice }
+```
+
+É instanciado por `workspace-client.tsx`, que passa
+`messageScope: "channel"|"direct"` para decidir se o chat renderizado é de
+uma sala de servidor ou de uma conversa direta. **Confirmado por leitura
+direta**: os endpoints de mensagens, reações, digitação e menções (tanto de
+canal quanto diretos) são todos chamados **daqui**, não de
+`workspace-client.tsx` — `typingEndpoint`/`mentionEndpoint` são montados
+condicionalmente por `messageScope` (linha ~339-340).
+
+Contém, no mesmo arquivo: conexão WebSocket de sinalização, malha WebRTC
+(microfone/tela/webcam), pipeline de processamento de voz (RNNoise + EQ +
+compressor + bitrate), votação de pausa, sessão de player sincronizado
+(vídeo direto e YouTube), e todo o chat (mensagens, edição, reply, reações,
+menções, indicador de digitação, upload/import de mídia, busca de GIF/vídeo
+do YouTube, gravação de nota de voz). Detalhe de cada sub-área:
+
+- Voz/tela/webcam/mesh/STUN-TURN/sincronia de player → [media-and-webrtc.md](media-and-webrtc.md)
+- WebSocket/datachannel/eventos/reconexão → [realtime.md](realtime.md)
+- Endpoints de chat consumidos → [api.md](api.md)
+
+## Módulos de apoio (`app/*.ts`, sem JSX)
+
+| Módulo | Responsabilidade | Usado por |
+|---|---|---|
+| [`voice-settings.ts`](../../app/voice-settings.ts) | perfis de supressão de ruído do mic (highpass, corte de proximidade, realce de presença, bitrate) | `room-client.tsx`, `workspace-client.tsx` |
+| [`screen-capture.ts`](../../app/screen-capture.ts) | políticas de áudio da captura de tela | `room-client.tsx` |
+| [`screen-quality.ts`](../../app/screen-quality.ts) | orçamento de upload de tela compartilhada por participante | `room-client.tsx` |
+| [`playback-sync.ts`](../../app/playback-sync.ts) | aritmética pura de correção de deriva (vídeo direto e YouTube) | `room-client.tsx` |
+| [`ui-sounds.ts`](../../app/ui-sounds.ts) | sons sintetizados via Web Audio (10 eventos, sem assets) | `room-client.tsx`, `workspace-client.tsx` |
+| [`media-url.ts`](../../app/media-url.ts) | resolve URL exibível (CDN R2 direto, remapeamento de URL antiga, ou proxy autenticado) | `room-client.tsx`, `workspace-client.tsx` |
+| [`overlay-utils.ts`](../../app/overlay-utils.ts) | `dismissOnBackdrop()` — fecha modal só ao clicar fora do conteúdo | `room-client.tsx`, `workspace-client.tsx` |
+| [`chat-voice-note.tsx`](../../app/chat-voice-note.tsx) | componente que toca nota de voz (busca autenticada se a URL for `/api/media/proxy`) | `room-client.tsx` |
+| [`complete-emoji-picker.tsx`](../../app/complete-emoji-picker.tsx) | wrapper pt-BR do `emoji-picker-react`, tema sincronizado, `lazy()` (code-split) | `room-client.tsx` |
+| [`chatgpt-auth.ts`](../../app/chatgpt-auth.ts) | ⚠ resíduo do template, **confirmado morto** (nenhum import real) | ninguém |
+
+## Dependências externas (frontend)
+
+`react` 19, `@fortawesome/react-fontawesome` + `free-solid-svg-icons`,
+`emoji-picker-react`, `@sapphi-red/web-noise-suppressor` (RNNoise WASM,
+import dinâmico dentro de `createVoiceSuppressor`).
+
+## Estado persistido no cliente
+
+Só `localStorage` (chaves listadas acima).
+
+## Testes
+
+[`tests/rendered-html.test.mjs`](../../tests/rendered-html.test.mjs) é a
+suíte que mais protege este código (regex sobre o código-fonte real,
+travando presença de dezenas de features). `tests/voice-settings.test.mjs`,
+`tests/screen-quality.test.mjs`, `tests/screen-capture.test.mjs`,
+`tests/playback-sync.test.mjs`, `tests/ui-sounds.test.mjs`,
+`tests/media-url.test.mjs` testam os módulos de apoio como comportamento
+real. Ver [testing.md](testing.md).
+
+## Riscos e efeitos colaterais
+
+- `room-client.tsx` concentra tantas responsabilidades que uma mudança
+  pequena (ex.: no shape de `WireMessage`) pode afetar votação, sincronia de
+  player e anúncio de mídia ao mesmo tempo — sempre faça grep pelo tipo de
+  mensagem antes de mudar seu shape.
+- Presença em `workspace-client.tsx` depende de três fontes sincronizadas
+  (REST, WS, timer de graça de 12s) — mudar um intervalo sem entender os
+  outros dois reintroduz flicker/fantasma de participante.
+- `uploadProfileAsset` é compartilhada entre perfil pessoal e perfil de
+  servidor — um bug ali afeta os dois fluxos.
+- Toda classe CSS nova precisa ir em `app/globals.css` no estilo compacto
+  existente — nunca Tailwind utilitário no JSX (ver
+  `.claude/docs/design-system.md`).
+
+## Caminhos de execução mais importantes
+
+1. Login → `page.tsx` seta `user` → monta `<WorkspaceClient>` → `load()`
+   busca servidores/amigos/DMs em paralelo.
+2. Selecionar sala de voz → `workspace-client.tsx` chama métodos de
+   `roomRef.current` → efeito de `activeVoiceChannelId` em `room-client.tsx`
+   abre WebSocket + malha WebRTC (ver [media-and-webrtc.md](media-and-webrtc.md)).
+3. Mandar mensagem → `room-client.tsx` chama
+   `api(messageEndpoint, {method:"POST", body})` → poll de 3000ms nos
+   outros clientes traz a mensagem nova.
