@@ -12,7 +12,7 @@ import { SCREEN_TUNE_INTERVAL_MS, screenEncodingFor, type ScreenQualityProfile }
 import { SYNC_HEARTBEAT_MS, correctionFor, expectedPosition, extractYouTubeVideoId, formatPosition, normalizeMediaUrl, shouldReloadSyncMedia } from "./playback-sync";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
 import { displayAudioConstraints, ownCallAudioIsolationConfirmed } from "./screen-capture";
-import { STRONG_GATE_THRESHOLD_DB, usesNativeNoiseSuppression, usesRnnoise, type VoiceSettings } from "./voice-settings";
+import { MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_MAX_BITRATE_BPS, MIC_PRESENCE_DB, MIC_PRESENCE_HZ, MIC_PRESENCE_Q, MIC_PROXIMITY_CUT_DB, MIC_PROXIMITY_CUT_HZ, MIC_PROXIMITY_CUT_Q, STRONG_GATE_THRESHOLD_DB, usesNativeNoiseSuppression, usesRnnoise, type VoiceSettings } from "./voice-settings";
 import type { User, VoiceMember } from "./workspace-client";
 
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
@@ -104,10 +104,12 @@ type VoiceSuppressorHandle = {
   outputStream: MediaStream;
   context: AudioContext;
   source: MediaStreamAudioSourceNode;
-  suppressor: AudioWorkletNode & { destroy(): void };
   compressor: DynamicsCompressorNode;
   destination: MediaStreamAudioDestinationNode;
-  highPass?: BiquadFilterNode;
+  highPass: BiquadFilterNode;
+  proximityCut: BiquadFilterNode;
+  presenceBoost: BiquadFilterNode;
+  suppressor?: AudioWorkletNode & { destroy(): void };
   gate?: GainNode;
   gateAnalyser?: AnalyserNode;
   gateTimer?: number;
@@ -329,7 +331,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [syncPosition, setSyncPosition] = useState(0);
   const [syncDuration, setSyncDuration] = useState(0);
   const [syncPlayerPaused, setSyncPlayerPaused] = useState(true);
-  const [voiceSuppressionMode, setVoiceSuppressionMode] = useState<"off" | "loading" | "rnnoise" | "strong" | "browser">("off");
+  const [voiceSuppressionMode, setVoiceSuppressionMode] = useState<"off" | "loading" | "rnnoise" | "strong" | "shaped" | "browser">("off");
   const [chatOpenDuringBroadcast, setChatOpenDuringBroadcast] = useState(false);
 
   const isCurrentVoiceChannel = Boolean(activeVoiceChannelId) && activeVoiceChannelId === callRoomId;
@@ -345,7 +347,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const watchingBroadcast = viewingSyncSession || viewingRemoteBroadcast;
   const showViewerControls = watchingBroadcast;
   const playerControlsAutoHide = showViewerControls && !(viewingSyncSession && conductingSyncSession);
-  const voiceSuppressionLabel = voiceSuppressionMode === "strong" ? "SUPRESSÃO FORTE" : voiceSuppressionMode === "rnnoise" ? "RNNOISE" : voiceSuppressionMode === "browser" ? "FILTRO NATIVO" : "VOZ";
+  const voiceSuppressionLabel = voiceSuppressionMode === "strong" ? "SUPRESSÃO FORTE" : voiceSuppressionMode === "rnnoise" ? "RNNOISE" : voiceSuppressionMode === "shaped" ? "REALCE" : voiceSuppressionMode === "browser" ? "FILTRO NATIVO" : "VOZ";
   const alternativeBroadcastCount = Number(Boolean(syncSession && selectedBroadcastId !== "sync"))
     + Number(Boolean(screenStreamRef.current && selectedBroadcastId !== "local-screen"))
     + Number(Boolean(cameraStreamRef.current && selectedBroadcastId !== "local-camera"))
@@ -858,7 +860,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     voiceMeshPeersRef.current.set(targetSessionId, peer);
 
     const micTrack = micStreamRef.current?.getAudioTracks()[0];
-    if (micTrack && micStreamRef.current) voiceMeshMicSendersRef.current.set(targetSessionId, peer.addTrack(micTrack, micStreamRef.current));
+    if (micTrack && micStreamRef.current) {
+      const micSender = peer.addTrack(micTrack, micStreamRef.current);
+      voiceMeshMicSendersRef.current.set(targetSessionId, micSender);
+      void tuneMicEncoding(micSender);
+    }
 
     const screen = screenStreamRef.current;
     if (screen) {
@@ -1319,28 +1325,24 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       });
 
       let outgoingStream = capturedStream;
-      if (usesRnnoise(settings.noiseSuppression)) {
-        try {
-          nextSuppressor = await createVoiceSuppressor(capturedStream, settings);
-          outgoingStream = nextSuppressor.outputStream;
-          setVoiceSuppressionMode(settings.noiseSuppression === "strong" ? "strong" : "rnnoise");
-        } catch {
-          capturedStream.getTracks().forEach((track) => track.stop());
-          capturedStream = await navigator.mediaDevices.getUserMedia({
-            audio: microphoneConstraints(deviceId, settings, true),
-            video: false,
-          });
-          outgoingStream = capturedStream;
-          setVoiceSuppressionMode("browser");
-        }
-      } else {
+      try {
+        nextSuppressor = await createVoiceSuppressor(capturedStream, settings);
+        outgoingStream = nextSuppressor.outputStream;
+        setVoiceSuppressionMode(settings.noiseSuppression === "strong" ? "strong" : settings.noiseSuppression === "balanced" ? "rnnoise" : "shaped");
+      } catch {
+        capturedStream.getTracks().forEach((track) => track.stop());
+        capturedStream = await navigator.mediaDevices.getUserMedia({
+          audio: microphoneConstraints(deviceId, settings, true),
+          video: false,
+        });
+        outgoingStream = capturedStream;
         setVoiceSuppressionMode("browser");
       }
 
       const newTrack = outgoingStream.getAudioTracks()[0];
       if (!newTrack) throw new Error("O microfone não criou uma faixa de áudio.");
       newTrack.contentHint = "speech";
-      await Promise.all([...voiceMeshMicSendersRef.current.values()].map((sender) => sender.replaceTrack(newTrack)));
+      await Promise.all([...voiceMeshMicSendersRef.current.values()].map(async (sender) => { await sender.replaceTrack(newTrack); await tuneMicEncoding(sender); }));
       if (previousSuppressor) disposeVoiceSuppressor(previousSuppressor);
       else previousStream?.getTracks().forEach((track) => track.stop());
       voiceSuppressorRef.current = nextSuppressor;
@@ -1381,54 +1383,91 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     };
   }
 
+  // A cadeia roda para todo perfil de supressão, inclusive "light": o corte de
+  // rumble/proximidade e o realce de nitidez são o que aproxima o timbre do que
+  // Discord/Krisp entregam, e não dependem do RNNoise. Só o WASM do RNNoise (o
+  // trecho mais caro de CPU) fica condicionado a usesRnnoise, e o gate fica só
+  // no perfil forte.
   async function createVoiceSuppressor(rawStream: MediaStream, settings: VoiceSettings): Promise<VoiceSuppressorHandle> {
     const context = new AudioContext({ sampleRate: 48000 });
     let source: MediaStreamAudioSourceNode | null = null;
+    let highPass: BiquadFilterNode | null = null;
+    let proximityCut: BiquadFilterNode | null = null;
+    let presenceBoost: BiquadFilterNode | null = null;
     let suppressor: (AudioWorkletNode & { destroy(): void }) | null = null;
     let compressor: DynamicsCompressorNode | null = null;
     let destination: MediaStreamAudioDestinationNode | null = null;
-    let highPass: BiquadFilterNode | null = null;
     let gate: GainNode | null = null;
     let gateAnalyser: AnalyserNode | null = null;
     let gateTimer: number | undefined;
     try {
-      const [{ loadRnnoise, RnnoiseWorkletNode }, workletModule, wasmModule, simdModule] = await Promise.all([
-        import("@sapphi-red/web-noise-suppressor"),
-        import("@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url"),
-        import("@sapphi-red/web-noise-suppressor/rnnoise.wasm?url"),
-        import("@sapphi-red/web-noise-suppressor/rnnoise_simd.wasm?url"),
-      ]);
       await context.resume();
-      const wasmBinary = await loadRnnoise({ url: workletUrl(wasmModule), simdUrl: workletUrl(simdModule) });
-      await context.audioWorklet.addModule(workletUrl(workletModule));
       source = context.createMediaStreamSource(rawStream);
-      suppressor = new RnnoiseWorkletNode(context, { wasmBinary, maxChannels: 1 });
-      suppressor.channelCount = 1;
-      suppressor.channelCountMode = "explicit";
-      suppressor.channelInterpretation = "speakers";
+
+      // Corte de rumble e do "boom" de proximidade (voz grave demais, colada no
+      // microfone — a sensação de "falando na nuca"), suave o bastante para não
+      // afinar a voz. Roda para todos os perfis, não só o forte.
+      highPass = context.createBiquadFilter();
+      highPass.type = "highpass";
+      highPass.frequency.value = MIC_HIGHPASS_HZ;
+      highPass.Q.value = MIC_HIGHPASS_Q;
+      highPass.channelCount = 1;
+      highPass.channelCountMode = "explicit";
+
+      proximityCut = context.createBiquadFilter();
+      proximityCut.type = "peaking";
+      proximityCut.frequency.value = MIC_PROXIMITY_CUT_HZ;
+      proximityCut.Q.value = MIC_PROXIMITY_CUT_Q;
+      proximityCut.gain.value = MIC_PROXIMITY_CUT_DB;
+      proximityCut.channelCount = 1;
+      proximityCut.channelCountMode = "explicit";
+
+      presenceBoost = context.createBiquadFilter();
+      presenceBoost.type = "peaking";
+      presenceBoost.frequency.value = MIC_PRESENCE_HZ;
+      presenceBoost.Q.value = MIC_PRESENCE_Q;
+      presenceBoost.gain.value = MIC_PRESENCE_DB;
+      presenceBoost.channelCount = 1;
+      presenceBoost.channelCountMode = "explicit";
+
       compressor = context.createDynamicsCompressor();
       compressor.channelCount = 1;
       compressor.channelCountMode = "explicit";
       compressor.channelInterpretation = "speakers";
       compressor.threshold.value = -24;
       compressor.knee.value = 18;
-      compressor.ratio.value = 3;
-      compressor.attack.value = 0.004;
-      compressor.release.value = 0.22;
+      compressor.ratio.value = 2.5;
+      compressor.attack.value = 0.006;
+      compressor.release.value = 0.25;
+
       destination = context.createMediaStreamDestination();
       destination.channelCount = 1;
+
+      let chainEnd: AudioNode = highPass;
+      source.connect(highPass);
+      if (usesRnnoise(settings.noiseSuppression)) {
+        const [{ loadRnnoise, RnnoiseWorkletNode }, workletModule, wasmModule, simdModule] = await Promise.all([
+          import("@sapphi-red/web-noise-suppressor"),
+          import("@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url"),
+          import("@sapphi-red/web-noise-suppressor/rnnoise.wasm?url"),
+          import("@sapphi-red/web-noise-suppressor/rnnoise_simd.wasm?url"),
+        ]);
+        const wasmBinary = await loadRnnoise({ url: workletUrl(wasmModule), simdUrl: workletUrl(simdModule) });
+        await context.audioWorklet.addModule(workletUrl(workletModule));
+        suppressor = new RnnoiseWorkletNode(context, { wasmBinary, maxChannels: 1 });
+        suppressor.channelCount = 1;
+        suppressor.channelCountMode = "explicit";
+        suppressor.channelInterpretation = "speakers";
+        chainEnd.connect(suppressor);
+        chainEnd = suppressor;
+      }
+      chainEnd.connect(proximityCut).connect(presenceBoost).connect(compressor);
+
       if (settings.noiseSuppression === "strong") {
-        highPass = context.createBiquadFilter();
-        highPass.type = "highpass";
-        highPass.frequency.value = 95;
-        highPass.Q.value = 0.7;
-        highPass.channelCount = 1;
-        highPass.channelCountMode = "explicit";
         gate = context.createGain();
         gate.gain.value = 1;
         gateAnalyser = context.createAnalyser();
         gateAnalyser.fftSize = 256;
-        source.connect(highPass).connect(suppressor).connect(compressor);
         compressor.connect(gate).connect(destination);
         compressor.connect(gateAnalyser);
         const samples = new Float32Array(gateAnalyser.fftSize);
@@ -1439,13 +1478,16 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           const rms = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length);
           const levelDb = 20 * Math.log10(Math.max(rms, 0.00001));
           const open = levelDb >= threshold;
-          gate.gain.setTargetAtTime(open ? 1 : 0.06, context.currentTime, open ? 0.008 : 0.12);
+          // Abertura mais lenta que o fechamento evita o gate soar como um clique
+          // abrupto no começo de cada frase.
+          gate.gain.setTargetAtTime(open ? 1 : 0.06, context.currentTime, open ? 0.015 : 0.12);
         }, 40);
-      } else source.connect(suppressor).connect(compressor).connect(destination);
-      if (!destination.stream.getAudioTracks()[0]) throw new Error("RNNoise não criou saída de áudio.");
+      } else compressor.connect(destination);
+
+      if (!destination.stream.getAudioTracks()[0]) throw new Error("O processamento de voz não criou saída de áudio.");
       return {
-        rawStream, outputStream: destination.stream, context, source, suppressor, compressor, destination,
-        ...(highPass ? { highPass } : {}),
+        rawStream, outputStream: destination.stream, context, source, highPass, proximityCut, presenceBoost, compressor, destination,
+        ...(suppressor ? { suppressor } : {}),
         ...(gate ? { gate } : {}),
         ...(gateAnalyser ? { gateAnalyser } : {}),
         ...(gateTimer !== undefined ? { gateTimer } : {}),
@@ -1454,6 +1496,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (gateTimer !== undefined) window.clearInterval(gateTimer);
       source?.disconnect();
       highPass?.disconnect();
+      proximityCut?.disconnect();
+      presenceBoost?.disconnect();
       suppressor?.destroy();
       suppressor?.disconnect();
       compressor?.disconnect();
@@ -1473,9 +1517,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (!handle) return;
     if (handle.gateTimer !== undefined) window.clearInterval(handle.gateTimer);
     handle.source.disconnect();
-    handle.highPass?.disconnect();
-    handle.suppressor.destroy();
-    handle.suppressor.disconnect();
+    handle.highPass.disconnect();
+    handle.proximityCut.disconnect();
+    handle.presenceBoost.disconnect();
+    handle.suppressor?.destroy();
+    handle.suppressor?.disconnect();
     handle.compressor.disconnect();
     handle.gate?.disconnect();
     handle.gateAnalyser?.disconnect();
@@ -1868,6 +1914,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (videoTrack) videoTrack.contentHint = screenProfileRef.current === "game" ? "motion" : "detail";
     const audioTrack = stream.getAudioTracks()[0];
     if (audioTrack) audioTrack.contentHint = "music";
+  }
+
+  // O padrão do navegador para Opus de voz mono fica bem abaixo disso e soa fino
+  // e comprimido perto do que o Discord entrega. Roda para cada par novo da malha
+  // (chamado logo após addTrack), não só uma vez no início da chamada.
+  async function tuneMicEncoding(sender: RTCRtpSender) {
+    try {
+      const parameters = sender.getParameters();
+      if (!parameters.encodings?.length) parameters.encodings = [{}];
+      parameters.encodings[0].maxBitrate = MIC_MAX_BITRATE_BPS;
+      await sender.setParameters(parameters);
+    } catch { /* alguns navegadores só aceitam setParameters depois da primeira negociação */ }
   }
 
   // Divide o orçamento de upload entre os pares e penaliza só quem está perdendo

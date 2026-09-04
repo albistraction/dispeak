@@ -21,6 +21,23 @@ export const STRONG_GATE_THRESHOLD_DB: Record<NoiseGateLevel, number> = {
   aggressive: -42,
 };
 
+// Timbre do microfone, pensado para soar mais parecido com o processamento
+// "cheio" do Discord/Krisp: corta rumble e o "boom" de proximidade (grave
+// excessivo, sensação de voz colada na nuca) sem afinar a voz, e dá um pouco
+// de nitidez. Roda para todos os perfis de supressão, não só o forte.
+export const MIC_HIGHPASS_HZ = 90;
+export const MIC_HIGHPASS_Q = 0.7;
+export const MIC_PROXIMITY_CUT_HZ = 220;
+export const MIC_PROXIMITY_CUT_DB = -3;
+export const MIC_PROXIMITY_CUT_Q = 1;
+export const MIC_PRESENCE_HZ = 4000;
+export const MIC_PRESENCE_DB = 2.5;
+export const MIC_PRESENCE_Q = 1;
+
+// O padrão do navegador para Opus de voz mono fica bem abaixo disso e soa fino
+// e comprimido perto do que o Discord entrega numa chamada normal.
+export const MIC_MAX_BITRATE_BPS = 64000;
+
 export function normalizeVoiceSettings(value: unknown): VoiceSettings {
   if (!value || typeof value !== "object") return { ...DEFAULT_VOICE_SETTINGS };
   const raw = value as Partial<VoiceSettings>;

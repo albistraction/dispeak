@@ -124,6 +124,20 @@ mecanismos contêm isso, todos no cliente e sem servidor de mídia:
 transmissão é absorvido no ciclo seguinte, porque o orçamento é recalculado a
 partir do tamanho de `screenMeshSendersRef`.
 
+## Timbre e bitrate da voz (`room-client.tsx` + `voice-settings.ts`)
+
+`createVoiceSuppressor` monta uma cadeia Web Audio (`highPass` → RNNoise, se o
+perfil usa → `proximityCut` → `presenceBoost` → `DynamicsCompressor` → gate, só
+no perfil forte) para todo perfil de supressão, inclusive "light" — só o WASM
+do RNNoise (a parte cara de CPU) fica condicionado a `usesRnnoise`. As
+constantes de tuning (`MIC_HIGHPASS_HZ`, `MIC_PROXIMITY_CUT_HZ/DB`,
+`MIC_PRESENCE_HZ/DB`, `MIC_MAX_BITRATE_BPS`) vivem em `voice-settings.ts` para
+ficarem testáveis fora do navegador. `tuneMicEncoding()` fixa `maxBitrate` no
+`RTCRtpSender` do microfone assim que ele é criado em `createVoiceMeshPeer`
+(um sender por par novo na malha) e de novo após cada `replaceTrack` em
+`enableMic`, porque o padrão do navegador para Opus de voz é bem mais magro
+que isso.
+
 ## Sessão sincronizada de arquivo local (`playback-sync.ts` + `room-client.tsx`)
 
 Alternativa à transmissão: **nenhum vídeo trafega**. Cada participante abre a

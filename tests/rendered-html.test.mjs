@@ -113,11 +113,21 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(room, /destination\.channelCount = 1/);
   assert.match(room, /compressor\.channelCount = 1/);
   assert.match(room, /STRONG_GATE_THRESHOLD_DB/);
-  assert.match(room, /highPass\.frequency\.value = 95/);
   assert.match(room, /gate\.gain\.setTargetAtTime/);
   assert.match(room, /disposeVoiceSuppressor/);
   const shareScreenSource = room.slice(room.indexOf("async function shareScreen"), room.indexOf("async function stopSharing"));
   assert.doesNotMatch(shareScreenSource, /createVoiceSuppressor|microphoneConstraints/, "o áudio da tela não pode passar pelos filtros de voz");
+  const suppressorSource = room.slice(room.indexOf("async function createVoiceSuppressor"), room.indexOf("function workletUrl"));
+  assert.match(suppressorSource, /highPass\.frequency\.value = MIC_HIGHPASS_HZ/);
+  assert.match(suppressorSource, /proximityCut\.frequency\.value = MIC_PROXIMITY_CUT_HZ/);
+  assert.match(suppressorSource, /presenceBoost\.frequency\.value = MIC_PRESENCE_HZ/);
+  assert.ok(
+    suppressorSource.indexOf("source.connect(highPass)") < suppressorSource.indexOf('settings.noiseSuppression === "strong"'),
+    "o corte de rumble e proximidade precisa valer para todos os perfis, não só o forte",
+  );
+  assert.match(room, /async function tuneMicEncoding\(sender: RTCRtpSender\)/);
+  assert.match(room, /parameters\.encodings\[0\]\.maxBitrate = MIC_MAX_BITRATE_BPS/);
+  assert.match(room, /void tuneMicEncoding\(micSender\)/);
 });
 
 test("emite TURN temporário somente pelo backend autenticado", async () => {
