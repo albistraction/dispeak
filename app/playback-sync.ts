@@ -64,6 +64,31 @@ export function normalizeMediaUrl(raw: string): string | null {
   }
 }
 
+// Aceita watch/short/embed/live e o encurtador youtu.be; devolve só o id de 11
+// caracteres que a IFrame Player API do YouTube espera, ou null se não for um
+// link de vídeo do YouTube reconhecível.
+export function extractYouTubeVideoId(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  let url: URL;
+  try { url = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`); } catch { return null; }
+  const host = url.hostname.replace(/^www\./i, "").toLowerCase();
+  const idPattern = /^[\w-]{11}$/;
+  if (host === "youtu.be") {
+    const id = url.pathname.split("/").filter(Boolean)[0] ?? "";
+    return idPattern.test(id) ? id : null;
+  }
+  if (host === "youtube.com" || host === "m.youtube.com" || host === "music.youtube.com") {
+    if (url.pathname === "/watch") {
+      const id = url.searchParams.get("v") ?? "";
+      return idPattern.test(id) ? id : null;
+    }
+    const match = url.pathname.match(/^\/(?:embed|shorts|live)\/([\w-]{11})/);
+    return match ? match[1] : null;
+  }
+  return null;
+}
+
 export function formatPosition(totalSeconds: number): string {
   const safe = Number.isFinite(totalSeconds) && totalSeconds > 0 ? Math.floor(totalSeconds) : 0;
   const hours = Math.floor(safe / 3600);

@@ -6,6 +6,7 @@ import {
   SYNC_SOFT_DRIFT_SECONDS,
   correctionFor,
   expectedPosition,
+  extractYouTubeVideoId,
   formatPosition,
   normalizeMediaUrl,
   shouldReloadSyncMedia,
@@ -120,6 +121,21 @@ test("formata a posição para leitura humana", () => {
   assert.equal(formatPosition(3600), "1:00:00");
   assert.equal(formatPosition(3661), "1:01:01");
   assert.equal(formatPosition(7325), "2:02:05");
+});
+
+test("reconhece os formatos de link do YouTube e extrai só o id do vídeo", () => {
+  assert.equal(extractYouTubeVideoId("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), "dQw4w9WgXcQ");
+  assert.equal(extractYouTubeVideoId("https://youtube.com/watch?v=dQw4w9WgXcQ&t=30s"), "dQw4w9WgXcQ");
+  assert.equal(extractYouTubeVideoId("youtube.com/watch?v=dQw4w9WgXcQ"), "dQw4w9WgXcQ");
+  assert.equal(extractYouTubeVideoId("https://youtu.be/dQw4w9WgXcQ"), "dQw4w9WgXcQ");
+  assert.equal(extractYouTubeVideoId("https://youtu.be/dQw4w9WgXcQ?t=10"), "dQw4w9WgXcQ");
+  assert.equal(extractYouTubeVideoId("https://www.youtube.com/embed/dQw4w9WgXcQ"), "dQw4w9WgXcQ");
+  assert.equal(extractYouTubeVideoId("https://www.youtube.com/shorts/dQw4w9WgXcQ"), "dQw4w9WgXcQ");
+  assert.equal(extractYouTubeVideoId("https://m.youtube.com/watch?v=dQw4w9WgXcQ"), "dQw4w9WgXcQ");
+  assert.equal(extractYouTubeVideoId("https://cdn.example/video.mp4"), null);
+  assert.equal(extractYouTubeVideoId("https://www.youtube.com/watch?v=curto"), null);
+  assert.equal(extractYouTubeVideoId(""), null);
+  assert.equal(extractYouTubeVideoId("not a url at all"), null);
 });
 
 test("formata posições impossíveis como zero em vez de NaN na tela", () => {
