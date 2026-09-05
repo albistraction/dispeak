@@ -17,6 +17,14 @@ namespace Concord.Desktop.Bridge;
 /// </summary>
 public sealed class WebViewMessageBridge : IDisposable
 {
+    // Todo DTO nativo→web (CaptureSourceDto, CaptureErrorDto, ...) é um record
+    // com propriedades PascalCase (convenção C#), mas o lado web inteiro lê
+    // camelCase (source.kind, error.message...). Sem isto, o padrão do
+    // System.Text.Json serializa exatamente "Kind"/"Message"/etc. — a mensagem
+    // chega, o array tem o tamanho certo, mas cada campo lido pelo JS dá
+    // undefined, silenciosamente (nunca lançou, nunca foi um erro visível).
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
     private readonly CoreWebView2 _core;
     private readonly TrustedOriginPolicy _originPolicy;
     private readonly NativeCaptureCoordinator _coordinator;
@@ -89,7 +97,7 @@ public sealed class WebViewMessageBridge : IDisposable
                             t.IconPng is null ? null : Convert.ToBase64String(t.IconPng),
                             t.ThumbnailPng is null ? null : Convert.ToBase64String(t.ThumbnailPng))),
                         diagnostic = _processEnumerator.LastEnumerationDiagnostic,
-                    }));
+                    }, JsonOptions));
                     break;
 
                 case NativeMessageType.CaptureStart:
@@ -152,12 +160,12 @@ public sealed class WebViewMessageBridge : IDisposable
     private void OnCaptureError(object? sender, (string Code, string Message) error) =>
         Send(NativeMessageType.CaptureError, new CaptureErrorDto(error.Code, error.Message));
 
-    private void Send<T>(NativeMessageType type, T payload) => SendRaw(type, JsonSerializer.SerializeToElement(payload));
+    private void Send<T>(NativeMessageType type, T payload) => SendRaw(type, JsonSerializer.SerializeToElement(payload, JsonOptions));
 
     private void SendRaw(NativeMessageType type, JsonElement payload)
     {
         var envelope = new { type = NativeMessageTypeNames.ToWireName(type), payload };
-        try { _core.PostWebMessageAsJson(JsonSerializer.Serialize(envelope)); }
+        try { _core.PostWebMessageAsJson(JsonSerializer.Serialize(envelope, JsonOptions)); }
         catch (ObjectDisposedException) { }
         catch (InvalidOperationException) { }
     }
