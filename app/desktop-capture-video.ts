@@ -8,9 +8,19 @@
  */
 export interface DesktopVideoFrameLayout { headerBytes: number; capacityBytes: number }
 
-export function parseVideoLayout(additionalDataJson: string): DesktopVideoFrameLayout {
-  const parsed = JSON.parse(additionalDataJson) as Partial<DesktopVideoFrameLayout>;
-  if (parsed.headerBytes === undefined || !parsed.capacityBytes) throw new Error("Layout do buffer de vídeo nativo veio incompleto.");
+/**
+ * `additionalData` de `PostSharedBufferToScript` chega no evento
+ * `sharedbufferreceived` já como valor JS (o WebView2 desserializa sozinho,
+ * igual `PostWebMessageAsJson`/`postMessage` — o sufixo "AsJson" nos dois
+ * casos descreve o formato de saída do lado nativo, não algo que o lado web
+ * precise re-parsear). Um `JSON.parse` aqui lançava
+ * `SyntaxError: "[object Object]" is not valid JSON` sempre — silenciosamente
+ * capturado como "layout nunca chega", nunca resolvido enquanto o vídeo em si
+ * publicava com sucesso do lado nativo.
+ */
+export function parseVideoLayout(additionalData: unknown): DesktopVideoFrameLayout {
+  const parsed = additionalData as Partial<DesktopVideoFrameLayout>;
+  if (parsed?.headerBytes === undefined || !parsed.capacityBytes) throw new Error("Layout do buffer de vídeo nativo veio incompleto.");
   return parsed as DesktopVideoFrameLayout;
 }
 
@@ -56,14 +66,14 @@ export async function createDesktopGameVideoTrack(): Promise<MediaStreamTrack> {
   logVideoDiagnostic(`createDesktopGameVideoTrack iniciado, MediaStreamTrackGenerator=${typeof (window as any).MediaStreamTrackGenerator} VideoFrame=${typeof (window as any).VideoFrame}`);
 
   const webview = window.chrome!.webview!;
-  const onSharedBuffer = (event: { getBuffer(): ArrayBuffer; additionalData: string }) => {
+  const onSharedBuffer = (event: { getBuffer(): ArrayBuffer; additionalData: unknown }) => {
     try {
       layout = parseVideoLayout(event.additionalData);
       raw = event.getBuffer();
       lastFrameCounter = -1;
-      logVideoDiagnostic(`sharedbufferreceived OK additionalData=${event.additionalData} rawBytes=${raw.byteLength}`);
+      logVideoDiagnostic(`sharedbufferreceived OK additionalData=${JSON.stringify(event.additionalData)} rawBytes=${raw.byteLength}`);
     } catch (err) {
-      logVideoDiagnostic(`sharedbufferreceived ERRO: ${err instanceof Error ? `${err.name} ${err.message}` : String(err)} additionalData=${event.additionalData}`);
+      logVideoDiagnostic(`sharedbufferreceived ERRO: ${err instanceof Error ? `${err.name} ${err.message}` : String(err)} additionalData=${JSON.stringify(event.additionalData)}`);
     }
   };
   (webview as unknown as { addEventListener(type: "sharedbufferreceived", listener: typeof onSharedBuffer): void })
