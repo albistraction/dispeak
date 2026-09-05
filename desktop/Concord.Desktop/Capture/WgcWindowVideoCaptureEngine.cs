@@ -296,11 +296,18 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
 
     private static void TrySetCursorAndBorderHints(GraphicsCaptureSession session)
     {
-        // IsCursorCaptureEnabled existe desde o contrato original (build
-        // 19041). IsBorderRequired só existe em contratos bem mais novos
-        // (Windows 11 22H2+) e travaria a compilação contra o SDK mínimo
-        // deste projeto se referenciado direto — de propósito, não usado aqui.
-        try { session.IsCursorCaptureEnabled = false; } catch (NotImplementedException) { }
+        // Deixa IsCursorCaptureEnabled no padrão (true) DE PROPÓSITO — jamais
+        // desative. Excluir o cursor da captura faz o Windows trocar o cursor
+        // do sistema inteiro de composição por hardware (grátis) para
+        // composição por software enquanto a sessão está ativa, porque não
+        // dá mais pra sobrepor o cursor "de graça" na tela real sem também
+        // sobrepor no quadro capturado. Resultado: o ponteiro do mouse trava/
+        // engasga na tela real de quem está transmitindo, sem aparecer como
+        // uso alto de CPU (é troca de modo de composição, não computação) —
+        // foi exatamente esse bug que fazia o app "travar o PC" ao
+        // transmitir. Mostrar o cursor de quem compartilha é também o
+        // comportamento padrão de qualquer ferramenta de compartilhamento de
+        // tela (Zoom/Teams/Discord/OBS).
     }
 
     private static class NativeMethods
