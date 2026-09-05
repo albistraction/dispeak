@@ -20,19 +20,26 @@ export function readFrameHeader(header: DataView): LatestFrameHeader {
   return { frameCounter: header.getUint32(0, true) >>> 0, width: header.getInt32(4, true), height: header.getInt32(8, true) };
 }
 
-/** DIAGNÓSTICO TEMPORÁRIO — mostra na própria página o que realmente chega no
- * buffer compartilhado de vídeo (tamanho, primeiros bytes, estatística de
- * canal), pra descobrir se o problema é no dado capturado ou em algo depois
- * dele. Remover depois de achar a causa real da tela preta. */
-function showVideoDebugOverlay(text: string) {
-  let el = document.getElementById("concord-video-debug");
-  if (!el) {
-    el = document.createElement("pre");
-    el.id = "concord-video-debug";
-    el.style.cssText = "position:fixed;top:8px;left:8px;z-index:999999;max-width:90vw;padding:10px 12px;background:#000;color:#0f0;font:11px/1.4 monospace;white-space:pre-wrap;border:2px solid #0f0;pointer-events:none;";
-    document.body.appendChild(el);
+/** DIAGNÓSTICO TEMPORÁRIO — mesmo painel acumulado que os avisos nativos usam
+ * (room-client.tsx cria #concord-video-diagnostic-log), pra ver TUDO numa
+ * timeline só: se o lado nativo publica mas o JS nunca lê, ou lê mas nunca
+ * escreve, ou escreve mas dá erro — sem depender de nada do React, caso o
+ * bug esteja em algo que quebra o próprio caminho de estado. Remover depois
+ * de achar a causa real da tela preta. */
+function logVideoDiagnostic(text: string) {
+  let panel = document.getElementById("concord-video-diagnostic-log");
+  if (!panel) {
+    panel = document.createElement("div");
+    panel.id = "concord-video-diagnostic-log";
+    panel.style.cssText = "position:fixed;top:8px;left:8px;z-index:999999;max-width:92vw;max-height:60vh;overflow-y:auto;padding:10px 12px;background:rgba(0,0,0,.92);color:#0f0;font:11px/1.5 monospace;white-space:pre-wrap;border:2px solid #0f0;pointer-events:none;";
+    document.body.appendChild(panel);
   }
-  el.textContent = text;
+  const line = document.createElement("div");
+  line.style.color = "#6cf";
+  line.textContent = `${new Date().toISOString().slice(11, 23)} [JS] ${text}`;
+  panel.appendChild(line);
+  while (panel.childNodes.length > 40) panel.removeChild(panel.firstChild!);
+  panel.scrollTop = panel.scrollHeight;
 }
 
 export async function createDesktopGameVideoTrack(): Promise<MediaStreamTrack> {
@@ -46,53 +53,56 @@ export async function createDesktopGameVideoTrack(): Promise<MediaStreamTrack> {
   let timer: number | null = null;
   let framesSeen = 0;
 
+  logVideoDiagnostic(`createDesktopGameVideoTrack iniciado, MediaStreamTrackGenerator=${typeof (window as any).MediaStreamTrackGenerator} VideoFrame=${typeof (window as any).VideoFrame}`);
+
   const webview = window.chrome!.webview!;
   const onSharedBuffer = (event: { getBuffer(): ArrayBuffer; additionalData: string }) => {
-    layout = parseVideoLayout(event.additionalData);
-    raw = event.getBuffer();
-    lastFrameCounter = -1;
+    try {
+      layout = parseVideoLayout(event.additionalData);
+      raw = event.getBuffer();
+      lastFrameCounter = -1;
+      logVideoDiagnostic(`sharedbufferreceived OK additionalData=${event.additionalData} rawBytes=${raw.byteLength}`);
+    } catch (err) {
+      logVideoDiagnostic(`sharedbufferreceived ERRO: ${err instanceof Error ? `${err.name} ${err.message}` : String(err)} additionalData=${event.additionalData}`);
+    }
   };
   (webview as unknown as { addEventListener(type: "sharedbufferreceived", listener: typeof onSharedBuffer): void })
     .addEventListener("sharedbufferreceived", onSharedBuffer);
 
+  let intervalTicks = 0;
   timer = window.setInterval(async () => {
-    if (!layout || !raw) return;
-    const header = new DataView(raw, 0, layout.headerBytes);
-    const { frameCounter, width, height } = readFrameHeader(header);
-    if (frameCounter === lastFrameCounter || width <= 0 || height <= 0) return;
-    lastFrameCounter = frameCounter;
-
-    const bgra = new Uint8Array(raw, layout.headerBytes, width * height * 4);
-    framesSeen++;
-    if (framesSeen <= 5 || framesSeen % 30 === 0) {
-      let minB = 255, maxB = 0, sumB = 0, minA = 255, maxA = 0, sumA = 0;
-      const sampleCount = Math.min(5000, width * height);
-      const step = Math.max(1, Math.floor((width * height) / sampleCount));
-      let samples = 0;
-      for (let p = 0; p < width * height; p += step) {
-        const b = bgra[p * 4], a = bgra[p * 4 + 3];
-        if (b < minB) minB = b; if (b > maxB) maxB = b; sumB += b;
-        if (a < minA) minA = a; if (a > maxA) maxA = a; sumA += a;
-        samples++;
+    intervalTicks++;
+    try {
+      if (!layout || !raw) { if (intervalTicks <= 5 || intervalTicks % 90 === 0) logVideoDiagnostic(`tick #${intervalTicks} sem layout/raw ainda (layout=${!!layout} raw=${!!raw})`); return; }
+      const header = new DataView(raw, 0, layout.headerBytes);
+      const { frameCounter, width, height } = readFrameHeader(header);
+      if (frameCounter === lastFrameCounter || width <= 0 || height <= 0) {
+        if (intervalTicks <= 5) logVideoDiagnostic(`tick #${intervalTicks} sem quadro novo: frameCounter=${frameCounter} last=${lastFrameCounter} ${width}x${height}`);
+        return;
       }
-      showVideoDebugOverlay(
-        `CONCORD VIDEO DEBUG\nquadro #${framesSeen} counter=${frameCounter}\n${width}x${height} bufferBytes=${raw.byteLength}\n` +
-        `primeiros16=[${Array.from(bgra.slice(0, 16)).join(",")}]\n` +
-        `azul(B): min=${minB} max=${maxB} media=${(sumB / samples).toFixed(1)}\n` +
-        `alfa(A): min=${minA} max=${maxA} media=${(sumA / samples).toFixed(1)} (amostras=${samples})`,
-      );
+      lastFrameCounter = frameCounter;
+
+      const bgra = new Uint8Array(raw, layout.headerBytes, width * height * 4);
+      framesSeen++;
+      if (framesSeen <= 5 || framesSeen % 60 === 0) {
+        logVideoDiagnostic(`quadro JS #${framesSeen} counter=${frameCounter} ${width}x${height} primeiros8=[${Array.from(bgra.slice(0, 8)).join(",")}]`);
+      }
+      // alpha: "discard" é essencial aqui — a textura que o Windows Graphics
+      // Capture entrega pra tela/janela inteira normalmente vem com o byte de
+      // alfa zerado (conteúdo de desktop é opaco por natureza, o driver não se
+      // importa em preencher esse canal). Sem "discard" (o padrão do VideoFrame
+      // é "keep"), isso é lido como transparência total — o quadro renderiza
+      // 100% preto tanto no preview local quanto pra quem assiste, mesmo com
+      // RGB correto por baixo.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- idem MediaStreamTrackGenerator
+      const frame = new (window as any).VideoFrame(bgra, { format: "BGRA", codedWidth: width, codedHeight: height, timestamp: performance.now() * 1000, alpha: "discard" });
+      try {
+        await writer.write(frame);
+        if (framesSeen <= 5 || framesSeen % 60 === 0) logVideoDiagnostic(`quadro JS #${framesSeen} escrito no writer OK`);
+      } finally { frame.close(); }
+    } catch (err) {
+      logVideoDiagnostic(`tick #${intervalTicks} EXCEÇÃO: ${err instanceof Error ? `${err.name} ${err.message}` : String(err)}`);
     }
-    // alpha: "discard" é essencial aqui — a textura que o Windows Graphics
-    // Capture entrega pra tela/janela inteira normalmente vem com o byte de
-    // alfa zerado (conteúdo de desktop é opaco por natureza, o driver não se
-    // importa em preencher esse canal). Sem "discard" (o padrão do VideoFrame
-    // é "keep"), isso é lido como transparência total — o quadro renderiza
-    // 100% preto tanto no preview local quanto pra quem assiste, mesmo com
-    // RGB correto por baixo (por isso IsLikelyBlankFrame nunca disparava: ele
-    // só olha RGB, e o RGB nunca esteve realmente em branco).
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- idem MediaStreamTrackGenerator
-    const frame = new (window as any).VideoFrame(bgra, { format: "BGRA", codedWidth: width, codedHeight: height, timestamp: performance.now() * 1000, alpha: "discard" });
-    try { await writer.write(frame); } finally { frame.close(); }
   }, 33);
 
   const track = generator as MediaStreamTrack;
