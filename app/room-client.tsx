@@ -450,7 +450,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const bridge = ensureConcordDesktopBridge();
     if (!bridge) return;
     const unsubscribeState = bridge.onCaptureState((state) => setDesktopCaptureState(state));
-    const unsubscribeError = bridge.onCaptureError((error: CaptureErrorInfo) => setShareCaptureError(error.message));
+    const unsubscribeError = bridge.onCaptureError((error: CaptureErrorInfo) => {
+      // DIAGNÓSTICO TEMPORÁRIO: "video-diagnostic" vem de NativeVideoBridge
+      // mesmo com a transmissão já ativa (modal fechado) — precisa de um
+      // lugar sempre visível, não do banner de erro que só existe dentro do
+      // modal. Remover junto com o overlay de app/desktop-capture-video.ts
+      // quando achar a causa real da tela preta.
+      if (error.code === "video-diagnostic") setNotice(error.message);
+      else setShareCaptureError(error.message);
+    });
     return () => { unsubscribeState(); unsubscribeError(); };
   }, []);
 
