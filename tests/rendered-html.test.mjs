@@ -676,7 +676,7 @@ test("orienta sobre áudio de jogos ao transmitir tela", async () => {
   // perfil Jogo inverte a orientação padrão: tela inteira é mais confiável
   // que guia/janela específica para trazer o áudio de jogos
   assert.match(room, /shareProfile === "game" \? \{ displaySurface: "window" \} : \{\}/);
-  assert.match(room, /shareProfile === "game" && <small className="profile-help game-capture-note"><b>Jogo fora do navegador:<\/b>/);
+  assert.match(room, /shareProfile === "game" && !isConcordDesktop\(\) && <small className="profile-help game-capture-note"><b>Jogo fora do navegador:<\/b>/);
   assert.match(room, /Tela inteira<\/b> é o fallback, mas inclui Discord/);
 
   // o aviso de falta de áudio fica específico quando a captura foi por
