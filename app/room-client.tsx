@@ -2208,7 +2208,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       outgoing.maxFramerate = encoding.maxFramerate;
       outgoing.priority = "high";
       outgoing.networkPriority = "high";
-      parameters.degradationPreference = encoding.degradationPreference;
+      // "clarity" pede maintain-resolution (nunca abrir mão do tamanho da
+      // imagem) — é exatamente isso que produz a imagem quadriculada quando a
+      // banda real ainda não chegou lá: o encoder mantém 1080p à força e
+      // comprime pesado pra caber. Durante o aquecimento, força
+      // maintain-framerate (prioriza cair de resolução, não virar
+      // quadriculado) independente do perfil; só depois do aquecimento o
+      // perfil escolhido pelo usuário volta a valer.
+      parameters.degradationPreference = warmupElapsed < WARMUP_MS ? "maintain-framerate" : encoding.degradationPreference;
       try {
         await sender.setParameters(parameters);
         if (warmupElapsed < 12000) logScreenDiagnostic(`setParameters OK: scaleDownBy=${outgoing.scaleResolutionDownBy} maxBitrate=${outgoing.maxBitrate} maxFramerate=${outgoing.maxFramerate}`);
@@ -2432,6 +2439,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     primeUiSounds();
     setShareCaptureError("");
     screenTargetFpsRef.current = fps;
+    // Sem isto, uma sessão de "Jogo do Windows" testada antes no fallback do
+    // navegador deixava screenProfileRef em "game" (teto de 4,5 Mbps em vez
+    // de 8) pendurado pra qualquer captura nativa seguinte — a captura
+    // desktop nunca teve seletor de perfil próprio, sempre foi "clarity".
+    screenProfileRef.current = "clarity";
     const bridge = ensureConcordDesktopBridge();
     if (!bridge) return;
     if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de transmitir."); return; }
