@@ -14,7 +14,43 @@ public class NativeMessageValidatorTests
         Assert.Equal("window", result.CaptureStart!.Kind);
         Assert.Equal(4242, result.CaptureStart!.ProcessId);
         Assert.Equal(123456, result.CaptureStart!.WindowHandle);
+        Assert.Equal(1080, result.CaptureStart!.Quality); // default quando o payload não escolhe
+        Assert.Equal(30, result.CaptureStart!.Fps);
     }
+
+    [Theory]
+    [InlineData(480)]
+    [InlineData(720)]
+    [InlineData(1080)]
+    public void Validate_AcceptsOnlyTheQualityOptionsTheModalOffers(int quality)
+    {
+        var json = """{"type":"capture.start","payload":{"kind":"window","processId":1,"windowHandle":1,"quality":""" + quality + "}}";
+        var result = NativeMessageValidator.Validate(json);
+        Assert.True(result.IsValid);
+        Assert.Equal(quality, result.CaptureStart!.Quality);
+    }
+
+    [Fact]
+    public void Validate_RejectsArbitraryQualityValue() =>
+        Assert.Equal(MessageRejectionReason.InvalidField, NativeMessageValidator.Validate(
+            """{"type":"capture.start","payload":{"kind":"window","processId":1,"windowHandle":1,"quality":900}}""").Rejection);
+
+    [Theory]
+    [InlineData(15)]
+    [InlineData(30)]
+    [InlineData(60)]
+    public void Validate_AcceptsOnlyTheFpsOptionsTheModalOffers(int fps)
+    {
+        var json = """{"type":"capture.start","payload":{"kind":"window","processId":1,"windowHandle":1,"fps":""" + fps + "}}";
+        var result = NativeMessageValidator.Validate(json);
+        Assert.True(result.IsValid);
+        Assert.Equal(fps, result.CaptureStart!.Fps);
+    }
+
+    [Fact]
+    public void Validate_RejectsArbitraryFpsValue() =>
+        Assert.Equal(MessageRejectionReason.InvalidField, NativeMessageValidator.Validate(
+            """{"type":"capture.start","payload":{"kind":"window","processId":1,"windowHandle":1,"fps":24}}""").Rejection);
 
     [Fact]
     public void Validate_AcceptsScreenCaptureStartWithoutProcessId()

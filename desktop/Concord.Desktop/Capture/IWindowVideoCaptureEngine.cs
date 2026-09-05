@@ -27,7 +27,7 @@ public interface IWindowVideoCaptureEngine : IAsyncDisposable
     /// <c>capture.error</c> com uma mensagem clara em vez de silenciosamente
     /// entregar uma tela preta.
     /// </summary>
-    Task StartAsync(long handle, CaptureTargetKind kind, CancellationToken cancellationToken);
+    Task StartAsync(long handle, CaptureTargetKind kind, CaptureQualityOptions quality, CancellationToken cancellationToken);
 
     Task StopAsync();
 }

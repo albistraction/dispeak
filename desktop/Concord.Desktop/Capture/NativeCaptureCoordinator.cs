@@ -50,7 +50,10 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
 
     public bool IsCapturing { get; private set; }
 
-    public async Task<CaptureStartResult> StartAsync(CaptureTarget target, int requesterSessionId, CancellationToken cancellationToken)
+    public Task<CaptureStartResult> StartAsync(CaptureTarget target, int requesterSessionId, CancellationToken cancellationToken) =>
+        StartAsync(target, requesterSessionId, CaptureQualityOptions.Default, cancellationToken);
+
+    public async Task<CaptureStartResult> StartAsync(CaptureTarget target, int requesterSessionId, CaptureQualityOptions quality, CancellationToken cancellationToken)
     {
         if (requesterSessionId != _currentSessionId)
             return CaptureStartResult.Fail("session-mismatch", "O processo/janela pertence a outra sessão de usuário.");
@@ -88,7 +91,7 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
             if (audio is not null) await audio.StartAsync(target.ProcessId, cancellationToken).ConfigureAwait(false);
             try
             {
-                await video.StartAsync(target.WindowHandle, target.Kind, cancellationToken).ConfigureAwait(false);
+                await video.StartAsync(target.WindowHandle, target.Kind, quality, cancellationToken).ConfigureAwait(false);
             }
             catch (NotSupportedException ex)
             {

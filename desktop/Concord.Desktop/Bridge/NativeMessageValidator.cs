@@ -93,7 +93,26 @@ public static class NativeMessageValidator
                     return MessageValidationResult.Reject(MessageRejectionReason.InvalidField);
             }
 
-            return MessageValidationResult.Ok(type, envelope, new CaptureStartRequest(kind, processId, windowHandle));
+            // Só os valores que o modal de fato oferece — qualquer outro
+            // número é rejeitado, não "arredondado", pra nunca aceitar um
+            // valor absurdo de uma página comprometida.
+            var quality = 1080;
+            if (envelope.Payload.TryGetProperty("quality", out var qualityElement))
+            {
+                if (qualityElement.ValueKind != JsonValueKind.Number || !qualityElement.TryGetInt32(out quality) ||
+                    quality is not (480 or 720 or 1080))
+                    return MessageValidationResult.Reject(MessageRejectionReason.InvalidField);
+            }
+
+            var fps = 30;
+            if (envelope.Payload.TryGetProperty("fps", out var fpsElement))
+            {
+                if (fpsElement.ValueKind != JsonValueKind.Number || !fpsElement.TryGetInt32(out fps) ||
+                    fps is not (15 or 30 or 60))
+                    return MessageValidationResult.Reject(MessageRejectionReason.InvalidField);
+            }
+
+            return MessageValidationResult.Ok(type, envelope, new CaptureStartRequest(kind, processId, windowHandle, quality, fps));
         }
 
         if (type == NativeMessageType.ShellServerContext)
