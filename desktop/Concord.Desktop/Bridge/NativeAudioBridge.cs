@@ -34,6 +34,25 @@ public sealed class NativeAudioBridge : IDisposable
     {
         if (_sharedBuffer is not null) return;
 
+        // CreateSharedBuffer/PostSharedBufferToScript são APIs do CoreWebView2
+        // e exigem rodar na thread dona do WebView2 — jogam InvalidOperationException
+        // na hora se chamadas de outra thread. EnsureReady é disparado a partir de
+        // NativeCaptureCoordinator.Emit(Capturing), que roda na continuação de
+        // audio.StartAsync (WasapiProcessLoopbackEngine usa
+        // RunContinuationsAsynchronously, ou seja, retoma numa thread do
+        // ThreadPool, não na UI) — sem este marshaling, essa exceção matava o
+        // StartAsync inteiro bem na hora em que a captura de janela finalmente
+        // começava a funcionar de verdade, sem deixar nenhum rastro visível.
+        // Ver o mesmo padrão em NativeVideoBridge.PublishFrame/Allocate.
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess()) dispatcher.Invoke(AllocateSharedBuffer);
+        else AllocateSharedBuffer();
+    }
+
+    private void AllocateSharedBuffer()
+    {
+        if (_sharedBuffer is not null) return;
+
         var totalBytes = (ulong)(HeaderBytes + CapacityFrames * Channels * sizeof(float));
         _sharedBuffer = _core.Environment.CreateSharedBuffer(totalBytes);
         _bufferPointer = _sharedBuffer.Buffer;
