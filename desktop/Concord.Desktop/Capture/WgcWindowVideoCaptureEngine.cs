@@ -3,21 +3,29 @@ using System.Runtime.Versioning;
 using Concord.Desktop.Capture.Interop;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
-using Windows.Graphics.Capture;
-using Windows.Graphics.DirectX;
 
 namespace Concord.Desktop.Capture;
 
 /// <summary>
-/// Captura só a janela escolhida via Windows Graphics Capture — nunca a área
-/// de trabalho inteira. Lança <see cref="NotSupportedException"/> antes de
-/// começar quando a API não está disponível, a janela já não existe ou está
-/// minimizada; durante a captura, encerra sozinha (e avisa via
-/// <see cref="StoppedUnexpectedly"/>) se a janela fechar, minimizar, ou parecer
-/// protegida (jogos com DRM/anti-cheat que pedem exclusão de captura ao
-/// Windows fazem a sessão continuar "funcionando" mas só entregando quadros
-/// pretos/em branco — não há evento de erro para isso, então detectamos pelo
-/// conteúdo do quadro).
+/// Captura tela inteira OU uma janela específica, sempre via DXGI Desktop
+/// Duplication — nunca Windows Graphics Capture (WGC), de propósito: o WGC
+/// desenha um contorno amarelo em volta do alvo (<c>GraphicsCaptureSession</c>
+/// não deixa desativar isso pra apps normais) e força a troca do modo de
+/// composição do cursor do monitor inteiro pra software enquanto captura,
+/// travando o ponteiro de quem está transmitindo. A Desktop Duplication não
+/// sabe mirar uma janela específica (só monitor inteiro), então pra janela
+/// capturamos o monitor onde ela está e recortamos pro retângulo dela a cada
+/// quadro (<see cref="TryCropToWindow"/>) — o preço é que, ao contrário do
+/// WGC, isto mostra o que estiver por CIMA da janela se algo sobrepor ela
+/// (a Desktop Duplication entrega o desktop já composto, não o conteúdo
+/// isolado da janela), e a janela precisa ficar no mesmo monitor onde estava
+/// quando a captura começou. Lança <see cref="NotSupportedException"/> antes
+/// de começar quando a janela já não existe ou está minimizada; durante a
+/// captura, encerra sozinha (e avisa via <see cref="StoppedUnexpectedly"/>)
+/// se a janela fechar, minimizar, ou parecer protegida (jogos com DRM/
+/// anti-cheat que pedem exclusão de captura ao Windows fazem a sessão
+/// continuar "funcionando" mas só entregando quadros pretos/em branco — não
+/// há evento de erro para isso, então detectamos pelo conteúdo do quadro).
 /// </summary>
 public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
 {
@@ -28,30 +36,26 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     public event EventHandler<VideoFrameCaptured>? FrameCaptured;
     public event EventHandler<WindowCaptureStopReason>? StoppedUnexpectedly;
     public event EventHandler<string>? Diagnostic;
-    private int _frameArrivedCalls;
 
-    private GraphicsCaptureItem? _item;
-    private Direct3D11CaptureFramePool? _framePool;
-    private GraphicsCaptureSession? _session;
     private ID3D11Device? _device;
     private ID3D11DeviceContext? _context;
     private long _lastEmittedTimestampMs = long.MinValue;
     private int _consecutiveBlankFrames;
     private volatile bool _isCapturing;
-    private IntPtr _hwnd;
 
-    // Captura de tela inteira usa DXGI Desktop Duplication (não WGC) — ver
-    // Direct3D11Interop.CreateDesktopDuplication. Sem indicador visual de
-    // captura e sem o travamento de cursor que o WGC força em captura de
-    // monitor inteiro (ver TrySetCursorAndBorderHints).
+    /// <summary>Zero = capturando tela inteira, sem recorte. Não-zero = HWND
+    /// da janela a recortar do monitor capturado a cada quadro.</summary>
+    private IntPtr _hwnd;
+    private IntPtr _captureMonitorHandle;
+
     private IDXGIOutputDuplication? _duplication;
     private CancellationTokenSource? _duplicationCts;
     private Task? _duplicationLoopTask;
 
     // Textura de staging (GPU→CPU) reutilizada entre quadros. Recriar uma
     // textura a cada quadro (30x/s) é o tipo de alocação que sobrecarrega o
-    // driver de GPU sem necessidade — só recria quando o tamanho da janela
-    // capturada realmente muda.
+    // driver de GPU sem necessidade — só recria quando o tamanho do monitor
+    // capturado realmente muda.
     private readonly object _disposeLock = new();
     private ID3D11Texture2D? _stagingTexture;
     private int _stagingWidth;
@@ -59,7 +63,10 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
 
     public bool IsCapturing => _isCapturing;
 
-    public static bool IsSupportedByOs() => GraphicsCaptureSession.IsSupported();
+    // Desktop Duplication existe desde o Windows 8 e não depende de nenhuma
+    // capacidade opcional — ao contrário do WGC, não há um "IsSupported()"
+    // real pra checar aqui.
+    public static bool IsSupportedByOs() => true;
 
     [SupportedOSPlatform("windows10.0.19041.0")]
     public Task StartAsync(long handle, CaptureTargetKind kind, CaptureQualityOptions quality, CancellationToken cancellationToken)
@@ -68,95 +75,127 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         _quality = quality;
         var nativeHandle = new IntPtr(handle);
 
-        // Tela inteira: DXGI Desktop Duplication, não WGC — evita o contorno
-        // amarelo (feature exclusiva do WGC) e o travamento de cursor que o
-        // WGC força ao capturar um monitor inteiro (precisa compor tudo numa
-        // única textura, o que desliga overlay de hardware do monitor
-        // inteiro enquanto a sessão dura). É a mesma abordagem que o Discord
-        // usa pra compartilhar tela.
-        if (kind == CaptureTargetKind.Screen)
+        if (kind == CaptureTargetKind.Window)
         {
-            StartDesktopDuplication(nativeHandle);
-            _isCapturing = true;
-            return Task.CompletedTask;
+            if (!NativeMethods.IsWindow(nativeHandle))
+                throw new NotSupportedException("A janela selecionada não existe mais.");
+            if (NativeMethods.IsIconic(nativeHandle))
+                throw new NotSupportedException("A janela está minimizada. Restaure-a antes de capturar.");
         }
 
-        if (!IsSupportedByOs())
-            throw new NotSupportedException("Windows Graphics Capture não está disponível nesta versão do Windows.");
-        if (!NativeMethods.IsWindow(nativeHandle))
-            throw new NotSupportedException("A janela selecionada não existe mais.");
-        if (NativeMethods.IsIconic(nativeHandle))
-            throw new NotSupportedException("A janela está minimizada. Restaure-a antes de capturar.");
+        // Tela inteira: nativeHandle já É o HMONITOR (ver ProcessEnumerator.
+        // ListScreenTargets). Janela: descobre o monitor onde ela está agora
+        // — se ela se mover pra outro monitor durante a captura, o recorte
+        // (TryCropToWindow) vai ficar incorreto até a captura ser reiniciada.
+        var targetMonitor = kind == CaptureTargetKind.Screen
+            ? nativeHandle
+            : NativeMethods.MonitorFromWindow(nativeHandle, NativeMethods.MONITOR_DEFAULTTONEAREST);
+        var cropWindowHandle = kind == CaptureTargetKind.Window ? nativeHandle : IntPtr.Zero;
 
-        GraphicsCaptureItem item;
-        try
-        {
-            item = GraphicsCaptureItemInterop.CreateForWindow(nativeHandle);
-        }
-        catch (COMException ex)
-        {
-            throw new NotSupportedException("O Windows recusou capturar este alvo (jogo em tela cheia exclusiva ou proteção de conteúdo).", ex);
-        }
-
-        // Cria o device no MESMO adaptador DXGI que desenha o monitor onde a
-        // janela está agora — em GPU híbrida (notebook com integrada +
-        // dedicada), usar o adaptador "padrão" errado não dá erro, entrega
-        // quadro preto sólido pro monitor errado.
-        var targetMonitor = NativeMethods.MonitorFromWindow(nativeHandle, NativeMethods.MONITOR_DEFAULTTONEAREST);
-        var (device, winrtDevice) = Direct3D11Interop.CreateDevice(targetMonitor);
-        _device = device;
-        _context = device.ImmediateContext;
-
-        var framePool = Direct3D11CaptureFramePool.Create(
-            winrtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, numberOfBuffers: 2, item.Size);
-        var session = framePool.CreateCaptureSession(item);
-        TrySetCursorAndBorderHints(session);
-
-        item.Closed += OnItemClosed;
-        framePool.FrameArrived += OnFrameArrived;
-
-        _item = item;
-        _framePool = framePool;
-        _session = session;
-        _hwnd = nativeHandle;
-        _lastEmittedTimestampMs = long.MinValue;
-        _consecutiveBlankFrames = 0;
-
-        session.StartCapture();
+        Diagnostic?.Invoke(this, $"StartAsync: kind={kind} hwnd={nativeHandle} targetMonitor={targetMonitor}, chamando StartDesktopDuplication");
+        StartDesktopDuplication(targetMonitor, cropWindowHandle);
+        Diagnostic?.Invoke(this, "StartAsync: StartDesktopDuplication retornou ok");
         _isCapturing = true;
         return Task.CompletedTask;
     }
 
-    private void StartDesktopDuplication(IntPtr hMonitor)
+    private void StartDesktopDuplication(IntPtr hMonitor, IntPtr cropWindowHandle)
     {
-        var (device, duplication) = Direct3D11Interop.CreateDesktopDuplication(hMonitor);
+        var (device, duplication) = Direct3D11Interop.CreateDesktopDuplication(hMonitor, msg => Diagnostic?.Invoke(this, msg));
         _device = device;
         _context = device.ImmediateContext;
         _duplication = duplication;
-        _hwnd = IntPtr.Zero;
+        _hwnd = cropWindowHandle;
+        _captureMonitorHandle = hMonitor;
         _lastEmittedTimestampMs = long.MinValue;
         _consecutiveBlankFrames = 0;
 
         _duplicationCts = new CancellationTokenSource();
         var token = _duplicationCts.Token;
-        _duplicationLoopTask = Task.Run(() => DuplicationLoop(token), CancellationToken.None);
+        DebugLog("StartDesktopDuplication: prestes a chamar Task.Run");
+        _duplicationLoopTask = Task.Run(() =>
+        {
+            DebugLog("Task.Run: delegate comecou a executar");
+            try
+            {
+                DuplicationLoop(token);
+            }
+            catch (Exception ex)
+            {
+                DebugLog($"Task.Run: DuplicationLoop lancou sem ser pego: {ex.GetType().FullName} - {ex.Message}\n{ex.StackTrace}");
+            }
+        }, CancellationToken.None);
+        DebugLog("StartDesktopDuplication: Task.Run retornou (so agendou, nao espera terminar)");
+    }
+
+    // DIAGNÓSTICO TEMPORÁRIO — canal totalmente independente do evento
+    // Diagnostic/WebView2 (arquivo em disco), pra descartar de vez qualquer
+    // suspeita na cadeia de eventos: se nem isto aparecer, o problema é
+    // anterior a qualquer coisa relacionada a mensagens pro JS.
+    private static void DebugLog(string message)
+    {
+        try
+        {
+            var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "concord-capture-debug.log");
+            System.IO.File.AppendAllText(path, $"{DateTime.Now:HH:mm:ss.fff} [tid={Environment.CurrentManagedThreadId}] {message}\n");
+        }
+        catch { }
     }
 
     /// <summary>
-    /// AcquireNextFrame é uma API de "puxar" (pull), não um callback como o
-    /// FrameArrived do WGC — precisa de uma thread própria pra ficar pedindo
-    /// o próximo quadro com um timeout curto, checando cancelamento entre
-    /// tentativas.
+    /// AcquireNextFrame é uma API de "puxar" (pull), não um callback — precisa
+    /// de uma thread própria pra ficar pedindo o próximo quadro com um
+    /// timeout curto, checando cancelamento entre tentativas.
     /// </summary>
     private void DuplicationLoop(CancellationToken token)
     {
         var frameIndex = 0;
+        var loopIteration = 0;
+        DebugLog("DuplicationLoop: primeira linha de verdade");
+        // DIAGNÓSTICO TEMPORÁRIO: precisa saber, do PONTO DE VISTA desta
+        // thread (a do Task.Run), se o campo Diagnostic realmente enxerga o
+        // mesmo assinante que a thread de StartAsync via — se
+        // GetInvocationList() vier vazio/nulo aqui, é uma questão de
+        // visibilidade entre threads, não de lógica de geração/stop.
+        DebugLog($"DuplicationLoop: Diagnostic tem {Diagnostic?.GetInvocationList().Length ?? -1} assinante(s) (thread desta loop)");
+        // DIAGNÓSTICO TEMPORÁRIO: a checagem de janela fechada/minimizada
+        // abaixo dispara StoppedUnexpectedly, que só emite uma mudança de
+        // ESTADO de ciclo de vida (Idle) — não um capture.error visível no
+        // painel. Se ela disparar errado (falso positivo), a captura de
+        // janela para em silêncio total, sem nenhum log — exatamente o que
+        // se via antes desta instrumentação.
+        Diagnostic?.Invoke(this, $"DuplicationLoop iniciado hwnd={_hwnd} monitor={_captureMonitorHandle}");
+        DebugLog("DuplicationLoop: Diagnostic.Invoke('DuplicationLoop iniciado...') retornou sem lancar");
         while (!token.IsCancellationRequested)
         {
+            loopIteration++;
+            if (_hwnd != IntPtr.Zero)
+            {
+                var isWindow = NativeMethods.IsWindow(_hwnd);
+                var isIconic = isWindow && NativeMethods.IsIconic(_hwnd);
+                if (loopIteration <= 3) Diagnostic?.Invoke(this, $"DuplicationLoop #{loopIteration} checagem janela: isWindow={isWindow} isIconic={isIconic}");
+                if (!isWindow)
+                {
+                    Diagnostic?.Invoke(this, $"DuplicationLoop: parando, IsWindow(hwnd={_hwnd})=false");
+                    _ = StopAsync();
+                    StoppedUnexpectedly?.Invoke(this, WindowCaptureStopReason.WindowClosed);
+                    return;
+                }
+                if (isIconic)
+                {
+                    Diagnostic?.Invoke(this, $"DuplicationLoop: parando, IsIconic(hwnd={_hwnd})=true");
+                    _ = StopAsync();
+                    StoppedUnexpectedly?.Invoke(this, WindowCaptureStopReason.WindowMinimized);
+                    return;
+                }
+            }
+
             IDXGIResource? desktopResource = null;
             try
             {
+                if (loopIteration <= 3) DebugLog($"DuplicationLoop #{loopIteration}: chamando AcquireNextFrame");
                 var result = _duplication!.AcquireNextFrame(500, out var frameInfo, out desktopResource);
+                if (loopIteration <= 3) DebugLog($"DuplicationLoop #{loopIteration}: AcquireNextFrame retornou {result} lastPresentTime={frameInfo.LastPresentTime}");
                 if (result == Vortice.DXGI.ResultCode.WaitTimeout) continue;
                 if (result.Failure)
                 {
@@ -195,9 +234,6 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         if (!_isCapturing) return;
         _isCapturing = false;
 
-        if (_item is not null) _item.Closed -= OnItemClosed;
-        if (_framePool is not null) _framePool.FrameArrived -= OnFrameArrived;
-
         if (_duplicationCts is not null)
         {
             _duplicationCts.Cancel();
@@ -207,23 +243,18 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
             _duplicationLoopTask = null;
         }
 
-        // OnFrameArrived (janela, WGC) pode estar em andamento bem quando
-        // StopAsync roda — o lock evita descartar _device/_stagingTexture
-        // enquanto um quadro em voo ainda os está usando. Pra tela inteira
-        // (DuplicationLoop), o await acima já garante que a própria loop não
-        // está mais rodando antes de chegar aqui.
+        // O await acima já garante que a DuplicationLoop não está mais
+        // rodando antes de chegar aqui, mas o lock continua protegendo contra
+        // um StopAsync concorrente (chamado de outro lugar) descartar
+        // _device/_stagingTexture no meio de um ProcessCapturedTexture ainda
+        // em andamento.
         lock (_disposeLock)
         {
-            try { _session?.Dispose(); } catch (ObjectDisposedException) { }
-            try { _framePool?.Dispose(); } catch (ObjectDisposedException) { }
             _duplication?.Dispose();
             _stagingTexture?.Dispose();
             _context?.Dispose();
             _device?.Dispose();
 
-            _session = null;
-            _framePool = null;
-            _item = null;
             _duplication = null;
             _context = null;
             _device = null;
@@ -236,71 +267,12 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
 
     public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
 
-    private void OnItemClosed(GraphicsCaptureItem sender, object args)
-    {
-        _ = StopAsync();
-        StoppedUnexpectedly?.Invoke(this, WindowCaptureStopReason.WindowClosed);
-    }
-
-    private void OnFrameArrived(Direct3D11CaptureFramePool sender, object args)
-    {
-        _frameArrivedCalls++;
-        // DIAGNÓSTICO TEMPORÁRIO — a primeira linha de tudo, antes de
-        // qualquer outra lógica: prova se o WGC está chamando este callback
-        // depois da troca pra CreateFreeThreaded (o diagnóstico anterior, em
-        // NativeVideoBridge.PublishFrame, nunca apareceu — precisa saber se
-        // o problema é aqui em cima ou mais embaixo).
-        if (_frameArrivedCalls <= 3) Diagnostic?.Invoke(this, $"OnFrameArrived #{_frameArrivedCalls} chamado, device={_device is not null} context={_context is not null}");
-
-        using var frame = sender.TryGetNextFrame();
-        if (frame is null || _device is null || _context is null)
-        {
-            if (_frameArrivedCalls <= 3) Diagnostic?.Invoke(this, $"OnFrameArrived #{_frameArrivedCalls} saiu cedo: frame={frame is not null} device={_device is not null} context={_context is not null}");
-            return;
-        }
-
-        if (_hwnd != IntPtr.Zero && NativeMethods.IsIconic(_hwnd))
-        {
-            _ = StopAsync();
-            StoppedUnexpectedly?.Invoke(this, WindowCaptureStopReason.WindowMinimized);
-            return;
-        }
-
-        var nowMs = frame.SystemRelativeTime.Ticks / TimeSpan.TicksPerMillisecond;
-        if (_lastEmittedTimestampMs != long.MinValue && nowMs - _lastEmittedTimestampMs < _quality.FrameIntervalMs)
-        {
-            if (_frameArrivedCalls <= 8) Diagnostic?.Invoke(this, $"#{_frameArrivedCalls} saiu no throttle: nowMs={nowMs} last={_lastEmittedTimestampMs} intervalo={_quality.FrameIntervalMs}");
-            return;
-        }
-        _lastEmittedTimestampMs = nowMs;
-
-        ID3D11Texture2D? sourceTexture = null;
-        try
-        {
-            sourceTexture = Direct3D11Interop.GetTextureFromSurface(frame.Surface);
-            ProcessCapturedTexture(sourceTexture, nowMs, _frameArrivedCalls);
-        }
-        catch (Exception ex)
-        {
-            // FALTAVA ISTO: sem catch aqui, qualquer exceção nesse bloco
-            // (GetTextureFromSurface, plausível) simplesmente sumia — um
-            // callback de evento WinRT engole exceção não tratada sem
-            // crashar nada e sem deixar rastro nenhum.
-            Diagnostic?.Invoke(this, $"#{_frameArrivedCalls} EXCEÇÃO: {ex.GetType().Name} - {ex.Message}");
-        }
-        finally
-        {
-            sourceTexture?.Dispose();
-        }
-    }
-
     /// <summary>
-    /// Núcleo comum às duas fontes de captura (janela via WGC, tela inteira
-    /// via Desktop Duplication): copia a textura de origem pra uma textura de
-    /// staging (GPU→CPU), lê os bytes, reduz se necessário, checa quadro em
-    /// branco e dispara <see cref="FrameCaptured"/>. Não descarta
-    /// <paramref name="sourceTexture"/> — isso é responsabilidade de quem
-    /// chamou.
+    /// Copia a textura de origem (o monitor inteiro) pra uma textura de
+    /// staging (GPU→CPU), lê os bytes, recorta pro retângulo da janela quando
+    /// aplicável, reduz se necessário, checa quadro em branco e dispara
+    /// <see cref="FrameCaptured"/>. Não descarta <paramref name="sourceTexture"/>
+    /// — isso é responsabilidade de quem chamou.
     /// </summary>
     private void ProcessCapturedTexture(ID3D11Texture2D sourceTexture, long nowMs, int diagnosticIndex)
     {
@@ -345,6 +317,18 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
                 }
             }
 
+            if (_hwnd != IntPtr.Zero)
+            {
+                var cropped = TryCropToWindow(width, height, packed);
+                if (cropped is null)
+                {
+                    if (diagnosticIndex <= 8) Diagnostic?.Invoke(this, $"#{diagnosticIndex} recorte da janela falhou, pulando quadro");
+                    return;
+                }
+                (width, height, packed) = cropped.Value;
+                if (diagnosticIndex <= 8) Diagnostic?.Invoke(this, $"#{diagnosticIndex} recortado para janela {width}x{height}");
+            }
+
             // Reduz ANTES de checar quadro em branco: a checagem varre pixel a
             // pixel, então rodá-la na resolução nativa de um monitor 1440p/4K
             // (milhões de pixels, 30x/s) é o tipo de custo que sozinho já
@@ -367,6 +351,51 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         {
             Diagnostic?.Invoke(this, $"#{diagnosticIndex} EXCEÇÃO: {ex.GetType().Name} - {ex.Message}");
         }
+    }
+
+    /// <summary>Lê o retângulo real (sem a borda de redimensionamento
+    /// invisível) da janela via DWM e recorta o quadro do monitor inteiro pra
+    /// esse retângulo, convertendo de coordenadas de tela pra coordenadas
+    /// relativas ao monitor capturado. Retorna null (pula o quadro, tenta de
+    /// novo no próximo) se não conseguir ler o retângulo agora — mais seguro
+    /// que arriscar recortar com dados errados.</summary>
+    private (int Width, int Height, byte[] Bgra)? TryCropToWindow(int monitorWidth, int monitorHeight, byte[] monitorPacked)
+    {
+        if (NativeMethods.DwmGetWindowAttribute(_hwnd, NativeMethods.DWMWA_EXTENDED_FRAME_BOUNDS, out var windowRect, Marshal.SizeOf<NativeMethods.RECT>()) != 0)
+            return null;
+
+        var monitorInfo = new NativeMethods.MONITORINFO { cbSize = Marshal.SizeOf<NativeMethods.MONITORINFO>() };
+        if (!NativeMethods.GetMonitorInfo(_captureMonitorHandle, ref monitorInfo)) return null;
+
+        var left = windowRect.Left - monitorInfo.rcMonitor.Left;
+        var top = windowRect.Top - monitorInfo.rcMonitor.Top;
+        var width = windowRect.Right - windowRect.Left;
+        var height = windowRect.Bottom - windowRect.Top;
+        return CropToRect(monitorWidth, monitorHeight, monitorPacked, left, top, width, height);
+    }
+
+    /// <summary>Recorte simples por cópia de linhas — <paramref name="cropLeft"/>/
+    /// <paramref name="cropTop"/>/<paramref name="cropWidth"/>/<paramref name="cropHeight"/>
+    /// são fixados (clamped) contra o quadro de origem porque o retângulo da
+    /// janela (lido via DWM num instante) pode extrapolar levemente o monitor
+    /// (janela parcialmente fora da tela) ou já estar desatualizado em
+    /// relação ao quadro que acabamos de capturar (a janela pode ter se
+    /// movido/redimensionado entre os dois).</summary>
+    internal static (int Width, int Height, byte[] Bgra) CropToRect(int srcWidth, int srcHeight, byte[] srcPacked, int cropLeft, int cropTop, int cropWidth, int cropHeight)
+    {
+        cropLeft = Math.Clamp(cropLeft, 0, Math.Max(0, srcWidth - 1));
+        cropTop = Math.Clamp(cropTop, 0, Math.Max(0, srcHeight - 1));
+        cropWidth = Math.Clamp(cropWidth, 1, srcWidth - cropLeft);
+        cropHeight = Math.Clamp(cropHeight, 1, srcHeight - cropTop);
+
+        var result = new byte[cropWidth * cropHeight * 4];
+        for (var y = 0; y < cropHeight; y++)
+        {
+            var srcOffset = ((cropTop + y) * srcWidth + cropLeft) * 4;
+            var dstOffset = y * cropWidth * 4;
+            Buffer.BlockCopy(srcPacked, srcOffset, result, dstOffset, cropWidth * 4);
+        }
+        return (cropWidth, cropHeight, result);
     }
 
     private void EnsureStagingTexture(Texture2DDescription sourceDescription)
@@ -439,25 +468,10 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         return true;
     }
 
-    private static void TrySetCursorAndBorderHints(GraphicsCaptureSession session)
-    {
-        // Deixa IsCursorCaptureEnabled no padrão (true) DE PROPÓSITO — jamais
-        // desative. Excluir o cursor da captura faz o Windows trocar o cursor
-        // do sistema inteiro de composição por hardware (grátis) para
-        // composição por software enquanto a sessão está ativa, porque não
-        // dá mais pra sobrepor o cursor "de graça" na tela real sem também
-        // sobrepor no quadro capturado. Resultado: o ponteiro do mouse trava/
-        // engasga na tela real de quem está transmitindo, sem aparecer como
-        // uso alto de CPU (é troca de modo de composição, não computação) —
-        // foi exatamente esse bug que fazia o app "travar o PC" ao
-        // transmitir. Mostrar o cursor de quem compartilha é também o
-        // comportamento padrão de qualquer ferramenta de compartilhamento de
-        // tela (Zoom/Teams/Discord/OBS).
-    }
-
     private static class NativeMethods
     {
         public const uint MONITOR_DEFAULTTONEAREST = 2;
+        public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
 
         [DllImport("user32.dll")]
         public static extern bool IsWindow(IntPtr hWnd);
@@ -467,5 +481,26 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
 
         [DllImport("user32.dll")]
         public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT
+        {
+            public int Left, Top, Right, Bottom;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct MONITORINFO
+        {
+            public int cbSize;
+            public RECT rcMonitor;
+            public RECT rcWork;
+            public uint dwFlags;
+        }
     }
 }
