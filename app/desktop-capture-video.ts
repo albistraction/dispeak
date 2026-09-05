@@ -47,8 +47,16 @@ export async function createDesktopGameVideoTrack(): Promise<MediaStreamTrack> {
     lastFrameCounter = frameCounter;
 
     const bgra = new Uint8Array(raw, layout.headerBytes, width * height * 4);
+    // alpha: "discard" é essencial aqui — a textura que o Windows Graphics
+    // Capture entrega pra tela/janela inteira normalmente vem com o byte de
+    // alfa zerado (conteúdo de desktop é opaco por natureza, o driver não se
+    // importa em preencher esse canal). Sem "discard" (o padrão do VideoFrame
+    // é "keep"), isso é lido como transparência total — o quadro renderiza
+    // 100% preto tanto no preview local quanto pra quem assiste, mesmo com
+    // RGB correto por baixo (por isso IsLikelyBlankFrame nunca disparava: ele
+    // só olha RGB, e o RGB nunca esteve realmente em branco).
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- idem MediaStreamTrackGenerator
-    const frame = new (window as any).VideoFrame(bgra, { format: "BGRA", codedWidth: width, codedHeight: height, timestamp: performance.now() * 1000 });
+    const frame = new (window as any).VideoFrame(bgra, { format: "BGRA", codedWidth: width, codedHeight: height, timestamp: performance.now() * 1000, alpha: "discard" });
     try { await writer.write(frame); } finally { frame.close(); }
   }, 33);
 
