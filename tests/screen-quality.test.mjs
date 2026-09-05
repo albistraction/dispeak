@@ -9,7 +9,9 @@ import {
   SCREEN_MAX_KBPS,
   SCREEN_MIN_KBPS,
   SCREEN_UPLOAD_BUDGET_KBPS,
+  WARMUP_MS,
   screenEncodingFor,
+  warmupScaleFor,
 } from "../app/screen-quality.ts";
 
 const kbps = (encoding) => encoding.maxBitrate / 1000;
@@ -120,6 +122,21 @@ test("maxFramerate respeita o fps pedido em vez de ficar fixo em 30", () => {
   assert.equal(screenEncodingFor(1, 0).maxFramerate, 30, "sem 4º argumento continua 30 (padrão)");
   assert.equal(screenEncodingFor(1, 0, "clarity", 0).maxFramerate, 30, "fps inválido cai no padrão");
   assert.equal(screenEncodingFor(1, 0, "clarity", NaN).maxFramerate, 30, "fps inválido cai no padrão");
+});
+
+test("warmupScaleFor reduz resolução nos primeiros segundos e relaxa depois", () => {
+  assert.equal(warmupScaleFor(0), 2.25, "no instante zero, resolução bem reduzida");
+  assert.equal(warmupScaleFor(WARMUP_MS * 0.4 - 1), 2.25);
+  assert.equal(warmupScaleFor(WARMUP_MS * 0.4), 1.5, "no meio do aquecimento, reduz menos");
+  assert.equal(warmupScaleFor(WARMUP_MS - 1), 1.5);
+  assert.equal(warmupScaleFor(WARMUP_MS), 1, "depois do aquecimento, resolução plena");
+  assert.equal(warmupScaleFor(WARMUP_MS * 10), 1);
+});
+
+test("warmupScaleFor trata entradas inválidas como resolução plena", () => {
+  for (const invalido of [-1, NaN, -Infinity, undefined, null]) {
+    assert.equal(warmupScaleFor(invalido), 1, `elapsedMs inválido: ${invalido}`);
+  }
 });
 
 test("sempre devolve números utilizáveis pela WebRTC", () => {

@@ -11,7 +11,11 @@ export const SCREEN_MIN_KBPS = 3000;
 export const SCREEN_MAX_KBPS = 8000;
 export const SCREEN_LOSS_THRESHOLD = 0.08;
 export const SCREEN_LOSS_PENALTY = 0.8;
-export const SCREEN_TUNE_INTERVAL_MS = 1500;
+// Mais curto que antes (era 1500) pra reagir mais rápido tanto ao warm-up
+// (WARMUP_MS) quanto a mudanças reais de perda de pacote — não é o que
+// resolve a demora do controle de congestionamento do WebRTC em si, mas
+// evita que a NOSSA própria reação a ele vire um atraso extra.
+export const SCREEN_TUNE_INTERVAL_MS = 700;
 
 export const GAME_UPLOAD_BUDGET_KBPS = 16000;
 export const GAME_MIN_KBPS = 1500;
@@ -19,6 +23,26 @@ export const GAME_MAX_KBPS = 4500;
 export const GAME_LOSS_THRESHOLD = 0.04;
 export const GAME_LOSS_PENALTY = 0.65;
 export const GAME_DOWNSCALE_BELOW_KBPS = 4000;
+
+// O controle de congestionamento do WebRTC (padrão em todo navegador) começa
+// com uma estimativa de banda conservadora e sobe aos poucos — é assim em
+// Discord/Zoom/Meet também, não dá pra "pular" via maxBitrate (é só um teto).
+// O que dá pra evitar é a PARTE RUIM disso: pedir a resolução plena desde o
+// primeiro quadro, que o encoder cumpre comprimindo pesado (quadriculado,
+// borrado) enquanto a banda real ainda não chegou lá. Reduzir a resolução só
+// nos primeiros segundos faz o mesmo bitrate baixo produzir uma imagem limpa
+// e nítida (só que menor) em vez de uma imagem do tamanho certo mas horrível
+// — e a primeira impressão de quem entra bate isso.
+export const WARMUP_MS = 6000;
+
+/** Fator adicional de redução de resolução durante o "aquecimento" da conexão
+ * (primeiros `WARMUP_MS` da transmissão). 1 = resolução plena, sem redução. */
+export function warmupScaleFor(elapsedMs: number): number {
+  if (!Number.isFinite(elapsedMs) || elapsedMs < 0) return 1;
+  if (elapsedMs < WARMUP_MS * 0.4) return 2.25; // primeiros ~2,4s: ~854x480 a partir de 1080p
+  if (elapsedMs < WARMUP_MS) return 1.5; // até 6s: ~1280x720
+  return 1; // depois disso, resolução plena — o teto de bitrate já teve tempo de valer
+}
 
 export type ScreenQualityProfile = "clarity" | "game";
 export type ScreenEncoding = {

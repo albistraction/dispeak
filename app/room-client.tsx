@@ -8,7 +8,7 @@ import { API_URL, api } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
 import { displayedMediaUrl as resolveDisplayedMediaUrl } from "./media-url";
 import { dismissOnBackdrop } from "./overlay-utils";
-import { SCREEN_TUNE_INTERVAL_MS, screenEncodingFor, type ScreenQualityProfile } from "./screen-quality";
+import { SCREEN_TUNE_INTERVAL_MS, WARMUP_MS, screenEncodingFor, warmupScaleFor, type ScreenQualityProfile } from "./screen-quality";
 import { SYNC_HEARTBEAT_MS, correctionFor, expectedPosition, extractYouTubeVideoId, formatPosition, normalizeMediaUrl, shouldReloadSyncMedia } from "./playback-sync";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
 import { displayAudioConstraints, ownCallAudioIsolationConfirmed } from "./screen-capture";
@@ -293,6 +293,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const screenTuneTimerRef = useRef<number | null>(null);
   const screenProfileRef = useRef<ScreenQualityProfile>("clarity");
   const screenTargetFpsRef = useRef(30);
+  const screenStartedAtRef = useRef(0);
   const syncMediaRef = useRef<SyncMedia | null>(null);
   const syncSessionRef = useRef<SyncSession | null>(null);
   const syncHeartbeatRef = useRef<number | null>(null);
@@ -2194,7 +2195,16 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         networkPriority?: "very-low" | "low" | "medium" | "high";
       };
       outgoing.maxBitrate = encoding.maxBitrate;
-      outgoing.scaleResolutionDownBy = encoding.scaleResolutionDownBy;
+      // Primeiros segundos de transmissão: reduz resolução ADEMAIS do que o
+      // perfil pede. O controle de congestionamento do WebRTC começa com uma
+      // estimativa de banda baixa de propósito e sobe aos poucos (todo app
+      // WebRTC tem essa curva) — sem isto, o encoder tenta a resolução plena
+      // desde o primeiro quadro e comprime pesado pra caber no bitrate ainda
+      // baixo, resultando numa imagem quadriculada/borrada logo de cara. Uma
+      // imagem menor e nítida imediatamente é uma primeira impressão muito
+      // melhor que uma do tamanho certo mas horrível.
+      const warmupElapsed = screenStartedAtRef.current > 0 ? Date.now() - screenStartedAtRef.current : Infinity;
+      outgoing.scaleResolutionDownBy = Math.max(encoding.scaleResolutionDownBy, warmupScaleFor(warmupElapsed));
       outgoing.maxFramerate = encoding.maxFramerate;
       outgoing.priority = "high";
       outgoing.networkPriority = "high";
@@ -2432,6 +2442,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       screenMeshSendersRef.current.set(sessionId, senders);
     }
     await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
+    screenStartedAtRef.current = Date.now();
     startScreenTuning();
 
     if (!selectedViewRef.current) selectLocalBroadcast(stream, "local-screen");
@@ -2445,6 +2456,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (!screenStreamRef.current && !screenSharingRef.current) return;
     const streamId = screenStreamRef.current?.id ?? "";
     stopScreenTuning();
+    screenStartedAtRef.current = 0;
     if (desktopGameCaptureActiveRef.current) {
       desktopGameCaptureActiveRef.current = false;
       void ensureConcordDesktopBridge()?.stopGameCapture();
