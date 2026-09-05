@@ -448,6 +448,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }, []);
 
   useEffect(() => {
+    if (shareModal && isConcordDesktop()) void refreshDesktopCaptureSources();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refreshDesktopCaptureSources é estável (definida no corpo do componente, sem dependências externas que mudem)
+  }, [shareModal]);
+
+  useEffect(() => {
     let active = true;
     knownMessageIdsRef.current = null;
     const loadMessages = async () => {
@@ -3147,24 +3152,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       {vote && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => setVote(null))}><section><div className="window-title"><span>Votação para pausar</span><button type="button" className="modal-close" onClick={() => setVote(null)} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="modal-body"><span className="pause-symbol">Ⅱ</span><h2>Pausar a transmissão?</h2><p>A maioria dos participantes da chamada precisa aprovar.</p><div className="vote-meter"><span style={{ width: `${Math.min(100, vote.yes / Math.max(1, vote.total) * 100)}%` }} /></div><small>Sim: {vote.yes} &nbsp;|&nbsp; Não: {vote.no} &nbsp;|&nbsp; Participantes: {vote.total}</small><div><button onClick={() => castVote("yes")} disabled={Boolean(vote.choice)}>Sim, pausar</button><button onClick={() => castVote("no")} disabled={Boolean(vote.choice)}>Não</button></div></div></section></div>}
       {shareModal && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => { setShareCaptureError(""); setShareModal(false); })}><section className="share-dialog screen-share-dialog"><div className="window-title"><span>Transmitir para {channel.name}</span><button type="button" className="modal-close" onClick={() => { setShareCaptureError(""); setShareModal(false); }} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="modal-body share-modal-body">
         <header className="share-modal-intro"><span className="share-modal-icon"><FontAwesomeIcon icon={faDisplay} /></span><div><h2>Escolha o que transmitir</h2><p>Compartilhe uma tela, janela ou guia com as pessoas desta sala.</p></div></header>
-        <section className="share-modal-section" aria-labelledby="share-quality-title">
-          <div className="share-modal-section-title"><div><b id="share-quality-title">Qualidade e áudio</b><small>Ajuste o perfil antes de abrir o seletor do navegador.</small></div></div>
-          <div className="share-options">
-            <label><span>Perfil de transmissão</span><select value={shareProfile} onChange={(event) => { setShareCaptureError(""); changeShareProfile(event.target.value as ScreenQualityProfile); }}><option value="clarity">Máxima nitidez — até 8 Mbps</option><option value="game">Jogo do Windows — áudio isolado, até 4,5 Mbps</option></select></label>
-            <label><span>Formato</span><select defaultValue="1080-30"><option value="1080-30">Full HD — 30 fps</option></select></label>
-            <small className="profile-help">{shareProfile === "game" ? "Prioriza quadros estáveis e reduz a resolução antes de congelar quando a rede aperta." : "Mantém 1080p e mais detalhe; exige mais GPU e upload do transmissor."}</small>
-            <label className="audio-option"><input type="checkbox" checked={shareAudio} onChange={(event) => { setShareCaptureError(""); setShareAudio(event.target.checked); }} /><span><b>Compartilhar áudio da fonte</b><small>O Concord tenta capturar somente o áudio da janela escolhida.</small></span></label>
-            <small className="profile-help">O Concord solicita ao navegador que retire as vozes desta chamada. O isolamento depende do suporte do navegador.</small>
-            {shareProfile === "game" && <small className="profile-help game-capture-note"><b>Jogo fora do navegador:</b> tente primeiro a <b>janela do jogo</b>; o Concord pedirá apenas o áudio dela. Se o navegador não oferecer essa faixa, <b>Tela inteira</b> é o fallback, mas inclui Discord e todos os sons do Windows.</small>}
-            {shareCaptureError && <p className="share-audio-warning" role="alert">{shareCaptureError}</p>}
-          </div>
-        </section>
         {isConcordDesktop() && <section className="share-modal-section" aria-labelledby="desktop-capture-title">
           <div className="share-modal-section-title"><div><b id="desktop-capture-title">Capturar janela ou app (recomendado)</b><small>Qualquer janela aberta — jogo, programa ou app. Sem o seletor do Windows, sem o aviso de "compartilhando tela"; só o áudio do processo escolhido é transmitido, Discord/navegador/sons do Windows ficam de fora.</small></div>
             <button type="button" className="share-last-url" onClick={() => void refreshDesktopCaptureSources()} disabled={desktopSourcesLoading}><span>{desktopSourcesLoading ? "Atualizando…" : "Atualizar lista"}</span></button>
           </div>
           {desktopCaptureState?.state === "Capturing" && <small className="profile-help">Capturando — nível de áudio: {Math.round(desktopCaptureState.audioLevel * 100)}%</small>}
           {desktopCaptureState?.state === "Failed" && <p className="share-audio-warning" role="alert">{desktopCaptureState.reason}</p>}
+          {shareCaptureError && <p className="share-audio-warning" role="alert">{shareCaptureError}</p>}
           <div className="share-options">
             {desktopSources.length === 0 && !desktopSourcesLoading && <small className="profile-help">Nenhuma janela encontrada. Abra o app que quer transmitir e clique em Atualizar lista.</small>}
             {desktopSources.some((source) => source.kind === "screen") && <small className="profile-help">Telas</small>}
@@ -3189,6 +3183,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           {desktopCaptureState?.state === "Capturing" && <button type="button" className="share-cancel" onClick={() => void stopCurrentScreen(true)}>Parar captura</button>}
           <small className="profile-help">O botão "Usar captura do navegador" abaixo é só um substituto: ele abre o seletor do Windows e fica com o aviso de tela compartilhada, exatamente como em qualquer site.</small>
         </section>}
+        <section className="share-modal-section" aria-labelledby="share-quality-title">
+          <div className="share-modal-section-title"><div><b id="share-quality-title">Qualidade e áudio</b><small>{isConcordDesktop() ? "Só usado se você clicar em \"Usar captura do navegador\" abaixo." : "Ajuste o perfil antes de abrir o seletor do navegador."}</small></div></div>
+          <div className="share-options">
+            <label><span>Perfil de transmissão</span><select value={shareProfile} onChange={(event) => { setShareCaptureError(""); changeShareProfile(event.target.value as ScreenQualityProfile); }}><option value="clarity">Máxima nitidez — até 8 Mbps</option><option value="game">Jogo do Windows — áudio isolado, até 4,5 Mbps</option></select></label>
+            <label><span>Formato</span><select defaultValue="1080-30"><option value="1080-30">Full HD — 30 fps</option></select></label>
+            <small className="profile-help">{shareProfile === "game" ? "Prioriza quadros estáveis e reduz a resolução antes de congelar quando a rede aperta." : "Mantém 1080p e mais detalhe; exige mais GPU e upload do transmissor."}</small>
+            <label className="audio-option"><input type="checkbox" checked={shareAudio} onChange={(event) => { setShareCaptureError(""); setShareAudio(event.target.checked); }} /><span><b>Compartilhar áudio da fonte</b><small>O Concord tenta capturar somente o áudio da janela escolhida.</small></span></label>
+            <small className="profile-help">O Concord solicita ao navegador que retire as vozes desta chamada. O isolamento depende do suporte do navegador.</small>
+            {shareProfile === "game" && !isConcordDesktop() && <small className="profile-help game-capture-note"><b>Jogo fora do navegador:</b> tente primeiro a <b>janela do jogo</b>; o Concord pedirá apenas o áudio dela. Se o navegador não oferecer essa faixa, <b>Tela inteira</b> é o fallback, mas inclui Discord e todos os sons do Windows.</small>}
+            {shareCaptureError && !isConcordDesktop() && <p className="share-audio-warning" role="alert">{shareCaptureError}</p>}
+          </div>
+        </section>
         <section className="share-modal-section share-link-section" aria-labelledby="share-link-title">
           <div className="share-modal-section-title"><div><b id="share-link-title">Abrir um endereço antes</b><small>Opcional — abre o site em outra guia e depois chama o seletor.</small></div></div>
           <form className="share-url-form app-form" onSubmit={(event) => { event.preventDefault(); void openAndShare(shareUrl); }}>
