@@ -186,7 +186,11 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         }
 
         var nowMs = frame.SystemRelativeTime.Ticks / TimeSpan.TicksPerMillisecond;
-        if (_lastEmittedTimestampMs != long.MinValue && nowMs - _lastEmittedTimestampMs < _quality.FrameIntervalMs) return;
+        if (_lastEmittedTimestampMs != long.MinValue && nowMs - _lastEmittedTimestampMs < _quality.FrameIntervalMs)
+        {
+            if (_frameArrivedCalls <= 8) Diagnostic?.Invoke(this, $"#{_frameArrivedCalls} saiu no throttle: nowMs={nowMs} last={_lastEmittedTimestampMs} intervalo={_quality.FrameIntervalMs}");
+            return;
+        }
         _lastEmittedTimestampMs = nowMs;
 
         ID3D11Texture2D? sourceTexture = null;
@@ -200,11 +204,16 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
             // em vez da UI — o lock evita usar objeto COM já descartado.
             lock (_disposeLock)
             {
-                if (_device is null || _context is null || !_isCapturing) return;
+                if (_device is null || _context is null || !_isCapturing)
+                {
+                    if (_frameArrivedCalls <= 8) Diagnostic?.Invoke(this, $"#{_frameArrivedCalls} saiu dentro do lock: device={_device is not null} context={_context is not null} isCapturing={_isCapturing}");
+                    return;
+                }
                 sourceTexture = Direct3D11Interop.GetTextureFromSurface(frame.Surface);
                 var description = sourceTexture.Description;
                 width = (int)description.Width;
                 height = (int)description.Height;
+                if (_frameArrivedCalls <= 8) Diagnostic?.Invoke(this, $"#{_frameArrivedCalls} textura obtida {width}x{height} formato={description.Format}");
 
                 EnsureStagingTexture(description);
                 _context.CopyResource(_stagingTexture!, sourceTexture);
@@ -218,6 +227,14 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
                         Marshal.Copy((IntPtr)(srcPtr + row * mapped.RowPitch), packed, row * width * 4, width * 4);
                 }
                 _context.Unmap(_stagingTexture!, 0);
+                if (_frameArrivedCalls <= 8)
+                {
+                    var b0 = packed.Length > 0 ? packed[0] : (byte)0;
+                    var g0 = packed.Length > 1 ? packed[1] : (byte)0;
+                    var r0 = packed.Length > 2 ? packed[2] : (byte)0;
+                    var a0 = packed.Length > 3 ? packed[3] : (byte)0;
+                    Diagnostic?.Invoke(this, $"#{_frameArrivedCalls} lido do GPU {packed.Length}b primeiroPixelBGRA=({b0},{g0},{r0},{a0})");
+                }
             }
 
             // Reduz ANTES de checar quadro em branco: a checagem varre pixel a
@@ -235,7 +252,19 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
                 return;
             }
 
+            if (_frameArrivedCalls <= 8) Diagnostic?.Invoke(this, $"#{_frameArrivedCalls} disparando FrameCaptured {width}x{height} blank={_consecutiveBlankFrames} inscritos={FrameCaptured?.GetInvocationList().Length ?? 0}");
             FrameCaptured?.Invoke(this, new VideoFrameCaptured(width, height, packed, nowMs * 1000));
+        }
+        catch (Exception ex)
+        {
+            // FALTAVA ISTO: sem catch aqui, qualquer exceção nesse bloco
+            // (GetTextureFromSurface/CreateTexture2D/Map, todas plausíveis)
+            // simplesmente sumia — um callback de evento WinRT chamado pelo
+            // WGC numa worker thread free-threaded engole exceção não tratada
+            // sem crashar nada e sem deixar rastro nenhum. Isso sozinho
+            // explicaria a tela preta persistente: o mesmo erro acontecendo
+            // em todo quadro, silenciosamente, pra sempre.
+            Diagnostic?.Invoke(this, $"#{_frameArrivedCalls} EXCEÇÃO: {ex.GetType().Name} - {ex.Message}");
         }
         finally
         {
