@@ -6,80 +6,61 @@ namespace Concord.Desktop.Tests;
 public class WgcCropTests
 {
     [Fact]
-    public void CropToRect_ExtractsRequestedSubRegion()
+    public void ClampAndEvenRect_PassesThroughAnAlreadyValidEvenRect()
     {
-        const int width = 4, height = 4;
-        var packed = new byte[width * height * 4];
-        // Marca cada pixel com sua coluna na cor B, pra checar o alinhamento do recorte.
-        for (var y = 0; y < height; y++)
-            for (var x = 0; x < width; x++)
-                packed[(y * width + x) * 4] = (byte)x;
+        var (left, top, width, height) = WgcWindowVideoCaptureEngine.ClampAndEvenRect(100, 100, left: 10, top: 10, width: 20, height: 20);
 
-        var (cropWidth, cropHeight, result) = WgcWindowVideoCaptureEngine.CropToRect(width, height, packed, cropLeft: 1, cropTop: 1, cropWidth: 2, cropHeight: 2);
-
-        Assert.Equal(2, cropWidth);
-        Assert.Equal(2, cropHeight);
-        Assert.Equal(1, result[0]); // pixel (1,1) original
-        Assert.Equal(2, result[4]); // pixel (2,1) original
+        Assert.Equal(10, left);
+        Assert.Equal(10, top);
+        Assert.Equal(20, width);
+        Assert.Equal(20, height);
     }
 
     [Fact]
-    public void CropToRect_ClampsRectThatExtendsPastSourceBounds()
+    public void ClampAndEvenRect_ClampsRectThatExtendsPastSourceBounds()
     {
-        const int width = 4, height = 4;
-        var packed = new byte[width * height * 4];
-
-        var (cropWidth, cropHeight, result) = WgcWindowVideoCaptureEngine.CropToRect(width, height, packed, cropLeft: 3, cropTop: 3, cropWidth: 10, cropHeight: 10);
+        var (left, top, width, height) = WgcWindowVideoCaptureEngine.ClampAndEvenRect(4, 4, left: 3, top: 3, width: 10, height: 10);
 
         // Clampado pra 1x1 na borda, depois empurrado 1px pra trás pra virar
         // 2x2 (dimensão par) sem sair dos limites do quadro de origem (4x4).
-        Assert.Equal(2, cropWidth);
-        Assert.Equal(2, cropHeight);
-        Assert.Equal(16, result.Length);
+        Assert.Equal(2, left);
+        Assert.Equal(2, top);
+        Assert.Equal(2, width);
+        Assert.Equal(2, height);
     }
 
     [Fact]
-    public void CropToRect_ClampsNegativeOrigin()
+    public void ClampAndEvenRect_ClampsNegativeOrigin()
     {
-        const int width = 4, height = 4;
-        var packed = new byte[width * height * 4];
-        packed[0] = 42; // pixel (0,0)
+        var (left, top, _, _) = WgcWindowVideoCaptureEngine.ClampAndEvenRect(4, 4, left: -5, top: -5, width: 2, height: 2);
 
-        var (_, _, result) = WgcWindowVideoCaptureEngine.CropToRect(width, height, packed, cropLeft: -5, cropTop: -5, cropWidth: 2, cropHeight: 2);
-
-        Assert.Equal(42, result[0]);
+        Assert.Equal(0, left);
+        Assert.Equal(0, top);
     }
 
     [Fact]
-    public void CropToRect_RoundsOddDimensionsDownToEven()
+    public void ClampAndEvenRect_RoundsOddDimensionsDownToEven()
     {
         // Retângulo de janela real (via DWM) pode ter largura/altura ímpar —
         // ao contrário do monitor inteiro. Subamostragem 4:2:0 exige par;
         // alguns decoders de hardware decodificam verde quando não é.
-        const int width = 10, height = 10;
-        var packed = new byte[width * height * 4];
+        var (_, _, width, height) = WgcWindowVideoCaptureEngine.ClampAndEvenRect(10, 10, left: 1, top: 1, width: 7, height: 5);
 
-        var (cropWidth, cropHeight, result) = WgcWindowVideoCaptureEngine.CropToRect(width, height, packed, cropLeft: 1, cropTop: 1, cropWidth: 7, cropHeight: 5);
-
-        Assert.Equal(6, cropWidth);
-        Assert.Equal(4, cropHeight);
-        Assert.Equal(0, cropWidth % 2);
-        Assert.Equal(0, cropHeight % 2);
-        Assert.Equal(cropWidth * cropHeight * 4, result.Length);
+        Assert.Equal(6, width);
+        Assert.Equal(4, height);
+        Assert.Equal(0, width % 2);
+        Assert.Equal(0, height % 2);
     }
 
     [Fact]
-    public void CropToRect_NeverReadsPastSourceBufferBounds_WhenClampedWidthIsOne()
+    public void ClampAndEvenRect_NeverExtendsPastSourceBounds_WhenClampedWidthIsOne()
     {
         // Regressão: crescer de 1 pra 2px empurrando só a LARGURA (sem mover a
-        // origem) leria a coluna width/height, que não existe — precisa
-        // empurrar cropLeft/cropTop 1px pra trás em vez disso.
-        const int width = 4, height = 4;
-        var packed = new byte[width * height * 4];
+        // origem) resultaria numa caixa que extrapola o quadro de origem —
+        // precisa empurrar left/top 1px pra trás em vez disso.
+        var (left, top, width, height) = WgcWindowVideoCaptureEngine.ClampAndEvenRect(4, 4, left: 3, top: 3, width: 1, height: 1);
 
-        var (cropWidth, cropHeight, _) = WgcWindowVideoCaptureEngine.CropToRect(width, height, packed, cropLeft: 3, cropTop: 3, cropWidth: 1, cropHeight: 1);
-
-        Assert.True(cropWidth <= width);
-        Assert.True(cropHeight <= height);
+        Assert.True(left + width <= 4);
+        Assert.True(top + height <= 4);
     }
 }
