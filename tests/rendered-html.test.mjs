@@ -20,7 +20,7 @@ test("renders the account gate", async () => {
   assert.match(response.headers.get("content-security-policy") ?? "", /wss:\/\/backend-concord-chat-production\.up\.railway\.app/);
   assert.match(response.headers.get("content-security-policy") ?? "", /wasm-unsafe-eval/);
   assert.match(response.headers.get("content-security-policy") ?? "", /frame-src https:\/\/www\.youtube\.com https:\/\/www\.youtube-nocookie\.com/);
-  assert.match(response.headers.get("content-security-policy") ?? "", /script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https:\/\/www\.youtube\.com/);
+  assert.match(response.headers.get("content-security-policy") ?? "", /script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https:\/\/www\.youtube\.com/);
 });
 
 test("keeps provider credentials outside the app and enables screen audio", async () => {
@@ -478,7 +478,7 @@ test("Watch Together do YouTube reaproveita o protocolo genérico de sincronia s
 
   // CSP precisa liberar a origem do YouTube para o iframe e o script da API
   assert.match(worker, /frame-src https:\/\/www\.youtube\.com https:\/\/www\.youtube-nocookie\.com/);
-  assert.match(worker, /script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https:\/\/www\.youtube\.com/);
+  assert.match(worker, /script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https:\/\/www\.youtube\.com/);
 
   assert.match(css, /\.youtube-sync-player \{/);
 });
