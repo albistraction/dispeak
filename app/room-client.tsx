@@ -2,7 +2,7 @@
 
 import { FormEvent, Fragment, Suspense, forwardRef, lazy, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faImage, faMagnifyingGlass, faMicrophone, faPaperclip, faPaperPlane, faPause, faPen, faPhone, faPlay, faReply, faStar, faStop, faUserPlus, faVideo, faVolumeHigh, faVolumeXmark, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faImage, faMagnifyingGlass, faMicrophone, faPaperclip, faPaperPlane, faPause, faPen, faPhone, faPlay, faReply, faStar, faStop, faUserPlus, faVideo, faVolumeHigh, faVolumeXmark, faWindowMaximize, faXmark } from "@fortawesome/free-solid-svg-icons";
 import type { EmojiClickData } from "emoji-picker-react";
 import { API_URL, api } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
@@ -3160,7 +3160,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
       {vote && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => setVote(null))}><section><div className="window-title"><span>Votação para pausar</span><button type="button" className="modal-close" onClick={() => setVote(null)} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="modal-body"><span className="pause-symbol">Ⅱ</span><h2>Pausar a transmissão?</h2><p>A maioria dos participantes da chamada precisa aprovar.</p><div className="vote-meter"><span style={{ width: `${Math.min(100, vote.yes / Math.max(1, vote.total) * 100)}%` }} /></div><small>Sim: {vote.yes} &nbsp;|&nbsp; Não: {vote.no} &nbsp;|&nbsp; Participantes: {vote.total}</small><div><button onClick={() => castVote("yes")} disabled={Boolean(vote.choice)}>Sim, pausar</button><button onClick={() => castVote("no")} disabled={Boolean(vote.choice)}>Não</button></div></div></section></div>}
       {shareModal && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => { setShareCaptureError(""); setShareModal(false); })}><section className="share-dialog screen-share-dialog"><div className="window-title"><span>Transmitir para {channel.name}</span><button type="button" className="modal-close" onClick={() => { setShareCaptureError(""); setShareModal(false); }} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="modal-body share-modal-body">
-        <header className="share-modal-intro"><span className="share-modal-icon"><FontAwesomeIcon icon={faDisplay} /></span><div><h2>Escolha o que transmitir</h2><p>Compartilhe uma tela, janela ou guia com as pessoas desta sala.</p></div></header>
+        {!isConcordDesktop() && <header className="share-modal-intro"><span className="share-modal-icon"><FontAwesomeIcon icon={faDisplay} /></span><div><h2>Escolha o que transmitir</h2><p>Compartilhe uma tela, janela ou guia com as pessoas desta sala.</p></div></header>}
         {isConcordDesktop() && <section className="share-modal-section desktop-capture-section" aria-labelledby="desktop-capture-title">
           <div className="share-modal-section-title"><div><b id="desktop-capture-title">Capturar janela ou app (recomendado)</b><small>Sem o seletor do Windows, sem o aviso de "compartilhando tela".</small></div>
             <button type="button" className="share-last-url" onClick={() => void refreshDesktopCaptureSources()} disabled={desktopSourcesLoading}><span>{desktopSourcesLoading ? "Atualizando…" : "Atualizar lista"}</span></button>
@@ -3178,7 +3178,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           {shareCaptureError && <p className="share-audio-warning" role="alert">{shareCaptureError}</p>}
           <div className="capture-preview">
             {desktopSelectedSource ? <>
-              {desktopSelectedSource.thumbnailBase64 && <img src={`data:image/jpeg;base64,${desktopSelectedSource.thumbnailBase64}`} alt="" />}
+              {desktopSelectedSource.thumbnailBase64
+                ? <img src={`data:image/jpeg;base64,${desktopSelectedSource.thumbnailBase64}`} alt="" />
+                : <FontAwesomeIcon className="capture-preview-icon" icon={desktopSelectedSource.kind === "screen" ? faDisplay : faWindowMaximize} />}
               <span>{desktopSelectedSource.processName}</span>
             </> : <span className="capture-preview-empty">Escolha {desktopTab === "screen" ? "uma tela" : "uma janela"} abaixo</span>}
           </div>
@@ -3189,7 +3191,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 const key = desktopSourceKey(source);
                 return (
                   <button key={key} type="button" className={key === desktopSelectedKey ? "capture-source-card selected" : "capture-source-card"} onClick={() => setDesktopSelectedKey(key)}>
-                    <span className="capture-source-thumb">{source.thumbnailBase64 && <img src={`data:image/jpeg;base64,${source.thumbnailBase64}`} alt="" />}</span>
+                    <span className="capture-source-thumb">{source.thumbnailBase64 ? <img src={`data:image/jpeg;base64,${source.thumbnailBase64}`} alt="" /> : <FontAwesomeIcon icon={source.kind === "screen" ? faDisplay : faWindowMaximize} />}</span>
                     <span className="capture-source-name">{source.iconBase64 && <img className="capture-source-icon" src={`data:image/png;base64,${source.iconBase64}`} alt="" />}{source.processName}<small>{source.windowTitle}</small></span>
                   </button>
                 );

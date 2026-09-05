@@ -70,6 +70,32 @@ porque cantos arredondados sem profundidade/hierarquia não mudam a sensação.
 - Avatares **continuam círculo perfeito** (`.profile-avatar { border-radius:50% }`)
   — não mexer nisso.
 
+**Passada 3** — o usuário considerou as passadas 1-2 insuficientes ("muito
+brega" / "quero melhor, não igual") e pediu explicitamente para abandonar a
+regra de "raio 4-8px, sombra fina" onde ela ainda deixasse a UI com cara de
+caixa plana. Nova escala de profundidade em `:root` (perto da "Concord
+interface system"): `--r-xs/sm/md/lg/full` (8/12/16/22/999px, substitui os
+`border-radius` literais de 3-8px espalhados pelo arquivo) e `--e-1/2/3/4`
+(sombras em camadas, não mais um `box-shadow` de 1 linha), `--ease`
+(`cubic-bezier(.2,.8,.2,1)`) para toda transição nova, `--mineral-grad`/
+`--mineral-grad-hover` (gradiente diagonal, não mais fill sólido) para botões
+primários. `.account-primary`, os botões de `.app-form` e a família
+`.plain-button`/`.chat-toolbar-actions button`/`.share-source button` ganharam
+esse gradiente + sombra em camadas + `translateY(-1px)` no hover e
+`scale(.98)` no `:active` — não é só canto arredondado, é elevação real que
+reage ao toque. `.retro-modal` ganhou animação de entrada (`modal-veil-in` +
+`modal-pop-in`, respeitando `prefers-reduced-motion`) e blur de fundo maior.
+
+O modal de transmissão (`.screen-share-dialog`) foi reconstruído para seguir o
+padrão "seletor de captura" que apps de chamada de vídeo usam (abas e
+qualidade/fps como **controle segmentado real** — trilha arredondada com pill
+sólida no item ativo, não mais quadrados com borda de 1px) em vez do padrão
+antigo de abas sublinhadas + botões retangulares. Ver `.capture-tabs`,
+`.capture-pill-group`, `.capture-preview`, `.capture-source-card` em
+`app/globals.css`. Continue nessa linha (controle segmentado, cartão com
+sombra em camadas, gradiente diagonal no accent) ao tocar qualquer modal ou
+grupo de opções novo — não volte para borda fina + fundo plano.
+
 **O que ainda não foi feito** (fora do escopo de uma passada de CSS): avatar
 por mensagem no chat (hoje só mostra nome + horário; adicionar avatar exige
 o backend passar `avatarUrl`/`accentColor` junto de cada mensagem, que hoje
