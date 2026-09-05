@@ -42,6 +42,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     // textura a cada quadro (30x/s) é o tipo de alocação que sobrecarrega o
     // driver de GPU sem necessidade — só recria quando o tamanho da janela
     // capturada realmente muda.
+    private readonly object _disposeLock = new();
     private ID3D11Texture2D? _stagingTexture;
     private int _stagingWidth;
     private int _stagingHeight;
@@ -84,7 +85,15 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         _device = device;
         _context = device.ImmediateContext;
 
-        var framePool = Direct3D11CaptureFramePool.Create(
+        // CreateFreeThreaded (não Create): StartAsync roda na thread de UI do
+        // WPF (é chamado a partir do handler de mensagem do WebView2), e
+        // Direct3D11CaptureFramePool.Create() associa o FrameArrived à
+        // dispatcher queue da thread que criou o pool — ou seja, cada quadro
+        // (Map/CopyResource/downscale) bloquearia a UI inteira 15-60x/s,
+        // sentido como o app (e às vezes o sistema, por causa disso) travando.
+        // Free-threaded entrega os quadros numa thread de worker do próprio
+        // WinRT, sem tocar a UI.
+        var framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(
             winrtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, numberOfBuffers: 2, item.Size);
         var session = framePool.CreateCaptureSession(item);
         TrySetCursorAndBorderHints(session);
@@ -112,20 +121,27 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         if (_item is not null) _item.Closed -= OnItemClosed;
         if (_framePool is not null) _framePool.FrameArrived -= OnFrameArrived;
 
-        try { _session?.Dispose(); } catch (ObjectDisposedException) { }
-        try { _framePool?.Dispose(); } catch (ObjectDisposedException) { }
-        _stagingTexture?.Dispose();
-        _context?.Dispose();
-        _device?.Dispose();
+        // Desde a troca pra CreateFreeThreaded, OnFrameArrived pode estar em
+        // andamento numa worker thread do WGC bem quando StopAsync roda (na
+        // UI) — o lock aqui é só pra não descartar _device/_stagingTexture
+        // enquanto um quadro em voo ainda os está usando.
+        lock (_disposeLock)
+        {
+            try { _session?.Dispose(); } catch (ObjectDisposedException) { }
+            try { _framePool?.Dispose(); } catch (ObjectDisposedException) { }
+            _stagingTexture?.Dispose();
+            _context?.Dispose();
+            _device?.Dispose();
 
-        _session = null;
-        _framePool = null;
-        _item = null;
-        _context = null;
-        _device = null;
-        _stagingTexture = null;
-        _stagingWidth = 0;
-        _stagingHeight = 0;
+            _session = null;
+            _framePool = null;
+            _item = null;
+            _context = null;
+            _device = null;
+            _stagingTexture = null;
+            _stagingWidth = 0;
+            _stagingHeight = 0;
+        }
         _hwnd = IntPtr.Zero;
         return Task.CompletedTask;
     }
@@ -157,23 +173,33 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         ID3D11Texture2D? sourceTexture = null;
         try
         {
-            sourceTexture = Direct3D11Interop.GetTextureFromSurface(frame.Surface);
-            var description = sourceTexture.Description;
-            var width = (int)description.Width;
-            var height = (int)description.Height;
-
-            EnsureStagingTexture(description);
-            _context.CopyResource(_stagingTexture!, sourceTexture);
-
-            var mapped = _context.Map(_stagingTexture!, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
-            var packed = new byte[width * height * 4];
-            unsafe
+            int width, height;
+            byte[] packed;
+            // StopAsync (chamado da UI) pode disposar _device/_context/
+            // _stagingTexture bem no meio de um quadro em voo agora que os
+            // quadros chegam numa worker thread própria (CreateFreeThreaded)
+            // em vez da UI — o lock evita usar objeto COM já descartado.
+            lock (_disposeLock)
             {
-                var srcPtr = (byte*)mapped.DataPointer;
-                for (var row = 0; row < height; row++)
-                    Marshal.Copy((IntPtr)(srcPtr + row * mapped.RowPitch), packed, row * width * 4, width * 4);
+                if (_device is null || _context is null || !_isCapturing) return;
+                sourceTexture = Direct3D11Interop.GetTextureFromSurface(frame.Surface);
+                var description = sourceTexture.Description;
+                width = (int)description.Width;
+                height = (int)description.Height;
+
+                EnsureStagingTexture(description);
+                _context.CopyResource(_stagingTexture!, sourceTexture);
+
+                var mapped = _context.Map(_stagingTexture!, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
+                packed = new byte[width * height * 4];
+                unsafe
+                {
+                    var srcPtr = (byte*)mapped.DataPointer;
+                    for (var row = 0; row < height; row++)
+                        Marshal.Copy((IntPtr)(srcPtr + row * mapped.RowPitch), packed, row * width * 4, width * 4);
+                }
+                _context.Unmap(_stagingTexture!, 0);
             }
-            _context.Unmap(_stagingTexture!, 0);
 
             // Reduz ANTES de checar quadro em branco: a checagem varre pixel a
             // pixel, então rodá-la na resolução nativa de um monitor 1440p/4K
