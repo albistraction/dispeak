@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using WinRT;
 using Vortice.Direct3D;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
@@ -72,20 +73,27 @@ internal static class Direct3D11Interop
         return null;
     }
 
-    /// <summary>Puxa o ID3D11Texture2D nativo de dentro de um IDirect3DSurface recebido no frame capturado.</summary>
+    /// <summary>
+    /// Puxa o ID3D11Texture2D nativo de dentro de um IDirect3DSurface recebido
+    /// no frame capturado. IMPORTANTE: <c>surface</c> é um objeto WinRT
+    /// projetado pelo CsWinRT — <c>Marshal.GetIUnknownForObject</c> seguido de
+    /// <c>Marshal.GetObjectForIUnknown</c> (a amostra clássica da Microsoft,
+    /// de antes do CsWinRT existir) faz um cast de COM cru sobre um objeto que
+    /// o CsWinRT já embrulha do jeito dele, e lança "Invalid cast from
+    /// 'IInspectable'..." — silenciosamente, porque isso acontecia dentro de
+    /// um <c>try/finally</c> sem <c>catch</c> em OnFrameArrived, entregando
+    /// tela preta pra sempre em vez de um erro visível. <c>surface.As&lt;T&gt;()</c>
+    /// é a forma correta do próprio CsWinRT de pedir outra interface COM do
+    /// mesmo objeto.
+    /// </summary>
     public static ID3D11Texture2D GetTextureFromSurface(IDirect3DSurface surface)
     {
-        var surfaceUnknown = Marshal.GetIUnknownForObject(surface);
-        try
-        {
-            var access = (IDirect3DDxgiInterfaceAccess)Marshal.GetObjectForIUnknown(surfaceUnknown);
-            access.GetInterface(IID_ID3D11Texture2D, out var texturePtr);
-            return new ID3D11Texture2D(texturePtr);
-        }
-        finally
-        {
-            Marshal.Release(surfaceUnknown);
-        }
+        // surface.As<T>() (CsWinRT) já cuida do AddRef/Release da interface
+        // que pede — nada pra liberar manualmente aqui, ao contrário da
+        // amostra clássica com Marshal.GetIUnknownForObject.
+        var access = surface.As<IDirect3DDxgiInterfaceAccess>();
+        access.GetInterface(IID_ID3D11Texture2D, out var texturePtr);
+        return new ID3D11Texture2D(texturePtr);
     }
 
     [ComImport, Guid("A9B3D012-3DF2-4EE3-B8D1-8695F457D3C1")]
