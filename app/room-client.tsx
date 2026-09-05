@@ -318,6 +318,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [desktopSources, setDesktopSources] = useState<CaptureSource[]>([]);
   const [desktopDiagnostic, setDesktopDiagnostic] = useState<string | null>(null);
   const [desktopSourcesLoading, setDesktopSourcesLoading] = useState(false);
+  const [desktopCaptureStarting, setDesktopCaptureStarting] = useState(false);
   const [desktopCaptureState, setDesktopCaptureState] = useState<CaptureState | null>(null);
   const [desktopTab, setDesktopTab] = useState<"screen" | "window">("screen");
   const [desktopSelectedKey, setDesktopSelectedKey] = useState<string | null>(null);
@@ -2438,43 +2439,56 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   async function startDesktopGameCapture(source: CaptureSource, quality: 480 | 720 | 1080, fps: 15 | 30 | 60) {
-    primeUiSounds();
-    setShareCaptureError("");
-    screenTargetFpsRef.current = fps;
-    // Sem isto, uma sessão de "Jogo do Windows" testada antes no fallback do
-    // navegador deixava screenProfileRef em "game" (teto de 4,5 Mbps em vez
-    // de 8) pendurado pra qualquer captura nativa seguinte — a captura
-    // desktop nunca teve seletor de perfil próprio, sempre foi "clarity".
-    screenProfileRef.current = "clarity";
-    const bridge = ensureConcordDesktopBridge();
-    if (!bridge) return;
-    if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de transmitir."); return; }
-    if (signalSocketRef.current?.readyState !== WebSocket.OPEN) {
-      setShareModal(false);
-      setNotice("Aguarde a conexão WebSocket da sala antes de transmitir.");
-      return;
-    }
-
+    // Sem esta trava, um duplo clique no botão "Compartilhar" (ele nunca ficava
+    // desabilitado enquanto a captura subia) disparava DOIS "capture.start" nativos
+    // sobrepostos — o coordenador nativo aceita ambos (o generation-lock só serializa
+    // start/stop já registrados, não dois starts entrando ao mesmo tempo) e marca o
+    // primeiro como "superseded" assim que o segundo assume, mas só DEPOIS que a
+    // Desktop Duplication do primeiro já tinha pegado quadros de verdade — a captura
+    // ficava presa nesse engine descartado, sem vídeo e sem nenhum erro visível.
+    if (desktopCaptureStarting) return;
+    setDesktopCaptureStarting(true);
     try {
-      const tracks: MediaStreamTrack[] = [await createDesktopGameVideoTrack()];
-      // Tela inteira não tem processo dono — sem faixa de áudio nativa (ver
-      // NativeCaptureCoordinator, que nem sobe o WASAPI nesse caso).
-      if (source.kind === "window") {
-        const audioContext = new AudioContext({ sampleRate: 48000 });
-        desktopAudioContextRef.current = audioContext;
-        tracks.push(await createDesktopGameAudioTrack(audioContext));
+      primeUiSounds();
+      setShareCaptureError("");
+      screenTargetFpsRef.current = fps;
+      // Sem isto, uma sessão de "Jogo do Windows" testada antes no fallback do
+      // navegador deixava screenProfileRef em "game" (teto de 4,5 Mbps em vez
+      // de 8) pendurado pra qualquer captura nativa seguinte — a captura
+      // desktop nunca teve seletor de perfil próprio, sempre foi "clarity".
+      screenProfileRef.current = "clarity";
+      const bridge = ensureConcordDesktopBridge();
+      if (!bridge) return;
+      if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de transmitir."); return; }
+      if (signalSocketRef.current?.readyState !== WebSocket.OPEN) {
+        setShareModal(false);
+        setNotice("Aguarde a conexão WebSocket da sala antes de transmitir.");
+        return;
       }
-      await bridge.startGameCapture(source, quality, fps);
-      desktopGameCaptureActiveRef.current = true;
-      const stream = new MediaStream(tracks);
-      const audioNote = source.kind === "screen" ? " — sem áudio (tela inteira não tem um processo dono só)." : " — só o áudio deste processo é transmitido.";
-      await publishCapturedScreenStream(stream, `Captura nativa de ${source.processName} ativa (${quality}p/${fps}fps)${audioNote}`);
-    } catch (caught) {
-      desktopGameCaptureActiveRef.current = false;
-      void desktopAudioContextRef.current?.close();
-      desktopAudioContextRef.current = null;
-      setShareCaptureError("Não foi possível iniciar a captura nativa.");
-      setNotice(caught instanceof Error ? caught.message : "Falha ao iniciar a captura nativa.");
+
+      try {
+        const tracks: MediaStreamTrack[] = [await createDesktopGameVideoTrack()];
+        // Tela inteira não tem processo dono — sem faixa de áudio nativa (ver
+        // NativeCaptureCoordinator, que nem sobe o WASAPI nesse caso).
+        if (source.kind === "window") {
+          const audioContext = new AudioContext({ sampleRate: 48000 });
+          desktopAudioContextRef.current = audioContext;
+          tracks.push(await createDesktopGameAudioTrack(audioContext));
+        }
+        await bridge.startGameCapture(source, quality, fps);
+        desktopGameCaptureActiveRef.current = true;
+        const stream = new MediaStream(tracks);
+        const audioNote = source.kind === "screen" ? " — sem áudio (tela inteira não tem um processo dono só)." : " — só o áudio deste processo é transmitido.";
+        await publishCapturedScreenStream(stream, `Captura nativa de ${source.processName} ativa (${quality}p/${fps}fps)${audioNote}`);
+      } catch (caught) {
+        desktopGameCaptureActiveRef.current = false;
+        void desktopAudioContextRef.current?.close();
+        desktopAudioContextRef.current = null;
+        setShareCaptureError("Não foi possível iniciar a captura nativa.");
+        setNotice(caught instanceof Error ? caught.message : "Falha ao iniciar a captura nativa.");
+      }
+    } finally {
+      setDesktopCaptureStarting(false);
     }
   }
 
@@ -3298,7 +3312,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           <div className="capture-confirm-row">
             {desktopCaptureState?.state === "Capturing"
               ? <button type="button" className="share-cancel" onClick={() => void stopCurrentScreen(true)}>Parar captura</button>
-              : <button type="button" className="share-start" disabled={!desktopSelectedSource} onClick={() => desktopSelectedSource && void startDesktopGameCapture(desktopSelectedSource, desktopQuality, desktopFps)}><FontAwesomeIcon icon={faDisplay} /> Compartilhar</button>}
+              : <button type="button" className="share-start" disabled={!desktopSelectedSource || desktopCaptureStarting} onClick={() => desktopSelectedSource && void startDesktopGameCapture(desktopSelectedSource, desktopQuality, desktopFps)}><FontAwesomeIcon icon={faDisplay} /> {desktopCaptureStarting ? "Iniciando…" : "Compartilhar"}</button>}
           </div>
         </section>}
         {!isConcordDesktop() && <section className="share-modal-section" aria-labelledby="share-quality-title">
