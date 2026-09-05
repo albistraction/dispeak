@@ -3189,7 +3189,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           </div>
           <div className="share-options">
             {desktopFilteredSources.length === 0 && !desktopSourcesLoading && <small className="profile-help">Nenhuma {desktopTab === "screen" ? "tela" : "janela"} encontrada.{desktopTab === "window" && " Abra o app que quer transmitir e"} Clique em Atualizar lista.</small>}
-            {desktopFilteredSources.length === 0 && !desktopSourcesLoading && desktopDiagnostic && <p className="share-audio-warning" role="alert">Diagnóstico: {desktopDiagnostic}</p>}
+            {!desktopSourcesLoading && desktopDiagnostic && <p className="share-audio-warning" role="alert">Diagnóstico: {desktopDiagnostic}</p>}
             <div className="capture-source-grid">
               {desktopFilteredSources.map((source) => {
                 const key = desktopSourceKey(source);
