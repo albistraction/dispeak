@@ -3182,7 +3182,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 ? <img src={`data:image/jpeg;base64,${desktopSelectedSource.thumbnailBase64}`} alt="" />
                 : <FontAwesomeIcon className="capture-preview-icon" icon={desktopSelectedSource.kind === "screen" ? faDisplay : faWindowMaximize} />}
               <span>{desktopSelectedSource.processName}</span>
-            </> : <span className="capture-preview-empty">Escolha {desktopTab === "screen" ? "uma tela" : "uma janela"} abaixo</span>}
+            </> : <><FontAwesomeIcon className="capture-preview-icon" icon={desktopTab === "screen" ? faDisplay : faWindowMaximize} /><span className="capture-preview-empty">Escolha {desktopTab === "screen" ? "uma tela" : "uma janela"} abaixo</span></>}
           </div>
           <div className="share-options">
             {desktopFilteredSources.length === 0 && !desktopSourcesLoading && <small className="profile-help">Nenhuma {desktopTab === "screen" ? "tela" : "janela"} encontrada.{desktopTab === "window" && " Abra o app que quer transmitir e"} Clique em Atualizar lista.</small>}
