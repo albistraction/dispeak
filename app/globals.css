@@ -1730,16 +1730,16 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .capture-tabs {
   display: flex;
   gap: 3px;
-  padding: 4px;
-  border-radius: var(--r-full);
-  background: #e3ddd0;
+  padding: 3px;
+  border-radius: var(--r-sm);
+  background: rgba(0,0,0,.05);
 }
 .capture-tab {
   flex: 1;
   min-height: 34px;
   padding: 0 12px;
   border: 0;
-  border-radius: var(--r-full);
+  border-radius: var(--r-xs);
   background: transparent;
   color: #6f6a60;
   font-size: 11px;
@@ -1752,7 +1752,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .capture-quality-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .capture-quality-row label { display: grid; gap: 6px; }
 .capture-quality-row label>span { color: #8a8579; font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
-.capture-pill-group { display: flex; gap: 3px; padding: 3px; border-radius: var(--r-full); background: #e3ddd0; }
+.capture-pill-group { display: flex; gap: 3px; padding: 3px; border-radius: var(--r-full); background: rgba(0,0,0,.05); }
 .capture-pill {
   flex: 1;
   min-height: 28px;
@@ -1776,10 +1776,11 @@ button:active:not(:disabled) { transform: translateY(1px); }
   gap: 10px;
   min-height: 168px;
   padding: 16px;
+  border: 1px dashed rgba(0,0,0,.12);
   border-radius: var(--r-md);
-  background: linear-gradient(160deg, #e4dfd2, #d7d1c1);
-  box-shadow: inset 0 0 0 1px rgba(0,0,0,.05), var(--e-1);
+  background: rgba(0,0,0,.035);
 }
+.capture-preview:has(img) { border-style: solid; border-color: transparent; background: linear-gradient(160deg, #e4dfd2, #d7d1c1); box-shadow: inset 0 0 0 1px rgba(0,0,0,.05), var(--e-1); }
 .capture-preview img { max-height: 190px; border-radius: var(--r-sm); box-shadow: var(--e-2); object-fit: contain; }
 .capture-preview span:not(.capture-preview-empty) { color: #3c3a34; font-size: 11px; font-weight: 700; }
 .capture-preview .capture-preview-icon { font-size: 26px; color: #a29c8d; }
@@ -1813,17 +1814,19 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .community-shell[data-theme="dark"] .capture-source-name { color: #ddd9d0; }
 .community-shell[data-theme="dark"] .capture-source-name small { color: #98978f; }
 .community-shell[data-theme="dark"] .capture-tabs,
-.community-shell[data-theme="dark"] .capture-pill-group { background: #171815; }
+.community-shell[data-theme="dark"] .capture-pill-group { background: rgba(0,0,0,.22); }
 .community-shell[data-theme="dark"] .capture-tab,
 .community-shell[data-theme="dark"] .capture-pill { color: #98978f; }
 .community-shell[data-theme="dark"] .capture-tab:hover:not(.active),
 .community-shell[data-theme="dark"] .capture-pill:hover:not(.active) { background: rgba(255,255,255,.06); }
-.community-shell[data-theme="dark"] .capture-tab.active { background: #2c2d27; color: #ece8df; }
+.community-shell[data-theme="dark"] .capture-tab.active { background: #35362f; color: #ece8df; }
 .community-shell[data-theme="dark"] .capture-pill.active { color: #fff; }
 .community-shell[data-theme="dark"] .capture-quality-row label>span { color: #8f8d85; }
-.community-shell[data-theme="dark"] .capture-preview { background: linear-gradient(160deg,#26271f,#1b1c19); box-shadow: inset 0 0 0 1px rgba(255,255,255,.05); }
+.community-shell[data-theme="dark"] .capture-preview { border-color: rgba(255,255,255,.12); background: rgba(255,255,255,.03); }
+.community-shell[data-theme="dark"] .capture-preview:has(img) { border-color: transparent; background: linear-gradient(160deg,#2f302a,#242520); box-shadow: inset 0 0 0 1px rgba(255,255,255,.05); }
 .community-shell[data-theme="dark"] .capture-preview span:not(.capture-preview-empty) { color: #ece8df; }
-.community-shell[data-theme="dark"] .capture-preview-empty { color: #7d7c76; }
+.community-shell[data-theme="dark"] .capture-preview-empty { color: #8f8d85; }
+.community-shell[data-theme="dark"] .capture-preview .capture-preview-icon { color: #6f6d64; }
 
 .community-shell[data-theme="dark"] .share-modal-intro h2,
 .community-shell[data-theme="dark"] .share-modal-section-title b,
