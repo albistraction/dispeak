@@ -61,11 +61,9 @@ public sealed class ProcessEnumerator
             if (NativeMethods.GetWindow(handle, NativeMethods.GW_OWNER) != IntPtr.Zero) return true;
 
             var titleLength = NativeMethods.GetWindowTextLength(handle);
-            if (titleLength == 0) return true;
             var titleBuffer = new StringBuilder(titleLength + 1);
-            NativeMethods.GetWindowText(handle, titleBuffer, titleBuffer.Capacity);
+            if (titleLength > 0) NativeMethods.GetWindowText(handle, titleBuffer, titleBuffer.Capacity);
             var title = titleBuffer.ToString();
-            if (string.IsNullOrWhiteSpace(title)) return true;
 
             NativeMethods.GetWindowThreadProcessId(handle, out var processId);
             if (processId == 0 || processId == ownProcessId) return true;
@@ -83,6 +81,12 @@ public sealed class ProcessEnumerator
             {
                 return true; // processo já saiu, ou sem acesso (elevado) — não é um alvo válido.
             }
+
+            // Algumas janelas (apps empacotados, utilitários) não têm título de
+            // barra — sem isso o app some da lista mesmo sendo uma captura
+            // válida (ex.: Calculadora em certas versões do Windows). Usa o
+            // nome do processo como rótulo em vez de descartar o alvo.
+            if (string.IsNullOrWhiteSpace(title)) title = processName;
 
             var thumbnail = TryCaptureWindowThumbnail(handle);
             results.Add(new CaptureTarget(CaptureTargetKind.Window, (int)processId, handle.ToInt64(), processName, title, icon, thumbnail));
