@@ -46,6 +46,12 @@ export default function Page() {
   const [pending, setPending] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+
+  useEffect(() => {
+    const saved = localStorage.getItem("concord-theme");
+    setTheme(saved === "dark" || saved === "light" ? saved : (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+  }, []);
 
   useEffect(() => {
     api<{ user: User }>("/api/auth/me")
@@ -87,10 +93,10 @@ export default function Page() {
     setUser(null);
   }
 
-  if (loading) return <main className="account-page"><section className="account-card"><header><img src="/concord-mark.png" alt="" /><span>Concord</span></header><div className="account-body"><p>Consultando o servidor…</p></div></section></main>;
+  if (loading) return <main className="account-page" data-theme={theme}><section className="account-card"><header><img src="/concord-mark.png" alt="" /><span>Concord</span></header><div className="account-body"><p>Consultando o servidor…</p></div></section></main>;
 
   if (!user) return (
-    <main className="account-page">
+    <main className="account-page" data-theme={theme}>
       <section className="account-card">
         <header><img src="/concord-mark.png" alt="" /><span>Concord</span></header>
         <div className="account-body">

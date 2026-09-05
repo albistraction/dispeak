@@ -20,31 +20,51 @@ public sealed class ProcessEnumerator
     private const int ThumbnailWidth = 240;
     private const int ThumbnailHeight = 135;
 
+    /// <summary>Última exceção capturada dentro de um callback de enumeração
+    /// (EnumDisplayMonitors/EnumWindows), só para diagnóstico — nunca deveria
+    /// acontecer, já que cada callback já se protege sozinho, mas se algo
+    /// escapar por uma via inesperada isto dá visibilidade em vez de silêncio.</summary>
+    public string? LastEnumerationDiagnostic { get; private set; }
+
     /// <summary>Telas primeiro (como o seletor do Discord), depois janelas.</summary>
     public IReadOnlyList<CaptureTarget> ListCaptureTargets()
     {
+        LastEnumerationDiagnostic = null;
         var results = new List<CaptureTarget>();
-        results.AddRange(ListScreenTargets());
-        results.AddRange(ListWindowTargets());
+        try { results.AddRange(ListScreenTargets(this)); }
+        catch (Exception ex) { LastEnumerationDiagnostic = $"ListScreenTargets lançou: {ex.GetType().Name} — {ex.Message}"; }
+        try { results.AddRange(ListWindowTargets()); }
+        catch (Exception ex) { LastEnumerationDiagnostic = (LastEnumerationDiagnostic is null ? "" : LastEnumerationDiagnostic + " | ") + $"ListWindowTargets lançou: {ex.GetType().Name} — {ex.Message}"; }
         return results;
     }
 
-    private static IReadOnlyList<CaptureTarget> ListScreenTargets()
+    private static IReadOnlyList<CaptureTarget> ListScreenTargets(ProcessEnumerator owner)
     {
         var results = new List<CaptureTarget>();
         var index = 0;
-        NativeMethods.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr monitor, IntPtr _, ref NativeMethods.Rect rect, IntPtr _) =>
+        Exception? callbackException = null;
+        var enumOk = NativeMethods.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr monitor, IntPtr _, ref NativeMethods.Rect rect, IntPtr _) =>
         {
-            index++;
-            var width = rect.Right - rect.Left;
-            var height = rect.Bottom - rect.Top;
-            var thumbnail = TryCaptureScreenThumbnail(rect);
-            results.Add(new CaptureTarget(
-                CaptureTargetKind.Screen, ProcessId: 0, WindowHandle: monitor.ToInt64(),
-                ProcessName: $"Tela {index}", WindowTitle: $"{width}×{height}",
-                IconPng: null, ThumbnailPng: thumbnail));
+            try
+            {
+                index++;
+                var width = rect.Right - rect.Left;
+                var height = rect.Bottom - rect.Top;
+                var thumbnail = TryCaptureScreenThumbnail(rect);
+                results.Add(new CaptureTarget(
+                    CaptureTargetKind.Screen, ProcessId: 0, WindowHandle: monitor.ToInt64(),
+                    ProcessName: $"Tela {index}", WindowTitle: $"{width}×{height}",
+                    IconPng: null, ThumbnailPng: thumbnail));
+            }
+            catch (Exception ex)
+            {
+                callbackException = ex; // não relança: nunca deixa uma tela ruim derrubar EnumDisplayMonitors inteiro.
+            }
             return true;
         }, IntPtr.Zero);
+        if (!enumOk) owner.LastEnumerationDiagnostic = $"EnumDisplayMonitors retornou false (Win32 error {Marshal.GetLastWin32Error()}).";
+        else if (callbackException is not null) owner.LastEnumerationDiagnostic = $"Exceção no callback de tela: {callbackException.GetType().Name} — {callbackException.Message}";
+        else if (results.Count == 0) owner.LastEnumerationDiagnostic = "EnumDisplayMonitors não encontrou nenhum monitor (callback nunca chamado).";
         return results;
     }
 

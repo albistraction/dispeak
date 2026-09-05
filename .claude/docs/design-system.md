@@ -96,6 +96,23 @@ antigo de abas sublinhadas + botões retangulares. Ver `.capture-tabs`,
 sombra em camadas, gradiente diagonal no accent) ao tocar qualquer modal ou
 grupo de opções novo — não volte para borda fina + fundo plano.
 
+**Modernização 2026 (em andamento, por etapas)** — briefing do usuário pedindo
+redesign integral do app (login, sidebar, chat, voz, transmissões, catálogo,
+modais, formulários, tema claro/escuro, responsividade), preservando paleta
+verde-mineral/bege/grafite e a identidade retrô-evoluída, sem copiar
+Discord/Teams/Slack. Etapa 1 (inventário) e Etapa 2 (tokens) concluídas — ver
+histórico de commits recentes para a lista completa de 13 etapas e o que falta.
+Etapa 2 acrescentou ao `:root` de ~linha 131 os nomes de token pedidos no
+briefing (`--surface-*`, `--text-primary/secondary/muted`, `--accent-primary/hover`,
+`--success`, `--focus-ring`, `--shadow-medium`, `--radius-small/medium`,
+`--control-height(-small)`, `--sidebar-width`, `--topbar-height`) **todos como
+alias de tokens já existentes** (ex.: `--surface-base: var(--paper)`) — só
+`--surface-hover`, `--text-muted`, `--success` e `--focus-ring` são valores
+novos de verdade, e mesmo esses vieram de cores já em uso na UI, não
+inventadas. Prefira esses nomes em CSS novo a partir de agora; os nomes antigos
+(`--paper`, `--mineral`, `--muted`...) continuam válidos e não serão removidos
+— são a mesma coisa, dois vocabulários sobre o mesmo valor.
+
 **O que ainda não foi feito** (fora do escopo de uma passada de CSS): avatar
 por mensagem no chat (hoje só mostra nome + horário; adicionar avatar exige
 o backend passar `avatarUrl`/`accentColor` junto de cada mensagem, que hoje
