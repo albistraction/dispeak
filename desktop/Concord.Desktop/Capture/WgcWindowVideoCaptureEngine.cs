@@ -175,6 +175,13 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
             }
             _context.Unmap(_stagingTexture!, 0);
 
+            // Reduz ANTES de checar quadro em branco: a checagem varre pixel a
+            // pixel, então rodá-la na resolução nativa de um monitor 1440p/4K
+            // (milhões de pixels, 30x/s) é o tipo de custo que sozinho já
+            // derruba a taxa de quadros — a checagem só precisa da imagem que
+            // vai ser enviada mesmo, não da original.
+            (width, height, packed) = DownscaleIfNeeded(width, height, packed, _quality.MaxLongestDimension);
+
             if (IsLikelyBlankFrame(packed)) { _consecutiveBlankFrames++; } else { _consecutiveBlankFrames = 0; }
             if (_consecutiveBlankFrames == BlankFrameThresholdToFlagProtected)
             {
@@ -183,7 +190,6 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
                 return;
             }
 
-            (width, height, packed) = DownscaleIfNeeded(width, height, packed, _quality.MaxLongestDimension);
             FrameCaptured?.Invoke(this, new VideoFrameCaptured(width, height, packed, nowMs * 1000));
         }
         finally
@@ -248,7 +254,16 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     {
         if (bgra.Length < 4) return true;
         byte b = bgra[0], g = bgra[1], r = bgra[2];
-        for (var i = 4; i < bgra.Length; i += 4)
+        var pixelCount = bgra.Length / 4;
+        // Amostra ~2000 pixels espalhados pelo quadro em vez de todos — ainda
+        // detecta com sobra um quadro genuinamente sólido (é isso que a
+        // heurística procura), sem custar 1 comparação por pixel a cada
+        // quadro (em 1080p+ isso sozinho já competia com o resto do trabalho
+        // por quadro). Em quadros pequenos (inclusive os de teste), o passo
+        // mínimo de 1 pixel preserva a checagem exata de sempre.
+        var strideInPixels = Math.Max(1, pixelCount / 2000);
+        var stride = strideInPixels * 4;
+        for (var i = stride; i < bgra.Length; i += stride)
             if (bgra[i] != b || bgra[i + 1] != g || bgra[i + 2] != r) return false;
         return true;
     }
