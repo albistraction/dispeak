@@ -99,6 +99,17 @@ public sealed class NativeAudioBridge : IDisposable
     private unsafe void WriteHeaderInt32(int byteOffset, int value) =>
         *(int*)(_bufferPointer + byteOffset) = value;
 
+    /// <summary>Mesmo motivo de <see cref="Bridge.NativeVideoBridge.ResetForNewSession"/>:
+    /// chamar no início de toda captura nova, não só a primeira — <see cref="EnsureReady"/>
+    /// só (re)posta o shared buffer quando ele é nulo.</summary>
+    public void ResetForNewSession()
+    {
+        _sharedBuffer = null;
+        _bufferPointer = IntPtr.Zero;
+        _writeFrameCounter = 0;
+        _overrunCount = 0;
+    }
+
     public void Dispose()
     {
         _sharedBuffer = null;

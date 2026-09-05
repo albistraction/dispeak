@@ -59,6 +59,11 @@ public partial class MainWindow : Window
         _videoBridge = new NativeVideoBridge(core);
         _coordinator.StateChanged += (_, snapshot) =>
         {
+            // ResetForNewSession no início de CADA captura (não só a primeira
+            // do processo) — os dois bridges são singletons reusados por toda
+            // a vida do app; sem isto, só a primeira transmissão de cada
+            // sessão do Concord Desktop chegava no lado web.
+            if (snapshot.State == CaptureLifecycleState.Starting) { _audioBridge.ResetForNewSession(); _videoBridge.ResetForNewSession(); }
             if (snapshot.State == CaptureLifecycleState.Capturing) _audioBridge.EnsureReady();
         };
         _coordinator.SamplesCaptured += (_, samples) => _audioBridge.PublishSamples(samples.Span);
