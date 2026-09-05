@@ -29,16 +29,19 @@ public sealed class ProcessEnumerator
     /// <summary>Telas primeiro (como o seletor do Discord), depois janelas.</summary>
     public IReadOnlyList<CaptureTarget> ListCaptureTargets()
     {
-        LastEnumerationDiagnostic = null;
         var results = new List<CaptureTarget>();
-        try { results.AddRange(ListScreenTargets(this)); }
-        catch (Exception ex) { LastEnumerationDiagnostic = $"ListScreenTargets lançou: {ex.GetType().Name} — {ex.Message}"; }
-        try { results.AddRange(ListWindowTargets()); }
-        catch (Exception ex) { LastEnumerationDiagnostic = (LastEnumerationDiagnostic is null ? "" : LastEnumerationDiagnostic + " | ") + $"ListWindowTargets lançou: {ex.GetType().Name} — {ex.Message}"; }
+        string screenNote, windowNote;
+        try { var screens = ListScreenTargets(); results.AddRange(screens.Targets); screenNote = screens.Note; }
+        catch (Exception ex) { screenNote = $"lançou {ex.GetType().Name} — {ex.Message}"; }
+        try { var windows = ListWindowTargets(); results.AddRange(windows.Targets); windowNote = windows.Note; }
+        catch (Exception ex) { windowNote = $"lançou {ex.GetType().Name} — {ex.Message}"; }
+        // Sempre preenchido (não só em falha): é a única forma de saber, sem
+        // debugger anexado, o que a enumeração realmente viu nesta máquina.
+        LastEnumerationDiagnostic = $"telas: {screenNote} · janelas: {windowNote}";
         return results;
     }
 
-    private static IReadOnlyList<CaptureTarget> ListScreenTargets(ProcessEnumerator owner)
+    private static (IReadOnlyList<CaptureTarget> Targets, string Note) ListScreenTargets()
     {
         var results = new List<CaptureTarget>();
         var index = 0;
@@ -62,20 +65,22 @@ public sealed class ProcessEnumerator
             }
             return true;
         }, IntPtr.Zero);
-        if (!enumOk) owner.LastEnumerationDiagnostic = $"EnumDisplayMonitors retornou false (Win32 error {Marshal.GetLastWin32Error()}).";
-        else if (callbackException is not null) owner.LastEnumerationDiagnostic = $"Exceção no callback de tela: {callbackException.GetType().Name} — {callbackException.Message}";
-        else if (results.Count == 0) owner.LastEnumerationDiagnostic = "EnumDisplayMonitors não encontrou nenhum monitor (callback nunca chamado).";
-        return results;
+        var note = !enumOk ? $"EnumDisplayMonitors retornou false (Win32 error {Marshal.GetLastWin32Error()})"
+            : callbackException is not null ? $"callback lançou {callbackException.GetType().Name} — {callbackException.Message}"
+            : $"{results.Count} encontrada(s) (callback chamado {index}x)";
+        return (results, note);
     }
 
-    private static IReadOnlyList<CaptureTarget> ListWindowTargets()
+    private static (IReadOnlyList<CaptureTarget> Targets, string Note) ListWindowTargets()
     {
         var currentSessionId = Process.GetCurrentProcess().SessionId;
         var ownProcessId = Environment.ProcessId;
         var results = new List<CaptureTarget>();
+        var visited = 0;
 
-        NativeMethods.EnumWindows((handle, _) =>
+        var enumOk = NativeMethods.EnumWindows((handle, _) =>
         {
+            visited++;
             if (!NativeMethods.IsWindowVisible(handle)) return true;
             if ((NativeMethods.GetWindowLongPtr(handle, NativeMethods.GWL_EXSTYLE).ToInt64() & NativeMethods.WS_EX_TOOLWINDOW) != 0) return true;
             if (NativeMethods.GetWindow(handle, NativeMethods.GW_OWNER) != IntPtr.Zero) return true;
@@ -113,7 +118,8 @@ public sealed class ProcessEnumerator
             return true;
         }, IntPtr.Zero);
 
-        return results;
+        var note = !enumOk ? $"EnumWindows retornou false (Win32 error {Marshal.GetLastWin32Error()})" : $"{results.Count} encontrada(s) de {visited} janela(s) visitada(s)";
+        return (results, note);
     }
 
     private static byte[]? TryExtractIconPng(string? exePath)
