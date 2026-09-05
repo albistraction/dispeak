@@ -117,8 +117,16 @@ public sealed class WebViewMessageBridge : IDisposable
             return;
         }
 
-        await _coordinator.StartAsync(target, _sessionId, CancellationToken.None).ConfigureAwait(false);
+        var quality = CaptureQualityOptions.Clamp(QualityLabelToLongestDimension(request.Quality), request.Fps);
+        await _coordinator.StartAsync(target, _sessionId, quality, CancellationToken.None).ConfigureAwait(false);
     }
+
+    private static int QualityLabelToLongestDimension(int qualityLabel) => qualityLabel switch
+    {
+        480 => 854,
+        720 => 1280,
+        _ => 1920,
+    };
 
     private void OnCaptureStateChanged(object? sender, CaptureStateSnapshot snapshot) =>
         Send(NativeMessageType.CaptureState, new CaptureStateDto(snapshot.State.ToString(), snapshot.ProcessId, snapshot.AudioLevel, snapshot.Reason));

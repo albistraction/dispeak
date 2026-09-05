@@ -38,7 +38,10 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(room, /frameRate: \{ ideal: 30, max: 30 \}/);
   assert.match(room, /isConcordDesktop\(\)/);
   assert.match(room, /capture-source-grid/);
-  assert.match(room, /source\.kind === "screen"/);
+  assert.match(room, /source\.kind === desktopTab/);
+  assert.match(room, /capture-tab/);
+  assert.match(room, /capture-pill/);
+  assert.match(room, /capture-preview/);
   assert.match(room, /ensureConcordDesktopBridge/);
   assert.match(room, /startDesktopGameCapture/);
   assert.match(room, /stopGameCapture/);

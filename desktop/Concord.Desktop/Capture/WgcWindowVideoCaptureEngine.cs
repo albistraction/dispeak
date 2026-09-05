@@ -21,13 +21,9 @@ namespace Concord.Desktop.Capture;
 /// </summary>
 public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
 {
-    private const int TargetFrameIntervalMs = 33; // ~30fps
     private const int BlankFrameThresholdToFlagProtected = 15; // ~0.5s a 30fps
 
-    /// <summary>Requisito original do projeto ("1080p e até 30fps"): sem isto, uma janela em
-    /// 4K/1440p manda 4x mais pixels que o necessário para o encoder de vídeo do WebRTC —
-    /// provavelmente a causa real de "PC pegando fogo" ao transmitir janelas grandes.</summary>
-    private const int MaxLongestDimension = 1920;
+    private CaptureQualityOptions _quality = CaptureQualityOptions.Default;
 
     public event EventHandler<VideoFrameCaptured>? FrameCaptured;
     public event EventHandler<WindowCaptureStopReason>? StoppedUnexpectedly;
@@ -55,9 +51,10 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     public static bool IsSupportedByOs() => GraphicsCaptureSession.IsSupported();
 
     [SupportedOSPlatform("windows10.0.19041.0")]
-    public Task StartAsync(long handle, CaptureTargetKind kind, CancellationToken cancellationToken)
+    public Task StartAsync(long handle, CaptureTargetKind kind, CaptureQualityOptions quality, CancellationToken cancellationToken)
     {
         if (_isCapturing) throw new InvalidOperationException("Esta instância já está capturando.");
+        _quality = quality;
         if (!IsSupportedByOs())
             throw new NotSupportedException("Windows Graphics Capture não está disponível nesta versão do Windows.");
 
@@ -154,7 +151,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         }
 
         var nowMs = frame.SystemRelativeTime.Ticks / TimeSpan.TicksPerMillisecond;
-        if (_lastEmittedTimestampMs != long.MinValue && nowMs - _lastEmittedTimestampMs < TargetFrameIntervalMs) return;
+        if (_lastEmittedTimestampMs != long.MinValue && nowMs - _lastEmittedTimestampMs < _quality.FrameIntervalMs) return;
         _lastEmittedTimestampMs = nowMs;
 
         ID3D11Texture2D? sourceTexture = null;
@@ -186,7 +183,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
                 return;
             }
 
-            (width, height, packed) = DownscaleIfNeeded(width, height, packed);
+            (width, height, packed) = DownscaleIfNeeded(width, height, packed, _quality.MaxLongestDimension);
             FrameCaptured?.Invoke(this, new VideoFrameCaptured(width, height, packed, nowMs * 1000));
         }
         finally
@@ -215,12 +212,12 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     /// <summary>Reamostragem por vizinho mais próximo — barata de propósito (O(pixels de saída),
     /// não de entrada), porque o objetivo aqui é tirar carga do encoder de vídeo a jusante, não
     /// ganhar qualidade de imagem.</summary>
-    internal static (int Width, int Height, byte[] Bgra) DownscaleIfNeeded(int width, int height, byte[] packed)
+    internal static (int Width, int Height, byte[] Bgra) DownscaleIfNeeded(int width, int height, byte[] packed, int maxLongestDimension)
     {
         var longest = Math.Max(width, height);
-        if (longest <= MaxLongestDimension) return (width, height, packed);
+        if (longest <= maxLongestDimension) return (width, height, packed);
 
-        var scale = (double)MaxLongestDimension / longest;
+        var scale = (double)maxLongestDimension / longest;
         var newWidth = Math.Max(2, (int)(width * scale) & ~1);
         var newHeight = Math.Max(2, (int)(height * scale) & ~1);
         var resized = new byte[newWidth * newHeight * 4];

@@ -14,7 +14,7 @@ public sealed class FakeWindowVideoCaptureEngine : IWindowVideoCaptureEngine
 
     public bool IsCapturing { get; private set; }
 
-    public Task StartAsync(long handle, CaptureTargetKind kind, CancellationToken cancellationToken)
+    public Task StartAsync(long handle, CaptureTargetKind kind, CaptureQualityOptions quality, CancellationToken cancellationToken)
     {
         if (StartThrowsUnsupported) throw new NotSupportedException("janela protegida (simulado)");
         StartedForWindowHandle = handle;

@@ -1687,9 +1687,25 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .share-modal-actions .share-start svg { margin-right: 6px; }
 .share-modal-actions .share-start:hover { background: #46634f; }
 
-.capture-source-grid { grid-column: 1/-1; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px,1fr)); gap: 9px; }
+.desktop-capture-section { display: grid; gap: 10px; }
+.capture-tabs { display: flex; gap: 4px; border-bottom: 1px solid #b8b1a5; }
+.capture-tab { padding: 7px 4px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: #7d786f; font-size: 11px; font-weight: 700; box-shadow: none; }
+.capture-tab.active { border-bottom-color: #58765f; color: #3c3a34; }
+.capture-quality-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.capture-quality-row label { display: grid; gap: 5px; }
+.capture-quality-row label>span { color: #7d786f; font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
+.capture-pill-group { display: flex; gap: 5px; }
+.capture-pill { padding: 5px 11px; border: 1px solid #b1aa9e; border-radius: 3px; background: #f4f0e7; color: #57534b; font-size: 10px; font-weight: 700; box-shadow: none; }
+.capture-pill.active { border-color: #46624d; background: #58765f; color: #fff; }
+.capture-preview { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 140px; padding: 10px; border: 1px solid #b1aa9e; border-radius: 4px; background: #e9e5da; }
+.capture-preview img { max-height: 180px; border: 1px solid #b1aa9e; border-radius: 3px; object-fit: contain; }
+.capture-preview span:not(.capture-preview-empty) { color: #3c3a34; font-size: 11px; font-weight: 700; }
+.capture-preview-empty { color: #8f897d; font-size: 11px; font-style: italic; }
+.capture-confirm-row { display: flex; justify-content: flex-end; }
+.capture-source-grid { grid-column: 1/-1; display: grid; grid-template-columns: repeat(auto-fill, minmax(130px,1fr)); gap: 8px; max-height: 160px; overflow-y: auto; }
 .capture-source-card { display: flex; flex-direction: column; padding: 0; border: 1px solid #b1aa9e; border-radius: 4px; background: #f4f0e7; overflow: hidden; text-align: left; box-shadow: none; }
 .capture-source-card:hover { border-color: #78927e; }
+.capture-source-card.selected { border-color: #46624d; box-shadow: 0 0 0 2px #78927e inset; }
 .capture-source-thumb { display: flex; align-items: center; justify-content: center; aspect-ratio: 16/9; background: #d7d2c8; overflow: hidden; }
 .capture-source-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .capture-source-name { display: flex; align-items: center; gap: 6px; padding: 7px 8px; color: #45463f; font-size: 10px; font-weight: 700; }
@@ -1698,9 +1714,20 @@ button:active:not(:disabled) { transform: translateY(1px); }
 
 .community-shell[data-theme="dark"] .capture-source-card { border-color: #55574f; background: #20211e; }
 .community-shell[data-theme="dark"] .capture-source-card:hover { border-color: #78927e; }
+.community-shell[data-theme="dark"] .capture-source-card.selected { border-color: #98b09c; box-shadow: 0 0 0 2px #78927e inset; }
 .community-shell[data-theme="dark"] .capture-source-thumb { background: #171815; }
 .community-shell[data-theme="dark"] .capture-source-name { color: #ddd9d0; }
 .community-shell[data-theme="dark"] .capture-source-name small { color: #98978f; }
+.community-shell[data-theme="dark"] .capture-tabs { border-bottom-color: #454740; }
+.community-shell[data-theme="dark"] .capture-tab { color: #98978f; }
+.community-shell[data-theme="dark"] .capture-tab.active { border-bottom-color: #78927e; color: #ece8df; }
+.community-shell[data-theme="dark"] .capture-quality-row label>span { color: #98978f; }
+.community-shell[data-theme="dark"] .capture-pill { border-color: #55574f; background: #20211e; color: #ddd9d0; }
+.community-shell[data-theme="dark"] .capture-pill.active { border-color: #78927e; background: #46634f; color: #fff; }
+.community-shell[data-theme="dark"] .capture-preview { border-color: #55574f; background: #171815; }
+.community-shell[data-theme="dark"] .capture-preview img { border-color: #55574f; }
+.community-shell[data-theme="dark"] .capture-preview span:not(.capture-preview-empty) { color: #ece8df; }
+.community-shell[data-theme="dark"] .capture-preview-empty { color: #7d7c76; }
 
 .community-shell[data-theme="dark"] .share-modal-icon { border-color: #58705d; background: #2d3b31; color: #b7ceb9; }
 .community-shell[data-theme="dark"] .share-modal-intro h2,

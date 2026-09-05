@@ -316,6 +316,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [desktopSources, setDesktopSources] = useState<CaptureSource[]>([]);
   const [desktopSourcesLoading, setDesktopSourcesLoading] = useState(false);
   const [desktopCaptureState, setDesktopCaptureState] = useState<CaptureState | null>(null);
+  const [desktopTab, setDesktopTab] = useState<"screen" | "window">("screen");
+  const [desktopSelectedKey, setDesktopSelectedKey] = useState<string | null>(null);
+  const [desktopQuality, setDesktopQuality] = useState<480 | 720 | 1080>(1080);
+  const [desktopFps, setDesktopFps] = useState<15 | 30 | 60>(30);
+  const desktopFilteredSources = desktopSources.filter((source) => source.kind === desktopTab);
+  const desktopSelectedSource = desktopFilteredSources.find((source) => desktopSourceKey(source) === desktopSelectedKey) ?? null;
   const [screenSharing, setScreenSharing] = useState(false);
   const [cameraSharing, setCameraSharing] = useState(false);
   const [cameraStarting, setCameraStarting] = useState(false);
@@ -2339,7 +2345,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }
   }
 
-  async function startDesktopGameCapture(source: CaptureSource) {
+  function desktopSourceKey(source: CaptureSource) {
+    return `${source.kind}-${source.processId}-${source.windowHandle}`;
+  }
+
+  async function startDesktopGameCapture(source: CaptureSource, quality: 480 | 720 | 1080, fps: 15 | 30 | 60) {
     primeUiSounds();
     setShareCaptureError("");
     const bridge = ensureConcordDesktopBridge();
@@ -2360,12 +2370,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         desktopAudioContextRef.current = audioContext;
         tracks.push(await createDesktopGameAudioTrack(audioContext));
       }
-      await bridge.startGameCapture(source);
+      await bridge.startGameCapture(source, quality, fps);
       desktopGameCaptureActiveRef.current = true;
       const stream = new MediaStream(tracks);
-      const label = source.kind === "screen" ? source.processName : source.processName;
       const audioNote = source.kind === "screen" ? " — sem áudio (tela inteira não tem um processo dono só)." : " — só o áudio deste processo é transmitido.";
-      await publishCapturedScreenStream(stream, `Captura nativa de ${label} ativa${audioNote}`);
+      await publishCapturedScreenStream(stream, `Captura nativa de ${source.processName} ativa (${quality}p/${fps}fps)${audioNote}`);
     } catch (caught) {
       desktopGameCaptureActiveRef.current = false;
       void desktopAudioContextRef.current?.close();
@@ -3152,36 +3161,46 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       {vote && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => setVote(null))}><section><div className="window-title"><span>Votação para pausar</span><button type="button" className="modal-close" onClick={() => setVote(null)} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="modal-body"><span className="pause-symbol">Ⅱ</span><h2>Pausar a transmissão?</h2><p>A maioria dos participantes da chamada precisa aprovar.</p><div className="vote-meter"><span style={{ width: `${Math.min(100, vote.yes / Math.max(1, vote.total) * 100)}%` }} /></div><small>Sim: {vote.yes} &nbsp;|&nbsp; Não: {vote.no} &nbsp;|&nbsp; Participantes: {vote.total}</small><div><button onClick={() => castVote("yes")} disabled={Boolean(vote.choice)}>Sim, pausar</button><button onClick={() => castVote("no")} disabled={Boolean(vote.choice)}>Não</button></div></div></section></div>}
       {shareModal && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => { setShareCaptureError(""); setShareModal(false); })}><section className="share-dialog screen-share-dialog"><div className="window-title"><span>Transmitir para {channel.name}</span><button type="button" className="modal-close" onClick={() => { setShareCaptureError(""); setShareModal(false); }} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="modal-body share-modal-body">
         <header className="share-modal-intro"><span className="share-modal-icon"><FontAwesomeIcon icon={faDisplay} /></span><div><h2>Escolha o que transmitir</h2><p>Compartilhe uma tela, janela ou guia com as pessoas desta sala.</p></div></header>
-        {isConcordDesktop() && <section className="share-modal-section" aria-labelledby="desktop-capture-title">
-          <div className="share-modal-section-title"><div><b id="desktop-capture-title">Capturar janela ou app (recomendado)</b><small>Qualquer janela aberta — jogo, programa ou app. Sem o seletor do Windows, sem o aviso de "compartilhando tela"; só o áudio do processo escolhido é transmitido, Discord/navegador/sons do Windows ficam de fora.</small></div>
+        {isConcordDesktop() && <section className="share-modal-section desktop-capture-section" aria-labelledby="desktop-capture-title">
+          <div className="share-modal-section-title"><div><b id="desktop-capture-title">Capturar janela ou app (recomendado)</b><small>Sem o seletor do Windows, sem o aviso de "compartilhando tela".</small></div>
             <button type="button" className="share-last-url" onClick={() => void refreshDesktopCaptureSources()} disabled={desktopSourcesLoading}><span>{desktopSourcesLoading ? "Atualizando…" : "Atualizar lista"}</span></button>
+          </div>
+          <div className="capture-tabs" role="tablist">
+            <button type="button" role="tab" aria-selected={desktopTab === "screen"} className={desktopTab === "screen" ? "capture-tab active" : "capture-tab"} onClick={() => { setDesktopTab("screen"); setDesktopSelectedKey(null); }}>Tela inteira</button>
+            <button type="button" role="tab" aria-selected={desktopTab === "window"} className={desktopTab === "window" ? "capture-tab active" : "capture-tab"} onClick={() => { setDesktopTab("window"); setDesktopSelectedKey(null); }}>Janela do aplicativo</button>
+          </div>
+          <div className="capture-quality-row">
+            <label><span>Qualidade da transmissão</span><div className="capture-pill-group">{([480, 720, 1080] as const).map((q) => <button key={q} type="button" className={desktopQuality === q ? "capture-pill active" : "capture-pill"} onClick={() => setDesktopQuality(q)}>{q}p</button>)}</div></label>
+            <label><span>Taxa de quadros</span><div className="capture-pill-group">{([15, 30, 60] as const).map((f) => <button key={f} type="button" className={desktopFps === f ? "capture-pill active" : "capture-pill"} onClick={() => setDesktopFps(f)}>{f}</button>)}</div></label>
           </div>
           {desktopCaptureState?.state === "Capturing" && <small className="profile-help">Capturando — nível de áudio: {Math.round(desktopCaptureState.audioLevel * 100)}%</small>}
           {desktopCaptureState?.state === "Failed" && <p className="share-audio-warning" role="alert">{desktopCaptureState.reason}</p>}
           {shareCaptureError && <p className="share-audio-warning" role="alert">{shareCaptureError}</p>}
+          <div className="capture-preview">
+            {desktopSelectedSource ? <>
+              {desktopSelectedSource.thumbnailBase64 && <img src={`data:image/jpeg;base64,${desktopSelectedSource.thumbnailBase64}`} alt="" />}
+              <span>{desktopSelectedSource.processName}</span>
+            </> : <span className="capture-preview-empty">Escolha {desktopTab === "screen" ? "uma tela" : "uma janela"} abaixo</span>}
+          </div>
           <div className="share-options">
-            {desktopSources.length === 0 && !desktopSourcesLoading && <small className="profile-help">Nenhuma janela encontrada. Abra o app que quer transmitir e clique em Atualizar lista.</small>}
-            {desktopSources.some((source) => source.kind === "screen") && <small className="profile-help">Telas</small>}
+            {desktopFilteredSources.length === 0 && !desktopSourcesLoading && <small className="profile-help">Nenhuma {desktopTab === "screen" ? "tela" : "janela"} encontrada.{desktopTab === "window" && " Abra o app que quer transmitir e"} Clique em Atualizar lista.</small>}
             <div className="capture-source-grid">
-              {desktopSources.filter((source) => source.kind === "screen").map((source) => (
-                <button key={`screen-${source.windowHandle}`} type="button" className="capture-source-card" onClick={() => void startDesktopGameCapture(source)}>
-                  <span className="capture-source-thumb">{source.thumbnailBase64 && <img src={`data:image/jpeg;base64,${source.thumbnailBase64}`} alt="" />}</span>
-                  <span className="capture-source-name">{source.processName} <small>{source.windowTitle}</small></span>
-                </button>
-              ))}
-            </div>
-            {desktopSources.some((source) => source.kind === "window") && <small className="profile-help">Aplicativos</small>}
-            <div className="capture-source-grid">
-              {desktopSources.filter((source) => source.kind === "window").map((source) => (
-                <button key={`window-${source.processId}-${source.windowHandle}`} type="button" className="capture-source-card" onClick={() => void startDesktopGameCapture(source)}>
-                  <span className="capture-source-thumb">{source.thumbnailBase64 && <img src={`data:image/jpeg;base64,${source.thumbnailBase64}`} alt="" />}</span>
-                  <span className="capture-source-name">{source.iconBase64 && <img className="capture-source-icon" src={`data:image/png;base64,${source.iconBase64}`} alt="" />}{source.processName}<small>{source.windowTitle}</small></span>
-                </button>
-              ))}
+              {desktopFilteredSources.map((source) => {
+                const key = desktopSourceKey(source);
+                return (
+                  <button key={key} type="button" className={key === desktopSelectedKey ? "capture-source-card selected" : "capture-source-card"} onClick={() => setDesktopSelectedKey(key)}>
+                    <span className="capture-source-thumb">{source.thumbnailBase64 && <img src={`data:image/jpeg;base64,${source.thumbnailBase64}`} alt="" />}</span>
+                    <span className="capture-source-name">{source.iconBase64 && <img className="capture-source-icon" src={`data:image/png;base64,${source.iconBase64}`} alt="" />}{source.processName}<small>{source.windowTitle}</small></span>
+                  </button>
+                );
+              })}
             </div>
           </div>
-          {desktopCaptureState?.state === "Capturing" && <button type="button" className="share-cancel" onClick={() => void stopCurrentScreen(true)}>Parar captura</button>}
-          <small className="profile-help">O botão "Usar captura do navegador" abaixo é só um substituto: ele abre o seletor do Windows e fica com o aviso de tela compartilhada, exatamente como em qualquer site.</small>
+          <div className="capture-confirm-row">
+            {desktopCaptureState?.state === "Capturing"
+              ? <button type="button" className="share-cancel" onClick={() => void stopCurrentScreen(true)}>Parar captura</button>
+              : <button type="button" className="share-start" disabled={!desktopSelectedSource} onClick={() => desktopSelectedSource && void startDesktopGameCapture(desktopSelectedSource, desktopQuality, desktopFps)}><FontAwesomeIcon icon={faDisplay} /> Compartilhar</button>}
+          </div>
         </section>}
         <section className="share-modal-section" aria-labelledby="share-quality-title">
           <div className="share-modal-section-title"><div><b id="share-quality-title">Qualidade e áudio</b><small>{isConcordDesktop() ? "Só usado se você clicar em \"Usar captura do navegador\" abaixo." : "Ajuste o perfil antes de abrir o seletor do navegador."}</small></div></div>

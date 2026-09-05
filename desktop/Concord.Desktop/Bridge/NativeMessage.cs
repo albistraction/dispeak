@@ -75,7 +75,7 @@ public sealed class NativeMessageEnvelope
     public System.Text.Json.JsonElement Payload { get; set; }
 }
 
-public sealed record CaptureStartRequest(string Kind, int ProcessId, long WindowHandle);
+public sealed record CaptureStartRequest(string Kind, int ProcessId, long WindowHandle, int Quality, int Fps);
 
 public sealed record CaptureSourceDto(string Kind, int ProcessId, long WindowHandle, string ProcessName, string WindowTitle, string? IconBase64, string? ThumbnailBase64);
 
