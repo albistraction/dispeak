@@ -164,6 +164,17 @@ public sealed class WebViewMessageBridge : IDisposable
 
     private void SendRaw(NativeMessageType type, JsonElement payload)
     {
+        // Eventos de captura (CaptureError/CaptureState) podem vir agora de
+        // uma worker thread do WGC (CreateFreeThreaded), não só da UI —
+        // PostWebMessageAsJson é uma API do CoreWebView2 e exige rodar na
+        // thread dona do WebView2, senão falha calada.
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess()) { dispatcher.Invoke(() => SendRawOnUiThread(type, payload)); return; }
+        SendRawOnUiThread(type, payload);
+    }
+
+    private void SendRawOnUiThread(NativeMessageType type, JsonElement payload)
+    {
         var envelope = new { type = NativeMessageTypeNames.ToWireName(type), payload };
         try { _core.PostWebMessageAsJson(JsonSerializer.Serialize(envelope, JsonOptions)); }
         catch (ObjectDisposedException) { }

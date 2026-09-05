@@ -11,6 +11,7 @@ public sealed class FakeWindowVideoCaptureEngine : IWindowVideoCaptureEngine
 
     public event EventHandler<VideoFrameCaptured>? FrameCaptured;
     public event EventHandler<WindowCaptureStopReason>? StoppedUnexpectedly;
+    public event EventHandler<string>? Diagnostic;
 
     public bool IsCapturing { get; private set; }
 
@@ -27,6 +28,7 @@ public sealed class FakeWindowVideoCaptureEngine : IWindowVideoCaptureEngine
 
     public void SimulateStop(WindowCaptureStopReason reason) => StoppedUnexpectedly?.Invoke(this, reason);
     public void SimulateFrame(VideoFrameCaptured frame) => FrameCaptured?.Invoke(this, frame);
+    public void SimulateDiagnostic(string message) => Diagnostic?.Invoke(this, message);
 
     public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
 }

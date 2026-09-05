@@ -87,6 +87,7 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
             }
             video.FrameCaptured += (_, frame) => { if (IsActiveGeneration(myGeneration)) FrameCaptured?.Invoke(this, frame); };
             video.StoppedUnexpectedly += (_, reason) => _ = HandleUnexpectedStopAsync(myGeneration, DescribeStopReason(reason));
+            video.Diagnostic += (_, message) => { if (IsActiveGeneration(myGeneration)) CaptureError?.Invoke(this, ("video-diagnostic", message)); };
 
             if (audio is not null) await audio.StartAsync(target.ProcessId, cancellationToken).ConfigureAwait(false);
             try
