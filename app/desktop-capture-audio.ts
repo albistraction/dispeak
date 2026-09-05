@@ -14,9 +14,17 @@ export interface DesktopAudioRingLayout {
   headerBytes: number;
 }
 
-export function parseRingLayout(additionalDataJson: string): DesktopAudioRingLayout {
-  const parsed = JSON.parse(additionalDataJson) as Partial<DesktopAudioRingLayout>;
-  if (!parsed.capacityFrames || !parsed.sampleRate || !parsed.channels || parsed.headerBytes === undefined)
+/**
+ * `additionalData` de `PostSharedBufferToScript` chega no evento
+ * `sharedbufferreceived` já como valor JS (o WebView2 desserializa sozinho,
+ * igual `PostWebMessageAsJson`/`postMessage` — "AsJson" descreve o formato de
+ * saída do lado nativo, não algo que o lado web precise re-parsear). Um
+ * `JSON.parse` aqui lançava `SyntaxError: "[object Object]" is not valid
+ * JSON` sempre (mesmo bug do lado de vídeo, ver desktop-capture-video.ts).
+ */
+export function parseRingLayout(additionalData: unknown): DesktopAudioRingLayout {
+  const parsed = additionalData as Partial<DesktopAudioRingLayout>;
+  if (!parsed?.capacityFrames || !parsed.sampleRate || !parsed.channels || parsed.headerBytes === undefined)
     throw new Error("Layout do ring buffer de áudio nativo veio incompleto.");
   return parsed as DesktopAudioRingLayout;
 }
@@ -93,7 +101,7 @@ export async function createDesktopGameAudioTrack(audioContext: AudioContext): P
   let pollTimer: number | null = null;
 
   const webview = window.chrome!.webview!;
-  const onSharedBuffer = (event: { getBuffer(): ArrayBuffer; additionalData: string }) => {
+  const onSharedBuffer = (event: { getBuffer(): ArrayBuffer; additionalData: unknown }) => {
     layout = parseRingLayout(event.additionalData);
     const raw = event.getBuffer();
     header = new DataView(raw, 0, layout.headerBytes);

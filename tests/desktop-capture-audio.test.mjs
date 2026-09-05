@@ -12,14 +12,14 @@ function makeBuffers(writeFrame, frames) {
   return { header, data };
 }
 
-test("parseRingLayout lê o JSON de additionalData do shared buffer", () => {
-  assert.deepEqual(parseRingLayout('{"capacityFrames":48000,"sampleRate":48000,"channels":2,"headerBytes":16}'), {
+test("parseRingLayout lê additionalData já desserializado pelo WebView2 (não é uma string JSON)", () => {
+  assert.deepEqual(parseRingLayout({ capacityFrames: 48000, sampleRate: 48000, channels: 2, headerBytes: 16 }), {
     capacityFrames: 48000, sampleRate: 48000, channels: 2, headerBytes: 16,
   });
 });
 
 test("parseRingLayout rejeita layout incompleto", () => {
-  assert.throws(() => parseRingLayout('{"capacityFrames":48000}'));
+  assert.throws(() => parseRingLayout({ capacityFrames: 48000 }));
 });
 
 test("readNewFrames não retorna nada quando o produtor ainda não escreveu", () => {
