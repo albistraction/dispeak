@@ -32,6 +32,15 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
     private IProcessLoopbackAudioEngine? _audioEngine;
     private IWindowVideoCaptureEngine? _videoEngine;
     private int? _activeProcessId;
+    // IsCapturing vira false ANTES do DisposeAsync() de verdade terminar de
+    // soltar o device/duplication DXGI (StopAsync e o catch de falha do
+    // próprio StartAsync fazem isso, de propósito, pra liberar quem está
+    // esperando o resultado). Sem rastrear esse desmonte em andamento,
+    // StartAsync via IsCapturing=false e tentava duplicar o mesmo monitor
+    // enquanto a sessão anterior ainda estava sendo desmontada — colisão que
+    // o driver DXGI recusa com E_INVALIDARG. Rastreado à parte do _lock
+    // (que é síncrono e não dá pra `await` dentro dele).
+    private Task _pendingTeardown = Task.CompletedTask;
 
     public event EventHandler<CaptureStateSnapshot>? StateChanged;
     public event EventHandler<(string Code, string Message)>? CaptureError;
@@ -57,6 +66,12 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
     {
         if (requesterSessionId != _currentSessionId)
             return CaptureStartResult.Fail("session-mismatch", "O processo/janela pertence a outra sessão de usuário.");
+
+        // Ver comentário em _pendingTeardown: espera qualquer desmonte
+        // (StopAsync ou falha de um StartAsync anterior) realmente terminar
+        // de soltar os recursos nativos antes de tentar criar uma nova
+        // captura — mesmo já com IsCapturing=false.
+        await _pendingTeardown.ConfigureAwait(false);
 
         long myGeneration;
         lock (_lock)
@@ -84,9 +99,18 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
                 audio.TargetProcessExited += (_, _) => _ = HandleUnexpectedStopAsync(myGeneration, "processo do jogo foi encerrado");
                 audio.AudioLevelChanged += (_, level) => { if (IsActiveGeneration(myGeneration)) Emit(CaptureLifecycleState.Capturing, target.ProcessId, level, null); };
                 audio.SamplesCaptured += (_, samples) => { if (IsActiveGeneration(myGeneration)) SamplesCaptured?.Invoke(this, samples); };
+                audio.Diagnostic += (_, message) => { if (IsActiveGeneration(myGeneration)) CaptureError?.Invoke(this, ("video-diagnostic", message)); };
             }
             video.FrameCaptured += (_, frame) => { if (IsActiveGeneration(myGeneration)) FrameCaptured?.Invoke(this, frame); };
-            video.StoppedUnexpectedly += (_, reason) => _ = HandleUnexpectedStopAsync(myGeneration, DescribeStopReason(reason));
+            video.StoppedUnexpectedly += (_, reason) =>
+            {
+                // DIAGNÓSTICO TEMPORÁRIO: isto só emitia uma mudança de estado
+                // (Idle) — sem nenhuma mensagem visível, uma parada por falso
+                // positivo (ex.: IsWindow/IsIconic engolindo a janela errada)
+                // acontecia em silêncio total.
+                if (IsActiveGeneration(myGeneration)) CaptureError?.Invoke(this, ("video-diagnostic", $"StoppedUnexpectedly: {DescribeStopReason(reason)}"));
+                _ = HandleUnexpectedStopAsync(myGeneration, DescribeStopReason(reason));
+            };
             video.Diagnostic += (_, message) => { if (IsActiveGeneration(myGeneration)) CaptureError?.Invoke(this, ("video-diagnostic", message)); };
 
             if (audio is not null) await audio.StartAsync(target.ProcessId, cancellationToken).ConfigureAwait(false);
@@ -100,17 +124,35 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
                 throw new CaptureUnsupportedException(ex.Message, ex);
             }
 
+            var superseded = false;
+            long activeGenerationSnapshot;
             lock (_lock)
             {
+                activeGenerationSnapshot = _activeGeneration;
                 if (_activeGeneration != myGeneration)
                 {
                     // Um stop concorrente já venceu a corrida antes de terminarmos de subir os engines.
-                    if (audio is not null) _ = audio.DisposeAsync();
-                    _ = video.DisposeAsync();
-                    return CaptureStartResult.Fail("superseded", "A captura foi interrompida antes de terminar de iniciar.");
+                    superseded = true;
                 }
-                _audioEngine = audio;
-                _videoEngine = video;
+                else
+                {
+                    _audioEngine = audio;
+                    _videoEngine = video;
+                }
+            }
+            if (superseded)
+            {
+                // DIAGNÓSTICO TEMPORÁRIO — este ramo NUNCA tinha nenhum log: uma
+                // engine de vídeo já rodando (DuplicationLoop já pegando quadros
+                // de verdade) ficava "superseded" bem nesta hora, e todo
+                // Diagnostic dela dali em diante era descartado em silêncio pelo
+                // gate de geração — exatamente o sintoma observado (StartAsync
+                // termina "ok" mas nenhum log da captura em si aparece depois).
+                CaptureError?.Invoke(this, ("video-diagnostic", $"StartAsync superseded: myGeneration={myGeneration} activeGeneration={activeGenerationSnapshot}"));
+                var teardown = DisposeEnginesAsync(audio, video);
+                _pendingTeardown = teardown;
+                await teardown.ConfigureAwait(false);
+                return CaptureStartResult.Fail("superseded", "A captura foi interrompida antes de terminar de iniciar.");
             }
 
             Emit(CaptureLifecycleState.Capturing, target.ProcessId, 0, null);
@@ -122,12 +164,22 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
             {
                 if (_activeGeneration == myGeneration) { IsCapturing = false; _activeGeneration = -1; _activeProcessId = null; }
             }
-            if (audio is not null) await audio.DisposeAsync().ConfigureAwait(false);
-            await video.DisposeAsync().ConfigureAwait(false);
+            var teardown = DisposeEnginesAsync(audio, video);
+            _pendingTeardown = teardown;
+            await teardown.ConfigureAwait(false);
             var code = ex is CaptureUnsupportedException ? "unsupported" : "capture-start-failed";
             var message = ex is CaptureUnsupportedException
                 ? ex.Message
                 : "Não foi possível iniciar a captura deste jogo. Ele pode estar usando tela cheia exclusiva, anti-cheat ou proteção de conteúdo.";
+            // DIAGNÓSTICO TEMPORÁRIO: a mensagem genérica acima estava mascarando
+            // exceções de causas completamente diferentes (ex.: uma janela comum
+            // de navegador falhando com o mesmo texto de "anti-cheat/DRM"). Manda
+            // o tipo/mensagem/HResult reais pelo mesmo canal de diagnóstico já
+            // usado em outros pontos, sem mudar a mensagem exibida ao usuário.
+            var hresult = ex is System.Runtime.InteropServices.COMException comEx
+                ? $" HResult=0x{comEx.HResult:X8}"
+                : $" HResult=0x{ex.HResult:X8}";
+            CaptureError?.Invoke(this, ("video-diagnostic", $"StartAsync falhou de verdade: {ex.GetType().FullName} - {ex.Message}{hresult}"));
             CaptureError?.Invoke(this, (code, message));
             Emit(CaptureLifecycleState.Failed, target.ProcessId, 0, message);
             return CaptureStartResult.Fail(code, message);
@@ -139,6 +191,13 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
         IProcessLoopbackAudioEngine? audio;
         IWindowVideoCaptureEngine? video;
         int? processId;
+        // DIAGNÓSTICO TEMPORÁRIO — NUNCA gated por IsActiveGeneration
+        // (propositalmente): um stop que chega logo após um StartAsync (antes
+        // da geração nova sequer ter tempo de logar algo) faz TUDO que a
+        // engine de vídeo loga depois disso ser descartado em silêncio pelo
+        // gate de geração dos handlers — esta linha é a única forma de saber
+        // se foi isso que aconteceu.
+        CaptureError?.Invoke(this, ("video-diagnostic", $"StopAsync chamado: expectedGeneration={expectedGeneration} activeGeneration={_activeGeneration} isCapturing={IsCapturing}"));
         lock (_lock)
         {
             if (!IsCapturing) return;
@@ -154,9 +213,16 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
             _videoEngine = null;
         }
 
+        var teardown = DisposeEnginesAsync(audio, video);
+        _pendingTeardown = teardown;
+        await teardown.ConfigureAwait(false);
+        Emit(CaptureLifecycleState.Idle, processId, 0, null);
+    }
+
+    private static async Task DisposeEnginesAsync(IProcessLoopbackAudioEngine? audio, IWindowVideoCaptureEngine? video)
+    {
         if (audio is not null) await audio.DisposeAsync().ConfigureAwait(false);
         if (video is not null) await video.DisposeAsync().ConfigureAwait(false);
-        Emit(CaptureLifecycleState.Idle, processId, 0, null);
     }
 
     public long? CurrentGeneration { get { lock (_lock) return IsCapturing ? _activeGeneration : null; } }
@@ -165,6 +231,9 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
 
     private async Task HandleUnexpectedStopAsync(long generation, string reason)
     {
+        // DIAGNÓSTICO TEMPORÁRIO — ver StopAsync, mesmo motivo (nunca gated
+        // por IsActiveGeneration).
+        CaptureError?.Invoke(this, ("video-diagnostic", $"HandleUnexpectedStopAsync chamado: generation={generation} activeGeneration={_activeGeneration} reason={reason}"));
         if (!IsActiveGeneration(generation)) return;
         await StopAsync(generation).ConfigureAwait(false);
         Emit(CaptureLifecycleState.Idle, null, 0, reason);
