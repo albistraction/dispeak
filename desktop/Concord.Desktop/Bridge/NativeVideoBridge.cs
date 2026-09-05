@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 
 namespace Concord.Desktop.Bridge;
@@ -19,33 +20,62 @@ public sealed class NativeVideoBridge : IDisposable
     private int _allocatedCapacityBytes;
     private uint _frameCounter;
     private readonly CoreWebView2 _core;
+    private int _framesPublished;
 
     public NativeVideoBridge(CoreWebView2 core) => _core = core;
 
     public unsafe void PublishFrame(int width, int height, ReadOnlySpan<byte> bgra)
     {
-        var neededBytes = HeaderBytes + bgra.Length;
-        if (_sharedBuffer is null || neededBytes > _allocatedCapacityBytes)
+        _framesPublished++;
+        try
         {
-            // PublishFrame agora é chamado da worker thread free-threaded do
-            // WGC (ver WgcWindowVideoCaptureEngine), não mais da UI — mas
-            // CreateSharedBuffer/PostSharedBufferToScript são APIs do
-            // CoreWebView2 e exigem rodar na thread que é dona do WebView2.
-            // Isso só acontece na primeira publicação e quando o tamanho
-            // capturado muda (raro), nunca por quadro.
-            var dispatcher = System.Windows.Application.Current?.Dispatcher;
-            if (dispatcher is not null && !dispatcher.CheckAccess()) dispatcher.Invoke(() => Allocate(neededBytes));
-            else Allocate(neededBytes);
+            var neededBytes = HeaderBytes + bgra.Length;
+            if (_sharedBuffer is null || neededBytes > _allocatedCapacityBytes)
+            {
+                // PublishFrame agora é chamado da worker thread free-threaded do
+                // WGC (ver WgcWindowVideoCaptureEngine), não mais da UI — mas
+                // CreateSharedBuffer/PostSharedBufferToScript são APIs do
+                // CoreWebView2 e exigem rodar na thread que é dona do WebView2.
+                // Isso só acontece na primeira publicação e quando o tamanho
+                // capturado muda (raro), nunca por quadro.
+                var dispatcher = System.Windows.Application.Current?.Dispatcher;
+                if (dispatcher is not null && !dispatcher.CheckAccess()) dispatcher.Invoke(() => Allocate(neededBytes));
+                else Allocate(neededBytes);
+            }
+
+            var destination = new Span<byte>((void*)(_bufferPointer + HeaderBytes), bgra.Length);
+            bgra.CopyTo(destination);
+
+            *(int*)(_bufferPointer + 4) = width;
+            *(int*)(_bufferPointer + 8) = height;
+            _frameCounter++;
+            Volatile.Write(ref _frameCounter, _frameCounter);
+            *(int*)_bufferPointer = unchecked((int)_frameCounter);
         }
+        catch (Exception ex)
+        {
+            ReportDiagnostic($"PublishFrame #{_framesPublished} falhou: {ex.GetType().Name} - {ex.Message}");
+            return;
+        }
+        // DIAGNÓSTICO TEMPORÁRIO: prova que o pipeline nativo->web de vídeo
+        // está publicando de verdade (contador, tamanho, buffer alocado),
+        // usando o MESMO canal capture.error que já provamos funcionar
+        // (ver o diagnóstico de enumeração). Remover depois de achar a causa
+        // real da tela preta.
+        if (_framesPublished <= 3 || _framesPublished % 60 == 0)
+            ReportDiagnostic($"PublishFrame #{_framesPublished} ok {width}x{height} buffer={_allocatedCapacityBytes}b ptr={_bufferPointer != IntPtr.Zero}");
+    }
 
-        var destination = new Span<byte>((void*)(_bufferPointer + HeaderBytes), bgra.Length);
-        bgra.CopyTo(destination);
-
-        *(int*)(_bufferPointer + 4) = width;
-        *(int*)(_bufferPointer + 8) = height;
-        _frameCounter++;
-        Volatile.Write(ref _frameCounter, _frameCounter);
-        *(int*)_bufferPointer = unchecked((int)_frameCounter);
+    private void ReportDiagnostic(string message)
+    {
+        try
+        {
+            var json = JsonSerializer.Serialize(new { type = "capture.error", payload = new { code = "video-diagnostic", message } });
+            var dispatcher = System.Windows.Application.Current?.Dispatcher;
+            if (dispatcher is not null && !dispatcher.CheckAccess()) dispatcher.Invoke(() => _core.PostWebMessageAsJson(json));
+            else _core.PostWebMessageAsJson(json);
+        }
+        catch { }
     }
 
     private void Allocate(int minimumBytes)
