@@ -267,18 +267,24 @@ etc.) — a lista completa está no histórico do repositório.
    seção de publicação) foram escritos e documentados, mas não executados de
    ponta a ponta (exigem um certificado e um repositório de releases reais).
 
-## Limitações conhecidas
+## Captura de tela inteira: DXGI Desktop Duplication, não WGC
 
-- **Cursor do mouse engasga no sistema inteiro durante captura de "Tela
-  inteira" (monitor), mas não durante captura de janela.** Confirmado: não é
-  bug do Concord — pra capturar um monitor inteiro, o Windows precisa compor
-  tudo que está nele (incluindo o cursor e qualquer conteúdo com overlay de
-  hardware) numa única textura legível pela API de captura, o que força aquele
-  monitor a sair do caminho de composição por hardware (overlay) enquanto a
-  sessão dura. Isso não aparece como uso alto de CPU/GPU (é troca de modo de
-  composição do sistema, não computação) e não depende de qualidade/fps —
-  ferramentas como OBS/Teams/Discord têm o mesmo efeito em determinado
-  hardware. Não há opção na API pública do Windows Graphics Capture pra evitar
-  isso. Recomendação prática: prefira "Janela do aplicativo" quando o
-  travamento incomodar; "Tela inteira" continua funcional, só mais pesado
-  pro sistema do transmissor enquanto ativo.
+"Tela inteira" (monitor) inicialmente usava Windows Graphics Capture (WGC),
+igual à captura de janela. Isso causava dois problemas confirmados só em
+captura de monitor inteiro (nunca em janela): o contorno amarelo de "isto
+está sendo capturado" (feature própria do WGC,
+`GraphicsCaptureSession.IsBorderRequired`) e o cursor do mouse engasgando no
+sistema inteiro enquanto a sessão durava — o WGC precisa compor tudo do
+monitor (cursor incluso) numa única textura, o que desliga overlay de
+hardware daquele monitor durante a captura. Não aparecia como uso alto de
+CPU/GPU (é troca de modo de composição, não computação) e não dependia de
+qualidade/fps.
+
+Corrigido trocando pra **DXGI Desktop Duplication** (`IDXGIOutputDuplication`,
+Windows 8+) só para captura de tela inteira — é a API que o Discord usa pra
+isso. Sem indicador visual, sem a troca de composição que travava o cursor,
+e o cursor nem aparece na captura por padrão (Desktop Duplication não inclui
+o ponteiro na textura, ao contrário do WGC). Captura de janela continua em
+WGC — Desktop Duplication só enxerga saídas de vídeo inteiras, não janelas
+individuais. Ver `Capture/Interop/Direct3D11Interop.cs::CreateDesktopDuplication`
+e `Capture/WgcWindowVideoCaptureEngine.cs::DuplicationLoop`.
