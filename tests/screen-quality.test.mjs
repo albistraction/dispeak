@@ -114,6 +114,14 @@ test("entradas inválidas de getStats caem no caso conservador", () => {
   }
 });
 
+test("maxFramerate respeita o fps pedido em vez de ficar fixo em 30", () => {
+  assert.equal(screenEncodingFor(1, 0, "clarity", 60).maxFramerate, 60);
+  assert.equal(screenEncodingFor(1, 0, "clarity", 15).maxFramerate, 15);
+  assert.equal(screenEncodingFor(1, 0).maxFramerate, 30, "sem 4º argumento continua 30 (padrão)");
+  assert.equal(screenEncodingFor(1, 0, "clarity", 0).maxFramerate, 30, "fps inválido cai no padrão");
+  assert.equal(screenEncodingFor(1, 0, "clarity", NaN).maxFramerate, 30, "fps inválido cai no padrão");
+});
+
 test("sempre devolve números utilizáveis pela WebRTC", () => {
   for (let peers = 1; peers <= 30; peers += 1) {
     for (const loss of [0, 0.02, 0.05, 0.3, 1]) {
