@@ -292,6 +292,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const resolvedVotesRef = useRef(new Set<string>());
   const screenTuneTimerRef = useRef<number | null>(null);
   const screenProfileRef = useRef<ScreenQualityProfile>("clarity");
+  const screenTargetFpsRef = useRef(30);
   const syncMediaRef = useRef<SyncMedia | null>(null);
   const syncSessionRef = useRef<SyncSession | null>(null);
   const syncHeartbeatRef = useRef<number | null>(null);
@@ -2187,7 +2188,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     try {
       const parameters = sender.getParameters();
       if (!parameters.encodings?.length) return;
-      const encoding = screenEncodingFor(peerCount, fractionLost, screenProfileRef.current);
+      const encoding = screenEncodingFor(peerCount, fractionLost, screenProfileRef.current, screenTargetFpsRef.current);
       const outgoing = parameters.encodings[0] as RTCRtpEncodingParameters & {
         priority?: "very-low" | "low" | "medium" | "high";
         networkPriority?: "very-low" | "low" | "medium" | "high";
@@ -2242,6 +2243,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   async function shareScreen() {
     primeUiSounds();
     setShareCaptureError("");
+    screenTargetFpsRef.current = 30; // captura do navegador só oferece 30fps hoje (ver getDisplayMedia abaixo)
     if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de transmitir."); return; }
     if (signalSocketRef.current?.readyState !== WebSocket.OPEN) {
       setShareModal(false);
@@ -2378,6 +2380,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   async function startDesktopGameCapture(source: CaptureSource, quality: 480 | 720 | 1080, fps: 15 | 30 | 60) {
     primeUiSounds();
     setShareCaptureError("");
+    screenTargetFpsRef.current = fps;
     const bridge = ensureConcordDesktopBridge();
     if (!bridge) return;
     if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de transmitir."); return; }

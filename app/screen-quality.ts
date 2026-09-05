@@ -31,7 +31,7 @@ export type ScreenEncoding = {
 // `peerCount` e `fractionLost` vêm de getStats e da malha, então podem chegar
 // ausentes ou absurdos enquanto a conexão sobe; qualquer entrada inválida cai no
 // caso conservador de um par sem perda.
-export function screenEncodingFor(peerCount: number, fractionLost: number, profile: ScreenQualityProfile = "clarity"): ScreenEncoding {
+export function screenEncodingFor(peerCount: number, fractionLost: number, profile: ScreenQualityProfile = "clarity", targetFps: number = 30): ScreenEncoding {
   const peers = Number.isFinite(peerCount) && peerCount > 0 ? Math.floor(peerCount) : 1;
   const loss = Number.isFinite(fractionLost) && fractionLost > 0 ? fractionLost : 0;
   const game = profile === "game";
@@ -43,9 +43,14 @@ export function screenEncodingFor(peerCount: number, fractionLost: number, profi
   const share = Math.round(budget / peers);
   const target = Math.min(max, Math.max(min, share));
   const kbps = loss > lossThreshold ? Math.max(min, Math.round(target * lossPenalty)) : target;
+  // maxFramerate era fixo em 30 sempre — o seletor de 60fps do Concord Desktop
+  // (e qualquer captura de origem com mais de 30fps) nunca tinha efeito
+  // nenhum na transmissão de verdade: o encoder do WebRTC descartava tudo
+  // acima de 30 aqui, mesmo recebendo quadros a 60fps de verdade da captura.
+  const fps = Number.isFinite(targetFps) && targetFps > 0 ? Math.round(targetFps) : 30;
   return {
     maxBitrate: kbps * 1000,
-    maxFramerate: 30,
+    maxFramerate: fps,
     // Uma única codificação de gameplay em 1080p30 ainda é viável. A partir do
     // segundo espectador, a malha exige outra codificação simultânea; 720p30
     // evita saturar encoder/upload e é muito mais estável que quadros congelados.

@@ -80,8 +80,15 @@ export async function createDesktopGameVideoTrack(): Promise<MediaStreamTrack> {
     .addEventListener("sharedbufferreceived", onSharedBuffer);
 
   let intervalTicks = 0;
+  let writeInFlight = false;
   timer = window.setInterval(async () => {
     intervalTicks++;
+    // Sem isto, um writer.write(frame) lento (o encoder segurando por
+    // backpressure) deixa vários ticks assíncronos sobrepostos rodarem ao
+    // mesmo tempo — cada um lendo o mesmo buffer, escrevendo quadros fora de
+    // ordem/atrasados no writer, o que lido como "meio travado" por quem
+    // assiste mesmo com dados chegando direitinho.
+    if (writeInFlight) return;
     try {
       if (!layout || !raw) { if (intervalTicks <= 5 || intervalTicks % 90 === 0) logVideoDiagnostic(`tick #${intervalTicks} sem layout/raw ainda (layout=${!!layout} raw=${!!raw})`); return; }
       const header = new DataView(raw, 0, layout.headerBytes);
@@ -106,14 +113,16 @@ export async function createDesktopGameVideoTrack(): Promise<MediaStreamTrack> {
       // RGB correto por baixo.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any -- idem MediaStreamTrackGenerator
       const frame = new (window as any).VideoFrame(bgra, { format: "BGRA", codedWidth: width, codedHeight: height, timestamp: performance.now() * 1000, alpha: "discard" });
+      writeInFlight = true;
       try {
         await writer.write(frame);
         if (framesSeen <= 5 || framesSeen % 60 === 0) logVideoDiagnostic(`quadro JS #${framesSeen} escrito no writer OK`);
-      } finally { frame.close(); }
+      } finally { frame.close(); writeInFlight = false; }
     } catch (err) {
+      writeInFlight = false;
       logVideoDiagnostic(`tick #${intervalTicks} EXCEÇÃO: ${err instanceof Error ? `${err.name} ${err.message}` : String(err)}`);
     }
-  }, 33);
+  }, 8); // 8ms (~125Hz de checagem) pra não ser o próprio poll a travar 60fps (16,6ms/quadro) num teto de 30
 
   const track = generator as MediaStreamTrack;
   const originalStop = track.stop.bind(track);
