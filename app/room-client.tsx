@@ -453,28 +453,30 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (!bridge) return;
     const unsubscribeState = bridge.onCaptureState((state) => setDesktopCaptureState(state));
     const unsubscribeError = bridge.onCaptureError((error: CaptureErrorInfo) => {
-      // DIAGNÓSTICO TEMPORÁRIO: "video-diagnostic" vem de NativeVideoBridge/
-      // WgcWindowVideoCaptureEngine mesmo com a transmissão já ativa (modal
-      // fechado) — precisa de um lugar sempre visível que ACUMULE (um toast
-      // sozinho sobrescreve rápido demais pra ler quando várias mensagens
-      // chegam em poucos ms). Manipula o DOM direto de propósito, sem passar
-      // por estado do React, pra não depender de nenhum caminho de render
-      // que possa estar quebrado. Remover quando achar a causa da tela preta.
-      if (error.code === "video-diagnostic") {
-        let panel = document.getElementById("concord-video-diagnostic-log");
-        if (!panel) {
-          panel = document.createElement("div");
-          panel.id = "concord-video-diagnostic-log";
-          panel.style.cssText = "position:fixed;top:8px;left:8px;z-index:999999;max-width:92vw;max-height:60vh;overflow-y:auto;padding:10px 12px;background:rgba(0,0,0,.92);color:#0f0;font:11px/1.5 monospace;white-space:pre-wrap;border:2px solid #0f0;pointer-events:none;";
-          document.body.appendChild(panel);
-        }
-        const line = document.createElement("div");
-        line.textContent = `${new Date().toISOString().slice(11, 23)} ${error.message}`;
-        panel.appendChild(line);
-        while (panel.childNodes.length > 25) panel.removeChild(panel.firstChild!);
-        panel.scrollTop = panel.scrollHeight;
+      // DIAGNÓSTICO TEMPORÁRIO: TODO capture.error vai sempre pro painel
+      // acumulado agora, não só "video-diagnostic" — um erro real de
+      // capture.start (invalid-target/unsupported/native-error/etc.) só ia
+      // pra shareCaptureError, que só é visível DENTRO do modal, mas o modal
+      // já fecha otimisticamente assim que startGameCapture é chamado (ele
+      // só posta a mensagem, não espera confirmação nativa) — então um erro
+      // real de "a janela não existe mais na lista" ou "WGC recusou" nunca
+      // aparecia em lugar nenhum visível. Manipula o DOM direto de propósito,
+      // sem passar por estado do React. Remover quando achar a causa da tela
+      // preta.
+      let panel = document.getElementById("concord-video-diagnostic-log");
+      if (!panel) {
+        panel = document.createElement("div");
+        panel.id = "concord-video-diagnostic-log";
+        panel.style.cssText = "position:fixed;top:8px;left:8px;z-index:999999;max-width:92vw;max-height:60vh;overflow-y:auto;padding:10px 12px;background:rgba(0,0,0,.92);color:#0f0;font:11px/1.5 monospace;white-space:pre-wrap;border:2px solid #0f0;pointer-events:none;";
+        document.body.appendChild(panel);
       }
-      else setShareCaptureError(error.message);
+      const line = document.createElement("div");
+      line.style.color = error.code === "video-diagnostic" ? "#0f0" : "#f66";
+      line.textContent = `${new Date().toISOString().slice(11, 23)} [${error.code}] ${error.message}`;
+      panel.appendChild(line);
+      while (panel.childNodes.length > 40) panel.removeChild(panel.firstChild!);
+      panel.scrollTop = panel.scrollHeight;
+      setShareCaptureError(error.message);
     });
     return () => { unsubscribeState(); unsubscribeError(); };
   }, []);
