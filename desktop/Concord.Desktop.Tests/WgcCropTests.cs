@@ -31,9 +31,11 @@ public class WgcCropTests
 
         var (cropWidth, cropHeight, result) = WgcWindowVideoCaptureEngine.CropToRect(width, height, packed, cropLeft: 3, cropTop: 3, cropWidth: 10, cropHeight: 10);
 
-        Assert.Equal(1, cropWidth);
-        Assert.Equal(1, cropHeight);
-        Assert.Equal(4, result.Length);
+        // Clampado pra 1x1 na borda, depois empurrado 1px pra trás pra virar
+        // 2x2 (dimensão par) sem sair dos limites do quadro de origem (4x4).
+        Assert.Equal(2, cropWidth);
+        Assert.Equal(2, cropHeight);
+        Assert.Equal(16, result.Length);
     }
 
     [Fact]
@@ -46,5 +48,38 @@ public class WgcCropTests
         var (_, _, result) = WgcWindowVideoCaptureEngine.CropToRect(width, height, packed, cropLeft: -5, cropTop: -5, cropWidth: 2, cropHeight: 2);
 
         Assert.Equal(42, result[0]);
+    }
+
+    [Fact]
+    public void CropToRect_RoundsOddDimensionsDownToEven()
+    {
+        // Retângulo de janela real (via DWM) pode ter largura/altura ímpar —
+        // ao contrário do monitor inteiro. Subamostragem 4:2:0 exige par;
+        // alguns decoders de hardware decodificam verde quando não é.
+        const int width = 10, height = 10;
+        var packed = new byte[width * height * 4];
+
+        var (cropWidth, cropHeight, result) = WgcWindowVideoCaptureEngine.CropToRect(width, height, packed, cropLeft: 1, cropTop: 1, cropWidth: 7, cropHeight: 5);
+
+        Assert.Equal(6, cropWidth);
+        Assert.Equal(4, cropHeight);
+        Assert.Equal(0, cropWidth % 2);
+        Assert.Equal(0, cropHeight % 2);
+        Assert.Equal(cropWidth * cropHeight * 4, result.Length);
+    }
+
+    [Fact]
+    public void CropToRect_NeverReadsPastSourceBufferBounds_WhenClampedWidthIsOne()
+    {
+        // Regressão: crescer de 1 pra 2px empurrando só a LARGURA (sem mover a
+        // origem) leria a coluna width/height, que não existe — precisa
+        // empurrar cropLeft/cropTop 1px pra trás em vez disso.
+        const int width = 4, height = 4;
+        var packed = new byte[width * height * 4];
+
+        var (cropWidth, cropHeight, _) = WgcWindowVideoCaptureEngine.CropToRect(width, height, packed, cropLeft: 3, cropTop: 3, cropWidth: 1, cropHeight: 1);
+
+        Assert.True(cropWidth <= width);
+        Assert.True(cropHeight <= height);
     }
 }

@@ -388,6 +388,21 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         cropWidth = Math.Clamp(cropWidth, 1, srcWidth - cropLeft);
         cropHeight = Math.Clamp(cropHeight, 1, srcHeight - cropTop);
 
+        // O retângulo de uma janela (via DWM) pode ter largura/altura ÍMPAR —
+        // ao contrário do monitor inteiro (sempre par) ou do downscale (já
+        // força par). Subamostragem de crominância 4:2:0 (todo codec de vídeo
+        // usado aqui) espera dimensões pares; um decoder de hardware que
+        // tolera mal isso (varia por dispositivo — por isso só "alguns"
+        // espectadores viam verde, cada um com um decoder diferente) decodifica
+        // os planos U/V errado quando a largura/altura é ímpar. Prefere
+        // encolher 1px (seguro, sempre cabe); só empurra a origem 1px pra trás
+        // no raríssimo caso em que já clampou pra largura/altura 1 bem na
+        // borda — nunca cresce pra fora dos limites do quadro de origem.
+        if (cropWidth > 1 && (cropWidth & 1) != 0) cropWidth -= 1;
+        else if (cropWidth == 1 && cropLeft > 0) { cropLeft -= 1; cropWidth = 2; }
+        if (cropHeight > 1 && (cropHeight & 1) != 0) cropHeight -= 1;
+        else if (cropHeight == 1 && cropTop > 0) { cropTop -= 1; cropHeight = 2; }
+
         var result = new byte[cropWidth * cropHeight * 4];
         for (var y = 0; y < cropHeight; y++)
         {
