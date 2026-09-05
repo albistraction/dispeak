@@ -18,6 +18,8 @@ public interface IWindowVideoCaptureEngine : IAsyncDisposable
 {
     event EventHandler<VideoFrameCaptured>? FrameCaptured;
     event EventHandler<WindowCaptureStopReason>? StoppedUnexpectedly;
+    /// <summary>DIAGNÓSTICO TEMPORÁRIO — ver WgcWindowVideoCaptureEngine.OnFrameArrived.</summary>
+    event EventHandler<string>? Diagnostic;
 
     bool IsCapturing { get; }
 

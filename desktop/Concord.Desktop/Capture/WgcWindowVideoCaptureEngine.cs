@@ -27,6 +27,8 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
 
     public event EventHandler<VideoFrameCaptured>? FrameCaptured;
     public event EventHandler<WindowCaptureStopReason>? StoppedUnexpectedly;
+    public event EventHandler<string>? Diagnostic;
+    private int _frameArrivedCalls;
 
     private GraphicsCaptureItem? _item;
     private Direct3D11CaptureFramePool? _framePool;
@@ -161,8 +163,20 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
 
     private void OnFrameArrived(Direct3D11CaptureFramePool sender, object args)
     {
+        _frameArrivedCalls++;
+        // DIAGNÓSTICO TEMPORÁRIO — a primeira linha de tudo, antes de
+        // qualquer outra lógica: prova se o WGC está chamando este callback
+        // depois da troca pra CreateFreeThreaded (o diagnóstico anterior, em
+        // NativeVideoBridge.PublishFrame, nunca apareceu — precisa saber se
+        // o problema é aqui em cima ou mais embaixo).
+        if (_frameArrivedCalls <= 3) Diagnostic?.Invoke(this, $"OnFrameArrived #{_frameArrivedCalls} chamado, device={_device is not null} context={_context is not null}");
+
         using var frame = sender.TryGetNextFrame();
-        if (frame is null || _device is null || _context is null) return;
+        if (frame is null || _device is null || _context is null)
+        {
+            if (_frameArrivedCalls <= 3) Diagnostic?.Invoke(this, $"OnFrameArrived #{_frameArrivedCalls} saiu cedo: frame={frame is not null} device={_device is not null} context={_context is not null}");
+            return;
+        }
 
         if (_hwnd != IntPtr.Zero && NativeMethods.IsIconic(_hwnd))
         {
