@@ -92,15 +92,17 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         _device = device;
         _context = device.ImmediateContext;
 
-        // CreateFreeThreaded (não Create): StartAsync roda na thread de UI do
-        // WPF (é chamado a partir do handler de mensagem do WebView2), e
-        // Direct3D11CaptureFramePool.Create() associa o FrameArrived à
-        // dispatcher queue da thread que criou o pool — ou seja, cada quadro
-        // (Map/CopyResource/downscale) bloquearia a UI inteira 15-60x/s,
-        // sentido como o app (e às vezes o sistema, por causa disso) travando.
-        // Free-threaded entrega os quadros numa thread de worker do próprio
-        // WinRT, sem tocar a UI.
-        var framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(
+        // Voltou pra Create (não CreateFreeThreaded): a troca pra free-threaded
+        // não resolveu o travamento do ponteiro que motivou ela (causa real
+        // ainda não encontrada) e criou um bug pior — PostSharedBufferToScript
+        // (chamado via Dispatcher.Invoke bloqueante a partir da worker thread
+        // do WGC) parava de entregar sharedbufferreceived pro lado web:
+        // native publicava com sucesso pra sempre (sem exceção, ptr válido),
+        // mas o JS nunca recebia o evento — plausivelmente um Dispatcher.Invoke
+        // síncrono/aninhado interferindo na conclusão assíncrona do IPC do
+        // WebView2. Create() volta a entregar quadros na dispatcher queue da
+        // UI (a mesma thread que chama StartAsync), sem essa complicação.
+        var framePool = Direct3D11CaptureFramePool.Create(
             winrtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, numberOfBuffers: 2, item.Size);
         var session = framePool.CreateCaptureSession(item);
         TrySetCursorAndBorderHints(session);
