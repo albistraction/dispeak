@@ -9,6 +9,12 @@ public sealed class FakeWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     public bool StartThrowsUnsupported { get; set; }
     public bool Disposed { get; private set; }
 
+    /// <summary>Quando definido, DisposeAsync só completa (e só marca
+    /// <see cref="Disposed"/>) depois que o teste liberar este gate — usado
+    /// pra simular o desmonte real (assíncrono, não instantâneo) de um device/
+    /// duplication DXGI e testar que um StartAsync novo espera isso terminar.</summary>
+    public TaskCompletionSource<bool>? DisposeGate { get; set; }
+
     public event EventHandler<VideoFrameCaptured>? FrameCaptured;
     public event EventHandler<WindowCaptureStopReason>? StoppedUnexpectedly;
     public event EventHandler<string>? Diagnostic;
@@ -30,5 +36,9 @@ public sealed class FakeWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     public void SimulateFrame(VideoFrameCaptured frame) => FrameCaptured?.Invoke(this, frame);
     public void SimulateDiagnostic(string message) => Diagnostic?.Invoke(this, message);
 
-    public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
+    public async ValueTask DisposeAsync()
+    {
+        if (DisposeGate is not null) await DisposeGate.Task.ConfigureAwait(false);
+        Disposed = true;
+    }
 }

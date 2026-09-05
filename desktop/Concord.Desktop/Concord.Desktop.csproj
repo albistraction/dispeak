@@ -5,10 +5,11 @@
          (bootstrap, versionamento, bug de extração do MsixContent em build
          self-contained fora do Visual Studio completo — tudo isso é
          específico do WindowsAppSDK/WinUI3 e não existe em WPF, que é parte
-         do próprio .NET). Mantém o TFM com sufixo de versão do Windows
-         (10.0.19041.0) só porque isso é o que libera as projeções WinRT de
-         Windows.Graphics.Capture usadas em Capture/WgcWindowVideoCaptureEngine.cs
-         — não tem relação com WinUI3, vem do próprio SDK do .NET. -->
+         do próprio .NET). O TFM com sufixo de versão do Windows
+         (10.0.19041.0) é herdado de quando a captura de janela usava
+         Windows Graphics Capture (WinRT); hoje tudo (tela e janela) usa DXGI
+         Desktop Duplication, sem nenhuma projeção WinRT — não tem relação com
+         WinUI3, e poderia em tese voltar a um TFM sem sufixo de versão. -->
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <RootNamespace>Concord.Desktop</RootNamespace>
@@ -44,8 +45,7 @@
     <PackageReference Include="System.Drawing.Common" Version="8.0.10" />
     <!-- bindings D3D11/DXGI maduros (SharpGen) para não reescrever à mão o
          vtable COM gigante de ID3D11Device/ID3D11DeviceContext em
-         Capture/WgcWindowVideoCaptureEngine.cs — só a ponte WinRT<->DXGI
-         continua P/Invoke cru, por não existir wrapper gerenciado para ela. -->
+         Capture/WgcWindowVideoCaptureEngine.cs. -->
     <PackageReference Include="Vortice.Direct3D11" Version="3.6.2" />
     <PackageReference Include="Vortice.DXGI" Version="3.6.2" />
   </ItemGroup>

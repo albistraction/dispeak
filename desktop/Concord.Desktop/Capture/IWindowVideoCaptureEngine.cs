@@ -11,14 +11,14 @@ public enum WindowCaptureStopReason
 
 public sealed record VideoFrameCaptured(int Width, int Height, ReadOnlyMemory<byte> Bgra, long TimestampMicros);
 
-/// <summary>Captura de uma única janela ou de um monitor inteiro via Windows Graphics Capture —
+/// <summary>Captura de uma única janela ou de um monitor inteiro via DXGI Desktop Duplication —
 /// nunca "a área de trabalho" de forma implícita: o alvo é sempre explícito e veio de
 /// <see cref="ProcessEnumerator"/>.</summary>
 public interface IWindowVideoCaptureEngine : IAsyncDisposable
 {
     event EventHandler<VideoFrameCaptured>? FrameCaptured;
     event EventHandler<WindowCaptureStopReason>? StoppedUnexpectedly;
-    /// <summary>DIAGNÓSTICO TEMPORÁRIO — ver WgcWindowVideoCaptureEngine.OnFrameArrived.</summary>
+    /// <summary>DIAGNÓSTICO TEMPORÁRIO — ver WgcWindowVideoCaptureEngine.ProcessCapturedTexture.</summary>
     event EventHandler<string>? Diagnostic;
 
     bool IsCapturing { get; }
