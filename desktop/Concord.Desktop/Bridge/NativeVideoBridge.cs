@@ -27,7 +27,15 @@ public sealed class NativeVideoBridge : IDisposable
         var neededBytes = HeaderBytes + bgra.Length;
         if (_sharedBuffer is null || neededBytes > _allocatedCapacityBytes)
         {
-            Allocate(neededBytes);
+            // PublishFrame agora é chamado da worker thread free-threaded do
+            // WGC (ver WgcWindowVideoCaptureEngine), não mais da UI — mas
+            // CreateSharedBuffer/PostSharedBufferToScript são APIs do
+            // CoreWebView2 e exigem rodar na thread que é dona do WebView2.
+            // Isso só acontece na primeira publicação e quando o tamanho
+            // capturado muda (raro), nunca por quadro.
+            var dispatcher = System.Windows.Application.Current?.Dispatcher;
+            if (dispatcher is not null && !dispatcher.CheckAccess()) dispatcher.Invoke(() => Allocate(neededBytes));
+            else Allocate(neededBytes);
         }
 
         var destination = new Span<byte>((void*)(_bufferPointer + HeaderBytes), bgra.Length);
