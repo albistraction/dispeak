@@ -138,6 +138,39 @@ public class NativeCaptureCoordinatorTests
     }
 
     [Fact]
+    public async Task StartAsync_WaitsForThePreviousCaptureToFullyTearDown_BeforeStartingANewOne()
+    {
+        // Regressão: IsCapturing vira false em StopAsync ANTES do
+        // DisposeAsync() de verdade terminar (device/duplication DXGI real
+        // levam um tempo pra soltar o monitor) — sem esperar isso, um
+        // StartAsync encadeado rápido o bastante tentava duplicar o mesmo
+        // monitor enquanto a sessão anterior ainda estava sendo desmontada,
+        // e o driver recusava com E_INVALIDARG.
+        var video1 = new FakeWindowVideoCaptureEngine { DisposeGate = new TaskCompletionSource<bool>() };
+        var video2 = new FakeWindowVideoCaptureEngine();
+        var callCount = 0;
+        var videoEngines = new[] { video1, video2 };
+        var coordinator = new NativeCaptureCoordinator(
+            () => new FakeProcessLoopbackAudioEngine(), () => videoEngines[callCount++], SessionId);
+
+        await coordinator.StartAsync(MakeTarget(handle: 111), SessionId, CancellationToken.None);
+        var stopTask = coordinator.StopAsync(); // não terminou de desmontar — video1.DisposeAsync está preso no gate
+
+        var startTask = coordinator.StartAsync(MakeTarget(handle: 222), SessionId, CancellationToken.None);
+        await Task.Delay(20); // dá tempo de sobra pra um bug fazer StartAsync prosseguir cedo demais
+        Assert.False(video1.Disposed);
+        Assert.Null(video2.StartedForWindowHandle); // ainda não deveria ter começado a subir a nova captura
+
+        video1.DisposeGate!.SetResult(true); // libera o desmonte real
+        await stopTask;
+        var result = await startTask;
+
+        Assert.True(video1.Disposed);
+        Assert.True(result.Success);
+        Assert.Equal(222, video2.StartedForWindowHandle);
+    }
+
+    [Fact]
     public async Task ProcessExited_AutomaticallyStopsTheCapture()
     {
         var audio = new FakeProcessLoopbackAudioEngine();

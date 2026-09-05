@@ -169,16 +169,47 @@ public sealed class WebViewMessageBridge : IDisposable
         // PostWebMessageAsJson é uma API do CoreWebView2 e exige rodar na
         // thread dona do WebView2, senão falha calada.
         var dispatcher = System.Windows.Application.Current?.Dispatcher;
-        if (dispatcher is not null && !dispatcher.CheckAccess()) { dispatcher.Invoke(() => SendRawOnUiThread(type, payload)); return; }
+        var onUiThread = dispatcher is null || dispatcher.CheckAccess();
+        // DIAGNÓSTICO TEMPORÁRIO: mensagens vindas da worker thread da
+        // Desktop Duplication (Task.Run) pareciam desaparecer sem deixar
+        // rastro — loga TODA tentativa vinda de fora da UI thread, sucesso ou
+        // falha, pra saber se Dispatcher.Invoke sequer chega a rodar.
+        if (!onUiThread)
+        {
+            DebugLogStatic($"SendRaw fora da UI thread: type={type}, chamando Dispatcher.Invoke");
+            dispatcher!.Invoke(() => SendRawOnUiThread(type, payload));
+            DebugLogStatic($"SendRaw: Dispatcher.Invoke retornou pra type={type}");
+            return;
+        }
         SendRawOnUiThread(type, payload);
     }
 
     private void SendRawOnUiThread(NativeMessageType type, JsonElement payload)
     {
         var envelope = new { type = NativeMessageTypeNames.ToWireName(type), payload };
-        try { _core.PostWebMessageAsJson(JsonSerializer.Serialize(envelope, JsonOptions)); }
+        try
+        {
+            _core.PostWebMessageAsJson(JsonSerializer.Serialize(envelope, JsonOptions));
+            if (type == NativeMessageType.CaptureError) DebugLogStatic($"SendRawOnUiThread: PostWebMessageAsJson OK pra type={type}");
+        }
         catch (ObjectDisposedException) { }
-        catch (InvalidOperationException) { }
+        catch (InvalidOperationException ex)
+        {
+            // DIAGNÓSTICO TEMPORÁRIO: isto engolia qualquer InvalidOperationException
+            // em silêncio — log em arquivo (não pelo próprio canal que está
+            // falhando, senão nunca veríamos a causa).
+            DebugLogStatic($"SendRawOnUiThread EXCEÇÃO ao postar type={type}: {ex.GetType().Name} - {ex.Message}");
+        }
+    }
+
+    private static void DebugLogStatic(string message)
+    {
+        try
+        {
+            var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "concord-capture-debug.log");
+            System.IO.File.AppendAllText(path, $"{DateTime.Now:HH:mm:ss.fff} [tid={Environment.CurrentManagedThreadId}] {message}\n");
+        }
+        catch { }
     }
 
     public void Dispose()
