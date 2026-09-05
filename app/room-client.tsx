@@ -2347,19 +2347,26 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }
 
     try {
-      const audioContext = new AudioContext({ sampleRate: 48000 });
-      desktopAudioContextRef.current = audioContext;
-      const [audioTrack, videoTrack] = await Promise.all([createDesktopGameAudioTrack(audioContext), createDesktopGameVideoTrack()]);
-      await bridge.startGameCapture(source.processId, source.windowHandle);
+      const tracks: MediaStreamTrack[] = [await createDesktopGameVideoTrack()];
+      // Tela inteira não tem processo dono — sem faixa de áudio nativa (ver
+      // NativeCaptureCoordinator, que nem sobe o WASAPI nesse caso).
+      if (source.kind === "window") {
+        const audioContext = new AudioContext({ sampleRate: 48000 });
+        desktopAudioContextRef.current = audioContext;
+        tracks.push(await createDesktopGameAudioTrack(audioContext));
+      }
+      await bridge.startGameCapture(source);
       desktopGameCaptureActiveRef.current = true;
-      const stream = new MediaStream([videoTrack, audioTrack]);
-      await publishCapturedScreenStream(stream, `Captura nativa de ${source.processName} ativa — só o áudio deste processo é transmitido.`);
+      const stream = new MediaStream(tracks);
+      const label = source.kind === "screen" ? source.processName : source.processName;
+      const audioNote = source.kind === "screen" ? " — sem áudio (tela inteira não tem um processo dono só)." : " — só o áudio deste processo é transmitido.";
+      await publishCapturedScreenStream(stream, `Captura nativa de ${label} ativa${audioNote}`);
     } catch (caught) {
       desktopGameCaptureActiveRef.current = false;
       void desktopAudioContextRef.current?.close();
       desktopAudioContextRef.current = null;
-      setShareCaptureError("Não foi possível iniciar a captura nativa deste jogo.");
-      setNotice(caught instanceof Error ? caught.message : "Falha ao iniciar a captura nativa do jogo.");
+      setShareCaptureError("Não foi possível iniciar a captura nativa.");
+      setNotice(caught instanceof Error ? caught.message : "Falha ao iniciar a captura nativa.");
     }
   }
 
@@ -3160,11 +3167,24 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           {desktopCaptureState?.state === "Failed" && <p className="share-audio-warning" role="alert">{desktopCaptureState.reason}</p>}
           <div className="share-options">
             {desktopSources.length === 0 && !desktopSourcesLoading && <small className="profile-help">Nenhuma janela encontrada. Abra o app que quer transmitir e clique em Atualizar lista.</small>}
-            {desktopSources.map((source) => (
-              <button key={`${source.processId}-${source.windowHandle}`} type="button" className="share-last-url" onClick={() => void startDesktopGameCapture(source)}>
-                <span>{source.processName}</span><small>{source.windowTitle}</small>
-              </button>
-            ))}
+            {desktopSources.some((source) => source.kind === "screen") && <small className="profile-help">Telas</small>}
+            <div className="capture-source-grid">
+              {desktopSources.filter((source) => source.kind === "screen").map((source) => (
+                <button key={`screen-${source.windowHandle}`} type="button" className="capture-source-card" onClick={() => void startDesktopGameCapture(source)}>
+                  <span className="capture-source-thumb">{source.thumbnailBase64 && <img src={`data:image/jpeg;base64,${source.thumbnailBase64}`} alt="" />}</span>
+                  <span className="capture-source-name">{source.processName} <small>{source.windowTitle}</small></span>
+                </button>
+              ))}
+            </div>
+            {desktopSources.some((source) => source.kind === "window") && <small className="profile-help">Aplicativos</small>}
+            <div className="capture-source-grid">
+              {desktopSources.filter((source) => source.kind === "window").map((source) => (
+                <button key={`window-${source.processId}-${source.windowHandle}`} type="button" className="capture-source-card" onClick={() => void startDesktopGameCapture(source)}>
+                  <span className="capture-source-thumb">{source.thumbnailBase64 && <img src={`data:image/jpeg;base64,${source.thumbnailBase64}`} alt="" />}</span>
+                  <span className="capture-source-name">{source.iconBase64 && <img className="capture-source-icon" src={`data:image/png;base64,${source.iconBase64}`} alt="" />}{source.processName}<small>{source.windowTitle}</small></span>
+                </button>
+              ))}
+            </div>
           </div>
           {desktopCaptureState?.state === "Capturing" && <button type="button" className="share-cancel" onClick={() => void stopCurrentScreen(true)}>Parar captura</button>}
           <small className="profile-help">O botão "Usar captura do navegador" abaixo é só um substituto: ele abre o seletor do Windows e fica com o aviso de tela compartilhada, exatamente como em qualquer site.</small>

@@ -5,6 +5,7 @@ namespace Concord.Desktop.Tests.Fakes;
 public sealed class FakeWindowVideoCaptureEngine : IWindowVideoCaptureEngine
 {
     public long? StartedForWindowHandle { get; private set; }
+    public CaptureTargetKind? StartedForKind { get; private set; }
     public bool StartThrowsUnsupported { get; set; }
     public bool Disposed { get; private set; }
 
@@ -13,10 +14,11 @@ public sealed class FakeWindowVideoCaptureEngine : IWindowVideoCaptureEngine
 
     public bool IsCapturing { get; private set; }
 
-    public Task StartAsync(long windowHandle, CancellationToken cancellationToken)
+    public Task StartAsync(long handle, CaptureTargetKind kind, CancellationToken cancellationToken)
     {
         if (StartThrowsUnsupported) throw new NotSupportedException("janela protegida (simulado)");
-        StartedForWindowHandle = windowHandle;
+        StartedForWindowHandle = handle;
+        StartedForKind = kind;
         IsCapturing = true;
         return Task.CompletedTask;
     }

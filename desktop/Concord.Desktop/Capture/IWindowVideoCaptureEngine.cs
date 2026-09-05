@@ -11,7 +11,9 @@ public enum WindowCaptureStopReason
 
 public sealed record VideoFrameCaptured(int Width, int Height, ReadOnlyMemory<byte> Bgra, long TimestampMicros);
 
-/// <summary>Captura de uma única janela via Windows Graphics Capture, nunca da área de trabalho inteira.</summary>
+/// <summary>Captura de uma única janela ou de um monitor inteiro via Windows Graphics Capture —
+/// nunca "a área de trabalho" de forma implícita: o alvo é sempre explícito e veio de
+/// <see cref="ProcessEnumerator"/>.</summary>
 public interface IWindowVideoCaptureEngine : IAsyncDisposable
 {
     event EventHandler<VideoFrameCaptured>? FrameCaptured;
@@ -20,12 +22,12 @@ public interface IWindowVideoCaptureEngine : IAsyncDisposable
     bool IsCapturing { get; }
 
     /// <summary>
-    /// Lança <see cref="NotSupportedException"/> quando a janela está protegida
+    /// Lança <see cref="NotSupportedException"/> quando o alvo está protegido
     /// (DRM / anti-cheat / fullscreen exclusivo) — o chamador traduz isso em
     /// <c>capture.error</c> com uma mensagem clara em vez de silenciosamente
     /// entregar uma tela preta.
     /// </summary>
-    Task StartAsync(long windowHandle, CancellationToken cancellationToken);
+    Task StartAsync(long handle, CaptureTargetKind kind, CancellationToken cancellationToken);
 
     Task StopAsync();
 }

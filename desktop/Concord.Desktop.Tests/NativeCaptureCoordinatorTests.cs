@@ -8,8 +8,8 @@ public class NativeCaptureCoordinatorTests
 {
     private const int SessionId = 1;
 
-    private static CaptureTarget MakeTarget(int pid = 1234, long handle = 5678) =>
-        new(pid, handle, "jogo.exe", "Meu Jogo", null);
+    private static CaptureTarget MakeTarget(int pid = 1234, long handle = 5678, CaptureTargetKind kind = CaptureTargetKind.Window) =>
+        new(kind, pid, handle, "jogo.exe", "Meu Jogo", null, null);
 
     [Fact]
     public async Task StartAsync_HappyPath_UsesOnlyTheRequestedProcessId()
@@ -23,6 +23,20 @@ public class NativeCaptureCoordinatorTests
         Assert.True(result.Success);
         Assert.True(coordinator.IsCapturing);
         Assert.Equal(4242, audio.StartedForProcessId);
+    }
+
+    [Fact]
+    public async Task StartAsync_ForScreenTarget_NeverStartsAudioEngine()
+    {
+        var audioFactoryCalls = 0;
+        var video = new FakeWindowVideoCaptureEngine();
+        var coordinator = new NativeCaptureCoordinator(() => { audioFactoryCalls++; return new FakeProcessLoopbackAudioEngine(); }, () => video, SessionId);
+
+        var result = await coordinator.StartAsync(MakeTarget(kind: CaptureTargetKind.Screen), SessionId, CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Equal(0, audioFactoryCalls); // tela inteira não tem processo dono — nunca cria o engine de áudio
+        Assert.Equal(CaptureTargetKind.Screen, video.StartedForKind);
     }
 
     [Fact]

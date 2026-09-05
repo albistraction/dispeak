@@ -71,22 +71,29 @@ public static class NativeMessageValidator
         {
             if (envelope.Payload.ValueKind != JsonValueKind.Object)
                 return MessageValidationResult.Reject(MessageRejectionReason.MissingField);
-            if (!envelope.Payload.TryGetProperty("processId", out var pidElement) ||
-                pidElement.ValueKind != JsonValueKind.Number ||
-                !pidElement.TryGetInt32(out var processId) ||
-                processId <= 0)
+
+            if (!envelope.Payload.TryGetProperty("kind", out var kindElement) ||
+                kindElement.ValueKind != JsonValueKind.String ||
+                kindElement.GetString() is not ("window" or "screen"))
+                return MessageValidationResult.Reject(MessageRejectionReason.InvalidField);
+            var kind = kindElement.GetString()!;
+
+            if (!envelope.Payload.TryGetProperty("windowHandle", out var handleElement) ||
+                handleElement.ValueKind != JsonValueKind.Number ||
+                !handleElement.TryGetInt64(out var windowHandle) || windowHandle <= 0)
                 return MessageValidationResult.Reject(MessageRejectionReason.InvalidField);
 
-            long? windowHandle = null;
-            if (envelope.Payload.TryGetProperty("windowHandle", out var handleElement) &&
-                handleElement.ValueKind != JsonValueKind.Null)
+            var processId = 0;
+            if (kind == "window")
             {
-                if (handleElement.ValueKind != JsonValueKind.Number || !handleElement.TryGetInt64(out var handle) || handle <= 0)
+                if (!envelope.Payload.TryGetProperty("processId", out var pidElement) ||
+                    pidElement.ValueKind != JsonValueKind.Number ||
+                    !pidElement.TryGetInt32(out processId) ||
+                    processId <= 0)
                     return MessageValidationResult.Reject(MessageRejectionReason.InvalidField);
-                windowHandle = handle;
             }
 
-            return MessageValidationResult.Ok(type, envelope, new CaptureStartRequest(processId, windowHandle));
+            return MessageValidationResult.Ok(type, envelope, new CaptureStartRequest(kind, processId, windowHandle));
         }
 
         if (type == NativeMessageType.ShellServerContext)
