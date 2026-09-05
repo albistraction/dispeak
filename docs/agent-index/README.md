@@ -23,6 +23,7 @@ código para a mudança em si, só o reconhecimento inicial.
 | avaliar o impacto de uma mudança antes de fazê-la | [change-impact-map.md](change-impact-map.md) | — |
 | terminologia do projeto | [glossary.md](glossary.md) | — |
 | dúvidas/inconsistências conhecidas | [unresolved.md](unresolved.md) | — |
+| Concord Desktop (Windows, WPF/WebView2, captura de jogo) | [desktop.md](desktop.md) | [`desktop/Concord.Desktop`](../../desktop/Concord.Desktop), [`app/concord-desktop.ts`](../../app/concord-desktop.ts) |
 
 ## Arquivos deste índice
 
@@ -40,6 +41,7 @@ código para a mudança em si, só o reconhecimento inicial.
 - [glossary.md](glossary.md) — termos e siglas do projeto.
 - [change-impact-map.md](change-impact-map.md) — relações de impacto entre módulos.
 - [unresolved.md](unresolved.md) — dúvidas reais, código morto, inconsistências, comportamento não confirmado.
+- [desktop.md](desktop.md) — Concord Desktop (WPF/WebView2), protocolo nativo, WASAPI/Windows Graphics Capture, atualização.
 - [index.json](index.json) — o mesmo índice em formato carregável por agente.
 
 ## Convenções de marcação

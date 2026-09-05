@@ -76,6 +76,34 @@ await app.Services.GetRequiredService<AppDatabase>().InitializeAsync();
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
+// Consumido pelo Concord Desktop (desktop/Concord.Desktop/Updates/DesktopUpdateService.cs)
+// para saber se o Railway já publicou um build novo do frontend e recarregar
+// o WebView2 no momento certo. Não expõe nada sensível: só a versão do build.
+app.MapGet("/api/app-version", (IConfiguration config) => Results.Ok(new FrontendVersionInfo(
+    config["FRONTEND_VERSION"] ?? "0.0.0",
+    config["FRONTEND_COMMIT"],
+    DateTimeOffset.TryParse(config["FRONTEND_BUILT_AT"], out var builtAt) ? builtAt : null)));
+
+// Manifesto do instalador nativo (Velopack), consumido pelo mesmo update
+// service. O binário em si nunca passa pelo Railway — só a URL assinada
+// (GitHub Releases/R2) e o SHA-256 esperado. Sem credencial de storage aqui.
+app.MapGet("/api/desktop/manifest", (IConfiguration config) =>
+{
+    var version = config["DESKTOP_APP_VERSION"];
+    var downloadUrl = config["DESKTOP_DOWNLOAD_URL"];
+    var sha256 = config["DESKTOP_SHA256"];
+    if (string.IsNullOrWhiteSpace(version) || string.IsNullOrWhiteSpace(downloadUrl) || string.IsNullOrWhiteSpace(sha256))
+        return Results.NotFound(new { message = "Nenhuma versão do app desktop publicada ainda." });
+
+    return Results.Ok(new DesktopUpdateManifest(
+        version,
+        config["DESKTOP_MIN_VERSION"] ?? "1.0.0",
+        downloadUrl,
+        sha256,
+        Mandatory: config["DESKTOP_MANDATORY"] == "true",
+        PublishedAt: DateTimeOffset.TryParse(config["DESKTOP_PUBLISHED_AT"], out var publishedAt) ? publishedAt : DateTimeOffset.UtcNow));
+});
+
 app.MapGet("/api/media/proxy", async (string url, AppDatabase db, MediaProxyService media, HttpContext context, CancellationToken ct) =>
 {
     if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();

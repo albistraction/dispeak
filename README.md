@@ -25,7 +25,8 @@ Sala privada para assistir a uma aba da Paramount+ com amigos. A aplicação tem
 - primeira conta criada vira administradora automaticamente;
 - novos cadastros ficam pendentes até o administrador aprovar pelo painel ou pelo link recebido por e-mail;
 - senhas com PBKDF2-SHA256 e sessões em cookie `HttpOnly`;
-- banco PostgreSQL e containers separados para frontend e backend.
+- banco PostgreSQL e containers separados para frontend e backend;
+- Concord Desktop (Windows, opcional): mesma interface do Railway dentro de um WebView2, com captura nativa de áudio isolado por processo (WASAPI process loopback) e vídeo de uma janela específica (Windows Graphics Capture) para transmitir jogos sem vazar Discord ou sons do Windows — ver [`desktop/README.md`](desktop/README.md).
 
 ## Rodar com Docker
 
@@ -120,6 +121,20 @@ Uploads aceitos: PNG, JPEG, GIF, WebP e AVIF de até 8 MB. O backend confere a a
 3. O administrador recebe um link por e-mail ou abre a faixa **Administração** no topo da sala.
 4. Depois da aprovação, o amigo entra normalmente, abre o link copiado da sala e clica na sala de voz.
 
+## Concord Desktop (Windows)
+
+Cliente nativo opcional em `desktop/` (C#/.NET 8, WPF, WebView2 e Velopack, totalmente self-contained — sem dependência de runtime externo) — documentação completa em [`desktop/README.md`](desktop/README.md) e [`docs/agent-index/desktop.md`](docs/agent-index/desktop.md). Resumo:
+
+- carrega a mesma interface publicada no Railway (`CONCORD_WEB_URL`) dentro de um `WebView2`, sem duplicar nem mover o frontend;
+- adiciona captura de jogo nativa: áudio isolado por processo (WASAPI `PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE`) e vídeo de uma janela (Windows Graphics Capture), sem depender do seletor `getDisplayMedia` do navegador;
+- os dois viram faixas WebRTC reais (`MediaStreamTrack`) via um ring buffer de memória compartilhada (`CoreWebView2SharedBuffer`) e um `AudioWorklet`/`MediaStreamTrackGenerator` no lado JS — nunca base64 nem JSON grande;
+- **atualização da interface**: automática, porque o WebView2 sempre carrega a URL do Railway; o app só decide o momento de recarregar (o frontend, que sabe se você está em chamada, decide sozinho);
+- **atualização do executável**: via Velopack, a partir de um manifesto (`/api/desktop/manifest`) que o backend expõe — o binário fica no GitHub Releases/R2, nunca no Railway.
+
+Publicar uma atualização **web** (frontend): é o deploy normal do Railway — nada além disso, o desktop recarrega sozinho.
+
+Publicar uma atualização **nativa** (executável): `dotnet publish` + `vpk pack` (assinado) + `vpk upload github` para um repositório de releases dedicado, depois calcule o SHA-256 e defina no serviço backend do Railway: `DESKTOP_APP_VERSION`, `DESKTOP_DOWNLOAD_URL`, `DESKTOP_SHA256`, `DESKTOP_MIN_VERSION` (se for exigir a atualização) e `DESKTOP_MANDATORY`. Passo a passo completo (certificado de assinatura, criação do repositório de releases, comandos) em [`desktop/README.md`](desktop/README.md).
+
 ## Limites importantes
 
 - DRM da Paramount+ pode gerar tela preta ou remover o áudio capturado. O projeto não contorna DRM.
@@ -129,3 +144,4 @@ Uploads aceitos: PNG, JPEG, GIF, WebP e AVIF de até 8 MB. O backend confere a a
 - O STUN da Cloudflare fica em primeiro lugar e há somente um STUN do Google como fallback. Quando a conexão direta é bloqueada por NAT simétrico, CGNAT ou firewall, o WebRTC tenta no máximo duas rotas TURN temporárias da Cloudflare: UDP e TLS/TCP. Sem o ID e o token `CLOUDFLARE_TURN_*`, o sistema volta ao comportamento STUN/P2P anterior.
 - A sala usa topologia mesh: cada participante envia mídia diretamente a todos os demais. Funciona bem para grupos pequenos, mas o consumo de upload cresce a cada pessoa adicionada. Para conter isso, a transmissão de tela respeita um orçamento de upload de 6 Mbps dividido entre os participantes: entrar mais gente reduz a qualidade de cada fluxo em vez de saturar a conexão de quem transmite.
 - Microfone e compartilhamento de tela exigem HTTPS fora de `localhost`.
+- Concord Desktop: captura por processo exige Windows 10 build 20348+; jogos com tela cheia exclusiva, anti-cheat ou DRM que peçam exclusão de captura ao Windows não podem ser capturados (o app detecta e avisa, não tenta contornar). Vídeo é capturado na resolução nativa da janela e ajustado para 1080p/30fps pelo mesmo orçamento de upload usado na captura de tela do navegador.

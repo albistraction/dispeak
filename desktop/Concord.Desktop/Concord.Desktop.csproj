@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- WPF, não WinUI3: elimina de vez a dependência do Windows App Runtime
+         (bootstrap, versionamento, bug de extração do MsixContent em build
+         self-contained fora do Visual Studio completo — tudo isso é
+         específico do WindowsAppSDK/WinUI3 e não existe em WPF, que é parte
+         do próprio .NET). Mantém o TFM com sufixo de versão do Windows
+         (10.0.19041.0) só porque isso é o que libera as projeções WinRT de
+         Windows.Graphics.Capture usadas em Capture/WgcWindowVideoCaptureEngine.cs
+         — não tem relação com WinUI3, vem do próprio SDK do .NET. -->
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <RootNamespace>Concord.Desktop</RootNamespace>
+    <AssemblyName>Concord.Desktop</AssemblyName>
+    <UseWPF>true</UseWPF>
+    <!-- só para o ícone da bandeja (System.Windows.Forms.NotifyIcon) — WPF
+         não tem controle de bandeja próprio e isto evita puxar uma lib de
+         terceiros só para isso. -->
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\concord.ico</ApplicationIcon>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Concord.Desktop.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\concord.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2957.106" />
+    <PackageReference Include="Velopack" Version="0.0.942" />
+    <!-- só para Icon.ExtractAssociatedIcon() em Capture/ProcessEnumerator.cs -->
+    <PackageReference Include="System.Drawing.Common" Version="8.0.10" />
+    <!-- bindings D3D11/DXGI maduros (SharpGen) para não reescrever à mão o
+         vtable COM gigante de ID3D11Device/ID3D11DeviceContext em
+         Capture/WgcWindowVideoCaptureEngine.cs — só a ponte WinRT<->DXGI
+         continua P/Invoke cru, por não existir wrapper gerenciado para ela. -->
+    <PackageReference Include="Vortice.Direct3D11" Version="3.6.2" />
+    <PackageReference Include="Vortice.DXGI" Version="3.6.2" />
+  </ItemGroup>
+
+</Project>

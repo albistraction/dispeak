@@ -1,0 +1,141 @@
+using System.Text.Json;
+using Concord.Desktop.Capture;
+using Concord.Desktop.Security;
+using Concord.Desktop.Updates;
+using Microsoft.Web.WebView2.Core;
+
+namespace Concord.Desktop.Bridge;
+
+/// <summary>
+/// Único ponto de entrada/saída de mensagens nativas. Toda mensagem que chega
+/// passa, nesta ordem: (1) origem do frame remetente == <see cref="TrustedOriginPolicy"/>,
+/// (2) <see cref="NativeMessageValidator"/> (tamanho, JSON, tipo, campos),
+/// (3) rate limit. Só depois disso ela toca <see cref="ProcessEnumerator"/> ou
+/// <see cref="NativeCaptureCoordinator"/>. Mensagens nativa→web (capabilities,
+/// capture.state, capture.error, update.*) são sempre <c>PostWebMessageAsJson</c>,
+/// nunca <c>ExecuteScriptAsync</c> com string interpolada.
+/// </summary>
+public sealed class WebViewMessageBridge : IDisposable
+{
+    private readonly CoreWebView2 _core;
+    private readonly TrustedOriginPolicy _originPolicy;
+    private readonly NativeCaptureCoordinator _coordinator;
+    private readonly ProcessEnumerator _processEnumerator;
+    private readonly NativeMessageRateLimiter _rateLimiter = new();
+    private readonly int _sessionId;
+    private readonly string _appVersion;
+    private readonly DesktopUpdateService _updateService;
+
+    /// <summary>Nome + avatar do servidor/sala ativo, para a barra de título customizada.</summary>
+    public event EventHandler<ShellServerContextRequest>? ServerContextChanged;
+
+    public WebViewMessageBridge(
+        CoreWebView2 core,
+        TrustedOriginPolicy originPolicy,
+        NativeCaptureCoordinator coordinator,
+        ProcessEnumerator processEnumerator,
+        DesktopUpdateService updateService,
+        int sessionId,
+        string appVersion)
+    {
+        _core = core;
+        _originPolicy = originPolicy;
+        _coordinator = coordinator;
+        _processEnumerator = processEnumerator;
+        _updateService = updateService;
+        _sessionId = sessionId;
+        _appVersion = appVersion;
+
+        _core.WebMessageReceived += OnWebMessageReceived;
+        _coordinator.StateChanged += OnCaptureStateChanged;
+        _coordinator.CaptureError += OnCaptureError;
+        _updateService.FrontendUpdateAvailable += (_, _) => Send(NativeMessageType.UpdateAvailable, new UpdateAvailableDto(_updateService.LatestFrontendVersion ?? "", false));
+        _updateService.NativeUpdateAvailable += (_, manifest) => Send(NativeMessageType.UpdateAvailable, new UpdateAvailableDto(manifest.Version, manifest.Mandatory));
+        _updateService.NativeUpdateReady += (_, manifest) => Send(NativeMessageType.UpdateReady, new UpdateReadyDto(manifest.Version));
+    }
+
+    private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        if (!_originPolicy.IsTrusted(e.Source)) return;
+
+        var result = NativeMessageValidator.Validate(e.WebMessageAsJson);
+        if (!result.IsValid) return;
+        if (!_rateLimiter.TryConsume(result.Type)) return;
+
+        switch (result.Type)
+        {
+            case NativeMessageType.NativeReady:
+                Send(NativeMessageType.NativeCapabilities, new NativeCapabilitiesDto(
+                    _appVersion,
+                    Environment.OSVersion.VersionString,
+                    ProcessLoopbackSupported: WasapiProcessLoopbackEngine.IsSupportedByOs(),
+                    WindowCaptureSupported: WgcWindowVideoCaptureEngine.IsSupportedByOs(),
+                    DevToolsEnabled: Configuration.DesktopEnvironment.DevToolsEnabled));
+                break;
+
+            case NativeMessageType.CaptureListProcesses:
+                var targets = _processEnumerator.ListCaptureTargets();
+                SendRaw(NativeMessageType.CaptureListProcesses, JsonSerializer.SerializeToElement(new
+                {
+                    sources = targets.Select(t => new CaptureSourceDto(
+                        t.ProcessId, t.WindowHandle, t.ProcessName, t.WindowTitle,
+                        t.IconPng is null ? null : Convert.ToBase64String(t.IconPng))),
+                }));
+                break;
+
+            case NativeMessageType.CaptureStart:
+                _ = HandleCaptureStartAsync(result.CaptureStart!, targetsHint: null);
+                break;
+
+            case NativeMessageType.CaptureStop:
+                _ = _coordinator.StopAsync();
+                break;
+
+            case NativeMessageType.ShellServerContext:
+                ServerContextChanged?.Invoke(this, result.ShellServerContext!);
+                break;
+        }
+    }
+
+    private async Task HandleCaptureStartAsync(CaptureStartRequest request, IReadOnlyList<CaptureTarget>? targetsHint)
+    {
+        // Nunca confia no PID/handle "crus" do JS: recalcula a lista de janelas
+        // visíveis da sessão atual agora mesmo e só aceita se o pedido bater
+        // com uma entrada real dela. Isso fecha a rota de um JS comprometido
+        // pedir um processo invisível, de outra sessão, ou que nunca existiu.
+        var targets = targetsHint ?? _processEnumerator.ListCaptureTargets();
+        var target = targets.FirstOrDefault(t =>
+            t.ProcessId == request.ProcessId && (request.WindowHandle is null || t.WindowHandle == request.WindowHandle));
+
+        if (target is null)
+        {
+            Send(NativeMessageType.CaptureError, new CaptureErrorDto("invalid-target", "O processo/janela escolhido não está mais na lista de janelas capturáveis. Atualize a lista e tente de novo."));
+            return;
+        }
+
+        await _coordinator.StartAsync(target, _sessionId, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private void OnCaptureStateChanged(object? sender, CaptureStateSnapshot snapshot) =>
+        Send(NativeMessageType.CaptureState, new CaptureStateDto(snapshot.State.ToString(), snapshot.ProcessId, snapshot.AudioLevel, snapshot.Reason));
+
+    private void OnCaptureError(object? sender, (string Code, string Message) error) =>
+        Send(NativeMessageType.CaptureError, new CaptureErrorDto(error.Code, error.Message));
+
+    private void Send<T>(NativeMessageType type, T payload) => SendRaw(type, JsonSerializer.SerializeToElement(payload));
+
+    private void SendRaw(NativeMessageType type, JsonElement payload)
+    {
+        var envelope = new { type = NativeMessageTypeNames.ToWireName(type), payload };
+        try { _core.PostWebMessageAsJson(JsonSerializer.Serialize(envelope)); }
+        catch (ObjectDisposedException) { }
+        catch (InvalidOperationException) { }
+    }
+
+    public void Dispose()
+    {
+        _core.WebMessageReceived -= OnWebMessageReceived;
+        _coordinator.StateChanged -= OnCaptureStateChanged;
+        _coordinator.CaptureError -= OnCaptureError;
+    }
+}

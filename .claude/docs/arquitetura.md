@@ -233,6 +233,18 @@ pelo datachannel.
 **Pausar:** `requestVote` → maioria simples entre pares com datachannel aberto →
 `playback_state` → todos pausam.
 
+## Concord Desktop (cliente Windows nativo)
+
+`desktop/Concord.Desktop` (C#/.NET 8, WPF, WebView2, Velopack — totalmente self-contained) hospeda a
+mesma interface do Railway dentro de um WebView2 — não é um frontend
+separado — e acrescenta captura de jogo isolada por processo (WASAPI process
+loopback para áudio, Windows Graphics Capture para vídeo de uma janela),
+algo que nenhum navegador oferece de forma confiável hoje. Backend e
+protocolo WebRTC/sinalização continuam exatamente os mesmos; o desktop só
+troca a origem da captura de mídia quando o usuário escolhe "Capturar jogo"
+no modal de transmissão. Detalhes completos, protocolo de mensagens,
+modelagem de ameaça e riscos conhecidos: [`docs/agent-index/desktop.md`](../../docs/agent-index/desktop.md).
+
 ## Deploy
 
 - **Frontend:** Railway root `/`, `Dockerfile.frontend`, build arg `NEXT_PUBLIC_API_URL`

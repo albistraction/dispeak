@@ -138,6 +138,16 @@
       "documentation": "docs/agent-index/media-and-webrtc.md"
     },
     {
+      "id": "DESKTOP",
+      "description": "Cliente Windows nativo (C#/.NET 8, WPF, WebView2, Velopack, totalmente self-contained) que hospeda a mesma interface do Railway e adiciona captura de jogo isolada por processo (WASAPI process loopback + Windows Graphics Capture).",
+      "files": ["desktop/Concord.Desktop", "app/concord-desktop.ts", "app/desktop-capture-audio.ts", "app/desktop-capture-video.ts", "app/room-client.tsx", "backend/Program.cs"],
+      "symbols": ["TrustedOriginPolicy", "WebViewMessageBridge", "NativeCaptureCoordinator", "WasapiProcessLoopbackEngine", "WgcWindowVideoCaptureEngine", "DesktopUpdateService", "VelopackNativeUpdater", "ensureConcordDesktopBridge", "startDesktopGameCapture"],
+      "endpoints": ["GET:/api/app-version", "GET:/api/desktop/manifest"],
+      "events": ["native.ready", "native.capabilities", "capture.listProcesses", "capture.start", "capture.stop", "capture.state", "capture.error", "update.available", "update.ready"],
+      "dependencies": ["VOICE", "SCREEN_SHARE"],
+      "documentation": "docs/agent-index/desktop.md"
+    },
+    {
       "id": "DEPLOY",
       "description": "Docker Compose local, deploy Railway (frontend + backend), CSP e headers de segurança do Cloudflare Worker.",
       "files": ["worker/index.ts", "Dockerfile.frontend", "backend/Dockerfile", "docker-compose.yml", "railway.toml", "backend/railway.toml"],
@@ -194,6 +204,10 @@
     { "path": "tests/media-url.test.mjs", "purpose": "Testa app/media-url.ts como comportamento real (técnica de import própria)", "module": "MEDIA", "importantSymbols": [], "dependsOn": ["app/media-url.ts"], "usedBy": [] },
     { "path": "tests/backend/PasswordHasherTests.cs", "purpose": "Testa backend/PasswordHasher.cs", "module": "AUTH", "importantSymbols": [], "dependsOn": ["backend/PasswordHasher.cs"], "usedBy": [] },
     { "path": "tests/backend/CloudflareTurnServiceTests.cs", "purpose": "Testa backend/CloudflareTurnService.cs", "module": "VOICE", "importantSymbols": [], "dependsOn": ["backend/CloudflareTurnService.cs"], "usedBy": [] },
-    { "path": "tests/backend/VoiceSignalingTests.cs", "purpose": "Testa só CreateTicket de backend/VoiceSignaling.cs", "module": "VOICE", "importantSymbols": [], "dependsOn": ["backend/VoiceSignaling.cs"], "usedBy": [] }
+    { "path": "tests/backend/VoiceSignalingTests.cs", "purpose": "Testa só CreateTicket de backend/VoiceSignaling.cs", "module": "VOICE", "importantSymbols": [], "dependsOn": ["backend/VoiceSignaling.cs"], "usedBy": [] },
+    { "path": "app/concord-desktop.ts", "purpose": "Ponte typed para window.concordDesktop (só existe dentro do Concord Desktop)", "module": "DESKTOP", "importantSymbols": ["ensureConcordDesktopBridge", "isConcordDesktop"], "dependsOn": [], "usedBy": ["app/room-client.tsx", "app/desktop-capture-audio.ts", "app/desktop-capture-video.ts"] },
+    { "path": "app/desktop-capture-audio.ts", "purpose": "Lê o ring buffer nativo de áudio e monta uma MediaStreamTrack via AudioWorklet", "module": "DESKTOP", "importantSymbols": ["createDesktopGameAudioTrack", "readNewFrames", "parseRingLayout"], "dependsOn": [], "usedBy": ["app/room-client.tsx"] },
+    { "path": "app/desktop-capture-video.ts", "purpose": "Lê o shared buffer nativo de vídeo e monta uma MediaStreamTrack via MediaStreamTrackGenerator", "module": "DESKTOP", "importantSymbols": ["createDesktopGameVideoTrack", "readFrameHeader", "parseVideoLayout"], "dependsOn": [], "usedBy": ["app/room-client.tsx"] },
+    { "path": "desktop/Concord.Desktop", "purpose": "App WPF/WebView2 nativo self-contained — ver docs/agent-index/desktop.md para a árvore completa", "module": "DESKTOP", "importantSymbols": [], "dependsOn": [], "usedBy": [] }
   ]
 }
