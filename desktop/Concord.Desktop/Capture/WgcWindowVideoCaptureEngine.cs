@@ -268,9 +268,15 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
 
     /// <summary>
-    /// Copia a textura de origem (o monitor inteiro) pra uma textura de
-    /// staging (GPU→CPU), lê os bytes, recorta pro retângulo da janela quando
-    /// aplicável, reduz se necessário, checa quadro em branco e dispara
+    /// Copia SÓ a região que interessa (o retângulo da janela recortado do
+    /// monitor, ou o monitor inteiro pra tela cheia) direto na GPU via
+    /// <c>CopySubresourceRegion</c> pra uma textura de staging já do tamanho
+    /// certo — nunca lê o monitor inteiro pra CPU só pra descartar a maior
+    /// parte depois. Copiar e mapear um monitor 1080p/4K inteiro a cada
+    /// quadro só pra recortar uma janela pequena era o tipo de trabalho de
+    /// GPU→CPU (bandwidth, não CPU) que sozinho já causava engasgo/instabilidade
+    /// pra quem assistia, ainda mais em taxas de quadro mais altas. Depois de
+    /// ler os bytes, reduz se necessário, checa quadro em branco e dispara
     /// <see cref="FrameCaptured"/>. Não descarta <paramref name="sourceTexture"/>
     /// — isso é responsabilidade de quem chamou.
     /// </summary>
@@ -291,13 +297,36 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
                     return;
                 }
                 var description = sourceTexture.Description;
-                width = (int)description.Width;
-                height = (int)description.Height;
-                if (diagnosticIndex <= 8) Diagnostic?.Invoke(this, $"#{diagnosticIndex} textura obtida {width}x{height} formato={description.Format}");
+                var monitorWidth = (int)description.Width;
+                var monitorHeight = (int)description.Height;
+                if (diagnosticIndex <= 8) Diagnostic?.Invoke(this, $"#{diagnosticIndex} textura obtida {monitorWidth}x{monitorHeight} formato={description.Format}");
 
-                EnsureStagingTexture(description);
-                _context.CopyResource(_stagingTexture!, sourceTexture);
+                int copyLeft = 0, copyTop = 0, copyWidth = monitorWidth, copyHeight = monitorHeight;
+                if (_hwnd != IntPtr.Zero)
+                {
+                    var cropRect = TryGetWindowCropRect(monitorWidth, monitorHeight);
+                    if (cropRect is null)
+                    {
+                        if (diagnosticIndex <= 8) Diagnostic?.Invoke(this, $"#{diagnosticIndex} recorte da janela falhou, pulando quadro");
+                        return;
+                    }
+                    (copyLeft, copyTop, copyWidth, copyHeight) = cropRect.Value;
+                    if (diagnosticIndex <= 8) Diagnostic?.Invoke(this, $"#{diagnosticIndex} recorte da janela {copyWidth}x{copyHeight} em ({copyLeft},{copyTop})");
+                }
 
+                EnsureStagingTexture(description, copyWidth, copyHeight);
+                if (_hwnd != IntPtr.Zero)
+                {
+                    var box = new Vortice.Mathematics.Box(copyLeft, copyTop, 0, copyLeft + copyWidth, copyTop + copyHeight, 1);
+                    _context.CopySubresourceRegion(_stagingTexture!, 0, 0, 0, 0, sourceTexture, 0, box);
+                }
+                else
+                {
+                    _context.CopyResource(_stagingTexture!, sourceTexture);
+                }
+
+                width = copyWidth;
+                height = copyHeight;
                 var mapped = _context.Map(_stagingTexture!, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
                 packed = new byte[width * height * 4];
                 unsafe
@@ -315,18 +344,6 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
                     var a0 = packed.Length > 3 ? packed[3] : (byte)0;
                     Diagnostic?.Invoke(this, $"#{diagnosticIndex} lido do GPU {packed.Length}b primeiroPixelBGRA=({b0},{g0},{r0},{a0})");
                 }
-            }
-
-            if (_hwnd != IntPtr.Zero)
-            {
-                var cropped = TryCropToWindow(width, height, packed);
-                if (cropped is null)
-                {
-                    if (diagnosticIndex <= 8) Diagnostic?.Invoke(this, $"#{diagnosticIndex} recorte da janela falhou, pulando quadro");
-                    return;
-                }
-                (width, height, packed) = cropped.Value;
-                if (diagnosticIndex <= 8) Diagnostic?.Invoke(this, $"#{diagnosticIndex} recortado para janela {width}x{height}");
             }
 
             // Reduz ANTES de checar quadro em branco: a checagem varre pixel a
@@ -354,12 +371,12 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     }
 
     /// <summary>Lê o retângulo real (sem a borda de redimensionamento
-    /// invisível) da janela via DWM e recorta o quadro do monitor inteiro pra
-    /// esse retângulo, convertendo de coordenadas de tela pra coordenadas
-    /// relativas ao monitor capturado. Retorna null (pula o quadro, tenta de
-    /// novo no próximo) se não conseguir ler o retângulo agora — mais seguro
-    /// que arriscar recortar com dados errados.</summary>
-    private (int Width, int Height, byte[] Bgra)? TryCropToWindow(int monitorWidth, int monitorHeight, byte[] monitorPacked)
+    /// invisível) da janela via DWM e converte de coordenadas de tela pra
+    /// coordenadas relativas ao monitor capturado, prontas pra virar a caixa
+    /// de origem de um <c>CopySubresourceRegion</c>. Retorna null (pula o
+    /// quadro, tenta de novo no próximo) se não conseguir ler o retângulo
+    /// agora — mais seguro que arriscar recortar com dados errados.</summary>
+    private (int Left, int Top, int Width, int Height)? TryGetWindowCropRect(int monitorWidth, int monitorHeight)
     {
         if (NativeMethods.DwmGetWindowAttribute(_hwnd, NativeMethods.DWMWA_EXTENDED_FRAME_BOUNDS, out var windowRect, Marshal.SizeOf<NativeMethods.RECT>()) != 0)
             return null;
@@ -371,56 +388,44 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         var top = windowRect.Top - monitorInfo.rcMonitor.Top;
         var width = windowRect.Right - windowRect.Left;
         var height = windowRect.Bottom - windowRect.Top;
-        return CropToRect(monitorWidth, monitorHeight, monitorPacked, left, top, width, height);
+        return ClampAndEvenRect(monitorWidth, monitorHeight, left, top, width, height);
     }
 
-    /// <summary>Recorte simples por cópia de linhas — <paramref name="cropLeft"/>/
-    /// <paramref name="cropTop"/>/<paramref name="cropWidth"/>/<paramref name="cropHeight"/>
-    /// são fixados (clamped) contra o quadro de origem porque o retângulo da
-    /// janela (lido via DWM num instante) pode extrapolar levemente o monitor
-    /// (janela parcialmente fora da tela) ou já estar desatualizado em
-    /// relação ao quadro que acabamos de capturar (a janela pode ter se
-    /// movido/redimensionado entre os dois).</summary>
-    internal static (int Width, int Height, byte[] Bgra) CropToRect(int srcWidth, int srcHeight, byte[] srcPacked, int cropLeft, int cropTop, int cropWidth, int cropHeight)
+    /// <summary>Fixa (clamp) um retângulo contra os limites do quadro de
+    /// origem — o retângulo da janela (lido via DWM num instante) pode
+    /// extrapolar levemente o monitor (janela parcialmente fora da tela) ou já
+    /// estar desatualizado em relação ao quadro que acabamos de capturar (a
+    /// janela pode ter se movido/redimensionado entre os dois) — e força
+    /// largura/altura pares: subamostragem de crominância 4:2:0 (todo codec de
+    /// vídeo usado aqui) espera dimensões pares, e um decoder de hardware que
+    /// tolera mal isso decodifica os planos U/V errado (aparece verde) quando
+    /// não é — só "alguns" espectadores viam, porque cada um usa um decoder de
+    /// hardware diferente. Prefere encolher 1px (sempre cabe); só empurra a
+    /// origem 1px pra trás no raríssimo caso em que já clampou pra largura/
+    /// altura 1 bem na borda — nunca cresce pra fora dos limites de origem.</summary>
+    internal static (int Left, int Top, int Width, int Height) ClampAndEvenRect(int srcWidth, int srcHeight, int left, int top, int width, int height)
     {
-        cropLeft = Math.Clamp(cropLeft, 0, Math.Max(0, srcWidth - 1));
-        cropTop = Math.Clamp(cropTop, 0, Math.Max(0, srcHeight - 1));
-        cropWidth = Math.Clamp(cropWidth, 1, srcWidth - cropLeft);
-        cropHeight = Math.Clamp(cropHeight, 1, srcHeight - cropTop);
+        left = Math.Clamp(left, 0, Math.Max(0, srcWidth - 1));
+        top = Math.Clamp(top, 0, Math.Max(0, srcHeight - 1));
+        width = Math.Clamp(width, 1, srcWidth - left);
+        height = Math.Clamp(height, 1, srcHeight - top);
 
-        // O retângulo de uma janela (via DWM) pode ter largura/altura ÍMPAR —
-        // ao contrário do monitor inteiro (sempre par) ou do downscale (já
-        // força par). Subamostragem de crominância 4:2:0 (todo codec de vídeo
-        // usado aqui) espera dimensões pares; um decoder de hardware que
-        // tolera mal isso (varia por dispositivo — por isso só "alguns"
-        // espectadores viam verde, cada um com um decoder diferente) decodifica
-        // os planos U/V errado quando a largura/altura é ímpar. Prefere
-        // encolher 1px (seguro, sempre cabe); só empurra a origem 1px pra trás
-        // no raríssimo caso em que já clampou pra largura/altura 1 bem na
-        // borda — nunca cresce pra fora dos limites do quadro de origem.
-        if (cropWidth > 1 && (cropWidth & 1) != 0) cropWidth -= 1;
-        else if (cropWidth == 1 && cropLeft > 0) { cropLeft -= 1; cropWidth = 2; }
-        if (cropHeight > 1 && (cropHeight & 1) != 0) cropHeight -= 1;
-        else if (cropHeight == 1 && cropTop > 0) { cropTop -= 1; cropHeight = 2; }
+        if (width > 1 && (width & 1) != 0) width -= 1;
+        else if (width == 1 && left > 0) { left -= 1; width = 2; }
+        if (height > 1 && (height & 1) != 0) height -= 1;
+        else if (height == 1 && top > 0) { top -= 1; height = 2; }
 
-        var result = new byte[cropWidth * cropHeight * 4];
-        for (var y = 0; y < cropHeight; y++)
-        {
-            var srcOffset = ((cropTop + y) * srcWidth + cropLeft) * 4;
-            var dstOffset = y * cropWidth * 4;
-            Buffer.BlockCopy(srcPacked, srcOffset, result, dstOffset, cropWidth * 4);
-        }
-        return (cropWidth, cropHeight, result);
+        return (left, top, width, height);
     }
 
-    private void EnsureStagingTexture(Texture2DDescription sourceDescription)
+    private void EnsureStagingTexture(Texture2DDescription sourceDescription, int width, int height)
     {
-        var width = (int)sourceDescription.Width;
-        var height = (int)sourceDescription.Height;
         if (_stagingTexture is not null && _stagingWidth == width && _stagingHeight == height) return;
 
         _stagingTexture?.Dispose();
         var description = sourceDescription;
+        description.Width = (uint)width;
+        description.Height = (uint)height;
         description.Usage = ResourceUsage.Staging;
         description.CPUAccessFlags = CpuAccessFlags.Read;
         description.BindFlags = BindFlags.None;
