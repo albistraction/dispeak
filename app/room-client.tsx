@@ -3152,21 +3152,21 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             {shareCaptureError && <p className="share-audio-warning" role="alert">{shareCaptureError}</p>}
           </div>
         </section>
-        {isConcordDesktop() && shareProfile === "game" && <section className="share-modal-section" aria-labelledby="desktop-capture-title">
-          <div className="share-modal-section-title"><div><b id="desktop-capture-title">Capturar jogo (recomendado)</b><small>Sem o seletor do Windows, sem o aviso de "compartilhando tela" — só o áudio do processo escolhido é transmitido, Discord/navegador/sons do Windows ficam de fora.</small></div>
+        {isConcordDesktop() && <section className="share-modal-section" aria-labelledby="desktop-capture-title">
+          <div className="share-modal-section-title"><div><b id="desktop-capture-title">Capturar janela ou app (recomendado)</b><small>Qualquer janela aberta — jogo, programa ou app. Sem o seletor do Windows, sem o aviso de "compartilhando tela"; só o áudio do processo escolhido é transmitido, Discord/navegador/sons do Windows ficam de fora.</small></div>
             <button type="button" className="share-last-url" onClick={() => void refreshDesktopCaptureSources()} disabled={desktopSourcesLoading}><span>{desktopSourcesLoading ? "Atualizando…" : "Atualizar lista"}</span></button>
           </div>
           {desktopCaptureState?.state === "Capturing" && <small className="profile-help">Capturando — nível de áudio: {Math.round(desktopCaptureState.audioLevel * 100)}%</small>}
           {desktopCaptureState?.state === "Failed" && <p className="share-audio-warning" role="alert">{desktopCaptureState.reason}</p>}
           <div className="share-options">
-            {desktopSources.length === 0 && !desktopSourcesLoading && <small className="profile-help">Nenhuma janela encontrada. Abra o jogo e clique em Atualizar lista.</small>}
+            {desktopSources.length === 0 && !desktopSourcesLoading && <small className="profile-help">Nenhuma janela encontrada. Abra o app que quer transmitir e clique em Atualizar lista.</small>}
             {desktopSources.map((source) => (
               <button key={`${source.processId}-${source.windowHandle}`} type="button" className="share-last-url" onClick={() => void startDesktopGameCapture(source)}>
                 <span>{source.processName}</span><small>{source.windowTitle}</small>
               </button>
             ))}
           </div>
-          {desktopCaptureState?.state === "Capturing" && <button type="button" className="share-cancel" onClick={() => void stopCurrentScreen(true)}>Parar captura do jogo</button>}
+          {desktopCaptureState?.state === "Capturing" && <button type="button" className="share-cancel" onClick={() => void stopCurrentScreen(true)}>Parar captura</button>}
           <small className="profile-help">O botão "Usar captura do navegador" abaixo é só um substituto: ele abre o seletor do Windows e fica com o aviso de tela compartilhada, exatamente como em qualquer site.</small>
         </section>}
         <section className="share-modal-section share-link-section" aria-labelledby="share-link-title">
@@ -3177,7 +3177,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           </form>
           {lastUrl && <button type="button" className="share-last-url" onClick={() => void openAndShare(lastUrl)}><span>Abrir novamente</span><small>{lastUrl.replace(/^https?:\/\//, "").slice(0, 58)}</small></button>}
         </section>
-        <footer className="share-modal-actions"><button type="button" className="share-cancel" onClick={() => { setShareCaptureError(""); setShareModal(false); }}>Cancelar</button><button type="button" className={isConcordDesktop() && shareProfile === "game" ? "share-cancel" : "share-start"} onClick={() => void shareScreen()}><FontAwesomeIcon icon={faDisplay} /> {isConcordDesktop() && shareProfile === "game" ? "Usar captura do navegador (alternativa)" : shareProfile === "game" ? "Escolher jogo ou tela" : "Escolher tela, janela ou guia"}</button></footer>
+        <footer className="share-modal-actions"><button type="button" className="share-cancel" onClick={() => { setShareCaptureError(""); setShareModal(false); }}>Cancelar</button><button type="button" className={isConcordDesktop() ? "share-cancel" : "share-start"} onClick={() => void shareScreen()}><FontAwesomeIcon icon={faDisplay} /> {isConcordDesktop() ? "Usar captura do navegador (alternativa)" : shareProfile === "game" ? "Escolher jogo ou tela" : "Escolher tela, janela ou guia"}</button></footer>
       </div></section></div>}
       {syncModal && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, closeSyncModal)}>
         <section className={`share-dialog sync-player-dialog${filmesJrSelected ? " catalog-detail-open" : ""}`}>

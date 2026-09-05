@@ -24,6 +24,11 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     private const int TargetFrameIntervalMs = 33; // ~30fps
     private const int BlankFrameThresholdToFlagProtected = 15; // ~0.5s a 30fps
 
+    /// <summary>Requisito original do projeto ("1080p e até 30fps"): sem isto, uma janela em
+    /// 4K/1440p manda 4x mais pixels que o necessário para o encoder de vídeo do WebRTC —
+    /// provavelmente a causa real de "PC pegando fogo" ao transmitir janelas grandes.</summary>
+    private const int MaxLongestDimension = 1920;
+
     public event EventHandler<VideoFrameCaptured>? FrameCaptured;
     public event EventHandler<WindowCaptureStopReason>? StoppedUnexpectedly;
 
@@ -36,6 +41,14 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     private int _consecutiveBlankFrames;
     private volatile bool _isCapturing;
     private IntPtr _hwnd;
+
+    // Textura de staging (GPU→CPU) reutilizada entre quadros. Recriar uma
+    // textura a cada quadro (30x/s) é o tipo de alocação que sobrecarrega o
+    // driver de GPU sem necessidade — só recria quando o tamanho da janela
+    // capturada realmente muda.
+    private ID3D11Texture2D? _stagingTexture;
+    private int _stagingWidth;
+    private int _stagingHeight;
 
     public bool IsCapturing => _isCapturing;
 
@@ -98,6 +111,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
 
         try { _session?.Dispose(); } catch (ObjectDisposedException) { }
         try { _framePool?.Dispose(); } catch (ObjectDisposedException) { }
+        _stagingTexture?.Dispose();
         _context?.Dispose();
         _device?.Dispose();
 
@@ -106,6 +120,9 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         _item = null;
         _context = null;
         _device = null;
+        _stagingTexture = null;
+        _stagingWidth = 0;
+        _stagingHeight = 0;
         _hwnd = IntPtr.Zero;
         return Task.CompletedTask;
     }
@@ -135,21 +152,17 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         _lastEmittedTimestampMs = nowMs;
 
         ID3D11Texture2D? sourceTexture = null;
-        ID3D11Texture2D? staging = null;
         try
         {
             sourceTexture = Direct3D11Interop.GetTextureFromSurface(frame.Surface);
             var description = sourceTexture.Description;
-            description.Usage = ResourceUsage.Staging;
-            description.CPUAccessFlags = CpuAccessFlags.Read;
-            description.BindFlags = BindFlags.None;
-            description.MiscFlags = ResourceOptionFlags.None;
-            staging = _device.CreateTexture2D(description);
-            _context.CopyResource(staging, sourceTexture);
-
-            var mapped = _context.Map(staging, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
             var width = (int)description.Width;
             var height = (int)description.Height;
+
+            EnsureStagingTexture(description);
+            _context.CopyResource(_stagingTexture!, sourceTexture);
+
+            var mapped = _context.Map(_stagingTexture!, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
             var packed = new byte[width * height * 4];
             unsafe
             {
@@ -157,7 +170,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
                 for (var row = 0; row < height; row++)
                     Marshal.Copy((IntPtr)(srcPtr + row * mapped.RowPitch), packed, row * width * 4, width * 4);
             }
-            _context.Unmap(staging, 0);
+            _context.Unmap(_stagingTexture!, 0);
 
             if (IsLikelyBlankFrame(packed)) { _consecutiveBlankFrames++; } else { _consecutiveBlankFrames = 0; }
             if (_consecutiveBlankFrames == BlankFrameThresholdToFlagProtected)
@@ -167,13 +180,62 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
                 return;
             }
 
+            (width, height, packed) = DownscaleIfNeeded(width, height, packed);
             FrameCaptured?.Invoke(this, new VideoFrameCaptured(width, height, packed, nowMs * 1000));
         }
         finally
         {
-            staging?.Dispose();
             sourceTexture?.Dispose();
         }
+    }
+
+    private void EnsureStagingTexture(Texture2DDescription sourceDescription)
+    {
+        var width = (int)sourceDescription.Width;
+        var height = (int)sourceDescription.Height;
+        if (_stagingTexture is not null && _stagingWidth == width && _stagingHeight == height) return;
+
+        _stagingTexture?.Dispose();
+        var description = sourceDescription;
+        description.Usage = ResourceUsage.Staging;
+        description.CPUAccessFlags = CpuAccessFlags.Read;
+        description.BindFlags = BindFlags.None;
+        description.MiscFlags = ResourceOptionFlags.None;
+        _stagingTexture = _device!.CreateTexture2D(description);
+        _stagingWidth = width;
+        _stagingHeight = height;
+    }
+
+    /// <summary>Reamostragem por vizinho mais próximo — barata de propósito (O(pixels de saída),
+    /// não de entrada), porque o objetivo aqui é tirar carga do encoder de vídeo a jusante, não
+    /// ganhar qualidade de imagem.</summary>
+    internal static (int Width, int Height, byte[] Bgra) DownscaleIfNeeded(int width, int height, byte[] packed)
+    {
+        var longest = Math.Max(width, height);
+        if (longest <= MaxLongestDimension) return (width, height, packed);
+
+        var scale = (double)MaxLongestDimension / longest;
+        var newWidth = Math.Max(2, (int)(width * scale) & ~1);
+        var newHeight = Math.Max(2, (int)(height * scale) & ~1);
+        var resized = new byte[newWidth * newHeight * 4];
+
+        for (var y = 0; y < newHeight; y++)
+        {
+            var srcY = Math.Min(height - 1, (int)(y / scale));
+            var srcRowStart = srcY * width * 4;
+            var dstRowStart = y * newWidth * 4;
+            for (var x = 0; x < newWidth; x++)
+            {
+                var srcIndex = srcRowStart + Math.Min(width - 1, (int)(x / scale)) * 4;
+                var dstIndex = dstRowStart + x * 4;
+                resized[dstIndex] = packed[srcIndex];
+                resized[dstIndex + 1] = packed[srcIndex + 1];
+                resized[dstIndex + 2] = packed[srcIndex + 2];
+                resized[dstIndex + 3] = packed[srcIndex + 3];
+            }
+        }
+
+        return (newWidth, newHeight, resized);
     }
 
     /// <summary>Heurística: um quadro onde todo pixel é idêntico ao primeiro por vários quadros seguidos
