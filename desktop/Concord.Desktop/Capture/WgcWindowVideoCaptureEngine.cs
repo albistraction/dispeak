@@ -81,7 +81,12 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
             throw new NotSupportedException("O Windows recusou capturar este alvo (jogo em tela cheia exclusiva ou proteção de conteúdo).", ex);
         }
 
-        var (device, winrtDevice) = Direct3D11Interop.CreateDevice();
+        // Cria o device no MESMO adaptador DXGI que desenha o monitor sendo
+        // capturado (ou o monitor onde a janela está agora) — em GPU híbrida
+        // (notebook com integrada + dedicada), usar o adaptador "padrão"
+        // errado não dá erro, entrega quadro preto sólido pro monitor errado.
+        var targetMonitor = isWindow ? NativeMethods.MonitorFromWindow(nativeHandle, NativeMethods.MONITOR_DEFAULTTONEAREST) : nativeHandle;
+        var (device, winrtDevice) = Direct3D11Interop.CreateDevice(targetMonitor);
         _device = device;
         _context = device.ImmediateContext;
 
@@ -312,10 +317,15 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
 
     private static class NativeMethods
     {
+        public const uint MONITOR_DEFAULTTONEAREST = 2;
+
         [DllImport("user32.dll")]
         public static extern bool IsWindow(IntPtr hWnd);
 
         [DllImport("user32.dll")]
         public static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
     }
 }
