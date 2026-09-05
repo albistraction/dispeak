@@ -72,7 +72,13 @@ internal static class GraphicsCaptureItemInterop
     private const string RuntimeClassName = "Windows.Graphics.Capture.GraphicsCaptureItem";
     private static readonly Guid IID_IGraphicsCaptureItem = new("79C3F95B-31F7-4EC2-A464-632EF5D30760");
 
-    public static Windows.Graphics.Capture.GraphicsCaptureItem CreateForWindow(IntPtr hwnd)
+    public static Windows.Graphics.Capture.GraphicsCaptureItem CreateForWindow(IntPtr hwnd) =>
+        CreateItem((interop, iid) => interop.CreateForWindow(hwnd, ref iid));
+
+    public static Windows.Graphics.Capture.GraphicsCaptureItem CreateForMonitor(IntPtr hMonitor) =>
+        CreateItem((interop, iid) => interop.CreateForMonitor(hMonitor, ref iid));
+
+    private static Windows.Graphics.Capture.GraphicsCaptureItem CreateItem(CreateItemFunc create)
     {
         var hstring = WindowsRuntimeInterop.CreateHString(RuntimeClassName);
         try
@@ -82,8 +88,7 @@ internal static class GraphicsCaptureItemInterop
             try
             {
                 var interop = (IGraphicsCaptureItemInterop)Marshal.GetObjectForIUnknown(factoryPtr);
-                var iid = IID_IGraphicsCaptureItem;
-                var itemPtr = interop.CreateForWindow(hwnd, ref iid);
+                var itemPtr = create(interop, IID_IGraphicsCaptureItem);
                 return WinRT.MarshalInterface<Windows.Graphics.Capture.GraphicsCaptureItem>.FromAbi(itemPtr);
             }
             finally
@@ -96,6 +101,8 @@ internal static class GraphicsCaptureItemInterop
             WindowsRuntimeInterop.DeleteHString(hstring);
         }
     }
+
+    private delegate IntPtr CreateItemFunc(IGraphicsCaptureItemInterop interop, Guid iid);
 
     [ComImport, Guid("3628E81B-3CAC-4C60-B7F4-23CE0E0C3356")]
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

@@ -55,26 +55,32 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     public static bool IsSupportedByOs() => GraphicsCaptureSession.IsSupported();
 
     [SupportedOSPlatform("windows10.0.19041.0")]
-    public Task StartAsync(long windowHandle, CancellationToken cancellationToken)
+    public Task StartAsync(long handle, CaptureTargetKind kind, CancellationToken cancellationToken)
     {
         if (_isCapturing) throw new InvalidOperationException("Esta instância já está capturando.");
         if (!IsSupportedByOs())
             throw new NotSupportedException("Windows Graphics Capture não está disponível nesta versão do Windows.");
 
-        var hwnd = new IntPtr(windowHandle);
-        if (!NativeMethods.IsWindow(hwnd))
-            throw new NotSupportedException("A janela selecionada não existe mais.");
-        if (NativeMethods.IsIconic(hwnd))
-            throw new NotSupportedException("A janela está minimizada. Restaure-a antes de capturar.");
+        var nativeHandle = new IntPtr(handle);
+        var isWindow = kind == CaptureTargetKind.Window;
+        if (isWindow)
+        {
+            if (!NativeMethods.IsWindow(nativeHandle))
+                throw new NotSupportedException("A janela selecionada não existe mais.");
+            if (NativeMethods.IsIconic(nativeHandle))
+                throw new NotSupportedException("A janela está minimizada. Restaure-a antes de capturar.");
+        }
 
         GraphicsCaptureItem item;
         try
         {
-            item = GraphicsCaptureItemInterop.CreateForWindow(hwnd);
+            item = isWindow
+                ? GraphicsCaptureItemInterop.CreateForWindow(nativeHandle)
+                : GraphicsCaptureItemInterop.CreateForMonitor(nativeHandle);
         }
         catch (COMException ex)
         {
-            throw new NotSupportedException("O Windows recusou capturar esta janela (jogo em tela cheia exclusiva ou proteção de conteúdo).", ex);
+            throw new NotSupportedException("O Windows recusou capturar este alvo (jogo em tela cheia exclusiva ou proteção de conteúdo).", ex);
         }
 
         var (device, winrtDevice) = Direct3D11Interop.CreateDevice();
@@ -92,7 +98,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         _item = item;
         _framePool = framePool;
         _session = session;
-        _hwnd = hwnd;
+        _hwnd = isWindow ? nativeHandle : IntPtr.Zero;
         _lastEmittedTimestampMs = long.MinValue;
         _consecutiveBlankFrames = 0;
 
@@ -140,7 +146,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         using var frame = sender.TryGetNextFrame();
         if (frame is null || _device is null || _context is null) return;
 
-        if (NativeMethods.IsIconic(_hwnd))
+        if (_hwnd != IntPtr.Zero && NativeMethods.IsIconic(_hwnd))
         {
             _ = StopAsync();
             StoppedUnexpectedly?.Invoke(this, WindowCaptureStopReason.WindowMinimized);

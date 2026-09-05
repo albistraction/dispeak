@@ -6,14 +6,30 @@ namespace Concord.Desktop.Tests;
 public class NativeMessageValidatorTests
 {
     [Fact]
-    public void Validate_AcceptsWellFormedCaptureStart()
+    public void Validate_AcceptsWellFormedWindowCaptureStart()
     {
-        var result = NativeMessageValidator.Validate("""{"type":"capture.start","payload":{"processId":4242,"windowHandle":123456}}""");
+        var result = NativeMessageValidator.Validate("""{"type":"capture.start","payload":{"kind":"window","processId":4242,"windowHandle":123456}}""");
         Assert.True(result.IsValid);
         Assert.Equal(NativeMessageType.CaptureStart, result.Type);
+        Assert.Equal("window", result.CaptureStart!.Kind);
         Assert.Equal(4242, result.CaptureStart!.ProcessId);
         Assert.Equal(123456, result.CaptureStart!.WindowHandle);
     }
+
+    [Fact]
+    public void Validate_AcceptsScreenCaptureStartWithoutProcessId()
+    {
+        var result = NativeMessageValidator.Validate("""{"type":"capture.start","payload":{"kind":"screen","windowHandle":987}}""");
+        Assert.True(result.IsValid);
+        Assert.Equal("screen", result.CaptureStart!.Kind);
+        Assert.Equal(0, result.CaptureStart!.ProcessId);
+        Assert.Equal(987, result.CaptureStart!.WindowHandle);
+    }
+
+    [Fact]
+    public void Validate_RejectsUnknownCaptureKind() =>
+        Assert.Equal(MessageRejectionReason.InvalidField, NativeMessageValidator.Validate(
+            """{"type":"capture.start","payload":{"kind":"desktop","windowHandle":1}}""").Rejection);
 
     [Fact]
     public void Validate_AcceptsNativeReadyWithoutPayload()
@@ -24,10 +40,12 @@ public class NativeMessageValidatorTests
     }
 
     [Theory]
-    [InlineData("""{"type":"capture.start","payload":{}}""")] // sem processId
-    [InlineData("""{"type":"capture.start","payload":{"processId":-1}}""")] // negativo
-    [InlineData("""{"type":"capture.start","payload":{"processId":"4242"}}""")] // string em vez de número
-    [InlineData("""{"type":"capture.start","payload":{"processId":4242,"windowHandle":-5}}""")]
+    [InlineData("""{"type":"capture.start","payload":{}}""")] // sem kind
+    [InlineData("""{"type":"capture.start","payload":{"kind":"window","windowHandle":1}}""")] // window sem processId
+    [InlineData("""{"type":"capture.start","payload":{"kind":"window","processId":-1,"windowHandle":1}}""")] // negativo
+    [InlineData("""{"type":"capture.start","payload":{"kind":"window","processId":"4242","windowHandle":1}}""")] // string em vez de número
+    [InlineData("""{"type":"capture.start","payload":{"kind":"window","processId":4242,"windowHandle":-5}}""")] // handle negativo
+    [InlineData("""{"type":"capture.start","payload":{"kind":"screen"}}""")] // screen sem windowHandle (aqui é o HMONITOR)
     public void Validate_RejectsInvalidCaptureStartFields(string json) =>
         Assert.Equal(MessageRejectionReason.InvalidField, NativeMessageValidator.Validate(json).Rejection);
 

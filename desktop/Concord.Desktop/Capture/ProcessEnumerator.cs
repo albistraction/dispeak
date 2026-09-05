@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -6,15 +8,47 @@ using System.Text;
 namespace Concord.Desktop.Capture;
 
 /// <summary>
-/// Lista só janelas de topo, visíveis, com título, pertencentes à mesma sessão
-/// do Windows do usuário atual — nunca processos de outra sessão (RDP/fast
-/// user switching) nem janelas invisíveis/ferramenta. É a única fonte de
-/// "processId"/"windowHandle" que o frontend recebe; <see cref="NativeCaptureCoordinator"/>
-/// não confia em nenhum PID que não tenha vindo daqui.
+/// Lista telas inteiras e janelas de topo, visíveis, pertencentes à mesma
+/// sessão do Windows do usuário atual — nunca processos de outra sessão
+/// (RDP/fast user switching) nem janelas invisíveis/ferramenta. É a única
+/// fonte de "processId"/"windowHandle" que o frontend recebe;
+/// <see cref="NativeCaptureCoordinator"/> não confia em nenhum valor que não
+/// tenha vindo daqui.
 /// </summary>
 public sealed class ProcessEnumerator
 {
+    private const int ThumbnailWidth = 240;
+    private const int ThumbnailHeight = 135;
+
+    /// <summary>Telas primeiro (como o seletor do Discord), depois janelas.</summary>
     public IReadOnlyList<CaptureTarget> ListCaptureTargets()
+    {
+        var results = new List<CaptureTarget>();
+        results.AddRange(ListScreenTargets());
+        results.AddRange(ListWindowTargets());
+        return results;
+    }
+
+    private static IReadOnlyList<CaptureTarget> ListScreenTargets()
+    {
+        var results = new List<CaptureTarget>();
+        var index = 0;
+        NativeMethods.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr monitor, IntPtr _, ref NativeMethods.Rect rect, IntPtr _) =>
+        {
+            index++;
+            var width = rect.Right - rect.Left;
+            var height = rect.Bottom - rect.Top;
+            var thumbnail = TryCaptureScreenThumbnail(rect);
+            results.Add(new CaptureTarget(
+                CaptureTargetKind.Screen, ProcessId: 0, WindowHandle: monitor.ToInt64(),
+                ProcessName: $"Tela {index}", WindowTitle: $"{width}×{height}",
+                IconPng: null, ThumbnailPng: thumbnail));
+            return true;
+        }, IntPtr.Zero);
+        return results;
+    }
+
+    private static IReadOnlyList<CaptureTarget> ListWindowTargets()
     {
         var currentSessionId = Process.GetCurrentProcess().SessionId;
         var ownProcessId = Environment.ProcessId;
@@ -50,7 +84,8 @@ public sealed class ProcessEnumerator
                 return true; // processo já saiu, ou sem acesso (elevado) — não é um alvo válido.
             }
 
-            results.Add(new CaptureTarget((int)processId, handle.ToInt64(), processName, title, icon));
+            var thumbnail = TryCaptureWindowThumbnail(handle);
+            results.Add(new CaptureTarget(CaptureTargetKind.Window, (int)processId, handle.ToInt64(), processName, title, icon, thumbnail));
             return true;
         }, IntPtr.Zero);
 
@@ -62,11 +97,11 @@ public sealed class ProcessEnumerator
         if (string.IsNullOrEmpty(exePath)) return null;
         try
         {
-            using var icon = System.Drawing.Icon.ExtractAssociatedIcon(exePath);
+            using var icon = Icon.ExtractAssociatedIcon(exePath);
             if (icon is null) return null;
             using var bitmap = icon.ToBitmap();
             using var stream = new MemoryStream();
-            bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+            bitmap.Save(stream, ImageFormat.Png);
             return stream.ToArray();
         }
         catch
@@ -75,19 +110,101 @@ public sealed class ProcessEnumerator
         }
     }
 
+    /// <summary>Miniatura via PrintWindow — funciona mesmo com a janela coberta por outra
+    /// (diferente de um simples BitBlt da tela, que só captura o que está visível de verdade).</summary>
+    private static byte[]? TryCaptureWindowThumbnail(IntPtr hwnd)
+    {
+        try
+        {
+            if (!NativeMethods.GetWindowRect(hwnd, out var rect)) return null;
+            var width = rect.Right - rect.Left;
+            var height = rect.Bottom - rect.Top;
+            if (width <= 0 || height <= 0) return null;
+
+            using var fullBitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+            using (var graphics = Graphics.FromImage(fullBitmap))
+            {
+                var hdc = graphics.GetHdc();
+                try
+                {
+                    // PW_RENDERFULLCONTENT (2): funciona também para janelas
+                    // renderizadas via GPU (DirectX/Chromium), que PrintWindow
+                    // sem essa flag devolveria em branco.
+                    if (!NativeMethods.PrintWindow(hwnd, hdc, 2)) return null;
+                }
+                finally
+                {
+                    graphics.ReleaseHdc(hdc);
+                }
+            }
+            return ResizeAndEncode(fullBitmap);
+        }
+        catch
+        {
+            return null; // miniatura é cosmética — nunca derruba a listagem.
+        }
+    }
+
+    private static byte[]? TryCaptureScreenThumbnail(NativeMethods.Rect rect)
+    {
+        try
+        {
+            var width = rect.Right - rect.Left;
+            var height = rect.Bottom - rect.Top;
+            if (width <= 0 || height <= 0) return null;
+
+            using var fullBitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+            using (var graphics = Graphics.FromImage(fullBitmap))
+            {
+                graphics.CopyFromScreen(rect.Left, rect.Top, 0, 0, new Size(width, height));
+            }
+            return ResizeAndEncode(fullBitmap);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static byte[] ResizeAndEncode(Bitmap source)
+    {
+        using var resized = new Bitmap(ThumbnailWidth, ThumbnailHeight, PixelFormat.Format32bppArgb);
+        using (var graphics = Graphics.FromImage(resized))
+        {
+            graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
+            graphics.DrawImage(source, 0, 0, ThumbnailWidth, ThumbnailHeight);
+        }
+        using var stream = new MemoryStream();
+        resized.Save(stream, ImageFormat.Jpeg);
+        return stream.ToArray();
+    }
+
     private static class NativeMethods
     {
         public const int GWL_EXSTYLE = -20;
         public const long WS_EX_TOOLWINDOW = 0x00000080;
         public const uint GW_OWNER = 4;
 
+        [StructLayout(LayoutKind.Sequential)]
+        public struct Rect { public int Left, Top, Right, Bottom; }
+
         public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+        public delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdcMonitor, ref Rect lprcMonitor, IntPtr dwData);
 
         [DllImport("user32.dll")]
         public static extern bool EnumWindows(EnumWindowsProc enumProc, IntPtr lParam);
 
         [DllImport("user32.dll")]
+        public static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);
+
+        [DllImport("user32.dll")]
         public static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetWindowRect(IntPtr hWnd, out Rect lpRect);
+
+        [DllImport("user32.dll")]
+        public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint nFlags);
 
         [DllImport("user32.dll")]
         public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);

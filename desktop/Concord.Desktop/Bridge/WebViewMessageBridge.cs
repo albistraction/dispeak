@@ -78,8 +78,10 @@ public sealed class WebViewMessageBridge : IDisposable
                 SendRaw(NativeMessageType.CaptureListProcesses, JsonSerializer.SerializeToElement(new
                 {
                     sources = targets.Select(t => new CaptureSourceDto(
+                        t.Kind == CaptureTargetKind.Screen ? "screen" : "window",
                         t.ProcessId, t.WindowHandle, t.ProcessName, t.WindowTitle,
-                        t.IconPng is null ? null : Convert.ToBase64String(t.IconPng))),
+                        t.IconPng is null ? null : Convert.ToBase64String(t.IconPng),
+                        t.ThumbnailPng is null ? null : Convert.ToBase64String(t.ThumbnailPng))),
                 }));
                 break;
 
@@ -103,9 +105,11 @@ public sealed class WebViewMessageBridge : IDisposable
         // visíveis da sessão atual agora mesmo e só aceita se o pedido bater
         // com uma entrada real dela. Isso fecha a rota de um JS comprometido
         // pedir um processo invisível, de outra sessão, ou que nunca existiu.
+        var requestedKind = request.Kind == "screen" ? CaptureTargetKind.Screen : CaptureTargetKind.Window;
         var targets = targetsHint ?? _processEnumerator.ListCaptureTargets();
         var target = targets.FirstOrDefault(t =>
-            t.ProcessId == request.ProcessId && (request.WindowHandle is null || t.WindowHandle == request.WindowHandle));
+            t.Kind == requestedKind && t.WindowHandle == request.WindowHandle &&
+            (requestedKind == CaptureTargetKind.Screen || t.ProcessId == request.ProcessId));
 
         if (target is null)
         {
