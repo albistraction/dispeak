@@ -77,6 +77,10 @@ public sealed class WebViewMessageBridge : IDisposable
 
                 case NativeMessageType.CaptureListProcesses:
                     var targets = _processEnumerator.ListCaptureTargets();
+                    // Diagnóstico vai NA MESMA mensagem que resolve a Promise do lado
+                    // web (não como um capture.error separado) — um erro separado podia
+                    // chegar e depois ser pisado pelo timeout genérico de 5s do lado
+                    // web antes de alguém ler a tela, escondendo o motivo real.
                     SendRaw(NativeMessageType.CaptureListProcesses, JsonSerializer.SerializeToElement(new
                     {
                         sources = targets.Select(t => new CaptureSourceDto(
@@ -84,6 +88,7 @@ public sealed class WebViewMessageBridge : IDisposable
                             t.ProcessId, t.WindowHandle, t.ProcessName, t.WindowTitle,
                             t.IconPng is null ? null : Convert.ToBase64String(t.IconPng),
                             t.ThumbnailPng is null ? null : Convert.ToBase64String(t.ThumbnailPng))),
+                        diagnostic = _processEnumerator.LastEnumerationDiagnostic,
                     }));
                     break;
 

@@ -8,8 +8,10 @@ export type CaptureState = { state: "Idle" | "Starting" | "Capturing" | "Stoppin
 export type CaptureErrorInfo = { code: string; message: string };
 type Capabilities = { appVersion: string; osBuild: string; processLoopbackSupported: boolean; windowCaptureSupported: boolean; devToolsEnabled: boolean };
 
+export type CaptureSourcesResult = { sources: CaptureSource[]; diagnostic: string | null };
+
 interface ConcordDesktopBridge {
-  listCaptureSources(): Promise<CaptureSource[]>;
+  listCaptureSources(): Promise<CaptureSourcesResult>;
   startGameCapture(source: CaptureSource, quality: 480 | 720 | 1080, fps: 15 | 30 | 60): Promise<void>;
   stopGameCapture(): Promise<void>;
   getVersion(): string;
@@ -32,7 +34,7 @@ function createBridge(): ConcordDesktopBridge {
   let capabilities: Capabilities | null = null;
   const stateListeners = new Set<(state: CaptureState) => void>();
   const errorListeners = new Set<(error: CaptureErrorInfo) => void>();
-  let pendingSourcesRequest: { resolve: (sources: CaptureSource[]) => void; reject: (reason: Error) => void } | null = null;
+  let pendingSourcesRequest: { resolve: (result: CaptureSourcesResult) => void; reject: (reason: Error) => void } | null = null;
   let lastServerContext = "";
 
   function post(type: string, payload: Record<string, unknown> = {}) {
@@ -56,8 +58,8 @@ function createBridge(): ConcordDesktopBridge {
 
     if (envelope.type === "native.capabilities") capabilities = envelope.payload as Capabilities;
     else if (envelope.type === "capture.listProcesses") {
-      const sources = ((envelope.payload as { sources?: CaptureSource[] })?.sources) ?? [];
-      pendingSourcesRequest?.resolve(sources);
+      const payload = envelope.payload as { sources?: CaptureSource[]; diagnostic?: string | null } | undefined;
+      pendingSourcesRequest?.resolve({ sources: payload?.sources ?? [], diagnostic: payload?.diagnostic ?? null });
       pendingSourcesRequest = null;
     }
     else if (envelope.type === "capture.state") stateListeners.forEach((listener) => listener(envelope.payload as CaptureState));
@@ -68,7 +70,7 @@ function createBridge(): ConcordDesktopBridge {
 
   return {
     listCaptureSources() {
-      return new Promise<CaptureSource[]>((resolve, reject) => {
+      return new Promise<CaptureSourcesResult>((resolve, reject) => {
         pendingSourcesRequest = { resolve, reject };
         post("capture.listProcesses");
         setTimeout(() => {
