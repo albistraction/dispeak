@@ -36,6 +36,27 @@ public struct WAVEFORMATEX
             cbSize = 0,
         };
     }
+
+    /// <summary>PCM 16 bits — o formato "qualidade de CD" que a amostra oficial
+    /// da Microsoft (ApplicationLoopback) usa para o IAudioClient de process
+    /// loopback, cujo GetMixFormat/IsFormatSupported não são implementados
+    /// (E_NOTIMPL). Junto com AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM em Initialize,
+    /// o WASAPI converte sozinho entre este formato fixo e o que o motor de
+    /// áudio realmente usa por baixo.</summary>
+    public static WAVEFORMATEX Pcm16(uint sampleRate, ushort channels)
+    {
+        var blockAlign = (ushort)(channels * 2);
+        return new WAVEFORMATEX
+        {
+            wFormatTag = WAVE_FORMAT_PCM,
+            nChannels = channels,
+            nSamplesPerSec = sampleRate,
+            wBitsPerSample = 16,
+            nBlockAlign = blockAlign,
+            nAvgBytesPerSec = sampleRate * blockAlign,
+            cbSize = 0,
+        };
+    }
 }
 
 public enum AUDIOCLIENT_ACTIVATION_TYPE
@@ -80,12 +101,39 @@ public struct PROPVARIANT_BLOB
     private readonly ulong _padding;
 }
 
+// IID CORRIGIDO: este era, por engano, o IID de IAgileObject
+// (94ea2b94-e9cc-49e0-c0ff-ee64ca8f5b90) — o IID de verdade de
+// IActivateAudioInterfaceCompletionHandler (mmdeviceapi.h) é este abaixo. O
+// GUID errado não impedia a chamada direta ao método (o vtable bate porque
+// só há um método além de IUnknown), mas o marshaling do COM entre
+// apartamentos de thread (ActivateAudioInterfaceAsync entrega o callback numa
+// thread diferente da que o registrou) usa o IID pra decidir COMO marshalar
+// a chamada — com o IID errado, o COM caía num caminho de marshaling padrão
+// que não tem proxy/stub registrado pra esta interface customizada e falhava
+// com E_NOTIMPL (0x80004001), exatamente o erro visto na captura de
+// janela/app (a captura de tela nunca usa este caminho porque não captura
+// áudio por processo, só vídeo — por isso só a de janela quebrava).
 [ComImport]
-[Guid("94ea2b94-e9cc-49e0-c0ff-ee64ca8f5b90")]
+[Guid("41d949ab-9862-444a-80f6-c261334da5eb")]
 [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 public interface IActivateAudioInterfaceCompletionHandler
 {
     void ActivateCompleted(IActivateAudioInterfaceAsyncOperation activateOperation);
+}
+
+/// <summary>
+/// Interface marcadora sem métodos (IID real, o mesmo que estava
+/// incorretamente atribuído acima) — implementá-la no handler do callback diz
+/// ao COM "este objeto é livre de apartamento, chame direto sem
+/// marshaling/proxy", que é o comportamento recomendado pela própria
+/// documentação da Microsoft para implementações de
+/// IActivateAudioInterfaceCompletionHandler.
+/// </summary>
+[ComImport]
+[Guid("94ea2b94-e9cc-49e0-c0ff-ee64ca8f5b90")]
+[InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IAgileObject
+{
 }
 
 [ComImport]
@@ -129,6 +177,13 @@ public static class WasapiNativeMethods
 {
     public const int AUDCLNT_SHAREMODE_SHARED = 0;
     public const uint AUDCLNT_STREAMFLAGS_LOOPBACK = 0x00020000;
+    // O device virtual de process loopback não implementa GetMixFormat/
+    // IsFormatSupported (E_NOTIMPL) — é preciso informar um formato fixo na
+    // mão em vez de perguntar ao device, e esta flag pede pro WASAPI
+    // converter internamente entre esse formato fixo e o que o motor de
+    // áudio realmente usa, exatamente como a amostra oficial da Microsoft
+    // (ApplicationLoopback) faz.
+    public const uint AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM = 0x80000000;
     public const uint AUDCLNT_BUFFERFLAGS_SILENT = 0x2;
     public const uint AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY = 0x1;
 

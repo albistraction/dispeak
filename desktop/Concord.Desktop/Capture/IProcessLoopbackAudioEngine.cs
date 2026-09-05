@@ -17,6 +17,11 @@ public interface IProcessLoopbackAudioEngine : IAsyncDisposable
     /// <summary>Amostras PCM float32 48kHz estéreo prontas para o ring buffer compartilhado.</summary>
     event EventHandler<ReadOnlyMemory<float>>? SamplesCaptured;
 
+    /// <summary>DIAGNÓSTICO TEMPORÁRIO: mensagens de progresso/erro detalhado
+    /// de <see cref="StartAsync"/>, roteadas pelo mesmo canal capture.error
+    /// já usado para o vídeo — ver <see cref="IWindowVideoCaptureEngine.Diagnostic"/>.</summary>
+    event EventHandler<string>? Diagnostic;
+
     bool IsCapturing { get; }
 
     Task StartAsync(int processId, CancellationToken cancellationToken);
