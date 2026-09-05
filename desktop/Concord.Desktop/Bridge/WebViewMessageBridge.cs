@@ -62,40 +62,53 @@ public sealed class WebViewMessageBridge : IDisposable
         if (!result.IsValid) return;
         if (!_rateLimiter.TryConsume(result.Type)) return;
 
-        switch (result.Type)
+        try
         {
-            case NativeMessageType.NativeReady:
-                Send(NativeMessageType.NativeCapabilities, new NativeCapabilitiesDto(
-                    _appVersion,
-                    Environment.OSVersion.VersionString,
-                    ProcessLoopbackSupported: WasapiProcessLoopbackEngine.IsSupportedByOs(),
-                    WindowCaptureSupported: WgcWindowVideoCaptureEngine.IsSupportedByOs(),
-                    DevToolsEnabled: Configuration.DesktopEnvironment.DevToolsEnabled));
-                break;
+            switch (result.Type)
+            {
+                case NativeMessageType.NativeReady:
+                    Send(NativeMessageType.NativeCapabilities, new NativeCapabilitiesDto(
+                        _appVersion,
+                        Environment.OSVersion.VersionString,
+                        ProcessLoopbackSupported: WasapiProcessLoopbackEngine.IsSupportedByOs(),
+                        WindowCaptureSupported: WgcWindowVideoCaptureEngine.IsSupportedByOs(),
+                        DevToolsEnabled: Configuration.DesktopEnvironment.DevToolsEnabled));
+                    break;
 
-            case NativeMessageType.CaptureListProcesses:
-                var targets = _processEnumerator.ListCaptureTargets();
-                SendRaw(NativeMessageType.CaptureListProcesses, JsonSerializer.SerializeToElement(new
-                {
-                    sources = targets.Select(t => new CaptureSourceDto(
-                        t.Kind == CaptureTargetKind.Screen ? "screen" : "window",
-                        t.ProcessId, t.WindowHandle, t.ProcessName, t.WindowTitle,
-                        t.IconPng is null ? null : Convert.ToBase64String(t.IconPng),
-                        t.ThumbnailPng is null ? null : Convert.ToBase64String(t.ThumbnailPng))),
-                }));
-                break;
+                case NativeMessageType.CaptureListProcesses:
+                    var targets = _processEnumerator.ListCaptureTargets();
+                    SendRaw(NativeMessageType.CaptureListProcesses, JsonSerializer.SerializeToElement(new
+                    {
+                        sources = targets.Select(t => new CaptureSourceDto(
+                            t.Kind == CaptureTargetKind.Screen ? "screen" : "window",
+                            t.ProcessId, t.WindowHandle, t.ProcessName, t.WindowTitle,
+                            t.IconPng is null ? null : Convert.ToBase64String(t.IconPng),
+                            t.ThumbnailPng is null ? null : Convert.ToBase64String(t.ThumbnailPng))),
+                    }));
+                    break;
 
-            case NativeMessageType.CaptureStart:
-                _ = HandleCaptureStartAsync(result.CaptureStart!, targetsHint: null);
-                break;
+                case NativeMessageType.CaptureStart:
+                    _ = HandleCaptureStartAsync(result.CaptureStart!, targetsHint: null);
+                    break;
 
-            case NativeMessageType.CaptureStop:
-                _ = _coordinator.StopAsync();
-                break;
+                case NativeMessageType.CaptureStop:
+                    _ = _coordinator.StopAsync();
+                    break;
 
-            case NativeMessageType.ShellServerContext:
-                ServerContextChanged?.Invoke(this, result.ShellServerContext!);
-                break;
+                case NativeMessageType.ShellServerContext:
+                    ServerContextChanged?.Invoke(this, result.ShellServerContext!);
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            // Uma exceção não tratada aqui saindo do event handler do
+            // WebView2 (chamado pelo próprio COM da WebView2, fora da nossa
+            // pilha) simplesmente some — a Promise do lado web nunca resolve
+            // nem rejeita até estourar o timeout genérico de 5s, sem pista
+            // nenhuma do que realmente aconteceu. Sempre devolve o motivo
+            // real pro lado web em vez de deixar isso acontecer.
+            Send(NativeMessageType.CaptureError, new CaptureErrorDto("native-error", $"{result.Type}: {ex.GetType().Name} — {ex.Message}"));
         }
     }
 
