@@ -21,12 +21,24 @@ internal static class Direct3D11Interop
     [DllImport("d3d11.dll")]
     private static extern int CreateDirect3D11DeviceFromDXGIDevice(IntPtr dxgiDevice, out IntPtr graphicsDevice);
 
-    public static (ID3D11Device Device, IDirect3DDevice WinRtDevice) CreateDevice()
+    /// <summary>
+    /// Cria o device de D3D11 usado pra captura. Quando <paramref name="targetMonitor"/>
+    /// é informado, procura e usa o adaptador DXGI que realmente é dono desse
+    /// monitor — em vez do adaptador "padrão" escolhido por
+    /// <c>D3D11CreateDevice(adapter: null, ...)</c>. Em notebooks com GPU
+    /// híbrida (integrada + dedicada), o padrão às vezes não é o adaptador que
+    /// desenha o monitor sendo capturado; o resultado não é um erro, é um
+    /// quadro preto sólido — a textura vem de um device que não enxerga
+    /// aquela saída de vídeo.
+    /// </summary>
+    public static (ID3D11Device Device, IDirect3DDevice WinRtDevice) CreateDevice(IntPtr? targetMonitor = null)
     {
+        var adapter = targetMonitor is { } monitor ? FindAdapterForMonitor(monitor) : null;
         var featureLevels = new[] { FeatureLevel.Level_11_1, FeatureLevel.Level_11_0 };
         D3D11.D3D11CreateDevice(
-            adapter: null, DriverType.Hardware, DeviceCreationFlags.BgraSupport,
+            adapter, adapter is null ? DriverType.Hardware : DriverType.Unknown, DeviceCreationFlags.BgraSupport,
             featureLevels, out ID3D11Device? device);
+        adapter?.Dispose();
 
         using var dxgiDevice = device!.QueryInterface<IDXGIDevice>();
         var hr = CreateDirect3D11DeviceFromDXGIDevice(dxgiDevice.NativePointer, out var winrtDevicePtr);
@@ -34,6 +46,30 @@ internal static class Direct3D11Interop
         var winrtDevice = WinRT.MarshalInterface<IDirect3DDevice>.FromAbi(winrtDevicePtr);
         Marshal.Release(winrtDevicePtr);
         return (device!, winrtDevice);
+    }
+
+    private static IDXGIAdapter1? FindAdapterForMonitor(IntPtr hMonitor)
+    {
+        try
+        {
+            using var factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
+            for (var adapterIndex = 0u; factory.EnumAdapters1(adapterIndex, out var adapter).Success; adapterIndex++)
+            {
+                for (var outputIndex = 0u; adapter.EnumOutputs(outputIndex, out var output).Success; outputIndex++)
+                {
+                    using (output)
+                    {
+                        if (output.Description.Monitor == hMonitor) return adapter;
+                    }
+                }
+                adapter.Dispose();
+            }
+        }
+        catch
+        {
+            return null; // sem adaptador certo, cai pro comportamento antigo (adapter: null) em vez de falhar a captura inteira.
+        }
+        return null;
     }
 
     /// <summary>Puxa o ID3D11Texture2D nativo de dentro de um IDirect3DSurface recebido no frame capturado.</summary>
