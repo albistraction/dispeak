@@ -1,0 +1,139 @@
+using Concord.Desktop.Capture;
+using Concord.Desktop.Tests.Fakes;
+using Xunit;
+
+namespace Concord.Desktop.Tests;
+
+public class NativeCaptureCoordinatorTests
+{
+    private const int SessionId = 1;
+
+    private static CaptureTarget MakeTarget(int pid = 1234, long handle = 5678) =>
+        new(pid, handle, "jogo.exe", "Meu Jogo", null);
+
+    [Fact]
+    public async Task StartAsync_HappyPath_UsesOnlyTheRequestedProcessId()
+    {
+        var audio = new FakeProcessLoopbackAudioEngine();
+        var video = new FakeWindowVideoCaptureEngine();
+        var coordinator = new NativeCaptureCoordinator(() => audio, () => video, SessionId);
+
+        var result = await coordinator.StartAsync(MakeTarget(pid: 4242), SessionId, CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.True(coordinator.IsCapturing);
+        Assert.Equal(4242, audio.StartedForProcessId);
+    }
+
+    [Fact]
+    public async Task StartAsync_NeverTargetsAnotherProcessLikeDiscord()
+    {
+        var audio = new FakeProcessLoopbackAudioEngine();
+        var video = new FakeWindowVideoCaptureEngine();
+        var coordinator = new NativeCaptureCoordinator(() => audio, () => video, SessionId);
+        const int discordPid = 9999;
+        const int gamePid = 1111;
+
+        await coordinator.StartAsync(MakeTarget(pid: gamePid), SessionId, CancellationToken.None);
+
+        Assert.Equal(gamePid, audio.StartedForProcessId);
+        Assert.NotEqual(discordPid, audio.StartedForProcessId);
+    }
+
+    [Fact]
+    public void LoopbackActivationParams_OnlyEverBuildsProcessTreeMode_NeverGlobal()
+    {
+        var parameters = LoopbackActivationParams.ForProcessTree(4242);
+        Assert.Equal(ProcessLoopbackMode.IncludeTargetProcessTree, parameters.Mode);
+        Assert.Equal(4242, parameters.TargetProcessId);
+        // Não existe, de propósito, nenhuma forma de pedir loopback global do
+        // dispositivo — só o construtor acima, que sempre exige um PID > 0.
+        Assert.Throws<ArgumentOutOfRangeException>(() => LoopbackActivationParams.ForProcessTree(0));
+    }
+
+    [Fact]
+    public async Task StartAsync_WhileAlreadyCapturing_FailsWithoutStartingASecondSession()
+    {
+        var audio = new FakeProcessLoopbackAudioEngine();
+        var video = new FakeWindowVideoCaptureEngine();
+        var coordinator = new NativeCaptureCoordinator(() => audio, () => video, SessionId);
+        await coordinator.StartAsync(MakeTarget(pid: 111), SessionId, CancellationToken.None);
+
+        var second = await coordinator.StartAsync(MakeTarget(pid: 222), SessionId, CancellationToken.None);
+
+        Assert.False(second.Success);
+        Assert.Equal("already-capturing", second.ErrorCode);
+        Assert.Equal(111, audio.StartedForProcessId);
+    }
+
+    [Fact]
+    public async Task StartAsync_FromAnotherWindowsSession_IsRejected()
+    {
+        var audio = new FakeProcessLoopbackAudioEngine();
+        var video = new FakeWindowVideoCaptureEngine();
+        var coordinator = new NativeCaptureCoordinator(() => audio, () => video, SessionId);
+
+        var result = await coordinator.StartAsync(MakeTarget(), requesterSessionId: SessionId + 1, CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal("session-mismatch", result.ErrorCode);
+        Assert.Null(audio.StartedForProcessId);
+    }
+
+    [Fact]
+    public async Task StopAsync_WithStaleGeneration_DoesNotTearDownANewerCapture()
+    {
+        var audio1 = new FakeProcessLoopbackAudioEngine();
+        var video1 = new FakeWindowVideoCaptureEngine();
+        var firstAudio = audio1;
+        var callCount = 0;
+        var engines = new IProcessLoopbackAudioEngine[] { audio1, new FakeProcessLoopbackAudioEngine() };
+        var videoEngines = new IWindowVideoCaptureEngine[] { video1, new FakeWindowVideoCaptureEngine() };
+        var coordinator = new NativeCaptureCoordinator(() => engines[callCount], () => videoEngines[callCount++], SessionId);
+
+        await coordinator.StartAsync(MakeTarget(pid: 111), SessionId, CancellationToken.None);
+        var staleGeneration = coordinator.CurrentGeneration;
+
+        await coordinator.StopAsync(); // encerra a primeira captura de verdade
+        await coordinator.StartAsync(MakeTarget(pid: 222), SessionId, CancellationToken.None); // uma nova sobe
+        var currentGeneration = coordinator.CurrentGeneration;
+
+        // Uma parada atrasada referente à primeira geração chega só agora.
+        await coordinator.StopAsync(staleGeneration);
+
+        Assert.True(coordinator.IsCapturing);
+        Assert.Equal(currentGeneration, coordinator.CurrentGeneration);
+    }
+
+    [Fact]
+    public async Task StartAsync_WhenVideoIsUnsupported_StopsAudioAndReportsError()
+    {
+        var audio = new FakeProcessLoopbackAudioEngine();
+        var video = new FakeWindowVideoCaptureEngine { StartThrowsUnsupported = true };
+        var coordinator = new NativeCaptureCoordinator(() => audio, () => video, SessionId);
+        (string Code, string Message)? capturedError = null;
+        coordinator.CaptureError += (_, error) => capturedError = error;
+
+        var result = await coordinator.StartAsync(MakeTarget(), SessionId, CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal("unsupported", result.ErrorCode);
+        Assert.True(audio.Disposed);
+        Assert.NotNull(capturedError);
+        Assert.False(coordinator.IsCapturing);
+    }
+
+    [Fact]
+    public async Task ProcessExited_AutomaticallyStopsTheCapture()
+    {
+        var audio = new FakeProcessLoopbackAudioEngine();
+        var video = new FakeWindowVideoCaptureEngine();
+        var coordinator = new NativeCaptureCoordinator(() => audio, () => video, SessionId);
+        await coordinator.StartAsync(MakeTarget(), SessionId, CancellationToken.None);
+
+        audio.SimulateProcessExit();
+        await Task.Delay(50); // handler é fire-and-forget (void EventHandler -> Task)
+
+        Assert.False(coordinator.IsCapturing);
+    }
+}

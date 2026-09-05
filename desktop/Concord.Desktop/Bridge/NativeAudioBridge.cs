@@ -1,0 +1,107 @@
+using System.Runtime.InteropServices;
+using Microsoft.Web.WebView2.Core;
+
+namespace Concord.Desktop.Bridge;
+
+/// <summary>
+/// Transporte de áudio nativo → JS sem base64 nem arrays JSON grandes: um
+/// <see cref="CoreWebView2SharedBuffer"/> com um ring buffer de produtor único
+/// (este processo) / consumidor único (o script principal do frontend, que
+/// repassa pedaços pequenos para um AudioWorklet — ver
+/// <c>app/desktop-audio-ring.ts</c>). Protocolo publish-then-count: os dados de
+/// um lote são escritos antes do contador de quadros ser avançado
+/// (<see cref="Volatile.Write"/>), então o lado JS nunca lê um quadro
+/// parcialmente escrito, mesmo sem lock — é seguro porque há exatamente um
+/// escritor (esta classe) e a leitura no JS só avança para trás do contador
+/// publicado.
+/// </summary>
+public sealed class NativeAudioBridge : IDisposable
+{
+    public const int SampleRate = 48_000;
+    public const int Channels = 2;
+    public const int HeaderBytes = 16; // [0..4) writeFrameCounter, [4..8) sampleRate, [8..12) channels, [12..16) overrunCount
+    private const int CapacityFrames = SampleRate; // 1s de fôlego — generoso para variação de agendamento sem estourar
+
+    private readonly CoreWebView2 _core;
+    private CoreWebView2SharedBuffer? _sharedBuffer;
+    private IntPtr _bufferPointer;
+    private uint _writeFrameCounter;
+    private uint _overrunCount;
+
+    public NativeAudioBridge(CoreWebView2 core) => _core = core;
+
+    public void EnsureReady()
+    {
+        if (_sharedBuffer is not null) return;
+
+        var totalBytes = (ulong)(HeaderBytes + CapacityFrames * Channels * sizeof(float));
+        _sharedBuffer = _core.Environment.CreateSharedBuffer(totalBytes);
+        _bufferPointer = _sharedBuffer.Buffer;
+
+        WriteHeaderInt32(0, 0); // writeFrameCounter
+        WriteHeaderInt32(4, SampleRate);
+        WriteHeaderInt32(8, Channels);
+        WriteHeaderInt32(12, 0); // overrunCount
+
+        var additionalData = $$"""{"capacityFrames":{{CapacityFrames}},"sampleRate":{{SampleRate}},"channels":{{Channels}},"headerBytes":{{HeaderBytes}}}""";
+        _core.PostSharedBufferToScript(_sharedBuffer, CoreWebView2SharedBufferAccess.ReadOnly, additionalData);
+    }
+
+    /// <summary>Recebe PCM float32 estéreo já em 48kHz (ver <c>AudioFormatConverter</c>) e publica no ring.</summary>
+    public void PublishSamples(ReadOnlySpan<float> interleavedStereo)
+    {
+        if (_sharedBuffer is null) return;
+        var frameCount = interleavedStereo.Length / Channels;
+        if (frameCount == 0) return;
+
+        if (frameCount > CapacityFrames)
+        {
+            // lote absurdamente maior que o ring inteiro — não deveria acontecer
+            // com os tamanhos de pacote do WASAPI, mas descarta o excedente em
+            // vez de escrever fora dos limites.
+            interleavedStereo = interleavedStereo[^(CapacityFrames * Channels)..];
+            frameCount = CapacityFrames;
+            RegisterOverrun();
+        }
+
+        var startFrame = (int)(_writeFrameCounter % CapacityFrames);
+        var framesUntilWrap = CapacityFrames - startFrame;
+        var dataOffset = HeaderBytes;
+
+        if (frameCount <= framesUntilWrap)
+        {
+            CopyFloats(interleavedStereo, dataOffset + startFrame * Channels * sizeof(float));
+        }
+        else
+        {
+            var firstPart = framesUntilWrap * Channels;
+            CopyFloats(interleavedStereo[..firstPart], dataOffset + startFrame * Channels * sizeof(float));
+            CopyFloats(interleavedStereo[firstPart..], dataOffset);
+        }
+
+        _writeFrameCounter += (uint)frameCount;
+        Volatile.Write(ref _writeFrameCounter, _writeFrameCounter);
+        WriteHeaderInt32(0, unchecked((int)_writeFrameCounter));
+    }
+
+    private void RegisterOverrun()
+    {
+        _overrunCount++;
+        WriteHeaderInt32(12, unchecked((int)_overrunCount));
+    }
+
+    private unsafe void CopyFloats(ReadOnlySpan<float> source, int byteOffset)
+    {
+        var destination = new Span<float>((void*)(_bufferPointer + byteOffset), source.Length);
+        source.CopyTo(destination);
+    }
+
+    private unsafe void WriteHeaderInt32(int byteOffset, int value) =>
+        *(int*)(_bufferPointer + byteOffset) = value;
+
+    public void Dispose()
+    {
+        _sharedBuffer = null;
+        _bufferPointer = IntPtr.Zero;
+    }
+}

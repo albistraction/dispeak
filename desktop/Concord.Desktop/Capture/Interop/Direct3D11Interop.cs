@@ -1,0 +1,127 @@
+using System.Runtime.InteropServices;
+using Vortice.Direct3D;
+using Vortice.Direct3D11;
+using Vortice.DXGI;
+using Windows.Graphics.DirectX.Direct3D11;
+
+namespace Concord.Desktop.Capture.Interop;
+
+/// <summary>
+/// A única ponte entre o D3D11 "de verdade" (via Vortice, para não reescrever
+/// o vtable COM de ID3D11Device/ID3D11DeviceContext à mão) e os tipos WinRT
+/// que o Windows.Graphics.Capture exige (IDirect3DDevice/IDirect3DSurface).
+/// Essas duas funções (CreateDirect3D11DeviceFromDXGIDevice e
+/// IDirect3DDxgiInterfaceAccess) não têm binding gerenciado oficial — são
+/// P/Invoke cru, exatamente como nas amostras oficiais da Microsoft.
+/// </summary>
+internal static class Direct3D11Interop
+{
+    private static readonly Guid IID_ID3D11Texture2D = new("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
+
+    [DllImport("d3d11.dll")]
+    private static extern int CreateDirect3D11DeviceFromDXGIDevice(IntPtr dxgiDevice, out IntPtr graphicsDevice);
+
+    public static (ID3D11Device Device, IDirect3DDevice WinRtDevice) CreateDevice()
+    {
+        var featureLevels = new[] { FeatureLevel.Level_11_1, FeatureLevel.Level_11_0 };
+        D3D11.D3D11CreateDevice(
+            adapter: null, DriverType.Hardware, DeviceCreationFlags.BgraSupport,
+            featureLevels, out ID3D11Device? device);
+
+        using var dxgiDevice = device!.QueryInterface<IDXGIDevice>();
+        var hr = CreateDirect3D11DeviceFromDXGIDevice(dxgiDevice.NativePointer, out var winrtDevicePtr);
+        Marshal.ThrowExceptionForHR(hr);
+        var winrtDevice = WinRT.MarshalInterface<IDirect3DDevice>.FromAbi(winrtDevicePtr);
+        Marshal.Release(winrtDevicePtr);
+        return (device!, winrtDevice);
+    }
+
+    /// <summary>Puxa o ID3D11Texture2D nativo de dentro de um IDirect3DSurface recebido no frame capturado.</summary>
+    public static ID3D11Texture2D GetTextureFromSurface(IDirect3DSurface surface)
+    {
+        var surfaceUnknown = Marshal.GetIUnknownForObject(surface);
+        try
+        {
+            var access = (IDirect3DDxgiInterfaceAccess)Marshal.GetObjectForIUnknown(surfaceUnknown);
+            access.GetInterface(IID_ID3D11Texture2D, out var texturePtr);
+            return new ID3D11Texture2D(texturePtr);
+        }
+        finally
+        {
+            Marshal.Release(surfaceUnknown);
+        }
+    }
+
+    [ComImport, Guid("A9B3D012-3DF2-4EE3-B8D1-8695F457D3C1")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IDirect3DDxgiInterfaceAccess
+    {
+        void GetInterface([In] Guid iid, out IntPtr @interface);
+    }
+}
+
+/// <summary>
+/// Cria um GraphicsCaptureItem a partir de um HWND — não existe API gerenciada
+/// direta para isso. Usa <c>RoGetActivationFactory</c> (API nativa estável do
+/// WinRT, em vez de depender de detalhes internos do CsWinRT que mudam entre
+/// versões) para obter a fábrica de ativação da classe de runtime e consultá-la
+/// pela interface de interop.
+/// </summary>
+internal static class GraphicsCaptureItemInterop
+{
+    private const string RuntimeClassName = "Windows.Graphics.Capture.GraphicsCaptureItem";
+    private static readonly Guid IID_IGraphicsCaptureItem = new("79C3F95B-31F7-4EC2-A464-632EF5D30760");
+
+    public static Windows.Graphics.Capture.GraphicsCaptureItem CreateForWindow(IntPtr hwnd)
+    {
+        var hstring = WindowsRuntimeInterop.CreateHString(RuntimeClassName);
+        try
+        {
+            var factoryIid = typeof(IGraphicsCaptureItemInterop).GUID;
+            WindowsRuntimeInterop.RoGetActivationFactory(hstring, ref factoryIid, out var factoryPtr);
+            try
+            {
+                var interop = (IGraphicsCaptureItemInterop)Marshal.GetObjectForIUnknown(factoryPtr);
+                var iid = IID_IGraphicsCaptureItem;
+                var itemPtr = interop.CreateForWindow(hwnd, ref iid);
+                return WinRT.MarshalInterface<Windows.Graphics.Capture.GraphicsCaptureItem>.FromAbi(itemPtr);
+            }
+            finally
+            {
+                Marshal.Release(factoryPtr);
+            }
+        }
+        finally
+        {
+            WindowsRuntimeInterop.DeleteHString(hstring);
+        }
+    }
+
+    [ComImport, Guid("3628E81B-3CAC-4C60-B7F4-23CE0E0C3356")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IGraphicsCaptureItemInterop
+    {
+        IntPtr CreateForWindow(IntPtr window, ref Guid iid);
+        IntPtr CreateForMonitor(IntPtr monitor, ref Guid iid);
+    }
+}
+
+internal static class WindowsRuntimeInterop
+{
+    [DllImport("combase.dll", PreserveSig = false)]
+    public static extern void RoGetActivationFactory(IntPtr activatableClassId, ref Guid iid, out IntPtr factory);
+
+    [DllImport("combase.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+    private static extern void WindowsCreateString(string sourceString, int length, out IntPtr hstring);
+
+    [DllImport("combase.dll")]
+    private static extern int WindowsDeleteString(IntPtr hstring);
+
+    public static IntPtr CreateHString(string value)
+    {
+        WindowsCreateString(value, value.Length, out var hstring);
+        return hstring;
+    }
+
+    public static void DeleteHString(IntPtr hstring) => WindowsDeleteString(hstring);
+}

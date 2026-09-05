@@ -1,0 +1,208 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using Concord.Desktop.Capture.Interop;
+using Vortice.Direct3D11;
+using Vortice.DXGI;
+using Windows.Graphics.Capture;
+using Windows.Graphics.DirectX;
+
+namespace Concord.Desktop.Capture;
+
+/// <summary>
+/// Captura só a janela escolhida via Windows Graphics Capture — nunca a área
+/// de trabalho inteira. Lança <see cref="NotSupportedException"/> antes de
+/// começar quando a API não está disponível, a janela já não existe ou está
+/// minimizada; durante a captura, encerra sozinha (e avisa via
+/// <see cref="StoppedUnexpectedly"/>) se a janela fechar, minimizar, ou parecer
+/// protegida (jogos com DRM/anti-cheat que pedem exclusão de captura ao
+/// Windows fazem a sessão continuar "funcionando" mas só entregando quadros
+/// pretos/em branco — não há evento de erro para isso, então detectamos pelo
+/// conteúdo do quadro).
+/// </summary>
+public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
+{
+    private const int TargetFrameIntervalMs = 33; // ~30fps
+    private const int BlankFrameThresholdToFlagProtected = 15; // ~0.5s a 30fps
+
+    public event EventHandler<VideoFrameCaptured>? FrameCaptured;
+    public event EventHandler<WindowCaptureStopReason>? StoppedUnexpectedly;
+
+    private GraphicsCaptureItem? _item;
+    private Direct3D11CaptureFramePool? _framePool;
+    private GraphicsCaptureSession? _session;
+    private ID3D11Device? _device;
+    private ID3D11DeviceContext? _context;
+    private long _lastEmittedTimestampMs = long.MinValue;
+    private int _consecutiveBlankFrames;
+    private volatile bool _isCapturing;
+    private IntPtr _hwnd;
+
+    public bool IsCapturing => _isCapturing;
+
+    public static bool IsSupportedByOs() => GraphicsCaptureSession.IsSupported();
+
+    [SupportedOSPlatform("windows10.0.19041.0")]
+    public Task StartAsync(long windowHandle, CancellationToken cancellationToken)
+    {
+        if (_isCapturing) throw new InvalidOperationException("Esta instância já está capturando.");
+        if (!IsSupportedByOs())
+            throw new NotSupportedException("Windows Graphics Capture não está disponível nesta versão do Windows.");
+
+        var hwnd = new IntPtr(windowHandle);
+        if (!NativeMethods.IsWindow(hwnd))
+            throw new NotSupportedException("A janela selecionada não existe mais.");
+        if (NativeMethods.IsIconic(hwnd))
+            throw new NotSupportedException("A janela está minimizada. Restaure-a antes de capturar.");
+
+        GraphicsCaptureItem item;
+        try
+        {
+            item = GraphicsCaptureItemInterop.CreateForWindow(hwnd);
+        }
+        catch (COMException ex)
+        {
+            throw new NotSupportedException("O Windows recusou capturar esta janela (jogo em tela cheia exclusiva ou proteção de conteúdo).", ex);
+        }
+
+        var (device, winrtDevice) = Direct3D11Interop.CreateDevice();
+        _device = device;
+        _context = device.ImmediateContext;
+
+        var framePool = Direct3D11CaptureFramePool.Create(
+            winrtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, numberOfBuffers: 2, item.Size);
+        var session = framePool.CreateCaptureSession(item);
+        TrySetCursorAndBorderHints(session);
+
+        item.Closed += OnItemClosed;
+        framePool.FrameArrived += OnFrameArrived;
+
+        _item = item;
+        _framePool = framePool;
+        _session = session;
+        _hwnd = hwnd;
+        _lastEmittedTimestampMs = long.MinValue;
+        _consecutiveBlankFrames = 0;
+
+        session.StartCapture();
+        _isCapturing = true;
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync()
+    {
+        if (!_isCapturing) return Task.CompletedTask;
+        _isCapturing = false;
+
+        if (_item is not null) _item.Closed -= OnItemClosed;
+        if (_framePool is not null) _framePool.FrameArrived -= OnFrameArrived;
+
+        try { _session?.Dispose(); } catch (ObjectDisposedException) { }
+        try { _framePool?.Dispose(); } catch (ObjectDisposedException) { }
+        _context?.Dispose();
+        _device?.Dispose();
+
+        _session = null;
+        _framePool = null;
+        _item = null;
+        _context = null;
+        _device = null;
+        _hwnd = IntPtr.Zero;
+        return Task.CompletedTask;
+    }
+
+    public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
+
+    private void OnItemClosed(GraphicsCaptureItem sender, object args)
+    {
+        _ = StopAsync();
+        StoppedUnexpectedly?.Invoke(this, WindowCaptureStopReason.WindowClosed);
+    }
+
+    private void OnFrameArrived(Direct3D11CaptureFramePool sender, object args)
+    {
+        using var frame = sender.TryGetNextFrame();
+        if (frame is null || _device is null || _context is null) return;
+
+        if (NativeMethods.IsIconic(_hwnd))
+        {
+            _ = StopAsync();
+            StoppedUnexpectedly?.Invoke(this, WindowCaptureStopReason.WindowMinimized);
+            return;
+        }
+
+        var nowMs = frame.SystemRelativeTime.Ticks / TimeSpan.TicksPerMillisecond;
+        if (_lastEmittedTimestampMs != long.MinValue && nowMs - _lastEmittedTimestampMs < TargetFrameIntervalMs) return;
+        _lastEmittedTimestampMs = nowMs;
+
+        ID3D11Texture2D? sourceTexture = null;
+        ID3D11Texture2D? staging = null;
+        try
+        {
+            sourceTexture = Direct3D11Interop.GetTextureFromSurface(frame.Surface);
+            var description = sourceTexture.Description;
+            description.Usage = ResourceUsage.Staging;
+            description.CPUAccessFlags = CpuAccessFlags.Read;
+            description.BindFlags = BindFlags.None;
+            description.MiscFlags = ResourceOptionFlags.None;
+            staging = _device.CreateTexture2D(description);
+            _context.CopyResource(staging, sourceTexture);
+
+            var mapped = _context.Map(staging, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
+            var width = (int)description.Width;
+            var height = (int)description.Height;
+            var packed = new byte[width * height * 4];
+            unsafe
+            {
+                var srcPtr = (byte*)mapped.DataPointer;
+                for (var row = 0; row < height; row++)
+                    Marshal.Copy((IntPtr)(srcPtr + row * mapped.RowPitch), packed, row * width * 4, width * 4);
+            }
+            _context.Unmap(staging, 0);
+
+            if (IsLikelyBlankFrame(packed)) { _consecutiveBlankFrames++; } else { _consecutiveBlankFrames = 0; }
+            if (_consecutiveBlankFrames == BlankFrameThresholdToFlagProtected)
+            {
+                _ = StopAsync();
+                StoppedUnexpectedly?.Invoke(this, WindowCaptureStopReason.ProtectedContent);
+                return;
+            }
+
+            FrameCaptured?.Invoke(this, new VideoFrameCaptured(width, height, packed, nowMs * 1000));
+        }
+        finally
+        {
+            staging?.Dispose();
+            sourceTexture?.Dispose();
+        }
+    }
+
+    /// <summary>Heurística: um quadro onde todo pixel é idêntico ao primeiro por vários quadros seguidos
+    /// normalmente significa que o Windows está entregando preto/branco de propósito (conteúdo protegido),
+    /// não que o jogo realmente está exibindo uma cor sólida por meio segundo inteiro.</summary>
+    internal static bool IsLikelyBlankFrame(ReadOnlySpan<byte> bgra)
+    {
+        if (bgra.Length < 4) return true;
+        byte b = bgra[0], g = bgra[1], r = bgra[2];
+        for (var i = 4; i < bgra.Length; i += 4)
+            if (bgra[i] != b || bgra[i + 1] != g || bgra[i + 2] != r) return false;
+        return true;
+    }
+
+    private static void TrySetCursorAndBorderHints(GraphicsCaptureSession session)
+    {
+        // IsCursorCaptureEnabled existe desde o contrato original (build
+        // 19041). IsBorderRequired só existe em contratos bem mais novos
+        // (Windows 11 22H2+) e travaria a compilação contra o SDK mínimo
+        // deste projeto se referenciado direto — de propósito, não usado aqui.
+        try { session.IsCursorCaptureEnabled = false; } catch (NotImplementedException) { }
+    }
+
+    private static class NativeMethods
+    {
+        [DllImport("user32.dll")]
+        public static extern bool IsWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsIconic(IntPtr hWnd);
+    }
+}

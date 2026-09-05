@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faBell, faCamera, faCheck, faChevronRight, faComment, faCopy, faDisplay, faEllipsisVertical, faFilm, faGear, faHeadphones, faMagnifyingGlass, faMicrophone, faMicrophoneSlash, faMoon, faPaperPlane, faPen, faPhone, faPhoneSlash, faPlus, faSun, faTrashCan, faUserPlus, faUsers, faVideo, faVolumeHigh, faVolumeXmark, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { API_URL, api } from "./api-client";
+import { ensureConcordDesktopBridge } from "./concord-desktop";
 import { displayedMediaUrl as resolveDisplayedMediaUrl } from "./media-url";
 import { dismissOnBackdrop } from "./overlay-utils";
 import RoomClient, { RoomClientHandle } from "./room-client";
@@ -342,6 +343,13 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const channel = server?.channels.find((item) => item.id === channelId) ?? server?.channels[0] ?? null;
   const direct = directConversations.find((item) => item.id === directId) ?? null;
   const directChannel: Channel | null = direct ? { id: direct.id, serverId: "direct", name: direct.otherDisplayName, kind: "text", createdBy: user.id, createdAt: direct.createdAt } : null;
+  useEffect(() => {
+    const bridge = ensureConcordDesktopBridge();
+    if (!bridge) return;
+    if (server) bridge.reportServerContext(server.name, server.iconUrl ? profileMediaUrl(server.iconUrl) : null);
+    else if (direct) bridge.reportServerContext(direct.otherDisplayName, direct.otherAvatarUrl ? profileMediaUrl(direct.otherAvatarUrl) : null);
+    else bridge.reportServerContext("Concord", null);
+  }, [server, direct]);
   const grouped = useMemo(() => ({ text: server?.channels.filter((item) => item.kind === "text") ?? [], voice: server?.channels.filter((item) => item.kind === "voice") ?? [] }), [server]);
   const canManageServer = Boolean(server && (server.ownerId === user.id || user.role === "admin"));
   const friendsFilterNormalized = friendsFilter.trim().toLocaleLowerCase("pt-BR");

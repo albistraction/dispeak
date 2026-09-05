@@ -1,0 +1,180 @@
+namespace Concord.Desktop.Capture;
+
+public sealed class CaptureStartResult
+{
+    public bool Success { get; init; }
+    public string? ErrorCode { get; init; }
+    public string? ErrorMessage { get; init; }
+
+    public static CaptureStartResult Ok() => new() { Success = true };
+    public static CaptureStartResult Fail(string code, string message) => new() { Success = false, ErrorCode = code, ErrorMessage = message };
+}
+
+/// <summary>
+/// Orquestra uma sessão de captura (áudio WASAPI por processo + vídeo Windows
+/// Graphics Capture da janela escolhida) por usuário. Cada chamada a
+/// <see cref="StartAsync"/> cunha um novo token de geração; um
+/// <see cref="StopAsync"/> atrasado que carregue um token antigo (de uma
+/// captura já substituída) é ignorado — nunca derruba uma captura mais nova.
+/// Só existe uma sessão ativa por instância (um usuário local por processo do
+/// app), então um segundo <see cref="StartAsync"/> sem parar o anterior falha
+/// explicitamente em vez de empilhar capturas.
+/// </summary>
+public sealed class NativeCaptureCoordinator : IAsyncDisposable
+{
+    private readonly Func<IProcessLoopbackAudioEngine> _audioEngineFactory;
+    private readonly Func<IWindowVideoCaptureEngine> _videoEngineFactory;
+    private readonly int _currentSessionId;
+    private readonly object _lock = new();
+
+    private long _generation;
+    private long _activeGeneration = -1;
+    private IProcessLoopbackAudioEngine? _audioEngine;
+    private IWindowVideoCaptureEngine? _videoEngine;
+    private int? _activeProcessId;
+
+    public event EventHandler<CaptureStateSnapshot>? StateChanged;
+    public event EventHandler<(string Code, string Message)>? CaptureError;
+    public event EventHandler<ReadOnlyMemory<float>>? SamplesCaptured;
+    public event EventHandler<VideoFrameCaptured>? FrameCaptured;
+
+    public NativeCaptureCoordinator(
+        Func<IProcessLoopbackAudioEngine> audioEngineFactory,
+        Func<IWindowVideoCaptureEngine> videoEngineFactory,
+        int currentSessionId)
+    {
+        _audioEngineFactory = audioEngineFactory;
+        _videoEngineFactory = videoEngineFactory;
+        _currentSessionId = currentSessionId;
+    }
+
+    public bool IsCapturing { get; private set; }
+
+    public async Task<CaptureStartResult> StartAsync(CaptureTarget target, int requesterSessionId, CancellationToken cancellationToken)
+    {
+        if (requesterSessionId != _currentSessionId)
+            return CaptureStartResult.Fail("session-mismatch", "O processo/janela pertence a outra sessão de usuário.");
+
+        long myGeneration;
+        lock (_lock)
+        {
+            if (IsCapturing)
+                return CaptureStartResult.Fail("already-capturing", "Já existe uma captura em andamento. Pare-a antes de iniciar outra.");
+            myGeneration = ++_generation;
+            _activeGeneration = myGeneration;
+            IsCapturing = true;
+            _activeProcessId = target.ProcessId;
+        }
+
+        Emit(CaptureLifecycleState.Starting, target.ProcessId, 0, null);
+
+        var audio = _audioEngineFactory();
+        var video = _videoEngineFactory();
+        try
+        {
+            audio.TargetProcessExited += (_, _) => _ = HandleUnexpectedStopAsync(myGeneration, "processo do jogo foi encerrado");
+            audio.AudioLevelChanged += (_, level) => { if (IsActiveGeneration(myGeneration)) Emit(CaptureLifecycleState.Capturing, target.ProcessId, level, null); };
+            audio.SamplesCaptured += (_, samples) => { if (IsActiveGeneration(myGeneration)) SamplesCaptured?.Invoke(this, samples); };
+            video.FrameCaptured += (_, frame) => { if (IsActiveGeneration(myGeneration)) FrameCaptured?.Invoke(this, frame); };
+            video.StoppedUnexpectedly += (_, reason) => _ = HandleUnexpectedStopAsync(myGeneration, DescribeStopReason(reason));
+
+            await audio.StartAsync(target.ProcessId, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await video.StartAsync(target.WindowHandle, cancellationToken).ConfigureAwait(false);
+            }
+            catch (NotSupportedException ex)
+            {
+                await audio.StopAsync().ConfigureAwait(false);
+                throw new CaptureUnsupportedException(ex.Message, ex);
+            }
+
+            lock (_lock)
+            {
+                if (_activeGeneration != myGeneration)
+                {
+                    // Um stop concorrente já venceu a corrida antes de terminarmos de subir os engines.
+                    _ = audio.DisposeAsync();
+                    _ = video.DisposeAsync();
+                    return CaptureStartResult.Fail("superseded", "A captura foi interrompida antes de terminar de iniciar.");
+                }
+                _audioEngine = audio;
+                _videoEngine = video;
+            }
+
+            Emit(CaptureLifecycleState.Capturing, target.ProcessId, 0, null);
+            return CaptureStartResult.Ok();
+        }
+        catch (Exception ex)
+        {
+            lock (_lock)
+            {
+                if (_activeGeneration == myGeneration) { IsCapturing = false; _activeGeneration = -1; _activeProcessId = null; }
+            }
+            await audio.DisposeAsync().ConfigureAwait(false);
+            await video.DisposeAsync().ConfigureAwait(false);
+            var code = ex is CaptureUnsupportedException ? "unsupported" : "capture-start-failed";
+            var message = ex is CaptureUnsupportedException
+                ? ex.Message
+                : "Não foi possível iniciar a captura deste jogo. Ele pode estar usando tela cheia exclusiva, anti-cheat ou proteção de conteúdo.";
+            CaptureError?.Invoke(this, (code, message));
+            Emit(CaptureLifecycleState.Failed, target.ProcessId, 0, message);
+            return CaptureStartResult.Fail(code, message);
+        }
+    }
+
+    public async Task StopAsync(long? expectedGeneration = null)
+    {
+        IProcessLoopbackAudioEngine? audio;
+        IWindowVideoCaptureEngine? video;
+        int? processId;
+        lock (_lock)
+        {
+            if (!IsCapturing) return;
+            if (expectedGeneration is not null && expectedGeneration != _activeGeneration)
+                return; // parada atrasada de uma geração já substituída: no-op.
+            audio = _audioEngine;
+            video = _videoEngine;
+            processId = _activeProcessId;
+            IsCapturing = false;
+            _activeGeneration = -1;
+            _activeProcessId = null;
+            _audioEngine = null;
+            _videoEngine = null;
+        }
+
+        if (audio is not null) await audio.DisposeAsync().ConfigureAwait(false);
+        if (video is not null) await video.DisposeAsync().ConfigureAwait(false);
+        Emit(CaptureLifecycleState.Idle, processId, 0, null);
+    }
+
+    public long? CurrentGeneration { get { lock (_lock) return IsCapturing ? _activeGeneration : null; } }
+
+    private bool IsActiveGeneration(long generation) { lock (_lock) return _activeGeneration == generation; }
+
+    private async Task HandleUnexpectedStopAsync(long generation, string reason)
+    {
+        if (!IsActiveGeneration(generation)) return;
+        await StopAsync(generation).ConfigureAwait(false);
+        Emit(CaptureLifecycleState.Idle, null, 0, reason);
+    }
+
+    private static string DescribeStopReason(WindowCaptureStopReason reason) => reason switch
+    {
+        WindowCaptureStopReason.WindowClosed => "a janela do jogo foi fechada",
+        WindowCaptureStopReason.WindowMinimized => "a janela do jogo foi minimizada",
+        WindowCaptureStopReason.ProtectedContent => "o conteúdo está protegido e não pode ser capturado",
+        WindowCaptureStopReason.Error => "erro inesperado na captura de vídeo",
+        _ => "captura interrompida",
+    };
+
+    private void Emit(CaptureLifecycleState state, int? processId, double level, string? reason) =>
+        StateChanged?.Invoke(this, new CaptureStateSnapshot(state, processId, level, reason));
+
+    public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
+}
+
+public sealed class CaptureUnsupportedException : Exception
+{
+    public CaptureUnsupportedException(string message, Exception? inner = null) : base(message, inner) { }
+}

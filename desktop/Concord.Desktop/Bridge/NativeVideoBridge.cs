@@ -1,0 +1,59 @@
+using Microsoft.Web.WebView2.Core;
+
+namespace Concord.Desktop.Bridge;
+
+/// <summary>
+/// Mesmo mecanismo de <see cref="NativeAudioBridge"/> (CoreWebView2SharedBuffer,
+/// sem base64/JSON grande), mas de "quadro mais recente vence" em vez de ring
+/// buffer: vídeo tolera perder um quadro atrasado, áudio não. Header: [0..4)
+/// frameCounter, [4..8) width, [8..12) height, [12..16) reservado. O JS lê o
+/// contador, e se mudou desde a última leitura, copia os bytes BGRA e monta um
+/// <c>VideoFrame</c> para um <c>MediaStreamTrackGenerator</c> — ver
+/// <c>app/desktop-capture-video.ts</c>.
+/// </summary>
+public sealed class NativeVideoBridge : IDisposable
+{
+    private const int HeaderBytes = 16;
+    private CoreWebView2SharedBuffer? _sharedBuffer;
+    private IntPtr _bufferPointer;
+    private int _allocatedCapacityBytes;
+    private uint _frameCounter;
+    private readonly CoreWebView2 _core;
+
+    public NativeVideoBridge(CoreWebView2 core) => _core = core;
+
+    public unsafe void PublishFrame(int width, int height, ReadOnlySpan<byte> bgra)
+    {
+        var neededBytes = HeaderBytes + bgra.Length;
+        if (_sharedBuffer is null || neededBytes > _allocatedCapacityBytes)
+        {
+            Allocate(neededBytes);
+        }
+
+        var destination = new Span<byte>((void*)(_bufferPointer + HeaderBytes), bgra.Length);
+        bgra.CopyTo(destination);
+
+        *(int*)(_bufferPointer + 4) = width;
+        *(int*)(_bufferPointer + 8) = height;
+        _frameCounter++;
+        Volatile.Write(ref _frameCounter, _frameCounter);
+        *(int*)_bufferPointer = unchecked((int)_frameCounter);
+    }
+
+    private void Allocate(int minimumBytes)
+    {
+        // Realoca com folga (25%) para não recriar o shared buffer a cada
+        // pequena variação de resolução da janela capturada.
+        _allocatedCapacityBytes = (int)(minimumBytes * 1.25);
+        _sharedBuffer = _core.Environment.CreateSharedBuffer((ulong)_allocatedCapacityBytes);
+        _bufferPointer = _sharedBuffer.Buffer;
+        var additionalData = $$"""{"headerBytes":{{HeaderBytes}},"capacityBytes":{{_allocatedCapacityBytes}}}""";
+        _core.PostSharedBufferToScript(_sharedBuffer, CoreWebView2SharedBufferAccess.ReadOnly, additionalData);
+    }
+
+    public void Dispose()
+    {
+        _sharedBuffer = null;
+        _bufferPointer = IntPtr.Zero;
+    }
+}

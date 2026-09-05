@@ -1,0 +1,97 @@
+using System.Text.Json.Serialization;
+
+namespace Concord.Desktop.Bridge;
+
+/// <summary>
+/// Os únicos tipos de mensagem que atravessam a ponte nativa, nas duas
+/// direções. O nome do enum vira o valor JSON exato (ex.: "capture.start")
+/// via <see cref="NativeMessageTypeJsonConverter"/> — nunca deserialize por
+/// índice numérico, sempre pela string.
+/// </summary>
+public enum NativeMessageType
+{
+    NativeReady,
+    NativeCapabilities,
+    CaptureListProcesses,
+    CaptureStart,
+    CaptureStop,
+    CaptureState,
+    CaptureError,
+    UpdateAvailable,
+    UpdateReady,
+    /// <summary>Web → nativo: nome/foto do servidor ativo, para a barra de título customizada
+    /// (ver docs/agent-index/desktop.md — extensão do protocolo original de 9 tipos).</summary>
+    ShellServerContext,
+}
+
+public static class NativeMessageTypeNames
+{
+    public static string ToWireName(NativeMessageType type) => type switch
+    {
+        NativeMessageType.NativeReady => "native.ready",
+        NativeMessageType.NativeCapabilities => "native.capabilities",
+        NativeMessageType.CaptureListProcesses => "capture.listProcesses",
+        NativeMessageType.CaptureStart => "capture.start",
+        NativeMessageType.CaptureStop => "capture.stop",
+        NativeMessageType.CaptureState => "capture.state",
+        NativeMessageType.CaptureError => "capture.error",
+        NativeMessageType.UpdateAvailable => "update.available",
+        NativeMessageType.UpdateReady => "update.ready",
+        NativeMessageType.ShellServerContext => "shell.serverContext",
+        _ => throw new ArgumentOutOfRangeException(nameof(type)),
+    };
+
+    public static bool TryParse(string wireName, out NativeMessageType type)
+    {
+        foreach (NativeMessageType candidate in Enum.GetValues<NativeMessageType>())
+        {
+            if (ToWireName(candidate) == wireName) { type = candidate; return true; }
+        }
+        type = default;
+        return false;
+    }
+
+    /// <summary>Só estes tipos podem chegar de dentro do WebView2 — o resto é native → JS.</summary>
+    public static readonly IReadOnlySet<NativeMessageType> InboundFromWeb = new HashSet<NativeMessageType>
+    {
+        NativeMessageType.NativeReady,
+        NativeMessageType.CaptureListProcesses,
+        NativeMessageType.CaptureStart,
+        NativeMessageType.CaptureStop,
+        NativeMessageType.ShellServerContext,
+    };
+}
+
+/// <summary>Envelope solto de toda mensagem, antes da validação de payload por tipo.</summary>
+public sealed class NativeMessageEnvelope
+{
+    [JsonPropertyName("type")]
+    public string Type { get; set; } = "";
+
+    [JsonPropertyName("requestId")]
+    public string? RequestId { get; set; }
+
+    [JsonPropertyName("payload")]
+    public System.Text.Json.JsonElement Payload { get; set; }
+}
+
+public sealed record CaptureStartRequest(int ProcessId, long? WindowHandle);
+
+public sealed record CaptureSourceDto(int ProcessId, long WindowHandle, string ProcessName, string WindowTitle, string? IconBase64);
+
+public sealed record NativeCapabilitiesDto(
+    string AppVersion,
+    string OsBuild,
+    bool ProcessLoopbackSupported,
+    bool WindowCaptureSupported,
+    bool DevToolsEnabled);
+
+public sealed record CaptureStateDto(string State, int? ProcessId, double AudioLevel, string? Reason);
+
+public sealed record CaptureErrorDto(string Code, string Message);
+
+public sealed record UpdateAvailableDto(string Version, bool Mandatory);
+
+public sealed record UpdateReadyDto(string Version);
+
+public sealed record ShellServerContextRequest(string Name, string? AvatarUrl);

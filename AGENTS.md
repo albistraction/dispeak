@@ -65,6 +65,7 @@ stripping nativo só é padrão a partir dessa versão) e **.NET 10**.
 | testes existentes e lacunas | [`docs/agent-index/testing.md`](docs/agent-index/testing.md) |
 | entender um fluxo ponta a ponta | [`docs/agent-index/workflows.md`](docs/agent-index/workflows.md) |
 | avaliar o impacto de uma mudança antes de fazê-la | [`docs/agent-index/change-impact-map.md`](docs/agent-index/change-impact-map.md) |
+| Concord Desktop (Windows, WPF/WebView2, captura de jogo, atualização) | [`docs/agent-index/desktop.md`](docs/agent-index/desktop.md) + [`desktop/README.md`](desktop/README.md) |
 
 **Ponto de entrada completo do índice**: [`docs/agent-index/README.md`](docs/agent-index/README.md).
 Para implementar features respeitando arquitetura/convenções/design system,

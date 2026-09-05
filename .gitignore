@@ -47,5 +47,11 @@ yarn-error.log*
 /backend/obj/
 /tests/backend/bin/
 /tests/backend/obj/
+/desktop/**/bin/
+/desktop/**/obj/
+/desktop/**/*.log
+/desktop/**/TestResults/
+/desktop/**/publish/
+/desktop/**/Releases/
 tsconfig.tsbuildinfo
 .vs/

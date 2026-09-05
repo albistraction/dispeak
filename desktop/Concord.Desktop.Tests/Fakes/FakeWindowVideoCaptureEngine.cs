@@ -1,0 +1,30 @@
+using Concord.Desktop.Capture;
+
+namespace Concord.Desktop.Tests.Fakes;
+
+public sealed class FakeWindowVideoCaptureEngine : IWindowVideoCaptureEngine
+{
+    public long? StartedForWindowHandle { get; private set; }
+    public bool StartThrowsUnsupported { get; set; }
+    public bool Disposed { get; private set; }
+
+    public event EventHandler<VideoFrameCaptured>? FrameCaptured;
+    public event EventHandler<WindowCaptureStopReason>? StoppedUnexpectedly;
+
+    public bool IsCapturing { get; private set; }
+
+    public Task StartAsync(long windowHandle, CancellationToken cancellationToken)
+    {
+        if (StartThrowsUnsupported) throw new NotSupportedException("janela protegida (simulado)");
+        StartedForWindowHandle = windowHandle;
+        IsCapturing = true;
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync() { IsCapturing = false; return Task.CompletedTask; }
+
+    public void SimulateStop(WindowCaptureStopReason reason) => StoppedUnexpectedly?.Invoke(this, reason);
+    public void SimulateFrame(VideoFrameCaptured frame) => FrameCaptured?.Invoke(this, frame);
+
+    public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
+}

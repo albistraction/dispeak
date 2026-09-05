@@ -36,6 +36,10 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(room, /getDisplayMedia/);
   assert.match(room, /audio: shareAudio \? displayAudioConstraints\(supportedAudioConstraints\) : false/);
   assert.match(room, /frameRate: \{ ideal: 30, max: 30 \}/);
+  assert.match(room, /isConcordDesktop\(\)/);
+  assert.match(room, /ensureConcordDesktopBridge/);
+  assert.match(room, /startDesktopGameCapture/);
+  assert.match(room, /stopGameCapture/);
   assert.match(account, /api\/auth\/register/);
   assert.match(account, /api\/admin\/approve/);
   assert.match(workspace, /Parar transmissão de tela/);
@@ -96,6 +100,8 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(backend, /signal-ticket/);
   assert.match(backend, /MapDelete\("\/api\/servers\/\{serverId:guid\}"/);
   assert.match(backend, /MapDelete\("\/api\/channels\/\{channelId:guid\}"/);
+  assert.match(backend, /api\/app-version/);
+  assert.match(backend, /api\/desktop\/manifest/);
   assert.match(communities, /DeleteServerAsync/);
   assert.match(communities, /DeleteChannelAsync/);
   assert.match(communities, /owner_id=@user OR @admin/);
@@ -234,7 +240,7 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.match(room, /showViewerControls && <div className="local-media-controls" aria-label="Controles locais do espectador">/);
   assert.doesNotMatch(room, /showLocalMediaControls/);
   assert.match(room, /displayAudioConstraints\(supportedAudioConstraints\)/);
-  assert.match(room, /windowAudio: shareAudio \? "system" : "exclude"/);
+  assert.match(room, /windowAudio: shareAudio \? "window" : "exclude"/);
   assert.match(room, /stoppedBroadcastsRef\.current\.add\(broadcastId\)/);
   assert.match(room, /item\.stream\.active \|\| item\.stream\.getVideoTracks\(\)\.every/);
   assert.match(room, /previousKey\.startsWith\(`\$\{senderSessionId\}:`\)/);
@@ -344,7 +350,7 @@ test("limita o upload da malha e otimiza a tela para vídeo", async () => {
 
   // os dois perfis aparecem na interface e a escolha persiste neste navegador
   assert.match(room, /Máxima nitidez — até 8 Mbps/);
-  assert.match(room, /Jogo do Windows — tela inteira, até 4,5 Mbps/);
+  assert.match(room, /Jogo do Windows — áudio isolado, até 4,5 Mbps/);
   assert.match(room, /concord-screen-profile/);
 
   // adaptação por par usando a perda relatada pelo receptor
@@ -665,9 +671,9 @@ test("orienta sobre áudio de jogos ao transmitir tela", async () => {
 
   // perfil Jogo inverte a orientação padrão: tela inteira é mais confiável
   // que guia/janela específica para trazer o áudio de jogos
-  assert.match(room, /shareProfile === "game" \? \{ displaySurface: "monitor" \} : \{\}/);
+  assert.match(room, /shareProfile === "game" \? \{ displaySurface: "window" \} : \{\}/);
   assert.match(room, /shareProfile === "game" && <small className="profile-help game-capture-note"><b>Jogo fora do navegador:<\/b>/);
-  assert.match(room, /Tela inteira<\/b> e ative <b>Compartilhar áudio do sistema/);
+  assert.match(room, /Tela inteira<\/b> é o fallback, mas inclui Discord/);
 
   // o aviso de falta de áudio fica específico quando a captura foi por
   // janela\/aplicativo, que é onde o Chrome mais falha em trazer o loopback
@@ -676,7 +682,7 @@ test("orienta sobre áudio de jogos ao transmitir tela", async () => {
   assert.match(shareScreenSource, /displaySurface === "window" \|\| displaySurface === "application"/);
   assert.match(shareScreenSource, /if \(shareAudio && !capturedAudio\)/);
   assert.match(shareScreenSource, /stream\.getTracks\(\)\.forEach\(\(track\) => track\.stop\(\)\)/);
-  assert.match(shareScreenSource, /A janela do jogo não forneceu áudio/);
+  assert.match(shareScreenSource, /O navegador não conseguiu isolar o áudio desta janela/);
 });
 
 test("mantém o compositor visível, organiza mídia no dock e oferece tema e datas", async () => {

@@ -1,0 +1,256 @@
+# Concord Desktop
+
+Cliente nativo Windows do Concord: C#/.NET 8, **WPF** e Microsoft Edge
+WebView2. Carrega a mesma interface publicada no Railway
+(`CONCORD_WEB_URL`) — **não é uma reimplementação do frontend**, é uma casca
+nativa em volta dele — e adiciona captura de jogo isolada por processo, algo
+que nenhum navegador expõe hoje.
+
+Ler antes de mexer aqui: [`docs/agent-index/desktop.md`](../docs/agent-index/desktop.md)
+(contratos, protocolo de mensagens, ameaças) e o [`README.md`](../README.md)
+principal (visão geral do produto).
+
+## Por que existe
+
+O backend nunca vê mídia (ver `AGENTS.md`) — isso continua valendo aqui. O
+desktop só existe porque **nenhum navegador** oferece "capture só o áudio
+deste processo, não o Windows inteiro". A versão web (`getDisplayMedia` com
+`windowAudio`) já tenta isolar o áudio por janela e funciona quando o
+navegador suporta; o desktop é o caminho garantido para quando ele não
+suporta.
+
+## Por que WPF, não WinUI3
+
+A primeira versão deste app era WinUI3. Foi trocada para WPF depois de bater,
+de verdade, em três problemas reais e sérios do WinUI3/WindowsAppSDK que não
+existem em WPF:
+
+1. `dotnet build`/`dotnet publish` sozinho **não funciona** para WinUI3 —
+   falta `Microsoft.Build.Packaging.Pri.Tasks.dll`, que só vem com o MSBuild
+   completo da Visual Studio, não com o `dotnet` CLI. Exige instalar o Build
+   Tools for Visual Studio (~14GB) só para compilar.
+2. Empacotar o app *self-contained* (sem depender de nada pré-instalado na
+   máquina do usuário) tem um bug real de extração (`MsixContent`) fora do
+   ambiente de build completo da Visual Studio, e mesmo contornando isso, o
+   app crashava na abertura (`0xc000027b` em `Microsoft.ui.xaml.dll`).
+3. *Framework-dependent* (a alternativa) exige o usuário ter o **Windows App
+   Runtime** na versão certa instalada — e isso trava com facilidade: uma
+   máquina com várias gerações do runtime instaladas (1.6, 1.7, 1.8, 2.x) faz
+   o bootstrap simplesmente não encontrar a versão certa, com um erro só
+   visível no Log de Eventos do Windows, nunca no próprio app.
+
+WPF é parte do próprio .NET: `dotnet publish --self-contained` já basta,
+zero bootstrap, zero dependência externa — exatamente o modelo "baixa e
+funciona" do Discord. `Microsoft.Web.WebView2.Wpf` é o mesmo controle
+WebView2 usado por incontáveis apps de produção há anos. Todo o resto do
+projeto (captura WASAPI, Windows Graphics Capture, protocolo de mensagens,
+updater) é C# puro, independente de framework de UI, e não mudou nada nessa
+troca.
+
+## Estrutura
+
+```text
+desktop/
+  Concord.Desktop/            # o app em si (WPF + WebView2)
+    App.xaml(.cs)              # entrada da aplicação — chama VelopackApp.Build().Run() antes de tudo
+    MainWindow.xaml(.cs)        # janela única, hospeda o WebView2, liga tudo
+    WebViewHost/                 # inicialização do CoreWebView2, política de navegação/permissão
+    Capture/                      # WASAPI (áudio) + Windows Graphics Capture (vídeo)
+      Interop/                      # P/Invoke cru isolado (WASAPI, ponte D3D11↔WinRT)
+    Bridge/                        # mensagens JSON tipadas + shared buffers de áudio/vídeo
+    Updates/                        # versão do frontend + manifesto/Velopack do executável
+    Security/                       # TrustedOriginPolicy — única fonte de verdade sobre origem confiável
+  Concord.Desktop.Tests/       # xunit — origem, protocolo, versões, captura (com fakes)
+```
+
+## Rodar em desenvolvimento
+
+Requer Windows 10 22H2+ (build 20348+) ou Windows 11 e **.NET 8 SDK**
+(`winget install Microsoft.DotNet.SDK.8`) — só isso. Sem Visual Studio, sem
+Build Tools, sem Windows SDK separado.
+
+```powershell
+cd desktop\Concord.Desktop
+$env:CONCORD_WEB_URL = "http://localhost:3000"   # aponte pro frontend local
+$env:CONCORD_API_URL = "http://localhost:8080"
+dotnet run -r win-x64
+```
+
+Cookies/sessão persistem entre execuções em
+`%LocalAppData%\Concord\WebView2`. Para depurar o HTML/JS de dentro do
+próprio app, rode uma build `Debug` (DevTools ligado automaticamente) — em
+`Release`, DevTools só liga com `CONCORD_DESKTOP_DEVTOOLS=1` explícito.
+
+## Testes
+
+```powershell
+cd desktop\Concord.Desktop.Tests
+dotnet test
+```
+
+Simples assim — plain `dotnet test`, sem workaround nenhum. Cobre: validação
+de origem (`TrustedOriginPolicyTests`), protocolo de mensagens e limite de
+taxa (`NativeMessageValidatorTests`), comparação de versão/manifesto
+(`SemVerAndManifestTests`), decisão de quando aplicar atualização nativa
+(`DesktopUpdateServiceTests`), conversão de formato de áudio
+(`AudioFormatConverterTests`) e o ciclo de vida da captura — start/stop/
+cleanup, duas capturas simultâneas, parada atrasada não derruba uma captura
+mais nova, e a garantia estrutural de que só o processo escolhido (nunca
+Discord/loopback global) é usado — em `NativeCaptureCoordinatorTests`, com
+fakes de WASAPI/WGC (nada de COM real roda em teste). 58 testes, todos
+passando, ~250ms.
+
+## Publicar o app desktop pela primeira vez (passo a passo)
+
+### 0. Pré-requisitos, uma vez só
+
+- Windows 10/11 com **.NET 8 SDK** (`winget install Microsoft.DotNet.SDK.8`).
+- Ferramenta de linha de comando do Velopack: `dotnet tool install -g vpk`.
+- Um **certificado de assinatura de código** (Authenticode). Sem ele o
+  instalador funciona, mas o Windows SmartScreen assusta usuários novos com
+  "Windows protegeu seu PC". Opções, da mais simples à mais barata:
+  - **OV (Organization Validation)**: ~US$70–300/ano, provedores como
+    SSL.com, Certum, Sectigo. Precisa de CNPJ/registro de empresa validável.
+  - **EV (Extended Validation)**: mais caro, mas ganha reputação SmartScreen
+    quase imediata (OV precisa acumular downloads/tempo para "esquentar").
+  - Sem orçamento agora: publique sem assinar para testes internos, mas
+    **não distribua publicamente** um `.exe` não assinado — é exatamente o
+    tipo de coisa que o requisito "nunca instalar pacote não assinado" deste
+    projeto existe para evitar do lado do updater; a distribuição inicial
+    sem assinatura só é aceitável enquanto só você/testers instalam manualmente.
+- Um repositório no GitHub (pode ser privado) só para hospedar os releases,
+  ex. `sua-org/concord-desktop-releases` — **separado** do código-fonte, para
+  não poluir o histórico do repo principal com binários grandes a cada versão.
+  Gere um **Personal Access Token** com escopo `repo` (ou `contents:write`
+  se for fine-grained) para o `vpk upload github` conseguir publicar.
+
+### 1. Build + empacotamento
+
+```powershell
+cd desktop\Concord.Desktop
+dotnet publish -c Release -r win-x64 --self-contained true -o publish\win-x64
+vpk pack `
+  --packId ConcordDesktop `
+  --packVersion 1.0.0 `
+  --packDir publish\win-x64 `
+  --mainExe Concord.Desktop.exe `
+  --signParams "/a /fd sha256 /tr http://timestamp.digicert.com /td sha256"
+```
+
+`--signParams` são os argumentos passados ao `signtool` do Windows SDK
+internamente pelo `vpk` para assinar o instalador e o `.exe` — ajuste
+conforme o seu certificado (se estiver num token USB/HSM, normalmente basta
+`/a` para o Windows escolher o certificado certo automaticamente; se for um
+`.pfx` em arquivo, use `/f caminho.pfx /p senha` em vez de `/a`). Sem
+`--signParams`, o `vpk` empacota sem assinar — não distribua esse resultado.
+
+Isso gera, dentro de `Releases\`: `ConcordDesktop-win-Setup.exe` (o
+instalador), `ConcordDesktop-win-Portable.zip`, um arquivo `RELEASES`, e um
+ou mais `.nupkg` (pacote completo + delta a partir da versão anterior, se
+houver uma no histórico local do `vpk`).
+
+### 2. Publicar no GitHub Releases
+
+```powershell
+vpk upload github `
+  --repoUrl https://github.com/sua-org/concord-desktop-releases `
+  --token $env:GITHUB_TOKEN `
+  --tag v1.0.0 `
+  --publish
+```
+
+Isso cria a release no GitHub e sobe **todos** os arquivos gerados pelo
+`vpk pack` como assets — é importante usar este comando (ou subir os
+arquivos manualmente, todos juntos, na mesma release) em vez de só o
+`.exe`, porque `VelopackNativeUpdater` (via `Velopack.Sources.GithubSource`)
+espera encontrar o arquivo `RELEASES` e os `.nupkg` ao lado do instalador
+para descobrir e aplicar atualizações incrementais.
+
+### 3. Calcular o SHA-256 e apontar o backend
+
+```powershell
+Get-FileHash .\Releases\ConcordDesktop-win-Setup.exe -Algorithm SHA256
+```
+
+No serviço **backend** do Railway, defina:
+
+- `DESKTOP_APP_VERSION` — a versão nova, ex. `1.0.0`;
+- `DESKTOP_DOWNLOAD_URL` — a URL pública do `ConcordDesktop-win-Setup.exe` na
+  release do GitHub (aparece na própria página da release);
+- `DESKTOP_SHA256` — o hash calculado acima;
+- `DESKTOP_MIN_VERSION` — versão mínima ainda aceita sem forçar update
+  (comece igual à própria `DESKTOP_APP_VERSION` na primeira publicação);
+- `DESKTOP_MANDATORY` — `false` na primeira publicação (não force nada
+  antes de validar que o fluxo de atualização funciona de verdade).
+
+Nenhuma credencial (o `GITHUB_TOKEN` usado no passo 2) entra no Railway nem
+chega ao cliente — só a URL pública do asset e o hash.
+
+### 4. Apontar o app para o seu repositório de releases
+
+Antes do passo 1, se ainda não fez isso, defina o repositório de releases
+que o app vai consultar — ou como variável de ambiente ao rodar/empacotar
+(`CONCORD_DESKTOP_RELEASES_REPO=https://github.com/sua-org/concord-desktop-releases`),
+ou trocando `DefaultDesktopReleasesRepoUrl` em
+`Concord.Desktop/Configuration/DesktopEnvironment.cs` (fica vazio de
+propósito no repositório público — sem ele, o app roda normalmente, só sem
+autoatualização nativa).
+
+### 5. Testar antes de distribuir
+
+Instale o `ConcordDesktop-win-Setup.exe` gerado numa máquina limpa (ou VM).
+Ele instala em `%LocalAppData%\ConcordDesktop` e cria atalho no menu
+iniciar/área de trabalho — **não precisa admin**, e **não precisa de nenhum
+runtime pré-instalado** (o app é totalmente self-contained). Depois, publique
+uma versão `1.0.1` repetindo os passos 1–3 e confirme que o app já instalado
+detecta, baixa e aplica a atualização sozinho (o `vpk pack` da segunda versão
+já gera automaticamente um pacote delta a partir da primeira).
+
+O app verifica `/api/desktop/manifest` a cada 30 minutos (e ao abrir), baixa
+em segundo plano, valida o SHA-256, e só troca o executável no próximo
+fechamento normal do app ou quando o usuário clica em "reiniciar" — nunca
+enquanto `NativeCaptureCoordinator.IsCapturing` é verdadeiro.
+
+## Publicar uma atualização web
+
+Nenhuma ação extra: é o deploy normal do frontend no Railway. O WebView2
+sempre carrega `CONCORD_WEB_URL` ao vivo; o app só usa `/api/app-version`
+para saber que existe um build novo e mostrar isso para o próprio frontend
+decidir a hora de se recarregar (ele sabe se você está numa chamada, o
+desktop não tem essa informação sozinho).
+
+## Verificado nesta sessão (Windows 11, .NET 8 SDK, nada mais)
+
+- `dotnet build` e `dotnet test` (plain, sem workaround) — **58 testes,
+  todos passando, ~250ms**.
+- `dotnet publish --self-contained` + `vpk pack` — instalador gerado.
+- Instalação real via `ConcordDesktop-win-Setup.exe`: instala em
+  `%LocalAppData%\ConcordDesktop`, sem admin, cria atalhos, **abre a janela
+  "Concord" com sucesso, processo responsivo, sem nenhum runtime externo
+  instalado além do próprio pacote**.
+
+No processo, encontrar e corrigir bugs reais que só compilar/rodar de
+verdade revela (nomes de API errados, um `TextBlock.Background` que não
+existe, o tipo certo de `CoreWebView2SharedBuffer.Buffer` para cada host,
+etc.) — a lista completa está no histórico do repositório.
+
+## O que ainda precisa de verificação manual (comportamento em runtime, não build)
+
+1. **`Capture/WasapiProcessLoopbackEngine.cs` + `Capture/Interop/WasapiInterop.cs`** —
+   compila limpo, mas o layout do `PROPVARIANT`/união de ativação do
+   `AUDIOCLIENT_ACTIVATION_PARAMS` só é validado de verdade rodando contra um
+   jogo real tocando áudio (COM cru, sem binding gerenciado oficial — um erro
+   de layout não dá erro de compilação, dá `HRESULT` de falha ou pior, dado
+   incorreto silencioso).
+2. **`Capture/WgcWindowVideoCaptureEngine.cs` + `Capture/Interop/Direct3D11Interop.cs`** —
+   idem: compila limpo, mas a ponte WinRT↔D3D11
+   (`CreateDirect3D11DeviceFromDXGIDevice`, `IDirect3DDxgiInterfaceAccess`,
+   `RoGetActivationFactory` para `IGraphicsCaptureItemInterop`) só se prova
+   capturando uma janela real, incluindo o caso de jogo com exclusão de
+   captura ativada (heurística de quadro em branco).
+3. O fluxo completo de captura de jogo (áudio + vídeo → shared buffer →
+   AudioWorklet/MediaStreamTrackGenerator → WebRTC) nunca foi testado ponta a
+   ponta com um jogo de verdade e outro participante na chamada.
+4. Assinatura de código e o fluxo real de `vpk upload github` (passos 1–3 da
+   seção de publicação) foram escritos e documentados, mas não executados de
+   ponta a ponta (exigem um certificado e um repositório de releases reais).
