@@ -40,6 +40,14 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     private volatile bool _isCapturing;
     private IntPtr _hwnd;
 
+    // Captura de tela inteira usa DXGI Desktop Duplication (não WGC) — ver
+    // Direct3D11Interop.CreateDesktopDuplication. Sem indicador visual de
+    // captura e sem o travamento de cursor que o WGC força em captura de
+    // monitor inteiro (ver TrySetCursorAndBorderHints).
+    private IDXGIOutputDuplication? _duplication;
+    private CancellationTokenSource? _duplicationCts;
+    private Task? _duplicationLoopTask;
+
     // Textura de staging (GPU→CPU) reutilizada entre quadros. Recriar uma
     // textura a cada quadro (30x/s) é o tipo de alocação que sobrecarrega o
     // driver de GPU sem necessidade — só recria quando o tamanho da janela
@@ -58,50 +66,47 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     {
         if (_isCapturing) throw new InvalidOperationException("Esta instância já está capturando.");
         _quality = quality;
+        var nativeHandle = new IntPtr(handle);
+
+        // Tela inteira: DXGI Desktop Duplication, não WGC — evita o contorno
+        // amarelo (feature exclusiva do WGC) e o travamento de cursor que o
+        // WGC força ao capturar um monitor inteiro (precisa compor tudo numa
+        // única textura, o que desliga overlay de hardware do monitor
+        // inteiro enquanto a sessão dura). É a mesma abordagem que o Discord
+        // usa pra compartilhar tela.
+        if (kind == CaptureTargetKind.Screen)
+        {
+            StartDesktopDuplication(nativeHandle);
+            _isCapturing = true;
+            return Task.CompletedTask;
+        }
+
         if (!IsSupportedByOs())
             throw new NotSupportedException("Windows Graphics Capture não está disponível nesta versão do Windows.");
-
-        var nativeHandle = new IntPtr(handle);
-        var isWindow = kind == CaptureTargetKind.Window;
-        if (isWindow)
-        {
-            if (!NativeMethods.IsWindow(nativeHandle))
-                throw new NotSupportedException("A janela selecionada não existe mais.");
-            if (NativeMethods.IsIconic(nativeHandle))
-                throw new NotSupportedException("A janela está minimizada. Restaure-a antes de capturar.");
-        }
+        if (!NativeMethods.IsWindow(nativeHandle))
+            throw new NotSupportedException("A janela selecionada não existe mais.");
+        if (NativeMethods.IsIconic(nativeHandle))
+            throw new NotSupportedException("A janela está minimizada. Restaure-a antes de capturar.");
 
         GraphicsCaptureItem item;
         try
         {
-            item = isWindow
-                ? GraphicsCaptureItemInterop.CreateForWindow(nativeHandle)
-                : GraphicsCaptureItemInterop.CreateForMonitor(nativeHandle);
+            item = GraphicsCaptureItemInterop.CreateForWindow(nativeHandle);
         }
         catch (COMException ex)
         {
             throw new NotSupportedException("O Windows recusou capturar este alvo (jogo em tela cheia exclusiva ou proteção de conteúdo).", ex);
         }
 
-        // Cria o device no MESMO adaptador DXGI que desenha o monitor sendo
-        // capturado (ou o monitor onde a janela está agora) — em GPU híbrida
-        // (notebook com integrada + dedicada), usar o adaptador "padrão"
-        // errado não dá erro, entrega quadro preto sólido pro monitor errado.
-        var targetMonitor = isWindow ? NativeMethods.MonitorFromWindow(nativeHandle, NativeMethods.MONITOR_DEFAULTTONEAREST) : nativeHandle;
+        // Cria o device no MESMO adaptador DXGI que desenha o monitor onde a
+        // janela está agora — em GPU híbrida (notebook com integrada +
+        // dedicada), usar o adaptador "padrão" errado não dá erro, entrega
+        // quadro preto sólido pro monitor errado.
+        var targetMonitor = NativeMethods.MonitorFromWindow(nativeHandle, NativeMethods.MONITOR_DEFAULTTONEAREST);
         var (device, winrtDevice) = Direct3D11Interop.CreateDevice(targetMonitor);
         _device = device;
         _context = device.ImmediateContext;
 
-        // Voltou pra Create (não CreateFreeThreaded): a troca pra free-threaded
-        // não resolveu o travamento do ponteiro que motivou ela (causa real
-        // ainda não encontrada) e criou um bug pior — PostSharedBufferToScript
-        // (chamado via Dispatcher.Invoke bloqueante a partir da worker thread
-        // do WGC) parava de entregar sharedbufferreceived pro lado web:
-        // native publicava com sucesso pra sempre (sem exceção, ptr válido),
-        // mas o JS nunca recebia o evento — plausivelmente um Dispatcher.Invoke
-        // síncrono/aninhado interferindo na conclusão assíncrona do IPC do
-        // WebView2. Create() volta a entregar quadros na dispatcher queue da
-        // UI (a mesma thread que chama StartAsync), sem essa complicação.
         var framePool = Direct3D11CaptureFramePool.Create(
             winrtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, numberOfBuffers: 2, item.Size);
         var session = framePool.CreateCaptureSession(item);
@@ -113,7 +118,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         _item = item;
         _framePool = framePool;
         _session = session;
-        _hwnd = isWindow ? nativeHandle : IntPtr.Zero;
+        _hwnd = nativeHandle;
         _lastEmittedTimestampMs = long.MinValue;
         _consecutiveBlankFrames = 0;
 
@@ -122,22 +127,96 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         return Task.CompletedTask;
     }
 
-    public Task StopAsync()
+    private void StartDesktopDuplication(IntPtr hMonitor)
     {
-        if (!_isCapturing) return Task.CompletedTask;
+        var (device, duplication) = Direct3D11Interop.CreateDesktopDuplication(hMonitor);
+        _device = device;
+        _context = device.ImmediateContext;
+        _duplication = duplication;
+        _hwnd = IntPtr.Zero;
+        _lastEmittedTimestampMs = long.MinValue;
+        _consecutiveBlankFrames = 0;
+
+        _duplicationCts = new CancellationTokenSource();
+        var token = _duplicationCts.Token;
+        _duplicationLoopTask = Task.Run(() => DuplicationLoop(token), CancellationToken.None);
+    }
+
+    /// <summary>
+    /// AcquireNextFrame é uma API de "puxar" (pull), não um callback como o
+    /// FrameArrived do WGC — precisa de uma thread própria pra ficar pedindo
+    /// o próximo quadro com um timeout curto, checando cancelamento entre
+    /// tentativas.
+    /// </summary>
+    private void DuplicationLoop(CancellationToken token)
+    {
+        var frameIndex = 0;
+        while (!token.IsCancellationRequested)
+        {
+            IDXGIResource? desktopResource = null;
+            try
+            {
+                var result = _duplication!.AcquireNextFrame(500, out var frameInfo, out desktopResource);
+                if (result == Vortice.DXGI.ResultCode.WaitTimeout) continue;
+                if (result.Failure)
+                {
+                    if (frameIndex <= 5) Diagnostic?.Invoke(this, $"AcquireNextFrame falhou: {result}");
+                    _ = StopAsync();
+                    StoppedUnexpectedly?.Invoke(this, WindowCaptureStopReason.Error);
+                    return;
+                }
+                if (frameInfo.LastPresentTime == 0) continue; // sem quadro novo desde o último acquire (finally já libera)
+
+                frameIndex++;
+                var nowMs = frameInfo.LastPresentTime / TimeSpan.TicksPerMillisecond;
+                if (_lastEmittedTimestampMs != long.MinValue && nowMs - _lastEmittedTimestampMs < _quality.FrameIntervalMs) continue;
+                _lastEmittedTimestampMs = nowMs;
+
+                using var sourceTexture = desktopResource.QueryInterface<ID3D11Texture2D>();
+                ProcessCapturedTexture(sourceTexture, nowMs, frameIndex);
+            }
+            catch (Exception ex)
+            {
+                Diagnostic?.Invoke(this, $"DuplicationLoop #{frameIndex} EXCEÇÃO: {ex.GetType().Name} - {ex.Message}");
+                _ = StopAsync();
+                StoppedUnexpectedly?.Invoke(this, WindowCaptureStopReason.Error);
+                return;
+            }
+            finally
+            {
+                desktopResource?.Dispose();
+                try { _duplication?.ReleaseFrame(); } catch { }
+            }
+        }
+    }
+
+    public async Task StopAsync()
+    {
+        if (!_isCapturing) return;
         _isCapturing = false;
 
         if (_item is not null) _item.Closed -= OnItemClosed;
         if (_framePool is not null) _framePool.FrameArrived -= OnFrameArrived;
 
-        // Desde a troca pra CreateFreeThreaded, OnFrameArrived pode estar em
-        // andamento numa worker thread do WGC bem quando StopAsync roda (na
-        // UI) — o lock aqui é só pra não descartar _device/_stagingTexture
-        // enquanto um quadro em voo ainda os está usando.
+        if (_duplicationCts is not null)
+        {
+            _duplicationCts.Cancel();
+            if (_duplicationLoopTask is not null) { try { await _duplicationLoopTask.ConfigureAwait(false); } catch { } }
+            _duplicationCts.Dispose();
+            _duplicationCts = null;
+            _duplicationLoopTask = null;
+        }
+
+        // OnFrameArrived (janela, WGC) pode estar em andamento bem quando
+        // StopAsync roda — o lock evita descartar _device/_stagingTexture
+        // enquanto um quadro em voo ainda os está usando. Pra tela inteira
+        // (DuplicationLoop), o await acima já garante que a própria loop não
+        // está mais rodando antes de chegar aqui.
         lock (_disposeLock)
         {
             try { _session?.Dispose(); } catch (ObjectDisposedException) { }
             try { _framePool?.Dispose(); } catch (ObjectDisposedException) { }
+            _duplication?.Dispose();
             _stagingTexture?.Dispose();
             _context?.Dispose();
             _device?.Dispose();
@@ -145,6 +224,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
             _session = null;
             _framePool = null;
             _item = null;
+            _duplication = null;
             _context = null;
             _device = null;
             _stagingTexture = null;
@@ -152,7 +232,6 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
             _stagingHeight = 0;
         }
         _hwnd = IntPtr.Zero;
-        return Task.CompletedTask;
     }
 
     public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
@@ -198,24 +277,51 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         ID3D11Texture2D? sourceTexture = null;
         try
         {
+            sourceTexture = Direct3D11Interop.GetTextureFromSurface(frame.Surface);
+            ProcessCapturedTexture(sourceTexture, nowMs, _frameArrivedCalls);
+        }
+        catch (Exception ex)
+        {
+            // FALTAVA ISTO: sem catch aqui, qualquer exceção nesse bloco
+            // (GetTextureFromSurface, plausível) simplesmente sumia — um
+            // callback de evento WinRT engole exceção não tratada sem
+            // crashar nada e sem deixar rastro nenhum.
+            Diagnostic?.Invoke(this, $"#{_frameArrivedCalls} EXCEÇÃO: {ex.GetType().Name} - {ex.Message}");
+        }
+        finally
+        {
+            sourceTexture?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Núcleo comum às duas fontes de captura (janela via WGC, tela inteira
+    /// via Desktop Duplication): copia a textura de origem pra uma textura de
+    /// staging (GPU→CPU), lê os bytes, reduz se necessário, checa quadro em
+    /// branco e dispara <see cref="FrameCaptured"/>. Não descarta
+    /// <paramref name="sourceTexture"/> — isso é responsabilidade de quem
+    /// chamou.
+    /// </summary>
+    private void ProcessCapturedTexture(ID3D11Texture2D sourceTexture, long nowMs, int diagnosticIndex)
+    {
+        try
+        {
             int width, height;
             byte[] packed;
             // StopAsync (chamado da UI) pode disposar _device/_context/
-            // _stagingTexture bem no meio de um quadro em voo agora que os
-            // quadros chegam numa worker thread própria (CreateFreeThreaded)
-            // em vez da UI — o lock evita usar objeto COM já descartado.
+            // _stagingTexture bem no meio de um quadro em voo — o lock evita
+            // usar objeto COM já descartado.
             lock (_disposeLock)
             {
                 if (_device is null || _context is null || !_isCapturing)
                 {
-                    if (_frameArrivedCalls <= 8) Diagnostic?.Invoke(this, $"#{_frameArrivedCalls} saiu dentro do lock: device={_device is not null} context={_context is not null} isCapturing={_isCapturing}");
+                    if (diagnosticIndex <= 8) Diagnostic?.Invoke(this, $"#{diagnosticIndex} saiu dentro do lock: device={_device is not null} context={_context is not null} isCapturing={_isCapturing}");
                     return;
                 }
-                sourceTexture = Direct3D11Interop.GetTextureFromSurface(frame.Surface);
                 var description = sourceTexture.Description;
                 width = (int)description.Width;
                 height = (int)description.Height;
-                if (_frameArrivedCalls <= 8) Diagnostic?.Invoke(this, $"#{_frameArrivedCalls} textura obtida {width}x{height} formato={description.Format}");
+                if (diagnosticIndex <= 8) Diagnostic?.Invoke(this, $"#{diagnosticIndex} textura obtida {width}x{height} formato={description.Format}");
 
                 EnsureStagingTexture(description);
                 _context.CopyResource(_stagingTexture!, sourceTexture);
@@ -229,13 +335,13 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
                         Marshal.Copy((IntPtr)(srcPtr + row * mapped.RowPitch), packed, row * width * 4, width * 4);
                 }
                 _context.Unmap(_stagingTexture!, 0);
-                if (_frameArrivedCalls <= 8)
+                if (diagnosticIndex <= 8)
                 {
                     var b0 = packed.Length > 0 ? packed[0] : (byte)0;
                     var g0 = packed.Length > 1 ? packed[1] : (byte)0;
                     var r0 = packed.Length > 2 ? packed[2] : (byte)0;
                     var a0 = packed.Length > 3 ? packed[3] : (byte)0;
-                    Diagnostic?.Invoke(this, $"#{_frameArrivedCalls} lido do GPU {packed.Length}b primeiroPixelBGRA=({b0},{g0},{r0},{a0})");
+                    Diagnostic?.Invoke(this, $"#{diagnosticIndex} lido do GPU {packed.Length}b primeiroPixelBGRA=({b0},{g0},{r0},{a0})");
                 }
             }
 
@@ -254,23 +360,12 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
                 return;
             }
 
-            if (_frameArrivedCalls <= 8) Diagnostic?.Invoke(this, $"#{_frameArrivedCalls} disparando FrameCaptured {width}x{height} blank={_consecutiveBlankFrames} inscritos={FrameCaptured?.GetInvocationList().Length ?? 0}");
+            if (diagnosticIndex <= 8) Diagnostic?.Invoke(this, $"#{diagnosticIndex} disparando FrameCaptured {width}x{height} blank={_consecutiveBlankFrames} inscritos={FrameCaptured?.GetInvocationList().Length ?? 0}");
             FrameCaptured?.Invoke(this, new VideoFrameCaptured(width, height, packed, nowMs * 1000));
         }
         catch (Exception ex)
         {
-            // FALTAVA ISTO: sem catch aqui, qualquer exceção nesse bloco
-            // (GetTextureFromSurface/CreateTexture2D/Map, todas plausíveis)
-            // simplesmente sumia — um callback de evento WinRT chamado pelo
-            // WGC numa worker thread free-threaded engole exceção não tratada
-            // sem crashar nada e sem deixar rastro nenhum. Isso sozinho
-            // explicaria a tela preta persistente: o mesmo erro acontecendo
-            // em todo quadro, silenciosamente, pra sempre.
-            Diagnostic?.Invoke(this, $"#{_frameArrivedCalls} EXCEÇÃO: {ex.GetType().Name} - {ex.Message}");
-        }
-        finally
-        {
-            sourceTexture?.Dispose();
+            Diagnostic?.Invoke(this, $"#{diagnosticIndex} EXCEÇÃO: {ex.GetType().Name} - {ex.Message}");
         }
     }
 

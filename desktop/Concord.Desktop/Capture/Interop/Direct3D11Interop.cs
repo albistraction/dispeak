@@ -51,6 +51,13 @@ internal static class Direct3D11Interop
 
     private static IDXGIAdapter1? FindAdapterForMonitor(IntPtr hMonitor)
     {
+        var found = FindAdapterAndOutputForMonitor(hMonitor);
+        found?.Output.Dispose();
+        return found?.Adapter;
+    }
+
+    private static (IDXGIAdapter1 Adapter, IDXGIOutput Output)? FindAdapterAndOutputForMonitor(IntPtr hMonitor)
+    {
         try
         {
             using var factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
@@ -58,19 +65,50 @@ internal static class Direct3D11Interop
             {
                 for (var outputIndex = 0u; adapter.EnumOutputs(outputIndex, out var output).Success; outputIndex++)
                 {
-                    using (output)
-                    {
-                        if (output.Description.Monitor == hMonitor) return adapter;
-                    }
+                    if (output.Description.Monitor == hMonitor) return (adapter, output);
+                    output.Dispose();
                 }
                 adapter.Dispose();
             }
         }
         catch
         {
-            return null; // sem adaptador certo, cai pro comportamento antigo (adapter: null) em vez de falhar a captura inteira.
+            return null;
         }
         return null;
+    }
+
+    /// <summary>
+    /// Captura de tela inteira via DXGI Desktop Duplication (<c>IDXGIOutputDuplication</c>)
+    /// em vez de Windows Graphics Capture. É a API que o Discord usa pra
+    /// compartilhar tela — mais antiga (Windows 8+), sem o indicador visual
+    /// amarelo de "isto está sendo capturado" que o WGC desenha (esse contorno
+    /// é uma feature própria do WGC, <c>GraphicsCaptureSession.IsBorderRequired</c>,
+    /// não existe nesta API), e não força a troca de modo de composição do
+    /// monitor inteiro que o WGC faz pra capturar tela cheia — o cursor do
+    /// sistema não trava porque a Desktop Duplication não precisa "ver" o
+    /// cursor pra funcionar (ele nem vem na textura por padrão; teria que ser
+    /// composto manualmente com <c>GetFramePointerShape</c> se algum dia
+    /// quisermos mostrá-lo na transmissão).
+    /// </summary>
+    public static (ID3D11Device Device, IDXGIOutputDuplication Duplication) CreateDesktopDuplication(IntPtr hMonitor)
+    {
+        var found = FindAdapterAndOutputForMonitor(hMonitor)
+            ?? throw new NotSupportedException("Não foi possível localizar o adaptador de vídeo deste monitor.");
+        var (adapter, output) = found;
+        try
+        {
+            var featureLevels = new[] { FeatureLevel.Level_11_1, FeatureLevel.Level_11_0 };
+            D3D11.D3D11CreateDevice(adapter, DriverType.Unknown, DeviceCreationFlags.BgraSupport, featureLevels, out ID3D11Device? device);
+            using var output1 = output.QueryInterface<IDXGIOutput1>();
+            var duplication = output1.DuplicateOutput(device!);
+            return (device!, duplication);
+        }
+        finally
+        {
+            output.Dispose();
+            adapter.Dispose();
+        }
     }
 
     /// <summary>
