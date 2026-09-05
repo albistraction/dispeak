@@ -350,6 +350,29 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     else if (direct) bridge.reportServerContext(direct.otherDisplayName, direct.otherAvatarUrl ? profileMediaUrl(direct.otherAvatarUrl) : null);
     else bridge.reportServerContext("Concord", null);
   }, [server, direct]);
+  // Concord é uma SPA sem roteador: trocar de servidor/amigo/conversa nunca
+  // empilhava histórico de navegador de verdade, então nem o botão Voltar do
+  // navegador nem as setas do app desktop tinham o que fazer. Isto empilha um
+  // estado a cada troca e restaura via popstate — beneficia o navegador comum
+  // e o app desktop ao mesmo tempo, sem duplicar lógica.
+  const isApplyingHistoryStateRef = useRef(false);
+  useEffect(() => {
+    if (isApplyingHistoryStateRef.current) { isApplyingHistoryStateRef.current = false; return; }
+    history.pushState({ workspaceMode, serverId, channelId, directId }, "");
+  }, [workspaceMode, serverId, channelId, directId]);
+  useEffect(() => {
+    function onPopState(event: PopStateEvent) {
+      const state = event.state as { workspaceMode?: "servers" | "friends"; serverId?: string; channelId?: string; directId?: string } | null;
+      if (!state) return;
+      isApplyingHistoryStateRef.current = true;
+      setWorkspaceMode(state.workspaceMode ?? "servers");
+      setServerId(state.serverId ?? "");
+      setChannelId(state.channelId ?? "");
+      setDirectId(state.directId ?? "");
+    }
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
   const grouped = useMemo(() => ({ text: server?.channels.filter((item) => item.kind === "text") ?? [], voice: server?.channels.filter((item) => item.kind === "voice") ?? [] }), [server]);
   const canManageServer = Boolean(server && (server.ownerId === user.id || user.role === "admin"));
   const friendsFilterNormalized = friendsFilter.trim().toLocaleLowerCase("pt-BR");

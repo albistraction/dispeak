@@ -43,6 +43,8 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(account, /api\/auth\/register/);
   assert.match(account, /api\/admin\/approve/);
   assert.match(workspace, /Parar transmissão de tela/);
+  assert.match(workspace, /history\.pushState/);
+  assert.match(workspace, /addEventListener\("popstate"/);
   assert.match(room, /changeMicrophone/);
   assert.match(workspace, /api\/servers/);
   assert.match(workspace, /Criar sala/);
