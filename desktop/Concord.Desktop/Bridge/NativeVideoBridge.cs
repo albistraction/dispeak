@@ -89,6 +89,26 @@ public sealed class NativeVideoBridge : IDisposable
         _core.PostSharedBufferToScript(_sharedBuffer, CoreWebView2SharedBufferAccess.ReadOnly, additionalData);
     }
 
+    /// <summary>
+    /// Chamar no início de TODA captura nova (não só a primeira do processo).
+    /// <see cref="_sharedBuffer"/> só é recriado/repostado quando é nulo — sem
+    /// isto, a segunda captura em diante (o objeto <see cref="NativeVideoBridge"/>
+    /// vive pelo processo inteiro, uma instância só, reusada sessão após
+    /// sessão) nunca gera um novo <c>sharedbufferreceived</c> pro listener novo
+    /// que o lado web acabou de registrar — o JS fica esperando pra sempre um
+    /// evento que já aconteceu uma única vez, sessões atrás, entregue a um
+    /// listener que já nem existe mais. É por isso que só a primeira
+    /// transmissão de uma sessão do app funcionava.
+    /// </summary>
+    public void ResetForNewSession()
+    {
+        _sharedBuffer = null;
+        _bufferPointer = IntPtr.Zero;
+        _allocatedCapacityBytes = 0;
+        _frameCounter = 0;
+        _framesPublished = 0;
+    }
+
     public void Dispose()
     {
         _sharedBuffer = null;
