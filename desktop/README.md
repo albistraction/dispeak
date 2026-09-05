@@ -248,9 +248,37 @@ etc.) — a lista completa está no histórico do repositório.
    `RoGetActivationFactory` para `IGraphicsCaptureItemInterop`) só se prova
    capturando uma janela real, incluindo o caso de jogo com exclusão de
    captura ativada (heurística de quadro em branco).
-3. O fluxo completo de captura de jogo (áudio + vídeo → shared buffer →
-   AudioWorklet/MediaStreamTrackGenerator → WebRTC) nunca foi testado ponta a
-   ponta com um jogo de verdade e outro participante na chamada.
+3. ~~O fluxo completo de captura de jogo...~~ **Testado ponta a ponta nesta
+   sessão** (tela inteira e janela, com espectador real). Encontrou e corrigiu
+   3 bugs reais que só apareciam em runtime: (a) `capture.listProcesses`/
+   `native.capabilities`/todo o bridge nativo↔web silenciosamente descartado
+   por dupla serialização JSON (`postMessage(JSON.stringify(...))` num lado,
+   `JSON.parse(event.data)` no outro — o WebView2 já serializa/desserializa
+   sozinho nos dois sentidos); (b) `GetTextureFromSurface` usava
+   `Marshal.GetIUnknownForObject`/`GetObjectForIUnknown` (a amostra clássica
+   de antes do CsWinRT existir) pra extrair a textura do `IDirect3DSurface`,
+   lançando `InvalidCastException` ("Invalid cast from 'IInspectable'") em
+   todo quadro — trocado por `surface.As<IDirect3DDxgiInterfaceAccess>()`
+   (a forma correta do CsWinRT); (c) o mesmo bug de (a) se repetia em
+   `additionalData` de `PostSharedBufferToScript` (vídeo e áudio) — também
+   chega já desserializado, um `JSON.parse` em cima lançava sempre. Ver
+   histórico de commits desta sessão para o diagnóstico completo.
 4. Assinatura de código e o fluxo real de `vpk upload github` (passos 1–3 da
    seção de publicação) foram escritos e documentados, mas não executados de
    ponta a ponta (exigem um certificado e um repositório de releases reais).
+
+## Limitações conhecidas
+
+- **Cursor do mouse engasga no sistema inteiro durante captura de "Tela
+  inteira" (monitor), mas não durante captura de janela.** Confirmado: não é
+  bug do Concord — pra capturar um monitor inteiro, o Windows precisa compor
+  tudo que está nele (incluindo o cursor e qualquer conteúdo com overlay de
+  hardware) numa única textura legível pela API de captura, o que força aquele
+  monitor a sair do caminho de composição por hardware (overlay) enquanto a
+  sessão dura. Isso não aparece como uso alto de CPU/GPU (é troca de modo de
+  composição do sistema, não computação) e não depende de qualidade/fps —
+  ferramentas como OBS/Teams/Discord têm o mesmo efeito em determinado
+  hardware. Não há opção na API pública do Windows Graphics Capture pra evitar
+  isso. Recomendação prática: prefira "Janela do aplicativo" quando o
+  travamento incomodar; "Tela inteira" continua funcional, só mais pesado
+  pro sistema do transmissor enquanto ativo.
