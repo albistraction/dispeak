@@ -1,6 +1,6 @@
 # Concord Chat
 
-Sala privada para assistir a uma aba da Paramount+ com amigos. A aplicação tem frontend React/Vinext, API ASP.NET Core e PostgreSQL. Tela e chamada de voz trafegam diretamente entre os navegadores por WebRTC P2P em malha. O backend mantém contas, salas e chat e usa WebSocket apenas para sinalizar as conexões WebRTC.
+Sala privada para assistir junto com amigos. A aplicação tem frontend React/Vinext, API ASP.NET Core e PostgreSQL. Voz e webcam usam WebRTC P2P em malha; a transmissão de tela usa Cloudflare Realtime SFU quando configurado, com fallback P2P. O backend mantém contas, salas e chat e só autentica/sinaliza a mídia — os bytes nunca passam pelo Railway.
 
 ## Funcionalidades
 
@@ -77,6 +77,8 @@ Crie um projeto no Railway com um banco PostgreSQL e dois serviços ligados ao m
    - `CLOUDFLARE_TURN_KEY_ID`: ID da chave TURN criada no Cloudflare Realtime;
    - `CLOUDFLARE_TURN_API_TOKEN`: token secreto associado à chave TURN;
    - `CLOUDFLARE_TURN_TTL_SECONDS`: opcional, `3600` por padrão (mínimo 300, máximo 172800).
+   - `CLOUDFLARE_SFU_APP_ID`: App ID criado em Cloudflare Realtime;
+   - `CLOUDFLARE_SFU_APP_SECRET`: App Secret correspondente, somente no backend. Sem o par, tela volta automaticamente ao P2P.
    - `CLOUDFLARE_R2_ACCOUNT_ID`: ID da conta Cloudflare;
    - `CLOUDFLARE_R2_ACCESS_KEY_ID`: Access Key ID de um token R2 limitado ao bucket;
    - `CLOUDFLARE_R2_SECRET_ACCESS_KEY`: segredo do token R2;
@@ -100,6 +102,8 @@ Crie um projeto no Railway com um banco PostgreSQL e dois serviços ligados ao m
 O valor de `NEXT_PUBLIC_API_URL` entra no bundle durante o build. Se o domínio da API mudar, é necessário reconstruir o frontend. Como a sessão usa cookie entre dois domínios Railway, ambos precisam estar em HTTPS e `FRONTEND_URL` deve coincidir exatamente com a origem do navegador.
 
 As variáveis `CLOUDFLARE_TURN_*` pertencem **somente ao backend**. Nunca use o prefixo `NEXT_PUBLIC_` nelas. O backend troca o token secreto por usuário e senha TURN temporários; apenas essas credenciais curtas chegam ao navegador, pois o próprio WebRTC precisa delas para autenticar no relay. Elas são renovadas antes de expirar sem interromper a sala.
+
+As variáveis `CLOUDFLARE_SFU_*` também pertencem **somente ao backend**. O frontend negocia SDP por rotas autenticadas do Concord; o App Secret nunca entra no bundle. Com SFU, quem transmite envia uma única cópia de tela/áudio ao PoP da Cloudflare, independentemente do número de espectadores. Voz e webcam continuam P2P nesta etapa.
 
 As variáveis `CLOUDFLARE_R2_ACCESS_KEY_ID` e `CLOUDFLARE_R2_SECRET_ACCESS_KEY` também pertencem **somente ao backend**. O frontend envia o arquivo autenticado ao backend, que valida os bytes e grava no R2. O PostgreSQL guarda a URL permanente junto da mensagem ou figurinha; o arquivo continua no bucket após restart e novo deploy. `NEXT_PUBLIC_MEDIA_CDN_URL` não é segredo: serve apenas para o navegador reconhecer e carregar diretamente os objetos do domínio público do bucket.
 
@@ -140,7 +144,7 @@ Publicar uma atualização **nativa** (executável): `dotnet publish` + `vpk pac
 - DRM da Paramount+ pode gerar tela preta ou remover o áudio capturado. O projeto não contorna DRM.
 - O modal do Concord configura qualidade e áudio, mas navegadores sempre exigem seu próprio seletor protegido para escolher a tela, janela ou aba.
 - O player sincronizado aceita URLs diretas de mídia compatíveis com o elemento de vídeo do navegador, como MP4 e WebM, ou um link/vídeo do YouTube (player oficial embutido). Outros serviços de streaming como a Paramount+ devem ser usados pela transmissão de tela; o Concord não contorna DRM nem controla players externos.
-- WebRTC criptografa o tráfego, mas os participantes podem descobrir o IP um do outro. “P2P” não significa anonimato.
+- WebRTC criptografa o tráfego. Na voz/webcam P2P, participantes ainda podem descobrir o IP entre si; a tela via SFU deixa de expor o IP do transmissor diretamente aos espectadores. “P2P” não significa anonimato.
 - O STUN da Cloudflare fica em primeiro lugar e há somente um STUN do Google como fallback. Quando a conexão direta é bloqueada por NAT simétrico, CGNAT ou firewall, o WebRTC tenta no máximo duas rotas TURN temporárias da Cloudflare: UDP e TLS/TCP. Sem o ID e o token `CLOUDFLARE_TURN_*`, o sistema volta ao comportamento STUN/P2P anterior.
 - A sala usa topologia mesh: cada participante envia mídia diretamente a todos os demais. Funciona bem para grupos pequenos, mas o consumo de upload cresce a cada pessoa adicionada. Para conter isso, a transmissão de tela respeita um orçamento de upload de 6 Mbps dividido entre os participantes: entrar mais gente reduz a qualidade de cada fluxo em vez de saturar a conexão de quem transmite.
 - Microfone e compartilhamento de tela exigem HTTPS fora de `localhost`.

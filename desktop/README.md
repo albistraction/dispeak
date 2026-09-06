@@ -117,11 +117,13 @@ passando, ~250ms.
   tempo real. Mensagens de estado são enfileiradas na UI, nunca bloqueiam a
   thread de mídia.
 
-O limite restante é arquitetural: cada quadro ainda faz uma leitura
-GPU→CPU e vira `VideoFrame` dentro do WebView2. O próximo salto seria um
-sender WebRTC nativo que entregue textura D3D11 diretamente ao encoder de
-hardware. Como o Concord ainda usa mesh P2P, cada espectador também aumenta
-o custo de encode/upload; para grupos maiores, é necessário um SFU.
+O limite restante é local: cada quadro ainda faz uma leitura GPU→CPU e vira
+`VideoFrame` dentro do WebView2. A transmissão de tela agora usa Cloudflare
+Realtime SFU quando configurado, portanto cada espectador **não** adiciona
+outro encode/upload no transmissor. Eliminar a cópia restante exige embutir
+libwebrtc nativo e entregar a textura D3D11 diretamente a um encoder de
+hardware; WebView2 não oferece essa ponte de textura para o encoder do
+Chromium.
 
 ## Publicar o app desktop pela primeira vez (passo a passo)
 

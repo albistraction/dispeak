@@ -15,6 +15,7 @@ import { displayAudioConstraints, ownCallAudioIsolationConfirmed } from "./scree
 import { ensureConcordDesktopBridge, isConcordDesktop, type CaptureErrorInfo, type CaptureSource, type CaptureState } from "./concord-desktop";
 import { createDesktopGameAudioTrack } from "./desktop-capture-audio";
 import { createDesktopGameVideoTrack } from "./desktop-capture-video";
+import { CloudflareSfuSession, type SfuPublication, type SfuTrackDescriptor } from "./cloudflare-sfu";
 import { MIC_CLICK_CUT_DB, MIC_CLICK_CUT_HZ, MIC_CLICK_CUT_Q, MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_MAX_BITRATE_BPS, MIC_PRESENCE_DB, MIC_PRESENCE_HZ, MIC_PRESENCE_Q, MIC_PROXIMITY_CUT_DB, MIC_PROXIMITY_CUT_HZ, MIC_PROXIMITY_CUT_Q, STRONG_GATE_HOLD_MS, STRONG_GATE_THRESHOLD_DB, usesNativeNoiseSuppression, usesRnnoise, type VoiceSettings } from "./voice-settings";
 import type { User, VoiceMember } from "./workspace-client";
 
@@ -98,6 +99,7 @@ type SignalMessage =
   | { type: "peer_left"; sessionId: string; userId: string }
   | ({ type: "presence_state" } & PeerInfo)
   | { type: "media_stop"; senderSessionId: string; kind: "screen" | "camera"; streamId: string }
+  | { type: "sfu_media_state"; senderSessionId: string; senderUserId: string; displayName: string; kind: "screen"; active: boolean; streamId: string; sfuSessionId?: string | null; sfuTracks?: SfuTrackDescriptor[] | null }
   | { type: "offer" | "answer"; senderSessionId: string; description: RTCSessionDescriptionInit }
   | { type: "ice_candidate"; senderSessionId: string; candidate: RTCIceCandidateInit };
 
@@ -109,7 +111,7 @@ type WireMessage =
   | { type: "vote_result"; id: string; approved: boolean }
   | { type: "playback_state"; paused: boolean }
   | { type: "screen_state"; active: boolean }
-  | { type: "media_state"; kind: "screen" | "camera"; active: boolean; streamId: string; displayName: string }
+  | { type: "media_state"; kind: "screen" | "camera"; active: boolean; streamId: string; displayName: string; transport?: "mesh" | "sfu"; sfuSessionId?: string; sfuTracks?: SfuTrackDescriptor[] }
   | { type: "sync_start"; id: string; mediaUrl: string; mediaTitle: string; positionSeconds: number; paused: boolean; kind?: SyncKind }
   | { type: "sync_state"; id: string; positionSeconds: number; paused: boolean }
   | { type: "sync_ready"; id: string; mediaUrl: string }
@@ -276,6 +278,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const voiceMeshMicSendersRef = useRef(new Map<string, RTCRtpSender>());
   const voicePeerInfoBySessionRef = useRef(new Map<string, PeerInfo>());
   const screenMeshSendersRef = useRef(new Map<string, ScreenSenders>());
+  const sfuSessionRef = useRef<CloudflareSfuSession | null>(null);
+  const sfuSessionPromiseRef = useRef<Promise<CloudflareSfuSession | null> | null>(null);
+  const sfuUnavailableRef = useRef(false);
+  const screenSfuPublicationRef = useRef<SfuPublication | null>(null);
+  const screenTransportStartingRef = useRef(false);
+  const sfuRemoteTracksRef = useRef(new Map<string, SfuTrackDescriptor[]>());
+  const sfuPendingBroadcastsRef = useRef(new Set<string>());
   const cameraMeshSendersRef = useRef(new Map<string, RTCRtpSender>());
   const mediaAnnouncementsRef = useRef(new Map<string, { kind: "screen" | "camera"; displayName: string }>());
   const pendingIceRef = useRef(new Map<string, RTCIceCandidateInit[]>());
@@ -696,6 +705,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       setPeerStatus("offline");
       return;
     }
+    sfuUnavailableRef.current = false;
 
     let active = true;
     let socket: WebSocket | null = null;
@@ -877,6 +887,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       onVoicePresenceUpsert(voiceMemberFromPeer(data));
       playUiSound("voice-enter");
       setPeerStatus("connecting");
+      const publication = screenSfuPublicationRef.current;
+      const stream = screenStreamRef.current;
+      if (publication && stream) sendSfuMediaState(true, stream.id, publication);
       return;
     }
     if (data.type === "presence_state") {
@@ -896,6 +909,19 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }
     if (data.type === "media_stop") {
       removeRemoteBroadcastsByOwner(data.senderSessionId, data.kind, data.streamId);
+      return;
+    }
+    if (data.type === "sfu_media_state") {
+      handleWireMessage(JSON.stringify({
+        type: "media_state",
+        kind: data.kind,
+        active: data.active,
+        streamId: data.streamId,
+        displayName: data.displayName,
+        transport: "sfu",
+        sfuSessionId: data.sfuSessionId ?? undefined,
+        sfuTracks: data.sfuTracks ?? undefined,
+      } satisfies WireMessage), data.senderSessionId);
       return;
     }
 
@@ -1001,7 +1027,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }
 
     const screen = screenStreamRef.current;
-    if (screen) {
+    if (screen && !screenSfuPublicationRef.current && !screenTransportStartingRef.current) {
       const senders: ScreenSenders = {};
       const videoTrack = screen.getVideoTracks()[0];
       const audioTrack = screen.getAudioTracks()[0];
@@ -1042,12 +1068,24 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     dataChannel.onopen = () => {
       setPeerStatus("connected");
       dataChannel.send(JSON.stringify({ type: "screen_state", active: screenSharingRef.current } satisfies WireMessage));
-      if (screenStreamRef.current) dataChannel.send(JSON.stringify({ type: "media_state", kind: "screen", active: true, streamId: screenStreamRef.current.id, displayName: user.displayName } satisfies WireMessage));
+      if (screenStreamRef.current) {
+        const publication = screenSfuPublicationRef.current;
+        dataChannel.send(JSON.stringify({
+          type: "media_state",
+          kind: "screen",
+          active: true,
+          streamId: screenStreamRef.current.id,
+          displayName: user.displayName,
+          transport: publication ? "sfu" : "mesh",
+          sfuSessionId: publication?.sessionId,
+          sfuTracks: publication?.tracks,
+        } satisfies WireMessage));
+      }
       if (cameraStreamRef.current) dataChannel.send(JSON.stringify({ type: "media_state", kind: "camera", active: true, streamId: cameraStreamRef.current.id, displayName: user.displayName } satisfies WireMessage));
       // Quem entra no meio da transmissão oferece somente as faixas que já
       // conhece. Uma resposta WebRTC não pode inventar a seção de vídeo; assim
       // que o canal abre, o transmissor faz uma nova oferta com tela + áudio.
-      if (screenSharingRef.current) void renegotiatePeer(targetSessionId);
+      if (screenSharingRef.current && !screenSfuPublicationRef.current) void renegotiatePeer(targetSessionId);
       const session = syncSessionRef.current;
       if (session?.conductor) {
         const player = videoRef.current;
@@ -1216,6 +1254,17 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     voicePeerInfoBySessionRef.current.clear();
     mediaAnnouncementsRef.current.clear();
     stoppedBroadcastsRef.current.clear();
+    const sfu = sfuSessionRef.current;
+    const publication = screenSfuPublicationRef.current;
+    sfuSessionRef.current = null;
+    sfuSessionPromiseRef.current = null;
+    screenSfuPublicationRef.current = null;
+    if (sfu) {
+      if (publication) void sfu.unpublish(publication).finally(() => sfu.close());
+      else sfu.close();
+    }
+    sfuRemoteTracksRef.current.clear();
+    sfuPendingBroadcastsRef.current.clear();
     remoteBroadcastsRef.current = [];
     setRemoteBroadcasts([]);
     setReceivingScreen(false);
@@ -1232,6 +1281,73 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (dataChannel.readyState === "open") { dataChannel.send(raw); sent += 1; }
     });
     return sent;
+  }
+
+  function sendSfuMediaState(active: boolean, streamId: string, publication?: SfuPublication) {
+    return sendSignal({
+      type: "sfu_media_state",
+      kind: "screen",
+      active,
+      streamId,
+      ...(publication ? { sfuSessionId: publication.sessionId, sfuTracks: publication.tracks } : {}),
+    });
+  }
+
+  async function ensureSfuSession() {
+    if (sfuSessionRef.current) return sfuSessionRef.current;
+    if (sfuSessionPromiseRef.current) return sfuSessionPromiseRef.current;
+    if (sfuUnavailableRef.current || !activeVoiceChannelId) return null;
+    const pending = CloudflareSfuSession.create(activeVoiceChannelId)
+      .then((session) => {
+        if (!session) sfuUnavailableRef.current = true;
+        else sfuSessionRef.current = session;
+        return session;
+      })
+      .catch(() => null)
+      .finally(() => { if (sfuSessionPromiseRef.current === pending) sfuSessionPromiseRef.current = null; });
+    sfuSessionPromiseRef.current = pending;
+    return pending;
+  }
+
+  async function subscribeSfuBroadcast(
+    senderSessionId: string,
+    senderUserId: string,
+    streamId: string,
+    kind: "screen" | "camera",
+    displayName: string,
+    tracks: SfuTrackDescriptor[],
+  ) {
+    const broadcastId = `${senderSessionId}:${streamId}`;
+    if (stoppedBroadcastsRef.current.has(broadcastId) || sfuPendingBroadcastsRef.current.has(broadcastId) || remoteBroadcastsRef.current.some((item) => item.id === broadcastId)) return;
+    sfuPendingBroadcastsRef.current.add(broadcastId);
+    const sfu = await ensureSfuSession();
+    if (!sfu) {
+      sfuPendingBroadcastsRef.current.delete(broadcastId);
+      setNotice("A transmissão usa SFU, mas este cliente não conseguiu abrir a rota da Cloudflare.");
+      return;
+    }
+    try {
+      const stream = await sfu.subscribe(tracks);
+      if (stoppedBroadcastsRef.current.has(broadcastId)) {
+        sfu.forgetSubscription(tracks);
+        return;
+      }
+      sfuRemoteTracksRef.current.set(broadcastId, tracks);
+      const incoming = { id: broadcastId, sessionId: senderSessionId, userId: senderUserId, displayName, kind, stream } satisfies RemoteBroadcast;
+      upsertRemoteBroadcast(incoming);
+      for (const track of stream.getTracks()) track.addEventListener("ended", () => {
+        if (track.kind === "video") removeRemoteBroadcast(broadcastId);
+        else if (selectedViewRef.current === broadcastId) bindRemoteScreenAudio(stream);
+      }, { once: true });
+    } catch {
+      if (sfuSessionRef.current === sfu) {
+        sfu.close();
+        sfuSessionRef.current = null;
+      }
+      setNotice("Não foi possível assinar a transmissão pelo SFU. Aguarde e tente entrar novamente na chamada.");
+    } finally {
+      sfuPendingBroadcastsRef.current.delete(broadcastId);
+    }
   }
 
   function handleWireMessage(raw: string, senderSessionId: string) {
@@ -1302,6 +1418,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           commitRemoteBroadcasts(remaining);
           if (replacesSelected) { selectedViewRef.current = key; setSelectedBroadcastId(key); }
           mediaAnnouncementsRef.current.set(key, { kind: data.kind, displayName: data.displayName });
+          if (data.transport === "sfu" && data.sfuSessionId && data.sfuTracks?.length) {
+            const safeTracks = data.sfuTracks.filter((track) =>
+              track.sessionId === data.sfuSessionId &&
+              (track.kind === "audio" || track.kind === "video") &&
+              track.trackName.length > 0,
+            );
+            if (safeTracks.length) void subscribeSfuBroadcast(senderSessionId, senderUserId, data.streamId, data.kind, data.displayName, safeTracks);
+            return;
+          }
           const received = remoteBroadcastsRef.current.find((item) => item.id === key);
           if (received) upsertRemoteBroadcast({ ...received, userId: senderUserId, kind: data.kind, displayName: data.displayName });
           if (data.kind === "screen") playUiSound("stream-start");
@@ -2264,6 +2389,52 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     screenTuneTimerRef.current = null;
   }
 
+  async function publishScreenTransport(stream: MediaStream): Promise<"sfu" | "mesh"> {
+    screenTransportStartingRef.current = true;
+    const sfu = await ensureSfuSession();
+    if (sfu) {
+      try {
+        const publication = await sfu.publish(stream);
+        screenSfuPublicationRef.current = publication;
+        sendSfuMediaState(true, stream.id, publication);
+        broadcastWire({
+          type: "media_state",
+          kind: "screen",
+          active: true,
+          streamId: stream.id,
+          displayName: user.displayName,
+          transport: "sfu",
+          sfuSessionId: publication.sessionId,
+          sfuTracks: publication.tracks,
+        });
+        screenTransportStartingRef.current = false;
+        return "sfu";
+      } catch {
+        sfu.close();
+        if (sfuSessionRef.current === sfu) sfuSessionRef.current = null;
+        screenSfuPublicationRef.current = null;
+        setNotice("O SFU não respondeu; esta transmissão usará P2P como fallback.");
+      }
+    }
+
+    screenTransportStartingRef.current = false;
+    broadcastWire({ type: "media_state", kind: "screen", active: true, streamId: stream.id, displayName: user.displayName, transport: "mesh" });
+    for (const [sessionId, peer] of voiceMeshPeersRef.current) {
+      const senders: ScreenSenders = {};
+      const videoTrack = stream.getVideoTracks()[0];
+      const audioTrack = stream.getAudioTracks()[0];
+      if (videoTrack) {
+        senders.video = peer.addTrack(videoTrack, stream);
+        preferHardwareFriendlyVideoCodec(peer.getTransceivers().find((transceiver) => transceiver.sender === senders.video));
+      }
+      if (audioTrack) senders.audio = peer.addTrack(audioTrack, stream);
+      screenMeshSendersRef.current.set(sessionId, senders);
+    }
+    await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
+    startScreenTuning();
+    return "mesh";
+  }
+
   async function shareScreen() {
     primeUiSounds();
     setShareCaptureError("");
@@ -2337,21 +2508,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       setScreenHasAudio(stream.getAudioTracks().length > 0);
       applyScreenContentHints(stream);
       broadcastWire({ type: "screen_state", active: true });
-      broadcastWire({ type: "media_state", kind: "screen", active: true, streamId: stream.id, displayName: user.displayName });
-
-      for (const [sessionId, peer] of voiceMeshPeersRef.current) {
-        const senders: ScreenSenders = {};
-        const videoTrack = stream.getVideoTracks()[0];
-        const audioTrack = stream.getAudioTracks()[0];
-        if (videoTrack) {
-          senders.video = peer.addTrack(videoTrack, stream);
-          preferHardwareFriendlyVideoCodec(peer.getTransceivers().find((t) => t.sender === senders.video));
-        }
-        if (audioTrack) senders.audio = peer.addTrack(audioTrack, stream);
-        screenMeshSendersRef.current.set(sessionId, senders);
-      }
-      await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
-      startScreenTuning();
+      const transport = await publishScreenTransport(stream);
 
       if (!selectedViewRef.current) selectLocalBroadcast(stream, "local-screen");
       setPlaybackPaused(false);
@@ -2368,11 +2525,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const noAudioReason = !shareAudio ? "." : displaySurface === "window" || displaySurface === "application"
         ? " — janelas específicas costumam não trazer som de jogos no seu navegador. Tente transmitir novamente escolhendo \"Tela inteira\"."
         : " — essa fonte/navegador não forneceu áudio.";
+      const transportLabel = transport === "sfu" ? "SFU" : "P2P";
       setNotice(hasAudio
         ? callAudioIsolationConfirmed
-          ? `Tela P2P ativa em Full HD/30 fps, ${profileLabel}, com áudio e voz da call isolada.`
-          : `Tela P2P ativa em Full HD/30 fps, ${profileLabel}, com áudio. Para garantir que a call não seja enviada, compartilhe somente a guia ou janela do conteúdo.`
-        : `Tela P2P ativa em Full HD/30 fps, ${profileLabel}, sem áudio${noAudioReason}`);
+          ? `Tela ${transportLabel} ativa em Full HD/30 fps, ${profileLabel}, com áudio e voz da call isolada.`
+          : `Tela ${transportLabel} ativa em Full HD/30 fps, ${profileLabel}, com áudio. Para garantir que a call não seja enviada, compartilhe somente a guia ou janela do conteúdo.`
+        : `Tela ${transportLabel} ativa em Full HD/30 fps, ${profileLabel}, sem áudio${noAudioReason}`);
     } catch (caught) {
       await stopCurrentScreen(true).catch(() => undefined);
       const name = caught instanceof DOMException ? caught.name : "";
@@ -2458,7 +2616,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }
   }
 
-  // Publica um MediaStream já pronto (captura nativa do Concord Desktop) na malha, reaproveitando a mesma sinalização/renegociação de `shareScreen`.
+  // Publica um MediaStream já pronto (captura nativa do Concord Desktop) uma
+  // única vez no SFU; sem configuração/indisponibilidade, preserva o fallback
+  // mesh antigo para a chamada não deixar de funcionar.
   async function publishCapturedScreenStream(stream: MediaStream, readyNotice: string) {
     screenStreamRef.current = stream;
     screenSharingRef.current = true;
@@ -2466,28 +2626,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setScreenHasAudio(stream.getAudioTracks().length > 0);
     applyScreenContentHints(stream);
     broadcastWire({ type: "screen_state", active: true });
-    broadcastWire({ type: "media_state", kind: "screen", active: true, streamId: stream.id, displayName: user.displayName });
-
-    for (const [sessionId, peer] of voiceMeshPeersRef.current) {
-      const senders: ScreenSenders = {};
-      const videoTrack = stream.getVideoTracks()[0];
-      const audioTrack = stream.getAudioTracks()[0];
-      if (videoTrack) {
-        senders.video = peer.addTrack(videoTrack, stream);
-        preferHardwareFriendlyVideoCodec(peer.getTransceivers().find((t) => t.sender === senders.video));
-      }
-      if (audioTrack) senders.audio = peer.addTrack(audioTrack, stream);
-      screenMeshSendersRef.current.set(sessionId, senders);
-    }
-    await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
+    const transport = await publishScreenTransport(stream);
     screenStartedAtRef.current = Date.now();
-    startScreenTuning();
 
     if (!selectedViewRef.current) selectLocalBroadcast(stream, "local-screen");
     setPlaybackPaused(false);
     playUiSound("stream-start");
     setShareModal(false);
-    setNotice(readyNotice);
+    setNotice(`${readyNotice} · ${transport === "sfu" ? "SFU: um único envio" : "P2P fallback"}`);
   }
 
   async function stopCurrentScreen(renegotiate: boolean) {
@@ -2501,6 +2647,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       void desktopAudioContextRef.current?.close();
       desktopAudioContextRef.current = null;
     }
+    const sfuPublication = screenSfuPublicationRef.current;
+    screenSfuPublicationRef.current = null;
+    if (sfuPublication) await sfuSessionRef.current?.unpublish(sfuPublication).catch(() => undefined);
     for (const [sessionId, senders] of screenMeshSendersRef.current) {
       const peer = voiceMeshPeersRef.current.get(sessionId);
       if (!peer) continue;
@@ -2514,8 +2663,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     screenSharingRef.current = false;
     broadcastWire({ type: "screen_state", active: false });
     if (streamId) broadcastWire({ type: "media_state", kind: "screen", active: false, streamId, displayName: user.displayName });
+    if (streamId && sfuPublication) sendSfuMediaState(false, streamId);
     if (streamId) sendSignal({ type: "media_stop", kind: "screen", streamId });
-    if (renegotiate) await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
+    if (renegotiate && !sfuPublication) await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
     if (selectedViewRef.current === "local-screen") selectFallbackSource("local-screen");
     if (!syncSessionRef.current) setPlaybackPaused(false);
   }
@@ -2633,6 +2783,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       stoppedBroadcastsRef.current.add(broadcastId);
       mediaAnnouncementsRef.current.delete(broadcastId);
       remoteTrackStreamsRef.current.delete(broadcastId);
+      const sfuTracks = sfuRemoteTracksRef.current.get(broadcastId);
+      if (sfuTracks) sfuSessionRef.current?.forgetSubscription(sfuTracks);
+      sfuRemoteTracksRef.current.delete(broadcastId);
     }
     const remaining = remoteBroadcastsRef.current.filter((item) => item.id !== broadcastId);
     commitRemoteBroadcasts(remaining);
@@ -2663,6 +2816,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       stoppedBroadcastsRef.current.add(id);
       mediaAnnouncementsRef.current.delete(id);
       remoteTrackStreamsRef.current.delete(id);
+      const sfuTracks = sfuRemoteTracksRef.current.get(id);
+      if (sfuTracks) sfuSessionRef.current?.forgetSubscription(sfuTracks);
+      sfuRemoteTracksRef.current.delete(id);
     }
 
     const selectedWasRemoved = removedIds.has(selectedViewRef.current);
@@ -2677,6 +2833,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     mediaAnnouncementsRef.current.delete(item.id);
     remoteTrackStreamsRef.current.delete(item.id);
     remoteScreenStreamIdsRef.current.delete(item.stream.id);
+    const sfuTracks = sfuRemoteTracksRef.current.get(item.id);
+    if (sfuTracks) sfuSessionRef.current?.forgetSubscription(sfuTracks);
+    sfuRemoteTracksRef.current.delete(item.id);
     item.stream.getTracks().forEach((track) => track.stop());
     const timer = pendingRemoteAudioTimersRef.current.get(item.id);
     if (timer !== undefined) window.clearTimeout(timer);

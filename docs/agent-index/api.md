@@ -37,6 +37,10 @@ objeto nomeado (nunca array na raiz); erro sempre
 | POST | `[ENDPOINT:POST:/api/calls/{roomId}/signal-ticket]` | sim | `turn` | — | idem | Program.cs:172 | `app/room-client.tsx` — **rota real usada tanto para voz de canal quanto para chamada privada** (confirmado por grep) |
 | GET | `[ENDPOINT:GET:/api/calls/{roomId}/ice-servers]` | sim | `turn` | — | idem | Program.cs:182 | `app/room-client.tsx`, confirmado |
 | GET | `[ENDPOINT:GET:/ws/calls/{roomId}]` | ticket na query | — | upgrade WS | — | Program.cs:191 | `app/room-client.tsx`, confirmado — ver [realtime.md](realtime.md) |
+| POST | `[ENDPOINT:POST:/api/calls/{roomId}/sfu/sessions]` | sim | `sfu` | — | `{configured,sessionId?}` | Program.cs | `app/cloudflare-sfu.ts`; cria sessão sem expor App Secret |
+| POST | `[ENDPOINT:POST:/api/calls/{roomId}/sfu/sessions/{sessionId}/tracks]` | sim | `sfu` | SDP + tracks locais/remotas | resposta de negociação Cloudflare | Program.cs | `app/cloudflare-sfu.ts` |
+| PUT | `[ENDPOINT:PUT:/api/calls/{roomId}/sfu/sessions/{sessionId}/renegotiate]` | sim | `sfu` | SDP answer | resposta Cloudflare | Program.cs | `app/cloudflare-sfu.ts` |
+| PUT | `[ENDPOINT:PUT:/api/calls/{roomId}/sfu/sessions/{sessionId}/tracks/close]` | sim | `sfu` | tracks a fechar | resposta Cloudflare | Program.cs | `app/cloudflare-sfu.ts` |
 | POST | `[ENDPOINT:POST:/api/direct/{conversationId}/calls]` | sim | — | — | 201 `{call}` | Program.cs:382 | `app/workspace-client.tsx` (`startPrivateCall`) |
 | GET | `[ENDPOINT:GET:/api/private-calls/active]` | sim | — | — | `{call}` (no-store) | Program.cs:374 | `app/workspace-client.tsx`, poll de 1000ms |
 | POST | `[ENDPOINT:POST:/api/private-calls/{callId}/{action}]` | sim | — | action=accept\|reject\|end | `{call}` | Program.cs:390 | `app/workspace-client.tsx` |

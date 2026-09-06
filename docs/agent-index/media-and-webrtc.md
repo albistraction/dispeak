@@ -6,19 +6,20 @@
 
 Tudo relacionado a captura, processamento e transporte de mídia em tempo
 real. **Regra central do projeto**: o backend nunca vê bytes de áudio/vídeo
-de chamada — só sinaliza (ver [realtime.md](realtime.md)) e emite
-credenciais TURN efêmeras. Concentrado quase inteiro em
+de chamada — só sinaliza (ver [realtime.md](realtime.md)), emite
+credenciais TURN efêmeras e autentica a negociação do SFU. Concentrado quase inteiro em
 [`app/room-client.tsx`](../../app/room-client.tsx), com apoio de
 `voice-settings.ts`, `screen-capture.ts`, `screen-quality.ts` e
 `playback-sync.ts`.
 
-## Topologia: mesh P2P (não SFU)
+## Topologia híbrida: mesh P2P + SFU de tela
 
-Cada participante envia mídia diretamente a todos os demais
-(`RTCPeerConnection` por par). Funciona bem para grupos pequenos; upload
-cresce linearmente com participantes. Há um plano parado/futuro de SFU em
-`.claude/plans/transmissao-unica-sfu.md` — **não implementado ainda**, não
-confundir com o comportamento atual.
+Voz e webcam continuam em malha (`RTCPeerConnection` por par). Tela e seu
+áudio usam `[SYMBOL:CloudflareSfuSession]`: uma única conexão WebRTC do
+transmissor ao PoP da Cloudflare, e cada espectador assina as tracks pelo
+SFU. O upload do transmissor deixa de crescer com o número de espectadores.
+Se `CLOUDFLARE_SFU_APP_ID`/`_APP_SECRET` estiverem ausentes ou a negociação
+falhar, `[SYMBOL:publishScreenTransport]` volta automaticamente ao mesh.
 
 ## Captura de microfone
 
@@ -73,7 +74,7 @@ WebView2 sem base64. A faixa nativa usa `contentHint="motion"` e
 nitidez, para o jogo não virar uma sequência de quadros estáticos. Detalhes e
 o limite residual GPU→CPU estão em [desktop.md](desktop.md).
 
-### Orçamento de upload (controle de qualidade da malha)
+### Orçamento de upload (fallback em malha)
 
 De [`app/screen-quality.ts`](../../app/screen-quality.ts): perfil `clarity`
 (32 Mbps totais, piso 3 Mbps, teto 8 Mbps por fluxo) e `game` (16 Mbps
@@ -84,6 +85,10 @@ perdendo pacote** (lido de `remote-inbound-rtp` a cada ciclo). Aplicado via
 `networkPriority:"high"` e fallback se o navegador rejeitar esses campos.
 `degradationPreference:"maintain-framerate"` — sob pressão, cai resolução
 em vez de travar o movimento.
+
+No SFU, `app/cloudflare-sfu.ts` publica vídeo com teto de 8 Mbps e 30 fps,
+mantendo somente uma codificação no cliente. A Cloudflare distribui essa
+cópia aos espectadores.
 
 ## Áudio da transmissão
 
@@ -138,7 +143,8 @@ via sinalização → `ontrack` popula `remoteBroadcastsRef`. Saída:
 
 ## Limpeza de streams e tracks
 
-`stopCurrentScreen`/`stopSharing`: remove a track de cada peer
+`stopCurrentScreen`/`stopSharing`: no SFU fecha a publicação e anuncia o
+fim pelo WebSocket; no fallback remove a track de cada peer
 (`RTCRtpSender.replaceTrack(null)`/`removeTrack`), para o ciclo de tuning
 de bitrate, para as tracks locais (`MediaStreamTrack.stop()`), avisa via
 `media_state`/`screen_state` (datachannel), renegocia. `disposeVoiceSuppressor`
@@ -191,8 +197,9 @@ outra lib de mídia de terceiro.
 ## Variáveis de ambiente
 
 `[ENV:CLOUDFLARE_TURN_KEY_ID]`, `[ENV:CLOUDFLARE_TURN_API_TOKEN]`,
-`[ENV:CLOUDFLARE_TURN_TTL_SECONDS]` (backend, TURN). Nenhuma env var do lado
-do cliente controla mídia diretamente.
+`[ENV:CLOUDFLARE_TURN_TTL_SECONDS]` (backend, TURN) e
+`[ENV:CLOUDFLARE_SFU_APP_ID]`, `[ENV:CLOUDFLARE_SFU_APP_SECRET]` (backend,
+SFU). Nenhuma env var ou segredo do lado do cliente controla mídia.
 
 ## Catálogo privado FilmesJr
 

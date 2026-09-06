@@ -6,7 +6,8 @@
 
 Dois deploys hoje (Railway), três containers em `docker-compose` local.
 Frontend é publicado como Cloudflare Worker; backend como container .NET
-comum. Nenhum serviço de mídia — só sinalização e persistência.
+comum. Cloudflare Realtime SFU é opcional para tela; sem ele há fallback
+P2P. Railway só autentica/proxya a negociação, nunca recebe a mídia.
 
 ## Diretórios e arquivos
 
@@ -74,6 +75,7 @@ essa diretiva específica — nem toda diretiva tem asserção própria, ver
 | `[ENV:RESEND_API_KEY]` / `[ENV:EMAIL_FROM]` | envio de e-mail de aprovação | e-mail não é enviado, admin aprova pelo painel |
 | `[ENV:CLOUDFLARE_TURN_KEY_ID]` / `[ENV:CLOUDFLARE_TURN_API_TOKEN]` | credenciais TURN | volta a STUN/P2P puro |
 | `[ENV:CLOUDFLARE_TURN_TTL_SECONDS]` | TTL das credenciais temporárias (default 3600, clamp 300-172800) | usa o default |
+| `[ENV:CLOUDFLARE_SFU_APP_ID]` / `[ENV:CLOUDFLARE_SFU_APP_SECRET]` | sessão Cloudflare Realtime SFU para tela com envio único; segredo só no backend | tela volta automaticamente ao mesh P2P |
 | `[ENV:CLOUDFLARE_R2_ACCOUNT_ID]` / `_ACCESS_KEY_ID` / `_SECRET_ACCESS_KEY` / `_BUCKET` / `_PUBLIC_URL` | upload de mídia (S3-compatível) | endpoints de upload respondem 503 |
 | `[ENV:GIPHY_API_KEY]` | busca de GIF | busca responde 503 |
 | `[ENV:YOUTUBE_API_KEY]` | busca de vídeo no Watch Together | busca degrada, colar link direto ainda funciona |

@@ -260,6 +260,53 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
                 .Select(client => TrySendAsync(client, update, cancellationToken)));
             return;
         }
+        if (type == "sfu_media_state")
+        {
+            var kind = root.TryGetProperty("kind", out var kindElement) ? kindElement.GetString() : null;
+            var streamId = root.TryGetProperty("streamId", out var streamElement) ? streamElement.GetString() : null;
+            var active = root.TryGetProperty("active", out var activeElement) &&
+                activeElement.ValueKind is JsonValueKind.True or JsonValueKind.False && activeElement.GetBoolean();
+            if (kind != "screen" || string.IsNullOrWhiteSpace(streamId) || streamId.Length > 180) return;
+
+            JsonElement? tracks = null;
+            string? sfuSessionId = null;
+            if (active)
+            {
+                sfuSessionId = root.TryGetProperty("sfuSessionId", out var sessionElement) ? sessionElement.GetString() : null;
+                if (string.IsNullOrWhiteSpace(sfuSessionId) || sfuSessionId.Length > 180 ||
+                    !root.TryGetProperty("sfuTracks", out var tracksElement) || tracksElement.ValueKind != JsonValueKind.Array ||
+                    tracksElement.GetArrayLength() is < 1 or > 4)
+                    return;
+
+                foreach (var track in tracksElement.EnumerateArray())
+                {
+                    var trackSessionId = track.TryGetProperty("sessionId", out var trackSession) ? trackSession.GetString() : null;
+                    var trackName = track.TryGetProperty("trackName", out var trackNameElement) ? trackNameElement.GetString() : null;
+                    var trackKind = track.TryGetProperty("kind", out var trackKindElement) ? trackKindElement.GetString() : null;
+                    if (trackSessionId != sfuSessionId || string.IsNullOrWhiteSpace(trackName) || trackName.Length > 160 ||
+                        trackKind is not ("audio" or "video"))
+                        return;
+                }
+                tracks = tracksElement.Clone();
+            }
+
+            var update = new
+            {
+                type = "sfu_media_state",
+                senderSessionId = sender.SessionId,
+                senderUserId = sender.UserId,
+                displayName = sender.DisplayName,
+                kind,
+                active,
+                streamId,
+                sfuSessionId,
+                sfuTracks = tracks
+            };
+            await Task.WhenAll(room.Values
+                .Where(client => client.SessionId != sender.SessionId && client.Socket.State == WebSocketState.Open)
+                .Select(client => TrySendAsync(client, update, cancellationToken)));
+            return;
+        }
         if (type is not ("offer" or "answer" or "ice_candidate")) return;
         if (!root.TryGetProperty("targetSessionId", out var targetElement) || !targetElement.TryGetGuid(out var targetSessionId)) return;
         if (!room.TryGetValue(targetSessionId, out var target) || target.Socket.State != WebSocketState.Open) return;

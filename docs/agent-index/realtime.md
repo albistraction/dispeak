@@ -70,6 +70,7 @@ Cliente↔servidor, JSON, campo `type` discrimina (ver
 | servidor→cliente | `[EVENT:presence_state]` | `sessionId, level, muted, outputMuted` | — |
 | cliente→servidor→par | `[EVENT:offer]` / `[EVENT:answer]` | `description, targetSessionId` | roteado 1:1, servidor anexa `senderSessionId` |
 | cliente→servidor→par | `[EVENT:ice_candidate]` | `candidate, targetSessionId` | roteado 1:1 |
+| cliente→servidor→sala | `[EVENT:sfu_media_state]` | `active,streamId,sfuSessionId,sfuTracks[]` | anuncia/encerra tela SFU; servidor anexa identidade do remetente |
 
 ## Eventos (datachannel `"concord-control"`, sobre a malha WebRTC — não sobre o WS de sinalização)
 
@@ -78,6 +79,12 @@ Definidos em `WireMessage` (`app/room-client.tsx`):
 (legado), `media_state` (substitui `screen_state` para anunciar
 tela/webcam), `sync_start`, `sync_state`, `sync_ready`, `sync_stop`. Detalhe
 completo em [media-and-webrtc.md](media-and-webrtc.md).
+
+O anúncio de tela SFU usa o WebSocket (`sfu_media_state`) e não depende de
+um datachannel direto existir. Ao receber `peer_joined`, o transmissor
+reenvia o estado atual, garantindo que quem entra depois assine a mesma
+publicação sem reiniciá-la. `media_state` permanece no datachannel para o
+fallback mesh e compatibilidade durante atualização de clientes.
 
 ## Presença
 

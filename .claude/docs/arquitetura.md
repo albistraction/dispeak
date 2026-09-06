@@ -35,7 +35,7 @@ WebSocket, nada persistido). Áudio, vídeo de tela e mensagens de controle
 | `app/layout.tsx` | Único **server component**. Metadata/OG dinâmico a partir dos headers. `lang="pt-BR"`. |
 | `app/page.tsx` | `"use client"`. Portão de conta: login, pedido de cadastro, estado pendente, `AdminPanel` de aprovação. Decide entre gate e `WorkspaceClient`. |
 | `app/workspace-client.tsx` | Casca da comunidade: lista de servidores, salas de texto/voz, presença de voz (poll 1 s), heartbeat de presença (800 ms), dock de microfone, diálogos de criação. Guarda o `RoomClientHandle` via ref. |
-| `app/room-client.tsx` | O núcleo. Sinalização WS, malha WebRTC, microfone + medidor, compartilhamento de tela, datachannel (votação/playback/screen_state), chat da sala, player e modais. **~700 linhas — é o arquivo mais sensível do projeto.** |
+| `app/room-client.tsx` | O núcleo. Sinalização WS, malha WebRTC de voz/webcam, SFU de tela com fallback, microfone + medidor, datachannel, chat, player e modais. **É o arquivo mais sensível do projeto.** |
 | `app/api-client.ts` | `API_URL` + `api<T>()`. Todo acesso HTTP ao backend passa por aqui. |
 | `app/globals.css` | O design system inteiro. Ver `design-system.md`. |
 | `app/chatgpt-auth.ts` | Resíduo do template. Não usado pelo app. |

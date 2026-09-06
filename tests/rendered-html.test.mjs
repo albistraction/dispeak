@@ -209,7 +209,9 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   const signaling = await readFile(new URL("backend/VoiceSignaling.cs", root), "utf8");
   const styles = await readFile(new URL("app/globals.css", root), "utf8");
 
-  assert.match(room, /screenSharingRef\.current\) void renegotiatePeer\(targetSessionId\)/);
+  assert.match(room, /screenSharingRef\.current && !screenSfuPublicationRef\.current\) void renegotiatePeer\(targetSessionId\)/);
+  assert.match(room, /if \(publication && stream\) sendSfuMediaState\(true, stream\.id, publication\)/);
+  assert.match(signaling, /type == "sfu_media_state"/);
   assert.match(workspace, /REALTIME_PRESENCE_GRACE_MS = 12_000/);
   assert.doesNotMatch(workspace, /Date\.now\(\) - Date\.parse\(member\.lastSeen\)/);
   assert.match(workspace, /cache: "no-store"/);

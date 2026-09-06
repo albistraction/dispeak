@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json;
 using System.Threading.RateLimiting;
 using Circulo.Api;
 using Microsoft.AspNetCore.Diagnostics;
@@ -7,6 +8,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<AppDatabase>();
 builder.Services.AddSingleton<VoiceSignalingRegistry>();
+builder.Services.AddSingleton<SfuSessionRegistry>();
 builder.Services.AddSingleton<ChatTypingRegistry>();
 builder.Services.AddSingleton<CloudflareR2Service>();
 builder.Services.AddHttpClient<EmailSender>();
@@ -29,6 +31,11 @@ builder.Services.AddHttpClient<CloudflareTurnService>(client =>
     client.BaseAddress = new Uri("https://rtc.live.cloudflare.com/");
     client.Timeout = TimeSpan.FromSeconds(6);
 });
+builder.Services.AddHttpClient<CloudflareSfuService>(client =>
+{
+    client.BaseAddress = new Uri("https://rtc.live.cloudflare.com/");
+    client.Timeout = TimeSpan.FromSeconds(12);
+});
 builder.Services.AddProblemDetails();
 
 var allowedOrigins = (builder.Configuration["FRONTEND_URL"] ?? "http://localhost:3000")
@@ -47,6 +54,9 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("turn", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("sfu", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 180, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     options.AddPolicy("media-search", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
@@ -57,7 +67,7 @@ builder.Services.AddRateLimiter(options =>
 
 var app = builder.Build();
 var forwardedHeaders = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto };
-forwardedHeaders.KnownIPNetworks.Clear();
+forwardedHeaders.KnownNetworks.Clear();
 forwardedHeaders.KnownProxies.Clear();
 app.UseForwardedHeaders(forwardedHeaders);
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });
@@ -244,6 +254,64 @@ app.MapGet("/api/calls/{roomId:guid}/ice-servers", async (Guid roomId, AppDataba
     var ice = await turn.GetConfigurationAsync(ct);
     return Results.Ok(new { turnConfigured = ice.Configured, iceServers = ice.IceServers, turnExpiresAt = ice.ExpiresAt });
 }).RequireRateLimiting("turn");
+
+// Cloudflare Realtime SFU: o navegador entrega somente SDP e identificadores
+// opacos. App ID/Secret ficam exclusivamente no backend. O registry impede
+// assinar tracks de outra sala ou alterar uma sessão de outro usuário.
+app.MapPost("/api/calls/{roomId:guid}/sfu/sessions", async (Guid roomId, AppDatabase db, CloudflareSfuService sfu, SfuSessionRegistry sessions, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    if (!await db.CanAccessCallAsync(roomId, user.Id, ct)) return Results.NotFound(new { message = "Chamada não encontrada." });
+    if (!sfu.IsConfigured) return Results.Ok(new { configured = false });
+
+    var response = await sfu.CreateSessionAsync(ct);
+    if (!response.Success) return Results.Content(response.Body, "application/json", statusCode: response.StatusCode);
+    try
+    {
+        using var document = JsonDocument.Parse(response.Body);
+        var sessionId = document.RootElement.GetProperty("sessionId").GetString();
+        if (string.IsNullOrWhiteSpace(sessionId)) return Results.Json(new { message = "O SFU respondeu sem uma sessão." }, statusCode: StatusCodes.Status502BadGateway);
+        sessions.Register(sessionId, roomId, user.Id);
+        return Results.Ok(new { configured = true, sessionId });
+    }
+    catch (JsonException)
+    {
+        return Results.Json(new { message = "O SFU respondeu com dados inválidos." }, statusCode: StatusCodes.Status502BadGateway);
+    }
+}).RequireRateLimiting("sfu");
+
+app.MapPost("/api/calls/{roomId:guid}/sfu/sessions/{sessionId}/tracks", async (Guid roomId, string sessionId, JsonElement input, AppDatabase db, CloudflareSfuService sfu, SfuSessionRegistry sessions, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    if (!await db.CanAccessCallAsync(roomId, user.Id, ct)) return Results.NotFound(new { message = "Chamada não encontrada." });
+    if (!sessions.ValidateTrackRequest(sessionId, roomId, user.Id, input, out var error)) return Results.BadRequest(new { message = error });
+    var response = await sfu.AddTracksAsync(sessionId, input, ct);
+    if (response.Success) sessions.RegisterPublishedTracks(sessionId, input);
+    return Results.Content(response.Body, "application/json", statusCode: response.StatusCode);
+}).RequireRateLimiting("sfu");
+
+app.MapPut("/api/calls/{roomId:guid}/sfu/sessions/{sessionId}/renegotiate", async (Guid roomId, string sessionId, JsonElement input, AppDatabase db, CloudflareSfuService sfu, SfuSessionRegistry sessions, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    if (!await db.CanAccessCallAsync(roomId, user.Id, ct)) return Results.NotFound(new { message = "Chamada não encontrada." });
+    if (!sessions.Owns(sessionId, roomId, user.Id)) return Results.BadRequest(new { message = "Sessão SFU inválida." });
+    var response = await sfu.RenegotiateAsync(sessionId, input, ct);
+    return Results.Content(response.Body, "application/json", statusCode: response.StatusCode);
+}).RequireRateLimiting("sfu");
+
+app.MapPut("/api/calls/{roomId:guid}/sfu/sessions/{sessionId}/tracks/close", async (Guid roomId, string sessionId, JsonElement input, AppDatabase db, CloudflareSfuService sfu, SfuSessionRegistry sessions, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    if (!await db.CanAccessCallAsync(roomId, user.Id, ct)) return Results.NotFound(new { message = "Chamada não encontrada." });
+    if (!sessions.ValidateTrackRequest(sessionId, roomId, user.Id, input, out var error)) return Results.BadRequest(new { message = error });
+    var response = await sfu.CloseTracksAsync(sessionId, input, ct);
+    if (response.Success) sessions.RemovePublishedTracks(sessionId, input);
+    return Results.Content(response.Body, "application/json", statusCode: response.StatusCode);
+}).RequireRateLimiting("sfu");
 
 app.MapGet("/ws/calls/{roomId:guid}", async (Guid roomId, VoiceSignalingRegistry signaling, HttpContext context) =>
 {

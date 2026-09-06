@@ -1,10 +1,10 @@
 {
-  "generatedAt": "2026-09-04T00:00:00Z",
+  "generatedAt": "2026-09-05T00:00:00Z",
   "project": {
     "name": "Concord",
-    "description": "Sala privada para um grupo pequeno assistir algo junto, com voz, chat, amizades, mensagens diretas, chamada privada e votação de pausa. Mídia de voz/tela/webcam por WebRTC P2P em malha; o backend guarda contas/servidores/chat e faz só sinalização.",
+    "description": "Sala privada para um grupo pequeno assistir algo junto, com voz, chat, amizades, mensagens diretas, chamada privada e votação de pausa. Voz/webcam usam WebRTC P2P; tela usa Cloudflare Realtime SFU com fallback P2P.",
     "languages": ["TypeScript", "C#", "SQL"],
-    "frameworks": ["React 19", "vinext (Vite + RSC)", "Cloudflare Workers", "ASP.NET Core 10 minimal API", "Npgsql", "PostgreSQL 17", "WebRTC"]
+    "frameworks": ["React 19", "vinext (Vite + RSC)", "Cloudflare Workers", "Cloudflare Realtime SFU", "ASP.NET Core 10 minimal API", "Npgsql", "PostgreSQL 17", "WebRTC"]
   },
   "modules": [
     {
@@ -49,10 +49,10 @@
     },
     {
       "id": "SCREEN_SHARE",
-      "description": "Compartilhamento de tela com orçamento de upload adaptativo por participante e webcam.",
-      "files": ["app/room-client.tsx", "app/screen-capture.ts", "app/screen-quality.ts"],
-      "symbols": ["shareScreen", "stopCurrentScreen", "applyScreenContentHints", "applyScreenEncoding", "tuneScreenSenders", "screenEncodingFor", "toggleCamera"],
-      "endpoints": [],
+      "description": "Compartilhamento de tela por SFU com envio único e fallback mesh adaptativo; webcam permanece em malha.",
+      "files": ["app/room-client.tsx", "app/cloudflare-sfu.ts", "app/screen-capture.ts", "app/screen-quality.ts", "backend/CloudflareSfuService.cs", "backend/SfuSessionRegistry.cs"],
+      "symbols": ["shareScreen", "publishScreenTransport", "stopCurrentScreen", "CloudflareSfuSession", "applyScreenContentHints", "applyScreenEncoding", "tuneScreenSenders", "screenEncodingFor", "toggleCamera"],
+      "endpoints": ["POST:/api/calls/{roomId}/sfu/sessions", "POST:/api/calls/{roomId}/sfu/sessions/{sessionId}/tracks", "PUT:/api/calls/{roomId}/sfu/sessions/{sessionId}/renegotiate", "PUT:/api/calls/{roomId}/sfu/sessions/{sessionId}/tracks/close"],
       "events": ["media_state", "screen_state"],
       "dependencies": ["VOICE"],
       "documentation": "docs/agent-index/media-and-webrtc.md"
@@ -160,7 +160,7 @@
   ],
   "files": [
     { "path": "AGENTS.md", "purpose": "Porta de entrada para agentes", "module": "", "importantSymbols": [], "dependsOn": [], "usedBy": [] },
-    { "path": "backend/Program.cs", "purpose": "Todos os endpoints HTTP/WS inline, CORS, rate limiting, exception handler", "module": "AUTH", "importantSymbols": ["CurrentUser", "PublicUser", "SetSessionCookie"], "dependsOn": ["backend/Database.cs", "backend/VoiceSignaling.cs", "backend/ChatTypingRegistry.cs", "backend/CloudflareTurnService.cs", "backend/CloudflareR2Service.cs", "backend/MediaProxyService.cs", "backend/GiphyGifService.cs", "backend/YouTubeSearchService.cs", "backend/FilmesJrCatalogService.cs", "backend/EmailSender.cs", "backend/Models.cs"], "usedBy": ["app/api-client.ts (via HTTP)"] },
+    { "path": "backend/Program.cs", "purpose": "Todos os endpoints HTTP/WS inline, CORS, rate limiting, exception handler", "module": "AUTH", "importantSymbols": ["CurrentUser", "PublicUser", "SetSessionCookie"], "dependsOn": ["backend/Database.cs", "backend/VoiceSignaling.cs", "backend/ChatTypingRegistry.cs", "backend/CloudflareTurnService.cs", "backend/CloudflareSfuService.cs", "backend/SfuSessionRegistry.cs", "backend/CloudflareR2Service.cs", "backend/MediaProxyService.cs", "backend/GiphyGifService.cs", "backend/YouTubeSearchService.cs", "backend/FilmesJrCatalogService.cs", "backend/EmailSender.cs", "backend/Models.cs"], "usedBy": ["app/api-client.ts (via HTTP)"] },
     { "path": "backend/Database.cs", "purpose": "Conexão Npgsql, InitializeAsync (schema completo), autenticação (users/sessions/approval_tokens)", "module": "AUTH", "importantSymbols": ["AppDatabase", "InitializeAsync", "RegisterAsync"], "dependsOn": [], "usedBy": ["backend/Program.cs"] },
     { "path": "backend/Database.Communities.cs", "purpose": "Servidores, canais, mensagens de canal, convites", "module": "SERVERS", "importantSymbols": [], "dependsOn": ["backend/Database.cs"], "usedBy": ["backend/Program.cs"] },
     { "path": "backend/Database.Direct.cs", "purpose": "Conversas diretas, mensagens diretas, chamadas privadas", "module": "DIRECT", "importantSymbols": ["IsDirectParticipantAsync", "CanAccessCallAsync", "GetActivePrivateCallAsync"], "dependsOn": ["backend/Database.cs"], "usedBy": ["backend/Program.cs"] },
@@ -170,6 +170,8 @@
     { "path": "backend/VoiceSignaling.cs", "purpose": "Tickets de uso único, WebSocket de sinalização WebRTC, presença 'quente' em memória", "module": "VOICE", "importantSymbols": ["VoiceSignalingRegistry", "CreateTicket", "AcceptAsync", "RunAsync", "CloseRoomAsync", "ListPresence"], "dependsOn": [], "usedBy": ["backend/Program.cs"] },
     { "path": "backend/ChatTypingRegistry.cs", "purpose": "Indicador de digitação em memória, TTL de 4s", "module": "PRESENCE", "importantSymbols": ["ChatTypingRegistry"], "dependsOn": [], "usedBy": ["backend/Program.cs"] },
     { "path": "backend/CloudflareTurnService.cs", "purpose": "Credenciais TURN efêmeras via Cloudflare Realtime", "module": "VOICE", "importantSymbols": ["CloudflareTurnService"], "dependsOn": [], "usedBy": ["backend/Program.cs"] },
+    { "path": "backend/CloudflareSfuService.cs", "purpose": "Proxy autenticado da negociação Cloudflare Realtime SFU; segredo nunca chega ao frontend", "module": "SCREEN_SHARE", "importantSymbols": ["CloudflareSfuService", "CloudflareSfuResult"], "dependsOn": [], "usedBy": ["backend/Program.cs"] },
+    { "path": "backend/SfuSessionRegistry.cs", "purpose": "Autoriza sessões/tracks SFU por sala e usuário no processo backend", "module": "SCREEN_SHARE", "importantSymbols": ["SfuSessionRegistry"], "dependsOn": [], "usedBy": ["backend/Program.cs"] },
     { "path": "backend/CloudflareR2Service.cs", "purpose": "Upload de mídia (S3-compatível), valida bytes reais por magic number", "module": "MEDIA", "importantSymbols": ["CloudflareR2Service", "Detect"], "dependsOn": [], "usedBy": ["backend/Program.cs"] },
     { "path": "backend/MediaProxyService.cs", "purpose": "Proxy de download de mídia com defesa SSRF (resolve DNS, rejeita IP privado)", "module": "MEDIA", "importantSymbols": ["MediaProxyService", "IsPrivate"], "dependsOn": [], "usedBy": ["backend/Program.cs"] },
     { "path": "backend/GiphyGifService.cs", "purpose": "Busca de GIFs via Giphy, degrada graciosamente sem chave", "module": "MEDIA", "importantSymbols": [], "dependsOn": [], "usedBy": ["backend/Program.cs"] },
@@ -182,7 +184,8 @@
     { "path": "app/layout.tsx", "purpose": "Único server component, metadata/OG dinâmico", "module": "", "importantSymbols": ["generateMetadata", "RootLayout"], "dependsOn": [], "usedBy": [] },
     { "path": "app/page.tsx", "purpose": "Portão de conta: login/cadastro/aprovação + AdminPanel", "module": "AUTH", "importantSymbols": ["Page", "AdminPanel"], "dependsOn": ["app/api-client.ts", "app/workspace-client.tsx"], "usedBy": [] },
     { "path": "app/workspace-client.tsx", "purpose": "Casca da comunidade: servidores, amigos, DMs, notificações, presença, perfil", "module": "SERVERS", "importantSymbols": ["WorkspaceClient"], "dependsOn": ["app/api-client.ts", "app/media-url.ts", "app/overlay-utils.ts", "app/room-client.tsx", "app/ui-sounds.ts", "app/voice-settings.ts"], "usedBy": ["app/page.tsx"] },
-    { "path": "app/room-client.tsx", "purpose": "Núcleo: WS de sinalização, malha WebRTC, chat completo, sincronia de player, votação", "module": "VOICE", "importantSymbols": ["RoomClient", "RoomClientHandle", "WireMessage", "SignalMessage", "enableMic", "createVoiceSuppressor", "shareScreen", "toggleCamera"], "dependsOn": ["app/api-client.ts", "app/chat-voice-note.tsx", "app/complete-emoji-picker.tsx", "app/media-url.ts", "app/overlay-utils.ts", "app/playback-sync.ts", "app/screen-capture.ts", "app/screen-quality.ts", "app/ui-sounds.ts", "app/voice-settings.ts"], "usedBy": ["app/workspace-client.tsx"] },
+    { "path": "app/room-client.tsx", "purpose": "Núcleo: WS de sinalização, WebRTC mesh/SFU, chat completo, sincronia de player, votação", "module": "VOICE", "importantSymbols": ["RoomClient", "RoomClientHandle", "WireMessage", "SignalMessage", "enableMic", "createVoiceSuppressor", "shareScreen", "publishScreenTransport", "toggleCamera"], "dependsOn": ["app/api-client.ts", "app/cloudflare-sfu.ts", "app/chat-voice-note.tsx", "app/complete-emoji-picker.tsx", "app/media-url.ts", "app/overlay-utils.ts", "app/playback-sync.ts", "app/screen-capture.ts", "app/screen-quality.ts", "app/ui-sounds.ts", "app/voice-settings.ts"], "usedBy": ["app/workspace-client.tsx"] },
+    { "path": "app/cloudflare-sfu.ts", "purpose": "Sessão WebRTC SFU no navegador: publish/subscribe/renegotiate/close serializados", "module": "SCREEN_SHARE", "importantSymbols": ["CloudflareSfuSession", "SfuTrackDescriptor", "SfuPublication", "sfuTrackKey"], "dependsOn": ["app/api-client.ts"], "usedBy": ["app/room-client.tsx"] },
     { "path": "app/voice-settings.ts", "purpose": "Perfis de supressão de ruído do microfone (highpass, corte de proximidade, presença, bitrate)", "module": "VOICE", "importantSymbols": ["VoiceSettings", "normalizeVoiceSettings", "usesRnnoise", "usesNativeNoiseSuppression"], "dependsOn": [], "usedBy": ["app/room-client.tsx", "app/workspace-client.tsx"] },
     { "path": "app/screen-capture.ts", "purpose": "Políticas de áudio da captura de tela", "module": "SCREEN_SHARE", "importantSymbols": ["displayAudioConstraints", "ownCallAudioIsolationConfirmed", "shouldAcceptRemoteScreenStop"], "dependsOn": [], "usedBy": ["app/room-client.tsx"] },
     { "path": "app/screen-quality.ts", "purpose": "Orçamento de upload de tela compartilhada por participante", "module": "SCREEN_SHARE", "importantSymbols": ["screenEncodingFor"], "dependsOn": [], "usedBy": ["app/room-client.tsx"] },
@@ -204,6 +207,9 @@
     { "path": "tests/media-url.test.mjs", "purpose": "Testa app/media-url.ts como comportamento real (técnica de import própria)", "module": "MEDIA", "importantSymbols": [], "dependsOn": ["app/media-url.ts"], "usedBy": [] },
     { "path": "tests/backend/PasswordHasherTests.cs", "purpose": "Testa backend/PasswordHasher.cs", "module": "AUTH", "importantSymbols": [], "dependsOn": ["backend/PasswordHasher.cs"], "usedBy": [] },
     { "path": "tests/backend/CloudflareTurnServiceTests.cs", "purpose": "Testa backend/CloudflareTurnService.cs", "module": "VOICE", "importantSymbols": [], "dependsOn": ["backend/CloudflareTurnService.cs"], "usedBy": [] },
+    { "path": "tests/backend/CloudflareSfuServiceTests.cs", "purpose": "Testa configuração e sigilo do proxy Cloudflare SFU", "module": "SCREEN_SHARE", "importantSymbols": [], "dependsOn": ["backend/CloudflareSfuService.cs"], "usedBy": [] },
+    { "path": "tests/backend/SfuSessionRegistryTests.cs", "purpose": "Testa isolamento de tracks SFU entre salas", "module": "SCREEN_SHARE", "importantSymbols": [], "dependsOn": ["backend/SfuSessionRegistry.cs"], "usedBy": [] },
+    { "path": "tests/cloudflare-sfu.test.mjs", "purpose": "Trava que o cliente SFU usa proxy e não contém segredo", "module": "SCREEN_SHARE", "importantSymbols": [], "dependsOn": ["app/cloudflare-sfu.ts"], "usedBy": [] },
     { "path": "tests/backend/VoiceSignalingTests.cs", "purpose": "Testa só CreateTicket de backend/VoiceSignaling.cs", "module": "VOICE", "importantSymbols": [], "dependsOn": ["backend/VoiceSignaling.cs"], "usedBy": [] },
     { "path": "app/concord-desktop.ts", "purpose": "Ponte typed para window.concordDesktop (só existe dentro do Concord Desktop)", "module": "DESKTOP", "importantSymbols": ["ensureConcordDesktopBridge", "isConcordDesktop"], "dependsOn": [], "usedBy": ["app/room-client.tsx", "app/desktop-capture-audio.ts", "app/desktop-capture-video.ts"] },
     { "path": "app/desktop-capture-audio.ts", "purpose": "Lê o ring buffer nativo de áudio e monta uma MediaStreamTrack via AudioWorklet", "module": "DESKTOP", "importantSymbols": ["createDesktopGameAudioTrack", "readNewFrames", "parseRingLayout"], "dependsOn": [], "usedBy": ["app/room-client.tsx"] },

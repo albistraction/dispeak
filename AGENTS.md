@@ -6,8 +6,9 @@ Concord é uma sala privada para um grupo pequeno assistir algo junto (pensado
 originalmente para acompanhar uma aba do Paramount+), com voz, chat de texto,
 amizades, mensagens diretas, chamada privada e votação de pausa. Frontend
 React 19 + vinext, backend ASP.NET Core 10 (namespace `Circulo.Api`),
-PostgreSQL, mídia de voz/tela/webcam por WebRTC P2P em malha — **o backend
-nunca vê mídia**, só sinaliza as conexões.
+PostgreSQL, voz/webcam por WebRTC P2P em malha e tela pelo Cloudflare
+Realtime SFU com fallback P2P — **o backend nunca vê bytes de mídia**, só
+autentica e sinaliza as conexões.
 
 ## Stack principal
 
@@ -15,8 +16,8 @@ nunca vê mídia**, só sinaliza as conexões.
   Cloudflare Worker (`worker/index.ts` faz headers de segurança/CSP).
 - **Backend**: ASP.NET Core 10 minimal API, Npgsql cru (sem EF, sem Dapper),
   PostgreSQL 17.
-- **Mídia**: WebRTC P2P em malha (mesh); STUN público (Cloudflare + Google) e
-  TURN temporário via Cloudflare Realtime quando configurado.
+- **Mídia**: WebRTC P2P em malha para voz/webcam; Cloudflare Realtime SFU
+  para tela com fallback mesh; STUN público e TURN temporário Cloudflare.
 - **Upload de mídia**: Cloudflare R2 (S3-compatível), com proxy de download
   autenticado e defesa SSRF.
 - **Integrações opcionais**: Resend (e-mail de aprovação), Giphy (GIFs),
@@ -104,11 +105,9 @@ canal quanto para chamada privada; ver
   memória de um único processo backend (`ConcurrentDictionary`) — **não
   escala horizontalmente** sem sticky sessions ou um backplane. Indicador de
   digitação tem a mesma limitação.
-- **WebRTC**: mídia de voz/tela/webcam nunca passa pelo backend. TURN e
-  upload de mídia (R2) são as únicas exceções onde algo relacionado a mídia
-  toca o backend, e mesmo assim de forma limitada (credenciais efêmeras de
-  relay, ou upload de imagem/figurinha/avatar — nunca o áudio/vídeo da
-  chamada em si).
+- **WebRTC**: mídia de voz/tela/webcam nunca passa pelo backend. TURN, SFU e
+  upload R2 só tocam o backend de forma limitada (credenciais/negociação
+  efêmeras, ou imagem/figurinha/avatar — nunca áudio/vídeo da chamada).
 - **Banco**: o schema só cresce por `CREATE ... IF NOT EXISTS` /
   `ALTER ... IF NOT EXISTS` **acrescentados ao fim** de
   `AppDatabase.InitializeAsync`. Nunca editar um statement já publicado.
