@@ -164,52 +164,27 @@ public sealed class WebViewMessageBridge : IDisposable
 
     private void SendRaw(NativeMessageType type, JsonElement payload)
     {
-        // Eventos de captura (CaptureError/CaptureState) podem vir agora de
-        // uma worker thread do WGC (CreateFreeThreaded), não só da UI —
-        // PostWebMessageAsJson é uma API do CoreWebView2 e exige rodar na
-        // thread dona do WebView2, senão falha calada.
+        var envelope = new { type = NativeMessageTypeNames.ToWireName(type), payload };
+        var json = JsonSerializer.Serialize(envelope, JsonOptions);
         var dispatcher = System.Windows.Application.Current?.Dispatcher;
-        var onUiThread = dispatcher is null || dispatcher.CheckAccess();
-        // DIAGNÓSTICO TEMPORÁRIO: mensagens vindas da worker thread da
-        // Desktop Duplication (Task.Run) pareciam desaparecer sem deixar
-        // rastro — loga TODA tentativa vinda de fora da UI thread, sucesso ou
-        // falha, pra saber se Dispatcher.Invoke sequer chega a rodar.
-        if (!onUiThread)
+        if (dispatcher is not null && !dispatcher.CheckAccess())
         {
-            DebugLogStatic($"SendRaw fora da UI thread: type={type}, chamando Dispatcher.Invoke");
-            dispatcher!.Invoke(() => SendRawOnUiThread(type, payload));
-            DebugLogStatic($"SendRaw: Dispatcher.Invoke retornou pra type={type}");
+            // Nunca bloqueia a thread de áudio/captura esperando a UI. Estado
+            // e medidores toleram perder latência; mídia não tolera jitter.
+            _ = dispatcher.BeginInvoke(() => SendRawOnUiThread(json));
             return;
         }
-        SendRawOnUiThread(type, payload);
+        SendRawOnUiThread(json);
     }
 
-    private void SendRawOnUiThread(NativeMessageType type, JsonElement payload)
+    private void SendRawOnUiThread(string json)
     {
-        var envelope = new { type = NativeMessageTypeNames.ToWireName(type), payload };
         try
         {
-            _core.PostWebMessageAsJson(JsonSerializer.Serialize(envelope, JsonOptions));
-            if (type == NativeMessageType.CaptureError) DebugLogStatic($"SendRawOnUiThread: PostWebMessageAsJson OK pra type={type}");
+            _core.PostWebMessageAsJson(json);
         }
         catch (ObjectDisposedException) { }
-        catch (InvalidOperationException ex)
-        {
-            // DIAGNÓSTICO TEMPORÁRIO: isto engolia qualquer InvalidOperationException
-            // em silêncio — log em arquivo (não pelo próprio canal que está
-            // falhando, senão nunca veríamos a causa).
-            DebugLogStatic($"SendRawOnUiThread EXCEÇÃO ao postar type={type}: {ex.GetType().Name} - {ex.Message}");
-        }
-    }
-
-    private static void DebugLogStatic(string message)
-    {
-        try
-        {
-            var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "concord-capture-debug.log");
-            System.IO.File.AppendAllText(path, $"{DateTime.Now:HH:mm:ss.fff} [tid={Environment.CurrentManagedThreadId}] {message}\n");
-        }
-        catch { }
+        catch (InvalidOperationException) { }
     }
 
     public void Dispose()

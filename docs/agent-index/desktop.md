@@ -25,7 +25,7 @@ desktop resolve isso de verdade via WASAPI process loopback.
 | Transporte de áudio/vídeo nativo→JS (shared buffer, sem base64) | `desktop/Concord.Desktop/Bridge/Native{Audio,Video}Bridge.cs` |
 | Lista de janelas capturáveis (só sessão do usuário atual) | `desktop/Concord.Desktop/Capture/ProcessEnumerator.cs` |
 | Captura de áudio WASAPI por processo | `desktop/Concord.Desktop/Capture/WasapiProcessLoopbackEngine.cs` |
-| Captura de vídeo Windows Graphics Capture | `desktop/Concord.Desktop/Capture/WgcWindowVideoCaptureEngine.cs` |
+| Captura de vídeo por DXGI Desktop Duplication, recorte e escala D3D11 (nome `Wgc...` é legado) | `desktop/Concord.Desktop/Capture/WgcWindowVideoCaptureEngine.cs` |
 | Orquestra start/stop/lifecycle de uma captura | `desktop/Concord.Desktop/Capture/NativeCaptureCoordinator.cs` |
 | Versão do frontend + manifesto/apply do executável (Velopack) | `desktop/Concord.Desktop/Updates/*.cs` |
 | Consumo do bridge no frontend (`window.concordDesktop`) | `app/concord-desktop.ts` |
@@ -76,6 +76,19 @@ partir dos bytes BGRA. As duas faixas resultantes entram na malha WebRTC
 exatamente como uma faixa de `getDisplayMedia` entraria — `RoomClient` não
 sabe nem precisa saber a origem da faixa.
 
+O caminho de vídeo limita os quadros pelo relógio QPC entregue pelo DXGI,
+recorta a janela e reduz para o tamanho solicitado no video processor D3D11
+**antes** da leitura GPU→CPU. A textura de staging e o `byte[]` de destino são
+reutilizados. Ainda existe uma cópia final de BGRA da GPU para a memória
+compartilhada do WebView2; o consumidor JS mantém no máximo um `VideoFrame`
+pendente e libera cada `CoreWebView2SharedBuffer` ao trocar ou parar a faixa.
+
+O WASAPI opera em modo orientado a evento, já solicita float32 estéreo/48 kHz
+(formato do AudioWorklet/WebRTC) e reutiliza arrays do pool. O medidor visual
+é publicado no máximo 10 vezes por segundo; amostras de áudio continuam sem
+essa limitação. Mensagens nativas para o WebView2 são enfileiradas no
+dispatcher, nunca bloqueiam a thread de captura esperando a UI.
+
 ## Isolamento do áudio do jogo — como é garantido estruturalmente
 
 `WasapiProcessLoopbackEngine` só sabe ativar
@@ -116,18 +129,24 @@ outro processo arbitrário, nem a uma origem diferente da confiável.
 - Jogos com tela cheia exclusiva, anti-cheat ou DRM podem recusar a captura
   de janela; o app detecta (heurística de quadro em branco persistente) e
   avisa via `capture.error`, não tenta contornar.
-- Vídeo é capturado na resolução nativa da janela; o ajuste para 1080p/30fps
-  acontece no mesmo orçamento de upload (`screen-quality.ts`) usado pela
-  captura de tela do navegador, não no lado nativo.
+- Vídeo é capturado pelo DXGI na resolução do monitor, mas janela/área é
+  recortada e reduzida na GPU para o limite pedido (normalmente 1080p) antes
+  da leitura para CPU. O WebRTC ainda aplica seu orçamento de bitrate e pode
+  reduzir resolução em rede congestionada.
+- Ainda há uma fronteira cara BGRA GPU→CPU→shared buffer→`VideoFrame`. Para
+  eliminar essa última cópia e garantir encoder de hardware seria necessário
+  um sender WebRTC nativo alimentado diretamente por textura D3D11. Além
+  disso, a topologia atual é mesh P2P: cada espectador adiciona encode/upload;
+  escala semelhante a Discord/Teams para grupos exige SFU.
 - Casca de UI é WPF, não WinUI3 — trocada depois de bugs reais do
   WindowsAppSDK (build fora do Visual Studio completo, dependência frágil do
   Windows App Runtime instalado na máquina do usuário). WPF builda com
   `dotnet build`/`dotnet publish` puro e é totalmente self-contained, sem
   runtime externo — ver "Por que WPF, não WinUI3" em `desktop/README.md`.
-- O app inteiro compila limpo e os 58 testes passam com `dotnet
+- O app inteiro compila limpo e os 92 testes passam com `dotnet
   build`/`dotnet test` puro; a instalação real via `vpk`/Velopack foi testada
   e abre a janela sem nenhuma dependência de runtime pré-instalada. O que
   ainda não foi validado com hardware real: WASAPI process loopback contra um
-  jogo de verdade tocando áudio, e Windows Graphics Capture contra uma janela
+  jogo de verdade tocando áudio, e DXGI Desktop Duplication contra uma janela
   de jogo real — ver "O que ainda precisa de verificação manual" em
   `desktop/README.md`.

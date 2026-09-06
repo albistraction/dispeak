@@ -66,6 +66,13 @@ própria chamada de voz do áudio compartilhado.
 `applyScreenContentHints`: vídeo com `contentHint` `"motion"` (perfil jogo)
 ou `"detail"` (perfil nitidez); áudio sempre `"music"`.
 
+No Concord Desktop, a origem nativa usa DXGI Desktop Duplication, recorte e
+redução D3D11 antes da leitura GPU→CPU; shared buffers entregam BGRA/PCM ao
+WebView2 sem base64. A faixa nativa usa `contentHint="motion"` e
+`degradationPreference="maintain-framerate"`, inclusive no perfil de
+nitidez, para o jogo não virar uma sequência de quadros estáticos. Detalhes e
+o limite residual GPU→CPU estão em [desktop.md](desktop.md).
+
 ### Orçamento de upload (controle de qualidade da malha)
 
 De [`app/screen-quality.ts`](../../app/screen-quality.ts): perfil `clarity`

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Buffers;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Concord.Desktop.Capture.Interop;
@@ -22,6 +23,7 @@ public sealed class WasapiProcessLoopbackEngine : IProcessLoopbackAudioEngine
     private IAudioClient? _audioClient;
     private IAudioCaptureClient? _captureClient;
     private Process? _watchedProcess;
+    private EventWaitHandle? _sampleReadyEvent;
     private volatile bool _isCapturing;
 
     public event EventHandler? TargetProcessExited;
@@ -56,10 +58,13 @@ public sealed class WasapiProcessLoopbackEngine : IProcessLoopbackAudioEngine
         // ao device, junto com AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM pro WASAPI
         // converter sozinho entre esse formato e o que o motor de áudio
         // realmente usa por baixo.
-        var mixFormat = WAVEFORMATEX.Pcm16(44_100, 2);
+        // Pede diretamente o formato consumido pelo AudioWorklet/WebRTC. O
+        // motor do Windows faz a conversão uma vez; a versão anterior pedia
+        // PCM16/44,1 kHz e depois convertia tudo outra vez em C#.
+        var mixFormat = WAVEFORMATEX.Float32(48_000, 2);
         var hr = _audioClient.Initialize(
             WasapiNativeMethods.AUDCLNT_SHAREMODE_SHARED,
-            WasapiNativeMethods.AUDCLNT_STREAMFLAGS_LOOPBACK | WasapiNativeMethods.AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+            WasapiNativeMethods.AUDCLNT_STREAMFLAGS_LOOPBACK | WasapiNativeMethods.AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | WasapiNativeMethods.AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
             hnsBufferDuration: 2_000_000, // 200ms, folgado o bastante para não estourar sob variação de agendamento
             hnsPeriodicity: 0,
             format: ref mixFormat,
@@ -71,6 +76,10 @@ public sealed class WasapiProcessLoopbackEngine : IProcessLoopbackAudioEngine
         Diagnostic?.Invoke(this, $"audio.StartAsync: GetService retornou hr=0x{hr:X8}");
         Marshal.ThrowExceptionForHR(hr);
         _captureClient = (IAudioCaptureClient)Marshal.GetObjectForIUnknown(captureClientPtr);
+
+        _sampleReadyEvent = new EventWaitHandle(false, EventResetMode.AutoReset);
+        hr = _audioClient.SetEventHandle(_sampleReadyEvent.SafeWaitHandle.DangerousGetHandle());
+        Marshal.ThrowExceptionForHR(hr);
 
         try
         {
@@ -88,12 +97,15 @@ public sealed class WasapiProcessLoopbackEngine : IProcessLoopbackAudioEngine
 
         _isCapturing = true;
         _captureLoopCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        _captureLoopTask = Task.Run(() => CaptureLoopAsync(_audioClient, _captureClient, mixFormat, _captureLoopCts.Token));
+        _captureLoopTask = Task.Run(() => CaptureLoop(_audioClient, _captureClient, mixFormat, _sampleReadyEvent, _captureLoopCts.Token));
     }
 
     public async Task StopAsync()
     {
-        if (!_isCapturing) return;
+        // Também limpa uma inicialização parcial. Antes, qualquer falha entre
+        // ActivateAudioInterfaceAsync e IAudioClient.Start deixava objetos COM
+        // e o event handle vivos porque _isCapturing ainda era false.
+        if (!_isCapturing && _audioClient is null && _captureClient is null && _sampleReadyEvent is null) return;
         _isCapturing = false;
 
         if (_watchedProcess is not null)
@@ -114,6 +126,9 @@ public sealed class WasapiProcessLoopbackEngine : IProcessLoopbackAudioEngine
 
         try { _audioClient?.Stop(); } catch (COMException) { }
 
+        _sampleReadyEvent?.Dispose();
+        _sampleReadyEvent = null;
+
         if (_captureClient is not null) { Marshal.ReleaseComObject(_captureClient); _captureClient = null; }
         if (_audioClient is not null) { Marshal.ReleaseComObject(_audioClient); _audioClient = null; }
     }
@@ -122,52 +137,64 @@ public sealed class WasapiProcessLoopbackEngine : IProcessLoopbackAudioEngine
 
     private void OnWatchedProcessExited(object? sender, EventArgs e) => TargetProcessExited?.Invoke(this, EventArgs.Empty);
 
-    private async Task CaptureLoopAsync(IAudioClient audioClient, IAudioCaptureClient captureClient, WAVEFORMATEX format, CancellationToken token)
+    private void CaptureLoop(IAudioClient audioClient, IAudioCaptureClient captureClient, WAVEFORMATEX format, EventWaitHandle sampleReadyEvent, CancellationToken token)
     {
         var sourceChannels = format.nChannels;
         var sourceSampleRate = (int)format.nSamplesPerSec;
         var bytesPerSample = format.wBitsPerSample / 8;
 
-        while (!token.IsCancellationRequested)
+        var waitHandles = new WaitHandle[] { sampleReadyEvent, token.WaitHandle };
+        while (!token.IsCancellationRequested && WaitHandle.WaitAny(waitHandles) == 0)
         {
             int hr = captureClient.GetNextPacketSize(out var framesAvailable);
-            if (hr < 0 || framesAvailable == 0)
+            while (hr >= 0 && framesAvailable > 0)
             {
-                try { await Task.Delay(5, token).ConfigureAwait(false); } catch (OperationCanceledException) { break; }
-                continue;
-            }
+                hr = captureClient.GetBuffer(out var dataPointer, out var numFrames, out var flags, out _, out _);
+                if (hr < 0) return;
 
-            hr = captureClient.GetBuffer(out var dataPointer, out var numFrames, out var flags, out _, out _);
-            if (hr < 0) break;
-
-            try
-            {
-                if ((flags & WasapiNativeMethods.AUDCLNT_BUFFERFLAGS_SILENT) == 0 && numFrames > 0)
+                try
                 {
-                    var sampleCount = (int)numFrames * sourceChannels;
-                    var sourceSamples = new float[sampleCount];
-                    if (bytesPerSample == 4)
+                    if ((flags & WasapiNativeMethods.AUDCLNT_BUFFERFLAGS_SILENT) == 0 && numFrames > 0)
                     {
-                        Marshal.Copy(dataPointer, sourceSamples, 0, sampleCount);
-                    }
-                    else
-                    {
-                        // Fallback defensivo: mix format de shared-mode é praticamente
-                        // sempre IEEE float de 32 bits, mas se algum driver devolver
-                        // PCM16 convertemos em vez de estourar o pipeline.
-                        var pcm16 = new short[sampleCount];
-                        Marshal.Copy(dataPointer, pcm16, 0, sampleCount);
-                        for (var i = 0; i < sampleCount; i++) sourceSamples[i] = pcm16[i] / 32768f;
-                    }
+                        var sampleCount = (int)numFrames * sourceChannels;
+                        var sourceSamples = ArrayPool<float>.Shared.Rent(sampleCount);
+                        try
+                        {
+                            if (bytesPerSample == 4)
+                            {
+                                Marshal.Copy(dataPointer, sourceSamples, 0, sampleCount);
+                            }
+                            else
+                            {
+                                var pcm16 = ArrayPool<short>.Shared.Rent(sampleCount);
+                                try
+                                {
+                                    Marshal.Copy(dataPointer, pcm16, 0, sampleCount);
+                                    for (var i = 0; i < sampleCount; i++) sourceSamples[i] = pcm16[i] / 32768f;
+                                }
+                                finally { ArrayPool<short>.Shared.Return(pcm16); }
+                            }
 
-                    var converted = AudioFormatConverter.Convert(sourceSamples, sourceChannels, sourceSampleRate);
-                    SamplesCaptured?.Invoke(this, converted);
-                    AudioLevelChanged?.Invoke(this, AudioFormatConverter.RootMeanSquare(converted));
+                            var source = sourceSamples.AsMemory(0, sampleCount);
+                            if (sourceChannels == AudioFormatConverter.TargetChannels && sourceSampleRate == AudioFormatConverter.TargetSampleRate)
+                            {
+                                // Os assinantes copiam o lote sincronamente para
+                                // o ring buffer; ele pode voltar ao pool logo após.
+                                SamplesCaptured?.Invoke(this, source);
+                                AudioLevelChanged?.Invoke(this, AudioFormatConverter.RootMeanSquare(source.Span));
+                            }
+                            else
+                            {
+                                var converted = AudioFormatConverter.Convert(source.Span, sourceChannels, sourceSampleRate);
+                                SamplesCaptured?.Invoke(this, converted);
+                                AudioLevelChanged?.Invoke(this, AudioFormatConverter.RootMeanSquare(converted));
+                            }
+                        }
+                        finally { ArrayPool<float>.Shared.Return(sourceSamples); }
+                    }
                 }
-            }
-            finally
-            {
-                captureClient.ReleaseBuffer(numFrames);
+                finally { captureClient.ReleaseBuffer(numFrames); }
+                hr = captureClient.GetNextPacketSize(out framesAvailable);
             }
         }
     }

@@ -43,7 +43,7 @@ WPF é parte do próprio .NET: `dotnet publish --self-contained` já basta,
 zero bootstrap, zero dependência externa — exatamente o modelo "baixa e
 funciona" do Discord. `Microsoft.Web.WebView2.Wpf` é o mesmo controle
 WebView2 usado por incontáveis apps de produção há anos. Todo o resto do
-projeto (captura WASAPI, Windows Graphics Capture, protocolo de mensagens,
+projeto (captura WASAPI, DXGI/D3D11, protocolo de mensagens,
 updater) é C# puro, independente de framework de UI, e não mudou nada nessa
 troca.
 
@@ -55,7 +55,7 @@ desktop/
     App.xaml(.cs)              # entrada da aplicação — chama VelopackApp.Build().Run() antes de tudo
     MainWindow.xaml(.cs)        # janela única, hospeda o WebView2, liga tudo
     WebViewHost/                 # inicialização do CoreWebView2, política de navegação/permissão
-    Capture/                      # WASAPI (áudio) + Windows Graphics Capture (vídeo)
+    Capture/                      # WASAPI (áudio) + DXGI/D3D11 (vídeo)
       Interop/                      # P/Invoke cru isolado (WASAPI, ponte D3D11↔WinRT)
     Bridge/                        # mensagens JSON tipadas + shared buffers de áudio/vídeo
     Updates/                        # versão do frontend + manifesto/Velopack do executável
@@ -97,8 +97,31 @@ taxa (`NativeMessageValidatorTests`), comparação de versão/manifesto
 cleanup, duas capturas simultâneas, parada atrasada não derruba uma captura
 mais nova, e a garantia estrutural de que só o processo escolhido (nunca
 Discord/loopback global) é usado — em `NativeCaptureCoordinatorTests`, com
-fakes de WASAPI/WGC (nada de COM real roda em teste). 58 testes, todos
+fakes de WASAPI/DXGI (nada de COM real roda em teste). 92 testes, todos
 passando, ~250ms.
+
+## Pipeline de mídia e desempenho
+
+- A captura usa DXGI Desktop Duplication tanto para monitor quanto para
+  janela; no segundo caso recorta apenas a área da janela no monitor.
+- Recorte e redução até o limite solicitado (normalmente 1080p) acontecem no
+  video processor D3D11. Só a imagem final cruza GPU→CPU; texturas de staging
+  e memória gerenciada são reutilizadas entre quadros.
+- O pacing de 30 fps usa a frequência real do QPC informada pelo sistema.
+  `LastPresentTime` do DXGI não é `TimeSpan.Ticks`.
+- O bridge usa shared buffers do WebView2 sem base64. O JS remove listeners e
+  chama `chrome.webview.releaseBuffer` ao trocar/parar uma captura, mantendo
+  somente um write de vídeo pendente para evitar fila e latência acumulada.
+- O áudio WASAPI é orientado a evento e já entra como float32 estéreo/48 kHz;
+  o medidor de nível é limitado a 10 Hz e o envio de amostras continua em
+  tempo real. Mensagens de estado são enfileiradas na UI, nunca bloqueiam a
+  thread de mídia.
+
+O limite restante é arquitetural: cada quadro ainda faz uma leitura
+GPU→CPU e vira `VideoFrame` dentro do WebView2. O próximo salto seria um
+sender WebRTC nativo que entregue textura D3D11 diretamente ao encoder de
+hardware. Como o Concord ainda usa mesh P2P, cada espectador também aumenta
+o custo de encode/upload; para grupos maiores, é necessário um SFU.
 
 ## Publicar o app desktop pela primeira vez (passo a passo)
 
@@ -221,7 +244,7 @@ desktop não tem essa informação sozinho).
 
 ## Verificado nesta sessão (Windows 11, .NET 8 SDK, nada mais)
 
-- `dotnet build` e `dotnet test` (plain, sem workaround) — **58 testes,
+- `dotnet build` e `dotnet test` (plain, sem workaround) — **92 testes,
   todos passando, ~250ms**.
 - `dotnet publish --self-contained` + `vpk pack` — instalador gerado.
 - Instalação real via `ConcordDesktop-win-Setup.exe`: instala em
@@ -243,11 +266,10 @@ etc.) — a lista completa está no histórico do repositório.
    de layout não dá erro de compilação, dá `HRESULT` de falha ou pior, dado
    incorreto silencioso).
 2. **`Capture/WgcWindowVideoCaptureEngine.cs` + `Capture/Interop/Direct3D11Interop.cs`** —
-   idem: compila limpo, mas a ponte WinRT↔D3D11
-   (`CreateDirect3D11DeviceFromDXGIDevice`, `IDirect3DDxgiInterfaceAccess`,
-   `RoGetActivationFactory` para `IGraphicsCaptureItemInterop`) só se prova
-   capturando uma janela real, incluindo o caso de jogo com exclusão de
-   captura ativada (heurística de quadro em branco).
+   compila limpo, mas o caminho DXGI/D3D11 só se prova capturando uma janela
+   real em GPUs/drivers diferentes, incluindo jogo com exclusão de captura
+   ativada (heurística de quadro em branco). O nome `Wgc...` permaneceu apenas
+   por compatibilidade interna; a implementação atual não usa WGC.
 3. ~~O fluxo completo de captura de jogo...~~ **Testado ponta a ponta nesta
    sessão** (tela inteira e janela, com espectador real). Encontrou e corrigiu
    3 bugs reais que só apareciam em runtime: (a) `capture.listProcesses`/
@@ -284,7 +306,9 @@ Corrigido trocando pra **DXGI Desktop Duplication** (`IDXGIOutputDuplication`,
 Windows 8+) só para captura de tela inteira — é a API que o Discord usa pra
 isso. Sem indicador visual, sem a troca de composição que travava o cursor,
 e o cursor nem aparece na captura por padrão (Desktop Duplication não inclui
-o ponteiro na textura, ao contrário do WGC). Captura de janela continua em
-WGC — Desktop Duplication só enxerga saídas de vídeo inteiras, não janelas
-individuais. Ver `Capture/Interop/Direct3D11Interop.cs::CreateDesktopDuplication`
-e `Capture/WgcWindowVideoCaptureEngine.cs::DuplicationLoop`.
+o ponteiro na textura, ao contrário do WGC). A captura de janela agora também
+parte da duplicação do monitor e recorta os limites da janela na GPU; isso
+evita manter dois pipelines distintos, embora não capture corretamente uma
+janela que esteja coberta por outra. Ver
+`Capture/Interop/Direct3D11Interop.cs::CreateDesktopDuplication` e
+`Capture/WgcWindowVideoCaptureEngine.cs::DuplicationLoop`.

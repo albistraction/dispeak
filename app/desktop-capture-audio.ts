@@ -99,16 +99,25 @@ export async function createDesktopGameAudioTrack(audioContext: AudioContext): P
   let data: Float32Array | null = null;
   let readFrame = 0;
   let pollTimer: number | null = null;
+  let raw: ArrayBuffer | null = null;
 
   const webview = window.chrome!.webview!;
   const onSharedBuffer = (event: { getBuffer(): ArrayBuffer; additionalData: unknown }) => {
+    const candidate = event.additionalData as Partial<DesktopAudioRingLayout> | undefined;
+    if (!candidate?.capacityFrames) return; // o mesmo evento também entrega vídeo
     layout = parseRingLayout(event.additionalData);
-    const raw = event.getBuffer();
+    if (raw) (webview as unknown as { releaseBuffer?(buffer: ArrayBuffer): void }).releaseBuffer?.(raw);
+    raw = event.getBuffer();
     header = new DataView(raw, 0, layout.headerBytes);
     data = new Float32Array(raw, layout.headerBytes);
     readFrame = header.getUint32(0, true) >>> 0; // não reproduz o que já estava no ring antes de conectar
   };
-  (webview as unknown as { addEventListener(type: "sharedbufferreceived", listener: typeof onSharedBuffer): void })
+  const events = webview as unknown as {
+    addEventListener(type: "sharedbufferreceived", listener: typeof onSharedBuffer): void;
+    removeEventListener(type: "sharedbufferreceived", listener: typeof onSharedBuffer): void;
+    releaseBuffer?(buffer: ArrayBuffer): void;
+  };
+  events
     .addEventListener("sharedbufferreceived", onSharedBuffer);
 
   pollTimer = window.setInterval(() => {
@@ -122,6 +131,9 @@ export async function createDesktopGameAudioTrack(audioContext: AudioContext): P
   const originalStop = track.stop.bind(track);
   track.stop = () => {
     if (pollTimer !== null) window.clearInterval(pollTimer);
+    events.removeEventListener("sharedbufferreceived", onSharedBuffer);
+    if (raw) events.releaseBuffer?.(raw);
+    raw = null;
     node.disconnect();
     originalStop();
   };

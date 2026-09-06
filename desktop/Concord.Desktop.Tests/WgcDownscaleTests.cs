@@ -5,6 +5,16 @@ namespace Concord.Desktop.Tests;
 
 public class WgcDownscaleTests
 {
+    [Theory]
+    [InlineData(3840, 2160, 1920, 1920, 1080)]
+    [InlineData(2560, 1440, 1920, 1920, 1080)]
+    [InlineData(1920, 1080, 1920, 1920, 1080)]
+    [InlineData(1600, 900, 1920, 1600, 900)]
+    public void OutputDimensions_CapsWithoutUpscaling(int width, int height, int limit, int expectedWidth, int expectedHeight)
+    {
+        Assert.Equal((expectedWidth, expectedHeight), WgcWindowVideoCaptureEngine.OutputDimensions(width, height, limit));
+    }
+
     [Fact]
     public void DownscaleIfNeeded_PassesThroughFramesAtOrBelow1080p()
     {
