@@ -3304,10 +3304,11 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .friends-hub-request>span { min-width: 0; display: grid; gap: 2px; }
 .friends-hub-request b { overflow: hidden; color: #2c2d28; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .friends-hub-request small { overflow: hidden; color: #79756c; font-size: 9.5px; text-overflow: ellipsis; white-space: nowrap; }
-.friends-hub-request>.accept-friend, .friends-hub-request>.reject-friend { width: 30px; height: 30px; padding: 0; display: grid; place-items: center; border: 1px solid #aaa397; border-radius: var(--r-xs); background: #e9e4da; color: #496b50; }
+.friends-hub-request>.accept-friend, .friends-hub-request>.reject-friend { width: 30px; height: 30px; padding: 0; display: grid; place-items: center; border: 1px solid #aaa397; border-radius: var(--r-xs); background: #e9e4da; color: #496b50; box-shadow: var(--e-1); transition: box-shadow .14s var(--ease), transform .12s var(--ease), filter .14s var(--ease); }
 .friends-hub-request>.accept-friend { border-color: #739078; background: #dbe6d9; color: #35583d; }
 .friends-hub-request>.reject-friend { border-color: #a97872; background: #ead8d4; color: #7e3d36; }
-.friends-hub-request>.accept-friend:hover, .friends-hub-request>.reject-friend:hover { filter: brightness(1.05); }
+.friends-hub-request>.accept-friend:hover, .friends-hub-request>.reject-friend:hover { filter: brightness(1.05); box-shadow: var(--e-2); transform: translateY(-1px); }
+.friends-hub-request>.accept-friend:active, .friends-hub-request>.reject-friend:active { transform: translateY(0) scale(.94); box-shadow: var(--e-1); }
 .friends-active-now { min-height: 0; padding: 4px 4px 4px 22px; overflow-y: auto; border-left: 1px solid #cdc7ba; }
 .friends-active-now>h2 { margin: 6px 0 12px; color: #6d685f; font: 650 10px var(--font-interface); letter-spacing: .1em; text-transform: uppercase; }
 .friends-active-now .friends-hub-empty { padding: 18px 4px; text-align: left; }
