@@ -16,7 +16,7 @@ import { ensureConcordDesktopBridge, isConcordDesktop, type CaptureErrorInfo, ty
 import { createDesktopGameAudioTrack } from "./desktop-capture-audio";
 import { createDesktopGameVideoTrack } from "./desktop-capture-video";
 import { CloudflareSfuSession, type SfuPublication, type SfuTrackDescriptor } from "./cloudflare-sfu";
-import { MIC_CLICK_CUT_DB, MIC_CLICK_CUT_HZ, MIC_CLICK_CUT_Q, MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_MAX_BITRATE_BPS, MIC_PRESENCE_DB, MIC_PRESENCE_HZ, MIC_PRESENCE_Q, MIC_PROXIMITY_CUT_DB, MIC_PROXIMITY_CUT_HZ, MIC_PROXIMITY_CUT_Q, STRONG_GATE_HOLD_MS, STRONG_GATE_THRESHOLD_DB, usesNativeNoiseSuppression, usesRnnoise, type VoiceSettings } from "./voice-settings";
+import { MIC_CLICK_CUT_DB, MIC_CLICK_CUT_HZ, MIC_CLICK_CUT_Q, MIC_DEESS_DB, MIC_DEESS_HZ, MIC_DEESS_Q, MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_LIMITER_DRIVE, MIC_MAX_BITRATE_BPS, MIC_PRESENCE_DB, MIC_PRESENCE_HZ, MIC_PRESENCE_Q, MIC_PROXIMITY_CUT_DB, MIC_PROXIMITY_CUT_HZ, MIC_PROXIMITY_CUT_Q, STRONG_GATE_HOLD_MS, STRONG_GATE_THRESHOLD_DB, usesNativeNoiseSuppression, usesRnnoise, type VoiceSettings } from "./voice-settings";
 import type { InvitePreviewServer, User, VoiceMember } from "./workspace-client";
 
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
@@ -33,6 +33,7 @@ type SyncSourceTab = "catalog" | "youtube" | "url";
 type MentionCandidate = { id: string; displayName: string; username: string; avatarUrl?: string | null };
 type ChatMediaTab = "gifs" | "stickers" | "emoji";
 const QUICK_REACTIONS = ["❤️", "😂", "👍"] as const;
+const EMPTY_MEMBER_VOLUMES: Record<string, number> = {};
 const GIF_DISCOVERY_TERMS = ["GIFs em alta", "hello", "lol", "love", "happy birthday"];
 const GIF_FAVORITES_KEY = "concord-gif-favorites";
 const MEDIA_CDN_URL = (process.env.NEXT_PUBLIC_MEDIA_CDN_URL ?? "").replace(/\/$/, "");
@@ -196,6 +197,8 @@ type VoiceSuppressorHandle = {
   proximityCut: BiquadFilterNode;
   clickCut: BiquadFilterNode;
   presenceBoost: BiquadFilterNode;
+  deEss: BiquadFilterNode;
+  limiter: WaveShaperNode;
   suppressor?: AudioWorkletNode & { destroy(): void };
   gate?: GainNode;
   gateAnalyser?: AnalyserNode;
@@ -237,6 +240,8 @@ type RoomClientProps = {
   voiceSettings: VoiceSettings;
   directPeerName?: string;
   directPeerId?: string;
+  masterVolume?: number;
+  memberVolumes?: Record<string, number>;
   onOpenProfile?(userId: string, anchor?: { left: number; right: number; top: number; bottom: number }): void;
   onVoicePresenceUpsert(member: VoiceMember): void;
   onVoicePresenceRemove(userId: string): void;
@@ -284,7 +289,7 @@ function safeTurnServers(value: unknown): RTCIceServer[] {
 }
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, serverName, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, onOpenProfile, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable },
+  { user, serverName, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, onOpenProfile, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -1150,6 +1155,21 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     };
   }
 
+  // Volume é só local (ajusta o que EU escuto, nunca o que os outros ouvem
+  // de mim) — por isso mexe direto no <audio> de cada peer em vez de pedir
+  // pro remetente mudar o ganho do microfone dele.
+  function effectiveVolume(userId: string) {
+    return Math.min(1, Math.max(0, masterVolume * (memberVolumes[userId] ?? 1)));
+  }
+
+  useEffect(() => {
+    voiceMeshAudiosRef.current.forEach((audio, sessionId) => {
+      const userId = voicePeerInfoBySessionRef.current.get(sessionId)?.userId;
+      audio.volume = effectiveVolume(userId ?? "");
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- effectiveVolume é recriada por render, não é uma dependência estável
+  }, [masterVolume, memberVolumes]);
+
   function attachRemoteTrack(targetSessionId: string, event: RTCTrackEvent) {
     const announcedStream = event.streams[0];
     const streamKey = `${targetSessionId}:${announcedStream?.id ?? event.track.id}`;
@@ -1208,6 +1228,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       voiceMeshAudiosRef.current.set(targetSessionId, audio);
       audio.autoplay = true;
       audio.muted = outputMutedRef.current;
+      audio.volume = effectiveVolume(voicePeerInfoBySessionRef.current.get(targetSessionId)?.userId ?? "");
       audio.srcObject = stream;
       if (!audio.muted) void audio.play().then(() => setAudioPlaybackBlocked(false)).catch(() => setAudioPlaybackBlocked(true));
     }, 180);
@@ -1704,6 +1725,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     let proximityCut: BiquadFilterNode | null = null;
     let clickCut: BiquadFilterNode | null = null;
     let presenceBoost: BiquadFilterNode | null = null;
+    let deEss: BiquadFilterNode | null = null;
+    let limiter: WaveShaperNode | null = null;
     let suppressor: (AudioWorkletNode & { destroy(): void }) | null = null;
     let compressor: DynamicsCompressorNode | null = null;
     let destination: MediaStreamAudioDestinationNode | null = null;
@@ -1751,6 +1774,17 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       presenceBoost.channelCount = 1;
       presenceBoost.channelCountMode = "explicit";
 
+      // Depois do realce de presença de propósito: o boost em 4kHz também
+      // levanta um pouco da faixa de sibilância logo acima — cortar antes
+      // deixaria o de-ess "cego" pro que o próprio boost acabou de somar.
+      deEss = context.createBiquadFilter();
+      deEss.type = "peaking";
+      deEss.frequency.value = MIC_DEESS_HZ;
+      deEss.Q.value = MIC_DEESS_Q;
+      deEss.gain.value = MIC_DEESS_DB;
+      deEss.channelCount = 1;
+      deEss.channelCountMode = "explicit";
+
       compressor = context.createDynamicsCompressor();
       compressor.channelCount = 1;
       compressor.channelCountMode = "explicit";
@@ -1763,6 +1797,27 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
       destination = context.createMediaStreamDestination();
       destination.channelCount = 1;
+
+      // Soft-clip (tanh) em vez de limitador "duro": o realce de presença e o
+      // compressor às vezes empurram um pico acima de 0dBFS, e um clipping
+      // digital ali soa muito pior (estalo/distorção áspera) do que só deixar
+      // aquele pico ligeiramente mais suave. Roda pra todos os perfis, é só
+      // proteção — não muda o timbre em uso normal, dentro da faixa linear.
+      limiter = context.createWaveShaper();
+      const limiterCurve = new Float32Array(1024);
+      for (let index = 0; index < limiterCurve.length; index++) {
+        const x = (index / (limiterCurve.length - 1)) * 2 - 1;
+        // tanh(x·k)/k, NÃO tanh(x·k)/tanh(k) — dividir pelo valor de tanh(k)
+        // normalizaria pra ganho unitário só na ponta (x=±1), mas multiplica
+        // tudo abaixo disso por k/tanh(k) (ganho extra, não limitador). Dividir
+        // por k mantém a inclinação em x=0 igual a 1 (fala normal passa quase
+        // sem toque) e só comprime suavemente perto do topo.
+        limiterCurve[index] = Math.tanh(x * MIC_LIMITER_DRIVE) / MIC_LIMITER_DRIVE;
+      }
+      limiter.curve = limiterCurve;
+      limiter.oversample = "2x";
+      limiter.channelCount = 1;
+      limiter.channelCountMode = "explicit";
 
       let chainEnd: AudioNode = highPass;
       source.connect(highPass);
@@ -1782,14 +1837,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         chainEnd.connect(suppressor);
         chainEnd = suppressor;
       }
-      chainEnd.connect(proximityCut).connect(clickCut).connect(presenceBoost).connect(compressor);
+      chainEnd.connect(proximityCut).connect(clickCut).connect(presenceBoost).connect(deEss).connect(compressor);
 
       if (settings.noiseSuppression === "strong") {
         gate = context.createGain();
         gate.gain.value = 1;
         gateAnalyser = context.createAnalyser();
         gateAnalyser.fftSize = 256;
-        compressor.connect(gate).connect(destination);
+        compressor.connect(gate).connect(limiter).connect(destination);
         compressor.connect(gateAnalyser);
         const samples = new Float32Array(gateAnalyser.fftSize);
         const threshold = STRONG_GATE_THRESHOLD_DB[settings.noiseGate];
@@ -1817,11 +1872,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           // abrupto no começo de cada frase.
           gate.gain.setTargetAtTime(gateOpen ? 1 : 0.06, now, gateOpen ? 0.015 : 0.12);
         }, 40);
-      } else compressor.connect(destination);
+      } else compressor.connect(limiter).connect(destination);
 
       if (!destination.stream.getAudioTracks()[0]) throw new Error("O processamento de voz não criou saída de áudio.");
       return {
-        rawStream, outputStream: destination.stream, context, source, highPass, proximityCut, clickCut, presenceBoost, compressor, destination,
+        rawStream, outputStream: destination.stream, context, source, highPass, proximityCut, clickCut, presenceBoost, deEss, limiter, compressor, destination,
         ...(suppressor ? { suppressor } : {}),
         ...(gate ? { gate } : {}),
         ...(gateAnalyser ? { gateAnalyser } : {}),
@@ -1834,6 +1889,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       proximityCut?.disconnect();
       clickCut?.disconnect();
       presenceBoost?.disconnect();
+      deEss?.disconnect();
+      limiter?.disconnect();
       suppressor?.destroy();
       suppressor?.disconnect();
       compressor?.disconnect();
@@ -1857,6 +1914,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     handle.proximityCut.disconnect();
     handle.clickCut.disconnect();
     handle.presenceBoost.disconnect();
+    handle.deEss.disconnect();
+    handle.limiter.disconnect();
     handle.suppressor?.destroy();
     handle.suppressor?.disconnect();
     handle.compressor.disconnect();

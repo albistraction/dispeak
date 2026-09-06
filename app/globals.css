@@ -354,7 +354,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .voice-tree-members>div {
   min-height: 31px;
   padding: 4px 7px;
-  grid-template-columns: 18px minmax(0,1fr) auto auto;
+  grid-template-columns: 18px minmax(0,1fr) auto auto auto;
   gap: 6px;
   border-radius: var(--r-xs);
   color: #656157;
@@ -841,6 +841,14 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .settings-dialog .settings-actions button { min-height: 42px; }
 .settings-checks { gap: 10px 22px; }
 .settings-checks label { min-height: 28px; display: flex; gap: 8px; font-size: 11px; }
+.toggle-row { display: flex !important; align-items: center; justify-content: space-between; gap: 12px; }
+.toggle-switch { position: relative; width: 38px; height: 22px; flex: none; }
+.toggle-switch input { position: absolute; inset: 0; z-index: 1; margin: 0; opacity: 0; cursor: pointer; }
+.toggle-switch>i { position: absolute; inset: 0; border-radius: var(--r-full); background: #aaa397; transition: background-color .18s var(--ease); }
+.toggle-switch>i:before { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: var(--e-1); transition: transform .18s var(--ease); }
+.toggle-switch input:checked+i { background: var(--mineral-grad); }
+.toggle-switch input:checked+i:before { transform: translateX(16px); }
+.toggle-switch input:focus-visible+i { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .delete-dialog { gap: 8px; }
 .delete-symbol { width: 44px; height: 44px; margin: 0 auto 4px; border: 1px solid #b98f89; border-radius: var(--r-xs); background: var(--signal-soft); color: var(--danger); font-size: 18px; }
 .delete-symbol svg { width: 16px; height: 16px; }
@@ -1642,6 +1650,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .community-shell[data-theme="dark"] .settings-dialog legend,
 .community-shell[data-theme="dark"] .settings-checks label,
 .community-shell[data-theme="dark"] .form-cluster>label { color: #c6c2b9; }
+.community-shell[data-theme="dark"] .toggle-switch>i { background: #55574f; }
 .community-shell[data-theme="dark"] .app-form :where(button,.account-primary):not(.danger-button),
 .community-shell[data-theme="dark"] .form-primary {
   border-color: #5d6157;
@@ -2112,7 +2121,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
 @media (prefers-reduced-motion: reduce) {
   .voice-tree-members>div.talking .voice-member-avatar:before { animation: none; opacity: .6; }
 }
-.voice-tree-members>div { grid-template-columns: 27px minmax(0,1fr) auto auto; }
+.voice-tree-members>div { grid-template-columns: 27px minmax(0,1fr) auto auto auto; }
 .profile-preview {
   min-height: 132px;
   grid-column: 1/-1;
@@ -3051,6 +3060,15 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .channel-row>.channel-primary, .voice-tree-item>button, .channel-primary { border-radius: var(--r-sm); }
 .channel-row>.channel-primary.active, .channel-primary.active { box-shadow: none; background: var(--mineral-soft); }
 .voice-tree-members>div { border-radius: var(--r-sm); }
+.member-volume-wrap { position: relative; }
+.member-volume-trigger { width: 20px; height: 20px; padding: 0; display: grid; place-items: center; border: 0; border-radius: var(--r-full); background: transparent; color: #8a8579; font-size: 9px; opacity: .7; transition: opacity .14s var(--ease), background-color .14s var(--ease), color .14s var(--ease); }
+.member-volume-trigger:hover, .member-volume-trigger[aria-expanded="true"] { opacity: 1; background: rgba(104,128,110,.14); color: #34352f; }
+.member-volume-menu { min-width: 148px; padding: 9px 10px; position: absolute; z-index: var(--layer-popover); right: 0; top: calc(100% + 4px); display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; border: 1px solid #aaa397; border-radius: var(--r-xs); background: #fffdf8; box-shadow: var(--shadow-high); }
+.member-volume-menu input[type="range"] { width: 100%; }
+.member-volume-menu small { color: #726e66; font-size: 9px; font-weight: 700; text-align: right; }
+.voice-master-volume { min-height: 26px; padding: 0 2px; display: flex; align-items: center; gap: 7px; color: #665f56; font-size: 11px; }
+.voice-master-volume input[type="range"] { flex: 1; min-width: 0; }
+.voice-master-volume small { min-width: 30px; color: #8a8579; font-size: 9px; font-weight: 700; text-align: right; }
 .join-quick-controls button, .community-account button, .chat-toolbar-actions button, .share-source button, .plain-button {
   border-radius: var(--r-sm);
   transition: background-color .16s var(--ease), border-color .16s var(--ease), color .16s var(--ease), box-shadow .16s var(--ease), transform .12s var(--ease);
@@ -3389,6 +3407,12 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .community-shell[data-theme="dark"] .friends-hub-more>.icon-action:hover, .community-shell[data-theme="dark"] .friends-hub-more>.icon-action[aria-expanded="true"] { background: rgba(135,161,140,.14); color: #f0ece3; }
 .community-shell[data-theme="dark"] .friend-more-menu { border-color: #55574f; background: #20211d; }
 .community-shell[data-theme="dark"] .friend-more-menu button:hover { background: #4a2d29; }
+.community-shell[data-theme="dark"] .member-volume-trigger { color: #aaa79e; }
+.community-shell[data-theme="dark"] .member-volume-trigger:hover, .community-shell[data-theme="dark"] .member-volume-trigger[aria-expanded="true"] { background: rgba(135,161,140,.14); color: #f0ece3; }
+.community-shell[data-theme="dark"] .member-volume-menu { border-color: #55574f; background: #20211d; }
+.community-shell[data-theme="dark"] .member-volume-menu small { color: #aaa79e; }
+.community-shell[data-theme="dark"] .voice-master-volume { color: #c9c6bd; }
+.community-shell[data-theme="dark"] .voice-master-volume small { color: #aaa79e; }
 .community-shell[data-theme="dark"] .friends-hub-request>.accept-friend { border-color: #58705d; background: #2d3b31; color: #c3dbc7; }
 .community-shell[data-theme="dark"] .friends-hub-request>.reject-friend { border-color: #794a45; background: #4a2d29; color: #ffaaa0; }
 .community-shell[data-theme="dark"] .friends-active-now { border-left-color: #3a3c36; }
