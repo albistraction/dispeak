@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, Fragment, Suspense, forwardRef, lazy, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faImage, faMagnifyingGlass, faMicrophone, faPaperclip, faPaperPlane, faPause, faPen, faPlay, faReply, faStar, faStop, faVideo, faVolumeHigh, faVolumeXmark, faWindowMaximize, faXmark } from "@fortawesome/free-solid-svg-icons";
 import type { EmojiClickData } from "emoji-picker-react";
@@ -228,7 +229,18 @@ export type RoomClientHandle = {
   toggleScreenShare(): void;
   toggleCamera(): void;
   toggleSyncSession(): void;
+  getConnectionStats(): Promise<VoiceConnectionStats>;
   leaveVoice(): void;
+};
+
+export type VoiceConnectionStats = {
+  status: "offline" | "waiting" | "connecting" | "connected" | "failed";
+  peers: number;
+  latencyMs: number | null;
+  jitterMs: number | null;
+  packetLossPercent: number | null;
+  route: "direct" | "relay" | "mixed" | "unknown";
+  protocol: string | null;
 };
 
 type RoomClientProps = {
@@ -896,8 +908,63 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     toggleScreenShare: () => { if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de transmitir."); return; } if (screenSharingRef.current) void stopSharing(); else { setShareCaptureError(""); setShareModal(true); } },
     toggleCamera: () => { if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de ligar a webcam."); return; } if (!cameraStarting) void toggleCamera(); },
     toggleSyncSession: () => { if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de abrir um filme."); return; } if (syncSessionRef.current) stopSyncSession(); else setSyncModal(true); },
+    getConnectionStats,
     leaveVoice,
   }));
+
+  async function getConnectionStats(): Promise<VoiceConnectionStats> {
+    type CandidatePairStats = RTCStats & { currentRoundTripTime?: number; localCandidateId?: string; remoteCandidateId?: string };
+    type CandidateStats = RTCStats & { candidateType?: string; protocol?: string };
+    const peers = [...voiceMeshPeersRef.current.values()];
+    const latencies: number[] = [];
+    const jitters: number[] = [];
+    let packetsReceived = 0;
+    let packetsLost = 0;
+    let directRoutes = 0;
+    let relayRoutes = 0;
+    const protocols = new Set<string>();
+
+    await Promise.all(peers.map(async (peer) => {
+      try {
+        const report = await peer.getStats();
+        let selectedPair: CandidatePairStats | undefined;
+        for (const stat of report.values()) {
+          if (stat.type === "transport" && stat.selectedCandidatePairId) selectedPair = report.get(stat.selectedCandidatePairId) as CandidatePairStats | undefined;
+          if (stat.type === "inbound-rtp" && stat.kind === "audio") {
+            packetsReceived += Number(stat.packetsReceived ?? 0);
+            packetsLost += Math.max(0, Number(stat.packetsLost ?? 0));
+            if (Number.isFinite(stat.jitter)) jitters.push(Number(stat.jitter) * 1000);
+          }
+        }
+        if (!selectedPair) {
+          for (const stat of report.values()) {
+            if (stat.type === "candidate-pair" && stat.state === "succeeded" && stat.nominated) { selectedPair = stat as CandidatePairStats; break; }
+          }
+        }
+        if (!selectedPair) return;
+        if (typeof selectedPair.currentRoundTripTime === "number" && Number.isFinite(selectedPair.currentRoundTripTime)) latencies.push(selectedPair.currentRoundTripTime * 1000);
+        const localCandidate = selectedPair.localCandidateId ? report.get(selectedPair.localCandidateId) as CandidateStats | undefined : undefined;
+        const remoteCandidate = selectedPair.remoteCandidateId ? report.get(selectedPair.remoteCandidateId) as CandidateStats | undefined : undefined;
+        const relay = localCandidate?.candidateType === "relay" || remoteCandidate?.candidateType === "relay";
+        if (relay) relayRoutes += 1;
+        else directRoutes += 1;
+        const protocol = remoteCandidate?.protocol ?? localCandidate?.protocol;
+        if (protocol) protocols.add(String(protocol).toUpperCase());
+      } catch { /* estatísticas podem ficar indisponíveis enquanto o ICE renegocia */ }
+    }));
+
+    const route = relayRoutes && directRoutes ? "mixed" : relayRoutes ? "relay" : directRoutes ? "direct" : "unknown";
+    const packetTotal = packetsReceived + packetsLost;
+    return {
+      status: peerStatus,
+      peers: peers.length,
+      latencyMs: latencies.length ? Math.round(latencies.reduce((sum, value) => sum + value, 0) / latencies.length) : null,
+      jitterMs: jitters.length ? Math.round(jitters.reduce((sum, value) => sum + value, 0) / jitters.length) : null,
+      packetLossPercent: packetTotal ? Math.round(packetsLost / packetTotal * 1000) / 10 : null,
+      route,
+      protocol: protocols.size ? [...protocols].join(" / ") : null,
+    };
+  }
 
   function sendSignal(message: object) {
     const socket = signalSocketRef.current;
@@ -3593,7 +3660,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         </section>}
         <footer className="share-modal-actions"><button type="button" className="share-cancel" onClick={() => { setShareCaptureError(""); setShareModal(false); }}>Cancelar</button><button type="button" className={isConcordDesktop() ? "share-cancel" : "share-start"} onClick={() => void shareScreen()}><FontAwesomeIcon icon={faDisplay} /> {isConcordDesktop() ? "Usar captura do navegador (alternativa)" : shareProfile === "game" ? "Escolher jogo ou tela" : "Escolher tela, janela ou guia"}</button></footer>
       </div></section></div>}
-      {syncModal && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, closeSyncModal)}>
+      {syncModal && typeof document !== "undefined" && createPortal(<div className="retro-modal sync-modal-overlay" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, closeSyncModal)}>
         <section className={`share-dialog sync-player-dialog${filmesJrSelected ? " catalog-detail-open" : ""}`}>
           <div className="window-title">
             <span>{syncSession && !syncSession.conductor ? "Recarregar player sincronizado" : filmesJrSelected ? catalogTitleName(filmesJrSelected) : "Escolher o que assistir"}</span>
@@ -3686,7 +3753,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             </form>}
           </div>
         </section>
-      </div>}
+      </div>, document.body)}
       {notice && <div className="retro-toast">{notice}</div>}
     </main>
   );

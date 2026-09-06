@@ -91,7 +91,7 @@ Arquivo mais sensível do projeto. Exporta `RoomClient`
 ```text
 { prepareMicrophone, changeMicrophone, applyVoiceSettings, setMuted,
   setOutputMuted, updatePresence, toggleScreenShare, toggleCamera,
-  toggleSyncSession, leaveVoice }
+  toggleSyncSession, getConnectionStats, leaveVoice }
 ```
 
 É instanciado por `workspace-client.tsx`, que passa
@@ -108,6 +108,11 @@ compressor + bitrate), votação de pausa, sessão de player sincronizado
 (vídeo direto, catálogo privado FilmesJr com temporadas/avanço automático e YouTube), e todo o chat (mensagens, edição, reply, reações,
 menções, indicador de digitação, upload/import de mídia, busca de GIF/vídeo
 do YouTube, gravação de nota de voz). Detalhe de cada sub-área:
+
+O dock de voz consulta `getConnectionStats()` sob demanda ao abrir o indicador
+de rede. O método agrega `RTCPeerConnection.getStats()` dos pares ativos para
+mostrar quantidade de pares, latência, jitter, perda de pacotes, protocolo e
+se a rota selecionada é P2P direta, TURN ou mista; a leitura não sai do cliente.
 
 - Voz/tela/webcam/mesh/STUN-TURN/sincronia de player → [media-and-webrtc.md](media-and-webrtc.md)
 - WebSocket/datachannel/eventos/reconexão → [realtime.md](realtime.md)
