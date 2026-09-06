@@ -2383,6 +2383,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .chat-log article.mentions-me { border-left:3px solid #8b7b48; background:color-mix(in srgb,#d8c678 13%,transparent); }
 .chat-log mark.mention { padding:1px 3px; border-radius:var(--r-xs); background:#dce5d9; color:#36543d; font-weight:700; }
 .chat-log mark.mention.own { background:#dfd29d; color:#59491f; }
+.chat-log .chat-message-link { color:var(--link); text-decoration:underline; word-break:break-all; }
 .chat-composer { position:relative; }
 .mention-suggestions {
   max-height:230px;

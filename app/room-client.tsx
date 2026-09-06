@@ -70,9 +70,13 @@ function catalogEpisodeCode(playback: FilmesJrPlayback) {
 }
 
 function renderMessageBody(body: string, ownUsername: string) {
-  return body.split(/(@[a-z0-9][a-z0-9._-]{2,31})/gi).map((part, index) => /^@[a-z0-9][a-z0-9._-]{2,31}$/i.test(part)
-    ? <mark className={part.slice(1).toLowerCase() === ownUsername.toLowerCase() ? "mention own" : "mention"} key={`${part}-${index}`}>{part}</mark>
-    : <Fragment key={`text-${index}`}>{part}</Fragment>);
+  return body.split(/(@[a-z0-9][a-z0-9._-]{2,31}|https?:\/\/[^\s<]+)/gi).map((part, index) => {
+    if (/^@[a-z0-9][a-z0-9._-]{2,31}$/i.test(part))
+      return <mark className={part.slice(1).toLowerCase() === ownUsername.toLowerCase() ? "mention own" : "mention"} key={`${part}-${index}`}>{part}</mark>;
+    if (/^https?:\/\//i.test(part))
+      return <a className="chat-message-link" href={part} target="_blank" rel="noreferrer" key={`${part}-${index}`}>{part}</a>;
+    return <Fragment key={`text-${index}`}>{part}</Fragment>;
+  });
 }
 function messageMentionsUsername(body: string, username: string) {
   return body.split(/[^a-z0-9._@-]+/i).some((part) => part.toLowerCase() === `@${username.toLowerCase()}`);
@@ -2956,9 +2960,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (channel.serverId === "direct") { setNotice("Convites de servidor não estão disponíveis em chamadas privadas."); return; }
     try {
       const result = await api<{ invite: { token: string } }>(`/api/servers/${channel.serverId}/invites`, { method: "POST" });
-      const link = `${window.location.origin}${window.location.pathname}#invite=${encodeURIComponent(result.invite.token)}&channel=${activeVoiceChannelId || channel.id}`;
+      const channelParam = activeVoiceChannelId ? `&channel=${activeVoiceChannelId}` : "";
+      const link = `${window.location.origin}${window.location.pathname}#invite=${encodeURIComponent(result.invite.token)}${channelParam}`;
       await navigator.clipboard.writeText(link);
-      setNotice("Convite copiado. Ao abrir o link, seu amigo entra automaticamente no servidor.");
+      setNotice(activeVoiceChannelId ? "Convite da chamada copiado. Ao abrir o link, seu amigo entra direto na chamada de voz." : "Convite copiado. Ao abrir o link, seu amigo entra automaticamente no servidor.");
     } catch { setNotice("Não foi possível copiar o link automaticamente."); }
   }
 
