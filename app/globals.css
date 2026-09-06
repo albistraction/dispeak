@@ -3078,7 +3078,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .member-context-menu-item { display: flex; align-items: center; gap: 8px; color: #4a463d; font-size: 11px; }
 .member-context-menu-item input[type="range"] { flex: 1; min-width: 0; }
 .member-context-menu-item small { min-width: 30px; color: #8a8579; font-size: 9px; font-weight: 700; text-align: right; }
-.voice-master-volume { min-height: 26px; padding: 0 2px; display: flex; align-items: center; gap: 7px; color: #665f56; font-size: 11px; }
+.settings-dialog .voice-master-volume { min-height: 26px; padding: 0 2px; display: flex; flex-direction: row; align-items: center; gap: 7px; color: #665f56; font-size: 11px; }
 .voice-master-volume-label { flex: none; white-space: nowrap; }
 .voice-master-volume input[type="range"] { flex: 1; min-width: 0; }
 .voice-master-volume small { min-width: 30px; color: #8a8579; font-size: 9px; font-weight: 700; text-align: right; }
