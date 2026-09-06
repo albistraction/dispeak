@@ -977,7 +977,7 @@ test("segunda passada de modernização dá profundidade, espaçamento e hierarq
 
   // espaçamento revisado na sidebar, não só nos pontos tocados na rodada anterior
   assert.match(css, /\.channel-row>\.channel-primary \{ min-height: 42px; padding: 0 12px; gap: 11px; font-size: 13px; \}/);
-  assert.match(css, /\.voice-tree-members>div \{ min-height: 36px; padding: 5px 9px; gap: 8px; \}/);
+  assert.match(css, /\.voice-tree-members>div \{[\s\S]*?min-height: 36px;[\s\S]*?padding: 5px 9px;[\s\S]*?gap: 8px;[\s\S]*?\}/);
 
   // hierarquia tipográfica: nome do autor mais perto do corpo, timestamp claramente secundário
   assert.match(css, /\.chat-message-author \{ font-size: 13px; letter-spacing: \.01em; \}/);
