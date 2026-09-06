@@ -1046,7 +1046,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               {activeFriends.length === 0 ? <p className="friends-hub-empty">Nenhum amigo em sala de voz ou ligação agora.</p> : <ul>{activeFriends.map(({ friend, detail }) => <li key={friend.id}><ProfileAvatar name={friend.displayName} url={friend.avatarUrl} accent={friend.accentColor} /><span><b>{friend.displayName}</b><small>{detail}</small></span></li>)}</ul>}
             </aside>
           </div>}
-          <div style={{ display: workspaceMode === "servers" ? undefined : "none" }}>
+          <div style={{ display: workspaceMode === "servers" ? undefined : "none", height: "100%", minHeight: 0, overflow: "hidden" }}>
           {channel && server ? <RoomClient ref={roomRef} user={profileUser} serverName={server.name} channel={channel} callRoomId={channel.id} activeVoiceChannelId={activeVoicePrivate ? "" : activeVoiceChannelId} voiceSettings={voiceSettings} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void leaveVoice(); void load(); }} onLocalVoiceActivity={(level, muted) => { localVoiceRef.current = { ...localVoiceRef.current, level, muted }; setVoiceMuted(muted); }} /> : <div className="empty-community"><h1>Crie ou entre em um servidor</h1><p>Servidores são privados e aparecem somente para membros.</p></div>}
           </div>
         </section>
