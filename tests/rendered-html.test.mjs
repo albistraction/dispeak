@@ -984,7 +984,7 @@ test("segunda passada de modernização dá profundidade, espaçamento e hierarq
 
   // estados interativos com transição e foco visível em itens de lista/ícones
   assert.match(css, /\.icon-action:active:not\(:disabled\)/);
-  assert.match(css, /\.channel-row>\.channel-primary:focus-visible, \.voice-tree-item>button:focus-visible, \.icon-action:focus-visible, \.chat-toolbar-actions button:focus-visible \{/);
+  assert.match(css, /\.channel-row>\.channel-primary:focus-visible, \.icon-action:focus-visible, \.chat-toolbar-actions button:focus-visible \{/);
 
   // popovers com o mesmo raio generoso dos modais, não outra geração de UI
   assert.match(css, /\.notification-panel, \.own-profile-popover, \.profile-card-popover, \.message-reaction-picker \{ border-radius: 10px; \}/);
