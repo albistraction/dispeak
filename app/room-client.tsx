@@ -17,7 +17,7 @@ import { createDesktopGameAudioTrack } from "./desktop-capture-audio";
 import { createDesktopGameVideoTrack } from "./desktop-capture-video";
 import { CloudflareSfuSession, type SfuPublication, type SfuTrackDescriptor } from "./cloudflare-sfu";
 import { MIC_CLICK_CUT_DB, MIC_CLICK_CUT_HZ, MIC_CLICK_CUT_Q, MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_MAX_BITRATE_BPS, MIC_PRESENCE_DB, MIC_PRESENCE_HZ, MIC_PRESENCE_Q, MIC_PROXIMITY_CUT_DB, MIC_PROXIMITY_CUT_HZ, MIC_PROXIMITY_CUT_Q, STRONG_GATE_HOLD_MS, STRONG_GATE_THRESHOLD_DB, usesNativeNoiseSuppression, usesRnnoise, type VoiceSettings } from "./voice-settings";
-import type { User, VoiceMember } from "./workspace-client";
+import type { InvitePreviewServer, User, VoiceMember } from "./workspace-client";
 
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
 type MessageReaction = { kind: "emoji" | "sticker"; value: string; count: number; reactedByMe: boolean };
@@ -77,6 +77,48 @@ function renderMessageBody(body: string, ownUsername: string) {
       return <a className="chat-message-link" href={part} target="_blank" rel="noreferrer" key={`${part}-${index}`}>{part}</a>;
     return <Fragment key={`text-${index}`}>{part}</Fragment>;
   });
+}
+
+/** Convite do próprio Concord embutido no corpo da mensagem (ver copyInvite
+ * abaixo) — extrai token/canal do link pra mostrar um cartão de preview ao
+ * vivo em vez de deixar o link cru, igual Discord faz com convite dele
+ * mesmo. */
+function extractInviteLink(body: string): { url: string; token: string; channelId: string | null } | null {
+  const match = body.match(/(https?:\/\/\S*#invite=([A-Za-z0-9_-]{8,})(?:&channel=([0-9a-fA-F-]{36}))?)/);
+  return match ? { url: match[1], token: match[2], channelId: match[3] ?? null } : null;
+}
+
+function InviteMessageEmbed({ url, token, channelId }: { url: string; token: string; channelId: string | null }) {
+  const [preview, setPreview] = useState<InvitePreviewServer | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    setPreview(null);
+    setFailed(false);
+    const query = channelId ? `?channel=${channelId}` : "";
+    api<{ server: InvitePreviewServer }>(`/api/invites/${encodeURIComponent(token)}/preview${query}`, { cache: "no-store" })
+      .then((result) => { if (!cancelled) setPreview(result.server); })
+      .catch(() => { if (!cancelled) setFailed(true); });
+    return () => { cancelled = true; };
+  }, [token, channelId]);
+
+  if (failed) return null;
+  if (!preview) return <div className="invite-embed invite-embed-loading">Carregando convite…</div>;
+
+  const voiceChannel = preview.channel;
+  return (
+    <div className="invite-embed">
+      <div className="invite-embed-server">
+        <span className="profile-avatar">{preview.iconUrl ? <img src={displayedMediaUrl(preview.iconUrl)} alt="" /> : <span>{preview.name.slice(0, 2).toUpperCase()}</span>}</span>
+        <span><b>{preview.name}</b><small>{preview.description || `${preview.memberCount} membro${preview.memberCount === 1 ? "" : "s"}`}</small></span>
+      </div>
+      {voiceChannel ? <div className="invite-embed-voice">
+        <div className="voice-invite-heading"><FontAwesomeIcon icon={faVolumeHigh} fixedWidth /><b>{voiceChannel.name}</b></div>
+        <p className="voice-invite-status">{voiceChannel.voiceMembers.length === 0 ? "Ninguém está em voz" : voiceChannel.voiceMembers.join(", ")}</p>
+        <button type="button" className="voice-invite-join" onClick={() => { window.location.href = url; }}><FontAwesomeIcon icon={faVolumeHigh} fixedWidth /> Entrar na chamada de voz</button>
+      </div> : <button type="button" className="invite-embed-join" onClick={() => { window.location.href = url; }}>Entrar</button>}
+    </div>
+  );
 }
 function messageMentionsUsername(body: string, username: string) {
   return body.split(/[^a-z0-9._@-]+/i).some((part) => part.toLowerCase() === `@${username.toLowerCase()}`);
@@ -3344,6 +3386,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               </header>
               {item.replyTo && <button type="button" className="message-reply-reference" onClick={() => focusReferencedMessage(item.replyTo!.id)}><FontAwesomeIcon icon={faReply} /><span><b>{item.replyTo.displayName}</b><small>{item.replyTo.body || (item.replyTo.mediaKind === "sticker" ? "Figurinha" : "Mídia")}</small></span></button>}
               {editingMessage?.id === item.id ? <form className="message-edit-form" onSubmit={saveEditedMessage}><input value={editBody} onChange={(event) => setEditBody(event.target.value)} maxLength={1000} autoFocus onKeyDown={(event) => { if (event.key === "Escape") cancelEditing(); }} aria-label="Editar mensagem" /><span><small>Enter para salvar · Esc para cancelar</small><button type="button" onClick={cancelEditing}>Cancelar</button><button type="submit" disabled={!editBody.trim()}>Salvar</button></span></form> : item.body && <p>{renderMessageBody(item.body, user.username)}</p>}
+              {editingMessage?.id !== item.id && item.body && extractInviteLink(item.body) && (() => { const invite = extractInviteLink(item.body)!; return <InviteMessageEmbed key={invite.token} url={invite.url} token={invite.token} channelId={invite.channelId} />; })()}
               {item.mediaUrl && (item.mediaKind === "audio" ? <div className="chat-audio-message"><span><FontAwesomeIcon icon={faMicrophone} /></span><ChatVoiceNote url={displayedMediaUrl(item.mediaUrl)} label={`Mensagem de voz de ${item.displayName}`} /></div> : <a className={`chat-media ${item.mediaKind === "sticker" ? "sticker" : ""}`} href={displayedMediaUrl(item.mediaUrl)} target="_blank" rel="noreferrer"><img src={displayedMediaUrl(item.mediaUrl)} alt={item.mediaKind === "sticker" ? "Figurinha enviada" : "Imagem enviada no chat"} loading="lazy" /></a>)}
               {Boolean(item.reactions?.length) && <div className="message-reactions" aria-label="Reações à mensagem">{item.reactions?.map((reaction) => <button type="button" key={`${reaction.kind}-${reaction.value}`} className={reaction.reactedByMe ? "reacted" : ""} onClick={() => void toggleMessageReaction(item.id, reaction.kind, reaction.value)} title={reaction.reactedByMe ? "Remover sua reação" : "Adicionar esta reação"}>{reaction.kind === "sticker" ? <img src={displayedMediaUrl(reaction.value)} alt="Figurinha" /> : <span>{reaction.value}</span>}<b>{reaction.count}</b></button>)}</div>}
             </article>

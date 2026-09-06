@@ -639,7 +639,7 @@ app.MapPost("/api/invites/{token}/accept", async (string token, AppDatabase db, 
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
-    if (token.Length is < 20 or > 200) return Results.BadRequest(new { message = "Convite inválido." });
+    if (token.Length is < 8 or > 200) return Results.BadRequest(new { message = "Convite inválido." });
     var serverId = await db.AcceptServerInviteAsync(token, user.Id, ct);
     return serverId is null ? Results.NotFound(new { message = "Convite inválido ou expirado." }) : Results.Ok(new { serverId });
 });
@@ -648,7 +648,7 @@ app.MapGet("/api/invites/{token}/preview", async (string token, Guid? channel, A
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
-    if (token.Length is < 20 or > 200) return Results.BadRequest(new { message = "Convite inválido." });
+    if (token.Length is < 8 or > 200) return Results.BadRequest(new { message = "Convite inválido." });
     var preview = await db.PreviewServerInviteAsync(token, channel, ct);
     if (preview is null) return Results.NotFound(new { message = "Convite inválido ou expirado." });
     if (preview.Channel is { } voiceChannel)

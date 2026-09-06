@@ -25,8 +25,8 @@ type PrivateCall = { id: string; conversationId: string; callerId: string; calle
 export type VoiceMember = { channelId: string; userId: string; displayName: string; avatarUrl?: string | null; accentColor?: string; level: number; muted: boolean; outputMuted: boolean; joinedAt: string; lastSeen: string };
 type ServerMember = { id: string; displayName: string; username: string; avatarUrl?: string | null; accentColor?: string; presenceStatus: PresenceStatus; isOwner: boolean; joinedAt: string };
 type MicrophoneOption = { deviceId: string; label: string };
-type InvitePreviewChannel = { id: string; name: string; voiceMembers: string[] };
-type InvitePreviewServer = { id: string; name: string; description?: string | null; iconUrl?: string | null; bannerUrl?: string | null; memberCount: number; channel?: InvitePreviewChannel | null };
+export type InvitePreviewChannel = { id: string; name: string; voiceMembers: string[] };
+export type InvitePreviewServer = { id: string; name: string; description?: string | null; iconUrl?: string | null; bannerUrl?: string | null; memberCount: number; channel?: InvitePreviewChannel | null };
 type PendingInvite = { token: string; server: InvitePreviewServer };
 type DeleteTarget =
   | { kind: "server"; id: string; name: string }
