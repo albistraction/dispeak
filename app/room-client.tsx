@@ -190,6 +190,7 @@ type RoomClientProps = {
   messageScope?: "channel" | "direct";
   voiceSettings: VoiceSettings;
   directPeerName?: string;
+  directPeerId?: string;
   privateCallActive?: boolean;
   onStartPrivateCall?: () => void;
   onOpenPeople?: () => void;
@@ -240,7 +241,7 @@ function safeTurnServers(value: unknown): RTCIceServer[] {
 }
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, serverName, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, privateCallActive = false, onStartPrivateCall, onOpenPeople, onOpenProfile, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable },
+  { user, serverName, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, privateCallActive = false, onStartPrivateCall, onOpenPeople, onOpenProfile, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -3256,7 +3257,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         <nav className="direct-chat-actions" aria-label={`Ações da conversa com ${directPeerName ?? channel.name}`}>
           <button type="button" disabled={privateCallActive} onClick={onStartPrivateCall} aria-label={`Ligar para ${directPeerName ?? channel.name}`} title={privateCallActive ? "Ligação em andamento" : "Iniciar ligação de voz"}><FontAwesomeIcon icon={faPhone} /></button>
           <button type="button" onClick={onOpenPeople} aria-label="Iniciar outra conversa" title="Iniciar outra conversa"><FontAwesomeIcon icon={faUserPlus} /></button>
-          <button type="button" onClick={() => setNotice(`Conversa privada com ${directPeerName ?? channel.name}.`)} aria-label="Ver informações do amigo" title="Informações do amigo"><FontAwesomeIcon icon={faCircleUser} /></button>
+          <button type="button" onClick={(event) => { if (!directPeerId) { setNotice(`Conversa privada com ${directPeerName ?? channel.name}.`); return; } const box = event.currentTarget.getBoundingClientRect(); onOpenProfile?.(directPeerId, { left: box.left, right: box.right, top: box.top, bottom: box.bottom }); }} aria-label="Ver informações do amigo" title="Informações do amigo"><FontAwesomeIcon icon={faCircleUser} /></button>
         </nav>
         <label className="direct-message-search"><span className="visually-hidden">Buscar nesta conversa</span><input value={messageSearch} onChange={(event) => setMessageSearch(event.target.value)} placeholder={`Buscar ${directPeerName ?? channel.name}`} /><FontAwesomeIcon icon={faMagnifyingGlass} /></label>
       </header> : <header className="retro-header chat-toolbar">
@@ -3353,7 +3354,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 <button type="button" className={chatMediaTab === "gifs" ? "active" : ""} onClick={() => setChatMediaTab("gifs")}>GIFs</button>
                 <button type="button" className={chatMediaTab === "stickers" ? "active" : ""} onClick={() => setChatMediaTab("stickers")}>Figurinhas</button>
                 <button type="button" className={chatMediaTab === "emoji" ? "active" : ""} onClick={() => setChatMediaTab("emoji")}>Emoji</button>
-                <button type="button" className="media-picker-close" onClick={closeMediaPicker} aria-label="Fechar seletor" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button>
               </nav>
               {chatMediaTab === "stickers" && <label className="media-picker-search"><FontAwesomeIcon icon={faMagnifyingGlass} /><span className="visually-hidden">Buscar</span><input value={mediaSearch} onChange={(event) => setMediaSearch(event.target.value)} placeholder="Buscar figurinha" /></label>}
               {chatMediaTab === "emoji" && <div className="complete-emoji-picker" aria-label="Emojis"><Suspense fallback={<div className="emoji-picker-loading">Carregando emojis…</div>}><CompleteEmojiPicker onSelect={addEmoji} /></Suspense></div>}
