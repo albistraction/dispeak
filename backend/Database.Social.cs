@@ -163,19 +163,37 @@ public sealed partial class AppDatabase
         return await command.ExecuteScalarAsync(ct) is Guid ? new(token, serverId, expires) : null;
     }
 
-    public async Task<InvitePreviewServer?> PreviewServerInviteAsync(string token, CancellationToken ct)
+    public async Task<InvitePreviewServer?> PreviewServerInviteAsync(string token, Guid? channelId, CancellationToken ct)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
-        await using var command = new NpgsqlCommand("""
-            SELECT s.id,s.name,s.icon_url,s.banner_url,(SELECT count(*) FROM server_members WHERE server_id=s.id)
+        Guid serverId; string name; string? description, iconUrl, bannerUrl; int memberCount;
+        await using (var command = new NpgsqlCommand("""
+            SELECT s.id,s.name,s.description,s.icon_url,s.banner_url,(SELECT count(*) FROM server_members WHERE server_id=s.id)
             FROM server_invites i JOIN community_servers s ON s.id=i.server_id
             WHERE i.token_hash=@hash AND i.expires_at>now()
-            """, connection);
-        command.Parameters.AddWithValue("hash", PasswordHasher.HashToken(token));
-        await using var reader = await command.ExecuteReaderAsync(ct);
-        return await reader.ReadAsync(ct)
-            ? new(reader.GetGuid(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3), (int)reader.GetInt64(4))
-            : null;
+            """, connection))
+        {
+            command.Parameters.AddWithValue("hash", PasswordHasher.HashToken(token));
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct)) return null;
+            serverId = reader.GetGuid(0);
+            name = reader.GetString(1);
+            description = reader.IsDBNull(2) ? null : reader.GetString(2);
+            iconUrl = reader.IsDBNull(3) ? null : reader.GetString(3);
+            bannerUrl = reader.IsDBNull(4) ? null : reader.GetString(4);
+            memberCount = (int)reader.GetInt64(5);
+        }
+
+        InvitePreviewChannel? channel = null;
+        if (channelId is { } id)
+        {
+            await using var channelCommand = new NpgsqlCommand(
+                "SELECT name FROM community_channels WHERE id=@channel AND server_id=@server AND kind='voice'", connection);
+            channelCommand.Parameters.AddWithValue("channel", id);
+            channelCommand.Parameters.AddWithValue("server", serverId);
+            if (await channelCommand.ExecuteScalarAsync(ct) is string channelName) channel = new(id, channelName, []);
+        }
+        return new(serverId, name, description, iconUrl, bannerUrl, memberCount, channel);
     }
 
     public async Task<Guid?> AcceptServerInviteAsync(string token, Guid userId, CancellationToken ct)
