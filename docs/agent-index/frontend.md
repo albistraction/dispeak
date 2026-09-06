@@ -61,10 +61,11 @@ imperativamente: `prepareMicrophone`, `setMuted`, `setOutputMuted`,
 
 **Polling desta camada**: servidores/amigos/DMs no `load()` inicial + poll
 de social a cada 4000ms, chamada privada ativa a cada 1000ms, notificações
-a cada 3000ms, presença de voz REST a cada 3000ms, heartbeat de presença ao
-backend a cada 1500ms, heartbeat de presença "quente" via
-`RoomClient.updatePresence` a cada 800ms (bate com o padrão de
-`.claude/docs/convencoes.md`).
+a cada 3000ms, presença de voz REST a cada 3000ms e heartbeat de presença ao
+backend a cada 1500ms. A presença "quente" de microfone não depende de
+polling: o medidor do `RoomClient` publica `presence_update` diretamente pelo
+WebSocket a cada 80ms; `RoomClient.updatePresence` roda a cada 5s apenas como
+watchdog de reconexão.
 
 **`localStorage`** (prefixo `concord-`): `concord-theme`,
 `concord-join-output-muted`, `concord-join-mic-muted`,

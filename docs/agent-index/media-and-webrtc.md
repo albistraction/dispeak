@@ -34,9 +34,11 @@ Pipeline em `enableMic`/`microphoneConstraints`/`createVoiceSuppressor`
    usesRnnoise(profile)] → proximityCut → presenceBoost → compressor →
    destination`. No perfil `"strong"` insere um gate (analyser + GainNode)
    entre `compressor` e `destination`.
-3. `[SYMBOL:tuneMicEncoding]` fixa `maxBitrate = MIC_MAX_BITRATE_BPS`
-   (64000) no `RTCRtpSender` via `setParameters` — chamado ao criar cada
-   par novo e após cada `replaceTrack`.
+3. `[SYMBOL:preferOpusAudioCodec]` coloca `audio/opus` no início das
+   preferências do transceiver antes da primeira oferta (com fallback para a
+   ordem nativa em navegadores antigos). `[SYMBOL:tuneMicEncoding]` fixa
+   `maxBitrate = MIC_MAX_BITRATE_BPS` (64000) no `RTCRtpSender` via
+   `setParameters` — chamado ao criar cada par novo e após cada `replaceTrack`.
 4. Fallback: se a cadeia Web Audio falhar (ex.: `AudioWorklet`
    indisponível), volta para o stream nativo puro do navegador
    (`voiceSuppressionMode="browser"`).

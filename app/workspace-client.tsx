@@ -91,6 +91,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [connectionStatsLoading, setConnectionStatsLoading] = useState(false);
   const [micTestActive, setMicTestActive] = useState(false);
   const [localVoiceLevel, setLocalVoiceLevel] = useState(0);
+  const [, setLocalSpeaking] = useState(false);
   const [microphones, setMicrophones] = useState<MicrophoneOption[]>([]);
   const [selectedMicrophone, setSelectedMicrophone] = useState("");
   const [voiceMuted, setVoiceMuted] = useState(false);
@@ -338,12 +339,15 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }, []);
   useEffect(() => {
     if (!activeVoiceChannelId) return;
+    // O medidor do RoomClient publica atividade pelo WebSocket a cada 80ms.
+    // Este envio periódico é apenas um watchdog para restaurar o estado caso
+    // uma transição coincida com uma reconexão da sinalização.
     const websocketHeartbeat = () => {
       if (activeVoiceChannelRef.current !== activeVoiceChannelId) return;
       activeRoomRef.current?.updatePresence(localVoiceRef.current.level, localVoiceRef.current.muted, localVoiceRef.current.outputMuted);
     };
-      const databaseHeartbeat = () => {
-        if (activeVoicePrivate) return;
+    const databaseHeartbeat = () => {
+      if (activeVoicePrivate) return;
       if (activeVoiceChannelRef.current !== activeVoiceChannelId || presenceHeartbeatPendingRef.current) return;
       const pending = api(`/api/voice/${activeVoiceChannelId}/presence`, {
         method: "POST",
@@ -356,7 +360,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     };
     websocketHeartbeat();
     databaseHeartbeat();
-    const websocketInterval = window.setInterval(websocketHeartbeat, 800);
+    const websocketInterval = window.setInterval(websocketHeartbeat, 5000);
     const databaseInterval = window.setInterval(databaseHeartbeat, 1500);
     return () => {
       window.clearInterval(websocketInterval);
@@ -854,8 +858,14 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   function upsertRealtimePresence(member: VoiceMember) {
     departedPresenceRef.current.delete(member.userId);
     realtimePresenceRef.current.set(member.userId, { member, receivedAt: Date.now() });
-    setVoiceMembers((current) => [...current.filter((item) => item.userId !== member.userId), member]
-      .sort((left, right) => Date.parse(left.joinedAt) - Date.parse(right.joinedAt)));
+    setVoiceMembers((current) => {
+      const previous = current.find((item) => item.userId === member.userId);
+      const previousTalking = Boolean(previous && previous.level > 8 && !previous.muted);
+      const nextTalking = member.level > 8 && !member.muted;
+      if (previous && previous.channelId === member.channelId && previous.displayName === member.displayName && previous.avatarUrl === member.avatarUrl && previous.accentColor === member.accentColor && previous.muted === member.muted && previous.outputMuted === member.outputMuted && previousTalking === nextTalking) return current;
+      return [...current.filter((item) => item.userId !== member.userId), member]
+        .sort((left, right) => Date.parse(left.joinedAt) - Date.parse(right.joinedAt));
+    });
   }
 
   function removeRealtimePresence(userId: string) {
@@ -919,6 +929,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   function handleLocalVoiceActivity(level: number, muted: boolean) {
     localVoiceRef.current = { ...localVoiceRef.current, level, muted };
     setVoiceMuted(muted);
+    const speaking = level > 8 && !muted;
+    setLocalSpeaking((current) => current === speaking ? current : speaking);
     if (micTestActive) setLocalVoiceLevel(muted ? 0 : level);
   }
 

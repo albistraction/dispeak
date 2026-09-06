@@ -41,7 +41,7 @@
       "id": "VOICE",
       "description": "Captura e processamento de microfone (RNNoise/EQ/compressor/bitrate), malha WebRTC de voz, sinalização, STUN/TURN.",
       "files": ["app/room-client.tsx", "app/voice-settings.ts", "backend/VoiceSignaling.cs", "backend/CloudflareTurnService.cs"],
-      "symbols": ["enableMic", "createVoiceSuppressor", "tuneMicEncoding", "createVoiceMeshPeer", "offerToPeer", "renegotiatePeer", "removeVoicePeer", "getConnectionStats", "VoiceSignalingRegistry"],
+      "symbols": ["enableMic", "createVoiceSuppressor", "preferOpusAudioCodec", "tuneMicEncoding", "createVoiceMeshPeer", "offerToPeer", "renegotiatePeer", "removeVoicePeer", "getConnectionStats", "VoiceSignalingRegistry"],
       "endpoints": ["POST:/api/calls/{roomId}/signal-ticket", "GET:/api/calls/{roomId}/ice-servers", "GET:/ws/calls/{roomId}", "POST:/api/voice/{channelId}/signal-ticket", "GET:/api/voice/{channelId}/ice-servers", "GET:/ws/voice/{channelId}"],
       "events": ["signal_ready", "peer_joined", "peer_left", "presence_update", "presence_state", "offer", "answer", "ice_candidate"],
       "dependencies": ["AUTH", "PRESENCE"],
@@ -59,7 +59,7 @@
     },
     {
       "id": "PRESENCE",
-      "description": "Presença 'quente' (WebSocket, em memória) e 'fria' (Postgres, heartbeat REST) de quem está em voz; indicador de digitação.",
+      "description": "Presença 'quente' de voz enviada pelo medidor a cada 80ms (WebSocket, em memória, com watchdog de 5s) e 'fria' (Postgres, heartbeat REST); indicador de digitação.",
       "files": ["backend/VoiceSignaling.cs", "backend/ChatTypingRegistry.cs", "backend/Database.cs", "app/workspace-client.tsx", "app/room-client.tsx"],
       "symbols": ["VoiceSignalingRegistry.ListPresence", "ChatTypingRegistry"],
       "endpoints": ["GET:/api/voice/presence", "POST:/api/voice/{channelId}/presence", "DELETE:/api/voice/presence", "POST:/api/voice/presence/leave", "GET:/api/channels/{channelId}/typing", "GET:/api/direct/{conversationId}/typing"],
