@@ -2535,14 +2535,19 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
     const displaySurface = stream.getVideoTracks()[0]?.getSettings().displaySurface;
     const capturedAudio = stream.getAudioTracks().length > 0;
+    // Antes isto interrompia a transmissão inteira (parava o stream e voltava
+    // pro modal) sempre que o navegador não entregava áudio junto — o que em
+    // captura de janela no Windows é praticamente garantido de acontecer
+    // (limitação do navegador/SO, não do Concord). Sem áudio não devia ser um
+    // erro fatal: a própria mensagem já dizia "desative a opção de áudio para
+    // transmitir sem som", só que exigia fechar, desmarcar e tentar de novo.
+    // Agora só guarda o motivo pro aviso abaixo (linha ~2565) e segue com o
+    // vídeo mesmo, sem travar quem só queria mostrar a tela.
     if (shareAudio && !capturedAudio) {
-      stream.getTracks().forEach((track) => track.stop());
       const guidance = displaySurface === "window" || displaySurface === "application"
         ? "O navegador não conseguiu isolar o áudio desta janela. Tela inteira funciona como fallback, mas também captura Discord e os demais sons do Windows."
-        : "O navegador não forneceu áudio do sistema. Marque Compartilhar áudio do sistema no seletor ou desative a opção de áudio para transmitir sem som.";
+        : "O navegador não forneceu áudio do sistema. Marque Compartilhar áudio do sistema no seletor da próxima vez, se quiser som.";
       setShareCaptureError(guidance);
-      setNotice(guidance);
-      return;
     }
 
     try {
