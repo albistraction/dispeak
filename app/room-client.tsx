@@ -1027,7 +1027,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const senders: ScreenSenders = {};
       const videoTrack = screen.getVideoTracks()[0];
       const audioTrack = screen.getAudioTracks()[0];
-      if (videoTrack) senders.video = peer.addTrack(videoTrack, screen);
+      if (videoTrack) {
+        senders.video = peer.addTrack(videoTrack, screen);
+        preferHardwareFriendlyVideoCodec(peer.getTransceivers().find((t) => t.sender === senders.video));
+      }
       if (audioTrack) senders.audio = peer.addTrack(audioTrack, screen);
       screenMeshSendersRef.current.set(targetSessionId, senders);
     }
@@ -2174,6 +2177,27 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (audioTrack) audioTrack.contentHint = "music";
   }
 
+  // VP8 (o que o navegador escolhia por padrão pro vídeo de compartilhamento
+  // de tela) quase nunca tem codificação por hardware no Chromium — cai pro
+  // codificador por software (libvpx), pesado pra CPU numa resolução de
+  // compartilhamento de tela (1080p+). H.264 tem suporte de hardware muito
+  // mais amplo (NVENC em GPUs NVIDIA, Quick Sync em Intel, via Media
+  // Foundation no Windows) — preferir H.264 deixa o navegador escolher um
+  // encoder de hardware quando disponível, sem abrir mão de resolução/fps.
+  // Precisa ser chamado logo após addTrack, antes da negociação seguinte —
+  // só tem efeito na PRÓXIMA oferta/resposta SDP, não retroativamente.
+  function preferHardwareFriendlyVideoCodec(transceiver: RTCRtpTransceiver | undefined) {
+    if (!transceiver || typeof RTCRtpSender.getCapabilities !== "function") return;
+    try {
+      const capabilities = RTCRtpSender.getCapabilities("video");
+      if (!capabilities) return;
+      const h264 = capabilities.codecs.filter((codec) => codec.mimeType.toLowerCase() === "video/h264");
+      if (h264.length === 0) return;
+      const rest = capabilities.codecs.filter((codec) => codec.mimeType.toLowerCase() !== "video/h264");
+      transceiver.setCodecPreferences([...h264, ...rest]);
+    } catch { /* setCodecPreferences pode não existir ou recusar a lista em navegadores mais antigos — segue com o padrão do navegador */ }
+  }
+
   // O padrão do navegador para Opus de voz mono fica bem abaixo disso e soa fino
   // e comprimido perto do que o Discord entrega. Roda para cada par novo da malha
   // (chamado logo após addTrack), não só uma vez no início da chamada.
@@ -2380,7 +2404,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         const senders: ScreenSenders = {};
         const videoTrack = stream.getVideoTracks()[0];
         const audioTrack = stream.getAudioTracks()[0];
-        if (videoTrack) senders.video = peer.addTrack(videoTrack, stream);
+        if (videoTrack) {
+          senders.video = peer.addTrack(videoTrack, stream);
+          preferHardwareFriendlyVideoCodec(peer.getTransceivers().find((t) => t.sender === senders.video));
+        }
         if (audioTrack) senders.audio = peer.addTrack(audioTrack, stream);
         screenMeshSendersRef.current.set(sessionId, senders);
       }
@@ -2506,7 +2533,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const senders: ScreenSenders = {};
       const videoTrack = stream.getVideoTracks()[0];
       const audioTrack = stream.getAudioTracks()[0];
-      if (videoTrack) senders.video = peer.addTrack(videoTrack, stream);
+      if (videoTrack) {
+        senders.video = peer.addTrack(videoTrack, stream);
+        preferHardwareFriendlyVideoCodec(peer.getTransceivers().find((t) => t.sender === senders.video));
+      }
       if (audioTrack) senders.audio = peer.addTrack(audioTrack, stream);
       screenMeshSendersRef.current.set(sessionId, senders);
     }
