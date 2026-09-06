@@ -48,6 +48,24 @@ export const MIC_CLICK_CUT_HZ = 3000;
 export const MIC_CLICK_CUT_DB = -4;
 export const MIC_CLICK_CUT_Q = 1.4;
 
+// De-esser: sibilância ("s"/"ch") vive por volta de 5-8kHz, bem onde o realce
+// de presença acima também mexe — sem esse corte, o boost de nitidez deixa a
+// voz com "s" agressivo. Krisp/Discord sempre cortam isso; aqui é um corte
+// estático (mesmo estilo dos outros filtros desta cadeia), não dinâmico, mas
+// já evita o excesso mais comum.
+export const MIC_DEESS_HZ = 6500;
+export const MIC_DEESS_DB = -3.5;
+export const MIC_DEESS_Q = 1.6;
+
+// Limitador suave no fim da cadeia (depois do compressor/gate, antes de virar
+// saída): o realce de presença + o compressor já empurram o nível pra cima,
+// e sem isso um pico ocasional pode espetar e cortar (clipping) — o que soa
+// muito pior do que qualquer ruído de fundo. Curva soft-clip (tanh(x·k)/k),
+// não um limitador "duro": com k baixo a fala normal (a maior parte do
+// tempo bem abaixo do topo da escala) atravessa quase sem coloração, e só
+// os picos perto de 0dBFS são suavizados em vez de cortados.
+export const MIC_LIMITER_DRIVE = 0.6;
+
 // O padrão do navegador para Opus de voz mono fica bem abaixo disso e soa fino
 // e comprimido perto do que o Discord entrega numa chamada normal.
 export const MIC_MAX_BITRATE_BPS = 64000;
