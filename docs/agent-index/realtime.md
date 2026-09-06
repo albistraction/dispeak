@@ -93,7 +93,10 @@ Dois sistemas coexistindo (ver também [frontend.md](frontend.md) e
 
 1. **Presença "quente"** — em memória, dentro de `VoiceSignalingRegistry`,
    atualizada pela mensagem `presence_update` no próprio WebSocket de
-   sinalização. `ListPresence()` expõe isso via
+   sinalização. Durante uma chamada, o medidor de microfone do `RoomClient`
+   publica essa mensagem diretamente a cada **80ms**; um envio a cada 5s no
+   `WorkspaceClient` funciona apenas como watchdog após reconexões.
+   `ListPresence()` expõe isso via
    `[ENDPOINT:GET:/api/voice/presence]`.
 2. **Presença fria (Postgres)** — tabela `[TABLE:voice_presence]`,
    escrita por heartbeat REST (`POST /api/voice/{channelId}/presence` a
@@ -105,7 +108,10 @@ No cliente, `workspace-client.tsx` mescla ainda um terceiro nível: eventos
 WS repassados por `RoomClient` (`onVoicePresenceUpsert`/`Remove`) num `Map`
 local (`realtimePresenceRef`), e um `departedPresenceRef` que marca "saiu
 agora" por **12 segundos** para não ressuscitar uma linha de
-`voice_presence` que ainda não foi apagada pelo `DELETE`/heartbeat.
+`voice_presence` que ainda não foi apagada pelo `DELETE`/heartbeat. Para não
+renderizar todo o workspace a cada amostra, a lista React só é atualizada
+quando o usuário começa/para de falar ou quando mute, deafen, perfil ou canal
+mudam; o `Map` continua recebendo todas as amostras.
 
 ## Reconexão
 

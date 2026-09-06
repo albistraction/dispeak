@@ -1142,6 +1142,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (micTrack && micStreamRef.current) {
       const micSender = peer.addTrack(micTrack, micStreamRef.current);
       voiceMeshMicSendersRef.current.set(targetSessionId, micSender);
+      preferOpusAudioCodec(peer.getTransceivers().find((transceiver) => transceiver.sender === micSender));
       void tuneMicEncoding(micSender);
     }
 
@@ -1631,6 +1632,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       audio.muted = muted;
       if (!muted) void audio.play().catch(() => setAudioPlaybackBlocked(true));
     });
+    sendSignal({ type: "presence_update", level: micMutedRef.current ? 0 : micLevel, muted: micMutedRef.current, outputMuted: muted });
   }
 
   function changeScreenVolume(value: number) {
@@ -2029,8 +2031,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const level = Math.min(100, Math.round(samples.reduce((sum, value) => sum + value, 0) / samples.length * 1.65));
       setMicLevel(level);
       const timestamp = performance.now();
-      if (timestamp - lastActivitySentRef.current > 120) {
-        onLocalVoiceActivity(micMutedRef.current ? 0 : level, micMutedRef.current);
+      if (timestamp - lastActivitySentRef.current > 80) {
+        const visibleLevel = micMutedRef.current ? 0 : level;
+        onLocalVoiceActivity(visibleLevel, micMutedRef.current);
+        sendSignal({ type: "presence_update", level: visibleLevel, muted: micMutedRef.current, outputMuted: outputMutedRef.current });
         lastActivitySentRef.current = timestamp;
       }
       meterFrameRef.current = requestAnimationFrame(update);
@@ -2050,6 +2054,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     micStreamRef.current?.getAudioTracks().forEach((track) => { track.enabled = !muted; });
     setMicMuted(muted);
     onLocalVoiceActivity(muted ? 0 : micLevel, muted);
+    sendSignal({ type: "presence_update", level: muted ? 0 : micLevel, muted, outputMuted: outputMutedRef.current });
   }
 
   // ————— sessão sincronizada por URL de mídia —————
@@ -2480,6 +2485,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // encoder de hardware quando disponível, sem abrir mão de resolução/fps.
   // Precisa ser chamado logo após addTrack, antes da negociação seguinte —
   // só tem efeito na PRÓXIMA oferta/resposta SDP, não retroativamente.
+  function preferOpusAudioCodec(transceiver: RTCRtpTransceiver | undefined) {
+    if (!transceiver || typeof RTCRtpSender.getCapabilities !== "function") return;
+    try {
+      const capabilities = RTCRtpSender.getCapabilities("audio");
+      if (!capabilities) return;
+      const opus = capabilities.codecs.filter((codec) => codec.mimeType.toLowerCase() === "audio/opus");
+      if (opus.length === 0) return;
+      const rest = capabilities.codecs.filter((codec) => codec.mimeType.toLowerCase() !== "audio/opus");
+      transceiver.setCodecPreferences([...opus, ...rest]);
+    } catch { /* navegadores antigos seguem com a ordem padrão do SDP */ }
+  }
+
   function preferHardwareFriendlyVideoCodec(transceiver: RTCRtpTransceiver | undefined) {
     if (!transceiver || typeof RTCRtpSender.getCapabilities !== "function") return;
     try {

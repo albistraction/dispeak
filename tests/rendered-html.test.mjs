@@ -824,6 +824,22 @@ test("unifica o fechamento de modais com um botão em x e moderniza o indicador 
   assert.match(css, /\.delete-symbol \{ width: 44px; height: 44px; margin: 0 auto 4px; border: 1px solid #b98f89; border-radius: 5px; background: var\(--signal-soft\); color: var\(--danger\);/);
 });
 
+test("atualiza a fala em tempo real e mantém o destaque somente ao redor do avatar", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+
+  assert.match(room, /timestamp - lastActivitySentRef\.current > 80/);
+  assert.match(room, /sendSignal\(\{ type: "presence_update", level: visibleLevel, muted: micMutedRef\.current, outputMuted: outputMutedRef\.current \}\)/);
+  assert.match(room, /preferOpusAudioCodec\(peer\.getTransceivers\(\)\.find\(\(transceiver\) => transceiver\.sender === micSender\)\)/);
+  assert.match(room, /codec\.mimeType\.toLowerCase\(\) === "audio\/opus"/);
+  assert.match(workspace, /window\.setInterval\(websocketHeartbeat, 5000\)/);
+  assert.match(workspace, /previousTalking === nextTalking/);
+  assert.match(css, /\.voice-tree-members>div\.talking \{ background: transparent; color: inherit; font-weight: inherit; \}/);
+  assert.match(css, /\.voice-tree-members>div\.talking \.voice-member-avatar \{ background: transparent; \}/);
+  assert.match(css, /box-shadow: 0 0 0 2px rgba\(102,165,116,\.16\), 0 0 9px rgba\(102,165,116,\.48\);/);
+});
+
 test("favorita GIFs de verdade numa aba pessoal, vazia até o usuário marcar algo", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const css = await readFile(new URL("app/globals.css", root), "utf8");
