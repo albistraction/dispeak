@@ -178,9 +178,58 @@ lugar nenhum; esta é a lista canônica a partir de agora):
   "Criar o primeiro" passou a usar `className="account-primary"` (reaproveita
   o botão primário já existente em vez de criar uma variação nova só pra essa
   tela).
-- **Etapa 5 — chat/composer.** Pendente. `.chat-terminal`/`.primary-chat`,
-  `.chat-log`, `.chat-composer`, `.retro-chat-form`, `.chat-toolbar`,
-  `.chat-media`, seletor de emoji/figurinha/GIF.
+- **Etapa 5 — chat/composer.** Concluída. Achou o mesmo padrão das Etapas 3-4
+  em escala maior aqui: `.chat-terminal`/`.primary-chat.chat-terminal`,
+  `.chat-log`/`.empty-chat`/`.chat-log article header`, `.chat-toolbar`,
+  `.chat-first-content` e `.retro-chat-form` (rótulo, input, botão) tinham uma
+  regra "legada" (de antes de existirem `.primary-chat`/`.chat-composer` como
+  wrapper) e uma regra "moderna" centenas de linhas depois, a segunda
+  dependendo silenciosamente de propriedades estruturais da primeira
+  (`position`, `flex`, `display:flex`/`flex-direction:column`,
+  `font-weight:700` do nome do autor, `display:block` do rótulo do composer).
+  Consolidado: cada seletor agora tem uma única regra canônica com essas
+  propriedades dobradas para dentro; as regras legadas sem nada vivo foram
+  removidas.
+  **Achado mais sério** (não só duplicação inofensiva): a regra legada
+  `.retro-chat-form>div { display:grid; grid-template-columns:14px 1fr auto;
+  align-items:center; }` — escrita quando o composer só tinha uma linha de
+  input+botão — continuava valendo por especificidade sobre `.mention-suggestions`,
+  `.typing-indicator` e `.voice-recording` (todos `<div>` filhos diretos do
+  form, cada um com sua própria classe de uma palavra só, então perdiam para o
+  seletor composto `.retro-chat-form>div`). Isso forçava esses três avisos do
+  composer (sugestão de menção, indicador de digitação, gravação de voz) para
+  layout de grid de 3 colunas em vez do `display:flex` que cada um já tinha
+  declarado — um bug de layout real e ativo, não só CSS morto. Removido; os
+  três voltam a usar o próprio `display:flex` sem disputa de especificidade.
+  Um segundo bug de contraste veio do mesmo tipo de sobreposição: em
+  `.media-picker>.media-picker-tabs>button:hover` uma geração antiga do seletor
+  (mais específica, antes de `.media-picker` existir como wrapper do
+  `.chat-tools`) fixava `color:#fff!important` no hover, enquanto a geração
+  atual só reescrevia o fundo para um tom claro — texto branco sobre fundo
+  claro no hover das abas GIF/Figurinhas/Emoji. Corrigido ao consolidar (o
+  hover agora define fundo e cor juntos). O seletor de mídia do chat também
+  tinha uma **terceira geração completa**: uma versão pré-Giphy (`.tenor-search`/
+  `.tenor-results`/`.emoji-picker-grid`, referências à extinta abordagem
+  Tenor/emoji cru) sobrevivia inteira no arquivo sem nenhum consumidor em JSX
+  — removida (~30 declarações mortas), junto com `.emoji-strip`/`.sticker-strip`/
+  `.file-upload`/`.sticker-file` (mesma história, zero uso confirmado por
+  grep). O botão "Salvar figurinha" tinha `min-height:31px` vindo de uma regra
+  morta de 3 classes que vencia por especificidade sobre o `.form-primary`
+  atual (`min-height:38px`) — corrigido, agora alinha com os outros controles
+  do formulário de figurinha. `.chat-composer>.media-picker` (o popover de
+  mídia) e `.media-picker>.media-picker-tabs>button` tinham duas gerações completas
+  (uma com comentário "Definitive media picker — isolated from the legacy form
+  cascade" que só empilhou uma terceira camada por cima em vez de substituir a
+  anterior) — consolidadas em uma regra cada, com as propriedades estruturais
+  (position, overflow, display:flex, gap) da primeira geração dobradas para
+  dentro da segunda (visual/tokens). Dois pares de regras de tema escuro
+  divergiam silenciosamente com valores de cor diferentes para o mesmo
+  seletor (`.empty-chat`, `.chat-log time`, `.chat-day-separator`,
+  `.chat-composer>.composer-label`, `.chat-terminal>footer` — uma declaração
+  perto do bloco de chat e outra, com cor ligeiramente diferente, centenas de
+  linhas depois perto de `.voice-dock-status`) — consolidadas com o valor que
+  já vencia. Não tocado: `.chat-media`, `.sticker-picker-pane`/`.gif-picker-pane`
+  (single-source, sem duplicação) e a paleta de cores em si.
 - **Etapa 6 — voz.** Pendente. `.voice-status-bar`, `.voice-dock-*`,
   `.voice-quick-menu`, `.mic-meter`, `.connection-state`, popovers de
   perfil/presença ancorados ao dock de voz.
