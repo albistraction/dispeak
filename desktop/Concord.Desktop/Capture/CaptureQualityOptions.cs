@@ -8,6 +8,7 @@ public readonly record struct CaptureQualityOptions(int MaxLongestDimension, int
     public static readonly CaptureQualityOptions Default = new(1920, 30);
 
     public int FrameIntervalMs => Math.Max(1, 1000 / Math.Clamp(TargetFps, 1, 60));
+    public long FrameIntervalMicros => Math.Max(1, 1_000_000L / Math.Clamp(TargetFps, 1, 60));
 
     public static CaptureQualityOptions Clamp(int maxLongestDimension, int targetFps) =>
         new(Math.Clamp(maxLongestDimension, 480, 3840), Math.Clamp(targetFps, 1, 60));

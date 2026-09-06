@@ -454,30 +454,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (!bridge) return;
     const unsubscribeState = bridge.onCaptureState((state) => setDesktopCaptureState(state));
     const unsubscribeError = bridge.onCaptureError((error: CaptureErrorInfo) => {
-      // DIAGNÓSTICO TEMPORÁRIO: TODO capture.error vai sempre pro painel
-      // acumulado agora, não só "video-diagnostic" — um erro real de
-      // capture.start (invalid-target/unsupported/native-error/etc.) só ia
-      // pra shareCaptureError, que só é visível DENTRO do modal, mas o modal
-      // já fecha otimisticamente assim que startGameCapture é chamado (ele
-      // só posta a mensagem, não espera confirmação nativa) — então um erro
-      // real de "a janela não existe mais na lista" ou "WGC recusou" nunca
-      // aparecia em lugar nenhum visível. Manipula o DOM direto de propósito,
-      // sem passar por estado do React. Remover quando achar a causa da tela
-      // preta.
-      let panel = document.getElementById("concord-video-diagnostic-log");
-      if (!panel) {
-        panel = document.createElement("div");
-        panel.id = "concord-video-diagnostic-log";
-        panel.style.cssText = "position:fixed;top:8px;left:8px;z-index:999999;max-width:92vw;max-height:60vh;overflow-y:auto;padding:10px 12px;background:rgba(0,0,0,.92);color:#0f0;font:11px/1.5 monospace;white-space:pre-wrap;border:2px solid #0f0;pointer-events:none;";
-        document.body.appendChild(panel);
-      }
-      const line = document.createElement("div");
-      line.style.color = error.code === "video-diagnostic" ? "#0f0" : "#f66";
-      line.textContent = `${new Date().toISOString().slice(11, 23)} [${error.code}] ${error.message}`;
-      panel.appendChild(line);
-      while (panel.childNodes.length > 40) panel.removeChild(panel.firstChild!);
-      panel.scrollTop = panel.scrollHeight;
       setShareCaptureError(error.message);
+      setNotice(error.message);
     });
     return () => { unsubscribeState(); unsubscribeError(); };
   }, []);
@@ -2172,7 +2150,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // e cadência importam mais. O áudio pula o processamento pensado para voz.
   function applyScreenContentHints(stream: MediaStream) {
     const videoTrack = stream.getVideoTracks()[0];
-    if (videoTrack) videoTrack.contentHint = screenProfileRef.current === "game" ? "motion" : "detail";
+    if (videoTrack) videoTrack.contentHint = desktopGameCaptureActiveRef.current || screenProfileRef.current === "game" ? "motion" : "detail";
     const audioTrack = stream.getAudioTracks()[0];
     if (audioTrack) audioTrack.contentHint = "music";
   }
@@ -2242,59 +2220,20 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // maintain-framerate (prioriza cair de resolução, não virar
       // quadriculado) independente do perfil; só depois do aquecimento o
       // perfil escolhido pelo usuário volta a valer.
-      parameters.degradationPreference = warmupElapsed < WARMUP_MS ? "maintain-framerate" : encoding.degradationPreference;
+      parameters.degradationPreference = warmupElapsed < WARMUP_MS || desktopGameCaptureActiveRef.current
+        ? "maintain-framerate"
+        : encoding.degradationPreference;
       try {
         await sender.setParameters(parameters);
-        if (warmupElapsed < 12000) logScreenDiagnostic(`setParameters OK: scaleDownBy=${outgoing.scaleResolutionDownBy} maxBitrate=${outgoing.maxBitrate} maxFramerate=${outgoing.maxFramerate}`);
       } catch (err) {
         // Firefox e Chromium antigos podem rejeitar os hints de prioridade.
         // Repete com os parâmetros WebRTC universais em vez de perder toda a
         // adaptação de bitrate/resolução.
-        if (warmupElapsed < 12000) logScreenDiagnostic(`setParameters c/ priority falhou (${err instanceof Error ? err.message : String(err)}), tentando sem`);
         delete outgoing.priority;
         delete outgoing.networkPriority;
         await sender.setParameters(parameters);
       }
-      if (warmupElapsed < 12000) void logSenderStats(sender);
-    } catch (err) {
-      logScreenDiagnostic(`applyScreenEncoding EXCEÇÃO: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-
-  /** DIAGNÓSTICO TEMPORÁRIO — mesmo painel visual usado na captura desktop,
-   * pra ver o que o encoder WebRTC está fazendo de verdade (resolução e
-   * bitrate REAIS, não só o que pedimos) nos primeiros segundos de uma nova
-   * transmissão. Remover depois de resolver a qualidade ruim no início. */
-  function logScreenDiagnostic(text: string) {
-    let panel = document.getElementById("concord-video-diagnostic-log");
-    if (!panel) {
-      panel = document.createElement("div");
-      panel.id = "concord-video-diagnostic-log";
-      panel.style.cssText = "position:fixed;top:8px;left:8px;z-index:999999;max-width:92vw;max-height:60vh;overflow-y:auto;padding:10px 12px;background:rgba(0,0,0,.92);color:#0f0;font:11px/1.5 monospace;white-space:pre-wrap;border:2px solid #0f0;pointer-events:none;";
-      document.body.appendChild(panel);
-    }
-    const line = document.createElement("div");
-    line.style.color = "#fc6";
-    line.textContent = `${new Date().toISOString().slice(11, 23)} [RTC] ${text}`;
-    panel.appendChild(line);
-    while (panel.childNodes.length > 40) panel.removeChild(panel.firstChild!);
-    panel.scrollTop = panel.scrollHeight;
-  }
-
-  async function logSenderStats(sender: RTCRtpSender) {
-    try {
-      for (const entry of (await sender.getStats()).values()) {
-        if (entry.type === "outbound-rtp" && entry.kind === "video") {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- qualityLimitationReason/encoderImplementation são extensões do Chrome, ausentes de lib.dom.d.ts em algumas versões do TS
-          const stats = entry as any;
-          logScreenDiagnostic(
-            `outbound-rtp REAL: ${stats.frameWidth ?? "?"}x${stats.frameHeight ?? "?"} @${stats.framesPerSecond ?? "?"}fps ` +
-            `bytesSent=${stats.bytesSent ?? "?"} qualityLimitationReason=${stats.qualityLimitationReason ?? "?"} ` +
-            `encoderImplementation=${stats.encoderImplementation ?? "?"}`,
-          );
-        }
-      }
-    } catch { /* getStats indisponível */ }
+    } catch { /* tuning é otimização; a transmissão continua com os padrões do navegador */ }
   }
 
   async function packetLossOf(sender: RTCRtpSender) {

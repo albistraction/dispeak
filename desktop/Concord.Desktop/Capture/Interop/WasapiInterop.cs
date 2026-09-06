@@ -177,6 +177,7 @@ public static class WasapiNativeMethods
 {
     public const int AUDCLNT_SHAREMODE_SHARED = 0;
     public const uint AUDCLNT_STREAMFLAGS_LOOPBACK = 0x00020000;
+    public const uint AUDCLNT_STREAMFLAGS_EVENTCALLBACK = 0x00040000;
     // O device virtual de process loopback não implementa GetMixFormat/
     // IsFormatSupported (E_NOTIMPL) — é preciso informar um formato fixo na
     // mão em vez de perguntar ao device, e esta flag pede pro WASAPI

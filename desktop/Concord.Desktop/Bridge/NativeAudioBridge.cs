@@ -99,8 +99,7 @@ public sealed class NativeAudioBridge : IDisposable
         }
 
         _writeFrameCounter += (uint)frameCount;
-        Volatile.Write(ref _writeFrameCounter, _writeFrameCounter);
-        WriteHeaderInt32(0, unchecked((int)_writeFrameCounter));
+        unsafe { Volatile.Write(ref *(int*)_bufferPointer, unchecked((int)_writeFrameCounter)); }
     }
 
     private void RegisterOverrun()
@@ -123,6 +122,7 @@ public sealed class NativeAudioBridge : IDisposable
     /// só (re)posta o shared buffer quando ele é nulo.</summary>
     public void ResetForNewSession()
     {
+        _sharedBuffer?.Dispose();
         _sharedBuffer = null;
         _bufferPointer = IntPtr.Zero;
         _writeFrameCounter = 0;
@@ -131,6 +131,7 @@ public sealed class NativeAudioBridge : IDisposable
 
     public void Dispose()
     {
+        _sharedBuffer?.Dispose();
         _sharedBuffer = null;
         _bufferPointer = IntPtr.Zero;
     }

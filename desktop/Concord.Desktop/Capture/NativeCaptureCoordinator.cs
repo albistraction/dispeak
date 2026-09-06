@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Concord.Desktop.Capture;
 
 public sealed class CaptureStartResult
@@ -41,6 +43,7 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
     // o driver DXGI recusa com E_INVALIDARG. Rastreado à parte do _lock
     // (que é síncrono e não dá pra `await` dentro dele).
     private Task _pendingTeardown = Task.CompletedTask;
+    private long _lastAudioLevelPublishedAt;
 
     public event EventHandler<CaptureStateSnapshot>? StateChanged;
     public event EventHandler<(string Code, string Message)>? CaptureError;
@@ -78,14 +81,13 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
         {
             if (IsCapturing)
             {
-                DebugLogRaw($"StartAsync REJEITADO (already-capturing): activeGeneration={_activeGeneration} activeProcessId={_activeProcessId}");
                 return CaptureStartResult.Fail("already-capturing", "Já existe uma captura em andamento. Pare-a antes de iniciar outra.");
             }
             myGeneration = ++_generation;
             _activeGeneration = myGeneration;
             IsCapturing = true;
             _activeProcessId = target.ProcessId;
-            DebugLogRaw($"StartAsync: myGeneration={myGeneration} atribuida, kind={target.Kind} handle={target.WindowHandle}");
+            _lastAudioLevelPublishedAt = 0;
         }
 
         Emit(CaptureLifecycleState.Starting, target.ProcessId, 0, null);
@@ -101,29 +103,21 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
             if (audio is not null)
             {
                 audio.TargetProcessExited += (_, _) => _ = HandleUnexpectedStopAsync(myGeneration, "processo do jogo foi encerrado");
-                audio.AudioLevelChanged += (_, level) => { if (IsActiveGeneration(myGeneration)) Emit(CaptureLifecycleState.Capturing, target.ProcessId, level, null); };
+                audio.AudioLevelChanged += (_, level) =>
+                {
+                    if (!IsActiveGeneration(myGeneration)) return;
+                    var now = Stopwatch.GetTimestamp();
+                    var previous = Interlocked.Read(ref _lastAudioLevelPublishedAt);
+                    if (previous != 0 && Stopwatch.GetElapsedTime(previous, now) < TimeSpan.FromMilliseconds(100)) return;
+                    Interlocked.Exchange(ref _lastAudioLevelPublishedAt, now);
+                    Emit(CaptureLifecycleState.Capturing, target.ProcessId, level, null);
+                };
                 audio.SamplesCaptured += (_, samples) => { if (IsActiveGeneration(myGeneration)) SamplesCaptured?.Invoke(this, samples); };
-                audio.Diagnostic += (_, message) => { if (IsActiveGeneration(myGeneration)) CaptureError?.Invoke(this, ("video-diagnostic", message)); };
             }
             video.FrameCaptured += (_, frame) => { if (IsActiveGeneration(myGeneration)) FrameCaptured?.Invoke(this, frame); };
             video.StoppedUnexpectedly += (_, reason) =>
             {
-                // DIAGNÓSTICO TEMPORÁRIO: isto só emitia uma mudança de estado
-                // (Idle) — sem nenhuma mensagem visível, uma parada por falso
-                // positivo (ex.: IsWindow/IsIconic engolindo a janela errada)
-                // acontecia em silêncio total.
-                if (IsActiveGeneration(myGeneration)) CaptureError?.Invoke(this, ("video-diagnostic", $"StoppedUnexpectedly: {DescribeStopReason(reason)}"));
                 _ = HandleUnexpectedStopAsync(myGeneration, DescribeStopReason(reason));
-            };
-            video.Diagnostic += (_, message) =>
-            {
-                // DIAGNÓSTICO TEMPORÁRIO: log direto em arquivo, ANTES de
-                // qualquer outra coisa — bypassa CaptureError/SendRaw/WebView2
-                // por completo, pra saber com certeza absoluta se é isto que
-                // está descartando a mensagem (geração desatualizada) ou se o
-                // problema mora em outro lugar totalmente diferente.
-                DebugLogRaw($"video.Diagnostic lambda: myGeneration={myGeneration} activeGeneration(agora)={CurrentGeneration} isActive={IsActiveGeneration(myGeneration)} msg={message}");
-                if (IsActiveGeneration(myGeneration)) CaptureError?.Invoke(this, ("video-diagnostic", message));
             };
 
             if (audio is not null) await audio.StartAsync(target.ProcessId, cancellationToken).ConfigureAwait(false);
@@ -138,10 +132,8 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
             }
 
             var superseded = false;
-            long activeGenerationSnapshot;
             lock (_lock)
             {
-                activeGenerationSnapshot = _activeGeneration;
                 if (_activeGeneration != myGeneration)
                 {
                     // Um stop concorrente já venceu a corrida antes de terminarmos de subir os engines.
@@ -153,16 +145,8 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
                     _videoEngine = video;
                 }
             }
-            DebugLogRaw($"StartAsync pos-video.StartAsync: myGeneration={myGeneration} activeGeneration={activeGenerationSnapshot} superseded={superseded}");
             if (superseded)
             {
-                // DIAGNÓSTICO TEMPORÁRIO — este ramo NUNCA tinha nenhum log: uma
-                // engine de vídeo já rodando (DuplicationLoop já pegando quadros
-                // de verdade) ficava "superseded" bem nesta hora, e todo
-                // Diagnostic dela dali em diante era descartado em silêncio pelo
-                // gate de geração — exatamente o sintoma observado (StartAsync
-                // termina "ok" mas nenhum log da captura em si aparece depois).
-                CaptureError?.Invoke(this, ("video-diagnostic", $"StartAsync superseded: myGeneration={myGeneration} activeGeneration={activeGenerationSnapshot}"));
                 var teardown = DisposeEnginesAsync(audio, video);
                 _pendingTeardown = teardown;
                 await teardown.ConfigureAwait(false);
@@ -185,15 +169,6 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
             var message = ex is CaptureUnsupportedException
                 ? ex.Message
                 : "Não foi possível iniciar a captura deste jogo. Ele pode estar usando tela cheia exclusiva, anti-cheat ou proteção de conteúdo.";
-            // DIAGNÓSTICO TEMPORÁRIO: a mensagem genérica acima estava mascarando
-            // exceções de causas completamente diferentes (ex.: uma janela comum
-            // de navegador falhando com o mesmo texto de "anti-cheat/DRM"). Manda
-            // o tipo/mensagem/HResult reais pelo mesmo canal de diagnóstico já
-            // usado em outros pontos, sem mudar a mensagem exibida ao usuário.
-            var hresult = ex is System.Runtime.InteropServices.COMException comEx
-                ? $" HResult=0x{comEx.HResult:X8}"
-                : $" HResult=0x{ex.HResult:X8}";
-            CaptureError?.Invoke(this, ("video-diagnostic", $"StartAsync falhou de verdade: {ex.GetType().FullName} - {ex.Message}{hresult}"));
             CaptureError?.Invoke(this, (code, message));
             Emit(CaptureLifecycleState.Failed, target.ProcessId, 0, message);
             return CaptureStartResult.Fail(code, message);
@@ -205,14 +180,6 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
         IProcessLoopbackAudioEngine? audio;
         IWindowVideoCaptureEngine? video;
         int? processId;
-        // DIAGNÓSTICO TEMPORÁRIO — NUNCA gated por IsActiveGeneration
-        // (propositalmente): um stop que chega logo após um StartAsync (antes
-        // da geração nova sequer ter tempo de logar algo) faz TUDO que a
-        // engine de vídeo loga depois disso ser descartado em silêncio pelo
-        // gate de geração dos handlers — esta linha é a única forma de saber
-        // se foi isso que aconteceu.
-        DebugLogRaw($"StopAsync chamado: expectedGeneration={expectedGeneration} activeGeneration={_activeGeneration} isCapturing={IsCapturing}");
-        CaptureError?.Invoke(this, ("video-diagnostic", $"StopAsync chamado: expectedGeneration={expectedGeneration} activeGeneration={_activeGeneration} isCapturing={IsCapturing}"));
         lock (_lock)
         {
             if (!IsCapturing) return;
@@ -246,26 +213,9 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
 
     private async Task HandleUnexpectedStopAsync(long generation, string reason)
     {
-        // DIAGNÓSTICO TEMPORÁRIO — ver StopAsync, mesmo motivo (nunca gated
-        // por IsActiveGeneration).
-        DebugLogRaw($"HandleUnexpectedStopAsync chamado: generation={generation} activeGeneration={_activeGeneration} reason={reason}");
-        CaptureError?.Invoke(this, ("video-diagnostic", $"HandleUnexpectedStopAsync chamado: generation={generation} activeGeneration={_activeGeneration} reason={reason}"));
         if (!IsActiveGeneration(generation)) return;
         await StopAsync(generation).ConfigureAwait(false);
         Emit(CaptureLifecycleState.Idle, null, 0, reason);
-    }
-
-    // DIAGNÓSTICO TEMPORÁRIO — canal em arquivo, independente de CaptureError/
-    // SendRaw/WebView2, pra descartar de vez qualquer suspeita na cadeia de
-    // eventos (ver o mesmo padrão em WgcWindowVideoCaptureEngine.DebugLog).
-    private static void DebugLogRaw(string message)
-    {
-        try
-        {
-            var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "concord-capture-debug.log");
-            System.IO.File.AppendAllText(path, $"{DateTime.Now:HH:mm:ss.fff} [tid={Environment.CurrentManagedThreadId}] [coordinator] {message}\n");
-        }
-        catch { }
     }
 
     private static string DescribeStopReason(WindowCaptureStopReason reason) => reason switch

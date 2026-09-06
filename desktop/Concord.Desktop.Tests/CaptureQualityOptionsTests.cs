@@ -15,6 +15,16 @@ public class CaptureQualityOptionsTests
         Assert.Equal(expectedIntervalMs, options.FrameIntervalMs);
     }
 
+    [Theory]
+    [InlineData(15, 66666)]
+    [InlineData(30, 33333)]
+    [InlineData(60, 16666)]
+    public void FrameIntervalMicros_PreservesSubMillisecondPacing(int fps, long expectedIntervalMicros)
+    {
+        var options = new CaptureQualityOptions(1920, fps);
+        Assert.Equal(expectedIntervalMicros, options.FrameIntervalMicros);
+    }
+
     [Fact]
     public void Clamp_KeepsValuesWithinSaneBounds()
     {

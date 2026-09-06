@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 
 namespace Concord.Desktop.Bridge;
@@ -22,14 +21,13 @@ public sealed class NativeVideoBridge : IDisposable
     private int _allocatedCapacityBytes;
     private uint _frameCounter;
     private readonly CoreWebView2 _core;
-    private int _framesPublished;
 
     public NativeVideoBridge(CoreWebView2 core) => _core = core;
 
     /// <param name="timestampMicros">Instante real de captura do quadro (de
     /// <see cref="VideoFrameCaptured.TimestampMicros"/>, derivado do timestamp
-    /// de apresentação do DXGI/WGC) — NÃO o instante em que o JS leu o buffer.
-    /// O JS faz polling num timer fixo (8ms) mas quadros novos só chegam
+    /// de apresentação do DXGI) — NÃO o instante em que o JS leu o buffer.
+    /// O JS faz polling num timer fixo (16ms) mas quadros novos só chegam
     /// quando a tela realmente muda, em intervalos irregulares; usar
     /// <c>performance.now()</c> no momento da leitura como timestamp do
     /// <c>VideoFrame</c> gerava espaçamento artificial e errático entre
@@ -41,14 +39,13 @@ public sealed class NativeVideoBridge : IDisposable
     /// real da captura, não a do polling.</param>
     public unsafe void PublishFrame(int width, int height, ReadOnlySpan<byte> bgra, long timestampMicros)
     {
-        _framesPublished++;
         try
         {
             var neededBytes = HeaderBytes + bgra.Length;
             if (_sharedBuffer is null || neededBytes > _allocatedCapacityBytes)
             {
                 // PublishFrame agora é chamado da worker thread free-threaded do
-                // WGC (ver WgcWindowVideoCaptureEngine), não mais da UI — mas
+                // DXGI (ver WgcWindowVideoCaptureEngine), não mais da UI — mas
                 // CreateSharedBuffer/PostSharedBufferToScript são APIs do
                 // CoreWebView2 e exigem rodar na thread que é dona do WebView2.
                 // Isso só acontece na primeira publicação e quando o tamanho
@@ -65,39 +62,22 @@ public sealed class NativeVideoBridge : IDisposable
             *(int*)(_bufferPointer + 8) = height;
             *(long*)(_bufferPointer + 16) = timestampMicros;
             _frameCounter++;
-            Volatile.Write(ref _frameCounter, _frameCounter);
-            *(int*)_bufferPointer = unchecked((int)_frameCounter);
+            // O contador no próprio shared buffer é a barreira de publicação:
+            // dimensões/timestamp/pixels precisam estar visíveis antes de o JS
+            // observar que existe um quadro novo.
+            Volatile.Write(ref *(int*)_bufferPointer, unchecked((int)_frameCounter));
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            ReportDiagnostic($"PublishFrame #{_framesPublished} falhou: {ex.GetType().Name} - {ex.Message}");
             return;
         }
-        // DIAGNÓSTICO TEMPORÁRIO: prova que o pipeline nativo->web de vídeo
-        // está publicando de verdade (contador, tamanho, buffer alocado),
-        // usando o MESMO canal capture.error que já provamos funcionar
-        // (ver o diagnóstico de enumeração). Remover depois de achar a causa
-        // real da tela preta.
-        if (_framesPublished <= 3 || _framesPublished % 60 == 0)
-            ReportDiagnostic($"PublishFrame #{_framesPublished} ok {width}x{height} buffer={_allocatedCapacityBytes}b ptr={_bufferPointer != IntPtr.Zero}");
-    }
-
-    private void ReportDiagnostic(string message)
-    {
-        try
-        {
-            var json = JsonSerializer.Serialize(new { type = "capture.error", payload = new { code = "video-diagnostic", message } });
-            var dispatcher = System.Windows.Application.Current?.Dispatcher;
-            if (dispatcher is not null && !dispatcher.CheckAccess()) dispatcher.Invoke(() => _core.PostWebMessageAsJson(json));
-            else _core.PostWebMessageAsJson(json);
-        }
-        catch { }
     }
 
     private void Allocate(int minimumBytes)
     {
         // Realoca com folga (25%) para não recriar o shared buffer a cada
         // pequena variação de resolução da janela capturada.
+        _sharedBuffer?.Dispose();
         _allocatedCapacityBytes = (int)(minimumBytes * 1.25);
         _sharedBuffer = _core.Environment.CreateSharedBuffer((ulong)_allocatedCapacityBytes);
         _bufferPointer = _sharedBuffer.Buffer;
@@ -118,15 +98,16 @@ public sealed class NativeVideoBridge : IDisposable
     /// </summary>
     public void ResetForNewSession()
     {
+        _sharedBuffer?.Dispose();
         _sharedBuffer = null;
         _bufferPointer = IntPtr.Zero;
         _allocatedCapacityBytes = 0;
         _frameCounter = 0;
-        _framesPublished = 0;
     }
 
     public void Dispose()
     {
+        _sharedBuffer?.Dispose();
         _sharedBuffer = null;
         _bufferPointer = IntPtr.Zero;
     }

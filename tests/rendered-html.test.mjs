@@ -343,16 +343,16 @@ test("limita o upload da malha e otimiza a tela para vídeo", async () => {
   // a matemática do orçamento vive em screen-quality.ts e tem teste próprio em
   // screen-quality.test.mjs; aqui só se garante que o componente está ligado nela
   assert.match(room, /from "\.\/screen-quality"/);
-  assert.match(room, /screenEncodingFor\(peerCount, fractionLost, screenProfileRef\.current\)/);
+  assert.match(room, /screenEncodingFor\(peerCount, fractionLost, screenProfileRef\.current, screenTargetFpsRef\.current\)/);
   assert.match(room, /outgoing\.maxBitrate = encoding\.maxBitrate/);
-  assert.match(room, /outgoing\.scaleResolutionDownBy = encoding\.scaleResolutionDownBy/);
+  assert.match(room, /outgoing\.scaleResolutionDownBy = Math\.max\(encoding\.scaleResolutionDownBy, warmupScaleFor\(warmupElapsed\)\)/);
   assert.match(room, /outgoing\.networkPriority = "high"/);
-  assert.match(room, /parameters\.degradationPreference = encoding\.degradationPreference/);
+  assert.match(room, /parameters\.degradationPreference = warmupElapsed < WARMUP_MS \|\| desktopGameCaptureActiveRef\.current/);
   assert.match(room, /maxFramerate = encoding\.maxFramerate/);
   assert.match(quality, /game \? "maintain-framerate" : "maintain-resolution"/);
 
   // tela otimizada para movimento, não para texto; áudio fora do processamento de voz
-  assert.match(room, /contentHint = screenProfileRef\.current === "game" \? "motion" : "detail"/);
+  assert.match(room, /contentHint = desktopGameCaptureActiveRef\.current \|\| screenProfileRef\.current === "game" \? "motion" : "detail"/);
   assert.match(room, /contentHint = "music"/);
 
   // os dois perfis aparecem na interface e a escolha persiste neste navegador
@@ -679,7 +679,7 @@ test("orienta sobre áudio de jogos ao transmitir tela", async () => {
   // perfil Jogo inverte a orientação padrão: tela inteira é mais confiável
   // que guia/janela específica para trazer o áudio de jogos
   assert.match(room, /shareProfile === "game" \? \{ displaySurface: "window" \} : \{\}/);
-  assert.match(room, /shareProfile === "game" && !isConcordDesktop\(\) && <small className="profile-help game-capture-note"><b>Jogo fora do navegador:<\/b>/);
+  assert.match(room, /shareProfile === "game" && <small className="profile-help game-capture-note"><b>Jogo fora do navegador:<\/b>/);
   assert.match(room, /Tela inteira<\/b> é o fallback, mas inclui Discord/);
 
   // o aviso de falta de áudio fica específico quando a captura foi por

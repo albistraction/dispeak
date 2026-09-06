@@ -33,7 +33,7 @@ test("readNewFrames lê exatamente os quadros novos, na ordem certa", () => {
   // 2 quadros estéreo escritos nas posições 0 e 1 do ring
   const { header, data } = makeBuffers(2, [0.1, -0.1, 0.2, -0.2]);
   const result = readNewFrames(header, data, layout, 0);
-  assert.deepEqual(Array.from(result.samples), [0.1, -0.1, 0.2, -0.2]);
+  assert.deepEqual(Array.from(result.samples).map((sample) => Number(sample.toFixed(6))), [0.1, -0.1, 0.2, -0.2]);
   assert.equal(result.nextReadFrame, 2);
 });
 
