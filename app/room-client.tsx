@@ -361,6 +361,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const desktopAudioContextRef = useRef<AudioContext | null>(null);
   const desktopGameCaptureActiveRef = useRef(false);
   const meterFrameRef = useRef<number | null>(null);
+  const meterSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const meterAnalyserRef = useRef<AnalyserNode | null>(null);
+  const meterOwnsAudioContextRef = useRef(false);
   const lastActivitySentRef = useRef(0);
   const resolvedVotesRef = useRef(new Set<string>());
   const screenTuneTimerRef = useRef<number | null>(null);
@@ -1755,7 +1758,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       voiceSuppressorRef.current = nextSuppressor;
       micStreamRef.current = outgoingStream;
       newTrack.enabled = !micMutedRef.current;
-      startMicrophoneMeter(outgoingStream);
+      // A presença visual mede o microfone antes do gate/RNNoise. Assim uma voz
+      // baixa não desaparece da sidebar só porque a supressão fechou o gate.
+      startMicrophoneMeter(capturedStream, nextSuppressor?.context);
       const profileLabel = settings.noiseSuppression === "strong" ? "forte" : settings.noiseSuppression === "balanced" ? "equilibrada" : "leve";
       setNotice(`Microfone pronto com supressão ${profileLabel}.`);
       return true;
@@ -2018,17 +2023,26 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (voiceSuppressorRef.current === handle) voiceSuppressorRef.current = null;
   }
 
-  function startMicrophoneMeter(stream: MediaStream) {
+  function startMicrophoneMeter(stream: MediaStream, sharedContext?: AudioContext) {
     stopMicrophoneMeter();
-    const audioContext = new AudioContext();
+    const audioContext = sharedContext ?? new AudioContext({ sampleRate: 48000 });
     const analyser = audioContext.createAnalyser();
-    analyser.fftSize = 256;
-    audioContext.createMediaStreamSource(stream).connect(analyser);
+    analyser.fftSize = 512;
+    const source = audioContext.createMediaStreamSource(stream);
+    source.connect(analyser);
     audioContextRef.current = audioContext;
-    const samples = new Uint8Array(analyser.frequencyBinCount);
+    meterSourceRef.current = source;
+    meterAnalyserRef.current = analyser;
+    meterOwnsAudioContextRef.current = !sharedContext;
+    if (audioContext.state === "suspended") void audioContext.resume().catch(() => undefined);
+    const samples = new Float32Array(analyser.fftSize);
     const update = () => {
-      analyser.getByteFrequencyData(samples);
-      const level = Math.min(100, Math.round(samples.reduce((sum, value) => sum + value, 0) / samples.length * 1.65));
+      analyser.getFloatTimeDomainData(samples);
+      const rms = Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length);
+      const decibels = rms > 0 ? 20 * Math.log10(rms) : -100;
+      // Converte aproximadamente -58…-18 dBFS para 0…100. O threshold visual
+      // atual (8) passa a detectar fala baixa sem transformar ruído de fundo em voz.
+      const level = Math.min(100, Math.max(0, Math.round((decibels + 58) * 2.5)));
       setMicLevel(level);
       const timestamp = performance.now();
       if (timestamp - lastActivitySentRef.current > 80) {
@@ -2045,7 +2059,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   function stopMicrophoneMeter() {
     if (meterFrameRef.current) cancelAnimationFrame(meterFrameRef.current);
     meterFrameRef.current = null;
-    void audioContextRef.current?.close();
+    meterSourceRef.current?.disconnect();
+    meterAnalyserRef.current?.disconnect();
+    meterSourceRef.current = null;
+    meterAnalyserRef.current = null;
+    if (meterOwnsAudioContextRef.current) void audioContextRef.current?.close();
+    meterOwnsAudioContextRef.current = false;
     audioContextRef.current = null;
   }
 
