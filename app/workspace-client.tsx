@@ -98,6 +98,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [mediaState, setMediaState] = useState({ screen: false, camera: false, movie: false });
   const roomRef = useRef<RoomClientHandle>(null);
+  const directRoomRef = useRef<RoomClientHandle>(null);
   const localVoiceRef = useRef({ level: 0, muted: false, outputMuted: false });
   const activeVoiceChannelRef = useRef("");
   const presenceHeartbeatPendingRef = useRef<Promise<void> | null>(null);
@@ -318,7 +319,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     if (!activeVoiceChannelId) return;
     const websocketHeartbeat = () => {
       if (activeVoiceChannelRef.current !== activeVoiceChannelId) return;
-      roomRef.current?.updatePresence(localVoiceRef.current.level, localVoiceRef.current.muted, localVoiceRef.current.outputMuted);
+      activeRoomRef.current?.updatePresence(localVoiceRef.current.level, localVoiceRef.current.muted, localVoiceRef.current.outputMuted);
     };
       const databaseHeartbeat = () => {
         if (activeVoicePrivate) return;
@@ -355,6 +356,13 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const channel = server?.channels.find((item) => item.id === channelId) ?? server?.channels[0] ?? null;
   const direct = directConversations.find((item) => item.id === directId) ?? null;
   const directChannel: Channel | null = direct ? { id: direct.id, serverId: "direct", name: direct.otherDisplayName, kind: "text", createdBy: user.id, createdAt: direct.createdAt } : null;
+  // Chamada de servidor e ligação privada nunca coexistem (mesmo mecanismo
+  // de activeVoiceChannelId pros dois), mas cada uma vive num RoomClient
+  // fisicamente diferente — servidor e "amigos" ficam montados ao mesmo
+  // tempo (ver community-content mais abaixo) só pra chamada não cair
+  // quando o usuário troca de aba. Os controles do rodapé (mutar, sair da
+  // chamada etc.) sempre agem em quem estiver com a chamada de verdade.
+  const activeRoomRef = activeVoicePrivate ? directRoomRef : roomRef;
   useEffect(() => {
     if (!pendingVoiceJoin || !channel || channel.id !== pendingVoiceJoin.channelId || channel.kind !== "voice") return;
     setPendingVoiceJoin(null);
@@ -547,7 +555,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     setSettingsSaving(true);
     setError("");
     try {
-      if (activeVoiceChannelId && !await roomRef.current?.applyVoiceSettings(settingsDraft, selectedMicrophone || undefined))
+      if (activeVoiceChannelId && !await activeRoomRef.current?.applyVoiceSettings(settingsDraft, selectedMicrophone || undefined))
         throw new Error("Não foi possível aplicar as configurações ao microfone atual.");
       const profileResult = await api<{ user: User }>("/api/profile", { method: "PATCH", body: JSON.stringify(profileDraft) });
       setProfileUser(profileResult.user);
@@ -715,15 +723,15 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     setChannelId("");
     await new Promise((resolve) => window.setTimeout(resolve, 0));
     const preferredMicrophone = await refreshMicrophones().catch(() => selectedMicrophone);
-    if (!await roomRef.current?.prepareMicrophone(preferredMicrophone || undefined)) return false;
+    if (!await directRoomRef.current?.prepareMicrophone(preferredMicrophone || undefined)) return false;
     const startsMicMuted = joinMicMuted || joinOutputMuted;
-    roomRef.current?.setMuted(startsMicMuted);
-    roomRef.current?.setOutputMuted(joinOutputMuted);
+    directRoomRef.current?.setMuted(startsMicMuted);
+    directRoomRef.current?.setOutputMuted(joinOutputMuted);
     setVoiceMuted(startsMicMuted);
     setOutputMuted(joinOutputMuted);
     localVoiceRef.current = { level: 0, muted: startsMicMuted, outputMuted: joinOutputMuted };
     if (await registerVoice(target.id, true)) { playUiSound("voice-enter"); return true; }
-    roomRef.current?.leaveVoice();
+    directRoomRef.current?.leaveVoice();
     return false;
   }
 
@@ -785,7 +793,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   async function leaveVoice() {
     primeUiSounds();
     if (activeVoiceChannelId) playUiSound("voice-leave");
-    roomRef.current?.leaveVoice();
+    activeRoomRef.current?.leaveVoice();
     activeVoiceChannelRef.current = "";
     setActiveVoiceChannelId("");
     setActiveVoicePrivate(false);
@@ -821,14 +829,14 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   async function changeMicrophone(deviceId: string) {
     const previous = selectedMicrophone;
     setSelectedMicrophone(deviceId);
-    if (!await roomRef.current?.changeMicrophone(deviceId)) setSelectedMicrophone(previous);
+    if (!await activeRoomRef.current?.changeMicrophone(deviceId)) setSelectedMicrophone(previous);
     else localStorage.setItem("concord-microphone-device", deviceId);
   }
 
   function toggleVoiceMute() {
     if (outputMuted) return;
     const next = !voiceMuted;
-    roomRef.current?.setMuted(next);
+    activeRoomRef.current?.setMuted(next);
     setVoiceMuted(next);
     updateJoinMicMuted(next);
     localVoiceRef.current = { ...localVoiceRef.current, muted: next, level: next ? 0 : localVoiceRef.current.level };
@@ -838,12 +846,12 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   function toggleOutputMute() {
     const next = !outputMuted;
     if (next) {
-      roomRef.current?.setMuted(true);
+      activeRoomRef.current?.setMuted(true);
       setVoiceMuted(true);
       updateJoinMicMuted(true);
       localVoiceRef.current = { ...localVoiceRef.current, level: 0, muted: true, outputMuted: true };
     } else localVoiceRef.current = { ...localVoiceRef.current, outputMuted: false };
-    roomRef.current?.setOutputMuted(next);
+    activeRoomRef.current?.setOutputMuted(next);
     setOutputMuted(next);
     updateJoinOutputMuted(next);
     playUiSound(next ? "audio-mute" : "audio-unmute");
@@ -997,11 +1005,12 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             </aside>}
             <button type="button" className="voice-dock-status own-profile-trigger" onClick={() => { if (ownProfileOpen) setPresenceMenuOpen(false); setOwnProfileOpen(!ownProfileOpen); }} aria-expanded={ownProfileOpen} title={activeVoiceChannelId ? "Conectado à chamada" : "fora da chamada"}><span className={`presence-avatar ${profileUser.presenceStatus}`}><ProfileAvatar className="dock-avatar" name={profileUser.displayName} url={profileUser.avatarUrl} accent={profileUser.accentColor} /><i /></span><span><b>{profileUser.displayName}</b><small>@{profileUser.username}</small></span></button>
             <label>Microfone<select value={selectedMicrophone} disabled={!activeVoiceChannelId} onChange={(event) => void changeMicrophone(event.target.value)}>{microphones.length ? microphones.map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>) : <option value="">padrão do sistema</option>}</select></label>
-            <div className="voice-dock-controls"><small>Áudio e mídia</small><div className="join-quick-controls"><button type="button" className={micControlMuted ? "active" : ""} disabled={outputControlMuted} aria-pressed={micControlMuted} aria-label={micControlMuted ? "Ativar microfone" : "Mutar microfone"} title={outputControlMuted ? "Ative o áudio antes de ativar o microfone" : (activeVoiceChannelId ? (micControlMuted ? "Ativar microfone" : "Mutar microfone") : (micControlMuted ? "Entrar com microfone mudo" : "Entrar com microfone ligado"))} onClick={toggleMicrophoneControl}><FontAwesomeIcon icon={micControlMuted ? faMicrophoneSlash : faMicrophone} fixedWidth /></button><button type="button" className={outputControlMuted ? "active" : ""} aria-pressed={outputControlMuted} aria-label={outputControlMuted ? "Ativar som" : "Mutar som"} title={activeVoiceChannelId ? (outputControlMuted ? "Ativar som" : "Mutar som e microfone") : (outputControlMuted ? "Entrar com som mudo" : "Entrar com som e microfone mudos")} onClick={toggleOutputControl}><FontAwesomeIcon icon={outputControlMuted ? faVolumeXmark : faVolumeHigh} fixedWidth /></button><span className="voice-control-divider" aria-hidden="true" /><button type="button" className={mediaState.screen ? "media-active" : ""} disabled={!mediaControlsAvailable} aria-pressed={mediaState.screen} aria-label={mediaState.screen ? "Parar transmissão de tela" : "Transmitir tela"} title={mediaControlsAvailable ? (mediaState.screen ? "Parar transmissão de tela" : "Transmitir tela") : "Entre na sala exibida para transmitir"} onClick={() => roomRef.current?.toggleScreenShare()}><FontAwesomeIcon icon={faDisplay} fixedWidth /></button><button type="button" className={mediaState.camera ? "media-active" : ""} disabled={!mediaControlsAvailable} aria-pressed={mediaState.camera} aria-label={mediaState.camera ? "Desligar webcam" : "Ligar webcam"} title={mediaControlsAvailable ? (mediaState.camera ? "Desligar webcam" : "Ligar webcam") : "Entre na sala exibida para usar a webcam"} onClick={() => roomRef.current?.toggleCamera()}><FontAwesomeIcon icon={faVideo} fixedWidth /></button><button type="button" className={mediaState.movie ? "media-active" : ""} disabled={!mediaControlsAvailable} aria-pressed={mediaState.movie} aria-label={mediaState.movie ? "Encerrar sessão de filme" : "Abrir sessão de filme"} title={mediaControlsAvailable ? (mediaState.movie ? "Encerrar sessão sincronizada" : "Sessão sincronizada") : "Entre na sala exibida para abrir um filme"} onClick={() => roomRef.current?.toggleSyncSession()}><FontAwesomeIcon icon={faFilm} fixedWidth /></button>{activeVoiceChannelId && <button type="button" className="disconnect-voice" aria-label={activeVoicePrivate ? "Encerrar ligação privada" : "Desconectar da sala de voz"} title={activeVoicePrivate ? "Encerrar ligação" : "Desconectar"} onClick={() => void (activeVoicePrivate ? endPrivateCall() : leaveVoice())}><FontAwesomeIcon icon={faPhoneSlash} fixedWidth /></button>}</div></div>
+            <div className="voice-dock-controls"><small>Áudio e mídia</small><div className="join-quick-controls"><button type="button" className={micControlMuted ? "active" : ""} disabled={outputControlMuted} aria-pressed={micControlMuted} aria-label={micControlMuted ? "Ativar microfone" : "Mutar microfone"} title={outputControlMuted ? "Ative o áudio antes de ativar o microfone" : (activeVoiceChannelId ? (micControlMuted ? "Ativar microfone" : "Mutar microfone") : (micControlMuted ? "Entrar com microfone mudo" : "Entrar com microfone ligado"))} onClick={toggleMicrophoneControl}><FontAwesomeIcon icon={micControlMuted ? faMicrophoneSlash : faMicrophone} fixedWidth /></button><button type="button" className={outputControlMuted ? "active" : ""} aria-pressed={outputControlMuted} aria-label={outputControlMuted ? "Ativar som" : "Mutar som"} title={activeVoiceChannelId ? (outputControlMuted ? "Ativar som" : "Mutar som e microfone") : (outputControlMuted ? "Entrar com som mudo" : "Entrar com som e microfone mudos")} onClick={toggleOutputControl}><FontAwesomeIcon icon={outputControlMuted ? faVolumeXmark : faVolumeHigh} fixedWidth /></button><span className="voice-control-divider" aria-hidden="true" /><button type="button" className={mediaState.screen ? "media-active" : ""} disabled={!mediaControlsAvailable} aria-pressed={mediaState.screen} aria-label={mediaState.screen ? "Parar transmissão de tela" : "Transmitir tela"} title={mediaControlsAvailable ? (mediaState.screen ? "Parar transmissão de tela" : "Transmitir tela") : "Entre na sala exibida para transmitir"} onClick={() => activeRoomRef.current?.toggleScreenShare()}><FontAwesomeIcon icon={faDisplay} fixedWidth /></button><button type="button" className={mediaState.camera ? "media-active" : ""} disabled={!mediaControlsAvailable} aria-pressed={mediaState.camera} aria-label={mediaState.camera ? "Desligar webcam" : "Ligar webcam"} title={mediaControlsAvailable ? (mediaState.camera ? "Desligar webcam" : "Ligar webcam") : "Entre na sala exibida para usar a webcam"} onClick={() => activeRoomRef.current?.toggleCamera()}><FontAwesomeIcon icon={faVideo} fixedWidth /></button><button type="button" className={mediaState.movie ? "media-active" : ""} disabled={!mediaControlsAvailable} aria-pressed={mediaState.movie} aria-label={mediaState.movie ? "Encerrar sessão de filme" : "Abrir sessão de filme"} title={mediaControlsAvailable ? (mediaState.movie ? "Encerrar sessão sincronizada" : "Sessão sincronizada") : "Entre na sala exibida para abrir um filme"} onClick={() => activeRoomRef.current?.toggleSyncSession()}><FontAwesomeIcon icon={faFilm} fixedWidth /></button>{activeVoiceChannelId && <button type="button" className="disconnect-voice" aria-label={activeVoicePrivate ? "Encerrar ligação privada" : "Desconectar da sala de voz"} title={activeVoicePrivate ? "Encerrar ligação" : "Desconectar"} onClick={() => void (activeVoicePrivate ? endPrivateCall() : leaveVoice())}><FontAwesomeIcon icon={faPhoneSlash} fixedWidth /></button>}</div></div>
           </footer>
         </aside>
         <section className="community-content">
-          {workspaceMode === "friends" && directChannel ? <div className={`private-workspace ${privateCall?.conversationId === directChannel.id ? "has-private-call" : ""}`}>{privateCall?.conversationId === directChannel.id && <section className="private-call-stage" aria-live="polite"><div className="private-call-heading"><span><small>Ligação privada</small><b>{privateCall.status === "ringing" ? (privateCall.callerId === user.id ? `Ligando para ${privateCallOtherName}…` : `${privateCallOtherName} está ligando…`) : `Em ligação com ${privateCallOtherName}`}</b></span><span className={`call-status ${privateCall.status}`}>{privateCall.status === "ringing" ? "CHAMANDO" : "CONECTADA"}</span></div><div className="private-call-participants"><article className="connected"><ProfileAvatar name={profileUser.displayName} url={profileUser.avatarUrl} accent={profileUser.accentColor} /><b>{profileUser.displayName}</b><small>você</small></article><article className={privatePeerConnected ? "connected" : "waiting"}><ProfileAvatar name={privateCallOtherName} url={direct.otherAvatarUrl} accent={direct.accentColor} /><b>{privateCallOtherName}</b><small>{privatePeerConnected ? "na ligação" : privateCall.status === "ringing" ? "aguardando atender" : "conectando…"}</small></article></div><button className="private-hangup" onClick={() => void endPrivateCall()}><FontAwesomeIcon icon={faPhoneSlash} fixedWidth /> Encerrar</button></section>}<RoomClient ref={roomRef} user={profileUser} serverName="Amigos" channel={directChannel} messageScope="direct" directPeerName={direct.otherDisplayName} directPeerId={direct.otherUserId} privateCallActive={privateCall?.conversationId === directChannel.id} onStartPrivateCall={() => void startPrivateCall(direct)} onOpenPeople={() => setPeopleOpen(true)} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} callRoomId={directChannel.id} activeVoiceChannelId={activeVoiceChannelId} voiceSettings={voiceSettings} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void endPrivateCall(); void load(); }} onLocalVoiceActivity={(level, muted) => { localVoiceRef.current = { ...localVoiceRef.current, level, muted }; setVoiceMuted(muted); }} /></div> : workspaceMode === "friends" ? <div className="friends-hub">
+          {directChannel && <div style={{ display: workspaceMode === "friends" ? undefined : "none" }} className={`private-workspace ${privateCall?.conversationId === directChannel.id ? "has-private-call" : ""}`}>{privateCall?.conversationId === directChannel.id && <section className="private-call-stage" aria-live="polite"><div className="private-call-heading"><span><small>Ligação privada</small><b>{privateCall.status === "ringing" ? (privateCall.callerId === user.id ? `Ligando para ${privateCallOtherName}…` : `${privateCallOtherName} está ligando…`) : `Em ligação com ${privateCallOtherName}`}</b></span><span className={`call-status ${privateCall.status}`}>{privateCall.status === "ringing" ? "CHAMANDO" : "CONECTADA"}</span></div><div className="private-call-participants"><article className="connected"><ProfileAvatar name={profileUser.displayName} url={profileUser.avatarUrl} accent={profileUser.accentColor} /><b>{profileUser.displayName}</b><small>você</small></article><article className={privatePeerConnected ? "connected" : "waiting"}><ProfileAvatar name={privateCallOtherName} url={direct.otherAvatarUrl} accent={direct.accentColor} /><b>{privateCallOtherName}</b><small>{privatePeerConnected ? "na ligação" : privateCall.status === "ringing" ? "aguardando atender" : "conectando…"}</small></article></div><button className="private-hangup" onClick={() => void endPrivateCall()}><FontAwesomeIcon icon={faPhoneSlash} fixedWidth /> Encerrar</button></section>}<RoomClient ref={directRoomRef} user={profileUser} serverName="Amigos" channel={directChannel} messageScope="direct" directPeerName={direct.otherDisplayName} directPeerId={direct.otherUserId} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} callRoomId={directChannel.id} activeVoiceChannelId={activeVoicePrivate ? activeVoiceChannelId : ""} voiceSettings={voiceSettings} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void endPrivateCall(); void load(); }} onLocalVoiceActivity={(level, muted) => { localVoiceRef.current = { ...localVoiceRef.current, level, muted }; setVoiceMuted(muted); }} /></div>}
+          {workspaceMode === "friends" && !directChannel && <div className="friends-hub">
             <section className="friends-hub-main">
               <div className="friends-hub-tabs" role="tablist" aria-label="Filtrar amigos">
                 <button type="button" role="tab" aria-selected={friendsTab === "online"} className={friendsTab === "online" ? "active" : ""} onClick={() => setFriendsTab("online")}>Disponível</button>
@@ -1036,7 +1045,10 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               <h2>Ativo agora</h2>
               {activeFriends.length === 0 ? <p className="friends-hub-empty">Nenhum amigo em sala de voz ou ligação agora.</p> : <ul>{activeFriends.map(({ friend, detail }) => <li key={friend.id}><ProfileAvatar name={friend.displayName} url={friend.avatarUrl} accent={friend.accentColor} /><span><b>{friend.displayName}</b><small>{detail}</small></span></li>)}</ul>}
             </aside>
-          </div> : channel && server ? <RoomClient ref={roomRef} user={profileUser} serverName={server.name} channel={channel} callRoomId={channel.id} activeVoiceChannelId={activeVoiceChannelId} voiceSettings={voiceSettings} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void leaveVoice(); void load(); }} onLocalVoiceActivity={(level, muted) => { localVoiceRef.current = { ...localVoiceRef.current, level, muted }; setVoiceMuted(muted); }} /> : <div className="empty-community"><h1>Crie ou entre em um servidor</h1><p>Servidores são privados e aparecem somente para membros.</p></div>}
+          </div>}
+          <div style={{ display: workspaceMode === "servers" ? undefined : "none" }}>
+          {channel && server ? <RoomClient ref={roomRef} user={profileUser} serverName={server.name} channel={channel} callRoomId={channel.id} activeVoiceChannelId={activeVoicePrivate ? "" : activeVoiceChannelId} voiceSettings={voiceSettings} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void leaveVoice(); void load(); }} onLocalVoiceActivity={(level, muted) => { localVoiceRef.current = { ...localVoiceRef.current, level, muted }; setVoiceMuted(muted); }} /> : <div className="empty-community"><h1>Crie ou entre em um servidor</h1><p>Servidores são privados e aparecem somente para membros.</p></div>}
+          </div>
         </section>
       </div>
       {privateCall?.status === "ringing" && privateCall.calleeId === user.id && <div className="retro-modal incoming-call-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => void rejectPrivateCall())}><section><div className="window-title"><span>Ligação recebida</span><button type="button" className="modal-close" onClick={() => void rejectPrivateCall()} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="incoming-call"><i className="incoming-avatar">{privateCall.callerDisplayName.slice(0, 2).toUpperCase()}</i><small>CHAMADA PRIVADA</small><h2>{privateCall.callerDisplayName}</h2><p>está ligando para você…</p><div><button className="reject-call" onClick={() => void rejectPrivateCall()}><FontAwesomeIcon icon={faXmark} /> Recusar</button><button className="accept-call" onClick={() => void acceptPrivateCall()}><FontAwesomeIcon icon={faPhone} /> Atender</button></div></div></section></div>}

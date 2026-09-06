@@ -2,7 +2,7 @@
 
 import { FormEvent, Fragment, Suspense, forwardRef, lazy, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faImage, faMagnifyingGlass, faMicrophone, faPaperclip, faPaperPlane, faPause, faPen, faPhone, faPlay, faReply, faStar, faStop, faUserPlus, faVideo, faVolumeHigh, faVolumeXmark, faWindowMaximize, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faImage, faMagnifyingGlass, faMicrophone, faPaperclip, faPaperPlane, faPause, faPen, faPlay, faReply, faStar, faStop, faVideo, faVolumeHigh, faVolumeXmark, faWindowMaximize, faXmark } from "@fortawesome/free-solid-svg-icons";
 import type { EmojiClickData } from "emoji-picker-react";
 import { API_URL, api } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
@@ -237,9 +237,6 @@ type RoomClientProps = {
   voiceSettings: VoiceSettings;
   directPeerName?: string;
   directPeerId?: string;
-  privateCallActive?: boolean;
-  onStartPrivateCall?: () => void;
-  onOpenPeople?: () => void;
   onOpenProfile?(userId: string, anchor?: { left: number; right: number; top: number; bottom: number }): void;
   onVoicePresenceUpsert(member: VoiceMember): void;
   onVoicePresenceRemove(userId: string): void;
@@ -287,7 +284,7 @@ function safeTurnServers(value: unknown): RTCIceServer[] {
 }
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, serverName, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, privateCallActive = false, onStartPrivateCall, onOpenPeople, onOpenProfile, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable },
+  { user, serverName, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, onOpenProfile, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -3302,8 +3299,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       {messageScope === "direct" ? <header className="direct-chat-toolbar">
         <div className="direct-chat-peer"><i className="online-dot" /><span><b>{directPeerName ?? channel.name}</b><small>Conversa privada</small></span></div>
         <nav className="direct-chat-actions" aria-label={`Ações da conversa com ${directPeerName ?? channel.name}`}>
-          <button type="button" disabled={privateCallActive} onClick={onStartPrivateCall} aria-label={`Ligar para ${directPeerName ?? channel.name}`} title={privateCallActive ? "Ligação em andamento" : "Iniciar ligação de voz"}><FontAwesomeIcon icon={faPhone} /></button>
-          <button type="button" onClick={onOpenPeople} aria-label="Iniciar outra conversa" title="Iniciar outra conversa"><FontAwesomeIcon icon={faUserPlus} /></button>
           <button type="button" onClick={(event) => { if (!directPeerId) { setNotice(`Conversa privada com ${directPeerName ?? channel.name}.`); return; } const box = event.currentTarget.getBoundingClientRect(); onOpenProfile?.(directPeerId, { left: box.left, right: box.right, top: box.top, bottom: box.bottom }); }} aria-label="Ver informações do amigo" title="Informações do amigo"><FontAwesomeIcon icon={faCircleUser} /></button>
         </nav>
         <label className="direct-message-search"><span className="visually-hidden">Buscar nesta conversa</span><input value={messageSearch} onChange={(event) => setMessageSearch(event.target.value)} placeholder={`Buscar ${directPeerName ?? channel.name}`} /><FontAwesomeIcon icon={faMagnifyingGlass} /></label>
