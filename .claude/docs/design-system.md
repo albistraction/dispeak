@@ -141,10 +141,43 @@ lugar nenhum; esta é a lista canônica a partir de agora):
   `.server-switcher-actions` receberam o mesmo tratamento. **Não tocado nesta
   etapa** (fica para a Etapa 4): o restante de `.channel-list`, `.channel-row`,
   `.channel-server-title`, `.voice-tree-*` — a sidebar de canais em si.
-- **Etapa 4 — sidebar/navegação.** Pendente. `.channel-list`,
-  `.channel-server-title`, `.channel-row`, `.channel-heading`,
-  `.voice-tree-item`, `.voice-tree-members`, `.channel-list footer.voice-dock`,
-  `.no-server`, `.online-dot`.
+- **Etapa 4 — sidebar/navegação.** Concluída. Achou exatamente o mesmo padrão
+  da Etapa 3 nas classes que ela deixou de fora — `.channel-list`,
+  `.channel-server-title`, `.channel-row`/`.channel-primary`,
+  `.voice-tree-item`, `.voice-tree-members`, `.online-dot` e o corpo de
+  `.channel-list footer.voice-dock` tinham uma regra "legada" (de antes da
+  `.channel-row`/`.voice-tree-item` existirem como wrapper, começo do arquivo)
+  e uma regra "moderna" centenas de linhas depois, a segunda dependendo
+  silenciosamente de propriedades estruturais da primeira (`display:flex`,
+  `align-items:center`, `background:transparent`, `text-align:left`,
+  `margin-left:auto` no badge "conectado", `display:grid` em
+  `.voice-tree-members>div`, `text-transform:uppercase` no título do servidor
+  e nos cabeçalhos de seção). Consolidado: cada seletor agora tem uma única
+  regra canônica com essas propriedades dobradas para dentro; as regras legadas
+  que sobravam sem nenhuma propriedade viva foram removidas. Achados extras do
+  mesmo padrão, fora da lista original mas na mesma vizinhança: `.voice-tree-item>button`
+  (seletor morto desde que o delete button passou a viver dentro de
+  `.channel-row` — não bate com o DOM atual há tempos; removido de todo lugar
+  onde ainda aparecia hoje, incluindo o teste de regex correspondente) e
+  `.channel-list section>button` (também morto para canais, mas por acidente
+  ainda vencia em especificidade sobre `.add-friend-button`/`.friend-request-alert`
+  e forçava `display:flex` onde o componente pedia `display:grid` — removido).
+  `.voice-dock-controls .join-quick-controls` tinha o mesmo problema em uma
+  geração mais recente do arquivo (redesenho em grade de 4 colunas por cima de
+  uma versão flex antiga, inclusive dois valores de cor ligeiramente diferentes
+  para `.media-active` no tema escuro — drift de duplicação, não intencional);
+  consolidado do mesmo jeito, sem mudar a aparência final (a versão que já
+  vencia por especificidade continua vencendo, só que sozinha agora), e o
+  estado `:disabled` (que só existia na regra morta) foi restaurado na regra
+  viva. `.server-switcher-actions button:hover` também pegava o botão
+  `.danger-link` ("Remover…") sem querer e trocava a cor vermelha por azul no
+  hover — o tema escuro já excluía isso com `:not(.danger-link)`, o claro não;
+  agora os dois tratam igual. `.no-server` (estado vazio "você ainda não tem um
+  servidor") não tinha nenhuma duplicação, mas também nunca foi modernizado:
+  virou um bloco centralizado com os tokens de texto secundário, e o botão
+  "Criar o primeiro" passou a usar `className="account-primary"` (reaproveita
+  o botão primário já existente em vez de criar uma variação nova só pra essa
+  tela).
 - **Etapa 5 — chat/composer.** Pendente. `.chat-terminal`/`.primary-chat`,
   `.chat-log`, `.chat-composer`, `.retro-chat-form`, `.chat-toolbar`,
   `.chat-media`, seletor de emoji/figurinha/GIF.
