@@ -67,7 +67,7 @@ public partial class MainWindow : Window
             if (snapshot.State == CaptureLifecycleState.Capturing) _audioBridge.EnsureReady();
         };
         _coordinator.SamplesCaptured += (_, samples) => _audioBridge.PublishSamples(samples.Span);
-        _coordinator.FrameCaptured += (_, frame) => _videoBridge.PublishFrame(frame.Width, frame.Height, frame.Bgra.Span);
+        _coordinator.FrameCaptured += (_, frame) => _videoBridge.PublishFrame(frame.Width, frame.Height, frame.Bgra.Span, frame.TimestampMicros);
 
         var httpClient = new HttpClient { BaseAddress = new Uri(DesktopEnvironment.ApiBaseUrl) };
         _nativeUpdater = DesktopEnvironment.DesktopReleasesRepoUrl is { Length: > 0 } repoUrl

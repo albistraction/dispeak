@@ -24,10 +24,18 @@ export function parseVideoLayout(additionalData: unknown): DesktopVideoFrameLayo
   return parsed as DesktopVideoFrameLayout;
 }
 
-export interface LatestFrameHeader { frameCounter: number; width: number; height: number }
+export interface LatestFrameHeader { frameCounter: number; width: number; height: number; timestampMicros: bigint }
 
 export function readFrameHeader(header: DataView): LatestFrameHeader {
-  return { frameCounter: header.getUint32(0, true) >>> 0, width: header.getInt32(4, true), height: header.getInt32(8, true) };
+  return {
+    frameCounter: header.getUint32(0, true) >>> 0,
+    width: header.getInt32(4, true),
+    height: header.getInt32(8, true),
+    // Instante real de captura do quadro (ver NativeVideoBridge.PublishFrame),
+    // não o instante em que este tick de polling rodou — usado como timestamp
+    // do VideoFrame abaixo.
+    timestampMicros: header.getBigInt64(16, true),
+  };
 }
 
 /** DIAGNÓSTICO TEMPORÁRIO — mesmo painel acumulado que os avisos nativos usam
@@ -92,7 +100,7 @@ export async function createDesktopGameVideoTrack(): Promise<MediaStreamTrack> {
     try {
       if (!layout || !raw) { if (intervalTicks <= 5 || intervalTicks % 90 === 0) logVideoDiagnostic(`tick #${intervalTicks} sem layout/raw ainda (layout=${!!layout} raw=${!!raw})`); return; }
       const header = new DataView(raw, 0, layout.headerBytes);
-      const { frameCounter, width, height } = readFrameHeader(header);
+      const { frameCounter, width, height, timestampMicros } = readFrameHeader(header);
       if (frameCounter === lastFrameCounter || width <= 0 || height <= 0) {
         if (intervalTicks <= 5) logVideoDiagnostic(`tick #${intervalTicks} sem quadro novo: frameCounter=${frameCounter} last=${lastFrameCounter} ${width}x${height}`);
         return;
@@ -111,8 +119,15 @@ export async function createDesktopGameVideoTrack(): Promise<MediaStreamTrack> {
       // é "keep"), isso é lido como transparência total — o quadro renderiza
       // 100% preto tanto no preview local quanto pra quem assiste, mesmo com
       // RGB correto por baixo.
+      // timestamp usa o instante REAL de captura (lido do header), não
+      // performance.now() no momento deste tick — o polling roda num timer
+      // fixo de 8ms, mas quadros novos só chegam quando a tela realmente
+      // muda, em intervalos irregulares; carimbar com o horário do polling
+      // dava espaçamento artificial e errático entre quadros, o que o
+      // pacer/jitter buffer do WebRTC de quem assiste lia como "trava e
+      // depois pula" — exatamente o sintoma relatado.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any -- idem MediaStreamTrackGenerator
-      const frame = new (window as any).VideoFrame(bgra, { format: "BGRA", codedWidth: width, codedHeight: height, timestamp: performance.now() * 1000, alpha: "discard" });
+      const frame = new (window as any).VideoFrame(bgra, { format: "BGRA", codedWidth: width, codedHeight: height, timestamp: Number(timestampMicros), alpha: "discard" });
       writeInFlight = true;
       try {
         await writer.write(frame);
@@ -122,7 +137,14 @@ export async function createDesktopGameVideoTrack(): Promise<MediaStreamTrack> {
       writeInFlight = false;
       logVideoDiagnostic(`tick #${intervalTicks} EXCEÇÃO: ${err instanceof Error ? `${err.name} ${err.message}` : String(err)}`);
     }
-  }, 8); // 8ms (~125Hz de checagem) pra não ser o próprio poll a travar 60fps (16,6ms/quadro) num teto de 30
+    // 16ms (~62,5Hz de checagem) — 8ms (125Hz) rodava o dobro de rápido do
+    // que qualquer conteúdo real pode mudar (nenhum monitor atualiza acima de
+    // ~60fps/16,6ms, e a Desktop Duplication só entrega quadro novo quando a
+    // tela realmente muda), sem ganhar nenhum quadro a mais capturado — só
+    // custava CPU do processo do WebView2 rodando esse timer o tempo inteiro
+    // da transmissão. 16ms ainda cobre até 60fps de captura sem ser o próprio
+    // polling a virar o teto.
+  }, 16);
 
   const track = generator as MediaStreamTrack;
   const originalStop = track.stop.bind(track);
