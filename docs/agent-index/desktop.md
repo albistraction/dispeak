@@ -72,9 +72,8 @@ lock); vídeo usa "quadro mais recente vence" porque atraso é aceitável ali e
 não em áudio. Do lado JS, o áudio alimenta um `AudioWorklet` →
 `MediaStreamAudioDestinationNode` → `MediaStreamTrack`; o vídeo alimenta um
 `MediaStreamTrackGenerator` (Breakout Box) com `VideoFrame`s construídos a
-partir dos bytes BGRA. As duas faixas resultantes entram na malha WebRTC
-exatamente como uma faixa de `getDisplayMedia` entraria — `RoomClient` não
-sabe nem precisa saber a origem da faixa.
+partir dos bytes BGRA. As duas faixas resultantes entram no transporte de
+tela do `RoomClient`: SFU quando configurado, mesh P2P como fallback.
 
 O caminho de vídeo limita os quadros pelo relógio QPC entregue pelo DXGI,
 recorta a janela e reduz para o tamanho solicitado no video processor D3D11
@@ -133,11 +132,11 @@ outro processo arbitrário, nem a uma origem diferente da confiável.
   recortada e reduzida na GPU para o limite pedido (normalmente 1080p) antes
   da leitura para CPU. O WebRTC ainda aplica seu orçamento de bitrate e pode
   reduzir resolução em rede congestionada.
-- Ainda há uma fronteira cara BGRA GPU→CPU→shared buffer→`VideoFrame`. Para
-  eliminar essa última cópia e garantir encoder de hardware seria necessário
-  um sender WebRTC nativo alimentado diretamente por textura D3D11. Além
-  disso, a topologia atual é mesh P2P: cada espectador adiciona encode/upload;
-  escala semelhante a Discord/Teams para grupos exige SFU.
+- Ainda há uma fronteira cara BGRA GPU→CPU→shared buffer→`VideoFrame`. O SFU
+  agora elimina encode/upload por espectador, mas não essa cópia local. Para
+  eliminá-la e garantir encoder de hardware seria necessário embutir um
+  sender libwebrtc nativo alimentado diretamente por textura D3D11; WebView2
+  não expõe essa ponte para o encoder do Chromium.
 - Casca de UI é WPF, não WinUI3 — trocada depois de bugs reais do
   WindowsAppSDK (build fora do Visual Studio completo, dependência frágil do
   Windows App Runtime instalado na máquina do usuário). WPF builda com

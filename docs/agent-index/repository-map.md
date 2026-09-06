@@ -20,6 +20,7 @@ finneCall/
 │   ├── page.tsx                       # portão de conta: login/cadastro/aprovação + AdminPanel
 │   ├── workspace-client.tsx           # casca da comunidade: servidores, amigos, DMs, notificações, presença
 │   ├── room-client.tsx                # núcleo: WS de sinalização, mesh WebRTC, chat completo, sync de player
+│   ├── cloudflare-sfu.ts               # publicação/assinatura WebRTC via Cloudflare Realtime SFU
 │   ├── api-client.ts                  # api<T>() — único ponto de fetch para o backend
 │   ├── voice-settings.ts              # perfis de supressão de ruído do microfone
 │   ├── screen-capture.ts              # políticas de áudio da captura de tela
@@ -43,6 +44,8 @@ finneCall/
 │   ├── VoiceSignaling.cs              # tickets + WebSocket de sinalização WebRTC + presença "quente"
 │   ├── ChatTypingRegistry.cs          # indicador de digitação (em memória, TTL de 4s)
 │   ├── CloudflareTurnService.cs       # credenciais TURN efêmeras
+│   ├── CloudflareSfuService.cs        # proxy autenticado da negociação SFU
+│   ├── SfuSessionRegistry.cs          # autorização de sessões/tracks SFU por sala
 │   ├── CloudflareR2Service.cs         # upload de mídia (S3-compatível), valida bytes reais
 │   ├── MediaProxyService.cs           # proxy de download de mídia com defesa SSRF
 │   ├── GiphyGifService.cs             # busca de GIFs (Giphy)
