@@ -644,13 +644,19 @@ app.MapPost("/api/invites/{token}/accept", async (string token, AppDatabase db, 
     return serverId is null ? Results.NotFound(new { message = "Convite inválido ou expirado." }) : Results.Ok(new { serverId });
 });
 
-app.MapGet("/api/invites/{token}/preview", async (string token, AppDatabase db, HttpContext context, CancellationToken ct) =>
+app.MapGet("/api/invites/{token}/preview", async (string token, Guid? channel, AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
     if (token.Length is < 20 or > 200) return Results.BadRequest(new { message = "Convite inválido." });
-    var preview = await db.PreviewServerInviteAsync(token, ct);
-    return preview is null ? Results.NotFound(new { message = "Convite inválido ou expirado." }) : Results.Ok(new { server = preview });
+    var preview = await db.PreviewServerInviteAsync(token, channel, ct);
+    if (preview is null) return Results.NotFound(new { message = "Convite inválido ou expirado." });
+    if (preview.Channel is { } voiceChannel)
+    {
+        var members = signaling.ListPresence().Where(member => member.ChannelId == voiceChannel.Id).Select(member => member.DisplayName).ToArray();
+        preview = preview with { Channel = voiceChannel with { VoiceMembers = members } };
+    }
+    return Results.Ok(new { server = preview });
 });
 
 app.MapPost("/api/servers/{serverId:guid}/channels", async (Guid serverId, CreateChannelRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
