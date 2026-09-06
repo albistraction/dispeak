@@ -199,6 +199,7 @@ type VoiceSuppressorHandle = {
   presenceBoost: BiquadFilterNode;
   deEss: BiquadFilterNode;
   limiter: WaveShaperNode;
+  inputGain: GainNode;
   suppressor?: AudioWorkletNode & { destroy(): void };
   gate?: GainNode;
   gateAnalyser?: AnalyserNode;
@@ -242,6 +243,7 @@ type RoomClientProps = {
   directPeerId?: string;
   masterVolume?: number;
   memberVolumes?: Record<string, number>;
+  micGain?: number;
   onOpenProfile?(userId: string, anchor?: { left: number; right: number; top: number; bottom: number }): void;
   onVoicePresenceUpsert(member: VoiceMember): void;
   onVoicePresenceRemove(userId: string): void;
@@ -289,7 +291,7 @@ function safeTurnServers(value: unknown): RTCIceServer[] {
 }
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, serverName, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, onOpenProfile, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable },
+  { user, serverName, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -319,6 +321,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const lastTypingTouchRef = useRef(0);
   const micStreamRef = useRef<MediaStream | null>(null);
   const voiceSuppressorRef = useRef<VoiceSuppressorHandle | null>(null);
+  const micGainRef = useRef(1);
   const signalSocketRef = useRef<WebSocket | null>(null);
   const rtcConfigRef = useRef<RTCConfiguration>(baseRtcConfig);
   const voiceMeshPeersRef = useRef(new Map<string, RTCPeerConnection>());
@@ -1170,6 +1173,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     // eslint-disable-next-line react-hooks/exhaustive-deps -- effectiveVolume é recriada por render, não é uma dependência estável
   }, [masterVolume, memberVolumes]);
 
+  useEffect(() => {
+    micGainRef.current = micGain;
+    if (voiceSuppressorRef.current) voiceSuppressorRef.current.inputGain.gain.value = micGain;
+  }, [micGain]);
+
   function attachRemoteTrack(targetSessionId: string, event: RTCTrackEvent) {
     const announcedStream = event.streams[0];
     const streamKey = `${targetSessionId}:${announcedStream?.id ?? event.track.id}`;
@@ -1721,6 +1729,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   async function createVoiceSuppressor(rawStream: MediaStream, settings: VoiceSettings): Promise<VoiceSuppressorHandle> {
     const context = new AudioContext({ sampleRate: 48000 });
     let source: MediaStreamAudioSourceNode | null = null;
+    let inputGain: GainNode | null = null;
     let highPass: BiquadFilterNode | null = null;
     let proximityCut: BiquadFilterNode | null = null;
     let clickCut: BiquadFilterNode | null = null;
@@ -1736,6 +1745,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     try {
       await context.resume();
       source = context.createMediaStreamSource(rawStream);
+
+      // Ganho de entrada controlado pelo usuário (sensibilidade do microfone) —
+      // aplicado antes de qualquer processamento, pra o resto da cadeia (gate,
+      // compressor, limitador) reagir ao nível já ajustado, igual um fader de
+      // pré-amp de verdade.
+      inputGain = context.createGain();
+      inputGain.gain.value = micGainRef.current;
+      inputGain.channelCount = 1;
+      inputGain.channelCountMode = "explicit";
 
       // Corte de rumble e do "boom" de proximidade (voz grave demais, colada no
       // microfone — a sensação de "falando na nuca"), suave o bastante para não
@@ -1820,7 +1838,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       limiter.channelCountMode = "explicit";
 
       let chainEnd: AudioNode = highPass;
-      source.connect(highPass);
+      source.connect(inputGain);
+      inputGain.connect(highPass);
       if (usesRnnoise(settings.noiseSuppression)) {
         const [{ loadRnnoise, RnnoiseWorkletNode }, workletModule, wasmModule, simdModule] = await Promise.all([
           import("@sapphi-red/web-noise-suppressor"),
@@ -1876,7 +1895,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
       if (!destination.stream.getAudioTracks()[0]) throw new Error("O processamento de voz não criou saída de áudio.");
       return {
-        rawStream, outputStream: destination.stream, context, source, highPass, proximityCut, clickCut, presenceBoost, deEss, limiter, compressor, destination,
+        rawStream, outputStream: destination.stream, context, source, inputGain, highPass, proximityCut, clickCut, presenceBoost, deEss, limiter, compressor, destination,
         ...(suppressor ? { suppressor } : {}),
         ...(gate ? { gate } : {}),
         ...(gateAnalyser ? { gateAnalyser } : {}),
@@ -1885,6 +1904,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     } catch (error) {
       if (gateTimer !== undefined) window.clearInterval(gateTimer);
       source?.disconnect();
+      inputGain?.disconnect();
       highPass?.disconnect();
       proximityCut?.disconnect();
       clickCut?.disconnect();
@@ -1910,6 +1930,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (!handle) return;
     if (handle.gateTimer !== undefined) window.clearInterval(handle.gateTimer);
     handle.source.disconnect();
+    handle.inputGain.disconnect();
     handle.highPass.disconnect();
     handle.proximityCut.disconnect();
     handle.clickCut.disconnect();
