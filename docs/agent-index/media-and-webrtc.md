@@ -180,6 +180,11 @@ testada em `tests/playback-sync.test.mjs`:
 
 ## Controles locais vs. controles sincronizados
 
+O indicador de rede do dock chama `[SYMBOL:getConnectionStats]` no
+`RoomClientHandle`. A leitura usa `RTCPeerConnection.getStats()` localmente e
+resume a cada 2 segundos latência, jitter, perda cumulativa, protocolo e tipo
+da rota ICE (direta ou relay/TURN), sem enviar telemetria ao backend.
+
 | Controle | Local (por participante) | Sincronizado |
 |---|---|---|
 | volume de reprodução, PiP | ✅ local | — |
