@@ -100,18 +100,69 @@ grupo de opções novo — não volte para borda fina + fundo plano.
 redesign integral do app (login, sidebar, chat, voz, transmissões, catálogo,
 modais, formulários, tema claro/escuro, responsividade), preservando paleta
 verde-mineral/bege/grafite e a identidade retrô-evoluída, sem copiar
-Discord/Teams/Slack. Etapa 1 (inventário) e Etapa 2 (tokens) concluídas — ver
-histórico de commits recentes para a lista completa de 13 etapas e o que falta.
-Etapa 2 acrescentou ao `:root` de ~linha 131 os nomes de token pedidos no
-briefing (`--surface-*`, `--text-primary/secondary/muted`, `--accent-primary/hover`,
-`--success`, `--focus-ring`, `--shadow-medium`, `--radius-small/medium`,
-`--control-height(-small)`, `--sidebar-width`, `--topbar-height`) **todos como
-alias de tokens já existentes** (ex.: `--surface-base: var(--paper)`) — só
-`--surface-hover`, `--text-muted`, `--success` e `--focus-ring` são valores
-novos de verdade, e mesmo esses vieram de cores já em uso na UI, não
-inventadas. Prefira esses nomes em CSS novo a partir de agora; os nomes antigos
-(`--paper`, `--mineral`, `--muted`...) continuam válidos e não serão removidos
-— são a mesma coisa, dois vocabulários sobre o mesmo valor.
+Discord/Teams/Slack. Lista real de etapas (substitui a referência antiga a
+"13 etapas no histórico de commits" — essa lista nunca existiu por escrito em
+lugar nenhum; esta é a lista canônica a partir de agora):
+
+- **Etapa 1 — inventário.** Concluída.
+- **Etapa 2 — tokens.** Concluída. Acrescentou ao `:root` de ~linha 131 os
+  nomes de token pedidos no briefing (`--surface-*`,
+  `--text-primary/secondary/muted`, `--accent-primary/hover`, `--success`,
+  `--focus-ring`, `--shadow-medium`, `--radius-small/medium`,
+  `--control-height(-small)`, `--sidebar-width`, `--topbar-height`) **todos
+  como alias de tokens já existentes** (ex.: `--surface-base: var(--paper)`) —
+  só `--surface-hover`, `--text-muted`, `--success` e `--focus-ring` são
+  valores novos de verdade, e mesmo esses vieram de cores já em uso na UI, não
+  inventadas. Prefira esses nomes em CSS novo a partir de agora; os nomes
+  antigos (`--paper`, `--mineral`, `--muted`...) continuam válidos e não serão
+  removidos — são a mesma coisa, dois vocabulários sobre o mesmo valor.
+- **Etapa 3 — login/aprovação de conta e casca global.** Concluída. O app já
+  tinha passado por Passadas 1-3 (ver acima), mas cada uma delas *acrescentou*
+  uma segunda declaração para o mesmo seletor em vez de editar a regra
+  original — resultado: `.account-page`, `.account-card`, `.account-card>header`,
+  `.account-body`, `.account-form`, `.account-switch`, `.form-error`,
+  `.admin-panel`, `.approval-row`, `.community-account` e `.window-title`
+  dependiam de duas regras não-adjacentes (uma "base" perto do topo do
+  arquivo, outra "moderna" centenas de linhas depois) para funcionar —
+  exatamente o padrão que a Governança visual permanente pede para não
+  repetir. Esta etapa consolidou cada uma dessas classes em uma única regra
+  canônica, dobrando para dentro dela as propriedades estruturais que antes só
+  funcionavam por dependerem silenciosamente do bloco legado
+  (`display:flex`/`display:grid`, `width:100%`, cor de texto base). Também:
+  removida a classe morta `.account-bar` (zero uso em JSX, confirmado por
+  grep); `.admin-panel`/`.approval-row` trocaram cor amarela fixa por
+  `color-mix(in srgb, var(--warning) …)` e ganharam transição de hover no
+  botão "Aprovar conta", com tema escuro próprio em vez de herdar a lista
+  genérica de botões neutros; `.form-error` virou uma única regra (antes duas
+  cópias quase idênticas, cada uma com `!important` no tema escuro) usada
+  tanto em `.account-page` quanto em `.community-shell`; removido o
+  `!important` de `.theme-icon-toggle`/`.icon-only-action` (não fazia falta —
+  a regra já vencia por ordem no arquivo); `.server-switcher` e
+  `.server-switcher-actions` receberam o mesmo tratamento. **Não tocado nesta
+  etapa** (fica para a Etapa 4): o restante de `.channel-list`, `.channel-row`,
+  `.channel-server-title`, `.voice-tree-*` — a sidebar de canais em si.
+- **Etapa 4 — sidebar/navegação.** Pendente. `.channel-list`,
+  `.channel-server-title`, `.channel-row`, `.channel-heading`,
+  `.voice-tree-item`, `.voice-tree-members`, `.channel-list footer.voice-dock`,
+  `.no-server`, `.online-dot`.
+- **Etapa 5 — chat/composer.** Pendente. `.chat-terminal`/`.primary-chat`,
+  `.chat-log`, `.chat-composer`, `.retro-chat-form`, `.chat-toolbar`,
+  `.chat-media`, seletor de emoji/figurinha/GIF.
+- **Etapa 6 — voz.** Pendente. `.voice-status-bar`, `.voice-dock-*`,
+  `.voice-quick-menu`, `.mic-meter`, `.connection-state`, popovers de
+  perfil/presença ancorados ao dock de voz.
+- **Etapa 7 — transmissão e catálogo (Watch Together).** Pendente.
+  `.broadcast-panel`, `.retro-player`, `.share-source`/`.share-options`,
+  `.sync-player-dialog` e a visão de detalhe do catálogo.
+- **Etapa 8 — unificação de modais, popovers e toasts.** Pendente. Auditoria
+  cruzada de todo `.retro-modal`/`.classic-dialog`/popover do app para
+  confirmar a mesma elevação, backdrop, animação e comportamento de
+  fechamento (botão, clique fora, Esc) em 100% dos casos — não só nos já
+  tocados pelas passadas/etapas anteriores.
+- **Etapa 9 — responsividade e tema final.** Pendente. Segunda revisão de
+  1050/900/720/600px e paridade claro/escuro tela a tela, feita depois que
+  todas as áreas acima estiverem modernizadas — revisão fim a fim, não
+  incremental.
 
 **O que ainda não foi feito** (fora do escopo de uma passada de CSS): avatar
 por mensagem no chat (hoje só mostra nome + horário; adicionar avatar exige
@@ -166,7 +217,7 @@ para nenhuma delas.
 | `.retro-header` / `.chat-toolbar` | Barra superior escura de 66 px com `.retro-brand` e `.protocol-line` |
 | `.retro-grid` | Grid principal `1fr / 335px` (conteúdo + chat) |
 | `.community-shell` / `.community-layout` | Casca da comunidade, grid `230px / 1fr` |
-| `.community-account` | Faixa de conta de 31 px no topo |
+| `.community-account` | Faixa de conta de 58 px no topo |
 | `.window-title` | **Barra de título de janela** — o motivo visual mais reutilizado |
 
 ### Navegação
