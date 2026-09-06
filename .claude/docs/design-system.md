@@ -230,9 +230,52 @@ lugar nenhum; esta é a lista canônica a partir de agora):
   linhas depois perto de `.voice-dock-status`) — consolidadas com o valor que
   já vencia. Não tocado: `.chat-media`, `.sticker-picker-pane`/`.gif-picker-pane`
   (single-source, sem duplicação) e a paleta de cores em si.
-- **Etapa 6 — voz.** Pendente. `.voice-status-bar`, `.voice-dock-*`,
-  `.voice-quick-menu`, `.mic-meter`, `.connection-state`, popovers de
-  perfil/presença ancorados ao dock de voz.
+- **Etapa 6 — voz.** Concluída. O mesmo padrão base+moderna das etapas
+  anteriores apareceu aqui em escala maior, porque o dock de voz já tinha
+  passado por várias rodadas de "Ajustes na dock" que empilharam correções em
+  vez de editar a regra existente: `.voice-tree-members`/`.voice-tree-members>div`
+  tinham **quatro gerações** da mesma regra (uma perto do `:root` de tokens,
+  outra junto do anel de fala, outra na passada de raios `--r-*`, outra na
+  passada de espaçamento) só ajustando os mesmos números (`min-height`,
+  `padding`, `gap`, `grid-template-columns`, `border-radius`) de leve a cada
+  vez; `.channel-list footer.voice-dock` e `.voice-dock-status` tinham o mesmo
+  problema, também em quatro gerações cada. Consolidado: cada seletor agora
+  tem uma única regra canônica com o valor final que já estava vencendo por
+  ordem no arquivo; as gerações intermediárias, sem nada vivo, foram
+  removidas. **Achado mais sério**: ao remover a regra "legada" de
+  `.channel-list footer.voice-dock` (de antes de existir uma segunda geração
+  para o mesmo seletor), `display:grid`/`grid-template-columns:1fr` e
+  `align-content:center` — que nenhuma das gerações "modernas" jamais
+  redeclarou, todas dependiam silenciosamente da legada — quase saíram do
+  arquivo junto; entrariam se essa consolidação não os tivesse dobrado de
+  volta para dentro da regra canônica (mesmo problema para `display:grid` e
+  `align-items:center` de `.voice-dock-status`). Um bug de especificidade
+  ativo, do mesmo tipo do `.retro-chat-form>div` da Etapa 5: a regra genérica
+  `.voice-dock label` (de antes de o menu rápido de áudio existir, quando o
+  dock ainda tinha um `<select>` de microfone cru com `<label>`) continuava
+  valendo por especificidade sobre `.voice-quick-row`/`.voice-quick-device` —
+  o rótulo "Dispositivo de entrada" do menu de microfone herdava
+  `text-transform:uppercase` e uma cor cinza mais apagada sem nenhum motivo
+  visível no JSX. `.voice-noise-panel>label` já tinha um reset defensivo
+  (`text-transform:none`) para esse mesmo vazamento — evidência de que o
+  problema já era conhecido informalmente, só não corrigido na origem.
+  Removida a regra `.voice-dock label` (zero uso legítimo restante,
+  confirmado por grep). `.own-profile-popover`/`.own-profile-banner`/
+  `.own-profile-identity` (o cartão de perfil que abre no rodapé do dock)
+  tinham **três gerações completas**, a última com o comentário "Layered
+  self-profile card" — consolidadas em uma só, preservando também as
+  propriedades de tema escuro (`color`) que só existiam na primeira geração e
+  teriam sumido junto se removidas sem cuidado. Encontrado e removido código
+  morto sem nenhum consumidor em JSX, confirmado por grep: `.peer-list`/
+  `.peer-mic-meter`/`.voice-members-title`/`.no-voice-members` (lista de
+  membros de voz pré-`.voice-tree-members`), `.voice-presence-ring` (anel de
+  presença anterior ao `.voice-member-avatar` com pulso de fala atual, em
+  duas gerações + tema escuro + `forced-colors`), `.mic-meter` (medidor
+  antigo, hoje é `.voice-mic-test-meter`), `.presence-selector`/
+  `.edit-own-profile` (seletor de status anterior ao `.presence-menu` atual)
+  e `.voice-quick-profile` (linha de status on/off que não chegou a ser
+  usada em nenhum JSX). Catálogo "Voz" deste arquivo atualizado para
+  refletir as classes realmente em uso hoje.
 - **Etapa 7 — transmissão e catálogo (Watch Together).** Pendente.
   `.broadcast-panel`, `.retro-player`, `.share-source`/`.share-options`,
   `.sync-player-dialog` e a visão de detalhe do catálogo.
@@ -318,8 +361,13 @@ Mensagem própria = `<article className="mine">`, alheia = `"theirs"`.
 
 ### Voz
 `.voice-tree-members`, `.voice-member-avatar` (anel de fala pulsante via
-`@keyframes voice-talking-pulse` quando `.talking`), `.mic-meter`,
-`.voice-members-title`, `.connection-state` (+ `.waiting|.connecting|.connected|.failed`).
+`@keyframes voice-talking-pulse` quando `.talking`), `.deafened-indicator`,
+`.voice-dock` / `.voice-status-bar` / `.voice-dock-controls` (+
+`.join-quick-controls`) / `.voice-dock-identity` / `.voice-dock-shortcuts`,
+`.voice-quick-menu` (+ `.voice-quick-row`, `.voice-noise-panel`,
+`.voice-mic-test` com `.voice-mic-test-meter` como medidor de microfone),
+`.connection-stats-popover` com `.connection-quality`
+(+ `.waiting|.connecting|.connected|.failed|.offline`).
 
 ### Conta
 `.account-page`, `.account-card`, `.account-body`, `.account-form`,
