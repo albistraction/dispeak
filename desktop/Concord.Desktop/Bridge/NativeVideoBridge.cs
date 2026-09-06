@@ -7,14 +7,16 @@ namespace Concord.Desktop.Bridge;
 /// Mesmo mecanismo de <see cref="NativeAudioBridge"/> (CoreWebView2SharedBuffer,
 /// sem base64/JSON grande), mas de "quadro mais recente vence" em vez de ring
 /// buffer: vídeo tolera perder um quadro atrasado, áudio não. Header: [0..4)
-/// frameCounter, [4..8) width, [8..12) height, [12..16) reservado. O JS lê o
-/// contador, e se mudou desde a última leitura, copia os bytes BGRA e monta um
+/// frameCounter, [4..8) width, [8..12) height, [12..16) reservado, [16..24)
+/// timestampMicros (o instante real de captura do quadro, não de quando o JS
+/// checou o buffer — ver comentário em PublishFrame). O JS lê o contador, e se
+/// mudou desde a última leitura, copia os bytes BGRA e monta um
 /// <c>VideoFrame</c> para um <c>MediaStreamTrackGenerator</c> — ver
 /// <c>app/desktop-capture-video.ts</c>.
 /// </summary>
 public sealed class NativeVideoBridge : IDisposable
 {
-    private const int HeaderBytes = 16;
+    private const int HeaderBytes = 24;
     private CoreWebView2SharedBuffer? _sharedBuffer;
     private IntPtr _bufferPointer;
     private int _allocatedCapacityBytes;
@@ -24,7 +26,20 @@ public sealed class NativeVideoBridge : IDisposable
 
     public NativeVideoBridge(CoreWebView2 core) => _core = core;
 
-    public unsafe void PublishFrame(int width, int height, ReadOnlySpan<byte> bgra)
+    /// <param name="timestampMicros">Instante real de captura do quadro (de
+    /// <see cref="VideoFrameCaptured.TimestampMicros"/>, derivado do timestamp
+    /// de apresentação do DXGI/WGC) — NÃO o instante em que o JS leu o buffer.
+    /// O JS faz polling num timer fixo (8ms) mas quadros novos só chegam
+    /// quando a tela realmente muda, em intervalos irregulares; usar
+    /// <c>performance.now()</c> no momento da leitura como timestamp do
+    /// <c>VideoFrame</c> gerava espaçamento artificial e errático entre
+    /// quadros (o polling é regular, a chegada de quadros novos não é),
+    /// confundindo o pacer/jitter buffer do WebRTC do lado de quem assiste —
+    /// via de fora, isso aparece como "trava e depois pula", exatamente o
+    /// sintoma relatado. Gravar o timestamp real de captura aqui deixa o
+    /// espaçamento entre quadros no <c>VideoFrame</c> refletir a cadência
+    /// real da captura, não a do polling.</param>
+    public unsafe void PublishFrame(int width, int height, ReadOnlySpan<byte> bgra, long timestampMicros)
     {
         _framesPublished++;
         try
@@ -48,6 +63,7 @@ public sealed class NativeVideoBridge : IDisposable
 
             *(int*)(_bufferPointer + 4) = width;
             *(int*)(_bufferPointer + 8) = height;
+            *(long*)(_bufferPointer + 16) = timestampMicros;
             _frameCounter++;
             Volatile.Write(ref _frameCounter, _frameCounter);
             *(int*)_bufferPointer = unchecked((int)_frameCounter);
