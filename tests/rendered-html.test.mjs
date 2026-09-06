@@ -519,9 +519,10 @@ test("mantém as fontes independentes, elimina transmissões fantasmas e organiz
   assert.match(room, /chatMediaTab === "emoji"/);
   assert.match(room, /Buscar figurinha/);
   assert.match(room, /\+ Criar figurinha/);
-  assert.match(css, /\.retro-chat-form>\.chat-tools \{ width:auto; max-width:470px/);
+  assert.match(css, /\.chat-composer>\.media-picker \{[\s\S]*?position: absolute;/);
   assert.match(css, /\.media-picker-tabs \{/);
-  assert.match(css, /\.sticker-picker-grid \{ flex:1; grid-template-columns:repeat\(5/);
+  assert.match(css, /\.sticker-picker-grid \{ min-height:0; flex:1; overflow-y:auto; display:grid!important; \}/);
+  assert.match(css, /\.media-picker \.sticker-picker-grid \{[\s\S]*?grid-template-columns: repeat\(auto-fill,minmax\(72px,1fr\)\) !important;/);
 });
 
 test("oferece múltiplas telas, webcam, conversas privadas e mídia no chat", async () => {
