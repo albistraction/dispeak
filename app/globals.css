@@ -2913,15 +2913,15 @@ button:active:not(:disabled) { transform: translateY(1px); }
   min-height:0!important;
   border:0!important;
   border-radius:0!important;
-  background:#f2eee5!important;
+  background:#242520!important;
   box-shadow:none!important;
-  --epr-bg-color:#f2eee5;
-  --epr-category-label-bg-color:#e8e2d8;
-  --epr-search-input-bg-color:#fffdf7;
-  --epr-search-input-text-color:#30322d;
-  --epr-text-color:#30322d;
-  --epr-hover-bg-color:#ddd8ce;
-  --epr-focus-bg-color:#d5ded3;
+  --epr-bg-color:#242520;
+  --epr-category-label-bg-color:#2e302a;
+  --epr-search-input-bg-color:#171814;
+  --epr-search-input-text-color:#efebe2;
+  --epr-text-color:#efebe2;
+  --epr-hover-bg-color:#3a3c35;
+  --epr-focus-bg-color:#3e4d41;
   --epr-search-input-height:40px;
   --epr-header-padding:10px;
   --epr-search-border-color:#8b9489;
@@ -2949,23 +2949,10 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .complete-emoji-picker .epr-emoji-category-content .epr-emoji:hover,
 .complete-emoji-picker .epr-emoji-category-content .epr-emoji:focus-visible { background:var(--epr-hover-bg-color)!important; }
 .complete-emoji-picker .epr-emoji-native { font-size:var(--epr-emoji-size)!important; }
-.emoji-picker-loading { height:170px; display:grid; place-items:center; color:#6e6b63; font-size:10px; }
-.community-shell[data-theme="dark"] .complete-emoji-picker .EmojiPickerReact {
-  --epr-bg-color:#242520;
-  --epr-category-label-bg-color:#2e302a;
-  --epr-search-input-bg-color:#171814;
-  --epr-search-input-text-color:#efebe2;
-  --epr-text-color:#efebe2;
-  --epr-hover-bg-color:#3a3c35;
-  --epr-focus-bg-color:#3e4d41;
-  background:#242520!important;
-}
-.community-shell[data-theme="dark"] .emoji-picker-loading { color:#aaa79e; }
-/* força a cor do campo de busca do emoji direto no elemento — não depende da variável CSS que a lib pode sobrescrever internamente */
-.complete-emoji-picker input[type="text"] { color:#30322d!important; background-color:#fffdf7!important; }
-.complete-emoji-picker input[type="text"]::placeholder { color:#726e66!important; opacity:1!important; }
-.community-shell[data-theme="dark"] .complete-emoji-picker input[type="text"] { color:#efebe2!important; background-color:#171814!important; }
-.community-shell[data-theme="dark"] .complete-emoji-picker input[type="text"]::placeholder { color:#aaa79e!important; opacity:1!important; }
+.emoji-picker-loading { height:170px; display:grid; place-items:center; color:#aaa79e; font-size:10px; }
+/* força a cor do campo de busca do emoji direto no elemento — não depende da variável CSS que a lib pode sobrescrever internamente. Sempre escuro: ver comentário em complete-emoji-picker.tsx sobre por que esta aba não acompanha mais o tema do app. */
+.complete-emoji-picker input[type="text"] { color:#efebe2!important; background-color:#171814!important; }
+.complete-emoji-picker input[type="text"]::placeholder { color:#aaa79e!important; opacity:1!important; }
 .chat-composer>.composer-row { grid-template-columns:42px 42px 42px minmax(80px,1fr) minmax(88px,auto); }
 .chat-composer>.composer-row>.composer-send {
   min-width:88px;
