@@ -395,17 +395,17 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .join-quick-controls button.disconnect-voice:hover { background: #a95046; }
 
 .voice-status-bar { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border: 1px solid var(--mineral); border-radius: var(--r-xs); background: var(--mineral-soft); }
-.voice-status-icon { width: 20px; height: 20px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--mineral); color: #fff; font-size: 10px; }
+.voice-dock .voice-status-icon { width: 20px; height: 20px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--mineral); color: #fff; font-size: 10px; }
 .voice-status-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; line-height: 1.2; }
 .voice-status-copy b { font-size: 11px; color: var(--mineral); }
 .voice-status-copy small { overflow: hidden; color: #52684f; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
-.voice-status-activity { flex: none; color: var(--mineral); font-size: 12px; }
+.voice-dock .voice-status-activity { flex: none; display: grid; place-items: center; color: var(--mineral); font-size: 12px; }
 .voice-status-hangup { width: 28px; height: 28px; padding: 0; flex: none; display: grid; place-items: center; border: 1px solid #9c5c53; border-radius: var(--r-full); background: var(--signal); color: #fff; }
 .voice-status-hangup:hover { background: #a95046; }
 .voice-dock-identity { display: flex; align-items: center; gap: 6px; }
 .voice-dock-identity .voice-dock-status { flex: 1; min-width: 0; }
 .voice-dock-shortcuts { display: flex; align-items: center; gap: 2px; flex: none; }
-.voice-dock-shortcut { display: flex; align-items: center; }
+.voice-dock .voice-dock-shortcut { display: flex; flex-direction: row; align-items: center; font-size: inherit; }
 .voice-dock-shortcut button, .voice-dock-gear { height: 26px; padding: 0; display: grid; place-items: center; border: 0; border-radius: var(--r-full); background: transparent; color: #6b6a60; transition: background-color .14s var(--ease), color .14s var(--ease); }
 .voice-dock-shortcut button:hover, .voice-dock-gear:hover { background: rgba(104,128,110,.14); color: #2f302a; }
 .voice-dock-shortcut button:disabled { opacity: .38; cursor: not-allowed; }
