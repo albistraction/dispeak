@@ -831,6 +831,9 @@ test("atualiza a fala em tempo real e mantém o destaque somente ao redor do ava
 
   assert.match(room, /timestamp - lastActivitySentRef\.current > 80/);
   assert.match(room, /sendSignal\(\{ type: "presence_update", level: visibleLevel, muted: micMutedRef\.current, outputMuted: outputMutedRef\.current \}\)/);
+  assert.match(room, /startMicrophoneMeter\(capturedStream, nextSuppressor\?\.context\)/);
+  assert.match(room, /analyser\.getFloatTimeDomainData\(samples\)/);
+  assert.match(room, /Math\.round\(\(decibels \+ 58\) \* 2\.5\)/);
   assert.match(room, /preferOpusAudioCodec\(peer\.getTransceivers\(\)\.find\(\(transceiver\) => transceiver\.sender === micSender\)\)/);
   assert.match(room, /codec\.mimeType\.toLowerCase\(\) === "audio\/opus"/);
   assert.match(workspace, /window\.setInterval\(websocketHeartbeat, 5000\)/);

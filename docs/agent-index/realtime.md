@@ -94,8 +94,9 @@ Dois sistemas coexistindo (ver também [frontend.md](frontend.md) e
 1. **Presença "quente"** — em memória, dentro de `VoiceSignalingRegistry`,
    atualizada pela mensagem `presence_update` no próprio WebSocket de
    sinalização. Durante uma chamada, o medidor de microfone do `RoomClient`
-   publica essa mensagem diretamente a cada **80ms**; um envio a cada 5s no
-   `WorkspaceClient` funciona apenas como watchdog após reconexões.
+   mede RMS na entrada bruta (antes de RNNoise/gate), converte -58…-18 dBFS
+   para o nível visual e publica essa mensagem diretamente a cada **80ms**;
+   um envio a cada 5s no `WorkspaceClient` funciona apenas como watchdog após reconexões.
    `ListPresence()` expõe isso via
    `[ENDPOINT:GET:/api/voice/presence]`.
 2. **Presença fria (Postgres)** — tabela `[TABLE:voice_presence]`,
