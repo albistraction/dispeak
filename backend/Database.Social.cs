@@ -151,7 +151,7 @@ public sealed partial class AppDatabase
 
     public async Task<ServerInvite?> CreateServerInviteAsync(Guid serverId, Guid userId, CancellationToken ct)
     {
-        var token = PasswordHasher.NewToken();
+        var token = PasswordHasher.NewInviteCode();
         var expires = DateTimeOffset.UtcNow.AddDays(7);
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
         await using var command = new NpgsqlCommand("""
