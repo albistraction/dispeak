@@ -326,11 +326,83 @@ lugar nenhum; esta é a lista canônica a partir de agora):
   busca do YouTube — só ganhou os `:focus-visible` citados acima — e o modal
   de captura de tela (`.screen-share-dialog`/`.capture-*`), que já tinha
   passado pela Passada 3.
-- **Etapa 8 — unificação de modais, popovers e toasts.** Pendente. Auditoria
-  cruzada de todo `.retro-modal`/`.classic-dialog`/popover do app para
-  confirmar a mesma elevação, backdrop, animação e comportamento de
-  fechamento (botão, clique fora, Esc) em 100% dos casos — não só nos já
-  tocados pelas passadas/etapas anteriores.
+- **Etapa 8 — unificação de modais, popovers e toasts.** Concluída. Auditoria
+  cruzada de todo `.retro-modal`/popover/toast do app, incluindo os que
+  nenhuma etapa anterior tinha tocado de propósito (criar servidor/canal,
+  configurações pessoais/de servidor, exclusão, convite de servidor, ligação
+  recebida). **Achado mais sério, maior que o das etapas 3-7**: o próprio
+  `.retro-modal` — a estrutura usada por 100% dos modais do app — dependia
+  silenciosamente de uma regra "legada" com quase 80 linhas de sobrevida
+  (`app/globals.css`, começo do arquivo, de antes da existência da "Concord
+  interface system"), nunca visitada pelas etapas anteriores porque cada uma
+  delas só seguiu a própria classe-alvo até a primeira ocorrência. Essa regra
+  fornecia, sem que a versão "moderna" (centenas de linhas depois) soubesse:
+  `position:fixed`/`inset:0`/`display:grid`/`place-items:center` do próprio
+  `.retro-modal`; `width:min(390px,100%)` de `.retro-modal>section` (o
+  tamanho padrão de todo modal sem classe de largura própria — votação,
+  criar servidor/sala, exclusão, convite); `border:0`/`background:none` dos
+  botões do `.window-title`; `text-align:center` de `.modal-body`;
+  `display:grid` de `.classic-dialog` (sem isso, o formulário de
+  criar servidor/sala/URL do Watch Together perderia o empilhamento vertical
+  inteiro); `max-height`/`display:grid`/`overflow:auto` de `.settings-dialog`
+  e `display:grid`/`grid-template-columns:1fr 1fr` do próprio `<fieldset>`
+  (sem isso as configurações pessoais e de servidor perderiam o scroll e a
+  grade de duas colunas); `display:grid`/`place-items:center` de
+  `.delete-symbol` e `display:flex`/`justify-content:center` de
+  `.delete-actions`; e a modal de ligação recebida inteira — `.incoming-call`
+  (`padding`/`display:grid`/`place-items:center`/`text-align:center`),
+  `.incoming-avatar` (tamanho, centralização, cor) e `.incoming-call button`
+  (tamanho, borda, cor, peso da fonte) dependiam quase 100% dessa regra
+  legada. Todas essas propriedades foram dobradas para dentro da regra
+  canônica correspondente; a regra legada foi removida (preservando o que já
+  era single-source, como `.pause-symbol`/`.vote-meter`/`.invite-preview-*`/
+  `.voice-invite-*`, que já estavam corretos e não tinham segunda geração).
+  **Dois bugs visuais ativos** do mesmo tipo do `.pause-symbol` batido por
+  engano numa passada de raio genérica: `.incoming-avatar` (avatar de
+  iniciais da ligação recebida) e `.pause-symbol` (símbolo Ⅱ da votação)
+  tinham `border-radius:50%` explícito na própria regra — pensados como
+  círculo, como todo avatar do app — mas uma passada posterior de
+  unificação de raio (`.delete-symbol, .share-modal-icon, .incoming-avatar {
+  border-radius: var(--r-sm) }` / `.pause-symbol { border-radius: var(--r-sm)
+  }`) os arrastou por engano para um quadrado arredondado de 12px junto com
+  ícones que nunca foram círculo. Corrigido: os dois voltam a ser círculo
+  perfeito, coerente com `.profile-avatar`. Consolidado também o mesmo padrão
+  "padding/gap acrescentado 2-3 vezes sem nunca substituir o anterior" em
+  `.classic-dialog`, `.settings-dialog`, `.social-dialog`, `.settings-checks`,
+  `.settings-help`, `.media-isolation-note` e `.retro-toast` (cada um tinha
+  de 2 a 3 declarações não-adjacentes para o mesmo seletor). `.danger-button`
+  usava `!important` em toda propriedade sem nenhuma regra concorrente que
+  justificasse — removido, confirmado que a cor vermelha continua vencendo
+  normalmente por especificidade. **Mapa de camadas** (`--layer-*`): achados e
+  removidos 5 `z-index` mágicos soltos que não vinham do mapa e que já
+  estavam mortos (uma regra posterior no mesmo arquivo já reescrevia o
+  z-index a partir de `--layer-*`, tornando o número solto só ruído/risco de
+  confusão futura) — `.retro-toast` (`z-index:70`), `.notification-panel`
+  (`z-index:95`), `.mention-suggestions` (`z-index:35`), `.incoming-call-modal`
+  (`z-index:90`) e `.community-content .retro-header` dentro do breakpoint de
+  720px (`z-index:10`); e um `z-index` duplicado sem token
+  (`.presence-menu` tinha `z-index:3` numa regra e `z-index:1` na regra
+  canônica do mapa de camadas, a segunda sempre vencendo — a primeira virou
+  morta e foi removida). Fora isso, o mapa já estava correto e é a única
+  fonte de verdade: nenhum outro `z-index` solto encontrado fora dele.
+  **Popovers** (`.notification-panel`, `.own-profile-popover`,
+  `.profile-card-popover`, `.message-reaction-picker`, `.member-context-menu`,
+  `.friend-more-menu`, `.voice-quick-menu`, `.connection-stats-popover`) já
+  compartilhavam raio/sombra/comportamento de fechar-ao-clicar-fora desde as
+  etapas 3-6 — confirmado, sem regressão. **Fechamento por Esc, que não
+  existia em nenhum modal nem popover do app** (só clique no × e no
+  backdrop), foi adicionado: `app/overlay-utils.ts` ganhou o hook
+  `useEscapeClose(active, onClose)`, aplicado a todo modal não-destrutivo
+  (criar servidor/sala, configurações pessoais/de servidor, adicionar amigo,
+  membros, convite de servidor, votação, transmissão, Watch Together) — e
+  **deliberadamente não** à confirmação de exclusão (`deleteTarget`) nem à
+  ligação recebida (`privateCall` tocando), porque fechar essa segunda
+  equivale a recusar a ligação, uma ação com efeito real, não um cancelamento
+  neutro. Os efeitos que já fechavam popover ao clicar fora
+  (`workspace-client.tsx` e `room-client.tsx`) ganharam o mesmo Esc dentro do
+  mesmo `useEffect`, fechando todos os popovers abertos de uma vez — mesmo
+  padrão de "um efeito, várias condições" já usado no clique fora, sem
+  introduzir um segundo mecanismo paralelo.
 - **Etapa 9 — responsividade e tema final.** Pendente. Segunda revisão de
   1050/900/720/600px e paridade claro/escuro tela a tela, feita depois que
   todas as áreas acima estiverem modernizadas — revisão fim a fim, não
