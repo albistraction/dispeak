@@ -310,7 +310,6 @@ test("separa @nome imutável do nome de exibição e avisa novas solicitações"
   assert.doesNotMatch(social, /ORDER BY u\.display_name LIMIT 50/);
   assert.match(workspace, /Nenhuma conta é exibida até você fazer uma busca/);
   assert.match(workspace, /Não encontramos esse usuário/);
-  assert.match(workspace, /Definido no cadastro e não pode ser alterado/);
   assert.match(workspace, /own-profile-popover/);
   assert.match(workspace, /PRESENCE_LABELS/);
   assert.match(workspace, /presence-menu-trigger/);
@@ -902,7 +901,8 @@ test("moderniza upload de avatar/banner e troca ações do servidor por ícones 
 
   assert.match(workspace, /<button type="button" className="icon-action" onClick=\{\(\) => setDialog\("server"\)\} aria-label="Criar servidor" title="Criar servidor">/);
   assert.match(workspace, /<button type="button" className="icon-action" onClick=\{\(\) => void openMembers\(\)\} aria-label="Ver membros" title="Ver membros">/);
-  assert.doesNotMatch(workspace, />Perfil<\/button>/);
+  const serverSwitcherActions = workspace.match(/<div className="server-switcher-actions">.*?<\/div>/s)?.[0] ?? "";
+  assert.doesNotMatch(serverSwitcherActions, />Perfil<\/button>/);
   assert.match(css, /\.server-switcher-actions \.icon-action \{/);
 
   assert.match(workspace, /server\?\.ownerId === user\.id \? openServerSettings : undefined/);
