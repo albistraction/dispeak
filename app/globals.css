@@ -383,9 +383,9 @@ button:active:not(:disabled) { transform: translateY(1px); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.channel-row>.channel-primary.text-channel>span:first-child { color: #527a5b; font-weight: 800; }
+.channel-row>.channel-primary.text-channel>span:first-child { margin-top: 3.2px; color: #527a5b; font-weight: 800; }
 .channel-row>.channel-primary.text-channel>.channel-name { font-weight: 650; }
-.channel-row>.channel-primary.voice-channel>span:first-child { margin-top: 1px; }
+.channel-row>.channel-primary.voice-channel>span:first-child { margin-top: 4.1px; }
 .channel-row>.channel-primary.voice-channel.joined>span:first-child { color: #66b377; filter: drop-shadow(0 0 5px rgba(102,179,119,.26)); }
 .channel-row>.channel-primary.voice-channel>.channel-name { font-weight: 650; }
 .channel-row>.channel-primary.active>.channel-name { font-weight: 800; }
