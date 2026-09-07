@@ -968,7 +968,6 @@ test("isola o seletor de emojis dos controles globais e evita popover cortado", 
   assert.match(css, /\.retro-chat-form input:not\(\.EmojiPickerReact input\)/);
   assert.match(css, /--epr-search-input-height:40px/);
   assert.doesNotMatch(css, /\.complete-emoji-picker \.epr-category-nav \.epr-cat-btn/);
-  assert.match(css, /\.chat-composer>\.composer-row>\.composer-send \{[\s\S]*?min-width:88px/);
 });
 
 test("segunda passada de modernização dá profundidade, espaçamento e hierarquia real além de cantos arredondados", async () => {
