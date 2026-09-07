@@ -861,7 +861,11 @@ test("atualiza a fala em tempo real e mantém o destaque somente ao redor do ava
   const css = await readFile(new URL("app/globals.css", root), "utf8");
 
   assert.match(room, /timestamp - lastActivitySentRef\.current > 80/);
-  assert.match(room, /sendSignal\(\{ type: "presence_update", level: visibleLevel, muted: micMutedRef\.current, outputMuted: outputMutedRef\.current \}\)/);
+  assert.match(room, /broadcastVoiceActivity\(visibleLevel, micMutedRef\.current, outputMutedRef\.current\)/);
+  assert.match(room, /function broadcastVoiceActivity\(level: number, muted: boolean, outputMuted: boolean\) \{/);
+  assert.match(room, /broadcastWire\(\{ type: "voice_activity", level, muted, outputMuted \}\)/);
+  assert.match(room, /data\.type === "voice_activity"/);
+  assert.match(room, /onVoicePresenceUpsert\(voiceMemberFromPeer\(updated\)\)/);
   assert.match(room, /startMicrophoneMeter\(capturedStream, nextSuppressor\?\.context\)/);
   assert.match(room, /analyser\.getFloatTimeDomainData\(samples\)/);
   assert.match(room, /Math\.round\(\(decibels \+ 58\) \* 2\.5\)/);
