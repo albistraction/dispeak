@@ -380,6 +380,9 @@ button:active:not(:disabled) { transform: translateY(1px); }
   opacity: 0;
 }
 .channel-row:hover>.channel-delete, .channel-row>.channel-delete:focus-visible { background: #eee7df; color: #713a35; opacity: 1; }
+.channel-row>.channel-invite { width: 32px; padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; color: #496b50; opacity: 0; }
+.channel-row:hover>.channel-invite, .channel-row>.channel-invite:focus-visible { background: #e4ede2; color: #365b3c; opacity: 1; }
+.channel-row>.channel-invite svg { width: 9px; height: 9px; }
 .voice-tree-members { margin: 3px 0 10px 30px; padding-left: 8px; border-left: 1px solid #b8b1a5; }
 .voice-tree-members>div {
   min-height: 36px;
@@ -1948,6 +1951,12 @@ button:active:not(:disabled) { transform: translateY(1px); }
   border: 1px solid transparent;
   background: rgba(129,67,60,.12);
   color: #d78379;
+  opacity: .78;
+}
+.community-shell[data-theme="dark"] .channel-row>.channel-invite {
+  border: 1px solid transparent;
+  background: rgba(104,128,110,.15);
+  color: #9fc6a6;
   opacity: .78;
 }
 .community-shell[data-theme="dark"] .channel-row:hover>.channel-delete,
