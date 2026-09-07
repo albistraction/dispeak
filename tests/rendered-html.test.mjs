@@ -905,8 +905,8 @@ test("moderniza upload de avatar/banner e troca ações do servidor por ícones 
   assert.doesNotMatch(serverSwitcherActions, /Criar servidor|Remover servidor/);
   assert.match(css, /\.server-switcher-actions \.icon-action \{/);
 
-  // criar/remover servidor moram no painel "Servidores" (caixa de entrada), nao soltos na sidebar
-  assert.match(workspace, /<footer><button type="button" onClick=\{\(\) => \{ setServerMenuOpen\(false\); setDialog\("server"\); \}\}><FontAwesomeIcon icon=\{faPlus\} \/> Criar servidor<\/button>/);
+  // criar servidor fica sempre visivel na rail persistente; remover fica no painel "Servidores" (caixa de entrada, so pro dono)
+  assert.match(workspace, /className="server-rail-add" onClick=\{\(\) => setDialog\("server"\)\} aria-label="Criar servidor"/);
   assert.match(workspace, /item\.server\.ownerId === user\.id && <button type="button" className="server-inbox-item-remove"/);
 
   assert.match(workspace, /server\?\.ownerId === user\.id \? openServerSettings : undefined/);
