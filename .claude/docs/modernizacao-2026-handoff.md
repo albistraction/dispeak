@@ -1,8 +1,14 @@
 # Handoff — Modernização visual 2026 do Concord
 
-Este documento existe pra qualquer sessão/modelo novo continuar o trabalho de
-modernização visual do Concord sem precisar reconstruir contexto do zero.
-Leia isto primeiro, depois siga para os documentos permanentes do projeto.
+**Status: as 9 etapas planejadas estão concluídas no código** (commits
+`e76d047`..`7db4644`), com `npm run lint`/`npm test` estáveis na mesma
+baseline desde a Etapa 3. O que falta é **inspeção visual humana completa**
+(boa parte já foi verificada nesta sessão via Chrome, mas não tudo) e a
+decisão de dar push/abrir PR, que ninguém tomou ainda.
+
+Este documento existe pra qualquer sessão/modelo novo continuar (ou fechar)
+o trabalho sem precisar reconstruir contexto do zero. Leia isto primeiro,
+depois siga para os documentos permanentes do projeto.
 
 ## Onde o trabalho está
 
@@ -19,6 +25,10 @@ Leia isto primeiro, depois siga para os documentos permanentes do projeto.
 ## Commits feitos até agora (mais recente primeiro)
 
 ```
+7db4644 Modernização 2026 etapa 9: revisão final de responsividade e tema
+25b9137 Modernização 2026 etapa 8: unifica modais, popovers e toasts
+b88e1d1 Modernização 2026 etapa 7: consolida player, transmissão e catálogo
+1ebb752 Adiciona handoff da modernizacao 2026 para continuacao em outra sessao
 0430183 Modernização 2026 etapa 6: consolida voz (voice-tree, voice-dock, own-profile-popover)
 b65d6ad Modernização 2026 etapa 5: consolida chat/composer e corrige bugs de cascata (mention/typing/voice-recording, hover do seletor de mídia)
 e3721bd Modernização 2026 etapa 4: consolida sidebar de canais e voz (channel-list, channel-row, voice-tree, voice-dock)
@@ -26,9 +36,9 @@ e76d047 Modernização 2026 etapa 3: consolida login/conta e casca global (windo
 a57d43b Formaliza contrato de governanca visual permanente
 ```
 
-Uma etapa 7 (transmissão/player/catálogo) pode estar em andamento ou já
-commitada dependendo de quando este handoff foi lido — confira
-`git log --oneline -10` no worktree antes de continuar.
+Todas as 9 etapas do plano estão commitadas. Confira `git log --oneline -15`
+no worktree pra confirmar que nada mudou desde então (por exemplo, se você
+mesmo continuar mexendo no código antes de dar push).
 
 ## O que é este trabalho
 
@@ -48,48 +58,41 @@ a regra canônica em vez de empilhar override, tema claro/escuro equivalentes,
 estados de interação coerentes, revisão da tela inteira antes de declarar
 concluído.
 
-## Padrão descoberto e repetido em TODAS as etapas até agora
+## Padrão descoberto e repetido em TODAS as etapas (3 a 9, sem exceção)
 
-Cada etapa (3 a 6, muito provavelmente 7 também) encontrou o mesmo problema
-estrutural: `app/globals.css` tem, para a mesma classe, uma regra "legada"
-perto do topo do arquivo (de antes das passadas de modernização) e uma regra
-"moderna" centenas de linhas depois — e a aparência final só funcionava
-porque a legada fornecia propriedades estruturais (`display`, `width`,
-`align-items`, cor base) que a moderna nunca redeclarava, dependendo
-silenciosamente da ordem de cascata. Isso já causou bugs reais e ativos (não
-só "CSS feio"): layout quebrado em avisos do composer, texto branco
-ilegível no hover de abas, um rótulo forçado a uppercase por especificidade
-acidental de um seletor genérico vizinho. **Ao tocar qualquer classe nova,
-procure ativamente esse padrão antes de assumir que a regra "moderna" é a
-única fonte de verdade** — grep pela classe no arquivo inteiro, não só na
-primeira ocorrência.
+Cada etapa encontrou o mesmo problema estrutural: `app/globals.css` tem, para
+a mesma classe, uma regra "legada" perto do topo do arquivo (de antes das
+passadas de modernização) e uma regra "moderna" centenas de linhas depois —
+e a aparência final só funcionava porque a legada fornecia propriedades
+estruturais (`display`, `width`, `align-items`, cor base) que a moderna nunca
+redeclarava, dependendo silenciosamente da ordem de cascata. Isso causou
+bugs reais e ativos, não só "CSS feio": layout quebrado em avisos do
+composer, texto branco ilegível no hover de abas, um rótulo forçado a
+uppercase por especificidade acidental, um botão piscando quase-branco no
+hover, uma caixa marrom vazando no tema escuro de um modal, o `display:grid`
+inteiro de `.classic-dialog`/`.settings-dialog` prestes a ser perdido na
+Etapa 8 (pego a tempo). **Se esta lista continuar sendo escrita — ou seja,
+se alguém tocar `globals.css` de novo no futuro — vale a pena considerar uma
+etapa dedicada só a re-auditar o arquivo inteiro uma última vez**, já que o
+padrão nunca parou de aparecer nas 7 rodadas em que foi procurado.
 
-## Etapas pendentes (7, 8, 9)
+## Etapas — todas concluídas
 
-Confira o estado real em `design-system.md` antes de começar — pode ser que
-a Etapa 7 já tenha sido concluída por uma rodada anterior deste handoff.
+As 9 etapas do plano (inventário, tokens, login/conta/casca global,
+sidebar/navegação, chat/composer, voz, player/transmissão/catálogo,
+unificação de modais/popovers/toasts, revisão final de responsividade/tema)
+estão implementadas e commitadas. O relato completo de cada uma — o que foi
+tocado, que bugs foram achados e corrigidos, e a lista de estados que pediam
+conferência visual — está em `design-system.md`, seção "Modernização 2026
+(em andamento, por etapas)" (o nome do título ficou desatualizado, mas o
+conteúdo reflete que está tudo concluído).
 
-- **Etapa 7 — transmissão/player e catálogo**: `.broadcast-panel`,
-  `.retro-player`/`.retro-video`, `.stream-spec`, `.ascii-empty`,
-  `.old-camera`, `.share-source`/`.share-options`/`.stop-button`, e o
-  catálogo/Watch Together (busca YouTube, catálogo FilmesJr, player de
-  sincronização) — classes reais a confirmar via grep em `app/room-client.tsx`
-  (arquivo de ~3800 linhas que coordena tudo de mídia; leia com calma, não
-  toque em lógica de WebRTC/mesh/renegociação, só JSX/CSS visual).
-- **Etapa 8 — unificação estrutural de modais, popovers e toasts**: auditar
-  todos os `.retro-modal`/dialogs/popovers/toasts do app inteiro e consolidar
-  estrutura, elevação, backdrop, fechamento (botão × / clique no backdrop /
-  Escape quando não-destrutivo), mapa de camadas `--layer-*`, animação e
-  `prefers-reduced-motion`.
-- **Etapa 9 — responsividade, tema final e revisão geral**: telas estreitas
-  (breakpoints 1050/900/720/600px já documentados), paridade real claro/escuro
-  em tudo que foi tocado nas etapas anteriores, comportamento no WebView2 do
-  app desktop, e uma passada final de `npm run lint`/`npm test`/inspeção
-  visual completa. Também é o momento de atualizar `design-system.md` pra
-  fechar a lista de etapas (todas concluídas) e revisar se sobrou algo do
-  "O que ainda não foi feito" documentado no topo do arquivo.
+**O que falta não é mais código, é verificação e a decisão de publicar**:
+ver a seção "Verificação visual" abaixo pro que já foi confirmado nesta
+sessão via Chrome e o que ainda não foi, e "Quando tudo estiver pronto" pro
+checklist final.
 
-## Como continuar (processo que funcionou bem nas etapas 3-6)
+## Como continuar, se algo mais for pedido (processo que funcionou nas etapas 3-9)
 
 1. Use o agente **`dev-concord`** (`.claude/agents/dev-concord.md`) para cada
    etapa — ele já sabe ler `arquitetura.md`/`convencoes.md`/`design-system.md`
@@ -158,25 +161,72 @@ do usuário:
   um bug do código, é um efeito colateral de rodar os dois em paralelo nessa
   máquina.
 
-## Verificação visual — pendente
+## Verificação visual — parcialmente feita
 
 O objetivo era usar a extensão Claude em Chrome pra inspecionar visualmente
 cada etapa (claro/escuro, estados de interação, viewports estreitas), como o
-"Governança visual permanente" exige. **A extensão ficou instável/desconectando
-durante esta sessão** (provavelmente por ser uma sessão em background sem o
-Chrome em foco) — consegui confirmar visualmente só a Etapa 3 (tela de login
-e cadastro, claro e escuro). As Etapas 4, 5, 6 (e o que vier depois) **não
-foram verificadas visualmente**, só por revisão de código + lint/test. A
+"Governança visual permanente" exige. A extensão ficou instável/desconectando
+várias vezes durante esta sessão (provavelmente por ser uma sessão em
+background sem o Chrome em foco) — mas quando reconectou, deu pra confirmar
+visualmente, em claro e escuro:
+
+- Login e cadastro (Etapa 3).
+- Chat com mensagens reais (menção `@admin`, link clicável, mensagem longa
+  quebrando linha corretamente), sidebar de canais com servidor real,
+  rodapé de voz/dock e card de perfil próprio (Etapas 3-6).
+- Modal "Criar sala de texto" (`.classic-dialog`) e modal "Configurações
+  pessoais" (`.settings-dialog`, grid de duas colunas intacto) — abertura,
+  fechamento por botão × e **por tecla Esc** (a feature nova da Etapa 8).
+- Foco visível (`:focus-visible`) retornando ao elemento que abriu o modal
+  depois do fechamento por Esc.
+
+**Não verificado ainda**: estar dentro de uma sala de voz de verdade (anel de
+fala, múltiplos membros, teste de microfone — exige permissão real de mic,
+não tentei automatizar isso pelo risco de travar num prompt do navegador),
+transmissão de tela ativa, catálogo Watch Together, a maioria dos popovers
+(notificações, cartão de perfil de outro usuário, menu de volume), e os
+breakpoints estreitos de verdade (ver limitação de ferramenta abaixo). A
 lista completa de estados que cada etapa pediu pra verificar está registrada
-no corpo de cada entrada de etapa em `design-system.md`. Se a extensão do
-Chrome estiver estável na próxima sessão, vale fazer essa inspeção antes de
-declarar o trabalho pronto — é um requisito explícito da Governança visual
-permanente, não um nice-to-have.
+no corpo de cada entrada de etapa em `design-system.md`.
 
-## Quando tudo estiver pronto
+**Armadilha real encontrada e resolvida**: depois de várias horas com o mesmo
+processo `npm run dev` rodando (sobrevivendo a múltiplas etapas e a um
+`EBUSY` anterior), o Vite passou a servir uma versão **desatualizada** de
+`app/workspace-client.tsx` pro navegador — especificamente, uma versão de
+antes da Etapa 8 existir, sem a importação de `useEscapeClose`, mesmo com
+HMR aparentemente ativo e sem erro nenhum no console. Isso fez todo teste de
+"Esc fecha o modal" falhar silenciosamente (nenhum listener de `keydown` era
+registrado) até eu confirmar via `fetch('/app/workspace-client.tsx')` no
+console do navegador que o `useEscapeClose` realmente não estava no bundle
+servido, matar o processo do dev server (`taskkill /F` no PID da porta 3000)
+e subir um `npm run dev` novo. Depois do restart, tudo funcionou (Esc fecha
+modal, foco visível retorna ao elemento que abriu o modal). **Lição:** depois
+de várias etapas seguidas com o dev server vivo o tempo todo, se algo visual
+não bater com o código-fonte, reinicie o `npm run dev` antes de assumir que é
+bug de verdade — pode ser só o Vite servindo um bundle antigo.
 
-- Rodar uma passada final de `npm run lint` e `npm test` e comparar com a
-  baseline documentada acima.
-- Fazer (ou pedir que o usuário faça) a inspeção visual real pendente.
-- Não dar push nem abrir PR sem o usuário pedir explicitamente — os commits
-  ficam no branch local `worktree-ui-modernizacao-2026` até então.
+**Outra limitação de ferramenta**: `resize_window` do Claude em Chrome não
+mudou o viewport real nesta sessão (`window.innerWidth` continuou 921px
+mesmo pedindo 640px) — não deu pra testar os breakpoints 720px/600px de
+verdade via captura de tela. Se isso persistir, teste a responsividade
+redimensionando a janela do Chrome manualmente, ou com as DevTools (F12 →
+modo responsivo) em vez do `resize_window` automatizado.
+
+## Quando tudo estiver pronto (checklist final)
+
+- [x] Código das 9 etapas implementado e commitado localmente.
+- [x] `npm run lint` (58 problemas, 25 erros/33 avisos) e `npm test` (81/90
+      passando) estáveis na mesma baseline desde a Etapa 3 — confirmado de
+      novo depois da Etapa 9.
+- [x] Login, cadastro, chat com conteúdo real, sidebar, dock de voz e dois
+      modais (incluindo fechamento por Esc) confirmados visualmente em claro
+      e escuro.
+- [ ] Sala de voz com alguém falando/mudo, transmissão de tela ativa,
+      catálogo Watch Together, popovers restantes — confirmar visualmente.
+- [ ] Breakpoints estreitos (720px/600px) — a ferramenta de resize não
+      funcionou nesta sessão; testar manualmente.
+- [ ] WebView2 do app desktop (Windows) — nenhuma sessão testou isso ainda,
+      só browser Chrome comum.
+- [ ] Decidir se dá push/abre PR — **não faça isso sem o usuário pedir
+      explicitamente**. Os commits ficam no branch local
+      `worktree-ui-modernizacao-2026` até essa decisão.
