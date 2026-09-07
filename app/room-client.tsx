@@ -245,7 +245,6 @@ export type VoiceConnectionStats = {
 
 type RoomClientProps = {
   user: User;
-  serverName: string;
   channel: Channel;
   activeVoiceChannelId: string;
   callRoomId?: string;
@@ -303,7 +302,7 @@ function safeTurnServers(value: unknown): RTCIceServer[] {
 }
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, serverName, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable },
+  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -3503,7 +3502,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         </nav>
         <label className="direct-message-search"><span className="visually-hidden">Buscar nesta conversa</span><input value={messageSearch} onChange={(event) => setMessageSearch(event.target.value)} placeholder={`Buscar ${directPeerName ?? channel.name}`} /><FontAwesomeIcon icon={faMagnifyingGlass} /></label>
       </header> : <header className="retro-header chat-toolbar">
-        <div className="room-context"><small >Servidor / canal</small><b><span className="green-dot" />{serverName} / {channel.name}</b></div>
+        <div className="room-context"><b><span className="green-dot" />{channel.name}</b></div>
         <div className="chat-toolbar-actions">
           <button onClick={() => void copyInvite()}>Copiar convite</button>
           {audioPlaybackBlocked && <button onClick={() => void playRemoteAudio()}>Ativar áudio</button>}
