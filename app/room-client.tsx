@@ -478,6 +478,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [chatOpenDuringBroadcast, setChatOpenDuringBroadcast] = useState(false);
 
   const isCurrentVoiceChannel = Boolean(activeVoiceChannelId) && activeVoiceChannelId === callRoomId;
+  // Camera/tela nao dependem de estar olhando a sala conectada: o stream e a
+  // malha P2P ja existem via activeVoiceChannelId, entao continuam funcionando
+  // ao navegar para outro servidor sem soltar a chamada.
+  const isConnectedToVoice = Boolean(activeVoiceChannelId);
   const messageEndpoint = messageScope === "direct" ? `/api/direct/${channel.id}/messages` : `/api/channels/${channel.id}/messages`;
   const typingEndpoint = `${messageEndpoint.replace(/\/messages$/, "")}/typing`;
   const mentionEndpoint = messageScope === "direct" ? `/api/direct/${channel.id}/mentions` : `/api/channels/${channel.id}/mentions`;
@@ -922,8 +926,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setMuted: setMicrophoneMuted,
     setOutputMuted: setPlaybackOutputMuted,
     updatePresence: (level, muted, outputMuted) => { broadcastVoiceActivity(level, muted, outputMuted); },
-    toggleScreenShare: () => { if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de transmitir."); return; } if (screenSharingRef.current) void stopSharing(); else { setShareCaptureError(""); setShareModal(true); } },
-    toggleCamera: () => { if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de ligar a webcam."); return; } if (!cameraStarting) void toggleCamera(); },
+    toggleScreenShare: () => { if (!isConnectedToVoice) { setNotice("Entre em uma sala de voz antes de transmitir."); return; } if (screenSharingRef.current) void stopSharing(); else { setShareCaptureError(""); setShareModal(true); } },
+    toggleCamera: () => { if (!isConnectedToVoice) { setNotice("Entre em uma sala de voz antes de ligar a webcam."); return; } if (!cameraStarting) void toggleCamera(); },
     toggleSyncSession: () => { if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de abrir um filme."); return; } if (syncSessionRef.current) stopSyncSession(); else setSyncModal(true); },
     getConnectionStats,
     leaveVoice,
@@ -2697,7 +2701,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     primeUiSounds();
     setShareCaptureError("");
     screenTargetFpsRef.current = 30; // captura do navegador só oferece 30fps hoje (ver getDisplayMedia abaixo)
-    if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de transmitir."); return; }
+    if (!isConnectedToVoice) { setNotice("Entre em uma sala de voz antes de transmitir."); return; }
     if (signalSocketRef.current?.readyState !== WebSocket.OPEN) {
       setShareModal(false);
       setNotice("Aguarde a conexão WebSocket da sala antes de transmitir.");
@@ -2846,7 +2850,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       screenProfileRef.current = "clarity";
       const bridge = ensureConcordDesktopBridge();
       if (!bridge) return;
-      if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de transmitir."); return; }
+      if (!isConnectedToVoice) { setNotice("Entre em uma sala de voz antes de transmitir."); return; }
       if (signalSocketRef.current?.readyState !== WebSocket.OPEN) {
         setShareModal(false);
         setNotice("Aguarde a conexão WebSocket da sala antes de transmitir.");
@@ -2935,7 +2939,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   async function toggleCamera() {
     if (cameraStreamRef.current) { await stopCamera(true); return; }
-    if (!isCurrentVoiceChannel) { setNotice("Entre nesta chamada antes de ligar a câmera."); return; }
+    if (!isConnectedToVoice) { setNotice("Entre em uma sala de voz antes de ligar a câmera."); return; }
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
       setNotice("A webcam só pode ser aberta em uma página HTTPS e em um navegador compatível.");
       return;
