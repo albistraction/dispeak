@@ -125,9 +125,8 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(signaling, /peer_left/);
   assert.doesNotMatch(packageJson, /livekit/i);
   assert.match(room, /voiceMeshPeersRef/);
-  assert.match(room, /GtcrnWorkletNode/);
-  assert.match(room, /gtcrn\.wasm\?url/);
-  assert.match(room, /usesNeuralDenoise/);
+  assert.match(room, /RnnoiseWorkletNode/);
+  assert.match(room, /rnnoise_simd\.wasm\?url/);
   assert.match(room, /createDynamicsCompressor/);
   assert.match(room, /destination\.channelCount = 1/);
   assert.match(room, /compressor\.channelCount = 1/);

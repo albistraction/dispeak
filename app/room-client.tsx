@@ -17,7 +17,7 @@ import { ensureConcordDesktopBridge, isConcordDesktop, type CaptureErrorInfo, ty
 import { createDesktopGameAudioTrack } from "./desktop-capture-audio";
 import { createDesktopGameVideoTrack } from "./desktop-capture-video";
 import { CloudflareSfuSession, type SfuPublication, type SfuTrackDescriptor } from "./cloudflare-sfu";
-import { MIC_CLICK_CUT_DB, MIC_CLICK_CUT_HZ, MIC_CLICK_CUT_Q, MIC_DEESS_DB, MIC_DEESS_HZ, MIC_DEESS_Q, MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_LIMITER_DRIVE, MIC_MAX_BITRATE_BPS, MIC_PRESENCE_DB, MIC_PRESENCE_HZ, MIC_PRESENCE_Q, MIC_PROXIMITY_CUT_DB, MIC_PROXIMITY_CUT_HZ, MIC_PROXIMITY_CUT_Q, STRONG_GATE_HOLD_MS, STRONG_GATE_THRESHOLD_DB, usesNativeNoiseSuppression, usesNeuralDenoise, type VoiceSettings } from "./voice-settings";
+import { MIC_CLICK_CUT_DB, MIC_CLICK_CUT_HZ, MIC_CLICK_CUT_Q, MIC_DEESS_DB, MIC_DEESS_HZ, MIC_DEESS_Q, MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_LIMITER_DRIVE, MIC_MAX_BITRATE_BPS, MIC_PRESENCE_DB, MIC_PRESENCE_HZ, MIC_PRESENCE_Q, MIC_PROXIMITY_CUT_DB, MIC_PROXIMITY_CUT_HZ, MIC_PROXIMITY_CUT_Q, STRONG_GATE_HOLD_MS, STRONG_GATE_THRESHOLD_DB, usesNativeNoiseSuppression, usesRnnoise, type VoiceSettings } from "./voice-settings";
 import type { InvitePreviewServer, User, VoiceMember } from "./workspace-client";
 
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
@@ -474,7 +474,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [syncPosition, setSyncPosition] = useState(0);
   const [syncDuration, setSyncDuration] = useState(0);
   const [syncPlayerPaused, setSyncPlayerPaused] = useState(true);
-  const [voiceSuppressionMode, setVoiceSuppressionMode] = useState<"off" | "loading" | "gtcrn" | "strong" | "shaped" | "browser">("off");
+  const [voiceSuppressionMode, setVoiceSuppressionMode] = useState<"off" | "loading" | "rnnoise" | "strong" | "shaped" | "browser">("off");
   const [chatOpenDuringBroadcast, setChatOpenDuringBroadcast] = useState(false);
 
   const isCurrentVoiceChannel = Boolean(activeVoiceChannelId) && activeVoiceChannelId === callRoomId;
@@ -494,7 +494,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const watchingBroadcast = viewingSyncSession || viewingRemoteBroadcast;
   const showViewerControls = watchingBroadcast;
   const playerControlsAutoHide = showViewerControls && !(viewingSyncSession && conductingSyncSession);
-  const voiceSuppressionLabel = voiceSuppressionMode === "strong" ? "SUPRESSÃO FORTE" : voiceSuppressionMode === "gtcrn" ? "GTCRN" : voiceSuppressionMode === "shaped" ? "REALCE" : voiceSuppressionMode === "browser" ? "FILTRO NATIVO" : "VOZ";
+  const voiceSuppressionLabel = voiceSuppressionMode === "strong" ? "SUPRESSÃO FORTE" : voiceSuppressionMode === "rnnoise" ? "RNNOISE" : voiceSuppressionMode === "shaped" ? "REALCE" : voiceSuppressionMode === "browser" ? "FILTRO NATIVO" : "VOZ";
   const alternativeBroadcastCount = Number(Boolean(syncSession && selectedBroadcastId !== "sync"))
     + Number(Boolean(screenStreamRef.current && selectedBroadcastId !== "local-screen"))
     + Number(Boolean(cameraStreamRef.current && selectedBroadcastId !== "local-camera"))
@@ -1773,7 +1773,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       try {
         nextSuppressor = await createVoiceSuppressor(capturedStream, settings);
         outgoingStream = nextSuppressor.outputStream;
-        setVoiceSuppressionMode(settings.noiseSuppression === "strong" ? "strong" : settings.noiseSuppression === "balanced" ? "gtcrn" : "shaped");
+        setVoiceSuppressionMode(settings.noiseSuppression === "strong" ? "strong" : settings.noiseSuppression === "balanced" ? "rnnoise" : "shaped");
       } catch {
         capturedStream.getTracks().forEach((track) => track.stop());
         capturedStream = await navigator.mediaDevices.getUserMedia({
@@ -1793,7 +1793,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       voiceSuppressorRef.current = nextSuppressor;
       micStreamRef.current = outgoingStream;
       newTrack.enabled = !micMutedRef.current;
-      // A presença visual mede o microfone antes do gate/GTCRN. Assim uma voz
+      // A presença visual mede o microfone antes do gate/RNNoise. Assim uma voz
       // baixa não desaparece da sidebar só porque a supressão fechou o gate.
       startMicrophoneMeter(capturedStream, nextSuppressor?.context);
       const profileLabel = settings.noiseSuppression === "strong" ? "forte" : settings.noiseSuppression === "balanced" ? "equilibrada" : "leve";
@@ -1832,9 +1832,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   // A cadeia roda para todo perfil de supressão, inclusive "light": o corte de
   // rumble/proximidade e o realce de nitidez são o que aproxima o timbre do que
-  // Discord/Krisp entregam, e não dependem do modelo neural. Só o WASM do GTCRN
-  // (o trecho mais caro de CPU) fica condicionado a usesNeuralDenoise, e o gate
-  // fica só no perfil forte.
+  // Discord/Krisp entregam, e não dependem do RNNoise. Só o WASM do RNNoise (o
+  // trecho mais caro de CPU) fica condicionado a usesRnnoise, e o gate fica só
+  // no perfil forte.
   async function createVoiceSuppressor(rawStream: MediaStream, settings: VoiceSettings): Promise<VoiceSuppressorHandle> {
     const context = new AudioContext({ sampleRate: 48000 });
     let source: MediaStreamAudioSourceNode | null = null;
@@ -1949,18 +1949,16 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       let chainEnd: AudioNode = highPass;
       source.connect(inputGain);
       inputGain.connect(highPass);
-      if (usesNeuralDenoise(settings.noiseSuppression)) {
-        // GTCRN (2024): rede neural de supressão de ruído mais recente que o
-        // RNNoise, com melhor qualidade percebida (PESQ/STOI) para custo de CPU
-        // parecido - só um binário wasm (sem variante SIMD separada).
-        const [{ loadGtcrn, GtcrnWorkletNode }, workletModule, wasmModule] = await Promise.all([
+      if (usesRnnoise(settings.noiseSuppression)) {
+        const [{ loadRnnoise, RnnoiseWorkletNode }, workletModule, wasmModule, simdModule] = await Promise.all([
           import("@sapphi-red/web-noise-suppressor"),
-          import("@sapphi-red/web-noise-suppressor/gtcrnWorklet.js?url"),
-          import("@sapphi-red/web-noise-suppressor/gtcrn.wasm?url"),
+          import("@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url"),
+          import("@sapphi-red/web-noise-suppressor/rnnoise.wasm?url"),
+          import("@sapphi-red/web-noise-suppressor/rnnoise_simd.wasm?url"),
         ]);
-        const wasmBinary = await loadGtcrn({ url: workletUrl(wasmModule) });
+        const wasmBinary = await loadRnnoise({ url: workletUrl(wasmModule), simdUrl: workletUrl(simdModule) });
         await context.audioWorklet.addModule(workletUrl(workletModule));
-        suppressor = new GtcrnWorkletNode(context, { wasmBinary, maxChannels: 1 });
+        suppressor = new RnnoiseWorkletNode(context, { wasmBinary, maxChannels: 1 });
         suppressor.channelCount = 1;
         suppressor.channelCountMode = "explicit";
         suppressor.channelInterpretation = "speakers";
