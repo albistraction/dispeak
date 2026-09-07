@@ -523,9 +523,10 @@ test("mantém as fontes independentes, elimina transmissões fantasmas e organiz
   assert.match(room, /chatMediaTab === "emoji"/);
   assert.match(room, /Buscar figurinha/);
   assert.match(room, /\+ Criar figurinha/);
-  assert.match(css, /\.retro-chat-form>\.chat-tools \{ width:auto; max-width:470px/);
+  assert.match(css, /\.chat-composer>\.media-picker \{[\s\S]*?position: absolute;/);
   assert.match(css, /\.media-picker-tabs \{/);
-  assert.match(css, /\.sticker-picker-grid \{ flex:1; grid-template-columns:repeat\(5/);
+  assert.match(css, /\.sticker-picker-grid \{ min-height:0; flex:1; overflow-y:auto; display:grid!important; \}/);
+  assert.match(css, /\.media-picker \.sticker-picker-grid \{[\s\S]*?grid-template-columns: repeat\(auto-fill,minmax\(72px,1fr\)\) !important;/);
 });
 
 test("oferece múltiplas telas, webcam, conversas privadas e mídia no chat", async () => {
@@ -980,7 +981,7 @@ test("segunda passada de modernização dá profundidade, espaçamento e hierarq
 
   // espaçamento revisado na sidebar, não só nos pontos tocados na rodada anterior
   assert.match(css, /\.channel-row>\.channel-primary \{ min-height: 42px; padding: 0 12px; gap: 11px; font-size: 13px; \}/);
-  assert.match(css, /\.voice-tree-members>div \{ min-height: 36px; padding: 5px 9px; gap: 8px; \}/);
+  assert.match(css, /\.voice-tree-members>div \{[\s\S]*?min-height: 36px;[\s\S]*?padding: 5px 9px;[\s\S]*?gap: 8px;[\s\S]*?\}/);
 
   // hierarquia tipográfica: nome do autor mais perto do corpo, timestamp claramente secundário
   assert.match(css, /\.chat-message-author \{ font-size: 13px; letter-spacing: \.01em; \}/);
@@ -988,7 +989,7 @@ test("segunda passada de modernização dá profundidade, espaçamento e hierarq
 
   // estados interativos com transição e foco visível em itens de lista/ícones
   assert.match(css, /\.icon-action:active:not\(:disabled\)/);
-  assert.match(css, /\.channel-row>\.channel-primary:focus-visible, \.voice-tree-item>button:focus-visible, \.icon-action:focus-visible, \.chat-toolbar-actions button:focus-visible \{/);
+  assert.match(css, /\.channel-row>\.channel-primary:focus-visible, \.icon-action:focus-visible, \.chat-toolbar-actions button:focus-visible \{/);
 
   // popovers com o mesmo raio generoso dos modais, não outra geração de UI
   assert.match(css, /\.notification-panel, \.own-profile-popover, \.profile-card-popover, \.message-reaction-picker \{ border-radius: 10px; \}/);

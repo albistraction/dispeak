@@ -6,7 +6,7 @@ import { faArrowRightFromBracket, faBell, faCamera, faCheck, faChevronDown, faCh
 import { API_URL, api } from "./api-client";
 import { ensureConcordDesktopBridge } from "./concord-desktop";
 import { displayedMediaUrl as resolveDisplayedMediaUrl } from "./media-url";
-import { dismissOnBackdrop } from "./overlay-utils";
+import { dismissOnBackdrop, useEscapeClose } from "./overlay-utils";
 import RoomClient, { type RoomClientHandle, type VoiceConnectionStats } from "./room-client";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
 import { DEFAULT_VOICE_SETTINGS, normalizeVoiceSettings, type VoiceSettings } from "./voice-settings";
@@ -211,6 +211,18 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }, [notice]);
   useEffect(() => {
     if (!serverMenuOpen && !notificationsOpen && !ownProfileOpen && !profileView && !friendMenuFor && !memberVolumeMenu && !quickAudioMenu && !connectionStatsOpen) return;
+    const closeAllFloatingPanels = () => {
+      setServerMenuOpen(false);
+      setNotificationsOpen(false);
+      setOwnProfileOpen(false);
+      setPresenceMenuOpen(false);
+      setProfileView(null);
+      setProfileAnchor(null);
+      setFriendMenuFor("");
+      setMemberVolumeMenu(null);
+      setQuickAudioMenu("");
+      setConnectionStatsOpen(false);
+    };
     const dismissFloatingPanels = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Element)) return;
@@ -229,18 +241,18 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       if (quickAudioMenu && !target.closest(".voice-quick-menu, .voice-dock-shortcut-caret")) setQuickAudioMenu("");
       if (connectionStatsOpen && !target.closest(".connection-stats-popover, .voice-network-trigger")) setConnectionStatsOpen(false);
     };
-    const dismissWithEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setServerMenuOpen(false);
-      setNotificationsOpen(false);
-    };
+    const dismissOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") closeAllFloatingPanels(); };
     document.addEventListener("pointerdown", dismissFloatingPanels, true);
-    document.addEventListener("keydown", dismissWithEscape);
-    return () => {
-      document.removeEventListener("pointerdown", dismissFloatingPanels, true);
-      document.removeEventListener("keydown", dismissWithEscape);
-    };
+    document.addEventListener("keydown", dismissOnEscape);
+    return () => { document.removeEventListener("pointerdown", dismissFloatingPanels, true); document.removeEventListener("keydown", dismissOnEscape); };
   }, [serverMenuOpen, notificationsOpen, ownProfileOpen, profileView, friendMenuFor, memberVolumeMenu, quickAudioMenu, connectionStatsOpen]);
+  /* Esc fecha modais não-destrutivos; confirmação de exclusão e ligação recebida ficam de fora de propósito. */
+  useEscapeClose(dialog !== null, () => { setDialog(null); setError(""); });
+  useEscapeClose(settingsOpen, closeSettingsModal);
+  useEscapeClose(serverSettingsOpen, closeServerSettingsModal);
+  useEscapeClose(peopleOpen, closePeopleModal);
+  useEscapeClose(membersOpen, closeMembersModal);
+  useEscapeClose(pendingInvite !== null, cancelPendingInvite);
   useEffect(() => {
     let active = true;
     const refreshCall = async () => {
@@ -1104,7 +1116,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             {workspaceMode === "servers" ? <><div className="server-switcher">
               <div className="server-switcher-actions"><button type="button" className="icon-action" onClick={() => setDialog("server")} aria-label="Criar servidor" title="Criar servidor"><FontAwesomeIcon icon={faPlus} /></button>{server && <button type="button" className="icon-action" onClick={() => void openMembers()} aria-label="Ver membros" title="Ver membros"><FontAwesomeIcon icon={faUsers} /></button>}{canManageServer && <button type="button" className="icon-action" onClick={() => { if (server) { setError(""); setDeleteTarget({ kind: "server", id: server.id, name: server.name }); } }} aria-label={`Remover servidor ${server?.name ?? ""}`} title="Remover servidor"><FontAwesomeIcon icon={faTrashCan} /></button>}</div>
             </div>
-            {servers.length === 0 ? <div className="no-server"><p>Você ainda não tem um servidor.</p><button onClick={() => setDialog("server")}>Criar o primeiro</button></div> : <>
+            {servers.length === 0 ? <div className="no-server"><p>Você ainda não tem um servidor.</p><button type="button" className="account-primary" onClick={() => setDialog("server")}>Criar o primeiro</button></div> : <>
               <section><div className="channel-heading"><h2>Salas de texto</h2><button onClick={() => setDialog("text")}>+ nova</button></div>{grouped.text.map((item) => <div className="channel-row" key={item.id}><button className={`channel-primary ${item.id === channel?.id ? "active" : ""}`} onClick={() => selectText(item)}><span>#</span>{item.name}</button>{(canManageServer || item.createdBy === user.id) && <button className="channel-delete" onClick={() => requestChannelDeletion(item)} aria-label={`Remover sala de texto ${item.name}`} title="Remover sala"><FontAwesomeIcon icon={faTrashCan} fixedWidth /></button>}</div>)}</section>
               <section><div className="channel-heading"><h2>Salas de voz</h2><button onClick={() => setDialog("voice")}>+ nova</button></div>{grouped.voice.map((item) => <div className="voice-tree-item" key={item.id}><div className="channel-row"><button className={`channel-primary ${item.id === channel?.id ? "active" : ""} ${item.id === activeVoiceChannelId ? "joined" : ""}`} onClick={() => void enterVoice(item)}><span><FontAwesomeIcon icon={faVolumeHigh} fixedWidth /></span>{item.name}{item.id === activeVoiceChannelId && <small>conectado</small>}</button>{(canManageServer || item.createdBy === user.id) && <button className="channel-delete" onClick={() => requestChannelDeletion(item)} aria-label={`Remover sala de voz ${item.name}`} title="Remover sala"><FontAwesomeIcon icon={faTrashCan} fixedWidth /></button>}</div><div className="voice-tree-members">{voiceMembers.filter((member) => member.channelId === item.id && (member.userId !== user.id || item.id === activeVoiceChannelId)).map((member) => { const isLocal = member.userId === user.id; const level = isLocal ? localVoiceRef.current.level : member.level; const memberMuted = isLocal ? localVoiceRef.current.muted : member.muted; const memberOutputMuted = isLocal ? localVoiceRef.current.outputMuted : member.outputMuted; const avatar = isLocal ? profileUser.avatarUrl : member.avatarUrl; const accent = isLocal ? profileUser.accentColor : member.accentColor; return <div className={`${level > 8 && !memberMuted ? "talking" : ""}${memberMuted ? " mic-muted" : ""}${memberOutputMuted ? " deafened" : ""}`} key={member.userId} onContextMenu={(event) => { if (isLocal) return; event.preventDefault(); const width = 176; const height = 64; setMemberVolumeMenu({ userId: member.userId, displayName: member.displayName, left: Math.max(8, Math.min(event.clientX, window.innerWidth - width - 8)), top: Math.max(8, Math.min(event.clientY, window.innerHeight - height - 8)) }); }}><button className={`voice-member-avatar profile-open-button${memberMuted ? " muted" : ""}`} onClick={() => void openProfile(member.userId)} aria-label={`Ver perfil de ${member.displayName}`}><ProfileAvatar name={member.displayName} url={avatar} accent={accent} /></button><span>{member.displayName}</span>{memberOutputMuted && <span className="deafened-indicator" title="Áudio totalmente mutado" aria-label="Áudio totalmente mutado"><FontAwesomeIcon icon={faHeadphones} /></span>}{memberMuted && <small>mudo</small>}</div>; })}</div></div>)}</section>
             </>}</> : <section className="direct-section friends-list"><div className="channel-heading"><h2>Chats privados</h2></div>{social.incoming.length > 0 && <button className="friend-request-alert" onClick={() => setNotificationsOpen(true)}><FontAwesomeIcon icon={faBell} /> {social.incoming.length} solicitação(ões) pendente(s)</button>}{directConversations.length === 0 && <small className="direct-empty">Seus chats aparecem após aceitar uma amizade e iniciar uma conversa.</small>}{directConversations.map((item) => { const isCurrentCall = privateCall?.conversationId === item.id; return <div className="voice-tree-item direct-row" key={item.id}><div className="channel-row"><button className={`channel-primary ${item.id === directId ? "active" : ""}`} onClick={() => { setDirectId(item.id); setChannelId(""); }}><ProfileAvatar className="direct-avatar" name={item.otherDisplayName} url={item.otherAvatarUrl} accent={item.accentColor} />{item.otherDisplayName}<small className={isCurrentCall ? "person-in-call" : "person-out-call"}>{isCurrentCall ? (privateCall?.status === "ringing" ? "chamando" : "em ligação") : "chat"}</small></button><button className={`direct-call-button ${isCurrentCall ? "active" : ""}`} disabled={Boolean(privateCall)} onClick={() => void startPrivateCall(item)} aria-label={`Ligar para ${item.otherDisplayName}`} title="Iniciar ligação privada"><FontAwesomeIcon icon={faPhone} fixedWidth /></button></div></div>; })}{social.friends.filter((friend) => !directConversations.some((item) => item.otherUserId === friend.id)).map((friend) => <div className="voice-tree-item direct-row" key={`friend-${friend.id}`}><div className="channel-row"><button className="channel-primary" onClick={() => void startDirect(friend)}><ProfileAvatar className="direct-avatar" name={friend.displayName} url={friend.avatarUrl} accent={friend.accentColor} />{friend.displayName}<small className="person-out-call">amigo</small></button></div></div>)}</section>}

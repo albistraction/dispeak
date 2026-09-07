@@ -8,7 +8,7 @@ import type { EmojiClickData } from "emoji-picker-react";
 import { API_URL, api } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
 import { displayedMediaUrl as resolveDisplayedMediaUrl } from "./media-url";
-import { dismissOnBackdrop } from "./overlay-utils";
+import { dismissOnBackdrop, useEscapeClose } from "./overlay-utils";
 import { SCREEN_TUNE_INTERVAL_MS, WARMUP_MS, screenEncodingFor, warmupScaleFor, type ScreenQualityProfile } from "./screen-quality";
 import { SYNC_HEARTBEAT_MS, correctionFor, expectedPosition, extractYouTubeVideoId, formatPosition, normalizeMediaUrl, shouldReloadSyncMedia } from "./playback-sync";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
@@ -601,6 +601,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   useEffect(() => {
     if (!chatToolsOpen && mentionQuery === null && reactionPicker === null) return;
+    const closeAllFloatingPanels = () => {
+      closeMediaPicker();
+      setMentionQuery(null);
+      setMentionCandidates([]);
+      closeReactionPicker();
+    };
     const dismissFloatingPanels = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Element)) return;
@@ -611,9 +617,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       }
       if (reactionPicker && !target.closest(".message-reaction-picker, .message-reaction-add")) closeReactionPicker();
     };
+    const dismissOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") closeAllFloatingPanels(); };
     document.addEventListener("pointerdown", dismissFloatingPanels, true);
-    return () => document.removeEventListener("pointerdown", dismissFloatingPanels, true);
+    document.addEventListener("keydown", dismissOnEscape);
+    return () => { document.removeEventListener("pointerdown", dismissFloatingPanels, true); document.removeEventListener("keydown", dismissOnEscape); };
   }, [chatToolsOpen, mentionQuery, reactionPicker]);
+  /* Esc fecha modais não-destrutivos da sala; votação e transmissão nunca são destrutivas ao fechar. */
+  useEscapeClose(Boolean(vote), () => setVote(null));
+  useEscapeClose(shareModal, () => { setShareCaptureError(""); setShareModal(false); });
+  useEscapeClose(syncModal, closeSyncModal);
 
   useEffect(() => {
     onMediaStateChangeRef.current?.({ screen: screenSharing, camera: cameraSharing, movie: Boolean(syncSession) });
