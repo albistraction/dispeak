@@ -371,7 +371,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
   box-shadow: inset 3px 0 var(--mineral), 0 1px rgba(255,255,255,.72);
 }
 .channel-row>.channel-primary.joined { color: #5a5a53; }
-.channel-row>.channel-primary>span { width: 17px; color: #817c71; font: 600 15px var(--font-display); text-align: center; }
+.channel-row>.channel-primary>span:not(.channel-name) { width: 17px; color: #817c71; font: 600 15px var(--font-display); text-align: center; }
 .channel-row>.channel-primary>.channel-name {
   width: auto;
   min-width: 0;
@@ -1665,7 +1665,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
   color: #f1ede4;
   box-shadow: inset 3px 0 var(--mineral);
 }
-.community-shell[data-theme="dark"] .channel-row>.channel-primary>span { color: #9b9b93; }
+.community-shell[data-theme="dark"] .channel-row>.channel-primary>span:not(.channel-name) { color: #9b9b93; }
 .community-shell[data-theme="dark"] .channel-row:hover>.channel-delete,
 .community-shell[data-theme="dark"] .channel-row>.channel-delete:focus-visible,
 .community-shell[data-theme="dark"] .direct-call-button:hover { background: #383a34; }
