@@ -1489,6 +1489,8 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .community-shell[data-theme="dark"] .chat-first-content { background: var(--paper); }
 .community-shell[data-theme="dark"] .channel-list { border-color: #46483f; background: #242520; color: #d1cec5; box-shadow: inset -1px 0 #151613; }
 .community-shell[data-theme="dark"] .channel-server-title { border-color: #11120f; background-color: #2a2b26; background-image: linear-gradient(#353731,#252621); background-size: cover; background-position: center; }
+.community-shell[data-theme="dark"] .server-title-invite, .community-shell[data-theme="dark"] .server-edit-hint { color: #ddd8ce; }
+.community-shell[data-theme="dark"] .server-title-invite:hover { background: rgba(255,255,255,.12); }
 .community-shell[data-theme="dark"] .server-switcher { border-color: #484a43; background: #2d2e29; }
 .community-shell[data-theme="dark"] .server-switcher label,
 .community-shell[data-theme="dark"] .channel-list h2 { color: #a9a69d; }
@@ -2981,7 +2983,12 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .channel-server-title.editable { position:relative; cursor:pointer; }
 .channel-server-title.editable:hover { filter:brightness(1.08); }
 .channel-server-title.editable:focus-visible { outline: 2px solid var(--mineral-bright); outline-offset: -2px; }
-.server-edit-hint { width:11px; height:11px; margin-left:auto; flex:none; color:#ddd8ce; opacity:.72; }
+.server-title-invite { width:30px; height:30px; margin-left:auto; flex:none; display:grid; place-items:center; border:0; border-radius:var(--r-xs); background:transparent; color:#726c5f; opacity:.85; transition:background-color .14s var(--ease), opacity .14s var(--ease), transform .1s var(--ease); }
+.server-title-invite:hover { background:rgba(0,0,0,.08); opacity:1; }
+.server-title-invite:active { transform:scale(.93); }
+.server-title-invite:focus-visible { outline:2px solid var(--mineral-bright); outline-offset:2px; }
+.server-title-invite svg { width:13px; height:13px; }
+.server-edit-hint { width:11px; height:11px; flex:none; color:#726c5f; opacity:.72; }
 
 /* Friends use the same visual rhythm as conversation rows */
 .friends-list .add-friend-button { width:100%; min-height:40px; margin:0 0 7px; padding:5px 7px 5px 15px; grid-template-columns:28px minmax(0,1fr); gap:7px; border:0; border-left:1px dotted #aaa398; border-radius:0; background:transparent; box-shadow:none; }

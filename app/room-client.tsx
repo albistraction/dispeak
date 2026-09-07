@@ -81,8 +81,8 @@ function renderMessageBody(body: string, ownUsername: string) {
   });
 }
 
-/** Convite do próprio Concord embutido no corpo da mensagem (ver copyInvite
- * abaixo) — extrai token/canal do link pra mostrar um cartão de preview ao
+/** Convite do próprio Concord embutido no corpo da mensagem (copiado pelo
+ * botão no cabeçalho da sidebar, em workspace-client.tsx) — extrai token/canal do link pra mostrar um cartão de preview ao
  * vivo em vez de deixar o link cru, igual Discord faz com convite dele
  * mesmo. */
 function extractInviteLink(body: string): { url: string; token: string; channelId: string | null } | null {
@@ -3194,17 +3194,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     await shareScreen();
   }
 
-  async function copyInvite() {
-    if (channel.serverId === "direct") { setNotice("Convites de servidor não estão disponíveis em chamadas privadas."); return; }
-    try {
-      const result = await api<{ invite: { token: string } }>(`/api/servers/${channel.serverId}/invites`, { method: "POST" });
-      const channelParam = activeVoiceChannelId ? `&channel=${activeVoiceChannelId}` : "";
-      const link = `${window.location.origin}${window.location.pathname}#invite=${encodeURIComponent(result.invite.token)}${channelParam}`;
-      await navigator.clipboard.writeText(link);
-      setNotice(activeVoiceChannelId ? "Convite da chamada copiado. Ao abrir o link, seu amigo entra direto na chamada de voz." : "Convite copiado. Ao abrir o link, seu amigo entra automaticamente no servidor.");
-    } catch { setNotice("Não foi possível copiar o link automaticamente."); }
-  }
-
   function changeMessage(next: string) {
     setMessage(next);
     const match = next.match(/(?:^|\s)@([a-z0-9._-]*)$/i);
@@ -3504,7 +3493,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       </header> : <header className="retro-header chat-toolbar">
         <div className="room-context"><b><span className="green-dot" />{channel.name}</b></div>
         <div className="chat-toolbar-actions">
-          <button onClick={() => void copyInvite()}>Copiar convite</button>
           {audioPlaybackBlocked && <button onClick={() => void playRemoteAudio()}>Ativar áudio</button>}
           {playbackPaused ? <button disabled={!activeVoiceChannelId} onClick={() => void applyPlaybackState(false)}>Retomar vídeo</button> : <button disabled={!connected || (!screenSharing && !receivingScreen)} onClick={requestVote}>Votar pausa</button>}
         </div>
