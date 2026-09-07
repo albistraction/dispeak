@@ -81,6 +81,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [pendingInvite, setPendingInvite] = useState<PendingInvite | null>(null);
   const [pendingVoiceJoin, setPendingVoiceJoin] = useState<{ serverId: string; channelId: string } | null>(null);
   const [activeVoiceChannelId, setActiveVoiceChannelId] = useState("");
+  const [voiceElapsedSeconds, setVoiceElapsedSeconds] = useState(0);
+  const voiceJoinedAtRef = useRef<number | null>(null);
   const [activeVoicePrivate, setActiveVoicePrivate] = useState(false);
   const [voiceMembers, setVoiceMembers] = useState<VoiceMember[]>([]);
   const [masterVolume, setMasterVolume] = useState(1);
@@ -660,6 +662,16 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     } catch { setNotice("Não foi possível copiar o link automaticamente."); }
   }
 
+  useEffect(() => {
+    if (!activeVoiceChannelId) { voiceJoinedAtRef.current = null; setVoiceElapsedSeconds(0); return; }
+    voiceJoinedAtRef.current = Date.now();
+    setVoiceElapsedSeconds(0);
+    const interval = window.setInterval(() => {
+      if (voiceJoinedAtRef.current) setVoiceElapsedSeconds(Math.floor((Date.now() - voiceJoinedAtRef.current) / 1000));
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [activeVoiceChannelId]);
+
   function openServerSettings() {
     if (!server) return;
     setError("");
@@ -1170,7 +1182,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             </div>}
             <div className="voice-dock-controls"><div className="join-quick-controls" aria-label="Ações da chamada"><button type="button" className={mediaState.camera ? "media-active" : ""} disabled={!mediaControlsAvailable} aria-pressed={mediaState.camera} aria-label={mediaState.camera ? "Desligar webcam" : "Ligar webcam"} title={mediaControlsAvailable ? (mediaState.camera ? "Desligar webcam" : "Ligar webcam") : "Entre na sala exibida para usar a webcam"} onClick={() => activeRoomRef.current?.toggleCamera()}><FontAwesomeIcon icon={mediaState.camera ? faVideo : faVideoSlash} fixedWidth /></button><button type="button" className={mediaState.screen ? "media-active" : ""} disabled={!mediaControlsAvailable} aria-pressed={mediaState.screen} aria-label={mediaState.screen ? "Parar transmissão de tela" : "Transmitir tela"} title={mediaControlsAvailable ? (mediaState.screen ? "Parar transmissão de tela" : "Transmitir tela") : "Entre na sala exibida para transmitir"} onClick={() => activeRoomRef.current?.toggleScreenShare()}><FontAwesomeIcon icon={faDisplay} fixedWidth /></button><button type="button" className={mediaState.movie ? "media-active" : ""} disabled={!mediaControlsAvailable} aria-pressed={mediaState.movie} aria-label={mediaState.movie ? "Encerrar sessão de filme" : "Abrir sessão de filme"} title={mediaControlsAvailable ? (mediaState.movie ? "Encerrar sessão sincronizada" : "Sessão sincronizada") : "Entre na sala exibida para abrir um filme"} onClick={() => activeRoomRef.current?.toggleSyncSession()}><FontAwesomeIcon icon={faFilm} fixedWidth /></button><button type="button" className={`noise-suppression-action${voiceSettings.noiseSuppression !== "light" ? " media-active" : ""}`} disabled={!activeVoiceChannelId} aria-pressed={voiceSettings.noiseSuppression !== "light"} aria-label={voiceSettings.noiseSuppression !== "light" ? "Desligar supressão de ruído" : "Ligar supressão de ruído"} title={voiceSettings.noiseSuppression !== "light" ? "Desligar supressão de ruído" : "Ligar supressão de ruído"} onClick={() => void toggleQuickNoiseSuppression()}><FontAwesomeIcon icon={faWaveSquare} fixedWidth /></button></div></div>
             <div className="voice-dock-identity">
-              <button type="button" className="voice-dock-status own-profile-trigger" onClick={() => { if (ownProfileOpen) setPresenceMenuOpen(false); setOwnProfileOpen(!ownProfileOpen); }} aria-expanded={ownProfileOpen} title={activeVoiceChannelId ? "Conectado à chamada" : "fora da chamada"}><span className={`presence-avatar ${profileUser.presenceStatus}`}><ProfileAvatar className="dock-avatar" name={profileUser.displayName} url={profileUser.avatarUrl} accent={profileUser.accentColor} /><i /></span><span><b>{profileUser.displayName}</b><small>{activeVoiceChannelId ? "Em voz" : `@${profileUser.username}`}</small></span></button>
+              <button type="button" className="voice-dock-status own-profile-trigger" onClick={() => { if (ownProfileOpen) setPresenceMenuOpen(false); setOwnProfileOpen(!ownProfileOpen); }} aria-expanded={ownProfileOpen} title={activeVoiceChannelId ? "Conectado à chamada" : "fora da chamada"}><span className={`presence-avatar ${profileUser.presenceStatus}`}><ProfileAvatar className="dock-avatar" name={profileUser.displayName} url={profileUser.avatarUrl} accent={profileUser.accentColor} /><i /></span><span><b>{profileUser.displayName}</b><small>{activeVoiceChannelId ? `Em voz · ${Math.floor(voiceElapsedSeconds / 60)}:${String(voiceElapsedSeconds % 60).padStart(2, "0")}` : `@${profileUser.username}`}</small></span></button>
               <div className="voice-dock-shortcuts">
                 <span className="voice-dock-shortcut"><button type="button" className={micControlMuted ? "active" : ""} disabled={outputControlMuted} aria-pressed={micControlMuted} aria-label={micControlMuted ? "Ativar microfone" : "Mutar microfone"} title={outputControlMuted ? "Ative o áudio antes de ativar o microfone" : (activeVoiceChannelId ? (micControlMuted ? "Ativar microfone" : "Mutar microfone") : (micControlMuted ? "Entrar com microfone mudo" : "Entrar com microfone ligado"))} onClick={toggleMicrophoneControl}><FontAwesomeIcon icon={micControlMuted ? faMicrophoneSlash : faMicrophone} fixedWidth /></button><button type="button" className="voice-dock-shortcut-caret" aria-expanded={quickAudioMenu === "mic"} aria-label="Mais opções de microfone" title="Mais opções de microfone" onClick={() => setQuickAudioMenu((current) => current === "mic" ? "" : "mic")}><FontAwesomeIcon icon={faChevronDown} fixedWidth /></button></span>
                 <span className="voice-dock-shortcut"><button type="button" className={outputControlMuted ? "active" : ""} aria-pressed={outputControlMuted} aria-label={outputControlMuted ? "Ativar som" : "Mutar som"} title={activeVoiceChannelId ? (outputControlMuted ? "Ativar som" : "Mutar som e microfone") : (outputControlMuted ? "Entrar com som mudo" : "Entrar com som e microfone mudos")} onClick={toggleOutputControl}><FontAwesomeIcon icon={outputControlMuted ? faVolumeXmark : faHeadphones} fixedWidth /></button><button type="button" className="voice-dock-shortcut-caret" aria-expanded={quickAudioMenu === "output"} aria-label="Mais opções de áudio" title="Mais opções de áudio" onClick={() => setQuickAudioMenu((current) => current === "output" ? "" : "output")}><FontAwesomeIcon icon={faChevronDown} fixedWidth /></button></span>
