@@ -3,7 +3,7 @@
 import { FormEvent, Fragment, Suspense, forwardRef, lazy, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faImage, faMagnifyingGlass, faMicrophone, faPaperclip, faPause, faPen, faPlay, faReply, faStar, faStop, faVideo, faVolumeHigh, faVolumeXmark, faWindowMaximize, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faImage, faMagnifyingGlass, faMicrophone, faPaperclip, faPause, faPen, faPlay, faReply, faStar, faStop, faUsers, faVideo, faVolumeHigh, faVolumeXmark, faWindowMaximize, faXmark } from "@fortawesome/free-solid-svg-icons";
 import type { EmojiClickData } from "emoji-picker-react";
 import { API_URL, api } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
@@ -256,6 +256,8 @@ type RoomClientProps = {
   memberVolumes?: Record<string, number>;
   micGain?: number;
   onOpenProfile?(userId: string, anchor?: { left: number; right: number; top: number; bottom: number }): void;
+  onOpenMembers?(): void;
+  membersPanelOpen?: boolean;
   onVoicePresenceUpsert(member: VoiceMember): void;
   onVoicePresenceRemove(userId: string): void;
   onLocalVoiceActivity(level: number, muted: boolean): void;
@@ -302,7 +304,7 @@ function safeTurnServers(value: unknown): RTCIceServer[] {
 }
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable },
+  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -450,7 +452,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [typingUsers, setTypingUsers] = useState<{ userId: string; displayName: string }[]>([]);
   const [notice, setNotice] = useState("");
   const [vote, setVote] = useState<VoteState | null>(null);
-  const [playbackPaused, setPlaybackPaused] = useState(false);
+  const [, setPlaybackPaused] = useState(false);
   const [syncSession, setSyncSession] = useState<SyncSession | null>(null);
   const [syncMedia, setSyncMedia] = useState<SyncMedia | null>(null);
   const [syncUrl, setSyncUrl] = useState("");
@@ -1607,12 +1609,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         return;
       }
       if (data.type === "vote_request") {
+        if (!syncSessionRef.current) return;
         setVote({ id: data.id, yes: 1, no: 0, choice: null, total: Math.max(1, data.total) });
         return;
       }
       if (data.type === "vote_result") {
         resolvedVotesRef.current.add(data.id);
-        if (data.approved) void applyPlaybackState(true, false);
+        if (data.approved) void pauseSyncPlaybackFromVote();
         else setNotice("Votação encerrada: a pausa não foi aprovada.");
         setVote((current) => current?.id === data.id ? null : current);
         return;
@@ -1634,7 +1637,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (resolvedVotesRef.current.has(id)) return;
     resolvedVotesRef.current.add(id);
     broadcastWire({ type: "vote_result", id, approved });
-    if (approved) await applyPlaybackState(true, false);
+    if (approved) await pauseSyncPlaybackFromVote();
     else setNotice("Votação encerrada: a pausa não foi aprovada.");
     setVote((current) => current?.id === id ? null : current);
   }
@@ -3133,13 +3136,37 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setNotice(paused ? "Votação aprovada: a transmissão P2P foi pausada para todos." : "Transmissão retomada para todos.");
   }
 
+  async function pauseSyncPlaybackFromVote() {
+    const session = syncSessionRef.current;
+    if (!session) return;
+    let position = syncPosition;
+
+    if (session.kind === "youtube") {
+      const player = youtubePlayerRef.current;
+      position = player?.getCurrentTime() ?? syncPosition;
+      if (!session.conductor) lastSyncRef.current = { position, paused: true, at: Date.now() };
+      player?.pauseVideo();
+      setSyncPosition(position);
+    } else {
+      const player = videoRef.current;
+      position = player?.currentTime ?? syncPosition;
+      if (!session.conductor) lastSyncRef.current = { position, paused: true, at: Date.now() };
+      player?.pause();
+      setSyncPosition(position);
+    }
+    setSyncPlayerPaused(true);
+    if (session.conductor) broadcastWire({ type: "sync_state", id: session.id, positionSeconds: position, paused: true });
+    setNotice("Votação aprovada: a sessão sincronizada foi pausada para todos.");
+  }
+
   function requestVote() {
+    if (!syncSessionRef.current) return;
     const total = [...voiceMeshChannelsRef.current.values()].filter((item) => item.readyState === "open").length + 1;
-    if (total === 1) { void applyPlaybackState(true); return; }
+    if (total === 1) { void pauseSyncPlaybackFromVote(); return; }
     const next = { id: crypto.randomUUID(), yes: 1, no: 0, choice: "yes" as const, total };
     setVote(next);
     broadcastWire({ type: "vote_request", id: next.id, total });
-    setNotice("Votação enviada aos participantes da chamada.");
+    setNotice("Votação para pausar a sessão enviada aos participantes.");
   }
 
   function castVote(choice: VoteChoice) {
@@ -3491,10 +3518,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         </nav>
         <label className="direct-message-search"><span className="visually-hidden">Buscar nesta conversa</span><input value={messageSearch} onChange={(event) => setMessageSearch(event.target.value)} placeholder={`Buscar ${directPeerName ?? channel.name}`} /><FontAwesomeIcon icon={faMagnifyingGlass} /></label>
       </header> : <header className="retro-header chat-toolbar">
-        <div className="room-context"><b><span className="green-dot" />{channel.name}</b></div>
+        <div className="room-context"><b><span className="room-kind-icon" aria-hidden="true">{channel.kind === "text" ? "#" : <FontAwesomeIcon icon={faVolumeHigh} fixedWidth />}</span><span className="room-toolbar-name">{channel.name}</span></b></div>
         <div className="chat-toolbar-actions">
+          <span className="room-connection-state">{activeVoiceChannelId ? (micMuted ? "VOZ — MUDO" : `P2P — ${peerStatus.toUpperCase()} • ${voiceSuppressionLabel}`) : "CHAT"}</span>
           {audioPlaybackBlocked && <button onClick={() => void playRemoteAudio()}>Ativar áudio</button>}
-          {playbackPaused ? <button disabled={!activeVoiceChannelId} onClick={() => void applyPlaybackState(false)}>Retomar vídeo</button> : <button disabled={!connected || (!screenSharing && !receivingScreen)} onClick={requestVote}>Votar pausa</button>}
+          {onOpenMembers && <button type="button" className={`members-toolbar-button${membersPanelOpen ? " active" : ""}`} onClick={onOpenMembers} aria-expanded={membersPanelOpen} aria-controls="server-members-panel" aria-label="Ver membros do servidor" title="Membros do servidor"><FontAwesomeIcon icon={faUsers} /></button>}
         </div>
       </header>}
       <audio ref={screenAudioRef} autoPlay muted={selectedBroadcastId === "sync" || screenVolume === 0} aria-label="Áudio remoto da transmissão"><track kind="captions" label="Sem legendas disponíveis" /></audio>
@@ -3537,6 +3565,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 <time>{formatPosition(syncPosition)}</time>
               </div>}
               {showViewerControls && <div className="local-media-controls" aria-label="Controles locais do espectador">
+                {viewingSyncSession && syncSession && !syncSession.conductor && !syncPlayerPaused && <button type="button" className="sync-vote-button" disabled={!connected} onClick={requestVote} aria-label="Votar para pausar a sessão" title={connected ? "Votar para pausar para todos" : "Aguardando conexão com os participantes"}><FontAwesomeIcon icon={faPause} fixedWidth /><span>Votar pausa</span></button>}
                 <button type="button" className={screenVolume === 0 ? "active" : ""} onClick={toggleMediaAudio} aria-label={screenVolume === 0 ? "Ativar áudio da transmissão" : "Mutar áudio da transmissão"} title={screenVolume === 0 ? "Ativar áudio local" : "Mutar áudio local"}><FontAwesomeIcon icon={screenVolume === 0 ? faVolumeXmark : faVolumeHigh} fixedWidth /></button>
                 <input type="range" min="0" max="100" step="1" value={Math.round(screenVolume * 100)} onChange={(event) => changeScreenVolume(Number(event.target.value) / 100)} aria-label={syncSession ? "Volume local do player sincronizado" : "Volume local da transmissão de tela"} />
                 <span>{Math.round(screenVolume * 100)}%</span>
@@ -3551,7 +3580,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           {alternativeBroadcastCount > 0 && <div className="broadcast-grid" aria-label="Outras fontes disponíveis">{syncSession && selectedBroadcastId !== "sync" && <SourceTile label={`Sessão — ${syncSession.mediaTitle}`} selected={false} onSelect={selectSyncView} />}{screenStreamRef.current && selectedBroadcastId !== "local-screen" && <MediaTile stream={screenStreamRef.current} label={`${user.displayName} — tela`} kind="screen" selected={false} onSelect={() => { if (screenStreamRef.current) selectLocalBroadcast(screenStreamRef.current, "local-screen"); }} />}{cameraStreamRef.current && selectedBroadcastId !== "local-camera" && <MediaTile stream={cameraStreamRef.current} label={`${user.displayName} — webcam`} kind="camera" selected={false} onSelect={() => { if (cameraStreamRef.current) selectLocalBroadcast(cameraStreamRef.current, "local-camera"); }} />}{remoteBroadcasts.filter((item) => item.id !== selectedBroadcastId).map((item) => <MediaTile key={item.id} stream={item.stream} label={`${item.displayName} — ${item.kind === "screen" ? "tela" : "webcam"}`} kind={item.kind} selected={false} onSelect={() => selectBroadcast(item)} />)}</div>}
         </section>
         <section className="chat-terminal primary-chat" hidden={broadcastActive && !chatOpenDuringBroadcast}>
-          <div className="window-title"><span>{channel.kind === "text" ? "#" : <FontAwesomeIcon icon={faVolumeHigh} fixedWidth />} {channel.name}</span><span>{activeVoiceChannelId ? (micMuted ? "VOZ — MUDO" : `P2P — ${peerStatus.toUpperCase()} • ${voiceSuppressionLabel}`) : "CHAT"}</span></div>
           <div className="chat-log" ref={chatLogRef}>{visibleMessages.length === 0 ? <div className="empty-chat">{messageSearch.trim() ? "Nenhuma mensagem encontrada nesta conversa." : <>Nenhuma mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}.<br />Comece a conversa desta sala.</>}</div> : visibleMessages.map((item, index) => <Fragment key={item.id}>
             {(index === 0 || messageDayKey(visibleMessages[index - 1].createdAt) !== messageDayKey(item.createdAt)) && <div className="chat-day-separator"><span>{formatMessageDay(item.createdAt)}</span></div>}
             <article id={`message-${item.id}`} className={`${item.userId === user.id ? "mine" : "theirs"}${messageMentionsUsername(item.body, user.username) ? " mentions-me" : ""}`}>
@@ -3624,7 +3652,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         </section>
       </section>
 
-      {vote && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => setVote(null))}><section><div className="window-title"><span>Votação para pausar</span><button type="button" className="modal-close" onClick={() => setVote(null)} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="modal-body"><span className="pause-symbol">Ⅱ</span><h2>Pausar a transmissão?</h2><p>A maioria dos participantes da chamada precisa aprovar.</p><div className="vote-meter"><span style={{ width: `${Math.min(100, vote.yes / Math.max(1, vote.total) * 100)}%` }} /></div><small>Sim: {vote.yes} &nbsp;|&nbsp; Não: {vote.no} &nbsp;|&nbsp; Participantes: {vote.total}</small><div><button onClick={() => castVote("yes")} disabled={Boolean(vote.choice)}>Sim, pausar</button><button onClick={() => castVote("no")} disabled={Boolean(vote.choice)}>Não</button></div></div></section></div>}
+      {vote && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => setVote(null))}><section><div className="window-title"><span>Votação para pausar</span><button type="button" className="modal-close" onClick={() => setVote(null)} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="modal-body"><span className="pause-symbol">Ⅱ</span><h2>Pausar a sessão sincronizada?</h2><p>A maioria dos participantes da chamada precisa aprovar.</p><div className="vote-meter"><span style={{ width: `${Math.min(100, vote.yes / Math.max(1, vote.total) * 100)}%` }} /></div><small>Sim: {vote.yes} &nbsp;|&nbsp; Não: {vote.no} &nbsp;|&nbsp; Participantes: {vote.total}</small><div><button onClick={() => castVote("yes")} disabled={Boolean(vote.choice)}>Sim, pausar</button><button onClick={() => castVote("no")} disabled={Boolean(vote.choice)}>Não</button></div></div></section></div>}
       {shareModal && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => { setShareCaptureError(""); setShareModal(false); })}><section className="share-dialog screen-share-dialog"><div className="window-title"><span>Transmitir para {channel.name}</span><button type="button" className="modal-close" onClick={() => { setShareCaptureError(""); setShareModal(false); }} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="modal-body share-modal-body">
         {!isConcordDesktop() && <header className="share-modal-intro"><span className="share-modal-icon"><FontAwesomeIcon icon={faDisplay} /></span><div><h2>Escolha o que transmitir</h2><p>Compartilhe uma tela, janela ou guia com as pessoas desta sala.</p></div></header>}
         {isConcordDesktop() && <section className="share-modal-section desktop-capture-section" aria-labelledby="desktop-capture-title">

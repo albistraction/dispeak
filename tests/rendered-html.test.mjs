@@ -55,6 +55,7 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(workspace, /server-inbox-trigger/);
   assert.match(workspace, /serverInboxItems/);
   assert.match(workspace, /aria-controls="server-inbox-panel"/);
+  assert.match(workspace, /workspaceMode === "friends" && server.*setWorkspaceMode\("servers"\).*setDirectId\(""\)/s);
   assert.match(workspace, /serverMenuOpen && !target\.closest\("\.server-inbox-panel, \.server-inbox-trigger"\)/);
   assert.match(workspace, /Criar sala/);
   assert.match(workspace, /Salas de texto/);
@@ -710,6 +711,8 @@ test("mantém o compositor visível, organiza mídia no dock e oferece tema e da
   assert.match(room, /toggleScreenShare\(\): void/);
   assert.match(room, /toggleSyncSession\(\): void/);
   assert.match(workspace, /voice-dock-controls/);
+  assert.match(workspace, /className=\{`voice-dock\$\{activeVoiceChannelId \? " in-voice" : ""\}`\}/);
+  assert.match(workspace, /activeVoiceChannelId && <><div className="voice-status-bar">/);
   assert.match(workspace, /faDisplay/);
   assert.match(workspace, /faVideo/);
   assert.match(workspace, /faFilm/);
@@ -719,6 +722,8 @@ test("mantém o compositor visível, organiza mídia no dock e oferece tema e da
   assert.match(css, /\.primary-chat>\.chat-log \{/);
   assert.match(css, /\.community-shell\[data-theme="dark"\]/);
   assert.match(css, /grid-template-columns: repeat\(auto-fill,minmax\(46px,1fr\)\)/);
+  assert.match(css, /\.channel-list footer\.voice-dock \{[\s\S]*?align-content: end;/);
+  assert.match(css, /\.chat-composer \{ padding: 16px 18px 12px; \}/);
 });
 
 test("mantém popups e modais acima do conteúdo sem cortar a sidebar", async () => {
@@ -733,6 +738,28 @@ test("mantém popups e modais acima do conteúdo sem cortar a sidebar", async ()
   assert.match(css, /\.channel-list\s*\{[\s\S]*?overflow:visible/);
   assert.match(css, /\.retro-modal\s*\{\s*z-index:var\(--layer-modal\)/);
   assert.match(css, /\.incoming-call-modal\s*\{\s*z-index:var\(--layer-urgent-modal\)/);
+});
+
+test("usa um único cabeçalho de sala com ícone contextual", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+
+  assert.match(room, /className="room-kind-icon"/);
+  assert.match(room, /channel\.kind === "text" \? "#" : <FontAwesomeIcon icon=\{faVolumeHigh\}/);
+  assert.match(room, /className="room-connection-state"/);
+  assert.doesNotMatch(room, /<div className="window-title"><span>\{channel\.kind === "text"/);
+  assert.match(css, /\.room-toolbar-name \{[^}]*text-overflow: ellipsis;/);
+});
+
+test("separa entrada na voz da abertura do chat da sala", async () => {
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+  const enterVoice = workspace.slice(workspace.indexOf("async function enterVoice"), workspace.indexOf("async function connectPrivateVoice"));
+
+  assert.match(enterVoice, /activeVoiceChannelId === target\.id[\s\S]*?selectVoiceChat\(target\);[\s\S]*?return;[\s\S]*?primeUiSounds\(\)/);
+  assert.match(workspace, /className="channel-chat"[\s\S]*?onClick=\{\(\) => selectVoiceChat\(item\)\}/);
+  assert.match(workspace, /aria-label=\{`Abrir chat da sala \$\{item\.name\}`\}/);
+  assert.match(css, /\.channel-row>\.channel-chat/);
 });
 
 test("fecha sobreposições fora do conteúdo e reinicia a busca de mídia", async () => {
@@ -886,11 +913,13 @@ test("força o contraste do campo de busca de emoji direto no elemento e lista m
   assert.match(models, /record ServerMember\(/);
   assert.match(workspace, /async function openMembers\(\)/);
   assert.match(workspace, /api<\{ members: ServerMember\[\] \}>\(`\/api\/servers\/\$\{server\.id\}\/members`\)/);
-  assert.match(workspace, /className="retro-modal social-modal" role="dialog" aria-modal="true" onPointerDown=\{\(event\) => dismissOnBackdrop\(event, closeMembersModal\)\}/);
+  assert.match(workspace, /className="members-sidebar" id="server-members-panel"/);
+  assert.doesNotMatch(workspace, /membersOpen && <div className="retro-modal social-modal"/);
 });
 
-test("moderniza upload de avatar/banner e troca ações do servidor por ícones sem o atalho redundante de Perfil", async () => {
+test("moderniza upload de avatar/banner e move membros para a barra do canal", async () => {
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const css = await readFile(new URL("app/globals.css", root), "utf8");
 
   assert.match(workspace, /className="avatar-upload-trigger"/);
@@ -899,14 +928,18 @@ test("moderniza upload de avatar/banner e troca ações do servidor por ícones 
   assert.doesNotMatch(workspace, /className="profile-asset-actions"/);
   assert.match(css, /\.avatar-upload-trigger:hover \.avatar-upload-overlay, \.avatar-upload-trigger:focus-within \.avatar-upload-overlay \{ opacity: 1; \}/);
 
-  assert.match(workspace, /<button type="button" className="icon-action" onClick=\{\(\) => void openMembers\(\)\} aria-label="Ver membros" title="Ver membros">/);
-  const serverSwitcherActions = workspace.match(/<div className="server-switcher-actions">.*?<\/div>/s)?.[0] ?? "";
-  assert.doesNotMatch(serverSwitcherActions, />Perfil<\/button>/);
-  assert.doesNotMatch(serverSwitcherActions, /Criar servidor|Remover servidor/);
-  assert.match(css, /\.server-switcher-actions \.icon-action \{/);
+  assert.match(workspace, /onOpenMembers=\{\(\) => void openMembers\(\)\}/);
+  assert.match(workspace, /membersPanelOpen=\{membersOpen\}/);
+  assert.match(room, /className="members-toolbar-button"/);
+  assert.doesNotMatch(workspace, /className="server-switcher-actions"/);
+  assert.match(css, /\.chat-toolbar-actions \.members-toolbar-button \{/);
 
-  // criar servidor fica sempre visivel na rail persistente; remover fica no painel "Servidores" (caixa de entrada, so pro dono)
-  assert.match(workspace, /className="server-rail-add" onClick=\{\(\) => setDialog\("server"\)\} aria-label="Criar servidor"/);
+  assert.match(room, /className="sync-vote-button"/);
+  assert.match(room, /pauseSyncPlaybackFromVote/);
+  assert.match(room, /Pausar a sessão sincronizada\?/);
+
+  // criar e remover servidor ficam agrupados no painel "Servidores" (caixa de entrada; remover só pro dono)
+  assert.match(workspace, /setServerMenuOpen\(false\); setDialog\("server"\)/);
   assert.match(workspace, /item\.server\.ownerId === user\.id && <button type="button" className="server-inbox-item-remove"/);
 
   assert.match(workspace, /server\?\.ownerId === user\.id \? openServerSettings : undefined/);
