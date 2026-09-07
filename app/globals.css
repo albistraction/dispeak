@@ -3493,7 +3493,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .voice-dock-shortcut button:hover { background: transparent; }
 .voice-dock-shortcut>button:first-child { width: 34px; height: 34px; font-size: 17px; }
 .voice-dock-shortcut-caret { width: 15px; height: 34px; }
-.voice-dock-gear { width: 31px; height: 31px; font-size: 14px; }
+.voice-dock-gear { width: 34px; height: 34px; font-size: 17px; }
 
 .voice-dock .voice-quick-menu {
   left: 10px;
