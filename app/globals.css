@@ -384,7 +384,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
   white-space: nowrap;
 }
 .channel-row>.channel-primary.text-channel>span:first-child { color: #527a5b; font-weight: 800; }
-.channel-row>.channel-primary.text-channel>.channel-name { color: #41453f; font-weight: 650; }
+.channel-row>.channel-primary.text-channel>.channel-name { font-weight: 650; }
 .channel-row>.channel-primary.voice-channel.joined>span:first-child { color: #66b377; filter: drop-shadow(0 0 5px rgba(102,179,119,.26)); }
 .channel-row>.channel-primary>small { margin-left: auto; color: #56735f; font-size: 9px; font-weight: 400; text-transform: uppercase; letter-spacing: .06em; }
 .channel-row>.channel-delete,
@@ -3414,7 +3414,6 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .member-owner-mark { padding: 4px 6px; border-radius: var(--r-xs); background: #d2ddd1; color: #42604a; font-size: 8px; font-weight: 750; text-transform: uppercase; }
 .chat-toolbar-actions .members-toolbar-button.active { border-color: #718376; background: #465249; color: #eef4ef; }
 .community-shell[data-theme="dark"] .channel-row>.channel-primary.text-channel>span:first-child { color: #83bd8e; }
-.community-shell[data-theme="dark"] .channel-row>.channel-primary.text-channel>.channel-name { color: #e5e2da; }
 .community-shell[data-theme="dark"] .channel-row>.channel-primary.voice-channel.joined>span:first-child { color: #71c282; }
 .community-shell[data-theme="dark"] .members-sidebar { border-color: #44463f; background: #242520; color: #e6e2d9; box-shadow: -3px 0 18px rgba(0,0,0,.28); }
 .community-shell[data-theme="dark"] .members-sidebar-header { border-color: #44463f; background: #2b2c27; }
