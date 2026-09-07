@@ -65,6 +65,15 @@ quais a conta é membro), usa o ícone/avatar de cada servidor e agrega como
 pendências as menções de canal ainda não lidas. A troca de servidor ocorre ao
 selecionar uma linha do popover; o seletor `<select>` antigo da sidebar não é
 mais renderizado.
+Ao voltar da área **Amigos**, o primeiro clique em **Servidores** restaura
+diretamente o último servidor e canal usados. Com a área de servidores já ativa,
+o mesmo botão abre ou fecha o popover para trocar de espaço.
+
+O acesso à lista de membros fica na extremidade direita da `chat-toolbar`, ao
+lado do contexto da sala. A parte superior da `voice-dock` (estado da conexão e
+atalhos de webcam/tela/sessão) só é renderizada enquanto há uma sala de voz
+ativa; fora da chamada, a identidade e os controles prévios de entrada ocupam a
+mesma faixa inferior do compositor de mensagens.
 
 **Polling desta camada**: servidores/amigos/DMs no `load()` inicial + poll
 de social a cada 4000ms, chamada privada ativa a cada 1000ms, notificações

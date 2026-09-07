@@ -193,7 +193,7 @@ da rota ICE (direta ou relay/TURN), sem enviar telemetria ao backend.
 | play/pause/seek do vídeo direto | — | ✅ só o condutor emite, seguidores recebem |
 | barra do player do YouTube | condutor tem `controls:1` (barra real do YouTube) | seguidor tem `controls:0`, nunca vira fonte |
 | mudo/volume do próprio microfone | ✅ local | — |
-| votação de pausa (transmissão de tela) | — | ✅ maioria simples via `vote_request`/`vote`/`vote_result` |
+| votação de pausa (sessão sincronizada) | — | ✅ espectadores votam pelo player; maioria simples via `vote_request`/`vote`/`vote_result` pausa o estado sincronizado |
 | qualidade/perfil de tela compartilhada | ✅ local (quem compartilha escolhe) | orçamento de bitrate se adapta automaticamente por par |
 
 ## Dependências externas
