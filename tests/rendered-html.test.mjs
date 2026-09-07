@@ -125,8 +125,9 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(signaling, /peer_left/);
   assert.doesNotMatch(packageJson, /livekit/i);
   assert.match(room, /voiceMeshPeersRef/);
-  assert.match(room, /RnnoiseWorkletNode/);
-  assert.match(room, /rnnoise_simd\.wasm\?url/);
+  assert.match(room, /GtcrnWorkletNode/);
+  assert.match(room, /gtcrn\.wasm\?url/);
+  assert.match(room, /usesNeuralDenoise/);
   assert.match(room, /createDynamicsCompressor/);
   assert.match(room, /destination\.channelCount = 1/);
   assert.match(room, /compressor\.channelCount = 1/);
@@ -762,6 +763,19 @@ test("separa entrada na voz da abertura do chat da sala", async () => {
   assert.match(css, /\.channel-row>\.channel-chat/);
 });
 
+test("permite redimensionar a lista de canais sem acender a remoção ao passar pela sala", async () => {
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+
+  assert.match(workspace, /CHANNEL_LIST_MIN_WIDTH = 248/);
+  assert.match(workspace, /CHANNEL_LIST_MAX_WIDTH = 480/);
+  assert.match(workspace, /className="channel-list-resizer" role="slider"/);
+  assert.match(workspace, /localStorage\.setItem\(CHANNEL_LIST_WIDTH_KEY/);
+  assert.match(css, /grid-template-columns: var\(--channel-list-width, 328px\) minmax\(0, 1fr\)/);
+  assert.match(css, /\.channel-list-resizer \{[^}]*cursor: col-resize;/);
+  assert.doesNotMatch(css, /\.channel-row:hover>\.channel-delete,/);
+});
+
 test("fecha sobreposições fora do conteúdo e reinicia a busca de mídia", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
@@ -934,7 +948,7 @@ test("moderniza upload de avatar/banner e move membros para a barra do canal", a
 
   assert.match(workspace, /onOpenMembers=\{\(\) => void openMembers\(\)\}/);
   assert.match(workspace, /membersPanelOpen=\{membersOpen\}/);
-  assert.match(room, /className="members-toolbar-button"/);
+  assert.match(room, /className=\{`members-toolbar-button\$\{membersPanelOpen \? " active" : ""\}`\}/);
   assert.doesNotMatch(workspace, /className="server-switcher-actions"/);
   assert.match(css, /\.chat-toolbar-actions \.members-toolbar-button \{/);
 
