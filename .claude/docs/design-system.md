@@ -276,9 +276,56 @@ lugar nenhum; esta é a lista canônica a partir de agora):
   e `.voice-quick-profile` (linha de status on/off que não chegou a ser
   usada em nenhum JSX). Catálogo "Voz" deste arquivo atualizado para
   refletir as classes realmente em uso hoje.
-- **Etapa 7 — transmissão e catálogo (Watch Together).** Pendente.
-  `.broadcast-panel`, `.retro-player`, `.share-source`/`.share-options`,
-  `.sync-player-dialog` e a visão de detalhe do catálogo.
+- **Etapa 7 — transmissão e catálogo (Watch Together).** Concluída. Mesmo
+  padrão base+moderna das etapas anteriores, aqui em **três gerações**: o
+  player (`.retro-player`, `.player-controlbar` + `button`/`:hover`/`.active`/
+  `svg`/`input[range]`, `.player-watermark`, `.stream-statusbar`, `.stream-spec`)
+  tinha uma regra "legada" (antes do redesenho em tokens `--ink`), uma "moderna"
+  de ~500 linhas depois e uma **terceira** ("`/* Compact modern player */`")
+  mais ~1400 linhas depois, cada uma só reajustando os mesmos números
+  (tamanho de botão, cor, blur, posição no fullscreen) sem que nenhuma
+  substituísse a anterior. `.broadcast-grid`/`.broadcast-tile` tinham duas
+  gerações mais uma terceira reduzida a uma única propriedade redundante
+  (`border-radius`, já idêntica à da segunda geração). Consolidado: cada
+  seletor agora tem uma única regra canônica com o valor que já vencia por
+  ordem no arquivo; as gerações intermediárias foram removidas, preservando
+  pixel a pixel a aparência atual. **Achado mais sério**: `.broadcast-title-actions
+  button:hover { background:#fffaf0; }` — escrito quando o botão "Abrir/Ocultar
+  chat" ainda usava a paleta clara — nunca foi atualizado quando o botão em
+  repouso passou a ser escuro (`#35372f`/`#e4e0d7`); o resultado era um flash
+  de fundo quase branco ao passar o mouse sobre um botão dentro do player
+  escuro. Corrigido para um hover coerente com a paleta escura
+  (`border-color:#74776c;background:#44463e;color:#fff`), no mesmo padrão já
+  usado por `.chat-toolbar-actions button:hover`. Um segundo bug, de paridade
+  de tema: `.share-modal-body .share-options` zera borda/fundo do grid de
+  opções do modal de transmissão (pra ficar "sem caixa" dentro do modal), mas
+  a regra de tema escuro `.community-shell[data-theme="dark"] .share-options
+  {border-color;background}` tinha especificidade maior (3 classes/atributo
+  contra 2) e vencia mesmo assim — só no tema escuro, o grid de "Qualidade e
+  áudio" reaparecia com uma caixa marrom por trás, quebrando a paridade
+  clara/escura. Corrigido com um reset específico
+  `[data-theme="dark"] .share-modal-body .share-options`. Também encontrado e
+  removido, confirmado por grep sem nenhum consumidor em JSX: `.share-source`
+  (cartão "compartilhando X" de antes do `.screen-share-dialog` atual, em três
+  lugares — regra base, tema escuro e a lista de botões com hover/active em
+  lote) e `.stop-button` (botão "Parar" antigo, hoje substituído por
+  `.share-cancel`/`.share-start`; usava `!important` em toda propriedade,
+  removido junto). `.old-camera` (ícone de "sem sinal"/"player indisponível")
+  modernizado de quadrado cinza com anel duro pra círculo com o mesmo
+  gradiente e tom mineral já usado em `.catalog-image-placeholder`, consistente
+  com o resto da UI em vez de um cinza isolado. Adicionado `:focus-visible`
+  (que não existia em nenhuma geração anterior) a `.player-controlbar button`,
+  `.broadcast-tile`, `.broadcast-title-actions button` e aos itens principais
+  do modal de catálogo (`.sync-source-tabs>button`, `.youtube-search-tile`,
+  `.catalog-episode-main`, `.catalog-backup`, `.catalog-back-button`,
+  `.catalog-primary-play`), no mesmo `--mineral-bright` usado em todo o app.
+  `.retro-video`/`.youtube-sync-player` ganharam uma transição de opacidade
+  (140-180ms) na troca entre vídeo local/remoto/YouTube, que antes era um
+  corte seco. **Não tocado** (já estava consolidado, sem duplicação, numa
+  única geração): o próprio modal `.sync-player-dialog`/catálogo FilmesJr/
+  busca do YouTube — só ganhou os `:focus-visible` citados acima — e o modal
+  de captura de tela (`.screen-share-dialog`/`.capture-*`), que já tinha
+  passado pela Passada 3.
 - **Etapa 8 — unificação de modais, popovers e toasts.** Pendente. Auditoria
   cruzada de todo `.retro-modal`/`.classic-dialog`/popover do app para
   confirmar a mesma elevação, backdrop, animação e comportamento de
@@ -353,7 +400,19 @@ Sala ativa recebe `.active`; sala de voz em que você está recebe também `.joi
 
 ### Transmissão
 `.broadcast-panel`, `.retro-player`, `.retro-video` (+`.active`), `.stream-spec`,
-`.ascii-empty`, `.old-camera`, `.share-source`, `.share-options`, `.stop-button`.
+`.ascii-empty`, `.old-camera`, `.share-options`, `.player-controlbar` (+
+`.auto-hide`), `.broadcast-grid`/`.broadcast-tile`, `.broadcast-title-actions`.
+`.share-source` e `.stop-button` existiam no catálogo mas não tinham nenhum
+consumidor em JSX — removidos do CSS (ver Etapa 7 abaixo), não recrie sem uso real.
+
+### Watch Together / catálogo
+Modal `.retro-modal>.sync-player-dialog` (herda `.share-dialog`): `.sync-source-tabs`,
+`.filmesjr-search`, `.catalog-search-box`/`.catalog-search-results`/`.catalog-search-tile`,
+`.catalog-title-details` (+ `.catalog-detail-hero`, `.catalog-episode-row`,
+`.catalog-primary-play`), `.youtube-search-box`/`.youtube-search-tile`,
+`.sync-source-pane`/`.sync-url-form`, `.sync-follower-reload`. Essa superfície é
+deliberadamente sempre escura (como o player), igual `.retro-header`/`.chat-toolbar`
+já são — não precisa variante clara.
 
 ### Chat
 `.chat-terminal` / `.primary-chat`, `.chat-log`, `.empty-chat`, `.retro-chat-form`.
