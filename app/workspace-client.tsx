@@ -6,7 +6,7 @@ import { faArrowRightFromBracket, faBell, faCamera, faCheck, faChevronDown, faCh
 import { API_URL, api } from "./api-client";
 import { ensureConcordDesktopBridge } from "./concord-desktop";
 import { displayedMediaUrl as resolveDisplayedMediaUrl } from "./media-url";
-import { dismissOnBackdrop } from "./overlay-utils";
+import { dismissOnBackdrop, useEscapeClose } from "./overlay-utils";
 import RoomClient, { type RoomClientHandle, type VoiceConnectionStats } from "./room-client";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
 import { DEFAULT_VOICE_SETTINGS, normalizeVoiceSettings, type VoiceSettings } from "./voice-settings";
@@ -210,6 +210,17 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }, [notice]);
   useEffect(() => {
     if (!notificationsOpen && !ownProfileOpen && !profileView && !friendMenuFor && !memberVolumeMenu && !quickAudioMenu && !connectionStatsOpen) return;
+    const closeAllFloatingPanels = () => {
+      setNotificationsOpen(false);
+      setOwnProfileOpen(false);
+      setPresenceMenuOpen(false);
+      setProfileView(null);
+      setProfileAnchor(null);
+      setFriendMenuFor("");
+      setMemberVolumeMenu(null);
+      setQuickAudioMenu("");
+      setConnectionStatsOpen(false);
+    };
     const dismissFloatingPanels = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Element)) return;
@@ -227,9 +238,18 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       if (quickAudioMenu && !target.closest(".voice-quick-menu, .voice-dock-shortcut-caret")) setQuickAudioMenu("");
       if (connectionStatsOpen && !target.closest(".connection-stats-popover, .voice-network-trigger")) setConnectionStatsOpen(false);
     };
+    const dismissOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") closeAllFloatingPanels(); };
     document.addEventListener("pointerdown", dismissFloatingPanels, true);
-    return () => document.removeEventListener("pointerdown", dismissFloatingPanels, true);
+    document.addEventListener("keydown", dismissOnEscape);
+    return () => { document.removeEventListener("pointerdown", dismissFloatingPanels, true); document.removeEventListener("keydown", dismissOnEscape); };
   }, [notificationsOpen, ownProfileOpen, profileView, friendMenuFor, memberVolumeMenu, quickAudioMenu, connectionStatsOpen]);
+  /* Esc fecha modais não-destrutivos; confirmação de exclusão e ligação recebida ficam de fora de propósito. */
+  useEscapeClose(dialog !== null, () => { setDialog(null); setError(""); });
+  useEscapeClose(settingsOpen, closeSettingsModal);
+  useEscapeClose(serverSettingsOpen, closeServerSettingsModal);
+  useEscapeClose(peopleOpen, closePeopleModal);
+  useEscapeClose(membersOpen, closeMembersModal);
+  useEscapeClose(pendingInvite !== null, cancelPendingInvite);
   useEffect(() => {
     let active = true;
     const refreshCall = async () => {
