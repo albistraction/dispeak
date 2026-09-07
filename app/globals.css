@@ -410,7 +410,6 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .channel-row>.channel-chat svg,
 .channel-row>.channel-invite svg { width: 14px; height: 14px; }
 .channel-row>.channel-chat { opacity: .82; }
-.channel-row:hover>.channel-delete,
 .channel-row:hover>.channel-chat,
 .channel-row:hover>.channel-invite,
 .channel-row>.channel-delete:focus-visible,
@@ -868,8 +867,8 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .sticker-picker-pane>header { min-height: 38px; padding: 0 12px; }
 
 @media (max-width: 1120px) {
-  .community-layout { grid-template-columns: 288px minmax(0,1fr); }
-  .community-layout.members-panel-open { grid-template-columns: 288px minmax(0,1fr) 260px; }
+  .community-layout { grid-template-columns: var(--channel-list-width, 288px) minmax(0,1fr); }
+  .community-layout.members-panel-open { grid-template-columns: var(--channel-list-width, 288px) minmax(0,1fr) 260px; }
   .account-logo-lockup { min-width: auto; }
   .account-logo-lockup small, .account-actions>span { display: none; }
   .chat-toolbar-actions button { width: 38px; padding: 0; font-size: 0; }
@@ -886,6 +885,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
   .workspace-tabs>button { min-width: 0; flex: 1; }
   .community-layout { display: block; }
   .channel-list { max-height: 48vh; min-height: 280px; }
+  .channel-list-resizer { display: none; }
   .channel-list footer.voice-dock { position: sticky; bottom: 0; }
   .chat-toolbar { min-height: 70px; padding: 9px 10px; }
   .chat-toolbar-actions { overflow-x: auto; }
@@ -1670,7 +1670,6 @@ button:active:not(:disabled) { transform: translateY(1px); }
   box-shadow: inset 3px 0 var(--mineral);
 }
 .community-shell[data-theme="dark"] .channel-row>.channel-primary>span:not(.channel-name) { color: #9b9b93; }
-.community-shell[data-theme="dark"] .channel-row:hover>.channel-delete,
 .community-shell[data-theme="dark"] .channel-row>.channel-delete:focus-visible,
 .community-shell[data-theme="dark"] .direct-call-button:hover { background: #383a34; }
 .community-shell[data-theme="dark"] .voice-tree-members { border-color: #4a4c45; }
@@ -2028,7 +2027,6 @@ button:active:not(:disabled) { transform: translateY(1px); }
   background: rgba(129,67,60,.18);
   color: #f0a49a;
 }
-.community-shell[data-theme="dark"] .channel-row:hover>.channel-delete,
 .community-shell[data-theme="dark"] .channel-row>.channel-delete:focus-visible {
   border-color: transparent;
   opacity: 1;
