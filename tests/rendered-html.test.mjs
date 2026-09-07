@@ -899,11 +899,15 @@ test("moderniza upload de avatar/banner e troca ações do servidor por ícones 
   assert.doesNotMatch(workspace, /className="profile-asset-actions"/);
   assert.match(css, /\.avatar-upload-trigger:hover \.avatar-upload-overlay, \.avatar-upload-trigger:focus-within \.avatar-upload-overlay \{ opacity: 1; \}/);
 
-  assert.match(workspace, /<button type="button" className="icon-action" onClick=\{\(\) => setDialog\("server"\)\} aria-label="Criar servidor" title="Criar servidor">/);
   assert.match(workspace, /<button type="button" className="icon-action" onClick=\{\(\) => void openMembers\(\)\} aria-label="Ver membros" title="Ver membros">/);
   const serverSwitcherActions = workspace.match(/<div className="server-switcher-actions">.*?<\/div>/s)?.[0] ?? "";
   assert.doesNotMatch(serverSwitcherActions, />Perfil<\/button>/);
+  assert.doesNotMatch(serverSwitcherActions, /Criar servidor|Remover servidor/);
   assert.match(css, /\.server-switcher-actions \.icon-action \{/);
+
+  // criar/remover servidor moram no painel "Servidores" (caixa de entrada), nao soltos na sidebar
+  assert.match(workspace, /<footer><button type="button" onClick=\{\(\) => \{ setServerMenuOpen\(false\); setDialog\("server"\); \}\}><FontAwesomeIcon icon=\{faPlus\} \/> Criar servidor<\/button>/);
+  assert.match(workspace, /item\.server\.ownerId === user\.id && <button type="button" className="server-inbox-item-remove"/);
 
   assert.match(workspace, /server\?\.ownerId === user\.id \? openServerSettings : undefined/);
 });
