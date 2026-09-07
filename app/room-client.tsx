@@ -163,7 +163,8 @@ type WireMessage =
   | { type: "sync_start"; id: string; mediaUrl: string; mediaTitle: string; positionSeconds: number; paused: boolean; kind?: SyncKind }
   | { type: "sync_state"; id: string; positionSeconds: number; paused: boolean }
   | { type: "sync_ready"; id: string; mediaUrl: string }
-  | { type: "sync_stop"; id: string };
+  | { type: "sync_stop"; id: string }
+  | { type: "voice_activity"; level: number; muted: boolean; outputMuted: boolean };
 
 // Assinatura mínima da IFrame Player API oficial do YouTube que este arquivo
 // realmente usa — evita depender de um pacote de tipos só para isso.
@@ -920,7 +921,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     applyVoiceSettings: (settings, deviceId) => enableMic(deviceId, settings, true),
     setMuted: setMicrophoneMuted,
     setOutputMuted: setPlaybackOutputMuted,
-    updatePresence: (level, muted, outputMuted) => { sendSignal({ type: "presence_update", level, muted, outputMuted }); },
+    updatePresence: (level, muted, outputMuted) => { broadcastVoiceActivity(level, muted, outputMuted); },
     toggleScreenShare: () => { if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de transmitir."); return; } if (screenSharingRef.current) void stopSharing(); else { setShareCaptureError(""); setShareModal(true); } },
     toggleCamera: () => { if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de ligar a webcam."); return; } if (!cameraStarting) void toggleCamera(); },
     toggleSyncSession: () => { if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de abrir um filme."); return; } if (syncSessionRef.current) stopSyncSession(); else setSyncModal(true); },
@@ -1440,6 +1441,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     return sent;
   }
 
+  // A malha P2P entrega o nível de fala quase instantaneamente e não depende
+  // do WebSocket de sinalização; manter o envio pelo WebSocket também cobre
+  // pares cujo canal de dados ainda não abriu (handshake em andamento).
+  function broadcastVoiceActivity(level: number, muted: boolean, outputMuted: boolean) {
+    broadcastWire({ type: "voice_activity", level, muted, outputMuted });
+    sendSignal({ type: "presence_update", level, muted, outputMuted });
+  }
+
   function sendSfuMediaState(active: boolean, streamId: string, publication?: SfuPublication) {
     return sendSignal({
       type: "sfu_media_state",
@@ -1510,6 +1519,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   function handleWireMessage(raw: string, senderSessionId: string) {
     try {
       const data = JSON.parse(raw) as WireMessage;
+      if (data.type === "voice_activity") {
+        const peer = voicePeerInfoBySessionRef.current.get(senderSessionId);
+        if (!peer) return;
+        const updated: PeerInfo = { ...peer, level: data.level, muted: data.muted, outputMuted: data.outputMuted, lastSeen: new Date().toISOString() };
+        voicePeerInfoBySessionRef.current.set(senderSessionId, updated);
+        onVoicePresenceUpsert(voiceMemberFromPeer(updated));
+        return;
+      }
       if (data.type === "screen_state") {
         if (!data.active) {
           // Fallback legado para clientes que ainda não enviam media_state: só
@@ -1649,7 +1666,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       audio.muted = muted;
       if (!muted) void audio.play().catch(() => setAudioPlaybackBlocked(true));
     });
-    sendSignal({ type: "presence_update", level: micMutedRef.current ? 0 : micLevel, muted: micMutedRef.current, outputMuted: muted });
+    broadcastVoiceActivity(micMutedRef.current ? 0 : micLevel, micMutedRef.current, muted);
   }
 
   function changeScreenVolume(value: number) {
@@ -2062,7 +2079,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (timestamp - lastActivitySentRef.current > 80) {
         const visibleLevel = micMutedRef.current ? 0 : level;
         onLocalVoiceActivity(visibleLevel, micMutedRef.current);
-        sendSignal({ type: "presence_update", level: visibleLevel, muted: micMutedRef.current, outputMuted: outputMutedRef.current });
+        broadcastVoiceActivity(visibleLevel, micMutedRef.current, outputMutedRef.current);
         lastActivitySentRef.current = timestamp;
       }
       meterFrameRef.current = requestAnimationFrame(update);
@@ -2087,7 +2104,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     micStreamRef.current?.getAudioTracks().forEach((track) => { track.enabled = !muted; });
     setMicMuted(muted);
     onLocalVoiceActivity(muted ? 0 : micLevel, muted);
-    sendSignal({ type: "presence_update", level: muted ? 0 : micLevel, muted, outputMuted: outputMutedRef.current });
+    broadcastVoiceActivity(muted ? 0 : micLevel, muted, outputMutedRef.current);
   }
 
   // ————— sessão sincronizada por URL de mídia —————
