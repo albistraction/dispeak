@@ -9,7 +9,7 @@ import {
   STRONG_GATE_THRESHOLD_DB,
   normalizeVoiceSettings,
   usesNativeNoiseSuppression,
-  usesNeuralDenoise,
+  usesRnnoise,
 } from "../app/voice-settings.ts";
 
 test("normaliza preferências de voz incompletas ou inválidas", () => {
@@ -23,11 +23,11 @@ test("normaliza preferências de voz incompletas ou inválidas", () => {
 });
 
 test("cada perfil ativa somente o processamento esperado", () => {
-  assert.equal(usesNeuralDenoise("light"), false);
+  assert.equal(usesRnnoise("light"), false);
   assert.equal(usesNativeNoiseSuppression("light"), true);
-  assert.equal(usesNeuralDenoise("balanced"), true);
+  assert.equal(usesRnnoise("balanced"), true);
   assert.equal(usesNativeNoiseSuppression("balanced"), false);
-  assert.equal(usesNeuralDenoise("strong"), true);
+  assert.equal(usesRnnoise("strong"), true);
   assert.equal(usesNativeNoiseSuppression("strong"), true);
 });
 

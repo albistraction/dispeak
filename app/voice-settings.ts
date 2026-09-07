@@ -87,9 +87,7 @@ export function normalizeVoiceSettings(value: unknown): VoiceSettings {
   };
 }
 
-// GTCRN (2024) supera o RNNoise em qualidade percebida com custo de CPU
-// parecido, entao virou o modelo neural padrao para "balanced" e "strong".
-export function usesNeuralDenoise(profile: NoiseSuppressionProfile) {
+export function usesRnnoise(profile: NoiseSuppressionProfile) {
   return profile !== "light";
 }
 
