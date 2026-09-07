@@ -385,7 +385,10 @@ button:active:not(:disabled) { transform: translateY(1px); }
 }
 .channel-row>.channel-primary.text-channel>span:first-child { color: #527a5b; font-weight: 800; }
 .channel-row>.channel-primary.text-channel>.channel-name { font-weight: 650; }
+.channel-row>.channel-primary.voice-channel>span:first-child { margin-top: 1px; }
 .channel-row>.channel-primary.voice-channel.joined>span:first-child { color: #66b377; filter: drop-shadow(0 0 5px rgba(102,179,119,.26)); }
+.channel-row>.channel-primary.voice-channel>.channel-name { font-weight: 650; }
+.channel-row>.channel-primary.active>.channel-name { font-weight: 800; }
 .channel-row>.channel-primary>small { margin-left: auto; color: #56735f; font-size: 9px; font-weight: 400; text-transform: uppercase; letter-spacing: .06em; }
 .channel-row>.channel-delete,
 .channel-row>.channel-chat,
