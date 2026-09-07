@@ -19,7 +19,7 @@
     },
     {
       "id": "SERVERS",
-      "description": "Servidores e salas de texto/voz criados pelos usuários, membros, convites, canais.",
+      "description": "Servidores privados e salas de texto/voz, com membros, convites, canais e seletor global em popover com avatar e menções pendentes.",
       "files": ["backend/Database.Communities.cs", "backend/Program.cs", "app/workspace-client.tsx"],
       "symbols": [],
       "endpoints": ["GET:/api/servers", "POST:/api/servers", "PATCH:/api/servers/{serverId}", "DELETE:/api/servers/{serverId}", "GET:/api/servers/{serverId}/members", "POST:/api/servers/{serverId}/invites", "POST:/api/invites/{token}/accept", "POST:/api/servers/{serverId}/channels", "DELETE:/api/channels/{channelId}"],

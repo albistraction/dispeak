@@ -3491,7 +3491,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         </nav>
         <label className="direct-message-search"><span className="visually-hidden">Buscar nesta conversa</span><input value={messageSearch} onChange={(event) => setMessageSearch(event.target.value)} placeholder={`Buscar ${directPeerName ?? channel.name}`} /><FontAwesomeIcon icon={faMagnifyingGlass} /></label>
       </header> : <header className="retro-header chat-toolbar">
-        <div className="room-context"><small>Servidor / canal</small><b><span className="green-dot" />{serverName} / {channel.name}</b></div>
+        <div className="room-context"><small >Servidor / canal</small><b><span className="green-dot" />{serverName} / {channel.name}</b></div>
         <div className="chat-toolbar-actions">
           <button onClick={() => void copyInvite()}>Copiar convite</button>
           {audioPlaybackBlocked && <button onClick={() => void playRemoteAudio()}>Ativar áudio</button>}
@@ -3623,7 +3623,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             {recordingAudio && <div className="voice-recording"><i /><b>Gravando voz</b><time>{Math.floor(recordingSeconds / 60)}:{String(recordingSeconds % 60).padStart(2, "0")}</time><small>Opus 24 kbps</small><button type="button" onClick={() => stopAudioRecording(true)}>Cancelar</button><button type="button" className="recording-finish" onClick={() => stopAudioRecording(false)}><FontAwesomeIcon icon={faStop} /> Enviar</button></div>}
             <div className="composer-row"><label className="composer-file-button" aria-label="Anexar imagem" title="Anexar imagem"><FontAwesomeIcon icon={faPaperclip} /><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading || recordingAudio} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "message"); event.currentTarget.value = ""; }} /></label><button type="button" className="chat-tool-toggle" aria-expanded={chatToolsOpen} aria-label="Abrir GIFs, figurinhas e emojis" title="GIFs, figurinhas e emojis" onClick={toggleMediaPicker}><FontAwesomeIcon icon={chatToolsOpen ? faXmark : faFaceSmile} /></button><button type="button" className={`voice-record-button${recordingAudio ? " recording" : ""}`} disabled={mediaUploading} onClick={() => recordingAudio ? stopAudioRecording(false) : void startAudioRecording()} aria-label={recordingAudio ? "Parar e enviar gravação" : "Gravar mensagem de voz"} title={recordingAudio ? "Parar e enviar" : "Gravar mensagem de voz"}><FontAwesomeIcon icon={recordingAudio ? faStop : faMicrophone} /></button><input ref={messageInputRef} id="chat-input" value={message} onChange={(event) => changeMessage(event.target.value)} placeholder="Escreva uma mensagem… Use @ para mencionar" maxLength={1000} disabled={recordingAudio} /><button className="composer-send" aria-label="Enviar mensagem" disabled={recordingAudio}><span>Enviar</span><FontAwesomeIcon icon={faPaperPlane} /></button></div>
           </form>
-          <footer><span>Sem analytics</span><span>Histórico desta sala</span><span>Voz WebRTC P2P criptografada</span><span>Sinalização WebSocket</span></footer>
         </section>
       </section>
 

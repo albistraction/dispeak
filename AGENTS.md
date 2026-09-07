@@ -72,6 +72,18 @@ stripping nativo só é padrão a partir dessa versão) e **.NET 10**.
 Para implementar features respeitando arquitetura/convenções/design system,
 use o agente [`dev-concord`](.claude/agents/dev-concord.md).
 
+## Contrato visual permanente
+
+Toda tarefa que crie ou altere interface deve seguir a seção **Governança
+visual permanente** de [`.claude/docs/design-system.md`](.claude/docs/design-system.md).
+Essa regra vale mesmo quando o pedido não mencionar design: o agente é
+responsável por manter a tela tocada coerente nos temas claro e escuro, em
+navegador e WebView2. Antes de concluir, deve inspecionar a tela completa no
+estado afetado e corrigir regressões adjacentes de alinhamento, contraste,
+camadas, scroll, espaçamento e estados interativos. Não é permitido resolver
+inconsistência acrescentando mais um override genérico no fim do CSS sem antes
+localizar e consolidar a regra canônica do componente.
+
 ## Documentação viva do projeto (continua valendo, complementar a este índice)
 
 - [.claude/docs/arquitetura.md](.claude/docs/arquitetura.md) — camadas, contratos, protocolos, fluxos.

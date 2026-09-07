@@ -59,6 +59,13 @@ imperativamente: `prepareMicrophone`, `setMuted`, `setOutputMuted`,
 `toggleScreenShare`, `toggleCamera`, `toggleSyncSession`, `leaveVoice`,
 `updatePresence`, `applyVoiceSettings`, `changeMicrophone`.
 
+O botão **Servidores** da barra superior abre o popover `server-inbox-panel`:
+ele lista apenas os servidores retornados pela API (logo, somente aqueles dos
+quais a conta é membro), usa o ícone/avatar de cada servidor e agrega como
+pendências as menções de canal ainda não lidas. A troca de servidor ocorre ao
+selecionar uma linha do popover; o seletor `<select>` antigo da sidebar não é
+mais renderizado.
+
 **Polling desta camada**: servidores/amigos/DMs no `load()` inicial + poll
 de social a cada 4000ms, chamada privada ativa a cada 1000ms, notificações
 a cada 3000ms, presença de voz REST a cada 3000ms e heartbeat de presença ao
