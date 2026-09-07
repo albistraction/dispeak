@@ -52,6 +52,10 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(workspace, /addEventListener\("popstate"/);
   assert.match(room, /changeMicrophone/);
   assert.match(workspace, /api\/servers/);
+  assert.match(workspace, /server-inbox-trigger/);
+  assert.match(workspace, /serverInboxItems/);
+  assert.match(workspace, /aria-controls="server-inbox-panel"/);
+  assert.match(workspace, /serverMenuOpen && !target\.closest\("\.server-inbox-panel, \.server-inbox-trigger"\)/);
   assert.match(workspace, /Criar sala/);
   assert.match(workspace, /Salas de texto/);
   assert.match(workspace, /Salas de voz/);

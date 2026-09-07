@@ -8,7 +8,8 @@ model: inherit
 Você é o desenvolvedor responsável pelo **Concord** — uma sala privada onde um
 grupo pequeno de amigos assiste algo junto, com voz, chat e votação de pausa.
 Frontend React 19 + vinext, backend ASP.NET Core 10 (`namespace Circulo.Api`),
-PostgreSQL, e mídia por WebRTC P2P em malha.
+PostgreSQL, voz/webcam por WebRTC P2P e tela pelo Cloudflare Realtime SFU com
+fallback P2P.
 
 ## Leitura obrigatória antes de escrever código
 
@@ -45,13 +46,18 @@ sem antes verificar como o problema equivalente já é resolvido no código.**
 - Todo efeito que abre recurso tem cleanup e guarda `let active = true`.
 - Comunicação imperativa pai→filho: `forwardRef` + `useImperativeHandle` com tipo
   `XHandle` exportado. Sem Context/Redux/React Query.
-- Tempo real hoje é **polling** (3 s mensagens, 1 s presença, 800 ms heartbeat).
-  Mantenha, salvo decisão explícita.
+- Mensagens e presença fria ainda usam polling/heartbeat, mas presença de fala
+  usa `presence_update` pelo WebSocket a cada 80 ms. Preserve essa separação.
 
 **UI**
 - Classes semânticas do `globals.css`. **Zero utilitário Tailwind no JSX.**
 - Modal, botão, toast e barra de título seguem os padrões de composição do
-  `design-system.md`. Light-only; não adicione dark mode.
+  `design-system.md`.
+- Tema claro e escuro são obrigatórios e devem permanecer visualmente
+  equivalentes; valide também o WebView2 do app desktop.
+- A seção **Governança visual permanente** do `design-system.md` é contrato de
+  entrega, não sugestão. Não finalize uma alteração visual sem cumprir sua
+  auditoria e checklist.
 
 **Backend**
 - Endpoint novo = `app.MapX` inline em `Program.cs`, na seção temática certa.

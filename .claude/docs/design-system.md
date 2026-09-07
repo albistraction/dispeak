@@ -173,6 +173,11 @@ para nenhuma delas.
 `.channel-list`, `.channel-server-title`, `.server-switcher`, `.channel-heading`,
 `.voice-tree-item`, `.voice-tree-members`, `.voice-dock`, `.online-dot`, `.no-server`.
 
+O seletor global de servidores usa `.server-inbox-trigger` na topbar e o
+popover `.server-inbox-panel`, com linhas `.server-inbox-item`: avatar quadrado,
+nome, atividade recente e badge de pendência. Ele fecha ao selecionar, clicar
+fora ou pressionar Escape; não recrie uma segunda lista permanente na sidebar.
+
 Sala ativa recebe `.active`; sala de voz em que você está recebe também `.joined`.
 
 ### Transmissão
@@ -237,3 +242,75 @@ Há um bloco `prefers-reduced-motion: reduce` que zera transições — respeite
 - [ ] Funciona a 720px e a 600px?
 - [ ] `<label htmlFor>` em todo campo, `aria-label` em mídia, `title` em botão desabilitado?
 - [ ] Nenhuma cor hard-coded que deveria ser token?
+
+## Governança visual permanente
+
+Este é o briefing permanente para qualquer agente que altere a interface do
+Concord:
+
+> Refatore e evolua a interface do Concord como um único produto, não como um
+> conjunto de telas independentes. Preserve sua identidade própria —
+> verde-mineral, bege, grafite, densidade de aplicativo desktop e referências
+> sutis a software dos anos 2000 — enquanto melhora clareza, hierarquia,
+> ergonomia e acabamento contemporâneo. O resultado não deve parecer um clone
+> de Discord, Teams ou Slack, nem um SaaS genérico produzido por IA: não use
+> roxo/azul neon, gradientes gratuitos, glassmorphism indiscriminado, cartões
+> para tudo, fontes da moda ou ícones genéricos fora do vocabulário atual.
+>
+> Antes de editar, faça um inventário da superfície afetada e procure o padrão
+> equivalente já existente. Reutilize tokens, classes semânticas, componentes e
+> composições do Concord. Se dois elementos têm a mesma função, devem compartilhar
+> aparência, dimensões e comportamento. Só crie uma nova variação quando houver
+> diferença funcional real e documente essa variação neste design system.
+>
+> Trate `app/globals.css` como uma folha de estilos governada: encontre a regra
+> canônica do componente, consolide seletores duplicados e remova regras obsoletas
+> somente depois de verificar todos os usos. Não empilhe correções no final do
+> arquivo, não use `!important` como atalho e não adicione uma terceira paleta,
+> escala de espaçamento, tipografia, raio, sombra ou z-index. Cores, superfícies,
+> textos, foco, elevação, raios, alturas de controle e animações devem vir dos
+> tokens existentes. JSX usa classes semânticas; utilitários Tailwind continuam
+> proibidos.
+>
+> Padronize sistematicamente: tipografia e hierarquia; ritmo de espaçamento;
+> alinhamento em grid; tamanhos e áreas clicáveis de ícones Font Awesome; campos,
+> botões e controles segmentados; avatares; tooltips; menus; popovers; toasts;
+> estados vazios, de erro e carregamento. Todo componente interativo precisa de
+> estados coerentes de repouso, hover, active, focus-visible, disabled e loading.
+> Não dependa apenas de cor para comunicar estado.
+>
+> Todos os modais usam a mesma estrutura, elevação, backdrop, título, botão de
+> fechar e animação. Devem ficar acima de player, transmissão e chat; fechar pelo
+> botão, clique no backdrop e Escape quando a ação não for destrutiva; impedir
+> scroll indevido do fundo; manter foco acessível; respeitar
+> `prefers-reduced-motion`; e nunca ficar cortados ou encobertos. Popovers ancoram
+> ao acionador, permanecem dentro da viewport e fecham ao clicar fora. Use o mapa
+> de camadas já definido por `--layer-*`.
+>
+> Valide sempre os temas claro e escuro, conteúdo curto e longo, estados com e
+> sem mídia, chat aberto durante transmissão, sidebar cheia, telas estreitas e
+> desktop. A área de composição do chat e os controles de voz nunca podem exigir
+> scroll da página para serem alcançados. Evite overflow acidental, saltos de
+> layout, elementos sobrepostos, texto com pouco contraste e ações invisíveis.
+> A solução deve ser reproduzível no aplicativo Windows/WebView2: prefira CSS
+> estável e performático, áreas de toque adequadas e comportamentos que também
+> funcionem sem hover.
+>
+> Antes de finalizar qualquer tarefa visual, execute uma revisão da tela inteira
+> afetada — não apenas do componente editado. Compare os elementos equivalentes,
+> teste os principais estados e viewports, corrija inconsistências adjacentes e
+> valide build, lint e testes proporcionais à mudança. Não declare a tarefa
+> concluída com base apenas na leitura do código; quando a tela puder ser
+> executada, faça inspeção visual real.
+
+### Checklist obrigatório de entrega visual
+
+- [ ] Li este design system e localizei o padrão equivalente antes de editar.
+- [ ] Reutilizei tokens/classes/componentes; toda variação nova tem motivo funcional.
+- [ ] Consolidei a regra canônica em vez de acrescentar override paliativo.
+- [ ] Validei claro e escuro, hover/foco/disabled/loading/erro/vazio.
+- [ ] Validei modal/popover sobre chat, player e transmissão, inclusive fechamento.
+- [ ] Validei sidebar, composer e controles de voz sem scroll ou sobreposição.
+- [ ] Validei viewport desktop, estreita e comportamento compatível com WebView2.
+- [ ] Revisei contraste, alinhamento, espaçamento, ícones, texto longo e overflow.
+- [ ] Fiz inspeção visual da tela completa e rodei as verificações cabíveis.
