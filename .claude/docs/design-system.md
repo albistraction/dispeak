@@ -403,10 +403,110 @@ lugar nenhum; esta é a lista canônica a partir de agora):
   mesmo `useEffect`, fechando todos os popovers abertos de uma vez — mesmo
   padrão de "um efeito, várias condições" já usado no clique fora, sem
   introduzir um segundo mecanismo paralelo.
-- **Etapa 9 — responsividade e tema final.** Pendente. Segunda revisão de
-  1050/900/720/600px e paridade claro/escuro tela a tela, feita depois que
-  todas as áreas acima estiverem modernizadas — revisão fim a fim, não
-  incremental.
+- **Etapa 9 — responsividade, tema final e revisão geral.** Concluída (com
+  ressalva de inspeção visual — ver "Modernização 2026 concluída" no fim
+  desta seção). Segunda revisão fim a fim de `app/globals.css`, feita por
+  leitura completa do arquivo (3419 linhas) e análise de cascata, não
+  incremental. Achados:
+  - **Breakpoint 1050px morto para a sidebar de canais**: `@media(max-width:1050px){.community-layout{grid-template-columns:205px minmax(0,1fr)}}`
+    (regra antiga, de antes da passada "Unified form language") nunca mais
+    tinha efeito nenhum, porque uma regra posterior no arquivo,
+    `@media(max-width:1120px){.community-layout{grid-template-columns:236px minmax(0,1fr)}}`,
+    também cobre toda largura ≤1050px e vence por ordem de declaração (mesma
+    especificidade, mesmo seletor, mesma propriedade). Ou seja, o breakpoint
+    "1050px" documentado neste arquivo para encolher a sidebar nunca foi o que
+    realmente rodava — quem sempre venceu foi o de 1120px. Removida a regra de
+    1050px (100% morta, confirmado propriedade a propriedade); a seção
+    "Responsivo" abaixo foi corrigida para citar 1120px. `1050px` continua
+    vivo só para `.friends-hub` (tela "Amigos"), que é um breakpoint
+    independente e correto.
+  - **Mesmo padrão dentro do breakpoint de 720px**: a passada "Viewport-safe
+    chat, media dock and theme" (mais recente) redeclarou `.community-shell`,
+    `.community-layout`, `.channel-list` e `.community-content` dentro de um
+    **novo** bloco `@media(max-width:720px)`, sem remover as declarações
+    equivalentes do bloco `@media(max-width:720px)` mais antigo (do início do
+    arquivo, anterior à existência da "Concord interface system") — o mesmo
+    padrão "legada + moderna" das Etapas 3-8, só que desta vez dentro de
+    `@media`, por isso não apareceu nas buscas por classe das etapas
+    anteriores. Resultado prático: `.community-shell{height:auto;overflow:visible;display:block}`
+    e `.community-layout{display:block}` do bloco antigo estavam
+    completamente mortos (as 4 propriedades e a única propriedade,
+    respectivamente, já vinham sempre do bloco novo — `height:100dvh`,
+    `overflow:hidden`, `display:flex`/`grid`); `.channel-list{min-height:245px}`
+    e `.community-content{overflow:visible}` também mortos pela mesma razão;
+    `.community-account{min-height:38px}` morto por uma terceira geração,
+    o breakpoint de 760px (`min-height:56px`), que também vence por ordem.
+    Removidas todas essas declarações mortas; o que sobrou de cada regra
+    (propriedades que ninguém mais redeclara, como `padding-bottom:0` do
+    `.channel-list` ou `height:auto`/`gap`/`flex-wrap` do `.community-account`)
+    foi mantido. Zero mudança de aparência — cada remoção foi verificada
+    propriedade a propriedade contra a regra que já vencia.
+  - **Mesmo padrão fora de `@media`, no composer**: `.chat-composer>.composer-row`
+    tinha **três gerações** de `grid-template-columns` (3 colunas, de quando
+    o composer só tinha input+botão; 4 colunas, do comentário "Definitive
+    media picker"; 5 colunas, da adição do botão de gravação de voz) — só a
+    de 5 colunas bate com os 5 filhos reais do `<div className="composer-row">`
+    hoje (anexo, alternar picker, gravar voz, input, enviar), confirmado em
+    `room-client.tsx`. As duas gerações antigas nunca tiveram efeito e foram
+    removidas (junto com o equivalente em `@media(max-width:680px)`, que
+    também tinha 3 gerações da mesma coisa — 3, 4 e 5 colunas — pelo mesmo
+    motivo).
+  - **Paridade de tema**: `.composer-reply>svg` (o ícone da barra "Respondendo
+    a…" no composer) usava `color:#68806e` fixo — o valor **literal** de
+    `--mineral` no tema claro — em vez de `var(--mineral)`, e não tinha
+    nenhuma declaração de tema escuro correspondente em lugar nenhum do
+    arquivo (confirmado por grep). Era o único elemento verde do composer sem
+    paridade de tema: a borda do mesmo card já trocava para `#78927e` no
+    escuro via override explícito, só o ícone ficava preso na cor clara.
+    Corrigido para `var(--mineral)`, que já resolve sozinho nos dois temas
+    sem precisar de uma regra `[data-theme="dark"]` nova.
+  - **Catálogo desatualizado**: `.retro-grid`, listado na tabela "Estrutura"
+    deste arquivo, não existe em `app/globals.css` nem em nenhum `.tsx` — não
+    é código morto recente, é uma linha de documentação que já estava errada
+    antes desta etapa (o grid de conteúdo+chat durante transmissão hoje é
+    `.chat-first-content.has-broadcast.broadcast-chat-open`). Removida a
+    linha da tabela.
+  - **Sanidade geral**: chaves balanceadas (1782 pares após a limpeza, contra
+    1789 antes — as 7 regras removidas acima), zero seletor vazio, nenhum
+    comentário órfão encontrado (o comentário "Definitive media picker —
+    isolated from the legacy form cascade" continua correto: ele descreve o
+    bloco de regras que vem logo depois dele, que segue vivo — só a regra de
+    `grid-template-columns` que ficou colada embaixo dele é que estava morta
+    e foi removida sem tirar o comentário).
+  - **Não encontrado** (verificado e descartado como falso positivo): cores
+    hard-coded que deveriam ser `var(--mineral-grad)`/`var(--mineral-grad-hover)`
+    em botões primários (`.account-primary`, `.friends-hub-add`,
+    `.share-start`, `.capture-pill.active`...) — são intencionalmente iguais
+    nos dois temas (cor de marca/ação primária, não de superfície), padrão já
+    estabelecido em várias etapas anteriores, não um esquecimento; `.retro-toast`
+    e `.online-dot`/`.green-dot` sem variante de tema escuro — também
+    intencionais (toast é um "OSD" sempre escuro, como `.sync-player-dialog`;
+    os indicadores de status já são saturados o bastante para ler nos dois
+    fundos); `.profile-avatar`/`.channel-server-title` com `#68806e` fixo como
+    *fallback* de `--profile-accent`/`--server-accent` — é a cor de identidade
+    default de quem não escolheu uma própria, não uma superfície de tema,
+    correto ficar fixa.
+  - **Não verificado nesta etapa** (nenhum agente desta rodada teve navegador
+    disponível): inspeção visual real em claro/escuro, WebView2, e os estados
+    listados no checklist de cada etapa anterior. Ver "Modernização 2026
+    concluída" no fim desta seção.
+
+**Modernização 2026 concluída.** As 9 etapas listadas acima estão concluídas
+no código (`app/globals.css`, componentes React e CSP). **A inspeção visual
+real em navegador (Chrome, claro e escuro, todos os estados de interação,
+viewports estreitas, e o WebView2 do app desktop) ainda não foi feita por
+nenhuma sessão desta rodada** — todo o trabalho foi validado por leitura de
+código, grep cruzado, análise de cascata CSS e `npm run lint`/`npm test`,
+nunca por renderização real, porque nenhum agente teve acesso a navegador.
+Isso não é opcional: a "Governança visual permanente" logo abaixo exige
+explicitamente inspeção visual antes de considerar uma mudança de UI
+concluída. Antes de declarar a Modernização 2026 pronta para uso, um humano
+(ou uma sessão com navegador real, ex.: extensão Claude no Chrome) precisa
+percorrer o checklist de estados de cada etapa acima em pelo menos: login/
+cadastro, sidebar de canais e voz, chat com composer aberto, transmissão de
+tela com chat aberto ao lado, catálogo Watch Together, tela "Amigos", todos
+os modais/popovers/toasts, nos temas claro e escuro, nos breakpoints 1120/
+900/720/600px, e no WebView2 do Windows.
 
 **O que ainda não foi feito** (fora do escopo de uma passada de CSS): avatar
 por mensagem no chat (hoje só mostra nome + horário; adicionar avatar exige
@@ -459,7 +559,6 @@ para nenhuma delas.
 |---|---|
 | `.retro-shell` | Casca de 1060 px centralizada com bordas laterais e sombra |
 | `.retro-header` / `.chat-toolbar` | Barra superior escura de 66 px com `.retro-brand` e `.protocol-line` |
-| `.retro-grid` | Grid principal `1fr / 335px` (conteúdo + chat) |
 | `.community-shell` / `.community-layout` | Casca da comunidade, grid `230px / 1fr` |
 | `.community-account` | Faixa de conta de 58 px no topo |
 | `.window-title` | **Barra de título de janela** — o motivo visual mais reutilizado |
@@ -535,9 +634,15 @@ Mensagem própria = `<article className="mine">`, alheia = `"theirs"`.
 
 ## Responsivo
 
-Breakpoints em uso: **1050px** (encolhe sidebar, empilha grid), **900px**
-(remove casca, chat vira bloco), **720px** (layout da comunidade vira fluxo,
-toolbar quebra), **600px** (compacta header e player).
+Breakpoints em uso: **1120px** (encolhe a sidebar de canais para 236px — ver
+nota da Etapa 9 abaixo, corrige a referência antiga a "1050px" para esse
+efeito), **900px** (remove casca, chat vira bloco), **720px** (layout da
+comunidade vira fluxo, toolbar quebra), **600px** (compacta header e player).
+`1050px` continua existindo como breakpoint próprio da tela "Amigos"
+(`.friends-hub`, esconde a coluna "Ativo agora"), só não é mais o breakpoint
+que encolhe a sidebar de canais. Além desses, o app tem breakpoints pontuais
+de componente (560/680/700/760px) para modais, composer e settings — não
+duplique o efeito de um breakpoint principal num desses sem necessidade.
 Há um bloco `prefers-reduced-motion: reduce` que zera transições — respeite-o.
 
 ## Checklist para UI nova
