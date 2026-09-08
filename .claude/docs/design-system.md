@@ -566,7 +566,82 @@ lugar nenhum; esta é a lista canônica a partir de agora):
     cor, mas não foi comparada pixel a pixel no escuro), paisagem de celular,
     teclado virtual real e WebView2 — só o navegador desktop Chrome foi usado.
 
-**Modernização 2026 concluída.** As 9 etapas listadas acima estão concluídas
+- **Etapa 11 — drawer de canais e barra de voz compacta, só mobile (≤760px).**
+  Concluída no código; sem inspeção visual em navegador (mesma ressalva das
+  Etapas 9-10 — ver abaixo). Duas features novas pedidas explicitamente para
+  celular, sem alterar nada em desktop (>760px):
+  - **Hambúrguer que abre `.channel-list` como drawer.** Antes desta etapa, o
+    breakpoint de 760px (Etapa 10) dava à sidebar de canais uma fatia fixa
+    (`minmax(190px,38%)`) sempre visível, sobrando `62%` pro chat. Agora, só a
+    ≤760px, `.community-layout` volta a ter uma única linha de grid
+    (`grid-template-rows:minmax(0,1fr)`) e `.channel-list{display:none}` por
+    padrão — o chat nasce em altura cheia. Um botão novo,
+    `.channel-drawer-toggle` (ícone `faBars`, `<button>` dentro de
+    `.community-account`, então herda `min-height`/`border`/`background` de
+    `.community-account button` sem redeclarar), fica entre o logo e
+    `.workspace-tabs`; a ≤760px ganha `order:2;width:100%`, forçando-o para a
+    própria linha do cabeçalho — o mesmo truque de quebra de linha que
+    `.workspace-tabs{order:3;width:100%}` já usava, aplicado de novo em vez de
+    inventado. Ao tocar, `.channel-list` ganha a classe `.drawer-open` e vira
+    overlay: `position:absolute;inset:0` dentro de `.community-layout` (que já
+    era `position:relative` desde a Etapa 8 — mapa de camadas), `z-index:calc(--layer-sticky + 5)`,
+    mesmo valor e mesma técnica que `.members-sidebar` já usa para virar
+    overlay em telas estreitas (`@media(max-width:960px)`,
+    `position:absolute;inset:0 0 0 auto`) — reaproveitado, não reinventado.
+    Fecha ao selecionar sala de texto/voz ou conversa (`selectText`,
+    `selectVoiceChat`, `enterVoice`, clique numa linha de DM), ao tocar o
+    hambúrguer de novo, ao clicar fora e por Esc — as duas últimas via o mesmo
+    `useEffect` "um efeito, várias condições" que já fecha
+    `serverMenuOpen`/`notificationsOpen`/etc. desde a Etapa 8, só com
+    `channelDrawerOpen` somado à lista de condições e ao `target.closest(...)`;
+    nenhum mecanismo paralelo novo. Estado (`channelDrawerOpen`) vive em
+    `workspace-client.tsx`, não em `room-client.tsx` — é puramente de layout de
+    sidebar, sem relação com WebRTC/malha.
+  - **Barra compacta de status de voz grudada acima do composer.** Como a
+    sidebar (e o dock de voz dentro dela) agora fica escondida por padrão no
+    mobile, quem está numa chamada perdia o único indicador de "voz conectada"
+    que existia. Em vez de duplicar o dock inteiro (mic/câmera/tela/filme) dentro
+    do chat, a barra reaproveita literalmente as classes do dock —
+    `.voice-status-bar`/`.voice-status-icon`/`.voice-status-copy`/`.voice-status-hangup`
+    — só que renderizada como um novo elemento dentro de `room-client.tsx`,
+    logo antes de `<form className="retro-chat-form chat-composer">` (mesmo
+    pai flex-column `.primary-chat`, então ela ocupa a própria linha do flex
+    sem exigir position tricks; `.primary-chat>.mobile-voice-status` foi somada
+    à lista `flex:none` que já cobria `.chat-composer`/`.window-title`/`footer`
+    pelo mesmo motivo que eles). Uma classe modificadora,
+    `.mobile-voice-status` (`display:none` fora de ≤760px), controla a
+    visibilidade; `.voice-status-icon` ganhou o seletor
+    `.mobile-voice-status .voice-status-icon` ao lado do `.voice-dock
+    .voice-status-icon` já existente (extensão de seletor, não duplicação de
+    declaração — mesmo padrão pedido pela governança). `RoomClient` ganhou três
+    props novas e opcionais (`mobileVoiceLabel`, `mobileVoiceHangupTitle`,
+    `onMobileVoiceHangup`) — a visibilidade em si já vem de graça da prop
+    `activeVoiceChannelId` que já existia e já é escopada por instância (a
+    instância de servidor zera quando a chamada ativa é privada; a instância de
+    chamada privada zera quando não é), então não foi preciso nenhuma prop
+    booleana nova. `workspace-client.tsx` resolve o rótulo final antes de
+    passar (`${activeVoiceServerName} / ${activeVoiceLabel}` para a instância
+    de servidor, só `activeVoiceLabel` para a de chamada privada) e passa
+    `leaveVoice`/`endPrivateCall` como `onMobileVoiceHangup` — prop drilling
+    comum, sem Context, no mesmo padrão de `voiceSettings`/`memberVolumes` que
+    já cruzam esse limite de componente.
+  - **Não tocado de propósito**: comportamento em desktop (>760px) — o
+    hambúrguer é `display:none` fora do breakpoint, `.channel-list` continua
+    sempre visível como grid item normal (a regra `display:none` só existe
+    dentro do `@media(max-width:760px)`), e `.voice-status-bar` original dentro
+    de `.channel-list footer.voice-dock` continua exatamente igual.
+  - **Verificado**: `npm run lint` e `npm test` antes/depois das mudanças (via
+    `git stash`) — mesmos 28 erros/34 avisos de lint e as mesmas 8 falhas de
+    teste pré-existentes nos dois lados, nenhuma nova; uma asserção de teste
+    nova (regex sobre `workspace-client.tsx`/`room-client.tsx`/`globals.css`)
+    cobrindo as duas features passa. **Não verificado nesta etapa** (mesma
+    ressalva das Etapas 9-10): inspeção visual real em navegador — claro/escuro
+    lado a lado, o drawer abrindo/fechando de verdade, a barra de voz com nome
+    longo de sala/pessoa (`text-overflow:ellipsis` já herdado de
+    `.voice-status-copy small`, não testado visualmente), e WebView2. Nenhum
+    agente desta etapa teve acesso a navegador.
+
+**Modernização 2026 concluída.** As etapas listadas acima estão concluídas
 no código (`app/globals.css`, componentes React e CSP). **A inspeção visual
 real em navegador (Chrome, claro e escuro, todos os estados de interação,
 viewports estreitas, e o WebView2 do app desktop) ainda não foi feita por
@@ -649,6 +724,10 @@ fora ou pressionar Escape; não recrie uma segunda lista permanente na sidebar.
 
 Sala ativa recebe `.active`; sala de voz em que você está recebe também `.joined`.
 
+Só ≤760px: `.channel-drawer-toggle` (hambúrguer no cabeçalho, abre/fecha
+`.channel-list` como overlay) e `.channel-list.drawer-open` (a própria sidebar
+virando drawer — ver Etapa 11 abaixo). Sem efeito nenhum em desktop.
+
 ### Transmissão
 `.broadcast-panel`, `.retro-player`, `.retro-video` (+`.active`), `.stream-spec`,
 `.ascii-empty`, `.old-camera`, `.share-options`, `.player-controlbar` (+
@@ -678,6 +757,8 @@ Mensagem própria = `<article className="mine">`, alheia = `"theirs"`.
 `.voice-mic-test` com `.voice-mic-test-meter` como medidor de microfone),
 `.connection-stats-popover` com `.connection-quality`
 (+ `.waiting|.connecting|.connected|.failed|.offline`).
+`.mobile-voice-status` — variante de `.voice-status-bar` só ≤760px, dentro de
+`room-client.tsx`/`.primary-chat`, logo acima do composer (ver Etapa 11).
 
 ### Conta
 `.account-page`, `.account-card`, `.account-body`, `.account-form`,
@@ -717,11 +798,13 @@ Mensagem própria = `<article className="mine">`, alheia = `"theirs"`.
 Breakpoints em uso: **1120px** (encolhe a sidebar de canais para 236px — ver
 nota da Etapa 9 abaixo, corrige a referência antiga a "1050px" para esse
 efeito), **900px** (remove casca, chat vira bloco), **760px** (`.community-layout`
-empilha canais/chat em duas linhas de grid — ver Etapa 10, é o breakpoint que
-realmente sustenta o shell em altura fixa no celular; **720px** continua vivo
-por baixo dele para refinamentos secundários — toolbar quebra, player e
-transmissão compactam), **600px** (compacta header e player, sobe
-`input`/`select`/`textarea` para 16px contra zoom automático do iOS).
+vira grid de 1 linha só, com `.channel-list` escondida por padrão e o chat em
+altura cheia — ver Etapa 10 para a base do shell em altura fixa no celular e
+Etapa 11 para o drawer: `.channel-drawer-toggle` no cabeçalho abre a sidebar
+como overlay por cima do chat, sem dividir a altura permanentemente como antes;
+**720px** continua vivo por baixo dele para refinamentos secundários — toolbar
+quebra, player e transmissão compactam), **600px** (compacta header e player,
+sobe `input`/`select`/`textarea` para 16px contra zoom automático do iOS).
 `1050px` continua existindo como breakpoint próprio da tela "Amigos"
 (`.friends-hub`, esconde a coluna "Ativo agora"), só não é mais o breakpoint
 que encolhe a sidebar de canais. Além desses, o app tem breakpoints pontuais

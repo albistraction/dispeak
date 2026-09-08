@@ -217,6 +217,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
   text-shadow: none;
 }
 .community-account { position: relative; z-index: calc(var(--layer-popover) + 1); overflow: visible; }
+.channel-drawer-toggle { display: none; } /* só ≤760px — abre .channel-list como drawer, ver @media(max-width:760px) */
 .workspace-tabs { position: relative; display: flex; align-items: stretch; align-self: stretch; gap: 4px; }
 .workspace-tabs>button {
   min-width: 100px;
@@ -471,7 +472,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .join-quick-controls button.disconnect-voice:hover { background: #a95046; }
 
 .voice-status-bar { display: flex; align-items: center; min-height: 39px; padding: 2px 1px; gap: 9px; border: 0; border-radius: 0; background: transparent; }
-.voice-dock .voice-status-icon { width: 30px; height: 30px; flex: none; display: grid; place-items: center; border-radius: var(--r-sm); background: rgba(80,119,88,.14); color: #477552; font-size: 13px; }
+.voice-dock .voice-status-icon, .mobile-voice-status .voice-status-icon { width: 30px; height: 30px; flex: none; display: grid; place-items: center; border-radius: var(--r-sm); background: rgba(80,119,88,.14); color: #477552; font-size: 13px; }
 .voice-dock button.voice-status-icon { padding: 0; border: 0; cursor: pointer; }
 .voice-dock button.voice-status-icon:hover { background: rgba(80,119,88,.24); color: #315b3b; }
 .voice-status-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; line-height: 1.2; }
@@ -480,6 +481,10 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .voice-dock .voice-status-activity { flex: none; display: grid; place-items: center; color: #56735d; font-size: 13px; }
 .voice-status-hangup { width: 33px; height: 33px; padding: 0; flex: none; display: grid; place-items: center; border: 1px solid #aaa398; border-radius: var(--r-full); background: #e2ddd3; color: #5b5a53; box-shadow: inset 0 1px rgba(255,255,255,.64), 0 1px 1px rgba(36,34,29,.08); }
 .voice-status-hangup:hover { border-color: #817c72; background: #f0ece4; color: #373832; }
+/* Variante compacta de .voice-status-bar, grudada acima do composer só em mobile
+   (≤760px) — ver room-client.tsx. Some acima disso porque o dock de voz da
+   sidebar já cobre o mesmo status em telas maiores. */
+.mobile-voice-status { display: none; }
 .voice-dock-identity { display: flex; align-items: center; gap: 6px; }
 .voice-dock-identity .voice-dock-status { flex: 1; min-width: 0; }
 .voice-dock-shortcuts { display: flex; align-items: center; gap: 2px; flex: none; }
@@ -896,6 +901,8 @@ button:active:not(:disabled) { transform: translateY(1px); }
   .community-account { min-height: 56px; padding: 7px 10px; }
   .account-logo-lockup img { width: 40px; }
   .account-logo-lockup b { font-size: 17px; }
+  .community-account .channel-drawer-toggle { order: 2; width: 100%; min-height: 38px; display: flex; align-items: center; justify-content: center; gap: 7px; }
+  .channel-drawer-toggle[aria-expanded="true"] { border-color: var(--mineral-bright); background: #30332c; color: #fff; }
   .workspace-tabs { order: 3; width: 100%; height: 38px; }
   .workspace-tabs>button { min-width: 0; flex: 1; }
   .channel-list-resizer { display: none; }
@@ -907,6 +914,10 @@ button:active:not(:disabled) { transform: translateY(1px); }
   .chat-log { padding: 13px 10px; }
   .chat-log article { max-width: 96%; }
   .retro-chat-form { padding: 10px; }
+  /* Dock de voz da sidebar fica escondido por padrão no drawer mobile (ver
+     .channel-drawer-toggle) — esta barra compacta garante que quem está numa
+     chamada sempre veja o status, grudada acima do composer. */
+  .mobile-voice-status { display: flex; padding: 8px 10px; border-top: 1px solid #b7b0a4; background: #ded8cd; }
   .broadcast-panel { padding: 8px; }
   .broadcast-panel .retro-player, .has-broadcast .broadcast-panel .retro-player { min-height: 280px; }
   .account-page { padding: 14px; }
@@ -1488,6 +1499,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
 }
 .primary-chat>.window-title,
 .primary-chat>.chat-composer,
+.primary-chat>.mobile-voice-status,
 .primary-chat>footer { flex: none; }
 .primary-chat>.chat-log {
   min-height: 0;
@@ -1623,6 +1635,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .community-shell[data-theme="dark"] .chat-day-separator:before,
 .community-shell[data-theme="dark"] .chat-day-separator:after { background: #3d3f39; }
 .community-shell[data-theme="dark"] .retro-chat-form { border-color: #454740; background: #292a26; }
+.community-shell[data-theme="dark"] .mobile-voice-status { border-top-color: #454740; background: #292a26; }
 .community-shell[data-theme="dark"] .chat-composer>.composer-row>input { border-color: #55574f; background: #181916; color: #efebe2; }
 .community-shell[data-theme="dark"] .chat-composer>.composer-row>.composer-file-button,
 .community-shell[data-theme="dark"] .chat-composer>.composer-row>.chat-tool-toggle { border-color: #55574f; background: #242520; color: #b8b8b1; }
@@ -1668,11 +1681,27 @@ button:active:not(:disabled) { transform: translateY(1px); }
      (channel-list e community-content) então disputavam height:100% do mesmo espaço
      em vez de dividi-lo, e o community-content (com o chat e o composer) acabava
      esticando para além da viewport, cortado pelo overflow:hidden do shell.
-     Grid de 2 linhas com grid-template-columns:1fr resolve: cada área recebe uma
-     fatia real da altura disponível e o chat mantém o próprio scroll interno. */
+     Hoje .channel-list some por padrão (drawer fechado, ver .channel-drawer-toggle)
+     e .community-content ocupa a única linha do grid sozinho — o chat já nasce em
+     altura cheia em vez de dividir 38%/62% com uma sidebar que fica escondida na
+     maior parte do tempo. */
   .community-shell { height: 100dvh; min-height: 0; overflow: hidden; display: flex; }
-  .community-layout { min-height: 0; flex: 1; display: grid; grid-template-columns: 1fr; grid-template-rows: minmax(190px,38%) minmax(0,1fr); }
-  .channel-list { height: auto; min-height: 0; overflow: hidden; display: grid; }
+  .community-layout { min-height: 0; flex: 1; display: grid; grid-template-columns: 1fr; grid-template-rows: minmax(0,1fr); }
+  .channel-list { display: none; }
+  /* Drawer: aberto pelo .channel-drawer-toggle no cabeçalho, some ao selecionar
+     sala, clicar fora ou Esc (mesmo efeito de fechamento dos outros popovers em
+     workspace-client.tsx). Mesmo padrão de overlay de .members-sidebar (absolute
+     + inset:0 dentro de .community-layout, que já é position:relative). */
+  .channel-list.drawer-open {
+    height: auto;
+    min-height: 0;
+    overflow: hidden;
+    display: grid;
+    position: absolute;
+    inset: 0;
+    z-index: calc(var(--layer-sticky) + 5);
+    box-shadow: var(--e-4);
+  }
   .channel-scroll { min-height: 0; overflow-y: auto; }
   .community-content { min-height: 0; overflow: hidden; }
   .chat-first-content { min-height: 0; }
@@ -3633,7 +3662,8 @@ button:active:not(:disabled) { transform: translateY(1px); }
 
 .community-shell[data-theme="dark"] .channel-list footer.voice-dock { border-color: #44463f; background: #292a26; }
 .community-shell[data-theme="dark"] .voice-status-bar { border: 0; background: transparent; }
-.community-shell[data-theme="dark"] .voice-dock .voice-status-icon { background: rgba(91,151,104,.14); color: #68b477; }
+.community-shell[data-theme="dark"] .voice-dock .voice-status-icon,
+.community-shell[data-theme="dark"] .mobile-voice-status .voice-status-icon { background: rgba(91,151,104,.14); color: #68b477; }
 .community-shell[data-theme="dark"] .voice-status-copy b { color: #69b97a; }
 .community-shell[data-theme="dark"] .voice-status-copy small { color: #aaa79e; }
 .community-shell[data-theme="dark"] .voice-status-hangup { border-color: #444740; background: #20211e; color: #b8b6ae; box-shadow: inset 0 1px rgba(255,255,255,.035),0 1px 2px rgba(0,0,0,.18); }
