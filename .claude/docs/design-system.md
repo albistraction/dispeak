@@ -541,10 +541,30 @@ lugar nenhum; esta é a lista canônica a partir de agora):
   - Bônus pequeno: `.modal-close` (o × de fechar modal) foi de 30px para 36px
     só a ≤600px — ainda dentro da governança de alvos de toque, sem mudar o
     tamanho em desktop.
-  - **Não verificado nesta etapa** (sem navegador): a promessa desta linha se
-    repete — inspeção visual real em 320-430px, retrato e paisagem, com
-    teclado virtual, e no WebView2, segue pendente de uma sessão com
-    navegador.
+  - **Inspeção visual real feita nesta etapa** (extensão Claude no Chrome, via
+    harness estático servindo o `globals.css` real dentro de `<iframe>`s de
+    largura fixa — 320/360/375/390/414px — o que simula o `@media` corretamente
+    sem depender de redimensionar a janela do SO, que não afetava o viewport de
+    renderização neste ambiente): confirmado visualmente que sidebar, chat e
+    composer dividem a altura corretamente e o composer fica sempre alcançável
+    sem scroll de página nas larguras testadas. Achado um **terceiro bug do
+    mesmo tipo "legada antes da moderna"**, este só visível em navegador: o
+    override `@media(max-width:560px){.settings-dialog fieldset{grid-template-
+    columns:1fr}.settings-checks{grid-column:1}}`, perto do topo do arquivo,
+    nunca teve efeito algum, porque as versões incondicionais dessas duas
+    regras (`.settings-dialog fieldset{grid-template-columns:1fr 1fr}` e
+    `.settings-checks{grid-column:1/-1}`) vêm **depois** no arquivo com a mesma
+    especificidade — e em empate de especificidade quem vence é a ordem de
+    declaração, não a presença de `@media`. Resultado real: o formulário de
+    configurações em celular continuava em grade de 2 colunas dentro do modal
+    já estreitado pela correção do rail (linha acima), cortando campos como
+    "Usuário" e "Cor de destaque" para fora da tela sem nenhum scroll
+    horizontal utilizável — confirmado por captura de tela em 375px antes da
+    correção. Movidos os dois overrides para depois das regras que precisavam
+    sobrepor; confirmado corrigido pela mesma captura de tela. **Ainda não
+    verificado**: tema escuro lado a lado (a correção é estrutural, não toca
+    cor, mas não foi comparada pixel a pixel no escuro), paisagem de celular,
+    teclado virtual real e WebView2 — só o navegador desktop Chrome foi usado.
 
 **Modernização 2026 concluída.** As 9 etapas listadas acima estão concluídas
 no código (`app/globals.css`, componentes React e CSP). **A inspeção visual
