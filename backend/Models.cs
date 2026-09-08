@@ -2,6 +2,8 @@ namespace Circulo.Api;
 
 public sealed record RegisterRequest(string DisplayName, string Username, string Email, string Password);
 public sealed record LoginRequest(string Email, string Password);
+public sealed record ForgotPasswordRequest(string Email);
+public sealed record ResetPasswordRequest(string Token, string Password);
 public sealed record ApproveRequest(Guid UserId);
 
 public sealed record AppUser(
@@ -27,6 +29,7 @@ public sealed record StoredUser(
 );
 
 public sealed record RegistrationResult(AppUser User, string? ApprovalToken, bool Created);
+public sealed record PasswordResetDelivery(string Email, string DisplayName, string Token);
 
 public sealed record UpdateProfileRequest(string DisplayName, string? Bio, string? AvatarUrl, string? BannerUrl, string? AccentColor);
 public sealed record UpdatePresenceStatusRequest(string Status);

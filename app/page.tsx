@@ -4,6 +4,9 @@ import { FormEvent, useEffect, useState } from "react";
 import { api, ApiError, onSessionExpired } from "./api-client";
 import WorkspaceClient, { User } from "./workspace-client";
 
+type AccountMode = "login" | "register" | "forgot" | "reset";
+type AccountCompletion = "registration" | "recovery" | "reset" | "";
+
 function AdminPanel() {
   const [users, setUsers] = useState<User[]>([]);
   const [message, setMessage] = useState("");
@@ -42,8 +45,9 @@ function AdminPanel() {
 export default function Page() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
-  const [registering, setRegistering] = useState(false);
-  const [pending, setPending] = useState(false);
+  const [accountMode, setAccountMode] = useState<AccountMode>("login");
+  const [completion, setCompletion] = useState<AccountCompletion>("");
+  const [resetToken, setResetToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [theme, setTheme] = useState<"light" | "dark">("light");
@@ -54,6 +58,13 @@ export default function Page() {
   }, []);
 
   useEffect(() => {
+    const reset = new URLSearchParams(window.location.hash.slice(1)).get("reset-password")?.trim();
+    if (reset) {
+      setResetToken(reset);
+      setAccountMode("reset");
+      setLoading(false);
+      return;
+    }
     api<{ user: User }>("/api/auth/me")
       .then((result) => setUser(result.user))
       .catch(() => undefined)
@@ -76,10 +87,19 @@ export default function Page() {
     setError("");
     const values = Object.fromEntries(new FormData(event.currentTarget));
     try {
-      if (registering) {
+      if (accountMode === "forgot") {
+        await api("/api/auth/forgot-password", { method: "POST", body: JSON.stringify({ email: values.email }) });
+        setCompletion("recovery");
+      } else if (accountMode === "reset") {
+        if (values.password !== values.confirmPassword) throw new Error("As senhas não coincidem.");
+        await api("/api/auth/reset-password", { method: "POST", body: JSON.stringify({ token: resetToken, password: values.password }) });
+        window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+        setResetToken("");
+        setCompletion("reset");
+      } else if (accountMode === "register") {
         const result = await api<{ status: string; user?: User }>("/api/auth/register", { method: "POST", body: JSON.stringify(values) });
         if (result.user) setUser(result.user);
-        else setPending(true);
+        else setCompletion("registration");
       } else {
         const result = await api<{ user: User }>("/api/auth/login", { method: "POST", body: JSON.stringify(values) });
         setUser(result.user);
@@ -93,6 +113,12 @@ export default function Page() {
     setUser(null);
   }
 
+  function showAccountMode(mode: AccountMode) {
+    setAccountMode(mode);
+    setCompletion("");
+    setError("");
+  }
+
   if (loading) return <main className="account-page" data-theme={theme}><section className="account-card"><header><img src="/concord-mark.png" alt="" /><span>Concord</span></header><div className="account-body"><p>Consultando o servidor…</p></div></section></main>;
 
   if (!user) return (
@@ -100,17 +126,24 @@ export default function Page() {
       <section className="account-card">
         <header><img src="/concord-mark.png" alt="" /><span>Concord</span></header>
         <div className="account-body">
-          {pending ? <><h1>Pedido enviado</h1><p>O administrador recebeu seu cadastro. Depois que ele aprovar, volte aqui e entre com seu e-mail e senha.</p><button className="account-primary" onClick={() => { setPending(false); setRegistering(false); }}>Voltar ao login</button></> : <>
-            <h1>{registering ? "Pedir uma conta" : "Entrada de membros"}</h1>
-            <p>{registering ? "A primeira conta criada vira administradora. As próximas só entram após aprovação." : "Área reservada para o dono da sala e seus amigos aprovados."}</p>
+          {completion === "registration" ? <><h1>Pedido enviado</h1><p>O administrador recebeu seu cadastro. Depois que ele aprovar, volte aqui e entre com seu e-mail e senha.</p><button className="account-primary" onClick={() => showAccountMode("login")}>Voltar ao login</button></>
+          : completion === "recovery" ? <><h1>Confira seu e-mail</h1><p>Se existir uma conta aprovada com esse endereço, você receberá um link válido por 30 minutos.</p><button className="account-primary" onClick={() => showAccountMode("login")}>Voltar ao login</button></>
+          : completion === "reset" ? <><h1>Senha redefinida</h1><p>Sua nova senha já está ativa. Por segurança, as sessões anteriores foram encerradas.</p><button className="account-primary" onClick={() => showAccountMode("login")}>Entrar novamente</button></>
+          : <>
+            <h1>{accountMode === "register" ? "Pedir uma conta" : accountMode === "forgot" ? "Recuperar senha" : accountMode === "reset" ? "Criar nova senha" : "Entrada de membros"}</h1>
+            <p>{accountMode === "register" ? "A primeira conta criada vira administradora. As próximas só entram após aprovação." : accountMode === "forgot" ? "Informe o e-mail da sua conta. Enviaremos um link seguro para você." : accountMode === "reset" ? "Escolha uma senha nova com pelo menos 12 caracteres." : "Área reservada para o dono da sala e seus amigos aprovados."}</p>
             <form className="account-form app-form" onSubmit={submit}>
-              {registering && <><label>Nome de exibição<input name="displayName" minLength={2} maxLength={80} autoComplete="name" required /></label><label>Nome de usuário <small>Seu @nome permanente</small><span className="username-field"><b>@</b><input name="username" minLength={3} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,31}" autoComplete="username" required /></span></label></>}
-              <label>E-mail<input name="email" type="email" autoComplete="email" required /></label>
-              <label>Senha<input name="password" type="password" minLength={12} maxLength={128} autoComplete={registering ? "new-password" : "current-password"} required /></label>
+              {accountMode === "register" && <><label>Nome de exibição<input name="displayName" minLength={2} maxLength={80} autoComplete="name" required /></label><label>Nome de usuário <small>Seu @nome permanente</small><span className="username-field"><b>@</b><input name="username" minLength={3} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,31}" autoComplete="username" required /></span></label></>}
+              {accountMode !== "reset" && <label>E-mail<input name="email" type="email" autoComplete="email" required /></label>}
+              {accountMode !== "forgot" && <label>Senha<input name="password" type="password" minLength={12} maxLength={128} autoComplete={accountMode === "login" ? "current-password" : "new-password"} required /></label>}
+              {accountMode === "reset" && <label>Confirmar nova senha<input name="confirmPassword" type="password" minLength={12} maxLength={128} autoComplete="new-password" required /></label>}
               {error && <p className="form-error">{error}</p>}
-              <button className="account-primary" disabled={busy}>{busy ? "Aguarde…" : registering ? "Enviar pedido" : "Entrar"}</button>
+              <button className="account-primary" disabled={busy}>{busy ? "Aguarde…" : accountMode === "register" ? "Enviar pedido" : accountMode === "forgot" ? "Enviar link" : accountMode === "reset" ? "Salvar nova senha" : "Entrar"}</button>
             </form>
-            <button className="account-switch" onClick={() => { setRegistering(!registering); setError(""); }}>{registering ? "Já tenho uma conta" : "Solicitar cadastro"}</button>
+            <div className="account-actions">
+              {accountMode === "login" ? <><button type="button" className="account-switch" onClick={() => showAccountMode("forgot")}>Esqueci minha senha</button><button type="button" className="account-switch" onClick={() => showAccountMode("register")}>Solicitar cadastro</button></>
+              : <button type="button" className="account-switch" onClick={() => showAccountMode("login")}>Voltar ao login</button>}
+            </div>
           </>}
         </div>
       </section>

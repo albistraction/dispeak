@@ -7,13 +7,22 @@ existentes.
 
 ## Criação e login de conta `[MODULE:AUTH]`
 
-1. `app/page.tsx` renderiza formulário único (login/registro alternam via
-   `registering`).
+1. `app/page.tsx` renderiza o portão único de login, registro e recuperação.
 2. Registro → `POST /api/auth/register`. Primeira conta do sistema vira
    `admin`+`approved` e já entra (recebe `{user}`); demais recebem
    `202 {status:"pending"}`.
 3. Login → `POST /api/auth/login` → `{user}` + cookie `circulo_session`.
 4. `Page()` guarda `user` em estado e monta `<WorkspaceClient>`.
+
+## Recuperação de senha `[MODULE:AUTH]`
+
+1. “Esqueci minha senha” envia o e-mail a `POST /api/auth/forgot-password`;
+   a resposta é idêntica para conta existente e inexistente.
+2. O backend salva apenas o hash do token por 30 minutos e o Resend envia um
+   link para `FRONTEND_URL/#reset-password=...`.
+3. `app/page.tsx` reconhece o fragmento e abre diretamente a criação da nova
+   senha. `POST /api/auth/reset-password` consome o token uma vez, troca o hash
+   PBKDF2 e encerra todas as sessões antigas.
 
 ## Aprovação de usuário `[MODULE:AUTH]`
 

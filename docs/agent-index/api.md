@@ -51,6 +51,8 @@ objeto nomeado (nunca array na raiz); erro sempre
 |---|---|---|---|---|---|---|
 | POST | `[ENDPOINT:POST:/api/auth/register]` | não | `auth` (12/min/IP) | `RegisterRequest{DisplayName,Username,Email,Password}` | 201 admin ou 202 pending | Program.cs:197 |
 | POST | `[ENDPOINT:POST:/api/auth/login]` | não | `auth` | `LoginRequest{Email,Password}` | `{user}` + cookie | Program.cs:226 |
+| POST | `[ENDPOINT:POST:/api/auth/forgot-password]` | não | `password-reset-request` (6/h/IP) | `ForgotPasswordRequest{Email}` | 202 genérico, sem revelar se a conta existe | Program.cs |
+| POST | `[ENDPOINT:POST:/api/auth/reset-password]` | token no body | `auth` | `ResetPasswordRequest{Token,Password}` | 200 e revoga sessões, ou 400 se inválido/expirado/usado | Program.cs |
 | POST | `[ENDPOINT:POST:/api/auth/logout]` | não | — | — | 204 + apaga cookie | Program.cs:239 |
 | GET | `[ENDPOINT:GET:/api/auth/me]` | sim | — | — | `{user}` | Program.cs:246 |
 | GET | `[ENDPOINT:GET:/api/admin/pending]` | admin | — | — | `{users[]}` | Program.cs:252 |

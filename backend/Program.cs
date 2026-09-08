@@ -51,6 +51,9 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 12, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("password-reset-request", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 6, Window = TimeSpan.FromHours(1), QueueLimit = 0 }));
     options.AddPolicy("turn", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
@@ -362,6 +365,30 @@ app.MapPost("/api/auth/login", async (LoginRequest input, AppDatabase db, HttpCo
     var session = await db.CreateSessionAsync(stored.User.Id, ct);
     SetSessionCookie(context, session.Token, session.Expires);
     return Results.Ok(new { user = PublicUser(stored.User) });
+}).RequireRateLimiting("auth");
+
+app.MapPost("/api/auth/forgot-password", async (ForgotPasswordRequest input, AppDatabase db, EmailSender emailSender, CancellationToken ct) =>
+{
+    var email = input.Email?.Trim().ToLowerInvariant() ?? "";
+    if (!new EmailAddressAttribute().IsValid(email)) return Results.BadRequest(new { message = "E-mail inválido." });
+    var delivery = await db.CreatePasswordResetTokenAsync(email, ct);
+    if (delivery is not null)
+    {
+        try { await emailSender.SendPasswordResetAsync(delivery, ct); }
+        catch (Exception error) { app.Logger.LogError(error, "Falha ao entregar recuperação de senha."); }
+    }
+    return Results.Accepted(value: new { message = "Se existir uma conta aprovada com esse e-mail, enviaremos um link para redefinir a senha." });
+}).RequireRateLimiting("password-reset-request");
+
+app.MapPost("/api/auth/reset-password", async (ResetPasswordRequest input, AppDatabase db, CancellationToken ct) =>
+{
+    var token = input.Token?.Trim() ?? "";
+    if (token.Length is < 32 or > 256) return Results.BadRequest(new { message = "O link de recuperação é inválido ou expirou." });
+    if (input.Password is null || input.Password.Length < 12 || input.Password.Length > 128)
+        return Results.BadRequest(new { message = "A senha deve ter entre 12 e 128 caracteres." });
+    return await db.ResetPasswordAsync(token, input.Password, ct)
+        ? Results.Ok(new { message = "Senha redefinida. Entre novamente em todos os seus dispositivos." })
+        : Results.BadRequest(new { message = "O link de recuperação é inválido, expirou ou já foi usado." });
 }).RequireRateLimiting("auth");
 
 app.MapPost("/api/auth/logout", async (AppDatabase db, HttpContext context, CancellationToken ct) =>

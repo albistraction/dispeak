@@ -20,6 +20,7 @@ real do arquivo).
 | `[TABLE:users]` | `Database.cs` | id, display_name, username (único, case-insensitive), email (único), password_hash/salt/iterations, role (admin\|member), status (approved\|pending\|disabled), avatar_url, banner_url, bio, accent_color, presence_status | `idx_users_status`, `idx_users_username_unique` |
 | `[TABLE:sessions]` | `Database.cs` | token_hash (PK), user_id, expires_at | `idx_sessions_user_id`, `idx_sessions_expires_at`; **sem job de limpeza** (ver [unresolved.md](unresolved.md)) |
 | `[TABLE:approval_tokens]` | `Database.cs` | token_hash (PK), user_id, expires_at, used_at | uso único (`used_at IS NULL`), expira em 7 dias |
+| `[TABLE:password_reset_tokens]` | `Database.cs` | token_hash (PK), user_id, expires_at, used_at, created_at | hash SHA-256 do token; uso único; expira em 30 minutos; throttle de 2 minutos por usuário |
 | `[TABLE:community_servers]` | `Database.Communities.cs` | id, name, owner_id, description, icon_url, banner_url, accent_color | — |
 | `[TABLE:server_members]` | `Database.Communities.cs` | server_id + user_id (PK composta) | `idx_server_members_user` |
 | `[TABLE:server_invites]` | `Database.Communities.cs` | token_hash (PK), server_id, created_by, expires_at | 7 dias; **sem campo de uso único** — reutilizável até expirar (ver [unresolved.md](unresolved.md)) |
