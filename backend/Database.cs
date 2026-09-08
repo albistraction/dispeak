@@ -289,7 +289,18 @@ public sealed partial class AppDatabase : IAsyncDisposable
                 ELSE 'away'
               END AS presence_status
             FROM users u
+            """,
             """
+            CREATE TABLE IF NOT EXISTS password_reset_tokens (
+                token_hash char(64) PRIMARY KEY,
+                user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                expires_at timestamptz NOT NULL,
+                used_at timestamptz NULL,
+                created_at timestamptz NOT NULL DEFAULT now()
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_user ON password_reset_tokens(user_id, created_at DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_expiry ON password_reset_tokens(expires_at)"
         };
         foreach (var sql in statements)
         {
@@ -456,6 +467,77 @@ public sealed partial class AppDatabase : IAsyncDisposable
         fetch.Parameters.AddWithValue("id", userId.Value);
         await using var reader = await fetch.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken) ? ReadUser(reader) : null;
+    }
+
+    public async Task<PasswordResetDelivery?> CreatePasswordResetTokenAsync(string email, CancellationToken cancellationToken)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        Guid userId;
+        string displayName;
+        string storedEmail;
+        await using (var find = new NpgsqlCommand("SELECT id,display_name,email FROM users WHERE email=@email AND status='approved' FOR UPDATE", connection, transaction))
+        {
+            find.Parameters.AddWithValue("email", email);
+            await using var reader = await find.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken)) return null;
+            userId = reader.GetGuid(0);
+            displayName = reader.GetString(1);
+            storedEmail = reader.GetString(2);
+        }
+
+        await using (var recent = new NpgsqlCommand("SELECT EXISTS(SELECT 1 FROM password_reset_tokens WHERE user_id=@user AND used_at IS NULL AND created_at > now() - interval '2 minutes')", connection, transaction))
+        {
+            recent.Parameters.AddWithValue("user", userId);
+            if ((bool)(await recent.ExecuteScalarAsync(cancellationToken) ?? false)) return null;
+        }
+
+        var token = PasswordHasher.NewToken();
+        await using (var insert = new NpgsqlCommand("INSERT INTO password_reset_tokens(token_hash,user_id,expires_at) VALUES(@hash,@user,@expires)", connection, transaction))
+        {
+            insert.Parameters.AddWithValue("hash", PasswordHasher.HashToken(token));
+            insert.Parameters.AddWithValue("user", userId);
+            insert.Parameters.AddWithValue("expires", DateTimeOffset.UtcNow.AddMinutes(30));
+            await insert.ExecuteNonQueryAsync(cancellationToken);
+        }
+        await transaction.CommitAsync(cancellationToken);
+        return new PasswordResetDelivery(storedEmail, displayName, token);
+    }
+
+    public async Task<bool> ResetPasswordAsync(string token, string password, CancellationToken cancellationToken)
+    {
+        var (hash, salt, iterations) = PasswordHasher.Hash(password);
+        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        Guid? userId = null;
+        await using (var consume = new NpgsqlCommand("UPDATE password_reset_tokens SET used_at=now() WHERE token_hash=@hash AND used_at IS NULL AND expires_at>now() RETURNING user_id", connection, transaction))
+        {
+            consume.Parameters.AddWithValue("hash", PasswordHasher.HashToken(token));
+            var result = await consume.ExecuteScalarAsync(cancellationToken);
+            if (result is Guid id) userId = id;
+        }
+        if (userId is null) return false;
+
+        await using (var update = new NpgsqlCommand("UPDATE users SET password_hash=@passwordHash,password_salt=@salt,password_iterations=@iterations WHERE id=@user AND status='approved'", connection, transaction))
+        {
+            update.Parameters.AddWithValue("passwordHash", hash);
+            update.Parameters.AddWithValue("salt", salt);
+            update.Parameters.AddWithValue("iterations", iterations);
+            update.Parameters.AddWithValue("user", userId.Value);
+            if (await update.ExecuteNonQueryAsync(cancellationToken) != 1) return false;
+        }
+        await using (var sessions = new NpgsqlCommand("DELETE FROM sessions WHERE user_id=@user", connection, transaction))
+        {
+            sessions.Parameters.AddWithValue("user", userId.Value);
+            await sessions.ExecuteNonQueryAsync(cancellationToken);
+        }
+        await using (var invalidate = new NpgsqlCommand("UPDATE password_reset_tokens SET used_at=COALESCE(used_at,now()) WHERE user_id=@user", connection, transaction))
+        {
+            invalidate.Parameters.AddWithValue("user", userId.Value);
+            await invalidate.ExecuteNonQueryAsync(cancellationToken);
+        }
+        await transaction.CommitAsync(cancellationToken);
+        return true;
     }
 
     private static AppUser ReadUser(NpgsqlDataReader reader) => new(

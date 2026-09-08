@@ -23,6 +23,33 @@ test("renders the account gate", async () => {
   assert.match(response.headers.get("content-security-policy") ?? "", /script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https:\/\/www\.youtube\.com/);
 });
 
+test("recuperação de senha usa token opaco, resposta não enumerável e encerra sessões antigas", async () => {
+  const account = await readFile(new URL("app/page.tsx", root), "utf8");
+  const apiClient = await readFile(new URL("app/api-client.ts", root), "utf8");
+  const models = await readFile(new URL("backend/Models.cs", root), "utf8");
+  const database = await readFile(new URL("backend/Database.cs", root), "utf8");
+  const email = await readFile(new URL("backend/EmailSender.cs", root), "utf8");
+  const program = await readFile(new URL("backend/Program.cs", root), "utf8");
+
+  assert.match(models, /record ForgotPasswordRequest\(string Email\)/);
+  assert.match(models, /record ResetPasswordRequest\(string Token, string Password\)/);
+  assert.match(database, /CREATE TABLE IF NOT EXISTS password_reset_tokens/);
+  assert.match(database, /PasswordHasher\.HashToken\(token\)/);
+  assert.match(database, /AddMinutes\(30\)/);
+  assert.match(database, /used_at IS NULL AND expires_at>now\(\)/);
+  assert.match(database, /DELETE FROM sessions WHERE user_id=@user/);
+  assert.match(program, /MapPost\("\/api\/auth\/forgot-password"/);
+  assert.match(program, /MapPost\("\/api\/auth\/reset-password"/);
+  assert.match(program, /Se existir uma conta aprovada com esse e-mail/);
+  assert.doesNotMatch(program, /forgot-password[\s\S]{0,1800}emailSent/);
+  assert.match(program, /RequireRateLimiting\("password-reset-request"\)/);
+  assert.match(email, /reset-password=.*Uri\.EscapeDataString\(delivery\.Token\)/);
+  assert.match(account, /Esqueci minha senha/);
+  assert.match(account, /Confirmar nova senha/);
+  assert.match(account, /As senhas não coincidem/);
+  assert.match(apiClient, /"\/api\/auth\/forgot-password", "\/api\/auth\/reset-password"/);
+});
+
 test("keeps provider credentials outside the app and enables screen audio", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const account = await readFile(new URL("app/page.tsx", root), "utf8");

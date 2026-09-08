@@ -1,7 +1,7 @@
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080").replace(/\/$/, "");
 
 /* rotas do próprio fluxo de login/cadastro tratam seu 401 com mensagem específica; não devem disparar o bounce de sessão expirada */
-const SESSION_EXEMPT_PATHS = new Set(["/api/auth/login", "/api/auth/register", "/api/auth/logout"]);
+const SESSION_EXEMPT_PATHS = new Set(["/api/auth/login", "/api/auth/register", "/api/auth/forgot-password", "/api/auth/reset-password", "/api/auth/logout"]);
 let sessionExpiredHandler: (() => void) | null = null;
 export function onSessionExpired(handler: (() => void) | null) { sessionExpiredHandler = handler; }
 

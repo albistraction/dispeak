@@ -1,4 +1,4 @@
-# Autenticação — sessão, cadastro, aprovação
+# Autenticação — sessão, cadastro, aprovação e recuperação de senha
 
 `[MODULE:AUTH]`
 
@@ -7,18 +7,20 @@
 Login próprio do Concord (não é OAuth de terceiro — `app/chatgpt-auth.ts` é
 resíduo morto do template, não usado). Cadastro fica **pendente** até um
 administrador aprovar; a primeira conta criada no sistema vira admin
-automaticamente e entra direto.
+automaticamente e entra direto. A recuperação de senha usa link enviado ao
+e-mail da conta, token opaco de uso único e revoga todas as sessões anteriores.
 
 ## Diretórios e arquivos
 
 - [`backend/Program.cs`](../../backend/Program.cs) linhas 197-271 — todos os
   endpoints de auth/admin.
 - [`backend/Database.cs`](../../backend/Database.cs) — `RegisterAsync`,
-  criação/validação de sessão, tabelas `users`/`sessions`/`approval_tokens`.
+  criação/validação de sessão, tabelas `users`/`sessions`/`approval_tokens`/
+  `password_reset_tokens` e troca transacional de senha.
 - [`backend/PasswordHasher.cs`](../../backend/PasswordHasher.cs) —
   PBKDF2-SHA256, 310 mil iterações, geração de tokens opacos.
-- [`backend/EmailSender.cs`](../../backend/EmailSender.cs) — e-mail de
-  aprovação via Resend (opcional).
+- [`backend/EmailSender.cs`](../../backend/EmailSender.cs) — e-mails de
+  aprovação e recuperação via Resend (opcional).
 - [`app/page.tsx`](../../app/page.tsx) — portão de conta e `AdminPanel`.
 - [`app/api-client.ts`](../../app/api-client.ts) — `onSessionExpired`,
   cookie via `credentials:"include"`.
@@ -37,6 +39,8 @@ cookie `circulo_session`.
 ## Pontos de entrada
 
 `[ENDPOINT:POST:/api/auth/register]`, `[ENDPOINT:POST:/api/auth/login]`,
+`[ENDPOINT:POST:/api/auth/forgot-password]`,
+`[ENDPOINT:POST:/api/auth/reset-password]`,
 `[ENDPOINT:POST:/api/auth/logout]`, `[ENDPOINT:GET:/api/auth/me]`,
 `[ENDPOINT:GET:/api/admin/pending]`, `[ENDPOINT:POST:/api/admin/approve]`,
 `[ENDPOINT:GET:/api/admin/approve-token]` — detalhe de request/response em
@@ -44,18 +48,20 @@ cookie `circulo_session`.
 
 ## Dependências internas
 
-`AppDatabase` (users/sessions/approval_tokens), `PasswordHasher`,
+`AppDatabase` (users/sessions/approval_tokens/password_reset_tokens), `PasswordHasher`,
 `EmailSender` (opcional, degrada graciosamente).
 
 ## Dependências externas
 
 Resend (`[ENV:RESEND_API_KEY]`, `[ENV:EMAIL_FROM]`) — se ausente, o e-mail
 de aprovação não é enviado, mas o cadastro continua "pending" e o admin
-pode aprovar pelo painel (`AdminPanel` em `page.tsx`).
+pode aprovar pelo painel (`AdminPanel` em `page.tsx`). Recuperação também usa
+`[ENV:FRONTEND_URL]` para montar o link que abre `#reset-password=...`.
 
 ## Estado persistido
 
-`[TABLE:users]`, `[TABLE:sessions]`, `[TABLE:approval_tokens]` — schema
+`[TABLE:users]`, `[TABLE:sessions]`, `[TABLE:approval_tokens]`,
+`[TABLE:password_reset_tokens]` — schema
 completo em [database.md](database.md).
 
 ## Eventos emitidos/recebidos
@@ -76,6 +82,12 @@ HTTP.
 - `/api/admin/approve-token` não exige sessão — a segurança depende só do
   token de 256 bits (hex, gerado por `RandomNumberGenerator`) ser secreto e
   de uso único (`used_at`).
+- `POST /api/auth/forgot-password` devolve a mesma resposta para endereço
+  existente ou desconhecido, aceita no máximo 6 pedidos/hora/IP e impede novo
+  token para a mesma conta por 2 minutos. Só contas aprovadas recebem e-mail.
+- O token de redefinição tem 256 bits, fica persistido somente como SHA-256,
+  expira em 30 minutos e é de uso único. Uma troca bem-sucedida invalida todos
+  os outros tokens e apaga todas as sessões do usuário.
 - `POST /api/auth/register`/`login`/`logout` estão em
   `.RequireRateLimiting("auth")` = 12 requisições/minuto por IP — convenção
   obrigatória para qualquer rota de autenticação nova
@@ -83,8 +95,8 @@ HTTP.
 
 ## Variáveis de ambiente
 
-`[ENV:RESEND_API_KEY]`, `[ENV:EMAIL_FROM]`, `[ENV:PUBLIC_API_URL]` (monta o
-link de aprovação no corpo do e-mail).
+`[ENV:RESEND_API_KEY]`, `[ENV:EMAIL_FROM]`, `[ENV:PUBLIC_API_URL]` (link de
+aprovação) e `[ENV:FRONTEND_URL]` (link de recuperação).
 
 ## Testes
 
@@ -98,8 +110,8 @@ registro/aprovação completo, nem para `EmailSender`. Ver
 
 - Endpoint novo que esquece de chamar `CurrentUser(...)` no início vaza
   dado — não há teste automatizado que pegue isso.
-- Sem refresh de sessão nem revogação em massa: não existe "sair de todos
-  os dispositivos" hoje.
+- Não existe uma ação manual "sair de todos os dispositivos"; a redefinição de
+  senha, porém, revoga todas as sessões existentes como medida de segurança.
 - `[TABLE:sessions]` nunca é limpa por job de fundo — linhas expiradas só
   param de autenticar, continuam ocupando espaço (ver
   [unresolved.md](unresolved.md)).
@@ -117,7 +129,10 @@ registro/aprovação completo, nem para `EmailSender`. Ver
    `POST /api/admin/approve`.
 2. **Login**: `POST /api/auth/login` → verifica hash → cria linha em
    `sessions` → `Set-Cookie: circulo_session`.
-3. **Sessão expirada em uso**: qualquer mutação que devolva `401` fora de
+3. **Recuperação**: `POST /api/auth/forgot-password` → token com hash no banco
+   → Resend entrega link para `app/page.tsx` → `POST /api/auth/reset-password`
+   troca o hash da senha e revoga tokens/sessões antigas.
+4. **Sessão expirada em uso**: qualquer mutação que devolva `401` fora de
    `/api/auth/*` dispara `onSessionExpired()` em `app/api-client.ts` →
    `app/page.tsx` reconfirma via `GET /api/auth/me` e, se de fato expirou,
    desloga o usuário com aviso pt-BR.
