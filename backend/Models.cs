@@ -30,6 +30,7 @@ public sealed record RegistrationResult(AppUser User, string? ApprovalToken, boo
 
 public sealed record UpdateProfileRequest(string DisplayName, string? Bio, string? AvatarUrl, string? BannerUrl, string? AccentColor);
 public sealed record UpdatePresenceStatusRequest(string Status);
+public sealed record PresenceHeartbeatRequest(Guid SessionId, DateTimeOffset LastActivityAt);
 public sealed record CreateServerRequest(string Name);
 public sealed record UpdateServerProfileRequest(string Name, string? Description, string? IconUrl, string? BannerUrl, string? AccentColor);
 public sealed record CreateChannelRequest(string Name, string Kind);

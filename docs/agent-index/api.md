@@ -118,10 +118,12 @@ objeto nomeado (nunca array na raiz); erro sempre
 | GET | `[ENDPOINT:GET:/api/notifications]` | sim | — | `{notifications[]}` | `app/workspace-client.tsx`, poll de 3000ms |
 | POST | `[ENDPOINT:POST:/api/notifications/{id}/read]` | sim | — | 204 | `app/workspace-client.tsx` |
 
-## `[MODULE:PRESENCE]` Presença de voz (REST — ver [realtime.md](realtime.md) para a parte WS)
+## `[MODULE:PRESENCE]` Presença geral e presença de voz
 
 | Método | Rota | Auth | Request | Response | Consumidor |
 |---|---|---|---|---|---|
+| POST | `[ENDPOINT:POST:/api/presence/heartbeat]` | sim | `PresenceHeartbeatRequest{SessionId,LastActivityAt}`; rate limit `presence` | `{presenceStatus}` efetivo | `app/workspace-client.tsx`, heartbeat de 20s |
+| POST | `[ENDPOINT:POST:/api/presence/leave]` | sim | query `sessionId`; rate limit `presence` | 204 | `app/workspace-client.tsx` (`pagehide`/desmontagem) |
 | GET | `[ENDPOINT:GET:/api/voice/presence]` | sim | — | `{members[]}` (no-store) | `app/workspace-client.tsx`, poll de 3000ms |
 | POST | `[ENDPOINT:POST:/api/voice/{channelId}/presence]` | sim | `VoicePresenceRequest{Level,Muted,OutputMuted}` | `{joined:true}` | `app/workspace-client.tsx`, heartbeat de 1500ms |
 | DELETE | `[ENDPOINT:DELETE:/api/voice/presence]` | sim | — | 204 | `app/workspace-client.tsx` |

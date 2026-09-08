@@ -53,7 +53,15 @@ Alterar friend_requests / regra de amizade
 Alterar voice_presence / heartbeats de presença
 → workspace-client.tsx (mescla REST + WS + timer de graça de 12s)
 → indicador "quem está em voz" em toda a UI de servidores/salas
-→ risco de flicker/fantasma se os três intervalos (800ms/1500ms/3000ms) saírem de sincronia
+→ risco de flicker/fantasma se os três intervalos (80ms/1500ms/3000ms) saírem de sincronia
+```
+
+```text
+Alterar presença geral / user_presence_sessions / effective_user_presence
+→ workspace-client.tsx (atividade local, heartbeat de 20s e pagehide)
+→ Database.Social.cs + Database.Communities.cs (status efetivo em amigos, perfis e membros)
+→ status manual em users.presence_status continua sendo preferência, não prova de conexão
+→ preservar agregação por sessão para uma aba inativa não esconder outra ainda ativa
 ```
 
 ```text

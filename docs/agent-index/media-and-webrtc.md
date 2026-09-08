@@ -163,8 +163,16 @@ protocolo:
 - `"video"` — elemento `<video>` com `src` direto
   (`loadSyncMedia`/`startSyncSession`).
 - `"youtube"` — IFrame Player API oficial, script carregado uma vez por
-  sessão de navegador (`ensureYouTubeApi`), instanciado dentro de um
-  `<div ref={youtubeContainerRef}>`.
+  sessão de navegador (`ensureYouTubeApi`), instanciado num nó descartável
+  dentro de um invólucro React estável (`youtubeContainerRef`). A API do
+  YouTube substitui o nó recebido pelo iframe; recriar esse nó a cada abertura
+  evita montar sessões seguintes num elemento já desconectado do DOM.
+
+Quando um datachannel novo abre, o condutor reenvia `sync_start` com `kind`,
+posição e pausa obtidos do player correspondente. Para YouTube, a posição vem
+de `YT.Player.getCurrentTime()` e `kind:"youtube"` é obrigatório; sem isso um
+participante que entrasse depois tentava carregar `youtube.com/watch` no
+elemento `<video>` e via apenas uma tela preta.
 
 Condutor (`session.conductor===true`, quem inicia) emite `[EVENT:sync_state]`
 a cada `SYNC_HEARTBEAT_MS` (2000ms, `startSyncHeartbeat`) e imediatamente em

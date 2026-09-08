@@ -34,6 +34,17 @@ real do arquivo).
 | `[TABLE:user_stickers]` | `Database.Social.cs` | id, user_id, name, url | `idx_user_stickers_user` — figurinhas próprias do usuário |
 | `[TABLE:message_reactions]` | `Database.Reactions.cs` | id, channel_message_id XOR direct_message_id, user_id, kind (emoji\|sticker), value | `UNIQUE(user,message,kind,value)`; toggle = delete-then-insert numa transação |
 | `[TABLE:voice_presence]` | `Database.cs` | user_id (PK), channel_id, level, muted, output_muted, joined_at, last_seen | `idx_voice_presence_channel`; uma linha por usuário (1 sala por vez); registros parados >10s são limpos a cada leitura |
+| `[TABLE:user_presence_sessions]` | `Database.cs` | session_id (PK), user_id, last_activity_at, last_seen, created_at | uma linha por página/dispositivo; heartbeat a cada 20s, expiração lógica em 90s e limpeza física após 1 dia |
+
+## Views
+
+`[VIEW:effective_user_presence]` combina a preferência persistida em
+`users.presence_status` com todas as sessões recentes. Uma sessão ativa e com
+atividade em até 5 minutos resulta em `online`; sessões vivas porém inativas
+resultam em `away`; ausência de heartbeat por 90 segundos resulta em
+`invisible` (offline). Preferências manuais de ausente/ocupado/não incomodar e
+invisível têm precedência. Amigos, busca de usuário, perfil público e membros
+do servidor consultam esta view.
 
 ## Dependências internas
 

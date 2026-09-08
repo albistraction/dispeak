@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-09-05T00:00:00Z",
+  "generatedAt": "2026-09-08T00:00:00Z",
   "project": {
     "name": "Concord",
     "description": "Sala privada para um grupo pequeno assistir algo junto, com voz, chat, amizades, mensagens diretas, chamada privada e votação de pausa. Voz/webcam usam WebRTC P2P; tela usa Cloudflare Realtime SFU com fallback P2P.",
@@ -59,10 +59,10 @@
     },
     {
       "id": "PRESENCE",
-      "description": "Presença 'quente' de voz enviada pelo medidor a cada 80ms (WebSocket, em memória, com watchdog de 5s) e 'fria' (Postgres, heartbeat REST); indicador de digitação.",
+      "description": "Presença geral agregada por sessão/atividade (online, ausente e offline), presença 'quente' de voz enviada pelo medidor a cada 80ms e fallback frio de voz no Postgres; indicador de digitação.",
       "files": ["backend/VoiceSignaling.cs", "backend/ChatTypingRegistry.cs", "backend/Database.cs", "app/workspace-client.tsx", "app/room-client.tsx"],
-      "symbols": ["VoiceSignalingRegistry.ListPresence", "ChatTypingRegistry"],
-      "endpoints": ["GET:/api/voice/presence", "POST:/api/voice/{channelId}/presence", "DELETE:/api/voice/presence", "POST:/api/voice/presence/leave", "GET:/api/channels/{channelId}/typing", "GET:/api/direct/{conversationId}/typing"],
+      "symbols": ["AppDatabase.TouchPresenceSessionAsync", "AppDatabase.LeavePresenceSessionAsync", "VoiceSignalingRegistry.ListPresence", "ChatTypingRegistry"],
+      "endpoints": ["POST:/api/presence/heartbeat", "POST:/api/presence/leave", "GET:/api/voice/presence", "POST:/api/voice/{channelId}/presence", "DELETE:/api/voice/presence", "POST:/api/voice/presence/leave", "GET:/api/channels/{channelId}/typing", "GET:/api/direct/{conversationId}/typing"],
       "events": ["presence_update", "presence_state"],
       "dependencies": ["AUTH", "VOICE"],
       "documentation": "docs/agent-index/realtime.md"
@@ -161,10 +161,10 @@
   "files": [
     { "path": "AGENTS.md", "purpose": "Porta de entrada para agentes", "module": "", "importantSymbols": [], "dependsOn": [], "usedBy": [] },
     { "path": "backend/Program.cs", "purpose": "Todos os endpoints HTTP/WS inline, CORS, rate limiting, exception handler", "module": "AUTH", "importantSymbols": ["CurrentUser", "PublicUser", "SetSessionCookie"], "dependsOn": ["backend/Database.cs", "backend/VoiceSignaling.cs", "backend/ChatTypingRegistry.cs", "backend/CloudflareTurnService.cs", "backend/CloudflareSfuService.cs", "backend/SfuSessionRegistry.cs", "backend/CloudflareR2Service.cs", "backend/MediaProxyService.cs", "backend/GiphyGifService.cs", "backend/YouTubeSearchService.cs", "backend/FilmesJrCatalogService.cs", "backend/EmailSender.cs", "backend/Models.cs"], "usedBy": ["app/api-client.ts (via HTTP)"] },
-    { "path": "backend/Database.cs", "purpose": "Conexão Npgsql, InitializeAsync (schema completo), autenticação (users/sessions/approval_tokens)", "module": "AUTH", "importantSymbols": ["AppDatabase", "InitializeAsync", "RegisterAsync"], "dependsOn": [], "usedBy": ["backend/Program.cs"] },
+    { "path": "backend/Database.cs", "purpose": "Conexão Npgsql, InitializeAsync (schema completo), autenticação e schema da presença por sessão", "module": "AUTH", "importantSymbols": ["AppDatabase", "InitializeAsync", "RegisterAsync"], "dependsOn": [], "usedBy": ["backend/Program.cs"] },
     { "path": "backend/Database.Communities.cs", "purpose": "Servidores, canais, mensagens de canal, convites", "module": "SERVERS", "importantSymbols": [], "dependsOn": ["backend/Database.cs"], "usedBy": ["backend/Program.cs"] },
     { "path": "backend/Database.Direct.cs", "purpose": "Conversas diretas, mensagens diretas, chamadas privadas", "module": "DIRECT", "importantSymbols": ["IsDirectParticipantAsync", "CanAccessCallAsync", "GetActivePrivateCallAsync"], "dependsOn": ["backend/Database.cs"], "usedBy": ["backend/Program.cs"] },
-    { "path": "backend/Database.Social.cs", "purpose": "Amizades, busca de usuário, perfil público/próprio", "module": "FRIENDS", "importantSymbols": [], "dependsOn": ["backend/Database.cs"], "usedBy": ["backend/Program.cs"] },
+    { "path": "backend/Database.Social.cs", "purpose": "Amizades, busca, perfis e heartbeat da presença geral por sessão", "module": "FRIENDS", "importantSymbols": ["TouchPresenceSessionAsync", "LeavePresenceSessionAsync"], "dependsOn": ["backend/Database.cs"], "usedBy": ["backend/Program.cs"] },
     { "path": "backend/Database.Notifications.cs", "purpose": "Menções/notificações (tabela chat_mentions)", "module": "NOTIFICATIONS", "importantSymbols": [], "dependsOn": ["backend/Database.cs"], "usedBy": ["backend/Program.cs"] },
     { "path": "backend/Database.Reactions.cs", "purpose": "Reações a mensagem (emoji ou figurinha), toggle transacional", "module": "REACTIONS", "importantSymbols": [], "dependsOn": ["backend/Database.cs"], "usedBy": ["backend/Program.cs"] },
     { "path": "backend/VoiceSignaling.cs", "purpose": "Tickets de uso único, WebSocket de sinalização WebRTC, presença 'quente' em memória", "module": "VOICE", "importantSymbols": ["VoiceSignalingRegistry", "CreateTicket", "AcceptAsync", "RunAsync", "CloseRoomAsync", "ListPresence"], "dependsOn": [], "usedBy": ["backend/Program.cs"] },

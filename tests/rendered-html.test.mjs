@@ -413,6 +413,11 @@ test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async 
 
   // quem entra depois recebe a origem e o estado atuais pelo canal desse par
   assert.match(room, /dataChannel\.send\(JSON\.stringify\(\{\s*type: "sync_start"/);
+  assert.match(room, /dataChannel\.send\(JSON\.stringify\(\{\s*type: "sync_start",[\s\S]*?kind: session\.kind,/,
+    "quem entra depois precisa receber o tipo YouTube, não tentar abrir o link como vídeo direto");
+  assert.match(room, /const youtubePlayer = session\.kind === "youtube" \? youtubePlayerRef\.current : null/);
+  assert.match(room, /container\.appendChild\(mount\);\s*youtubePlayerRef\.current = new YT\.Player\(mount,/,
+    "cada sessão precisa de um mount novo dentro de um invólucro React estável");
   assert.match(room, /shouldReloadSyncMedia/);
   assert.match(room, /onLoadedMetadata=\{handleSyncMetadata\}/);
   assert.match(room, /function handleSyncMetadata\(\)[\s\S]*applyPendingSyncState\(\)/);
@@ -466,7 +471,7 @@ test("Watch Together do YouTube reaproveita o protocolo genérico de sincronia s
   assert.match(playbackSync, /export function extractYouTubeVideoId/);
   assert.match(room, /function startYoutubeSync\(rawUrl: string\)/);
   assert.match(room, /https:\/\/www\.youtube\.com\/iframe_api/);
-  assert.match(room, /new YT\.Player\(youtubeContainerRef\.current/);
+  assert.match(room, /new YT\.Player\(mount/);
   assert.doesNotMatch(room, /ytdl|youtube-dl|extractStream|\.m3u8/i, "não pode existir extração de stream do YouTube");
 
   // os dois caminhos compartilham o mesmo protocolo de sinalização (P2P, nunca backend)
@@ -726,6 +731,31 @@ test("mantém o compositor visível, organiza mídia no dock e oferece tema e da
   assert.match(css, /\.chat-composer \{ padding: 16px 18px 12px; \}/);
 });
 
+test("presença geral usa atividade real por sessão e expira sem heartbeat", async () => {
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const models = await readFile(new URL("backend/Models.cs", root), "utf8");
+  const database = await readFile(new URL("backend/Database.cs", root), "utf8");
+  const social = await readFile(new URL("backend/Database.Social.cs", root), "utf8");
+  const communities = await readFile(new URL("backend/Database.Communities.cs", root), "utf8");
+  const program = await readFile(new URL("backend/Program.cs", root), "utf8");
+
+  assert.match(models, /record PresenceHeartbeatRequest\(Guid SessionId, DateTimeOffset LastActivityAt\)/);
+  assert.match(database, /CREATE TABLE IF NOT EXISTS user_presence_sessions/);
+  assert.match(database, /CREATE OR REPLACE VIEW effective_user_presence/);
+  assert.match(database, /last_seen >= now\(\) - interval '90 seconds'/);
+  assert.match(database, /last_activity_at >= now\(\) - interval '5 minutes'/);
+  assert.match(program, /MapPost\("\/api\/presence\/heartbeat"/);
+  assert.match(program, /MapPost\("\/api\/presence\/leave"/);
+  assert.match(workspace, /const USER_PRESENCE_HEARTBEAT_MS = 20_000/);
+  assert.match(workspace, /const USER_PRESENCE_IDLE_MS = 5 \* 60_000/);
+  assert.match(workspace, /\["pointerdown", "pointermove", "keydown", "touchstart", "wheel"\]/);
+  assert.match(workspace, /navigator\.sendBeacon\(`\$\{API_URL\}\/api\/presence\/leave\?sessionId=/);
+  assert.match(workspace, /if \(!membersOpen \|\| !serverId\) return;[\s\S]*?window\.setInterval\(refresh, 4000\)/,
+    "a lista aberta de membros também precisa acompanhar as transições de presença");
+  assert.match(social, /JOIN effective_user_presence p ON p\.user_id=u\.id/);
+  assert.match(communities, /JOIN effective_user_presence p ON p\.user_id=u\.id/);
+});
+
 test("mantém popups e modais acima do conteúdo sem cortar a sidebar", async () => {
   const css = await readFile(new URL("app/globals.css", root), "utf8");
 
@@ -773,6 +803,38 @@ test("permite redimensionar a lista de canais sem acender a remoção ao passar 
   assert.match(css, /grid-template-columns: var\(--channel-list-width, 328px\) minmax\(0, 1fr\)/);
   assert.match(css, /\.channel-list-resizer \{[^}]*cursor: col-resize;/);
   assert.doesNotMatch(css, /\.channel-row:hover>\.channel-delete,/);
+});
+
+test("mantém ações de canais consistentes e mostra apenas conversas privadas abertas", async () => {
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+
+  assert.doesNotMatch(workspace, /social\.friends\.filter\(\(friend\) => !directConversations\.some/);
+  assert.match(workspace, /Abra uma conversa pela tela Amigos para ela aparecer aqui\./);
+  assert.doesNotMatch(workspace, /className=\{`direct-call-button \$\{isCurrentCall \? "active" : ""\}`\}/);
+  assert.match(workspace, /onStartPrivateCall=\{privateCall \? undefined : \(\) => void startPrivateCall\(direct\)\}/);
+  assert.match(room, /onStartPrivateCall && <button[^>]+aria-label=\{`Ligar para/);
+  assert.match(css, /\.channel-row>\.channel-delete,[\s\S]*?\.channel-row>\.channel-invite \{ color: var\(--text-muted\); opacity: \.82; \}/);
+  assert.match(css, /\.voice-dock-status \.presence-avatar>i \{ right: 3px; bottom: 2px; \}/);
+});
+
+test("usa o mesmo workspace amplo para editar perfis de usuário e servidor", async () => {
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+
+  assert.match(workspace, /settings-modal user-settings-modal/);
+  assert.match(workspace, /settings-modal server-settings-modal/);
+  assert.match(workspace, /settings-dialog app-form server-profile-form/);
+  assert.match(workspace, /className="settings-nav server-settings-nav"/);
+  assert.match(workspace, /className="settings-section-intro"/);
+  assert.match(workspace, /className="profile-preview user-profile-preview"/);
+  assert.match(workspace, /className="profile-preview server-profile-preview"/);
+  assert.match(workspace, /className="profile-preview-cover"/);
+  assert.match(css, /grid-template-columns: minmax\(280px,1fr\) 320px;/);
+  assert.match(css, /grid-template-areas:[\s\S]*?"intro preview"[\s\S]*?"accent preview"/);
+  assert.match(css, /\.profile-preview-cover \{[\s\S]*?aspect-ratio: 3 \/ 1;/);
+  assert.match(css, /\.server-profile-preview \.profile-preview-cover \{ aspect-ratio: 4 \/ 1; \}/);
 });
 
 test("fecha sobreposições fora do conteúdo e reinicia a busca de mídia", async () => {

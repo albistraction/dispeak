@@ -3,7 +3,7 @@
 import { FormEvent, Fragment, Suspense, forwardRef, lazy, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faImage, faMagnifyingGlass, faMicrophone, faPaperclip, faPause, faPen, faPlay, faReply, faStar, faStop, faUsers, faVideo, faVolumeHigh, faVolumeXmark, faWindowMaximize, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faImage, faMagnifyingGlass, faMicrophone, faPaperclip, faPause, faPen, faPhone, faPlay, faReply, faStar, faStop, faUsers, faVideo, faVolumeHigh, faVolumeXmark, faWindowMaximize, faXmark } from "@fortawesome/free-solid-svg-icons";
 import type { EmojiClickData } from "emoji-picker-react";
 import { API_URL, api } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
@@ -257,6 +257,7 @@ type RoomClientProps = {
   memberVolumes?: Record<string, number>;
   micGain?: number;
   onOpenProfile?(userId: string, anchor?: { left: number; right: number; top: number; bottom: number }): void;
+  onStartPrivateCall?(): void;
   onOpenMembers?(): void;
   membersPanelOpen?: boolean;
   onVoicePresenceUpsert(member: VoiceMember): void;
@@ -305,7 +306,7 @@ function safeTurnServers(value: unknown): RTCIceServer[] {
 }
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable },
+  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -1230,13 +1231,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const session = syncSessionRef.current;
       if (session?.conductor) {
         const player = videoRef.current;
+        const youtubePlayer = session.kind === "youtube" ? youtubePlayerRef.current : null;
         dataChannel.send(JSON.stringify({
           type: "sync_start",
           id: session.id,
           mediaUrl: session.mediaUrl,
           mediaTitle: session.mediaTitle,
-          positionSeconds: player?.currentTime ?? 0,
-          paused: player?.paused ?? true,
+          positionSeconds: youtubePlayer?.getCurrentTime() ?? player?.currentTime ?? 0,
+          paused: youtubePlayer ? youtubePlayer.getPlayerState() !== 1 : player?.paused ?? true,
+          kind: session.kind,
         } satisfies WireMessage));
       }
     };
@@ -2255,15 +2258,22 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     stopYoutubeFollowerCorrection();
     if (youtubePlayerRef.current) { try { youtubePlayerRef.current.destroy(); } catch { /* iframe já pode ter sumido do DOM */ } }
     youtubePlayerRef.current = null;
+    // A API troca o elemento informado por um iframe. Mantemos um invólucro
+    // React estável e recriamos apenas o nó interno para uma nova sessão não
+    // tentar montar o player num elemento que já foi removido do documento.
+    youtubeContainerRef.current?.replaceChildren();
   }
 
   async function createYoutubePlayer(videoId: string, conductor: boolean) {
     const YT = await ensureYouTubeApi();
-    if (syncSessionRef.current?.kind !== "youtube" || !youtubeContainerRef.current) return;
+    const container = youtubeContainerRef.current;
+    if (syncSessionRef.current?.kind !== "youtube" || !container) return;
     destroyYoutubePlayer();
-    youtubePlayerRef.current = new YT.Player(youtubeContainerRef.current, {
+    const mount = document.createElement("div");
+    container.appendChild(mount);
+    youtubePlayerRef.current = new YT.Player(mount, {
       videoId,
-      playerVars: { controls: conductor ? 1 : 0, disablekb: conductor ? 0 : 1, modestbranding: 1, rel: 0, playsinline: 1 },
+      playerVars: { controls: conductor ? 1 : 0, disablekb: conductor ? 0 : 1, modestbranding: 1, rel: 0, playsinline: 1, origin: window.location.origin },
       events: {
         onReady: () => { if (!conductor) startYoutubeFollowerCorrection(); else applyPendingYoutubeState(); },
         onStateChange: (event: { data: YouTubePlayerState }) => { if (conductor) announceSyncNow(); else if (event.data === 1 || event.data === 2) applyPendingYoutubeState(); },
@@ -3535,6 +3545,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       {messageScope === "direct" ? <header className="direct-chat-toolbar">
         <div className="direct-chat-peer"><i className="online-dot" /><span><b>{directPeerName ?? channel.name}</b><small>Conversa privada</small></span></div>
         <nav className="direct-chat-actions" aria-label={`Ações da conversa com ${directPeerName ?? channel.name}`}>
+          {onStartPrivateCall && <button type="button" onClick={onStartPrivateCall} aria-label={`Ligar para ${directPeerName ?? channel.name}`} title="Iniciar ligação privada"><FontAwesomeIcon icon={faPhone} /></button>}
           <button type="button" onClick={(event) => { if (!directPeerId) { setNotice(`Conversa privada com ${directPeerName ?? channel.name}.`); return; } const box = event.currentTarget.getBoundingClientRect(); onOpenProfile?.(directPeerId, { left: box.left, right: box.right, top: box.top, bottom: box.bottom }); }} aria-label="Ver informações do amigo" title="Informações do amigo"><FontAwesomeIcon icon={faCircleUser} /></button>
         </nav>
         <label className="direct-message-search"><span className="visually-hidden">Buscar nesta conversa</span><input value={messageSearch} onChange={(event) => setMessageSearch(event.target.value)} placeholder={`Buscar ${directPeerName ?? channel.name}`} /><FontAwesomeIcon icon={faMagnifyingGlass} /></label>
