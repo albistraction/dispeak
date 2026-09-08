@@ -88,10 +88,23 @@ fallback mesh e compatibilidade durante atualização de clientes.
 
 ## Presença
 
-Dois sistemas coexistindo (ver também [frontend.md](frontend.md) e
-[database.md](database.md)):
+Há uma presença geral de conta e dois níveis específicos para voz (ver também
+[frontend.md](frontend.md) e [database.md](database.md)):
 
-1. **Presença "quente"** — em memória, dentro de `VoiceSignalingRegistry`,
+1. **Presença geral por sessão** — cada página cria um `sessionId` aleatório e
+   envia `POST /api/presence/heartbeat` a cada **20 segundos**, com o instante
+   da última interação local (mouse, teclado, toque ou roda). As sessões ficam
+   em `[TABLE:user_presence_sessions]`. A view
+   `[VIEW:effective_user_presence]` agrega todas as abas/dispositivos do usuário:
+   `online` enquanto pelo menos uma sessão ativa teve interação nos últimos
+   **5 minutos**, `away` quando as sessões continuam respondendo mas estão
+   inativas, e `invisible`/offline quando nenhum heartbeat chega por **90
+   segundos**. Preferências manuais `away`, `busy`, `do_not_disturb` e
+   `invisible` têm precedência enquanto há sessão ativa; `invisible` sempre
+   oculta a conta. `pagehide`/desmontagem chamam
+   `POST /api/presence/leave?sessionId=...`. Amigos, busca, perfis públicos e
+   membros de servidor leem a view, não mais `users.presence_status` diretamente.
+2. **Presença "quente" de voz** — em memória, dentro de `VoiceSignalingRegistry`,
    atualizada pela mensagem `presence_update` no próprio WebSocket de
    sinalização. Durante uma chamada, o medidor de microfone do `RoomClient`
    mede RMS na entrada bruta (antes de RNNoise/gate), converte -58…-18 dBFS
@@ -99,7 +112,7 @@ Dois sistemas coexistindo (ver também [frontend.md](frontend.md) e
    um envio a cada 5s no `WorkspaceClient` funciona apenas como watchdog após reconexões.
    `ListPresence()` expõe isso via
    `[ENDPOINT:GET:/api/voice/presence]`.
-2. **Presença fria (Postgres)** — tabela `[TABLE:voice_presence]`,
+3. **Presença fria de voz (Postgres)** — tabela `[TABLE:voice_presence]`,
    escrita por heartbeat REST (`POST /api/voice/{channelId}/presence` a
    cada 1500ms do lado do cliente) e lida com merge por
    `GroupBy...OrderByDescending(LastSeen)` no mesmo endpoint acima —

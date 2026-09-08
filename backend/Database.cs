@@ -258,7 +258,38 @@ public sealed partial class AppDatabase : IAsyncDisposable
             "CREATE INDEX IF NOT EXISTS idx_user_stickers_user ON user_stickers(user_id, created_at)",
             "CREATE INDEX IF NOT EXISTS idx_reactions_channel_message ON message_reactions(channel_message_id, created_at) WHERE channel_message_id IS NOT NULL",
             "CREATE INDEX IF NOT EXISTS idx_reactions_direct_message ON message_reactions(direct_message_id, created_at) WHERE direct_message_id IS NOT NULL",
-            "CREATE INDEX IF NOT EXISTS idx_voice_presence_channel ON voice_presence(channel_id, last_seen DESC)"
+            "CREATE INDEX IF NOT EXISTS idx_voice_presence_channel ON voice_presence(channel_id, last_seen DESC)",
+            """
+            CREATE TABLE IF NOT EXISTS user_presence_sessions (
+                session_id uuid PRIMARY KEY,
+                user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                last_activity_at timestamptz NOT NULL,
+                last_seen timestamptz NOT NULL DEFAULT now(),
+                created_at timestamptz NOT NULL DEFAULT now()
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_user_presence_sessions_user ON user_presence_sessions(user_id, last_seen DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_user_presence_sessions_expiry ON user_presence_sessions(last_seen)",
+            """
+            CREATE OR REPLACE VIEW effective_user_presence AS
+            SELECT u.id AS user_id,
+              CASE
+                WHEN u.presence_status='invisible' THEN 'invisible'
+                WHEN NOT EXISTS (
+                  SELECT 1 FROM user_presence_sessions ps
+                  WHERE ps.user_id=u.id AND ps.last_seen >= now() - interval '90 seconds'
+                ) THEN 'invisible'
+                WHEN u.presence_status IN ('away','busy','do_not_disturb') THEN u.presence_status
+                WHEN EXISTS (
+                  SELECT 1 FROM user_presence_sessions ps
+                  WHERE ps.user_id=u.id
+                    AND ps.last_seen >= now() - interval '90 seconds'
+                    AND ps.last_activity_at >= now() - interval '5 minutes'
+                ) THEN 'online'
+                ELSE 'away'
+              END AS presence_status
+            FROM users u
+            """
         };
         foreach (var sql in statements)
         {

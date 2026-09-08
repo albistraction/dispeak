@@ -63,6 +63,9 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("user-search", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("presence", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 240, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 
 var app = builder.Build();
@@ -441,6 +444,27 @@ app.MapPatch("/api/profile/status", async (UpdatePresenceStatusRequest input, Ap
     var updated = await db.UpdatePresenceStatusAsync(user.Id, status, ct);
     return updated is null ? Results.NotFound() : Results.Ok(new { user = PublicUser(updated) });
 });
+
+app.MapPost("/api/presence/heartbeat", async (PresenceHeartbeatRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    if (input.SessionId == Guid.Empty) return Results.BadRequest(new { message = "Sessão de presença inválida." });
+    var now = DateTimeOffset.UtcNow;
+    var lastActivityAt = input.LastActivityAt > now ? now : input.LastActivityAt < now.AddDays(-1) ? now.AddDays(-1) : input.LastActivityAt;
+    var presenceStatus = await db.TouchPresenceSessionAsync(user.Id, input.SessionId, lastActivityAt, ct);
+    return presenceStatus is null
+        ? Results.Conflict(new { message = "Essa sessão de presença pertence a outro usuário." })
+        : Results.Ok(new { presenceStatus });
+}).RequireRateLimiting("presence");
+
+app.MapPost("/api/presence/leave", async (Guid sessionId, AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    if (sessionId != Guid.Empty) await db.LeavePresenceSessionAsync(user.Id, sessionId, ct);
+    return Results.NoContent();
+}).RequireRateLimiting("presence");
 
 app.MapGet("/api/friends", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
 {

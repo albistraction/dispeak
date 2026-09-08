@@ -42,8 +42,9 @@ public sealed partial class AppDatabase
         if (ownerId is null) return null;
         var members = new List<ServerMember>();
         await using var command = new NpgsqlCommand("""
-            SELECT u.id,u.display_name,u.username,u.avatar_url,u.accent_color,u.presence_status,m.joined_at
+            SELECT u.id,u.display_name,u.username,u.avatar_url,u.accent_color,p.presence_status,m.joined_at
             FROM server_members m JOIN users u ON u.id=m.user_id
+            JOIN effective_user_presence p ON p.user_id=u.id
             WHERE m.server_id=@server ORDER BY (u.id=@owner) DESC, u.display_name
             """, connection);
         command.Parameters.AddWithValue("server", serverId); command.Parameters.AddWithValue("owner", ownerId.Value);

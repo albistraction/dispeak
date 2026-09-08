@@ -76,9 +76,10 @@ ativa; fora da chamada, a identidade e os controles prévios de entrada ocupam a
 mesma faixa inferior do compositor de mensagens.
 
 **Polling desta camada**: servidores/amigos/DMs no `load()` inicial + poll
-de social a cada 4000ms, chamada privada ativa a cada 1000ms, notificações
-a cada 3000ms, presença de voz REST a cada 3000ms e heartbeat de presença ao
-backend a cada 1500ms. A presença "quente" de microfone não depende de
+de social e da lista aberta de membros a cada 4000ms, chamada privada ativa a cada 1000ms, notificações
+a cada 3000ms, presença de voz REST a cada 3000ms, heartbeat de presença de
+voz ao backend a cada 1500ms e heartbeat da presença geral por página a cada
+20000ms. A presença "quente" de microfone não depende de
 polling: o medidor do `RoomClient` publica `presence_update` diretamente pelo
 WebSocket a cada 80ms; `RoomClient.updatePresence` roda a cada 5s apenas como
 watchdog de reconexão.
@@ -89,7 +90,14 @@ watchdog de reconexão.
 prefixo `circulo-` podem existir para usuários antigos e **nunca devem ser
 renomeadas** (regra explícita de `convencoes.md`).
 
-**Mecanismo de presença** (o trecho mais frágil do arquivo): mescla a
+**Presença geral**: a página gera um `sessionId`, registra interações locais e
+envia `lastActivityAt` para `/api/presence/heartbeat`. O backend agrega abas e
+dispositivos; após 5 minutos sem interação mostra `away`, e após 90 segundos
+sem nenhum heartbeat mostra `invisible`/offline. Amigos e o painel aberto de
+membros atualizam essas transições a cada 4 segundos. `pagehide` e o cleanup
+do efeito removem apenas a sessão daquela página.
+
+**Mecanismo de presença de voz** (o trecho mais frágil do arquivo): mescla a
 leitura REST (`voice_presence` no Postgres) com dois `Map` locais —
 `realtimePresenceRef` (atualizado por eventos WS repassados por
 `RoomClient`) e `departedPresenceRef` (marca "saiu agora" por 12s para não

@@ -8,7 +8,7 @@ public sealed partial class AppDatabase
     public async Task<AppUser?> GetProfileAsync(Guid userId, CancellationToken ct)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
-        await using var command = new NpgsqlCommand("SELECT id,display_name,email,role,status,created_at,avatar_url,banner_url,bio,accent_color,username,presence_status FROM users WHERE id=@user AND status='approved'", connection);
+        await using var command = new NpgsqlCommand("SELECT u.id,u.display_name,u.email,u.role,u.status,u.created_at,u.avatar_url,u.banner_url,u.bio,u.accent_color,u.username,p.presence_status FROM users u JOIN effective_user_presence p ON p.user_id=u.id WHERE u.id=@user AND u.status='approved'", connection);
         command.Parameters.AddWithValue("user", userId);
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? ReadUser(reader) : null;
@@ -37,8 +37,9 @@ public sealed partial class AppDatabase
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
 
         await using (var command = new NpgsqlCommand("""
-            SELECT u.id,u.display_name,u.username,u.avatar_url,u.bio,u.accent_color,u.presence_status
+            SELECT u.id,u.display_name,u.username,u.avatar_url,u.bio,u.accent_color,p.presence_status
             FROM friend_requests f JOIN users u ON u.id=CASE WHEN f.sender_id=@user THEN f.receiver_id ELSE f.sender_id END
+            JOIN effective_user_presence p ON p.user_id=u.id
             WHERE f.status='accepted' AND (f.sender_id=@user OR f.receiver_id=@user) ORDER BY u.display_name
             """, connection))
         {
@@ -75,7 +76,7 @@ public sealed partial class AppDatabase
     {
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
         await using var command = new NpgsqlCommand("""
-            SELECT u.id,u.display_name,u.username,u.avatar_url,u.bio,u.accent_color,u.presence_status,
+            SELECT u.id,u.display_name,u.username,u.avatar_url,u.bio,u.accent_color,p.presence_status,
               CASE
                 WHEN f.status='accepted' THEN 'friend'
                 WHEN f.status='pending' AND f.sender_id=@viewer THEN 'outgoing'
@@ -83,6 +84,7 @@ public sealed partial class AppDatabase
                 ELSE 'none'
               END
             FROM users u
+            JOIN effective_user_presence p ON p.user_id=u.id
             LEFT JOIN LATERAL (
               SELECT sender_id,receiver_id,status FROM friend_requests
               WHERE (sender_id=@viewer AND receiver_id=u.id) OR (receiver_id=@viewer AND sender_id=u.id)
@@ -110,6 +112,38 @@ public sealed partial class AppDatabase
         command.Parameters.AddWithValue("status", status);
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? ReadUser(reader) : null;
+    }
+
+    public async Task<string?> TouchPresenceSessionAsync(Guid userId, Guid sessionId, DateTimeOffset lastActivityAt, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using (var cleanup = new NpgsqlCommand("DELETE FROM user_presence_sessions WHERE last_seen < now() - interval '1 day'", connection))
+            await cleanup.ExecuteNonQueryAsync(ct);
+        await using (var command = new NpgsqlCommand("""
+            INSERT INTO user_presence_sessions(session_id,user_id,last_activity_at,last_seen)
+            SELECT @session,@user,@activity,now()
+            WHERE EXISTS(SELECT 1 FROM users WHERE id=@user AND status='approved')
+            ON CONFLICT(session_id) DO UPDATE SET last_activity_at=EXCLUDED.last_activity_at,last_seen=now()
+            WHERE user_presence_sessions.user_id=EXCLUDED.user_id
+            """, connection))
+        {
+            command.Parameters.AddWithValue("session", sessionId);
+            command.Parameters.AddWithValue("user", userId);
+            command.Parameters.AddWithValue("activity", lastActivityAt);
+            if (await command.ExecuteNonQueryAsync(ct) != 1) return null;
+        }
+        await using var status = new NpgsqlCommand("SELECT presence_status FROM effective_user_presence WHERE user_id=@user", connection);
+        status.Parameters.AddWithValue("user", userId);
+        return await status.ExecuteScalarAsync(ct) as string;
+    }
+
+    public async Task LeavePresenceSessionAsync(Guid userId, Guid sessionId, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("DELETE FROM user_presence_sessions WHERE session_id=@session AND user_id=@user", connection);
+        command.Parameters.AddWithValue("session", sessionId);
+        command.Parameters.AddWithValue("user", userId);
+        await command.ExecuteNonQueryAsync(ct);
     }
 
     public async Task<bool> SendFriendRequestAsync(Guid senderId, Guid receiverId, CancellationToken ct)

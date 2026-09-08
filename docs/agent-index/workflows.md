@@ -76,9 +76,14 @@ existentes.
    `RTCPeerConnection` para cada par existente → malha formada. Detalhe
    completo em [media-and-webrtc.md](media-and-webrtc.md) e
    [realtime.md](realtime.md).
-3. Presença: heartbeat WS a cada 800ms + heartbeat REST (`POST
+3. Presença de voz: amostras WS do medidor a cada 80ms + heartbeat REST (`POST
    /api/voice/{channelId}/presence`) a cada 1500ms + poll de leitura a
    cada 3000ms em `workspace-client.tsx`.
+
+Fora da chamada, cada página mantém sua própria sessão com `POST
+/api/presence/heartbeat` a cada 20s. O backend agrega todas as sessões do
+usuário para produzir disponível, ausente após 5 minutos sem interação e
+offline após 90 segundos sem heartbeat.
 
 ## Chamada privada `[MODULE:DIRECT]` `[MODULE:VOICE]`
 
