@@ -68,7 +68,7 @@ button:disabled { cursor:not-allowed; opacity:.48; }
 .settings-actions .account-primary { margin-top: 0; }.settings-actions button { min-width:105px; }
 .share-dialog .old-camera { margin:0 auto 13px; }.share-options { margin:16px 0; padding:15px; display:grid; grid-template-columns:1fr 1fr; gap:13px; border:1px solid #b3aca0; border-radius:var(--r-sm); background:#e6e1d7; text-align:left; }.share-options label { display:grid; gap:4px; color:#5c564d; font-size:10px; font-weight:700; }.share-options .profile-help { grid-column:1/-1; margin:-2px 0 0; padding:7px 8px; border:1px dotted #aaa296; background:#f8f4eb; color:#6c655b; font-size:9px; line-height:1.4; }.share-options .audio-option { grid-column:1/-1; display:block; }.share-options .audio-option input { margin-right:6px; vertical-align:middle; }
 @media(max-width:720px){.community-account{height:auto;gap:8px;flex-wrap:wrap}.community-account span:last-child{margin-left:auto}.channel-list{padding-bottom:0}.community-content .retro-header{position:sticky;top:0}.share-options{grid-template-columns:1fr}}
-@media(max-width:560px){.account-actions{width:100%;justify-content:flex-end}.account-actions>span{margin-right:auto}.settings-dialog fieldset{grid-template-columns:1fr}.settings-checks{grid-column:1}.settings-actions{justify-content:stretch}.settings-actions button{min-width:0;flex:1}}
+@media(max-width:560px){.account-actions{width:100%;justify-content:flex-end}.account-actions>span{margin-right:auto}.settings-actions{justify-content:stretch}.settings-actions button{min-width:0;flex:1}}
 .channel-heading { margin:0 4px 5px; display:flex; align-items:center; justify-content:space-between; }.channel-heading h2 { margin:0; }.channel-heading button { padding:0; border:0; background:none; color:#536f86; text-decoration:underline; font-size:9px; }
 .server-switcher-actions { display:flex; align-items:center; justify-content:space-between; gap:8px; }.server-switcher .danger-link { color:#7a3632; }.channel-row { min-width:0; display:flex; align-items:stretch; }.channel-row>.channel-delete svg { width:9px; height:9px; }
 .delete-dialog { text-align:center; }.delete-symbol svg { width:14px; height:14px; }.delete-dialog h2 { margin:0 0 8px; font:700 18px Georgia,serif; }.delete-dialog p { margin:5px auto; max-width:390px; line-height:1.45; }.delete-actions button { min-width:105px; }
@@ -999,6 +999,20 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .settings-dialog .settings-actions button { min-height: 42px; }
 .settings-checks { grid-column: 1/-1; display: flex; flex-wrap: wrap; gap: 10px 22px; }
 .settings-checks label { min-height: 28px; display: flex; align-items: center; gap: 8px; font-size: 11px; }
+@media(max-width:560px){
+  /* Estas duas regras já existiam num @media(max-width:560px) perto do topo do
+     arquivo, mas a versão "moderna" e incondicional de .settings-dialog fieldset
+     (acima) e .settings-checks (acima) vem depois no arquivo — mesma
+     especificidade, então sempre venciam por ordem de declaração e o override
+     mobile nunca teve efeito real. Resultado visível: em telas de celular o
+     formulário de configurações (perfil/voz/aparência) continuava em grade de
+     2 colunas dentro de um modal já estreitado para caber na tela, cortando
+     campos como "Usuário" e "Cor de destaque" para fora da viewport, sem
+     scroll horizontal utilizável. Movida para depois da regra que ela precisa
+     sobrepor, no mesmo padrão de consolidação das etapas anteriores. */
+  .settings-dialog fieldset{grid-template-columns:1fr}
+  .settings-checks{grid-column:1}
+}
 .toggle-row { display: flex !important; align-items: center; justify-content: space-between; gap: 12px; }
 .toggle-switch { position: relative; width: 38px; height: 22px; flex: none; }
 .toggle-switch input { position: absolute; inset: 0; z-index: 1; margin: 0; opacity: 0; cursor: pointer; }
