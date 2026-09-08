@@ -490,6 +490,61 @@ lugar nenhum; esta é a lista canônica a partir de agora):
     disponível): inspeção visual real em claro/escuro, WebView2, e os estados
     listados no checklist de cada etapa anterior. Ver "Modernização 2026
     concluída" no fim desta seção.
+- **Etapa 10 — a responsividade da Etapa 9 não funcionava de verdade em
+  celular real.** A Etapa 9 só leu/comparou `@media`, sem simular o resultado
+  em cascata das propriedades — por isso não pegou dois bugs sérios que
+  quebravam o app inteiro em qualquer viewport ≤760px (ou seja, todo celular
+  em retrato):
+  - **`.community-layout` virava `display:block` a ≤760px**, mas nada dava a
+    `.channel-list` e a `.community-content` uma altura compartilhada — cada
+    uma calculava `height:100%` contra o pai inteiro, então `.community-content`
+    (chat + composer + dock de voz) se estendia além da viewport e ficava
+    cortada pelo `overflow:hidden` do `.community-shell`. Na prática, em
+    qualquer celular, dava pra ver o topo do chat mas o composer e boa parte
+    das mensagens ficavam inacessíveis, sem nenhum scroll que alcançasse eles
+    — violação direta da regra de governança "o composer nunca pode exigir
+    scroll da página". Existia inclusive uma segunda tentativa de correção já
+    escrita (`@media(max-width:720px){.community-layout{display:grid;
+    grid-template-rows:minmax(190px,38%) minmax(0,1fr)}...}`, seção "Viewport-
+    safe chat, media dock and theme"), mas faltava justamente
+    `grid-template-columns:1fr` — sem isso o grid de 2 colunas herdado
+    (`var(--channel-list-width)`) continuava valendo, os dois itens ficavam
+    lado a lado numa única linha de 38% da altura e a segunda linha do grid
+    sobrava vazia. Corrigido consolidando as duas tentativas: o breakpoint
+    passou a ser 760px (fechando a faixa 721-760px que não batia com nenhum
+    dos dois blocos antigos) e ganhou o `grid-template-columns:1fr` que faltava.
+    A "Responsivo" abaixo já cita 760px como o breakpoint que empilha
+    sidebar/chat — a lista de breakpoints principais em si não mudou, só a
+    implementação por trás dela passou a funcionar.
+  - **`.chat-first-content{min-height:660px}`** (760px) e
+    **`.private-workspace{height:auto;min-height:700px}`** (720px, chat de DM)
+    eram sobras de uma versão anterior, mais antiga, do layout mobile
+    (empilhar tudo e deixar a página inteira rolar) — incompatíveis com o
+    shell atual de altura fixa (`100dvh`+`overflow:hidden`). Removidas.
+  - **`.retro-modal>section`** (a estrutura-base de todo modal simples —
+    votação, criar sala/servidor, exclusão, convite) não tinha `max-height`
+    nem scroll interno. Em paisagem de celular pequeno ou com teclado virtual
+    aberto, um formulário maior que a tela ficava cortado sem scroll.
+    Corrigido na regra canônica (`max-height:100%;overflow:hidden auto`).
+  - **`.settings-modal`** (configurações pessoais/de servidor) não tinha
+    nenhum tratamento mobile: o rail de navegação fixo de 176px, dentro de um
+    modal de `min(85vw,1280px)`, sobrava sozinho em telas de celular (85vw de
+    360px = 306px, deixando ~100px pro conteúdo). Ganhou um bloco
+    `@media(max-width:700px)` que vira o rail numa aba horizontal rolável no
+    topo, com o formulário abaixo ocupando a largura toda.
+  - **Campos de formulário disparavam zoom automático no Safari iOS** — o app
+    usa 11-14px nos campos (correto no desktop, mesma densidade do resto da
+    UI), mas o iOS aplica zoom em qualquer campo focado com
+    `font-size` computado menor que 16px. Um único bloco em
+    `@media(max-width:600px)` sobe `input`/`select`/`textarea` para 16px sem
+    tocar a densidade em telas maiores.
+  - Bônus pequeno: `.modal-close` (o × de fechar modal) foi de 30px para 36px
+    só a ≤600px — ainda dentro da governança de alvos de toque, sem mudar o
+    tamanho em desktop.
+  - **Não verificado nesta etapa** (sem navegador): a promessa desta linha se
+    repete — inspeção visual real em 320-430px, retrato e paisagem, com
+    teclado virtual, e no WebView2, segue pendente de uma sessão com
+    navegador.
 
 **Modernização 2026 concluída.** As 9 etapas listadas acima estão concluídas
 no código (`app/globals.css`, componentes React e CSP). **A inspeção visual
@@ -641,8 +696,12 @@ Mensagem própria = `<article className="mine">`, alheia = `"theirs"`.
 
 Breakpoints em uso: **1120px** (encolhe a sidebar de canais para 236px — ver
 nota da Etapa 9 abaixo, corrige a referência antiga a "1050px" para esse
-efeito), **900px** (remove casca, chat vira bloco), **720px** (layout da
-comunidade vira fluxo, toolbar quebra), **600px** (compacta header e player).
+efeito), **900px** (remove casca, chat vira bloco), **760px** (`.community-layout`
+empilha canais/chat em duas linhas de grid — ver Etapa 10, é o breakpoint que
+realmente sustenta o shell em altura fixa no celular; **720px** continua vivo
+por baixo dele para refinamentos secundários — toolbar quebra, player e
+transmissão compactam), **600px** (compacta header e player, sobe
+`input`/`select`/`textarea` para 16px contra zoom automático do iOS).
 `1050px` continua existindo como breakpoint próprio da tela "Amigos"
 (`.friends-hub`, esconde a coluna "Ativo agora"), só não é mais o breakpoint
 que encolhe a sidebar de canais. Além desses, o app tem breakpoints pontuais
