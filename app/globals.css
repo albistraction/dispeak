@@ -796,8 +796,8 @@ button:active:not(:disabled) { transform: translateY(1px); }
 :where(.account-form input):focus { border-color: var(--focus-ring); outline: 0; box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus-ring) 13%, transparent); }
 .account-switch { margin-top: 18px; padding: 0; border: 0; background: none; color: #3d626b; text-decoration: none; font-size: 11px; font-weight: 650; }
 .account-switch:hover { text-decoration: underline; text-underline-offset: 3px; }
-.account-actions { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
-.account-actions .account-switch:only-child { margin-left: auto; }
+.account-body .account-actions { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.account-body .account-actions .account-switch:only-child { margin-left: auto; }
 .form-error { margin: 0; padding: 10px 11px; border: 1px solid #c69a93; border-radius: var(--r-xs); background: #f0dcd8; color: #762d28; font-size: 11px; }
 
 .account-page[data-theme="dark"] {
