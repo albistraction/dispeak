@@ -54,7 +54,7 @@ public class FilmesJrCatalogServiceTests
         var handler = new QueueHandler(
             Json(HttpStatusCode.OK, """{"data":{"access_token":"token"}}"""),
             Json(HttpStatusCode.OK, """
-            {"id":"de305d54-75b4-431b-adb2-eb6b9e546014","name":"Minha série","seasons":[{"number":2,"episodes":[{"number":3,"name":"O retorno","videoUrl":"https://video.example/t2e3.mp4","durationMinutes":42}]}]}
+            {"isSeries":true,"movie":null,"series":{"externalId":"de305d54-75b4-431b-adb2-eb6b9e546014","name":"Minha série","seasons":[{"number":2,"episodes":[{"number":3,"name":"O retorno","videoUrl":"https://video.example/t2e3.mp4","durationMinutes":42}]}]}}
             """)
         );
         var service = CreateService(handler, ConfiguredValues());
@@ -67,6 +67,25 @@ public class FilmesJrCatalogServiceTests
         Assert.Equal("T02 E03 — O retorno", episode.Label);
         Assert.Equal("O retorno", episode.Name);
         Assert.Equal(42, episode.DurationMinutes);
+        Assert.Contains("browse/titles/de305d54-75b4-431b-adb2-eb6b9e546014", handler.Requests[1].Uri);
+    }
+
+    [Fact]
+    public async Task Detalhe_persistido_recua_do_browse_para_catalogo_quando_id_e_uuid()
+    {
+        const string id = "de305d54-75b4-431b-adb2-eb6b9e546014";
+        var handler = new QueueHandler(
+            Json(HttpStatusCode.OK, """{"accessToken":"token"}"""),
+            Json(HttpStatusCode.NotFound, """{"message":"cache expirado"}"""),
+            Json(HttpStatusCode.OK, $$"""{"id":"{{id}}","name":"Título persistido","videoUrl":"https://video.example/persistido.mp4"}""")
+        );
+        var service = CreateService(handler, ConfiguredValues());
+
+        var title = await service.GetTitleAsync(id, CancellationToken.None);
+
+        Assert.Equal("Título persistido", title!.Name);
+        Assert.Contains($"browse/titles/{id}", handler.Requests[1].Uri);
+        Assert.Contains($"catalog/titles/{id}", handler.Requests[2].Uri);
     }
 
     [Fact]

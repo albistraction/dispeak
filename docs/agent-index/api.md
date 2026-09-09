@@ -23,7 +23,7 @@ objeto nomeado (nunca array na raiz); erro sempre
 | GET | `[ENDPOINT:GET:/api/youtube/search]` | sim | `media-search` | query `q` | `YouTubeSearchResult{results}` | Program.cs:106 | `app/room-client.tsx` (Watch Together) |
 | GET | `[ENDPOINT:GET:/api/filmesjr/featured]` | sim | `media-search` | — | `FilmesJrSearchResult{results}` com imagens HTTPS normalizadas | Program.cs | `app/room-client.tsx` (capas iniciais do catálogo privado via proxy autenticado) |
 | GET | `[ENDPOINT:GET:/api/filmesjr/search]` | sim | `media-search` | query `q` | `FilmesJrSearchResult{results}` | Program.cs | `app/room-client.tsx` (catálogo privado no player sincronizado) |
-| GET | `[ENDPOINT:GET:/api/filmesjr/titles/{id}]` | sim | `media-search` | id interno UUID ou externalId | `{title: FilmesJrTitle}` com fallback de capa/backdrop/miniatura | Program.cs | `app/room-client.tsx` (filme/temporadas/episódios) |
+| GET | `[ENDPOINT:GET:/api/filmesjr/titles/{id}]` | sim | `media-search` | id interno UUID ou externalId | `{title: FilmesJrTitle}`; consulta primeiro o detalhe ao vivo e, para UUID não encontrado, recua ao catálogo persistido | Program.cs | `app/room-client.tsx` (filme/temporadas/episódios) |
 | POST | `[ENDPOINT:POST:/api/media/upload]` | sim | — | multipart `IFormFile` | `{media: StoredMedia}` | Program.cs:116 | `app/room-client.tsx` (anexo de chat), `app/workspace-client.tsx` (avatar/banner/ícone de servidor) |
 | POST | `[ENDPOINT:POST:/api/media/import]` | sim | — | `ImportMediaRequest{Url}` | `{media}` | Program.cs:127 | `app/room-client.tsx` (colar link vira figurinha/imagem) |
 

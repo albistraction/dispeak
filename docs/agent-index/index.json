@@ -119,7 +119,7 @@
     },
     {
       "id": "FILMESJR",
-      "description": "Integração server-to-server com a API paga FilmesJr: login Bearer, navegação ao vivo com fallback persistido, imagens normalizadas com proxy autenticado, detalhe de títulos e seleção de filme/episódio para o player direto.",
+      "description": "Integração server-to-server com a API paga FilmesJr: login Bearer, navegação e detalhe ao vivo com fallback persistido por UUID, imagens normalizadas com proxy autenticado e seleção de filme/episódio para o player direto.",
       "files": ["backend/FilmesJrCatalogService.cs", "backend/Program.cs", "app/room-client.tsx"],
       "symbols": ["FilmesJrCatalogService", "FilmesJrTitle", "FilmesJrPlayback", "selectFilmesJrTitle", "startFilmesJrPlayback", "playNextFilmesJrEpisode"],
       "endpoints": ["GET:/api/filmesjr/featured", "GET:/api/filmesjr/search", "GET:/api/filmesjr/titles/{id}"],
