@@ -834,6 +834,22 @@ Há um bloco `prefers-reduced-motion: reduce` que zera transições — respeite
 
 ## Governança visual permanente
 
+### Catálogo e player de mídia
+
+O catálogo é a única superfície deliberadamente cinematográfica do Concord:
+usa grafite quase preto, arte em proporção de pôster/backdrop, degradês apenas
+para legibilidade e verde mineral no foco. Cards exibem título e metadados no
+rodapé, com ação de reprodução revelada no hover/foco. O detalhe usa backdrop
+16:7, conteúdo sobreposto ao degradê e episódios em uma lista contínua com
+divisores, não em cartões independentes.
+
+O player preserva o vídeo como foco. Título e contexto ficam no degradê
+superior; os controles ficam em uma única barra inferior translúcida, de
+contraste alto, e somem para espectadores inativos. Ações de reprodução usam
+botões circulares sem caixas decorativas. Controles do condutor que alteram a
+sessão e controles locais do espectador continuam visual e semanticamente
+separados.
+
 Este é o briefing permanente para qualquer agente que altere a interface do
 Concord:
 
