@@ -84,7 +84,8 @@ de membros vira drawer à direita; ambos compartilham
 sala ou DM também fecha o drawer de canais. Em desktop os mesmos elementos
 continuam nas colunas normais e o toggle móvel fica oculto.
 O breakpoint também estabelece a escala de uso em celular: controles principais
-ficam entre 40 e 48px, campos usam 16px para evitar zoom do Safari, mensagens
+ficam entre 40 e 48px, o cabeçalho usa ações de 46px e a navegação
+Servidores/Amigos ocupa uma faixa de 54px com texto de 14px. Campos usam 16px para evitar zoom do Safari, mensagens
 usam corpo de 15px e a barra do player é reorganizada em duas linhas. Timeline,
 volume e lista de episódios passam a usar a largura disponível sem comprimir
 ícones nem cobrir avisos do player.
