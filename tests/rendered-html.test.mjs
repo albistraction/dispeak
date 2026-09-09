@@ -482,7 +482,13 @@ test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async 
     "cada sessão precisa de um mount novo dentro de um invólucro React estável");
   assert.match(room, /shouldReloadSyncMedia/);
   assert.match(room, /onLoadedMetadata=\{handleSyncMetadata\}/);
+  assert.match(room, /onDurationChange=\{handleSyncMetadata\}/,
+    "MP4 fragmentado pode publicar a duração só depois de loadedmetadata");
   assert.match(room, /function handleSyncMetadata\(\)[\s\S]*applyPendingSyncState\(\)/);
+  assert.match(room, /normalizeCatalogPlaybacks\(title\.playbacks\)/,
+    "fontes duplicadas do mesmo episódio não podem virar dois passos na fila");
+  assert.match(room, /effectiveSyncDuration > 0 \? formatPosition\(effectiveSyncDuration\) : "--:--"/,
+    "duração ainda desconhecida não deve parecer um vídeo de zero segundos");
 
   // ninguém recebe controles nativos: o condutor controla a linha do tempo e
   // cada usuário controla localmente volume, PiP e tela cheia

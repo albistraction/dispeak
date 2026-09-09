@@ -236,6 +236,12 @@ para espectadores e, para o condutor, timeline sincronizada e avanço manual ou
 automático ao próximo episódio. Em séries do FilmesJr, o condutor também pode
 abrir pelo botão de lista um painel lateral sobre o próprio player, alternar
 temporadas e escolher outro episódio sem encerrar a sessão sincronizada.
+As reproduções são ordenadas e deduplicadas por temporada+número tanto no
+adaptador quanto no cliente; URLs adicionais do mesmo capítulo viram fonte
+alternativa em vez de um item repetido, impedindo o avanço de reapontar para o
+episódio atual. A duração acompanha `loadedmetadata` e `durationchange`; enquanto
+o elemento ainda não conhece o total, usa o metadado do catálogo (inclusive o
+formato legado em segundos) e, sem nenhuma fonte confiável, mostra `--:--`.
 
 Destaques e busca consultam primeiro as rotas `browse/*` da biblioteca, que
 são as mesmas usadas pela interface original e incluem as imagens completas e

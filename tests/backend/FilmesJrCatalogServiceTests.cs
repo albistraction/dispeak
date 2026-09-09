@@ -71,6 +71,31 @@ public class FilmesJrCatalogServiceTests
     }
 
     [Fact]
+    public async Task Detalhe_de_serie_unifica_fontes_repetidas_do_mesmo_episodio()
+    {
+        var handler = new QueueHandler(
+            Json(HttpStatusCode.OK, """{"accessToken":"token"}"""),
+            Json(HttpStatusCode.OK, """
+            {"isSeries":true,"series":{"externalId":"serie-duplicada","name":"Minha série","seasons":[{"number":1,"episodes":[
+              {"number":1,"name":"Piloto","videoUrl":"https://video.example/t1e1-a.mp4","durationMinutes":0},
+              {"number":1,"name":"Piloto","videoUrl":"https://video.example/t1e1-b.mp4","durationMinutes":24},
+              {"number":2,"name":"Continuação","videoUrl":"https://video.example/t1e2.mp4","durationMinutes":25}
+            ]}]}}
+            """)
+        );
+        var service = CreateService(handler, ConfiguredValues());
+
+        var title = await service.GetTitleAsync("serie-duplicada", CancellationToken.None);
+
+        Assert.Equal(2, title!.Playbacks.Count);
+        Assert.Equal(1, title.Playbacks[0].EpisodeNumber);
+        Assert.Equal("https://video.example/t1e1-a.mp4", title.Playbacks[0].Url);
+        Assert.Equal("https://video.example/t1e1-b.mp4", title.Playbacks[0].BackupUrl);
+        Assert.Equal(24, title.Playbacks[0].DurationMinutes);
+        Assert.Equal(2, title.Playbacks[1].EpisodeNumber);
+    }
+
+    [Fact]
     public async Task Detalhe_persistido_recua_do_browse_para_catalogo_quando_id_e_uuid()
     {
         const string id = "de305d54-75b4-431b-adb2-eb6b9e546014";
