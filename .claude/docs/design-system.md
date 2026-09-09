@@ -603,6 +603,13 @@ lugar nenhum; esta é a lista canônica a partir de agora):
     gravação passam a compartilhar uma única cápsula de composição. Esses
     overrides existem só dentro de `max-width:760px` e têm equivalentes claros
     e escuros.
+  - **Paridade visual do chat entre desktop e mobile.** O acabamento aprovado
+    no celular também é o padrão do desktop: mensagens são linhas contínuas,
+    sem cartões coloridos por remetente, enquanto menções e mensagens em foco
+    preservam seus destaques semânticos. Anexo, texto, mídia e gravação vivem
+    numa única dock arredondada; os ícones ficam transparentes em repouso e só
+    recebem realce mineral discreto em hover/estado aberto. Os breakpoints
+    alteram apenas dimensões e densidade, não recriam outra linguagem visual.
   - **Barra compacta de status de voz grudada acima do composer.** Como a
     sidebar (e o dock de voz dentro dela) agora fica escondida por padrão no
     mobile, quem está numa chamada perdia o único indicador de "voz conectada"
