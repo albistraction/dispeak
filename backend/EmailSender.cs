@@ -1,10 +1,17 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Circulo.Api;
 
 public sealed class EmailSender(HttpClient httpClient, IConfiguration configuration, ILogger<EmailSender> logger)
 {
+    public bool IsPasswordResetConfigured =>
+        !string.IsNullOrWhiteSpace(configuration["RESEND_API_KEY"]) &&
+        !string.IsNullOrWhiteSpace(configuration["EMAIL_FROM"]) &&
+        configuration["FRONTEND_URL"]?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() is not null;
+
     public async Task<bool> SendApprovalAsync(string adminEmail, AppUser user, string token, CancellationToken cancellationToken)
     {
         var apiKey = configuration["RESEND_API_KEY"];
@@ -28,7 +35,7 @@ public sealed class EmailSender(HttpClient httpClient, IConfiguration configurat
         });
         using var response = await httpClient.SendAsync(request, cancellationToken);
         if (response.IsSuccessStatusCode) return true;
-        logger.LogError("Falha ao enviar e-mail de aprovação: {Status}", response.StatusCode);
+        await LogProviderFailureAsync("aprovação", response, cancellationToken);
         return false;
     }
 
@@ -37,7 +44,7 @@ public sealed class EmailSender(HttpClient httpClient, IConfiguration configurat
         var apiKey = configuration["RESEND_API_KEY"];
         var from = configuration["EMAIL_FROM"];
         var frontendUrl = configuration["FRONTEND_URL"]?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault()?.TrimEnd('/');
-        if (string.IsNullOrWhiteSpace(apiKey) || string.IsNullOrWhiteSpace(from) || string.IsNullOrWhiteSpace(frontendUrl))
+        if (!IsPasswordResetConfigured || string.IsNullOrWhiteSpace(apiKey) || string.IsNullOrWhiteSpace(from) || string.IsNullOrWhiteSpace(frontendUrl))
         {
             logger.LogWarning("Recuperação de senha não enviada: configure RESEND_API_KEY, EMAIL_FROM e FRONTEND_URL.");
             return false;
@@ -56,7 +63,34 @@ public sealed class EmailSender(HttpClient httpClient, IConfiguration configurat
         });
         using var response = await httpClient.SendAsync(request, cancellationToken);
         if (response.IsSuccessStatusCode) return true;
-        logger.LogError("Falha ao enviar recuperação de senha: {Status}", response.StatusCode);
+        await LogProviderFailureAsync("recuperação de senha", response, cancellationToken);
         return false;
+    }
+
+    private async Task LogProviderFailureAsync(string operation, HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        var providerCode = "unknown";
+        var providerMessage = "Resposta sem detalhes.";
+        try
+        {
+            await using var body = await response.Content.ReadAsStreamAsync(cancellationToken);
+            using var payload = await JsonDocument.ParseAsync(body, cancellationToken: cancellationToken);
+            if (payload.RootElement.TryGetProperty("name", out var name)) providerCode = name.GetString() ?? providerCode;
+            else if (payload.RootElement.TryGetProperty("code", out var code)) providerCode = code.GetString() ?? providerCode;
+            if (payload.RootElement.TryGetProperty("message", out var message)) providerMessage = message.GetString() ?? providerMessage;
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException)
+        {
+            providerMessage = "O Resend devolveu uma resposta de erro sem JSON válido.";
+        }
+
+        providerMessage = Regex.Replace(providerMessage, @"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", "[email]", RegexOptions.IgnoreCase)
+            .ReplaceLineEndings(" ");
+        logger.LogError(
+            "Falha no Resend durante {Operation}: HTTP {Status}; código {ProviderCode}; motivo {ProviderMessage}",
+            operation,
+            (int)response.StatusCode,
+            providerCode,
+            providerMessage.Length > 600 ? providerMessage[..600] : providerMessage);
     }
 }

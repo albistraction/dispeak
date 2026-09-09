@@ -367,10 +367,17 @@ app.MapPost("/api/auth/login", async (LoginRequest input, AppDatabase db, HttpCo
     return Results.Ok(new { user = PublicUser(stored.User) });
 }).RequireRateLimiting("auth");
 
-app.MapPost("/api/auth/forgot-password", async (ForgotPasswordRequest input, AppDatabase db, EmailSender emailSender, CancellationToken ct) =>
+app.MapPost("/api/auth/forgot-password", async (ForgotPasswordRequest input, AppDatabase db, EmailSender emailSender, IHostEnvironment environment, CancellationToken ct) =>
 {
     var email = input.Email?.Trim().ToLowerInvariant() ?? "";
     if (!new EmailAddressAttribute().IsValid(email)) return Results.BadRequest(new { message = "E-mail inválido." });
+    if (!emailSender.IsPasswordResetConfigured)
+        return Results.Json(new
+        {
+            message = environment.IsDevelopment()
+                ? "Envio de e-mail não configurado neste ambiente. Defina RESEND_API_KEY, EMAIL_FROM e FRONTEND_URL no backend e reinicie o serviço."
+                : "Recuperação por e-mail indisponível no momento. Tente novamente mais tarde."
+        }, statusCode: StatusCodes.Status503ServiceUnavailable);
     var delivery = await db.CreatePasswordResetTokenAsync(email, ct);
     if (delivery is not null)
     {
