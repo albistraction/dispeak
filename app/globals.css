@@ -3276,7 +3276,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
 
 /* Catálogo de mídia: uma superfície escura própria, inspirada em videotecas, */
 /* mas usando o verde mineral e o calor terroso da identidade do Concord.     */
-.retro-modal>.sync-player-dialog { width: min(1040px, calc(100vw - 32px)); max-height: calc(100dvh - 24px); overflow: hidden; border: 1px solid #4e5149; border-radius: var(--r-lg); background: var(--ink); box-shadow: 0 28px 90px rgba(0,0,0,.68); }
+.retro-modal>.sync-player-dialog { position:relative; width: min(1040px, calc(100vw - 32px)); max-height: calc(100dvh - 24px); overflow: hidden; border: 1px solid #4e5149; border-radius: var(--r-lg); background: var(--ink); box-shadow: 0 28px 90px rgba(0,0,0,.68); }
 .sync-player-dialog>.window-title { min-height: 44px; padding: 0 14px 0 18px; border-bottom: 1px solid #3b3d37; background: #242520; font: 700 12px var(--font-interface); }
 .sync-player-dialog.catalog-detail-open>.window-title { position: absolute; z-index: 3; top: 0; right: 0; left: 0; justify-content: flex-end; border: 0; background: transparent; color: transparent; pointer-events: none; }
 .sync-player-dialog.catalog-detail-open>.window-title>.modal-close { width: 34px; height: 34px; padding: 0; display: grid; place-items: center; border: 1px solid rgba(255,255,255,.16); border-radius: 50%; background: rgba(12,13,11,.72); color: #fff; pointer-events: auto; backdrop-filter: blur(10px); }

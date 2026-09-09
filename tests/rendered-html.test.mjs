@@ -1242,6 +1242,7 @@ test("catálogo FilmesJr usa credenciais somente no backend e convive com URL di
   assert.match(css, /\.catalog-playbacks \{/);
   assert.match(css, /\.player-center-play \{/);
   assert.match(css, /\.catalog-detail-artwork \{/);
+  assert.match(css, /\.retro-modal>\.sync-player-dialog \{[^}]*position:relative/, "o fechar do detalhe deve ficar ancorado ao modal no mobile");
 });
 
 test("supressão de ruído forte por padrão, lista de amigos clicável, convite a servidor via amizade e prévia de convite", async () => {
