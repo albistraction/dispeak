@@ -227,6 +227,14 @@ autentica server-to-server com `[ENV:FILMESJR_EMAIL]` e
 `[ENV:FILMESJR_PASSWORD]`, mantém Bearer/refresh token em memória e normaliza filme,
 série, temporada, episódio, imagens e URLs de reprodução.
 
+As capas, backdrops e miniaturas relativas à origem são normalizadas pelo
+adaptador. No frontend, `CatalogArtwork` tenta as fontes disponíveis em ordem
+(episódio, backdrop e capa) e usa o mesmo proxy autenticado/SSRF-safe das
+imagens do chat; o navegador não faz hotlink direto nem recebe credenciais da
+biblioteca. O player mantém título/contexto sobre o vídeo, controles locais
+para espectadores e, para o condutor, timeline sincronizada e avanço manual ou
+automático ao próximo episódio.
+
 Ao escolher uma reprodução, `startFilmesJrPlayback` chama
 `startSyncSession(url, titulo)`. Depois disso o protocolo é exatamente o da
 URL direta: `[EVENT:sync_start]` leva a URL, título, posição e pausa aos

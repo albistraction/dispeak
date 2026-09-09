@@ -3,7 +3,7 @@
 import { FormEvent, Fragment, Suspense, forwardRef, lazy, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faImage, faMagnifyingGlass, faMicrophone, faPaperclip, faPause, faPen, faPhone, faPhoneSlash, faPlay, faReply, faStar, faStop, faUsers, faVideo, faVolumeHigh, faVolumeXmark, faWindowMaximize, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faForwardStep, faImage, faMagnifyingGlass, faMicrophone, faPaperclip, faPause, faPen, faPhone, faPhoneSlash, faPlay, faReply, faStar, faStop, faUsers, faVideo, faVolumeHigh, faVolumeXmark, faWindowMaximize, faXmark } from "@fortawesome/free-solid-svg-icons";
 import type { EmojiClickData } from "emoji-picker-react";
 import { API_URL, api } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
@@ -40,6 +40,18 @@ const GIF_FAVORITES_KEY = "concord-gif-favorites";
 const MEDIA_CDN_URL = (process.env.NEXT_PUBLIC_MEDIA_CDN_URL ?? "").replace(/\/$/, "");
 const displayedMediaUrl = (url: string) => resolveDisplayedMediaUrl(url, MEDIA_CDN_URL, API_URL);
 const CompleteEmojiPicker = lazy(() => import("./complete-emoji-picker"));
+
+function CatalogArtwork({ sources, alt = "", className = "", eager = false }: { sources: Array<string | null | undefined>; alt?: string; className?: string; eager?: boolean }) {
+  const candidates = [...new Set(sources.map((source) => source?.trim()).filter((source): source is string => Boolean(source)))];
+  return <CatalogArtworkCandidate key={candidates.join("|")} candidates={candidates} alt={alt} className={className} eager={eager} />;
+}
+
+function CatalogArtworkCandidate({ candidates, alt, className, eager }: { candidates: string[]; alt: string; className: string; eager: boolean }) {
+  const [candidateIndex, setCandidateIndex] = useState(0);
+  const source = candidates[candidateIndex];
+  if (!source) return <span className={`${className} catalog-artwork-placeholder`.trim()} aria-hidden="true"><FontAwesomeIcon icon={faPlay} /></span>;
+  return <img className={className} src={displayedMediaUrl(source)} alt={alt} loading={eager ? "eager" : "lazy"} onError={() => setCandidateIndex((index) => index + 1)} />;
+}
 
 function catalogTitleYear(title: FilmesJrTitle) {
   const explicit = Number(title.year);
@@ -519,6 +531,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     ? messages.filter((item) => `${item.displayName} ${item.body}`.toLocaleLowerCase("pt-BR").includes(messageSearch.trim().toLocaleLowerCase("pt-BR")))
     : messages;
   const filmesJrVisibleTitles = filmesJrQuery.trim().length >= 2 ? filmesJrResults : filmesJrFeatured;
+  const filmesJrQueue = filmesJrQueueRef.current;
+  const hasNextFilmesJrEpisode = Boolean(filmesJrQueue && filmesJrQueue.currentIndex + 1 < filmesJrQueue.playbacks.length);
   const filmesJrSeasons = filmesJrSelected
     ? [...new Set(filmesJrSelected.playbacks.map((item) => item.seasonNumber).filter((value): value is number => value !== null && value !== undefined))].sort((left, right) => left - right)
     : [];
@@ -3635,11 +3649,17 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             {viewingSyncSession && syncSession && !syncMedia && <div className="ascii-empty"><span className="old-camera">▶</span><h1>Player indisponível</h1><p>Não foi possível carregar <b>{syncSession.mediaTitle}</b>.</p><button className="account-primary" onClick={() => { setSyncUrl(syncSession.mediaUrl); setSyncModal(true); }}>Tentar novamente</button></div>}
             {!selectedBroadcastId && <div className="ascii-empty"><span className="old-camera">▶</span><h1>Escolha o que assistir</h1><p>A sessão e as transmissões continuam disponíveis abaixo.</p></div>}
             {broadcastActive && <img className="player-watermark" src="/concord-mark.png" alt="" aria-hidden="true" />}
+            {broadcastActive && selectedBroadcastId && <div className={`player-now-playing${playerControlsAutoHide ? ` auto-hide${playerControlsVisible ? " is-visible" : " is-hidden"}` : ""}`}>
+              <small>{viewingSyncSession ? "Sessão sincronizada" : selectedRemoteBroadcast?.kind === "camera" ? "Webcam ao vivo" : "Transmissão ao vivo"}</small>
+              <strong>{viewingSyncSession && syncSession ? syncSession.mediaTitle : selectedRemoteBroadcast?.displayName ?? user.displayName}</strong>
+            </div>}
+            {viewingSyncSession && syncSession?.conductor && syncMedia && syncPlayerPaused && <button type="button" className="player-center-play" onClick={() => void toggleConductorPlayback()} aria-label="Reproduzir para todos" title="Reproduzir para todos"><FontAwesomeIcon icon={faPlay} /></button>}
             {broadcastActive && !(viewingSyncSession && syncSession?.kind === "youtube") && ((viewingSyncSession && conductingSyncSession) || showViewerControls) && <div className={`player-controlbar${playerControlsAutoHide ? ` auto-hide${playerControlsVisible ? " is-visible" : " is-hidden"}` : ""}`}>
               {viewingSyncSession && syncSession?.conductor && <div className="sync-conductor-controls">
                 <button type="button" onClick={() => void toggleConductorPlayback()} aria-label={syncPlayerPaused ? "Reproduzir para todos" : "Pausar para todos"} title={syncPlayerPaused ? "Reproduzir para todos" : "Pausar para todos"}><FontAwesomeIcon icon={syncPlayerPaused ? faPlay : faPause} fixedWidth /></button>
                 <input type="range" min="0" max={Math.max(0, syncDuration)} step="0.1" value={Math.min(syncPosition, Math.max(0, syncDuration))} disabled={!syncDuration} onChange={(event) => seekConductor(Number(event.target.value))} aria-label="Posição sincronizada do filme" />
-                <time>{formatPosition(syncPosition)}</time>
+                <time>{formatPosition(syncPosition)} <span>/ {formatPosition(syncDuration)}</span></time>
+                {hasNextFilmesJrEpisode && <button type="button" onClick={playNextFilmesJrEpisode} aria-label="Ir para o próximo episódio" title="Próximo episódio"><FontAwesomeIcon icon={faForwardStep} fixedWidth /></button>}
               </div>}
               {showViewerControls && <div className="local-media-controls" aria-label="Controles locais do espectador">
                 {viewingSyncSession && syncSession && !syncSession.conductor && !syncPlayerPaused && <button type="button" className="sync-vote-button" disabled={!connected} onClick={requestVote} aria-label="Votar para pausar a sessão" title={connected ? "Votar para pausar para todos" : "Aguardando conexão com os participantes"}><FontAwesomeIcon icon={faPause} fixedWidth /><span>Votar pausa</span></button>}
@@ -3823,7 +3843,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
               {(syncSourceTab === "catalog" || filmesJrSelected) && <section className="filmesjr-search" aria-labelledby="filmesjr-title">
                 {filmesJrSelected ? <article className="catalog-title-details">
-                <div className="catalog-detail-hero" style={(filmesJrSelected.backdropUrl || filmesJrSelected.imageUrl) ? { backgroundImage: `url(${filmesJrSelected.backdropUrl || filmesJrSelected.imageUrl})` } : undefined}>
+                <div className="catalog-detail-hero">
+                  <CatalogArtwork className="catalog-detail-artwork" sources={[filmesJrSelected.backdropUrl, filmesJrSelected.imageUrl]} alt="" eager />
                   <button type="button" className="catalog-back-button" onClick={() => { setFilmesJrSelected(null); setFilmesJrSelectedSeason(null); }} aria-label="Voltar ao catálogo">← Catálogo</button>
                 </div>
                 <div className="catalog-detail-content">
@@ -3845,7 +3866,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                   {filmesJrVisiblePlaybacks.length > 0 ? <div className="catalog-playbacks">{filmesJrVisiblePlaybacks.map((playback, index) => <div className="catalog-episode-row" key={`${playback.seasonNumber ?? 0}-${playback.episodeNumber ?? 0}-${playback.url}`}>
                     <button type="button" className="catalog-episode-main" onClick={() => startFilmesJrPlayback(filmesJrSelected, playback)}>
                       <span className="catalog-episode-number">{playback.episodeNumber ?? index + 1}</span>
-                      {(playback.imageUrl || filmesJrSelected.backdropUrl || filmesJrSelected.imageUrl) ? <img src={playback.imageUrl || filmesJrSelected.backdropUrl || filmesJrSelected.imageUrl || ""} alt="" loading="lazy" /> : <span className="catalog-episode-placeholder"><FontAwesomeIcon icon={faPlay} /></span>}
+                      <CatalogArtwork className="catalog-episode-artwork" sources={[playback.imageUrl, filmesJrSelected.backdropUrl, filmesJrSelected.imageUrl]} />
                       <span className="catalog-episode-copy"><b>{catalogEpisodeName(playback, index)}</b><small>{catalogEpisodeCode(playback)}</small></span>
                       {playback.durationMinutes && <time>{playback.durationMinutes} min</time>}
                     </button>
@@ -3858,7 +3879,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 {filmesJrSearching && <p className="catalog-loading">Consultando catálogo…</p>}
                 {filmesJrSearchError && <p className="form-error">{filmesJrSearchError}</p>}
                 {!filmesJrSearching && !filmesJrSearchError && filmesJrVisibleTitles.length === 0 && <p className="catalog-empty">Nenhum título apareceu por aqui. Use a busca para encontrar um filme ou uma série.</p>}
-                {filmesJrVisibleTitles.length > 0 && <><div className="catalog-results-heading"><b>{filmesJrQuery.trim().length >= 2 ? "Resultados" : "Destaques"}</b><span>{filmesJrVisibleTitles.length} {filmesJrVisibleTitles.length === 1 ? "título" : "títulos"}</span></div><div className="catalog-search-results">{filmesJrVisibleTitles.map((title) => <button type="button" key={title.id} className="catalog-search-tile" onClick={() => void selectFilmesJrTitle(title)}>{title.imageUrl ? <img src={title.imageUrl} alt="" loading="lazy" /> : <span className="catalog-image-placeholder"><FontAwesomeIcon icon={faPlay} /></span>}<span><b>{catalogTitleName(title)}</b><small>{[title.isSeries ? "Série" : "Filme", catalogTitleYear(title)].filter(Boolean).join(" • ")}</small></span></button>)}</div></>}
+                {filmesJrVisibleTitles.length > 0 && <><div className="catalog-results-heading"><b>{filmesJrQuery.trim().length >= 2 ? "Resultados" : "Destaques"}</b><span>{filmesJrVisibleTitles.length} {filmesJrVisibleTitles.length === 1 ? "título" : "títulos"}</span></div><div className="catalog-search-results">{filmesJrVisibleTitles.map((title) => <button type="button" key={title.id} className="catalog-search-tile" onClick={() => void selectFilmesJrTitle(title)}><CatalogArtwork className="catalog-tile-artwork" sources={[title.imageUrl, title.backdropUrl]} /><span className="catalog-tile-copy"><b>{catalogTitleName(title)}</b><small>{[title.isSeries ? "Série" : "Filme", catalogTitleYear(title)].filter(Boolean).join(" • ")}</small></span><i className="catalog-tile-play" aria-hidden="true"><FontAwesomeIcon icon={faPlay} /></i></button>)}</div></>}
               </>}
               </section>}
 

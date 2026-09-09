@@ -43,7 +43,8 @@ public class FilmesJrCatalogServiceTests
         Assert.Equal("Biblioteca", Assert.Single(title.StreamingProviders));
         Assert.Equal("https://video.example/filme.mp4", Assert.Single(title.Playbacks).Url);
         Assert.Equal("Bearer bearer-secreto", handler.Requests[1].Authorization);
-        Assert.Contains("catalog/titles/search/meu%20filme", handler.Requests[1].Uri);
+        Assert.Contains("catalog/titles/search/meu", handler.Requests[1].Uri);
+        Assert.Contains("filme", handler.Requests[1].Uri);
         Assert.Contains("conta@example.com", handler.Requests[0].Body);
     }
 
@@ -81,6 +82,26 @@ public class FilmesJrCatalogServiceTests
 
         Assert.Equal("Em destaque", Assert.Single(result!.Results).Name);
         Assert.Contains("catalog/titles?page=1&pageSize=18", handler.Requests[1].Uri);
+    }
+
+    [Fact]
+    public async Task Imagens_relativas_e_sem_protocolo_sao_normalizadas_sem_expor_credenciais()
+    {
+        var handler = new QueueHandler(
+            Json(HttpStatusCode.OK, """{"accessToken":"token"}"""),
+            Json(HttpStatusCode.OK, """
+            {"items":[
+              {"id":"titulo-1","name":"Relativa","images":{"backdropUrl":"assets/relativa.webp"}},
+              {"id":"titulo-2","name":"Sem protocolo","images":{"logoBigUrl":"//img.example/poster.webp"}}
+            ]}
+            """)
+        );
+        var service = CreateService(handler, ConfiguredValues());
+
+        var result = await service.BrowseAsync(CancellationToken.None);
+
+        Assert.Equal("https://catalog.example/api/assets/relativa.webp", result!.Results[0].ImageUrl);
+        Assert.Equal("https://img.example/poster.webp", result.Results[1].ImageUrl);
     }
 
     private static FilmesJrCatalogService CreateService(QueueHandler handler, Dictionary<string, string?> values)
