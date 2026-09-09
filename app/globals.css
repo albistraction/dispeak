@@ -3879,8 +3879,8 @@ button:active:not(:disabled) { transform: translateY(1px); }
   html, body { width: 100%; max-width: 100%; overflow: hidden; }
 
   .community-account {
-    height: 98px;
-    min-height: 98px;
+    height: 104px;
+    min-height: 104px;
     padding: 0 10px;
     flex-wrap: wrap;
     align-content: start;
@@ -3888,9 +3888,9 @@ button:active:not(:disabled) { transform: translateY(1px); }
   }
   .community-account .channel-drawer-toggle {
     order: -1;
-    width: 38px;
-    min-width: 38px;
-    min-height: 38px;
+    width: 42px;
+    min-width: 42px;
+    min-height: 42px;
     padding: 0;
     display: grid;
     place-items: center;
@@ -3909,7 +3909,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
     order: 3;
     width: calc(100% + 20px);
     min-width: 0;
-    height: 42px;
+    height: 46px;
     margin: 0 -10px;
     flex: 0 0 calc(100% + 20px);
     gap: 0;
@@ -3920,7 +3920,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
     min-width: 0;
     padding: 0 6px;
     flex: 1 1 0;
-    font-size: 11px;
+    font-size: 12px;
     border-radius: 0 !important;
     background: transparent !important;
     box-shadow: none !important;
@@ -3940,10 +3940,10 @@ button:active:not(:disabled) { transform: translateY(1px); }
   }
   .account-actions>span { display: none; }
   .community-account .account-actions>button {
-    width: 34px;
-    min-width: 34px;
-    height: 34px;
-    min-height: 34px;
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    min-height: 40px;
     padding: 0;
     display: grid;
     place-items: center;
@@ -3956,7 +3956,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
     width: auto;
     max-height: calc(100dvh - 68px);
     position: fixed;
-    inset: 104px 8px auto;
+    inset: 110px 8px auto;
   }
 
   .community-layout,
@@ -4015,6 +4015,24 @@ button:active:not(:disabled) { transform: translateY(1px); }
   .channel-list-resizer { display: none; }
   .channel-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; }
   .channel-list footer.voice-dock { position: relative; bottom: auto; }
+  .channel-server-title { min-height: 76px; padding: 12px 11px; }
+  .channel-server-title b { font-size: 18px; }
+  .server-switcher { padding: 12px 10px; }
+  .server-switcher label,
+  .channel-heading h2 { font-size: 11px; }
+  .server-switcher-actions .icon-action,
+  .channel-heading button { min-width: 40px; min-height: 40px; }
+  .channel-row>.channel-primary { min-height: 48px; padding: 0 10px; font-size: 14px; }
+  .channel-row>.channel-primary>span:not(.channel-name) { font-size: 17px; }
+  .channel-row>.channel-primary>small { font-size: 10px; }
+  .channel-row>.channel-delete,
+  .channel-row>.channel-chat,
+  .channel-row>.channel-invite { width: 42px; min-width: 42px; min-height: 42px; }
+  .channel-row>.channel-delete svg,
+  .channel-row>.channel-chat svg,
+  .channel-row>.channel-invite svg { width: 15px; height: 15px; }
+  .voice-tree-members>div { min-height: 44px; padding: 4px 6px; font-size: 13px; }
+  .voice-tree-members .voice-member-avatar { width: 30px; height: 30px; }
 
   .members-sidebar {
     width: min(88vw, 350px);
@@ -4030,21 +4048,21 @@ button:active:not(:disabled) { transform: translateY(1px); }
   @keyframes mobile-panel-in { from { transform: translateX(100%); } to { transform: translateX(0); } }
 
   .chat-toolbar {
-    height: 52px;
-    min-height: 52px;
+    height: 58px;
+    min-height: 58px;
     padding: 0 9px;
     flex-wrap: nowrap;
     gap: 8px;
   }
-  .room-context b { gap: 7px; font-size: 13px; }
-  .room-kind-icon { width: 30px; height: 30px; border-color: transparent; background: rgba(135,161,140,.1); }
+  .room-context b { gap: 8px; font-size: 15px; }
+  .room-kind-icon { width: 36px; height: 36px; border-color: transparent; background: rgba(135,161,140,.1); font-size: 14px; }
   .chat-toolbar-actions { width: auto; margin-left: auto; flex: none; overflow: visible; }
   .chat-toolbar-actions .room-connection-state { display: none; }
-  .chat-toolbar-actions button { width: 38px; min-width: 38px; flex: none; border-color: transparent; border-radius: var(--r-full); background: transparent; box-shadow: none; }
+  .chat-toolbar-actions button { width: 42px; min-width: 42px; min-height: 42px; flex: none; border-color: transparent; border-radius: var(--r-full); background: transparent; box-shadow: none; }
   .chat-toolbar-actions button:hover { border-color: transparent; background: #343730; }
 
   .direct-chat-toolbar {
-    min-height: 54px;
+    min-height: 58px;
     padding: 0 8px 0 12px;
     flex-wrap: nowrap;
     gap: 5px;
@@ -4054,14 +4072,14 @@ button:active:not(:disabled) { transform: translateY(1px); }
   .direct-chat-actions { order: 0; width: auto; flex: none; }
   .direct-chat-toolbar + .chat-first-content { height: auto; min-height: 0; }
 
-  .chat-log { padding: 8px 6px; }
+  .chat-log { padding: 10px 7px; }
   .chat-log article,
   .chat-log article.mine,
   .chat-log article.theirs {
     width: 100%;
     max-width: 100%;
     margin: 0;
-    padding: 10px 11px 12px;
+    padding: 12px 12px 14px;
     border-left-color: transparent;
     border-radius: 0;
     background: transparent;
@@ -4071,14 +4089,18 @@ button:active:not(:disabled) { transform: translateY(1px); }
   .chat-log article.mine:hover,
   .chat-log article.theirs:hover { background: rgba(104,128,110,.07); box-shadow: none; }
   .chat-log article.mentions-me { border-left-color: #8b7b48; background: color-mix(in srgb,#d8c678 13%,transparent); }
-  .chat-log article header { padding-bottom: 3px; }
+  .chat-log article header { padding-bottom: 4px; }
+  .chat-message-author { font-size: 14px; }
+  .chat-message-meta time { font-size: 10.5px; }
+  .chat-log article p { font-size: 15px; line-height: 1.52; }
+  .chat-day-separator { font-size: 10.5px; }
   .chat-day-separator { margin: 16px 4px 8px; }
   .chat-media { max-width: 100%; }
   .retro-chat-form { padding: 8px; background: color-mix(in srgb, var(--paper) 90%, var(--mineral) 10%); }
-  .chat-composer { --composer-height: 42px; }
+  .chat-composer { --composer-height: 50px; }
   .chat-composer>.composer-row {
-    grid-template-columns: 36px minmax(0, 1fr) 36px 36px;
-    gap: 2px;
+    grid-template-columns: 42px minmax(0, 1fr) 42px 42px;
+    gap: 3px;
     padding: 4px;
     border: 1px solid #aaa398;
     border-radius: 14px;
@@ -4088,16 +4110,16 @@ button:active:not(:disabled) { transform: translateY(1px); }
   .chat-composer>.composer-row>.composer-file-button,
   .chat-composer>.composer-row>.chat-tool-toggle,
   .chat-composer>.composer-row>.voice-record-button {
-    width: 36px;
-    min-width: 36px;
-    height: 36px;
-    min-height: 36px;
+    width: 42px;
+    min-width: 42px;
+    height: 42px;
+    min-height: 42px;
     border-color: transparent;
     border-radius: 10px;
     background: transparent;
     box-shadow: none;
   }
-  .chat-composer>.composer-row>input { min-height: 36px; padding-inline: 8px; border: 0; background: transparent; box-shadow: none; }
+  .chat-composer>.composer-row>input { min-height: 42px; padding-inline: 9px; border: 0; background: transparent; box-shadow: none; font-size: 16px; }
   .chat-composer>.composer-row>input:focus { border: 0; box-shadow: none; }
   .chat-composer>.composer-row>.composer-file-button:hover,
   .chat-composer>.composer-row>.chat-tool-toggle:hover,
@@ -4120,16 +4142,20 @@ button:active:not(:disabled) { transform: translateY(1px); }
     max-width: none;
     height: min(64dvh, 500px);
     position: fixed;
-    inset: auto 8px 62px;
+    inset: auto 8px 70px;
   }
   .mobile-voice-status {
-    min-height: 48px;
-    padding: 6px 9px;
+    min-height: 54px;
+    padding: 7px 10px;
     display: flex;
     border-top: 1px solid #b7b0a4;
     background: #ded8cd;
   }
   .community-shell[data-theme="dark"] .mobile-voice-status { border-color: #454740; background: #292a26; }
+  .mobile-voice-status .voice-status-icon { width: 36px; height: 36px; font-size: 14px; }
+  .mobile-voice-status .voice-status-copy b { font-size: 13px; }
+  .mobile-voice-status .voice-status-copy small { font-size: 11px; }
+  .mobile-voice-status .voice-status-hangup { width: 38px; height: 38px; font-size: 14px; }
 
   .friends-hub { padding: 12px 10px; gap: 10px; }
   .friends-hub-tabs {
@@ -4141,14 +4167,16 @@ button:active:not(:disabled) { transform: translateY(1px); }
     scrollbar-width: none;
   }
   .friends-hub-tabs::-webkit-scrollbar { display: none; }
-  .friends-hub-tabs button[role="tab"] { min-width: max-content; padding-inline: 12px; }
+  .friends-hub-tabs button[role="tab"] { min-width: max-content; min-height: 42px; padding-inline: 14px; font-size: 13px; }
   .friends-hub-add { min-width: max-content; margin-left: auto; }
   .friends-hub-search { margin: 10px 0 12px; }
-  .friends-hub-list>li { min-height: 54px; padding: 5px 3px; gap: 7px; grid-template-columns: 40px minmax(0,1fr) 34px 34px; }
-  .friends-hub-request { gap: 7px; grid-template-columns: 34px minmax(0,1fr) 30px 30px; }
+  .friends-hub-list>li { min-height: 62px; padding: 7px 3px; gap: 9px; grid-template-columns: 44px minmax(0,1fr) 40px 40px; }
+  .friends-hub-list>li b { font-size: 14px; }
+  .friends-hub-list>li small { font-size: 11px; }
+  .friends-hub-request { gap: 8px; grid-template-columns: 40px minmax(0,1fr) 38px 38px; }
   .friend-more-menu { position: fixed; right: 8px; top: auto; bottom: 72px; }
 
-  .notification-panel { top: 104px; right: 8px; width: calc(100vw - 16px); max-height: calc(100dvh - 112px); }
+  .notification-panel { top: 110px; right: 8px; width: calc(100vw - 16px); max-height: calc(100dvh - 118px); }
   .own-profile-popover,
   .channel-list footer.voice-dock .own-profile-popover {
     width: auto;
@@ -4175,6 +4203,36 @@ button:active:not(:disabled) { transform: translateY(1px); }
     max-height: calc(100dvh - 16px);
     border-radius: var(--r-lg) var(--r-lg) var(--r-xs) var(--r-xs);
   }
+  .retro-modal .window-title { min-height: 52px; padding-inline: 14px 8px; font-size: 12px; }
+  .retro-modal .window-title button.modal-close { width: 40px; height: 40px; }
+  .retro-modal button:not(.modal-close),
+  .retro-modal [role="button"] { min-height: 42px; }
+  .sync-player-dialog>.modal-body { padding: 18px 14px; }
+  .sync-player-dialog .sync-source-tabs { margin-bottom: 20px; }
+  .sync-player-dialog .sync-source-tabs>button { min-height: 46px; font-size: 12px; }
+  .catalog-search-heading b,
+  .sync-source-heading b { font-size: 24px; }
+  .catalog-search-heading small,
+  .sync-source-heading small { font-size: 12px; line-height: 1.45; }
+  .catalog-search-box { height: 52px; }
+  .catalog-search-box input { height: 50px; font-size: 16px; }
+  .catalog-search-results { grid-auto-columns: 158px; grid-template-rows: 232px; gap: 10px; }
+  .catalog-search-tile b { font-size: 13px; }
+  .catalog-search-tile small { font-size: 10px; }
+  .catalog-detail-content { padding-inline: 16px; }
+  .catalog-detail-content>h2 { font-size: 30px; }
+  .catalog-title-meta>span { min-height: 28px; font-size: 11px; }
+  .sync-player-dialog .catalog-primary-play { min-height: 48px; font-size: 13px; }
+  .catalog-primary-actions>span,
+  .catalog-primary-actions>span>b { font-size: 11px; line-height: 1.4; }
+  .catalog-description { font-size: 14px; line-height: 1.55; }
+  .catalog-episodes-heading h3 { font-size: 19px; }
+  .catalog-episodes-heading select { min-height: 44px; font-size: 13px; }
+  .sync-player-dialog .catalog-episode-main { min-height: 104px; padding-block: 12px; }
+  .catalog-episode-copy b { font-size: 13px; }
+  .catalog-episode-copy small,
+  .catalog-episode-number { font-size: 10px; }
+  .sync-player-dialog .catalog-backup { min-height: 40px; font-size: 10px; }
   .settings-layout { min-height: 0; grid-template-columns: 1fr; }
   .settings-nav {
     min-height: 46px;
@@ -4196,13 +4254,51 @@ button:active:not(:disabled) { transform: translateY(1px); }
     grid-template-rows: minmax(220px, 52%) minmax(0, 48%);
   }
   .broadcast-panel { padding: 6px; }
+  .broadcast-panel>.window-title { min-height: 42px; padding-inline: 11px 7px; font-size: 12px; }
+  .broadcast-title-actions button { min-width: 40px; min-height: 40px; }
   .broadcast-panel .retro-player,
-  .has-broadcast .broadcast-panel .retro-player { min-height: 210px; }
+  .has-broadcast .broadcast-panel .retro-player { height: min(62dvh, 540px); min-height: 260px; }
+  .chat-first-content.has-broadcast.broadcast-chat-open .broadcast-panel .retro-player { height: auto; min-height: 200px; }
   .broadcast-title-actions>span { display: none; }
-  .stream-statusbar { padding: 7px 9px; }
-  .player-controlbar { gap: 5px; }
-  .local-media-controls { min-width: 0; }
-  .local-media-controls input[type="range"] { min-width: 54px; }
+  .stream-statusbar { min-height: 40px; padding: 7px 10px; gap: 8px; }
+  .stream-spec { font-size: 10.5px; line-height: 1.4; }
+  .player-now-playing { min-height: 88px; padding: 15px 14px; }
+  .player-now-playing small { font-size: 10px; }
+  .player-now-playing strong { max-width: 88%; font-size: 16px; }
+  .player-center-play { width: 62px; height: 62px; }
+  .player-controlbar {
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    min-height: 0;
+    padding: 6px;
+    align-items: stretch;
+    flex-direction: column;
+    gap: 4px;
+    border-radius: 16px;
+  }
+  .sync-conductor-controls,
+  .local-media-controls { width: 100%; min-width: 0; margin: 0; gap: 4px; }
+  .sync-conductor-controls input[type="range"],
+  .local-media-controls input[type="range"] { min-width: 54px; flex: 1; }
+  .player-controlbar button { width: 42px; min-width: 42px; height: 42px; min-height: 42px; }
+  .player-controlbar button svg { width: 15px; height: 15px; }
+  .sync-conductor-controls time,
+  .local-media-controls>span { min-width: 39px; font-size: 11px; white-space: nowrap; }
+  .player-controlbar .sync-vote-button { width: 100%; min-width: 100%; min-height: 38px; order: -1; border-radius: 10px; }
+  .local-media-controls:has(.sync-vote-button) { flex-wrap: wrap; }
+  .player-watermark { top: 62px; right: 12px; bottom: auto; width: 30px; height: 26px; opacity: .2; }
+  .player-episodes-overlay { background: rgba(0,0,0,.58); }
+  .player-episodes-panel { width: 100%; min-width: 0; }
+  .player-episodes-header { min-height: 68px; padding: 10px 12px; }
+  .player-episodes-header strong { font-size: 15px; }
+  .player-episodes-header>button { width: 42px; height: 42px; }
+  .player-episodes-panel .player-season-header { min-height: 52px; font-size: 14px; }
+  .player-episode-row { min-height: 70px; grid-template-columns: 24px 96px minmax(0,1fr); gap: 9px; padding-inline: 6px; }
+  .player-episode-thumb { width: 96px; }
+  .player-episode-copy b { font-size: 13px; }
+  .player-episode-copy small { font-size: 10px; }
+  .chat-first-shell:has(.chat-first-content.has-broadcast)>.retro-toast { bottom: 176px; max-width: calc(100vw - 28px); font-size: 12px; text-align: center; }
 }
 
 @media (max-width: 430px) {

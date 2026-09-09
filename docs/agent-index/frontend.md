@@ -83,6 +83,11 @@ de membros vira drawer à direita; ambos compartilham
 `.mobile-workspace-scrim` e fecham por toque externo/Escape. Selecionar servidor,
 sala ou DM também fecha o drawer de canais. Em desktop os mesmos elementos
 continuam nas colunas normais e o toggle móvel fica oculto.
+O breakpoint também estabelece a escala de uso em celular: controles principais
+ficam entre 40 e 48px, campos usam 16px para evitar zoom do Safari, mensagens
+usam corpo de 15px e a barra do player é reorganizada em duas linhas. Timeline,
+volume e lista de episódios passam a usar a largura disponível sem comprimir
+ícones nem cobrir avisos do player.
 
 **Polling desta camada**: servidores/amigos/DMs no `load()` inicial + poll
 de social e da lista aberta de membros a cada 4000ms, chamada privada ativa a cada 1000ms, notificações
