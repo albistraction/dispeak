@@ -55,15 +55,16 @@ public sealed class FilmesJrCatalogService(HttpClient client, IConfiguration con
         {
             var encoded = Uri.EscapeDataString(query);
             using var response = await SendAuthorizedAsync(
-                () => new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri!, $"catalog/titles/search/{encoded}?page=1&pageSize=18")), ct);
+                () => new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri!, $"browse/search/{encoded}?page=1")), ct);
             if (response is null) return null;
-            if (response.StatusCode == HttpStatusCode.NotFound)
+            if (response.IsSuccessStatusCode)
             {
-                using var fallback = await SendAuthorizedAsync(
-                    () => new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri!, $"browse/search/{encoded}?page=1")), ct);
-                return fallback?.IsSuccessStatusCode == true ? await ParseSearchAsync(fallback, ct) : null;
+                var live = await ParseSearchAsync(response, ct);
+                if (live.Results.Count > 0) return live;
             }
-            return response.IsSuccessStatusCode ? await ParseSearchAsync(response, ct) : null;
+            using var fallback = await SendAuthorizedAsync(
+                () => new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri!, $"catalog/titles/search/{encoded}?page=1&pageSize=18")), ct);
+            return fallback?.IsSuccessStatusCode == true ? await ParseSearchAsync(fallback, ct) : null;
         }
         catch (Exception exception) when (exception is HttpRequestException or JsonException or NotSupportedException)
         {
@@ -78,15 +79,16 @@ public sealed class FilmesJrCatalogService(HttpClient client, IConfiguration con
         try
         {
             using var response = await SendAuthorizedAsync(
-                () => new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri!, "catalog/titles?page=1&pageSize=18")), ct);
+                () => new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri!, "browse/groups/Filmes/items?page=1&pageSize=18")), ct);
             if (response is null) return null;
-            if (response.StatusCode == HttpStatusCode.NotFound)
+            if (response.IsSuccessStatusCode)
             {
-                using var fallback = await SendAuthorizedAsync(
-                    () => new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri!, "browse/titles?page=1&pageSize=18")), ct);
-                return fallback?.IsSuccessStatusCode == true ? await ParseSearchAsync(fallback, ct) : null;
+                var live = await ParseSearchAsync(response, ct);
+                if (live.Results.Count > 0) return live;
             }
-            return response.IsSuccessStatusCode ? await ParseSearchAsync(response, ct) : null;
+            using var fallback = await SendAuthorizedAsync(
+                () => new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri!, "catalog/titles?page=1&pageSize=18")), ct);
+            return fallback?.IsSuccessStatusCode == true ? await ParseSearchAsync(fallback, ct) : null;
         }
         catch (Exception exception) when (exception is HttpRequestException or JsonException or NotSupportedException)
         {
