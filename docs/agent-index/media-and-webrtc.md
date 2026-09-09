@@ -237,9 +237,10 @@ automático ao próximo episódio.
 
 Destaques e busca consultam primeiro as rotas `browse/*` da biblioteca, que
 são as mesmas usadas pela interface original e incluem as imagens completas e
-o tipo real do título. As rotas `catalog/*`, cujo acervo persistido pode conter
-metadados parciais, são somente fallback quando a navegação ao vivo falha ou
-volta vazia.
+o tipo real do título. Para evitar o custo do agregador de todos os gêneros, os
+destaques resolvem o primeiro gênero do grupo Filmes e carregam só essa
+fileira. As rotas `catalog/*`, cujo acervo persistido pode conter metadados
+parciais, são fallback quando a navegação ao vivo falha, expira ou volta vazia.
 
 Ao escolher uma reprodução, `startFilmesJrPlayback` chama
 `startSyncSession(url, titulo)`. Depois disso o protocolo é exatamente o da

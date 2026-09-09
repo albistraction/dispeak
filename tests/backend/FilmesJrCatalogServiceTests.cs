@@ -74,6 +74,7 @@ public class FilmesJrCatalogServiceTests
     {
         var handler = new QueueHandler(
             Json(HttpStatusCode.OK, """{"accessToken":"token"}"""),
+            Json(HttpStatusCode.OK, """[{"tagId":42,"name":"Ação","groupName":"Filmes"}]"""),
             Json(HttpStatusCode.OK, """{"items":[{"id":"titulo-1","name":"Em destaque","videoUrl":"https://video.example/destaque.mp4"}]}""")
         );
         var service = CreateService(handler, ConfiguredValues());
@@ -81,7 +82,8 @@ public class FilmesJrCatalogServiceTests
         var result = await service.BrowseAsync(CancellationToken.None);
 
         Assert.Equal("Em destaque", Assert.Single(result!.Results).Name);
-        Assert.Contains("browse/groups/Filmes/items?page=1&pageSize=18", handler.Requests[1].Uri);
+        Assert.Contains("browse/genres", handler.Requests[1].Uri);
+        Assert.Contains("browse/genres/42/items?page=1&pageSize=18", handler.Requests[2].Uri);
     }
 
     [Fact]
@@ -89,6 +91,7 @@ public class FilmesJrCatalogServiceTests
     {
         var handler = new QueueHandler(
             Json(HttpStatusCode.OK, """{"accessToken":"token"}"""),
+            Json(HttpStatusCode.OK, """[{"tagId":42,"name":"Ação","groupName":"Filmes"}]"""),
             Json(HttpStatusCode.OK, """
             {"items":[
               {"id":"titulo-1","name":"Relativa","images":{"backdropUrl":"assets/relativa.webp"}},
@@ -102,6 +105,22 @@ public class FilmesJrCatalogServiceTests
 
         Assert.Equal("https://catalog.example/api/assets/relativa.webp", result!.Results[0].ImageUrl);
         Assert.Equal("https://img.example/poster.webp", result.Results[1].ImageUrl);
+    }
+
+    [Fact]
+    public async Task Falha_da_navegacao_ao_vivo_recua_para_o_catalogo_persistido()
+    {
+        var handler = new QueueHandler(
+            Json(HttpStatusCode.OK, """{"accessToken":"token"}"""),
+            Json(HttpStatusCode.BadGateway, """{"message":"indisponível"}"""),
+            Json(HttpStatusCode.OK, """{"items":[{"id":"persistido-1","name":"Fallback"}]}""")
+        );
+        var service = CreateService(handler, ConfiguredValues());
+
+        var result = await service.BrowseAsync(CancellationToken.None);
+
+        Assert.Equal("Fallback", Assert.Single(result!.Results).Name);
+        Assert.Contains("catalog/titles?page=1&pageSize=18", handler.Requests[2].Uri);
     }
 
     private static FilmesJrCatalogService CreateService(QueueHandler handler, Dictionary<string, string?> values)

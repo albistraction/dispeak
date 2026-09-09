@@ -78,14 +78,8 @@ public sealed class FilmesJrCatalogService(HttpClient client, IConfiguration con
         if (!IsConfigured) return null;
         try
         {
-            using var response = await SendAuthorizedAsync(
-                () => new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri!, "browse/groups/Filmes/items?page=1&pageSize=18")), ct);
-            if (response is null) return null;
-            if (response.IsSuccessStatusCode)
-            {
-                var live = await ParseSearchAsync(response, ct);
-                if (live.Results.Count > 0) return live;
-            }
+            var live = await BrowseLiveAsync(ct);
+            if (live?.Results.Count > 0) return live;
             using var fallback = await SendAuthorizedAsync(
                 () => new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri!, "catalog/titles?page=1&pageSize=18")), ct);
             return fallback?.IsSuccessStatusCode == true ? await ParseSearchAsync(fallback, ct) : null;
@@ -93,6 +87,37 @@ public sealed class FilmesJrCatalogService(HttpClient client, IConfiguration con
         catch (Exception exception) when (exception is HttpRequestException or JsonException or NotSupportedException)
         {
             logger.LogWarning(exception, "Falha ao abrir o catálogo da API FilmesJr");
+            return null;
+        }
+    }
+
+    private async Task<FilmesJrSearchResult?> BrowseLiveAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var genresResponse = await SendAuthorizedAsync(
+                () => new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri!, "browse/genres")), ct);
+            if (genresResponse?.IsSuccessStatusCode != true) return null;
+            await using var genresBody = await genresResponse.Content.ReadAsStreamAsync(ct);
+            using var genresJson = await JsonDocument.ParseAsync(genresBody, cancellationToken: ct);
+            var tagId = FindItems(genresJson.RootElement)
+                .Where(item => string.Equals(ReadString(item, "groupName", "group_name"), "Filmes", StringComparison.OrdinalIgnoreCase))
+                .Select(item => ReadInt(item, "tagId", "tag_id", "id"))
+                .FirstOrDefault(id => id is not null);
+            if (tagId is null) return null;
+
+            using var itemsResponse = await SendAuthorizedAsync(
+                () => new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri!, $"browse/genres/{tagId}/items?page=1&pageSize=18")), ct);
+            return itemsResponse?.IsSuccessStatusCode == true ? await ParseSearchAsync(itemsResponse, ct) : null;
+        }
+        catch (TaskCanceledException exception) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(exception, "A navegação ao vivo da API FilmesJr excedeu o tempo limite; usando catálogo persistido");
+            return null;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or JsonException or NotSupportedException)
+        {
+            logger.LogWarning(exception, "Falha na navegação ao vivo da API FilmesJr; usando catálogo persistido");
             return null;
         }
     }
