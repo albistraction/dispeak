@@ -1,0 +1,28 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$data = [Console]::In.ReadToEnd() | ConvertFrom-Json; $f = $data.tool_response.filePath; if (-not $f) { $f = $data.tool_input.file_path }; if ($f -match '\\.tsx?$') { $env:PATH = 'C:\\Program Files\\nodejs;' + $env:PATH; npx eslint --no-warn-ignored $f }",
+            "shell": "powershell",
+            "timeout": 60,
+            "statusMessage": "Rodando eslint no arquivo editado…"
+          },
+          {
+            "type": "command",
+            "command": "$data = [Console]::In.ReadToEnd() | ConvertFrom-Json; $f = $data.tool_response.filePath; if (-not $f) { $f = $data.tool_input.file_path }; if ($f -match '^app[\\\\/][^\\\\/]+\\.tsx?$' -and (Test-Path $f)) { $content = Get-Content -Raw $f; if ($content -match 'https?://|wss://') { [Console]::Error.WriteLine(\"[lembrete] $f referencia uma URL/origem -- se for uma origem nova, confira a CSP em worker/index.ts (regra nao-negociavel do CLAUDE.md).\") } }",
+            "shell": "powershell",
+            "timeout": 15,
+            "statusMessage": "Checando origem nova para a CSP…"
+          }
+        ]
+      }
+    ]
+  },
+  "enabledPlugins": {
+    "commit-commands@claude-plugins-official": true
+  }
+}

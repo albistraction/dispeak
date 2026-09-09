@@ -11,6 +11,9 @@ PostgreSQL, mídia por WebRTC P2P em malha.
 - [.claude/docs/design-system.md](.claude/docs/design-system.md) — o layout retrô e as classes CSS
 
 Para implementar features, use o agente [`dev-concord`](.claude/agents/dev-concord.md).
+Bug ou feature só de WebRTC/sinalização/sessão sincronizada, use
+[`webrtc-media`](.claude/agents/webrtc-media.md). Só de backend ASP.NET Core,
+use [`backend-dotnet`](.claude/agents/backend-dotnet.md).
 
 ## Não negociável
 
