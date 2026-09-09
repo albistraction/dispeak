@@ -233,7 +233,9 @@ adaptador. No frontend, `CatalogArtwork` tenta as fontes disponíveis em ordem
 imagens do chat; o navegador não faz hotlink direto nem recebe credenciais da
 biblioteca. O player mantém título/contexto sobre o vídeo, controles locais
 para espectadores e, para o condutor, timeline sincronizada e avanço manual ou
-automático ao próximo episódio.
+automático ao próximo episódio. Em séries do FilmesJr, o condutor também pode
+abrir pelo botão de lista um painel lateral sobre o próprio player, alternar
+temporadas e escolher outro episódio sem encerrar a sessão sincronizada.
 
 Destaques e busca consultam primeiro as rotas `browse/*` da biblioteca, que
 são as mesmas usadas pela interface original e incluem as imagens completas e

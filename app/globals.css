@@ -567,6 +567,37 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .player-controlbar .sync-vote-button:hover:not(:disabled) { border-color:rgba(145,170,150,.52); background:rgba(120,146,126,.18); color:#fff; }
 .player-controlbar .sync-vote-button:disabled { opacity:.42; }
 .player-controlbar .sync-vote-button span { font-size:10px; font-weight:700; white-space:nowrap; }
+.player-episodes-overlay { position:absolute; inset:0; z-index:7; background:linear-gradient(90deg,rgba(0,0,0,.08),rgba(0,0,0,.2) 45%,rgba(0,0,0,.58)); }
+.player-episodes-panel { position:absolute; inset:0 0 0 auto; width:min(460px,52vw); min-width:340px; display:flex; flex-direction:column; overflow:hidden; border-left:1px solid rgba(208,213,202,.18); background:rgba(18,20,17,.95); color:#ece9df; box-shadow:-18px 0 52px rgba(0,0,0,.36); backdrop-filter:blur(18px) saturate(.8); }
+.player-episodes-header { min-height:76px; padding:14px 16px 13px 18px; display:flex; align-items:center; justify-content:space-between; gap:14px; border-bottom:1px solid rgba(208,213,202,.14); background:linear-gradient(180deg,rgba(92,111,95,.2),transparent); }
+.player-episodes-header>span { min-width:0; display:grid; gap:2px; }
+.player-episodes-header small { color:#9eb2a2; font:750 9px var(--font-interface); letter-spacing:.14em; text-transform:uppercase; }
+.player-episodes-header strong { overflow:hidden; font:650 16px/1.25 var(--font-interface); text-overflow:ellipsis; white-space:nowrap; }
+.player-episodes-header em { color:#a9aca5; font:10px var(--font-code); font-style:normal; }
+.player-episodes-header>button { width:34px; height:34px; flex:none; display:grid; place-items:center; padding:0; border:1px solid rgba(218,220,211,.14); border-radius:50%; background:rgba(255,255,255,.05); color:#d8d7d0; box-shadow:none; }
+.player-episodes-header>button:hover { border-color:rgba(218,220,211,.3); background:rgba(255,255,255,.11); color:#fff; }
+.player-episodes-list { min-height:0; flex:1; overflow-y:auto; padding:8px 10px 18px; scrollbar-color:#68736a transparent; scrollbar-width:thin; }
+.player-season-group { border-bottom:1px solid rgba(208,213,202,.1); }
+.player-season-group:last-child { border-bottom:0; }
+.player-episodes-panel .player-season-header { width:100%; min-height:48px; padding:0 10px; display:flex; align-items:center; justify-content:space-between; gap:12px; border:0; border-radius:var(--r-xs); background:transparent; color:#deddd5; box-shadow:none; font:650 13px var(--font-interface); text-align:left; }
+.player-episodes-panel .player-season-header:hover,.player-episodes-panel .player-season-header.expanded { background:rgba(126,151,132,.12); color:#fff; }
+.player-season-header>span:last-child { display:flex; align-items:center; gap:9px; }
+.player-season-header>span:last-child small { color:#929990; font:10px var(--font-interface); font-weight:500; }
+.player-season-header svg { width:10px; transition:transform .18s var(--ease); }
+.player-season-header.expanded svg { transform:rotate(180deg); }
+.player-season-episodes { display:grid; gap:4px; padding:0 0 8px; }
+.player-episode-row { width:100%; min-width:0; padding:7px 8px; display:grid; grid-template-columns:24px 104px minmax(0,1fr); align-items:center; gap:9px; border:1px solid transparent; border-radius:var(--r-sm); background:transparent; color:#deddd5; box-shadow:none; text-align:left; }
+.player-episode-row:hover { border-color:rgba(208,213,202,.12); background:rgba(255,255,255,.055); color:#fff; }
+.player-episode-row.current { border-color:rgba(135,161,140,.45); background:rgba(104,128,110,.2); }
+.player-episode-number { color:#8f968d; font:11px var(--font-code); text-align:center; }
+.player-episode-thumb { position:relative; width:104px; aspect-ratio:16/9; overflow:hidden; display:grid; place-items:center; border-radius:var(--r-xs); background:#292c27; }
+.player-episode-thumb>img,.player-episode-thumb>.catalog-artwork-placeholder { width:100%; height:100%; display:block; object-fit:cover; }
+.player-episode-thumb>.catalog-artwork-placeholder { display:grid; place-items:center; color:#879287; }
+.player-episode-thumb>i { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; gap:5px; background:rgba(8,10,8,.66); color:#c4d9c8; font:700 9px var(--font-interface); font-style:normal; }
+.player-episode-thumb>i svg { width:8px; }
+.player-episode-copy { min-width:0; display:grid; gap:4px; }
+.player-episode-copy b { overflow:hidden; font:600 12px/1.3 var(--font-interface); text-overflow:ellipsis; white-space:nowrap; }
+.player-episode-copy small { color:#8f968d; font:9px var(--font-code); }
 .chat-first-content { height: calc(100% - 66px); background: #e6e1d7; }
 .window-title {
   min-height: 38px;
@@ -2130,6 +2161,10 @@ button:active:not(:disabled) { transform: translateY(1px); }
 @media (max-width: 720px) {
   .player-controlbar { left: 8px; right: 8px; bottom: 8px; }
   .player-watermark { right: 12px; bottom: 78px; }
+  .player-episodes-overlay { background:rgba(0,0,0,.48); }
+  .player-episodes-panel { width:min(100%,430px); min-width:0; }
+  .player-episode-row { grid-template-columns:22px 86px minmax(0,1fr); padding-inline:5px; }
+  .player-episode-thumb { width:86px; }
 }
 
 /* Profiles, private friendships and server identity */

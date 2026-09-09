@@ -1233,6 +1233,9 @@ test("catálogo FilmesJr usa credenciais somente no backend e convive com URL di
   assert.match(room, /src=\{displayedMediaUrl\(source\)\}/, "imagens externas do catálogo devem passar pelo proxy autenticado");
   assert.match(room, /className="player-now-playing"|className=\{`player-now-playing/, "player deve preservar título e contexto da mídia");
   assert.match(room, /hasNextFilmesJrEpisode/, "condutor deve poder avançar sem esperar o fim do episódio");
+  assert.match(room, /aria-label="Mostrar episódios"/, "player de séries deve reabrir a lista de episódios");
+  assert.match(room, /className="player-episodes-panel"/, "episódios devem abrir sobre o player sem sair da sessão");
+  assert.match(room, /startFilmesJrPlayback\(filmesJrQueue\.title, playback\)/, "condutor deve poder trocar o episódio pela lista do player");
   assert.match(room, /id="sync-url"/, "link direto continua disponível");
   assert.doesNotMatch(room, /FILMESJR_(?:EMAIL|PASSWORD)/, "segredo não pode entrar no bundle do navegador");
   assert.match(css, /\.catalog-search-results \{/);
@@ -1241,6 +1244,8 @@ test("catálogo FilmesJr usa credenciais somente no backend e convive com URL di
   assert.match(css, /\.sync-player-dialog \.catalog-episode-main \{/);
   assert.match(css, /\.catalog-playbacks \{/);
   assert.match(css, /\.player-center-play \{/);
+  assert.match(css, /\.player-episodes-panel \{/);
+  assert.match(css, /\.player-episode-row\.current \{/);
   assert.match(css, /\.catalog-detail-artwork \{/);
   assert.match(css, /\.retro-modal>\.sync-player-dialog \{[^}]*position:relative/, "o fechar do detalhe deve ficar ancorado ao modal no mobile");
 });
