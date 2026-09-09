@@ -3192,9 +3192,15 @@ button:active:not(:disabled) { transform: translateY(1px); }
 
 /* Hierarquia tipográfica do chat: nome do autor mais perto do tamanho do corpo   */
 /* e bem mais escuro/pesado que o timestamp, que agora é claramente secundário.  */
-.chat-log { padding: 24px 26px; }
-.chat-log article { max-width: min(720px, 90%); margin-bottom: 14px; padding: 9px 14px 12px; border-left-width: 3px; box-shadow: 0 1px 2px rgba(20,19,16,.04); }
-.chat-log article:hover { box-shadow: 0 3px 10px rgba(20,19,16,.08); }
+.chat-log { padding: 16px 18px; }
+.chat-log article,
+.chat-log article.mine,
+.chat-log article.theirs { width: 100%; max-width: 100%; margin: 0; padding: 11px 14px 13px; border-left: 3px solid transparent; border-radius: 0; background: transparent; box-shadow: none; }
+.chat-log article:hover,
+.chat-log article.mine:hover,
+.chat-log article.theirs:hover { background: rgba(104,128,110,.07); box-shadow: none; }
+.chat-log article.mentions-me { border-left-color: #8b7b48; background: color-mix(in srgb,#d8c678 13%,transparent); }
+.chat-log article.message-highlight { border-left-color: #78927e; background: #e7eee6; box-shadow: inset 0 0 0 1px rgba(104,128,110,.2); }
 .chat-log article header { padding-bottom: 6px; font-size: 12.5px; }
 .chat-message-author { font-size: 13px; letter-spacing: .01em; }
 .chat-message-meta time { color: #a29d92; font-size: 9.5px; letter-spacing: .01em; }
@@ -3202,9 +3208,33 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .chat-day-separator { margin: 22px 0 14px; }
 .community-shell[data-theme="dark"] .chat-message-meta time { color: #8f8c83; }
 
-/* Composer com mais respiro e alvo de clique maior para os ícones */
-.chat-composer { padding: 16px 18px 12px; }
-.chat-composer>.composer-row { gap: 8px; }
+/* Composer é uma única dock: campo e ações compartilham a mesma superfície. */
+.chat-composer { --composer-height: 44px; padding: 14px 18px; }
+.chat-composer>.composer-row { grid-template-columns: 40px minmax(80px,1fr) 40px 40px; gap: 2px; padding: 4px; border: 1px solid #aaa398; border-radius: 14px; background: #fbf9f3; box-shadow: var(--e-1); }
+.retro-chat-form.chat-composer>.composer-row>input { min-height: 40px; padding-inline: 10px; border: 0; border-radius: 10px; background: transparent; box-shadow: none; }
+.retro-chat-form.chat-composer>.composer-row>input:focus { border: 0; box-shadow: none; }
+.chat-composer>.composer-row>.composer-file-button,
+.chat-composer>.composer-row>.chat-tool-toggle,
+.chat-composer>.composer-row>.voice-record-button { width: 40px; min-width: 40px; height: 40px; min-height: 40px; border-color: transparent; border-radius: 10px; background: transparent; box-shadow: none; }
+.chat-composer>.composer-row>.composer-file-button:hover,
+.chat-composer>.composer-row>.chat-tool-toggle:hover,
+.chat-composer>.composer-row>.voice-record-button:hover { border-color: transparent; background: rgba(104,128,110,.11); box-shadow: none; }
+.chat-composer>.composer-row>.chat-tool-toggle[aria-expanded="true"] { border-color: transparent; background: rgba(104,128,110,.16); box-shadow: none; }
+.chat-composer>.composer-row>.voice-record-button.recording { border-color: transparent; background: #ead6d2; color: #9b352d; }
+.community-shell[data-theme="dark"] .chat-log article,
+.community-shell[data-theme="dark"] .chat-log article.mine,
+.community-shell[data-theme="dark"] .chat-log article.theirs { border-left-color: transparent; background: transparent; box-shadow: none; }
+.community-shell[data-theme="dark"] .chat-log article:hover,
+.community-shell[data-theme="dark"] .chat-log article.mine:hover,
+.community-shell[data-theme="dark"] .chat-log article.theirs:hover { background: rgba(135,161,140,.07); }
+.community-shell[data-theme="dark"] .chat-log article.mentions-me { border-left-color: #a28c50; background: color-mix(in srgb,#a28c50 14%,transparent); }
+.community-shell[data-theme="dark"] .chat-log article.message-highlight { border-left-color: #8eaa94; background: #2f3b32; box-shadow: inset 0 0 0 1px rgba(120,146,126,.22); }
+.community-shell[data-theme="dark"] .chat-composer>.composer-row { border-color: #4b4e46; background: #181a17; box-shadow: none; }
+.community-shell[data-theme="dark"] .chat-composer>.composer-row>input,
+.community-shell[data-theme="dark"] .chat-composer>.composer-row>.composer-file-button,
+.community-shell[data-theme="dark"] .chat-composer>.composer-row>.chat-tool-toggle,
+.community-shell[data-theme="dark"] .chat-composer>.composer-row>.voice-record-button { border-color: transparent; background: transparent; }
+.community-shell[data-theme="dark"] .chat-composer>.composer-row>.voice-record-button.recording { background: #4a2d29; color: #ffb1a8; }
 
 /* Consistência de ícone: mesma caixa de clique e peso visual em toda ação de   */
 /* ícone solto (barra do servidor, toolbar da sala, notificações, avatar).      */

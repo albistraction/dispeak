@@ -187,7 +187,7 @@ test("emite TURN temporário somente pelo backend autenticado", async () => {
   assert.match(backend, /api\/voice\/\{channelId:guid\}\/ice-servers/);
   assert.match(room, /safeTurnServers/);
   assert.match(room, /turnExpiresAt/);
-  assert.match(room, /peer\.setConfiguration\(nextConfig\)/);
+  assert.match(room, /peer\.setConfiguration\(forcedRelay \? \{ \.\.\.nextConfig, iceTransportPolicy: "relay" \} : nextConfig\)/);
   assert.match(room, /\{ urls: "stun:stun\.cloudflare\.com:3478" \}[\s\S]*\{ urls: "stun:stun\.l\.google\.com:19302" \}/);
   assert.match(room, /iceServers: \[publicStunServers\[0\], \.\.\.turnServers, \.\.\.publicStunServers\.slice\(1\)\]/);
   assert.match(room, /const urls = \[udp, secureTcp \?\? plainTcp\]/);
@@ -410,6 +410,39 @@ test("limita o upload da malha e otimiza a tela para vídeo", async () => {
   // a topologia continua P2P em malha: nada de servidor de mídia
   assert.match(room, /voiceMeshPeersRef/);
   assert.match(room, /stun:stun\.l\.google\.com:19302/);
+});
+
+test("ICE restart força relay-only após falhas repetidas e recria o canal de controle", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const arquitetura = await readFile(new URL(".claude/docs/arquitetura.md", root), "utf8");
+
+  // começa sempre permitindo direto + relay; só escala pra relay-only depois
+  // de falhar repetidamente com um par específico, nunca de saída
+  assert.match(room, /iceTransportPolicy: "all"/);
+  assert.match(room, /const ICE_RELAY_FALLBACK_ATTEMPTS = 2/);
+  assert.match(room, /const iceRestartAttemptsRef = useRef\(new Map<string, number>\(\)\)/);
+
+  // o fallback é por par (RTCPeerConnection.setConfiguration), não global —
+  // outro par ou uma sessão de chamada nova não herdam o relay forçado
+  assert.match(room, /attempts > ICE_RELAY_FALLBACK_ATTEMPTS && peer\.getConfiguration\(\)\.iceTransportPolicy !== "relay"/);
+  assert.match(room, /peer\.setConfiguration\(\{ \.\.\.rtcConfigRef\.current, iceTransportPolicy: "relay" \}\)/);
+
+  // a renovação periódica de credenciais TURN não pode desfazer um relay já
+  // forçado no meio da recuperação de um par
+  assert.match(room, /const forcedRelay = peer\.getConfiguration\(\)\.iceTransportPolicy === "relay"/);
+  assert.match(room, /peer\.setConfiguration\(forcedRelay \? \{ \.\.\.nextConfig, iceTransportPolicy: "relay" \} : nextConfig\)/);
+
+  // o contador zera ao reconectar, para uma falha isolada futura não forçar
+  // relay cedo demais
+  assert.match(room, /peer\.iceConnectionState === "connected" \|\| peer\.iceConnectionState === "completed"\) \{[\s\S]{0,220}iceRestartAttemptsRef\.current\.delete\(targetSessionId\)/);
+
+  // o datachannel de controle roda sobre o mesmo DTLS\/SCTP do ICE e pode
+  // fechar numa falha; sem recriar, chat/voto/sync ficam mudos mesmo com o
+  // áudio de volta
+  assert.match(room, /controlChannel\.readyState === "closed" \|\| controlChannel\.readyState === "closing"/);
+  assert.match(room, /bindControlChannel\(targetSessionId, peer\.createDataChannel\("concord-control", \{ ordered: true \}\)\)/);
+
+  assert.match(arquitetura, /ICE_RELAY_FALLBACK_ATTEMPTS/);
 });
 
 test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async () => {
@@ -1339,4 +1372,15 @@ test("mobile ≤760px: hambúrguer vira drawer a sidebar de canais e uma barra c
   // da pessoa) e a função de desconectar certa — sem prop drilling de estado extra
   assert.match(workspace, /mobileVoiceLabel=\{activeVoiceLabel\} mobileVoiceHangupTitle="Encerrar ligação" onMobileVoiceHangup=\{\(\) => void endPrivateCall\(\)\}/);
   assert.match(workspace, /mobileVoiceLabel=\{`\$\{activeVoiceServerName\} \/ \$\{activeVoiceLabel\}`\} mobileVoiceHangupTitle="Desconectar" onMobileVoiceHangup=\{\(\) => void leaveVoice\(\)\}/);
+});
+
+test("chat desktop e mobile compartilham mensagens planas e uma única dock de composição", async () => {
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+
+  assert.match(css, /\.chat-log article,\s*\.chat-log article\.mine,\s*\.chat-log article\.theirs \{[\s\S]*?width: 100%;[\s\S]*?border-radius: 0;[\s\S]*?background: transparent;/);
+  assert.match(css, /\.chat-log article\.mentions-me \{[\s\S]*?border-left-color: #8b7b48;/);
+  assert.match(css, /\.chat-composer>\.composer-row \{[\s\S]*?grid-template-columns: 40px minmax\(80px,1fr\) 40px 40px;[\s\S]*?border-radius: 14px;/);
+  assert.match(css, /\.retro-chat-form\.chat-composer>\.composer-row>input \{[\s\S]*?border: 0;[\s\S]*?background: transparent;/);
+  assert.match(css, /\.chat-composer>\.composer-row>\.composer-file-button,[\s\S]*?\.voice-record-button \{[\s\S]*?border-color: transparent;[\s\S]*?background: transparent;/);
+  assert.match(css, /\.community-shell\[data-theme="dark"\] \.chat-composer>\.composer-row \{[\s\S]*?background: #181a17;/);
 });
