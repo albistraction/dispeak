@@ -3,7 +3,7 @@
 import { FormEvent, Fragment, Suspense, forwardRef, lazy, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faImage, faMagnifyingGlass, faMicrophone, faPaperclip, faPause, faPen, faPhone, faPlay, faReply, faStar, faStop, faUsers, faVideo, faVolumeHigh, faVolumeXmark, faWindowMaximize, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faImage, faMagnifyingGlass, faMicrophone, faPaperclip, faPause, faPen, faPhone, faPhoneSlash, faPlay, faReply, faStar, faStop, faUsers, faVideo, faVolumeHigh, faVolumeXmark, faWindowMaximize, faXmark } from "@fortawesome/free-solid-svg-icons";
 import type { EmojiClickData } from "emoji-picker-react";
 import { API_URL, api } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
@@ -265,6 +265,12 @@ type RoomClientProps = {
   onLocalVoiceActivity(level: number, muted: boolean): void;
   onMediaStateChange?(state: { screen: boolean; camera: boolean; movie: boolean }): void;
   onVoiceChannelUnavailable(): void;
+  /** Barra compacta de status de voz só ≤760px, grudada acima do composer —
+   * ver .mobile-voice-status no CSS. activeVoiceChannelId (acima) já controla
+   * quando ela aparece; estas props só cobrem o rótulo e o botão de encerrar. */
+  mobileVoiceLabel?: string;
+  mobileVoiceHangupTitle?: string;
+  onMobileVoiceHangup?(): void;
 };
 
 const publicStunServers: RTCIceServer[] = [
@@ -306,7 +312,7 @@ function safeTurnServers(value: unknown): RTCIceServer[] {
 }
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable },
+  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -3637,6 +3643,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             <header><button type="button" className={reactionTab === "emoji" ? "active" : ""} onClick={() => setReactionTab("emoji")}>Emoji</button><button type="button" className={reactionTab === "sticker" ? "active" : ""} onClick={() => setReactionTab("sticker")}>Figurinhas</button><button type="button" className="reaction-picker-close" onClick={closeReactionPicker} aria-label="Fechar"><FontAwesomeIcon icon={faXmark} /></button></header>
             {reactionTab === "emoji" ? <div className="complete-emoji-picker compact"><Suspense fallback={<div className="emoji-picker-loading">Carregando emojis…</div>}><CompleteEmojiPicker onSelect={(emoji) => void toggleMessageReaction(reactionPicker.messageId, "emoji", emoji.emoji, true)} /></Suspense></div> : <div className="reaction-sticker-grid">{stickers.map((sticker) => <button type="button" key={sticker.id} onClick={() => void toggleMessageReaction(reactionPicker.messageId, "sticker", sticker.url, true)} title={sticker.name}><img src={displayedMediaUrl(sticker.url)} alt={sticker.name} /></button>)}{stickers.length === 0 && <p>Crie uma figurinha no botão de mídia para reagir com ela.</p>}</div>}
           </aside>}
+          {activeVoiceChannelId && <div className="voice-status-bar mobile-voice-status">
+            <span className="voice-status-icon"><FontAwesomeIcon icon={faPhone} fixedWidth /></span>
+            <span className="voice-status-copy"><b>Voz conectada</b><small>{mobileVoiceLabel}</small></span>
+            <button type="button" className="voice-status-hangup" aria-label={mobileVoiceHangupTitle ?? "Desconectar"} title={mobileVoiceHangupTitle ?? "Desconectar"} onClick={onMobileVoiceHangup}><FontAwesomeIcon icon={faPhoneSlash} fixedWidth /></button>
+          </div>}
           <form className="retro-chat-form chat-composer" onSubmit={sendMessage}>
             {chatToolsOpen && <div className="chat-tools media-picker" role="dialog" aria-label="Adicionar mídia à mensagem">
               <nav className="media-picker-tabs" aria-label="Tipo de mídia">

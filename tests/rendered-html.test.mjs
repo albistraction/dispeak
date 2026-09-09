@@ -39,6 +39,8 @@ test("recuperação de senha usa token opaco, resposta não enumerável e encerr
   assert.match(database, /used_at IS NULL AND expires_at>now\(\)/);
   assert.match(database, /DELETE FROM sessions WHERE user_id=@user/);
   assert.match(program, /MapPost\("\/api\/auth\/forgot-password"/);
+  assert.match(program, /IsPasswordResetConfigured/);
+  assert.match(program, /Status503ServiceUnavailable/);
   assert.match(program, /MapPost\("\/api\/auth\/reset-password"/);
   assert.match(program, /Se existir uma conta aprovada com esse e-mail/);
   assert.doesNotMatch(program, /forgot-password[\s\S]{0,1800}emailSent/);
@@ -1294,4 +1296,47 @@ test("tela de Amigos em largura cheia (abas, busca, ativo agora) e gate com hold
   assert.match(room, /clickCut\.frequency\.value = MIC_CLICK_CUT_HZ/);
   assert.match(room, /chainEnd\.connect\(proximityCut\)\.connect\(clickCut\)\.connect\(presenceBoost\)\.connect\(compressor\);/);
   assert.match(workspace, /~70&nbsp;ms de fala sustentada/);
+});
+
+test("mobile ≤760px: hambúrguer vira drawer a sidebar de canais e uma barra compacta de voz gruda acima do composer", async () => {
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+
+  // 1. hambúrguer acessível no cabeçalho — só aparece a ≤760px; a navegação
+  // Servidores/Amigos preserva sua faixa larga própria logo abaixo.
+  assert.match(workspace, /const \[channelDrawerOpen, setChannelDrawerOpen\] = useState\(false\)/);
+  assert.match(workspace, /className="channel-drawer-toggle" aria-expanded=\{channelDrawerOpen\} aria-controls="channel-list-drawer" aria-label=\{channelDrawerOpen \? "Fechar lista de salas" : "Abrir lista de salas"\}/);
+  assert.match(workspace, /<FontAwesomeIcon icon=\{channelDrawerOpen \? faXmark : faBars\} fixedWidth \/>/);
+  assert.match(css, /\.channel-drawer-toggle \{ display: none; \}/);
+  assert.match(css, /\.community-account \.channel-drawer-toggle \{[\s\S]*?order: -1;[\s\S]*?width: 38px;/);
+  assert.match(css, /\.community-account \{[\s\S]*?height: 98px;[\s\S]*?flex-wrap: wrap;/);
+  assert.match(css, /\.workspace-tabs \{[\s\S]*?order: 3;[\s\S]*?width: calc\(100% \+ 20px\);[\s\S]*?height: 42px;/);
+
+  // 2. drawer fechado por padrão — sidebar some, chat ganha a única linha do grid (não mais 38%/62%)
+  assert.match(css, /\.community-layout \{ min-height: 0; flex: 1; display: grid; grid-template-columns: 1fr; grid-template-rows: minmax\(0,1fr\); \}/);
+  assert.match(css, /\.channel-list \{[\s\S]*?visibility: hidden;[\s\S]*?transform: translateX\(-104%\);/);
+  assert.match(css, /\.channel-list\.drawer-open \{[\s\S]*?visibility: visible;[\s\S]*?transform: translateX\(0\);/);
+  assert.match(workspace, /<aside className=\{`channel-list\$\{channelDrawerOpen \? " drawer-open" : ""\}`\} id="channel-list-drawer">/);
+  assert.match(workspace, /className="mobile-workspace-scrim" aria-label="Fechar painel lateral"/);
+
+  // 3. fecha ao selecionar sala de texto/voz ou conversa, ao clicar fora (mesmo efeito
+  // já usado pelos outros popovers) e ao tocar o hambúrguer de novo
+  assert.match(workspace, /function selectText\(target: Channel\) \{[\s\S]*?setChannelDrawerOpen\(false\);/);
+  assert.match(workspace, /function selectVoiceChat\(target: Channel\) \{[\s\S]*?setChannelDrawerOpen\(false\);/);
+  assert.match(workspace, /if \(await registerVoice\(target\.id\)\) \{[\s\S]*?setChannelDrawerOpen\(false\);/);
+  assert.match(workspace, /if \(channelDrawerOpen && !target\.closest\("\.channel-list, \.channel-drawer-toggle"\)\) setChannelDrawerOpen\(false\);/);
+
+  // 4. barra compacta de status de voz — vive dentro do RoomClient, logo acima do composer,
+  // só aparece quando activeVoiceChannelId (já escopado por instância) está setado
+  assert.match(room, /mobileVoiceLabel\?: string;/);
+  assert.match(room, /onMobileVoiceHangup\?\(\): void;/);
+  assert.match(room, /\{activeVoiceChannelId && <div className="voice-status-bar mobile-voice-status">[\s\S]*?<\/div>}\s*<form className="retro-chat-form chat-composer"/);
+  assert.match(css, /\.mobile-voice-status \{ display: none; \}/);
+  assert.match(css, /\.mobile-voice-status \{[\s\S]*?min-height: 48px;[\s\S]*?display: flex;[\s\S]*?background: #ded8cd;/);
+
+  // 5. cada instância de RoomClient recebe o rótulo já resolvido (servidor/sala ou nome
+  // da pessoa) e a função de desconectar certa — sem prop drilling de estado extra
+  assert.match(workspace, /mobileVoiceLabel=\{activeVoiceLabel\} mobileVoiceHangupTitle="Encerrar ligação" onMobileVoiceHangup=\{\(\) => void endPrivateCall\(\)\}/);
+  assert.match(workspace, /mobileVoiceLabel=\{`\$\{activeVoiceServerName\} \/ \$\{activeVoiceLabel\}`\} mobileVoiceHangupTitle="Desconectar" onMobileVoiceHangup=\{\(\) => void leaveVoice\(\)\}/);
 });

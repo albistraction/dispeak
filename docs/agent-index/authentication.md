@@ -51,6 +51,10 @@ cookie `circulo_session`.
 `AppDatabase` (users/sessions/approval_tokens/password_reset_tokens), `PasswordHasher`,
 `EmailSender` (opcional, degrada graciosamente).
 
+Falhas devolvidas pelo Resend são registradas no backend com status HTTP,
+código e mensagem sanitizada/limitada do provedor, sem registrar chave, token
+de recuperação ou corpo do e-mail.
+
 ## Dependências externas
 
 Resend (`[ENV:RESEND_API_KEY]`, `[ENV:EMAIL_FROM]`) — se ausente, o e-mail
@@ -85,6 +89,9 @@ HTTP.
 - `POST /api/auth/forgot-password` devolve a mesma resposta para endereço
   existente ou desconhecido, aceita no máximo 6 pedidos/hora/IP e impede novo
   token para a mesma conta por 2 minutos. Só contas aprovadas recebem e-mail.
+- Quando `RESEND_API_KEY`, `EMAIL_FROM` ou `FRONTEND_URL` estão ausentes, a
+  recuperação responde `503` antes de criar o token. Em desenvolvimento a
+  mensagem indica as variáveis ausentes; em produção permanece genérica.
 - O token de redefinição tem 256 bits, fica persistido somente como SHA-256,
   expira em 30 minutos e é de uso único. Uma troca bem-sucedida invalida todos
   os outros tokens e apaga todas as sessões do usuário.

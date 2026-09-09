@@ -75,6 +75,15 @@ atalhos de webcam/tela/sessão) só é renderizada enquanto há uma sala de voz
 ativa; fora da chamada, a identidade e os controles prévios de entrada ocupam a
 mesma faixa inferior do compositor de mensagens.
 
+**Workspace móvel (≤760px)**: `channelDrawerOpen` faz a `channel-list` virar um
+drawer à esquerda, aberto pelo botão `.channel-drawer-toggle` da barra superior.
+O chat permanece como único painel de conteúdo e recebe uma
+`.mobile-voice-status` compacta acima do compositor durante chamadas. O painel
+de membros vira drawer à direita; ambos compartilham
+`.mobile-workspace-scrim` e fecham por toque externo/Escape. Selecionar servidor,
+sala ou DM também fecha o drawer de canais. Em desktop os mesmos elementos
+continuam nas colunas normais e o toggle móvel fica oculto.
+
 **Polling desta camada**: servidores/amigos/DMs no `load()` inicial + poll
 de social e da lista aberta de membros a cada 4000ms, chamada privada ativa a cada 1000ms, notificações
 a cada 3000ms, presença de voz REST a cada 3000ms, heartbeat de presença de
