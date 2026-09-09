@@ -649,6 +649,20 @@ lugar nenhum; esta é a lista canônica a partir de agora):
     1440×900. O teste estrutural cobre o cabeçalho compacto, ambos os drawers,
     fechamento por seleção/scrim e a barra móvel de voz.
 
+- **Etapa 12 — escala tátil e player realmente móvel.** O breakpoint canônico
+  de 760px deixou de apenas reorganizar painéis e passou a controlar a densidade
+  de uso: ações recorrentes têm alvos de 40–48px, mensagens usam corpo de 15px,
+  campos do compositor permanecem em 16px e canais, participantes, amigos e
+  status de voz receberam altura e tipografia legíveis em telefone físico. O
+  player não comprime mais a barra horizontal do desktop: transporte/timeline e
+  volume/PiP/tela cheia ocupam duas linhas, com sliders flexíveis, controles de
+  42px e voto de pausa em linha própria quando presente. O painel de episódios
+  ocupa a largura completa no celular, a marca d'água sai da região dos
+  controles e toasts de mídia ficam acima da barra. O modal do catálogo segue a
+  mesma escala (abas, busca, metadados, temporadas e episódios), sem alterar o
+  desktop. Verificado no app real em 390×844, incluindo chat, drawer, catálogo e
+  player sincronizado.
+
 **Modernização 2026 concluída.** As etapas listadas acima estão concluídas
 no código (`app/globals.css`, componentes React e CSP). **A inspeção visual
 do workspace móvel foi feita em Chrome, claro e escuro; a revisão integral de

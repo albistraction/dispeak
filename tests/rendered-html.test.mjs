@@ -1360,9 +1360,9 @@ test("mobile ≤760px: hambúrguer vira drawer a sidebar de canais e uma barra c
   assert.match(workspace, /className="channel-drawer-toggle" aria-expanded=\{channelDrawerOpen\} aria-controls="channel-list-drawer" aria-label=\{channelDrawerOpen \? "Fechar lista de salas" : "Abrir lista de salas"\}/);
   assert.match(workspace, /<FontAwesomeIcon icon=\{channelDrawerOpen \? faXmark : faBars\} fixedWidth \/>/);
   assert.match(css, /\.channel-drawer-toggle \{ display: none; \}/);
-  assert.match(css, /\.community-account \.channel-drawer-toggle \{[\s\S]*?order: -1;[\s\S]*?width: 38px;/);
-  assert.match(css, /\.community-account \{[\s\S]*?height: 98px;[\s\S]*?flex-wrap: wrap;/);
-  assert.match(css, /\.workspace-tabs \{[\s\S]*?order: 3;[\s\S]*?width: calc\(100% \+ 20px\);[\s\S]*?height: 42px;/);
+  assert.match(css, /\.community-account \.channel-drawer-toggle \{[\s\S]*?order: -1;[\s\S]*?width: 42px;/);
+  assert.match(css, /\.community-account \{[\s\S]*?height: 104px;[\s\S]*?flex-wrap: wrap;/);
+  assert.match(css, /\.workspace-tabs \{[\s\S]*?order: 3;[\s\S]*?width: calc\(100% \+ 20px\);[\s\S]*?height: 46px;/);
 
   // 2. drawer fechado por padrão — sidebar some, chat ganha a única linha do grid (não mais 38%/62%)
   assert.match(css, /\.community-layout \{ min-height: 0; flex: 1; display: grid; grid-template-columns: 1fr; grid-template-rows: minmax\(0,1fr\); \}/);
@@ -1384,9 +1384,16 @@ test("mobile ≤760px: hambúrguer vira drawer a sidebar de canais e uma barra c
   assert.match(room, /onMobileVoiceHangup\?\(\): void;/);
   assert.match(room, /\{activeVoiceChannelId && <div className="voice-status-bar mobile-voice-status">[\s\S]*?<\/div>}\s*<form className="retro-chat-form chat-composer"/);
   assert.match(css, /\.mobile-voice-status \{ display: none; \}/);
-  assert.match(css, /\.mobile-voice-status \{[\s\S]*?min-height: 48px;[\s\S]*?display: flex;[\s\S]*?background: #ded8cd;/);
+  assert.match(css, /\.mobile-voice-status \{[\s\S]*?min-height: 54px;[\s\S]*?display: flex;[\s\S]*?background: #ded8cd;/);
 
-  // 5. cada instância de RoomClient recebe o rótulo já resolvido (servidor/sala ou nome
+  // 5. escala tátil/legível e barra do player reorganizada, sem comprimir o desktop.
+  assert.match(css, /\.chat-composer \{ --composer-height: 50px; \}/);
+  assert.match(css, /\.chat-log article p \{ font-size: 15px;/);
+  assert.match(css, /\.player-controlbar \{[\s\S]*?flex-direction: column;[\s\S]*?border-radius: 16px;/);
+  assert.match(css, /\.player-controlbar button \{ width: 42px; min-width: 42px; height: 42px;/);
+  assert.match(css, /\.player-episodes-panel \{ width: 100%; min-width: 0; \}/);
+
+  // 6. cada instância de RoomClient recebe o rótulo já resolvido (servidor/sala ou nome
   // da pessoa) e a função de desconectar certa — sem prop drilling de estado extra
   assert.match(workspace, /mobileVoiceLabel=\{activeVoiceLabel\} mobileVoiceHangupTitle="Encerrar ligação" onMobileVoiceHangup=\{\(\) => void endPrivateCall\(\)\}/);
   assert.match(workspace, /mobileVoiceLabel=\{`\$\{activeVoiceServerName\} \/ \$\{activeVoiceLabel\}`\} mobileVoiceHangupTitle="Desconectar" onMobileVoiceHangup=\{\(\) => void leaveVoice\(\)\}/);
