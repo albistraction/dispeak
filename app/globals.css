@@ -3879,8 +3879,8 @@ button:active:not(:disabled) { transform: translateY(1px); }
   html, body { width: 100%; max-width: 100%; overflow: hidden; }
 
   .community-account {
-    height: 104px;
-    min-height: 104px;
+    height: 116px;
+    min-height: 116px;
     padding: 0 10px;
     flex-wrap: wrap;
     align-content: start;
@@ -3888,9 +3888,9 @@ button:active:not(:disabled) { transform: translateY(1px); }
   }
   .community-account .channel-drawer-toggle {
     order: -1;
-    width: 42px;
-    min-width: 42px;
-    min-height: 42px;
+    width: 46px;
+    min-width: 46px;
+    min-height: 46px;
     padding: 0;
     display: grid;
     place-items: center;
@@ -3902,14 +3902,15 @@ button:active:not(:disabled) { transform: translateY(1px); }
   .community-account .channel-drawer-toggle:hover,
   .community-account .channel-drawer-toggle[aria-expanded="true"] { border-color: transparent; background: #2a2d27; color: #f5f1e8; }
   .channel-drawer-toggle>span { display: none; }
+  .community-account .channel-drawer-toggle svg { width: 17px; height: 17px; }
   .account-logo-lockup { min-width: 0; margin-left: 4px; flex: none; gap: 7px; }
-  .account-logo-lockup img { width: 34px; height: 30px; object-fit: contain; }
-  .account-logo-lockup b { display: block; font-size: 15px; }
+  .account-logo-lockup img { width: 40px; height: 34px; object-fit: contain; }
+  .account-logo-lockup b { display: block; font-size: 17px; }
   .workspace-tabs {
     order: 3;
     width: calc(100% + 20px);
     min-width: 0;
-    height: 46px;
+    height: 54px;
     margin: 0 -10px;
     flex: 0 0 calc(100% + 20px);
     gap: 0;
@@ -3920,7 +3921,8 @@ button:active:not(:disabled) { transform: translateY(1px); }
     min-width: 0;
     padding: 0 6px;
     flex: 1 1 0;
-    font-size: 12px;
+    gap: 7px;
+    font-size: 14px;
     border-radius: 0 !important;
     background: transparent !important;
     box-shadow: none !important;
@@ -3928,6 +3930,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
   .workspace-tabs>button:hover,
   .workspace-tabs>button.active { background: transparent !important; }
   .workspace-tabs .server-inbox-trigger { min-width: 0; flex: 1 1 0; gap: 3px; }
+  .workspace-tabs>button svg { width: 15px; height: 15px; }
   .workspace-tabs>button.active:after { width: 68px; left: 50%; right: auto; transform: translateX(-50%); border-radius: var(--r-full) var(--r-full) 0 0; }
   .workspace-tabs .server-trigger-chevron { margin-left: 2px; }
   .account-actions {
@@ -3940,10 +3943,10 @@ button:active:not(:disabled) { transform: translateY(1px); }
   }
   .account-actions>span { display: none; }
   .community-account .account-actions>button {
-    width: 40px;
-    min-width: 40px;
-    height: 40px;
-    min-height: 40px;
+    width: 46px;
+    min-width: 46px;
+    height: 46px;
+    min-height: 46px;
     padding: 0;
     display: grid;
     place-items: center;
@@ -3951,12 +3954,13 @@ button:active:not(:disabled) { transform: translateY(1px); }
     background: transparent;
     box-shadow: none;
   }
+  .community-account .account-actions>button svg { width: 16px; height: 16px; }
   .community-account .account-actions>button:hover { border-color: transparent; background: #2a2d27; }
   .community-account .server-inbox-panel {
     width: auto;
     max-height: calc(100dvh - 68px);
     position: fixed;
-    inset: 110px 8px auto;
+    inset: 122px 8px auto;
   }
 
   .community-layout,
@@ -4176,7 +4180,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
   .friends-hub-request { gap: 8px; grid-template-columns: 40px minmax(0,1fr) 38px 38px; }
   .friend-more-menu { position: fixed; right: 8px; top: auto; bottom: 72px; }
 
-  .notification-panel { top: 110px; right: 8px; width: calc(100vw - 16px); max-height: calc(100dvh - 118px); }
+  .notification-panel { top: 122px; right: 8px; width: calc(100vw - 16px); max-height: calc(100dvh - 130px); }
   .own-profile-popover,
   .channel-list footer.voice-dock .own-profile-popover {
     width: auto;

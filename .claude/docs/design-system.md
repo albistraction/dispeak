@@ -651,7 +651,9 @@ lugar nenhum; esta é a lista canônica a partir de agora):
 
 - **Etapa 12 — escala tátil e player realmente móvel.** O breakpoint canônico
   de 760px deixou de apenas reorganizar painéis e passou a controlar a densidade
-  de uso: ações recorrentes têm alvos de 40–48px, mensagens usam corpo de 15px,
+  de uso: ações recorrentes têm alvos de 40–48px; o topo usa ações de 46px,
+  ícones de 16–17px e uma faixa Servidores/Amigos de 54px com texto de 14px.
+  Mensagens usam corpo de 15px,
   campos do compositor permanecem em 16px e canais, participantes, amigos e
   status de voz receberam altura e tipografia legíveis em telefone físico. O
   player não comprime mais a barra horizontal do desktop: transporte/timeline e

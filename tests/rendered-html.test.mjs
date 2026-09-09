@@ -1360,9 +1360,9 @@ test("mobile ≤760px: hambúrguer vira drawer a sidebar de canais e uma barra c
   assert.match(workspace, /className="channel-drawer-toggle" aria-expanded=\{channelDrawerOpen\} aria-controls="channel-list-drawer" aria-label=\{channelDrawerOpen \? "Fechar lista de salas" : "Abrir lista de salas"\}/);
   assert.match(workspace, /<FontAwesomeIcon icon=\{channelDrawerOpen \? faXmark : faBars\} fixedWidth \/>/);
   assert.match(css, /\.channel-drawer-toggle \{ display: none; \}/);
-  assert.match(css, /\.community-account \.channel-drawer-toggle \{[\s\S]*?order: -1;[\s\S]*?width: 42px;/);
-  assert.match(css, /\.community-account \{[\s\S]*?height: 104px;[\s\S]*?flex-wrap: wrap;/);
-  assert.match(css, /\.workspace-tabs \{[\s\S]*?order: 3;[\s\S]*?width: calc\(100% \+ 20px\);[\s\S]*?height: 46px;/);
+  assert.match(css, /\.community-account \.channel-drawer-toggle \{[\s\S]*?order: -1;[\s\S]*?width: 46px;/);
+  assert.match(css, /\.community-account \{[\s\S]*?height: 116px;[\s\S]*?flex-wrap: wrap;/);
+  assert.match(css, /\.workspace-tabs \{[\s\S]*?order: 3;[\s\S]*?width: calc\(100% \+ 20px\);[\s\S]*?height: 54px;/);
 
   // 2. drawer fechado por padrão — sidebar some, chat ganha a única linha do grid (não mais 38%/62%)
   assert.match(css, /\.community-layout \{ min-height: 0; flex: 1; display: grid; grid-template-columns: 1fr; grid-template-rows: minmax\(0,1fr\); \}/);
