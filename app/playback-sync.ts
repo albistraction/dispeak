@@ -18,6 +18,48 @@ export type SyncCorrection =
   | { action: "rate"; playbackRate: number }
   | { action: "none"; playbackRate: 1 };
 
+export type CatalogPlaybackLike = {
+  url: string;
+  seasonNumber?: number | null;
+  episodeNumber?: number | null;
+  durationMinutes?: number | null;
+};
+
+// A API privada pode expor a mesma entrada mais de uma vez quando há duas
+// fontes para o episódio. Para a fila, temporada+número identificam o capítulo;
+// a URL só é identidade quando esses metadados não existem (filmes e legados).
+export function catalogPlaybackKey(playback: CatalogPlaybackLike): string {
+  if (playback.seasonNumber != null && playback.episodeNumber != null)
+    return `episode:${playback.seasonNumber}:${playback.episodeNumber}`;
+  return `url:${playback.url}`;
+}
+
+export function sameCatalogPlayback(left: CatalogPlaybackLike | null | undefined, right: CatalogPlaybackLike | null | undefined): boolean {
+  return Boolean(left && right && catalogPlaybackKey(left) === catalogPlaybackKey(right));
+}
+
+export function normalizeCatalogPlaybacks<T extends CatalogPlaybackLike>(playbacks: readonly T[]): T[] {
+  const seen = new Set<string>();
+  return [...playbacks]
+    .sort((left, right) =>
+      (left.seasonNumber ?? 0) - (right.seasonNumber ?? 0)
+      || (left.episodeNumber ?? 0) - (right.episodeNumber ?? 0))
+    .filter((playback) => {
+      const key = catalogPlaybackKey(playback);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+}
+
+// O provedor histórico chama o campo de `durationMinutes`, mas parte do acervo
+// antigo guarda segundos (ex.: 1420 para ~24 min). Valores acima de seis horas
+// são, portanto, tratados como segundos; os demais continuam sendo minutos.
+export function catalogDurationSeconds(durationMinutes: number | null | undefined): number {
+  if (!Number.isFinite(durationMinutes) || !durationMinutes || durationMinutes <= 0) return 0;
+  return durationMinutes > 360 ? Math.round(durationMinutes) : Math.round(durationMinutes * 60);
+}
+
 // Um `sync_start` pode chegar novamente quando o datachannel é recriado. Se a
 // sessão e a mídia são as mesmas, recarregar o elemento <video> o devolveria a
 // 00:00 antes do próximo heartbeat.

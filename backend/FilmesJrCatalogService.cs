@@ -275,6 +275,7 @@ public sealed class FilmesJrCatalogService(HttpClient client, IConfiguration con
             || string.Equals(type, "series", StringComparison.OrdinalIgnoreCase)
             || string.Equals(type, "tv", StringComparison.OrdinalIgnoreCase);
         var isSeries = ReadBool(entity, "isSeries", "is_series") ?? inferredSeries;
+        var normalizedPlaybacks = NormalizePlaybacks(playbacks, isSeries);
         var backdrop = ReadNestedString(entity, "images", "backdropUrl", "backdrop_url")
             ?? ReadString(entity, "backdropUrl", "backdrop_url");
         var image = ReadNestedString(entity, "images", "logoBigUrl", "logoFullUrl", "logoUrl", "logoSmallUrl", "posterUrl", "poster_url", "coverUrl", "cover_url")
@@ -291,8 +292,37 @@ public sealed class FilmesJrCatalogService(HttpClient client, IConfiguration con
             ReadString(entity, "description", "overview", "synopsis"),
             ReadStringList(entity, "genres", "genreNames", "genre_names"),
             ReadStringList(entity, "streamingProviders", "streamingProviderNames", "streaming_provider_names", "providers"),
-            playbacks
+            normalizedPlaybacks
         );
+    }
+
+    private static IReadOnlyList<FilmesJrPlayback> NormalizePlaybacks(IEnumerable<FilmesJrPlayback> source, bool isSeries)
+    {
+        var unique = new Dictionary<string, FilmesJrPlayback>(StringComparer.OrdinalIgnoreCase);
+        foreach (var playback in source
+            .OrderBy(item => item.SeasonNumber ?? 0)
+            .ThenBy(item => item.EpisodeNumber ?? 0))
+        {
+            var key = isSeries && playback.SeasonNumber.HasValue && playback.EpisodeNumber.HasValue
+                ? $"episode:{playback.SeasonNumber}:{playback.EpisodeNumber}"
+                : $"url:{playback.Url}";
+            if (!unique.TryGetValue(key, out var existing))
+            {
+                unique[key] = playback;
+                continue;
+            }
+
+            var alternative = new[] { existing.BackupUrl, playback.Url, playback.BackupUrl }
+                .FirstOrDefault(url => !string.IsNullOrWhiteSpace(url) && !string.Equals(url, existing.Url, StringComparison.OrdinalIgnoreCase));
+            unique[key] = existing with
+            {
+                BackupUrl = alternative,
+                Name = existing.Name ?? playback.Name,
+                DurationMinutes = existing.DurationMinutes is > 0 ? existing.DurationMinutes : playback.DurationMinutes,
+                ImageUrl = existing.ImageUrl ?? playback.ImageUrl
+            };
+        }
+        return unique.Values.ToArray();
     }
 
     private static void AddPlayback(List<FilmesJrPlayback> target, JsonElement source, string label, string? name, int? season, int? episode, Uri? baseUri)

@@ -119,9 +119,9 @@
     },
     {
       "id": "FILMESJR",
-      "description": "Integração server-to-server com a API paga FilmesJr: login Bearer, navegação e detalhe ao vivo com fallback persistido por UUID, imagens normalizadas com proxy autenticado e seleção de filme/episódio para o player direto.",
+      "description": "Integração server-to-server com a API paga FilmesJr: login Bearer, navegação e detalhe ao vivo com fallback persistido por UUID, imagens normalizadas, episódios deduplicados com fontes alternativas e seleção para o player direto.",
       "files": ["backend/FilmesJrCatalogService.cs", "backend/Program.cs", "app/room-client.tsx"],
-      "symbols": ["FilmesJrCatalogService", "FilmesJrTitle", "FilmesJrPlayback", "selectFilmesJrTitle", "startFilmesJrPlayback", "playNextFilmesJrEpisode"],
+      "symbols": ["FilmesJrCatalogService", "FilmesJrTitle", "FilmesJrPlayback", "NormalizePlaybacks", "selectFilmesJrTitle", "startFilmesJrPlayback", "playNextFilmesJrEpisode"],
       "endpoints": ["GET:/api/filmesjr/featured", "GET:/api/filmesjr/search", "GET:/api/filmesjr/titles/{id}"],
       "events": ["sync_start", "sync_state", "sync_ready", "sync_stop"],
       "dependencies": ["AUTH", "PLAYBACK_SYNC"],
@@ -129,9 +129,9 @@
     },
     {
       "id": "PLAYBACK_SYNC",
-      "description": "Sessão de player sincronizado (URL direta, catálogo FilmesJr com lista lateral de episódios e avanço automático, ou Watch Together do YouTube) sem tráfego de vídeo pela malha, só estado pelo datachannel.",
+      "description": "Sessão de player sincronizado (URL direta, catálogo FilmesJr com fila deduplicada, duração tardia/fallback, lista lateral e avanço automático, ou Watch Together do YouTube) sem tráfego de vídeo pela malha, só estado pelo datachannel.",
       "files": ["app/playback-sync.ts", "app/room-client.tsx", "backend/FilmesJrCatalogService.cs"],
-      "symbols": ["expectedPosition", "correctionFor", "shouldReloadSyncMedia", "extractYouTubeVideoId", "startSyncHeartbeat", "correctYoutubeDrift", "startFilmesJrPlayback", "playNextFilmesJrEpisode"],
+      "symbols": ["expectedPosition", "correctionFor", "shouldReloadSyncMedia", "extractYouTubeVideoId", "normalizeCatalogPlaybacks", "catalogDurationSeconds", "startSyncHeartbeat", "correctYoutubeDrift", "startFilmesJrPlayback", "playNextFilmesJrEpisode"],
       "endpoints": ["GET:/api/filmesjr/featured", "GET:/api/filmesjr/search", "GET:/api/filmesjr/titles/{id}"],
       "events": ["sync_start", "sync_state", "sync_ready", "sync_stop"],
       "dependencies": ["VOICE"],

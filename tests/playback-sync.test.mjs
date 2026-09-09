@@ -4,13 +4,43 @@ import {
   SYNC_HARD_DRIFT_SECONDS,
   SYNC_MAX_RATE_ADJUST,
   SYNC_SOFT_DRIFT_SECONDS,
+  catalogDurationSeconds,
   correctionFor,
   expectedPosition,
   extractYouTubeVideoId,
   formatPosition,
   normalizeMediaUrl,
+  normalizeCatalogPlaybacks,
+  sameCatalogPlayback,
   shouldReloadSyncMedia,
 } from "../app/playback-sync.ts";
+
+test("fila do catálogo mantém só um item por temporada e episódio", () => {
+  const normalized = normalizeCatalogPlaybacks([
+    { seasonNumber: 2, episodeNumber: 1, url: "https://cdn.example/t2e1.mp4" },
+    { seasonNumber: 1, episodeNumber: 2, url: "https://cdn.example/t1e2.mp4" },
+    { seasonNumber: 1, episodeNumber: 1, url: "https://cdn.example/t1e1-a.mp4" },
+    { seasonNumber: 1, episodeNumber: 1, url: "https://cdn.example/t1e1-b.mp4" },
+  ]);
+
+  assert.deepEqual(normalized.map((item) => [item.seasonNumber, item.episodeNumber]), [[1, 1], [1, 2], [2, 1]]);
+  assert.equal(sameCatalogPlayback(normalized[0], { seasonNumber: 1, episodeNumber: 1, url: "https://outra.example/fonte.mp4" }), true);
+});
+
+test("filmes sem número só são unificados quando a URL é igual", () => {
+  const normalized = normalizeCatalogPlaybacks([
+    { url: "https://cdn.example/a.mp4" },
+    { url: "https://cdn.example/a.mp4" },
+    { url: "https://cdn.example/b.mp4" },
+  ]);
+  assert.equal(normalized.length, 2);
+});
+
+test("duração do catálogo aceita minutos atuais e segundos do acervo legado", () => {
+  assert.equal(catalogDurationSeconds(24), 1440);
+  assert.equal(catalogDurationSeconds(1420), 1420);
+  for (const unknown of [0, null, undefined, NaN, Infinity, -1]) assert.equal(catalogDurationSeconds(unknown), 0);
+});
 
 test("não recarrega a mesma sessão quando um novo canal de controle abre", () => {
   assert.equal(shouldReloadSyncMedia("sessao-1", "https://cdn.example/filme.mp4", "sessao-1", "https://cdn.example/filme.mp4"), false);
