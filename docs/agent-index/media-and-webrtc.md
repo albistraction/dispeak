@@ -235,6 +235,12 @@ biblioteca. O player mantém título/contexto sobre o vídeo, controles locais
 para espectadores e, para o condutor, timeline sincronizada e avanço manual ou
 automático ao próximo episódio.
 
+Destaques e busca consultam primeiro as rotas `browse/*` da biblioteca, que
+são as mesmas usadas pela interface original e incluem as imagens completas e
+o tipo real do título. As rotas `catalog/*`, cujo acervo persistido pode conter
+metadados parciais, são somente fallback quando a navegação ao vivo falha ou
+volta vazia.
+
 Ao escolher uma reprodução, `startFilmesJrPlayback` chama
 `startSyncSession(url, titulo)`. Depois disso o protocolo é exatamente o da
 URL direta: `[EVENT:sync_start]` leva a URL, título, posição e pausa aos

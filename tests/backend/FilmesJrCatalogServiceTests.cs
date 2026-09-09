@@ -43,7 +43,7 @@ public class FilmesJrCatalogServiceTests
         Assert.Equal("Biblioteca", Assert.Single(title.StreamingProviders));
         Assert.Equal("https://video.example/filme.mp4", Assert.Single(title.Playbacks).Url);
         Assert.Equal("Bearer bearer-secreto", handler.Requests[1].Authorization);
-        Assert.Contains("catalog/titles/search/meu", handler.Requests[1].Uri);
+        Assert.Contains("browse/search/meu", handler.Requests[1].Uri);
         Assert.Contains("filme", handler.Requests[1].Uri);
         Assert.Contains("conta@example.com", handler.Requests[0].Body);
     }
@@ -81,7 +81,7 @@ public class FilmesJrCatalogServiceTests
         var result = await service.BrowseAsync(CancellationToken.None);
 
         Assert.Equal("Em destaque", Assert.Single(result!.Results).Name);
-        Assert.Contains("catalog/titles?page=1&pageSize=18", handler.Requests[1].Uri);
+        Assert.Contains("browse/groups/Filmes/items?page=1&pageSize=18", handler.Requests[1].Uri);
     }
 
     [Fact]
