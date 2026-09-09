@@ -137,6 +137,43 @@ mecanismos contêm isso, todos no cliente e sem servidor de mídia:
 transmissão é absorvido no ciclo seguinte, porque o orçamento é recalculado a
 partir do tamanho de `screenMeshSendersRef`.
 
+## Recuperação de conexão da malha (`room-client.tsx`)
+
+Cada par da malha reage a `oniceconnectionstatechange`
+(`handleIceConnectionState`): em `failed`/`disconnected`, agenda
+`restartIcePeer` com um pequeno atraso e um "quem restart primeiro"
+determinístico (`localSessionIdRef` vs. `targetSessionId` via `localeCompare`),
+para os dois lados não colidirem reiniciando ao mesmo tempo.
+
+`baseRtcConfig` sempre começa com `iceTransportPolicy: "all"` — permite
+candidatos diretos (host/srflx) e relay ao mesmo tempo. Numa rede que nunca
+consegue estabelecer direto (NAT simétrico, firewall corporativo), reiniciar o
+ICE nesse modo repete os mesmos candidatos que já falharam, e a chamada nunca
+estabiliza. Depois de `ICE_RELAY_FALLBACK_ATTEMPTS` (2) tentativas de restart
+sem sucesso **para aquele par específico**, `restartIcePeer` chama
+`peer.setConfiguration({ ..., iceTransportPolicy: "relay" })` antes do
+próximo restart — força esse par a usar só o TURN da Cloudflare já
+provisionado, em vez de continuar tentando candidatos que não atravessam essa
+rede. O contador (`iceRestartAttemptsRef`) zera assim que o par volta a
+`connected`/`completed`, e a config forçada é por `RTCPeerConnection`, não
+global (`rtcConfigRef`) — um par novo (nova sessão de chamada, novo
+participante) sempre começa em `"all"` de novo. A renovação periódica de
+credenciais TURN (`installIceConfiguration`, chamada por
+`refreshTurnConfiguration`) preserva o `"relay"` forçado de um par que ainda
+não estabilizou, para não desfazer o fallback no meio da recuperação.
+
+O canal de controle (`RTCDataChannel` `"concord-control"`, usado por chat de
+controle, votação e sincronia de reprodução) roda sobre o mesmo DTLS/SCTP do
+ICE: quando o ICE cai por completo, o navegador fecha esse canal junto, e ele
+não reabre sozinho só porque o ICE reconectou depois. `restartIcePeer` verifica
+isso e recria o canal (`peer.createDataChannel` + `bindControlChannel`) sempre
+que o canal existente estiver ausente, `"closed"` ou `"closing"` antes de
+recriar a oferta — sem isso, chat/voto/sessão sincronizada ficavam mudos
+silenciosamente mesmo depois do áudio voltar, e o próximo `sync_start` a
+chegar (só quando alguém reabria a chamada do zero) carregava uma posição bem
+mais adiantada que a do último estado conhecido, aparecendo como o vídeo
+"pulando" segundos.
+
 ## Timbre e bitrate da voz (`room-client.tsx` + `voice-settings.ts`)
 
 `createVoiceSuppressor` monta uma cadeia Web Audio (`highPass` → RNNoise, se o
@@ -255,7 +292,10 @@ modelagem de ameaça e riscos conhecidos: [`docs/agent-index/desktop.md`](../../
 ## Limites conhecidos (assumidos pelo projeto)
 
 - Mesh: upload cresce linearmente com participantes. Bom só para grupos pequenos.
-- Só STUN público (Google), **sem TURN** → NAT simétrico/CGNAT quebra o P2P.
+- STUN público (Cloudflare + Google) **e TURN da Cloudflare** (`CloudflareTurnService`
+  no backend, `/api/calls/{roomId}/ice-servers`) — NAT simétrico/CGNAT tem fallback
+  via relay, não quebra o P2P por completo. Ver "Recuperação de conexão da malha"
+  acima.
 - DRM de serviços de streaming pode gerar tela preta ou remover áudio. **O projeto
   não contorna DRM e não deve passar a contornar.**
 - P2P revela IP entre participantes.

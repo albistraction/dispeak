@@ -284,6 +284,14 @@ const baseRtcConfig: RTCConfiguration = {
   iceTransportPolicy: "all",
 };
 
+// Depois dessas tentativas de ICE restart falhas seguidas para um par, os
+// candidatos diretos (host/srflx) já provaram que não atravessam essa rede
+// (NAT simétrico, firewall corporativo etc.) — insistir neles só reinicia o
+// ciclo de falha sem nunca estabilizar. A partir daqui o par é forçado a usar
+// só o relay TURN já provisionado (iceTransportPolicy: "relay"), que é o
+// fallback real, não um jeito de esconder o sintoma.
+const ICE_RELAY_FALLBACK_ATTEMPTS = 2;
+
 type TurnConfiguration = {
   turnConfigured?: boolean;
   iceServers?: RTCIceServer[];
@@ -362,6 +370,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const mediaAnnouncementsRef = useRef(new Map<string, { kind: "screen" | "camera"; displayName: string }>());
   const pendingIceRef = useRef(new Map<string, RTCIceCandidateInit[]>());
   const iceRestartTimersRef = useRef(new Map<string, number>());
+  const iceRestartAttemptsRef = useRef(new Map<string, number>());
   const localSessionIdRef = useRef("");
   const screenSharingRef = useRef(false);
   const outputMutedRef = useRef(false);
@@ -816,7 +825,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       };
       rtcConfigRef.current = nextConfig;
       for (const [sessionId, peer] of voiceMeshPeersRef.current) {
-        peer.setConfiguration(nextConfig);
+        // Um par já forçado a "relay" (ver ICE_RELAY_FALLBACK_ATTEMPTS) não pode
+        // voltar a "all" só porque as credenciais TURN foram renovadas — isso
+        // desfaria o fallback bem na hora em que ele está tentando estabilizar.
+        const forcedRelay = peer.getConfiguration().iceTransportPolicy === "relay";
+        peer.setConfiguration(forcedRelay ? { ...nextConfig, iceTransportPolicy: "relay" } : nextConfig);
         if (peer.iceConnectionState === "failed" || peer.iceConnectionState === "disconnected") void restartIcePeer(sessionId);
       }
     };
@@ -1128,13 +1141,30 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (!peer || !localSessionId) return;
     if (peer.signalingState !== "stable" || signalSocketRef.current?.readyState !== WebSocket.OPEN) return;
 
+    const attempts = (iceRestartAttemptsRef.current.get(targetSessionId) ?? 0) + 1;
+    iceRestartAttemptsRef.current.set(targetSessionId, attempts);
+    const forcingRelay = attempts > ICE_RELAY_FALLBACK_ATTEMPTS && peer.getConfiguration().iceTransportPolicy !== "relay";
+    if (forcingRelay) peer.setConfiguration({ ...rtcConfigRef.current, iceTransportPolicy: "relay" });
+
+    // O canal de controle (chat/voto/sincronia) roda sobre o mesmo DTLS/SCTP do
+    // ICE: quando o ICE cai de vez ("failed"), o navegador fecha o datachannel
+    // junto, e ele não volta sozinho só porque o ICE reconectou. Sem recriar
+    // aqui, votação/chat/sessão sincronizada ficam mudos mesmo com o áudio de
+    // volta — foi essa lacuna que produzia sync_start atrasado (e o "pulo" de
+    // segundos) quando finalmente chegava um canal novo.
+    const controlChannel = voiceMeshChannelsRef.current.get(targetSessionId);
+    if (!controlChannel || controlChannel.readyState === "closed" || controlChannel.readyState === "closing") {
+      voiceMeshChannelsRef.current.delete(targetSessionId);
+      bindControlChannel(targetSessionId, peer.createDataChannel("concord-control", { ordered: true }));
+    }
+
     try {
       peer.restartIce();
       const offer = await peer.createOffer({ iceRestart: true });
       await peer.setLocalDescription(offer);
       sendSignal({ type: "offer", targetSessionId, description: peer.localDescription });
       setPeerStatus("connecting");
-      setNotice("A rota P2P mudou. Reconectando o áudio e a transmissão…");
+      setNotice(forcingRelay ? "A conexão direta falhou várias vezes; estabilizando pelo servidor de relay…" : "A rota P2P mudou. Reconectando o áudio e a transmissão…");
     } catch {
       setPeerStatus("failed");
     }
@@ -1145,6 +1175,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (previousTimer !== undefined) {
       window.clearTimeout(previousTimer);
       iceRestartTimersRef.current.delete(targetSessionId);
+    }
+
+    if (peer.iceConnectionState === "connected" || peer.iceConnectionState === "completed") {
+      // Conexão estável de novo: zera o contador. Uma falha futura isolada não
+      // deve herdar tentativas antigas e forçar relay cedo demais.
+      iceRestartAttemptsRef.current.delete(targetSessionId);
+      return;
     }
 
     if (peer.iceConnectionState === "failed" || peer.iceConnectionState === "disconnected") {
@@ -1385,6 +1422,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const restartTimer = iceRestartTimersRef.current.get(sessionId);
     if (restartTimer !== undefined) window.clearTimeout(restartTimer);
     iceRestartTimersRef.current.delete(sessionId);
+    iceRestartAttemptsRef.current.delete(sessionId);
     voiceMeshChannelsRef.current.get(sessionId)?.close();
     voiceMeshChannelsRef.current.delete(sessionId);
     voiceMeshPeersRef.current.get(sessionId)?.close();
@@ -1420,6 +1458,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     for (const sessionId of [...voiceMeshPeersRef.current.keys()]) removeVoicePeer(sessionId);
     iceRestartTimersRef.current.forEach((timer) => window.clearTimeout(timer));
     iceRestartTimersRef.current.clear();
+    iceRestartAttemptsRef.current.clear();
     voiceMeshPeersRef.current.clear();
     voiceMeshChannelsRef.current.clear();
     voicePeerInfoBySessionRef.current.clear();
