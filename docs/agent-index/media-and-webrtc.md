@@ -242,6 +242,12 @@ destaques resolvem o primeiro gênero do grupo Filmes e carregam só essa
 fileira. As rotas `catalog/*`, cujo acervo persistido pode conter metadados
 parciais, são fallback quando a navegação ao vivo falha, expira ou volta vazia.
 
+O detalhe sempre tenta primeiro `browse/titles/{externalId}`; se o identificador
+for UUID e esse cache ao vivo não tiver o item, tenta
+`catalog/titles/{id}`. Respostas de série no formato
+`{ isSeries: true, movie: null, series: {...} }` ignoram corretamente o campo
+`movie` nulo e normalizam o objeto `series` com temporadas e episódios.
+
 Ao escolher uma reprodução, `startFilmesJrPlayback` chama
 `startSyncSession(url, titulo)`. Depois disso o protocolo é exatamente o da
 URL direta: `[EVENT:sync_start]` leva a URL, título, posição e pausa aos

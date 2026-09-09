@@ -127,21 +127,30 @@ public sealed class FilmesJrCatalogService(HttpClient client, IConfiguration con
         if (!IsConfigured) return null;
         try
         {
-            var route = Guid.TryParse(id, out _)
-                ? $"catalog/titles/{Uri.EscapeDataString(id)}"
-                : $"browse/titles/{Uri.EscapeDataString(id)}";
+            var encodedId = Uri.EscapeDataString(id);
             using var response = await SendAuthorizedAsync(
-                () => new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri!, route)), ct);
-            if (response?.IsSuccessStatusCode != true) return null;
-            await using var body = await response.Content.ReadAsStreamAsync(ct);
-            using var json = await JsonDocument.ParseAsync(body, cancellationToken: ct);
-            return NormalizeTitle(Unwrap(json.RootElement), id, _baseUri);
+                () => new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri!, $"browse/titles/{encodedId}")), ct);
+            if (response?.IsSuccessStatusCode == true) return await ParseTitleAsync(response, id, ct);
+            if (!Guid.TryParse(id, out _)) return null;
+
+            using var persistedResponse = await SendAuthorizedAsync(
+                () => new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri!, $"catalog/titles/{encodedId}")), ct);
+            return persistedResponse?.IsSuccessStatusCode == true
+                ? await ParseTitleAsync(persistedResponse, id, ct)
+                : null;
         }
         catch (Exception exception) when (exception is HttpRequestException or JsonException or NotSupportedException)
         {
             logger.LogWarning(exception, "Falha ao carregar título da API FilmesJr");
             return null;
         }
+    }
+
+    private async Task<FilmesJrTitle?> ParseTitleAsync(HttpResponseMessage response, string fallbackId, CancellationToken ct)
+    {
+        await using var body = await response.Content.ReadAsStreamAsync(ct);
+        using var json = await JsonDocument.ParseAsync(body, cancellationToken: ct);
+        return NormalizeTitle(Unwrap(json.RootElement), fallbackId, _baseUri);
     }
 
     private async Task<HttpResponseMessage?> SendAuthorizedAsync(Func<HttpRequestMessage> requestFactory, CancellationToken ct)
@@ -230,8 +239,12 @@ public sealed class FilmesJrCatalogService(HttpClient client, IConfiguration con
     {
         var outer = Unwrap(candidate);
         var entity = outer;
-        if (!HasAny(outer, "name", "title") && TryGet(outer, "movie", out var movie)) entity = Unwrap(movie);
-        else if (!HasAny(outer, "name", "title") && TryGet(outer, "series", out var series)) entity = Unwrap(series);
+        if (!HasAny(outer, "name", "title")
+            && TryGet(outer, "movie", out var movie)
+            && movie.ValueKind == JsonValueKind.Object) entity = Unwrap(movie);
+        else if (!HasAny(outer, "name", "title")
+            && TryGet(outer, "series", out var series)
+            && series.ValueKind == JsonValueKind.Object) entity = Unwrap(series);
 
         var name = ReadString(entity, "name", "title") ?? ReadString(outer, "name", "title");
         var id = ReadString(entity, "id", "externalId", "external_id")
