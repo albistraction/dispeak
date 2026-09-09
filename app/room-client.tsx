@@ -3,7 +3,7 @@
 import { FormEvent, Fragment, Suspense, forwardRef, lazy, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faForwardStep, faImage, faMagnifyingGlass, faMicrophone, faPaperclip, faPause, faPen, faPhone, faPhoneSlash, faPlay, faReply, faStar, faStop, faUsers, faVideo, faVolumeHigh, faVolumeXmark, faWindowMaximize, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faChevronDown, faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faForwardStep, faImage, faListUl, faMagnifyingGlass, faMicrophone, faPaperclip, faPause, faPen, faPhone, faPhoneSlash, faPlay, faReply, faStar, faStop, faUsers, faVideo, faVolumeHigh, faVolumeXmark, faWindowMaximize, faXmark } from "@fortawesome/free-solid-svg-icons";
 import type { EmojiClickData } from "emoji-picker-react";
 import { API_URL, api } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
@@ -496,6 +496,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [filmesJrResults, setFilmesJrResults] = useState<FilmesJrTitle[]>([]);
   const [filmesJrSelected, setFilmesJrSelected] = useState<FilmesJrTitle | null>(null);
   const [filmesJrSelectedSeason, setFilmesJrSelectedSeason] = useState<number | null>(null);
+  const [filmesJrEpisodesOpen, setFilmesJrEpisodesOpen] = useState(false);
+  const [filmesJrEpisodesSeason, setFilmesJrEpisodesSeason] = useState<number | null>(null);
   const [filmesJrSearching, setFilmesJrSearching] = useState(false);
   const [filmesJrSearchError, setFilmesJrSearchError] = useState("");
   const [syncReady, setSyncReady] = useState<Record<string, string>>({});
@@ -532,6 +534,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     : messages;
   const filmesJrVisibleTitles = filmesJrQuery.trim().length >= 2 ? filmesJrResults : filmesJrFeatured;
   const filmesJrQueue = filmesJrQueueRef.current;
+  const filmesJrCurrentPlayback = filmesJrQueue?.playbacks[filmesJrQueue.currentIndex] ?? null;
+  const filmesJrPlayerSeasons = filmesJrQueue?.title.isSeries
+    ? [...new Set(filmesJrQueue.playbacks.map((item) => item.seasonNumber).filter((value): value is number => value !== null && value !== undefined))]
+      .sort((left, right) => left - right)
+      .map((seasonNumber) => ({ seasonNumber, playbacks: filmesJrQueue.playbacks.filter((item) => item.seasonNumber === seasonNumber) }))
+    : [];
+  const filmesJrPlayerActiveSeason = filmesJrEpisodesSeason ?? filmesJrCurrentPlayback?.seasonNumber ?? filmesJrPlayerSeasons[0]?.seasonNumber ?? null;
+  const hasFilmesJrEpisodeList = Boolean(filmesJrQueue?.title.isSeries && filmesJrPlayerSeasons.length);
   const hasNextFilmesJrEpisode = Boolean(filmesJrQueue && filmesJrQueue.currentIndex + 1 < filmesJrQueue.playbacks.length);
   const filmesJrSeasons = filmesJrSelected
     ? [...new Set(filmesJrSelected.playbacks.map((item) => item.seasonNumber).filter((value): value is number => value !== null && value !== undefined))].sort((left, right) => left - right)
@@ -1608,6 +1618,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (data.type === "sync_start") {
         const kind: SyncKind = data.kind === "youtube" ? "youtube" : "video";
         filmesJrQueueRef.current = null;
+        setFilmesJrEpisodesOpen(false);
         syncAutoplayRef.current = false;
         const reloadMedia = shouldReloadSyncMedia(syncSessionRef.current?.id, syncMediaRef.current?.url, data.id, data.mediaUrl);
         const nextSession: SyncSession = { id: data.id, conductor: false, mediaUrl: data.mediaUrl, mediaTitle: data.mediaTitle, kind };
@@ -2216,7 +2227,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   function startSyncSessionWithOptions(rawUrl: string, preferredTitle?: string, options?: { keepCatalogQueue?: boolean; autoplay?: boolean }) {
-    if (!options?.keepCatalogQueue) filmesJrQueueRef.current = null;
+    if (!options?.keepCatalogQueue) {
+      filmesJrQueueRef.current = null;
+      setFilmesJrEpisodesOpen(false);
+    }
     syncAutoplayRef.current = Boolean(options?.autoplay);
     const chosen = loadSyncMedia(rawUrl, preferredTitle);
     if (!chosen) { syncAutoplayRef.current = false; return; }
@@ -2265,8 +2279,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       || (left.episodeNumber ?? 0) - (right.episodeNumber ?? 0));
     const currentIndex = Math.max(0, ordered.findIndex((item) => item.url === playback.url && item.seasonNumber === playback.seasonNumber && item.episodeNumber === playback.episodeNumber));
     filmesJrQueueRef.current = { title, playbacks: ordered, currentIndex };
+    setFilmesJrEpisodesOpen(false);
+    setFilmesJrEpisodesSeason(playback.seasonNumber ?? null);
     const suffix = title.isSeries ? ` — ${playback.label}` : "";
     startSyncSessionWithOptions(url, `${title.name}${suffix}`, { keepCatalogQueue: true, autoplay: true });
+  }
+
+  function toggleFilmesJrEpisodes() {
+    const queue = filmesJrQueueRef.current;
+    if (!queue?.title.isSeries) return;
+    setFilmesJrEpisodesSeason(queue.playbacks[queue.currentIndex]?.seasonNumber ?? null);
+    setFilmesJrEpisodesOpen((open) => !open);
+    revealPlayerControls();
   }
 
   function playNextFilmesJrEpisode() {
@@ -2344,6 +2368,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const videoId = extractYouTubeVideoId(rawUrl);
     if (!videoId) { setNotice("Não reconheci esse link como um vídeo do YouTube."); return; }
     filmesJrQueueRef.current = null;
+    setFilmesJrEpisodesOpen(false);
     syncAutoplayRef.current = false;
     const previousPlayer = videoRef.current;
     if (previousPlayer) { previousPlayer.pause(); previousPlayer.removeAttribute("src"); previousPlayer.playbackRate = 1; previousPlayer.load(); }
@@ -2384,6 +2409,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (session && broadcast && session.conductor) broadcastWire({ type: "sync_stop", id: session.id });
     syncSessionRef.current = null;
     filmesJrQueueRef.current = null;
+    setFilmesJrEpisodesOpen(false);
+    setFilmesJrEpisodesSeason(null);
     syncAutoplayRef.current = false;
     setSyncSession(null);
     setSyncReady({});
@@ -3654,11 +3681,38 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               <strong>{viewingSyncSession && syncSession ? syncSession.mediaTitle : selectedRemoteBroadcast?.displayName ?? user.displayName}</strong>
             </div>}
             {viewingSyncSession && syncSession?.conductor && syncMedia && syncPlayerPaused && <button type="button" className="player-center-play" onClick={() => void toggleConductorPlayback()} aria-label="Reproduzir para todos" title="Reproduzir para todos"><FontAwesomeIcon icon={faPlay} /></button>}
+            {viewingSyncSession && syncSession?.conductor && filmesJrQueue && hasFilmesJrEpisodeList && filmesJrEpisodesOpen && <div className="player-episodes-overlay" onPointerDown={(event) => { if (event.target === event.currentTarget) setFilmesJrEpisodesOpen(false); }}>
+              <aside className="player-episodes-panel" id="filmesjr-player-episodes" aria-label={`Episódios de ${catalogTitleName(filmesJrQueue.title)}`}>
+                <header className="player-episodes-header">
+                  <span><small>Episódios</small><strong>{catalogTitleName(filmesJrQueue.title)}</strong>{filmesJrCurrentPlayback && <em>{catalogEpisodeCode(filmesJrCurrentPlayback)}</em>}</span>
+                  <button type="button" onClick={() => setFilmesJrEpisodesOpen(false)} aria-label="Fechar episódios" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button>
+                </header>
+                <div className="player-episodes-list">
+                  {filmesJrPlayerSeasons.map((season) => {
+                    const expanded = season.seasonNumber === filmesJrPlayerActiveSeason;
+                    return <section className="player-season-group" key={season.seasonNumber}>
+                      <button type="button" className={`player-season-header${expanded ? " expanded" : ""}`} onClick={() => setFilmesJrEpisodesSeason(expanded ? null : season.seasonNumber)} aria-expanded={expanded}>
+                        <span>Temporada {season.seasonNumber}</span><span><small>{season.playbacks.length} episódios</small><FontAwesomeIcon icon={faChevronDown} /></span>
+                      </button>
+                      {expanded && <div className="player-season-episodes">{season.playbacks.map((playback, index) => {
+                        const current = playback.url === filmesJrCurrentPlayback?.url && playback.seasonNumber === filmesJrCurrentPlayback?.seasonNumber && playback.episodeNumber === filmesJrCurrentPlayback?.episodeNumber;
+                        return <button type="button" className={`player-episode-row${current ? " current" : ""}`} key={`${playback.seasonNumber}-${playback.episodeNumber}-${playback.url}`} onClick={() => startFilmesJrPlayback(filmesJrQueue.title, playback)} aria-current={current ? "true" : undefined}>
+                          <span className="player-episode-number">{playback.episodeNumber ?? index + 1}</span>
+                          <span className="player-episode-thumb"><CatalogArtwork sources={[playback.imageUrl, filmesJrQueue.title.backdropUrl, filmesJrQueue.title.imageUrl]} />{current && <i><FontAwesomeIcon icon={faPlay} /> Assistindo</i>}</span>
+                          <span className="player-episode-copy"><b>{catalogEpisodeName(playback, index)}</b><small>{catalogEpisodeCode(playback)}</small></span>
+                        </button>;
+                      })}</div>}
+                    </section>;
+                  })}
+                </div>
+              </aside>
+            </div>}
             {broadcastActive && !(viewingSyncSession && syncSession?.kind === "youtube") && ((viewingSyncSession && conductingSyncSession) || showViewerControls) && <div className={`player-controlbar${playerControlsAutoHide ? ` auto-hide${playerControlsVisible ? " is-visible" : " is-hidden"}` : ""}`}>
               {viewingSyncSession && syncSession?.conductor && <div className="sync-conductor-controls">
                 <button type="button" onClick={() => void toggleConductorPlayback()} aria-label={syncPlayerPaused ? "Reproduzir para todos" : "Pausar para todos"} title={syncPlayerPaused ? "Reproduzir para todos" : "Pausar para todos"}><FontAwesomeIcon icon={syncPlayerPaused ? faPlay : faPause} fixedWidth /></button>
                 <input type="range" min="0" max={Math.max(0, syncDuration)} step="0.1" value={Math.min(syncPosition, Math.max(0, syncDuration))} disabled={!syncDuration} onChange={(event) => seekConductor(Number(event.target.value))} aria-label="Posição sincronizada do filme" />
                 <time>{formatPosition(syncPosition)} <span>/ {formatPosition(syncDuration)}</span></time>
+                {hasFilmesJrEpisodeList && <button type="button" className={filmesJrEpisodesOpen ? "active" : ""} onClick={toggleFilmesJrEpisodes} aria-label="Mostrar episódios" title="Episódios" aria-expanded={filmesJrEpisodesOpen} aria-controls="filmesjr-player-episodes"><FontAwesomeIcon icon={faListUl} fixedWidth /></button>}
                 {hasNextFilmesJrEpisode && <button type="button" onClick={playNextFilmesJrEpisode} aria-label="Ir para o próximo episódio" title="Próximo episódio"><FontAwesomeIcon icon={faForwardStep} fixedWidth /></button>}
               </div>}
               {showViewerControls && <div className="local-media-controls" aria-label="Controles locais do espectador">

@@ -129,7 +129,7 @@
     },
     {
       "id": "PLAYBACK_SYNC",
-      "description": "Sessão de player sincronizado (URL direta, catálogo FilmesJr com avanço automático ou Watch Together do YouTube) sem tráfego de vídeo pela malha, só estado pelo datachannel.",
+      "description": "Sessão de player sincronizado (URL direta, catálogo FilmesJr com lista lateral de episódios e avanço automático, ou Watch Together do YouTube) sem tráfego de vídeo pela malha, só estado pelo datachannel.",
       "files": ["app/playback-sync.ts", "app/room-client.tsx", "backend/FilmesJrCatalogService.cs"],
       "symbols": ["expectedPosition", "correctionFor", "shouldReloadSyncMedia", "extractYouTubeVideoId", "startSyncHeartbeat", "correctYoutubeDrift", "startFilmesJrPlayback", "playNextFilmesJrEpisode"],
       "endpoints": ["GET:/api/filmesjr/featured", "GET:/api/filmesjr/search", "GET:/api/filmesjr/titles/{id}"],

@@ -139,7 +139,7 @@ condicionalmente por `messageScope` (linha ~339-340).
 Contém, no mesmo arquivo: conexão WebSocket de sinalização, malha WebRTC
 (microfone/webcam), SFU de tela com fallback mesh, pipeline de processamento de voz (RNNoise + EQ +
 compressor + bitrate), votação de pausa, sessão de player sincronizado
-(vídeo direto, catálogo privado FilmesJr com temporadas/avanço automático e YouTube), e todo o chat (mensagens, edição, reply, reações,
+(vídeo direto, catálogo privado FilmesJr com temporadas, painel lateral de episódios no player e avanço automático, além do YouTube), e todo o chat (mensagens, edição, reply, reações,
 menções, indicador de digitação, upload/import de mídia, busca de GIF/vídeo
 do YouTube, gravação de nota de voz). Detalhe de cada sub-área:
 
