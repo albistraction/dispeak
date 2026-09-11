@@ -2373,7 +2373,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           if (iframe) { iframe.style.position = "absolute"; iframe.style.inset = "0"; iframe.style.width = "100%"; iframe.style.height = "100%"; }
           if (!conductor) startYoutubeFollowerCorrection(); else applyPendingYoutubeState();
         },
-        onStateChange: (event: { data: YouTubePlayerState }) => { if (conductor) announceSyncNow(); else if (event.data === 1 || event.data === 2) applyPendingYoutubeState(); },
+        onStateChange: (event: { data: YouTubePlayerState }) => {
+          // Iframe do YouTube não dispara eventos DOM (onPlay/onPause) — sem isto,
+          // syncPlayerPaused nunca atualizava pro condutor, e o botão "Reproduzir
+          // para todos" ficava preso em cima do player mesmo já tocando.
+          if (conductor) { setSyncPlayerPaused(event.data !== 1); announceSyncNow(); }
+          else if (event.data === 1 || event.data === 2) applyPendingYoutubeState();
+        },
       },
     });
   }
@@ -2596,8 +2602,16 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   async function toggleConductorPlayback() {
+    const session = syncSessionRef.current;
+    if (!session?.conductor) return;
+    if (session.kind === "youtube") {
+      const player = youtubePlayerRef.current;
+      if (!player) return;
+      if (player.getPlayerState() === 1) player.pauseVideo(); else player.playVideo();
+      return;
+    }
     const player = videoRef.current;
-    if (!syncSessionRef.current?.conductor || !player) return;
+    if (!player) return;
     try {
       if (player.paused) await player.play();
       else player.pause();
@@ -2608,8 +2622,17 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   function seekConductor(position: number) {
+    const session = syncSessionRef.current;
+    if (!session?.conductor || !Number.isFinite(position)) return;
+    if (session.kind === "youtube") {
+      const player = youtubePlayerRef.current;
+      if (!player) return;
+      player.seekTo(Math.max(0, position), true);
+      setSyncPosition(position);
+      return;
+    }
     const player = videoRef.current;
-    if (!syncSessionRef.current?.conductor || !player || !Number.isFinite(position)) return;
+    if (!player) return;
     player.currentTime = Math.max(0, Math.min(position, Number.isFinite(player.duration) ? player.duration : position));
     setSyncPosition(player.currentTime);
   }
