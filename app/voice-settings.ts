@@ -67,8 +67,28 @@ export const MIC_DEESS_Q = 1.6;
 export const MIC_LIMITER_DRIVE = 0.6;
 
 // O padrão do navegador para Opus de voz mono fica bem abaixo disso e soa fino
-// e comprimido perto do que o Discord entrega numa chamada normal.
-export const MIC_MAX_BITRATE_BPS = 64000;
+// e comprimido perto do que o Discord entrega numa chamada normal. Opus mono
+// pra fala satura a qualidade perceptível bem antes disso — não é um teto
+// artificial baixo, é a faixa onde esse codec já entrega o resultado cheio.
+export const MIC_MAX_BITRATE_BPS = 96000;
+
+// Nivelador automático (leveler) — substitui o autoGainControl nativo do
+// navegador, que é opaco, varia muito entre Chrome/Firefox/SO e reage rápido
+// demais (pode "bombear" o volume durante a fala). Este roda devagar, olhando
+// pro nível médio de VÁRIOS segundos, não sílaba a sílaba — o compressor já
+// citado acima cuida do ataque rápido; o leveler só corrige o "alguém falando
+// muito baixo/muito perto do microfone" ao longo do tempo, como um fader que
+// um engenheiro de áudio vai ajustando aos poucos.
+export const MIC_LEVELER_TARGET_DB = -18;
+export const MIC_LEVELER_MAX_BOOST_DB = 9;
+export const MIC_LEVELER_MAX_CUT_DB = 9;
+// Constante de tempo do ajuste de ganho (setTargetAtTime) — grande de propósito:
+// alto o bastante pra nunca soar como o volume "respirando" durante uma frase.
+export const MIC_LEVELER_TIME_CONSTANT_S = 2.5;
+// Suavização (EMA) do nível medido antes de virar decisão de ganho — evita
+// que uma sílaba isolada mais alta/baixa dispare uma correção desnecessária.
+export const MIC_LEVELER_SMOOTHING = 0.05;
+export const MIC_LEVELER_POLL_MS = 300;
 
 export function normalizeVoiceSettings(value: unknown): VoiceSettings {
   if (!value || typeof value !== "object") return { ...DEFAULT_VOICE_SETTINGS };
