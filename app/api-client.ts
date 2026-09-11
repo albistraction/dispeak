@@ -9,6 +9,24 @@ export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message); }
 }
 
+/* Coalesce de GETs em voo: page.tsx dispara essas rotas assim que monta (em paralelo
+   com a checagem de sessão), e workspace-client.tsx reaproveita a MESMA requisição em
+   vez de disparar outra depois que o login é confirmado — some com o "waterfall"
+   sequencial (sessão → depois servidores/amigos) sem trocar a forma como os dados chegam. */
+const inflightGets = new Map<string, Promise<unknown>>();
+export function prefetch<T>(path: string): Promise<T> {
+  let pending = inflightGets.get(path) as Promise<T> | undefined;
+  if (!pending) {
+    pending = api<T>(path);
+    inflightGets.set(path, pending);
+    /* só descarta em erro (pra uma nova chamada poder tentar de novo) — em sucesso
+       fica em cache pro único consumidor que reaproveita isso (ver isInitialLoadRef
+       em workspace-client.tsx), então o resultado não se perde por chegar cedo demais */
+    void pending.catch(() => { if (inflightGets.get(path) === pending) inflightGets.delete(path); });
+  }
+  return pending;
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const isFormData = init?.body instanceof FormData;
   const response = await fetch(`${API_URL}${path}`, {

@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { RiNotificationFill, RiCameraFill, RiChat3Fill, RiCheckboxCircleFill, RiCastFill, RiHeadphoneFill, RiMicFill, RiMicOffFill, RiArrowDownSFill, RiArrowRightSFill, RiPhoneFill, RiSendPlaneFill, RiVolumeUpFill, RiVolumeMuteFill, RiDeleteBinFill } from "@remixicon/react";
 import { RiFileCopyFill, RiPencilFill, RiGroupFill, RiMoonFill, RiLogoutBoxRFill, RiMenuFill, RiMore2Fill, RiMovieFill, RiAddFill, RiSearchFill, RiSettings3Fill, RiVoiceprintFill, RiSunFill, RiSignalTowerFill, RiUserAddFill, RiVideoOnFill, RiVideoOffFill, RiCloseFill, RiSidebarFoldFill, RiSidebarUnfoldFill } from "@remixicon/react";
-import { API_URL, api } from "./api-client";
+import { API_URL, api, prefetch } from "./api-client";
 import { ensureConcordDesktopBridge } from "./concord-desktop";
 import { displayedMediaUrl as resolveDisplayedMediaUrl } from "./media-url";
 import { useEscapeClose } from "./overlay-utils";
@@ -139,6 +139,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [channelListWidth, setChannelListWidth] = useState(CHANNEL_LIST_DEFAULT_WIDTH);
   const channelListWidthRef = useRef(CHANNEL_LIST_DEFAULT_WIDTH);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const isInitialLoadRef = useRef(true);
   const [mediaState, setMediaState] = useState({ screen: false, camera: false, movie: false });
   const roomRef = useRef<RoomClientHandle>(null);
   const directRoomRef = useRef<RoomClientHandle>(null);
@@ -200,6 +201,14 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }
 
   async function load() {
+    /* só a primeiríssima chamada (disparada no mount) reaproveita o prefetch que
+       page.tsx começou em paralelo com a checagem de sessão — qualquer load()
+       posterior (criar servidor, voz caiu, etc.) precisa de dado fresco de verdade */
+    const reuseInitialPrefetch = isInitialLoadRef.current;
+    isInitialLoadRef.current = false;
+    const fetchServers = reuseInitialPrefetch ? prefetch<{ servers: Server[] }> : api<{ servers: Server[] }>;
+    const fetchFriends = reuseInitialPrefetch ? prefetch<FriendOverview> : api<FriendOverview>;
+    const fetchDirect = reuseInitialPrefetch ? prefetch<{ conversations: DirectConversation[] }> : api<{ conversations: DirectConversation[] }>;
     try {
       const hash = new URLSearchParams(window.location.hash.slice(1));
       const invite = hash.get("invite");
@@ -215,10 +224,13 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
         }
       }
       const [result, social] = await Promise.all([
-        api<{ servers: Server[] }>("/api/servers"),
-        Promise.all([api<FriendOverview>("/api/friends"), api<{ conversations: DirectConversation[] }>("/api/direct")]),
+        fetchServers("/api/servers"),
+        Promise.all([fetchFriends("/api/friends"), fetchDirect("/api/direct")]),
       ]);
       setServers(result.servers);
+      /* aquece o cache HTTP do navegador pros ícones dos servidores assim que a lista
+         chega — quando o usuário realmente vir a barra lateral, a imagem já baixou */
+      for (const item of result.servers) { if (item.iconUrl) new Image().src = profileMediaUrl(item.iconUrl); }
       applySocialOverview(social[0]);
       setDirectConversations(social[1].conversations);
       const hashChannel = new URLSearchParams(window.location.hash.slice(1)).get("channel");
