@@ -112,6 +112,22 @@
   @media (prefers-reduced-motion: reduce) {
     .animate-brand-breathe { animation: none; }
   }
+
+  /* Splash estático em app/layout.tsx: aparece no primeiro paint (puro HTML/CSS,
+     antes do JS do cliente carregar) e é removido assim que app/page.tsx monta.
+     Não depende de [data-theme] (só existe em runtime) — usa prefers-color-scheme. */
+  .boot-splash {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: grid;
+    place-items: center;
+    gap: 1rem;
+    background: var(--color-stone-100);
+  }
+  @media (prefers-color-scheme: dark) {
+    .boot-splash { background: var(--color-stone-950); }
+  }
 }
 
 @media print {
