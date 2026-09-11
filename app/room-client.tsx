@@ -2354,8 +2354,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (syncSessionRef.current?.kind !== "youtube" || !container) return;
     destroyYoutubePlayer();
     const mount = document.createElement("div");
+    mount.style.width = "100%";
+    mount.style.height = "100%";
     container.appendChild(mount);
     youtubePlayerRef.current = new YT.Player(mount, {
+      width: "100%",
+      height: "100%",
       videoId,
       playerVars: { controls: conductor ? 1 : 0, disablekb: conductor ? 0 : 1, modestbranding: 1, rel: 0, playsinline: 1, origin: window.location.origin },
       events: {
