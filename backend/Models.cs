@@ -63,8 +63,8 @@ public sealed record DirectMessage(Guid Id, Guid ConversationId, Guid UserId, st
 public sealed record CreateStickerRequest(string Name, string Url);
 public sealed record ImportMediaRequest(string? Url);
 public sealed record UserSticker(Guid Id, Guid UserId, string Name, string Url, DateTimeOffset CreatedAt);
-public sealed record VoicePresenceRequest(int Level, bool Muted, bool OutputMuted);
-public sealed record VoicePresence(Guid ChannelId, Guid UserId, string DisplayName, int Level, bool Muted, bool OutputMuted, DateTimeOffset JoinedAt, DateTimeOffset LastSeen, string? AvatarUrl = null, string AccentColor = "#68806e");
+public sealed record VoicePresenceRequest(int Level, bool Muted, bool OutputMuted, bool ScreenSharing = false, bool SyncSession = false);
+public sealed record VoicePresence(Guid ChannelId, Guid UserId, string DisplayName, int Level, bool Muted, bool OutputMuted, DateTimeOffset JoinedAt, DateTimeOffset LastSeen, string? AvatarUrl = null, string AccentColor = "#68806e", bool ScreenSharing = false, bool SyncSession = false);
 
 public sealed record FrontendVersionInfo(string Version, string? Commit, DateTimeOffset? BuiltAt);
 public sealed record DesktopUpdateManifest(string Version, string MinimumVersion, string DownloadUrl, string Sha256, bool Mandatory, DateTimeOffset PublishedAt);

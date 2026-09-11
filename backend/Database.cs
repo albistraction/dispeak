@@ -239,11 +239,15 @@ public sealed partial class AppDatabase : IAsyncDisposable
                 level smallint NOT NULL DEFAULT 0 CHECK (level BETWEEN 0 AND 100),
                 muted boolean NOT NULL DEFAULT false,
                 output_muted boolean NOT NULL DEFAULT false,
+                screen_sharing boolean NOT NULL DEFAULT false,
+                sync_session boolean NOT NULL DEFAULT false,
                 joined_at timestamptz NOT NULL DEFAULT now(),
                 last_seen timestamptz NOT NULL DEFAULT now()
             )
             """,
             "ALTER TABLE voice_presence ADD COLUMN IF NOT EXISTS output_muted boolean NOT NULL DEFAULT false",
+            "ALTER TABLE voice_presence ADD COLUMN IF NOT EXISTS screen_sharing boolean NOT NULL DEFAULT false",
+            "ALTER TABLE voice_presence ADD COLUMN IF NOT EXISTS sync_session boolean NOT NULL DEFAULT false",
             "CREATE INDEX IF NOT EXISTS idx_channels_server ON community_channels(server_id, created_at)",
             "CREATE INDEX IF NOT EXISTS idx_server_members_user ON server_members(user_id, joined_at)",
             "CREATE INDEX IF NOT EXISTS idx_server_invites_server ON server_invites(server_id, expires_at)",
