@@ -269,18 +269,23 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.match(signaling, /room\.TryRemove\(ticket\.SessionId/);
   assert.match(styles, /grid-template-rows:minmax\(0,1fr\) auto/);
   assert.match(styles, /\.channel-scroll \{[^}]*overflow-y:auto/);
-  assert.match(workspace, /className="join-quick-controls"/);
   assert.match(workspace, /onClick=\{toggleMicrophoneControl\}/);
   assert.match(workspace, /onClick=\{toggleOutputControl\}/);
-  assert.match(workspace, /activeVoiceChannelId && <button type="button" className="disconnect-voice"/);
-  assert.match(workspace, /FontAwesomeIcon/);
-  assert.match(workspace, /faMicrophoneSlash/);
-  assert.match(workspace, /faVolumeXmark/);
-  assert.match(workspace, /faPhone/);
+  assert.match(workspace, /void \(activeVoicePrivate \? endPrivateCall\(\) : leaveVoice\(\)\)/);
+  assert.match(workspace, /from "@remixicon\/react"/);
+  assert.match(workspace, /RiMicOffFill/);
+  assert.match(workspace, /RiVolumeMuteFill/);
+  assert.match(workspace, /RiPhoneFill className="h-4 w-4 rotate-\[135deg\]"/);
+  assert.match(workspace, /mediaState\.camera \? <RiVideoOnFill className="h-5 w-5" \/> : <RiVideoOffFill className="h-5 w-5" \/>/);
+  assert.match(workspace, /toggleScreenShare\(\)\}><RiCastFill className="h-5 w-5" \/>/);
+  assert.match(workspace, /toggleSyncSession\(\)\}><RiMovieFill className="h-5 w-5" \/>/);
+  assert.match(workspace, /toggleQuickNoiseSuppression\(\)\}><RiVoiceprintFill className="h-5 w-5" \/>/);
   assert.doesNotMatch(workspace, /dock-mic|dock-speaker|dock-hangup/);
-  assert.match(room, /faDisplay/);
-  assert.match(room, /faExpand/);
-  assert.match(room, /showViewerControls && <div className="local-media-controls" aria-label="Controles locais do espectador">/);
+  assert.match(room, /HdDisplay/);
+  assert.match(room, /RiFullscreenFill/);
+  assert.doesNotMatch(workspace, /lucide-react|@phosphor-icons|iconoir-react/);
+  assert.doesNotMatch(room, /lucide-react|@phosphor-icons|iconoir-react/);
+  assert.match(room, /showViewerControls && <div className="[^"]*" aria-label="Controles locais do espectador">/);
   assert.doesNotMatch(room, /showLocalMediaControls/);
   assert.match(room, /displayAudioConstraints\(supportedAudioConstraints\)/);
   assert.match(room, /windowAudio: shareAudio \? "window" : "exclude"/);
@@ -290,8 +295,8 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.match(room, /removeRemoteBroadcastsByOwner\(senderSessionId, data\.kind, data\.streamId\)/);
   assert.match(room, /!selectedViewRef\.current && !syncSessionRef\.current/);
   assert.match(room, /presence_update", level, muted, outputMuted/);
-  assert.match(workspace, /voice-member-avatar profile-open-button/);
-  assert.match(workspace, /deafened-indicator/);
+  assert.match(workspace, /onClick=\{\(\) => void openProfile\(member\.userId\)\} aria-label=\{`Ver perfil de/);
+  assert.match(workspace, /aria-label="Áudio totalmente mutado"/);
   assert.match(workspace, /if \(next\) \{\s*roomRef\.current\?\.setMuted\(true\)/);
   assert.match(signaling, /outputMuted/);
   assert.match(signaling, /type = "presence_state"/);
@@ -783,12 +788,12 @@ test("mantém o compositor visível, organiza mídia no dock e oferece tema e da
   assert.match(room, /playUiSound\("message"\)/);
   assert.match(room, /toggleScreenShare\(\): void/);
   assert.match(room, /toggleSyncSession\(\): void/);
-  assert.match(workspace, /voice-dock-controls/);
-  assert.match(workspace, /className=\{`voice-dock\$\{activeVoiceChannelId \? " in-voice" : ""\}`\}/);
-  assert.match(workspace, /activeVoiceChannelId && <><div className="voice-status-bar">/);
-  assert.match(workspace, /faDisplay/);
-  assert.match(workspace, /faVideo/);
-  assert.match(workspace, /faFilm/);
+  assert.match(workspace, /aria-label="Ações da chamada"/);
+  assert.match(workspace, /activeVoiceChannelId \? "bg-emerald-50/);
+  assert.match(workspace, /activeVoiceChannelId && <><div className="flex items-center gap-2 px-3 py-2">/);
+  assert.match(workspace, /Monitor/);
+  assert.match(workspace, /Video/);
+  assert.match(workspace, /Clapperboard/);
   assert.match(workspace, /data-theme=\{theme\}/);
   assert.match(workspace, /concord-theme/);
   assert.match(sounds, /"message": \{ tones:/);
@@ -840,13 +845,11 @@ test("mantém popups e modais acima do conteúdo sem cortar a sidebar", async ()
 
 test("usa um único cabeçalho de sala com ícone contextual", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
 
-  assert.match(room, /className="room-kind-icon"/);
-  assert.match(room, /channel\.kind === "text" \? "#" : <FontAwesomeIcon icon=\{faVolumeHigh\}/);
-  assert.match(room, /className="room-connection-state"/);
+  assert.match(room, /channel\.kind === "text" \? "#" : <Volume2/);
+  assert.match(room, /activeVoiceChannelId \? \(micMuted \? "VOZ — MUDO" : `P2P/);
   assert.doesNotMatch(room, /<div className="window-title"><span>\{channel\.kind === "text"/);
-  assert.match(css, /\.room-toolbar-name \{[^}]*text-overflow: ellipsis;/);
+  assert.match(room, /<span className="truncate text-sm">\{channel\.name\}<\/span>/);
 });
 
 test("separa entrada na voz da abertura do chat da sala", async () => {
@@ -1023,7 +1026,6 @@ test("atualiza a fala em tempo real e mantém o destaque somente ao redor do ava
 
 test("favorita GIFs de verdade numa aba pessoal, vazia até o usuário marcar algo", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
 
   assert.doesNotMatch(room, /GIF_DISCOVERY_TERMS = \[\s*"Favoritos"/);
   assert.match(room, /const GIF_DISCOVERY_TERMS = \["GIFs em alta", "hello", "lol", "love", "happy birthday"\];/);
@@ -1032,14 +1034,11 @@ test("favorita GIFs de verdade numa aba pessoal, vazia até o usuário marcar al
   assert.match(room, /localStorage\.setItem\(GIF_FAVORITES_KEY, JSON\.stringify\(gifFavorites\)\)/);
   assert.match(room, /function isGifFavorite\(id: string\)/);
   assert.match(room, /function toggleGifFavorite\(gif: GifResult\)/);
-  assert.match(room, /className="gif-subtabs"/);
+  assert.match(room, /aria-label="Modo de exibição de GIFs"/);
   assert.match(room, /Nenhum favorito ainda/);
-  assert.match(room, /faStar/);
-  assert.match(room, /className="gif-favorite-toggle/);
-
-  assert.match(css, /\.gif-favorite-toggle \{[\s\S]*?color: #f0a51d !important;/);
-  assert.match(css, /\.gif-favorite-toggle\.active svg \{ fill: currentColor; stroke: none; \}/);
-  assert.match(css, /\.gif-subtabs button\.active \{/);
+  assert.match(room, /Star/);
+  assert.match(room, /isGifFavorite\(gif\.id\) \? "Remover dos favoritos" : "Adicionar aos favoritos"/);
+  assert.match(room, /fill-current/);
 });
 
 test("força o contraste do campo de busca de emoji direto no elemento e lista membros do servidor", async () => {
@@ -1298,7 +1297,6 @@ test("tela de Amigos em largura cheia (abas, busca, ativo agora) e gate com hold
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const voiceSettings = await readFile(new URL("app/voice-settings.ts", root), "utf8");
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
 
   // 1. abas da tela de Amigos: Disponível / Todos / Pendente / Adicionar amigo
   assert.match(workspace, /const \[friendsTab, setFriendsTab\] = useState<"online" \| "all" \| "pending">\("online"\)/);
@@ -1316,23 +1314,19 @@ test("tela de Amigos em largura cheia (abas, busca, ativo agora) e gate com hold
   assert.match(workspace, /const matchesFriendsFilter = \(person: \{ displayName: string; username: string \}\)/);
 
   // 3. lista de amigos em largura cheia com avatar, status, mensagem e menu de mais ações
-  assert.match(workspace, /className="friends-hub-list"/);
   assert.match(workspace, /onClick=\{\(\) => void startDirect\(friend\)\}/);
   assert.match(workspace, /title="Enviar mensagem"/);
-  assert.match(workspace, /faEllipsisVertical/);
+  assert.match(workspace, /MoreVertical/);
   assert.match(workspace, /function requestFriendRemoval\(friend: FriendSummary\)/);
   assert.match(workspace, /Remover amizade/);
   assert.match(workspace, /\{ kind: "friend"; id: string; name: string \}/);
   assert.match(workspace, /await api<void>\(`\/api\/friends\/\$\{deleteTarget\.id\}`, \{ method: "DELETE" \}\)/);
 
-  // 4. coluna "Ativo agora" cruza voiceMembers (sala de voz) e privateCall (ligação privada)
-  assert.match(workspace, /className="friends-active-now"/);
+  // 4. coluna "Ativo agora" cruza voiceMembers (sala de voz) e privateCall (ligação privada); some em telas estreitas (lg:flex)
+  assert.match(workspace, /<aside className="hidden w-64 shrink-0 flex-col gap-2 border-l border-stone-200 pl-4 lg:flex/);
+  assert.match(workspace, /Ativo agora<\/h2>/);
   assert.match(workspace, /const activeFriends = useMemo\(\(\) => social\.friends\.map/);
   assert.match(workspace, /privateCall\.status === "accepted" && \(privateCall\.callerId === friend\.id \|\| privateCall\.calleeId === friend\.id\)/);
-
-  assert.match(css, /\.friends-hub \{/);
-  assert.match(css, /\.friends-active-now \{/);
-  assert.match(css, /@media\(max-width:1050px\) \{ \.friends-hub \{ grid-template-columns: minmax\(0,1fr\); \} \.friends-active-now \{ display: none; \} \}/);
 
   // 5. hold time no gate do modo forte: cliques de teclado (picos curtos) não sustentam o
   // threshold por tempo suficiente para abrir o gate, então nunca deixam passar o ruído

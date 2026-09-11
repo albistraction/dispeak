@@ -2,45 +2,12 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { api, ApiError, onSessionExpired } from "./api-client";
+import { AdminPanel } from "./features/account/admin-panel";
+import { Button, FormError, TextInput } from "./ui";
 import WorkspaceClient, { User } from "./workspace-client";
 
 type AccountMode = "login" | "register" | "forgot" | "reset";
 type AccountCompletion = "registration" | "recovery" | "reset" | "";
-
-function AdminPanel() {
-  const [users, setUsers] = useState<User[]>([]);
-  const [message, setMessage] = useState("");
-
-  async function load() {
-    try {
-      const result = await api<{ users: User[] }>("/api/admin/pending");
-      setUsers(result.users);
-    } catch (error) { setMessage(error instanceof Error ? error.message : "Falha ao carregar pedidos."); }
-  }
-
-  useEffect(() => { void load(); }, []);
-
-  async function approve(userId: string) {
-    try {
-      await api("/api/admin/approve", { method: "POST", body: JSON.stringify({ userId }) });
-      setUsers((current) => current.filter((user) => user.id !== userId));
-      setMessage("Conta aprovada.");
-    } catch (error) { setMessage(error instanceof Error ? error.message : "Falha ao aprovar."); }
-  }
-
-  return (
-    <details className="admin-panel">
-      <summary>Administração — {users.length} pedido(s) pendente(s)</summary>
-      {message && <p>{message}</p>}
-      {users.length === 0 ? <p>Nenhum cadastro aguardando aprovação.</p> : users.map((user) => (
-        <div className="approval-row" key={user.id}>
-          <span><b>{user.displayName}</b><small>@{user.username} · {user.email}</small></span>
-          <button onClick={() => approve(user.id)}>Aprovar conta</button>
-        </div>
-      ))}
-    </details>
-  );
-}
 
 export default function Page() {
   const [user, setUser] = useState<User | null>(null);
@@ -119,36 +86,75 @@ export default function Page() {
     setError("");
   }
 
-  if (loading) return <main className="account-page" data-theme={theme}><section className="account-card"><header><img src="/concord-mark.png" alt="" /><span>Concord</span></header><div className="account-body"><p>Consultando o servidor…</p></div></section></main>;
+  const heading = accountMode === "register" ? "Pedir uma conta" : accountMode === "forgot" ? "Recuperar senha" : accountMode === "reset" ? "Criar nova senha" : "Entrada de membros";
+  const subheading = accountMode === "register" ? "A primeira conta criada vira administradora. As próximas só entram após aprovação." : accountMode === "forgot" ? "Informe o e-mail da sua conta. Enviaremos um link seguro para você." : accountMode === "reset" ? "Escolha uma senha nova com pelo menos 12 caracteres." : "Área reservada para o dono da sala e seus amigos aprovados.";
+
+  if (loading) return (
+    <main className="flex min-h-screen items-center justify-center bg-stone-100 dark:bg-stone-950" data-theme={theme}>
+      <p className="text-sm text-stone-500 dark:text-stone-400">Consultando o servidor…</p>
+    </main>
+  );
 
   if (!user) return (
-    <main className="account-page" data-theme={theme}>
-      <section className="account-card">
-        <header><img src="/concord-mark.png" alt="" /><span>Concord</span></header>
-        <div className="account-body">
-          {completion === "registration" ? <><h1>Pedido enviado</h1><p>O administrador recebeu seu cadastro. Depois que ele aprovar, volte aqui e entre com seu e-mail e senha.</p><button className="account-primary" onClick={() => showAccountMode("login")}>Voltar ao login</button></>
-          : completion === "recovery" ? <><h1>Confira seu e-mail</h1><p>Se existir uma conta aprovada com esse endereço, você receberá um link válido por 30 minutos.</p><button className="account-primary" onClick={() => showAccountMode("login")}>Voltar ao login</button></>
-          : completion === "reset" ? <><h1>Senha redefinida</h1><p>Sua nova senha já está ativa. Por segurança, as sessões anteriores foram encerradas.</p><button className="account-primary" onClick={() => showAccountMode("login")}>Entrar novamente</button></>
+    <main className="grid min-h-screen place-items-center bg-gradient-to-br from-brand-50 via-stone-100 to-brand-100 px-4 py-10 dark:from-stone-950 dark:via-stone-950 dark:to-brand-950" data-theme={theme}>
+      <div className="grid w-full max-w-4xl gap-0 overflow-hidden rounded-3xl bg-white shadow-2xl md:grid-cols-2 dark:bg-stone-900">
+        <section className="hidden flex-col justify-between bg-brand-700 p-10 text-brand-50 md:flex">
+          <span className="flex items-center gap-2.5 text-lg font-semibold"><img src="/concord-mark.png" alt="" className="h-9 w-9 object-contain" />Concord</span>
+          <div className="grid gap-3">
+            <h1 className="text-3xl font-semibold leading-tight text-white">Uma sala privada para assistir junto.</h1>
+            <p className="text-sm text-brand-100/90">Voz, chat e votação de pausa entre amigos — sem servidor de mídia, sem analytics, sem terceiros.</p>
+          </div>
+          <p className="text-xs text-brand-200/70">Convite apenas. Sem anúncios.</p>
+        </section>
+        <section className="flex flex-col justify-center gap-6 p-8 sm:p-10">
+          <span className="flex items-center gap-2 text-sm font-semibold text-stone-800 md:hidden dark:text-stone-100"><img src="/concord-mark.png" alt="" className="h-7 w-7 object-contain" />Concord</span>
+          {completion === "registration" ? <CompletionPanel title="Pedido enviado" body="O administrador recebeu seu cadastro. Depois que ele aprovar, volte aqui e entre com seu e-mail e senha." action={() => showAccountMode("login")} actionLabel="Voltar ao login" />
+          : completion === "recovery" ? <CompletionPanel title="Confira seu e-mail" body="Se existir uma conta aprovada com esse endereço, você receberá um link válido por 30 minutos." action={() => showAccountMode("login")} actionLabel="Voltar ao login" />
+          : completion === "reset" ? <CompletionPanel title="Senha redefinida" body="Sua nova senha já está ativa. Por segurança, as sessões anteriores foram encerradas." action={() => showAccountMode("login")} actionLabel="Entrar novamente" />
           : <>
-            <h1>{accountMode === "register" ? "Pedir uma conta" : accountMode === "forgot" ? "Recuperar senha" : accountMode === "reset" ? "Criar nova senha" : "Entrada de membros"}</h1>
-            <p>{accountMode === "register" ? "A primeira conta criada vira administradora. As próximas só entram após aprovação." : accountMode === "forgot" ? "Informe o e-mail da sua conta. Enviaremos um link seguro para você." : accountMode === "reset" ? "Escolha uma senha nova com pelo menos 12 caracteres." : "Área reservada para o dono da sala e seus amigos aprovados."}</p>
-            <form className="account-form app-form" onSubmit={submit}>
-              {accountMode === "register" && <><label>Nome de exibição<input name="displayName" minLength={2} maxLength={80} autoComplete="name" required /></label><label>Nome de usuário <small>Seu @nome permanente</small><span className="username-field"><b>@</b><input name="username" minLength={3} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,31}" autoComplete="username" required /></span></label></>}
-              {accountMode !== "reset" && <label>E-mail<input name="email" type="email" autoComplete="email" required /></label>}
-              {accountMode !== "forgot" && <label>Senha<input name="password" type="password" minLength={12} maxLength={128} autoComplete={accountMode === "login" ? "current-password" : "new-password"} required /></label>}
-              {accountMode === "reset" && <label>Confirmar nova senha<input name="confirmPassword" type="password" minLength={12} maxLength={128} autoComplete="new-password" required /></label>}
-              {error && <p className="form-error">{error}</p>}
-              <button className="account-primary" disabled={busy}>{busy ? "Aguarde…" : accountMode === "register" ? "Enviar pedido" : accountMode === "forgot" ? "Enviar link" : accountMode === "reset" ? "Salvar nova senha" : "Entrar"}</button>
+            <div className="grid gap-1.5">
+              <h1 className="text-2xl font-semibold text-stone-900 dark:text-stone-50">{heading}</h1>
+              <p className="text-sm text-stone-500 dark:text-stone-400">{subheading}</p>
+            </div>
+            <form className="grid gap-3.5" onSubmit={submit}>
+              {accountMode === "register" && <>
+                <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Nome de exibição<TextInput name="displayName" minLength={2} maxLength={80} autoComplete="name" required /></label>
+                <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Nome de usuário <span className="font-normal text-stone-400">Seu @nome permanente</span>
+                  <span className="flex items-center gap-1 rounded-lg border border-stone-300 bg-white pl-3 focus-within:border-brand-500 dark:border-stone-700 dark:bg-stone-950">
+                    <b className="text-stone-400">@</b>
+                    <TextInput name="username" minLength={3} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,31}" autoComplete="username" required className="border-0 bg-transparent px-1 focus-visible:border-transparent" />
+                  </span>
+                </label>
+              </>}
+              {accountMode !== "reset" && <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">E-mail<TextInput name="email" type="email" autoComplete="email" required /></label>}
+              {accountMode !== "forgot" && <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Senha<TextInput name="password" type="password" minLength={12} maxLength={128} autoComplete={accountMode === "login" ? "current-password" : "new-password"} required /></label>}
+              {accountMode === "reset" && <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Confirmar nova senha<TextInput name="confirmPassword" type="password" minLength={12} maxLength={128} autoComplete="new-password" required /></label>}
+              <FormError>{error}</FormError>
+              <Button type="submit" variant="primary" size="md" disabled={busy} className="mt-1 w-full">{busy ? "Aguarde…" : accountMode === "register" ? "Enviar pedido" : accountMode === "forgot" ? "Enviar link" : accountMode === "reset" ? "Salvar nova senha" : "Entrar"}</Button>
             </form>
-            <div className="account-actions">
-              {accountMode === "login" ? <><button type="button" className="account-switch" onClick={() => showAccountMode("forgot")}>Esqueci minha senha</button><button type="button" className="account-switch" onClick={() => showAccountMode("register")}>Solicitar cadastro</button></>
-              : <button type="button" className="account-switch" onClick={() => showAccountMode("login")}>Voltar ao login</button>}
+            <div className="flex flex-wrap justify-between gap-2 text-xs">
+              {accountMode === "login" ? <>
+                <button type="button" className="font-medium text-brand-600 hover:underline dark:text-brand-300" onClick={() => showAccountMode("forgot")}>Esqueci minha senha</button>
+                <button type="button" className="font-medium text-brand-600 hover:underline dark:text-brand-300" onClick={() => showAccountMode("register")}>Solicitar cadastro</button>
+              </> : <button type="button" className="font-medium text-brand-600 hover:underline dark:text-brand-300" onClick={() => showAccountMode("login")}>Voltar ao login</button>}
             </div>
           </>}
-        </div>
-      </section>
+        </section>
+      </div>
     </main>
   );
 
   return <WorkspaceClient user={user} onLogout={logout} adminPanel={user.role === "admin" ? <AdminPanel /> : undefined} />;
+}
+
+function CompletionPanel({ title, body, action, actionLabel }: { title: string; body: string; action(): void; actionLabel: string }) {
+  return (
+    <div className="grid gap-4">
+      <div className="grid gap-1.5">
+        <h1 className="text-2xl font-semibold text-stone-900 dark:text-stone-50">{title}</h1>
+        <p className="text-sm text-stone-500 dark:text-stone-400">{body}</p>
+      </div>
+      <Button variant="primary" onClick={action}>{actionLabel}</Button>
+    </div>
+  );
 }

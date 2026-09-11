@@ -1,0 +1,49 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { api } from "../../api-client";
+import { Button } from "../../ui";
+import type { User } from "../../workspace-client";
+
+export function AdminPanel() {
+  const [users, setUsers] = useState<User[]>([]);
+  const [message, setMessage] = useState("");
+  const [open, setOpen] = useState(false);
+
+  async function load() {
+    try {
+      const result = await api<{ users: User[] }>("/api/admin/pending");
+      setUsers(result.users);
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Falha ao carregar pedidos."); }
+  }
+
+  useEffect(() => { void load(); }, []);
+
+  async function approve(userId: string) {
+    try {
+      await api("/api/admin/approve", { method: "POST", body: JSON.stringify({ userId }) });
+      setUsers((current) => current.filter((user) => user.id !== userId));
+      setMessage("Conta aprovada.");
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Falha ao aprovar."); }
+  }
+
+  return (
+    <div className="border-b border-stone-200 bg-stone-100 px-4 py-1.5 text-xs dark:border-stone-800 dark:bg-stone-900">
+      <button type="button" className="flex w-full items-center gap-2 font-medium text-stone-700 dark:text-stone-300" onClick={() => setOpen((current) => !current)} aria-expanded={open}>
+        <i className={`h-1.5 w-1.5 rounded-full ${users.length ? "bg-amber-500" : "bg-brand-500"}`} aria-hidden="true" />
+        <span>Administração</span>
+        <span className="text-stone-400">{users.length} pedido(s) pendente(s)</span>
+        <span className="ml-auto text-[11px] text-brand-700 dark:text-brand-300">{open ? "Ocultar" : "Ver"}</span>
+      </button>
+      {open && <div className="mt-2 grid gap-2">
+        {message && <p className="text-stone-600 dark:text-stone-300">{message}</p>}
+        {users.length === 0 ? <p className="text-stone-500 dark:text-stone-400">Nenhum cadastro aguardando aprovação.</p> : users.map((user) => (
+          <div className="flex items-center justify-between gap-3 rounded-lg bg-white/70 px-3 py-2 dark:bg-white/5" key={user.id}>
+            <span><b className="text-stone-800 dark:text-stone-100">{user.displayName}</b><small className="ml-2 text-stone-500 dark:text-stone-400">@{user.username} · {user.email}</small></span>
+            <Button size="sm" variant="primary" onClick={() => approve(user.id)}>Aprovar conta</Button>
+          </div>
+        ))}
+      </div>}
+    </div>
+  );
+}

@@ -14,6 +14,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Worktrees paralelos de outros agentes (git worktree) — cada um tem seu
+    // próprio checkout e não deve ser varrido pelo lint desta sessão.
+    ".claude/worktrees/**",
   ]),
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
@@ -33,6 +36,15 @@ const eslintConfig = defineConfig([
     settings: {
       react: {
         version: "detect",
+      },
+      // app/ui/field.tsx envolve <input>/<select>/<textarea> nativos —
+      // sem isto o jsx-a11y não enxerga o controle dentro do <label>.
+      "jsx-a11y": {
+        components: {
+          TextInput: "input",
+          TextArea: "textarea",
+          Select: "select",
+        },
       },
     },
   },

@@ -2,14 +2,14 @@
 
 import { FormEvent, Fragment, Suspense, forwardRef, lazy, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faChevronDown, faCircleUser, faClone, faCompress, faDisplay, faExpand, faFaceSmile, faForwardStep, faImage, faListUl, faMagnifyingGlass, faMicrophone, faPaperclip, faPause, faPen, faPhone, faPhoneSlash, faPlay, faReply, faStar, faStop, faUsers, faVideo, faVolumeHigh, faVolumeXmark, faWindowMaximize, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { RiCastFill, RiMicFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiWindowFill, RiArrowDownSFill, RiAttachmentFill, RiFullscreenExitFill, RiPencilFill, RiEmotionFill, RiFullscreenFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiPictureInPictureFill, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiVideoOnFill, RiCloseFill } from "@remixicon/react";
 import type { EmojiClickData } from "emoji-picker-react";
 import { API_URL, api } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
 import { displayedMediaUrl as resolveDisplayedMediaUrl } from "./media-url";
 import { dismissOnBackdrop, useEscapeClose } from "./overlay-utils";
 import { SCREEN_TUNE_INTERVAL_MS, WARMUP_MS, screenEncodingFor, warmupScaleFor, type ScreenQualityProfile } from "./screen-quality";
+import { Button, Dialog, FormError, IconButton, InlineLabel, Select, TextInput, Toast } from "./ui";
 import { SYNC_HEARTBEAT_MS, catalogDurationSeconds, correctionFor, expectedPosition, extractYouTubeVideoId, formatPosition, normalizeCatalogPlaybacks, normalizeMediaUrl, sameCatalogPlayback, shouldReloadSyncMedia } from "./playback-sync";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
 import { displayAudioConstraints, ownCallAudioIsolationConfirmed } from "./screen-capture";
@@ -49,7 +49,7 @@ function CatalogArtwork({ sources, alt = "", className = "", eager = false }: { 
 function CatalogArtworkCandidate({ candidates, alt, className, eager }: { candidates: string[]; alt: string; className: string; eager: boolean }) {
   const [candidateIndex, setCandidateIndex] = useState(0);
   const source = candidates[candidateIndex];
-  if (!source) return <span className={`${className} catalog-artwork-placeholder`.trim()} aria-hidden="true"><FontAwesomeIcon icon={faPlay} /></span>;
+  if (!source) return <span className={`grid place-items-center bg-stone-200 text-stone-400 dark:bg-stone-800 dark:text-stone-500 ${className}`.trim()} aria-hidden="true"><RiPlayFill className="h-4 w-4" /></span>;
   return <img className={className} src={displayedMediaUrl(source)} alt={alt} loading={eager ? "eager" : "lazy"} onError={() => setCandidateIndex((index) => index + 1)} />;
 }
 
@@ -86,9 +86,9 @@ function catalogEpisodeCode(playback: FilmesJrPlayback) {
 function renderMessageBody(body: string, ownUsername: string) {
   return body.split(/(@[a-z0-9][a-z0-9._-]{2,31}|https?:\/\/[^\s<]+)/gi).map((part, index) => {
     if (/^@[a-z0-9][a-z0-9._-]{2,31}$/i.test(part))
-      return <mark className={part.slice(1).toLowerCase() === ownUsername.toLowerCase() ? "mention own" : "mention"} key={`${part}-${index}`}>{part}</mark>;
+      return <mark className={`rounded px-1 font-medium not-italic ${part.slice(1).toLowerCase() === ownUsername.toLowerCase() ? "bg-brand-200 text-brand-900 dark:bg-brand-800 dark:text-brand-100" : "bg-brand-100 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300"}`} key={`${part}-${index}`}>{part}</mark>;
     if (/^https?:\/\//i.test(part))
-      return <a className="chat-message-link" href={part} target="_blank" rel="noreferrer" key={`${part}-${index}`}>{part}</a>;
+      return <a className="text-brand-600 underline hover:text-brand-700 dark:text-brand-300" href={part} target="_blank" rel="noreferrer" key={`${part}-${index}`}>{part}</a>;
     return <Fragment key={`text-${index}`}>{part}</Fragment>;
   });
 }
@@ -117,20 +117,20 @@ function InviteMessageEmbed({ url, token, channelId }: { url: string; token: str
   }, [token, channelId]);
 
   if (failed) return null;
-  if (!preview) return <div className="invite-embed invite-embed-loading">Carregando convite…</div>;
+  if (!preview) return <div className="my-1.5 rounded-lg border border-stone-200 p-3 text-xs text-stone-400 dark:border-stone-700">Carregando convite…</div>;
 
   const voiceChannel = preview.channel;
   return (
-    <div className="invite-embed">
-      <div className="invite-embed-server">
-        <span className="profile-avatar">{preview.iconUrl ? <img src={displayedMediaUrl(preview.iconUrl)} alt="" /> : <span>{preview.name.slice(0, 2).toUpperCase()}</span>}</span>
-        <span><b>{preview.name}</b><small>{preview.description || `${preview.memberCount} membro${preview.memberCount === 1 ? "" : "s"}`}</small></span>
+    <div className="my-1.5 grid max-w-sm gap-2.5 rounded-xl border border-stone-200 bg-stone-50 p-3.5 dark:border-stone-700 dark:bg-white/5">
+      <div className="flex items-center gap-2.5">
+        <span className="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-full bg-brand-500 text-xs font-semibold text-white">{preview.iconUrl ? <img className="h-full w-full object-cover" src={displayedMediaUrl(preview.iconUrl)} alt="" /> : <span>{preview.name.slice(0, 2).toUpperCase()}</span>}</span>
+        <span className="min-w-0"><b className="block truncate text-sm">{preview.name}</b><small className="block truncate text-xs text-stone-500 dark:text-stone-400">{preview.description || `${preview.memberCount} membro${preview.memberCount === 1 ? "" : "s"}`}</small></span>
       </div>
-      {voiceChannel ? <div className="invite-embed-voice">
-        <div className="voice-invite-heading"><FontAwesomeIcon icon={faVolumeHigh} fixedWidth /><b>{voiceChannel.name}</b></div>
-        <p className="voice-invite-status">{voiceChannel.voiceMembers.length === 0 ? "Ninguém está em voz" : voiceChannel.voiceMembers.join(", ")}</p>
-        <button type="button" className="voice-invite-join" onClick={() => { window.location.href = url; }}><FontAwesomeIcon icon={faVolumeHigh} fixedWidth /> Entrar na chamada de voz</button>
-      </div> : <button type="button" className="invite-embed-join" onClick={() => { window.location.href = url; }}>Entrar</button>}
+      {voiceChannel ? <div className="grid gap-1.5">
+        <div className="flex items-center gap-2 text-sm"><RiVolumeUpFill className="h-4 w-4" /><b>{voiceChannel.name}</b></div>
+        <p className="text-xs text-stone-500 dark:text-stone-400">{voiceChannel.voiceMembers.length === 0 ? "Ninguém está em voz" : voiceChannel.voiceMembers.join(", ")}</p>
+        <button type="button" className="flex items-center justify-center gap-2 rounded-lg bg-brand-500 py-2 text-xs font-semibold text-white hover:bg-brand-600" onClick={() => { window.location.href = url; }}><RiVolumeUpFill className="h-3.5 w-3.5" /> Entrar na chamada de voz</button>
+      </div> : <button type="button" className="rounded-lg bg-brand-500 py-2 text-xs font-semibold text-white hover:bg-brand-600" onClick={() => { window.location.href = url; }}>Entrar</button>}
     </div>
   );
 }
@@ -3626,37 +3626,37 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   return (
-    <main className="retro-shell chat-first-shell">
-      {messageScope === "direct" ? <header className="direct-chat-toolbar">
-        <div className="direct-chat-peer"><i className="online-dot" /><span><b>{directPeerName ?? channel.name}</b><small>Conversa privada</small></span></div>
-        <nav className="direct-chat-actions" aria-label={`Ações da conversa com ${directPeerName ?? channel.name}`}>
-          {onStartPrivateCall && <button type="button" onClick={onStartPrivateCall} aria-label={`Ligar para ${directPeerName ?? channel.name}`} title="Iniciar ligação privada"><FontAwesomeIcon icon={faPhone} /></button>}
-          <button type="button" onClick={(event) => { if (!directPeerId) { setNotice(`Conversa privada com ${directPeerName ?? channel.name}.`); return; } const box = event.currentTarget.getBoundingClientRect(); onOpenProfile?.(directPeerId, { left: box.left, right: box.right, top: box.top, bottom: box.bottom }); }} aria-label="Ver informações do amigo" title="Informações do amigo"><FontAwesomeIcon icon={faCircleUser} /></button>
+    <main className="chat-first-shell flex h-full min-h-0 flex-col overflow-hidden">
+      {messageScope === "direct" ? <header className="flex h-14 shrink-0 items-center gap-3 border-b border-stone-200 bg-stone-50 px-4 dark:border-stone-800 dark:bg-stone-950">
+        <div className="flex min-w-0 flex-1 items-center gap-2"><i className="h-2.5 w-2.5 shrink-0 rounded-full bg-brand-500" /><span className="min-w-0"><b className="block truncate text-sm">{directPeerName ?? channel.name}</b><small className="block text-xs text-stone-400">Conversa privada</small></span></div>
+        <nav className="flex shrink-0 items-center gap-1" aria-label={`Ações da conversa com ${directPeerName ?? channel.name}`}>
+          {onStartPrivateCall && <IconButton onClick={onStartPrivateCall} aria-label={`Ligar para ${directPeerName ?? channel.name}`} title="Iniciar ligação privada"><RiPhoneFill className="h-4 w-4" /></IconButton>}
+          <IconButton className="profile-open-button" onClick={(event) => { if (!directPeerId) { setNotice(`Conversa privada com ${directPeerName ?? channel.name}.`); return; } const box = event.currentTarget.getBoundingClientRect(); onOpenProfile?.(directPeerId, { left: box.left, right: box.right, top: box.top, bottom: box.bottom }); }} aria-label="Ver informações do amigo" title="Informações do amigo"><RiAccountCircleFill className="h-4 w-4" /></IconButton>
         </nav>
-        <label className="direct-message-search"><span className="visually-hidden">Buscar nesta conversa</span><input value={messageSearch} onChange={(event) => setMessageSearch(event.target.value)} placeholder={`Buscar ${directPeerName ?? channel.name}`} /><FontAwesomeIcon icon={faMagnifyingGlass} /></label>
-      </header> : <header className="retro-header chat-toolbar">
-        <div className="room-context"><b><span className="room-kind-icon" aria-hidden="true">{channel.kind === "text" ? "#" : <FontAwesomeIcon icon={faVolumeHigh} fixedWidth />}</span><span className="room-toolbar-name">{channel.name}</span></b></div>
-        <div className="chat-toolbar-actions">
-          <span className="room-connection-state">{activeVoiceChannelId ? (micMuted ? "VOZ — MUDO" : `P2P — ${peerStatus.toUpperCase()} • ${voiceSuppressionLabel}`) : "CHAT"}</span>
-          {audioPlaybackBlocked && <button onClick={() => void playRemoteAudio()}>Ativar áudio</button>}
-          {onOpenMembers && <button type="button" className={`members-toolbar-button${membersPanelOpen ? " active" : ""}`} onClick={onOpenMembers} aria-expanded={membersPanelOpen} aria-controls="server-members-panel" aria-label="Ver membros do servidor" title="Membros do servidor"><FontAwesomeIcon icon={faUsers} /></button>}
+        <label className="relative hidden sm:block"><span className="visually-hidden">Buscar nesta conversa</span><RiSearchFill className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" /><input className="w-40 rounded-lg border border-stone-300 bg-white py-1.5 pl-8 pr-2.5 text-xs focus-visible:border-brand-500 dark:border-stone-700 dark:bg-stone-950" value={messageSearch} onChange={(event) => setMessageSearch(event.target.value)} placeholder={`Buscar ${directPeerName ?? channel.name}`} /></label>
+      </header> : <header className="flex h-14 shrink-0 items-center gap-3 border-b border-stone-200 bg-stone-50 px-4 dark:border-stone-800 dark:bg-stone-950">
+        <div className="flex min-w-0 flex-1 items-center gap-2 font-semibold"><span aria-hidden="true" className="text-stone-400">{channel.kind === "text" ? "#" : <RiVolumeUpFill className="h-4 w-4" />}</span><span className="truncate text-sm">{channel.name}</span></div>
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="hidden border-l border-stone-300 pl-2.5 font-mono text-[10px] font-medium tracking-[0.12em] text-stone-500 sm:inline dark:border-stone-700 dark:text-stone-400">{activeVoiceChannelId ? (micMuted ? "VOZ · MUDO" : `P2P · ${peerStatus.toUpperCase()} · ${voiceSuppressionLabel}`) : "CHAT"}</span>
+          {audioPlaybackBlocked && <Button size="sm" variant="primary" onClick={() => void playRemoteAudio()}>Ativar áudio</Button>}
+          {onOpenMembers && <IconButton active={membersPanelOpen} onClick={onOpenMembers} aria-expanded={membersPanelOpen} aria-controls="server-members-panel" aria-label="Ver membros do servidor" title="Membros do servidor"><RiGroupFill className="h-4 w-4" /></IconButton>}
         </div>
       </header>}
       <audio ref={screenAudioRef} autoPlay muted={selectedBroadcastId === "sync" || screenVolume === 0} aria-label="Áudio remoto da transmissão"><track kind="captions" label="Sem legendas disponíveis" /></audio>
-      <section className={`chat-first-content${broadcastActive ? " has-broadcast" : ""}${broadcastActive && chatOpenDuringBroadcast ? " broadcast-chat-open" : ""}`} id="top">
-        <section className="broadcast-panel" hidden={!broadcastActive}>
-          <div className="window-title">
-            <span>{viewingSyncSession ? `Sessão sincronizada de ${channel.name}` : selectedRemoteBroadcast ? `${selectedRemoteBroadcast.displayName} — ${selectedRemoteBroadcast.kind === "screen" ? "tela" : "webcam"}` : `Transmissões de ${channel.name}`}</span>
-            <div className="broadcast-title-actions"><button type="button" aria-expanded={chatOpenDuringBroadcast} onClick={() => setChatOpenDuringBroadcast((open) => !open)}>{chatOpenDuringBroadcast ? "Ocultar chat" : "Abrir chat"}</button><span>{viewingSyncSession ? (syncSession?.conductor ? "◆ CONDUZINDO" : "◆ SINCRONIZADO") : selectedBroadcastId ? "● AO VIVO — P2P" : "ESCOLHA UMA FONTE"}</span></div>
+      <section className={`chat-first-content flex min-h-0 flex-1 flex-col overflow-hidden ${broadcastActive ? "has-broadcast" : ""} ${broadcastActive && chatOpenDuringBroadcast ? "md:grid md:grid-cols-[minmax(0,1fr)_360px] md:grid-rows-1" : ""}`} id="top">
+        <section className={`broadcast-panel flex min-h-0 flex-col gap-2 bg-stone-950 p-2 ${broadcastActive && chatOpenDuringBroadcast ? "flex-none md:h-full md:min-h-0" : "flex-1"}`} hidden={!broadcastActive}>
+          <div className="flex items-center justify-between gap-2 text-xs text-stone-300">
+            <span className="truncate font-medium">{viewingSyncSession ? `Sessão sincronizada de ${channel.name}` : selectedRemoteBroadcast ? `${selectedRemoteBroadcast.displayName} — ${selectedRemoteBroadcast.kind === "screen" ? "tela" : "webcam"}` : `Transmissões de ${channel.name}`}</span>
+            <div className="flex shrink-0 items-center gap-2"><button type="button" className="rounded-full bg-white/10 px-2.5 py-1 hover:bg-white/20" aria-expanded={chatOpenDuringBroadcast} onClick={() => setChatOpenDuringBroadcast((open) => !open)}>{chatOpenDuringBroadcast ? "Ocultar chat" : "Abrir chat"}</button><span className="hidden text-brand-400 sm:inline">{viewingSyncSession ? (syncSession?.conductor ? "◆ CONDUZINDO" : "◆ SINCRONIZADO") : selectedBroadcastId ? "● AO VIVO — P2P" : "ESCOLHA UMA FONTE"}</span></div>
           </div>
-          <div className="retro-player" onPointerMove={revealPlayerControls} onPointerDown={revealPlayerControls} onFocusCapture={revealPlayerControls} onBlurCapture={revealPlayerControls}>
+          <div className="relative min-h-[340px] flex-1 overflow-hidden rounded-xl bg-black" onPointerMove={revealPlayerControls} onPointerDown={revealPlayerControls} onFocusCapture={revealPlayerControls} onBlurCapture={revealPlayerControls}>
             <video
               ref={videoRef}
               autoPlay={false}
               playsInline
               muted={screenVolume === 0 || !viewingSyncSession}
               controls={false}
-              className={`retro-video${viewingSyncSession && syncSession?.kind !== "youtube" ? " active" : ""}`}
+              className={`absolute inset-0 h-full w-full object-contain opacity-0 transition-opacity ${viewingSyncSession && syncSession?.kind !== "youtube" ? "opacity-100" : ""}`}
               onClick={unlockFollowerPlayback}
               onPlay={handleSyncPlay}
               onPause={handleSyncPause}
@@ -3671,35 +3671,35 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               {/* O conteúdo é tela compartilhada ou mídia remota, então não há legenda para embutir. */}
               <track kind="captions" label="Sem legendas disponíveis" />
             </video>
-            <video ref={streamVideoRef} autoPlay playsInline muted controls={false} className={`retro-video${selectedBroadcastId && selectedBroadcastId !== "sync" ? " active" : ""}`}><track kind="captions" label="Sem legendas disponíveis" /></video>
-            <div ref={youtubeContainerRef} className={`youtube-sync-player${viewingSyncSession && syncSession?.kind === "youtube" ? " active" : ""}`} aria-label={syncSession?.kind === "youtube" ? `Player do YouTube — ${syncSession.mediaTitle}` : undefined} />
-            {viewingSyncSession && syncSession && !syncMedia && <div className="ascii-empty"><span className="old-camera">▶</span><h1>Player indisponível</h1><p>Não foi possível carregar <b>{syncSession.mediaTitle}</b>.</p><button className="account-primary" onClick={() => { setSyncUrl(syncSession.mediaUrl); setSyncModal(true); }}>Tentar novamente</button></div>}
-            {!selectedBroadcastId && <div className="ascii-empty"><span className="old-camera">▶</span><h1>Escolha o que assistir</h1><p>A sessão e as transmissões continuam disponíveis abaixo.</p></div>}
-            {broadcastActive && <img className="player-watermark" src="/concord-mark.png" alt="" aria-hidden="true" />}
-            {broadcastActive && selectedBroadcastId && <div className={`player-now-playing${playerControlsAutoHide ? ` auto-hide${playerControlsVisible ? " is-visible" : " is-hidden"}` : ""}`}>
-              <small>{viewingSyncSession ? "Sessão sincronizada" : selectedRemoteBroadcast?.kind === "camera" ? "Webcam ao vivo" : "Transmissão ao vivo"}</small>
-              <strong>{viewingSyncSession && syncSession ? syncSession.mediaTitle : selectedRemoteBroadcast?.displayName ?? user.displayName}</strong>
+            <video ref={streamVideoRef} autoPlay playsInline muted controls={false} className={`absolute inset-0 h-full w-full object-contain opacity-0 transition-opacity ${selectedBroadcastId && selectedBroadcastId !== "sync" ? "opacity-100" : ""}`}><track kind="captions" label="Sem legendas disponíveis" /></video>
+            <div ref={youtubeContainerRef} className={`absolute inset-0 h-full w-full opacity-0 transition-opacity ${viewingSyncSession && syncSession?.kind === "youtube" ? "pointer-events-auto opacity-100" : "pointer-events-none"}`} aria-label={syncSession?.kind === "youtube" ? `Player do YouTube — ${syncSession.mediaTitle}` : undefined} />
+            {viewingSyncSession && syncSession && !syncMedia && <div className="absolute inset-0 grid place-items-center gap-2 p-5 text-center text-stone-300"><span className="text-3xl">▶</span><h1 className="text-base font-semibold text-stone-100">Player indisponível</h1><p className="text-xs">Não foi possível carregar <b>{syncSession.mediaTitle}</b>.</p><Button variant="primary" onClick={() => { setSyncUrl(syncSession.mediaUrl); setSyncModal(true); }}>Tentar novamente</Button></div>}
+            {!selectedBroadcastId && <div className="absolute inset-0 grid place-items-center gap-2 p-5 text-center text-stone-400"><span className="text-3xl">▶</span><h1 className="text-base font-semibold text-stone-200">Escolha o que assistir</h1><p className="text-xs">A sessão e as transmissões continuam disponíveis abaixo.</p></div>}
+            {broadcastActive && <img className="pointer-events-none absolute bottom-16 right-4 z-[3] h-8 w-9 object-contain opacity-25" src="/concord-mark.png" alt="" aria-hidden="true" />}
+            {broadcastActive && selectedBroadcastId && <div className={`pointer-events-none absolute inset-x-0 top-0 z-[4] grid gap-0.5 bg-gradient-to-b from-black/70 to-transparent p-4 text-stone-100 transition-all ${playerControlsAutoHide ? (playerControlsVisible ? "opacity-100" : "-translate-y-1 opacity-0") : ""}`}>
+              <small className="text-[10px] font-bold uppercase tracking-wide text-brand-300">{viewingSyncSession ? "Sessão sincronizada" : selectedRemoteBroadcast?.kind === "camera" ? "Webcam ao vivo" : "Transmissão ao vivo"}</small>
+              <strong className="truncate text-base font-semibold">{viewingSyncSession && syncSession ? syncSession.mediaTitle : selectedRemoteBroadcast?.displayName ?? user.displayName}</strong>
             </div>}
-            {viewingSyncSession && syncSession?.conductor && syncMedia && syncPlayerPaused && <button type="button" className="player-center-play" onClick={() => void toggleConductorPlayback()} aria-label="Reproduzir para todos" title="Reproduzir para todos"><FontAwesomeIcon icon={faPlay} /></button>}
-            {viewingSyncSession && syncSession?.conductor && filmesJrQueue && hasFilmesJrEpisodeList && filmesJrEpisodesOpen && <div className="player-episodes-overlay" onPointerDown={(event) => { if (event.target === event.currentTarget) setFilmesJrEpisodesOpen(false); }}>
-              <aside className="player-episodes-panel" id="filmesjr-player-episodes" aria-label={`Episódios de ${catalogTitleName(filmesJrQueue.title)}`}>
-                <header className="player-episodes-header">
-                  <span><small>Episódios</small><strong>{catalogTitleName(filmesJrQueue.title)}</strong>{filmesJrCurrentPlayback && <em>{catalogEpisodeCode(filmesJrCurrentPlayback)}</em>}</span>
-                  <button type="button" onClick={() => setFilmesJrEpisodesOpen(false)} aria-label="Fechar episódios" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button>
+            {viewingSyncSession && syncSession?.conductor && syncMedia && syncPlayerPaused && <button type="button" className="absolute left-1/2 top-1/2 z-[5] grid h-16 w-16 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-white/25 bg-black/70 text-white backdrop-blur hover:bg-brand-600" onClick={() => void toggleConductorPlayback()} aria-label="Reproduzir para todos" title="Reproduzir para todos"><RiPlayFill className="h-6 w-6" /></button>}
+            {viewingSyncSession && syncSession?.conductor && filmesJrQueue && hasFilmesJrEpisodeList && filmesJrEpisodesOpen && <div className="absolute inset-0 z-[6] flex justify-end bg-black/50" onPointerDown={(event) => { if (event.target === event.currentTarget) setFilmesJrEpisodesOpen(false); }}>
+              <aside className="thin-scroll flex h-full w-full max-w-sm flex-col overflow-y-auto bg-stone-900 text-stone-100" id="filmesjr-player-episodes" aria-label={`Episódios de ${catalogTitleName(filmesJrQueue.title)}`}>
+                <header className="flex items-center justify-between border-b border-white/10 p-3.5">
+                  <span className="min-w-0"><small className="block text-[10px] uppercase tracking-wide text-stone-400">Episódios</small><strong className="block truncate text-sm">{catalogTitleName(filmesJrQueue.title)}</strong>{filmesJrCurrentPlayback && <em className="block text-xs not-italic text-stone-400">{catalogEpisodeCode(filmesJrCurrentPlayback)}</em>}</span>
+                  <button type="button" className="text-stone-400 hover:text-white" onClick={() => setFilmesJrEpisodesOpen(false)} aria-label="Fechar episódios" title="Fechar"><RiCloseFill className="h-4 w-4" /></button>
                 </header>
-                <div className="player-episodes-list">
+                <div className="min-h-0 flex-1">
                   {filmesJrPlayerSeasons.map((season) => {
                     const expanded = season.seasonNumber === filmesJrPlayerActiveSeason;
-                    return <section className="player-season-group" key={season.seasonNumber}>
-                      <button type="button" className={`player-season-header${expanded ? " expanded" : ""}`} onClick={() => setFilmesJrEpisodesSeason(expanded ? null : season.seasonNumber)} aria-expanded={expanded}>
-                        <span>Temporada {season.seasonNumber}</span><span><small>{season.playbacks.length} episódios</small><FontAwesomeIcon icon={faChevronDown} /></span>
+                    return <section className="border-b border-white/10" key={season.seasonNumber}>
+                      <button type="button" className="flex w-full items-center justify-between p-3.5 text-left text-sm font-medium hover:bg-white/5" onClick={() => setFilmesJrEpisodesSeason(expanded ? null : season.seasonNumber)} aria-expanded={expanded}>
+                        <span>Temporada {season.seasonNumber}</span><span className="flex items-center gap-1.5 text-xs text-stone-400"><small>{season.playbacks.length} episódios</small><RiArrowDownSFill className={`h-3.5 w-3.5 transition-transform ${expanded ? "rotate-180" : ""}`} /></span>
                       </button>
-                      {expanded && <div className="player-season-episodes">{season.playbacks.map((playback, index) => {
+                      {expanded && <div className="grid gap-1 p-2">{season.playbacks.map((playback, index) => {
                         const current = sameCatalogPlayback(playback, filmesJrCurrentPlayback);
-                        return <button type="button" className={`player-episode-row${current ? " current" : ""}`} key={`${playback.seasonNumber}-${playback.episodeNumber}-${playback.url}`} onClick={() => startFilmesJrPlayback(filmesJrQueue.title, playback)} aria-current={current ? "true" : undefined}>
-                          <span className="player-episode-number">{playback.episodeNumber ?? index + 1}</span>
-                          <span className="player-episode-thumb"><CatalogArtwork sources={[playback.imageUrl, filmesJrQueue.title.backdropUrl, filmesJrQueue.title.imageUrl]} />{current && <i><FontAwesomeIcon icon={faPlay} /> Assistindo</i>}</span>
-                          <span className="player-episode-copy"><b>{catalogEpisodeName(playback, index)}</b><small>{catalogEpisodeCode(playback)}</small></span>
+                        return <button type="button" className={`flex items-center gap-2.5 rounded-lg p-2 text-left ${current ? "bg-brand-900/40" : "hover:bg-white/5"}`} key={`${playback.seasonNumber}-${playback.episodeNumber}-${playback.url}`} onClick={() => startFilmesJrPlayback(filmesJrQueue.title, playback)} aria-current={current ? "true" : undefined}>
+                          <span className="w-5 shrink-0 text-center text-xs text-stone-400">{playback.episodeNumber ?? index + 1}</span>
+                          <span className="relative h-12 w-20 shrink-0 overflow-hidden rounded-md"><CatalogArtwork className="h-full w-full object-cover" sources={[playback.imageUrl, filmesJrQueue.title.backdropUrl, filmesJrQueue.title.imageUrl]} />{current && <i className="absolute inset-0 grid place-items-center gap-0.5 bg-black/60 text-[10px] font-semibold not-italic text-brand-300"><RiPlayFill className="mx-auto h-3.5 w-3.5" /> Assistindo</i>}</span>
+                          <span className="min-w-0 flex-1"><b className="block truncate text-xs">{catalogEpisodeName(playback, index)}</b><small className="text-[11px] text-stone-400">{catalogEpisodeCode(playback)}</small></span>
                         </button>;
                       })}</div>}
                     </section>;
@@ -3707,272 +3707,281 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 </div>
               </aside>
             </div>}
-            {broadcastActive && !(viewingSyncSession && syncSession?.kind === "youtube") && ((viewingSyncSession && conductingSyncSession) || showViewerControls) && <div className={`player-controlbar${playerControlsAutoHide ? ` auto-hide${playerControlsVisible ? " is-visible" : " is-hidden"}` : ""}`}>
-              {viewingSyncSession && syncSession?.conductor && <div className="sync-conductor-controls">
-                <button type="button" onClick={() => void toggleConductorPlayback()} aria-label={syncPlayerPaused ? "Reproduzir para todos" : "Pausar para todos"} title={syncPlayerPaused ? "Reproduzir para todos" : "Pausar para todos"}><FontAwesomeIcon icon={syncPlayerPaused ? faPlay : faPause} fixedWidth /></button>
-                <input type="range" min="0" max={Math.max(0, effectiveSyncDuration)} step="0.1" value={Math.min(syncPosition, Math.max(0, effectiveSyncDuration))} disabled={!effectiveSyncDuration} onChange={(event) => seekConductor(Number(event.target.value))} aria-label="Posição sincronizada do filme" />
-                <time>{formatPosition(syncPosition)} <span>/ {effectiveSyncDuration > 0 ? formatPosition(effectiveSyncDuration) : "--:--"}</span></time>
-                {hasFilmesJrEpisodeList && <button type="button" className={filmesJrEpisodesOpen ? "active" : ""} onClick={toggleFilmesJrEpisodes} aria-label="Mostrar episódios" title="Episódios" aria-expanded={filmesJrEpisodesOpen} aria-controls="filmesjr-player-episodes"><FontAwesomeIcon icon={faListUl} fixedWidth /></button>}
-                {hasNextFilmesJrEpisode && <button type="button" onClick={playNextFilmesJrEpisode} aria-label="Ir para o próximo episódio" title="Próximo episódio"><FontAwesomeIcon icon={faForwardStep} fixedWidth /></button>}
+            {broadcastActive && !(viewingSyncSession && syncSession?.kind === "youtube") && ((viewingSyncSession && conductingSyncSession) || showViewerControls) && <div className={`absolute inset-x-3.5 bottom-3.5 z-[4] flex min-h-[52px] items-center gap-2 rounded-xl border border-white/10 bg-stone-950/85 px-2.5 py-1.5 text-stone-100 backdrop-blur transition-all ${playerControlsAutoHide ? (playerControlsVisible ? "opacity-100" : "translate-y-3 opacity-0") : ""}`}>
+              {viewingSyncSession && syncSession?.conductor && <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <IconButton size="sm" className="text-stone-100 hover:bg-white/10" onClick={() => void toggleConductorPlayback()} aria-label={syncPlayerPaused ? "Reproduzir para todos" : "Pausar para todos"} title={syncPlayerPaused ? "Reproduzir para todos" : "Pausar para todos"}>{syncPlayerPaused ? <RiPlayFill className="h-3.5 w-3.5" /> : <RiPauseFill className="h-3.5 w-3.5" />}</IconButton>
+                <input className="range-slider min-w-0 flex-1 text-brand-400" type="range" min="0" max={Math.max(0, effectiveSyncDuration)} step="0.1" value={Math.min(syncPosition, Math.max(0, effectiveSyncDuration))} disabled={!effectiveSyncDuration} onChange={(event) => seekConductor(Number(event.target.value))} aria-label="Posição sincronizada do filme" />
+                <time className="shrink-0 font-mono text-[10px] text-stone-300">{formatPosition(syncPosition)} <span className="text-stone-500">/ {effectiveSyncDuration > 0 ? formatPosition(effectiveSyncDuration) : "--:--"}</span></time>
+                {hasFilmesJrEpisodeList && <IconButton size="sm" active={filmesJrEpisodesOpen} className="text-stone-100 hover:bg-white/10" onClick={toggleFilmesJrEpisodes} aria-label="Mostrar episódios" title="Episódios" aria-expanded={filmesJrEpisodesOpen} aria-controls="filmesjr-player-episodes"><RiPlayListFill className="h-3.5 w-3.5" /></IconButton>}
+                {hasNextFilmesJrEpisode && <IconButton size="sm" className="text-stone-100 hover:bg-white/10" onClick={playNextFilmesJrEpisode} aria-label="Ir para o próximo episódio" title="Próximo episódio"><RiSkipForwardFill className="h-3.5 w-3.5" /></IconButton>}
               </div>}
-              {showViewerControls && <div className="local-media-controls" aria-label="Controles locais do espectador">
-                {viewingSyncSession && syncSession && !syncSession.conductor && !syncPlayerPaused && <button type="button" className="sync-vote-button" disabled={!connected} onClick={requestVote} aria-label="Votar para pausar a sessão" title={connected ? "Votar para pausar para todos" : "Aguardando conexão com os participantes"}><FontAwesomeIcon icon={faPause} fixedWidth /><span>Votar pausa</span></button>}
-                <button type="button" className={screenVolume === 0 ? "active" : ""} onClick={toggleMediaAudio} aria-label={screenVolume === 0 ? "Ativar áudio da transmissão" : "Mutar áudio da transmissão"} title={screenVolume === 0 ? "Ativar áudio local" : "Mutar áudio local"}><FontAwesomeIcon icon={screenVolume === 0 ? faVolumeXmark : faVolumeHigh} fixedWidth /></button>
-                <input type="range" min="0" max="100" step="1" value={Math.round(screenVolume * 100)} onChange={(event) => changeScreenVolume(Number(event.target.value) / 100)} aria-label={syncSession ? "Volume local do player sincronizado" : "Volume local da transmissão de tela"} />
-                <span>{Math.round(screenVolume * 100)}%</span>
-                <button type="button" className={pictureInPicture ? "active" : ""} disabled={!pictureInPictureSupported} onClick={() => void togglePictureInPicture()} aria-label={pictureInPicture ? "Fechar Picture-in-Picture" : "Abrir Picture-in-Picture"} title={pictureInPictureSupported ? (pictureInPicture ? "Fechar Picture-in-Picture" : "Picture-in-Picture") : "Picture-in-Picture indisponível neste navegador"}><FontAwesomeIcon icon={faClone} fixedWidth /></button>
-                <button type="button" className={playerFullscreen ? "active" : ""} onClick={() => void togglePlayerFullscreen()} aria-label={playerFullscreen ? "Sair da tela cheia" : "Abrir em tela cheia"} title={playerFullscreen ? "Sair da tela cheia" : "Tela cheia"}><FontAwesomeIcon icon={playerFullscreen ? faCompress : faExpand} fixedWidth /></button>
+              {showViewerControls && <div className="ml-auto flex shrink-0 items-center gap-1.5" aria-label="Controles locais do espectador">
+                {viewingSyncSession && syncSession && !syncSession.conductor && !syncPlayerPaused && <Button size="sm" className="bg-white/10 text-white hover:bg-white/20" disabled={!connected} onClick={requestVote} aria-label="Votar para pausar a sessão" title={connected ? "Votar para pausar para todos" : "Aguardando conexão com os participantes"}><RiPauseFill className="h-3.5 w-3.5" /><span>Votar pausa</span></Button>}
+                <IconButton size="sm" active={screenVolume === 0} className="text-stone-100 hover:bg-white/10" onClick={toggleMediaAudio} aria-label={screenVolume === 0 ? "Ativar áudio da transmissão" : "Mutar áudio da transmissão"} title={screenVolume === 0 ? "Ativar áudio local" : "Mutar áudio local"}>{screenVolume === 0 ? <RiVolumeMuteFill className="h-3.5 w-3.5" /> : <RiVolumeUpFill className="h-3.5 w-3.5" />}</IconButton>
+                <input className="range-slider w-16 text-brand-400" type="range" min="0" max="100" step="1" value={Math.round(screenVolume * 100)} onChange={(event) => changeScreenVolume(Number(event.target.value) / 100)} aria-label={syncSession ? "Volume local do player sincronizado" : "Volume local da transmissão de tela"} />
+                <span className="w-8 shrink-0 text-right text-[10px] text-stone-300">{Math.round(screenVolume * 100)}%</span>
+                <IconButton size="sm" active={pictureInPicture} className="text-stone-100 hover:bg-white/10" disabled={!pictureInPictureSupported} onClick={() => void togglePictureInPicture()} aria-label={pictureInPicture ? "Fechar Picture-in-Picture" : "Abrir Picture-in-Picture"} title={pictureInPictureSupported ? (pictureInPicture ? "Fechar Picture-in-Picture" : "Picture-in-Picture") : "Picture-in-Picture indisponível neste navegador"}><RiPictureInPictureFill className="h-3.5 w-3.5" /></IconButton>
+                <IconButton size="sm" active={playerFullscreen} className="text-stone-100 hover:bg-white/10" onClick={() => void togglePlayerFullscreen()} aria-label={playerFullscreen ? "Sair da tela cheia" : "Abrir em tela cheia"} title={playerFullscreen ? "Sair da tela cheia" : "Tela cheia"}>{playerFullscreen ? <RiFullscreenExitFill className="h-3.5 w-3.5" /> : <RiFullscreenFill className="h-3.5 w-3.5" />}</IconButton>
               </div>}
             </div>}
           </div>
-          <div className="stream-statusbar">
-            <div className="stream-spec">{viewingSyncSession && syncSession ? <>{syncSession.kind === "youtube" ? "Player oficial do YouTube" : "URL direta"} • mídia não passa pelo Concord{syncSession.conductor && ` • ${Object.keys(syncReady).length} conectado(s)`}</> : <>Fonte escolhida localmente • Full HD até 30 fps • áudio {screenHasAudio ? "ligado" : "indisponível/desligado"}</>}</div>
+          <div className="flex min-h-[30px] items-center justify-between gap-3.5 rounded-lg bg-stone-900 px-3 py-1.5 text-[10px] text-stone-400">
+            <div className="truncate font-mono">{viewingSyncSession && syncSession ? <>{syncSession.kind === "youtube" ? "Player oficial do YouTube" : "URL direta"} • mídia não passa pelo Concord{syncSession.conductor && ` • ${Object.keys(syncReady).length} conectado(s)`}</> : <>Fonte escolhida localmente • Full HD até 30 fps • áudio {screenHasAudio ? "ligado" : "indisponível/desligado"}</>}</div>
           </div>
-          {alternativeBroadcastCount > 0 && <div className="broadcast-grid" aria-label="Outras fontes disponíveis">{syncSession && selectedBroadcastId !== "sync" && <SourceTile label={`Sessão — ${syncSession.mediaTitle}`} selected={false} onSelect={selectSyncView} />}{screenStreamRef.current && selectedBroadcastId !== "local-screen" && <MediaTile stream={screenStreamRef.current} label={`${user.displayName} — tela`} kind="screen" selected={false} onSelect={() => { if (screenStreamRef.current) selectLocalBroadcast(screenStreamRef.current, "local-screen"); }} />}{cameraStreamRef.current && selectedBroadcastId !== "local-camera" && <MediaTile stream={cameraStreamRef.current} label={`${user.displayName} — webcam`} kind="camera" selected={false} onSelect={() => { if (cameraStreamRef.current) selectLocalBroadcast(cameraStreamRef.current, "local-camera"); }} />}{remoteBroadcasts.filter((item) => item.id !== selectedBroadcastId).map((item) => <MediaTile key={item.id} stream={item.stream} label={`${item.displayName} — ${item.kind === "screen" ? "tela" : "webcam"}`} kind={item.kind} selected={false} onSelect={() => selectBroadcast(item)} />)}</div>}
+          {alternativeBroadcastCount > 0 && <div className="flex gap-1.5 overflow-x-auto" aria-label="Outras fontes disponíveis">{syncSession && selectedBroadcastId !== "sync" && <SourceTile label={`Sessão — ${syncSession.mediaTitle}`} selected={false} onSelect={selectSyncView} />}{screenStreamRef.current && selectedBroadcastId !== "local-screen" && <MediaTile stream={screenStreamRef.current} label={`${user.displayName} — tela`} kind="screen" selected={false} onSelect={() => { if (screenStreamRef.current) selectLocalBroadcast(screenStreamRef.current, "local-screen"); }} />}{cameraStreamRef.current && selectedBroadcastId !== "local-camera" && <MediaTile stream={cameraStreamRef.current} label={`${user.displayName} — webcam`} kind="camera" selected={false} onSelect={() => { if (cameraStreamRef.current) selectLocalBroadcast(cameraStreamRef.current, "local-camera"); }} />}{remoteBroadcasts.filter((item) => item.id !== selectedBroadcastId).map((item) => <MediaTile key={item.id} stream={item.stream} label={`${item.displayName} — ${item.kind === "screen" ? "tela" : "webcam"}`} kind={item.kind} selected={false} onSelect={() => selectBroadcast(item)} />)}</div>}
         </section>
-        <section className="chat-terminal primary-chat" hidden={broadcastActive && !chatOpenDuringBroadcast}>
-          <div className="chat-log" ref={chatLogRef}>{visibleMessages.length === 0 ? <div className="empty-chat">{messageSearch.trim() ? "Nenhuma mensagem encontrada nesta conversa." : <>Nenhuma mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}.<br />Comece a conversa desta sala.</>}</div> : visibleMessages.map((item, index) => <Fragment key={item.id}>
-            {(index === 0 || messageDayKey(visibleMessages[index - 1].createdAt) !== messageDayKey(item.createdAt)) && <div className="chat-day-separator"><span>{formatMessageDay(item.createdAt)}</span></div>}
-            <article id={`message-${item.id}`} className={`${item.userId === user.id ? "mine" : "theirs"}${messageMentionsUsername(item.body, user.username) ? " mentions-me" : ""}`}>
-              <nav className="message-hover-actions" aria-label={`Ações da mensagem de ${item.displayName}`}>
-                {QUICK_REACTIONS.map((emoji) => <button type="button" className="quick-reaction" key={emoji} onClick={() => void toggleMessageReaction(item.id, "emoji", emoji)} aria-label={`Reagir com ${emoji}`} title={`Reagir com ${emoji}`}>{emoji}</button>)}
-                <button type="button" className="message-reaction-add" onClick={(event) => openReactionPicker(item.id, event.currentTarget)} aria-label="Mais reações" title="Mais reações"><FontAwesomeIcon icon={faFaceSmile} /></button>
-                <span />
-                <button type="button" onClick={() => startReply(item)} aria-label="Responder" title="Responder"><FontAwesomeIcon icon={faReply} /></button>
-                {item.userId === user.id && Boolean(item.body) && <button type="button" onClick={() => startEditing(item)} aria-label="Editar mensagem" title="Editar mensagem"><FontAwesomeIcon icon={faPen} /></button>}
+        <section className={`chat-terminal primary-chat flex min-h-0 flex-1 flex-col ${broadcastActive && chatOpenDuringBroadcast ? "md:h-full md:min-h-0 md:border-l md:border-stone-800" : ""}`} hidden={broadcastActive && !chatOpenDuringBroadcast}>
+          <div className="thin-scroll min-h-0 flex-1 overflow-y-auto bg-white p-3 dark:bg-stone-950" ref={chatLogRef}>{visibleMessages.length === 0 ? <div className="grid h-full place-content-center text-center text-xs text-stone-400">{messageSearch.trim() ? "Nenhuma mensagem encontrada nesta conversa." : <>Nenhuma mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}.<br />Comece a conversa desta sala.</>}</div> : visibleMessages.map((item, index) => <Fragment key={item.id}>
+            {(index === 0 || messageDayKey(visibleMessages[index - 1].createdAt) !== messageDayKey(item.createdAt)) && <div className="my-5 flex items-center gap-2 text-[10px] font-medium text-stone-500 dark:text-stone-400"><span className="h-px w-8 bg-brand-400 dark:bg-brand-700" />{formatMessageDay(item.createdAt)}</div>}
+            <article id={`message-${item.id}`} className={`group relative mb-1.5 rounded-md border-l-2 px-2.5 py-2 ${messageMentionsUsername(item.body, user.username) ? "border-amber-500 bg-amber-50 dark:bg-amber-950/20" : "border-transparent hover:bg-stone-100/80 dark:hover:bg-white/5"}`}>
+              <nav className="absolute -top-3.5 right-2 z-10 hidden items-center gap-0.5 rounded-lg border border-stone-200 bg-white p-0.5 shadow-md group-hover:flex dark:border-stone-700 dark:bg-stone-800" aria-label={`Ações da mensagem de ${item.displayName}`}>
+                {QUICK_REACTIONS.map((emoji) => <button type="button" className="rounded-md px-1.5 py-1 text-sm hover:bg-stone-100 dark:hover:bg-white/10" key={emoji} onClick={() => void toggleMessageReaction(item.id, "emoji", emoji)} aria-label={`Reagir com ${emoji}`} title={`Reagir com ${emoji}`}>{emoji}</button>)}
+                <IconButton size="sm" onClick={(event) => openReactionPicker(item.id, event.currentTarget)} aria-label="Mais reações" title="Mais reações"><RiEmotionFill className="h-3.5 w-3.5" /></IconButton>
+                <IconButton size="sm" onClick={() => startReply(item)} aria-label="Responder" title="Responder"><RiReplyFill className="h-3.5 w-3.5" /></IconButton>
+                {item.userId === user.id && Boolean(item.body) && <IconButton size="sm" onClick={() => startEditing(item)} aria-label="Editar mensagem" title="Editar mensagem"><RiPencilFill className="h-3.5 w-3.5" /></IconButton>}
               </nav>
-              <header>
-                <button type="button" className="chat-message-author" onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); onOpenProfile?.(item.userId, { left: box.left, right: box.right, top: box.top, bottom: box.bottom }); }} title={`Ver perfil de ${item.displayName}`}>{item.displayName}</button>
-                <span className="chat-message-meta"><time dateTime={item.createdAt} title={new Date(item.createdAt).toLocaleString("pt-BR")}>{new Date(item.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time>{item.editedAt && <small className="edited-marker" title={new Date(item.editedAt).toLocaleString("pt-BR")}>(editada)</small>}</span>
+              {item.replyTo && <button type="button" className="relative mb-1 ml-1 flex max-w-[calc(100%-0.25rem)] items-center gap-1.5 overflow-hidden py-0.5 pl-6 text-left text-xs text-stone-500 before:absolute before:left-0 before:top-1/2 before:h-[calc(100%+0.35rem)] before:w-4 before:rounded-tl-md before:border-l-2 before:border-t-2 before:border-stone-300 hover:text-stone-700 hover:before:border-brand-500 dark:text-stone-400 dark:before:border-stone-600 dark:hover:text-stone-200" onClick={() => focusReferencedMessage(item.replyTo!.id)} title="Ir para a mensagem respondida"><b className="shrink-0 font-semibold text-stone-700 dark:text-stone-200">{item.replyTo.displayName}</b><span className="truncate">{item.replyTo.body || (item.replyTo.mediaKind === "sticker" ? "Figurinha" : "Mídia")}</span></button>}
+              <header className="flex items-baseline gap-2">
+                <button type="button" className="chat-message-author text-sm font-semibold hover:underline" onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); onOpenProfile?.(item.userId, { left: box.left, right: box.right, top: box.top, bottom: box.bottom }); }} title={`Ver perfil de ${item.displayName}`}>{item.displayName}</button>
+                <span className="flex items-center gap-1.5 text-[10px] text-stone-400"><time dateTime={item.createdAt} title={new Date(item.createdAt).toLocaleString("pt-BR")}>{new Date(item.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time>{item.editedAt && <small title={new Date(item.editedAt).toLocaleString("pt-BR")}>(editada)</small>}</span>
               </header>
-              {item.replyTo && <button type="button" className="message-reply-reference" onClick={() => focusReferencedMessage(item.replyTo!.id)}><FontAwesomeIcon icon={faReply} /><span><b>{item.replyTo.displayName}</b><small>{item.replyTo.body || (item.replyTo.mediaKind === "sticker" ? "Figurinha" : "Mídia")}</small></span></button>}
-              {editingMessage?.id === item.id ? <form className="message-edit-form" onSubmit={saveEditedMessage}><input value={editBody} onChange={(event) => setEditBody(event.target.value)} maxLength={1000} autoFocus onKeyDown={(event) => { if (event.key === "Escape") cancelEditing(); }} aria-label="Editar mensagem" /><span><small>Enter para salvar · Esc para cancelar</small><button type="button" onClick={cancelEditing}>Cancelar</button><button type="submit" disabled={!editBody.trim()}>Salvar</button></span></form> : item.body && <p>{renderMessageBody(item.body, user.username)}</p>}
+              {editingMessage?.id === item.id ? <form className="flex items-center gap-2" onSubmit={saveEditedMessage}><TextInput className="flex-1" value={editBody} onChange={(event) => setEditBody(event.target.value)} maxLength={1000} onKeyDown={(event) => { if (event.key === "Escape") cancelEditing(); }} aria-label="Editar mensagem" /><span className="flex shrink-0 items-center gap-1.5 text-[10px] text-stone-400"><button type="button" onClick={cancelEditing}>Cancelar</button><Button size="sm" variant="primary" type="submit" disabled={!editBody.trim()}>Salvar</Button></span></form> : item.body && <p className="whitespace-pre-wrap break-words text-sm">{renderMessageBody(item.body, user.username)}</p>}
               {editingMessage?.id !== item.id && item.body && extractInviteLink(item.body) && (() => { const invite = extractInviteLink(item.body)!; return <InviteMessageEmbed key={invite.token} url={invite.url} token={invite.token} channelId={invite.channelId} />; })()}
-              {item.mediaUrl && (item.mediaKind === "audio" ? <div className="chat-audio-message"><span><FontAwesomeIcon icon={faMicrophone} /></span><ChatVoiceNote url={displayedMediaUrl(item.mediaUrl)} label={`Mensagem de voz de ${item.displayName}`} /></div> : <a className={`chat-media ${item.mediaKind === "sticker" ? "sticker" : ""}`} href={displayedMediaUrl(item.mediaUrl)} target="_blank" rel="noreferrer"><img src={displayedMediaUrl(item.mediaUrl)} alt={item.mediaKind === "sticker" ? "Figurinha enviada" : "Imagem enviada no chat"} loading="lazy" /></a>)}
-              {Boolean(item.reactions?.length) && <div className="message-reactions" aria-label="Reações à mensagem">{item.reactions?.map((reaction) => <button type="button" key={`${reaction.kind}-${reaction.value}`} className={reaction.reactedByMe ? "reacted" : ""} onClick={() => void toggleMessageReaction(item.id, reaction.kind, reaction.value)} title={reaction.reactedByMe ? "Remover sua reação" : "Adicionar esta reação"}>{reaction.kind === "sticker" ? <img src={displayedMediaUrl(reaction.value)} alt="Figurinha" /> : <span>{reaction.value}</span>}<b>{reaction.count}</b></button>)}</div>}
+              {item.mediaUrl && (item.mediaKind === "audio" ? <div className="mt-1.5 flex items-center gap-2"><RiMicFill className="h-4 w-4 text-stone-400" /><ChatVoiceNote url={displayedMediaUrl(item.mediaUrl)} label={`Mensagem de voz de ${item.displayName}`} /></div> : <a className="mt-1.5 block w-fit max-w-[min(460px,85%)] overflow-hidden rounded-lg border border-stone-200 dark:border-stone-700" href={displayedMediaUrl(item.mediaUrl)} target="_blank" rel="noreferrer"><img className={item.mediaKind === "sticker" ? "h-32 w-32 object-contain" : "max-h-[330px] max-w-full object-contain"} src={displayedMediaUrl(item.mediaUrl)} alt={item.mediaKind === "sticker" ? "Figurinha enviada" : "Imagem enviada no chat"} loading="lazy" /></a>)}
+              {Boolean(item.reactions?.length) && <div className="mt-1.5 flex flex-wrap gap-1" aria-label="Reações à mensagem">{item.reactions?.map((reaction) => <button type="button" key={`${reaction.kind}-${reaction.value}`} className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${reaction.reactedByMe ? "border-brand-400 bg-brand-100 dark:bg-brand-900/40" : "border-stone-200 hover:bg-stone-100 dark:border-stone-700 dark:hover:bg-white/5"}`} onClick={() => void toggleMessageReaction(item.id, reaction.kind, reaction.value)} title={reaction.reactedByMe ? "Remover sua reação" : "Adicionar esta reação"}>{reaction.kind === "sticker" ? <img className="h-4 w-4 object-contain" src={displayedMediaUrl(reaction.value)} alt="Figurinha" /> : <span>{reaction.value}</span>}<b>{reaction.count}</b></button>)}</div>}
             </article>
           </Fragment>)}</div>
-          {reactionPicker && <aside className="message-reaction-picker" role="dialog" aria-label="Escolher reação" style={{ left: reactionPicker.left, top: reactionPicker.top }}>
-            <header><button type="button" className={reactionTab === "emoji" ? "active" : ""} onClick={() => setReactionTab("emoji")}>Emoji</button><button type="button" className={reactionTab === "sticker" ? "active" : ""} onClick={() => setReactionTab("sticker")}>Figurinhas</button><button type="button" className="reaction-picker-close" onClick={closeReactionPicker} aria-label="Fechar"><FontAwesomeIcon icon={faXmark} /></button></header>
-            {reactionTab === "emoji" ? <div className="complete-emoji-picker compact"><Suspense fallback={<div className="emoji-picker-loading">Carregando emojis…</div>}><CompleteEmojiPicker onSelect={(emoji) => void toggleMessageReaction(reactionPicker.messageId, "emoji", emoji.emoji, true)} /></Suspense></div> : <div className="reaction-sticker-grid">{stickers.map((sticker) => <button type="button" key={sticker.id} onClick={() => void toggleMessageReaction(reactionPicker.messageId, "sticker", sticker.url, true)} title={sticker.name}><img src={displayedMediaUrl(sticker.url)} alt={sticker.name} /></button>)}{stickers.length === 0 && <p>Crie uma figurinha no botão de mídia para reagir com ela.</p>}</div>}
+          {reactionPicker && <aside className="message-reaction-picker fixed z-[600] w-72 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Escolher reação" style={{ left: reactionPicker.left, top: reactionPicker.top }}>
+            <header className="flex items-center border-b border-stone-200 dark:border-stone-800"><button type="button" className={`flex-1 px-3 py-2 text-xs font-medium ${reactionTab === "emoji" ? "border-b-2 border-brand-500 text-brand-700 dark:text-brand-300" : "text-stone-500"}`} onClick={() => setReactionTab("emoji")}>Emoji</button><button type="button" className={`flex-1 px-3 py-2 text-xs font-medium ${reactionTab === "sticker" ? "border-b-2 border-brand-500 text-brand-700 dark:text-brand-300" : "text-stone-500"}`} onClick={() => setReactionTab("sticker")}>Figurinhas</button><IconButton size="sm" className="mr-1" onClick={closeReactionPicker} aria-label="Fechar"><RiCloseFill className="h-3.5 w-3.5" /></IconButton></header>
+            {reactionTab === "emoji" ? <div className="h-72"><Suspense fallback={<div className="grid h-full place-items-center text-xs text-stone-400">Carregando emojis…</div>}><CompleteEmojiPicker onSelect={(emoji) => void toggleMessageReaction(reactionPicker.messageId, "emoji", emoji.emoji, true)} /></Suspense></div> : <div className="grid max-h-72 grid-cols-4 gap-1 overflow-y-auto p-2">{stickers.map((sticker) => <button type="button" className="aspect-square rounded-lg p-1.5 hover:bg-stone-100 dark:hover:bg-white/5" key={sticker.id} onClick={() => void toggleMessageReaction(reactionPicker.messageId, "sticker", sticker.url, true)} title={sticker.name}><img className="h-full w-full object-contain" src={displayedMediaUrl(sticker.url)} alt={sticker.name} /></button>)}{stickers.length === 0 && <p className="col-span-4 p-3 text-center text-xs text-stone-400">Crie uma figurinha no botão de mídia para reagir com ela.</p>}</div>}
           </aside>}
-          {activeVoiceChannelId && <div className="voice-status-bar mobile-voice-status">
-            <span className="voice-status-icon"><FontAwesomeIcon icon={faPhone} fixedWidth /></span>
-            <span className="voice-status-copy"><b>Voz conectada</b><small>{mobileVoiceLabel}</small></span>
-            <button type="button" className="voice-status-hangup" aria-label={mobileVoiceHangupTitle ?? "Desconectar"} title={mobileVoiceHangupTitle ?? "Desconectar"} onClick={onMobileVoiceHangup}><FontAwesomeIcon icon={faPhoneSlash} fixedWidth /></button>
+          {activeVoiceChannelId && <div className="mobile-voice-status flex items-center gap-2 border-t border-stone-200 bg-brand-50 px-3 py-2 dark:border-stone-800 dark:bg-brand-950/20">
+            <RiPhoneFill className="h-4 w-4 text-brand-600" />
+            <span className="min-w-0 flex-1 text-xs"><b className="block text-brand-700 dark:text-brand-300">Voz conectada</b><small className="block truncate text-stone-500 dark:text-stone-400">{mobileVoiceLabel}</small></span>
+            <IconButton size="sm" className="text-red-600 hover:bg-red-100 dark:hover:bg-red-950/40" aria-label={mobileVoiceHangupTitle ?? "Desconectar"} title={mobileVoiceHangupTitle ?? "Desconectar"} onClick={onMobileVoiceHangup}><RiPhoneFill className="h-4 w-4 rotate-[135deg]" /></IconButton>
           </div>}
-          <form className="retro-chat-form chat-composer" onSubmit={sendMessage}>
-            {chatToolsOpen && <div className="chat-tools media-picker" role="dialog" aria-label="Adicionar mídia à mensagem">
-              <nav className="media-picker-tabs" aria-label="Tipo de mídia">
-                <button type="button" className={chatMediaTab === "gifs" ? "active" : ""} onClick={() => setChatMediaTab("gifs")}>GIFs</button>
-                <button type="button" className={chatMediaTab === "stickers" ? "active" : ""} onClick={() => setChatMediaTab("stickers")}>Figurinhas</button>
-                <button type="button" className={chatMediaTab === "emoji" ? "active" : ""} onClick={() => setChatMediaTab("emoji")}>Emoji</button>
+          <form className="relative shrink-0 border-t border-stone-200 bg-stone-100 p-2.5 dark:border-stone-800 dark:bg-stone-900" onSubmit={sendMessage}>
+            {chatToolsOpen && <div className="media-picker absolute inset-x-2.5 bottom-full z-[400] mb-2 flex h-96 flex-col overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Adicionar mídia à mensagem">
+              <nav className="flex shrink-0 border-b border-stone-200 dark:border-stone-800" aria-label="Tipo de mídia">
+                <button type="button" className={`flex-1 py-2 text-xs font-medium ${chatMediaTab === "gifs" ? "border-b-2 border-brand-500 text-brand-700 dark:text-brand-300" : "text-stone-500"}`} onClick={() => setChatMediaTab("gifs")}>GIFs</button>
+                <button type="button" className={`flex-1 py-2 text-xs font-medium ${chatMediaTab === "stickers" ? "border-b-2 border-brand-500 text-brand-700 dark:text-brand-300" : "text-stone-500"}`} onClick={() => setChatMediaTab("stickers")}>Figurinhas</button>
+                <button type="button" className={`flex-1 py-2 text-xs font-medium ${chatMediaTab === "emoji" ? "border-b-2 border-brand-500 text-brand-700 dark:text-brand-300" : "text-stone-500"}`} onClick={() => setChatMediaTab("emoji")}>Emoji</button>
               </nav>
-              {chatMediaTab === "stickers" && <label className="media-picker-search"><FontAwesomeIcon icon={faMagnifyingGlass} /><span className="visually-hidden">Buscar</span><input value={mediaSearch} onChange={(event) => setMediaSearch(event.target.value)} placeholder="Buscar figurinha" /></label>}
-              {chatMediaTab === "emoji" && <div className="complete-emoji-picker" aria-label="Emojis"><Suspense fallback={<div className="emoji-picker-loading">Carregando emojis…</div>}><CompleteEmojiPicker onSelect={addEmoji} /></Suspense></div>}
-              {chatMediaTab === "stickers" && <div className="sticker-picker-pane">
-                <header><b>Suas figurinhas</b><button type="button" onClick={() => setStickerComposerOpen((open) => !open)}>{stickerComposerOpen ? "Cancelar" : "+ Criar figurinha"}</button></header>
-                {stickerComposerOpen && <div className="sticker-create form-cluster">
-                  <label><span>Nome</span><input value={stickerName} onChange={(event) => setStickerName(event.target.value)} placeholder="Ex.: reação" maxLength={60} /></label>
-                  <label><span>Endereço da imagem</span><input value={stickerUrl} onChange={(event) => setStickerUrl(event.target.value)} placeholder="https://…" inputMode="url" /></label>
-                  <label className="media-file-button"><FontAwesomeIcon icon={faImage} /><span>{mediaUploading ? "Enviando…" : "Escolher arquivo"}</span><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "sticker"); event.currentTarget.value = ""; }} /></label>
-                  <button type="button" className="form-primary" disabled={!stickerName.trim() || !stickerUrl.trim() || mediaUploading} onClick={() => void addSticker()}>Salvar figurinha</button>
+              {chatMediaTab === "stickers" && <label className="relative m-2 shrink-0"><RiSearchFill className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" /><span className="visually-hidden">Buscar</span><TextInput className="pl-8" value={mediaSearch} onChange={(event) => setMediaSearch(event.target.value)} placeholder="Buscar figurinha" /></label>}
+              {chatMediaTab === "emoji" && <div className="min-h-0 flex-1" aria-label="Emojis"><Suspense fallback={<div className="grid h-full place-items-center text-xs text-stone-400">Carregando emojis…</div>}><CompleteEmojiPicker onSelect={addEmoji} /></Suspense></div>}
+              {chatMediaTab === "stickers" && <div className="flex min-h-0 flex-1 flex-col">
+                <header className="flex items-center justify-between px-2.5 pb-1.5 text-xs"><b>Suas figurinhas</b><button type="button" className="font-medium text-brand-600 dark:text-brand-300" onClick={() => setStickerComposerOpen((open) => !open)}>{stickerComposerOpen ? "Cancelar" : "+ Criar figurinha"}</button></header>
+                {stickerComposerOpen && <div className="grid gap-2 px-2.5 pb-2.5">
+                  <TextInput value={stickerName} onChange={(event) => setStickerName(event.target.value)} placeholder="Nome (ex.: reação)" maxLength={60} />
+                  <TextInput value={stickerUrl} onChange={(event) => setStickerUrl(event.target.value)} placeholder="Endereço da imagem https://…" inputMode="url" />
+                  <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-stone-300 px-3 py-2 text-xs dark:border-stone-700"><ImageIcon className="h-3.5 w-3.5" /><span>{mediaUploading ? "Enviando…" : "Escolher arquivo"}</span><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "sticker"); event.currentTarget.value = ""; }} /></label>
+                  <Button variant="primary" size="sm" disabled={!stickerName.trim() || !stickerUrl.trim() || mediaUploading} onClick={() => void addSticker()}>Salvar figurinha</Button>
                 </div>}
-                <div className="sticker-picker-grid">
-                  {stickers.filter((sticker) => sticker.name.toLocaleLowerCase("pt-BR").includes(mediaSearch.trim().toLocaleLowerCase("pt-BR"))).map((sticker) => <button type="button" key={sticker.id} title={sticker.name} onClick={() => void sendSticker(sticker)}><img src={displayedMediaUrl(sticker.url)} alt={sticker.name} /><span>{sticker.name}</span></button>)}
-                  {stickers.length === 0 && !stickerComposerOpen && <p>Você ainda não criou nenhuma figurinha.</p>}
+                <div className="thin-scroll grid min-h-0 flex-1 grid-cols-4 gap-1 overflow-y-auto px-2 pb-2">
+                  {stickers.filter((sticker) => sticker.name.toLocaleLowerCase("pt-BR").includes(mediaSearch.trim().toLocaleLowerCase("pt-BR"))).map((sticker) => <button type="button" className="relative aspect-square overflow-hidden rounded-lg p-1.5 hover:bg-stone-100 dark:hover:bg-white/5" key={sticker.id} title={sticker.name} onClick={() => void sendSticker(sticker)}><img className="h-full w-full object-contain" src={displayedMediaUrl(sticker.url)} alt={sticker.name} /></button>)}
+                  {stickers.length === 0 && !stickerComposerOpen && <p className="col-span-4 p-3 text-center text-xs text-stone-400">Você ainda não criou nenhuma figurinha.</p>}
                 </div>
               </div>}
-              {chatMediaTab === "gifs" && <div className="gif-picker-pane">
-                <label className="giphy-search"><FontAwesomeIcon icon={faMagnifyingGlass} /><span className="visually-hidden">Buscar GIF</span><input value={gifQuery} onChange={(event) => setGifQuery(event.target.value)} placeholder="Buscar no Giphy" /></label>
-                {gifQuery.trim().length < 2 && <nav className="gif-subtabs" aria-label="Modo de exibição de GIFs">
-                  <button type="button" className={gifSubTab === "discover" ? "active" : ""} onClick={() => setGifSubTab("discover")}>Descobrir</button>
-                  <button type="button" className={gifSubTab === "favorites" ? "active" : ""} onClick={() => setGifSubTab("favorites")}>Favoritos</button>
+              {chatMediaTab === "gifs" && <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                <label className="relative m-2 shrink-0"><RiSearchFill className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" /><span className="visually-hidden">Buscar GIF</span><TextInput className="pl-8" value={gifQuery} onChange={(event) => setGifQuery(event.target.value)} placeholder="Buscar no Giphy" /></label>
+                {gifQuery.trim().length < 2 && <nav className="flex shrink-0 gap-1.5 px-2.5 pb-1.5" aria-label="Modo de exibição de GIFs">
+                  <button type="button" className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${gifSubTab === "discover" ? "bg-brand-500 text-white" : "bg-stone-100 text-stone-600 dark:bg-white/5 dark:text-stone-300"}`} onClick={() => setGifSubTab("discover")}>Descobrir</button>
+                  <button type="button" className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${gifSubTab === "favorites" ? "bg-brand-500 text-white" : "bg-stone-100 text-stone-600 dark:bg-white/5 dark:text-stone-300"}`} onClick={() => setGifSubTab("favorites")}>Favoritos</button>
                 </nav>}
-                {gifQuery.trim().length < 2 && gifSubTab === "discover" && <div className="gif-discovery-grid">{GIF_DISCOVERY_TERMS.map((term, index) => <button type="button" key={term} onClick={() => setGifQuery(term === "GIFs em alta" ? "em alta" : term.toLocaleLowerCase("pt-BR"))}>{gifFeatured[index] && <img src={gifFeatured[index].previewUrl} alt="" loading="lazy" />}<span>{term}</span></button>)}</div>}
-                {gifQuery.trim().length < 2 && gifSubTab === "favorites" && (gifFavorites.length === 0 ? <div className="gif-picker-empty"><b>Nenhum favorito ainda</b><span>Toque na estrela de um GIF para guardá-lo aqui.</span></div> : <div className="gif-results">{gifFavorites.map((gif) => <div className="gif-tile" key={gif.id}><button type="button" className="gif-send" title={gif.description} disabled={mediaUploading} onClick={() => void sendGif(gif)}><img src={gif.previewUrl} alt={gif.description} loading="lazy" /></button><button type="button" className="gif-favorite-toggle active" onClick={() => toggleGifFavorite(gif)} aria-label="Remover dos favoritos" title="Remover dos favoritos"><FontAwesomeIcon icon={faStar} /></button></div>)}</div>)}
-                {gifLoading && gifResults.length === 0 && <div className="gif-picker-empty"><b>Buscando…</b><span>Consultando o Giphy.</span></div>}
-                {gifError && <div className="gif-picker-error">{gifError}</div>}
-                {gifResults.length > 0 && <div className="gif-results">{gifResults.map((gif) => <div className="gif-tile" key={gif.id}><button type="button" className="gif-send" title={gif.description} disabled={mediaUploading} onClick={() => void sendGif(gif)}><img src={gif.previewUrl} alt={gif.description} loading="lazy" /></button><button type="button" className={`gif-favorite-toggle${isGifFavorite(gif.id) ? " active" : ""}`} onClick={() => toggleGifFavorite(gif)} aria-label={isGifFavorite(gif.id) ? "Remover dos favoritos" : "Adicionar aos favoritos"} title={isGifFavorite(gif.id) ? "Remover dos favoritos" : "Adicionar aos favoritos"}><FontAwesomeIcon icon={faStar} /></button></div>)}</div>}
-                <footer><small>Powered by GIPHY</small>{gifResults.length > 0 && gifNext && <button type="button" disabled={gifLoading} onClick={() => void loadMoreGifs()}>{gifLoading ? "Carregando…" : "Mais GIFs"}</button>}</footer>
+                <div className="thin-scroll min-h-0 flex-1 overflow-y-auto px-2">
+                {gifQuery.trim().length < 2 && gifSubTab === "discover" && <div className="grid grid-cols-2 gap-1.5">{GIF_DISCOVERY_TERMS.map((term, index) => <button type="button" className="relative aspect-video overflow-hidden rounded-lg bg-stone-100 text-[10px] font-medium dark:bg-white/5" key={term} onClick={() => setGifQuery(term === "GIFs em alta" ? "em alta" : term.toLocaleLowerCase("pt-BR"))}>{gifFeatured[index] && <img className="absolute inset-0 h-full w-full object-cover" src={gifFeatured[index].previewUrl} alt="" loading="lazy" />}<span className="absolute inset-x-0 bottom-0 bg-black/60 px-1.5 py-1 text-white">{term}</span></button>)}</div>}
+                {gifQuery.trim().length < 2 && gifSubTab === "favorites" && (gifFavorites.length === 0 ? <div className="grid place-items-center gap-1 p-6 text-center text-xs text-stone-400"><b className="text-stone-600 dark:text-stone-300">Nenhum favorito ainda</b><span>Toque na estrela de um GIF para guardá-lo aqui.</span></div> : <div className="grid grid-cols-2 gap-1.5">{gifFavorites.map((gif) => <div className="relative aspect-video overflow-hidden rounded-lg" key={gif.id}><button type="button" className="h-full w-full" title={gif.description} disabled={mediaUploading} onClick={() => void sendGif(gif)}><img className="h-full w-full object-cover" src={gif.previewUrl} alt={gif.description} loading="lazy" /></button><button type="button" className="absolute right-1 top-1 rounded-full bg-black/60 p-1 text-amber-400" onClick={() => toggleGifFavorite(gif)} aria-label="Remover dos favoritos" title="Remover dos favoritos"><RiStarFill className="h-3 w-3 fill-current" /></button></div>)}</div>)}
+                {gifLoading && gifResults.length === 0 && <div className="grid place-items-center gap-1 p-6 text-center text-xs text-stone-400"><b className="text-stone-600 dark:text-stone-300">Buscando…</b><span>Consultando o Giphy.</span></div>}
+                {gifError && <div className="m-2 rounded-lg bg-red-50 p-2 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300">{gifError}</div>}
+                {gifResults.length > 0 && <div className="grid grid-cols-2 gap-1.5">{gifResults.map((gif) => <div className="relative aspect-video overflow-hidden rounded-lg" key={gif.id}><button type="button" className="h-full w-full" title={gif.description} disabled={mediaUploading} onClick={() => void sendGif(gif)}><img className="h-full w-full object-cover" src={gif.previewUrl} alt={gif.description} loading="lazy" /></button><button type="button" className={`absolute right-1 top-1 rounded-full bg-black/60 p-1 ${isGifFavorite(gif.id) ? "text-amber-400" : "text-white"}`} onClick={() => toggleGifFavorite(gif)} aria-label={isGifFavorite(gif.id) ? "Remover dos favoritos" : "Adicionar aos favoritos"} title={isGifFavorite(gif.id) ? "Remover dos favoritos" : "Adicionar aos favoritos"}><RiStarFill className={`h-3 w-3 ${isGifFavorite(gif.id) ? "fill-current" : ""}`} /></button></div>)}</div>}
+                </div>
+                <footer className="flex shrink-0 items-center justify-between border-t border-stone-200 px-2.5 py-1.5 text-[10px] text-stone-400 dark:border-stone-800"><small>Powered by GIPHY</small>{gifResults.length > 0 && gifNext && <button type="button" className="font-medium text-brand-600 dark:text-brand-300" disabled={gifLoading} onClick={() => void loadMoreGifs()}>{gifLoading ? "Carregando…" : "Mais GIFs"}</button>}</footer>
               </div>}
-              {mediaUploading && <small className="upload-state">Salvando no armazenamento privado do Concord…</small>}
+              {mediaUploading && <small className="border-t border-stone-200 px-2.5 py-1.5 text-[10px] text-stone-400 dark:border-stone-800">Salvando no armazenamento privado do Concord…</small>}
             </div>}
-            {replyingTo && <div className="composer-reply"><FontAwesomeIcon icon={faReply} /><span><small>Respondendo a</small><b>{replyingTo.displayName}</b><em>{replyingTo.body || (replyingTo.mediaKind === "sticker" ? "Figurinha" : "Mídia")}</em></span><button type="button" onClick={() => setReplyingTo(null)} aria-label="Cancelar resposta" title="Cancelar resposta"><FontAwesomeIcon icon={faXmark} /></button></div>}
-            {mediaUrl && <div className="composer-attachment"><FontAwesomeIcon icon={faImage} /><span>Imagem pronta para enviar</span><button type="button" onClick={() => setMediaUrl("")} aria-label="Remover imagem" title="Remover imagem"><FontAwesomeIcon icon={faXmark} /></button></div>}
-            {mentionQuery !== null && <div className="mention-suggestions" role="listbox" aria-label="Pessoas para mencionar">{mentionCandidates.length > 0 ? mentionCandidates.map((candidate) => <button type="button" role="option" key={candidate.id} onClick={() => insertMention(candidate)}><span className="mention-candidate-avatar">{candidate.avatarUrl ? <img src={displayedMediaUrl(candidate.avatarUrl)} alt="" /> : candidate.displayName.slice(0, 2).toUpperCase()}</span><span><b>{candidate.displayName}</b><small>@{candidate.username}</small></span></button>) : <small>Nenhuma pessoa encontrada com @{mentionQuery}</small>}</div>}
-            {typingUsers.length > 0 && <div className="typing-indicator"><i><span /><span /><span /></i><b>{typingUsers.length === 1 ? typingUsers[0].displayName : `${typingUsers.slice(0, 2).map((person) => person.displayName).join(" e ")}${typingUsers.length > 2 ? ` e mais ${typingUsers.length - 2}` : ""}`}</b> {typingUsers.length === 1 ? "está digitando" : "estão digitando"}</div>}
-            {recordingAudio && <div className="voice-recording"><i /><b>Gravando voz</b><time>{Math.floor(recordingSeconds / 60)}:{String(recordingSeconds % 60).padStart(2, "0")}</time><small>Opus 24 kbps</small><button type="button" onClick={() => stopAudioRecording(true)}>Cancelar</button><button type="button" className="recording-finish" onClick={() => stopAudioRecording(false)}><FontAwesomeIcon icon={faStop} /> Enviar</button></div>}
-            <div className="composer-row"><label className="composer-file-button" aria-label="Anexar imagem" title="Anexar imagem"><FontAwesomeIcon icon={faPaperclip} /><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading || recordingAudio} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "message"); event.currentTarget.value = ""; }} /></label><input ref={messageInputRef} id="chat-input" value={message} onChange={(event) => changeMessage(event.target.value)} placeholder={messageScope === "direct" ? `Conversar com ${channel.name}` : `Conversar em #${channel.name}`} aria-label={messageScope === "direct" ? `Mensagem para ${channel.name}` : `Mensagem em #${channel.name}`} maxLength={1000} disabled={recordingAudio} /><button type="button" className="chat-tool-toggle" aria-expanded={chatToolsOpen} aria-label="Abrir GIFs, figurinhas e emojis" title="GIFs, figurinhas e emojis" onClick={toggleMediaPicker}><FontAwesomeIcon icon={chatToolsOpen ? faXmark : faFaceSmile} /></button><button type="button" className={`voice-record-button${recordingAudio ? " recording" : ""}`} disabled={mediaUploading} onClick={() => recordingAudio ? stopAudioRecording(false) : void startAudioRecording()} aria-label={recordingAudio ? "Parar e enviar gravação" : "Gravar mensagem de voz"} title={recordingAudio ? "Parar e enviar" : "Gravar mensagem de voz"}><FontAwesomeIcon icon={recordingAudio ? faStop : faMicrophone} /></button></div>
+            {replyingTo && <div className="mb-1.5 flex items-center gap-2 rounded-lg bg-stone-100 px-2.5 py-1.5 text-xs dark:bg-white/5"><RiReplyFill className="h-3.5 w-3.5 shrink-0 text-stone-400" /><span className="min-w-0 flex-1"><small className="block text-stone-400">Respondendo a</small><b>{replyingTo.displayName}</b> <em className="not-italic text-stone-500">{replyingTo.body || (replyingTo.mediaKind === "sticker" ? "Figurinha" : "Mídia")}</em></span><IconButton size="sm" onClick={() => setReplyingTo(null)} aria-label="Cancelar resposta" title="Cancelar resposta"><RiCloseFill className="h-3.5 w-3.5" /></IconButton></div>}
+            {mediaUrl && <div className="mb-1.5 flex items-center gap-2 rounded-lg bg-stone-100 px-2.5 py-1.5 text-xs dark:bg-white/5"><ImageIcon className="h-3.5 w-3.5 text-stone-400" /><span className="flex-1">Imagem pronta para enviar</span><IconButton size="sm" onClick={() => setMediaUrl("")} aria-label="Remover imagem" title="Remover imagem"><RiCloseFill className="h-3.5 w-3.5" /></IconButton></div>}
+            {mentionQuery !== null && <div className="mention-suggestions absolute inset-x-2.5 bottom-full z-[400] mb-2 max-h-56 overflow-y-auto rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="listbox" aria-label="Pessoas para mencionar">{mentionCandidates.length > 0 ? mentionCandidates.map((candidate) => <button type="button" className="flex w-full items-center gap-2.5 px-3 py-2 text-left hover:bg-stone-100 dark:hover:bg-white/5" role="option" aria-selected="false" key={candidate.id} onClick={() => insertMention(candidate)}><span className="grid h-7 w-7 shrink-0 place-items-center overflow-hidden rounded-full bg-brand-500 text-[10px] font-semibold text-white">{candidate.avatarUrl ? <img className="h-full w-full object-cover" src={displayedMediaUrl(candidate.avatarUrl)} alt="" /> : candidate.displayName.slice(0, 2).toUpperCase()}</span><span><b className="block text-xs">{candidate.displayName}</b><small className="text-[11px] text-stone-400">@{candidate.username}</small></span></button>) : <small className="block px-3 py-2 text-xs text-stone-400">Nenhuma pessoa encontrada com @{mentionQuery}</small>}</div>}
+            {typingUsers.length > 0 && <div className="mb-1 flex items-center gap-1.5 text-[11px] text-stone-400"><i className="flex gap-0.5"><span className="h-1 w-1 animate-bounce rounded-full bg-stone-400" /><span className="h-1 w-1 animate-bounce rounded-full bg-stone-400 [animation-delay:.1s]" /><span className="h-1 w-1 animate-bounce rounded-full bg-stone-400 [animation-delay:.2s]" /></i><b className="text-stone-600 dark:text-stone-300">{typingUsers.length === 1 ? typingUsers[0].displayName : `${typingUsers.slice(0, 2).map((person) => person.displayName).join(" e ")}${typingUsers.length > 2 ? ` e mais ${typingUsers.length - 2}` : ""}`}</b> {typingUsers.length === 1 ? "está digitando" : "estão digitando"}</div>}
+            {recordingAudio && <div className="mb-1.5 flex items-center gap-2 rounded-lg bg-red-50 px-2.5 py-1.5 text-xs dark:bg-red-950/30"><i className="h-2 w-2 animate-pulse rounded-full bg-red-500" /><b>Gravando voz</b><time className="font-mono">{Math.floor(recordingSeconds / 60)}:{String(recordingSeconds % 60).padStart(2, "0")}</time><small className="text-stone-400">Opus 24 kbps</small><button type="button" className="ml-auto" onClick={() => stopAudioRecording(true)}>Cancelar</button><Button size="sm" variant="danger" onClick={() => stopAudioRecording(false)}><RiStopFill className="h-3 w-3" /> Enviar</Button></div>}
+            <div className="flex items-center gap-1.5"><label className="grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-md text-stone-400 hover:bg-stone-200 dark:hover:bg-white/10" aria-label="Anexar imagem" title="Anexar imagem"><RiAttachmentFill className="h-4 w-4" /><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading || recordingAudio} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "message"); event.currentTarget.value = ""; }} /></label><TextInput className="flex-1" ref={messageInputRef} id="chat-input" value={message} onChange={(event) => changeMessage(event.target.value)} placeholder={messageScope === "direct" ? `Conversar com ${channel.name}` : `Conversar em #${channel.name}`} aria-label={messageScope === "direct" ? `Mensagem para ${channel.name}` : `Mensagem em #${channel.name}`} maxLength={1000} disabled={recordingAudio} /><IconButton active={chatToolsOpen} aria-expanded={chatToolsOpen} aria-label="Abrir GIFs, figurinhas e emojis" title="GIFs, figurinhas e emojis" onClick={toggleMediaPicker}>{chatToolsOpen ? <RiCloseFill className="h-4 w-4" /> : <RiEmotionFill className="h-4 w-4" />}</IconButton><IconButton active={recordingAudio} className={recordingAudio ? "text-red-600" : ""} disabled={mediaUploading} onClick={() => recordingAudio ? stopAudioRecording(false) : void startAudioRecording()} aria-label={recordingAudio ? "Parar e enviar gravação" : "Gravar mensagem de voz"} title={recordingAudio ? "Parar e enviar" : "Gravar mensagem de voz"}>{recordingAudio ? <RiStopFill className="h-4 w-4" /> : <RiMicFill className="h-4 w-4" />}</IconButton></div>
           </form>
         </section>
       </section>
 
-      {vote && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => setVote(null))}><section><div className="window-title"><span>Votação para pausar</span><button type="button" className="modal-close" onClick={() => setVote(null)} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="modal-body"><span className="pause-symbol">Ⅱ</span><h2>Pausar a sessão sincronizada?</h2><p>A maioria dos participantes da chamada precisa aprovar.</p><div className="vote-meter"><span style={{ width: `${Math.min(100, vote.yes / Math.max(1, vote.total) * 100)}%` }} /></div><small>Sim: {vote.yes} &nbsp;|&nbsp; Não: {vote.no} &nbsp;|&nbsp; Participantes: {vote.total}</small><div><button onClick={() => castVote("yes")} disabled={Boolean(vote.choice)}>Sim, pausar</button><button onClick={() => castVote("no")} disabled={Boolean(vote.choice)}>Não</button></div></div></section></div>}
-      {shareModal && <div className="retro-modal" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, () => { setShareCaptureError(""); setShareModal(false); })}><section className="share-dialog screen-share-dialog"><div className="window-title"><span>Transmitir para {channel.name}</span><button type="button" className="modal-close" onClick={() => { setShareCaptureError(""); setShareModal(false); }} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button></div><div className="modal-body share-modal-body">
-        {!isConcordDesktop() && <header className="share-modal-intro"><span className="share-modal-icon"><FontAwesomeIcon icon={faDisplay} /></span><div><h2>Escolha o que transmitir</h2><p>Compartilhe uma tela, janela ou guia com as pessoas desta sala.</p></div></header>}
-        {isConcordDesktop() && <section className="share-modal-section desktop-capture-section" aria-labelledby="desktop-capture-title">
-          <div className="share-modal-section-title"><div><b id="desktop-capture-title">Capturar janela ou app (recomendado)</b><small>Sem o seletor do Windows, sem o aviso de "compartilhando tela".</small></div>
-            <button type="button" className="share-last-url" onClick={() => void refreshDesktopCaptureSources()} disabled={desktopSourcesLoading}><span>{desktopSourcesLoading ? "Atualizando…" : "Atualizar lista"}</span></button>
+      <Dialog open={Boolean(vote)} onClose={() => setVote(null)} title="Votação para pausar" className="max-w-sm">
+        {vote && <div className="grid justify-items-center gap-2.5 p-6 text-center">
+          <span className="grid h-12 w-12 place-items-center rounded-full bg-stone-100 text-lg font-bold dark:bg-white/10">Ⅱ</span>
+          <h2 className="text-lg font-semibold">Pausar a sessão sincronizada?</h2>
+          <p className="text-xs text-stone-500 dark:text-stone-400">A maioria dos participantes da chamada precisa aprovar.</p>
+          <div className="h-2 w-full overflow-hidden rounded-full bg-stone-200 dark:bg-stone-800"><span className="block h-full bg-brand-500 transition-all" style={{ width: `${Math.min(100, vote.yes / Math.max(1, vote.total) * 100)}%` }} /></div>
+          <small className="text-stone-400">Sim: {vote.yes} &nbsp;|&nbsp; Não: {vote.no} &nbsp;|&nbsp; Participantes: {vote.total}</small>
+          <div className="mt-1 flex gap-2"><Button variant="primary" onClick={() => castVote("yes")} disabled={Boolean(vote.choice)}>Sim, pausar</Button><Button onClick={() => castVote("no")} disabled={Boolean(vote.choice)}>Não</Button></div>
+        </div>}
+      </Dialog>
+      <Dialog open={shareModal} onClose={() => { setShareCaptureError(""); setShareModal(false); }} title={`Transmitir para ${channel.name}`} className="max-w-xl">
+        <div className="grid gap-4 p-5">
+        {!isConcordDesktop() && <header className="flex items-center gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-brand-100 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300"><RiCastFill className="h-5 w-5" /></span><div><h2 className="text-sm font-semibold">Escolha o que transmitir</h2><p className="text-xs text-stone-500 dark:text-stone-400">Compartilhe uma tela, janela ou guia com as pessoas desta sala.</p></div></header>}
+        {isConcordDesktop() && <section className="grid gap-3" aria-labelledby="desktop-capture-title">
+          <div className="flex items-center justify-between gap-2"><div><b className="text-sm" id="desktop-capture-title">Capturar janela ou app (recomendado)</b><small className="block text-xs text-stone-400">Sem o seletor do Windows, sem o aviso de &quot;compartilhando tela&quot;.</small></div>
+            <Button size="sm" onClick={() => void refreshDesktopCaptureSources()} disabled={desktopSourcesLoading}>{desktopSourcesLoading ? "Atualizando…" : "Atualizar lista"}</Button>
           </div>
-          <div className="capture-tabs" role="tablist">
-            <button type="button" role="tab" aria-selected={desktopTab === "screen"} className={desktopTab === "screen" ? "capture-tab active" : "capture-tab"} onClick={() => { setDesktopTab("screen"); setDesktopSelectedKey(null); }}>Tela inteira</button>
-            <button type="button" role="tab" aria-selected={desktopTab === "window"} className={desktopTab === "window" ? "capture-tab active" : "capture-tab"} onClick={() => { setDesktopTab("window"); setDesktopSelectedKey(null); }}>Janela do aplicativo</button>
+          <div className="flex gap-1.5" role="tablist">
+            <button type="button" role="tab" aria-selected={desktopTab === "screen"} className={`flex-1 rounded-lg py-2 text-xs font-medium ${desktopTab === "screen" ? "bg-brand-500 text-white" : "bg-stone-100 dark:bg-white/5"}`} onClick={() => { setDesktopTab("screen"); setDesktopSelectedKey(null); }}>Tela inteira</button>
+            <button type="button" role="tab" aria-selected={desktopTab === "window"} className={`flex-1 rounded-lg py-2 text-xs font-medium ${desktopTab === "window" ? "bg-brand-500 text-white" : "bg-stone-100 dark:bg-white/5"}`} onClick={() => { setDesktopTab("window"); setDesktopSelectedKey(null); }}>Janela do aplicativo</button>
           </div>
-          <div className="capture-quality-row">
-            <label><span>Qualidade da transmissão</span><div className="capture-pill-group">{([480, 720, 1080] as const).map((q) => <button key={q} type="button" className={desktopQuality === q ? "capture-pill active" : "capture-pill"} onClick={() => setDesktopQuality(q)}>{q}p</button>)}</div></label>
-            <label><span>Taxa de quadros</span><div className="capture-pill-group">{([15, 30, 60] as const).map((f) => <button key={f} type="button" className={desktopFps === f ? "capture-pill active" : "capture-pill"} onClick={() => setDesktopFps(f)}>{f}</button>)}</div></label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="grid gap-1 text-xs font-semibold text-stone-600 dark:text-stone-300"><span>Qualidade da transmissão</span><div className="flex gap-1">{([480, 720, 1080] as const).map((q) => <button key={q} type="button" className={`flex-1 rounded-lg py-1.5 text-xs font-medium ${desktopQuality === q ? "bg-brand-500 text-white" : "bg-stone-100 dark:bg-white/5"}`} onClick={() => setDesktopQuality(q)}>{q}p</button>)}</div></label>
+            <label className="grid gap-1 text-xs font-semibold text-stone-600 dark:text-stone-300"><span>Taxa de quadros</span><div className="flex gap-1">{([15, 30, 60] as const).map((f) => <button key={f} type="button" className={`flex-1 rounded-lg py-1.5 text-xs font-medium ${desktopFps === f ? "bg-brand-500 text-white" : "bg-stone-100 dark:bg-white/5"}`} onClick={() => setDesktopFps(f)}>{f}</button>)}</div></label>
           </div>
-          {desktopCaptureState?.state === "Capturing" && <small className="profile-help">Capturando — nível de áudio: {Math.round(desktopCaptureState.audioLevel * 100)}%</small>}
-          {desktopCaptureState?.state === "Failed" && <p className="share-audio-warning" role="alert">{desktopCaptureState.reason}</p>}
-          {shareCaptureError && <p className="share-audio-warning" role="alert">{shareCaptureError}</p>}
-          <div className="capture-preview">
+          {desktopCaptureState?.state === "Capturing" && <small className="text-xs text-stone-400">Capturando — nível de áudio: {Math.round(desktopCaptureState.audioLevel * 100)}%</small>}
+          {desktopCaptureState?.state === "Failed" && <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300" role="alert">{desktopCaptureState.reason}</p>}
+          {shareCaptureError && <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300" role="alert">{shareCaptureError}</p>}
+          <div className="grid h-32 place-items-center gap-1.5 rounded-lg bg-stone-100 text-xs text-stone-400 dark:bg-white/5">
             {desktopSelectedSource ? <>
               {desktopSelectedSource.thumbnailBase64
-                ? <img src={`data:image/jpeg;base64,${desktopSelectedSource.thumbnailBase64}`} alt="" />
-                : <FontAwesomeIcon className="capture-preview-icon" icon={desktopSelectedSource.kind === "screen" ? faDisplay : faWindowMaximize} />}
+                ? <img className="max-h-24 rounded" src={`data:image/jpeg;base64,${desktopSelectedSource.thumbnailBase64}`} alt="" />
+                : (desktopSelectedSource.kind === "screen" ? <RiCastFill className="h-6 w-6" /> : <RiWindowFill className="h-6 w-6" />)}
               <span>{desktopSelectedSource.processName}</span>
-            </> : <><FontAwesomeIcon className="capture-preview-icon" icon={desktopTab === "screen" ? faDisplay : faWindowMaximize} /><span className="capture-preview-empty">Escolha {desktopTab === "screen" ? "uma tela" : "uma janela"} abaixo</span></>}
+            </> : <>{desktopTab === "screen" ? <RiCastFill className="h-6 w-6" /> : <RiWindowFill className="h-6 w-6" />}<span>Escolha {desktopTab === "screen" ? "uma tela" : "uma janela"} abaixo</span></>}
           </div>
-          <div className="share-options">
-            {desktopFilteredSources.length === 0 && !desktopSourcesLoading && <small className="profile-help">Nenhuma {desktopTab === "screen" ? "tela" : "janela"} encontrada.{desktopTab === "window" && " Abra o app que quer transmitir e"} Clique em Atualizar lista.</small>}
-            {desktopFilteredSources.length === 0 && !desktopSourcesLoading && desktopDiagnostic && <p className="share-audio-warning" role="alert">Diagnóstico: {desktopDiagnostic}</p>}
-            <div className="capture-source-grid">
+          <div className="grid gap-2">
+            {desktopFilteredSources.length === 0 && !desktopSourcesLoading && <small className="text-xs text-stone-400">Nenhuma {desktopTab === "screen" ? "tela" : "janela"} encontrada.{desktopTab === "window" && " Abra o app que quer transmitir e"} Clique em Atualizar lista.</small>}
+            {desktopFilteredSources.length === 0 && !desktopSourcesLoading && desktopDiagnostic && <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300" role="alert">Diagnóstico: {desktopDiagnostic}</p>}
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {desktopFilteredSources.map((source) => {
                 const key = desktopSourceKey(source);
                 return (
-                  <button key={key} type="button" className={key === desktopSelectedKey ? "capture-source-card selected" : "capture-source-card"} onClick={() => setDesktopSelectedKey(key)}>
-                    <span className="capture-source-thumb">{source.thumbnailBase64 ? <img src={`data:image/jpeg;base64,${source.thumbnailBase64}`} alt="" /> : <FontAwesomeIcon icon={source.kind === "screen" ? faDisplay : faWindowMaximize} />}</span>
-                    <span className="capture-source-name">{source.iconBase64 && <img className="capture-source-icon" src={`data:image/png;base64,${source.iconBase64}`} alt="" />}{source.processName}<small>{source.windowTitle}</small></span>
+                  <button key={key} type="button" className={`grid gap-1.5 rounded-lg border p-2 text-left ${key === desktopSelectedKey ? "border-brand-500 bg-brand-50 dark:bg-brand-900/20" : "border-stone-200 dark:border-stone-700"}`} onClick={() => setDesktopSelectedKey(key)}>
+                    <span className="grid aspect-video place-items-center overflow-hidden rounded bg-stone-200 dark:bg-stone-800">{source.thumbnailBase64 ? <img className="h-full w-full object-cover" src={`data:image/jpeg;base64,${source.thumbnailBase64}`} alt="" /> : (source.kind === "screen" ? <RiCastFill className="h-5 w-5 text-stone-400" /> : <RiWindowFill className="h-5 w-5 text-stone-400" />)}</span>
+                    <span className="flex items-center gap-1.5 text-[11px]">{source.iconBase64 && <img className="h-4 w-4" src={`data:image/png;base64,${source.iconBase64}`} alt="" />}<span className="min-w-0 flex-1"><b className="block truncate">{source.processName}</b><small className="block truncate text-stone-400">{source.windowTitle}</small></span></span>
                   </button>
                 );
               })}
             </div>
           </div>
-          <div className="capture-confirm-row">
+          <div className="flex justify-end">
             {desktopCaptureState?.state === "Capturing"
-              ? <button type="button" className="share-cancel" onClick={() => void stopCurrentScreen(true)}>Parar captura</button>
-              : <button type="button" className="share-start" disabled={!desktopSelectedSource || desktopCaptureStarting} onClick={() => desktopSelectedSource && void startDesktopGameCapture(desktopSelectedSource, desktopQuality, desktopFps)}><FontAwesomeIcon icon={faDisplay} /> {desktopCaptureStarting ? "Iniciando…" : "Compartilhar"}</button>}
+              ? <Button variant="danger" onClick={() => void stopCurrentScreen(true)}>Parar captura</Button>
+              : <Button variant="primary" disabled={!desktopSelectedSource || desktopCaptureStarting} onClick={() => desktopSelectedSource && void startDesktopGameCapture(desktopSelectedSource, desktopQuality, desktopFps)}><RiCastFill className="h-4 w-4" /> {desktopCaptureStarting ? "Iniciando…" : "Compartilhar"}</Button>}
           </div>
         </section>}
-        {!isConcordDesktop() && <section className="share-modal-section" aria-labelledby="share-quality-title">
-          <div className="share-modal-section-title"><div><b id="share-quality-title">Qualidade e áudio</b><small>Ajuste o perfil antes de abrir o seletor do navegador.</small></div></div>
-          <div className="share-options">
-            <label><span>Perfil de transmissão</span><select value={shareProfile} onChange={(event) => { setShareCaptureError(""); changeShareProfile(event.target.value as ScreenQualityProfile); }}><option value="clarity">Máxima nitidez — até 8 Mbps</option><option value="game">Jogo do Windows — áudio isolado, até 4,5 Mbps</option></select></label>
-            <label><span>Formato</span><select defaultValue="1080-30"><option value="1080-30">Full HD — 30 fps</option></select></label>
-            <small className="profile-help">{shareProfile === "game" ? "Prioriza quadros estáveis e reduz a resolução antes de congelar quando a rede aperta." : "Mantém 1080p e mais detalhe; exige mais GPU e upload do transmissor."}</small>
-            <label className="audio-option"><input type="checkbox" checked={shareAudio} onChange={(event) => { setShareCaptureError(""); setShareAudio(event.target.checked); }} /><span><b>Compartilhar áudio da fonte</b><small>O Concord tenta capturar somente o áudio da janela escolhida.</small></span></label>
-            <small className="profile-help">O Concord solicita ao navegador que retire as vozes desta chamada. O isolamento depende do suporte do navegador.</small>
-            {shareProfile === "game" && <small className="profile-help game-capture-note"><b>Jogo fora do navegador:</b> tente primeiro a <b>janela do jogo</b>; o Concord pedirá apenas o áudio dela. Se o navegador não oferecer essa faixa, <b>Tela inteira</b> é o fallback, mas inclui Discord e todos os sons do Windows.</small>}
-            {shareCaptureError && <p className="share-audio-warning" role="alert">{shareCaptureError}</p>}
-          </div>
+        {!isConcordDesktop() && <section className="grid gap-2.5" aria-labelledby="share-quality-title">
+          <div><b className="text-sm" id="share-quality-title">Qualidade e áudio</b><small className="block text-xs text-stone-400">Ajuste o perfil antes de abrir o seletor do navegador.</small></div>
+          <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Perfil de transmissão<Select value={shareProfile} onChange={(event) => { setShareCaptureError(""); changeShareProfile(event.target.value as ScreenQualityProfile); }}><option value="clarity">Máxima nitidez — até 8 Mbps</option><option value="game">Jogo do Windows — áudio isolado, até 4,5 Mbps</option></Select></label>
+          <small className="text-xs text-stone-400">{shareProfile === "game" ? "Prioriza quadros estáveis e reduz a resolução antes de congelar quando a rede aperta." : "Mantém 1080p e mais detalhe; exige mais GPU e upload do transmissor."}</small>
+          <InlineLabel><input type="checkbox" className="accent-brand-500" checked={shareAudio} onChange={(event) => { setShareCaptureError(""); setShareAudio(event.target.checked); }} /><span><b className="block">Compartilhar áudio da fonte</b><small className="text-stone-400">O Concord tenta capturar somente o áudio da janela escolhida.</small></span></InlineLabel>
+          <small className="text-xs text-stone-400">O Concord solicita ao navegador que retire as vozes desta chamada. O isolamento depende do suporte do navegador.</small>
+          {shareProfile === "game" && <small className="rounded-lg bg-amber-50 p-2.5 text-xs text-amber-800 dark:bg-amber-950/20 dark:text-amber-200"><b>Jogo fora do navegador:</b> tente primeiro a <b>janela do jogo</b>; o Concord pedirá apenas o áudio dela. Se o navegador não oferecer essa faixa, <b>Tela inteira</b> é o fallback, mas inclui Discord e todos os sons do Windows.</small>}
+          {shareCaptureError && <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300" role="alert">{shareCaptureError}</p>}
         </section>}
-        {!isConcordDesktop() && <section className="share-modal-section share-link-section" aria-labelledby="share-link-title">
-          <div className="share-modal-section-title"><div><b id="share-link-title">Abrir um endereço antes</b><small>Opcional — abre o site em outra guia e depois chama o seletor.</small></div></div>
-          <form className="share-url-form app-form" onSubmit={(event) => { event.preventDefault(); void openAndShare(shareUrl); }}>
-            <label htmlFor="share-url"><span>Endereço</span><input id="share-url" name="url" type="text" inputMode="url" placeholder="youtube.com/watch?v=…" value={shareUrl} onChange={(event) => setShareUrl(event.target.value)} autoComplete="off" /></label>
-            <button className="account-primary">Abrir e transmitir</button>
+        {!isConcordDesktop() && <section className="grid gap-2.5" aria-labelledby="share-link-title">
+          <div><b className="text-sm" id="share-link-title">Abrir um endereço antes</b><small className="block text-xs text-stone-400">Opcional — abre o site em outra guia e depois chama o seletor.</small></div>
+          <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); void openAndShare(shareUrl); }}>
+            <TextInput className="flex-1" id="share-url" name="url" type="text" inputMode="url" placeholder="youtube.com/watch?v=…" value={shareUrl} onChange={(event) => setShareUrl(event.target.value)} autoComplete="off" />
+            <Button variant="primary" type="submit">Abrir e transmitir</Button>
           </form>
-          {lastUrl && <button type="button" className="share-last-url" onClick={() => void openAndShare(lastUrl)}><span>Abrir novamente</span><small>{lastUrl.replace(/^https?:\/\//, "").slice(0, 58)}</small></button>}
+          {lastUrl && <button type="button" className="rounded-lg bg-stone-100 px-3 py-2 text-left text-xs dark:bg-white/5" onClick={() => void openAndShare(lastUrl)}><span className="block font-medium">Abrir novamente</span><small className="text-stone-400">{lastUrl.replace(/^https?:\/\//, "").slice(0, 58)}</small></button>}
         </section>}
-        <footer className="share-modal-actions"><button type="button" className="share-cancel" onClick={() => { setShareCaptureError(""); setShareModal(false); }}>Cancelar</button><button type="button" className={isConcordDesktop() ? "share-cancel" : "share-start"} onClick={() => void shareScreen()}><FontAwesomeIcon icon={faDisplay} /> {isConcordDesktop() ? "Usar captura do navegador (alternativa)" : shareProfile === "game" ? "Escolher jogo ou tela" : "Escolher tela, janela ou guia"}</button></footer>
-      </div></section></div>}
-      {syncModal && typeof document !== "undefined" && createPortal(<div className="retro-modal sync-modal-overlay" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, closeSyncModal)}>
-        <section className={`share-dialog sync-player-dialog${filmesJrSelected ? " catalog-detail-open" : ""}`}>
-          <div className="window-title">
-            <span>{syncSession && !syncSession.conductor ? "Recarregar player sincronizado" : filmesJrSelected ? catalogTitleName(filmesJrSelected) : "Escolher o que assistir"}</span>
-            <button type="button" className="modal-close" onClick={closeSyncModal} aria-label="Fechar" title="Fechar"><FontAwesomeIcon icon={faXmark} /></button>
-          </div>
-          <div className="modal-body">
-            {syncSession && !syncSession.conductor ? <div className="sync-follower-reload">
-              <span className="old-camera">▶</span>
-              <h2>Recarregar o mesmo link</h2>
-              <p>O condutor compartilhou <b>{syncSession.mediaTitle}</b>. {syncSession.kind === "youtube" ? "O Concord reabre o player oficial do YouTube e sincroniza posição, play e pausa." : "O Concord carrega esse endereço diretamente no seu navegador e sincroniza somente posição, play e pausa."}</p>
+        <footer className="flex justify-end gap-2 border-t border-stone-200 pt-4 dark:border-stone-800"><Button onClick={() => { setShareCaptureError(""); setShareModal(false); }}>Cancelar</Button><Button variant="primary" onClick={() => void shareScreen()}><RiCastFill className="h-4 w-4" /> {isConcordDesktop() ? "Usar captura do navegador (alternativa)" : shareProfile === "game" ? "Escolher jogo ou tela" : "Escolher tela, janela ou guia"}</Button></footer>
+        </div>
+      </Dialog>
+      {syncModal && typeof document !== "undefined" && createPortal(<div className="fixed inset-0 z-[1000] flex items-center justify-center bg-stone-950/55 p-4 backdrop-blur-[2px]" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, closeSyncModal)}>
+        <section className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-stone-900">
+          <header className="flex shrink-0 items-center justify-between gap-3 border-b border-stone-200 px-5 py-3.5 dark:border-stone-800">
+            <span className="truncate text-sm font-semibold">{syncSession && !syncSession.conductor ? "Recarregar player sincronizado" : filmesJrSelected ? catalogTitleName(filmesJrSelected) : "Escolher o que assistir"}</span>
+            <button type="button" className="inline-flex h-7 w-7 items-center justify-center rounded-full text-stone-500 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-white/10" onClick={closeSyncModal} aria-label="Fechar" title="Fechar"><RiCloseFill className="h-4 w-4" /></button>
+          </header>
+          <div className="thin-scroll min-h-0 flex-1 overflow-y-auto p-5">
+            {syncSession && !syncSession.conductor ? <div className="grid justify-items-center gap-2 py-6 text-center">
+              <span className="text-3xl">▶</span>
+              <h2 className="text-lg font-semibold">Recarregar o mesmo link</h2>
+              <p className="text-sm text-stone-500 dark:text-stone-400">O condutor compartilhou <b>{syncSession.mediaTitle}</b>. {syncSession.kind === "youtube" ? "O Concord reabre o player oficial do YouTube e sincroniza posição, play e pausa." : "O Concord carrega esse endereço diretamente no seu navegador e sincroniza somente posição, play e pausa."}</p>
             </div> : <>
-              {!filmesJrSelected && <div className="sync-source-tabs" role="tablist" aria-label="Fonte da sessão sincronizada">
-                <button type="button" role="tab" aria-selected={syncSourceTab === "catalog"} className={syncSourceTab === "catalog" ? "active" : ""} onClick={() => setSyncSourceTab("catalog")}>Catálogo</button>
-                <button type="button" role="tab" aria-selected={syncSourceTab === "youtube"} className={syncSourceTab === "youtube" ? "active" : ""} onClick={() => setSyncSourceTab("youtube")}>YouTube</button>
-                <button type="button" role="tab" aria-selected={syncSourceTab === "url"} className={syncSourceTab === "url" ? "active" : ""} onClick={() => setSyncSourceTab("url")}>Link direto</button>
+              {!filmesJrSelected && <div className="mb-4 flex gap-1.5" role="tablist" aria-label="Fonte da sessão sincronizada">
+                <button type="button" role="tab" aria-selected={syncSourceTab === "catalog"} className={`flex-1 rounded-lg py-2 text-xs font-medium ${syncSourceTab === "catalog" ? "bg-brand-500 text-white" : "bg-stone-100 dark:bg-white/5"}`} onClick={() => setSyncSourceTab("catalog")}>Catálogo</button>
+                <button type="button" role="tab" aria-selected={syncSourceTab === "youtube"} className={`flex-1 rounded-lg py-2 text-xs font-medium ${syncSourceTab === "youtube" ? "bg-brand-500 text-white" : "bg-stone-100 dark:bg-white/5"}`} onClick={() => setSyncSourceTab("youtube")}>YouTube</button>
+                <button type="button" role="tab" aria-selected={syncSourceTab === "url"} className={`flex-1 rounded-lg py-2 text-xs font-medium ${syncSourceTab === "url" ? "bg-brand-500 text-white" : "bg-stone-100 dark:bg-white/5"}`} onClick={() => setSyncSourceTab("url")}>Link direto</button>
               </div>}
 
-              {(syncSourceTab === "catalog" || filmesJrSelected) && <section className="filmesjr-search" aria-labelledby="filmesjr-title">
-                {filmesJrSelected ? <article className="catalog-title-details">
-                <div className="catalog-detail-hero">
-                  <CatalogArtwork className="catalog-detail-artwork" sources={[filmesJrSelected.backdropUrl, filmesJrSelected.imageUrl]} alt="" eager />
-                  <button type="button" className="catalog-back-button" onClick={() => { setFilmesJrSelected(null); setFilmesJrSelectedSeason(null); }} aria-label="Voltar ao catálogo">← Catálogo</button>
+              {(syncSourceTab === "catalog" || filmesJrSelected) && <section aria-labelledby="filmesjr-title">
+                {filmesJrSelected ? <article className="grid gap-4">
+                <div className="relative aspect-video overflow-hidden rounded-xl">
+                  <CatalogArtwork className="h-full w-full object-cover" sources={[filmesJrSelected.backdropUrl, filmesJrSelected.imageUrl]} alt="" eager />
+                  <button type="button" className="absolute left-3 top-3 rounded-full bg-black/60 px-3 py-1.5 text-xs font-medium text-white hover:bg-black/75" onClick={() => { setFilmesJrSelected(null); setFilmesJrSelectedSeason(null); }} aria-label="Voltar ao catálogo">← Catálogo</button>
                 </div>
-                <div className="catalog-detail-content">
-                  <h2 id="filmesjr-title">{catalogTitleName(filmesJrSelected)}</h2>
-                  <div className="catalog-title-meta">
-                    <span>{filmesJrSelected.isSeries ? "Série" : "Filme"}</span>
-                    {filmesJrSelectedYear && <span>{filmesJrSelectedYear}</span>}
-                    {filmesJrSelectedTags.map((tag) => <span key={tag}>{tag}</span>)}
+                <div className="grid gap-3">
+                  <h2 className="text-lg font-semibold" id="filmesjr-title">{catalogTitleName(filmesJrSelected)}</h2>
+                  <div className="flex flex-wrap gap-1.5 text-[11px] text-stone-500 dark:text-stone-400">
+                    <span className="rounded-full bg-stone-100 px-2 py-0.5 dark:bg-white/5">{filmesJrSelected.isSeries ? "Série" : "Filme"}</span>
+                    {filmesJrSelectedYear && <span className="rounded-full bg-stone-100 px-2 py-0.5 dark:bg-white/5">{filmesJrSelectedYear}</span>}
+                    {filmesJrSelectedTags.map((tag) => <span className="rounded-full bg-stone-100 px-2 py-0.5 dark:bg-white/5" key={tag}>{tag}</span>)}
                   </div>
-                  {filmesJrLeadPlayback && <div className="catalog-primary-actions">
-                    <button type="button" className="catalog-primary-play" onClick={() => startFilmesJrPlayback(filmesJrSelected, filmesJrLeadPlayback)}><FontAwesomeIcon icon={faPlay} /> {filmesJrSelected.isSeries ? `Assistir T${filmesJrLeadPlayback.seasonNumber ?? 1}E${filmesJrLeadPlayback.episodeNumber ?? 1}` : "Assistir agora"}</button>
-                    <span><b>Reprodução contínua</b>O próximo episódio começa automaticamente.</span>
+                  {filmesJrLeadPlayback && <div className="flex flex-wrap items-center gap-3">
+                    <Button variant="primary" onClick={() => startFilmesJrPlayback(filmesJrSelected, filmesJrLeadPlayback)}><RiPlayFill className="h-4 w-4" /> {filmesJrSelected.isSeries ? `Assistir T${filmesJrLeadPlayback.seasonNumber ?? 1}E${filmesJrLeadPlayback.episodeNumber ?? 1}` : "Assistir agora"}</Button>
+                    <span className="text-xs text-stone-500 dark:text-stone-400"><b className="mr-1 text-stone-700 dark:text-stone-200">Reprodução contínua</b>O próximo episódio começa automaticamente.</span>
                   </div>}
-                  {filmesJrSelected.description && <p className="catalog-description">{filmesJrSelected.description}</p>}
-                  <div className="catalog-episodes-heading">
-                    <h3>{filmesJrSelected.isSeries ? "Episódios" : "Reprodução"}</h3>
-                    {filmesJrSeasons.length > 0 && <label><span className="visually-hidden">Temporada</span><select value={filmesJrActiveSeason ?? ""} onChange={(event) => setFilmesJrSelectedSeason(Number(event.target.value))}>{filmesJrSeasons.map((season) => <option key={season} value={season}>Temporada {season}</option>)}</select></label>}
+                  {filmesJrSelected.description && <p className="text-sm text-stone-600 dark:text-stone-300">{filmesJrSelected.description}</p>}
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold">{filmesJrSelected.isSeries ? "Episódios" : "Reprodução"}</h3>
+                    {filmesJrSeasons.length > 0 && <label><span className="visually-hidden">Temporada</span><Select className="w-auto" value={filmesJrActiveSeason ?? ""} onChange={(event) => setFilmesJrSelectedSeason(Number(event.target.value))}>{filmesJrSeasons.map((season) => <option key={season} value={season}>Temporada {season}</option>)}</Select></label>}
                   </div>
-                  {filmesJrVisiblePlaybacks.length > 0 ? <div className="catalog-playbacks">{filmesJrVisiblePlaybacks.map((playback, index) => <div className="catalog-episode-row" key={`${playback.seasonNumber ?? 0}-${playback.episodeNumber ?? 0}-${playback.url}`}>
-                    <button type="button" className="catalog-episode-main" onClick={() => startFilmesJrPlayback(filmesJrSelected, playback)}>
-                      <span className="catalog-episode-number">{playback.episodeNumber ?? index + 1}</span>
-                      <CatalogArtwork className="catalog-episode-artwork" sources={[playback.imageUrl, filmesJrSelected.backdropUrl, filmesJrSelected.imageUrl]} />
-                      <span className="catalog-episode-copy"><b>{catalogEpisodeName(playback, index)}</b><small>{catalogEpisodeCode(playback)}</small></span>
-                      {catalogDurationSeconds(playback.durationMinutes) > 0 && <time>{Math.ceil(catalogDurationSeconds(playback.durationMinutes) / 60)} min</time>}
+                  {filmesJrVisiblePlaybacks.length > 0 ? <div className="grid gap-1.5">{filmesJrVisiblePlaybacks.map((playback, index) => <div className="flex items-center gap-2" key={`${playback.seasonNumber ?? 0}-${playback.episodeNumber ?? 0}-${playback.url}`}>
+                    <button type="button" className="flex flex-1 items-center gap-2.5 rounded-lg p-1.5 text-left hover:bg-stone-100 dark:hover:bg-white/5" onClick={() => startFilmesJrPlayback(filmesJrSelected, playback)}>
+                      <span className="w-5 shrink-0 text-center text-xs text-stone-400">{playback.episodeNumber ?? index + 1}</span>
+                      <CatalogArtwork className="h-12 w-20 shrink-0 rounded-md object-cover" sources={[playback.imageUrl, filmesJrSelected.backdropUrl, filmesJrSelected.imageUrl]} />
+                      <span className="min-w-0 flex-1"><b className="block truncate text-xs">{catalogEpisodeName(playback, index)}</b><small className="text-[11px] text-stone-400">{catalogEpisodeCode(playback)}</small></span>
+                      {catalogDurationSeconds(playback.durationMinutes) > 0 && <time className="shrink-0 text-[10px] text-stone-400">{Math.ceil(catalogDurationSeconds(playback.durationMinutes) / 60)} min</time>}
                     </button>
-                    {playback.backupUrl && <button type="button" className="catalog-backup" onClick={() => startFilmesJrPlayback(filmesJrSelected, playback, true)} title="Reproduzir pela fonte alternativa">Fonte alternativa</button>}
-                  </div>)}</div> : <p className="catalog-empty">Esse título não trouxe uma URL de reprodução compatível.</p>}
+                    {playback.backupUrl && <button type="button" className="shrink-0 text-[10px] font-medium text-brand-600 dark:text-brand-300" onClick={() => startFilmesJrPlayback(filmesJrSelected, playback, true)} title="Reproduzir pela fonte alternativa">Fonte alternativa</button>}
+                  </div>)}</div> : <p className="text-xs text-stone-400">Esse título não trouxe uma URL de reprodução compatível.</p>}
                 </div>
               </article> : <>
-                <header className="catalog-search-heading"><div><b id="filmesjr-title">Catálogo privado</b><small>Filmes e séries disponíveis na sua biblioteca</small></div><span>Conta protegida pelo backend</span></header>
-                <label className="catalog-search-box" htmlFor="filmesjr-search-input"><FontAwesomeIcon icon={faMagnifyingGlass} /><span className="visually-hidden">Buscar filme ou série no catálogo privado</span><input id="filmesjr-search-input" value={filmesJrQuery} onChange={(event) => setFilmesJrQuery(event.target.value)} placeholder="Buscar filme ou série" autoComplete="off" /></label>
-                {filmesJrSearching && <p className="catalog-loading">Consultando catálogo…</p>}
-                {filmesJrSearchError && <p className="form-error">{filmesJrSearchError}</p>}
-                {!filmesJrSearching && !filmesJrSearchError && filmesJrVisibleTitles.length === 0 && <p className="catalog-empty">Nenhum título apareceu por aqui. Use a busca para encontrar um filme ou uma série.</p>}
-                {filmesJrVisibleTitles.length > 0 && <><div className="catalog-results-heading"><b>{filmesJrQuery.trim().length >= 2 ? "Resultados" : "Destaques"}</b><span>{filmesJrVisibleTitles.length} {filmesJrVisibleTitles.length === 1 ? "título" : "títulos"}</span></div><div className="catalog-search-results">{filmesJrVisibleTitles.map((title) => <button type="button" key={title.id} className="catalog-search-tile" onClick={() => void selectFilmesJrTitle(title)}><CatalogArtwork className="catalog-tile-artwork" sources={[title.imageUrl, title.backdropUrl]} /><span className="catalog-tile-copy"><b>{catalogTitleName(title)}</b><small>{[title.isSeries ? "Série" : "Filme", catalogTitleYear(title)].filter(Boolean).join(" • ")}</small></span><i className="catalog-tile-play" aria-hidden="true"><FontAwesomeIcon icon={faPlay} /></i></button>)}</div></>}
+                <header className="mb-3 flex items-center justify-between"><div><b className="text-sm" id="filmesjr-title">Catálogo privado</b><small className="block text-xs text-stone-400">Filmes e séries disponíveis na sua biblioteca</small></div><span className="text-[10px] text-stone-400">Conta protegida pelo backend</span></header>
+                <label className="relative mb-3 block" htmlFor="filmesjr-search-input"><RiSearchFill className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" /><span className="visually-hidden">Buscar filme ou série no catálogo privado</span><TextInput className="pl-9" id="filmesjr-search-input" value={filmesJrQuery} onChange={(event) => setFilmesJrQuery(event.target.value)} placeholder="Buscar filme ou série" autoComplete="off" /></label>
+                {filmesJrSearching && <p className="text-xs text-stone-400">Consultando catálogo…</p>}
+                <FormError>{filmesJrSearchError}</FormError>
+                {!filmesJrSearching && !filmesJrSearchError && filmesJrVisibleTitles.length === 0 && <p className="text-xs text-stone-400">Nenhum título apareceu por aqui. Use a busca para encontrar um filme ou uma série.</p>}
+                {filmesJrVisibleTitles.length > 0 && <><div className="mb-2 flex items-center justify-between text-xs"><b>{filmesJrQuery.trim().length >= 2 ? "Resultados" : "Destaques"}</b><span className="text-stone-400">{filmesJrVisibleTitles.length} {filmesJrVisibleTitles.length === 1 ? "título" : "títulos"}</span></div><div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{filmesJrVisibleTitles.map((title) => <button type="button" className="group grid gap-1.5 text-left" key={title.id} onClick={() => void selectFilmesJrTitle(title)}><span className="relative aspect-[2/3] overflow-hidden rounded-lg"><CatalogArtwork className="h-full w-full object-cover" sources={[title.imageUrl, title.backdropUrl]} /><i className="absolute inset-0 grid place-items-center bg-black/0 text-white opacity-0 transition-opacity group-hover:bg-black/40 group-hover:opacity-100" aria-hidden="true"><RiPlayFill className="h-6 w-6" /></i></span><span className="min-w-0"><b className="block truncate text-xs">{catalogTitleName(title)}</b><small className="block truncate text-[11px] text-stone-400">{[title.isSeries ? "Série" : "Filme", catalogTitleYear(title)].filter(Boolean).join(" • ")}</small></span></button>)}</div></>}
               </>}
               </section>}
 
-              {syncSourceTab === "youtube" && !filmesJrSelected && <section className="youtube-search sync-source-pane app-form" aria-labelledby="youtube-source-title">
-                <header className="sync-source-heading"><div><b id="youtube-source-title">YouTube</b><small>Pesquise e sincronize pelo player oficial.</small></div></header>
-                <label className="youtube-search-box" htmlFor="youtube-search-input"><FontAwesomeIcon icon={faMagnifyingGlass} /><span className="visually-hidden">Buscar vídeo no YouTube</span><input id="youtube-search-input" value={youtubeQuery} onChange={(event) => setYoutubeQuery(event.target.value)} placeholder="Buscar no YouTube" autoComplete="off" /></label>
-                {youtubeSearching && <p className="youtube-search-status">Buscando…</p>}
-                {youtubeSearchError && <p className="form-error">{youtubeSearchError}</p>}
-                {youtubeResults.length > 0 && <div className="youtube-search-results">{youtubeResults.map((video) => <button type="button" key={video.videoId} className="youtube-search-tile" title={video.title} onClick={() => startYoutubeSync(`https://www.youtube.com/watch?v=${video.videoId}`)}><img src={video.thumbnailUrl} alt="" loading="lazy" /><span><b>{video.title}</b><small>{video.channelTitle}</small></span></button>)}</div>}
+              {syncSourceTab === "youtube" && !filmesJrSelected && <section aria-labelledby="youtube-source-title">
+                <header className="mb-3"><b className="text-sm" id="youtube-source-title">YouTube</b><small className="block text-xs text-stone-400">Pesquise e sincronize pelo player oficial.</small></header>
+                <label className="relative mb-3 block" htmlFor="youtube-search-input"><RiSearchFill className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" /><span className="visually-hidden">Buscar vídeo no YouTube</span><TextInput className="pl-9" id="youtube-search-input" value={youtubeQuery} onChange={(event) => setYoutubeQuery(event.target.value)} placeholder="Buscar no YouTube" autoComplete="off" /></label>
+                {youtubeSearching && <p className="text-xs text-stone-400">Buscando…</p>}
+                <FormError>{youtubeSearchError}</FormError>
+                {youtubeResults.length > 0 && <div className="grid gap-1.5">{youtubeResults.map((video) => <button type="button" className="flex items-center gap-2.5 rounded-lg p-1.5 text-left hover:bg-stone-100 dark:hover:bg-white/5" key={video.videoId} title={video.title} onClick={() => startYoutubeSync(`https://www.youtube.com/watch?v=${video.videoId}`)}><img className="h-12 w-20 shrink-0 rounded-md object-cover" src={video.thumbnailUrl} alt="" loading="lazy" /><span className="min-w-0"><b className="block truncate text-xs">{video.title}</b><small className="text-[11px] text-stone-400">{video.channelTitle}</small></span></button>)}</div>}
               </section>}
 
-              {syncSourceTab === "url" && !filmesJrSelected && <section className="sync-source-pane"><header className="sync-source-heading"><div><b>Link direto</b><small>Use um arquivo MP4 ou WebM acessível por HTTPS.</small></div></header><form className="classic-dialog sync-url-form app-form" onSubmit={(event) => {
+              {syncSourceTab === "url" && !filmesJrSelected && <section><header className="mb-3"><b className="text-sm">Link direto</b><small className="block text-xs text-stone-400">Use um arquivo MP4 ou WebM acessível por HTTPS.</small></header><form className="grid gap-3" onSubmit={(event) => {
                 event.preventDefault();
                 const youtubeId = extractYouTubeVideoId(syncUrl);
                 if (youtubeId) startYoutubeSync(syncUrl);
                 else startSyncSession(syncUrl);
               }}>
-                <label htmlFor="sync-url">Endereço do vídeo
-                  <input id="sync-url" name="sync-url" type="url" inputMode="url" placeholder="https://cdn.exemplo.com/video.mp4" value={syncUrl} onChange={(event) => setSyncUrl(event.target.value)} autoComplete="off" required />
+                <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300" htmlFor="sync-url">Endereço do vídeo
+                  <TextInput id="sync-url" name="sync-url" type="url" inputMode="url" placeholder="https://cdn.exemplo.com/video.mp4" value={syncUrl} onChange={(event) => setSyncUrl(event.target.value)} autoComplete="off" required />
                 </label>
-                <button className="account-primary">Iniciar sessão</button>
+                <Button variant="primary" type="submit">Iniciar sessão</Button>
               </form></section>}
             </>}
 
-            {syncSession && !syncSession.conductor && <form className="classic-dialog sync-url-form app-form" onSubmit={(event) => {
+            {syncSession && !syncSession.conductor && <form className="mt-4 grid gap-3 border-t border-stone-200 pt-4 dark:border-stone-800" onSubmit={(event) => {
               event.preventDefault();
               const youtubeId = extractYouTubeVideoId(syncUrl);
               if (syncSession.kind === "youtube" && youtubeId) { void createYoutubePlayer(youtubeId, false); setSyncModal(false); }
               else loadSyncMedia(syncUrl);
             }}>
-              <label htmlFor="sync-url">URL compartilhada pelo condutor
-                <input id="sync-url" name="sync-url" type="url" inputMode="url" placeholder="https://cdn.exemplo.com/video.mp4" value={syncUrl} onChange={(event) => setSyncUrl(event.target.value)} autoComplete="off" required />
+              <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300" htmlFor="sync-url">URL compartilhada pelo condutor
+                <TextInput id="sync-url" name="sync-url" type="url" inputMode="url" placeholder="https://cdn.exemplo.com/video.mp4" value={syncUrl} onChange={(event) => setSyncUrl(event.target.value)} autoComplete="off" required />
               </label>
-              <button className="account-primary">Recarregar player</button>
+              <Button variant="primary" type="submit">Recarregar player</Button>
             </form>}
           </div>
         </section>
       </div>, document.body)}
-      {notice && <div className="retro-toast">{notice}</div>}
+      <Toast>{notice}</Toast>
     </main>
   );
 });
@@ -3988,9 +3997,9 @@ function MediaTile({ stream, label, kind, selected, onSelect }: { stream: MediaS
     void preview.play().catch(() => undefined);
     return () => { if (preview.srcObject === stream) preview.srcObject = null; };
   }, [stream]);
-  return <button type="button" className={`broadcast-tile${selected ? " selected" : ""}`} onClick={onSelect}><video ref={previewRef} autoPlay playsInline muted /><span>{kind === "screen" ? <FontAwesomeIcon icon={faDisplay} /> : <FontAwesomeIcon icon={faVideo} />} {label}</span></button>;
+  return <button type="button" className={`relative aspect-video w-36 shrink-0 overflow-hidden rounded-lg border ${selected ? "border-brand-400 ring-2 ring-brand-400/40" : "border-stone-700"}`} onClick={onSelect}><video className="h-full w-full object-cover" ref={previewRef} autoPlay playsInline muted /><span className="absolute inset-x-0 bottom-0 flex items-center gap-1 truncate bg-black/70 px-1.5 py-1 text-[10px] text-white">{kind === "screen" ? <RiCastFill className="h-3 w-3 shrink-0" /> : <RiVideoOnFill className="h-3 w-3 shrink-0" />} {label}</span></button>;
 }
 
 function SourceTile({ label, selected, onSelect }: { label: string; selected: boolean; onSelect(): void }) {
-  return <button type="button" className={`broadcast-tile sync-source${selected ? " selected" : ""}`} onClick={onSelect}><span className="sync-source-symbol"><FontAwesomeIcon icon={faPlay} /></span><span>◆ {label}</span></button>;
+  return <button type="button" className={`grid aspect-video w-36 shrink-0 place-items-center gap-1 rounded-lg border bg-stone-900 text-stone-200 ${selected ? "border-brand-400 ring-2 ring-brand-400/40" : "border-stone-700"}`} onClick={onSelect}><span className="grid h-8 w-8 place-items-center rounded-full border border-stone-600 text-sm"><RiPlayFill className="h-3.5 w-3.5" /></span><span className="truncate px-1.5 text-[10px]">◆ {label}</span></button>;
 }
