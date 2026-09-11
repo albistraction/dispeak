@@ -17,7 +17,7 @@ import { ensureConcordDesktopBridge, isConcordDesktop, type CaptureErrorInfo, ty
 import { createDesktopGameAudioTrack } from "./desktop-capture-audio";
 import { createDesktopGameVideoTrack } from "./desktop-capture-video";
 import { CloudflareSfuSession, type SfuPublication, type SfuTrackDescriptor } from "./cloudflare-sfu";
-import { MIC_CLICK_CUT_DB, MIC_CLICK_CUT_HZ, MIC_CLICK_CUT_Q, MIC_DEESS_DB, MIC_DEESS_HZ, MIC_DEESS_Q, MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_LIMITER_DRIVE, MIC_MAX_BITRATE_BPS, MIC_PRESENCE_DB, MIC_PRESENCE_HZ, MIC_PRESENCE_Q, MIC_PROXIMITY_CUT_DB, MIC_PROXIMITY_CUT_HZ, MIC_PROXIMITY_CUT_Q, STRONG_GATE_HOLD_MS, STRONG_GATE_THRESHOLD_DB, usesNativeNoiseSuppression, usesRnnoise, type VoiceSettings } from "./voice-settings";
+import { MIC_CLICK_CUT_DB, MIC_CLICK_CUT_HZ, MIC_CLICK_CUT_Q, MIC_DEESS_DB, MIC_DEESS_HZ, MIC_DEESS_Q, MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_LEVELER_MAX_BOOST_DB, MIC_LEVELER_MAX_CUT_DB, MIC_LEVELER_POLL_MS, MIC_LEVELER_SMOOTHING, MIC_LEVELER_TARGET_DB, MIC_LEVELER_TIME_CONSTANT_S, MIC_LIMITER_DRIVE, MIC_MAX_BITRATE_BPS, MIC_PRESENCE_DB, MIC_PRESENCE_HZ, MIC_PRESENCE_Q, MIC_PROXIMITY_CUT_DB, MIC_PROXIMITY_CUT_HZ, MIC_PROXIMITY_CUT_Q, STRONG_GATE_HOLD_MS, STRONG_GATE_THRESHOLD_DB, usesNativeNoiseSuppression, usesRnnoise, type VoiceSettings } from "./voice-settings";
 import type { InvitePreviewServer, User, VoiceMember } from "./workspace-client";
 
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
@@ -219,6 +219,9 @@ type VoiceSuppressorHandle = {
   gate?: GainNode;
   gateAnalyser?: AnalyserNode;
   gateTimer?: number;
+  levelerGain?: GainNode;
+  levelerAnalyser?: AnalyserNode;
+  levelerTimer?: number;
 };
 
 type ScreenSenders = { video?: RTCRtpSender; audio?: RTCRtpSender };
@@ -1896,12 +1899,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     return lastSyncRef.current?.paused === false;
   }
 
-  function microphoneConstraints(deviceId: string | undefined, settings: VoiceSettings, forceNativeNoiseSuppression = false): MediaTrackConstraints {
+  // fallbackToNativeOnly = true só quando a cadeia própria (Web Audio) falhou
+  // e não existe processamento nenhum além do que o navegador faz sozinho —
+  // aí sim o autoGainControl nativo entra, na falta de algo melhor. Com a
+  // cadeia própria ativa, o nivelador abaixo faz esse trabalho com mais
+  // previsibilidade do que o AGC nativo (que varia muito entre navegador/SO
+  // e reage rápido demais), então o nativo fica sempre desligado nesse caso.
+  function microphoneConstraints(deviceId: string | undefined, settings: VoiceSettings, fallbackToNativeOnly = false): MediaTrackConstraints {
     return {
       deviceId: deviceId ? { exact: deviceId } : undefined,
       echoCancellation: settings.echoCancellation,
-      noiseSuppression: forceNativeNoiseSuppression || usesNativeNoiseSuppression(settings.noiseSuppression),
-      autoGainControl: settings.autoGainControl,
+      noiseSuppression: fallbackToNativeOnly || usesNativeNoiseSuppression(settings.noiseSuppression),
+      autoGainControl: fallbackToNativeOnly ? settings.autoGainControl : false,
       channelCount: 1,
       sampleRate: { ideal: 48000 },
     };
@@ -1928,6 +1937,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     let gate: GainNode | null = null;
     let gateAnalyser: AnalyserNode | null = null;
     let gateTimer: number | undefined;
+    let levelerGain: GainNode | null = null;
+    let levelerAnalyser: AnalyserNode | null = null;
+    let levelerTimer: number | undefined;
     try {
       await context.resume();
       source = context.createMediaStreamSource(rawStream);
@@ -2025,7 +2037,20 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
       let chainEnd: AudioNode = highPass;
       source.connect(inputGain);
-      inputGain.connect(highPass);
+      if (settings.autoGainControl) {
+        // Nivelador: ajusta bem devagar (segundos, não sílabas) pra compensar
+        // gente que fala baixo ou longe do microfone, medindo o volume real
+        // que sai no fim da cadeia (depois do compressor) e corrigindo aqui,
+        // no começo — substitui o autoGainControl nativo do navegador (ver
+        // microphoneConstraints), que é mais rápido e imprevisível.
+        levelerGain = context.createGain();
+        levelerGain.gain.value = 1;
+        levelerGain.channelCount = 1;
+        levelerGain.channelCountMode = "explicit";
+        inputGain.connect(levelerGain).connect(highPass);
+      } else {
+        inputGain.connect(highPass);
+      }
       if (usesRnnoise(settings.noiseSuppression)) {
         const [{ loadRnnoise, RnnoiseWorkletNode }, workletModule, wasmModule, simdModule] = await Promise.all([
           import("@sapphi-red/web-noise-suppressor"),
@@ -2079,6 +2104,29 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         }, 40);
       } else compressor.connect(limiter).connect(destination);
 
+      if (levelerGain) {
+        levelerAnalyser = context.createAnalyser();
+        levelerAnalyser.fftSize = 1024;
+        compressor.connect(levelerAnalyser);
+        const samples = new Float32Array(levelerAnalyser.fftSize);
+        let smoothedDb = MIC_LEVELER_TARGET_DB;
+        let warm = false;
+        levelerTimer = window.setInterval(() => {
+          if (!levelerGain || !levelerAnalyser || context.state === "closed") return;
+          levelerAnalyser.getFloatTimeDomainData(samples);
+          const rms = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length);
+          const levelDb = 20 * Math.log10(Math.max(rms, 0.00001));
+          // Silêncio (ex.: gate fechado, ninguém falando) não deve puxar o
+          // nivelador pra cima tentando "amplificar o silêncio" — só ajusta
+          // com base em trechos com sinal de verdade.
+          if (levelDb < STRONG_GATE_THRESHOLD_DB.gentle) return;
+          smoothedDb = warm ? smoothedDb + (levelDb - smoothedDb) * MIC_LEVELER_SMOOTHING : levelDb;
+          warm = true;
+          const correctionDb = Math.max(-MIC_LEVELER_MAX_CUT_DB, Math.min(MIC_LEVELER_MAX_BOOST_DB, MIC_LEVELER_TARGET_DB - smoothedDb));
+          levelerGain.gain.setTargetAtTime(Math.pow(10, correctionDb / 20), context.currentTime, MIC_LEVELER_TIME_CONSTANT_S);
+        }, MIC_LEVELER_POLL_MS);
+      }
+
       if (!destination.stream.getAudioTracks()[0]) throw new Error("O processamento de voz não criou saída de áudio.");
       return {
         rawStream, outputStream: destination.stream, context, source, inputGain, highPass, proximityCut, clickCut, presenceBoost, deEss, limiter, compressor, destination,
@@ -2086,9 +2134,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         ...(gate ? { gate } : {}),
         ...(gateAnalyser ? { gateAnalyser } : {}),
         ...(gateTimer !== undefined ? { gateTimer } : {}),
+        ...(levelerGain ? { levelerGain } : {}),
+        ...(levelerAnalyser ? { levelerAnalyser } : {}),
+        ...(levelerTimer !== undefined ? { levelerTimer } : {}),
       };
     } catch (error) {
       if (gateTimer !== undefined) window.clearInterval(gateTimer);
+      if (levelerTimer !== undefined) window.clearInterval(levelerTimer);
       source?.disconnect();
       inputGain?.disconnect();
       highPass?.disconnect();
@@ -2102,6 +2154,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       compressor?.disconnect();
       gate?.disconnect();
       gateAnalyser?.disconnect();
+      levelerGain?.disconnect();
+      levelerAnalyser?.disconnect();
       destination?.disconnect();
       void context.close();
       throw error;
@@ -2115,6 +2169,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   function disposeVoiceSuppressor(handle = voiceSuppressorRef.current) {
     if (!handle) return;
     if (handle.gateTimer !== undefined) window.clearInterval(handle.gateTimer);
+    if (handle.levelerTimer !== undefined) window.clearInterval(handle.levelerTimer);
     handle.source.disconnect();
     handle.inputGain.disconnect();
     handle.highPass.disconnect();
@@ -2128,6 +2183,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     handle.compressor.disconnect();
     handle.gate?.disconnect();
     handle.gateAnalyser?.disconnect();
+    handle.levelerGain?.disconnect();
+    handle.levelerAnalyser?.disconnect();
     handle.destination.disconnect();
     handle.outputStream.getTracks().forEach((track) => track.stop());
     handle.rawStream.getTracks().forEach((track) => track.stop());
