@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
-import { api, ApiError, onSessionExpired } from "./api-client";
+import { api, ApiError, onSessionExpired, prefetch } from "./api-client";
 import { AdminPanel } from "./features/account/admin-panel";
 import { Button, FormError, TextInput } from "./ui";
 import WorkspaceClient, { User } from "./workspace-client";
@@ -45,6 +45,12 @@ export default function Page() {
       setLoading(false);
       return;
     }
+    /* dispara em paralelo com a checagem de sessão — se o login for confirmado,
+       workspace-client.tsx reaproveita essas mesmas requisições (ver prefetch() em
+       api-client.ts) em vez de só começar a buscar depois que a sessão responder */
+    prefetch("/api/servers").catch(() => undefined);
+    prefetch("/api/friends").catch(() => undefined);
+    prefetch("/api/direct").catch(() => undefined);
     api<{ user: User }>("/api/auth/me")
       .then((result) => setUser(result.user))
       .catch(() => undefined)
