@@ -189,6 +189,7 @@ type YouTubePlayerInstance = {
   seekTo(seconds: number, allowSeekAhead: boolean): void;
   setPlaybackRate(rate: number): void;
   destroy(): void;
+  getIframe(): HTMLIFrameElement;
 };
 type YouTubeApi = { Player: new (element: HTMLElement, options: Record<string, unknown>) => YouTubePlayerInstance };
 declare global { interface Window { YT?: YouTubeApi; onYouTubeIframeAPIReady?: () => void } }
@@ -2363,7 +2364,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       videoId,
       playerVars: { controls: conductor ? 1 : 0, disablekb: conductor ? 0 : 1, modestbranding: 1, rel: 0, playsinline: 1, origin: window.location.origin },
       events: {
-        onReady: () => { if (!conductor) startYoutubeFollowerCorrection(); else applyPendingYoutubeState(); },
+        onReady: (event: { target: YouTubePlayerInstance }) => {
+          // O atributo width/height:"100%" do construtor às vezes não é suficiente
+          // (ex.: player criado por um clique de resultado de busca, com o container
+          // ainda 0x0 durante a transição do modal) — força via CSS diretamente no
+          // iframe que a API gerou, igual ao resto do player (absolute inset-0).
+          const iframe = event.target.getIframe?.();
+          if (iframe) { iframe.style.position = "absolute"; iframe.style.inset = "0"; iframe.style.width = "100%"; iframe.style.height = "100%"; }
+          if (!conductor) startYoutubeFollowerCorrection(); else applyPendingYoutubeState();
+        },
         onStateChange: (event: { data: YouTubePlayerState }) => { if (conductor) announceSyncNow(); else if (event.data === 1 || event.data === 2) applyPendingYoutubeState(); },
       },
     });
