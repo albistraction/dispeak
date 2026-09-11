@@ -236,6 +236,12 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     setTheme(saved === "dark" || saved === "light" ? saved : (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
   }, []);
   useEffect(() => {
+    /* espelha no <html> para que conteúdo portalizado (createPortal para document.body,
+       ex.: o modal de sessão sincronizada em room-client.tsx) também fique dentro do
+       escopo [data-theme] usado pelas variantes dark: do Tailwind */
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
+  useEffect(() => {
     setSidebarCollapsed(localStorage.getItem("concord-sidebar-collapsed") === "1");
   }, []);
   function toggleSidebarCollapsed() {

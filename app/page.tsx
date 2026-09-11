@@ -25,6 +25,12 @@ export default function Page() {
   }, []);
 
   useEffect(() => {
+    /* espelha no <html> para que conteúdo portalizado (createPortal para document.body)
+       também fique dentro do escopo [data-theme] usado pelas variantes dark: do Tailwind */
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
+
+  useEffect(() => {
     const reset = new URLSearchParams(window.location.hash.slice(1)).get("reset-password")?.trim();
     if (reset) {
       setResetToken(reset);
@@ -90,7 +96,8 @@ export default function Page() {
   const subheading = accountMode === "register" ? "A primeira conta criada vira administradora. As próximas só entram após aprovação." : accountMode === "forgot" ? "Informe o e-mail da sua conta. Enviaremos um link seguro para você." : accountMode === "reset" ? "Escolha uma senha nova com pelo menos 12 caracteres." : "Área reservada para o dono da sala e seus amigos aprovados.";
 
   if (loading) return (
-    <main className="flex min-h-screen items-center justify-center bg-stone-100 dark:bg-stone-950" data-theme={theme}>
+    <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-stone-100 dark:bg-stone-950" data-theme={theme}>
+      <img src="/concord-mark.png" alt="" className="h-14 w-14 animate-brand-breathe object-contain" />
       <p className="text-sm text-stone-500 dark:text-stone-400">Consultando o servidor…</p>
     </main>
   );
