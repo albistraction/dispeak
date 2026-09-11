@@ -908,7 +908,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
         nextSocket.onopen = () => {
           reconnectAttempt = 0;
-          nextSocket.send(JSON.stringify({ type: "presence_update", level: 0, muted: micMutedRef.current, outputMuted: outputMutedRef.current }));
+          nextSocket.send(JSON.stringify({ type: "presence_update", level: 0, muted: micMutedRef.current, outputMuted: outputMutedRef.current, screenSharing: screenSharingRef.current, syncSession: Boolean(syncSessionRef.current) }));
         };
         nextSocket.onmessage = (event) => {
           try { void handleSignalMessage(JSON.parse(String(event.data)) as SignalMessage); }
@@ -1523,7 +1523,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // pares cujo canal de dados ainda não abriu (handshake em andamento).
   function broadcastVoiceActivity(level: number, muted: boolean, outputMuted: boolean) {
     broadcastWire({ type: "voice_activity", level, muted, outputMuted });
-    sendSignal({ type: "presence_update", level, muted, outputMuted });
+    // screenSharing/syncSession vão só pro backend (signal-ready/presence), nunca pela
+    // malha P2P: servem só pra quem NÃO está na chamada ver o indicador na sidebar.
+    sendSignal({ type: "presence_update", level, muted, outputMuted, screenSharing: screenSharingRef.current, syncSession: Boolean(syncSessionRef.current) });
   }
 
   function sendSfuMediaState(active: boolean, streamId: string, publication?: SfuPublication) {

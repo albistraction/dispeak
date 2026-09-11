@@ -23,7 +23,7 @@ type FriendOverview = { friends: FriendSummary[]; incoming: FriendRequestSummary
 type UserSearchResult = FriendSummary & { relationship: "none" | "friend" | "incoming" | "outgoing" };
 type MentionNotification = { id: string; senderUserId: string; senderDisplayName: string; senderUsername: string; senderAvatarUrl?: string | null; body: string; sourceKind: "channel" | "direct"; sourceId: string; serverId?: string | null; sourceName: string; createdAt: string; readAt?: string | null };
 type PrivateCall = { id: string; conversationId: string; callerId: string; callerDisplayName: string; calleeId: string; calleeDisplayName: string; status: "ringing" | "accepted" | "rejected" | "ended"; createdAt: string; answeredAt?: string | null; endedAt?: string | null };
-export type VoiceMember = { channelId: string; userId: string; displayName: string; avatarUrl?: string | null; accentColor?: string; level: number; muted: boolean; outputMuted: boolean; joinedAt: string; lastSeen: string };
+export type VoiceMember = { channelId: string; userId: string; displayName: string; avatarUrl?: string | null; accentColor?: string; level: number; muted: boolean; outputMuted: boolean; joinedAt: string; lastSeen: string; screenSharing?: boolean; syncSession?: boolean };
 type ServerMember = { id: string; displayName: string; username: string; avatarUrl?: string | null; accentColor?: string; presenceStatus: PresenceStatus; isOwner: boolean; joinedAt: string };
 type MicrophoneOption = { deviceId: string; label: string };
 export type InvitePreviewChannel = { id: string; name: string; voiceMembers: string[] };
@@ -143,7 +143,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [mediaState, setMediaState] = useState({ screen: false, camera: false, movie: false });
   const roomRef = useRef<RoomClientHandle>(null);
   const directRoomRef = useRef<RoomClientHandle>(null);
-  const localVoiceRef = useRef({ level: 0, muted: false, outputMuted: false });
+  const localVoiceRef = useRef({ level: 0, muted: false, outputMuted: false, screenSharing: false, syncSession: false });
   const activeVoiceChannelRef = useRef("");
   const presenceHeartbeatPendingRef = useRef<Promise<void> | null>(null);
   const realtimePresenceRef = useRef(new Map<string, { member: VoiceMember; receivedAt: number }>());
@@ -478,7 +478,14 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           .filter((member) => now - (departedPresenceRef.current.get(member.userId) ?? -Infinity) >= REALTIME_PRESENCE_GRACE_MS)
           .map((member) => [member.userId, member]));
         realtimePresenceRef.current.forEach(({ member, receivedAt }, userId) => {
-          if (now - receivedAt < REALTIME_PRESENCE_GRACE_MS) merged.set(userId, member);
+          if (now - receivedAt < REALTIME_PRESENCE_GRACE_MS) {
+            // O caminho P2P (voiceMemberFromPeer) não carrega screenSharing/syncSession —
+            // sempre confia no valor que acabou de vir do backend pra esses dois campos,
+            // mesmo preferindo o dado em tempo real pra nível/mudo. Sem isso, o ícone da
+            // sidebar apagava a cada atualização de voz de quem já está na mesma chamada.
+            const backendTruth = merged.get(userId);
+            merged.set(userId, { ...member, screenSharing: backendTruth?.screenSharing ?? member.screenSharing, syncSession: backendTruth?.syncSession ?? member.syncSession });
+          }
           else realtimePresenceRef.current.delete(userId);
         });
         departedPresenceRef.current.forEach((departedAt, userId) => {
@@ -492,6 +499,11 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     const interval = window.setInterval(refresh, 3000);
     return () => { active = false; window.clearInterval(interval); };
   }, []);
+  useEffect(() => {
+    /* mantém o próprio indicador de "transmitindo tela"/"sessão sincronizada" (visível
+       pros outros na sidebar sem precisar entrar na call) em sincronia com o dock local */
+    localVoiceRef.current = { ...localVoiceRef.current, screenSharing: mediaState.screen, syncSession: mediaState.movie };
+  }, [mediaState.screen, mediaState.movie]);
   useEffect(() => {
     if (!activeVoiceChannelId) return;
     // O medidor do RoomClient publica atividade pelo WebSocket a cada 80ms.
@@ -949,7 +961,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     roomRef.current?.setOutputMuted(joinOutputMuted);
     setVoiceMuted(startsMicMuted);
     setOutputMuted(joinOutputMuted);
-    localVoiceRef.current = { level: 0, muted: startsMicMuted, outputMuted: joinOutputMuted };
+    localVoiceRef.current = { level: 0, muted: startsMicMuted, outputMuted: joinOutputMuted, screenSharing: false, syncSession: false };
     await refreshMicrophones().catch(() => undefined);
     if (await registerVoice(target.id)) {
       setChannelId(target.id);
@@ -975,7 +987,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     directRoomRef.current?.setOutputMuted(joinOutputMuted);
     setVoiceMuted(startsMicMuted);
     setOutputMuted(joinOutputMuted);
-    localVoiceRef.current = { level: 0, muted: startsMicMuted, outputMuted: joinOutputMuted };
+    localVoiceRef.current = { level: 0, muted: startsMicMuted, outputMuted: joinOutputMuted, screenSharing: false, syncSession: false };
     if (await registerVoice(target.id, true)) { playUiSound("voice-enter"); return true; }
     directRoomRef.current?.leaveVoice();
     return false;
@@ -1045,7 +1057,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     setActiveVoicePrivate(false);
     setVoiceMuted(false);
     setOutputMuted(false);
-    localVoiceRef.current = { level: 0, muted: false, outputMuted: false };
+    localVoiceRef.current = { level: 0, muted: false, outputMuted: false, screenSharing: false, syncSession: false };
     realtimePresenceRef.current.delete(user.id);
     departedPresenceRef.current.set(user.id, Date.now());
     setVoiceMembers((current) => current.filter((member) => member.userId !== user.id));
@@ -1101,14 +1113,18 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     window.addEventListener("pointerup", onUp);
   }
 
-  function upsertRealtimePresence(member: VoiceMember) {
-    departedPresenceRef.current.delete(member.userId);
-    realtimePresenceRef.current.set(member.userId, { member, receivedAt: Date.now() });
+  function upsertRealtimePresence(rawMember: VoiceMember) {
+    departedPresenceRef.current.delete(rawMember.userId);
     setVoiceMembers((current) => {
-      const previous = current.find((item) => item.userId === member.userId);
+      const previous = current.find((item) => item.userId === rawMember.userId);
+      // voiceMemberFromPeer (caminho P2P) não sabe se o par está transmitindo tela ou
+      // numa sessão sincronizada — preserva o último valor que veio do backend em vez
+      // de apagar pra undefined a cada atualização de nível/mudo vinda da malha.
+      const member: VoiceMember = { ...rawMember, screenSharing: rawMember.screenSharing ?? previous?.screenSharing, syncSession: rawMember.syncSession ?? previous?.syncSession };
+      realtimePresenceRef.current.set(member.userId, { member, receivedAt: Date.now() });
       const previousTalking = Boolean(previous && previous.level > 8 && !previous.muted);
       const nextTalking = member.level > 8 && !member.muted;
-      if (previous && previous.channelId === member.channelId && previous.displayName === member.displayName && previous.avatarUrl === member.avatarUrl && previous.accentColor === member.accentColor && previous.muted === member.muted && previous.outputMuted === member.outputMuted && previousTalking === nextTalking) return current;
+      if (previous && previous.channelId === member.channelId && previous.displayName === member.displayName && previous.avatarUrl === member.avatarUrl && previous.accentColor === member.accentColor && previous.muted === member.muted && previous.outputMuted === member.outputMuted && previous.screenSharing === member.screenSharing && previous.syncSession === member.syncSession && previousTalking === nextTalking) return current;
       return [...current.filter((item) => item.userId !== member.userId), member]
         .sort((left, right) => Date.parse(left.joinedAt) - Date.parse(right.joinedAt));
     });
@@ -1356,7 +1372,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                     {!sidebarCollapsed && <IconButton size="sm" className="hidden group-hover:inline-flex" onClick={() => void copyInviteLink(item.id)} aria-label={`Copiar convite da sala de voz ${item.name}`} title="Convidar para esta sala de voz"><RiUserAddFill className="h-3.5 w-3.5" /></IconButton>}
                     {!sidebarCollapsed && (canManageServer || item.createdBy === user.id) && <button className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-full text-stone-400 hover:bg-red-100 hover:text-red-600 group-hover:inline-flex dark:hover:bg-red-950/40" onClick={() => requestChannelDeletion(item)} aria-label={`Remover sala de voz ${item.name}`} title="Remover sala"><RiDeleteBinFill className="h-3.5 w-3.5" /></button>}
                   </div>
-                  {!sidebarCollapsed && <div className="ml-5 grid gap-0.5 py-0.5">{voiceMembers.filter((member) => member.channelId === item.id && (member.userId !== user.id || item.id === activeVoiceChannelId)).map((member) => { const isLocal = member.userId === user.id; const level = isLocal ? localVoiceRef.current.level : member.level; const memberMuted = isLocal ? localVoiceRef.current.muted : member.muted; const memberOutputMuted = isLocal ? localVoiceRef.current.outputMuted : member.outputMuted; const avatar = isLocal ? profileUser.avatarUrl : member.avatarUrl; const accent = isLocal ? profileUser.accentColor : member.accentColor; return <div className="flex items-center gap-2 rounded-md px-2 py-1 text-xs" key={member.userId} onContextMenu={(event) => { if (isLocal) return; event.preventDefault(); const width = 176; const height = 64; setMemberVolumeMenu({ userId: member.userId, displayName: member.displayName, left: Math.max(8, Math.min(event.clientX, window.innerWidth - width - 8)), top: Math.max(8, Math.min(event.clientY, window.innerHeight - height - 8)) }); }}><button className={`profile-open-button shrink-0 rounded-full transition-shadow ${level > 8 && !memberMuted ? "ring-2 ring-brand-400 ring-offset-2 ring-offset-stone-100 dark:ring-offset-stone-900" : ""} ${memberMuted ? "opacity-60" : ""}`} onClick={() => void openProfile(member.userId)} aria-label={`Ver perfil de ${member.displayName}`}><ProfileAvatar name={member.displayName} url={avatar} accent={accent} className="!h-6 !w-6 !text-[9px]" /></button><span className="min-w-0 flex-1 truncate text-stone-600 dark:text-stone-300">{member.displayName}</span>{memberOutputMuted && <span className="text-red-500" title="Áudio totalmente mutado" aria-label="Áudio totalmente mutado"><RiHeadphoneFill className="h-3 w-3" /></span>}{memberMuted && <RiMicOffFill className="h-3 w-3 text-stone-400" />}</div>; })}</div>}
+                  {!sidebarCollapsed && <div className="ml-5 grid gap-0.5 py-0.5">{voiceMembers.filter((member) => member.channelId === item.id && (member.userId !== user.id || item.id === activeVoiceChannelId)).map((member) => { const isLocal = member.userId === user.id; const level = isLocal ? localVoiceRef.current.level : member.level; const memberMuted = isLocal ? localVoiceRef.current.muted : member.muted; const memberOutputMuted = isLocal ? localVoiceRef.current.outputMuted : member.outputMuted; const memberScreenSharing = isLocal ? mediaState.screen : Boolean(member.screenSharing); const memberSyncSession = isLocal ? mediaState.movie : Boolean(member.syncSession); const avatar = isLocal ? profileUser.avatarUrl : member.avatarUrl; const accent = isLocal ? profileUser.accentColor : member.accentColor; return <div className="flex items-center gap-2 rounded-md px-2 py-1 text-xs" key={member.userId} onContextMenu={(event) => { if (isLocal) return; event.preventDefault(); const width = 176; const height = 64; setMemberVolumeMenu({ userId: member.userId, displayName: member.displayName, left: Math.max(8, Math.min(event.clientX, window.innerWidth - width - 8)), top: Math.max(8, Math.min(event.clientY, window.innerHeight - height - 8)) }); }}><button className={`profile-open-button inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full p-0 leading-none transition-shadow ${level > 8 && !memberMuted ? "ring-2 ring-brand-400 ring-offset-2 ring-offset-stone-100 dark:ring-offset-stone-900" : ""} ${memberMuted ? "opacity-60" : ""}`} onClick={() => void openProfile(member.userId)} aria-label={`Ver perfil de ${member.displayName}`}><ProfileAvatar name={member.displayName} url={avatar} accent={accent} className="!h-6 !w-6 !text-[9px]" /></button><span className="min-w-0 flex-1 truncate text-stone-600 dark:text-stone-300">{member.displayName}</span>{memberScreenSharing && <span className="text-brand-600 dark:text-brand-400" title="Transmitindo tela" aria-label="Transmitindo tela"><RiCastFill className="h-3 w-3" /></span>}{memberSyncSession && <span className="text-brand-600 dark:text-brand-400" title="Em sessão sincronizada" aria-label="Em sessão sincronizada"><RiMovieFill className="h-3 w-3" /></span>}{memberOutputMuted && <span className="text-red-500" title="Áudio totalmente mutado" aria-label="Áudio totalmente mutado"><RiHeadphoneFill className="h-3 w-3" /></span>}{memberMuted && <RiMicOffFill className="h-3 w-3 text-stone-400" />}</div>; })}</div>}
                 </div>)}
               </section>
             </>}</> : <section className="p-2.5">

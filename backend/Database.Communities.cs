@@ -203,21 +203,23 @@ public sealed partial class AppDatabase
         return await reader.ReadAsync(ct) ? ReadMessage(reader) : null;
     }
 
-    public async Task<bool> UpsertVoicePresenceAsync(Guid channelId, Guid userId, int level, bool muted, bool outputMuted, CancellationToken ct)
+    public async Task<bool> UpsertVoicePresenceAsync(Guid channelId, Guid userId, int level, bool muted, bool outputMuted, bool screenSharing, bool syncSession, CancellationToken ct)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
         await using var command = new NpgsqlCommand("""
-            INSERT INTO voice_presence (user_id, channel_id, level, muted, output_muted)
-            SELECT @user, c.id, @level, @muted, @outputMuted FROM community_channels c
+            INSERT INTO voice_presence (user_id, channel_id, level, muted, output_muted, screen_sharing, sync_session)
+            SELECT @user, c.id, @level, @muted, @outputMuted, @screenSharing, @syncSession FROM community_channels c
             JOIN server_members sm ON sm.server_id=c.server_id AND sm.user_id=@user WHERE c.id=@channel AND c.kind='voice'
             ON CONFLICT (user_id) DO UPDATE SET
                 channel_id=EXCLUDED.channel_id, level=EXCLUDED.level, muted=EXCLUDED.muted, output_muted=EXCLUDED.output_muted,
+                screen_sharing=EXCLUDED.screen_sharing, sync_session=EXCLUDED.sync_session,
                 joined_at=CASE WHEN voice_presence.channel_id=EXCLUDED.channel_id THEN voice_presence.joined_at ELSE now() END,
                 last_seen=now()
             RETURNING user_id
             """, connection);
         command.Parameters.AddWithValue("user", userId); command.Parameters.AddWithValue("channel", channelId);
         command.Parameters.AddWithValue("level", (short)Math.Clamp(level, 0, 100)); command.Parameters.AddWithValue("muted", muted); command.Parameters.AddWithValue("outputMuted", outputMuted);
+        command.Parameters.AddWithValue("screenSharing", screenSharing); command.Parameters.AddWithValue("syncSession", syncSession);
         return await command.ExecuteScalarAsync(ct) is Guid;
     }
 
@@ -244,7 +246,7 @@ public sealed partial class AppDatabase
         await using (var cleanup = new NpgsqlCommand("DELETE FROM voice_presence WHERE last_seen < now() - interval '10 seconds'", connection))
             await cleanup.ExecuteNonQueryAsync(ct);
         await using var command = new NpgsqlCommand("""
-            SELECT p.channel_id,p.user_id,u.display_name,p.level,p.muted,p.output_muted,p.joined_at,p.last_seen,u.avatar_url,u.accent_color
+            SELECT p.channel_id,p.user_id,u.display_name,p.level,p.muted,p.output_muted,p.joined_at,p.last_seen,u.avatar_url,u.accent_color,p.screen_sharing,p.sync_session
             FROM voice_presence p JOIN users u ON u.id=p.user_id
             JOIN community_channels c ON c.id=p.channel_id
             JOIN server_members sm ON sm.server_id=c.server_id AND sm.user_id=@viewer
@@ -252,7 +254,7 @@ public sealed partial class AppDatabase
             """, connection);
         command.Parameters.AddWithValue("viewer", viewerId);
         await using var reader = await command.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct)) members.Add(new VoicePresence(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetInt16(3), reader.GetBoolean(4), reader.GetBoolean(5), reader.GetFieldValue<DateTimeOffset>(6), reader.GetFieldValue<DateTimeOffset>(7), reader.IsDBNull(8) ? null : reader.GetString(8), reader.GetString(9)));
+        while (await reader.ReadAsync(ct)) members.Add(new VoicePresence(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetInt16(3), reader.GetBoolean(4), reader.GetBoolean(5), reader.GetFieldValue<DateTimeOffset>(6), reader.GetFieldValue<DateTimeOffset>(7), reader.IsDBNull(8) ? null : reader.GetString(8), reader.GetString(9), reader.GetBoolean(10), reader.GetBoolean(11)));
         return members;
     }
 

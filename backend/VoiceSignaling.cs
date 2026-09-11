@@ -17,6 +17,8 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
         private int _level;
         private int _muted;
         private int _outputMuted;
+        private int _screenSharing;
+        private int _syncSession;
 
         public Guid SessionId { get; } = sessionId;
         public Guid UserId { get; } = userId;
@@ -27,11 +29,13 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
         public SemaphoreSlim SendLock { get; } = new(1, 1);
         public long LastSeen => Interlocked.Read(ref _lastSeen);
 
-        public void UpdatePresence(int level, bool muted, bool outputMuted)
+        public void UpdatePresence(int level, bool muted, bool outputMuted, bool screenSharing = false, bool syncSession = false)
         {
             Volatile.Write(ref _level, Math.Clamp(level, 0, 100));
             Volatile.Write(ref _muted, muted ? 1 : 0);
             Volatile.Write(ref _outputMuted, outputMuted ? 1 : 0);
+            Volatile.Write(ref _screenSharing, screenSharing ? 1 : 0);
+            Volatile.Write(ref _syncSession, syncSession ? 1 : 0);
             Interlocked.Exchange(ref _lastSeen, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         }
 
@@ -47,7 +51,9 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
             DateTimeOffset.FromUnixTimeMilliseconds(_joinedAt),
             DateTimeOffset.FromUnixTimeMilliseconds(LastSeen),
             AvatarUrl,
-            AccentColor);
+            AccentColor,
+            Volatile.Read(ref _screenSharing) == 1,
+            Volatile.Read(ref _syncSession) == 1);
     }
 
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<Guid, Client>> _rooms = new();
@@ -78,13 +84,13 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
             .ToArray();
     }
 
-    public bool UpdatePresence(Guid channelId, Guid userId, int level, bool muted, bool outputMuted)
+    public bool UpdatePresence(Guid channelId, Guid userId, int level, bool muted, bool outputMuted, bool screenSharing = false, bool syncSession = false)
     {
         if (!_rooms.TryGetValue(channelId, out var room)) return false;
         var updated = false;
         foreach (var client in room.Values.Where(client => client.UserId == userId && client.Socket.State == WebSocketState.Open))
         {
-            client.UpdatePresence(level, muted, outputMuted);
+            client.UpdatePresence(level, muted, outputMuted, screenSharing, syncSession);
             updated = true;
         }
         return updated;
@@ -222,7 +228,9 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
             var level = root.TryGetProperty("level", out var levelElement) && levelElement.TryGetInt32(out var value) ? value : 0;
             var muted = root.TryGetProperty("muted", out var mutedElement) && mutedElement.ValueKind is JsonValueKind.True or JsonValueKind.False && mutedElement.GetBoolean();
             var outputMuted = root.TryGetProperty("outputMuted", out var outputMutedElement) && outputMutedElement.ValueKind is JsonValueKind.True or JsonValueKind.False && outputMutedElement.GetBoolean();
-            sender.UpdatePresence(level, muted, outputMuted);
+            var screenSharing = root.TryGetProperty("screenSharing", out var screenSharingElement) && screenSharingElement.ValueKind is JsonValueKind.True or JsonValueKind.False && screenSharingElement.GetBoolean();
+            var syncSession = root.TryGetProperty("syncSession", out var syncSessionElement) && syncSessionElement.ValueKind is JsonValueKind.True or JsonValueKind.False && syncSessionElement.GetBoolean();
+            sender.UpdatePresence(level, muted, outputMuted, screenSharing, syncSession);
             var presence = sender.Snapshot(channelId);
             var update = new
             {
@@ -233,6 +241,8 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
                 level = presence.Level,
                 muted = presence.Muted,
                 outputMuted = presence.OutputMuted,
+                screenSharing = presence.ScreenSharing,
+                syncSession = presence.SyncSession,
                 avatarUrl = presence.AvatarUrl,
                 accentColor = presence.AccentColor,
                 joinedAt = presence.JoinedAt,
