@@ -17,7 +17,7 @@ import { ensureConcordDesktopBridge, isConcordDesktop, type CaptureErrorInfo, ty
 import { createDesktopGameAudioTrack } from "./desktop-capture-audio";
 import { createDesktopGameVideoTrack } from "./desktop-capture-video";
 import { CloudflareSfuSession, type SfuPublication, type SfuTrackDescriptor } from "./cloudflare-sfu";
-import { MIC_CLICK_CUT_DB, MIC_CLICK_CUT_HZ, MIC_CLICK_CUT_Q, MIC_DEESS_DB, MIC_DEESS_HZ, MIC_DEESS_Q, MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_LEVELER_MAX_BOOST_DB, MIC_LEVELER_MAX_CUT_DB, MIC_LEVELER_POLL_MS, MIC_LEVELER_SMOOTHING, MIC_LEVELER_TARGET_DB, MIC_LEVELER_TIME_CONSTANT_S, MIC_LIMITER_DRIVE, MIC_MAX_BITRATE_BPS, MIC_PRESENCE_DB, MIC_PRESENCE_HZ, MIC_PRESENCE_Q, MIC_PROXIMITY_CUT_DB, MIC_PROXIMITY_CUT_HZ, MIC_PROXIMITY_CUT_Q, STRONG_GATE_HOLD_MS, STRONG_GATE_THRESHOLD_DB, usesNativeNoiseSuppression, usesRnnoise, type VoiceSettings } from "./voice-settings";
+import { MIC_CLICK_CUT_DB, MIC_CLICK_CUT_HZ, MIC_CLICK_CUT_Q, MIC_CLICK_CUT2_DB, MIC_CLICK_CUT2_HZ, MIC_CLICK_CUT2_Q, MIC_DEESS_DB, MIC_DEESS_HZ, MIC_DEESS_Q, MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_LEVELER_MAX_BOOST_DB, MIC_LEVELER_MAX_CUT_DB, MIC_LEVELER_POLL_MS, MIC_LEVELER_SMOOTHING, MIC_LEVELER_TARGET_DB, MIC_LEVELER_TIME_CONSTANT_S, MIC_LIMITER_DRIVE, MIC_MAX_BITRATE_BPS, MIC_PRESENCE_DB, MIC_PRESENCE_HZ, MIC_PRESENCE_Q, MIC_PROXIMITY_CUT_DB, MIC_PROXIMITY_CUT_HZ, MIC_PROXIMITY_CUT_Q, STRONG_GATE_FLOOR, STRONG_GATE_HOLD_MS, STRONG_GATE_THRESHOLD_DB, usesNativeNoiseSuppression, usesRnnoise, type VoiceSettings } from "./voice-settings";
 import type { InvitePreviewServer, User, VoiceMember } from "./workspace-client";
 
 type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
@@ -211,6 +211,7 @@ type VoiceSuppressorHandle = {
   highPass: BiquadFilterNode;
   proximityCut: BiquadFilterNode;
   clickCut: BiquadFilterNode;
+  clickCut2: BiquadFilterNode;
   presenceBoost: BiquadFilterNode;
   deEss: BiquadFilterNode;
   limiter: WaveShaperNode;
@@ -1928,6 +1929,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     let highPass: BiquadFilterNode | null = null;
     let proximityCut: BiquadFilterNode | null = null;
     let clickCut: BiquadFilterNode | null = null;
+    let clickCut2: BiquadFilterNode | null = null;
     let presenceBoost: BiquadFilterNode | null = null;
     let deEss: BiquadFilterNode | null = null;
     let limiter: WaveShaperNode | null = null;
@@ -1981,6 +1983,17 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       clickCut.gain.value = MIC_CLICK_CUT_DB;
       clickCut.channelCount = 1;
       clickCut.channelCountMode = "explicit";
+
+      // Segunda banda, mais grave: switches táteis/membrana concentram o
+      // "thock" um pouco abaixo do clique agudo de switches lineares — uma
+      // banda só não cobria os dois tipos de teclado.
+      clickCut2 = context.createBiquadFilter();
+      clickCut2.type = "peaking";
+      clickCut2.frequency.value = MIC_CLICK_CUT2_HZ;
+      clickCut2.Q.value = MIC_CLICK_CUT2_Q;
+      clickCut2.gain.value = MIC_CLICK_CUT2_DB;
+      clickCut2.channelCount = 1;
+      clickCut2.channelCountMode = "explicit";
 
       presenceBoost = context.createBiquadFilter();
       presenceBoost.type = "peaking";
@@ -2067,7 +2080,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         chainEnd.connect(suppressor);
         chainEnd = suppressor;
       }
-      chainEnd.connect(proximityCut).connect(clickCut).connect(presenceBoost).connect(deEss).connect(compressor);
+      chainEnd.connect(proximityCut).connect(clickCut).connect(clickCut2).connect(presenceBoost).connect(deEss).connect(compressor);
 
       if (settings.noiseSuppression === "strong") {
         gate = context.createGain();
@@ -2100,7 +2113,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           }
           // Abertura mais lenta que o fechamento evita o gate soar como um clique
           // abrupto no começo de cada frase.
-          gate.gain.setTargetAtTime(gateOpen ? 1 : 0.06, now, gateOpen ? 0.015 : 0.12);
+          gate.gain.setTargetAtTime(gateOpen ? 1 : STRONG_GATE_FLOOR[settings.noiseGate], now, gateOpen ? 0.015 : 0.12);
         }, 40);
       } else compressor.connect(limiter).connect(destination);
 
@@ -2129,7 +2142,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
       if (!destination.stream.getAudioTracks()[0]) throw new Error("O processamento de voz não criou saída de áudio.");
       return {
-        rawStream, outputStream: destination.stream, context, source, inputGain, highPass, proximityCut, clickCut, presenceBoost, deEss, limiter, compressor, destination,
+        rawStream, outputStream: destination.stream, context, source, inputGain, highPass, proximityCut, clickCut, clickCut2, presenceBoost, deEss, limiter, compressor, destination,
         ...(suppressor ? { suppressor } : {}),
         ...(gate ? { gate } : {}),
         ...(gateAnalyser ? { gateAnalyser } : {}),
@@ -2146,6 +2159,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       highPass?.disconnect();
       proximityCut?.disconnect();
       clickCut?.disconnect();
+      clickCut2?.disconnect();
       presenceBoost?.disconnect();
       deEss?.disconnect();
       limiter?.disconnect();
@@ -2175,6 +2189,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     handle.highPass.disconnect();
     handle.proximityCut.disconnect();
     handle.clickCut.disconnect();
+    handle.clickCut2.disconnect();
     handle.presenceBoost.disconnect();
     handle.deEss.disconnect();
     handle.limiter.disconnect();
