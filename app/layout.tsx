@@ -20,7 +20,14 @@ export async function generateMetadata(): Promise<Metadata> {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="pt-BR">
-      <body>{children}</body>
+      <body>
+        {/* Splash estático (puro HTML/CSS) visível no primeiro paint, antes do JS
+            do cliente carregar. app/page.tsx remove este nó assim que monta. */}
+        <div id="boot-splash" className="boot-splash" aria-hidden="true">
+          <img src="/concord-mark.png" alt="" className="h-14 w-14 animate-brand-breathe object-contain" />
+        </div>
+        {children}
+      </body>
     </html>
   );
 }

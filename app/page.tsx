@@ -25,6 +25,13 @@ export default function Page() {
   }, []);
 
   useEffect(() => {
+    /* app montou de verdade — o splash estático de app/layout.tsx (visível no primeiro
+       paint, antes do JS carregar) não é mais necessário, o próprio app já mostra a
+       mesma animação de carregamento enquanto `loading` for true. */
+    document.getElementById("boot-splash")?.remove();
+  }, []);
+
+  useEffect(() => {
     /* espelha no <html> para que conteúdo portalizado (createPortal para document.body)
        também fique dentro do escopo [data-theme] usado pelas variantes dark: do Tailwind */
     document.documentElement.setAttribute("data-theme", theme);
