@@ -52,7 +52,7 @@ decorativa, sem comentário óbvio. Siga isso.
 ### Erros e avisos
 
 - Erro de formulário → estado `error` renderizado em `<p className="form-error">`.
-- Aviso efêmero → `setNotice("…")`, que some sozinho em 4,2 s no `.retro-toast`.
+- Aviso efêmero → `setNotice("…")`, que some sozinho em 4,2 s no componente `Toast` (`app/ui/toast.tsx`).
 - Falha de rede que pode ser transitória é engolida com comentário, não vira toast.
 
 ## 3. Backend (.NET)
@@ -113,7 +113,9 @@ todo `<select>` tem `<label htmlFor>`, `<audio>` tem `aria-label`, botões têm
 ## 7. O que **não** fazer
 
 - Não adicionar dependência sem necessidade real — o `package.json` é enxuto de propósito.
-- Não usar classes utilitárias do Tailwind no JSX (ver `design-system.md`).
+- Desde 2026-09-10 o padrão é o oposto do que valia antes: **use classes utilitárias
+  do Tailwind no JSX** (ver `design-system.md`) e evite CSS solto fora de
+  `app/globals.css`/`app/ui/`.
 - Não construir em cima de `db/`, `drizzle/` ou `examples/` (resíduo do template).
 - Não mover mídia para o backend sem decisão arquitetural explícita (o P2P é o produto).
 - Não introduzir analytics, telemetria ou terceiros — o rodapé promete "Sem analytics".

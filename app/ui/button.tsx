@@ -1,0 +1,31 @@
+"use client";
+
+import type { ButtonHTMLAttributes } from "react";
+
+type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
+type ButtonSize = "sm" | "md";
+
+const base = "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500";
+const sizes: Record<ButtonSize, string> = {
+  sm: "h-8 px-3 text-xs",
+  md: "h-10 px-4 text-sm",
+};
+const variants: Record<ButtonVariant, string> = {
+  primary: "bg-brand-500 text-white hover:bg-brand-600 active:bg-brand-700 shadow-sm",
+  secondary: "bg-stone-100 text-stone-800 hover:bg-stone-200 dark:bg-stone-800 dark:text-stone-100 dark:hover:bg-stone-700",
+  ghost: "bg-transparent text-stone-700 hover:bg-stone-100 dark:text-stone-200 dark:hover:bg-white/10",
+  danger: "bg-red-600 text-white hover:bg-red-700",
+};
+
+export function Button({ variant = "secondary", size = "md", className = "", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant; size?: ButtonSize }) {
+  return <button type="button" className={`${base} ${sizes[size]} ${variants[variant]} ${className}`} {...props} />;
+}
+
+export function IconButton({ active = false, className = "", size = "md", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { active?: boolean; size?: ButtonSize }) {
+  const dimension = size === "sm" ? "h-8 w-8" : "h-9 w-9";
+  return <button
+    type="button"
+    className={`inline-flex ${dimension} shrink-0 items-center justify-center rounded-md text-stone-600 transition-colors hover:bg-stone-200/70 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 dark:text-stone-300 dark:hover:bg-white/10 ${active ? "bg-brand-100 text-brand-700 hover:bg-brand-200 dark:bg-brand-800/60 dark:text-brand-200" : ""} ${className}`}
+    {...props}
+  />;
+}

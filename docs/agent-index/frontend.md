@@ -177,9 +177,24 @@ se a rota selecionada é P2P direta, TURN ou mista; a leitura não sai do client
 
 ## Dependências externas (frontend)
 
-`react` 19, `@fortawesome/react-fontawesome` + `free-solid-svg-icons`,
-`emoji-picker-react`, `@sapphi-red/web-noise-suppressor` (RNNoise WASM,
-import dinâmico dentro de `createVoiceSuppressor`).
+`react` 19, `lucide-react` (ícones — substituiu FontAwesome/Phosphor em
+2026-09-10), `emoji-picker-react`, `@sapphi-red/web-noise-suppressor` (RNNoise
+WASM, import dinâmico dentro de `createVoiceSuppressor`).
+
+## Estilo — Tailwind CSS (`app/ui/`)
+
+Desde 2026-09-10 o frontend usa Tailwind CSS no JSX (ver
+`.claude/docs/design-system.md` para tokens, tema claro/escuro e catálogo
+completo). Primitivos compartilhados vivem em `app/ui/` (`button.tsx`,
+`avatar.tsx`, `badge.tsx`, `dialog.tsx`, `field.tsx`, `toast.tsx`, barrel em
+`index.ts`) e devem ser reutilizados em vez de recriados. `app/page.tsx`
+delega o painel de administração para `app/features/account/admin-panel.tsx`
+— primeiro uso do padrão `app/features/<área>/` sugerido para extrações
+futuras de `room-client.tsx`/`workspace-client.tsx` (esses dois continuam,
+por ora, como arquivos únicos por decisão de risco: sua lógica de
+WebRTC/áudio/presença é sensível demais para fatiar sem uma bateria de testes
+comportamentais que ainda não existe — só a camada de apresentação/JSX foi
+migrada para Tailwind).
 
 ## Estado persistido no cliente
 
@@ -206,9 +221,8 @@ real. Ver [testing.md](testing.md).
   outros dois reintroduz flicker/fantasma de participante.
 - `uploadProfileAsset` é compartilhada entre perfil pessoal e perfil de
   servidor — um bug ali afeta os dois fluxos.
-- Toda classe CSS nova precisa ir em `app/globals.css` no estilo compacto
-  existente — nunca Tailwind utilitário no JSX (ver
-  `.claude/docs/design-system.md`).
+- Estilo é Tailwind no JSX (ver `.claude/docs/design-system.md`) — não
+  adicione CSS solto fora de `app/globals.css`/`app/ui/`.
 
 ## Caminhos de execução mais importantes
 
