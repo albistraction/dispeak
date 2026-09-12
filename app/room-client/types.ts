@@ -1,0 +1,161 @@
+import type { SfuTrackDescriptor } from "../cloudflare-sfu";
+import type { VoiceSettings } from "../voice-settings";
+import type { User, VoiceMember } from "../workspace-client";
+
+export type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
+export type MessageReaction = { kind: "emoji" | "sticker"; value: string; count: number; reactedByMe: boolean };
+export type MessageReply = { id: string; userId: string; displayName: string; body: string; mediaKind?: "image" | "gif" | "sticker" | "audio" | null };
+export type ChatMessage = { id: string; channelId?: string; conversationId?: string; userId: string; displayName: string; body: string; createdAt: string; mediaUrl?: string | null; mediaKind?: "image" | "gif" | "sticker" | "audio" | null; reactions?: MessageReaction[] | null; editedAt?: string | null; replyTo?: MessageReply | null };
+export type UserSticker = { id: string; userId: string; name: string; url: string; createdAt: string };
+export type GifResult = { id: string; url: string; previewUrl: string; description: string };
+export type YouTubeVideo = { videoId: string; title: string; channelTitle: string; thumbnailUrl: string };
+export type FilmesJrPlayback = { label: string; name?: string | null; url: string; backupUrl?: string | null; seasonNumber?: number | null; episodeNumber?: number | null; durationMinutes?: number | null; imageUrl?: string | null };
+export type FilmesJrTitle = { id: string; name: string; year?: number | null; isSeries: boolean; imageUrl?: string | null; backdropUrl?: string | null; description?: string | null; genres?: string[]; streamingProviders?: string[]; playbacks: FilmesJrPlayback[] };
+export type FilmesJrQueue = { title: FilmesJrTitle; playbacks: FilmesJrPlayback[]; currentIndex: number };
+export type SyncSourceTab = "catalog" | "youtube" | "url";
+export type MentionCandidate = { id: string; displayName: string; username: string; avatarUrl?: string | null };
+export type ChatMediaTab = "gifs" | "stickers" | "emoji";
+
+export type PeerInfo = { sessionId: string; userId: string; displayName: string; avatarUrl?: string | null; accentColor?: string; level?: number; muted?: boolean; outputMuted?: boolean; joinedAt?: string; lastSeen?: string };
+export type SignalMessage =
+  | { type: "signal_ready"; sessionId: string; peers: PeerInfo[] }
+  | ({ type: "peer_joined" } & PeerInfo)
+  | { type: "peer_left"; sessionId: string; userId: string }
+  | ({ type: "presence_state" } & PeerInfo)
+  | { type: "media_stop"; senderSessionId: string; kind: "screen" | "camera"; streamId: string }
+  | { type: "sfu_media_state"; senderSessionId: string; senderUserId: string; displayName: string; kind: "screen"; active: boolean; streamId: string; sfuSessionId?: string | null; sfuTracks?: SfuTrackDescriptor[] | null }
+  | { type: "offer" | "answer"; senderSessionId: string; description: RTCSessionDescriptionInit }
+  | { type: "ice_candidate"; senderSessionId: string; candidate: RTCIceCandidateInit };
+
+export type VoteChoice = "yes" | "no";
+export type VoteState = { id: string; yes: number; no: number; choice: VoteChoice | null; total: number };
+export type WireMessage =
+  | { type: "vote_request"; id: string; total: number }
+  | { type: "vote"; id: string; choice: VoteChoice }
+  | { type: "vote_result"; id: string; approved: boolean }
+  | { type: "playback_state"; paused: boolean }
+  | { type: "screen_state"; active: boolean }
+  | { type: "media_state"; kind: "screen" | "camera"; active: boolean; streamId: string; displayName: string; transport?: "mesh" | "sfu"; sfuSessionId?: string; sfuTracks?: SfuTrackDescriptor[] }
+  | { type: "sync_start"; id: string; mediaUrl: string; mediaTitle: string; positionSeconds: number; paused: boolean; kind?: SyncKind }
+  | { type: "sync_state"; id: string; positionSeconds: number; paused: boolean }
+  | { type: "sync_ready"; id: string; mediaUrl: string }
+  | { type: "sync_stop"; id: string }
+  | { type: "voice_activity"; level: number; muted: boolean; outputMuted: boolean };
+
+// Assinatura mínima da IFrame Player API oficial do YouTube que este arquivo
+// realmente usa — evita depender de um pacote de tipos só para isso.
+export type YouTubePlayerState = -1 | 0 | 1 | 2 | 3 | 5;
+export type YouTubePlayerInstance = {
+  getCurrentTime(): number;
+  getPlayerState(): YouTubePlayerState;
+  playVideo(): void;
+  pauseVideo(): void;
+  seekTo(seconds: number, allowSeekAhead: boolean): void;
+  setPlaybackRate(rate: number): void;
+  destroy(): void;
+  getIframe(): HTMLIFrameElement;
+};
+export type YouTubeApi = { Player: new (element: HTMLElement, options: Record<string, unknown>) => YouTubePlayerInstance };
+declare global { interface Window { YT?: YouTubeApi; onYouTubeIframeAPIReady?: () => void } }
+
+export type SyncMedia = { title: string; url: string };
+// "video": <video> HTML5 tocando URL direta de arquivo (não passa pelo backend).
+// "youtube": IFrame Player API oficial do YouTube — nem o link vira arquivo,
+// nem o backend chega a ver o vídeo; só id, posição e play/pause trafegam.
+export type SyncKind = "video" | "youtube";
+export type SyncSession = { id: string; conductor: boolean; mediaUrl: string; mediaTitle: string; kind: SyncKind };
+
+export type VoiceSuppressorHandle = {
+  rawStream: MediaStream;
+  outputStream: MediaStream;
+  context: AudioContext;
+  source: MediaStreamAudioSourceNode;
+  compressor: DynamicsCompressorNode;
+  destination: MediaStreamAudioDestinationNode;
+  highPass: BiquadFilterNode;
+  proximityCut: BiquadFilterNode;
+  clickCut: BiquadFilterNode;
+  clickCut2: BiquadFilterNode;
+  presenceBoost: BiquadFilterNode;
+  deEss: BiquadFilterNode;
+  limiter: WaveShaperNode;
+  inputGain: GainNode;
+  suppressor?: AudioWorkletNode & { destroy(): void };
+  gate?: GainNode;
+  gateAnalyser?: AnalyserNode;
+  gateTimer?: number;
+  levelerGain?: GainNode;
+  levelerAnalyser?: AnalyserNode;
+  levelerTimer?: number;
+};
+
+export type ScreenSenders = { video?: RTCRtpSender; audio?: RTCRtpSender };
+export type RemoteBroadcast = { id: string; sessionId: string; userId: string; displayName: string; kind: "screen" | "camera"; stream: MediaStream };
+
+export type ConcordDisplayMediaOptions = DisplayMediaStreamOptions & {
+  monitorTypeSurfaces?: "include" | "exclude";
+  preferCurrentTab?: boolean;
+  selfBrowserSurface?: "include" | "exclude";
+  surfaceSwitching?: "include" | "exclude";
+  systemAudio?: "include" | "exclude";
+  windowAudio?: "exclude" | "window" | "system";
+};
+
+export type RoomClientHandle = {
+  prepareMicrophone(deviceId?: string): Promise<boolean>;
+  changeMicrophone(deviceId: string): Promise<boolean>;
+  applyVoiceSettings(settings: VoiceSettings, deviceId?: string): Promise<boolean>;
+  setMuted(muted: boolean): void;
+  setOutputMuted(muted: boolean): void;
+  updatePresence(level: number, muted: boolean, outputMuted: boolean): void;
+  toggleScreenShare(): void;
+  toggleCamera(): void;
+  toggleSyncSession(): void;
+  getConnectionStats(): Promise<VoiceConnectionStats>;
+  leaveVoice(): void;
+};
+
+export type VoiceConnectionStats = {
+  status: "offline" | "waiting" | "connecting" | "connected" | "failed";
+  peers: number;
+  latencyMs: number | null;
+  jitterMs: number | null;
+  packetLossPercent: number | null;
+  route: "direct" | "relay" | "mixed" | "unknown";
+  protocol: string | null;
+};
+
+export type RoomClientProps = {
+  user: User;
+  channel: Channel;
+  activeVoiceChannelId: string;
+  callRoomId?: string;
+  messageScope?: "channel" | "direct";
+  voiceSettings: VoiceSettings;
+  directPeerName?: string;
+  directPeerId?: string;
+  masterVolume?: number;
+  memberVolumes?: Record<string, number>;
+  micGain?: number;
+  onOpenProfile?(userId: string, anchor?: { left: number; right: number; top: number; bottom: number }): void;
+  onStartPrivateCall?(): void;
+  onOpenMembers?(): void;
+  membersPanelOpen?: boolean;
+  onVoicePresenceUpsert(member: VoiceMember): void;
+  onVoicePresenceRemove(userId: string): void;
+  onLocalVoiceActivity(level: number, muted: boolean): void;
+  onMediaStateChange?(state: { screen: boolean; camera: boolean; movie: boolean }): void;
+  onVoiceChannelUnavailable(): void;
+  /** Barra compacta de status de voz só ≤760px, grudada acima do composer —
+   * ver .mobile-voice-status no CSS. activeVoiceChannelId (acima) já controla
+   * quando ela aparece; estas props só cobrem o rótulo e o botão de encerrar. */
+  mobileVoiceLabel?: string;
+  mobileVoiceHangupTitle?: string;
+  onMobileVoiceHangup?(): void;
+};
+
+export type TurnConfiguration = {
+  turnConfigured?: boolean;
+  iceServers?: RTCIceServer[];
+  turnExpiresAt?: string | null;
+};

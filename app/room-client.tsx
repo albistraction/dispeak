@@ -19,20 +19,10 @@ import { createDesktopGameVideoTrack } from "./desktop-capture-video";
 import { CloudflareSfuSession, type SfuPublication, type SfuTrackDescriptor } from "./cloudflare-sfu";
 import { MIC_CLICK_CUT_DB, MIC_CLICK_CUT_HZ, MIC_CLICK_CUT_Q, MIC_CLICK_CUT2_DB, MIC_CLICK_CUT2_HZ, MIC_CLICK_CUT2_Q, MIC_DEESS_DB, MIC_DEESS_HZ, MIC_DEESS_Q, MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_LEVELER_MAX_BOOST_DB, MIC_LEVELER_MAX_CUT_DB, MIC_LEVELER_POLL_MS, MIC_LEVELER_SMOOTHING, MIC_LEVELER_TARGET_DB, MIC_LEVELER_TIME_CONSTANT_S, MIC_LIMITER_DRIVE, MIC_MAX_BITRATE_BPS, MIC_PRESENCE_DB, MIC_PRESENCE_HZ, MIC_PRESENCE_Q, MIC_PROXIMITY_CUT_DB, MIC_PROXIMITY_CUT_HZ, MIC_PROXIMITY_CUT_Q, STRONG_GATE_FLOOR, STRONG_GATE_HOLD_MS, STRONG_GATE_THRESHOLD_DB, usesNativeNoiseSuppression, usesRnnoise, type VoiceSettings } from "./voice-settings";
 import type { InvitePreviewServer, User, VoiceMember } from "./workspace-client";
+import type { ChatMediaTab, ChatMessage, ConcordDisplayMediaOptions, FilmesJrPlayback, FilmesJrQueue, FilmesJrTitle, GifResult, MentionCandidate, MessageReaction, PeerInfo, RemoteBroadcast, RoomClientHandle, RoomClientProps, ScreenSenders, SignalMessage, SyncKind, SyncMedia, SyncSession, SyncSourceTab, TurnConfiguration, UserSticker, VoiceConnectionStats, VoiceSuppressorHandle, VoteChoice, VoteState, WireMessage, YouTubeApi, YouTubePlayerInstance, YouTubeVideo } from "./room-client/types";
 
-type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
-type MessageReaction = { kind: "emoji" | "sticker"; value: string; count: number; reactedByMe: boolean };
-type MessageReply = { id: string; userId: string; displayName: string; body: string; mediaKind?: "image" | "gif" | "sticker" | "audio" | null };
-type ChatMessage = { id: string; channelId?: string; conversationId?: string; userId: string; displayName: string; body: string; createdAt: string; mediaUrl?: string | null; mediaKind?: "image" | "gif" | "sticker" | "audio" | null; reactions?: MessageReaction[] | null; editedAt?: string | null; replyTo?: MessageReply | null };
-type UserSticker = { id: string; userId: string; name: string; url: string; createdAt: string };
-type GifResult = { id: string; url: string; previewUrl: string; description: string };
-type YouTubeVideo = { videoId: string; title: string; channelTitle: string; thumbnailUrl: string };
-type FilmesJrPlayback = { label: string; name?: string | null; url: string; backupUrl?: string | null; seasonNumber?: number | null; episodeNumber?: number | null; durationMinutes?: number | null; imageUrl?: string | null };
-type FilmesJrTitle = { id: string; name: string; year?: number | null; isSeries: boolean; imageUrl?: string | null; backdropUrl?: string | null; description?: string | null; genres?: string[]; streamingProviders?: string[]; playbacks: FilmesJrPlayback[] };
-type FilmesJrQueue = { title: FilmesJrTitle; playbacks: FilmesJrPlayback[]; currentIndex: number };
-type SyncSourceTab = "catalog" | "youtube" | "url";
-type MentionCandidate = { id: string; displayName: string; username: string; avatarUrl?: string | null };
-type ChatMediaTab = "gifs" | "stickers" | "emoji";
+export type { RoomClientHandle, VoiceConnectionStats } from "./room-client/types";
+
 const QUICK_REACTIONS = ["❤️", "😂", "👍"] as const;
 const EMPTY_MEMBER_VOLUMES: Record<string, number> = {};
 const GIF_DISCOVERY_TERMS = ["GIFs em alta", "hello", "lol", "love", "happy birthday"];
