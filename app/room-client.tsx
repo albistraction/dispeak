@@ -17,12 +17,13 @@ import { createDesktopGameAudioTrack } from "./desktop-capture-audio";
 import { createDesktopGameVideoTrack } from "./desktop-capture-video";
 import { CloudflareSfuSession, type SfuPublication, type SfuTrackDescriptor } from "./cloudflare-sfu";
 import { MIC_CLICK_CUT_DB, MIC_CLICK_CUT_HZ, MIC_CLICK_CUT_Q, MIC_CLICK_CUT2_DB, MIC_CLICK_CUT2_HZ, MIC_CLICK_CUT2_Q, MIC_DEESS_DB, MIC_DEESS_HZ, MIC_DEESS_Q, MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_LEVELER_MAX_BOOST_DB, MIC_LEVELER_MAX_CUT_DB, MIC_LEVELER_POLL_MS, MIC_LEVELER_SMOOTHING, MIC_LEVELER_TARGET_DB, MIC_LEVELER_TIME_CONSTANT_S, MIC_LIMITER_DRIVE, MIC_MAX_BITRATE_BPS, MIC_PRESENCE_DB, MIC_PRESENCE_HZ, MIC_PRESENCE_Q, MIC_PROXIMITY_CUT_DB, MIC_PROXIMITY_CUT_HZ, MIC_PROXIMITY_CUT_Q, STRONG_GATE_FLOOR, STRONG_GATE_HOLD_MS, STRONG_GATE_THRESHOLD_DB, usesNativeNoiseSuppression, usesRnnoise, type VoiceSettings } from "./voice-settings";
-import type { InvitePreviewServer, VoiceMember } from "./workspace-client";
+import type { VoiceMember } from "./workspace-client";
 import type { ChatMediaTab, ChatMessage, ConcordDisplayMediaOptions, FilmesJrPlayback, FilmesJrQueue, FilmesJrTitle, GifResult, MentionCandidate, MessageReaction, PeerInfo, RemoteBroadcast, RoomClientHandle, RoomClientProps, ScreenSenders, SignalMessage, SyncKind, SyncMedia, SyncSession, SyncSourceTab, TurnConfiguration, UserSticker, VoiceConnectionStats, VoiceSuppressorHandle, VoteChoice, VoteState, WireMessage, YouTubeApi, YouTubePlayerInstance, YouTubePlayerState, YouTubeVideo } from "./room-client/types";
 import { ICE_RELAY_FALLBACK_ATTEMPTS, baseRtcConfig, publicStunServers, safeTurnServers } from "./room-client/rtc-config";
 import { MEDIA_CDN_URL, displayedMediaUrl } from "./room-client/media-cdn";
 import { CatalogArtwork, catalogEpisodeCode, catalogEpisodeName, catalogTitleName, catalogTitleTags, catalogTitleYear } from "./room-client/catalog";
 import { formatMessageDay, messageDayKey, messageMentionsUsername, renderMessageBody } from "./room-client/message-helpers";
+import { InviteMessageEmbed, extractInviteLink } from "./room-client/invite-message-embed";
 
 export type { RoomClientHandle, VoiceConnectionStats } from "./room-client/types";
 
@@ -32,47 +33,6 @@ const GIF_DISCOVERY_TERMS = ["GIFs em alta", "hello", "lol", "love", "happy birt
 const GIF_FAVORITES_KEY = "concord-gif-favorites";
 const CompleteEmojiPicker = lazy(() => import("./complete-emoji-picker"));
 
-/** Convite do próprio Concord embutido no corpo da mensagem (copiado pelo
- * botão no cabeçalho da sidebar, em workspace-client.tsx) — extrai token/canal do link pra mostrar um cartão de preview ao
- * vivo em vez de deixar o link cru, igual Discord faz com convite dele
- * mesmo. */
-function extractInviteLink(body: string): { url: string; token: string; channelId: string | null } | null {
-  const match = body.match(/(https?:\/\/\S*#invite=([A-Za-z0-9_-]{8,})(?:&channel=([0-9a-fA-F-]{36}))?)/);
-  return match ? { url: match[1], token: match[2], channelId: match[3] ?? null } : null;
-}
-
-function InviteMessageEmbed({ url, token, channelId }: { url: string; token: string; channelId: string | null }) {
-  const [preview, setPreview] = useState<InvitePreviewServer | null>(null);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let cancelled = false;
-    setPreview(null);
-    setFailed(false);
-    const query = channelId ? `?channel=${channelId}` : "";
-    api<{ server: InvitePreviewServer }>(`/api/invites/${encodeURIComponent(token)}/preview${query}`, { cache: "no-store" })
-      .then((result) => { if (!cancelled) setPreview(result.server); })
-      .catch(() => { if (!cancelled) setFailed(true); });
-    return () => { cancelled = true; };
-  }, [token, channelId]);
-
-  if (failed) return null;
-  if (!preview) return <div className="my-1.5 rounded-lg border border-stone-200 p-3 text-xs text-stone-400 dark:border-stone-700">Carregando convite…</div>;
-
-  const voiceChannel = preview.channel;
-  return (
-    <div className="my-1.5 grid max-w-sm gap-2.5 rounded-xl border border-stone-200 bg-stone-50 p-3.5 dark:border-stone-700 dark:bg-white/5">
-      <div className="flex items-center gap-2.5">
-        <span className="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-full bg-brand-500 text-xs font-semibold text-white">{preview.iconUrl ? <img className="h-full w-full object-cover" src={displayedMediaUrl(preview.iconUrl)} alt="" /> : <span>{preview.name.slice(0, 2).toUpperCase()}</span>}</span>
-        <span className="min-w-0"><b className="block truncate text-sm">{preview.name}</b><small className="block truncate text-xs text-stone-500 dark:text-stone-400">{preview.description || `${preview.memberCount} membro${preview.memberCount === 1 ? "" : "s"}`}</small></span>
-      </div>
-      {voiceChannel ? <div className="grid gap-1.5">
-        <div className="flex items-center gap-2 text-sm"><RiVolumeUpFill className="h-4 w-4" /><b>{voiceChannel.name}</b></div>
-        <p className="text-xs text-stone-500 dark:text-stone-400">{voiceChannel.voiceMembers.length === 0 ? "Ninguém está em voz" : voiceChannel.voiceMembers.join(", ")}</p>
-        <button type="button" className="flex items-center justify-center gap-2 rounded-lg bg-brand-500 py-2 text-xs font-semibold text-white hover:bg-brand-600" onClick={() => { window.location.href = url; }}><RiVolumeUpFill className="h-3.5 w-3.5" /> Entrar na chamada de voz</button>
-      </div> : <button type="button" className="rounded-lg bg-brand-500 py-2 text-xs font-semibold text-white hover:bg-brand-600" onClick={() => { window.location.href = url; }}>Entrar</button>}
-    </div>
-  );
-}
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
   { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup },
   ref,
