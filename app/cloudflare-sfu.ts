@@ -11,6 +11,12 @@ export type SfuPublication = {
   tracks: SfuTrackDescriptor[];
 };
 
+export type SfuPublishOptions = {
+  maxBitrate?: number;
+  maxFramerate?: number;
+  degradationPreference?: RTCDegradationPreference;
+};
+
 type CloudflareTrack = {
   mid?: string;
   trackName?: string;
@@ -69,14 +75,23 @@ export class CloudflareSfuSession {
     return result.configured && result.sessionId ? new CloudflareSfuSession(roomId, result.sessionId) : null;
   }
 
-  publish(stream: MediaStream): Promise<SfuPublication> {
+  publish(stream: MediaStream, options: SfuPublishOptions = {}): Promise<SfuPublication> {
     return this.enqueue(async () => {
       this.assertOpen();
+      const maxBitrate = Number.isFinite(options.maxBitrate)
+        ? Math.max(300_000, Math.min(20_000_000, Math.round(options.maxBitrate!)))
+        : 8_000_000;
+      const maxFramerate = Number.isFinite(options.maxFramerate)
+        ? Math.max(1, Math.min(60, Math.round(options.maxFramerate!)))
+        : 30;
       const additions = stream.getTracks().filter((track) => !this.published.has(track.id)).map((track) => {
         const transceiver = this.peer.addTransceiver(track, {
           direction: "sendonly",
           streams: [stream],
-          sendEncodings: track.kind === "video" ? [{ maxBitrate: 8_000_000, maxFramerate: 30, scaleResolutionDownBy: 1 }] : undefined,
+          // A captura de jogo pode entregar 60 fps. Fixar 30 aqui anulava a
+          // preferência escolhida antes mesmo de o fluxo chegar ao SFU: menus
+          // estáticos pareciam fluidos, mas gameplay em movimento engasgava.
+          sendEncodings: track.kind === "video" ? [{ maxBitrate, maxFramerate, scaleResolutionDownBy: 1 }] : undefined,
         });
         if (track.kind === "video" && typeof RTCRtpSender.getCapabilities === "function") {
           const capabilities = RTCRtpSender.getCapabilities("video");
@@ -92,6 +107,18 @@ export class CloudflareSfuSession {
         return { sessionId: this.sessionId, tracks: [...this.published.values()].map((item) => item.descriptor) };
 
       try {
+        // `sendEncodings` define os tetos; a preferência abaixo impede o
+        // Chromium de preservar resolução à custa de derrubar a cadência em
+        // gameplay. Nem todo navegador aceita isso antes da negociação, por
+        // isso a configuração é oportunista e não bloqueia a transmissão.
+        await Promise.all(additions.filter(({ track }) => track.kind === "video").map(async ({ transceiver }) => {
+          if (!options.degradationPreference) return;
+          try {
+            const parameters = transceiver.sender.getParameters();
+            parameters.degradationPreference = options.degradationPreference;
+            await transceiver.sender.setParameters(parameters);
+          } catch { /* segue com a política padrão do navegador */ }
+        }));
         const offer = await this.peer.createOffer();
         await this.peer.setLocalDescription(offer);
         if (additions.some(({ transceiver }) => !transceiver.mid)) throw new Error("O navegador não identificou as tracks da publicação.");

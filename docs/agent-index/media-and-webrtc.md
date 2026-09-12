@@ -88,9 +88,12 @@ perdendo pacote** (lido de `remote-inbound-rtp` a cada ciclo). Aplicado via
 `degradationPreference:"maintain-framerate"` — sob pressão, cai resolução
 em vez de travar o movimento.
 
-No SFU, `app/cloudflare-sfu.ts` publica vídeo com teto de 8 Mbps e 30 fps,
-mantendo somente uma codificação no cliente. A Cloudflare distribui essa
-cópia aos espectadores.
+No SFU, `app/cloudflare-sfu.ts` publica vídeo com o teto calculado pelo perfil
+e respeita a taxa real solicitada/capturada (até 60 fps), mantendo somente uma
+codificação no cliente. Fontes acima de 30 fps usam `contentHint:"motion"` e
+`degradationPreference:"maintain-framerate"` tanto no SFU quanto no fallback
+mesh, para o encoder não preservar resolução sacrificando a cadência durante
+gameplay. A Cloudflare distribui essa cópia aos espectadores.
 
 ## Áudio da transmissão
 

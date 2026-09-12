@@ -2429,7 +2429,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // e cadência importam mais. O áudio pula o processamento pensado para voz.
   function applyScreenContentHints(stream: MediaStream) {
     const videoTrack = stream.getVideoTracks()[0];
-    if (videoTrack) videoTrack.contentHint = desktopGameCaptureActiveRef.current || screenProfileRef.current === "game" ? "motion" : "detail";
+    if (videoTrack) videoTrack.contentHint = desktopGameCaptureActiveRef.current || screenProfileRef.current === "game" || screenTargetFpsRef.current > 30 ? "motion" : "detail";
     const audioTrack = stream.getAudioTracks()[0];
     if (audioTrack) audioTrack.contentHint = "music";
   }
@@ -2512,6 +2512,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // quadriculado) independente do perfil; só depois do aquecimento o
       // perfil escolhido pelo usuário volta a valer.
       parameters.degradationPreference = warmupElapsed < WARMUP_MS || desktopGameCaptureActiveRef.current
+        || screenTargetFpsRef.current > 30
         ? "maintain-framerate"
         : encoding.degradationPreference;
       try {
@@ -2560,7 +2561,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const sfu = await ensureSfuSession();
     if (sfu) {
       try {
-        const publication = await sfu.publish(stream);
+        const encoding = screenEncodingFor(1, 0, screenProfileRef.current, screenTargetFpsRef.current);
+        const publication = await sfu.publish(stream, {
+          maxBitrate: encoding.maxBitrate,
+          maxFramerate: encoding.maxFramerate,
+          degradationPreference: encoding.maxFramerate > 30 ? "maintain-framerate" : encoding.degradationPreference,
+        });
         screenSfuPublicationRef.current = publication;
         sendSfuMediaState(true, stream.id, publication);
         broadcastWire({
@@ -2621,12 +2627,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         video: {
           width: { ideal: 1920, max: 1920 },
           height: { ideal: 1080, max: 1080 },
-          // "game" pede 60fps — jogo em movimento rápido rodando a 30 quando a
-          // fonte real é 60fps trava/engasga (quadro repetido/descartado), não
-          // é limite do navegador: Chrome/Edge já capturam tela a 60fps há
-          // anos. "clarity" mantém 30 — texto/trabalho normal não precisa
-          // disso e custaria mais CPU/upload à toa.
-          frameRate: shareProfile === "game" ? { ideal: 60, max: 60 } : { ideal: 30, max: 30 },
+          // Os dois perfis aceitam 60fps. Em conteúdo quase estático (menu,
+          // desktop) 30fps parecia fluido, mas gameplay expunha o teto como
+          // travadas. A diferença entre os perfis continua sendo a estratégia
+          // de degradação/bitrate, não uma cadência artificialmente menor.
+          frameRate: { ideal: 60, max: 60 },
           ...(shareProfile === "game" ? { displaySurface: "window" } : {}),
         },
         // `restrictOwnAudio` pede ao navegador que retire da captura tudo que
