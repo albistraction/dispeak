@@ -22,6 +22,7 @@ import type { ChatMediaTab, ChatMessage, ConcordDisplayMediaOptions, FilmesJrPla
 import { ICE_RELAY_FALLBACK_ATTEMPTS, baseRtcConfig, publicStunServers, safeTurnServers } from "./room-client/rtc-config";
 import { MEDIA_CDN_URL, displayedMediaUrl } from "./room-client/media-cdn";
 import { CatalogArtwork, catalogEpisodeCode, catalogEpisodeName, catalogTitleName, catalogTitleTags, catalogTitleYear } from "./room-client/catalog";
+import { formatMessageDay, messageDayKey, messageMentionsUsername, renderMessageBody } from "./room-client/message-helpers";
 
 export type { RoomClientHandle, VoiceConnectionStats } from "./room-client/types";
 
@@ -30,16 +31,6 @@ const EMPTY_MEMBER_VOLUMES: Record<string, number> = {};
 const GIF_DISCOVERY_TERMS = ["GIFs em alta", "hello", "lol", "love", "happy birthday"];
 const GIF_FAVORITES_KEY = "concord-gif-favorites";
 const CompleteEmojiPicker = lazy(() => import("./complete-emoji-picker"));
-
-function renderMessageBody(body: string, ownUsername: string) {
-  return body.split(/(@[a-z0-9][a-z0-9._-]{2,31}|https?:\/\/[^\s<]+)/gi).map((part, index) => {
-    if (/^@[a-z0-9][a-z0-9._-]{2,31}$/i.test(part))
-      return <mark className={`rounded px-1 font-medium not-italic ${part.slice(1).toLowerCase() === ownUsername.toLowerCase() ? "bg-brand-200 text-brand-900 dark:bg-brand-800 dark:text-brand-100" : "bg-brand-100 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300"}`} key={`${part}-${index}`}>{part}</mark>;
-    if (/^https?:\/\//i.test(part))
-      return <a className="text-brand-600 underline hover:text-brand-700 dark:text-brand-300" href={part} target="_blank" rel="noreferrer" key={`${part}-${index}`}>{part}</a>;
-    return <Fragment key={`text-${index}`}>{part}</Fragment>;
-  });
-}
 
 /** Convite do próprio Concord embutido no corpo da mensagem (copiado pelo
  * botão no cabeçalho da sidebar, em workspace-client.tsx) — extrai token/canal do link pra mostrar um cartão de preview ao
@@ -81,24 +72,6 @@ function InviteMessageEmbed({ url, token, channelId }: { url: string; token: str
       </div> : <button type="button" className="rounded-lg bg-brand-500 py-2 text-xs font-semibold text-white hover:bg-brand-600" onClick={() => { window.location.href = url; }}>Entrar</button>}
     </div>
   );
-}
-function messageMentionsUsername(body: string, username: string) {
-  return body.split(/[^a-z0-9._@-]+/i).some((part) => part.toLowerCase() === `@${username.toLowerCase()}`);
-}
-
-function messageDayKey(value: string) {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
-}
-
-function formatMessageDay(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "Data desconhecida";
-  const today = new Date();
-  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-  if (messageDayKey(value) === messageDayKey(today.toISOString())) return "Hoje";
-  if (messageDayKey(value) === messageDayKey(yesterday.toISOString())) return "Ontem";
-  return date.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long", year: "numeric" });
 }
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
   { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup },
