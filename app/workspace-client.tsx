@@ -5,13 +5,14 @@ import { RiNotificationFill, RiCameraFill, RiChat3Fill, RiCheckboxCircleFill, Ri
 import { RiFileCopyFill, RiPencilFill, RiGroupFill, RiMoonFill, RiLogoutBoxRFill, RiMenuFill, RiMore2Fill, RiMovieFill, RiAddFill, RiSearchFill, RiSettings3Fill, RiVoiceprintFill, RiSunFill, RiSignalTowerFill, RiUserAddFill, RiVideoOnFill, RiVideoOffFill, RiCloseFill, RiSidebarFoldFill, RiSidebarUnfoldFill } from "@remixicon/react";
 import { API_URL, api, prefetch } from "./api-client";
 import { ensureConcordDesktopBridge } from "./concord-desktop";
-import { displayedMediaUrl as resolveDisplayedMediaUrl } from "./media-url";
 import { useEscapeClose } from "./overlay-utils";
 import RoomClient, { type RoomClientHandle, type VoiceConnectionStats } from "./room-client";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
 import { Badge, Button, Dialog, FormError, IconButton, InlineLabel, Select, TextArea, TextInput, Toast } from "./ui";
 import { DEFAULT_VOICE_SETTINGS, normalizeVoiceSettings, type VoiceSettings } from "./voice-settings";
 import type { Channel, DeleteTarget, DirectConversation, FriendOverview, FriendSummary, InvitePreviewServer, MentionNotification, MicrophoneOption, PendingInvite, PresenceStatus, PrivateCall, Server, ServerMember, User, UserSearchResult, VoiceMember } from "./workspace-client/types";
+import { PRESENCE_DOT_CLASS, ProfileAvatar, PresenceRing } from "./workspace-client/profile-avatar";
+import { profileMediaUrl } from "./workspace-client/media-cdn";
 
 export type { InvitePreviewChannel, InvitePreviewServer, User, VoiceMember } from "./workspace-client/types";
 
@@ -19,8 +20,6 @@ const REALTIME_PRESENCE_GRACE_MS = 12_000;
 const USER_PRESENCE_HEARTBEAT_MS = 20_000;
 const USER_PRESENCE_IDLE_MS = 5 * 60_000;
 const EMPTY_FRIENDS: FriendOverview = { friends: [], incoming: [], outgoing: [] };
-const MEDIA_CDN_URL = (process.env.NEXT_PUBLIC_MEDIA_CDN_URL ?? "").replace(/\/$/, "");
-const profileMediaUrl = (url?: string | null) => url ? resolveDisplayedMediaUrl(url, MEDIA_CDN_URL, API_URL) : "";
 const PRESENCE_LABELS: Record<PresenceStatus, string> = { online: "Disponível", away: "Ausente", busy: "Ocupado", do_not_disturb: "Não incomodar", invisible: "Offline" };
 const CHANNEL_LIST_MIN_WIDTH = 248;
 const CHANNEL_LIST_MAX_WIDTH = 480;
@@ -31,20 +30,6 @@ const MEDIA_DOCK_ACTION_BASE = "!h-8 !w-full rounded-lg";
 const mediaDockActionClass = (active: boolean) => `${MEDIA_DOCK_ACTION_BASE} ${active
   ? "!bg-brand-500 !text-white hover:!bg-brand-600"
   : "!bg-stone-100 !text-stone-600 hover:!bg-stone-200 dark:!bg-white/5 dark:!text-stone-300 dark:hover:!bg-white/10"}`;
-
-function ProfileAvatar({ name, url, accent, className = "" }: { name: string; url?: string | null; accent?: string; className?: string }) {
-  return (
-    <span className={`inline-flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full text-[11px] font-semibold text-white ring-2 ring-white/70 dark:ring-black/40 ${className}`} style={{ background: accent || "#68806e" }}>
-      {url ? <img className="h-full w-full object-cover" src={profileMediaUrl(url)} alt="" /> : <span>{name.slice(0, 2).toUpperCase()}</span>}
-    </span>
-  );
-}
-
-const PRESENCE_DOT_CLASS: Record<PresenceStatus, string> = { online: "bg-brand-500", away: "bg-amber-500", busy: "bg-red-500", do_not_disturb: "bg-red-600", invisible: "bg-stone-400" };
-
-function PresenceRing({ status, children }: { status: PresenceStatus; children: React.ReactNode }) {
-  return <span className="relative inline-flex shrink-0">{children}<i className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white dark:ring-stone-900 ${PRESENCE_DOT_CLASS[status]}`} aria-hidden="true" /></span>;
-}
 
 export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: User; onLogout: () => void; adminPanel?: React.ReactNode }) {
   const [profileUser, setProfileUser] = useState(user);
