@@ -613,6 +613,7 @@ test("mantém as fontes independentes, elimina transmissões fantasmas e organiz
 
 test("oferece múltiplas telas, webcam, conversas privadas e mídia no chat", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const mediaTile = await readFile(new URL("app/room-client/media-tile.tsx", root), "utf8");
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
   const program = await readFile(new URL("backend/Program.cs", root), "utf8");
   const database = await readFile(new URL("backend/Database.cs", root), "utf8");
@@ -634,7 +635,7 @@ test("oferece múltiplas telas, webcam, conversas privadas e mídia no chat", as
   assert.match(room, /alternativeBroadcastCount > 0 && <div className="broadcast-grid"/);
   assert.match(room, /remoteBroadcasts\.filter\(\(item\) => item\.id !== selectedBroadcastId\)\.map/);
   assert.match(room, /screenStreamRef\.current && selectedBroadcastId !== "local-screen"/);
-  assert.match(room, /function MediaTile/);
+  assert.match(mediaTile, /function MediaTile/);
   assert.match(room, /Webcam publicada/);
   assert.match(room, /messageScope === "direct"/);
   assert.match(room, /mediaKind: "sticker"/);

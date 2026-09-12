@@ -2,7 +2,7 @@
 
 import { FormEvent, Fragment, Suspense, forwardRef, lazy, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { RiCastFill, RiMicFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiWindowFill, RiArrowDownSFill, RiAttachmentFill, RiFullscreenExitFill, RiPencilFill, RiEmotionFill, RiFullscreenFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiPictureInPictureFill, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiVideoOnFill, RiCloseFill } from "@remixicon/react";
+import { RiCastFill, RiMicFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiWindowFill, RiArrowDownSFill, RiAttachmentFill, RiFullscreenExitFill, RiPencilFill, RiEmotionFill, RiFullscreenFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiPictureInPictureFill, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill } from "@remixicon/react";
 import type { EmojiClickData } from "emoji-picker-react";
 import { API_URL, api } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
@@ -24,6 +24,8 @@ import { MEDIA_CDN_URL, displayedMediaUrl } from "./room-client/media-cdn";
 import { CatalogArtwork, catalogEpisodeCode, catalogEpisodeName, catalogTitleName, catalogTitleTags, catalogTitleYear } from "./room-client/catalog";
 import { formatMessageDay, messageDayKey, messageMentionsUsername, renderMessageBody } from "./room-client/message-helpers";
 import { InviteMessageEmbed, extractInviteLink } from "./room-client/invite-message-embed";
+import { MediaTile } from "./room-client/media-tile";
+import { SourceTile } from "./room-client/source-tile";
 
 export type { RoomClientHandle, VoiceConnectionStats } from "./room-client/types";
 
@@ -3804,19 +3806,3 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 });
 
 export default RoomClient;
-
-function MediaTile({ stream, label, kind, selected, onSelect }: { stream: MediaStream; label: string; kind: "screen" | "camera"; selected: boolean; onSelect(): void }) {
-  const previewRef = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const preview = previewRef.current;
-    if (!preview) return;
-    preview.srcObject = stream;
-    void preview.play().catch(() => undefined);
-    return () => { if (preview.srcObject === stream) preview.srcObject = null; };
-  }, [stream]);
-  return <button type="button" className={`relative aspect-video w-36 shrink-0 overflow-hidden rounded-lg border ${selected ? "border-brand-400 ring-2 ring-brand-400/40" : "border-stone-700"}`} onClick={onSelect}><video className="h-full w-full object-cover" ref={previewRef} autoPlay playsInline muted /><span className="absolute inset-x-0 bottom-0 flex items-center gap-1 truncate bg-black/70 px-1.5 py-1 text-[10px] text-white">{kind === "screen" ? <RiCastFill className="h-3 w-3 shrink-0" /> : <RiVideoOnFill className="h-3 w-3 shrink-0" />} {label}</span></button>;
-}
-
-function SourceTile({ label, selected, onSelect }: { label: string; selected: boolean; onSelect(): void }) {
-  return <button type="button" className={`grid aspect-video w-36 shrink-0 place-items-center gap-1 rounded-lg border bg-stone-900 text-stone-200 ${selected ? "border-brand-400 ring-2 ring-brand-400/40" : "border-stone-700"}`} onClick={onSelect}><span className="grid h-8 w-8 place-items-center rounded-full border border-stone-600 text-sm"><RiPlayFill className="h-3.5 w-3.5" /></span><span className="truncate px-1.5 text-[10px]">◆ {label}</span></button>;
-}
