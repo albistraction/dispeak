@@ -684,6 +684,7 @@ test("ligações privadas tocam e só conectam o destinatário depois do aceite"
 
 test("persiste imagens, GIFs e figurinhas no Cloudflare R2 sem expor segredos", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const mediaCdn = await readFile(new URL("app/room-client/media-cdn.ts", root), "utf8");
   const apiClient = await readFile(new URL("app/api-client.ts", root), "utf8");
   const program = await readFile(new URL("backend/Program.cs", root), "utf8");
   const storage = await readFile(new URL("backend/CloudflareR2Service.cs", root), "utf8");
@@ -705,8 +706,8 @@ test("persiste imagens, GIFs e figurinhas no Cloudflare R2 sem expor segredos", 
   assert.match(room, /Imagem pronta para enviar/);
   assert.match(room, /GIF_DISCOVERY_TERMS/);
   assert.match(room, /api\/gifs\/featured/);
-  assert.match(room, /NEXT_PUBLIC_MEDIA_CDN_URL/);
-  assert.match(room, /resolveDisplayedMediaUrl\(url, MEDIA_CDN_URL, API_URL\)/);
+  assert.match(mediaCdn, /NEXT_PUBLIC_MEDIA_CDN_URL/);
+  assert.match(mediaCdn, /resolveDisplayedMediaUrl\(url, MEDIA_CDN_URL, API_URL\)/);
   assert.match(room, /\/api\/gifs\/search\?q=/);
   assert.match(room, /Powered by GIPHY/);
   assert.match(room, /className="direct-chat-toolbar"/);

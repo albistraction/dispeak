@@ -6,7 +6,6 @@ import { RiCastFill, RiMicFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForw
 import type { EmojiClickData } from "emoji-picker-react";
 import { API_URL, api } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
-import { displayedMediaUrl as resolveDisplayedMediaUrl } from "./media-url";
 import { dismissOnBackdrop, useEscapeClose } from "./overlay-utils";
 import { SCREEN_TUNE_INTERVAL_MS, WARMUP_MS, screenEncodingFor, warmupScaleFor, type ScreenQualityProfile } from "./screen-quality";
 import { Button, Dialog, FormError, IconButton, InlineLabel, Select, TextInput, Toast } from "./ui";
@@ -21,6 +20,7 @@ import { MIC_CLICK_CUT_DB, MIC_CLICK_CUT_HZ, MIC_CLICK_CUT_Q, MIC_CLICK_CUT2_DB,
 import type { InvitePreviewServer, VoiceMember } from "./workspace-client";
 import type { ChatMediaTab, ChatMessage, ConcordDisplayMediaOptions, FilmesJrPlayback, FilmesJrQueue, FilmesJrTitle, GifResult, MentionCandidate, MessageReaction, PeerInfo, RemoteBroadcast, RoomClientHandle, RoomClientProps, ScreenSenders, SignalMessage, SyncKind, SyncMedia, SyncSession, SyncSourceTab, TurnConfiguration, UserSticker, VoiceConnectionStats, VoiceSuppressorHandle, VoteChoice, VoteState, WireMessage, YouTubeApi, YouTubePlayerInstance, YouTubePlayerState, YouTubeVideo } from "./room-client/types";
 import { ICE_RELAY_FALLBACK_ATTEMPTS, baseRtcConfig, publicStunServers, safeTurnServers } from "./room-client/rtc-config";
+import { MEDIA_CDN_URL, displayedMediaUrl } from "./room-client/media-cdn";
 
 export type { RoomClientHandle, VoiceConnectionStats } from "./room-client/types";
 
@@ -28,8 +28,6 @@ const QUICK_REACTIONS = ["❤️", "😂", "👍"] as const;
 const EMPTY_MEMBER_VOLUMES: Record<string, number> = {};
 const GIF_DISCOVERY_TERMS = ["GIFs em alta", "hello", "lol", "love", "happy birthday"];
 const GIF_FAVORITES_KEY = "concord-gif-favorites";
-const MEDIA_CDN_URL = (process.env.NEXT_PUBLIC_MEDIA_CDN_URL ?? "").replace(/\/$/, "");
-const displayedMediaUrl = (url: string) => resolveDisplayedMediaUrl(url, MEDIA_CDN_URL, API_URL);
 const CompleteEmojiPicker = lazy(() => import("./complete-emoji-picker"));
 
 function CatalogArtwork({ sources, alt = "", className = "", eager = false }: { sources: Array<string | null | undefined>; alt?: string; className?: string; eager?: boolean }) {
