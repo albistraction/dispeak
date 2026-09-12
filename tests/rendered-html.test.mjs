@@ -1215,6 +1215,7 @@ test("busca vídeos do YouTube por dentro do Concord, com debounce e degradaçã
 
 test("catálogo FilmesJr usa credenciais somente no backend e convive com URL direta", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const catalog = await readFile(new URL("app/room-client/catalog.tsx", root), "utf8");
   const css = await readFile(new URL("app/globals.css", root), "utf8");
   const program = await readFile(new URL("backend/Program.cs", root), "utf8");
   const service = await readFile(new URL("backend/FilmesJrCatalogService.cs", root), "utf8");
@@ -1239,7 +1240,7 @@ test("catálogo FilmesJr usa credenciais somente no backend e convive com URL di
   assert.match(room, /Próximo episódio: \$\{next\.label\}/);
   assert.match(room, /className="sync-source-tabs"/, "fontes alternativas devem ocupar abas em vez de blocos empilhados");
   assert.match(room, /catalogEpisodeName\(playback, index\)/, "episódios devem receber nomes legíveis");
-  assert.match(room, /function CatalogArtwork/, "capas devem trocar automaticamente para uma fonte alternativa");
+  assert.match(catalog, /function CatalogArtwork/, "capas devem trocar automaticamente para uma fonte alternativa");
   assert.match(room, /src=\{displayedMediaUrl\(source\)\}/, "imagens externas do catálogo devem passar pelo proxy autenticado");
   assert.match(room, /className="player-now-playing"|className=\{`player-now-playing/, "player deve preservar título e contexto da mídia");
   assert.match(room, /hasNextFilmesJrEpisode/, "condutor deve poder avançar sem esperar o fim do episódio");
