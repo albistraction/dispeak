@@ -1,0 +1,21 @@
+export type PresenceStatus = "online" | "away" | "busy" | "do_not_disturb" | "invisible";
+export type User = { id: string; displayName: string; username: string; email: string; role: "admin" | "member"; status: string; presenceStatus: PresenceStatus; createdAt: string; avatarUrl?: string | null; bannerUrl?: string | null; bio?: string | null; accentColor?: string };
+export type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
+export type Server = { id: string; name: string; ownerId: string; createdAt: string; channels: Channel[]; description?: string | null; iconUrl?: string | null; bannerUrl?: string | null; accentColor?: string };
+export type DirectConversation = { id: string; otherUserId: string; otherDisplayName: string; createdAt: string; otherAvatarUrl?: string | null; otherBio?: string | null; accentColor?: string };
+export type FriendSummary = { id: string; displayName: string; username: string; avatarUrl?: string | null; bio?: string | null; accentColor?: string; presenceStatus: PresenceStatus };
+export type FriendRequestSummary = { id: string; userId: string; displayName: string; username: string; avatarUrl?: string | null; createdAt: string };
+export type FriendOverview = { friends: FriendSummary[]; incoming: FriendRequestSummary[]; outgoing: FriendRequestSummary[] };
+export type UserSearchResult = FriendSummary & { relationship: "none" | "friend" | "incoming" | "outgoing" };
+export type MentionNotification = { id: string; senderUserId: string; senderDisplayName: string; senderUsername: string; senderAvatarUrl?: string | null; body: string; sourceKind: "channel" | "direct"; sourceId: string; serverId?: string | null; sourceName: string; createdAt: string; readAt?: string | null };
+export type PrivateCall = { id: string; conversationId: string; callerId: string; callerDisplayName: string; calleeId: string; calleeDisplayName: string; status: "ringing" | "accepted" | "rejected" | "ended"; createdAt: string; answeredAt?: string | null; endedAt?: string | null };
+export type VoiceMember = { channelId: string; userId: string; displayName: string; avatarUrl?: string | null; accentColor?: string; level: number; muted: boolean; outputMuted: boolean; joinedAt: string; lastSeen: string; screenSharing?: boolean; syncSession?: boolean };
+export type ServerMember = { id: string; displayName: string; username: string; avatarUrl?: string | null; accentColor?: string; presenceStatus: PresenceStatus; isOwner: boolean; joinedAt: string };
+export type MicrophoneOption = { deviceId: string; label: string };
+export type InvitePreviewChannel = { id: string; name: string; voiceMembers: string[] };
+export type InvitePreviewServer = { id: string; name: string; description?: string | null; iconUrl?: string | null; bannerUrl?: string | null; memberCount: number; channel?: InvitePreviewChannel | null };
+export type PendingInvite = { token: string; server: InvitePreviewServer };
+export type DeleteTarget =
+  | { kind: "server"; id: string; name: string }
+  | { kind: "channel"; id: string; serverId: string; name: string; channelKind: "text" | "voice" }
+  | { kind: "friend"; id: string; name: string };

@@ -11,28 +11,10 @@ import RoomClient, { type RoomClientHandle, type VoiceConnectionStats } from "./
 import { playUiSound, primeUiSounds } from "./ui-sounds";
 import { Badge, Button, Dialog, FormError, IconButton, InlineLabel, Select, TextArea, TextInput, Toast } from "./ui";
 import { DEFAULT_VOICE_SETTINGS, normalizeVoiceSettings, type VoiceSettings } from "./voice-settings";
+import type { Channel, DeleteTarget, DirectConversation, FriendOverview, FriendSummary, InvitePreviewServer, MentionNotification, MicrophoneOption, PendingInvite, PresenceStatus, PrivateCall, Server, ServerMember, User, UserSearchResult, VoiceMember } from "./workspace-client/types";
 
-type PresenceStatus = "online" | "away" | "busy" | "do_not_disturb" | "invisible";
-export type User = { id: string; displayName: string; username: string; email: string; role: "admin" | "member"; status: string; presenceStatus: PresenceStatus; createdAt: string; avatarUrl?: string | null; bannerUrl?: string | null; bio?: string | null; accentColor?: string };
-type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
-type Server = { id: string; name: string; ownerId: string; createdAt: string; channels: Channel[]; description?: string | null; iconUrl?: string | null; bannerUrl?: string | null; accentColor?: string };
-type DirectConversation = { id: string; otherUserId: string; otherDisplayName: string; createdAt: string; otherAvatarUrl?: string | null; otherBio?: string | null; accentColor?: string };
-type FriendSummary = { id: string; displayName: string; username: string; avatarUrl?: string | null; bio?: string | null; accentColor?: string; presenceStatus: PresenceStatus };
-type FriendRequestSummary = { id: string; userId: string; displayName: string; username: string; avatarUrl?: string | null; createdAt: string };
-type FriendOverview = { friends: FriendSummary[]; incoming: FriendRequestSummary[]; outgoing: FriendRequestSummary[] };
-type UserSearchResult = FriendSummary & { relationship: "none" | "friend" | "incoming" | "outgoing" };
-type MentionNotification = { id: string; senderUserId: string; senderDisplayName: string; senderUsername: string; senderAvatarUrl?: string | null; body: string; sourceKind: "channel" | "direct"; sourceId: string; serverId?: string | null; sourceName: string; createdAt: string; readAt?: string | null };
-type PrivateCall = { id: string; conversationId: string; callerId: string; callerDisplayName: string; calleeId: string; calleeDisplayName: string; status: "ringing" | "accepted" | "rejected" | "ended"; createdAt: string; answeredAt?: string | null; endedAt?: string | null };
-export type VoiceMember = { channelId: string; userId: string; displayName: string; avatarUrl?: string | null; accentColor?: string; level: number; muted: boolean; outputMuted: boolean; joinedAt: string; lastSeen: string; screenSharing?: boolean; syncSession?: boolean };
-type ServerMember = { id: string; displayName: string; username: string; avatarUrl?: string | null; accentColor?: string; presenceStatus: PresenceStatus; isOwner: boolean; joinedAt: string };
-type MicrophoneOption = { deviceId: string; label: string };
-export type InvitePreviewChannel = { id: string; name: string; voiceMembers: string[] };
-export type InvitePreviewServer = { id: string; name: string; description?: string | null; iconUrl?: string | null; bannerUrl?: string | null; memberCount: number; channel?: InvitePreviewChannel | null };
-type PendingInvite = { token: string; server: InvitePreviewServer };
-type DeleteTarget =
-  | { kind: "server"; id: string; name: string }
-  | { kind: "channel"; id: string; serverId: string; name: string; channelKind: "text" | "voice" }
-  | { kind: "friend"; id: string; name: string };
+export type { InvitePreviewChannel, InvitePreviewServer, User, VoiceMember } from "./workspace-client/types";
+
 const REALTIME_PRESENCE_GRACE_MS = 12_000;
 const USER_PRESENCE_HEARTBEAT_MS = 20_000;
 const USER_PRESENCE_IDLE_MS = 5 * 60_000;
