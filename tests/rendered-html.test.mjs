@@ -179,6 +179,7 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
 
 test("emite TURN temporário somente pelo backend autenticado", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const rtcConfig = await readFile(new URL("app/room-client/rtc-config.ts", root), "utf8");
   const backend = await readFile(new URL("backend/Program.cs", root), "utf8");
   const turnService = await readFile(new URL("backend/CloudflareTurnService.cs", root), "utf8");
   const frontendEnv = await readFile(new URL(".env.example", root), "utf8");
@@ -188,10 +189,10 @@ test("emite TURN temporário somente pelo backend autenticado", async () => {
   assert.match(room, /safeTurnServers/);
   assert.match(room, /turnExpiresAt/);
   assert.match(room, /peer\.setConfiguration\(forcedRelay \? \{ \.\.\.nextConfig, iceTransportPolicy: "relay" \} : nextConfig\)/);
-  assert.match(room, /\{ urls: "stun:stun\.cloudflare\.com:3478" \}[\s\S]*\{ urls: "stun:stun\.l\.google\.com:19302" \}/);
+  assert.match(rtcConfig, /\{ urls: "stun:stun\.cloudflare\.com:3478" \}[\s\S]*\{ urls: "stun:stun\.l\.google\.com:19302" \}/);
   assert.match(room, /iceServers: \[publicStunServers\[0\], \.\.\.turnServers, \.\.\.publicStunServers\.slice\(1\)\]/);
-  assert.match(room, /const urls = \[udp, secureTcp \?\? plainTcp\]/);
-  assert.doesNotMatch(room, /stun[1-4]\.l\.google\.com|stun01\.sipphone|stun\.ekiga|stunserver\.org/);
+  assert.match(rtcConfig, /const urls = \[udp, secureTcp \?\? plainTcp\]/);
+  assert.doesNotMatch(rtcConfig, /stun[1-4]\.l\.google\.com|stun01\.sipphone|stun\.ekiga|stunserver\.org/);
   assert.match(turnService, /CLOUDFLARE_TURN_KEY_ID/);
   assert.match(turnService, /CLOUDFLARE_TURN_API_TOKEN/);
   assert.match(turnService, /generate-ice-servers/);
@@ -201,6 +202,7 @@ test("emite TURN temporário somente pelo backend autenticado", async () => {
 
 test("toca eventos da sala, separa a tarja e controla o volume da tela", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const rtcConfig = await readFile(new URL("app/room-client/rtc-config.ts", root), "utf8");
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
   const sounds = await readFile(new URL("app/ui-sounds.ts", root), "utf8");
   const styles = await readFile(new URL("app/globals.css", root), "utf8");
@@ -213,7 +215,7 @@ test("toca eventos da sala, separa a tarja e controla o volume da tela", async (
   assert.match(workspace, /playUiSound\(next \? "mic-mute" : "mic-unmute"\)/);
   assert.match(workspace, /playUiSound\(next \? "audio-mute" : "audio-unmute"\)/);
   assert.match(room, /playUiSound\("stream-start"\)/);
-  assert.match(room, /stun:stun\.cloudflare\.com:3478/);
+  assert.match(rtcConfig, /stun:stun\.cloudflare\.com:3478/);
   assert.doesNotMatch(room, /username:\s*"xxxx"|credential:\s*"yyyy"/);
 
   assert.match(room, /<\/div>\s*<div className="stream-statusbar">/);
@@ -378,6 +380,7 @@ test("notifica menções válidas e oferece autocomplete por membros da conversa
 
 test("limita o upload da malha e otimiza a tela para vídeo", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const rtcConfig = await readFile(new URL("app/room-client/rtc-config.ts", root), "utf8");
   const quality = await readFile(new URL("app/screen-quality.ts", root), "utf8");
 
   // a matemática do orçamento vive em screen-quality.ts e tem teste próprio em
@@ -414,17 +417,18 @@ test("limita o upload da malha e otimiza a tela para vídeo", async () => {
 
   // a topologia continua P2P em malha: nada de servidor de mídia
   assert.match(room, /voiceMeshPeersRef/);
-  assert.match(room, /stun:stun\.l\.google\.com:19302/);
+  assert.match(rtcConfig, /stun:stun\.l\.google\.com:19302/);
 });
 
 test("ICE restart força relay-only após falhas repetidas e recria o canal de controle", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const rtcConfig = await readFile(new URL("app/room-client/rtc-config.ts", root), "utf8");
   const arquitetura = await readFile(new URL(".claude/docs/arquitetura.md", root), "utf8");
 
   // começa sempre permitindo direto + relay; só escala pra relay-only depois
   // de falhar repetidamente com um par específico, nunca de saída
-  assert.match(room, /iceTransportPolicy: "all"/);
-  assert.match(room, /const ICE_RELAY_FALLBACK_ATTEMPTS = 2/);
+  assert.match(rtcConfig, /iceTransportPolicy: "all"/);
+  assert.match(rtcConfig, /const ICE_RELAY_FALLBACK_ATTEMPTS = 2/);
   assert.match(room, /const iceRestartAttemptsRef = useRef\(new Map<string, number>\(\)\)/);
 
   // o fallback é por par (RTCPeerConnection.setConfiguration), não global —
