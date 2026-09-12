@@ -21,6 +21,7 @@ import type { InvitePreviewServer, VoiceMember } from "./workspace-client";
 import type { ChatMediaTab, ChatMessage, ConcordDisplayMediaOptions, FilmesJrPlayback, FilmesJrQueue, FilmesJrTitle, GifResult, MentionCandidate, MessageReaction, PeerInfo, RemoteBroadcast, RoomClientHandle, RoomClientProps, ScreenSenders, SignalMessage, SyncKind, SyncMedia, SyncSession, SyncSourceTab, TurnConfiguration, UserSticker, VoiceConnectionStats, VoiceSuppressorHandle, VoteChoice, VoteState, WireMessage, YouTubeApi, YouTubePlayerInstance, YouTubePlayerState, YouTubeVideo } from "./room-client/types";
 import { ICE_RELAY_FALLBACK_ATTEMPTS, baseRtcConfig, publicStunServers, safeTurnServers } from "./room-client/rtc-config";
 import { MEDIA_CDN_URL, displayedMediaUrl } from "./room-client/media-cdn";
+import { CatalogArtwork, catalogEpisodeCode, catalogEpisodeName, catalogTitleName, catalogTitleTags, catalogTitleYear } from "./room-client/catalog";
 
 export type { RoomClientHandle, VoiceConnectionStats } from "./room-client/types";
 
@@ -29,48 +30,6 @@ const EMPTY_MEMBER_VOLUMES: Record<string, number> = {};
 const GIF_DISCOVERY_TERMS = ["GIFs em alta", "hello", "lol", "love", "happy birthday"];
 const GIF_FAVORITES_KEY = "concord-gif-favorites";
 const CompleteEmojiPicker = lazy(() => import("./complete-emoji-picker"));
-
-function CatalogArtwork({ sources, alt = "", className = "", eager = false }: { sources: Array<string | null | undefined>; alt?: string; className?: string; eager?: boolean }) {
-  const candidates = [...new Set(sources.map((source) => source?.trim()).filter((source): source is string => Boolean(source)))];
-  return <CatalogArtworkCandidate key={candidates.join("|")} candidates={candidates} alt={alt} className={className} eager={eager} />;
-}
-
-function CatalogArtworkCandidate({ candidates, alt, className, eager }: { candidates: string[]; alt: string; className: string; eager: boolean }) {
-  const [candidateIndex, setCandidateIndex] = useState(0);
-  const source = candidates[candidateIndex];
-  if (!source) return <span className={`grid place-items-center bg-stone-200 text-stone-400 dark:bg-stone-800 dark:text-stone-500 ${className}`.trim()} aria-hidden="true"><RiPlayFill className="h-4 w-4" /></span>;
-  return <img className={className} src={displayedMediaUrl(source)} alt={alt} loading={eager ? "eager" : "lazy"} onError={() => setCandidateIndex((index) => index + 1)} />;
-}
-
-function catalogTitleYear(title: FilmesJrTitle) {
-  const explicit = Number(title.year);
-  if (Number.isInteger(explicit) && explicit >= 1888 && explicit <= new Date().getFullYear() + 2) return explicit;
-  const match = title.name.match(/(?:\s[-–—]\s|\s*\()((?:19|20)\d{2})\)?$/);
-  return match ? Number(match[1]) : null;
-}
-
-function catalogTitleName(title: FilmesJrTitle) {
-  const year = catalogTitleYear(title);
-  return year ? title.name.replace(new RegExp(`(?:\\s[-–—]\\s|\\s*\\()${year}\\)?$`), "").trim() : title.name;
-}
-
-function catalogTitleTags(title: FilmesJrTitle) {
-  return [...(title.genres ?? []), ...(title.streamingProviders ?? [])]
-    .map((value) => value.trim())
-    .filter((value, index, values) => value.length > 1 && value !== "0" && values.indexOf(value) === index)
-    .slice(0, 6);
-}
-
-function catalogEpisodeName(playback: FilmesJrPlayback, index: number) {
-  const candidate = playback.name?.trim() ?? "";
-  if (!candidate || /^T\d+\s*E\d+$/i.test(candidate)) return `Episódio ${playback.episodeNumber ?? index + 1}`;
-  return candidate;
-}
-
-function catalogEpisodeCode(playback: FilmesJrPlayback) {
-  if (playback.seasonNumber === null || playback.seasonNumber === undefined) return "Filme completo";
-  return `T${String(playback.seasonNumber).padStart(2, "0")} · E${String(playback.episodeNumber ?? 0).padStart(2, "0")}`;
-}
 
 function renderMessageBody(body: string, ownUsername: string) {
   return body.split(/(@[a-z0-9][a-z0-9._-]{2,31}|https?:\/\/[^\s<]+)/gi).map((part, index) => {
