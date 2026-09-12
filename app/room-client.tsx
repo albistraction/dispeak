@@ -2905,7 +2905,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   async function shareScreen() {
     primeUiSounds();
     setShareCaptureError("");
-    screenTargetFpsRef.current = 30; // captura do navegador só oferece 30fps hoje (ver getDisplayMedia abaixo)
     if (!isConnectedToVoice) { setNotice("Entre em uma sala de voz antes de transmitir."); return; }
     if (signalSocketRef.current?.readyState !== WebSocket.OPEN) {
       setShareModal(false);
@@ -2923,7 +2922,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         video: {
           width: { ideal: 1920, max: 1920 },
           height: { ideal: 1080, max: 1080 },
-          frameRate: { ideal: 30, max: 30 },
+          // "game" pede 60fps — jogo em movimento rápido rodando a 30 quando a
+          // fonte real é 60fps trava/engasga (quadro repetido/descartado), não
+          // é limite do navegador: Chrome/Edge já capturam tela a 60fps há
+          // anos. "clarity" mantém 30 — texto/trabalho normal não precisa
+          // disso e custaria mais CPU/upload à toa.
+          frameRate: shareProfile === "game" ? { ideal: 60, max: 60 } : { ideal: 30, max: 30 },
           ...(shareProfile === "game" ? { displaySurface: "window" } : {}),
         },
         // `restrictOwnAudio` pede ao navegador que retire da captura tudo que
@@ -2956,7 +2960,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       return;
     }
 
-    const displaySurface = stream.getVideoTracks()[0]?.getSettings().displaySurface;
+    const capturedVideoSettings = stream.getVideoTracks()[0]?.getSettings();
+    const displaySurface = capturedVideoSettings?.displaySurface;
+    // O navegador só promete "ideal" — lê de volta o que ele realmente deu
+    // (Windows/driver/monitor às vezes concedem menos) em vez de assumir que
+    // o pedido foi atendido; o encoder abaixo precisa do valor real, não do
+    // pedido, senão sub-tuna a malha achando que tem mais fps do que existe.
+    screenTargetFpsRef.current = capturedVideoSettings?.frameRate && Number.isFinite(capturedVideoSettings.frameRate) && capturedVideoSettings.frameRate > 0 ? Math.round(capturedVideoSettings.frameRate) : 30;
     const capturedAudio = stream.getAudioTracks().length > 0;
     // Antes isto interrompia a transmissão inteira (parava o stream e voltava
     // pro modal) sempre que o navegador não entregava áudio junto — o que em
