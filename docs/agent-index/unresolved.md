@@ -112,6 +112,72 @@ propagar a informação desatualizada.
     aparece referenciado no handler), mas a limpeza em si é decisão à
     parte.
 
+## 36 falhas pré-existentes em `tests/rendered-html.test.mjs` (débito de modernização visual, fora do escopo de confiabilidade WebRTC)
+
+Confirmado por `git stash -u` antes/depois de duas rodadas de trabalho de
+confiabilidade de voz/tela/sinalização (2026-09-12/13): a suíte
+`tests/rendered-html.test.mjs` tinha exatamente 36 falhas antes de qualquer
+mudança desta área, e continua com as mesmas 36 falhas (mesmos nomes de
+teste) depois — nenhuma delas foi introduzida nem corrigida por este
+trabalho. Amostrado (`preserva a foto do perfil pessoal perfeitamente
+circular`): a asserção trava um seletor CSS antigo
+(`.own-profile-identity>.presence-avatar>.profile-avatar` com `width:68px`
+em `app/globals.css`) de uma arquitetura de estilo que o próprio projeto
+substituiu deliberadamente — `CLAUDE.md`/`convencoes.md` documentam que
+desde 2026-09-10 o padrão é Tailwind direto no JSX, não mais classes
+semânticas num stylesheet. Isso é consistente com a descrição do próprio
+pedido de trabalho: "testes antigos de HTML/CSS falhando após a
+modernização".
+
+**Por que não foram corrigidas nesta rodada**: são ~36 testes de UI/design
+(chat, emoji picker, avatar de perfil, lista de amigos, busca do YouTube,
+painel de admin etc.) inteiramente ortogonais ao tema desta tarefa
+(confiabilidade de voz/tela/sinalização WebRTC). Corrigir cada uma
+corretamente — não só trocar a regex para passar, mas confirmar que o
+comportamento Tailwind atual realmente entrega a mesma garantia visual —
+exige a auditoria de "Governança visual permanente" descrita em
+`AGENTS.md`/`design-system.md` (inspecionar a tela afetada inteira, nos dois
+temas, em navegador e WebView2) para cada uma, tela por tela. Fazer isso às
+pressas junto de uma tarefa de confiabilidade de rede arrisca tanto uma
+correção de teste malfeita (regex nova que não prova mais nada) quanto uma
+regressão visual não percebida por falta da auditoria completa.
+**Recomendação**: tratar como uma tarefa própria, dedicada, seguindo o
+processo de governança visual do zero para cada tela afetada.
+
+## Decisão de arquitetura pendente: backplane distribuído para múltiplas réplicas
+
+Trabalho de confiabilidade de sinalização (2026-09-12, ver
+[realtime.md](realtime.md) — retomada de sessão/linger, drenagem graciosa)
+deixou o backend robusto para **uma única réplica**: graceful shutdown avisa
+e drena antes de fechar sockets, e uma queda de sinalização de até ~15s não
+derruba a malha WebRTC dos outros participantes.
+
+**O que foi deliberadamente não implementado**: um backplane compartilhado
+(Redis é o candidato óbvio — já é o padrão do ecossistema .NET/ASP.NET Core
+para isso) que permitiria múltiplas réplicas do backend atrás de um
+balanceador sem sticky sessions. Sem isso, hoje:
+
+- Sinalização, presença "quente" (`VoiceSignalingRegistry`) e digitação
+  (`ChatTypingRegistry`) só funcionam entre clientes conectados **à mesma
+  réplica** — silenciosamente, sem erro visível (ver "Possíveis condições de
+  corrida" em `realtime.md`).
+- A retomada de sessão (`resumeSessionId`) só funciona se a reconexão cair de
+  volta na réplica que segurava a vaga adormecida.
+
+**Por que não foi implementado nesta rodada**: exigiria decidir (a) formato
+de chave/expiração no Redis para tickets/vagas adormecidas/presença "quente",
+(b) uma nova variável de ambiente (`REDIS_URL` ou similar) e o custo de
+operar um Redis gerenciado no Railway, e (c) uma estratégia de pub/sub entre
+réplicas para rotear `offer`/`answer`/`ice_candidate` de um cliente conectado
+numa réplica para o par conectado em outra — nada disso muda o princípio de
+"o backend nunca vê mídia" (só a sinalização opaca trafegaria pelo Redis),
+mas é uma mudança de infraestrutura com custo e superfície de operação reais
+que não deveria ser decidida unilateralmente pelo agente. **Recomendação**:
+se/quando o grupo de amigos crescer a ponto de precisar de múltiplas réplicas
+(hoje o projeto assume "grupo pequeno", ver `CLAUDE.md`), revisitar esta
+decisão explicitamente com o usuário antes de implementar — não simular
+escalabilidade distribuída mantendo metade do estado em memória.
+
 ## Como resolver estes itens
 
 Cada um exige confirmação humana ou uma decisão de produto — nenhum foi

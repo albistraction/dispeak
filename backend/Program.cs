@@ -37,6 +37,11 @@ builder.Services.AddHttpClient<CloudflareSfuService>(client =>
     client.Timeout = TimeSpan.FromSeconds(12);
 });
 builder.Services.AddProblemDetails();
+// O drain graciosa de VoiceSignalingHostedService precisa de tempo real de
+// StopAsync (aviso + espera + fechar sockets) — o padrão de 5s do ASP.NET
+// Core cortaria o aviso pela metade num deploy comum.
+builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(15));
+builder.Services.AddHostedService<VoiceSignalingHostedService>();
 
 var allowedOrigins = (builder.Configuration["FRONTEND_URL"] ?? "http://localhost:3000")
     .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -90,7 +95,17 @@ app.UseRateLimiter();
 
 await app.Services.GetRequiredService<AppDatabase>().InitializeAsync();
 
+// Liveness: só confirma que o processo está de pé, mesmo em drenagem.
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
+
+// Readiness: separado de liveness porque, durante o graceful shutdown (ver
+// VoiceSignalingHostedService), o processo continua vivo por alguns segundos
+// para drenar o WebSocket, mas não deve mais receber tráfego novo do
+// balanceador/health-check do Railway.
+app.MapGet("/health/ready", (VoiceSignalingRegistry signaling) =>
+    signaling.IsDraining
+        ? Results.Json(new { status = "draining" }, statusCode: StatusCodes.Status503ServiceUnavailable)
+        : Results.Ok(new { status = "ready" }));
 
 // Consumido pelo Concord Desktop (desktop/Concord.Desktop/Updates/DesktopUpdateService.cs)
 // para saber se o Railway já publicou um build novo do frontend e recarregar
@@ -210,12 +225,12 @@ app.MapPost("/api/media/import", async (ImportMediaRequest input, AppDatabase db
         : Results.Ok(new { media = stored });
 });
 
-app.MapPost("/api/voice/{channelId:guid}/signal-ticket", async (Guid channelId, AppDatabase db, VoiceSignalingRegistry signaling, CloudflareTurnService turn, HttpContext context, CancellationToken ct) =>
+app.MapPost("/api/voice/{channelId:guid}/signal-ticket", async (Guid channelId, Guid? resumeSessionId, AppDatabase db, VoiceSignalingRegistry signaling, CloudflareTurnService turn, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
     if (!await db.VoiceChannelExistsAsync(channelId, user.Id, ct)) return Results.NotFound(new { message = "Sala de voz não encontrada." });
-    var ticket = signaling.CreateTicket(channelId, user);
+    var ticket = signaling.CreateTicket(channelId, user, resumeSessionId);
     var ice = await turn.GetConfigurationAsync(ct);
     return Results.Ok(new
     {
@@ -242,12 +257,17 @@ app.MapGet("/ws/voice/{channelId:guid}", async (Guid channelId, VoiceSignalingRe
     await signaling.AcceptAsync(channelId, context.Request.Query["ticket"].ToString(), context);
 });
 
-app.MapPost("/api/calls/{roomId:guid}/signal-ticket", async (Guid roomId, AppDatabase db, VoiceSignalingRegistry signaling, CloudflareTurnService turn, HttpContext context, CancellationToken ct) =>
+app.MapPost("/api/calls/{roomId:guid}/signal-ticket", async (Guid roomId, Guid? resumeSessionId, AppDatabase db, VoiceSignalingRegistry signaling, CloudflareTurnService turn, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
     if (!await db.CanAccessCallAsync(roomId, user.Id, ct)) return Results.NotFound(new { message = "Chamada não encontrada." });
-    var ticket = signaling.CreateTicket(roomId, user);
+    // resumeSessionId (opcional): quando uma reconexão de sinalização acontece
+    // pouco depois de uma queda, o cliente reenvia o sessionId antigo aqui.
+    // Se a vaga ainda estiver "adormecida" (ver VoiceSignalingRegistry), o
+    // mesmo sessionId é reaproveitado e os outros participantes nunca
+    // percebem que o WebSocket caiu — o RTCPeerConnection deles não é tocado.
+    var ticket = signaling.CreateTicket(roomId, user, resumeSessionId);
     var ice = await turn.GetConfigurationAsync(ct);
     return Results.Ok(new { ticket = ticket.Token, sessionId = ticket.SessionId, turnConfigured = ice.Configured, iceServers = ice.IceServers, turnExpiresAt = ice.ExpiresAt });
 }).RequireRateLimiting("turn");

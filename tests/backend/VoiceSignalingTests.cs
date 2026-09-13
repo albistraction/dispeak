@@ -64,6 +64,35 @@ public class VoiceSignalingTests
     }
 
     [Fact]
+    public void Pedido_de_retomada_sem_vaga_adormecida_correspondente_gera_sessao_nova()
+    {
+        // Ninguém pode "escolher" o sessionId de outra pessoa só pedindo: sem uma
+        // vaga realmente adormecida (queda recente) para esse exato canal+conta,
+        // resumeSessionId é ignorado e uma sessão nova de verdade é emitida.
+        var registro = NovoRegistro();
+        var canal = Guid.NewGuid();
+        var usuario = Usuario();
+        var idInventado = Guid.NewGuid();
+        var ticket = registro.CreateTicket(canal, usuario, idInventado);
+        Assert.NotEqual(idInventado, ticket.SessionId);
+        Assert.NotEqual(Guid.Empty, ticket.SessionId);
+    }
+
+    [Fact]
+    public void Registro_novo_nao_esta_drenando_por_padrao()
+    {
+        Assert.False(NovoRegistro().IsDraining);
+    }
+
+    [Fact]
+    public async Task PrepareForShutdownAsync_marca_drenagem_mesmo_sem_clientes_conectados()
+    {
+        var registro = NovoRegistro();
+        await registro.PrepareForShutdownAsync(TimeSpan.Zero, CancellationToken.None);
+        Assert.True(registro.IsDraining);
+    }
+
+    [Fact]
     public void Emitir_muitos_tickets_nao_faz_o_registro_crescer_sem_limite()
     {
         // a limpeza de expirados roda a cada emissão; o teste garante que emitir

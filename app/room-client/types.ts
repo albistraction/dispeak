@@ -17,15 +17,27 @@ export type MentionCandidate = { id: string; displayName: string; username: stri
 export type ChatMediaTab = "gifs" | "stickers" | "emoji";
 
 export type PeerInfo = { sessionId: string; userId: string; displayName: string; avatarUrl?: string | null; accentColor?: string; level?: number; muted?: boolean; outputMuted?: boolean; joinedAt?: string; lastSeen?: string };
+/** Payload authoritativo de início de sessão sincronizada — o mesmo shape trafega em `signal_ready.syncState` e em `SignalMessage["sync_state"].payload`. */
+export type SyncStatePayload = { id: string; mediaUrl: string; mediaTitle: string; kind?: SyncKind; positionSeconds: number; paused: boolean };
 export type SignalMessage =
-  | { type: "signal_ready"; sessionId: string; peers: PeerInfo[] }
+  | { type: "signal_ready"; sessionId: string; peers: PeerInfo[]; syncState?: SyncStatePayload | null }
   | ({ type: "peer_joined" } & PeerInfo)
   | { type: "peer_left"; sessionId: string; userId: string }
   | ({ type: "presence_state" } & PeerInfo)
   | { type: "media_stop"; senderSessionId: string; kind: "screen" | "camera"; streamId: string }
   | { type: "sfu_media_state"; senderSessionId: string; senderUserId: string; displayName: string; kind: "screen"; active: boolean; streamId: string; sfuSessionId?: string | null; sfuTracks?: SfuTrackDescriptor[] | null }
+  // Plano de controle confiável pelo WebSocket para a sessão sincronizada
+  // (início/fim apenas — a posição a cada heartbeat continua só no
+  // datachannel, que é mais barato e mais frequente). Backend cacheia o
+  // último estado por sala e replica em `signal_ready` para quem entra depois.
+  | { type: "sync_state"; senderSessionId: string; active: boolean; payload?: SyncStatePayload | null }
   | { type: "offer" | "answer"; senderSessionId: string; description: RTCSessionDescriptionInit }
-  | { type: "ice_candidate"; senderSessionId: string; candidate: RTCIceCandidateInit };
+  | { type: "ice_candidate"; senderSessionId: string; candidate: RTCIceCandidateInit }
+  // Enviado pelo backend a todos os clientes de uma sala pouco antes de um
+  // deploy/graceful shutdown fechar o socket (ver VoiceSignalingRegistry).
+  // Não é uma sala removida (4004): o cliente deve reconectar imediatamente,
+  // sem esperar o backoff normal, assim que o socket fechar de fato.
+  | { type: "server_draining" };
 
 export type VoteChoice = "yes" | "no";
 export type VoteState = { id: string; yes: number; no: number; choice: VoteChoice | null; total: number };
@@ -113,16 +125,22 @@ export type RoomClientHandle = {
   toggleSyncSession(): void;
   getConnectionStats(): Promise<VoiceConnectionStats>;
   leaveVoice(): void;
+  /** Só tem efeito quando a recuperação automática da sinalização já desistiu
+   * (`VoiceConnectionStats.status === "failed"`) — ver room-client.tsx. */
+  retryVoiceConnection(): void;
 };
 
 export type VoiceConnectionStats = {
-  status: "offline" | "waiting" | "connecting" | "connected" | "failed";
+  status: "offline" | "waiting" | "connecting" | "recovering" | "connected" | "degraded" | "failed";
   peers: number;
   latencyMs: number | null;
   jitterMs: number | null;
   packetLossPercent: number | null;
   route: "direct" | "relay" | "mixed" | "unknown";
   protocol: string | null;
+  /** Estado individual por participante — nunca escondido atrás do status
+   * agregado acima (ver app/room-client/connection-recovery.ts, perPeerStatus). */
+  perPeer: { userId: string; displayName: string; status: "connecting" | "connected" | "recovering" | "failed" }[];
 };
 
 export type RoomClientProps = {

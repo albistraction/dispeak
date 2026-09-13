@@ -133,3 +133,26 @@ export function usesRnnoise(profile: NoiseSuppressionProfile) {
 export function usesNativeNoiseSuppression(profile: NoiseSuppressionProfile) {
   return profile !== "balanced";
 }
+
+// FEC (correção de erro antecipada embutida no próprio Opus) e DTX
+// (silêncio confortável — quase não manda pacote enquanto ninguém fala) não
+// têm nenhuma API JS própria; a única forma padrão de pedir os dois é ajustar
+// a linha `a=fmtp` do payload do Opus na descrição SDP antes de
+// setLocalDescription. Função pura e defensiva: se o SDP não tiver Opus (ou
+// vier num formato inesperado), devolve exatamente o que recebeu, sem lançar
+// — nunca pode ser a causa de uma negociação quebrar.
+export function enableOpusFecAndDtx(sdp: string): string {
+  const rtpmapMatch = sdp.match(/^a=rtpmap:(\d+) opus\/48000/im);
+  if (!rtpmapMatch) return sdp;
+  const payloadType = rtpmapMatch[1];
+  const fmtpPattern = new RegExp(`^a=fmtp:${payloadType} (.+)$`, "im");
+  const fmtpMatch = sdp.match(fmtpPattern);
+  if (!fmtpMatch) {
+    // Codec anunciado sem linha fmtp própria (raro, mas possível) — cria uma.
+    return sdp.replace(rtpmapMatch[0], `${rtpmapMatch[0]}\r\na=fmtp:${payloadType} useinbandfec=1;usedtx=1`);
+  }
+  let params = fmtpMatch[1];
+  if (!/useinbandfec=/i.test(params)) params += ";useinbandfec=1";
+  if (!/usedtx=/i.test(params)) params += ";usedtx=1";
+  return sdp.replace(fmtpMatch[0], `a=fmtp:${payloadType} ${params}`);
+}

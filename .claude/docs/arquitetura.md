@@ -110,10 +110,28 @@ GET    /ws/calls/{roomId}?ticket=…       → WebSocket
 
 ## Protocolo de sinalização (WebSocket)
 
-Servidor → cliente: `signal_ready { sessionId, peers[] }`, `peer_joined`, `peer_left`.
+Servidor → cliente: `signal_ready { sessionId, peers[] }`, `peer_joined`, `peer_left`,
+`server_draining` (aviso de graceful shutdown, ver abaixo).
 Cliente → servidor → par alvo: `offer` / `answer` (`description`), `ice_candidate`
 (`candidate`), sempre com `targetSessionId`. Payload máximo 256 KB; qualquer
 outro `type` é descartado silenciosamente.
+
+### Retomada de sessão sem derrubar a malha
+
+Uma queda de WebSocket (troca de Wi-Fi, aba suspensa) **não** derruba mais a
+malha WebRTC na hora. `POST .../signal-ticket` aceita `?resumeSessionId=`; se
+o backend ainda estiver segurando a vaga (`VoiceSignalingRegistry`, "vaga
+adormecida" por até 15s depois de uma queda não intencional — código de
+fechamento diferente de 1000), o mesmo `sessionId` é reaproveitado e nenhum
+`peer_left`/`peer_joined` é emitido: os outros participantes nunca sabem que
+algo caiu, e o `RTCPeerConnection` deles nunca é tocado. O cliente
+(`room-client.tsx`) espelha isso: só faz teardown completo
+(`closeVoiceMesh`/parar tela/câmera) depois de 12s sem reconectar
+(`SIGNALING_RECONNECT_GRACE_MS`), e reconcilia o roster no `signal_ready`
+seguinte em vez de reconstruir tudo do zero a cada blip. Detalhe completo,
+incluindo o graceful shutdown (`server_draining`, código de fechamento 4009,
+`GET /health/ready`) em
+[`docs/agent-index/realtime.md`](../../docs/agent-index/realtime.md).
 
 ## Protocolo de aplicação (RTCDataChannel)
 
@@ -155,13 +173,28 @@ sem sucesso **para aquele par específico**, `restartIcePeer` chama
 `peer.setConfiguration({ ..., iceTransportPolicy: "relay" })` antes do
 próximo restart — força esse par a usar só o TURN da Cloudflare já
 provisionado, em vez de continuar tentando candidatos que não atravessam essa
-rede. O contador (`iceRestartAttemptsRef`) zera assim que o par volta a
-`connected`/`completed`, e a config forçada é por `RTCPeerConnection`, não
-global (`rtcConfigRef`) — um par novo (nova sessão de chamada, novo
-participante) sempre começa em `"all"` de novo. A renovação periódica de
-credenciais TURN (`installIceConfiguration`, chamada por
-`refreshTurnConfiguration`) preserva o `"relay"` forçado de um par que ainda
-não estabilizou, para não desfazer o fallback no meio da recuperação.
+rede. O contador (`iceRestartAttemptsRef`) só zera depois que o par fica
+`connected`/`completed` por `ICE_STABILITY_WINDOW_MS` (30s) seguidos —
+`iceRouteIsStable`/`shouldForceRelay` em `app/room-client/connection-recovery.ts`,
+testados isoladamente em `tests/connection-recovery.test.mjs`. Sem essa
+janela, uma rota que oscila `connected`/`disconnected` a cada poucos segundos
+nunca acumulava tentativas suficientes para acionar o relay. A config forçada
+é por `RTCPeerConnection`, não global (`rtcConfigRef`) — um par novo (nova
+sessão de chamada, novo participante) sempre começa em `"all"` de novo. A
+renovação periódica de credenciais TURN (`installIceConfiguration`, chamada
+por `refreshTurnConfiguration`) preserva o `"relay"` forçado de um par que
+ainda não estabilizou, para não desfazer o fallback no meio da recuperação.
+Se um par não voltar a `connected` dentro do prazo depois de uma oferta
+inicial ou de um ICE restart (`armConnectivityWatchdog`), o
+`RTCPeerConnection` inteiro é recriado em vez de ficar preso.
+
+Ofertas simultâneas (glare) usam um "perfect negotiation" mínimo:
+`isPolitePeer(localSessionId, remoteSessionId)` decide deterministicamente
+quem cede (rollback da oferta própria) e quem ignora a oferta recebida,
+usando a mesma comparação já usada para o restart assimétrico —
+`makingOfferRef` marca oferta local em voo, `pendingRenegotiationRef`
+enfileira uma `renegotiatePeer` pedida fora de `"stable"` em vez de
+descartá-la.
 
 O canal de controle (`RTCDataChannel` `"concord-control"`, usado por chat de
 controle, votação e sincronia de reprodução) roda sobre o mesmo DTLS/SCTP do
@@ -287,7 +320,15 @@ modelagem de ameaça e riscos conhecidos: [`docs/agent-index/desktop.md`](../../
 
 - **Frontend:** Railway root `/`, `Dockerfile.frontend`, build arg `NEXT_PUBLIC_API_URL`
   (entra no bundle — mudar a URL da API exige rebuild).
-- **Backend:** Railway root `/backend`, `backend/Dockerfile`, health em `/health`.
+- **Backend:** Railway root `/backend`, `backend/Dockerfile`, liveness em `/health`,
+  readiness em `/health/ready` (503 durante o graceful shutdown — ver abaixo).
+  `HostOptions.ShutdownTimeout` = 15s para dar tempo real ao encerramento gracioso.
+- **Encerramento gracioso do backend:** `VoiceSignalingHostedService` (hosted
+  service, `StopAsync`) avisa `server_draining` a todos os clientes de voz
+  conectados, espera ~3s e só então fecha os sockets (código 4009, diferente
+  de 4004) — o cliente reconecta quase na hora contra a réplica nova em vez
+  de simplesmente cair. Detalhe completo em
+  [`docs/agent-index/realtime.md`](../../docs/agent-index/realtime.md).
 - Cookie cross-domain exige **HTTPS nos dois** e `FRONTEND_URL` idêntico à origem.
 
 ## Limites conhecidos (assumidos pelo projeto)
