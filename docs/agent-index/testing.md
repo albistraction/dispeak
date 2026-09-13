@@ -21,6 +21,9 @@ do contexto do `backend/Dockerfile` de produção para não inflar a imagem).
 | [`connection-recovery.test.mjs`](../../tests/connection-recovery.test.mjs) | comportamento real | politeness determinística (perfect negotiation), backoff exponencial com jitter, janela de estabilidade ICE antes de zerar tentativas, agregação de status da chamada (nunca "connected" com um par ruim), status por participante, teardown só após esgotar a janela de tolerância de sinalização |
 | [`sfu-recovery.test.mjs`](../../tests/sfu-recovery.test.mjs) | comportamento real | classificação de estado de transporte SFU, decisão de promover `disconnected`→`failed` após a janela de tolerância, avaliação de amostra de congelamento de vídeo (baseline, avanço, trava, notificação única) |
 | [`cloudflare-sfu.test.mjs`](../../tests/cloudflare-sfu.test.mjs) | regex sobre código-fonte para a classe (não é possível importar `CloudflareSfuSession` dinamicamente — transitivamente importa `api-client.ts`, que usa uma sintaxe TS que o "type-stripping" do Node não executa) + import real dos módulos puros que ela usa | proxy/sigilo do backend, respeito a `maxFramerate` real, ligação dos listeners de `connectionstatechange`/`iceconnectionstatechange`, watchdog de congelamento por `getStats()` |
+| [`signal-intent-queue.test.mjs`](../../tests/signal-intent-queue.test.mjs) | comportamento real | coalescing por chave (só a intenção mais recente sobrevive), reenvio no flush sempre recalculado a partir do estado atual (nunca replay cego de um payload congelado), `rebuild()` devolvendo `null` descarta em silêncio, expiração por idade máxima, teto de chaves simultâneas, isolamento total via `clear()` |
+| [`perfect-negotiation-e2e.test.mjs`](../../tests/perfect-negotiation-e2e.test.mjs) | ponta a ponta com dois `RTCPeerConnection` falsos (`FakePeer`) trocando offer/answer/ICE de verdade, usando `decideOfferCollision`/`isPolitePeer` reais de `connection-recovery.ts` | duas ofertas simultâneas (glare) convergindo para uma negociação final; candidato ICE legítimo depois da colisão não é descartado (`ignoreOffer` não fica travado); isolamento entre negociações independentes |
+| [`sfu-single-session.test.mjs`](../../tests/sfu-single-session.test.mjs) | modelo simplificado da coordenação `ensureSfuSession`/`beginSfuRecovery` (promise compartilhada + sessão provisória) | recuperação de SFU nunca cria uma segunda sessão simultânea; prova que o padrão anterior (sem sessão provisória) de fato falhava a mesma asserção |
 
 ## Backend (`tests/backend/`, xunit)
 
@@ -29,7 +32,9 @@ do contexto do `backend/Dockerfile` de produção para não inflar a imagem).
 | [`PasswordHasherTests.cs`](../../tests/backend/PasswordHasherTests.cs) | hash/verify, salt novo por chamada, rejeição por senha/salt/iteração errada, custo travado em 310k, formato/unicidade/determinismo de tokens — boa cobertura |
 | [`CloudflareTurnServiceTests.cs`](../../tests/backend/CloudflareTurnServiceTests.cs) | sem credencial não chama a API; troca token por credenciais sem vazar segredo na resposta pública; filtra servidor não-Cloudflare — usa `HttpMessageHandler` fake, sem rede real |
 | [`FilmesJrCatalogServiceTests.cs`](../../tests/backend/FilmesJrCatalogServiceTests.cs) | sem configuração não chama a API; login e Bearer ficam no backend; abre destaques; normaliza filme, backdrop, gêneros, provedores, fonte alternativa e episódios de série com `HttpMessageHandler` fake |
-| [`VoiceSignalingTests.cs`](../../tests/backend/VoiceSignalingTests.cs) | `CreateTicket`: entropia/formato do token, unicidade em volume, sessão por ticket, isolamento por sala, token não vaza dado, emissão em massa não lança, `resumeSessionId` de outra sessão (nunca de uma vaga adormecida real) é ignorado; `IsDraining`/`PrepareForShutdownAsync` sem clientes conectados |
+| [`VoiceSignalingTests.cs`](../../tests/backend/VoiceSignalingTests.cs) | `CreateTicketAsync`: entropia/formato, unicidade, isolamento por sala, consumo único, emissão em massa e `resumeSessionId` não confiável; `IsDraining`/`PrepareForShutdownAsync` sem clientes |
+| [`VoiceSignalingConcurrencyTests.cs`](../../tests/backend/VoiceSignalingConcurrencyTests.cs) | vinte claims concorrentes com um vencedor; retomada na mesma instância preservando a sessão e sem `peer_left`; transferência de posse entre duas registries; snapshot sincronizado entregue entre instâncias, usando `WebSocket` falso controlável |
+| [`VoiceRealtimeBackplaneTests.cs`](../../tests/backend/VoiceRealtimeBackplaneTests.cs) | contrato em memória: eventos, roster, isolamento, claim atômico sem extensão de TTL, ativação/renovação, compare-and-set contra presença atrasada, snapshot e geração; parsing de URI `redis://`/`rediss://`; integração Redis real explicitamente pulada sem ambiente provisionado |
 
 ## Lacunas de cobertura (confirmadas, não hipotéticas)
 
@@ -38,14 +43,12 @@ do contexto do `backend/Dockerfile` de produção para não inflar a imagem).
 - **`Program.cs`** — nenhum endpoint HTTP testado fim-a-fim.
 - `CloudflareR2Service`, `GiphyGifService`, `YouTubeSearchService`,
   `EmailSender`, `MediaProxyService`, `ChatTypingRegistry` — sem teste.
-- `VoiceSignalingRegistry.AcceptAsync`/`RunAsync` de ponta a ponta (retomada
-  de sessão real com socket/HttpContext fakes, `BeginLingerOrRemove`,
-  `PrepareForShutdownAsync` com clientes conectados), roteamento de mensagens
-  WS, `CloseRoomAsync`, `ListPresence` — sem teste de integração (exigiria uma
-  fake de `WebSocket`/`HttpContext`; só a lógica de `CreateTicket` e o flag
-  `IsDraining` são cobertos diretamente). Cenário que ainda precisa de teste
-  manual/real entre duas redes: uma queda de Wi-Fi de verdade reconectando na
-  mesma réplica dentro da janela de 15s.
+- `VoiceSignalingRegistry.AcceptAsync` com `HttpContext`/upgrade real,
+  `PrepareForShutdownAsync` com clientes conectados, `CloseRoomAsync` e
+  `ListPresence` não têm teste HTTP de integração. `RunAsync`, retomada e
+  transferência já são exercitados com WebSockets falsos. Ainda falta um
+  ensaio real com Redis/Valkey e duas réplicas, incluindo queda de Wi-Fi e
+  deploy durante uma chamada.
 
 ## Padrão de teste do projeto (de `.claude/docs/convencoes.md`, confirmado no código)
 

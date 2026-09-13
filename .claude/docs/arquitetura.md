@@ -133,6 +133,52 @@ incluindo o graceful shutdown (`server_draining`, código de fechamento 4009,
 `GET /health/ready`) em
 [`docs/agent-index/realtime.md`](../../docs/agent-index/realtime.md).
 
+### Backplane de sinalização multi-instância (`IVoiceRealtimeBackplane`)
+
+Cada objeto `WebSocket` continua pertencendo ao processo que o aceitou, mas o
+estado necessário para localizar e retomar uma sessão é compartilhado por
+`IVoiceRealtimeBackplane` (`backend/VoiceRealtimeBackplane.cs`). Assim,
+participantes conectados a réplicas diferentes trocam sinalização e uma
+reconexão pode ser atendida por outra réplica sem criar sessão duplicada. Há
+duas implementações:
+
+- **`InMemoryVoiceRealtimeBackplane`** — padrão sem `REDIS_URL` configurada
+  (dev e produção de instância única). Zero mudança de comportamento.
+- **`RedisVoiceRealtimeBackplane`** (`StackExchange.Redis`) — usada quando
+  `REDIS_URL` está definida. Pub/Sub transporta eventos efêmeros; chaves com
+  TTL guardam roster, tickets, leases e o snapshot sincronizado. Aceita URI
+  de provedor (`redis://`/`rediss://`) e o formato nativo do cliente .NET.
+
+O que passa pelo backplane hoje:
+
+| Responsabilidade | Onde |
+|---|---|
+| Relay de `offer`/`answer`/`ice_candidate` quando o `targetSessionId` não está nesta instância | `RouteSignalAsync` publica; `HandleBackplaneRelayAsync` (assinado uma vez por instância) entrega se a sessão estiver aqui |
+| Roster global e presença de voz | Cada sessão tem lease de 30s, renovado por heartbeat dedicado; mutações usam compare-and-set por `InstanceId` + `Generation` |
+| Tickets distribuídos de uso único | Ticket é guardado no backplane e consumido atomicamente (`GETDEL` no Redis), podendo ser emitido e usado em réplicas diferentes |
+| Retomada entre réplicas | A vaga passa por `active` → `lingering` → `claimed` → `active`; claim e transferência são atômicos, incrementam `Generation` e não estendem os 15s originais de tolerância |
+| Snapshot da sessão sincronizada | `TryApplySyncStateAsync` é a fonte única de verdade; `signal_ready` lê o snapshot compartilhado mesmo se o condutor está em outra réplica |
+| Fechamento e transferência | `room_closed` e `session_transfer_away` removem sockets/estado da réplica antiga sem apagar uma geração mais nova |
+
+**Nunca trafega mídia.** Áudio, vídeo, webcam e tela continuam exclusivamente
+WebRTC P2P/TURN ou Cloudflare Realtime SFU — o backplane só move o mesmo tipo
+de envelope de sinalização que já trafegava dentro de uma única instância.
+
+O objeto `WebSocket` não é transferido: a nova réplica assume atomicamente a
+mesma `sessionId` e abre seu próprio socket. A antiga recebe
+`session_transfer_away`, encerra o socket velho e suas rotinas atrasadas só
+podem remover a geração que ainda possuem. Sticky sessions reduzem
+movimentações, mas não são requisito de correção.
+O indicador de digitação (`ChatTypingRegistry`) e o cache REST de presença
+continuam locais por processo. O roster usado pela sinalização e seus
+broadcasts é global quando Redis está ativo. O teste contra Redis real é
+opt-in por `REDIS_URL_TEST`; execute-o no mesmo Redis/Valkey de produção antes
+de escalar e valide também o roteamento de WebSocket do provedor.
+
+Variáveis de ambiente: `REDIS_URL` (vazio = backplane em memória),
+`REDIS_REQUIRED` (`/health/ready` fica `degraded` sem o Redis quando `true`)
+— ver `backend/.env.example` e a seção de deploy do `README.md`.
+
 ## Protocolo de aplicação (RTCDataChannel)
 
 Definido em `room-client.tsx` como `WireMessage`:
@@ -244,6 +290,23 @@ ele emite `sync_state`. Os demais são seguidores e nunca viram fonte.
 arquivo), `sync_state` (posição + pausado, a cada `SYNC_HEARTBEAT_MS` = 2 s e
 imediatamente em play/pause/seek do condutor), `sync_ready` (participante abriu
 seu arquivo), `sync_stop`.
+
+**Plano de controle confiável (WebSocket), não só datachannel.** O
+datachannel acima é só o caminho rápido — nunca a única fonte de verdade. Em
+paralelo, o mesmo início/fim/pausa/troca de mídia e uma amostra periódica da
+posição (a cada `SYNC_WS_HEARTBEAT_EVERY` ticks) também viajam por
+`SignalMessage["sync_state"]` (WebSocket), que o backend
+(`VoiceSignalingRegistry`) cacheia por sala e replica em `signal_ready` para
+quem entra/retoma depois, sem esperar a malha WebRTC se formar. Esse
+`sync_state` carrega `epoch` (reaproveita o próprio `session.id`, gerado uma
+vez por `crypto.randomUUID()` no início da sessão/troca de condutor — nunca
+reaproveitado) e `revision` (monotônica dentro do mesmo epoch). O backend só
+aceita: (a) do condutor ATUAL desse epoch, com `revision` maior ou igual à
+já aplicada — mensagem atrasada é descartada; (b) um epoch **novo** (troca de
+condutor/sessão nova) só numa mensagem de início — uma de fim com epoch
+diferente do vigente é sempre uma sobra atrasada de uma geração anterior e é
+ignorada. Um epoch que já foi substituído ou encerrado nunca "volta a valer"
+mesmo que uma mensagem atrasada dele chegue depois (`_retiredSyncEpochs`).
 
 **Correção de deriva** — a matemática está em `app/playback-sync.ts`, testada em
 `tests/playback-sync.test.mjs`:

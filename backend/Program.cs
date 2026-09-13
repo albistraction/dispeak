@@ -7,6 +7,18 @@ using Microsoft.AspNetCore.HttpOverrides;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<AppDatabase>();
+// Backplane de sinalização de voz (Fase 2 — multi-instância): REDIS_URL
+// ausente = padrão de desenvolvimento/instância única (nada muda, sem
+// dependência nova em runtime). REDIS_URL presente = produção multi-réplica
+// de verdade; REDIS_REQUIRED=true faz o healthcheck de prontidão refletir a
+// saúde do Redis em vez de fingir saudável sem ele (ver /health/ready abaixo).
+// Nunca guarda mídia — só sinalização/estado, ver VoiceRealtimeBackplane.cs.
+var redisUrl = builder.Configuration["REDIS_URL"];
+var redisRequired = string.Equals(builder.Configuration["REDIS_REQUIRED"], "true", StringComparison.OrdinalIgnoreCase);
+if (string.IsNullOrWhiteSpace(redisUrl))
+    builder.Services.AddSingleton<IVoiceRealtimeBackplane>(new InMemoryVoiceRealtimeBackplane());
+else
+    builder.Services.AddSingleton<IVoiceRealtimeBackplane>(sp => new RedisVoiceRealtimeBackplane(redisUrl, sp.GetRequiredService<ILoggerFactory>().CreateLogger<RedisVoiceRealtimeBackplane>(), redisRequired));
 builder.Services.AddSingleton<VoiceSignalingRegistry>();
 builder.Services.AddSingleton<SfuSessionRegistry>();
 builder.Services.AddSingleton<ChatTypingRegistry>();
@@ -102,10 +114,16 @@ app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 // VoiceSignalingHostedService), o processo continua vivo por alguns segundos
 // para drenar o WebSocket, mas não deve mais receber tráfego novo do
 // balanceador/health-check do Railway.
-app.MapGet("/health/ready", (VoiceSignalingRegistry signaling) =>
-    signaling.IsDraining
-        ? Results.Json(new { status = "draining" }, statusCode: StatusCodes.Status503ServiceUnavailable)
-        : Results.Ok(new { status = "ready" }));
+app.MapGet("/health/ready", (VoiceSignalingRegistry signaling, IVoiceRealtimeBackplane backplane) =>
+{
+    if (signaling.IsDraining) return Results.Json(new { status = "draining" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    // Multi-instância de verdade (REDIS_REQUIRED=true) nunca finge saudável
+    // sem o backplane funcionando — sinalização entre réplicas dependeria
+    // dele para entregar offer/answer/ice a uma sessão pinada em outro
+    // processo. Em dev/single-instance (backplane em memória) isto nunca dispara.
+    if (backplane.IsRequired && !backplane.IsHealthy) return Results.Json(new { status = "degraded", reason = "backplane indisponível" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    return Results.Ok(new { status = "ready" });
+});
 
 // Consumido pelo Concord Desktop (desktop/Concord.Desktop/Updates/DesktopUpdateService.cs)
 // para saber se o Railway já publicou um build novo do frontend e recarregar
@@ -230,7 +248,7 @@ app.MapPost("/api/voice/{channelId:guid}/signal-ticket", async (Guid channelId, 
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
     if (!await db.VoiceChannelExistsAsync(channelId, user.Id, ct)) return Results.NotFound(new { message = "Sala de voz não encontrada." });
-    var ticket = signaling.CreateTicket(channelId, user, resumeSessionId);
+    var ticket = await signaling.CreateTicketAsync(channelId, user, resumeSessionId, ct);
     var ice = await turn.GetConfigurationAsync(ct);
     return Results.Ok(new
     {
@@ -267,7 +285,7 @@ app.MapPost("/api/calls/{roomId:guid}/signal-ticket", async (Guid roomId, Guid? 
     // Se a vaga ainda estiver "adormecida" (ver VoiceSignalingRegistry), o
     // mesmo sessionId é reaproveitado e os outros participantes nunca
     // percebem que o WebSocket caiu — o RTCPeerConnection deles não é tocado.
-    var ticket = signaling.CreateTicket(roomId, user, resumeSessionId);
+    var ticket = await signaling.CreateTicketAsync(roomId, user, resumeSessionId, ct);
     var ice = await turn.GetConfigurationAsync(ct);
     return Results.Ok(new { ticket = ticket.Token, sessionId = ticket.SessionId, turnConfigured = ice.Configured, iceServers = ice.IceServers, turnExpiresAt = ice.ExpiresAt });
 }).RequireRateLimiting("turn");

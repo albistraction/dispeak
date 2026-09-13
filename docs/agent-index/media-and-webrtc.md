@@ -179,10 +179,13 @@ sinalização. Resumo do lado WebRTC:
   ativas para o par novo, e liga `onicecandidate`/`ondatachannel`/`ontrack`/
   `onconnectionstatechange`/`oniceconnectionstatechange`.
 - `[SYMBOL:offerToPeer]` cria o par, garante o datachannel de controle
-  (`"concord-control"`, `ordered:true`) e manda a oferta.
-- `[SYMBOL:renegotiatePeer]` só ocorre se `signalingState==="stable"` —
-  chamada ao iniciar/parar tela e webcam, e quando um par novo abre canal
-  durante transmissão ativa.
+  (`"concord-control"`, `ordered:true`) e manda a oferta. Se o WebSocket cair
+  entre `setLocalDescription` e o envio, conserva a intenção; no próximo
+  `signal_ready`, reenvia a oferta local já criada e rearma o watchdog.
+- `[SYMBOL:renegotiatePeer]` executa em `signalingState==="stable"`; fora
+  desse estado ou sem socket aberto, coalesce a intenção por peer e tenta de
+  novo ao estabilizar/reconectar. É chamada ao iniciar/parar tela e webcam e
+  quando um par novo abre canal durante transmissão ativa.
 - `[SYMBOL:removeVoicePeer]` fecha datachannel+peer e limpa todos os `Map`/
   `Set` associados àquele `sessionId` (áudio, tracks remotas, timers
   pendentes, senders, anúncios de mídia).
@@ -217,7 +220,10 @@ via sinalização → `ontrack` popula `remoteBroadcastsRef`. Saída:
 ## Limpeza de streams e tracks
 
 `stopCurrentScreen`/`stopSharing`: no SFU fecha a publicação e anuncia o
-fim pelo WebSocket; no fallback remove a track de cada peer
+fim pelo WebSocket; se o socket estiver temporariamente fora, a fila
+`SignalIntentQueue` conserva um `media_stop` explícito (a intenção mais nova
+substitui qualquer anúncio anterior). Numa saída definitiva, essa parada não
+vaza para a próxima sala. No fallback remove a track de cada peer
 (`RTCRtpSender.replaceTrack(null)`/`removeTrack`), para o ciclo de tuning
 de bitrate, para as tracks locais (`MediaStreamTrack.stop()`), avisa via
 `media_state`/`screen_state` (datachannel), renegocia. `disposeVoiceSuppressor`

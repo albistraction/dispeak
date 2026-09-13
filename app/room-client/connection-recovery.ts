@@ -46,15 +46,16 @@ export type OfferCollisionDecision = {
 };
 
 /**
- * Decisão central do "perfect negotiation" ao receber uma oferta: detecta
- * colisão por QUALQUER estado fora de "stable" (não só "have-local-offer") —
- * `makingOffer`/`isSettingRemoteAnswerPending` cobrem as janelas assíncronas
- * em que o `signalingState` ainda não refletiu a negociação em andamento.
+ * Decisão central do "perfect negotiation" ao receber uma oferta. Aplicar
+ * uma resposta remota é uma janela em que uma oferta nova já pode ser
+ * aceita; portanto `isSettingRemoteAnswerPending` torna o peer pronto, não
+ * cria uma colisão artificial.
  */
 export function decideOfferCollision(input: OfferCollisionInput): OfferCollisionDecision {
-  const collision = input.makingOffer || input.isSettingRemoteAnswerPending || input.signalingState !== "stable";
+  const readyForOffer = !input.makingOffer && (input.signalingState === "stable" || input.isSettingRemoteAnswerPending);
+  const collision = !readyForOffer;
   const ignoreOffer = collision && !input.polite;
-  return { collision, ignoreOffer, shouldRollback: collision && !ignoreOffer };
+  return { collision, ignoreOffer, shouldRollback: collision && !ignoreOffer && input.signalingState !== "stable" };
 }
 
 export type BackoffOptions = { baseMs: number; capMs: number; jitterRatio?: number };

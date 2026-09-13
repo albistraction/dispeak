@@ -5,30 +5,46 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
-// Só para os testes concorrentes de retomada de sessão (RunAsync/
-// TryClaimLingeringSeat) — exercitá-los de ponta a ponta exige um WebSocket
-// falso e um jeito de invocar a mesma via interna que AcceptAsync usa, sem
-// depender de HttpContext/TestServer real. Nenhum outro tipo interno do
-// backend é exposto além dos dois usados por VoiceSignalingTests.cs.
+// Só para os testes (RunAsync/CreateTicketAsync/etc. e os testes de
+// integração cross-instância) — exercitá-los de ponta a ponta exige um
+// WebSocket falso e um jeito de invocar as mesmas vias internas que
+// AcceptAsync usa, sem depender de HttpContext/TestServer real.
 [assembly: InternalsVisibleTo("Circulo.Api.Tests")]
 
 namespace Circulo.Api;
 
-public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logger)
+public sealed class VoiceSignalingRegistry
 {
+    private readonly ILogger<VoiceSignalingRegistry> logger;
+    private readonly IVoiceRealtimeBackplane _backplane;
+    // Registrada uma única vez por instância (não por sala) — o handler
+    // consulta `_rooms` (sessões FISICAMENTE conectadas a este processo) na
+    // hora de cada evento para saber se precisa entregar algo localmente.
+    private readonly IDisposable _backplaneSubscription;
+    // Identifica esta réplica no roster global e no protocolo de
+    // transferência de sessão — nunca exposto ao cliente, só entre instâncias.
+    private readonly string _instanceId;
+
     // Depois de uma queda de WebSocket, a vaga do participante fica "adormecida"
-    // por essa janela: nem removida da sala (então ninguém recebe peer_left),
+    // por essa janela: nem removida do roster (então ninguém recebe peer_left),
     // nem descartada. Se a mesma conta reconectar com o mesmo sessionId dentro
-    // da janela (ver CreateTicket/resumeSessionId), o socket é só trocado por
-    // baixo (Client.Rebind) e a malha WebRTC dos demais participantes nunca
-    // fica sabendo que algo caiu — o RTCPeerConnection deles nunca foi tocado.
-    // Um pouco maior que a janela de tolerância do cliente (12s) para sobrar
-    // margem de rede no round-trip do resume.
+    // da janela (ver CreateTicketAsync/resumeSessionId) — na MESMA instância
+    // ou numa OUTRA — a sessão é retomada sem que a malha WebRTC dos demais
+    // participantes fique sabendo que algo caiu.
     private const int LingerGraceSeconds = 15;
+    // Seam só para teste: encolhe a janela de linger sem esperar 15s reais.
+    // Zero (padrão) = comportamento de produção inalterado.
+    internal TimeSpan LingerGraceOverrideForTests { private get; set; } = TimeSpan.Zero;
+    private TimeSpan EffectiveLingerGrace => LingerGraceOverrideForTests > TimeSpan.Zero ? LingerGraceOverrideForTests : TimeSpan.FromSeconds(LingerGraceSeconds);
+    // TTL do arrendamento da sessão no roster global — precisa ser maior que
+    // qualquer intervalo real de renovação; o cliente envia heartbeat a cada
+    // 10s e mensagens de sinalização/presença também renovam o lease.
+    private static readonly TimeSpan SessionLeaseTtl = TimeSpan.FromSeconds(30);
+    private const int TicketTtlSeconds = 45;
+    private static readonly TimeSpan MaxSyncSnapshotAge = TimeSpan.FromHours(12);
 
     public sealed record SignalingTicket(string Token, Guid SessionId);
-    internal sealed record Ticket(Guid ChannelId, Guid SessionId, Guid UserId, string DisplayName, string? AvatarUrl, string AccentColor, DateTimeOffset ExpiresAt);
-    private sealed record LingeringSeat(Guid ChannelId, Guid UserId, Client Client, CancellationTokenSource Cts, long GenerationAtLinger);
+
     private sealed class Client(Guid sessionId, Guid userId, string displayName, string? avatarUrl, string accentColor, WebSocket socket)
     {
         private readonly long _joinedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -38,6 +54,8 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
         private int _outputMuted;
         private int _screenSharing;
         private int _syncSession;
+        private int _transferredAway;
+        private long _generation;
 
         public Guid SessionId { get; } = sessionId;
         public Guid UserId { get; } = userId;
@@ -47,11 +65,19 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
         public WebSocket Socket { get; private set; } = socket;
         public SemaphoreSlim SendLock { get; } = new(1, 1);
         public long LastSeen => Interlocked.Read(ref _lastSeen);
+        public long Generation => Interlocked.Read(ref _generation);
+        /// Marcado quando outra instância assume esta sessão via retomada
+        /// cross-instância (`session_transfer_away`) — o loop de recepção
+        /// desta réplica para de ler porque o socket foi fechado por fora,
+        /// e o `finally` de `RunAsync` precisa saber para NÃO lingar nem
+        /// anunciar `peer_left`: a posse só mudou de instância, a sessão
+        /// continua viva do ponto de vista de todo mundo na sala.
+        public bool TransferredAway => Volatile.Read(ref _transferredAway) == 1;
+        public CancellationTokenSource? LingerCts { get; set; }
 
-        /// Troca o socket físico por baixo de uma sessão retomada — o
-        /// RTCPeerConnection da malha WebRTC nos outros participantes nunca
-        /// soube que este socket caiu, então não há nada para reconstruir ali.
+        public void MarkTransferredAway() => Volatile.Write(ref _transferredAway, 1);
         public void Rebind(WebSocket socket) => Socket = socket;
+        public void SetGeneration(long generation) => Interlocked.Exchange(ref _generation, generation);
 
         public void UpdatePresence(int level, bool muted, bool outputMuted, bool screenSharing = false, bool syncSession = false)
         {
@@ -64,115 +90,69 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
         }
 
         public void MarkLeft() => Interlocked.Exchange(ref _lastSeen, 0);
+        public bool Muted => Volatile.Read(ref _muted) == 1;
+        public bool OutputMuted => Volatile.Read(ref _outputMuted) == 1;
+        public bool ScreenSharing => Volatile.Read(ref _screenSharing) == 1;
+        public bool SyncSession => Volatile.Read(ref _syncSession) == 1;
 
         public VoicePresence Snapshot(Guid channelId) => new(
-            channelId,
-            UserId,
-            DisplayName,
-            Volatile.Read(ref _level),
-            Volatile.Read(ref _muted) == 1,
-            Volatile.Read(ref _outputMuted) == 1,
-            DateTimeOffset.FromUnixTimeMilliseconds(_joinedAt),
-            DateTimeOffset.FromUnixTimeMilliseconds(LastSeen),
-            AvatarUrl,
-            AccentColor,
-            Volatile.Read(ref _screenSharing) == 1,
-            Volatile.Read(ref _syncSession) == 1);
+            channelId, UserId, DisplayName, Volatile.Read(ref _level), Muted, OutputMuted,
+            DateTimeOffset.FromUnixTimeMilliseconds(_joinedAt), DateTimeOffset.FromUnixTimeMilliseconds(LastSeen),
+            AvatarUrl, AccentColor, ScreenSharing, SyncSession);
     }
 
+    // Sessões FISICAMENTE conectadas a ESTE processo (o único lugar onde um
+    // `WebSocket` .NET ao vivo pode ser usado) — o roster GLOBAL da sala
+    // (todas as instâncias) vive no backplane, ver `IVoiceRealtimeBackplane.GetRoomSessionsAsync`.
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<Guid, Client>> _rooms = new();
-    private readonly ConcurrentDictionary<string, Ticket> _tickets = new();
-    private readonly ConcurrentDictionary<Guid, LingeringSeat> _lingering = new();
-    // Uma vaga adormecida só pode ser reivindicada por UM ticket — a reserva
-    // acontece aqui, na emissão do ticket (CreateTicket), não na hora de
-    // aceitar o WebSocket. Sem isso, dois pedidos concorrentes de ticket com
-    // o mesmo resumeSessionId (duas abas, um retry disparado enquanto o
-    // primeiro ainda está em voo) podiam os dois ver a vaga como disponível
-    // via TryGetValue (leitura, não reivindicação) e receber o MESMO
-    // sessionId — o segundo socket a abrir substituía o primeiro na sala sem
-    // nenhum aviso. A chave aqui é o token do ticket (opaco, de uso único),
-    // não o sessionId: só quem emitiu esse ticket específico pode consumir
-    // esta reserva.
-    private readonly ConcurrentDictionary<string, LingeringSeat> _reservedTickets = new();
-    private readonly ConcurrentDictionary<Guid, long> _roomGeneration = new();
     private volatile bool _draining;
 
-    /// Snapshot autoritativo (pelo WebSocket, não só pelo datachannel P2P) do
-    /// estado atual da sessão de player sincronizado por sala — `Payload` nulo
-    /// significa "nenhuma sessão ativa". `Version` deduplica/ordena mensagens
-    /// atrasadas. Replicado a quem entra/retoma via `signal_ready`.
-    private sealed record SyncSnapshot(long Version, JsonElement? Payload);
-    private readonly ConcurrentDictionary<Guid, SyncSnapshot> _syncSnapshots = new();
-
-    /// True a partir do início do graceful shutdown (ver Program.cs, hosted
-    /// service de encerramento) — usado pelo healthcheck de prontidão para
-    /// parar de anunciar esta réplica como pronta antes do balanceador enviar
-    /// tráfego novo para um processo que já está saindo.
     public bool IsDraining => _draining;
 
-    private long BumpGeneration(Guid channelId) => _roomGeneration.AddOrUpdate(channelId, 1, (_, value) => value + 1);
-    private long CurrentGeneration(Guid channelId) => _roomGeneration.GetValueOrDefault(channelId);
-
-    public SignalingTicket CreateTicket(Guid channelId, AppUser user, Guid? resumeSessionId = null)
+    /// `backplane`/`instanceId` são opcionais só para não quebrar quem já
+    /// construía isto com um único argumento (testes) — em produção,
+    /// Program.cs sempre injeta a implementação certa via DI (InMemory em
+    /// dev/instância única, Redis quando `REDIS_URL` está configurada) e um
+    /// `instanceId` estável por processo.
+    public VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logger, IVoiceRealtimeBackplane? backplane = null, string? instanceId = null)
     {
-        var now = DateTimeOffset.UtcNow;
-        foreach (var expired in _tickets.Where(entry => entry.Value.ExpiresAt <= now).Select(entry => entry.Key))
-            _tickets.TryRemove(expired, out _);
-
-        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
-        var expiresAt = now.AddSeconds(45);
-        // A reivindicação da vaga adormecida acontece AQUI, de forma atômica
-        // (TryRemove), não só na hora de abrir o WebSocket — é isso que
-        // impede dois pedidos concorrentes de ticket com o mesmo
-        // resumeSessionId de ganharem os dois o mesmo sessionId (só um
-        // TryRemove pode ter sucesso para a mesma chave). Um pedido que
-        // perde a corrida simplesmente recebe uma sessão nova, nunca a
-        // mesma sessão de outro ticket.
-        var sessionId = resumeSessionId is { } candidate && TryClaimLingeringSeat(candidate, channelId, user.Id, token, expiresAt)
-            ? candidate
-            : Guid.NewGuid();
-        _tickets[token] = new Ticket(channelId, sessionId, user.Id, user.DisplayName, user.AvatarUrl, user.AccentColor, expiresAt);
-        return new SignalingTicket(token, sessionId);
+        this.logger = logger;
+        _backplane = backplane ?? new InMemoryVoiceRealtimeBackplane();
+        _instanceId = instanceId ?? Guid.NewGuid().ToString("N")[..12];
+        _backplaneSubscription = _backplane.SubscribeEvents(HandleBackplaneEventAsync);
     }
 
-    /// Tenta mover uma vaga adormecida de `_lingering` (chaveada por sessionId,
-    /// visível para qualquer pedido de retomada) para `_reservedTickets`
-    /// (chaveada pelo token opaco e de uso único deste ticket específico).
-    /// Devolve false sem efeito colateral observável se a vaga não existir,
-    /// já tiver sido reivindicada por outro ticket, ou pertencer a outra
-    /// sala/conta (nesse último caso, devolve a vaga para `_lingering` —
-    /// outro pedido legítimo ainda pode reivindicá-la).
-    internal bool TryClaimLingeringSeat(Guid sessionId, Guid channelId, Guid userId, string token, DateTimeOffset ticketExpiresAt)
+    private BackplaneEnvelope BuildEnvelope(string eventType, Guid roomId, Guid? targetSessionId, Guid sessionId, JsonElement? payload) => new(
+        BackplaneContract.Version, Guid.NewGuid().ToString("N"), eventType, _instanceId, roomId, targetSessionId, sessionId, 0, DateTimeOffset.UtcNow, payload);
+
+    public async Task<SignalingTicket> CreateTicketAsync(Guid channelId, AppUser user, Guid? resumeSessionId, CancellationToken cancellationToken)
     {
-        if (!_lingering.TryRemove(sessionId, out var seat)) return false;
-        if (seat.ChannelId != channelId || seat.UserId != userId)
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        var expiresAt = DateTimeOffset.UtcNow.AddSeconds(TicketTtlSeconds);
+
+        // A reivindicação da vaga adormecida acontece AQUI, de forma atômica
+        // e DISTRIBUÍDA (Redis: script Lua compare-and-set; memória: lock por
+        // sessão) — nunca só localmente. É isso que impede dois pedidos
+        // concorrentes de ticket com o mesmo resumeSessionId, emitidos por
+        // QUALQUER combinação de réplicas, de ganharem os dois o mesmo
+        // sessionId. Um pedido que perde a corrida recebe uma sessão nova.
+        Guid sessionId;
+        var isResume = false;
+        if (resumeSessionId is { } candidate)
         {
-            _lingering.TryAdd(sessionId, seat); // não é o dono — devolve a vaga em vez de descartar
-            return false;
+            var claimed = await _backplane.TryClaimLingeringSessionAsync(channelId, candidate, user.Id, TimeSpan.FromSeconds(TicketTtlSeconds), cancellationToken);
+            if (claimed is not null) { sessionId = candidate; isResume = true; }
+            else sessionId = Guid.NewGuid();
         }
-        // A janela de 15s original (`LingerGraceSeconds`) não vale mais: a
-        // partir daqui, o prazo é o do próprio ticket (45s) — se ninguém
-        // abrir o WebSocket com ele, a vaga se torna definitiva quando o
-        // ticket expiraria de qualquer forma.
-        seat.Cts.Cancel();
-        seat.Cts.Dispose();
-        var reservationCts = new CancellationTokenSource();
-        var reserved = seat with { Cts = reservationCts };
-        _reservedTickets[token] = reserved;
-        logger.LogInformation("Sinalização: ticket emitido reivindicou a vaga adormecida da sessão {SessionId} na sala {ChannelId}", sessionId, channelId);
-        var delay = ticketExpiresAt - DateTimeOffset.UtcNow;
-        _ = Task.Delay(delay < TimeSpan.Zero ? TimeSpan.Zero : delay, reservationCts.Token).ContinueWith(task =>
-        {
-            reservationCts.Dispose();
-            if (task.IsCanceled) return Task.CompletedTask; // o ticket foi consumido a tempo (RunAsync já tratou o Rebind)
-            if (!_reservedTickets.TryRemove(token, out _)) return Task.CompletedTask;
-            if (!_rooms.TryGetValue(channelId, out var room) || !room.TryGetValue(reserved.Client.SessionId, out var stillThere) || !ReferenceEquals(stillThere, reserved.Client))
-                return Task.CompletedTask;
-            logger.LogInformation("Sinalização: ticket reservado para a sessão {SessionId} expirou sem abrir o WebSocket; removendo da sala {ChannelId}", sessionId, channelId);
-            RemoveClient(channelId, room, reserved.Client);
-            return BroadcastPeerLeftAsync(room, reserved.Client);
-        }, TaskScheduler.Default);
-        return true;
+        else sessionId = Guid.NewGuid();
+
+        var ticket = new VoiceTicketRecord(channelId, sessionId, isResume, user.Id, user.DisplayName, user.AvatarUrl, user.AccentColor, expiresAt);
+        // Ticket opaco armazenado no backplane com TTL — QUALQUER réplica
+        // pode consumi-lo (GETDEL/CAS atômico, ver TryConsumeTicketAsync),
+        // não só a que o emitiu. O token em si nunca é logado (só o
+        // sessionId/channelId, que não são segredo).
+        await _backplane.StoreTicketAsync(token, ticket, TimeSpan.FromSeconds(TicketTtlSeconds), cancellationToken);
+        return new SignalingTicket(token, sessionId);
     }
 
     public IReadOnlyList<VoicePresence> ListPresence()
@@ -188,6 +168,12 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
             .ToArray();
     }
 
+    // NOTA: ListPresence/UpdatePresence/MarkUserLeft abaixo continuam
+    // escopados à instância local (mesma limitação de antes desta rodada) —
+    // servem à rota REST leve `/api/voice/presence`, não ao WebSocket de
+    // sinalização em si (esse sim agora tem roster/presença "quente"
+    // globais via backplane, ver RunAsync/RouteSignalAsync). Ver
+    // docs/agent-index/unresolved.md para o registro explícito dessa lacuna.
     public bool UpdatePresence(Guid channelId, Guid userId, int level, bool muted, bool outputMuted, bool screenSharing = false, bool syncSession = false)
     {
         if (!_rooms.TryGetValue(channelId, out var room)) return false;
@@ -208,31 +194,28 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
 
     public async Task CloseRoomAsync(Guid channelId)
     {
-        foreach (var ticket in _tickets.Where(entry => entry.Value.ChannelId == channelId).Select(entry => entry.Key))
-            _tickets.TryRemove(ticket, out _);
-        foreach (var (sessionId, seat) in _lingering.Where(entry => entry.Value.ChannelId == channelId).ToArray())
-            if (_lingering.TryRemove(sessionId, out var removed)) { removed.Cts.Cancel(); removed.Cts.Dispose(); }
-        foreach (var (reservedToken, seat) in _reservedTickets.Where(entry => entry.Value.ChannelId == channelId).ToArray())
-            if (_reservedTickets.TryRemove(reservedToken, out var removed)) { removed.Cts.Cancel(); removed.Cts.Dispose(); }
-        _roomGeneration.TryRemove(channelId, out _);
-        _syncSnapshots.TryRemove(channelId, out _);
-        if (!_rooms.TryRemove(channelId, out var room)) return;
-        foreach (var client in room.Values)
+        if (_rooms.TryRemove(channelId, out var room))
         {
-            client.MarkLeft();
-            if (client.Socket.State != WebSocketState.Open) continue;
-            try { await client.Socket.CloseOutputAsync((WebSocketCloseStatus)4004, "Sala removida", CancellationToken.None); }
-            catch (WebSocketException) { }
-            finally { client.Socket.Abort(); }
+            foreach (var client in room.Values)
+            {
+                client.MarkLeft();
+                client.LingerCts?.Cancel();
+                if (client.Socket.State != WebSocketState.Open) continue;
+                try { await client.Socket.CloseOutputAsync((WebSocketCloseStatus)4004, "Sala removida", CancellationToken.None); }
+                catch (WebSocketException) { }
+                finally { client.Socket.Abort(); }
+            }
         }
+        // Aviso às demais instâncias (best-effort): cada uma fecha seus
+        // próprios sockets locais dessa sala e remove suas próprias entradas
+        // do roster — nunca mexe em posse de outra réplica.
+        await _backplane.PublishEventAsync(BuildEnvelope("room_closed", channelId, null, Guid.Empty, null), CancellationToken.None);
+        var sessions = await _backplane.GetRoomSessionsAsync(channelId, CancellationToken.None);
+        foreach (var session in sessions.Where(s => s.InstanceId == _instanceId))
+            await _backplane.TryRemoveSessionAsync(channelId, session.SessionId, _instanceId, session.Generation, CancellationToken.None);
+        await _backplane.ClearRoomSyncSnapshotAsync(channelId, CancellationToken.None);
     }
 
-    /// Aviso + drenagem graciosa num graceful shutdown do processo (deploy,
-    /// escalonamento). Primeiro avisa todo mundo (`server_draining`, o
-    /// cliente reconecta na hora, sem esperar backoff), dá `drainDelay` para
-    /// o aviso realmente chegar antes de fechar os sockets com um código
-    /// diferente de "sala removida" (4004) — o cliente trata isso como queda
-    /// transitória e tenta reconectar normalmente contra a próxima réplica.
     public async Task PrepareForShutdownAsync(TimeSpan drainDelay, CancellationToken cancellationToken)
     {
         _draining = true;
@@ -250,29 +233,16 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
         }));
     }
 
-    /// Código de fechamento fora da faixa padrão do RFC 6455 (privado,
-    /// 4000-4999 como o 4004 já usado para "sala removida"). O cliente
-    /// distingue os dois: 4004 é definitivo, este é transitório.
     public const int ServerDrainingCloseCode = 4009;
-
-    private Ticket? ConsumeTicket(string token, Guid channelId)
-    {
-        if (!_tickets.TryRemove(token, out var ticket) || ticket.ChannelId != channelId || ticket.ExpiresAt <= DateTimeOffset.UtcNow)
-            return null;
-        return ticket;
-    }
 
     public async Task AcceptAsync(Guid channelId, string token, HttpContext context)
     {
-        var ticket = ConsumeTicket(token, channelId);
-        if (ticket is null)
+        var ticket = await _backplane.TryConsumeTicketAsync(token, context.RequestAborted);
+        if (ticket is null || ticket.RoomId != channelId || ticket.ExpiresAt <= DateTimeOffset.UtcNow)
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             return;
         }
-        // Réplica saindo (deploy em andamento): recusa sessão nova em vez de
-        // aceitar e derrubar de novo em segundos. O cliente trata como falha
-        // transitória de sinalização e tenta de novo com backoff.
         if (_draining)
         {
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
@@ -280,116 +250,174 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
         }
 
         using var socket = await context.WebSockets.AcceptWebSocketAsync();
-        await RunAsync(channelId, ticket, token, socket, context.RequestAborted);
+        await RunAsync(channelId, ticket, socket, context.RequestAborted);
     }
 
-    /// Seam só para teste: dirige um ciclo completo de RunAsync sem precisar de
-    /// HttpContext/TestServer, mantendo `Ticket` privado (o teste nunca precisa
-    /// nomear esse tipo). Usado para colocar uma vaga em `_lingering` do jeito
-    /// real — através de uma queda abrupta de verdade, não manipulando estado
-    /// privado por reflection.
-    internal Task<Guid> Test_RunSessionAsync(Guid channelId, Guid userId, string displayName, WebSocket socket, CancellationToken cancellationToken)
+    /// Seam só para teste: dirige um ciclo completo de RunAsync sem precisar
+    /// de HttpContext/TestServer. Passa pelo backplane de verdade (registro
+    /// de sessão etc.), exatamente como AcceptAsync faria.
+    internal async Task<Guid> Test_RunSessionAsync(Guid channelId, Guid userId, string displayName, WebSocket socket, CancellationToken cancellationToken)
     {
-        var ticket = new Ticket(channelId, Guid.NewGuid(), userId, displayName, null, "#68806e", DateTimeOffset.UtcNow.AddSeconds(45));
-        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
-        return RunAsync(channelId, ticket, token, socket, cancellationToken).ContinueWith(_ => ticket.SessionId, TaskScheduler.Default);
+        var sessionId = Guid.NewGuid();
+        var ticket = new VoiceTicketRecord(channelId, sessionId, false, userId, displayName, null, "#68806e", DateTimeOffset.UtcNow.AddSeconds(TicketTtlSeconds));
+        await RunAsync(channelId, ticket, socket, cancellationToken);
+        return sessionId;
     }
 
-    /// Seam de teste irmã da acima: dirige RunAsync com um sessionId/token
-    /// explícitos, para simular a retomada de uma reserva já feita via
-    /// TryClaimLingeringSeat (a única forma de o teste controlar o mesmo par
-    /// sessionId+token que uma retomada real usaria).
-    internal Task Test_ResumeSessionAsync(Guid channelId, Guid sessionId, Guid userId, string displayName, string token, WebSocket socket, CancellationToken cancellationToken)
+    /// Seam de teste irmã da acima: simula a retomada de uma vaga já
+    /// reivindicada via `CreateTicketAsync`/`TryClaimLingeringSessionAsync`
+    /// — usa um ticket com `IsResume=true` para o mesmo `sessionId`.
+    internal Task Test_ResumeSessionAsync(Guid channelId, Guid sessionId, Guid userId, string displayName, WebSocket socket, CancellationToken cancellationToken)
     {
-        var ticket = new Ticket(channelId, sessionId, userId, displayName, null, "#68806e", DateTimeOffset.UtcNow.AddSeconds(45));
-        return RunAsync(channelId, ticket, token, socket, cancellationToken);
+        var ticket = new VoiceTicketRecord(channelId, sessionId, true, userId, displayName, null, "#68806e", DateTimeOffset.UtcNow.AddSeconds(TicketTtlSeconds));
+        return RunAsync(channelId, ticket, socket, cancellationToken);
     }
 
-    internal async Task RunAsync(Guid channelId, Ticket ticket, string token, WebSocket socket, CancellationToken cancellationToken)
+    private static object BuildPeerInfo(string type, Client peer, Guid channelId)
+    {
+        var presence = peer.Snapshot(channelId);
+        return new
+        {
+            type,
+            sessionId = peer.SessionId,
+            userId = peer.UserId,
+            displayName = peer.DisplayName,
+            level = presence.Level,
+            muted = presence.Muted,
+            outputMuted = presence.OutputMuted,
+            avatarUrl = presence.AvatarUrl,
+            accentColor = presence.AccentColor,
+            joinedAt = presence.JoinedAt,
+            lastSeen = presence.LastSeen,
+        };
+    }
+
+    private static object BuildPeerInfoFromRecord(string type, VoiceSessionRecord record)
+    {
+        return new
+        {
+            type,
+            sessionId = record.SessionId,
+            userId = record.UserId,
+            displayName = record.DisplayName,
+            level = 0,
+            muted = record.Muted,
+            outputMuted = record.OutputMuted,
+            avatarUrl = record.AvatarUrl,
+            accentColor = record.AccentColor,
+            joinedAt = record.JoinedAt,
+            lastSeen = record.LastSeen,
+        };
+    }
+
+    internal async Task RunAsync(Guid channelId, VoiceTicketRecord ticket, WebSocket socket, CancellationToken cancellationToken)
     {
         var room = _rooms.GetOrAdd(channelId, _ => new ConcurrentDictionary<Guid, Client>());
-        // A reserva já foi decidida de forma atômica em CreateTicket
-        // (TryClaimLingeringSeat) — aqui só se resgata o que ESTE token
-        // específico reservou, chave que nenhum outro ticket concorrente
-        // pode ter recebido. Não há mais nenhuma corrida possível aqui.
-        var resumedSeat = _reservedTickets.TryRemove(token, out var seat) ? seat : null;
         Client current;
-        if (resumedSeat is not null)
+        var isResume = ticket.IsResume;
+
+        if (isResume && room.TryGetValue(ticket.SessionId, out var existingLocal))
         {
-            // Retomada: o mesmo objeto Client continua vivo (presença, nível de
-            // fala e JoinedAt originais preservados), só o socket físico troca.
-            // Ninguém que já tinha essa sessionId no roster precisa saber de nada.
-            resumedSeat.Cts.Cancel();
-            resumedSeat.Cts.Dispose();
-            current = resumedSeat.Client;
-            current.Rebind(socket);
-            logger.LogInformation("Sinalização: {UserId} retomou a sessão {SessionId} na sala {ChannelId} sem reconstruir a malha", ticket.UserId, ticket.SessionId, channelId);
+            // Retomada rápida NA MESMA instância — o RTCPeerConnection dos
+            // demais participantes com essa sessionId nunca precisa saber de nada.
+            var claimed = await _backplane.GetSessionAsync(channelId, ticket.SessionId, cancellationToken);
+            var activated = claimed is not null
+                ? await _backplane.TryTransferSessionAsync(channelId, ticket.SessionId, claimed.InstanceId, claimed.Generation, _instanceId, SessionLeaseTtl, cancellationToken)
+                : null;
+            if (activated is not null)
+            {
+                existingLocal.LingerCts?.Cancel();
+                existingLocal.Rebind(socket);
+                existingLocal.SetGeneration(activated.Generation);
+                current = existingLocal;
+                logger.LogInformation("Sinalização: {UserId} retomou a sessão {SessionId} na sala {ChannelId} sem reconstruir a malha (mesma instância)", ticket.UserId, ticket.SessionId, channelId);
+            }
+            else
+            {
+                logger.LogInformation("Sinalização: a reserva da sessão {SessionId} expirou antes da retomada local", ticket.SessionId);
+                if (socket.State == WebSocketState.Open) await socket.CloseOutputAsync((WebSocketCloseStatus)4010, "Retomada expirada", CancellationToken.None);
+                return;
+            }
+        }
+        else if (isResume)
+        {
+            // Retomada CROSS-INSTANCE: a vaga estava fisicamente em outra
+            // réplica. Cria o Client aqui e transfere a posse atomicamente
+            // (CAS por instanceId+generation — nunca um TryRemove cego); a
+            // instância antiga é avisada (`session_transfer_away`) para
+            // abandonar o timer de linger sem anunciar `peer_left`.
+            current = new Client(ticket.SessionId, ticket.UserId, ticket.DisplayName, ticket.AvatarUrl, ticket.AccentColor, socket);
+            var previousOwner = await _backplane.GetSessionAsync(channelId, ticket.SessionId, cancellationToken);
+            var transferred = previousOwner is not null
+                ? await _backplane.TryTransferSessionAsync(channelId, ticket.SessionId, previousOwner.InstanceId, previousOwner.Generation, _instanceId, SessionLeaseTtl, cancellationToken)
+                : null;
+            if (transferred is not null && previousOwner is not null)
+            {
+                current.SetGeneration(transferred.Generation);
+                room[current.SessionId] = current;
+                var payload = JsonSerializer.SerializeToElement(new { oldInstanceId = previousOwner.InstanceId });
+                await _backplane.PublishEventAsync(BuildEnvelope("session_transfer_away", channelId, null, ticket.SessionId, payload), cancellationToken);
+                logger.LogInformation("Sinalização: {UserId} retomou a sessão {SessionId} na sala {ChannelId} vindo de outra instância", ticket.UserId, ticket.SessionId, channelId);
+            }
+            else
+            {
+                logger.LogInformation("Sinalização: a reserva da sessão {SessionId} expirou antes da transferência", ticket.SessionId);
+                if (socket.State == WebSocketState.Open) await socket.CloseOutputAsync((WebSocketCloseStatus)4010, "Retomada expirada", CancellationToken.None);
+                return;
+            }
         }
         else
         {
             current = new Client(ticket.SessionId, ticket.UserId, ticket.DisplayName, ticket.AvatarUrl, ticket.AccentColor, socket);
+            room[current.SessionId] = current;
+            await RegisterFreshSessionAsync(channelId, current, cancellationToken);
             logger.LogInformation("Sinalização: {UserId} entrou na sala {ChannelId} (sessão {SessionId})", ticket.UserId, channelId, ticket.SessionId);
         }
-        var peers = room.Values.Where(client => client.SessionId != current.SessionId && client.Socket.State == WebSocketState.Open).ToArray();
-        room[current.SessionId] = current;
-        if (resumedSeat is null) BumpGeneration(channelId);
 
-        // O roster atual sempre vai só para quem (re)conectou agora — em uma
-        // retomada, os demais nunca perderam essa sessionId do roster deles,
-        // então não há nada para "reenviar" para o grupo.
+        // Roster GLOBAL (todas as instâncias) menos eu mesmo — é isto que
+        // permite dois usuários em réplicas diferentes se descobrirem.
+        var allSessions = await _backplane.GetRoomSessionsAsync(channelId, cancellationToken);
+        var peers = allSessions.Where(session => session.SessionId != current.SessionId && session.State == "active").ToArray();
+        var syncSnapshotRecord = await _backplane.GetSyncSnapshotAsync(channelId, cancellationToken);
+        JsonElement? syncState = null;
+        if (syncSnapshotRecord is { PayloadJson: { } payloadJson } && DateTimeOffset.UtcNow - syncSnapshotRecord.UpdatedAt < MaxSyncSnapshotAge)
+        {
+            try { syncState = JsonDocument.Parse(payloadJson).RootElement.Clone(); }
+            catch (JsonException) { syncState = null; }
+        }
+
         await SendAsync(current, new
         {
             type = "signal_ready",
             sessionId = current.SessionId,
-            peers = peers.Select(peer =>
+            peers = peers.Select(peer => new
             {
-                var presence = peer.Snapshot(channelId);
-                return new
-                {
-                    sessionId = peer.SessionId,
-                    userId = peer.UserId,
-                    displayName = peer.DisplayName,
-                    level = presence.Level,
-                    muted = presence.Muted,
-                    outputMuted = presence.OutputMuted,
-                    avatarUrl = presence.AvatarUrl,
-                    accentColor = presence.AccentColor,
-                    joinedAt = presence.JoinedAt,
-                    lastSeen = presence.LastSeen
-                };
+                sessionId = peer.SessionId,
+                userId = peer.UserId,
+                displayName = peer.DisplayName,
+                level = 0,
+                muted = peer.Muted,
+                outputMuted = peer.OutputMuted,
+                avatarUrl = peer.AvatarUrl,
+                accentColor = peer.AccentColor,
+                joinedAt = peer.JoinedAt,
+                lastSeen = peer.LastSeen,
             }),
-            // Snapshot autoritativo da sessão sincronizada, se houver uma
-            // ativa — quem acabou de (re)conectar não precisa esperar a malha
-            // WebRTC/datachannel se formar para saber que já existe um filme
-            // rolando e onde ele está.
-            syncState = _syncSnapshots.TryGetValue(channelId, out var syncSnapshot) ? syncSnapshot.Payload : null,
+            syncState,
         }, cancellationToken);
 
-        // Numa retomada, só reanuncia a chegada se o roster da sala mudou
-        // enquanto a vaga estava adormecida (alguém entrou nesse meio-tempo e
-        // nunca soube desta sessionId) — evita reofertar/renegociar à toa com
-        // quem já tinha um RTCPeerConnection perfeitamente vivo com ela.
-        var shouldAnnounceJoin = resumedSeat is null || CurrentGeneration(channelId) != resumedSeat.GenerationAtLinger;
-        if (shouldAnnounceJoin)
+        // Só entrada genuinamente NOVA anuncia peer_joined — numa retomada
+        // (mesma instância ou cross-instance), ninguém que já conhecia essa
+        // sessionId precisa de nada: ela nunca saiu do roster global. Quem
+        // ficou de fora enquanto a sessão lingava (nunca viu peer_joined,
+        // porque estava com o socket fechado) descobre o resto da sala
+        // sozinho pelo `signal_ready` que acabou de receber, e oferece
+        // (`offerToPeer`) a quem ainda não tem um par local — sem precisar
+        // de um peer_joined redundante.
+        if (!isResume)
         {
-            foreach (var peer in peers)
-            {
-                var presence = current.Snapshot(channelId);
-                await TrySendAsync(peer, new
-                {
-                    type = "peer_joined",
-                    sessionId = current.SessionId,
-                    userId = current.UserId,
-                    displayName = current.DisplayName,
-                    level = presence.Level,
-                    muted = presence.Muted,
-                    outputMuted = presence.OutputMuted,
-                    avatarUrl = presence.AvatarUrl,
-                    accentColor = presence.AccentColor,
-                    joinedAt = presence.JoinedAt,
-                    lastSeen = presence.LastSeen
-                }, cancellationToken);
-            }
+            var payload = JsonSerializer.SerializeToElement(BuildPeerInfo("peer_joined", current, channelId));
+            await _backplane.PublishEventAsync(BuildEnvelope("peer_joined", channelId, null, current.SessionId, payload), cancellationToken);
         }
 
         var buffer = new byte[16 * 1024];
@@ -398,35 +426,23 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
         {
             while (socket.State == WebSocketState.Open && !cancellationToken.IsCancellationRequested)
             {
-                using var payload = new MemoryStream();
+                using var payloadStream = new MemoryStream();
                 WebSocketReceiveResult result;
                 do
                 {
                     result = await socket.ReceiveAsync(buffer, cancellationToken);
                     if (result.MessageType == WebSocketMessageType.Close)
                     {
-                        // Fechamento normal (o próprio cliente saiu da sala de
-                        // propósito, ex.: botão de desligar, troca de canal) não
-                        // deixa a vaga adormecida — os demais participantes devem
-                        // ver a saída na hora, sem manter um RTCPeerConnection
-                        // morto por até 15s. Qualquer outro motivo (queda de rede,
-                        // aba suspensa, exceção abaixo) linga para dar chance de
-                        // retomada sem reconstruir a malha.
-                        // Só o 1000 (NormalClosure) explícito do próprio cliente
-                        // conta como saída intencional. Um 1001 ("going away",
-                        // enviado pelo navegador sozinho ao fechar/recarregar a
-                        // aba) some da mesma forma que uma queda de rede aos
-                        // olhos do servidor, então também linga — cobre o caso
-                        // comum de um F5 acidental que a pessoa desfaz na hora.
                         closedCleanly = result.CloseStatus == WebSocketCloseStatus.NormalClosure;
                         return;
                     }
                     if (result.MessageType != WebSocketMessageType.Text) break;
-                    await payload.WriteAsync(buffer.AsMemory(0, result.Count), cancellationToken);
+                    await payloadStream.WriteAsync(buffer.AsMemory(0, result.Count), cancellationToken);
                 } while (!result.EndOfMessage);
 
-                if (result.MessageType != WebSocketMessageType.Text || payload.Length > 256_000) continue;
-                await RouteSignalAsync(channelId, room, current, Encoding.UTF8.GetString(payload.ToArray()), cancellationToken);
+                if (result.MessageType != WebSocketMessageType.Text || payloadStream.Length > 256_000) continue;
+                await _backplane.RenewSessionAsync(channelId, current.SessionId, _instanceId, current.Generation, SessionLeaseTtl, cancellationToken);
+                await RouteSignalAsync(channelId, room, current, Encoding.UTF8.GetString(payloadStream.ToArray()), cancellationToken);
             }
         }
         catch (OperationCanceledException) { }
@@ -434,61 +450,96 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
         catch (JsonException error) { logger.LogInformation(error, "Sinalização WebRTC inválida de {UserId}", ticket.UserId); }
         finally
         {
-            if (closedCleanly)
+            if (current.TransferredAway)
+            {
+                // A posse já foi transferida para outra instância (ver
+                // "session_transfer_away" em HandleBackplaneEventAsync) — não
+                // linga, não remove, não anuncia peer_left: a sessão
+                // continua viva do ponto de vista de todo mundo na sala.
+            }
+            else if (closedCleanly)
             {
                 logger.LogInformation("Sinalização: {UserId} saiu da sala {ChannelId} (sessão {SessionId})", current.UserId, channelId, current.SessionId);
-                RemoveClient(channelId, room, current);
-                await BroadcastPeerLeftAsync(room, current);
+                await RemoveDefinitivelyAsync(channelId, room, current, cancellationToken);
             }
             else
             {
-                BeginLingerOrRemove(channelId, room, current);
+                await BeginLingerOrRemoveAsync(channelId, room, current);
             }
         }
     }
 
-    private void RemoveClient(Guid channelId, ConcurrentDictionary<Guid, Client> room, Client client)
+    private async Task RegisterFreshSessionAsync(Guid channelId, Client current, CancellationToken cancellationToken)
+    {
+        var record = new VoiceSessionRecord(
+            channelId, current.SessionId, current.UserId, _instanceId, current.DisplayName, current.AvatarUrl, current.AccentColor,
+            false, false, false, false, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "active", DateTimeOffset.UtcNow.Add(SessionLeaseTtl), 0);
+        await _backplane.RegisterSessionAsync(record, SessionLeaseTtl, cancellationToken);
+        current.SetGeneration(record.Generation);
+    }
+
+    /// Saída definitiva (fechamento normal, ou vaga adormecida que expirou
+    /// sem retomada) — remove do roster global de forma CONDICIONAL (só se
+    /// ainda formos os donos, generation batendo: uma rotina antiga nunca
+    /// remove uma sessão que já foi transferida/retomada por outra
+    /// instância) e anuncia `peer_left` exatamente uma vez.
+    private async Task RemoveDefinitivelyAsync(Guid channelId, ConcurrentDictionary<Guid, Client> room, Client client, CancellationToken cancellationToken, long? lingerGeneration = null)
+    {
+        var record = await _backplane.GetSessionAsync(channelId, client.SessionId, cancellationToken);
+        if (lingerGeneration is not null && record is { State: "active" }) return; // a retomada venceu a corrida com o timer antigo
+        var generationToRemove = record?.State == "claimed" && lingerGeneration is not null ? record.Generation : lingerGeneration ?? record?.Generation;
+        var removed = record is not null && generationToRemove is not null && record.InstanceId == _instanceId
+            && await _backplane.TryRemoveSessionAsync(channelId, client.SessionId, _instanceId, generationToRemove.Value, cancellationToken);
+        if (record is not null && !removed) return; // outra instância/geração já assumiu; esta limpeza ficou obsoleta
+        RemoveClientLocal(room, client);
+        var conductorCleared = await _backplane.ClearSyncSnapshotIfConductorAsync(channelId, client.SessionId, cancellationToken);
+        if (conductorCleared) await PublishSyncStopAsync(channelId, client.SessionId, cancellationToken);
+        if (removed || record is null) await PublishPeerLeftAsync(channelId, client, cancellationToken);
+    }
+
+    private void RemoveClientLocal(ConcurrentDictionary<Guid, Client> room, Client client)
     {
         room.TryRemove(client.SessionId, out _);
-        if (room.IsEmpty) _rooms.TryRemove(channelId, out _);
-        BumpGeneration(channelId);
         client.SendLock.Dispose();
     }
 
-    private static async Task BroadcastPeerLeftAsync(ConcurrentDictionary<Guid, Client> room, Client client)
+    private async Task PublishPeerLeftAsync(Guid channelId, Client client, CancellationToken cancellationToken)
     {
-        foreach (var peer in room.Values.Where(other => other.Socket.State == WebSocketState.Open))
-            await TrySendAsync(peer, new { type = "peer_left", sessionId = client.SessionId, userId = client.UserId }, CancellationToken.None);
+        var payload = JsonSerializer.SerializeToElement(new { type = "peer_left", sessionId = client.SessionId, userId = client.UserId });
+        await _backplane.PublishEventAsync(BuildEnvelope("peer_left", channelId, null, client.SessionId, payload), cancellationToken);
     }
 
-    /// Não remove a vaga na hora: dá LingerGraceSeconds para a mesma conta
-    /// reconectar (ver CreateTicket/resumeSessionId) sem que ninguém mais na
-    /// sala fique sabendo que algo caiu. Só depois da janela sem retomada é
-    /// que a saída vira definitiva (peer_left de verdade).
-    private void BeginLingerOrRemove(Guid channelId, ConcurrentDictionary<Guid, Client> room, Client client)
+    private async Task PublishSyncStopAsync(Guid channelId, Guid senderSessionId, CancellationToken cancellationToken)
+    {
+        var relay = JsonSerializer.SerializeToElement(new { type = "sync_state", senderSessionId, active = false, payload = (object?)null });
+        await _backplane.PublishEventAsync(BuildEnvelope("room_broadcast", channelId, null, senderSessionId, relay), cancellationToken);
+    }
+
+    /// Não remove a vaga na hora: dá `EffectiveLingerGrace` para a mesma
+    /// conta reconectar (na mesma instância ou em outra — ver
+    /// `CreateTicketAsync`/`TryClaimLingeringSessionAsync`) sem que ninguém
+    /// mais na sala fique sabendo que algo caiu.
+    private async Task BeginLingerOrRemoveAsync(Guid channelId, ConcurrentDictionary<Guid, Client> room, Client client)
     {
         var cts = new CancellationTokenSource();
-        var seat = new LingeringSeat(channelId, client.UserId, client, cts, CurrentGeneration(channelId));
-        if (!_lingering.TryAdd(client.SessionId, seat))
+        client.LingerCts = cts;
+        var grace = EffectiveLingerGrace;
+        logger.LogInformation("Sinalização: {UserId} caiu da sala {ChannelId} (sessão {SessionId}); aguardando reconexão por {Grace}s", client.UserId, channelId, client.SessionId, grace.TotalSeconds);
+        var lingering = await _backplane.MarkSessionLingeringAsync(channelId, client.SessionId, _instanceId, client.Generation, grace, CancellationToken.None);
+        if (lingering is null)
         {
-            // Já existe uma vaga adormecida para essa sessionId (não deveria
-            // acontecer em uso normal) — não arrisca vazar o CancellationTokenSource novo.
             cts.Dispose();
+            client.LingerCts = null;
+            room.TryRemove(new KeyValuePair<Guid, Client>(client.SessionId, client));
+            client.SendLock.Dispose();
             return;
         }
-        logger.LogInformation("Sinalização: {UserId} caiu da sala {ChannelId} (sessão {SessionId}); aguardando reconexão por {Grace}s", client.UserId, channelId, client.SessionId, LingerGraceSeconds);
-        _ = Task.Delay(TimeSpan.FromSeconds(LingerGraceSeconds), cts.Token).ContinueWith(task =>
+        _ = Task.Delay(grace, cts.Token).ContinueWith(async task =>
         {
             cts.Dispose();
-            if (task.IsCanceled) return Task.CompletedTask; // retomado dentro da janela
-            if (!_lingering.TryRemove(client.SessionId, out _)) return Task.CompletedTask;
-            // Só remove/anuncia se ninguém tomou essa mesma sessionId de volta por
-            // outro caminho enquanto o timer corria (ver comentário em RunAsync
-            // sobre a corrida entre CreateTicket e a expiração do linger).
-            if (!room.TryGetValue(client.SessionId, out var stillThere) || !ReferenceEquals(stillThere, client)) return Task.CompletedTask;
-            logger.LogInformation("Sinalização: {UserId} não reconectou a tempo; removendo da sala {ChannelId}", client.UserId, channelId);
-            RemoveClient(channelId, room, client);
-            return BroadcastPeerLeftAsync(room, client);
+            if (task.IsCanceled) return; // retomado (mesma instância) ou transferido (outra instância) dentro da janela
+            if (client.TransferredAway) return;
+            await RemoveDefinitivelyAsync(channelId, room, client, CancellationToken.None, lingering.Generation);
         }, TaskScheduler.Default);
     }
 
@@ -505,6 +556,10 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
             var screenSharing = root.TryGetProperty("screenSharing", out var screenSharingElement) && screenSharingElement.ValueKind is JsonValueKind.True or JsonValueKind.False && screenSharingElement.GetBoolean();
             var syncSession = root.TryGetProperty("syncSession", out var syncSessionElement) && syncSessionElement.ValueKind is JsonValueKind.True or JsonValueKind.False && syncSessionElement.GetBoolean();
             sender.UpdatePresence(level, muted, outputMuted, screenSharing, syncSession);
+            // Presença "quente" replicada no roster global — não fica mais
+            // isolada por processo: qualquer instância que consultar o
+            // roster (ex.: outro participante entrando agora) vê o estado atual.
+            await _backplane.UpdateSessionPresenceAsync(channelId, sender.SessionId, _instanceId, sender.Generation, muted, outputMuted, screenSharing, syncSession, SessionLeaseTtl, cancellationToken);
             var presence = sender.Snapshot(channelId);
             var update = new
             {
@@ -520,28 +575,19 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
                 avatarUrl = presence.AvatarUrl,
                 accentColor = presence.AccentColor,
                 joinedAt = presence.JoinedAt,
-                lastSeen = presence.LastSeen
+                lastSeen = presence.LastSeen,
             };
-            await Task.WhenAll(room.Values
-                .Where(client => client.SessionId != sender.SessionId && client.Socket.State == WebSocketState.Open)
-                .Select(client => TrySendAsync(client, update, cancellationToken)));
+            await BroadcastToRoomAsync(channelId, sender.SessionId, update, cancellationToken);
             return;
         }
+        if (type == "heartbeat") return;
         if (type == "media_stop")
         {
             var kind = root.TryGetProperty("kind", out var kindElement) ? kindElement.GetString() : null;
             var streamId = root.TryGetProperty("streamId", out var streamElement) ? streamElement.GetString() : null;
             if (kind is not ("screen" or "camera") || string.IsNullOrWhiteSpace(streamId) || streamId.Length > 180) return;
-            var update = new
-            {
-                type = "media_stop",
-                senderSessionId = sender.SessionId,
-                kind,
-                streamId
-            };
-            await Task.WhenAll(room.Values
-                .Where(client => client.SessionId != sender.SessionId && client.Socket.State == WebSocketState.Open)
-                .Select(client => TrySendAsync(client, update, cancellationToken)));
+            var update = new { type = "media_stop", senderSessionId = sender.SessionId, kind, streamId };
+            await BroadcastToRoomAsync(channelId, sender.SessionId, update, cancellationToken);
             return;
         }
         if (type == "sfu_media_state")
@@ -584,56 +630,139 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
                 active,
                 streamId,
                 sfuSessionId,
-                sfuTracks = tracks
+                sfuTracks = tracks,
             };
-            await Task.WhenAll(room.Values
-                .Where(client => client.SessionId != sender.SessionId && client.Socket.State == WebSocketState.Open)
-                .Select(client => TrySendAsync(client, update, cancellationToken)));
+            await BroadcastToRoomAsync(channelId, sender.SessionId, update, cancellationToken);
             return;
         }
         if (type == "sync_state")
         {
-            // Plano de controle confiável pelo WebSocket (não só pelo
-            // datachannel P2P): quem acabou de entrar/retomar recebe o
-            // snapshot atual da sessão sincronizada em `signal_ready` sem
-            // precisar esperar a malha WebRTC terminar de se formar. O
-            // datachannel continua sendo o caminho rápido para a posição a
-            // cada heartbeat; aqui só viaja o essencial para alguém entrar no
-            // meio (início/fim, mídia atual, posição no instante do envio).
-            // `version` deduplica/ordena: uma mensagem atrasada nunca
-            // sobrescreve um estado mais novo já aplicado.
             var active = root.TryGetProperty("active", out var activeElement) &&
                 activeElement.ValueKind is JsonValueKind.True or JsonValueKind.False && activeElement.GetBoolean();
-            var version = root.TryGetProperty("version", out var versionElement) && versionElement.TryGetInt64(out var v) ? v : 0;
+            var epoch = root.TryGetProperty("epoch", out var epochElement) ? epochElement.GetString() : null;
+            var revision = root.TryGetProperty("revision", out var revisionElement) && revisionElement.TryGetInt64(out var rev) ? rev : 0;
+            if (string.IsNullOrWhiteSpace(epoch) || epoch.Length > 100) return;
+
             var mediaUrl = active && root.TryGetProperty("mediaUrl", out var mediaUrlElement) ? mediaUrlElement.GetString() : null;
             var id = active && root.TryGetProperty("id", out var idElement) ? idElement.GetString() : null;
             if (active && (string.IsNullOrWhiteSpace(id) || id.Length > 100 || string.IsNullOrWhiteSpace(mediaUrl) || mediaUrl.Length > 2000)) return;
 
-            var snapshot = new SyncSnapshot(version, active ? root.Clone() : null);
-            _syncSnapshots.AddOrUpdate(channelId, snapshot, (_, existing) => version >= existing.Version ? snapshot : existing);
+            // Fonte ÚNICA de verdade: o backplane (mesmo em memória de
+            // instância única) decide atomicamente se esta escrita é aceita
+            // — nunca um cache local que possa divergir do que outra
+            // instância já aceitou. Ver IVoiceRealtimeBackplane.TryApplySyncStateAsync
+            // e VoiceBackplaneStore.ApplySyncState/o script Lua do Redis
+            // para a regra completa (epoch/revision/condutor + histórico de
+            // epochs aposentados por sequência monotônica).
+            var write = new SyncStateWrite(sender.SessionId, epoch, revision, active, active ? root.Clone().GetRawText() : null);
+            var outcome = await _backplane.TryApplySyncStateAsync(channelId, write, MaxSyncSnapshotAge, cancellationToken);
+            if (!outcome.Accepted) return;
 
             var relay = new { type = "sync_state", senderSessionId = sender.SessionId, active, payload = active ? root.Clone() : (JsonElement?)null };
-            await Task.WhenAll(room.Values
-                .Where(client => client.SessionId != sender.SessionId && client.Socket.State == WebSocketState.Open)
-                .Select(client => TrySendAsync(client, relay, cancellationToken)));
+            await BroadcastToRoomAsync(channelId, sender.SessionId, relay, cancellationToken);
             return;
         }
-        if (type is not ("offer" or "answer" or "ice_candidate")) return;
-        if (!root.TryGetProperty("targetSessionId", out var targetElement) || !targetElement.TryGetGuid(out var targetSessionId)) return;
-        if (!room.TryGetValue(targetSessionId, out var target) || target.Socket.State != WebSocketState.Open) return;
+        if (type is "offer" or "answer" or "ice_candidate")
+        {
+            if (!root.TryGetProperty("targetSessionId", out var targetElement) || !targetElement.TryGetGuid(out var targetSessionId)) return;
 
-        object forwarded;
-        if (type == "ice_candidate")
-        {
-            if (!root.TryGetProperty("candidate", out var candidate)) return;
-            forwarded = new { type, senderSessionId = sender.SessionId, candidate = candidate.Clone() };
+            object forwarded;
+            if (type == "ice_candidate")
+            {
+                if (!root.TryGetProperty("candidate", out var candidate)) return;
+                forwarded = new { type, senderSessionId = sender.SessionId, candidate = candidate.Clone() };
+            }
+            else
+            {
+                if (!root.TryGetProperty("description", out var description)) return;
+                forwarded = new { type, senderSessionId = sender.SessionId, description = description.Clone() };
+            }
+
+            // Sempre pelo backplane, nunca "tenta local primeiro" — evita
+            // entrega duplicada (a própria instância também é assinante do
+            // seu backplane) e funciona igual em instância única (o
+            // backplane em memória entrega na hora, sem round-trip de rede)
+            // ou multi-instância (Redis Pub/Sub leva a mensagem para a
+            // réplica que tiver a sessão-alvo conectada).
+            var payload = JsonSerializer.SerializeToElement(forwarded);
+            await _backplane.PublishEventAsync(BuildEnvelope("signal", channelId, targetSessionId, sender.SessionId, payload), cancellationToken);
         }
-        else
+    }
+
+    /// Publica um evento de sala inteira (presence_state/media_stop/
+    /// sfu_media_state/sync_state relay) pelo backplane — a entrega local de
+    /// verdade acontece só em `HandleBackplaneEventAsync` (inclusive para
+    /// esta MESMA instância), nunca duas vezes.
+    private Task BroadcastToRoomAsync(Guid channelId, Guid senderSessionId, object message, CancellationToken cancellationToken)
+    {
+        var payload = JsonSerializer.SerializeToElement(message);
+        return _backplane.PublishEventAsync(BuildEnvelope("room_broadcast", channelId, null, senderSessionId, payload), cancellationToken);
+    }
+
+    /// Único ponto de entrega de eventos do backplane — cobre tanto os
+    /// publicados por OUTRAS instâncias quanto os publicados por ESTA mesma
+    /// (nunca há um caminho "direto" paralelo, ver comentário em
+    /// RouteSignalAsync/BroadcastToRoomAsync). Nunca deixa uma exceção do
+    /// processamento virar uma task rejeitada sem observação — a
+    /// implementação do backplane (`InMemoryVoiceRealtimeBackplane`/
+    /// `RedisVoiceRealtimeBackplane`) já envolve a chamada com try/catch,
+    /// mas repetimos aqui porque esta é a fronteira que mexe em sockets.
+    private async Task HandleBackplaneEventAsync(BackplaneEnvelope envelope)
+    {
+        try
         {
-            if (!root.TryGetProperty("description", out var description)) return;
-            forwarded = new { type, senderSessionId = sender.SessionId, description = description.Clone() };
+            if (!_rooms.TryGetValue(envelope.RoomId, out var room)) return;
+            switch (envelope.EventType)
+            {
+                case "signal":
+                    if (envelope.TargetSessionId is { } targetId && room.TryGetValue(targetId, out var target) && target.Socket.State == WebSocketState.Open)
+                        await SendRawAsync(target, envelope.Payload!.Value.GetRawText(), CancellationToken.None);
+                    return;
+                case "peer_joined":
+                case "room_broadcast":
+                    await Task.WhenAll(room.Values
+                        .Where(client => client.SessionId != envelope.SessionId && client.Socket.State == WebSocketState.Open)
+                        .Select(client => TrySendRawAsync(client, envelope.Payload!.Value.GetRawText())));
+                    return;
+                case "peer_left":
+                    room.TryRemove(envelope.SessionId, out _); // se essa sessão estava conectada AQUI também (não deveria, mas por segurança) — nunca deixa um par fantasma local
+                    await Task.WhenAll(room.Values
+                        .Where(client => client.SessionId != envelope.SessionId && client.Socket.State == WebSocketState.Open)
+                        .Select(client => TrySendRawAsync(client, envelope.Payload!.Value.GetRawText())));
+                    return;
+                case "session_transfer_away":
+                    if (envelope.Payload is { } payload && payload.TryGetProperty("oldInstanceId", out var oldInstanceElement) && oldInstanceElement.GetString() == _instanceId
+                        && room.TryGetValue(envelope.SessionId, out var oldClient))
+                    {
+                        oldClient.MarkTransferredAway();
+                        oldClient.LingerCts?.Cancel();
+                        RemoveClientLocal(room, oldClient);
+                    }
+                    return;
+                case "room_closed":
+                    foreach (var client in room.Values.ToArray())
+                    {
+                        client.LingerCts?.Cancel();
+                        if (client.Socket.State == WebSocketState.Open)
+                        {
+                            try { await client.Socket.CloseOutputAsync((WebSocketCloseStatus)4004, "Sala removida", CancellationToken.None); }
+                            catch (WebSocketException) { }
+                        }
+                        var record = await _backplane.GetSessionAsync(envelope.RoomId, client.SessionId, CancellationToken.None);
+                        if (record is not null && record.InstanceId == _instanceId)
+                            await _backplane.TryRemoveSessionAsync(envelope.RoomId, client.SessionId, _instanceId, record.Generation, CancellationToken.None);
+                        room.TryRemove(new KeyValuePair<Guid, Client>(client.SessionId, client));
+                        client.Socket.Abort();
+                    }
+                    _rooms.TryRemove(envelope.RoomId, out _);
+                    await _backplane.ClearRoomSyncSnapshotAsync(envelope.RoomId, CancellationToken.None);
+                    return;
+            }
         }
-        await SendAsync(target, forwarded, cancellationToken);
+        catch (Exception error)
+        {
+            logger.LogWarning(error, "Sinalização: falha ao processar evento {EventType} do backplane", envelope.EventType);
+        }
     }
 
     private static Task SendAsync(Client client, object message, CancellationToken cancellationToken) =>
@@ -642,6 +771,14 @@ public sealed class VoiceSignalingRegistry(ILogger<VoiceSignalingRegistry> logge
     private static async Task TrySendAsync(Client client, object message, CancellationToken cancellationToken)
     {
         try { await SendAsync(client, message, cancellationToken); }
+        catch (OperationCanceledException) { }
+        catch (WebSocketException) { }
+        catch (ObjectDisposedException) { }
+    }
+
+    private static async Task TrySendRawAsync(Client client, string message)
+    {
+        try { await SendRawAsync(client, message, CancellationToken.None); }
         catch (OperationCanceledException) { }
         catch (WebSocketException) { }
         catch (ObjectDisposedException) { }

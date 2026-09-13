@@ -1,0 +1,898 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using StackExchange.Redis;
+
+namespace Circulo.Api;
+
+// Fase 2 (multi-instância): abstração de tudo que a sinalização de voz
+// precisa compartilhar entre processos diferentes quando a API roda com mais
+// de uma réplica atrás de um load balancer (Railway, por exemplo).
+//
+// NUNCA trafega mídia (áudio/vídeo/tela) — isso continua exclusivamente
+// WebRTC P2P/TURN ou Cloudflare Realtime SFU. O que passa por aqui é: (1)
+// relay do mesmo envelope de sinalização que já trafegava dentro de uma
+// única instância (offer/answer/ice_candidate), (2) o roster global de quem
+// está na sala e presença "quente", (3) tickets/retomada de sessão, (4) o
+// snapshot autoritativo da sessão sincronizada.
+//
+// `InMemoryVoiceRealtimeBackplane` é o padrão em desenvolvimento/instância
+// única (nenhuma variável de ambiente nova é obrigatória para rodar local) —
+// e também o backplane usado pelos testes de integração cross-instância
+// (duas `VoiceSignalingRegistry` diferentes compartilhando o mesmo
+// `VoiceBackplaneStore`, sem precisar de um Redis de verdade).
+// `RedisVoiceRealtimeBackplane` é usado em produção multi-instância quando
+// `REDIS_URL` está configurada — ver Program.cs.
+
+/// Versão do contrato de envelope trafegado pelo backplane — muda só se o
+/// formato do envelope em si mudar de um jeito incompatível; instâncias
+/// rodando versões diferentes descartam envelopes com versão desconhecida
+/// (`HandleBackplaneEventAsync`) em vez de tentar interpretar campos que não existem.
+public static class BackplaneContract
+{
+    public const int Version = 1;
+}
+
+/// Envelope tipado e versionado de TODO evento publicado no backplane
+/// (sinalização offer/answer/ice_candidate, peer_joined, peer_left,
+/// presence_state, transferência de sessão). `EventId` é único por
+/// publicação (dedup — ver `EventDeduplicator`); `Generation` é o valor de
+/// `VoiceSessionRecord.Generation`/geração da sala no momento da publicação,
+/// usado por quem recebe para descartar eventos de uma geração já superada
+/// quando fizer sentido (ex.: transferência de sessão).
+public sealed record BackplaneEnvelope(
+    int ContractVersion,
+    string EventId,
+    string EventType,
+    string OriginInstanceId,
+    Guid RoomId,
+    Guid? TargetSessionId,
+    Guid SessionId,
+    long Generation,
+    DateTimeOffset CreatedAt,
+    JsonElement? Payload)
+{
+    public const int MaxPayloadJsonLength = 64_000; // SDP cabe folgado; um payload muito maior que isso é sinal de mensagem incompatível/hostil
+}
+
+/// Estado de uma sessão de voz no roster GLOBAL (todas as réplicas) — ver
+/// `IVoiceRealtimeBackplane.RegisterSessionAsync`. `State` é `"active"`
+/// (WebSocket aberto) ou `"lingering"` (caiu, dentro da janela de retomada).
+/// `Generation` muda a cada transferência de instância bem-sucedida — usada
+/// para remoção condicional (nunca um `TryRemove` cego por sessionId).
+public sealed record VoiceSessionRecord(
+    Guid RoomId,
+    Guid SessionId,
+    Guid UserId,
+    string InstanceId,
+    string DisplayName,
+    string? AvatarUrl,
+    string AccentColor,
+    bool Muted,
+    bool OutputMuted,
+    bool ScreenSharing,
+    bool SyncSession,
+    DateTimeOffset JoinedAt,
+    DateTimeOffset LastSeen,
+    string State,
+    DateTimeOffset ExpiresAt,
+    long Generation);
+
+/// Ticket opaco armazenado no backplane — permite que uma réplica diferente
+/// da que emitiu o ticket o consuma (`TryConsumeTicketAsync` é atômico e de
+/// uso único, tipo `GETDEL`). Nunca logado (o token em si já é a chave, não
+/// um campo do valor).
+public sealed record VoiceTicketRecord(Guid RoomId, Guid SessionId, bool IsResume, Guid UserId, string DisplayName, string? AvatarUrl, string AccentColor, DateTimeOffset ExpiresAt);
+
+public sealed record SyncSnapshotRecord(Guid ConductorSessionId, string Epoch, long Revision, DateTimeOffset UpdatedAt, string? PayloadJson);
+
+/// Uma escrita de `sync_state` pedindo para ser aplicada — ver
+/// `IVoiceRealtimeBackplane.TryApplySyncStateAsync`, a única porta de
+/// entrada para mudar o snapshot autoritativo (fonte única de verdade,
+/// nunca "cache local prevalece sobre o backplane").
+public sealed record SyncStateWrite(Guid SenderSessionId, string Epoch, long Revision, bool Active, string? PayloadJson);
+public sealed record SyncStateApplyOutcome(bool Accepted, SyncSnapshotRecord? Snapshot);
+
+public interface IVoiceRealtimeBackplane
+{
+    bool IsHealthy { get; }
+    bool IsRequired { get; }
+
+    // ---- Envelope / pub-sub genérico ----
+    Task PublishEventAsync(BackplaneEnvelope envelope, CancellationToken cancellationToken);
+    /// `onEvent` NUNCA deve lançar sem tratamento — o backplane observa
+    /// qualquer exceção do callback (loga e segue), nunca deixa virar uma
+    /// task rejeitada sem observação nem derruba a assinatura inteira.
+    IDisposable SubscribeEvents(Func<BackplaneEnvelope, Task> onEvent);
+
+    // ---- Roster global / presença ----
+    Task RegisterSessionAsync(VoiceSessionRecord record, TimeSpan ttl, CancellationToken cancellationToken);
+    Task<bool> RenewSessionAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, TimeSpan ttl, CancellationToken cancellationToken);
+    Task<bool> UpdateSessionPresenceAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, bool muted, bool outputMuted, bool screenSharing, bool syncSession, TimeSpan ttl, CancellationToken cancellationToken);
+    Task<VoiceSessionRecord?> MarkSessionLingeringAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, TimeSpan ttl, CancellationToken cancellationToken);
+    /// Remoção CONDICIONAL — só remove se `expectedInstanceId`/`expectedGeneration`
+    /// ainda baterem (nunca um `TryRemove` cego: uma rotina antiga de limpeza
+    /// não pode apagar uma sessão que já foi transferida/retomada por outra
+    /// instância enquanto o timer dela corria).
+    Task<bool> TryRemoveSessionAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, CancellationToken cancellationToken);
+    Task<VoiceSessionRecord?> GetSessionAsync(Guid roomId, Guid sessionId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<VoiceSessionRecord>> GetRoomSessionsAsync(Guid roomId, CancellationToken cancellationToken);
+    /// Transferência atômica de posse entre instâncias (retomada em outra
+    /// réplica) — só sucede se `expectedInstanceId`/`expectedGeneration`
+    /// baterem; incrementa `Generation` e troca `InstanceId`/`State` para "active".
+    Task<VoiceSessionRecord?> TryTransferSessionAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, string newInstanceId, TimeSpan ttl, CancellationToken cancellationToken);
+
+    // ---- Tickets distribuídos ----
+    Task StoreTicketAsync(string token, VoiceTicketRecord ticket, TimeSpan ttl, CancellationToken cancellationToken);
+    /// Atômico e de uso único (tipo `GETDEL`) — a mesma chamada nunca pode
+    /// devolver o mesmo ticket duas vezes, mesmo com duas réplicas chamando ao mesmo tempo.
+    Task<VoiceTicketRecord?> TryConsumeTicketAsync(string token, CancellationToken cancellationToken);
+    /// Reivindicação atômica de uma vaga adormecida (`state == "lingering"`,
+    /// mesma sala/conta) — transiciona para "claimed" com um TTL próprio
+    /// (nunca o TTL do ticket sozinho, sempre o menor entre o prazo restante
+    /// da vaga e o do ticket) e devolve o registro atualizado, ou `null` se
+    /// não havia vaga elegível.
+    Task<VoiceSessionRecord?> TryClaimLingeringSessionAsync(Guid roomId, Guid sessionId, Guid userId, TimeSpan ttl, CancellationToken cancellationToken);
+
+    // ---- Sessão sincronizada — fonte única de verdade ----
+    Task<SyncStateApplyOutcome> TryApplySyncStateAsync(Guid roomId, SyncStateWrite write, TimeSpan ttl, CancellationToken cancellationToken);
+    Task<SyncSnapshotRecord?> GetSyncSnapshotAsync(Guid roomId, CancellationToken cancellationToken);
+    /// Chamado quando o condutor sai de vez (não uma queda temporária) —
+    /// limpa o snapshot só se ele ainda pertencer a esse condutor, e publica
+    /// o encerramento (chamador cuida do `PublishEventAsync`).
+    Task<bool> ClearSyncSnapshotIfConductorAsync(Guid roomId, Guid conductorSessionId, CancellationToken cancellationToken);
+    Task ClearRoomSyncSnapshotAsync(Guid roomId, CancellationToken cancellationToken);
+
+    // ---- Geração da sala (compat local — ver limitação em unresolved.md) ----
+    Task<long> NextRoomGenerationAsync(Guid roomId, CancellationToken cancellationToken);
+    Task<long> CurrentRoomGenerationAsync(Guid roomId, CancellationToken cancellationToken);
+
+    Task AnnounceInstanceEventAsync(string instanceId, string eventKind, CancellationToken cancellationToken);
+}
+
+/// Deduplicação por `eventId` com expiração — cada instância mantém a sua
+/// própria (não é um estado compartilhado): o objetivo é só não processar o
+/// MESMO evento duas vezes se o transporte reentregar (Redis Pub/Sub não
+/// garante exactly-once). TTL curto (eventos são efêmeros por natureza) e
+/// limite de tamanho como rede de segurança contra crescer sem fim.
+public sealed class EventDeduplicator(TimeSpan ttl, int maxTracked = 4096)
+{
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _seen = new();
+
+    public bool TryMarkSeen(string eventId)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (_seen.TryGetValue(eventId, out var expiresAt) && expiresAt > now) return false;
+        _seen[eventId] = now.Add(ttl);
+        if (_seen.Count > maxTracked)
+            foreach (var stale in _seen.Where(entry => entry.Value <= now).Select(entry => entry.Key).ToArray())
+                _seen.TryRemove(stale, out _);
+        return true;
+    }
+}
+
+/// Armazenamento compartilhável entre instâncias de
+/// `InMemoryVoiceRealtimeBackplane` DENTRO DO MESMO PROCESSO. Em produção
+/// cada processo recebe o seu próprio (dev/single-instance); em testes, DUAS
+/// `VoiceSignalingRegistry` diferentes recebem backplanes que compartilham o
+/// MESMO `VoiceBackplaneStore` — simula duas réplicas conectadas ao mesmo
+/// Redis sem precisar de um servidor de verdade. Guarda roster, tickets,
+/// vagas adormecidas, snapshot da sessão sincronizada (com histórico de
+/// epochs aposentados, não só o último), geração da sala e o barramento de
+/// pub/sub — o mesmo conjunto de responsabilidades que `RedisVoiceRealtimeBackplane`
+/// implementa contra um Redis de verdade.
+public sealed class VoiceBackplaneStore
+{
+    private sealed record Entry<T>(T Value, DateTimeOffset ExpiresAt);
+
+    private readonly ConcurrentDictionary<Guid, Entry<VoiceSessionRecord>> _sessions = new();
+    private readonly ConcurrentDictionary<string, Entry<VoiceTicketRecord>> _tickets = new();
+    private readonly ConcurrentDictionary<Guid, Entry<SyncSnapshotRecord>> _snapshots = new();
+    private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, long>> _epochHistory = new();
+    private readonly ConcurrentDictionary<Guid, long> _epochSequence = new();
+    private readonly ConcurrentDictionary<Guid, long> _roomGeneration = new();
+    private readonly List<Func<BackplaneEnvelope, Task>> _subscribers = new();
+    private readonly object _subGate = new();
+    // Um lock por sala evita corrida entre TryApplySyncStateAsync/
+    // TryClaimLingeringSessionAsync/TryTransferSessionAsync concorrentes na
+    // MESMA sala — equivalente ao que o Lua script garante atomicamente no Redis.
+    private readonly ConcurrentDictionary<Guid, object> _roomLocks = new();
+
+    private object RoomLock(Guid roomId) => _roomLocks.GetOrAdd(roomId, _ => new object());
+
+    public IDisposable Subscribe(Func<BackplaneEnvelope, Task> onEvent)
+    {
+        lock (_subGate) _subscribers.Add(onEvent);
+        return new Unsubscriber(() => { lock (_subGate) _subscribers.Remove(onEvent); });
+    }
+
+    public async Task PublishAsync(BackplaneEnvelope envelope)
+    {
+        Func<BackplaneEnvelope, Task>[] snapshot;
+        lock (_subGate) snapshot = _subscribers.ToArray();
+        foreach (var subscriber in snapshot)
+        {
+            try { await subscriber(envelope); }
+            catch { /* um assinante com bug nunca pode impedir os outros de receber, nem virar exceção não observada */ }
+        }
+    }
+
+    public void RegisterSession(VoiceSessionRecord record, TimeSpan ttl)
+    {
+        var expiresAt = DateTimeOffset.UtcNow.Add(ttl);
+        _sessions[record.SessionId] = new Entry<VoiceSessionRecord>(record with { ExpiresAt = expiresAt }, expiresAt);
+    }
+
+    public bool RenewSession(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, TimeSpan ttl)
+    {
+        lock (RoomLock(sessionId))
+        {
+            if (!_sessions.TryGetValue(sessionId, out var entry) || entry.ExpiresAt <= DateTimeOffset.UtcNow) return false;
+            var record = entry.Value;
+            if (record.RoomId != roomId || record.InstanceId != expectedInstanceId || record.Generation != expectedGeneration || record.State != "active") return false;
+            var expiresAt = DateTimeOffset.UtcNow.Add(ttl);
+            _sessions[sessionId] = new Entry<VoiceSessionRecord>(record with { LastSeen = DateTimeOffset.UtcNow, ExpiresAt = expiresAt }, expiresAt);
+            return true;
+        }
+    }
+
+    public VoiceSessionRecord? GetSession(Guid sessionId)
+    {
+        if (_sessions.TryGetValue(sessionId, out var entry) && entry.ExpiresAt > DateTimeOffset.UtcNow) return entry.Value;
+        return null;
+    }
+
+    public IReadOnlyList<VoiceSessionRecord> GetRoomSessions(Guid roomId)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var expired = new List<Guid>();
+        var result = new List<VoiceSessionRecord>();
+        foreach (var (sessionId, entry) in _sessions)
+        {
+            if (entry.ExpiresAt <= now) { expired.Add(sessionId); continue; }
+            if (entry.Value.RoomId == roomId) result.Add(entry.Value);
+        }
+        foreach (var sessionId in expired) _sessions.TryRemove(sessionId, out _);
+        return result;
+    }
+
+    public bool TryRemoveSession(Guid sessionId, string expectedInstanceId, long expectedGeneration)
+    {
+        if (!_sessions.TryGetValue(sessionId, out var entry)) return false;
+        if (entry.Value.InstanceId != expectedInstanceId || entry.Value.Generation != expectedGeneration) return false;
+        return _sessions.TryRemove(new KeyValuePair<Guid, Entry<VoiceSessionRecord>>(sessionId, entry));
+    }
+
+    public VoiceSessionRecord? UpdateSessionState(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, string expectedState, Func<VoiceSessionRecord, VoiceSessionRecord> mutate, TimeSpan ttl)
+    {
+        lock (RoomLock(sessionId)) // chave por sessionId aqui é suficiente (não é uma seção crítica de sala inteira)
+        {
+            if (!_sessions.TryGetValue(sessionId, out var entry) || entry.ExpiresAt <= DateTimeOffset.UtcNow) return null;
+            var record = entry.Value;
+            if (record.RoomId != roomId || record.InstanceId != expectedInstanceId || record.Generation != expectedGeneration || record.State != expectedState) return null;
+            var expiresAt = DateTimeOffset.UtcNow.Add(ttl);
+            var updated = mutate(record) with { ExpiresAt = expiresAt };
+            _sessions[sessionId] = new Entry<VoiceSessionRecord>(updated, expiresAt);
+            return updated;
+        }
+    }
+
+    public VoiceSessionRecord? TryTransferSession(Guid sessionId, string expectedInstanceId, long expectedGeneration, string newInstanceId, TimeSpan ttl)
+    {
+        lock (RoomLock(sessionId))
+        {
+            if (!_sessions.TryGetValue(sessionId, out var entry) || entry.ExpiresAt <= DateTimeOffset.UtcNow) return null;
+            if (entry.Value.InstanceId != expectedInstanceId || entry.Value.Generation != expectedGeneration || entry.Value.State != "claimed") return null;
+            var expiresAt = DateTimeOffset.UtcNow.Add(ttl);
+            var updated = entry.Value with { InstanceId = newInstanceId, Generation = entry.Value.Generation + 1, State = "active", LastSeen = DateTimeOffset.UtcNow, ExpiresAt = expiresAt };
+            _sessions[sessionId] = new Entry<VoiceSessionRecord>(updated, expiresAt);
+            return updated;
+        }
+    }
+
+    public VoiceSessionRecord? TryClaimLingeringSession(Guid roomId, Guid sessionId, Guid userId, TimeSpan ttl)
+    {
+        lock (RoomLock(sessionId))
+        {
+            if (!_sessions.TryGetValue(sessionId, out var entry) || entry.ExpiresAt <= DateTimeOffset.UtcNow) return null;
+            var record = entry.Value;
+            if (record.RoomId != roomId || record.UserId != userId || record.State != "lingering") return null;
+            // Nunca estende além do prazo original da vaga adormecida: o teto
+            // efetivo é o MENOR entre o que já restava dela e o ttl pedido
+            // (normalmente o TTL do ticket) — mesma regra de
+            // VoiceSignalingRegistry.TryClaimLingeringSeat, agora também aqui.
+            var effectiveExpiresAt = entry.ExpiresAt < DateTimeOffset.UtcNow.Add(ttl) ? entry.ExpiresAt : DateTimeOffset.UtcNow.Add(ttl);
+            var claimed = record with { State = "claimed", Generation = record.Generation + 1, ExpiresAt = effectiveExpiresAt };
+            _sessions[sessionId] = new Entry<VoiceSessionRecord>(claimed, effectiveExpiresAt);
+            return claimed;
+        }
+    }
+
+    public void StoreTicket(string token, VoiceTicketRecord ticket, TimeSpan ttl) => _tickets[token] = new Entry<VoiceTicketRecord>(ticket, DateTimeOffset.UtcNow.Add(ttl));
+
+    public VoiceTicketRecord? TryConsumeTicket(string token)
+    {
+        if (!_tickets.TryRemove(token, out var entry)) return null;
+        return entry.ExpiresAt > DateTimeOffset.UtcNow ? entry.Value : null;
+    }
+
+    public SyncSnapshotRecord? GetSnapshot(Guid roomId)
+    {
+        if (_snapshots.TryGetValue(roomId, out var entry) && entry.ExpiresAt > DateTimeOffset.UtcNow) return entry.Value;
+        return null;
+    }
+
+    /// A mesma regra usada pelo Lua script do Redis (ver
+    /// `RedisVoiceRealtimeBackplane`), sob um lock local — fonte única de
+    /// verdade também no backplane em memória (nunca "cache local do
+    /// VoiceSignalingRegistry decide sozinho"). Histórico de epochs
+    /// aposentados por SEQUÊNCIA monotônica (não um set de exclusão de 1
+    /// posição só) — corrige o achado real: A aposenta, B começa e aposenta,
+    /// uma mensagem bem atrasada de A não pode reabrir nada porque a
+    /// sequência de A é menor que a mais alta já vista na sala, mesmo que o
+    /// epoch vigente atual já nem seja mais o de B.
+    public SyncStateApplyOutcome ApplySyncState(Guid roomId, SyncStateWrite write, TimeSpan ttl)
+    {
+        lock (RoomLock(roomId))
+        {
+            var current = GetSnapshot(roomId);
+            var isSameEpoch = current?.Epoch == write.Epoch;
+            var history = _epochHistory.GetOrAdd(roomId, _ => new ConcurrentDictionary<string, long>());
+
+            if (!isSameEpoch)
+            {
+                if (history.TryGetValue(write.Epoch, out var knownSequence))
+                {
+                    var highest = _epochSequence.GetValueOrDefault(roomId);
+                    if (knownSequence < highest) return new SyncStateApplyOutcome(false, current); // epoch já superado tentando voltar
+                }
+                if (current != null && !write.Active) return new SyncStateApplyOutcome(false, current); // "fim" de um epoch que não é mais o vigente — descarta
+                var nextSequence = _epochSequence.AddOrUpdate(roomId, 1, (_, value) => value + 1);
+                history[write.Epoch] = nextSequence;
+            }
+            else if (current != null)
+            {
+                if (current.ConductorSessionId != write.SenderSessionId) return new SyncStateApplyOutcome(false, current);
+                if (write.Revision < current.Revision) return new SyncStateApplyOutcome(false, current);
+            }
+
+            if (!write.Active)
+            {
+                _snapshots.TryRemove(roomId, out _);
+                return new SyncStateApplyOutcome(true, null);
+            }
+            var accepted = new SyncSnapshotRecord(write.SenderSessionId, write.Epoch, write.Revision, DateTimeOffset.UtcNow, write.PayloadJson);
+            _snapshots[roomId] = new Entry<SyncSnapshotRecord>(accepted, DateTimeOffset.UtcNow.Add(ttl));
+            return new SyncStateApplyOutcome(true, accepted);
+        }
+    }
+
+    public bool ClearSnapshotIfConductor(Guid roomId, Guid conductorSessionId)
+    {
+        lock (RoomLock(roomId))
+        {
+            var current = GetSnapshot(roomId);
+            if (current is null || current.ConductorSessionId != conductorSessionId) return false;
+            _snapshots.TryRemove(roomId, out _);
+            return true;
+        }
+    }
+
+    public void ClearSnapshot(Guid roomId)
+    {
+        lock (RoomLock(roomId)) _snapshots.TryRemove(roomId, out _);
+    }
+
+    public long NextRoomGeneration(Guid roomId) => _roomGeneration.AddOrUpdate(roomId, 1, (_, value) => value + 1);
+    public long CurrentRoomGeneration(Guid roomId) => _roomGeneration.GetValueOrDefault(roomId);
+
+    private sealed class Unsubscriber(Action dispose) : IDisposable
+    {
+        public void Dispose() => dispose();
+    }
+}
+
+/// Implementação padrão para desenvolvimento/instância única — nenhuma
+/// variável de ambiente é necessária. Também usada por testes de integração
+/// cross-instância passando o MESMO `VoiceBackplaneStore` para duas
+/// instâncias desta classe (simula duas réplicas sem precisar de Redis real).
+public sealed class InMemoryVoiceRealtimeBackplane(VoiceBackplaneStore? store = null) : IVoiceRealtimeBackplane
+{
+    private readonly VoiceBackplaneStore _store = store ?? new VoiceBackplaneStore();
+    private readonly EventDeduplicator _dedup = new(TimeSpan.FromMinutes(5));
+
+    public bool IsHealthy => true;
+    public bool IsRequired => false;
+
+    public Task PublishEventAsync(BackplaneEnvelope envelope, CancellationToken cancellationToken) => _store.PublishAsync(envelope);
+
+    public IDisposable SubscribeEvents(Func<BackplaneEnvelope, Task> onEvent) => _store.Subscribe(async envelope =>
+    {
+        if (envelope.ContractVersion != BackplaneContract.Version) return; // versão incompatível — descarta em silêncio
+        if (!_dedup.TryMarkSeen(envelope.EventId)) return; // já processado (reentrega do transporte)
+        try { await onEvent(envelope); }
+        catch { /* callback do consumidor nunca pode virar task rejeitada sem observação */ }
+    });
+
+    public Task RegisterSessionAsync(VoiceSessionRecord record, TimeSpan ttl, CancellationToken cancellationToken) { _store.RegisterSession(record, ttl); return Task.CompletedTask; }
+    public Task<bool> RenewSessionAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, TimeSpan ttl, CancellationToken cancellationToken) =>
+        Task.FromResult(_store.RenewSession(roomId, sessionId, expectedInstanceId, expectedGeneration, ttl));
+    public Task<bool> UpdateSessionPresenceAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, bool muted, bool outputMuted, bool screenSharing, bool syncSession, TimeSpan ttl, CancellationToken cancellationToken)
+    {
+        var updated = _store.UpdateSessionState(roomId, sessionId, expectedInstanceId, expectedGeneration, "active", record => record with { Muted = muted, OutputMuted = outputMuted, ScreenSharing = screenSharing, SyncSession = syncSession, LastSeen = DateTimeOffset.UtcNow }, ttl);
+        return Task.FromResult(updated is not null);
+    }
+    public Task<VoiceSessionRecord?> MarkSessionLingeringAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, TimeSpan ttl, CancellationToken cancellationToken) =>
+        Task.FromResult(_store.UpdateSessionState(roomId, sessionId, expectedInstanceId, expectedGeneration, "active", record => record with { State = "lingering" }, ttl));
+    public Task<bool> TryRemoveSessionAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, CancellationToken cancellationToken) =>
+        Task.FromResult(_store.TryRemoveSession(sessionId, expectedInstanceId, expectedGeneration));
+    public Task<VoiceSessionRecord?> GetSessionAsync(Guid roomId, Guid sessionId, CancellationToken cancellationToken) => Task.FromResult(_store.GetSession(sessionId));
+    public Task<IReadOnlyList<VoiceSessionRecord>> GetRoomSessionsAsync(Guid roomId, CancellationToken cancellationToken) => Task.FromResult(_store.GetRoomSessions(roomId));
+    public Task<VoiceSessionRecord?> TryTransferSessionAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, string newInstanceId, TimeSpan ttl, CancellationToken cancellationToken) =>
+        Task.FromResult(_store.TryTransferSession(sessionId, expectedInstanceId, expectedGeneration, newInstanceId, ttl));
+
+    public Task StoreTicketAsync(string token, VoiceTicketRecord ticket, TimeSpan ttl, CancellationToken cancellationToken) { _store.StoreTicket(token, ticket, ttl); return Task.CompletedTask; }
+    public Task<VoiceTicketRecord?> TryConsumeTicketAsync(string token, CancellationToken cancellationToken) => Task.FromResult(_store.TryConsumeTicket(token));
+    public Task<VoiceSessionRecord?> TryClaimLingeringSessionAsync(Guid roomId, Guid sessionId, Guid userId, TimeSpan ttl, CancellationToken cancellationToken) =>
+        Task.FromResult(_store.TryClaimLingeringSession(roomId, sessionId, userId, ttl));
+
+    public Task<SyncStateApplyOutcome> TryApplySyncStateAsync(Guid roomId, SyncStateWrite write, TimeSpan ttl, CancellationToken cancellationToken) => Task.FromResult(_store.ApplySyncState(roomId, write, ttl));
+    public Task<SyncSnapshotRecord?> GetSyncSnapshotAsync(Guid roomId, CancellationToken cancellationToken) => Task.FromResult(_store.GetSnapshot(roomId));
+    public Task<bool> ClearSyncSnapshotIfConductorAsync(Guid roomId, Guid conductorSessionId, CancellationToken cancellationToken) => Task.FromResult(_store.ClearSnapshotIfConductor(roomId, conductorSessionId));
+    public Task ClearRoomSyncSnapshotAsync(Guid roomId, CancellationToken cancellationToken) { _store.ClearSnapshot(roomId); return Task.CompletedTask; }
+
+    public Task<long> NextRoomGenerationAsync(Guid roomId, CancellationToken cancellationToken) => Task.FromResult(_store.NextRoomGeneration(roomId));
+    public Task<long> CurrentRoomGenerationAsync(Guid roomId, CancellationToken cancellationToken) => Task.FromResult(_store.CurrentRoomGeneration(roomId));
+    public Task AnnounceInstanceEventAsync(string instanceId, string eventKind, CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+/// Implementação de produção multi-instância (`REDIS_URL`). Pub/Sub para o
+/// relay de eventos efêmeros (offer/answer/ice/peer_joined/peer_left/
+/// presence_state — nunca precisam sobreviver a uma reconexão do Redis: a
+/// reconciliação de `signal_ready`/nova negociação já cobre uma mensagem
+/// perdida) e chaves com TTL + Lua (compare-and-set atômico) para tudo que é
+/// estado (roster, tickets, vaga adormecida, snapshot da sessão
+/// sincronizada). Nunca guarda SDP/ICE indefinidamente, nunca é usado para mídia.
+public sealed class RedisVoiceRealtimeBackplane : IVoiceRealtimeBackplane, IDisposable
+{
+    private const string EventsChannel = "concord:voice:events:v1";
+    private const string SessionKeyPrefix = "concord:voice:session:v1:"; // + sessionId
+    private const string RosterKeyPrefix = "concord:voice:roster:v1:"; // + roomId (SET de sessionIds)
+    private const string TicketKeyPrefix = "concord:voice:ticket:v1:"; // + token
+    private const string SnapshotKeyPrefix = "concord:voice:sync:v1:"; // + roomId
+    private const string EpochHistoryKeyPrefix = "concord:voice:syncepochs:v1:"; // + roomId (HASH epoch->sequence)
+    private const string EpochSeqKeyPrefix = "concord:voice:syncseq:v1:"; // + roomId
+    private const string GenerationKeyPrefix = "concord:voice:gen:v1:"; // + roomId
+    private const string InstanceEventsChannel = "concord:voice:instances:v1";
+    private static readonly JsonSerializerOptions WireOptions = new() { PropertyNamingPolicy = null }; // PascalCase — igual ao default do System.Text.Json usado no resto do backend
+
+    // Lua: reivindicação atômica de uma vaga adormecida (ver
+    // VoiceBackplaneStore.TryClaimLingeringSession — mesma regra).
+    private const string ClaimLingeringScript = """
+        local raw = redis.call('GET', KEYS[1])
+        if not raw then return false end
+        local rec = cjson.decode(raw)
+        if rec.RoomId ~= ARGV[1] or rec.UserId ~= ARGV[2] or rec.State ~= 'lingering' then return false end
+        local remaining = redis.call('PTTL', KEYS[1])
+        local requested = tonumber(ARGV[3])
+        if remaining <= 0 or requested <= 0 then return false end
+        local effective = math.min(remaining, requested)
+        rec.State = 'claimed'
+        rec.Generation = rec.Generation + 1
+        if rec.ExpiresAt > ARGV[4] then rec.ExpiresAt = ARGV[4] end
+        local encoded = cjson.encode(rec)
+        redis.call('SET', KEYS[1], encoded, 'PX', effective)
+        return encoded
+        """;
+
+    // Lua: transferência atômica de posse (retomada em outra instância).
+    private const string TransferOwnershipScript = """
+        local raw = redis.call('GET', KEYS[1])
+        if not raw then return false end
+        local rec = cjson.decode(raw)
+        if rec.InstanceId ~= ARGV[1] or tostring(rec.Generation) ~= ARGV[2] or rec.State ~= 'claimed' then return false end
+        rec.InstanceId = ARGV[3]
+        rec.Generation = rec.Generation + 1
+        rec.State = 'active'
+        rec.LastSeen = ARGV[5]
+        rec.ExpiresAt = ARGV[6]
+        local encoded = cjson.encode(rec)
+        redis.call('SET', KEYS[1], encoded, 'EX', ARGV[4])
+        return encoded
+        """;
+
+    private const string RenewActiveSessionScript = """
+        local raw = redis.call('GET', KEYS[1])
+        if not raw then return 0 end
+        local rec = cjson.decode(raw)
+        if rec.RoomId ~= ARGV[1] or rec.InstanceId ~= ARGV[2] or tostring(rec.Generation) ~= ARGV[3] or rec.State ~= 'active' then return 0 end
+        rec.LastSeen = ARGV[4]
+        rec.ExpiresAt = ARGV[5]
+        redis.call('SET', KEYS[1], cjson.encode(rec), 'EX', ARGV[6])
+        return 1
+        """;
+
+    private const string UpdatePresenceScript = """
+        local raw = redis.call('GET', KEYS[1])
+        if not raw then return 0 end
+        local rec = cjson.decode(raw)
+        if rec.RoomId ~= ARGV[1] or rec.InstanceId ~= ARGV[2] or tostring(rec.Generation) ~= ARGV[3] or rec.State ~= 'active' then return 0 end
+        rec.Muted = ARGV[4] == '1'
+        rec.OutputMuted = ARGV[5] == '1'
+        rec.ScreenSharing = ARGV[6] == '1'
+        rec.SyncSession = ARGV[7] == '1'
+        rec.LastSeen = ARGV[8]
+        rec.ExpiresAt = ARGV[9]
+        redis.call('SET', KEYS[1], cjson.encode(rec), 'EX', ARGV[10])
+        return 1
+        """;
+
+    private const string MarkLingeringScript = """
+        local raw = redis.call('GET', KEYS[1])
+        if not raw then return false end
+        local rec = cjson.decode(raw)
+        if rec.RoomId ~= ARGV[1] or rec.InstanceId ~= ARGV[2] or tostring(rec.Generation) ~= ARGV[3] or rec.State ~= 'active' then return false end
+        rec.State = 'lingering'
+        rec.ExpiresAt = ARGV[4]
+        local encoded = cjson.encode(rec)
+        redis.call('SET', KEYS[1], encoded, 'PX', ARGV[5])
+        return encoded
+        """;
+
+    // Lua: remoção condicional (ownership + generation).
+    private const string ConditionalRemoveScript = """
+        local raw = redis.call('GET', KEYS[1])
+        if not raw then return 0 end
+        local rec = cjson.decode(raw)
+        if rec.InstanceId ~= ARGV[1] or tostring(rec.Generation) ~= ARGV[2] then return 0 end
+        redis.call('DEL', KEYS[1])
+        return 1
+        """;
+
+    // Lua: compare-and-set do snapshot da sessão sincronizada com histórico
+    // de epochs por sequência monotônica — mesma regra de
+    // VoiceBackplaneStore.ApplySyncState, ver comentário lá para o raciocínio completo.
+    private const string ApplySyncStateScript = """
+        local snapshotKey, historyKey, seqKey = KEYS[1], KEYS[2], KEYS[3]
+        local senderSessionId, epoch, revision, active, payloadJson, updatedAt, ttl =
+            ARGV[1], ARGV[2], tonumber(ARGV[3]), ARGV[4] == '1', ARGV[5], ARGV[6], ARGV[7]
+
+        local currentRaw = redis.call('GET', snapshotKey)
+        local current = currentRaw and cjson.decode(currentRaw) or nil
+        local isSameEpoch = current ~= nil and current.Epoch == epoch
+
+        if not isSameEpoch then
+            local knownSeq = redis.call('HGET', historyKey, epoch)
+            local highest = tonumber(redis.call('GET', seqKey) or '0')
+            if knownSeq and tonumber(knownSeq) < highest then
+                return cjson.encode({accepted=false, snapshot=current})
+            end
+            if current ~= nil and not active then
+                return cjson.encode({accepted=false, snapshot=current})
+            end
+            local nextSeq = highest + 1
+            redis.call('SET', seqKey, nextSeq, 'EX', ttl)
+            redis.call('HSET', historyKey, epoch, nextSeq)
+            redis.call('EXPIRE', historyKey, ttl)
+        else
+            if current.ConductorSessionId ~= senderSessionId then
+                return cjson.encode({accepted=false, snapshot=current})
+            end
+            if revision < current.Revision then
+                return cjson.encode({accepted=false, snapshot=current})
+            end
+        end
+
+        if not active then
+            redis.call('DEL', snapshotKey)
+            return cjson.encode({accepted=true, snapshot=nil})
+        end
+        local accepted = {ConductorSessionId=senderSessionId, Epoch=epoch, Revision=revision, UpdatedAt=updatedAt, PayloadJson=payloadJson}
+        redis.call('SET', snapshotKey, cjson.encode(accepted), 'EX', ttl)
+        return cjson.encode({accepted=true, snapshot=accepted})
+        """;
+
+    // Lua: limpa o snapshot só se ainda pertencer ao condutor informado.
+    private const string ClearSnapshotIfConductorScript = """
+        local raw = redis.call('GET', KEYS[1])
+        if not raw then return 0 end
+        local rec = cjson.decode(raw)
+        if rec.ConductorSessionId ~= ARGV[1] then return 0 end
+        redis.call('DEL', KEYS[1])
+        return 1
+        """;
+
+    private readonly ConnectionMultiplexer _connection;
+    private readonly ILogger<RedisVoiceRealtimeBackplane> _logger;
+    private readonly EventDeduplicator _dedup = new(TimeSpan.FromMinutes(5));
+    private volatile bool _healthy;
+
+    public RedisVoiceRealtimeBackplane(string connectionString, ILogger<RedisVoiceRealtimeBackplane> logger, bool required)
+    {
+        _logger = logger;
+        IsRequired = required;
+        var options = ParseConnectionOptions(connectionString);
+        // Reconexão automática com backoff é o comportamento padrão
+        // (AbortOnConnectFail=false continua tentando em segundo plano) — só
+        // reforçamos os eventos para refletir a saúde real no healthcheck.
+        options.AbortOnConnectFail = false;
+        options.ConnectRetry = 5;
+        options.ConnectTimeout = 5000;
+        _connection = ConnectionMultiplexer.Connect(options);
+        _healthy = _connection.IsConnected;
+        _connection.ConnectionRestored += (_, args) => { _healthy = true; _logger.LogInformation("Backplane Redis: conexão restaurada ({EndPoint})", args.EndPoint); };
+        _connection.ConnectionFailed += (_, args) => { _healthy = false; _logger.LogWarning("Backplane Redis: conexão falhou ({EndPoint}, {FailureType})", args.EndPoint, args.FailureType); };
+    }
+
+    /// Railway e outros provedores entregam `REDIS_URL` como URI, enquanto o
+    /// formato nativo de configuração do StackExchange.Redis é uma lista de
+    /// tokens (`host:port,password=...`). Aceitamos ambos sem reformatar o
+    /// segredo fora deste processo e sem colocá-lo em logs.
+    internal static ConfigurationOptions ParseConnectionOptions(string connectionString)
+    {
+        if (Uri.TryCreate(connectionString, UriKind.Absolute, out var uri)
+            && (uri.Scheme.Equals("redis", StringComparison.OrdinalIgnoreCase)
+                || uri.Scheme.Equals("rediss", StringComparison.OrdinalIgnoreCase)))
+        {
+            if (string.IsNullOrWhiteSpace(uri.Host))
+                throw new ArgumentException("REDIS_URL não contém um host válido.", nameof(connectionString));
+
+            var useTls = uri.Scheme.Equals("rediss", StringComparison.OrdinalIgnoreCase);
+            var options = new ConfigurationOptions { Ssl = useTls };
+            options.EndPoints.Add(uri.Host, uri.IsDefaultPort ? (useTls ? 6380 : 6379) : uri.Port);
+
+            if (!string.IsNullOrEmpty(uri.UserInfo))
+            {
+                var separator = uri.UserInfo.IndexOf(':');
+                if (separator < 0)
+                    options.User = Uri.UnescapeDataString(uri.UserInfo);
+                else
+                {
+                    var user = uri.UserInfo[..separator];
+                    if (!string.IsNullOrEmpty(user)) options.User = Uri.UnescapeDataString(user);
+                    options.Password = Uri.UnescapeDataString(uri.UserInfo[(separator + 1)..]);
+                }
+            }
+
+            var databaseText = uri.AbsolutePath.Trim('/');
+            if (!string.IsNullOrEmpty(databaseText))
+            {
+                if (!int.TryParse(databaseText, out var database) || database < 0)
+                    throw new ArgumentException("REDIS_URL contém um número de banco inválido.", nameof(connectionString));
+                options.DefaultDatabase = database;
+            }
+
+            return options;
+        }
+
+        return ConfigurationOptions.Parse(connectionString);
+    }
+
+    public bool IsHealthy => _healthy && _connection.IsConnected;
+    public bool IsRequired { get; }
+
+    public async Task PublishEventAsync(BackplaneEnvelope envelope, CancellationToken cancellationToken)
+    {
+        if (envelope.Payload is { } payload && payload.GetRawText().Length > BackplaneEnvelope.MaxPayloadJsonLength)
+        {
+            _logger.LogWarning("Backplane Redis: envelope {EventType} descartado por payload maior que o limite ({Length} bytes)", envelope.EventType, payload.GetRawText().Length);
+            return;
+        }
+        var subscriber = _connection.GetSubscriber();
+        await subscriber.PublishAsync(RedisChannel.Literal(EventsChannel), JsonSerializer.Serialize(envelope, WireOptions));
+    }
+
+    public IDisposable SubscribeEvents(Func<BackplaneEnvelope, Task> onEvent)
+    {
+        var subscriber = _connection.GetSubscriber();
+        void Handler(RedisChannel channel, RedisValue value)
+        {
+            if (value.IsNullOrEmpty) return;
+            BackplaneEnvelope? envelope;
+            try { envelope = JsonSerializer.Deserialize<BackplaneEnvelope>((string)value!, WireOptions); }
+            catch (JsonException error) { _logger.LogWarning(error, "Backplane Redis: envelope incompatível descartado"); return; }
+            if (envelope is null || envelope.ContractVersion != BackplaneContract.Version) return; // versão desconhecida — descarta em silêncio, log seguro (nunca o payload)
+            if (!_dedup.TryMarkSeen(envelope.EventId)) return;
+            _ = InvokeSafelyAsync(onEvent, envelope);
+        }
+        subscriber.Subscribe(RedisChannel.Literal(EventsChannel), Handler);
+        return new Unsubscriber(() => subscriber.Unsubscribe(RedisChannel.Literal(EventsChannel), Handler));
+    }
+
+    private async Task InvokeSafelyAsync(Func<BackplaneEnvelope, Task> onEvent, BackplaneEnvelope envelope)
+    {
+        // Uma exceção do consumidor nunca pode virar uma task rejeitada sem
+        // observação (crashava o processo em versões antigas do .NET, e hoje
+        // só gera um log de "unobserved exception" tarde demais para agir) —
+        // observa e loga aqui mesmo, na hora.
+        try { await onEvent(envelope); }
+        catch (Exception error) { _logger.LogWarning(error, "Backplane Redis: callback de evento {EventType} lançou uma exceção", envelope.EventType); }
+    }
+
+    public async Task RegisterSessionAsync(VoiceSessionRecord record, TimeSpan ttl, CancellationToken cancellationToken)
+    {
+        var db = _connection.GetDatabase();
+        await db.StringSetAsync(SessionKeyPrefix + record.SessionId.ToString("N"), JsonSerializer.Serialize(record, WireOptions), ttl);
+        await db.SetAddAsync(RosterKeyPrefix + record.RoomId.ToString("N"), record.SessionId.ToString("N"));
+        await db.KeyExpireAsync(RosterKeyPrefix + record.RoomId.ToString("N"), TimeSpan.FromHours(12)); // teto absoluto — a fonte de verdade real é a própria chave de sessão com TTL curto
+    }
+
+    public async Task<bool> RenewSessionAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, TimeSpan ttl, CancellationToken cancellationToken)
+    {
+        var db = _connection.GetDatabase();
+        var now = DateTimeOffset.UtcNow;
+        var result = await db.ScriptEvaluateAsync(RenewActiveSessionScript,
+            [SessionKeyPrefix + sessionId.ToString("N")],
+            [roomId.ToString(), expectedInstanceId, expectedGeneration.ToString(), now.ToString("O"), now.Add(ttl).ToString("O"), (long)ttl.TotalSeconds]);
+        return (long)result == 1;
+    }
+
+    public async Task<bool> UpdateSessionPresenceAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, bool muted, bool outputMuted, bool screenSharing, bool syncSession, TimeSpan ttl, CancellationToken cancellationToken)
+    {
+        var db = _connection.GetDatabase();
+        var now = DateTimeOffset.UtcNow;
+        var result = await db.ScriptEvaluateAsync(UpdatePresenceScript,
+            [SessionKeyPrefix + sessionId.ToString("N")],
+            [roomId.ToString(), expectedInstanceId, expectedGeneration.ToString(), muted ? "1" : "0", outputMuted ? "1" : "0", screenSharing ? "1" : "0", syncSession ? "1" : "0", now.ToString("O"), now.Add(ttl).ToString("O"), (long)ttl.TotalSeconds]);
+        return (long)result == 1;
+    }
+
+    public async Task<VoiceSessionRecord?> MarkSessionLingeringAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, TimeSpan ttl, CancellationToken cancellationToken)
+    {
+        var db = _connection.GetDatabase();
+        var expiresAt = DateTimeOffset.UtcNow.Add(ttl);
+        var result = await db.ScriptEvaluateAsync(MarkLingeringScript,
+            [SessionKeyPrefix + sessionId.ToString("N")],
+            [roomId.ToString(), expectedInstanceId, expectedGeneration.ToString(), expiresAt.ToString("O"), Math.Max(1L, (long)ttl.TotalMilliseconds)]);
+        return DeserializeScriptResult<VoiceSessionRecord>(result);
+    }
+
+    public async Task<bool> TryRemoveSessionAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, CancellationToken cancellationToken)
+    {
+        var db = _connection.GetDatabase();
+        var result = await db.ScriptEvaluateAsync(ConditionalRemoveScript, [SessionKeyPrefix + sessionId.ToString("N")], [expectedInstanceId, expectedGeneration.ToString()]);
+        return (long)result == 1;
+    }
+
+    public async Task<VoiceSessionRecord?> GetSessionAsync(Guid roomId, Guid sessionId, CancellationToken cancellationToken)
+    {
+        var db = _connection.GetDatabase();
+        var raw = await db.StringGetAsync(SessionKeyPrefix + sessionId.ToString("N"));
+        return DeserializeOrNull<VoiceSessionRecord>(raw);
+    }
+
+    public async Task<IReadOnlyList<VoiceSessionRecord>> GetRoomSessionsAsync(Guid roomId, CancellationToken cancellationToken)
+    {
+        var db = _connection.GetDatabase();
+        var rosterKey = RosterKeyPrefix + roomId.ToString("N");
+        var members = await db.SetMembersAsync(rosterKey);
+        if (members.Length == 0) return [];
+        var keys = members.Select(member => (RedisKey)(SessionKeyPrefix + member)).ToArray();
+        var values = await db.StringGetAsync(keys);
+        var result = new List<VoiceSessionRecord>(values.Length);
+        var stale = new List<RedisValue>();
+        for (var i = 0; i < values.Length; i++)
+        {
+            var record = DeserializeOrNull<VoiceSessionRecord>(values[i]);
+            if (record is null) { stale.Add(members[i]); continue; } // chave de sessão já expirou — limpa o roster preguiçosamente
+            if (record.RoomId == roomId) result.Add(record);
+        }
+        if (stale.Count > 0) await db.SetRemoveAsync(rosterKey, stale.ToArray());
+        return result;
+    }
+
+    public async Task<VoiceSessionRecord?> TryTransferSessionAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, string newInstanceId, TimeSpan ttl, CancellationToken cancellationToken)
+    {
+        var db = _connection.GetDatabase();
+        var now = DateTimeOffset.UtcNow;
+        var result = await db.ScriptEvaluateAsync(TransferOwnershipScript, [SessionKeyPrefix + sessionId.ToString("N")], [expectedInstanceId, expectedGeneration.ToString(), newInstanceId, (long)ttl.TotalSeconds, now.ToString("O"), now.Add(ttl).ToString("O")]);
+        return DeserializeScriptResult<VoiceSessionRecord>(result);
+    }
+
+    public async Task StoreTicketAsync(string token, VoiceTicketRecord ticket, TimeSpan ttl, CancellationToken cancellationToken)
+    {
+        var db = _connection.GetDatabase();
+        await db.StringSetAsync(TicketKeyPrefix + token, JsonSerializer.Serialize(ticket, WireOptions), ttl);
+    }
+
+    public async Task<VoiceTicketRecord?> TryConsumeTicketAsync(string token, CancellationToken cancellationToken)
+    {
+        var db = _connection.GetDatabase();
+        // GETDEL — leitura + remoção atômica no próprio servidor: duas
+        // réplicas tentando consumir o mesmo token ao mesmo tempo nunca
+        // recebem as duas o mesmo ticket.
+        var raw = await db.StringGetDeleteAsync(TicketKeyPrefix + token);
+        return DeserializeOrNull<VoiceTicketRecord>(raw);
+    }
+
+    public async Task<VoiceSessionRecord?> TryClaimLingeringSessionAsync(Guid roomId, Guid sessionId, Guid userId, TimeSpan ttl, CancellationToken cancellationToken)
+    {
+        var db = _connection.GetDatabase();
+        var result = await db.ScriptEvaluateAsync(ClaimLingeringScript, [SessionKeyPrefix + sessionId.ToString("N")], [roomId.ToString(), userId.ToString(), Math.Max(1L, (long)ttl.TotalMilliseconds), DateTimeOffset.UtcNow.Add(ttl).ToString("O")]);
+        return DeserializeScriptResult<VoiceSessionRecord>(result);
+    }
+
+    public async Task<SyncStateApplyOutcome> TryApplySyncStateAsync(Guid roomId, SyncStateWrite write, TimeSpan ttl, CancellationToken cancellationToken)
+    {
+        var db = _connection.GetDatabase();
+        var keys = new RedisKey[] { SnapshotKeyPrefix + roomId.ToString("N"), EpochHistoryKeyPrefix + roomId.ToString("N"), EpochSeqKeyPrefix + roomId.ToString("N") };
+        var args = new RedisValue[]
+        {
+            write.SenderSessionId.ToString(), write.Epoch, write.Revision, write.Active ? "1" : "0",
+            write.PayloadJson ?? "", DateTimeOffset.UtcNow.ToString("O"), (long)ttl.TotalSeconds,
+        };
+        var result = await db.ScriptEvaluateAsync(ApplySyncStateScript, keys, args);
+        var raw = (string?)result;
+        if (string.IsNullOrEmpty(raw)) return new SyncStateApplyOutcome(false, null);
+        using var document = JsonDocument.Parse(raw);
+        var accepted = document.RootElement.GetProperty("accepted").GetBoolean();
+        var snapshotElement = document.RootElement.TryGetProperty("snapshot", out var snapshotProp) && snapshotProp.ValueKind != JsonValueKind.Null ? snapshotProp : (JsonElement?)null;
+        var snapshot = snapshotElement is null ? null : JsonSerializer.Deserialize<SyncSnapshotRecord>(snapshotElement.Value.GetRawText(), WireOptions);
+        return new SyncStateApplyOutcome(accepted, snapshot);
+    }
+
+    public async Task<SyncSnapshotRecord?> GetSyncSnapshotAsync(Guid roomId, CancellationToken cancellationToken)
+    {
+        var db = _connection.GetDatabase();
+        var raw = await db.StringGetAsync(SnapshotKeyPrefix + roomId.ToString("N"));
+        return DeserializeOrNull<SyncSnapshotRecord>(raw);
+    }
+
+    public async Task<bool> ClearSyncSnapshotIfConductorAsync(Guid roomId, Guid conductorSessionId, CancellationToken cancellationToken)
+    {
+        var db = _connection.GetDatabase();
+        var result = await db.ScriptEvaluateAsync(ClearSnapshotIfConductorScript, [SnapshotKeyPrefix + roomId.ToString("N")], [conductorSessionId.ToString()]);
+        return (long)result == 1;
+    }
+
+    public async Task ClearRoomSyncSnapshotAsync(Guid roomId, CancellationToken cancellationToken)
+    {
+        var db = _connection.GetDatabase();
+        await db.KeyDeleteAsync(SnapshotKeyPrefix + roomId.ToString("N"));
+    }
+
+    public async Task<long> NextRoomGenerationAsync(Guid roomId, CancellationToken cancellationToken)
+    {
+        var db = _connection.GetDatabase();
+        var key = GenerationKeyPrefix + roomId.ToString("N");
+        var next = await db.StringIncrementAsync(key);
+        await db.KeyExpireAsync(key, TimeSpan.FromHours(12));
+        return next;
+    }
+
+    public async Task<long> CurrentRoomGenerationAsync(Guid roomId, CancellationToken cancellationToken)
+    {
+        var db = _connection.GetDatabase();
+        var raw = await db.StringGetAsync(GenerationKeyPrefix + roomId.ToString("N"));
+        return raw.IsNullOrEmpty ? 0 : (long)raw;
+    }
+
+    public async Task AnnounceInstanceEventAsync(string instanceId, string eventKind, CancellationToken cancellationToken)
+    {
+        var subscriber = _connection.GetSubscriber();
+        await subscriber.PublishAsync(RedisChannel.Literal(InstanceEventsChannel), $"{instanceId}|{eventKind}");
+    }
+
+    private static T? DeserializeOrNull<T>(RedisValue value) where T : class
+    {
+        if (value.IsNullOrEmpty) return null;
+        try { return JsonSerializer.Deserialize<T>((string)value!, WireOptions); }
+        catch (JsonException) { return null; } // valor corrompido/formato antigo — trata como ausente em vez de derrubar o request
+    }
+
+    private static T? DeserializeScriptResult<T>(RedisResult result) where T : class
+    {
+        if (result.IsNull) return null;
+        var text = (string?)result;
+        if (string.IsNullOrEmpty(text) || text == "0") return null; // Lua `false`/`0` vira string vazia ou "0" dependendo do driver
+        try { return JsonSerializer.Deserialize<T>(text, WireOptions); }
+        catch (JsonException) { return null; }
+    }
+
+    public void Dispose() => _connection.Dispose();
+
+    private sealed class Unsubscriber(Action dispose) : IDisposable
+    {
+        public void Dispose() => dispose();
+    }
+}

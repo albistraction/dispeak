@@ -18,6 +18,7 @@ import { createDesktopGameVideoTrack } from "./desktop-capture-video";
 import { CloudflareSfuSession, type SfuPublication, type SfuTrackDescriptor } from "./cloudflare-sfu";
 import { SfuRecoveryController } from "./room-client/sfu-recovery-controller";
 import { AsyncSerialQueue } from "./room-client/async-message-queue";
+import { SignalIntentQueue, type SignalIntentKey } from "./room-client/signal-intent-queue";
 import { MIC_CLICK_CUT_DB, MIC_CLICK_CUT_HZ, MIC_CLICK_CUT_Q, MIC_CLICK_CUT2_DB, MIC_CLICK_CUT2_HZ, MIC_CLICK_CUT2_Q, MIC_DEESS_DB, MIC_DEESS_HZ, MIC_DEESS_Q, MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_LEVELER_MAX_BOOST_DB, MIC_LEVELER_MAX_CUT_DB, MIC_LEVELER_POLL_MS, MIC_LEVELER_SMOOTHING, MIC_LEVELER_TARGET_DB, MIC_LEVELER_TIME_CONSTANT_S, MIC_LIMITER_DRIVE, MIC_MAX_BITRATE_BPS, MIC_PRESENCE_DB, MIC_PRESENCE_HZ, MIC_PRESENCE_Q, MIC_PROXIMITY_CUT_DB, MIC_PROXIMITY_CUT_HZ, MIC_PROXIMITY_CUT_Q, STRONG_GATE_FLOOR, STRONG_GATE_HOLD_MS, STRONG_GATE_THRESHOLD_DB, enableOpusFecAndDtx, usesNativeNoiseSuppression, usesRnnoise, type VoiceSettings } from "./voice-settings";
 import type { VoiceMember } from "./workspace-client";
 import type { ChatMediaTab, ChatMessage, ConcordDisplayMediaOptions, FilmesJrPlayback, FilmesJrQueue, FilmesJrTitle, GifResult, MentionCandidate, MessageReaction, PeerInfo, RemoteBroadcast, RoomClientHandle, RoomClientProps, ScreenSenders, SignalMessage, SyncKind, SyncMedia, SyncSession, SyncSourceTab, TurnConfiguration, UserSticker, VoiceConnectionStats, VoiceSuppressorHandle, VoteChoice, VoteState, WireMessage, YouTubeApi, YouTubePlayerInstance, YouTubePlayerState, YouTubeVideo } from "./room-client/types";
@@ -59,6 +60,11 @@ const ICE_STABILITY_WINDOW_MS = 30_000;
 // o RTCPeerConnection inteiro é recriado do zero.
 const PEER_CONNECTIVITY_WATCHDOG_MS = 15_000;
 const ICE_RESTART_CONNECTIVITY_WATCHDOG_MS = 10_000;
+// A posição do heartbeat corre pelo datachannel a cada SYNC_HEARTBEAT_MS (fast
+// path). Só a cada N desses ticks ela também viaja pelo plano de controle
+// confiável (WebSocket) — mantém o snapshot do backend vivo para quem entra
+// no meio sem inundar a sinalização com uma mensagem a cada 2s.
+const SYNC_WS_HEARTBEAT_EVERY = 5;
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
   { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup },
@@ -109,6 +115,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const sfuRecoveryControllerRef = useRef(new SfuRecoveryController<CloudflareSfuSession>({
     wait: (ms) => new Promise((resolve) => window.setTimeout(resolve, ms)),
   }));
+  // Preenchido por beginSfuRecovery só enquanto uma recuperação está em voo —
+  // cancelSfuRecovery() usa isto para nunca deixar `sfuSessionPromiseRef`
+  // travado numa promise que ia resolver só quando o controller chamasse
+  // onRecovered/onExhausted, o que nunca acontece se a recuperação foi
+  // cancelada no meio (sair da sala/parar a transmissão).
+  const sfuRecoverySettleRef = useRef<((session: CloudflareSfuSession | null) => void) | null>(null);
   const screenSfuPublicationRef = useRef<SfuPublication | null>(null);
   const screenTransportStartingRef = useRef(false);
   const sfuRemoteTracksRef = useRef(new Map<string, SfuTrackDescriptor[]>());
@@ -150,6 +162,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // sair e entrar de novo na sala de voz.
   const manualRetryRef = useRef<(() => void) | null>(null);
   const localSessionIdRef = useRef("");
+  // Fila de INTENÇÕES de sinalização (não de mensagens brutas) para quando
+  // sendSignal falha por causa do WebSocket estar fechado — ver sendSignal,
+  // flushPendingSignalIntents e app/room-client/signal-intent-queue.ts.
+  const pendingSignalIntentsRef = useRef(new SignalIntentQueue());
+  const screenSignalStateRef = useRef<{ active: true; streamId: string; publication: SfuPublication } | { active: false; streamId: string } | null>(null);
+  const cameraSignalStateRef = useRef<{ active: false; streamId: string } | null>(null);
   const screenSharingRef = useRef(false);
   const outputMutedRef = useRef(false);
   const micMutedRef = useRef(false);
@@ -168,11 +186,16 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const screenStartedAtRef = useRef(0);
   const syncMediaRef = useRef<SyncMedia | null>(null);
   const syncSessionRef = useRef<SyncSession | null>(null);
-  // Versão monotônica do anúncio de sessão sincronizada pelo WebSocket
-  // (plano de controle confiável) — deduplica/ordena no backend e no
-  // cliente, para uma mensagem atrasada nunca sobrescrever um estado mais novo.
-  const syncStateVersionRef = useRef(0);
+  // Epoch do anúncio de sessão sincronizada pelo WebSocket (plano de controle
+  // confiável) — reaproveita o próprio session.id: já é gerado uma vez por
+  // `crypto.randomUUID()` no início de cada sessão/troca de condutor (ver
+  // startSyncSessionWithOptions/startYoutubeSync), então nunca é reaproveitado
+  // entre sessões diferentes, exatamente a garantia que o backend exige.
+  // `syncRevisionRef` é monotônica DENTRO desse epoch; zera quando o epoch muda.
+  const syncEpochRef = useRef<string | null>(null);
+  const syncRevisionRef = useRef(0);
   const syncHeartbeatRef = useRef<number | null>(null);
+  const syncHeartbeatTickRef = useRef(0);
   const filmesJrQueueRef = useRef<FilmesJrQueue | null>(null);
   const syncAutoplayRef = useRef(false);
   const lastSyncRef = useRef<{ position: number; paused: boolean; at: number } | null>(null);
@@ -650,6 +673,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     let reconnectTimer: number | null = null;
     let turnRefreshTimer: number | null = null;
     let socketOpenTimer: number | null = null;
+    let signalHeartbeatTimer: number | null = null;
     let reconnectAttempt = 0;
     // Verdadeiro assim que a sinalização ficou pronta (signal_ready) alguma
     // vez nesta montagem — só a partir daí uma queda conta como "recuperação"
@@ -822,7 +846,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           signalingDisconnectedAtRef.current = null;
           signalingPhaseRef.current = "connected";
           everConnected = true;
-          nextSocket.send(JSON.stringify({ type: "presence_update", level: 0, muted: micMutedRef.current, outputMuted: outputMutedRef.current, screenSharing: screenSharingRef.current, syncSession: Boolean(syncSessionRef.current) }));
+          nextSocket.send(JSON.stringify(buildPresenceIntent()));
+          if (signalHeartbeatTimer !== null) window.clearInterval(signalHeartbeatTimer);
+          signalHeartbeatTimer = window.setInterval(() => {
+            if (nextSocket.readyState === WebSocket.OPEN) nextSocket.send(JSON.stringify({ type: "heartbeat" }));
+          }, 10_000);
         };
         nextSocket.onmessage = (event) => {
           let parsed: SignalMessage;
@@ -834,6 +862,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         nextSocket.onclose = (event) => {
           if (!active || signalSocketRef.current !== nextSocket) return;
           if (socketOpenTimer !== null) { window.clearTimeout(socketOpenTimer); socketOpenTimer = null; }
+          if (signalHeartbeatTimer !== null) { window.clearInterval(signalHeartbeatTimer); signalHeartbeatTimer = null; }
           signalSocketRef.current = null;
 
           if (event.code === 4004) {
@@ -913,6 +942,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       if (turnRefreshTimer !== null) window.clearTimeout(turnRefreshTimer);
       if (socketOpenTimer !== null) window.clearTimeout(socketOpenTimer);
+      if (signalHeartbeatTimer !== null) window.clearInterval(signalHeartbeatTimer);
       clearMeshTeardownTimer();
       signalingDisconnectedAtRef.current = null;
       signalingPhaseRef.current = "idle";
@@ -1016,11 +1046,31 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     };
   }
 
-  function sendSignal(message: object) {
+  // `intentKey`/`rebuild` só existem para anúncios de ESTADO (ver comentário
+  // em pendingSignalIntentsRef) — offer/answer/ice_candidate nunca passam
+  // esses parâmetros, então uma falha ali é só descartada, nunca enfileirada.
+  function sendSignal(message: object, intentKey?: SignalIntentKey, rebuild?: () => object | null) {
     const socket = signalSocketRef.current;
-    if (socket?.readyState !== WebSocket.OPEN) return false;
+    if (socket?.readyState !== WebSocket.OPEN) {
+      if (intentKey && rebuild) pendingSignalIntentsRef.current.queue(intentKey, rebuild);
+      return false;
+    }
     socket.send(JSON.stringify(message));
+    if (intentKey) pendingSignalIntentsRef.current.resolve(intentKey);
     return true;
+  }
+
+  // Chamado depois que a sinalização volta (signal_ready) — a fila mesma
+  // (SignalIntentQueue) já garante que isso nunca é um replay cego: cada
+  // intenção pendente é reconstruída a partir do estado ATUAL do app antes
+  // de ser reenviada. Se a reconexão cair nesse meio-tempo, `sendSignal`
+  // reenfileira sozinho.
+  function flushPendingSignalIntents() {
+    pendingSignalIntentsRef.current.flush((message, key, rebuild) => sendSignal(message, key, rebuild));
+  }
+
+  function clearPendingSignalIntents() {
+    pendingSignalIntentsRef.current.clear();
   }
 
   function voiceMemberFromPeer(peer: PeerInfo): VoiceMember {
@@ -1041,6 +1091,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   async function handleSignalMessage(data: SignalMessage) {
     if (data.type === "signal_ready") {
+      // A sinalização voltou de verdade — reconcilia qualquer intenção de
+      // estado (presence/tela via SFU/sessão sincronizada) que ficou
+      // pendente enquanto o socket estava fechado, sempre a partir do
+      // estado ATUAL, nunca de um payload congelado (ver flushPendingSignalIntents).
+      flushPendingSignalIntents();
       const previousLocalSessionId = localSessionIdRef.current;
       localSessionIdRef.current = data.sessionId;
       const freshRosterIds = new Set(data.peers.map((peer) => peer.sessionId));
@@ -1065,7 +1120,30 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       for (const peer of data.peers) {
         voicePeerInfoBySessionRef.current.set(peer.sessionId, peer);
         onVoicePresenceUpsert(voiceMemberFromPeer(peer));
-        if (!voiceMeshPeersRef.current.has(peer.sessionId)) await offerToPeer(peer.sessionId);
+        const existingPeer = voiceMeshPeersRef.current.get(peer.sessionId);
+        if (!existingPeer) {
+          // No roster, sem RTCPeerConnection local — par novo (ou a malha
+          // antiga inteira foi descartada acima por mudança de sessionId).
+          await offerToPeer(peer.sessionId);
+          continue;
+        }
+        // Já tínhamos um par para essa sessão. Se o WebSocket e o ICE caíram
+        // juntos, `restartIcePeer` pode ter desistido enquanto o socket
+        // estava fechado (`signalSocketRef.current?.readyState !==
+        // WebSocket.OPEN`) — sem re-tentar aqui, esse par ficava travado para
+        // sempre em disconnected/failed, porque oniceconnectionstatechange só
+        // dispara de novo numa MUDANÇA de estado, e ele já estava parado.
+        // connected/completed: preserva sem tocar. Um estado intermediário
+        // preso (connecting/new por tempo demais) já tem seu próprio watchdog
+        // armado por quem criou a oferta original.
+        const iceState = existingPeer.iceConnectionState;
+        if (existingPeer.signalingState === "have-local-offer" && existingPeer.localDescription?.type === "offer") {
+          sendSignal({ type: "offer", targetSessionId: peer.sessionId, description: existingPeer.localDescription });
+          armConnectivityWatchdog(peer.sessionId, PEER_CONNECTIVITY_WATCHDOG_MS);
+        } else if (pendingRenegotiationRef.current.has(peer.sessionId) && existingPeer.signalingState === "stable") {
+          pendingRenegotiationRef.current.delete(peer.sessionId);
+          void renegotiatePeer(peer.sessionId);
+        } else if (iceState === "disconnected" || iceState === "failed") void restartIcePeer(peer.sessionId);
       }
       // Snapshot autoritativo da sessão sincronizada (plano de controle
       // confiável pelo WebSocket) — quem entra agora ou está retomando não
@@ -1139,20 +1217,29 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       return;
     }
     if (data.type === "sync_state") {
-      // Início/fim autoritativo pelo WebSocket — a posição a cada heartbeat
-      // continua só no datachannel (mais barato e mais frequente). Reusa a
-      // mesma lógica de sync_start/sync_stop do datachannel para não duplicar
-      // (e arriscar divergir) o tratamento de troca de mídia/YouTube/URL direta.
+      // Início/fim autoritativo pelo WebSocket — reusa a mesma lógica de
+      // sync_start/sync_stop do datachannel para não duplicar (e arriscar
+      // divergir) o tratamento de troca de mídia/YouTube/URL direta. Mas o
+      // condutor agora também reanuncia periodicamente pelo WebSocket (posição
+      // e pause/play, não só início/fim — ver announceSyncNow/startSyncHeartbeat)
+      // para o snapshot do backend nunca ficar parado: se a sessão já é a
+      // mesma que já conhecemos localmente, isso é só uma atualização de
+      // posição/pause, não um novo início — tratar como "sync_start" de novo
+      // reabriria a lista de episódios, resetaria autoplay etc. a cada 10s.
       if (data.active && data.payload) {
-        handleWireMessage(JSON.stringify({
-          type: "sync_start",
-          id: data.payload.id,
-          mediaUrl: data.payload.mediaUrl,
-          mediaTitle: data.payload.mediaTitle,
-          positionSeconds: data.payload.positionSeconds,
-          paused: data.payload.paused,
-          kind: data.payload.kind,
-        } satisfies WireMessage), data.senderSessionId);
+        if (syncSessionRef.current?.id === data.payload.id) {
+          handleWireMessage(JSON.stringify({ type: "sync_state", id: data.payload.id, positionSeconds: data.payload.positionSeconds, paused: data.payload.paused } satisfies WireMessage), data.senderSessionId);
+        } else {
+          handleWireMessage(JSON.stringify({
+            type: "sync_start",
+            id: data.payload.id,
+            mediaUrl: data.payload.mediaUrl,
+            mediaTitle: data.payload.mediaTitle,
+            positionSeconds: data.payload.positionSeconds,
+            paused: data.payload.paused,
+            kind: data.payload.kind,
+          } satisfies WireMessage), data.senderSessionId);
+        }
       } else if (!data.active && syncSessionRef.current) {
         handleWireMessage(JSON.stringify({ type: "sync_stop", id: syncSessionRef.current.id } satisfies WireMessage), data.senderSessionId);
       }
@@ -1245,7 +1332,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const offer = await peer.createOffer();
       if (offer.sdp) offer.sdp = enableOpusFecAndDtx(offer.sdp);
       await peer.setLocalDescription(offer);
-      sendSignal({ type: "offer", targetSessionId, description: peer.localDescription });
+      if (!sendSignal({ type: "offer", targetSessionId, description: peer.localDescription })) pendingRenegotiationRef.current.add(targetSessionId);
       armConnectivityWatchdog(targetSessionId, PEER_CONNECTIVITY_WATCHDOG_MS);
     } catch (error) {
       console.warn("Concord: falha ao criar/enviar oferta inicial", targetSessionId, error);
@@ -1258,6 +1345,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   async function renegotiatePeer(targetSessionId: string) {
     const peer = voiceMeshPeersRef.current.get(targetSessionId);
     if (!peer) { pendingRenegotiationRef.current.delete(targetSessionId); return; }
+    if (signalSocketRef.current?.readyState !== WebSocket.OPEN) { pendingRenegotiationRef.current.add(targetSessionId); return; }
     // A checagem de signalingState sozinha não fecha a janela entre `createOffer`
     // e `setLocalDescription` resolver — o navegador só muda o signalingState
     // depois que `setLocalDescription` de fato aplica a oferta. `makingOfferRef`
@@ -1276,7 +1364,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const offer = await peer.createOffer();
       if (offer.sdp) offer.sdp = enableOpusFecAndDtx(offer.sdp);
       await peer.setLocalDescription(offer);
-      sendSignal({ type: "offer", targetSessionId, description: peer.localDescription });
+      if (!sendSignal({ type: "offer", targetSessionId, description: peer.localDescription })) pendingRenegotiationRef.current.add(targetSessionId);
     } catch (error) {
       console.warn("Concord: falha ao renegociar oferta local", targetSessionId, error);
       pendingRenegotiationRef.current.add(targetSessionId); // tenta de novo quando voltar a estabilizar
@@ -1435,7 +1523,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     // está "stable" (outra negociação em voo); assim que volta a "stable",
     // dispara de novo em vez de deixar a renegociação perdida para sempre.
     peer.onsignalingstatechange = () => {
-      if (peer.signalingState === "stable" && pendingRenegotiationRef.current.delete(targetSessionId)) void renegotiatePeer(targetSessionId);
+      if (peer.signalingState !== "stable") return;
+      // A colisão de ofertas (glare) já foi resolvida — um `ignoreOfferRef`
+      // que ficasse `true` até a PRÓXIMA oferta recebida (em vez de até aqui)
+      // fazia candidatos ICE legítimos da negociação seguinte (ex.: mais
+      // candidatos trickle depois que a conexão já estabeleceu) serem
+      // descartados silenciosamente por um booleano persistente, não pela
+      // colisão em si.
+      ignoreOfferRef.current.delete(targetSessionId);
+      if (pendingRenegotiationRef.current.delete(targetSessionId)) void renegotiatePeer(targetSessionId);
     };
     return peer;
   }
@@ -1661,12 +1757,27 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     else if (remoteScreenOwnerRef.current === sessionId) clearRemoteScreen();
   }
 
+  // Cancela uma recuperação de SFU em andamento E libera qualquer chamador
+  // que estivesse esperando `sfuSessionPromiseRef` por ela — sem isso, a
+  // promise criada em beginSfuRecovery ficava travada para sempre (nunca
+  // resolvia, porque cancelar no meio nunca chama onRecovered/onExhausted).
+  function cancelSfuRecovery() {
+    sfuRecoveryControllerRef.current.cancel();
+    sfuRecoverySettleRef.current?.(null);
+    sfuRecoverySettleRef.current = null;
+  }
+
   function closeVoiceMesh() {
     // Cancela qualquer autorrecuperação de SFU em andamento antes de mexer em
     // sfuSessionRef — sem isso, uma tentativa que estava no meio de criar uma
     // sessão nova poderia terminar depois e reatribuir sfuSessionRef mesmo
     // já tendo saído da sala de voz.
-    sfuRecoveryControllerRef.current.cancel();
+    cancelSfuRecovery();
+    // Isolamento por sessão/epoch de conexão: uma intenção enfileirada para a
+    // sala/sessão anterior nunca pode vazar e ser reenviada depois que a
+    // malha foi derrubada (troca de sala, saída, sessionId trocou porque o
+    // backend não segurou a vaga a tempo).
+    clearPendingSignalIntents();
     for (const sessionId of [...voiceMeshPeersRef.current.keys()]) removeVoicePeer(sessionId);
     iceRestartTimersRef.current.forEach((timer) => window.clearTimeout(timer));
     iceRestartTimersRef.current.clear();
@@ -1709,6 +1820,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     return sent;
   }
 
+  // Recalcula a presença atual a partir dos refs ao vivo — usada tanto para
+  // enviar quanto para reconstruir a intenção "presence" na fila (ver
+  // pendingSignalIntentsRef). O nível de fala em si é só um indicador rápido
+  // e perecível: reenviar 0 num reenvio tardio é inofensivo (o próximo tick
+  // do medidor de nível corrige em menos de 100ms).
+  function buildPresenceIntent(): object {
+    return { type: "presence_update", level: 0, muted: micMutedRef.current, outputMuted: outputMutedRef.current, screenSharing: screenSharingRef.current, syncSession: Boolean(syncSessionRef.current) };
+  }
+
   // A malha P2P entrega o nível de fala quase instantaneamente e não depende
   // do WebSocket de sinalização; manter o envio pelo WebSocket também cobre
   // pares cujo canal de dados ainda não abriu (handshake em andamento).
@@ -1716,17 +1836,31 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     broadcastWire({ type: "voice_activity", level, muted, outputMuted });
     // screenSharing/syncSession vão só pro backend (signal-ready/presence), nunca pela
     // malha P2P: servem só pra quem NÃO está na chamada ver o indicador na sidebar.
-    sendSignal({ type: "presence_update", level, muted, outputMuted, screenSharing: screenSharingRef.current, syncSession: Boolean(syncSessionRef.current) });
+    sendSignal({ type: "presence_update", level, muted, outputMuted, screenSharing: screenSharingRef.current, syncSession: Boolean(syncSessionRef.current) }, "presence", buildPresenceIntent);
+  }
+
+  // Reconstrói o anúncio de tela via SFU a partir do estado ao vivo — usado
+  // tanto pelo envio normal quanto pelo reenvio depois de reconectar. Se não
+  // estamos mais compartilhando (ou a tela é só malha, sem SFU), não há nada
+  // para reconciliar pelo WebSocket: devolve null e a fila simplesmente
+  // descarta a intenção em vez de reabrir um "active:true" que já não é verdade.
+  function buildScreenMediaIntent(): object | null {
+    const state = screenSignalStateRef.current;
+    if (!state) return null;
+    if (!state.active) return { type: "media_stop", kind: "screen", streamId: state.streamId };
+    return { type: "sfu_media_state", kind: "screen", active: true, streamId: state.streamId, sfuSessionId: state.publication.sessionId, sfuTracks: state.publication.tracks };
   }
 
   function sendSfuMediaState(active: boolean, streamId: string, publication?: SfuPublication) {
-    return sendSignal({
-      type: "sfu_media_state",
-      kind: "screen",
-      active,
-      streamId,
-      ...(publication ? { sfuSessionId: publication.sessionId, sfuTracks: publication.tracks } : {}),
-    });
+    if (active && publication) screenSignalStateRef.current = { active: true, streamId, publication };
+    else if (!active) screenSignalStateRef.current = { active: false, streamId };
+    const message = buildScreenMediaIntent();
+    return message ? sendSignal(message, "screen_media", buildScreenMediaIntent) : false;
+  }
+
+  function buildCameraMediaIntent(): object | null {
+    const state = cameraSignalStateRef.current;
+    return state ? { type: "media_stop", kind: "camera", streamId: state.streamId } : null;
   }
 
   // Plano de controle confiável pelo WebSocket para início/fim da sessão
@@ -1736,10 +1870,26 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // sinalização não precisa esperar a malha WebRTC terminar de se formar
   // para saber que já existe um filme rolando.
   function announceSyncStateOverSignaling(active: boolean, session?: SyncSession, positionSeconds = 0, paused = true) {
-    syncStateVersionRef.current += 1;
-    sendSignal(active && session
-      ? { type: "sync_state", active: true, version: syncStateVersionRef.current, id: session.id, mediaUrl: session.mediaUrl, mediaTitle: session.mediaTitle, kind: session.kind, positionSeconds, paused }
-      : { type: "sync_state", active: false, version: syncStateVersionRef.current });
+    if (!session) return; // nunca deveria acontecer — todo chamador passa a sessão sendo (des)ativada
+    if (syncEpochRef.current !== session.id) { syncEpochRef.current = session.id; syncRevisionRef.current = 0; }
+    syncRevisionRef.current += 1;
+    const revision = syncRevisionRef.current;
+    const epoch = session.id;
+    // Recalcula posição/pause relendo o player na hora de mandar — nunca um
+    // valor congelado do instante da chamada, sobretudo importante num
+    // reenvio depois de reconectar (ver pendingSignalIntentsRef).
+    const rebuild = (): object | null => {
+      if (!active) return { type: "sync_state", active: false, epoch, revision };
+      if (syncSessionRef.current?.id !== epoch) return null; // a sessão já trocou de novo — o anúncio mais recente (epoch novo) prevalece
+      if (session.kind === "youtube") {
+        const player = youtubePlayerRef.current;
+        return { type: "sync_state", active: true, epoch, revision, id: session.id, mediaUrl: session.mediaUrl, mediaTitle: session.mediaTitle, kind: session.kind, positionSeconds: player?.getCurrentTime() ?? positionSeconds, paused: player ? player.getPlayerState() !== 1 : paused };
+      }
+      const player = videoRef.current;
+      return { type: "sync_state", active: true, epoch, revision, id: session.id, mediaUrl: session.mediaUrl, mediaTitle: session.mediaTitle, kind: session.kind, positionSeconds: player?.currentTime ?? positionSeconds, paused: player?.paused ?? paused };
+    };
+    const message = rebuild();
+    if (message) sendSignal(message, "sync_state", rebuild);
   }
 
   async function ensureSfuSession() {
@@ -1795,14 +1945,42 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     screenSfuPublicationRef.current = null;
     setNotice("Recuperando a transmissão de tela…");
 
+    // Coordena com ensureSfuSession(): enquanto a recuperação está em
+    // andamento, QUALQUER chamador concorrente (ex.: subscribeSfuBroadcast
+    // reagindo a um peer_joined que chegou bem no meio da queda) precisa
+    // convergir para a MESMA sessão sendo criada aqui, nunca abrir uma
+    // segunda. `sfuSessionPromiseRef` é o mesmo mecanismo que ensureSfuSession
+    // já usa para colapsar chamadas concorrentes — reaproveitado aqui em vez
+    // de deixar createSession() chamar CloudflareSfuSession.create() por
+    // fora dele, que era exatamente o buraco por onde uma segunda sessão
+    // conseguia nascer.
+    let resolveRecoveryPromise: (session: CloudflareSfuSession | null) => void = () => undefined;
+    const recoveryPromise = new Promise<CloudflareSfuSession | null>((resolve) => { resolveRecoveryPromise = resolve; });
+    sfuSessionPromiseRef.current = recoveryPromise;
+    const settleRecoveryPromise = (session: CloudflareSfuSession | null) => {
+      if (sfuSessionPromiseRef.current === recoveryPromise) sfuSessionPromiseRef.current = null;
+      if (sfuRecoverySettleRef.current === settleRecoveryPromise) sfuRecoverySettleRef.current = null;
+      resolveRecoveryPromise(session);
+    };
+    sfuRecoverySettleRef.current = settleRecoveryPromise;
+
     void controller.begin(
       failedSession,
       {
         closeSession: (session) => { session.close(); if (sfuSessionRef.current === session) sfuSessionRef.current = null; },
         createSession: async () => {
           if (sfuUnavailableRef.current || !activeVoiceChannelId) return null;
-          try { return await CloudflareSfuSession.create(activeVoiceChannelId); }
-          catch { return null; }
+          try {
+            const fresh = await CloudflareSfuSession.create(activeVoiceChannelId);
+            // Vira a sessão ativa PROVISÓRIA assim que existe — antes de
+            // republicar ou ressubscrever qualquer coisa — porque
+            // ensureSfuSession() checa `sfuSessionRef.current` primeiro. Sem
+            // isso, uma chamada concorrente via subscribeSfuBroadcast via
+            // ensureSfuSession() não tinha como saber que uma recuperação já
+            // estava criando uma sessão e criava a dela própria.
+            if (fresh) sfuSessionRef.current = fresh;
+            return fresh;
+          } catch { return null; }
         },
         restore: async (session) => {
           if (wasPublishingViaSfu && streamToRepublish && screenSharingRef.current) {
@@ -1837,6 +2015,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         onRecovered: (session) => {
           sfuSessionRef.current = session;
           wireSfuRecovery(session);
+          settleRecoveryPromise(session);
           setNotice("Transmissão de tela recuperada.");
         },
         onExhausted: () => {
@@ -1847,6 +2026,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           // própria transmissão ativa para o fallback em malha automaticamente,
           // sem pedir para o usuário parar e transmitir de novo.
           sfuUnavailableRef.current = true;
+          settleRecoveryPromise(null);
           for (const [broadcastId] of broadcastsToResubscribe)
             if (remoteBroadcastsRef.current.some((item) => item.id === broadcastId)) removeRemoteBroadcast(broadcastId);
           if (wasPublishingViaSfu && streamToRepublish && screenSharingRef.current && screenStreamRef.current === streamToRepublish) {
@@ -2834,7 +3014,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   function stopSyncSession(broadcast = true) {
     const session = syncSessionRef.current;
     stopSyncHeartbeat();
-    if (session && broadcast && session.conductor) { broadcastWire({ type: "sync_stop", id: session.id }); announceSyncStateOverSignaling(false); }
+    if (session && broadcast && session.conductor) { broadcastWire({ type: "sync_stop", id: session.id }); announceSyncStateOverSignaling(false, session); }
     syncSessionRef.current = null;
     filmesJrQueueRef.current = null;
     setFilmesJrEpisodesOpen(false);
@@ -2854,24 +3034,34 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (selectedViewRef.current === "sync") selectFallbackSource("sync");
   }
 
-  // Só o condutor emite; os demais apenas corrigem contra o que recebem.
+  // Só o condutor emite; os demais apenas corrigem contra o que recebem. O
+  // datachannel carrega a posição a cada tick (fast path); a cada
+  // SYNC_WS_HEARTBEAT_EVERY ticks o mesmo estado também viaja pelo WebSocket
+  // (plano de controle confiável), para o snapshot do backend nunca ficar
+  // parado no valor do início da sessão — datachannel nunca é fonte única de verdade.
   function startSyncHeartbeat() {
     stopSyncHeartbeat();
+    syncHeartbeatTickRef.current = 0;
     const beat = () => {
       const session = syncSessionRef.current;
       if (!session?.conductor) return;
+      syncHeartbeatTickRef.current += 1;
+      const alsoOverSignaling = syncHeartbeatTickRef.current % SYNC_WS_HEARTBEAT_EVERY === 0;
       if (session.kind === "youtube") {
         const player = youtubePlayerRef.current;
         if (!player) return;
         const position = player.getCurrentTime();
+        const paused = player.getPlayerState() !== 1;
         setSyncPosition(position);
-        broadcastWire({ type: "sync_state", id: session.id, positionSeconds: position, paused: player.getPlayerState() !== 1 });
+        broadcastWire({ type: "sync_state", id: session.id, positionSeconds: position, paused });
+        if (alsoOverSignaling) announceSyncStateOverSignaling(true, session, position, paused);
         return;
       }
       const player = videoRef.current;
       if (!player) return;
       setSyncPosition(player.currentTime);
       broadcastWire({ type: "sync_state", id: session.id, positionSeconds: player.currentTime, paused: player.paused });
+      if (alsoOverSignaling) announceSyncStateOverSignaling(true, session, player.currentTime, player.paused);
     };
     beat();
     syncHeartbeatRef.current = window.setInterval(beat, SYNC_HEARTBEAT_MS);
@@ -2882,19 +3072,26 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     syncHeartbeatRef.current = null;
   }
 
-  // Ações do condutor propagam na hora, sem esperar o próximo heartbeat.
+  // Ações do condutor (play/pause/seek) propagam na hora, sem esperar o
+  // próximo heartbeat — e também pelo WebSocket, não só pelo datachannel:
+  // uma pausa não pode ficar invisível para quem entra achando que ainda
+  // está tocando (ver signal_ready.syncState no backend).
   function announceSyncNow() {
     const session = syncSessionRef.current;
     if (!session?.conductor) return;
     if (session.kind === "youtube") {
       const player = youtubePlayerRef.current;
       if (!player) return;
-      broadcastWire({ type: "sync_state", id: session.id, positionSeconds: player.getCurrentTime(), paused: player.getPlayerState() !== 1 });
+      const position = player.getCurrentTime();
+      const paused = player.getPlayerState() !== 1;
+      broadcastWire({ type: "sync_state", id: session.id, positionSeconds: position, paused });
+      announceSyncStateOverSignaling(true, session, position, paused);
       return;
     }
     const player = videoRef.current;
     if (!player) return;
     broadcastWire({ type: "sync_state", id: session.id, positionSeconds: player.currentTime, paused: player.paused });
+    announceSyncStateOverSignaling(true, session, player.currentTime, player.paused);
   }
 
   // Chega a cada heartbeat do condutor: guarda a referência e trata play/pause.
@@ -3474,7 +3671,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (!screenStreamRef.current && !screenSharingRef.current) return;
     // O usuário decidiu encerrar a transmissão — nenhuma recuperação de SFU
     // em andamento deve republicar essa tela depois que ela já foi parada.
-    sfuRecoveryControllerRef.current.cancel();
+    cancelSfuRecovery();
     const streamId = screenStreamRef.current?.id ?? "";
     stopScreenTuning();
     screenStartedAtRef.current = 0;
@@ -3500,8 +3697,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     screenSharingRef.current = false;
     broadcastWire({ type: "screen_state", active: false });
     if (streamId) broadcastWire({ type: "media_state", kind: "screen", active: false, streamId, displayName: user.displayName });
-    if (streamId && sfuPublication) sendSfuMediaState(false, streamId);
-    if (streamId) sendSignal({ type: "media_stop", kind: "screen", streamId });
+    // Em uma queda temporaria do WebSocket, conserva a intencao de parada
+    // para reconciliar quando a sinalizacao voltar. Em uma saida definitiva
+    // da sala, localSessionId ja foi limpo: peer_left/room_closed faz a
+    // limpeza remota e nao devemos carregar um media_stop para a proxima sala.
+    if (streamId && localSessionIdRef.current) sendSfuMediaState(false, streamId);
     if (renegotiate && !sfuPublication) await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
     if (selectedViewRef.current === "local-screen") selectFallbackSource("local-screen");
     if (!syncSessionRef.current) setPlaybackPaused(false);
@@ -3533,6 +3733,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       }).catch(() => undefined);
       videoTrack.contentHint = "motion";
       cameraStreamRef.current = stream;
+      cameraSignalStateRef.current = null;
       setCameraSharing(true);
       if (!selectedViewRef.current) selectLocalBroadcast(stream, "local-camera");
       broadcastWire({ type: "media_state", kind: "camera", active: true, streamId: stream.id, displayName: user.displayName });
@@ -3566,7 +3767,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setCameraSharing(false);
     if (selectedViewRef.current === "local-camera") selectFallbackSource("local-camera");
     broadcastWire({ type: "media_state", kind: "camera", active: false, streamId: stream.id, displayName: user.displayName });
-    sendSignal({ type: "media_stop", kind: "camera", streamId: stream.id });
+    if (localSessionIdRef.current) {
+      cameraSignalStateRef.current = { active: false, streamId: stream.id };
+      sendSignal({ type: "media_stop", kind: "camera", streamId: stream.id }, "camera_media", buildCameraMediaIntent);
+    } else {
+      cameraSignalStateRef.current = null;
+    }
     if (renegotiate) await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
   }
 
@@ -3746,7 +3952,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       setSyncPosition(position);
     }
     setSyncPlayerPaused(true);
-    if (session.conductor) broadcastWire({ type: "sync_state", id: session.id, positionSeconds: position, paused: true });
+    if (session.conductor) {
+      broadcastWire({ type: "sync_state", id: session.id, positionSeconds: position, paused: true });
+      announceSyncStateOverSignaling(true, session, position, true);
+    }
     setNotice("Votação aprovada: a sessão sincronizada foi pausada para todos.");
   }
 
