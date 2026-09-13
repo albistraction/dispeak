@@ -1397,12 +1397,21 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             {connectionStatsOpen && <div className="absolute bottom-full right-2 z-[600] mb-2 w-72 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Estatísticas da conexão">
               <header className="flex items-center justify-between border-b border-stone-200 px-3.5 py-2.5 text-sm font-semibold dark:border-stone-800"><span className="flex items-center gap-2"><RiSignalTowerFill className="h-4 w-4" /><b>Conexão de voz</b></span><button type="button" onClick={() => setConnectionStatsOpen(false)} aria-label="Fechar estatísticas" className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"><RiCloseFill className="h-4 w-4" /></button></header>
               {connectionStatsLoading && !connectionStats ? <p className="p-3.5 text-xs text-stone-500">Medindo conexão…</p> : <div className="grid grid-cols-2 gap-2.5 p-3.5 text-xs">
-                <span><small className="block text-stone-400">Estado</small><b className={connectionStats?.status === "connected" ? "text-brand-600" : connectionStats?.status === "failed" ? "text-red-600" : "text-amber-600"}>{connectionStats?.status === "connected" ? "Conectada" : connectionStats?.status === "failed" ? "Falhou" : connectionStats?.status === "connecting" ? "Conectando" : connectionStats?.status === "offline" ? "Offline" : "Aguardando"}</b></span>
+                <span><small className="block text-stone-400">Estado</small><b className={connectionStats?.status === "connected" ? "text-brand-600" : connectionStats?.status === "failed" ? "text-red-600" : "text-amber-600"}>{connectionStats?.status === "connected" ? "Conectada" : connectionStats?.status === "degraded" ? "Instável" : connectionStats?.status === "recovering" ? "Reconectando" : connectionStats?.status === "failed" ? "Falhou" : connectionStats?.status === "connecting" ? "Conectando" : connectionStats?.status === "offline" ? "Offline" : "Aguardando"}</b></span>
                 <span><small className="block text-stone-400">Participantes</small><b>{connectionStats?.peers ?? 0}</b></span>
                 <span><small className="block text-stone-400">Latência</small><b>{connectionStats?.latencyMs == null ? "—" : `${connectionStats.latencyMs} ms`}</b></span>
                 <span><small className="block text-stone-400">Perda</small><b>{connectionStats?.packetLossPercent == null ? "—" : `${connectionStats.packetLossPercent}%`}</b></span>
                 <span><small className="block text-stone-400">Jitter</small><b>{connectionStats?.jitterMs == null ? "—" : `${connectionStats.jitterMs} ms`}</b></span>
                 <span><small className="block text-stone-400">Rota</small><b>{connectionStats?.route === "relay" ? "TURN" : connectionStats?.route === "direct" ? "P2P direta" : connectionStats?.route === "mixed" ? "P2P + TURN" : "—"}{connectionStats?.protocol ? ` · ${connectionStats.protocol}` : ""}</b></span>
+              </div>}
+              {Boolean(connectionStats?.perPeer.some((peer) => peer.status !== "connected")) && <div className="border-t border-stone-200 px-3.5 py-2.5 text-xs dark:border-stone-800">
+                <small className="mb-1.5 block text-stone-400">Participantes com problema</small>
+                <ul className="space-y-1">
+                  {connectionStats!.perPeer.filter((peer) => peer.status !== "connected").map((peer) => <li key={peer.userId} className="flex items-center justify-between gap-2"><span className="truncate">{peer.displayName}</span><b className={peer.status === "failed" ? "text-red-600" : "text-amber-600"}>{peer.status === "failed" ? "Falhou" : peer.status === "recovering" ? "Reconectando" : "Conectando"}</b></li>)}
+                </ul>
+              </div>}
+              {connectionStats?.status === "failed" && <div className="border-t border-stone-200 p-3.5 dark:border-stone-800">
+                <Button size="sm" className="w-full" onClick={() => activeRoomRef.current?.retryVoiceConnection()}>Tentar novamente</Button>
               </div>}
               <p className="border-t border-stone-200 px-3.5 py-2 text-[10px] text-stone-400 dark:border-stone-800">Atualiza automaticamente a cada 2 segundos.</p>
             </div>}

@@ -432,8 +432,11 @@ test("ICE restart força relay-only após falhas repetidas e recria o canal de c
   assert.match(room, /const iceRestartAttemptsRef = useRef\(new Map<string, number>\(\)\)/);
 
   // o fallback é por par (RTCPeerConnection.setConfiguration), não global —
-  // outro par ou uma sessão de chamada nova não herdam o relay forçado
-  assert.match(room, /attempts > ICE_RELAY_FALLBACK_ATTEMPTS && peer\.getConfiguration\(\)\.iceTransportPolicy !== "relay"/);
+  // outro par ou uma sessão de chamada nova não herdam o relay forçado.
+  // shouldForceRelay é a mesma decisão extraída para app/room-client/connection-recovery.ts
+  // (testada em isolamento em tests/connection-recovery.test.mjs).
+  assert.match(room, /import \{[^}]*shouldForceRelay[^}]*\} from "\.\/room-client\/connection-recovery"/);
+  assert.match(room, /shouldForceRelay\(attempts, ICE_RELAY_FALLBACK_ATTEMPTS\) && peer\.getConfiguration\(\)\.iceTransportPolicy !== "relay"/);
   assert.match(room, /peer\.setConfiguration\(\{ \.\.\.rtcConfigRef\.current, iceTransportPolicy: "relay" \}\)/);
 
   // a renovação periódica de credenciais TURN não pode desfazer um relay já
@@ -441,9 +444,13 @@ test("ICE restart força relay-only após falhas repetidas e recria o canal de c
   assert.match(room, /const forcedRelay = peer\.getConfiguration\(\)\.iceTransportPolicy === "relay"/);
   assert.match(room, /peer\.setConfiguration\(forcedRelay \? \{ \.\.\.nextConfig, iceTransportPolicy: "relay" \} : nextConfig\)/);
 
-  // o contador zera ao reconectar, para uma falha isolada futura não forçar
-  // relay cedo demais
-  assert.match(room, /peer\.iceConnectionState === "connected" \|\| peer\.iceConnectionState === "completed"\) \{[\s\S]{0,220}iceRestartAttemptsRef\.current\.delete\(targetSessionId\)/);
+  // o contador só zera depois de ICE_STABILITY_WINDOW_MS de estabilidade real
+  // (iceRouteIsStable), não na hora que volta a "connected" — uma rota que
+  // oscila connected/disconnected a cada poucos segundos nunca deve resetar de
+  // graça, senão o fallback pra relay nunca é alcançado numa rota flapping.
+  assert.match(room, /const ICE_STABILITY_WINDOW_MS = 30_000/);
+  assert.match(room, /iceStableSinceRef\.current\.set\(targetSessionId, Date\.now\(\)\)/);
+  assert.match(room, /iceRouteIsStable\(stableSince, Date\.now\(\), ICE_STABILITY_WINDOW_MS\)\) iceRestartAttemptsRef\.current\.delete\(targetSessionId\)/);
 
   // o datachannel de controle roda sobre o mesmo DTLS\/SCTP do ICE e pode
   // fechar numa falha; sem recriar, chat/voto/sync ficam mudos mesmo com o

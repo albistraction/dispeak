@@ -1,0 +1,134 @@
+// Matemática pura de recuperação de conexão (sinalização WS, malha ICE e
+// agregação de status). Nada aqui toca `window`, `WebSocket` ou
+// `RTCPeerConnection` — é testável em Node puro (ver
+// tests/connection-recovery.test.mjs), no mesmo espírito de
+// app/playback-sync.ts e app/screen-quality.ts.
+
+export type SignalingPhase = "idle" | "connecting" | "connected" | "recovering" | "failed";
+export type CallStatus = "offline" | "waiting" | "connecting" | "recovering" | "connected" | "degraded" | "failed";
+
+export type PeerConnectionSnapshot = {
+  connection: RTCPeerConnectionState;
+  ice?: RTCIceConnectionState;
+};
+
+/**
+ * Decide quem cede numa colisão de ofertas (glare) do "perfect negotiation".
+ * A escolha precisa ser determinística e simétrica: os dois lados comparam os
+ * mesmos dois `sessionId` e têm que chegar a papéis opostos. O par "educado"
+ * (`polite`) aceita a oferta recebida e descarta a própria (rollback); o
+ * "não educado" ignora a oferta recebida e mantém a própria em voo.
+ *
+ * Mantém a mesma ordenação já usada para decidir quem reinicia o ICE primeiro
+ * (`localeCompare` entre os dois `sessionId`), só invertendo o sentido: o
+ * mesmo lado que já "age primeiro" no restart (id menor) também é o
+ * "impolite" aqui, para não introduzir uma segunda regra de desempate.
+ */
+export function isPolitePeer(localSessionId: string, remoteSessionId: string): boolean {
+  return localSessionId.localeCompare(remoteSessionId) > 0;
+}
+
+export type OfferCollisionInput = {
+  polite: boolean;
+  /** Uma oferta local já está em voo (entre `createOffer()` e `setLocalDescription` resolver — signalingState ainda não mudou nesse intervalo). */
+  makingOffer: boolean;
+  /** Estamos no meio de `setRemoteDescription(answer)` — janela extra de instabilidade em alguns navegadores. */
+  isSettingRemoteAnswerPending: boolean;
+  signalingState: RTCSignalingState;
+};
+export type OfferCollisionDecision = {
+  /** Chegou uma oferta enquanto este lado também estava negociando. */
+  collision: boolean;
+  /** Este lado deve descartar a oferta recebida e manter a própria (glare, lado "não educado"). */
+  ignoreOffer: boolean;
+  /** Este lado deve fazer rollback da própria oferta antes de aceitar a recebida (glare, lado "educado"). */
+  shouldRollback: boolean;
+};
+
+/**
+ * Decisão central do "perfect negotiation" ao receber uma oferta: detecta
+ * colisão por QUALQUER estado fora de "stable" (não só "have-local-offer") —
+ * `makingOffer`/`isSettingRemoteAnswerPending` cobrem as janelas assíncronas
+ * em que o `signalingState` ainda não refletiu a negociação em andamento.
+ */
+export function decideOfferCollision(input: OfferCollisionInput): OfferCollisionDecision {
+  const collision = input.makingOffer || input.isSettingRemoteAnswerPending || input.signalingState !== "stable";
+  const ignoreOffer = collision && !input.polite;
+  return { collision, ignoreOffer, shouldRollback: collision && !ignoreOffer };
+}
+
+export type BackoffOptions = { baseMs: number; capMs: number; jitterRatio?: number };
+
+/**
+ * Backoff exponencial com jitter simétrico (±jitterRatio) em torno do valor
+ * já limitado pelo teto. `random` é injetável para testes determinísticos.
+ */
+export function computeBackoffDelayMs(attempt: number, options: BackoffOptions, random: () => number = Math.random): number {
+  const exponential = options.baseMs * 2 ** Math.max(0, attempt);
+  const capped = Math.min(exponential, options.capMs);
+  const jitterRatio = options.jitterRatio ?? 0.2;
+  const jitter = capped * jitterRatio * (random() * 2 - 1);
+  return Math.max(0, Math.round(capped + jitter));
+}
+
+/**
+ * Uma rota ICE só é considerada "recuperada" (e o contador de tentativas de
+ * restart pode zerar) depois de ficar `connected`/`completed` por pelo menos
+ * `stabilityWindowMs` seguidos. Sem isso, uma rota direta que oscila entre
+ * `connected` e `disconnected` a cada poucos segundos nunca acumula tentativas
+ * suficientes para acionar o fallback para relay (`shouldForceRelay`) — ela
+ * "reseta" o contador a cada vez que toca `connected`, mesmo que caia de novo
+ * um segundo depois.
+ */
+export function iceRouteIsStable(stableSinceMs: number | null, nowMs: number, stabilityWindowMs: number): boolean {
+  return stableSinceMs !== null && nowMs - stableSinceMs >= stabilityWindowMs;
+}
+
+export function shouldForceRelay(attempts: number, threshold: number): boolean {
+  return attempts > threshold;
+}
+
+/**
+ * Só derruba peers/mídia local depois que a sinalização passa
+ * `graceMs` sem conseguir reabrir o WebSocket. Antes disso a chamada
+ * continua com os `RTCPeerConnection` que já existem — a sinalização é só o
+ * canal de controle para entrar/sair, o áudio/vídeo já estabelecido não
+ * depende dela para continuar fluindo.
+ */
+export function shouldTeardownAfterSignalingLoss(disconnectedAtMs: number, nowMs: number, graceMs: number): boolean {
+  return nowMs - disconnectedAtMs >= graceMs;
+}
+
+/**
+ * Estado visível ao usuário. Corrige o problema de tratar "um peer conectado"
+ * como "a chamada inteira está bem": com `degraded` a UI pode continuar
+ * mostrando "conectado" no geral mas sinalizar problema pontual por
+ * participante (ver `perPeerStatus`).
+ */
+export function aggregateCallStatus(peers: PeerConnectionSnapshot[], signaling: SignalingPhase): CallStatus {
+  if (signaling === "failed" && peers.length === 0) return "failed";
+  if (peers.length === 0) {
+    if (signaling === "connected") return "waiting";
+    if (signaling === "recovering") return "recovering";
+    if (signaling === "connecting") return "connecting";
+    return "offline";
+  }
+  const anyConnected = peers.some((peer) => peer.connection === "connected");
+  const anyTroubled = peers.some((peer) => peer.connection === "failed" || peer.connection === "disconnected" || peer.ice === "failed" || peer.ice === "disconnected");
+  const allConnected = peers.every((peer) => peer.connection === "connected");
+  const allFailed = peers.every((peer) => peer.connection === "failed");
+  if (signaling === "recovering") return "recovering";
+  if (allFailed) return "failed";
+  if (allConnected) return "connected";
+  if (anyConnected && anyTroubled) return "degraded";
+  if (anyConnected) return "connecting";
+  return "connecting";
+}
+
+/** Status individual exibido por participante — nunca escondido atrás do agregado. */
+export function perPeerStatus(peer: PeerConnectionSnapshot): "connecting" | "connected" | "recovering" | "failed" {
+  if (peer.connection === "connected") return "connected";
+  if (peer.connection === "failed" || peer.connection === "closed") return "failed";
+  if (peer.connection === "disconnected" || peer.ice === "disconnected" || peer.ice === "failed") return "recovering";
+  return "connecting";
+}

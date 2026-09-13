@@ -1,4 +1,5 @@
 import { api } from "./api-client";
+import { classifyTransportState, evaluateFreezeSample, stillDownAfterGracePeriod, type FreezeSample } from "./room-client/sfu-recovery";
 
 export type SfuTrackDescriptor = {
   sessionId: string;
@@ -16,6 +17,28 @@ export type SfuPublishOptions = {
   maxFramerate?: number;
   degradationPreference?: RTCDegradationPreference;
 };
+
+// `connecting`/`connected` espelham o RTCPeerConnection cru. `recovering`
+// aparece enquanto o transporte está `disconnected` — pode voltar sozinho,
+// então ainda não é uma falha visível. `failed` é definitivo para esta
+// sessão: quem escuta (RoomClient) deve fechar e recriar. `closed` é só
+// informativo (encerramento local, não dispara recuperação).
+export type SfuConnectionPhase = "connecting" | "connected" | "recovering" | "failed" | "closed";
+export type SfuFreezeEvent = { trackId: string; kind: "audio" | "video"; stalledForMs: number };
+
+// Um `disconnected` isolado (troca de rede, GC de UDP do roteador) costuma se
+// resolver sozinho em 1-2s; só depois desta janela sem voltar a `connected`
+// é que promovemos para `failed` e disparamos recriação de sessão.
+const DISCONNECT_GRACE_MS = 4_000;
+// Intervalo do watchdog de quadro congelado. O limite de tempo parado é
+// deliberadamente generoso (15s, não 7s) e exige duas leituras seguidas
+// confirmando (ver evaluateFreezeSample/minConsecutiveStalls) — uma tela
+// estática legítima (apresentação, jogo em menu) já reduz `framesDecoded`
+// sozinha; sem essa folga e essa confirmação, isso virava reconstrução
+// sucessiva do SFU por um "problema" que não existe.
+const FREEZE_POLL_MS = 3_000;
+const FREEZE_STALL_MS = 15_000;
+const FREEZE_MIN_CONSECUTIVE_STALLS = 2;
 
 type CloudflareTrack = {
   mid?: string;
@@ -54,6 +77,12 @@ export class CloudflareSfuSession {
   private readonly trackWaiters = new Map<string, (track: MediaStreamTrack) => void>();
   private operationQueue: Promise<unknown> = Promise.resolve();
   private closed = false;
+  private phase: SfuConnectionPhase = "connecting";
+  private readonly stateListeners = new Set<(phase: SfuConnectionPhase) => void>();
+  private readonly freezeListeners = new Set<(event: SfuFreezeEvent) => void>();
+  private disconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private freezeInterval: ReturnType<typeof setInterval> | null = null;
+  private readonly freezeState = new Map<string, FreezeSample>();
 
   private constructor(roomId: string, sessionId: string) {
     this.roomId = roomId;
@@ -68,6 +97,106 @@ export class CloudflareSfuSession {
       this.trackWaiters.get(mid)?.(event.track);
       this.trackWaiters.delete(mid);
     });
+    this.peer.addEventListener("connectionstatechange", () => this.handleConnectionStateChange());
+    this.peer.addEventListener("iceconnectionstatechange", () => this.handleConnectionStateChange());
+    this.startFreezeWatchdog();
+  }
+
+  /** Assina mudanças de fase (`connecting|connected|recovering|failed|closed`). Devolve a função para cancelar. */
+  onStateChange(listener: (phase: SfuConnectionPhase) => void): () => void {
+    this.stateListeners.add(listener);
+    return () => this.stateListeners.delete(listener);
+  }
+
+  /** Assina detecção de track travada (getStats sem avanço de quadro por FREEZE_STALL_MS). */
+  onFreeze(listener: (event: SfuFreezeEvent) => void): () => void {
+    this.freezeListeners.add(listener);
+    return () => this.freezeListeners.delete(listener);
+  }
+
+  get connectionPhase(): SfuConnectionPhase {
+    return this.phase;
+  }
+
+  private setPhase(next: SfuConnectionPhase) {
+    if (this.phase === next) return;
+    this.phase = next;
+    for (const listener of this.stateListeners) {
+      try { listener(next); } catch { /* um assinante quebrado não pode derrubar os demais */ }
+    }
+  }
+
+  private clearDisconnectTimer() {
+    if (this.disconnectTimer === null) return;
+    clearTimeout(this.disconnectTimer);
+    this.disconnectTimer = null;
+  }
+
+  private handleConnectionStateChange() {
+    if (this.closed) return;
+    const transport = classifyTransportState(this.peer.connectionState, this.peer.iceConnectionState);
+    if (transport === "connected") { this.clearDisconnectTimer(); this.setPhase("connected"); return; }
+    if (transport === "failed") { this.clearDisconnectTimer(); this.setPhase("failed"); return; }
+    if (transport === "disconnected") {
+      // Não promove a `failed` na hora — dá uma janela para o transporte se
+      // recompor sozinho (troca de rede rápida, GC de porta NAT) antes de
+      // avisar o RoomClient que precisa recriar a sessão inteira.
+      this.setPhase("recovering");
+      if (this.disconnectTimer === null) {
+        this.disconnectTimer = setTimeout(() => {
+          this.disconnectTimer = null;
+          if (this.closed) return;
+          if (stillDownAfterGracePeriod(this.peer.connectionState, this.peer.iceConnectionState)) this.setPhase("failed");
+        }, DISCONNECT_GRACE_MS);
+      }
+      return;
+    }
+    if (transport === "connecting") this.setPhase("connecting");
+  }
+
+  private startFreezeWatchdog() {
+    this.freezeInterval = setInterval(() => void this.pollFreezeWatchdog(), FREEZE_POLL_MS);
+  }
+
+  private async pollFreezeWatchdog() {
+    if (this.closed || this.subscribed.size === 0) return;
+    // Aba em segundo plano/suspensa: navegadores throttlam ou param de
+    // decodificar vídeo de propósito nesse estado — não é uma trava real, e
+    // reagir aqui só ia disparar reconstrução do SFU assim que a aba
+    // voltasse a ficar visível (quando o freeze "aparecer" de repente).
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    // Conexão já sabidamente ruim tem seu próprio caminho de recuperação
+    // (connectionstatechange/iceconnectionstatechange) — não duplica aviso.
+    if (this.phase !== "connected") return;
+    let report: RTCStatsReport;
+    try { report = await this.peer.getStats(); }
+    catch { return; }
+    const now = Date.now();
+    const subscribedTracks = [...this.subscribed.values()];
+    for (const stat of report.values()) {
+      if (stat.type !== "inbound-rtp") continue;
+      const kind = stat.kind as "audio" | "video" | undefined;
+      if (kind !== "video") continue; // "congelado" só faz sentido para vídeo; áudio silencioso não é o mesmo sintoma
+      const trackId = String(stat.trackIdentifier ?? stat.id);
+      const track = subscribedTracks.find((candidate) => candidate.id === trackId);
+      // Track já encerrada/mutada pelo navegador não é uma trava que recriar
+      // a sessão SFU resolve — `attachRemoteTrack`/o listener de "ended" já
+      // cuida da remoção quando for o caso.
+      if (track && (track.readyState === "ended" || track.muted)) { this.freezeState.delete(trackId); continue; }
+      const framesDecoded = Number(stat.framesDecoded ?? stat.framesReceived ?? 0);
+      const bytesReceived = Number(stat.bytesReceived ?? 0);
+      const { sample, shouldNotify } = evaluateFreezeSample(this.freezeState.get(trackId), { framesDecoded, bytesReceived }, now, { stallThresholdMs: FREEZE_STALL_MS, minConsecutiveStalls: FREEZE_MIN_CONSECUTIVE_STALLS });
+      this.freezeState.set(trackId, sample);
+      if (shouldNotify) {
+        const stalledForMs = now - sample.lastAdvanceAt;
+        for (const listener of this.freezeListeners) {
+          try { listener({ trackId, kind: "video", stalledForMs }); }
+          catch { /* um assinante quebrado não pode derrubar os demais */ }
+        }
+      }
+    }
+    for (const trackId of [...this.freezeState.keys()])
+      if (!subscribedTracks.some((track) => track.id === trackId)) this.freezeState.delete(trackId);
   }
 
   static async create(roomId: string): Promise<CloudflareSfuSession | null> {
@@ -215,11 +344,20 @@ export class CloudflareSfuSession {
   close() {
     if (this.closed) return;
     this.closed = true;
+    this.clearDisconnectTimer();
+    if (this.freezeInterval !== null) { clearInterval(this.freezeInterval); this.freezeInterval = null; }
+    this.freezeState.clear();
     this.published.clear();
     for (const track of this.subscribed.values()) track.stop();
     this.subscribed.clear();
     this.trackWaiters.clear();
+    this.stateListeners.clear();
+    this.freezeListeners.clear();
     this.peer.close();
+    // Encerramento explícito nunca precisa de aviso: quem chamou close() já
+    // sabe que está descartando esta sessão (por isso os listeners já foram
+    // limpos acima, sem disparar "closed" para ninguém).
+    this.phase = "closed";
   }
 
   private async answerServerOffer(response: CloudflareNegotiationResponse) {

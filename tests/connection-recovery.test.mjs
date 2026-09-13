@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  aggregateCallStatus,
+  computeBackoffDelayMs,
+  decideOfferCollision,
+  iceRouteIsStable,
+  isPolitePeer,
+  perPeerStatus,
+  shouldForceRelay,
+  shouldTeardownAfterSignalingLoss,
+} from "../app/room-client/connection-recovery.ts";
+
+test("isPolitePeer é determinístico e simétrico entre os dois lados", () => {
+  assert.equal(isPolitePeer("aaa", "bbb"), false);
+  assert.equal(isPolitePeer("bbb", "aaa"), true);
+  // Os dois lados, olhando o mesmo par de sessionId, nunca podem concordar em
+  // ser educados (ou os dois cedem e a oferta se perde) nem os dois serem
+  // grosseiros (glare nunca resolve).
+  assert.notEqual(isPolitePeer("session-1", "session-2"), isPolitePeer("session-2", "session-1"));
+});
+
+test("computeBackoffDelayMs cresce exponencialmente até o teto e aplica jitter limitado", () => {
+  const noJitter = () => 0.5; // random()*2-1 = 0 -> sem desvio
+  assert.equal(computeBackoffDelayMs(0, { baseMs: 1000, capMs: 8000 }, noJitter), 1000);
+  assert.equal(computeBackoffDelayMs(1, { baseMs: 1000, capMs: 8000 }, noJitter), 2000);
+  assert.equal(computeBackoffDelayMs(2, { baseMs: 1000, capMs: 8000 }, noJitter), 4000);
+  assert.equal(computeBackoffDelayMs(10, { baseMs: 1000, capMs: 8000 }, noJitter), 8000);
+
+  for (const attempt of [0, 1, 2, 3, 8]) {
+    const withMaxJitter = computeBackoffDelayMs(attempt, { baseMs: 1000, capMs: 8000, jitterRatio: 0.3 }, () => 1);
+    const withMinJitter = computeBackoffDelayMs(attempt, { baseMs: 1000, capMs: 8000, jitterRatio: 0.3 }, () => 0);
+    assert.ok(withMaxJitter >= withMinJitter);
+    assert.ok(withMaxJitter <= 8000 * 1.3);
+    assert.ok(withMinJitter >= 0);
+  }
+});
+
+test("iceRouteIsStable exige a janela inteira de estabilidade antes de considerar recuperado", () => {
+  assert.equal(iceRouteIsStable(null, 100_000, 30_000), false);
+  assert.equal(iceRouteIsStable(100_000, 110_000, 30_000), false);
+  assert.equal(iceRouteIsStable(100_000, 130_000, 30_000), true);
+  assert.equal(iceRouteIsStable(100_000, 129_999, 30_000), false);
+});
+
+test("shouldForceRelay só depois de ultrapassar o limite de tentativas", () => {
+  assert.equal(shouldForceRelay(1, 2), false);
+  assert.equal(shouldForceRelay(2, 2), false);
+  assert.equal(shouldForceRelay(3, 2), true);
+});
+
+test("shouldTeardownAfterSignalingLoss respeita a janela de tolerância", () => {
+  assert.equal(shouldTeardownAfterSignalingLoss(0, 5_000, 12_000), false);
+  assert.equal(shouldTeardownAfterSignalingLoss(0, 12_000, 12_000), true);
+  assert.equal(shouldTeardownAfterSignalingLoss(0, 30_000, 12_000), true);
+});
+
+test("aggregateCallStatus nunca reporta 'connected' se algum par está com problema", () => {
+  assert.equal(aggregateCallStatus([{ connection: "connected" }], "connected"), "connected");
+  assert.equal(
+    aggregateCallStatus([{ connection: "connected" }, { connection: "disconnected" }], "connected"),
+    "degraded",
+  );
+  assert.equal(aggregateCallStatus([{ connection: "failed" }, { connection: "failed" }], "connected"), "failed");
+  assert.equal(aggregateCallStatus([], "recovering"), "recovering");
+  assert.equal(aggregateCallStatus([{ connection: "connected" }], "recovering"), "recovering");
+  assert.equal(aggregateCallStatus([], "connected"), "waiting");
+  assert.equal(aggregateCallStatus([], "idle"), "offline");
+  assert.equal(aggregateCallStatus([{ connection: "new" }], "connecting"), "connecting");
+});
+
+test("perPeerStatus expõe o problema por participante mesmo com o agregado bom", () => {
+  assert.equal(perPeerStatus({ connection: "connected" }), "connected");
+  assert.equal(perPeerStatus({ connection: "disconnected" }), "recovering");
+  assert.equal(perPeerStatus({ connection: "connecting", ice: "failed" }), "recovering");
+  assert.equal(perPeerStatus({ connection: "failed" }), "failed");
+  assert.equal(perPeerStatus({ connection: "closed" }), "failed");
+  assert.equal(perPeerStatus({ connection: "new" }), "connecting");
+});
+
+test("decideOfferCollision: sem colisão, aceita a oferta normalmente", () => {
+  const decision = decideOfferCollision({ polite: false, makingOffer: false, isSettingRemoteAnswerPending: false, signalingState: "stable" });
+  assert.deepEqual(decision, { collision: false, ignoreOffer: false, shouldRollback: false });
+});
+
+test("decideOfferCollision: colisão com o lado educado faz rollback e aceita a oferta recebida", () => {
+  const decision = decideOfferCollision({ polite: true, makingOffer: true, isSettingRemoteAnswerPending: false, signalingState: "have-local-offer" });
+  assert.deepEqual(decision, { collision: true, ignoreOffer: false, shouldRollback: true });
+});
+
+test("decideOfferCollision: colisão com o lado não educado ignora a oferta recebida sem rollback", () => {
+  const decision = decideOfferCollision({ polite: false, makingOffer: true, isSettingRemoteAnswerPending: false, signalingState: "have-local-offer" });
+  assert.deepEqual(decision, { collision: true, ignoreOffer: true, shouldRollback: false });
+});
+
+test("decideOfferCollision: makingOffer sozinho já conta como colisão mesmo com signalingState ainda 'stable'", () => {
+  // Janela entre createOffer() e setLocalDescription resolver: o navegador
+  // ainda não mudou o signalingState, mas já há uma oferta local em voo.
+  const decision = decideOfferCollision({ polite: false, makingOffer: true, isSettingRemoteAnswerPending: false, signalingState: "stable" });
+  assert.equal(decision.collision, true);
+  assert.equal(decision.ignoreOffer, true);
+});
+
+test("decideOfferCollision: isSettingRemoteAnswerPending sozinho também conta como colisão", () => {
+  const decision = decideOfferCollision({ polite: true, makingOffer: false, isSettingRemoteAnswerPending: true, signalingState: "stable" });
+  assert.equal(decision.collision, true);
+  assert.equal(decision.shouldRollback, true);
+});
+
+test("decideOfferCollision: qualquer signalingState fora de stable conta como colisão, não só have-local-offer", () => {
+  for (const signalingState of ["have-remote-offer", "have-local-pranswer", "have-remote-pranswer", "closed"]) {
+    const decision = decideOfferCollision({ polite: false, makingOffer: false, isSettingRemoteAnswerPending: false, signalingState });
+    assert.equal(decision.collision, true, `signalingState ${signalingState} deveria contar como colisão`);
+  }
+});

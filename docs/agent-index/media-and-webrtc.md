@@ -37,8 +37,14 @@ Pipeline em `enableMic`/`microphoneConstraints`/`createVoiceSuppressor`
 3. `[SYMBOL:preferOpusAudioCodec]` coloca `audio/opus` no início das
    preferências do transceiver antes da primeira oferta (com fallback para a
    ordem nativa em navegadores antigos). `[SYMBOL:tuneMicEncoding]` fixa
-   `maxBitrate = MIC_MAX_BITRATE_BPS` (64000) no `RTCRtpSender` via
+   `maxBitrate = MIC_MAX_BITRATE_BPS` (96000) no `RTCRtpSender` via
    `setParameters` — chamado ao criar cada par novo e após cada `replaceTrack`.
+   `[SYMBOL:enableOpusFecAndDtx]` (`app/voice-settings.ts`, pura, testada em
+   `tests/voice-settings.test.mjs`) ajusta a linha `a=fmtp` do Opus na
+   descrição local (oferta/resposta da malha de voz) para garantir
+   `useinbandfec=1;usedtx=1` — não existe API JS própria para FEC/DTX do
+   Opus, só ajuste de SDP; a função nunca lança e devolve o SDP intacto se
+   não encontrar Opus, então uma negociação nunca quebra por causa disso.
 4. Fallback: se a cadeia Web Audio falhar (ex.: `AudioWorklet`
    indisponível), volta para o stream nativo puro do navegador
    (`voiceSuppressionMode="browser"`).
@@ -94,6 +100,68 @@ codificação no cliente. Fontes acima de 30 fps usam `contentHint:"motion"` e
 `degradationPreference:"maintain-framerate"` tanto no SFU quanto no fallback
 mesh, para o encoder não preservar resolução sacrificando a cadência durante
 gameplay. A Cloudflare distribui essa cópia aos espectadores.
+
+### Autorrecuperação do transporte SFU
+
+`CloudflareSfuSession` monitora `connectionstatechange`/
+`iceconnectionstatechange` do seu `RTCPeerConnection` com o PoP da Cloudflare
+e expõe fases tipadas (`onStateChange`: `connecting|connected|recovering|
+failed|closed`) — um `disconnected` isolado vira só `"recovering"` por
+`DISCONNECT_GRACE_MS` (4s, pode se recompor sozinho); só depois disso (ou de
+um `failed` direto) vira `"failed"`. Um watchdog de quadro congelado
+(`onFreeze`, a cada `FREEZE_POLL_MS`/3s via `getStats()`) só considera trava
+real quando `framesDecoded` para de avançar **enquanto `bytesReceived`
+continua chegando** (uma tela estática legítima também para de produzir
+quadro sozinha — sem esse segundo sinal, isso virava reconstrução sucessiva
+do SFU por um "problema" que não existe) e exige `FREEZE_MIN_CONSECUTIVE_STALLS`
+(2) leituras seguidas confirmando, com tolerância de `FREEZE_STALL_MS` (15s,
+não mais 7s). Também não roda com a aba em segundo plano
+(`document.visibilityState === "hidden"`) nem quando a track já está
+`muted`/`ended` (o listener de "ended" já cuida da remoção). A lógica de
+decisão pura (classificar estado, avaliar amostra de congelamento) mora em
+`app/room-client/sfu-recovery.ts`, sem import de `api-client.ts` — testável
+isoladamente (`tests/sfu-recovery.test.mjs`) sem precisar de um
+`RTCPeerConnection` real. Não confundir com
+`app/room-client/sfu-recovery-controller.ts` (próximo parágrafo): aquele
+decide **se** há problema; este decide **o que fazer**.
+
+`RoomClient.beginSfuRecovery` reage às duas fontes acima delegando para
+`SfuRecoveryController` (`app/room-client/sfu-recovery-controller.ts`) — uma
+máquina de estados explícita por **época** (epoch), não por comparação de
+referência de sessão: cada chamada a `begin()` incrementa a época, e todo
+checkpoint assíncrono (antes/depois de esperar o backoff, antes/depois de
+criar sessão) reconfere se a época ainda é a mesma antes de tocar em qualquer
+estado — se não for (usuário cancelou, ou uma recuperação mais nova já
+começou), a sessão que essa tentativa tiver criado é fechada e a chamada
+simplesmente retorna. Isso corrige um bug real de uma versão anterior
+(`tests/sfu-recovery-controller.test.mjs` trava a correção): comparar
+`sfuSessionRef.current !== failedSession` a cada tentativa fazia a 2ª/3ª
+tentativa serem abortadas silenciosamente assim que a 1ª zerava a ref, e uma
+sessão parcialmente criada numa tentativa abortada nunca era fechada.
+
+Cada tentativa (até 3, com backoff+jitter) fecha a sessão anterior, cria uma
+nova (`ensureSfuSession`), republica a tela local se ainda estiver ativa
+(mesmo `MediaStream`/`streamId` — **nunca reabre o seletor de tela**) e
+ressubscreve todas as transmissões remotas que este cliente estava
+assistindo — se `restore` falhar (publish/subscribe lança), a sessão recém-
+criada é fechada antes de tentar de novo, nunca fica pendurada. A
+republicação bem-sucedida anuncia o novo `sfuSessionId`/`sfuTracks` pelo
+WebSocket (`sfu_media_state`) e pelo datachannel (`media_state`), com o
+mesmo `streamId` de antes. `subscribeSfuBroadcast` detecta esse caso (mesmo
+`broadcastId`, tracks diferentes) e faz uma **substituição no próprio objeto
+`MediaStream`** (`removeTrack`/`addTrack`) em vez de criar uma transmissão
+nova na matriz — o `<video>`/`<audio>` já vinculado continua tocando sem
+religar `srcObject` e sem duplicar. `sfuRecoveryControllerRef.current.cancel()`
+é chamado ao parar a transmissão (`stopCurrentScreen`) ou sair da chamada
+(`closeVoiceMesh`), impedindo uma recuperação em voo de reaparecer depois.
+
+Depois de esgotar as 3 tentativas de verdade, `onExhausted` remove qualquer
+card de espectador que nunca foi ressubscrito (sem transmissão fantasma) e,
+se a transmissão ativa era a própria (não de um espectador assistindo
+alguém), **migra automaticamente para o fallback em malha**
+(`publishScreenToMesh`, a mesma função usada quando o SFU nunca respondeu ao
+começar a transmitir) — o usuário não precisa parar e transmitir de novo. A
+captura local (tela) nunca é interrompida durante toda essa recuperação.
 
 ## Áudio da transmissão
 
@@ -272,9 +340,24 @@ precisa funcionar diretamente ou ser assinada pela API de origem.
 divisão de orçamento, monotonicidade, perda de pacote, perfis), `tests/
 screen-capture.test.mjs`, `tests/voice-settings.test.mjs`, `tests/
 playback-sync.test.mjs`, `tests/backend/CloudflareTurnServiceTests.cs`.
-`tests/rendered-html.test.mjs` trava por regex dezenas de invariantes desse
-código (ex.: highpass rodando para todos os perfis, TURN nunca vazando
-segredo). Ver [testing.md](testing.md).
+`tests/sfu-recovery.test.mjs` cobre a decisão pura de recuperação do SFU
+(classificar transporte, avaliar amostra de congelamento combinando frames +
+bytes + múltiplas amostras), `tests/sfu-recovery-controller.test.mjs` cobre a
+máquina de estados de retry por época (3 falhas reais esgotando as
+tentativas, sucesso na 2ª tentativa fechando a sessão parcial da 1ª,
+cancelamento fechando uma sessão criada tardiamente em vez de assumi-la) e
+`tests/connection-recovery.test.mjs` cobre a recuperação de sinalização/ICE
+do lado mesh (politeness, decisão de colisão de oferta, backoff, janela de
+estabilidade, agregação de status) — todos com fakes simples, sem depender
+de `RTCPeerConnection` ou DOM reais. `tests/cloudflare-sfu.test.mjs` mistura
+os dois estilos: regex de
+invariante para a classe `CloudflareSfuSession` em si (não é possível
+importá-la dinamicamente em `node --test` porque `api-client.ts` usa sintaxe
+TS — parâmetro de construtor público — que o "type-stripping" do Node não
+executa; ver comentário no arquivo) e comportamento real só para a lógica
+pura extraída. `tests/rendered-html.test.mjs` trava por regex dezenas de
+invariantes desse código (ex.: highpass rodando para todos os perfis, TURN
+nunca vazando segredo). Ver [testing.md](testing.md).
 
 ## Riscos e efeitos colaterais
 

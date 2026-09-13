@@ -7,6 +7,7 @@ import {
   MIC_PRESENCE_DB,
   MIC_PROXIMITY_CUT_DB,
   STRONG_GATE_THRESHOLD_DB,
+  enableOpusFecAndDtx,
   normalizeVoiceSettings,
   usesNativeNoiseSuppression,
   usesRnnoise,
@@ -44,4 +45,36 @@ test("o timbre do microfone corta rumble/proximidade e realça nitidez sem afina
 
 test("o bitrate máximo de voz fica acima do padrão magro do navegador para soar mais cheio", () => {
   assert.ok(MIC_MAX_BITRATE_BPS >= 48000 && MIC_MAX_BITRATE_BPS <= 128000);
+});
+
+test("enableOpusFecAndDtx adiciona FEC e DTX numa linha fmtp existente sem duplicar outros parâmetros", () => {
+  const sdp = [
+    "v=0",
+    "m=audio 9 UDP/TLS/RTP/SAVPF 111",
+    "a=rtpmap:111 opus/48000/2",
+    "a=fmtp:111 minptime=10;stereo=1",
+    "",
+  ].join("\r\n");
+  const patched = enableOpusFecAndDtx(sdp);
+  assert.match(patched, /a=fmtp:111 minptime=10;stereo=1;useinbandfec=1;usedtx=1/);
+});
+
+test("enableOpusFecAndDtx não duplica useinbandfec/usedtx já presentes", () => {
+  const sdp = ["a=rtpmap:111 opus/48000/2", "a=fmtp:111 minptime=10;useinbandfec=1;usedtx=0"].join("\r\n");
+  const patched = enableOpusFecAndDtx(sdp);
+  assert.equal((patched.match(/useinbandfec=/g) ?? []).length, 1);
+  assert.equal((patched.match(/usedtx=/g) ?? []).length, 1);
+  assert.match(patched, /usedtx=0/); // respeita um valor explícito já presente, só completa o que falta
+});
+
+test("enableOpusFecAndDtx cria a linha fmtp quando o Opus não tem uma", () => {
+  const sdp = ["a=rtpmap:111 opus/48000/2"].join("\r\n");
+  const patched = enableOpusFecAndDtx(sdp);
+  assert.match(patched, /a=fmtp:111 useinbandfec=1;usedtx=1/);
+});
+
+test("enableOpusFecAndDtx devolve o SDP intacto quando não há Opus (nunca lança)", () => {
+  const sdp = ["a=rtpmap:0 PCMU/8000"].join("\r\n");
+  assert.equal(enableOpusFecAndDtx(sdp), sdp);
+  assert.equal(enableOpusFecAndDtx(""), "");
 });
