@@ -144,39 +144,32 @@ regressão visual não percebida por falta da auditoria completa.
 **Recomendação**: tratar como uma tarefa própria, dedicada, seguindo o
 processo de governança visual do zero para cada tela afetada.
 
-## Decisão de arquitetura pendente: backplane distribuído para múltiplas réplicas
+## Validação pendente do backplane distribuído (2026-09-13)
 
-Trabalho de confiabilidade de sinalização (2026-09-12, ver
-[realtime.md](realtime.md) — retomada de sessão/linger, drenagem graciosa)
-deixou o backend robusto para **uma única réplica**: graceful shutdown avisa
-e drena antes de fechar sockets, e uma queda de sinalização de até ~15s não
-derruba a malha WebRTC dos outros participantes.
+`IVoiceRealtimeBackplane` agora cobre relay, roster/presença de voz, tickets
+de uso único, lease/heartbeat, claim e transferência de sessão entre
+réplicas, fechamento de sala e snapshot sincronizado. As transições usam
+compare-and-set por instância e geração; uma limpeza antiga não pode apagar a
+sessão retomada. Sticky sessions deixaram de ser requisito de correção.
 
-**O que foi deliberadamente não implementado**: um backplane compartilhado
-(Redis é o candidato óbvio — já é o padrão do ecossistema .NET/ASP.NET Core
-para isso) que permitiria múltiplas réplicas do backend atrás de um
-balanceador sem sticky sessions. Sem isso, hoje:
+O que ainda precisa ser confirmado antes de escalar produção:
 
-- Sinalização, presença "quente" (`VoiceSignalingRegistry`) e digitação
-  (`ChatTypingRegistry`) só funcionam entre clientes conectados **à mesma
-  réplica** — silenciosamente, sem erro visível (ver "Possíveis condições de
-  corrida" em `realtime.md`).
-- A retomada de sessão (`resumeSessionId`) só funciona se a reconexão cair de
-  volta na réplica que segurava a vaga adormecida.
-
-**Por que não foi implementado nesta rodada**: exigiria decidir (a) formato
-de chave/expiração no Redis para tickets/vagas adormecidas/presença "quente",
-(b) uma nova variável de ambiente (`REDIS_URL` ou similar) e o custo de
-operar um Redis gerenciado no Railway, e (c) uma estratégia de pub/sub entre
-réplicas para rotear `offer`/`answer`/`ice_candidate` de um cliente conectado
-numa réplica para o par conectado em outra — nada disso muda o princípio de
-"o backend nunca vê mídia" (só a sinalização opaca trafegaria pelo Redis),
-mas é uma mudança de infraestrutura com custo e superfície de operação reais
-que não deveria ser decidida unilateralmente pelo agente. **Recomendação**:
-se/quando o grupo de amigos crescer a ponto de precisar de múltiplas réplicas
-(hoje o projeto assume "grupo pequeno", ver `CLAUDE.md`), revisitar esta
-decisão explicitamente com o usuário antes de implementar — não simular
-escalabilidade distribuída mantendo metade do estado em memória.
+- **Redis/Valkey real**: os testes normais cobrem duas registries sobre o
+  store em memória e o parsing de `redis://`/`rediss://`, mas o teste de
+  integração real é pulado explicitamente. Rode com `REDIS_URL_TEST` para
+  exercitar conexão; ainda convém um ensaio multi-processo que cubra Pub/Sub,
+  scripts Lua, TTL e failover do provedor.
+- **Railway durante deploy/escala**: validar que o proxy mantém WebSocket e
+  permite a reconexão cair em outra réplica durante os 15s de linger, sem
+  `peer_left` falso nem sessão fantasma.
+- **Indicador de digitação**: `ChatTypingRegistry` continua local à réplica.
+  O roster e a presença usados pela sinalização são globais, mas o texto
+  "digitando" pode não aparecer entre usuários atendidos por réplicas
+  diferentes.
+- **Presença via endpoint REST legado**: `ListPresence` combina sessões
+  locais com fallback persistido; consumidores de WebSocket usam o roster
+  global. Remover ou distribuir esse caminho legado requer mapear primeiro
+  todos os consumidores.
 
 ## Como resolver estes itens
 

@@ -17,8 +17,10 @@ export type MentionCandidate = { id: string; displayName: string; username: stri
 export type ChatMediaTab = "gifs" | "stickers" | "emoji";
 
 export type PeerInfo = { sessionId: string; userId: string; displayName: string; avatarUrl?: string | null; accentColor?: string; level?: number; muted?: boolean; outputMuted?: boolean; joinedAt?: string; lastSeen?: string };
-/** Payload authoritativo de início de sessão sincronizada — o mesmo shape trafega em `signal_ready.syncState` e em `SignalMessage["sync_state"].payload`. */
-export type SyncStatePayload = { id: string; mediaUrl: string; mediaTitle: string; kind?: SyncKind; positionSeconds: number; paused: boolean };
+/** Payload authoritativo de início de sessão sincronizada — o mesmo shape trafega em `signal_ready.syncState` e em `SignalMessage["sync_state"].payload`.
+ * `epoch` muda sempre que uma sessão nova começa ou o condutor troca — nunca reaproveitado.
+ * `revision` é monotônica DENTRO do mesmo epoch; o backend rejeita revision menor que a já aplicada e qualquer mensagem de quem não é o condutor daquele epoch. */
+export type SyncStatePayload = { id: string; epoch: string; revision: number; mediaUrl: string; mediaTitle: string; kind?: SyncKind; positionSeconds: number; paused: boolean };
 export type SignalMessage =
   | { type: "signal_ready"; sessionId: string; peers: PeerInfo[]; syncState?: SyncStatePayload | null }
   | ({ type: "peer_joined" } & PeerInfo)

@@ -25,18 +25,18 @@ privada). Handler: `VoiceSignalingRegistry.RunAsync`
 ## Criação e encerramento
 
 1. Cliente pede `POST /api/calls/{roomId}/signal-ticket` (autenticado) →
-   backend gera `sessionId` novo + token hex de 256 bits
-   (`RandomNumberGenerator`), guarda em `ConcurrentDictionary<string,Ticket>`
-   com expiração de **45 segundos**; tickets vencidos são varridos a cada
-   nova emissão (sem job de fundo dedicado). Aceita `?resumeSessionId=` opcional
-   (ver "Retomada de sessão sem derrubar a malha" abaixo).
+   backend gera token hex de 256 bits (`RandomNumberGenerator`) com expiração
+   de **45 segundos** e o guarda no backplane. O consumo é atômico e de uso
+   único, inclusive entre réplicas. Aceita `?resumeSessionId=` opcional (ver
+   "Retomada de sessão sem derrubar a malha" abaixo).
 2. Cliente abre `GET /ws/calls/{roomId}?ticket=...` → `AcceptAsync`
    (`VoiceSignaling.cs`) consome o ticket (remove do dicionário, valida
    `roomId` e expiração) → upgrade para WebSocket. Recusa com **503** se o
    backend estiver em `IsDraining` (graceful shutdown em andamento — o
    cliente trata como falha transitória e tenta de novo com backoff).
-3. `RunAsync` registra o `Client` em `_rooms[roomId]`, manda
-   `[EVENT:signal_ready]{sessionId,peers[]}` só para quem entrou, e
+3. `RunAsync` registra o socket na sala local e a sessão/lease no roster
+   global do backplane, manda `[EVENT:signal_ready]{sessionId,peers[]}` só
+   para quem entrou, e
    `[EVENT:peer_joined]` para os demais da sala — **exceto numa retomada**
    (sessionId reaproveitado de uma vaga adormecida): nesse caso os demais já
    tinham essa sessionId no roster deles o tempo todo, então não há
@@ -46,6 +46,8 @@ privada). Handler: `VoiceSignalingRegistry.RunAsync`
    (suporta fragmentação), rejeita payload >256.000 bytes, e qualquer `type`
    desconhecido é **silenciosamente ignorado** (não gera erro nem log —
    risco de mudança de protocolo passar despercebida, ver `unresolved.md`).
+   O cliente envia `[EVENT:heartbeat]` dedicado a cada **10 segundos**; cada
+   mensagem recebida também renova o lease global de **30 segundos**.
 5. No `finally` do loop, a saída bifurca por como o socket fechou:
    - **Fechamento normal** (`WebSocketCloseStatus.NormalClosure`, código 1000
      — o próprio cliente saiu de propósito): remoção imediata,
@@ -70,37 +72,25 @@ WebSocket de sinalização; uma queda do socket sozinha nunca deveria derrubar o
 
 Fluxo:
 
-1. Socket cai sem `NormalClosure` → `BeginLingerOrRemove` guarda o `Client`
-   (com presença, `JoinedAt` etc. intactos) em `_lingering` (chave
-   `sessionId`) e agenda a remoção definitiva para daqui a
-   `LingerGraceSeconds` (15s) via `CancellationTokenSource`. A vaga continua
-   em `_rooms[roomId]`, mas com o socket morto — `Socket.State != Open`
-   naturalmente já a exclui de broadcasts e do roster de `signal_ready` para
-   quem entra nesse meio-tempo.
+1. Socket cai sem `NormalClosure` → `BeginLingerOrRemoveAsync` muda a sessão
+   global de `active` para `lingering` por compare-and-set e agenda a remoção
+   definitiva em `LingerGraceSeconds` (15s). O registro guarda dono e geração;
+   a sessão não aparece como ativa no roster durante esse intervalo.
 2. Cliente (`room-client.tsx`) **não** chama `closeVoiceMesh()` ao perder o
    socket — mostra "Reconectando", mantém peers/mídia local, e tenta
    reconectar com `POST .../signal-ticket?resumeSessionId={sessionId antigo}`.
-3. **A reivindicação da vaga é atômica em `CreateTicket`** (`TryClaimLingeringSeat`),
-   não na hora de abrir o WebSocket. `CreateTicket` tenta um
-   `_lingering.TryRemove(sessionId, ...)` — só um pedido de ticket concorrente
-   pode ganhar essa corrida (duas abas, ou um retry disparado enquanto o
-   pedido original ainda está em voo, nunca recebem o mesmo `sessionId`). A
-   vaga reivindicada muda de `_lingering` (chave `sessionId`, visível a
-   qualquer pedido) para `_reservedTickets` (chave o token opaco e de uso
-   único do próprio ticket) com um prazo próprio de expiração igual ao do
-   ticket (45s) — se ninguém abrir o WebSocket com esse token a tempo, a vaga
-   se torna definitiva (remoção + `peer_left`) mesmo sem nunca ter chegado a
-   `AcceptAsync`.
-4. Quando o WebSocket é aceito: `RunAsync` resgata a reserva por
-   `_reservedTickets.TryRemove(token, ...)` — não há mais nenhuma corrida
-   possível aqui, o token já determinou o vencedor em `CreateTicket`. Cancela
-   o timer de expiração da reserva e chama `Client.Rebind(novoSocket)` — o
-   **mesmo objeto `Client`** troca de socket por baixo. Nenhum
-   `peer_left`/`peer_joined` é emitido; os outros participantes nunca ficam
-   sabendo que algo caiu, e o `RTCPeerConnection` deles com esse `sessionId`
-   nunca foi tocado.
-5. Se a janela expirar sem que o ticket seja consumido: remoção definitiva +
-   `peer_left` de verdade (mesma semântica de antes).
+3. `CreateTicketAsync` tenta `TryClaimLingeringSessionAsync`: uma única
+   requisição concorrente muda `lingering` para `claimed` e incrementa a
+   geração. O TTL do claim é o menor entre o prazo restante da vaga e o do
+   ticket, portanto pedir um ticket nunca amplia os 15s originais.
+4. Ao consumir o ticket, `RunAsync` ativa a vaga com
+   `TryTransferSessionAsync`. Na mesma réplica, reaproveita o `Client` e faz
+   `Rebind`; em outra, assume a mesma `sessionId`, abre um `Client` local e
+   publica `session_transfer_away` para o dono antigo encerrar o socket velho.
+   A geração impede qualquer cleanup atrasado de apagar a posse nova.
+5. Nenhum `peer_left`/`peer_joined` é emitido numa retomada válida. Se claim,
+   ticket ou transferência expirar/perder a corrida, o socket é recusado e a
+   vaga é removida definitivamente no prazo original.
 
 No lado do cliente, `signal_ready` reconcilia o roster: numa retomada (mesmo
 `sessionId` antes/depois) só remove pares que **não estão mais** no roster
@@ -114,15 +104,33 @@ a malha antiga inteira ficou órfã (os outros já fecharam o
 
 `signal_ready` também carrega `syncState` — o último snapshot autoritativo
 (início/fim, mídia atual, posição no instante do envio) da sessão de player
-sincronizado da sala, cacheado em `_syncSnapshots` (chave `channelId`,
-`version` monotônica para deduplicar/ordenar mensagens atrasadas). O
-condutor anuncia início/fim pelo evento `[EVENT:sync_state]` (WebSocket, não
-só pelo datachannel) — a posição a cada heartbeat continua só no datachannel
-(mais barato e mais frequente; ver [media-and-webrtc.md](media-and-webrtc.md)).
+sincronizado da sala, lido de `IVoiceRealtimeBackplane` pela chave da sala.
+O condutor anuncia início/fim/pausa/troca de mídia pelo evento
+`[EVENT:sync_state]` (WebSocket, não só pelo datachannel) — o datachannel
+continua sendo o caminho rápido e mais frequente para a posição a cada
+heartbeat (`SYNC_HEARTBEAT_MS`), mas nunca é a única fonte de verdade: a cada
+`SYNC_WS_HEARTBEAT_EVERY` ticks a posição também viaja pelo WebSocket, e
+play/pause/seek do condutor (`announceSyncNow`) sempre viajam pelos dois
+caminhos ao mesmo tempo (ver [media-and-webrtc.md](media-and-webrtc.md)).
+
+Cada `sync_state` carrega `epoch` (reaproveita o `session.id`, um
+`crypto.randomUUID()` gerado uma vez por sessão/troca de condutor — nunca
+reaproveitado) e `revision` (monotônica só dentro do mesmo epoch). O backend
+valida: mesmo epoch do snapshot vigente → só o `ConductorSessionId` daquele
+epoch pode escrever, e `revision` menor que a já aplicada é descartada
+(mensagem atrasada); epoch diferente → só uma mensagem de **início** pode
+abrir um epoch novo (é assim que "trocar de condutor" funciona: quem inicia
+uma sessão nova vira o condutor dela), uma de **fim** com epoch diferente do
+vigente é sempre uma sobra atrasada de uma geração anterior e é ignorada.
+Um epoch já substituído ou encerrado nunca volta a valer, mesmo que uma
+mensagem atrasada dele chegue depois — guardado em `_retiredSyncEpochs`
+(um único epoch "aposentado" por sala, o imediatamente anterior ao vigente).
 Quem entra depois ou está retomando recebe o snapshot em `signal_ready` sem
-precisar esperar a malha WebRTC/datachannel se formar. O backend só valida
-forma (`id`/`mediaUrl` presentes quando `active`) e faz o relay; não entende
-o conteúdo da sessão — nenhum byte de vídeo passa por ali.
+precisar esperar a malha WebRTC/datachannel se formar.
+
+Em produção multi-instância (`REDIS_URL` configurada — ver "Backplane
+multi-instância" abaixo), a mesma operação atômica no backplane decide se a
+escrita é aceita e atualiza o snapshot; não existe cache local concorrente.
 
 ## Drenagem graciosa (deploy/graceful shutdown)
 
@@ -162,6 +170,7 @@ Cliente↔servidor, JSON, campo `type` discrimina (ver
 | cliente→servidor→par | `[EVENT:ice_candidate]` | `candidate, targetSessionId` | roteado 1:1 |
 | cliente→servidor→sala | `[EVENT:sfu_media_state]` | `active,streamId,sfuSessionId,sfuTracks[]` | anuncia/encerra tela SFU; servidor anexa identidade do remetente |
 | cliente→servidor→sala | `[EVENT:sync_state]` | `active,version,id?,mediaUrl?,mediaTitle?,kind?,positionSeconds?,paused?` | início/fim (não heartbeat) da sessão sincronizada; servidor cacheia por sala e replica em `signal_ready`; `version` deduplica mensagem atrasada |
+| cliente→servidor | `[EVENT:heartbeat]` | — | renova o lease de 30s da sessão; não é retransmitido |
 | servidor→cliente | `[EVENT:server_draining]` | — | broadcast para toda a sala pouco antes de um graceful shutdown fechar o socket com o código 4009 |
 
 ## Eventos (datachannel `"concord-control"`, sobre a malha WebRTC — não sobre o WS de sinalização)
@@ -269,14 +278,14 @@ ICE restart, `armConnectivityWatchdog` recria o `RTCPeerConnection` inteiro
 
 **Perfect negotiation:** ofertas simultâneas (glare) são resolvidas por papel
 fixo — `isPolitePeer(localSessionId, remoteSessionId)` decide quem cede
-(rollback da própria oferta) e quem ignora a oferta recebida, usando a mesma
-comparação já usada para o restart assimétrico. A decisão de colisão em si é
-pura (`decideOfferCollision` em `connection-recovery.ts`, testada
-isoladamente): detecta colisão por `makingOfferRef` (oferta local entre
-`createOffer()` e `setLocalDescription` resolver — janela em que
-`signalingState` ainda não mudou), `isSettingRemoteAnswerPendingRef`
-(aplicando uma resposta) OU qualquer `signalingState !== "stable"` — não só
-`"have-local-offer"`. `ignoreOfferRef` também filtra os candidatos ICE de uma
+(rollback da própria oferta quando necessário) e quem ignora a oferta
+recebida, usando a mesma comparação do restart assimétrico. A decisão pura
+`decideOfferCollision` segue o padrão canônico: há prontidão para oferta
+quando não existe oferta local em construção e o estado é `stable` **ou** uma
+resposta remota está sendo aplicada. Assim, `isSettingRemoteAnswerPendingRef`
+abre a janela segura para a próxima oferta em vez de criar uma colisão falsa.
+O rollback só ocorre no peer educado e fora de `stable`.
+`ignoreOfferRef` também filtra os candidatos ICE de uma
 oferta deliberadamente ignorada. `makingOfferRef` é checado antes de
 `offerToPeer`/`renegotiatePeer`/`restartIcePeer` criarem uma oferta nova,
 impedindo duas ofertas locais concorrentes no mesmo par.
@@ -284,8 +293,10 @@ impedindo duas ofertas locais concorrentes no mesmo par.
 de desistir quando o par não está `"stable"` (ou já tem oferta em voo), e
 disparam de novo assim que `peer.onsignalingstatechange` anuncia `"stable"`.
 Falha em `setLocalDescription`/`setRemoteDescription`/envio da oferta é
-capturada com diagnóstico (`console.warn`) e reenfileirada, nunca vira uma
-promise rejeitada sem tratamento.
+capturada com diagnóstico (`console.warn`) e reenfileirada. Se o WebSocket
+volta enquanto há `have-local-offer`, `signal_ready` reenvia a descrição
+local e rearma o watchdog; se ainda não havia oferta, a renegociação pendente
+é retomada assim que o peer volta a `stable`.
 
 **Fila serializada de mensagens recebidas:** `nextSocket.onmessage` só faz o
 `JSON.parse` e empurra para uma `AsyncSerialQueue` (`app/room-client/async-message-queue.ts`)
@@ -299,47 +310,51 @@ da chamada.
 ## Limpeza de conexões antigas
 
 - Backend: fechamento normal (código 1000) remove a vaga na hora; qualquer
-  outro motivo linga por `LingerGraceSeconds` antes de remover de verdade (ver
+  outro motivo chama `BeginLingerOrRemoveAsync` por `LingerGraceSeconds`
+  antes de remover de verdade (ver
   "Retomada de sessão" acima). `CloseRoomAsync` força o fechamento de
   todos os sockets de uma sala (e cancela vagas adormecidas dela) ao deletar
   servidor/canal.
 - Cliente: cleanup do `useEffect` de `activeVoiceChannelId` (saída manual —
   desligou, trocou de canal, desmontou) fecha o socket com código 1000
   (o backend não linga isso de propósito), zera refs, chama `closeVoiceMesh()`,
-  `stopCurrentScreen(false)`, `stopCamera(false)`. Um segundo efeito de
+  `stopCurrentScreen(false)`, `stopCamera(false)`. Paradas ocorridas durante
+  uma queda temporária ficam na `SignalIntentQueue`; numa saída definitiva,
+  não são carregadas para a próxima sala. Um segundo efeito de
   desmonte total para timers de tela, heartbeat de sync, player do YouTube,
   medidor de microfone e o supressor de voz.
 
-## Estados compartilhados (em memória do processo backend)
+## Estados compartilhados
 
-Salas ativas, tickets pendentes, **vagas adormecidas** (`_lingering`,
-retomada de sessão), sessões WS conectadas, presença "quente", contador de
-geração por sala (`_roomGeneration`, usado só para decidir se uma retomada
-precisa reanunciar `peer_joined`) — todos em `ConcurrentDictionary` estáticos
-de `VoiceSignalingRegistry`. `ChatTypingRegistry` é análogo:
+O socket .NET e o `Client` que o envolve continuam locais à réplica. Roster,
+presença de voz, tickets, leases, vaga `lingering`/`claimed`, geração de posse
+e snapshot sincronizado ficam no `IVoiceRealtimeBackplane`. Sem `REDIS_URL`,
+o backplane em memória mantém tudo no processo; com Redis, o estado é global
+e usa TTL mais compare-and-set por proprietário/geração.
+
+`ChatTypingRegistry` continua local ao processo:
 `ConcurrentDictionary<string, ConcurrentDictionary<Guid,Entry>>` chaveado por
 `"{scope}:{roomId:N}"` (`scope` = `"channel"` ou `"direct"`); `List()` remove
 entradas com `SeenAt` mais velho que **4 segundos** na própria leitura (TTL
 implícito, sem timer de fundo), e nunca devolve o próprio viewer.
 
-**Decisão de arquitetura pendente (não implementada):** este estado continua
-inteiramente em memória de um único processo. Um backplane distribuído
-(ex.: Redis) para múltiplas réplicas foi considerado e deliberadamente **não**
-implementado nesta rodada — ver `unresolved.md` para o trade-off e o que
-precisaria existir antes de escalar horizontalmente.
+**Backplane multi-instância (`IVoiceRealtimeBackplane`, `backend/VoiceRealtimeBackplane.cs`).**
+`RouteSignalAsync` publica quando o alvo não está na instância local, e cada
+réplica assina uma vez para entregar envelopes aos sockets que possui. A
+mesma fonte compartilhada alimenta `signal_ready`, presença e retomada. As
+operações de claim, transferência, renovação, presença e remoção são
+atômicas; uma rotina atrasada da réplica anterior não consegue sobrescrever
+ou apagar a geração atual. Detalhe completo em
+[`arquitetura.md`](../../.claude/docs/arquitetura.md#backplane-de-sinalização-multi-instância-ivoicerealtimebackplane).
 
 ## Possíveis condições de corrida
 
-1. **Escalabilidade horizontal**: todo o estado acima é de um único
-   processo. Se o backend rodar com múltiplas réplicas sem sticky sessions
-   ou um backplane compartilhado, sinalização, presença "quente" e
-   digitação quebram silenciosamente entre pares conectados a réplicas
-   diferentes — nenhum erro visível, só mensagens que nunca chegam. A
-   retomada de sessão (`resumeSessionId`) também só funciona se a
-   reconexão cair na **mesma réplica** que segurava a vaga adormecida —
-   sem sticky sessions, uma réplica atrás de um balanceador round-robin
-   perde a vaga e a retomada degrada silenciosamente para "sessão nova"
-   (comportamento seguro, só não é o caminho ótimo).
+1. **Escalabilidade horizontal ainda exige validação real**: o contrato e as
+   corridas entre réplicas estão cobertos com duas registries e store
+   compartilhado em memória, mas a suíte Redis real é pulada sem
+   `REDIS_URL_TEST`. Antes de escalar no Railway, valide Redis/Valkey real,
+   Pub/Sub, Lua/TTL e o roteamento de WebSockets sob deploy. Digitação segue
+   local à réplica; o roster/presença usado pela sinalização já é global.
 2. **Presença ao trocar de sala pública→pública**: não foi possível
    confirmar (checando só o lado cliente) se `POST
    /api/voice/{channelId}/presence` limpa implicitamente a linha da sala
@@ -350,29 +365,32 @@ precisaria existir antes de escalar horizontalmente.
    datachannels com `readyState==="open"` no momento da chamada — se um par
    estiver no meio de uma reconexão ICE, o total pode ficar defasado entre
    quem inicia o pedido de voto e quem responde.
-4. **Digitação/presença "quente" sem persistência**: um reinício do
-   processo backend limpa instantaneamente tickets, salas e presença
-   quente — chamadas ativas no momento do deploy caem sem aviso além da
-   queda do próprio socket.
+4. **Reinício/deploy**: com Redis, tickets, roster e snapshot sobrevivem ao
+   processo pelo próprio TTL, e o cliente retoma a mesma sessão em outra
+   réplica. Sem Redis, esse estado é local e um restart força sessão nova.
+   Digitação sempre some no restart, por ser efêmera e local.
 
 ## Testes
 
-`tests/backend/VoiceSignalingTests.cs` cobre `CreateTicket` (entropia,
+`tests/backend/VoiceSignalingTests.cs` cobre `CreateTicketAsync` (entropia,
 unicidade, isolamento por sala/canal, emissão em massa, `resumeSessionId`
 não confiável sem vaga adormecida real) e o flag `IsDraining`.
 `tests/backend/VoiceSignalingConcurrencyTests.cs` dirige `RunAsync` de ponta
-a ponta com um `WebSocket` falso (subclasse da classe abstrata do BCL,
-`RunAsync`/`TryClaimLingeringSeat` marcados `internal` + `InternalsVisibleTo`
-só para isso) — cobre a corrida real de dois/vinte tickets concorrentes pela
-mesma vaga (`Task.Run` sem `Barrier`/espera bloqueante de propósito: esse
-padrão pode esgotar o thread pool e atrasar a liberação por vários segundos,
-fazendo um teste observar a vaga já expirada pelos 15s reais de
-`LingerGraceSeconds` por um motivo de agenda do teste, não por um bug —
-isso realmente aconteceu numa versão anterior deste arquivo de teste e foi
-corrigido removendo o `Barrier`), expiração de reserva sem WebSocket,
-retomada bem-sucedida sobrevivendo ao cleanup da reserva antiga, e o relay/
-snapshot/deduplicação por versão de `sync_state`. `CloseRoomAsync`,
-`ListPresence` e `ChatTypingRegistry` continuam sem teste dedicado.
+a ponta com `WebSocket` falso e duas registries: cobre vinte claims
+concorrentes com um único vencedor, retomada na mesma instância sem
+`peer_left`, transferência de ownership para outra instância e entrega do
+snapshot sincronizado a um participante tardio conectado noutra réplica.
+`tests/backend/VoiceRealtimeBackplaneTests.cs` cobre o contrato de
+`IVoiceRealtimeBackplane` (`InMemoryVoiceRealtimeBackplane`): relay entre
+duas instâncias simuladas compartilhando um `InMemorySignalBus`, isolamento
+por sala, claim atômico sem extensão de TTL, ativação/renovação, proteção
+contra presença atrasada, limpeza de snapshot e parsing de `REDIS_URL` de
+provedor. Um teste de integração
+(`RedisVoiceRealtimeBackplane_conecta_e_reporta_saude_quando_ha_um_servidor_real`)
+só roda de verdade contra um Redis real se a variável `REDIS_URL_TEST`
+estiver definida no ambiente de teste — sem Redis disponível, o teste é
+pulado explicitamente (não finge sucesso). `ListPresence` e
+`ChatTypingRegistry` continuam sem teste dedicado.
 `tests/connection-recovery.test.mjs` cobre a matemática pura do lado cliente
 (politeness, decisão de colisão de oferta, backoff, janela de estabilidade
 ICE, agregação de status, teardown por perda de sinalização) e

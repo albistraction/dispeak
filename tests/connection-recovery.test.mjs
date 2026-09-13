@@ -101,10 +101,9 @@ test("decideOfferCollision: makingOffer sozinho já conta como colisão mesmo co
   assert.equal(decision.ignoreOffer, true);
 });
 
-test("decideOfferCollision: isSettingRemoteAnswerPending sozinho também conta como colisão", () => {
+test("decideOfferCollision: uma resposta remota pendente mantém o peer pronto para uma nova oferta", () => {
   const decision = decideOfferCollision({ polite: true, makingOffer: false, isSettingRemoteAnswerPending: true, signalingState: "stable" });
-  assert.equal(decision.collision, true);
-  assert.equal(decision.shouldRollback, true);
+  assert.deepEqual(decision, { collision: false, ignoreOffer: false, shouldRollback: false });
 });
 
 test("decideOfferCollision: qualquer signalingState fora de stable conta como colisão, não só have-local-offer", () => {

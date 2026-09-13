@@ -89,6 +89,8 @@ Crie um projeto no Railway com um banco PostgreSQL e dois serviços ligados ao m
    - `FILMESJR_API_URL`: URL base HTTPS da sua API FilmesJr (inclua o prefixo da API, se houver).
    - `FILMESJR_EMAIL`: e-mail da sua conta paga na API FilmesJr, somente no backend.
    - `FILMESJR_PASSWORD`: senha da sua conta paga na API FilmesJr, somente no backend.
+   - `REDIS_URL` (opcional): necessária ao rodar **mais de uma réplica** do backend atrás do mesmo domínio (ex.: escalar o serviço no Railway). Aceita a URI fornecida pelo provedor (`redis://`/`rediss://`) ou o formato nativo do StackExchange.Redis. Sem ela, o backplane fica em memória e é adequado a uma réplica. Com ela, Redis/Valkey guarda somente relay, roster, tickets, leases/retomada e estado sincronizado efêmero — nunca mídia (ver `.claude/docs/arquitetura.md`).
+   - `REDIS_REQUIRED` (opcional, `false` por padrão): defina como `true` junto de `REDIS_URL` em produção multi-réplica para que `/health/ready` fique `degraded` (em vez de fingir saudável) quando o Redis estiver fora do ar.
 4. Gere um domínio público. A verificação de saúde usa `/health`.
 
 ### Serviço frontend
@@ -108,6 +110,8 @@ As variáveis `CLOUDFLARE_SFU_*` também pertencem **somente ao backend**. O fro
 As variáveis `CLOUDFLARE_R2_ACCESS_KEY_ID` e `CLOUDFLARE_R2_SECRET_ACCESS_KEY` também pertencem **somente ao backend**. O frontend envia o arquivo autenticado ao backend, que valida os bytes e grava no R2. O PostgreSQL guarda a URL permanente junto da mensagem ou figurinha; o arquivo continua no bucket após restart e novo deploy. `NEXT_PUBLIC_MEDIA_CDN_URL` não é segredo: serve apenas para o navegador reconhecer e carregar diretamente os objetos do domínio público do bucket.
 
 As variáveis `FILMESJR_*` pertencem **somente ao backend**. O backend entra na API com sua conta, mantém o Bearer em memória e devolve ao navegador apenas dados normalizados do catálogo e a URL de reprodução escolhida. Não crie versões `NEXT_PUBLIC_` dessas variáveis. Como o player é direto, essa URL é enviada aos participantes da sessão; ela precisa ser uma URL pública ou assinada que funcione no elemento `<video>` sem cabeçalho Bearer.
+
+`REDIS_URL`/`REDIS_REQUIRED` pertencem **somente ao backend** e nunca têm versão `NEXT_PUBLIC_`. Redis/Valkey aqui é só o plano de controle entre réplicas (relay de offer/answer/ICE, roster/presença de voz, tickets e leases de retomada, snapshot sincronizado) — áudio, vídeo, webcam e tela **nunca** passam por ele nem pelo Railway. Rodando uma única réplica (o padrão), não defina `REDIS_URL`: o backend usa um backplane em memória com o mesmo contrato, sem custo nem dependência externa.
 
 ### Preparar o armazenamento de imagens no Cloudflare R2
 

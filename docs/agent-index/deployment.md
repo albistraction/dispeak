@@ -82,6 +82,8 @@ essa diretiva específica — nem toda diretiva tem asserção própria, ver
 | `[ENV:FILMESJR_API_URL]` | URL base HTTPS da API paga de catálogo/reprodução | catálogo privado responde 503 |
 | `[ENV:FILMESJR_EMAIL]` / `[ENV:FILMESJR_PASSWORD]` | conta usada no login server-to-server; nunca vai ao frontend | catálogo privado responde 503 |
 | `[ENV:PORT]` | porta de bind (lido só pelo `Dockerfile`, não por `IConfiguration`) | default 8080 |
+| `[ENV:REDIS_URL]` | backplane entre réplicas (`redis://`/`rediss://` do provedor ou formato nativo): relay, roster/presença de voz, tickets, leases/retomada e snapshot; nunca trafega mídia | usa `InMemoryVoiceRealtimeBackplane` (padrão de uma réplica) |
+| `[ENV:REDIS_REQUIRED]` | `true` faz `/health/ready` responder `degraded` se o Redis estiver fora do ar, em vez de fingir saudável | `false` (padrão) — `/health/ready` nunca considera o backplane |
 
 ## Variáveis de ambiente — frontend (build args, Railway serviço `/`)
 
