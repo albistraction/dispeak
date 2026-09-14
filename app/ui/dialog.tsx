@@ -14,7 +14,7 @@ export function Dialog({ open, onClose, title, children, className = "", closeDi
       <section className={`flex max-h-[88vh] w-full flex-col overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-stone-900 ${className || "max-w-md"}`}>
         {title && <header className="flex shrink-0 items-center justify-between gap-3 border-b border-stone-200 px-5 py-3.5 dark:border-stone-800">
           <span className="text-sm font-semibold text-stone-800 dark:text-stone-100">{title}</span>
-          <button type="button" className="inline-flex h-7 w-7 items-center justify-center rounded-full text-stone-500 hover:bg-stone-100 disabled:opacity-40 dark:text-stone-400 dark:hover:bg-white/10" onClick={onClose} disabled={closeDisabled} aria-label="Fechar" title="Fechar"><RiCloseFill className="h-4 w-4" /></button>
+          <button type="button" className="inline-flex h-7 w-7 items-center justify-center rounded-full text-stone-500 hover:bg-stone-100 disabled:opacity-40 dark:text-stone-400 dark:hover:bg-white/10" onClick={onClose} disabled={closeDisabled} aria-label="Fechar" data-tooltip="Fechar"><RiCloseFill className="h-4 w-4" /></button>
         </header>}
         <div className="min-h-0 flex-1 overflow-y-auto thin-scroll">{children}</div>
       </section>
