@@ -64,6 +64,7 @@ public sealed class VoiceSignalingRegistry
         private int _outputMuted;
         private int _screenSharing;
         private int _syncSession;
+        private int _syncSessionConductor;
         private int _transferredAway;
         private long _generation;
         // Último estado "significativo" já entregue ao hub de workspace
@@ -73,6 +74,7 @@ public sealed class VoiceSignalingRegistry
         private int _globalOutputMuted;
         private int _globalScreenSharing;
         private int _globalSyncSession;
+        private int _globalSyncSessionConductor;
         private int _globalSpeaking;
 
         public Guid SessionId { get; } = sessionId;
@@ -97,13 +99,14 @@ public sealed class VoiceSignalingRegistry
         public void Rebind(WebSocket socket) => Socket = socket;
         public void SetGeneration(long generation) => Interlocked.Exchange(ref _generation, generation);
 
-        public void UpdatePresence(int level, bool muted, bool outputMuted, bool screenSharing = false, bool syncSession = false)
+        public void UpdatePresence(int level, bool muted, bool outputMuted, bool screenSharing = false, bool syncSession = false, bool syncSessionConductor = false)
         {
             Volatile.Write(ref _level, Math.Clamp(level, 0, 100));
             Volatile.Write(ref _muted, muted ? 1 : 0);
             Volatile.Write(ref _outputMuted, outputMuted ? 1 : 0);
             Volatile.Write(ref _screenSharing, screenSharing ? 1 : 0);
             Volatile.Write(ref _syncSession, syncSession ? 1 : 0);
+            Volatile.Write(ref _syncSessionConductor, syncSessionConductor ? 1 : 0);
             Interlocked.Exchange(ref _lastSeen, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         }
 
@@ -120,11 +123,13 @@ public sealed class VoiceSignalingRegistry
             var outputMuted = OutputMuted ? 1 : 0;
             var screenSharing = ScreenSharing ? 1 : 0;
             var syncSession = SyncSession ? 1 : 0;
+            var syncSessionConductor = SyncSessionConductor ? 1 : 0;
             var speaking = Volatile.Read(ref _level) > speakingThreshold && !Muted ? 1 : 0;
             var changed = Interlocked.Exchange(ref _globalMuted, muted) != muted;
             changed |= Interlocked.Exchange(ref _globalOutputMuted, outputMuted) != outputMuted;
             changed |= Interlocked.Exchange(ref _globalScreenSharing, screenSharing) != screenSharing;
             changed |= Interlocked.Exchange(ref _globalSyncSession, syncSession) != syncSession;
+            changed |= Interlocked.Exchange(ref _globalSyncSessionConductor, syncSessionConductor) != syncSessionConductor;
             changed |= Interlocked.Exchange(ref _globalSpeaking, speaking) != speaking;
             return changed;
         }
@@ -132,11 +137,12 @@ public sealed class VoiceSignalingRegistry
         public bool OutputMuted => Volatile.Read(ref _outputMuted) == 1;
         public bool ScreenSharing => Volatile.Read(ref _screenSharing) == 1;
         public bool SyncSession => Volatile.Read(ref _syncSession) == 1;
+        public bool SyncSessionConductor => Volatile.Read(ref _syncSessionConductor) == 1;
 
         public VoicePresence Snapshot(Guid channelId) => new(
             channelId, UserId, DisplayName, Volatile.Read(ref _level), Muted, OutputMuted,
             DateTimeOffset.FromUnixTimeMilliseconds(_joinedAt), DateTimeOffset.FromUnixTimeMilliseconds(LastSeen),
-            AvatarUrl, AccentColor, ScreenSharing, SyncSession);
+            AvatarUrl, AccentColor, ScreenSharing, SyncSession, SyncSessionConductor);
     }
 
     // Sessões FISICAMENTE conectadas a ESTE processo (o único lugar onde um
@@ -222,13 +228,13 @@ public sealed class VoiceSignalingRegistry
     // sinalização em si (esse sim agora tem roster/presença "quente"
     // globais via backplane, ver RunAsync/RouteSignalAsync). Ver
     // docs/agent-index/unresolved.md para o registro explícito dessa lacuna.
-    public bool UpdatePresence(Guid channelId, Guid userId, int level, bool muted, bool outputMuted, bool screenSharing = false, bool syncSession = false)
+    public bool UpdatePresence(Guid channelId, Guid userId, int level, bool muted, bool outputMuted, bool screenSharing = false, bool syncSession = false, bool syncSessionConductor = false)
     {
         if (!_rooms.TryGetValue(channelId, out var room)) return false;
         var updated = false;
         foreach (var client in room.Values.Where(client => client.UserId == userId && client.Socket.State == WebSocketState.Open))
         {
-            client.UpdatePresence(level, muted, outputMuted, screenSharing, syncSession);
+            client.UpdatePresence(level, muted, outputMuted, screenSharing, syncSession, syncSessionConductor);
             updated = true;
         }
         return updated;
@@ -523,7 +529,7 @@ public sealed class VoiceSignalingRegistry
     {
         var record = new VoiceSessionRecord(
             channelId, current.SessionId, current.UserId, _instanceId, current.DisplayName, current.AvatarUrl, current.AccentColor,
-            false, false, false, false, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "active", DateTimeOffset.UtcNow.Add(SessionLeaseTtl), 0);
+            false, false, false, false, false, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "active", DateTimeOffset.UtcNow.Add(SessionLeaseTtl), 0);
         await _backplane.RegisterSessionAsync(record, SessionLeaseTtl, cancellationToken);
         current.SetGeneration(record.Generation);
     }
@@ -609,11 +615,12 @@ public sealed class VoiceSignalingRegistry
             var outputMuted = root.TryGetProperty("outputMuted", out var outputMutedElement) && outputMutedElement.ValueKind is JsonValueKind.True or JsonValueKind.False && outputMutedElement.GetBoolean();
             var screenSharing = root.TryGetProperty("screenSharing", out var screenSharingElement) && screenSharingElement.ValueKind is JsonValueKind.True or JsonValueKind.False && screenSharingElement.GetBoolean();
             var syncSession = root.TryGetProperty("syncSession", out var syncSessionElement) && syncSessionElement.ValueKind is JsonValueKind.True or JsonValueKind.False && syncSessionElement.GetBoolean();
-            sender.UpdatePresence(level, muted, outputMuted, screenSharing, syncSession);
+            var syncSessionConductor = root.TryGetProperty("syncSessionConductor", out var syncSessionConductorElement) && syncSessionConductorElement.ValueKind is JsonValueKind.True or JsonValueKind.False && syncSessionConductorElement.GetBoolean();
+            sender.UpdatePresence(level, muted, outputMuted, screenSharing, syncSession, syncSessionConductor);
             // Presença "quente" replicada no roster global — não fica mais
             // isolada por processo: qualquer instância que consultar o
             // roster (ex.: outro participante entrando agora) vê o estado atual.
-            await _backplane.UpdateSessionPresenceAsync(channelId, sender.SessionId, _instanceId, sender.Generation, muted, outputMuted, screenSharing, syncSession, SessionLeaseTtl, cancellationToken);
+            await _backplane.UpdateSessionPresenceAsync(channelId, sender.SessionId, _instanceId, sender.Generation, muted, outputMuted, screenSharing, syncSession, syncSessionConductor, SessionLeaseTtl, cancellationToken);
             var presence = sender.Snapshot(channelId);
             var update = new
             {
@@ -626,6 +633,7 @@ public sealed class VoiceSignalingRegistry
                 outputMuted = presence.OutputMuted,
                 screenSharing = presence.ScreenSharing,
                 syncSession = presence.SyncSession,
+                syncSessionConductor = presence.SyncSessionConductor,
                 avatarUrl = presence.AvatarUrl,
                 accentColor = presence.AccentColor,
                 joinedAt = presence.JoinedAt,

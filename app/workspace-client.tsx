@@ -149,7 +149,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activityPopover, setActivityPopover] = useState<LiveActivityPopover | null>(null);
   const isInitialLoadRef = useRef(true);
-  const [mediaState, setMediaState] = useState({ screen: false, camera: false, movie: false });
+  const [mediaState, setMediaState] = useState({ screen: false, camera: false, movie: false, movieConductor: false });
   const roomRef = useRef<RoomClientHandle>(null);
   const directRoomRef = useRef<RoomClientHandle>(null);
   const localVoiceRef = useRef({ level: 0, muted: false, outputMuted: false, screenSharing: false, syncSession: false });
@@ -1192,11 +1192,11 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       // voiceMemberFromPeer (caminho P2P) não sabe se o par está transmitindo tela ou
       // numa sessão sincronizada — preserva o último valor que veio do backend em vez
       // de apagar pra undefined a cada atualização de nível/mudo vinda da malha.
-      const member: VoiceMember = { ...rawMember, screenSharing: rawMember.screenSharing ?? previous?.screenSharing, syncSession: rawMember.syncSession ?? previous?.syncSession };
+      const member: VoiceMember = { ...rawMember, screenSharing: rawMember.screenSharing ?? previous?.screenSharing, syncSession: rawMember.syncSession ?? previous?.syncSession, syncSessionConductor: rawMember.syncSessionConductor ?? previous?.syncSessionConductor };
       realtimePresenceRef.current.set(member.userId, { member, receivedAt: Date.now() });
       const previousTalking = Boolean(previous && previous.level > 8 && !previous.muted);
       const nextTalking = member.level > 8 && !member.muted;
-      if (previous && previous.channelId === member.channelId && previous.displayName === member.displayName && previous.avatarUrl === member.avatarUrl && previous.accentColor === member.accentColor && previous.muted === member.muted && previous.outputMuted === member.outputMuted && previous.screenSharing === member.screenSharing && previous.syncSession === member.syncSession && previousTalking === nextTalking) return current;
+      if (previous && previous.channelId === member.channelId && previous.displayName === member.displayName && previous.avatarUrl === member.avatarUrl && previous.accentColor === member.accentColor && previous.muted === member.muted && previous.outputMuted === member.outputMuted && previous.screenSharing === member.screenSharing && previous.syncSession === member.syncSession && previous.syncSessionConductor === member.syncSessionConductor && previousTalking === nextTalking) return current;
       return [...current.filter((item) => item.userId !== member.userId), member]
         .sort((left, right) => Date.parse(left.joinedAt) - Date.parse(right.joinedAt));
     });
@@ -1456,7 +1456,11 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                       const memberMuted = isLocal ? localVoiceRef.current.muted : member.muted;
                       const memberOutputMuted = isLocal ? localVoiceRef.current.outputMuted : member.outputMuted;
                       const memberScreenSharing = isLocal ? mediaState.screen : Boolean(member.screenSharing);
-                      const memberSyncSession = isLocal ? mediaState.movie : Boolean(member.syncSession);
+                      // O badge "Ao vivo" da sidebar é por PESSOA: syncSession sozinho só
+                      // diz que este membro está CIENTE da sessão compartilhada (é o que
+                      // alimenta o botão "Ao vivo" de descoberta) — só o condutor de fato
+                      // apresenta algo, então o badge exige o bit de condutor também.
+                      const memberSyncSession = isLocal ? mediaState.movie && mediaState.movieConductor : Boolean(member.syncSession) && Boolean(member.syncSessionConductor);
                       const avatar = isLocal ? profileUser.avatarUrl : member.avatarUrl;
                       const accent = isLocal ? profileUser.accentColor : member.accentColor;
                       const liveMember = { ...member, screenSharing: memberScreenSharing, syncSession: memberSyncSession };

@@ -484,10 +484,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   useEscapeClose(syncModal, closeSyncModal);
 
   useEffect(() => {
-    onMediaStateChangeRef.current?.({ screen: screenSharing, camera: cameraSharing, movie: Boolean(syncSession) });
+    onMediaStateChangeRef.current?.({ screen: screenSharing, camera: cameraSharing, movie: Boolean(syncSession), movieConductor: Boolean(syncSession?.conductor) });
   }, [cameraSharing, screenSharing, syncSession]);
 
-  useEffect(() => () => onMediaStateChangeRef.current?.({ screen: false, camera: false, movie: false }), []);
+  useEffect(() => () => onMediaStateChangeRef.current?.({ screen: false, camera: false, movie: false, movieConductor: false }), []);
 
   useEffect(() => {
     api<{ stickers: UserSticker[] }>("/api/stickers").then((result) => setStickers(result.stickers)).catch(() => undefined);
@@ -1843,7 +1843,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // e perecível: reenviar 0 num reenvio tardio é inofensivo (o próximo tick
   // do medidor de nível corrige em menos de 100ms).
   function buildPresenceIntent(): object {
-    return { type: "presence_update", level: 0, muted: micMutedRef.current, outputMuted: outputMutedRef.current, screenSharing: screenSharingRef.current, syncSession: Boolean(syncSessionRef.current) };
+    return { type: "presence_update", level: 0, muted: micMutedRef.current, outputMuted: outputMutedRef.current, screenSharing: screenSharingRef.current, syncSession: Boolean(syncSessionRef.current), syncSessionConductor: Boolean(syncSessionRef.current?.conductor) };
   }
 
   // A malha P2P entrega o nível de fala quase instantaneamente e não depende
@@ -1853,7 +1853,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     broadcastWire({ type: "voice_activity", level, muted, outputMuted });
     // screenSharing/syncSession vão só pro backend (signal-ready/presence), nunca pela
     // malha P2P: servem só pra quem NÃO está na chamada ver o indicador na sidebar.
-    sendSignal({ type: "presence_update", level, muted, outputMuted, screenSharing: screenSharingRef.current, syncSession: Boolean(syncSessionRef.current) }, "presence", buildPresenceIntent);
+    sendSignal({ type: "presence_update", level, muted, outputMuted, screenSharing: screenSharingRef.current, syncSession: Boolean(syncSessionRef.current), syncSessionConductor: Boolean(syncSessionRef.current?.conductor) }, "presence", buildPresenceIntent);
   }
 
   // Reconstrói o anúncio de tela via SFU a partir do estado ao vivo — usado
