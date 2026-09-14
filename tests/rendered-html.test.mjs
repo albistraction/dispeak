@@ -264,8 +264,12 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.match(backend, /no-store, no-cache, must-revalidate/);
   assert.match(backend, /db\.ListVoicePresenceAsync\(user\.Id, ct\)/);
   assert.match(backend, /Concat\(signaling\.ListPresence\(\)\.Where\(member => accessibleChannels\.Contains\(member\.ChannelId\)\)\)/);
-  assert.match(workspace, /databaseHeartbeat/);
-  assert.match(workspace, /window\.setInterval\(databaseHeartbeat, 1500\)/);
+  // O POST periódico de heartbeat pro banco (databaseHeartbeat, 1500ms) e o
+  // watchdog redundante do WebSocket de voz (websocketHeartbeat, 5000ms)
+  // saíram: o hub de workspace (ver abaixo) e o presence_update de 80ms que já
+  // existia dentro da sala cobrem isso sem poll — só a chamada de registro
+  // única ao entrar (registerVoice) continua.
+  assert.doesNotMatch(workspace, /databaseHeartbeat|websocketHeartbeat/);
   assert.match(room, /type: "presence_update"/);
   assert.match(signaling, /Socket\.State == WebSocketState\.Open/);
   assert.match(signaling, /AddSeconds\(-6\)/);
@@ -866,10 +870,61 @@ test("presença geral usa atividade real por sessão e expira sem heartbeat", as
   assert.match(workspace, /const USER_PRESENCE_IDLE_MS = 5 \* 60_000/);
   assert.match(workspace, /\["pointerdown", "pointermove", "keydown", "touchstart", "wheel"\]/);
   assert.match(workspace, /navigator\.sendBeacon\(`\$\{API_URL\}\/api\/presence\/leave\?sessionId=/);
-  assert.match(workspace, /if \(!membersOpen \|\| !serverId\) return;[\s\S]*?window\.setInterval\(refresh, 4000\)/,
-    "a lista aberta de membros também precisa acompanhar as transições de presença");
+  // A lista de membros aberta não faz mais poll a cada 4s: refreshMembers é
+  // guardada por membersOpen e é chamada quando o hub de workspace empurra
+  // "members_changed" (ex.: alguém mudou de status), não por um timer.
+  assert.match(workspace, /async function refreshMembers\(\) \{\s*if \(!membersOpen \|\| !server\) return;/);
+  assert.doesNotMatch(workspace, /window\.setInterval\(refresh, 4000\)/);
+  assert.match(program, /await realtime\.PushToUsersAsync\(await db\.ListFellowServerMemberIdsAsync\(user\.Id, ct\), "members_changed"\)/);
   assert.match(social, /JOIN effective_user_presence p ON p\.user_id=u\.id/);
   assert.match(communities, /JOIN effective_user_presence p ON p\.user_id=u\.id/);
+});
+
+test("hub de tempo real de workspace substitui o polling REST por eventos empurrados", async () => {
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const program = await readFile(new URL("backend/Program.cs", root), "utf8");
+  const workspaceRealtime = await readFile(new URL("backend/WorkspaceRealtime.cs", root), "utf8");
+  const signaling = await readFile(new URL("backend/VoiceSignaling.cs", root), "utf8");
+  const social = await readFile(new URL("backend/Database.Social.cs", root), "utf8");
+  const notifications = await readFile(new URL("backend/Database.Notifications.cs", root), "utf8");
+  const direct = await readFile(new URL("backend/Database.Direct.cs", root), "utf8");
+
+  // Ticket de curta duração (mesmo padrão de /api/calls/{roomId}/signal-ticket)
+  // seguido de upgrade pro WebSocket de sessão — não por sala.
+  assert.match(program, /MapPost\("\/api\/workspace\/signal-ticket"/);
+  assert.match(program, /MapGet\("\/ws\/workspace"/);
+  assert.match(workspaceRealtime, /public string CreateTicket\(Guid userId\)/);
+  assert.match(workspaceRealtime, /class WorkspaceRealtimeRegistry/);
+  assert.match(workspaceRealtime, /PushToUsersAsync/);
+  assert.doesNotMatch(workspaceRealtime, /LingerCts|resumeSessionId/, "sem retomada/linger — uma queda deste socket não tem efeito colateral visível a outros usuários");
+
+  // Frontend: uma única conexão de sessão (não por sala), reconectando com
+  // backoff e resincronizando cada fatia por REST — nunca setInterval de novo.
+  assert.match(workspace, /ws\/workspace\?ticket=/);
+  assert.match(workspace, /computeBackoffDelayMs\(reconnectAttempt, \{ baseMs: 1000, capMs: 8000 \}\)/);
+  assert.match(workspace, /workspaceEventHandlersRef\.current\.resyncAll/);
+  assert.doesNotMatch(workspace, /window\.setInterval\(refreshCall, 1000\)/);
+  assert.doesNotMatch(workspace, /window\.setInterval\(refresh, 3000\)/);
+
+  // Presença de voz global (sidebar, fora da sala ativa) migrou do poll de
+  // GET /api/voice/presence a cada 3s para um evento agregado — nasce em
+  // VoiceSignalingRegistry (só em transições que a sidebar mostra, não a
+  // cada amostra de 80ms) e chega como "voice_roster_changed".
+  assert.match(signaling, /public event Action<VoiceRosterChange>\? RosterChanged;/);
+  assert.match(signaling, /TryClaimGlobalBroadcast/);
+  assert.match(program, /"voice_roster_changed"/);
+  assert.match(workspace, /function applyVoiceRosterChange\(payload: unknown\)/);
+  assert.match(workspace, /data\.kind === "left"\) removeRealtimePresence/);
+
+  // Chamada privada, amizades/DMs, membros de servidor e menções: eventos
+  // "algo mudou" genéricos — o front decide o refetch certo (ver dispatch acima).
+  assert.match(program, /"call_changed"/);
+  assert.match(program, /"social_changed"/);
+  assert.match(program, /"mention_changed"/);
+  assert.match(program, /ExpireRingingCallIfStaleAsync/);
+  assert.match(direct, /public async Task<PrivateCall\?> ExpireRingingCallIfStaleAsync/);
+  assert.match(social, /public async Task<Guid\?> RespondFriendRequestAsync/);
+  assert.match(notifications, /public async Task<IReadOnlyList<Guid>> CreateChannelMentionsAsync/);
 });
 
 test("mantém popups e modais acima do conteúdo sem cortar a sidebar", async () => {
@@ -1060,7 +1115,6 @@ test("atualiza a fala em tempo real e mantém o destaque somente ao redor do ava
   assert.match(room, /Math\.round\(\(decibels \+ 58\) \* 2\.5\)/);
   assert.match(room, /preferOpusAudioCodec\(peer\.getTransceivers\(\)\.find\(\(transceiver\) => transceiver\.sender === micSender\)\)/);
   assert.match(room, /codec\.mimeType\.toLowerCase\(\) === "audio\/opus"/);
-  assert.match(workspace, /window\.setInterval\(websocketHeartbeat, 5000\)/);
   assert.match(workspace, /previousTalking === nextTalking/);
   assert.match(css, /\.voice-tree-members>div\.talking \{ background: transparent; color: inherit; font-weight: inherit; \}/);
   assert.match(css, /\.voice-tree-members>div\.talking \.voice-member-avatar \{ background: transparent; \}/);

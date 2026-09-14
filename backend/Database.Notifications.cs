@@ -48,9 +48,13 @@ public sealed partial class AppDatabase
         return users;
     }
 
-    public async Task CreateChannelMentionsAsync(Guid messageId, Guid senderId, string[] usernames, CancellationToken ct)
+    // Devolve os ids dos destinatários (não void) para que Program.cs possa
+    // empurrar "mention_changed" via WorkspaceRealtimeRegistry, sem precisar
+    // de uma consulta separada.
+    public async Task<IReadOnlyList<Guid>> CreateChannelMentionsAsync(Guid messageId, Guid senderId, string[] usernames, CancellationToken ct)
     {
-        if (usernames.Length == 0) return;
+        if (usernames.Length == 0) return [];
+        var recipients = new List<Guid>();
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
         await using var command = new NpgsqlCommand("""
             INSERT INTO chat_mentions(id,recipient_user_id,sender_user_id,channel_message_id)
@@ -61,16 +65,20 @@ public sealed partial class AppDatabase
             JOIN users u ON u.id=sm.user_id
             WHERE m.id=@message AND m.user_id=@sender AND u.id<>@sender AND lower(u.username)=ANY(@usernames)
             ON CONFLICT DO NOTHING
+            RETURNING recipient_user_id
             """, connection);
         command.Parameters.AddWithValue("message", messageId);
         command.Parameters.AddWithValue("sender", senderId);
         command.Parameters.AddWithValue("usernames", usernames);
-        await command.ExecuteNonQueryAsync(ct);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct)) recipients.Add(reader.GetGuid(0));
+        return recipients;
     }
 
-    public async Task CreateDirectMentionsAsync(Guid messageId, Guid senderId, string[] usernames, CancellationToken ct)
+    public async Task<IReadOnlyList<Guid>> CreateDirectMentionsAsync(Guid messageId, Guid senderId, string[] usernames, CancellationToken ct)
     {
-        if (usernames.Length == 0) return;
+        if (usernames.Length == 0) return [];
+        var recipients = new List<Guid>();
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
         await using var command = new NpgsqlCommand("""
             INSERT INTO chat_mentions(id,recipient_user_id,sender_user_id,direct_message_id)
@@ -80,11 +88,14 @@ public sealed partial class AppDatabase
             JOIN users u ON u.id=p.user_id
             WHERE m.id=@message AND m.user_id=@sender AND u.id<>@sender AND lower(u.username)=ANY(@usernames)
             ON CONFLICT DO NOTHING
+            RETURNING recipient_user_id
             """, connection);
         command.Parameters.AddWithValue("message", messageId);
         command.Parameters.AddWithValue("sender", senderId);
         command.Parameters.AddWithValue("usernames", usernames);
-        await command.ExecuteNonQueryAsync(ct);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct)) recipients.Add(reader.GetGuid(0));
+        return recipients;
     }
 
     public async Task ClearMessageMentionsAsync(Guid messageId, Guid senderId, bool direct, CancellationToken ct)

@@ -41,9 +41,9 @@ objeto nomeado (nunca array na raiz); erro sempre
 | POST | `[ENDPOINT:POST:/api/calls/{roomId}/sfu/sessions/{sessionId}/tracks]` | sim | `sfu` | SDP + tracks locais/remotas | resposta de negociação Cloudflare | Program.cs | `app/cloudflare-sfu.ts` |
 | PUT | `[ENDPOINT:PUT:/api/calls/{roomId}/sfu/sessions/{sessionId}/renegotiate]` | sim | `sfu` | SDP answer | resposta Cloudflare | Program.cs | `app/cloudflare-sfu.ts` |
 | PUT | `[ENDPOINT:PUT:/api/calls/{roomId}/sfu/sessions/{sessionId}/tracks/close]` | sim | `sfu` | tracks a fechar | resposta Cloudflare | Program.cs | `app/cloudflare-sfu.ts` |
-| POST | `[ENDPOINT:POST:/api/direct/{conversationId}/calls]` | sim | — | — | 201 `{call}` | Program.cs:382 | `app/workspace-client.tsx` (`startPrivateCall`) |
-| GET | `[ENDPOINT:GET:/api/private-calls/active]` | sim | — | — | `{call}` (no-store) | Program.cs:374 | `app/workspace-client.tsx`, poll de 1000ms |
-| POST | `[ENDPOINT:POST:/api/private-calls/{callId}/{action}]` | sim | — | action=accept\|reject\|end | `{call}` | Program.cs:390 | `app/workspace-client.tsx` |
+| POST | `[ENDPOINT:POST:/api/direct/{conversationId}/calls]` | sim | — | — | 201 `{call}` | Program.cs:382 | `app/workspace-client.tsx` (`startPrivateCall`); empurra `call_changed` pelo hub de workspace (ver abaixo) e agenda expiração de chamada não atendida (61s) |
+| GET | `[ENDPOINT:GET:/api/private-calls/active]` | sim | — | — | `{call}` (no-store) | Program.cs:374 | `app/workspace-client.tsx`, chamado no mount e ao receber `call_changed` — não é mais poll de 1000ms |
+| POST | `[ENDPOINT:POST:/api/private-calls/{callId}/{action}]` | sim | — | action=accept\|reject\|end | `{call}` | Program.cs:390 | `app/workspace-client.tsx`; empurra `call_changed` |
 
 ## Autenticação e administração — ver [authentication.md](authentication.md) para o fluxo completo
 
@@ -66,26 +66,26 @@ objeto nomeado (nunca array na raiz); erro sempre
 | GET | `[ENDPOINT:GET:/api/profile]` | sim | — | `{user}` | Program.cs:281 | `app/workspace-client.tsx` |
 | GET | `[ENDPOINT:GET:/api/profiles/{userId}]` | sim | — | `{user}` (mesmo shape do próprio) | Program.cs:287 | `app/workspace-client.tsx` (`openProfile`) |
 | PATCH | `[ENDPOINT:PATCH:/api/profile]` | sim | `UpdateProfileRequest` | `{user}` | Program.cs:294 | `app/workspace-client.tsx` (`saveSettings`) |
-| PATCH | `[ENDPOINT:PATCH:/api/profile/status]` | sim | `{Status}` (online\|away\|busy\|do_not_disturb\|invisible) | `{user}` | Program.cs:309 | `app/workspace-client.tsx` |
+| PATCH | `[ENDPOINT:PATCH:/api/profile/status]` | sim | `{Status}` (online\|away\|busy\|do_not_disturb\|invisible) | `{user}` | Program.cs:309 | `app/workspace-client.tsx`; empurra `members_changed` (hub de workspace) a todo colega de servidor |
 
 ## `[MODULE:FRIENDS]` Amizades
 
 | Método | Rota | Auth | Request | Response | Consumidor |
 |---|---|---|---|---|---|
-| GET | `[ENDPOINT:GET:/api/friends]` | sim | — | `FriendOverview{friends,incoming,outgoing}` | `app/workspace-client.tsx` |
-| POST | `[ENDPOINT:POST:/api/friends/requests]` | sim | `{UserId}` | 202 `{sent:true}` | `app/workspace-client.tsx` |
-| POST | `[ENDPOINT:POST:/api/friends/requests/{id}/{action}]` | sim | action=accept\|reject | `{accepted}` | `app/workspace-client.tsx` |
-| DELETE | `[ENDPOINT:DELETE:/api/friends/{friendId}]` | sim | — | 204 | `app/workspace-client.tsx` |
+| GET | `[ENDPOINT:GET:/api/friends]` | sim | — | `FriendOverview{friends,incoming,outgoing}` | `app/workspace-client.tsx`, chamado no mount e ao receber `social_changed` do hub de workspace — não é mais poll de 4000ms |
+| POST | `[ENDPOINT:POST:/api/friends/requests]` | sim | `{UserId}` | 202 `{sent:true}` | `app/workspace-client.tsx`; empurra `social_changed` a remetente e destinatário |
+| POST | `[ENDPOINT:POST:/api/friends/requests/{id}/{action}]` | sim | action=accept\|reject | `{accepted}` | `app/workspace-client.tsx`; empurra `social_changed` |
+| DELETE | `[ENDPOINT:DELETE:/api/friends/{friendId}]` | sim | — | 204 | `app/workspace-client.tsx`; empurra `social_changed` |
 | GET | `[ENDPOINT:GET:/api/users/search]` | sim | `user-search` rate limit; query `q` (@username) | `{user: UserSearchResult}` | `app/workspace-client.tsx` (`searchFriend`) |
 
 ## `[MODULE:DIRECT]` Mensagens diretas e conversas
 
 | Método | Rota | Auth | Request | Response | Consumidor |
 |---|---|---|---|---|---|
-| GET | `[ENDPOINT:GET:/api/direct]` | sim | — | `{conversations[]}` | `app/workspace-client.tsx` |
-| POST | `[ENDPOINT:POST:/api/direct]` | sim | `{UserId}` | `{conversation}` (exige amizade) | `app/workspace-client.tsx` (`startDirect`) |
+| GET | `[ENDPOINT:GET:/api/direct]` | sim | — | `{conversations[]}` | `app/workspace-client.tsx`, chamado junto de `/api/friends` (mesmo gatilho `social_changed`) |
+| POST | `[ENDPOINT:POST:/api/direct]` | sim | `{UserId}` | `{conversation}` (exige amizade) | `app/workspace-client.tsx` (`startDirect`); empurra `social_changed` |
 | GET | `[ENDPOINT:GET:/api/direct/{conversationId}/messages]` | sim | — | `{messages[]}` | `app/room-client.tsx` (`messageScope="direct"`) |
-| POST | `[ENDPOINT:POST:/api/direct/{conversationId}/messages]` | sim | `PostMessageRequest` | 201 `{message}` | `app/room-client.tsx` |
+| POST | `[ENDPOINT:POST:/api/direct/{conversationId}/messages]` | sim | `PostMessageRequest` | 201 `{message}` | `app/room-client.tsx`; empurra `mention_changed` a quem foi @mencionado |
 | GET/POST/DELETE | `[ENDPOINT:GET:/api/direct/{conversationId}/typing]` | sim | — | `{users[]}` | `app/room-client.tsx` — confirmado por grep (`typingEndpoint`) |
 | PATCH | `[ENDPOINT:PATCH:/api/direct/{conversationId}/messages/{messageId}]` | sim | `{Body}` | `{message}` | `app/room-client.tsx` |
 | POST | `[ENDPOINT:POST:/api/direct/{conversationId}/messages/{id}/reactions]` | sim | `ToggleMessageReactionRequest{Kind,Value}` | `{reactions[]}` | `app/room-client.tsx` — confirmado por grep |
@@ -99,13 +99,13 @@ objeto nomeado (nunca array na raiz); erro sempre
 | POST | `[ENDPOINT:POST:/api/servers]` | sim | `{Name}` | 201 `{server}` | `app/workspace-client.tsx` |
 | PATCH | `[ENDPOINT:PATCH:/api/servers/{serverId}]` | dono/admin | `UpdateServerProfileRequest` | `{server}` | `app/workspace-client.tsx` (`saveServerProfile`) |
 | DELETE | `[ENDPOINT:DELETE:/api/servers/{serverId}]` | dono/admin | — | 204 | `app/workspace-client.tsx` |
-| GET | `[ENDPOINT:GET:/api/servers/{serverId}/members]` | membro | — | `{members[]}` | `app/workspace-client.tsx` (`openMembers`) |
+| GET | `[ENDPOINT:GET:/api/servers/{serverId}/members]` | membro | — | `{members[]}` | `app/workspace-client.tsx` (`openMembers`; e `refreshMembers`, chamado quando o painel está aberto e chega `members_changed` do hub de workspace — não é mais poll de 4000ms) |
 | POST | `[ENDPOINT:POST:/api/servers/{serverId}/invites]` | membro | — | `{invite}` | `app/workspace-client.tsx` |
-| POST | `[ENDPOINT:POST:/api/invites/{token}/accept]` | sim | — | `{serverId}` | `app/workspace-client.tsx` (via hash `#invite=`) |
+| POST | `[ENDPOINT:POST:/api/invites/{token}/accept]` | sim | — | `{serverId}` | `app/workspace-client.tsx` (via hash `#invite=`); empurra `members_changed` a todo membro do servidor |
 | POST | `[ENDPOINT:POST:/api/servers/{serverId}/channels]` | membro | `{Name,Kind}` | 201 `{channel}` | `app/workspace-client.tsx` |
 | DELETE | `[ENDPOINT:DELETE:/api/channels/{channelId}]` | criador/dono/admin | — | 204 | `app/workspace-client.tsx` |
 | GET | `[ENDPOINT:GET:/api/channels/{channelId}/messages]` | membro | — | `{messages[]}` | `app/room-client.tsx` (`messageScope="channel"`) |
-| POST | `[ENDPOINT:POST:/api/channels/{channelId}/messages]` | sim | `PostMessageRequest` | 201 `{message}` | `app/room-client.tsx` |
+| POST | `[ENDPOINT:POST:/api/channels/{channelId}/messages]` | sim | `PostMessageRequest` | 201 `{message}` | `app/room-client.tsx`; empurra `mention_changed` a quem foi @mencionado |
 | GET/POST/DELETE | `[ENDPOINT:GET:/api/channels/{channelId}/typing]` | sim | — | `{users[]}` | `app/room-client.tsx` |
 | PATCH | `[ENDPOINT:PATCH:/api/channels/{channelId}/messages/{messageId}]` | sim | `{Body}` | `{message}` | `app/room-client.tsx` |
 | POST | `[ENDPOINT:POST:/api/channels/{channelId}/messages/{id}/reactions]` | sim | `ToggleMessageReactionRequest` | `{reactions[]}` | `app/room-client.tsx` |
@@ -117,17 +117,37 @@ objeto nomeado (nunca array na raiz); erro sempre
 
 | Método | Rota | Auth | Request | Response | Consumidor |
 |---|---|---|---|---|---|
-| GET | `[ENDPOINT:GET:/api/notifications]` | sim | — | `{notifications[]}` | `app/workspace-client.tsx`, poll de 3000ms |
+| GET | `[ENDPOINT:GET:/api/notifications]` | sim | — | `{notifications[]}` | `app/workspace-client.tsx`, chamado no mount e ao receber `mention_changed` do hub de workspace — não é mais poll de 3000ms |
 | POST | `[ENDPOINT:POST:/api/notifications/{id}/read]` | sim | — | 204 | `app/workspace-client.tsx` |
+
+## `[MODULE:WORKSPACE]` Hub de tempo real da sessão de usuário
+
+Substitui o polling REST periódico que existia em `app/workspace-client.tsx`
+(chamada privada, amizades/DMs, membros de servidor, menções e presença de
+voz global) por eventos empurrados. Uma conexão por aba/dispositivo logado
+(não por sala) — ver [`backend/WorkspaceRealtime.cs`](../../backend/WorkspaceRealtime.cs)
+e [realtime.md](realtime.md#hub-de-workspace-sessão-de-usuário).
+
+| Método | Rota | Auth | Rate limit | Response | Consumidor |
+|---|---|---|---|---|---|
+| POST | `[ENDPOINT:POST:/api/workspace/signal-ticket]` | sim | `workspace-ticket` (30/min/IP) | `{ticket}` | `app/workspace-client.tsx` |
+| GET | `[ENDPOINT:GET:/ws/workspace]` | ticket na query | — | upgrade WS | `app/workspace-client.tsx` |
+
+Eventos servidor→cliente (`{type, payload?}`): `call_changed`, `social_changed`,
+`members_changed` (payload opcional `{serverId}`), `mention_changed`,
+`voice_roster_changed` (payload `{kind: "joined"\|"updated"\|"left", member: VoiceMember}`).
+Os quatro primeiros são só "algo mudou" — o cliente decide o refetch certo;
+`voice_roster_changed` já carrega o dado, reaproveitando `upsertRealtimePresence`/
+`removeRealtimePresence` (o mesmo caminho já usado pela presença P2P da sala ativa).
 
 ## `[MODULE:PRESENCE]` Presença geral e presença de voz
 
 | Método | Rota | Auth | Request | Response | Consumidor |
 |---|---|---|---|---|---|
-| POST | `[ENDPOINT:POST:/api/presence/heartbeat]` | sim | `PresenceHeartbeatRequest{SessionId,LastActivityAt}`; rate limit `presence` | `{presenceStatus}` efetivo | `app/workspace-client.tsx`, heartbeat de 20s |
+| POST | `[ENDPOINT:POST:/api/presence/heartbeat]` | sim | `PresenceHeartbeatRequest{SessionId,LastActivityAt}`; rate limit `presence` | `{presenceStatus}` efetivo | `app/workspace-client.tsx`, heartbeat de 20s (inalterado — fora do escopo da migração para WebSocket) |
 | POST | `[ENDPOINT:POST:/api/presence/leave]` | sim | query `sessionId`; rate limit `presence` | 204 | `app/workspace-client.tsx` (`pagehide`/desmontagem) |
-| GET | `[ENDPOINT:GET:/api/voice/presence]` | sim | — | `{members[]}` (no-store) | `app/workspace-client.tsx`, poll de 3000ms |
-| POST | `[ENDPOINT:POST:/api/voice/{channelId}/presence]` | sim | `VoicePresenceRequest{Level,Muted,OutputMuted}` | `{joined:true}` | `app/workspace-client.tsx`, heartbeat de 1500ms |
+| GET | `[ENDPOINT:GET:/api/voice/presence]` | sim | — | `{members[]}` (no-store) | `app/workspace-client.tsx`, chamado só no mount/resync — deltas chegam por `voice_roster_changed` (ver hub de workspace acima), não é mais poll de 3000ms |
+| POST | `[ENDPOINT:POST:/api/voice/{channelId}/presence]` | sim | `VoicePresenceRequest{Level,Muted,OutputMuted}` | `{joined:true}` | `app/workspace-client.tsx`, só a chamada única de registro ao entrar na sala (`registerVoice`) — o heartbeat periódico de 1500ms foi removido |
 | DELETE | `[ENDPOINT:DELETE:/api/voice/presence]` | sim | — | 204 | `app/workspace-client.tsx` |
 | POST | `[ENDPOINT:POST:/api/voice/presence/leave]` | sim | — | 204 | `app/workspace-client.tsx` (via `sendBeacon` no `pagehide`) |
 

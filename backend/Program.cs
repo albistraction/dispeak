@@ -22,6 +22,10 @@ else
 builder.Services.AddSingleton<VoiceSignalingRegistry>();
 builder.Services.AddSingleton<SfuSessionRegistry>();
 builder.Services.AddSingleton<ChatTypingRegistry>();
+// Hub de sessão de usuário (não por sala) — substitui o polling REST de
+// app/workspace-client.tsx (chamada privada, amizades/DMs, membros, menções,
+// presença de voz global) por eventos empurrados. Ver WorkspaceRealtime.cs.
+builder.Services.AddSingleton<WorkspaceRealtimeRegistry>();
 builder.Services.AddSingleton<CloudflareR2Service>();
 builder.Services.AddHttpClient<EmailSender>();
 builder.Services.AddHttpClient<MediaProxyService>(client => client.Timeout = TimeSpan.FromSeconds(8))
@@ -86,6 +90,9 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("presence", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 240, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("workspace-ticket", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 
 var app = builder.Build();
@@ -363,6 +370,22 @@ app.MapGet("/ws/calls/{roomId:guid}", async (Guid roomId, VoiceSignalingRegistry
     await signaling.AcceptAsync(roomId, context.Request.Query["ticket"].ToString(), context);
 });
 
+// Hub de tempo real da sessão de usuário (não por sala) — mesmo padrão de
+// ticket de curta duração já usado pela sinalização de voz acima, mas sem
+// retomada/linger: ver comentário no topo de WorkspaceRealtime.cs.
+app.MapPost("/api/workspace/signal-ticket", async (AppDatabase db, WorkspaceRealtimeRegistry realtime, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    return Results.Ok(new { ticket = realtime.CreateTicket(user.Id) });
+}).RequireRateLimiting("workspace-ticket");
+
+app.MapGet("/ws/workspace", async (WorkspaceRealtimeRegistry realtime, HttpContext context) =>
+{
+    if (!context.WebSockets.IsWebSocketRequest) { context.Response.StatusCode = StatusCodes.Status400BadRequest; return; }
+    await realtime.AcceptAsync(context.Request.Query["ticket"].ToString(), context);
+});
+
 app.MapPost("/api/auth/register", async (RegisterRequest input, AppDatabase db, EmailSender emailSender, HttpContext context, CancellationToken ct) =>
 {
     var name = input.DisplayName?.Trim() ?? "";
@@ -506,7 +529,7 @@ app.MapPatch("/api/profile", async (UpdateProfileRequest input, AppDatabase db, 
     return updated is null ? Results.NotFound() : Results.Ok(new { user = PublicUser(updated) });
 });
 
-app.MapPatch("/api/profile/status", async (UpdatePresenceStatusRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+app.MapPatch("/api/profile/status", async (UpdatePresenceStatusRequest input, AppDatabase db, WorkspaceRealtimeRegistry realtime, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
@@ -514,7 +537,12 @@ app.MapPatch("/api/profile/status", async (UpdatePresenceStatusRequest input, Ap
     if (status is not ("online" or "away" or "busy" or "do_not_disturb" or "invisible"))
         return Results.BadRequest(new { message = "Status inválido." });
     var updated = await db.UpdatePresenceStatusAsync(user.Id, status, ct);
-    return updated is null ? Results.NotFound() : Results.Ok(new { user = PublicUser(updated) });
+    if (updated is null) return Results.NotFound();
+    // Não sabemos qual painel de membros (se algum) está aberto do lado de
+    // quem compartilha servidor com este usuário — o evento é genérico e o
+    // front decide se refaz o GET com base em membersOpen (ver workspace-client.tsx).
+    await realtime.PushToUsersAsync(await db.ListFellowServerMemberIdsAsync(user.Id, ct), "members_changed");
+    return Results.Ok(new { user = PublicUser(updated) });
 });
 
 app.MapPost("/api/presence/heartbeat", async (PresenceHeartbeatRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
@@ -544,28 +572,33 @@ app.MapGet("/api/friends", async (AppDatabase db, HttpContext context, Cancellat
     return user is null ? Results.Unauthorized() : Results.Ok(await db.GetFriendOverviewAsync(user.Id, ct));
 });
 
-app.MapPost("/api/friends/requests", async (CreateFriendRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+app.MapPost("/api/friends/requests", async (CreateFriendRequest input, AppDatabase db, WorkspaceRealtimeRegistry realtime, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
-    return await db.SendFriendRequestAsync(user.Id, input.UserId, ct)
-        ? Results.Accepted(value: new { sent = true })
-        : Results.Conflict(new { message = "Já existe uma amizade ou solicitação entre vocês." });
+    if (!await db.SendFriendRequestAsync(user.Id, input.UserId, ct)) return Results.Conflict(new { message = "Já existe uma amizade ou solicitação entre vocês." });
+    await realtime.PushToUsersAsync([user.Id, input.UserId], "social_changed");
+    return Results.Accepted(value: new { sent = true });
 });
 
-app.MapPost("/api/friends/requests/{requestId:guid}/{action}", async (Guid requestId, string action, AppDatabase db, HttpContext context, CancellationToken ct) =>
+app.MapPost("/api/friends/requests/{requestId:guid}/{action}", async (Guid requestId, string action, AppDatabase db, WorkspaceRealtimeRegistry realtime, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
     if (action is not ("accept" or "reject")) return Results.NotFound();
-    return await db.RespondFriendRequestAsync(requestId, user.Id, action == "accept", ct) ? Results.Ok(new { accepted = action == "accept" }) : Results.NotFound();
+    var senderId = await db.RespondFriendRequestAsync(requestId, user.Id, action == "accept", ct);
+    if (senderId is null) return Results.NotFound();
+    await realtime.PushToUsersAsync([senderId.Value, user.Id], "social_changed");
+    return Results.Ok(new { accepted = action == "accept" });
 });
 
-app.MapDelete("/api/friends/{friendId:guid}", async (Guid friendId, AppDatabase db, HttpContext context, CancellationToken ct) =>
+app.MapDelete("/api/friends/{friendId:guid}", async (Guid friendId, AppDatabase db, WorkspaceRealtimeRegistry realtime, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
-    return await db.RemoveFriendAsync(user.Id, friendId, ct) ? Results.NoContent() : Results.NotFound();
+    if (!await db.RemoveFriendAsync(user.Id, friendId, ct)) return Results.NotFound();
+    await realtime.PushToUsersAsync([user.Id, friendId], "social_changed");
+    return Results.NoContent();
 });
 
 app.MapGet("/api/users/search", async (string? q, AppDatabase db, HttpContext context, CancellationToken ct) =>
@@ -584,12 +617,14 @@ app.MapGet("/api/direct", async (AppDatabase db, HttpContext context, Cancellati
     return user is null ? Results.Unauthorized() : Results.Ok(new { conversations = await db.ListDirectConversationsAsync(user.Id, ct) });
 });
 
-app.MapPost("/api/direct", async (CreateDirectConversationRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+app.MapPost("/api/direct", async (CreateDirectConversationRequest input, AppDatabase db, WorkspaceRealtimeRegistry realtime, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
     var conversation = await db.GetOrCreateDirectConversationAsync(user.Id, input.UserId, ct);
-    return conversation is null ? Results.BadRequest(new { message = "Usuário inválido para conversa privada." }) : Results.Ok(new { conversation });
+    if (conversation is null) return Results.BadRequest(new { message = "Usuário inválido para conversa privada." });
+    await realtime.PushToUsersAsync([user.Id, input.UserId], "social_changed");
+    return Results.Ok(new { conversation });
 });
 
 app.MapGet("/api/private-calls/active", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
@@ -600,21 +635,39 @@ app.MapGet("/api/private-calls/active", async (AppDatabase db, HttpContext conte
     return Results.Ok(new { call = await db.GetActivePrivateCallAsync(user.Id, ct) });
 });
 
-app.MapPost("/api/direct/{conversationId:guid}/calls", async (Guid conversationId, AppDatabase db, HttpContext context, CancellationToken ct) =>
+app.MapPost("/api/direct/{conversationId:guid}/calls", async (Guid conversationId, AppDatabase db, WorkspaceRealtimeRegistry realtime, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
     var call = await db.CreatePrivateCallAsync(conversationId, user.Id, ct);
-    return call is null ? Results.NotFound(new { message = "Conversa privada não encontrada." }) : Results.Created($"/api/private-calls/{call.Id}", new { call });
+    if (call is null) return Results.NotFound(new { message = "Conversa privada não encontrada." });
+    await realtime.PushToUsersAsync([call.CallerId, call.CalleeId], "call_changed");
+    // Ninguém mais está fazendo poll de /api/private-calls/active pra flagrar
+    // uma chamada que tocou e nunca foi atendida — este timer substitui esse
+    // efeito colateral incidental, expirando só ESTA chamada específica.
+    var expiringCallId = call.Id;
+    _ = Task.Run(async () =>
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(61));
+            var expired = await db.ExpireRingingCallIfStaleAsync(expiringCallId, CancellationToken.None);
+            if (expired is not null) await realtime.PushToUsersAsync([expired.CallerId, expired.CalleeId], "call_changed");
+        }
+        catch (Exception error) { app.Logger.LogWarning(error, "Falha ao expirar chamada privada {CallId} sem resposta", expiringCallId); }
+    });
+    return Results.Created($"/api/private-calls/{call.Id}", new { call });
 });
 
-app.MapPost("/api/private-calls/{callId:guid}/{action}", async (Guid callId, string action, AppDatabase db, HttpContext context, CancellationToken ct) =>
+app.MapPost("/api/private-calls/{callId:guid}/{action}", async (Guid callId, string action, AppDatabase db, WorkspaceRealtimeRegistry realtime, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
     if (action is not ("accept" or "reject" or "end")) return Results.NotFound();
     var call = await db.UpdatePrivateCallAsync(callId, user.Id, action, ct);
-    return call is null ? Results.Conflict(new { message = "Esta chamada já foi respondida ou encerrada." }) : Results.Ok(new { call });
+    if (call is null) return Results.Conflict(new { message = "Esta chamada já foi respondida ou encerrada." });
+    await realtime.PushToUsersAsync([call.CallerId, call.CalleeId], "call_changed");
+    return Results.Ok(new { call });
 });
 
 app.MapGet("/api/direct/{conversationId:guid}/messages", async (Guid conversationId, AppDatabase db, HttpContext context, CancellationToken ct) =>
@@ -625,14 +678,14 @@ app.MapGet("/api/direct/{conversationId:guid}/messages", async (Guid conversatio
     return messages is null ? Results.NotFound() : Results.Ok(new { messages });
 });
 
-app.MapPost("/api/direct/{conversationId:guid}/messages", async (Guid conversationId, PostMessageRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+app.MapPost("/api/direct/{conversationId:guid}/messages", async (Guid conversationId, PostMessageRequest input, AppDatabase db, WorkspaceRealtimeRegistry realtime, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
     var validation = ValidateMessage(input);
     if (validation.Error is not null) return Results.BadRequest(new { message = validation.Error });
     var message = await db.CreateDirectMessageAsync(conversationId, user.Id, validation.Body, validation.MediaUrl, validation.MediaKind, input.ReplyToMessageId, ct);
-    if (message is not null) await db.CreateDirectMentionsAsync(message.Id, user.Id, ExtractMentionUsernames(message.Body), ct);
+    if (message is not null) await realtime.PushToUsersAsync(await db.CreateDirectMentionsAsync(message.Id, user.Id, ExtractMentionUsernames(message.Body), ct), "mention_changed");
     return message is null ? Results.NotFound() : Results.Created($"/api/direct/{conversationId}/messages/{message.Id}", new { message });
 });
 
@@ -646,7 +699,7 @@ app.MapMethods("/api/direct/{conversationId:guid}/typing", new[] { "GET", "POST"
     return Results.Ok(new { users = typing.List("direct", conversationId, user.Id) });
 });
 
-app.MapPatch("/api/direct/{conversationId:guid}/messages/{messageId:guid}", async (Guid conversationId, Guid messageId, EditMessageRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+app.MapPatch("/api/direct/{conversationId:guid}/messages/{messageId:guid}", async (Guid conversationId, Guid messageId, EditMessageRequest input, AppDatabase db, WorkspaceRealtimeRegistry realtime, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
@@ -655,7 +708,7 @@ app.MapPatch("/api/direct/{conversationId:guid}/messages/{messageId:guid}", asyn
     var message = await db.EditDirectMessageAsync(conversationId, messageId, user.Id, body, ct);
     if (message is null) return Results.NotFound(new { message = "Mensagem não encontrada ou não pertence a você." });
     await db.ClearMessageMentionsAsync(message.Id, user.Id, true, ct);
-    await db.CreateDirectMentionsAsync(message.Id, user.Id, ExtractMentionUsernames(message.Body), ct);
+    await realtime.PushToUsersAsync(await db.CreateDirectMentionsAsync(message.Id, user.Id, ExtractMentionUsernames(message.Body), ct), "mention_changed");
     return Results.Ok(new { message });
 });
 
@@ -731,13 +784,16 @@ app.MapPost("/api/servers/{serverId:guid}/invites", async (Guid serverId, AppDat
     return invite is null ? Results.NotFound() : Results.Ok(new { invite });
 });
 
-app.MapPost("/api/invites/{token}/accept", async (string token, AppDatabase db, HttpContext context, CancellationToken ct) =>
+app.MapPost("/api/invites/{token}/accept", async (string token, AppDatabase db, WorkspaceRealtimeRegistry realtime, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
     if (token.Length is < 8 or > 200) return Results.BadRequest(new { message = "Convite inválido." });
     var serverId = await db.AcceptServerInviteAsync(token, user.Id, ct);
-    return serverId is null ? Results.NotFound(new { message = "Convite inválido ou expirado." }) : Results.Ok(new { serverId });
+    if (serverId is null) return Results.NotFound(new { message = "Convite inválido ou expirado." });
+    var memberIds = await db.ListServerMemberUserIdsAsync(serverId.Value, ct);
+    await realtime.PushToUsersAsync(memberIds, "members_changed", new { serverId = serverId.Value });
+    return Results.Ok(new { serverId });
 });
 
 app.MapGet("/api/invites/{token}/preview", async (string token, Guid? channel, AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>
@@ -801,14 +857,14 @@ app.MapGet("/api/channels/{channelId:guid}/messages", async (Guid channelId, App
     return messages is null ? Results.NotFound() : Results.Ok(new { messages });
 });
 
-app.MapPost("/api/channels/{channelId:guid}/messages", async (Guid channelId, PostMessageRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+app.MapPost("/api/channels/{channelId:guid}/messages", async (Guid channelId, PostMessageRequest input, AppDatabase db, WorkspaceRealtimeRegistry realtime, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
     var validation = ValidateMessage(input);
     if (validation.Error is not null) return Results.BadRequest(new { message = validation.Error });
     var message = await db.CreateMessageAsync(channelId, user.Id, validation.Body, validation.MediaUrl, validation.MediaKind, input.ReplyToMessageId, ct);
-    if (message is not null) await db.CreateChannelMentionsAsync(message.Id, user.Id, ExtractMentionUsernames(message.Body), ct);
+    if (message is not null) await realtime.PushToUsersAsync(await db.CreateChannelMentionsAsync(message.Id, user.Id, ExtractMentionUsernames(message.Body), ct), "mention_changed");
     return message is null ? Results.NotFound() : Results.Created($"/api/channels/{channelId}/messages/{message.Id}", new { message });
 });
 
@@ -822,7 +878,7 @@ app.MapMethods("/api/channels/{channelId:guid}/typing", new[] { "GET", "POST", "
     return Results.Ok(new { users = typing.List("channel", channelId, user.Id) });
 });
 
-app.MapPatch("/api/channels/{channelId:guid}/messages/{messageId:guid}", async (Guid channelId, Guid messageId, EditMessageRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+app.MapPatch("/api/channels/{channelId:guid}/messages/{messageId:guid}", async (Guid channelId, Guid messageId, EditMessageRequest input, AppDatabase db, WorkspaceRealtimeRegistry realtime, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
@@ -831,7 +887,7 @@ app.MapPatch("/api/channels/{channelId:guid}/messages/{messageId:guid}", async (
     var message = await db.EditMessageAsync(channelId, messageId, user.Id, body, ct);
     if (message is null) return Results.NotFound(new { message = "Mensagem não encontrada ou não pertence a você." });
     await db.ClearMessageMentionsAsync(message.Id, user.Id, false, ct);
-    await db.CreateChannelMentionsAsync(message.Id, user.Id, ExtractMentionUsernames(message.Body), ct);
+    await realtime.PushToUsersAsync(await db.CreateChannelMentionsAsync(message.Id, user.Id, ExtractMentionUsernames(message.Body), ct), "mention_changed");
     return Results.Ok(new { message });
 });
 
@@ -910,7 +966,48 @@ app.MapPost("/api/voice/presence/leave", async (AppDatabase db, VoiceSignalingRe
     return Results.NoContent();
 });
 
+// Ponte entre a sinalização de voz (só em memória, por processo) e o hub de
+// workspace: alimenta a presença de voz global da sidebar (fora da sala
+// ativa do usuário) sem reintroduzir polling. Deliberadamente local — não
+// atravessa o backplane multi-instância (ver decisão em .claude/docs/arquitetura.md);
+// numa réplica diferente da que segura a sessão de voz, este evento simplesmente
+// não dispara (mesma lacuna já aceita e documentada para VoiceSignalingRegistry.ListPresence()).
+app.Services.GetRequiredService<VoiceSignalingRegistry>().RosterChanged += change =>
+{
+    _ = Task.Run(async () =>
+    {
+        try
+        {
+            var db = app.Services.GetRequiredService<AppDatabase>();
+            var realtime = app.Services.GetRequiredService<WorkspaceRealtimeRegistry>();
+            var memberIds = await db.ListServerMemberUserIdsForChannelAsync(change.Presence.ChannelId, CancellationToken.None);
+            var kind = change.Kind switch { VoiceRosterChangeKind.Left => "left", VoiceRosterChangeKind.Joined => "joined", _ => "updated" };
+            await realtime.PushToUsersAsync(memberIds, "voice_roster_changed", new { kind, member = BuildVoiceMemberPayload(change.Presence) });
+        }
+        catch (Exception error)
+        {
+            app.Logger.LogWarning(error, "Falha ao encaminhar presença de voz para o hub de workspace");
+        }
+    });
+};
+
 app.Run();
+
+static object BuildVoiceMemberPayload(VoicePresence presence) => new
+{
+    channelId = presence.ChannelId,
+    userId = presence.UserId,
+    displayName = presence.DisplayName,
+    avatarUrl = presence.AvatarUrl,
+    accentColor = presence.AccentColor,
+    level = presence.Level,
+    muted = presence.Muted,
+    outputMuted = presence.OutputMuted,
+    joinedAt = presence.JoinedAt,
+    lastSeen = presence.LastSeen,
+    screenSharing = presence.ScreenSharing,
+    syncSession = presence.SyncSession,
+};
 
 static async Task<AppUser?> CurrentUser(HttpContext context, AppDatabase db, CancellationToken ct) =>
     context.Request.Cookies.TryGetValue("circulo_session", out var token) ? await db.GetSessionUserAsync(token, ct) : null;

@@ -45,6 +45,7 @@ finneCall/
 │   ├── Database.Notifications.cs      # menções / notificações
 │   ├── Database.Reactions.cs          # reações a mensagem (emoji ou figurinha)
 │   ├── VoiceSignaling.cs              # tickets + WebSocket de sinalização WebRTC + presença "quente"
+│   ├── WorkspaceRealtime.cs           # hub WebSocket por sessão de usuário (chamada/amizades/membros/menções/presença de voz global)
 │   ├── ChatTypingRegistry.cs          # indicador de digitação (em memória, TTL de 4s)
 │   ├── CloudflareTurnService.cs       # credenciais TURN efêmeras
 │   ├── CloudflareSfuService.cs        # proxy autenticado da negociação SFU
