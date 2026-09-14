@@ -52,7 +52,7 @@ const worker = {
     // createDesktopGameAudioTrack) — o worklet é carregado de um Blob URL, e
     // o carregador de AudioWorklet do Chromium/WebView2 checa script-src, não
     // só worker-src, apesar do worklet não ser tecnicamente um Worker.
-    secured.headers.set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https://www.youtube.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self' blob: https: http:; connect-src 'self' https: wss://backend-concord-chat-production.up.railway.app http://localhost:* ws://localhost:*; object-src 'none'; frame-src https://www.youtube.com https://www.youtube-nocookie.com; base-uri 'self'; form-action 'self'");
+    secured.headers.set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https://www.youtube.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self' blob: https: http:; connect-src 'self' https: wss://backend-concord-chat-production.up.railway.app wss://backend-concord-chat-homologacao.up.railway.app http://localhost:* ws://localhost:*; object-src 'none'; frame-src https://www.youtube.com https://www.youtube-nocookie.com; base-uri 'self'; form-action 'self'");
     return secured;
   },
 };

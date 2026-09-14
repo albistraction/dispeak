@@ -18,6 +18,7 @@ test("renders the account gate", async () => {
   assert.match(html, /Concord/);
   assert.match(html, /Consultando o servidor/);
   assert.match(response.headers.get("content-security-policy") ?? "", /wss:\/\/backend-concord-chat-production\.up\.railway\.app/);
+  assert.match(response.headers.get("content-security-policy") ?? "", /wss:\/\/backend-concord-chat-homologacao\.up\.railway\.app/);
   assert.match(response.headers.get("content-security-policy") ?? "", /wasm-unsafe-eval/);
   assert.match(response.headers.get("content-security-policy") ?? "", /frame-src https:\/\/www\.youtube\.com https:\/\/www\.youtube-nocookie\.com/);
   assert.match(response.headers.get("content-security-policy") ?? "", /script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https:\/\/www\.youtube\.com/);
