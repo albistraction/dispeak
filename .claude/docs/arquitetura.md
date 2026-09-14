@@ -95,6 +95,8 @@ POST   /api/voice/presence/leave
 POST   /api/calls/{roomId}/signal-ticket → { ticket, sessionId, turnConfigured, iceServers, turnExpiresAt }
 GET    /api/calls/{roomId}/ice-servers
 GET    /ws/calls/{roomId}?ticket=…       → WebSocket
+POST   /api/workspace/signal-ticket      → { ticket }  (ver "Hub de tempo real de workspace" abaixo)
+GET    /ws/workspace?ticket=…            → WebSocket
 ```
 
 > ⚠️ Correção (2026-09-04): a sinalização de voz e de chamada privada usa
@@ -178,6 +180,52 @@ de escalar e valide também o roteamento de WebSocket do provedor.
 Variáveis de ambiente: `REDIS_URL` (vazio = backplane em memória),
 `REDIS_REQUIRED` (`/health/ready` fica `degraded` sem o Redis quando `true`)
 — ver `backend/.env.example` e a seção de deploy do `README.md`.
+
+## Hub de tempo real de workspace (sessão de usuário)
+
+Além da sinalização de voz, `backend/WorkspaceRealtime.cs`
+(`WorkspaceRealtimeRegistry`) expõe um segundo WebSocket — **um por
+sessão de usuário logado (aba/dispositivo), não por sala** — que substitui
+o polling REST periódico que existia em `app/workspace-client.tsx` para
+chamada privada, amizades/DMs, membros de servidor, menções e presença de
+voz global (quem está em qual sala de voz fora da que o próprio usuário
+está). Mensagens/histórico de chat e digitação continuam por polling HTTP,
+como já documentado — só o **gatilho de refetch** dessas outras fatias virou
+push.
+
+Segue o mesmo padrão de ticket curto já usado pela sinalização de voz (POST
+autenticado → token opaco de 256 bits, uso único, 45s de TTL → upgrade
+WebSocket), mas **deliberadamente sem vaga "adormecida"/retomada**: ao
+contrário da malha de voz, uma queda deste socket não tem nenhum efeito
+colateral visível a outros usuários (não existe par remoto assistindo esta
+conexão), então não há nada a preservar — o cliente reabre com um ticket
+novo e resincroniza cada fatia por REST uma vez (`resyncAll`), só numa
+reconexão de verdade (não na primeira conexão da montagem). O keep-alive
+nativo do WebSocket (`UseWebSockets(KeepAliveInterval=20s)`, já configurado
+globalmente) basta para detectar queda — nenhuma mensagem de aplicação
+repetida é enviada por este canal.
+
+A maioria dos eventos (`call_changed`, `social_changed`, `members_changed`,
+`mention_changed`) carrega só o tipo — o cliente decide qual GET já
+existente refazer. Só `voice_roster_changed` carrega o dado (a origem,
+`VoiceSignalingRegistry.RosterChanged`, já tem o snapshot em mãos, e o
+cliente já tinha `upsertRealtimePresence`/`removeRealtimePresence` prontos
+para aplicá-lo incrementalmente — o mesmo caminho já usado pela presença
+P2P da sala ativa). Esse evento nasce em `VoiceSignalingRegistry` só em
+transições que a sidebar realmente mostra (entrar/sair/mudo/surdo/tela/
+sessão sincronizada/começar-parar de falar), nunca a cada amostra de nível
+de 80ms — `TryClaimGlobalBroadcast` faz essa coalescência no servidor.
+
+**Decisão de arquitetura**: o hub não passa pelo `IVoiceRealtimeBackplane`
+(Redis) — é local ao processo, como o roster de `VoiceSignalingRegistry`
+sem backplane configurado. Numa implantação multi-instância, um usuário
+conectado a uma réplica diferente da que originou o evento não o recebe até
+a próxima ação própria dele reabrir a conexão contra a réplica certa (mesma
+lacuna já aceita hoje para a rota REST legada de presença de voz). Escolha
+deliberada para manter este primeiro corte simples; estender o hub para
+publicar/assinar pelo mesmo Redis do backplane de voz é o próximo passo
+natural caso vire necessário. Detalhe completo, incluindo o protocolo de
+eventos e os testes, em [`docs/agent-index/realtime.md`](../../docs/agent-index/realtime.md#hub-de-workspace-sessão-de-usuário).
 
 ## Protocolo de aplicação (RTCDataChannel)
 

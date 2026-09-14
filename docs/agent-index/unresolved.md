@@ -33,10 +33,15 @@ propagar a informação desatualizada.
 2. **`sessions` nunca é limpa** por job de fundo — linha expirada só para
    de autenticar (`WHERE expires_at > now()` na leitura), não é removida.
    Acúmulo de lixo sem TTL/cron.
-3. **`private_calls` com `status:"ringing"` expira só sob demanda**
-   (`UPDATE` lazy dentro de `GetActivePrivateCallAsync`, `>60s`) — se
-   ninguém chamar esse endpoint, uma linha "tocando" fica pendurada
-   indefinidamente. Não afeta funcionalidade, só higiene de dados.
+3. ~~`private_calls` com `status:"ringing"` expira só sob demanda~~ —
+   **resolvido em 2026-09-14** (migração do polling de workspace para
+   WebSocket): `POST /api/direct/{conversationId}/calls` agora agenda um
+   `Task.Delay(61s)` por chamada criada que chama
+   `AppDatabase.ExpireRingingCallIfStaleAsync` e empurra `call_changed` se
+   expirar — ver `.claude/docs/arquitetura.md#hub-de-tempo-real-de-workspace-sessão-de-usuário`.
+   `GetActivePrivateCallAsync` continua com seu próprio `UPDATE` lazy como
+   segunda linha de defesa (ex.: réplica que criou a chamada caiu antes do
+   delay disparar), mas deixou de ser o único mecanismo.
 4. **`server_invites` não tem campo de uso único** (`used_at`/`used_by`
    como em `approval_tokens`) — token só expira por tempo (7 dias), pode
    ser reusado por múltiplas pessoas até expirar. Não confirmado se é
@@ -143,6 +148,14 @@ correção de teste malfeita (regex nova que não prova mais nada) quanto uma
 regressão visual não percebida por falta da auditoria completa.
 **Recomendação**: tratar como uma tarefa própria, dedicada, seguindo o
 processo de governança visual do zero para cada tela afetada.
+
+**Reconfirmado em 2026-09-14** (migração do polling de workspace para
+WebSocket, `backend/WorkspaceRealtime.cs`): comparação `npm test` antes
+(`app/workspace-client.tsx`/`tests/rendered-html.test.mjs` restaurados para
+`HEAD` temporariamente) e depois da mudança — **os mesmos 36 testes** (mesmos
+nomes) falham nos dois casos; nenhum foi introduzido nem corrigido por este
+trabalho. A suíte foi de 167 para 168 testes (uma asserção nova dedicada ao
+hub), todos os outros 132 continuam passando.
 
 ## Validação pendente do backplane distribuído (2026-09-13)
 

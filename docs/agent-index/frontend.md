@@ -51,8 +51,9 @@ Orquestra tudo que não é a sala em si: lista de servidores/salas
 conversas diretas (`[MODULE:DIRECT]` — o *conteúdo* do chat de DM é
 renderizado por `RoomClient` com `messageScope="direct"`, não aqui), ligação
 privada (chamada de voz 1:1 sobre uma DM), notificações/menções
-(`[MODULE:NOTIFICATIONS]`), presença de voz (mescla poll REST + eventos
-vindos do WS via `RoomClient`), dock de microfone, perfil/avatar/banner
+(`[MODULE:NOTIFICATIONS]`), presença de voz (mescla eventos vindos do WS de
+voz via `RoomClient`, para a sala ativa, com o hub de workspace pra presença
+global fora dela — ver "Tempo real desta camada" abaixo), dock de microfone, perfil/avatar/banner
 (upload R2), tema claro/escuro, e recebe `AdminPanel` como prop de
 `page.tsx`. Guarda `RoomClientHandle` via `roomRef` e o dirige
 imperativamente: `prepareMicrophone`, `setMuted`, `setOutputMuted`,
@@ -109,14 +110,23 @@ usam corpo de 15px e a barra do player é reorganizada em duas linhas. Timeline,
 volume e lista de episódios passam a usar a largura disponível sem comprimir
 ícones nem cobrir avisos do player.
 
-**Polling desta camada**: servidores/amigos/DMs no `load()` inicial + poll
-de social e da lista aberta de membros a cada 4000ms, chamada privada ativa a cada 1000ms, notificações
-a cada 3000ms, presença de voz REST a cada 3000ms, heartbeat de presença de
-voz ao backend a cada 1500ms e heartbeat da presença geral por página a cada
-20000ms. A presença "quente" de microfone não depende de
-polling: o medidor do `RoomClient` publica `presence_update` diretamente pelo
-WebSocket a cada 80ms; `RoomClient.updatePresence` roda a cada 5s apenas como
-watchdog de reconexão.
+**Tempo real desta camada (desde 2026-09-14)**: servidores/amigos/DMs no
+`load()` inicial; chamada privada, amizades/DMs, membros do servidor (painel
+aberto), menções e presença de voz global (fora da sala ativa) não são mais
+`setInterval` — chegam por push do hub de sessão de usuário
+(`backend/WorkspaceRealtime.cs`, `POST /api/workspace/signal-ticket` +
+`GET /ws/workspace`, ver `.claude/docs/arquitetura.md#hub-de-tempo-real-de-workspace-sessão-de-usuário`
+e [realtime.md](realtime.md#hub-de-workspace-sessão-de-usuário)). Cada evento
+dispara o mesmo GET que antes rodava em loop (`refreshCall`/`refreshSocial`/
+`refreshMembers`/`refreshMentions`), exceto `voice_roster_changed`, que já
+carrega o membro e é aplicado incrementalmente via
+`upsertRealtimePresence`/`removeRealtimePresence`. Heartbeat da presença
+geral por página continua REST, a cada 20000ms (fora do escopo dessa
+migração). A presença "quente" de microfone dentro da sala ativa também não
+depende de polling: o medidor do `RoomClient` publica `presence_update`
+diretamente pelo WebSocket de voz a cada 80ms (o antigo watchdog redundante
+de 5s em `WorkspaceClient` e o heartbeat REST de 1500ms para
+`voice_presence` foram removidos).
 
 **`localStorage`** (prefixo `concord-`): `concord-theme`,
 `concord-join-output-muted`, `concord-join-mic-muted`,
@@ -128,8 +138,9 @@ renomeadas** (regra explícita de `convencoes.md`).
 envia `lastActivityAt` para `/api/presence/heartbeat`. O backend agrega abas e
 dispositivos; após 5 minutos sem interação mostra `away`, e após 90 segundos
 sem nenhum heartbeat mostra `invisible`/offline. Amigos e o painel aberto de
-membros atualizam essas transições a cada 4 segundos. `pagehide` e o cleanup
-do efeito removem apenas a sessão daquela página.
+membros refletem essas transições ao receber `members_changed`/`social_changed`
+do hub de workspace (ver acima), não mais por poll a cada 4 segundos.
+`pagehide` e o cleanup do efeito removem apenas a sessão daquela página.
 
 **Mecanismo de presença de voz** (o trecho mais frágil do arquivo): mescla a
 leitura REST (`voice_presence` no Postgres) com dois `Map` locais —

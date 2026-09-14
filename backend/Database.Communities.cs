@@ -269,6 +269,49 @@ public sealed partial class AppDatabase
         return ids;
     }
 
+    // Usado pelo hub de workspace (Program.cs) para escopar a presença de
+    // voz global aos usuários que têm acesso ao servidor daquele canal —
+    // mesmo critério de acesso já aplicado em ListAccessibleVoiceChannelIdsAsync.
+    public async Task<IReadOnlyList<Guid>> ListServerMemberUserIdsForChannelAsync(Guid channelId, CancellationToken ct)
+    {
+        var ids = new List<Guid>();
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("SELECT sm.user_id FROM community_channels c JOIN server_members sm ON sm.server_id=c.server_id WHERE c.id=@channel", connection);
+        command.Parameters.AddWithValue("channel", channelId);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct)) ids.Add(reader.GetGuid(0));
+        return ids;
+    }
+
+    public async Task<IReadOnlyList<Guid>> ListServerMemberUserIdsAsync(Guid serverId, CancellationToken ct)
+    {
+        var ids = new List<Guid>();
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("SELECT user_id FROM server_members WHERE server_id=@server", connection);
+        command.Parameters.AddWithValue("server", serverId);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct)) ids.Add(reader.GetGuid(0));
+        return ids;
+    }
+
+    // "Colegas de servidor" de userId, em qualquer servidor que os dois
+    // compartilhem — usado para saber quem deve receber um aviso de que o
+    // painel de membros de algum servidor em comum pode ter mudado (ex.:
+    // status de presença), sem o front precisar ficar reconsultando via poll.
+    public async Task<IReadOnlyList<Guid>> ListFellowServerMemberIdsAsync(Guid userId, CancellationToken ct)
+    {
+        var ids = new List<Guid>();
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("""
+            SELECT DISTINCT sm2.user_id FROM server_members sm1 JOIN server_members sm2 ON sm2.server_id=sm1.server_id
+            WHERE sm1.user_id=@user AND sm2.user_id<>@user
+            """, connection);
+        command.Parameters.AddWithValue("user", userId);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct)) ids.Add(reader.GetGuid(0));
+        return ids;
+    }
+
     public async Task<bool> CanAccessChannelAsync(Guid channelId, Guid userId, CancellationToken ct)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(ct);

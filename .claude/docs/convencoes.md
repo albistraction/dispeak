@@ -42,9 +42,14 @@ decorativa, sem comentário óbvio. Siga isso.
 - **Nunca** chame `fetch` direto. Sempre `api<T>(path, init)` de `app/api-client.ts`
   (já faz `credentials: "include"`, `Content-Type`, extração de `body.message` e
   204 → `undefined`).
-- Atualização em tempo real é **polling**, não websocket de dados: mensagens a
-  cada 3 s, presença de voz a cada 1 s, heartbeat de presença a cada 800 ms.
-  Mantenha esse padrão até existir uma razão medida para mudar.
+- Mensagens/histórico de chat e digitação continuam **polling** HTTP. Desde a
+  migração de 2026-09-14, chamada privada, amizades/DMs, membros de servidor,
+  menções e presença de voz global (fora da sala ativa do usuário) usam o hub
+  de tempo real de sessão (`backend/WorkspaceRealtime.cs` + `/ws/workspace`,
+  ver `.claude/docs/arquitetura.md#hub-de-tempo-real-de-workspace-sessão-de-usuário`)
+  em vez de `setInterval`. Presença geral de conta (`/api/presence/heartbeat`,
+  online/ausente) continua por REST a cada 20 s — fora do escopo dessa
+  migração. Não reintroduza polling nessas áreas sem razão medida.
 - Preferências locais em `localStorage` com prefixo `concord-` (as chaves antigas
   usam `circulo-`; **não renomeie as existentes**, isso quebraria o estado dos
   usuários).

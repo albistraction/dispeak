@@ -214,6 +214,28 @@ public sealed partial class AppDatabase
         return await reader.ReadAsync(ct) ? ReadPrivateCall(reader) : null;
     }
 
+    // Chamado por um Task.Delay agendado em Program.cs quando uma chamada é
+    // criada (em vez de um sweep periódico) — expira UMA chamada específica
+    // que ainda esteja tocando depois de 60s, e devolve o registro atualizado
+    // só quando esta chamada foi mesmo a expirada (pra Program.cs saber a
+    // quem avisar via WorkspaceRealtimeRegistry). Sem isso, ninguém mais
+    // toca essa linha depois que o polling de /api/private-calls/active saiu
+    // do frontend — antes, qualquer poll de qualquer usuário fazia esse papel
+    // de faxina incidentalmente.
+    public async Task<PrivateCall?> ExpireRingingCallIfStaleAsync(Guid callId, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using (var expire = new NpgsqlCommand("UPDATE private_calls SET status='ended', ended_at=now() WHERE id=@id AND status='ringing' AND created_at < now() - interval '60 seconds'", connection))
+        {
+            expire.Parameters.AddWithValue("id", callId);
+            if (await expire.ExecuteNonQueryAsync(ct) == 0) return null;
+        }
+        await using var command = new NpgsqlCommand($"{PrivateCallSelect} WHERE c.id=@id", connection);
+        command.Parameters.AddWithValue("id", callId);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? ReadPrivateCall(reader) : null;
+    }
+
     public async Task<PrivateCall?> UpdatePrivateCallAsync(Guid callId, Guid userId, string action, CancellationToken ct)
     {
         var assignment = action switch

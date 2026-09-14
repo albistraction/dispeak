@@ -13,6 +13,16 @@ using System.Text.Json;
 
 namespace Circulo.Api;
 
+/// Visão AGREGADA (não por-frame) do roster de voz, consumida por
+/// WorkspaceRealtimeRegistry para alimentar a presença global da sidebar
+/// (ver Program.cs) sem reintroduzir polling. Só dispara em transições que
+/// importam pra quem está FORA da sala (entrar/sair, mudar mudo/surdo/tela/
+/// sessão sincronizada ou começar/parar de falar) — nunca a cada amostra de
+/// nível (80ms), que já é tempo real só dentro da própria sala via
+/// presence_update/malha P2P.
+public enum VoiceRosterChangeKind { Joined, Updated, Left }
+public sealed record VoiceRosterChange(VoiceRosterChangeKind Kind, VoicePresence Presence);
+
 public sealed class VoiceSignalingRegistry
 {
     private readonly ILogger<VoiceSignalingRegistry> logger;
@@ -56,6 +66,14 @@ public sealed class VoiceSignalingRegistry
         private int _syncSession;
         private int _transferredAway;
         private long _generation;
+        // Último estado "significativo" já entregue ao hub de workspace
+        // (RosterChanged) — evita reenviar um evento global a cada amostra
+        // de nível (80ms); só quando algo que a sidebar realmente mostra muda.
+        private int _globalMuted;
+        private int _globalOutputMuted;
+        private int _globalScreenSharing;
+        private int _globalSyncSession;
+        private int _globalSpeaking;
 
         public Guid SessionId { get; } = sessionId;
         public Guid UserId { get; } = userId;
@@ -90,6 +108,26 @@ public sealed class VoiceSignalingRegistry
         }
 
         public void MarkLeft() => Interlocked.Exchange(ref _lastSeen, 0);
+
+        /// Compara o estado atual contra o último já entregue ao hub de
+        /// workspace e atualiza atomicamente — retorna true só quando algo
+        /// que a sidebar mostra (mudo, surdo, tela, sessão sincronizada ou a
+        /// transição de "falando") realmente mudou. Nunca dispara a cada
+        /// amostra de nível (80ms) — só nessas transições discretas.
+        public bool TryClaimGlobalBroadcast(int speakingThreshold)
+        {
+            var muted = Muted ? 1 : 0;
+            var outputMuted = OutputMuted ? 1 : 0;
+            var screenSharing = ScreenSharing ? 1 : 0;
+            var syncSession = SyncSession ? 1 : 0;
+            var speaking = Volatile.Read(ref _level) > speakingThreshold && !Muted ? 1 : 0;
+            var changed = Interlocked.Exchange(ref _globalMuted, muted) != muted;
+            changed |= Interlocked.Exchange(ref _globalOutputMuted, outputMuted) != outputMuted;
+            changed |= Interlocked.Exchange(ref _globalScreenSharing, screenSharing) != screenSharing;
+            changed |= Interlocked.Exchange(ref _globalSyncSession, syncSession) != syncSession;
+            changed |= Interlocked.Exchange(ref _globalSpeaking, speaking) != speaking;
+            return changed;
+        }
         public bool Muted => Volatile.Read(ref _muted) == 1;
         public bool OutputMuted => Volatile.Read(ref _outputMuted) == 1;
         public bool ScreenSharing => Volatile.Read(ref _screenSharing) == 1;
@@ -106,8 +144,18 @@ public sealed class VoiceSignalingRegistry
     // (todas as instâncias) vive no backplane, ver `IVoiceRealtimeBackplane.GetRoomSessionsAsync`.
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<Guid, Client>> _rooms = new();
     private volatile bool _draining;
+    // Mesmo limiar de "falando" já usado pelo anel de destaque em
+    // app/workspace-client.tsx (level > 8) — mantém a transição consistente
+    // entre a visão local (malha P2P) e a visão global (este evento).
+    private const int GlobalSpeakingLevelThreshold = 8;
 
     public bool IsDraining => _draining;
+
+    /// Assinado por Program.cs para alimentar WorkspaceRealtimeRegistry (a
+    /// presença de voz da sidebar, fora da sala ativa do usuário) sem
+    /// reintroduzir polling. Local ao processo, deliberadamente — não passa
+    /// pelo backplane; ver decisão em .claude/docs/arquitetura.md.
+    public event Action<VoiceRosterChange>? RosterChanged;
 
     /// `backplane`/`instanceId` são opcionais só para não quebrar quem já
     /// construía isto com um único argumento (testes) — em produção,
@@ -372,6 +420,8 @@ public sealed class VoiceSignalingRegistry
             room[current.SessionId] = current;
             await RegisterFreshSessionAsync(channelId, current, cancellationToken);
             logger.LogInformation("Sinalização: {UserId} entrou na sala {ChannelId} (sessão {SessionId})", ticket.UserId, channelId, ticket.SessionId);
+            current.TryClaimGlobalBroadcast(GlobalSpeakingLevelThreshold); // fixa a baseline antes do primeiro presence_update
+            RosterChanged?.Invoke(new(VoiceRosterChangeKind.Joined, current.Snapshot(channelId)));
         }
 
         // Roster GLOBAL (todas as instâncias) menos eu mesmo — é isto que
@@ -494,7 +544,11 @@ public sealed class VoiceSignalingRegistry
         RemoveClientLocal(room, client);
         var conductorCleared = await _backplane.ClearSyncSnapshotIfConductorAsync(channelId, client.SessionId, cancellationToken);
         if (conductorCleared) await PublishSyncStopAsync(channelId, client.SessionId, cancellationToken);
-        if (removed || record is null) await PublishPeerLeftAsync(channelId, client, cancellationToken);
+        if (removed || record is null)
+        {
+            await PublishPeerLeftAsync(channelId, client, cancellationToken);
+            RosterChanged?.Invoke(new(VoiceRosterChangeKind.Left, client.Snapshot(channelId)));
+        }
     }
 
     private void RemoveClientLocal(ConcurrentDictionary<Guid, Client> room, Client client)
@@ -578,6 +632,8 @@ public sealed class VoiceSignalingRegistry
                 lastSeen = presence.LastSeen,
             };
             await BroadcastToRoomAsync(channelId, sender.SessionId, update, cancellationToken);
+            if (sender.TryClaimGlobalBroadcast(GlobalSpeakingLevelThreshold))
+                RosterChanged?.Invoke(new(VoiceRosterChangeKind.Updated, sender.Snapshot(channelId)));
             return;
         }
         if (type == "heartbeat") return;

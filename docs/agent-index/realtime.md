@@ -7,11 +7,14 @@
 Cobre tudo que não é polling HTTP simples: a conexão WebSocket de
 sinalização WebRTC ([`backend/VoiceSignaling.cs`](../../backend/VoiceSignaling.cs)
 + [`app/room-client.tsx`](../../app/room-client.tsx)), a presença "quente"
-de quem está em voz, e o indicador de digitação
-([`backend/ChatTypingRegistry.cs`](../../backend/ChatTypingRegistry.cs)).
-**Não há WebSocket de dados de chat/amizade/notificação** — essas áreas usam
-só polling HTTP (regra explícita de `.claude/docs/convencoes.md`, mantida
-para não haver dois padrões de tempo real no mesmo app).
+de quem está em voz, o indicador de digitação
+([`backend/ChatTypingRegistry.cs`](../../backend/ChatTypingRegistry.cs)) e,
+desde a migração descrita em "Hub de workspace" abaixo, o hub de tempo real
+da SESSÃO DE USUÁRIO ([`backend/WorkspaceRealtime.cs`](../../backend/WorkspaceRealtime.cs)),
+que substitui o antigo polling de chamada privada/amizades/DMs/membros/
+menções/presença de voz global por eventos empurrados. Mensagens de chat em
+si (corpo/histórico) e digitação continuam por polling HTTP — só o
+**gatilho de refetch** dessas outras fatias virou push.
 
 ## Conexões WebSocket
 
@@ -209,24 +212,116 @@ Há uma presença geral de conta e dois níveis específicos para voz (ver tamb�
    atualizada pela mensagem `presence_update` no próprio WebSocket de
    sinalização. Durante uma chamada, o medidor de microfone do `RoomClient`
    mede RMS na entrada bruta (antes de RNNoise/gate), converte -58…-18 dBFS
-   para o nível visual e publica essa mensagem diretamente a cada **80ms**;
-   um envio a cada 5s no `WorkspaceClient` funciona apenas como watchdog após reconexões.
-   `ListPresence()` expõe isso via
-   `[ENDPOINT:GET:/api/voice/presence]`.
+   para o nível visual e publica essa mensagem diretamente a cada **80ms** —
+   essa é a ÚNICA fonte para quem já está na malha da sala. O antigo envio
+   redundante a cada 5s no `WorkspaceClient` ("watchdog" pós-reconexão) foi
+   removido: não fazia nada que o próprio `presence_update` de 80ms e a
+   reconciliação de `signal_ready` já não cobrissem.
+   `ListPresence()` expõe isso via `[ENDPOINT:GET:/api/voice/presence]`.
 3. **Presença fria de voz (Postgres)** — tabela `[TABLE:voice_presence]`,
-   escrita por heartbeat REST (`POST /api/voice/{channelId}/presence` a
-   cada 1500ms do lado do cliente) e lida com merge por
-   `GroupBy...OrderByDescending(LastSeen)` no mesmo endpoint acima —
-   serve de *fallback* entre reinícios/réplicas do processo backend.
+   lida com merge por `GroupBy...OrderByDescending(LastSeen)` no endpoint
+   acima. Só recebe uma escrita **única** no momento de entrar na sala
+   (`registerVoice`, `POST /api/voice/{channelId}/presence`) — o heartbeat
+   periódico que existia (1500ms) foi removido junto da migração para o hub
+   de workspace (ver abaixo); a linha volta a expirar pelo próprio
+   `DELETE FROM voice_presence WHERE last_seen < now() - interval '10
+   seconds'` embutido em `ListVoicePresenceAsync` se ninguém mais a tocar.
+   Isso é um trade-off deliberado: a fonte de verdade para presença "quente"
+   entre reinícios/réplicas na mesma instância passou a ser o evento
+   `voice_roster_changed` do hub de workspace (originado do roster em
+   memória de `VoiceSignalingRegistry`, não do Postgres); o Postgres deixou
+   de precisar ficar fresco para esse caminho.
 
 No cliente, `workspace-client.tsx` mescla ainda um terceiro nível: eventos
 WS repassados por `RoomClient` (`onVoicePresenceUpsert`/`Remove`) num `Map`
 local (`realtimePresenceRef`), e um `departedPresenceRef` que marca "saiu
-agora" por **12 segundos** para não ressuscitar uma linha de
-`voice_presence` que ainda não foi apagada pelo `DELETE`/heartbeat. Para não
-renderizar todo o workspace a cada amostra, a lista React só é atualizada
-quando o usuário começa/para de falar ou quando mute, deafen, perfil ou canal
-mudam; o `Map` continua recebendo todas as amostras.
+agora" por **12 segundos** para não ressuscitar uma linha antiga vinda do
+hub de workspace (`refreshVoiceRoster`, seed inicial/resync) que ainda não
+tinha sido apagada. Para não renderizar todo o workspace a cada amostra, a
+lista React só é atualizada quando o usuário começa/para de falar ou quando
+mute, deafen, perfil ou canal mudam; o `Map` continua recebendo todas as
+amostras.
+
+## Hub de workspace (sessão de usuário)
+
+`backend/WorkspaceRealtime.cs` (`WorkspaceRealtimeRegistry`) + o efeito de
+conexão em `app/workspace-client.tsx` substituem o polling REST periódico
+que existia para: chamada privada (`GET /api/private-calls/active` a cada
+1s, **sem nenhuma guarda** — o pior caso), amizades/DMs (`/api/friends` +
+`/api/direct` a cada 4s), membros de servidor (`/api/servers/{id}/members`
+a cada 4s quando o painel estava aberto), menções (`/api/notifications` a
+cada 3s) e presença de voz global fora da sala ativa (`/api/voice/presence`
+a cada 3s).
+
+**Conexão** — mesmo padrão de ticket de curta duração já usado pela
+sinalização de voz (`POST /api/workspace/signal-ticket`, token opaco de 256
+bits, uso único, 45s de TTL) seguido de `GET /ws/workspace?ticket=...`. Uma
+conexão por aba/dispositivo logado (não por sala) — todas as conexões do
+mesmo usuário recebem os mesmos eventos. **Deliberadamente sem vaga
+"adormecida"/retomada**: ao contrário da malha de voz, uma queda deste
+socket não tem nenhum efeito colateral visível a outros usuários (não existe
+par remoto observando esta conexão), então não há nada a preservar — o
+cliente reabre com um ticket novo e, numa reconexão real (não na primeira
+conexão da montagem), chama `resyncAll()` para resincronizar cada fatia por
+REST uma vez, em vez de o servidor tentar reenviar eventos perdidos. O
+keep-alive nativo do protocolo WebSocket (`UseWebSockets(KeepAliveInterval=
+20s)`, já configurado globalmente em `Program.cs`) basta para detectar queda
+— nenhuma mensagem de aplicação (`heartbeat`) é enviada por este canal, ao
+contrário do WS de sinalização de voz.
+
+**Eventos** (`{type, payload?}`, servidor→cliente, canal unidirecional): a
+maioria carrega só o `type` — `call_changed`, `social_changed`,
+`members_changed` (payload opcional `{serverId}`), `mention_changed` — e o
+cliente decide qual REST já existente refazer
+(`refreshCall`/`refreshSocial`/`refreshMembers`/`refreshMentions`). Só
+`voice_roster_changed` carrega o dado (`{kind: "joined"|"updated"|"left",
+member: VoiceMember}`), porque a origem (`VoiceSignalingRegistry.RosterChanged`)
+já tem o snapshot em mãos e o cliente já tinha `upsertRealtimePresence`/
+`removeRealtimePresence` prontos para aplicá-lo incrementalmente (o mesmo
+caminho usado pela presença P2P da sala ativa) — reenviar um evento
+"genérico" aqui só para depois refazer o mesmo GET seria estritamente pior.
+
+**Origem dos eventos** — a maioria nasce direto no handler REST que já
+mutava o dado (ex.: `POST /api/friends/requests` empurra `social_changed`
+depois de gravar o pedido). Duas exceções:
+- `call_changed` também dispara de um `Task.Delay(61s)` agendado a cada
+  chamada criada (`ExpireRingingCallIfStaleAsync`), substituindo o efeito
+  colateral incidental que o antigo poll de `GET /api/private-calls/active`
+  fazia (expirar uma chamada tocando havia mais de 60s) — sem ninguém mais
+  chamando esse endpoint em loop, precisava de um jeito explícito de expirar.
+- `voice_roster_changed` nasce em `VoiceSignalingRegistry` (evento
+  `RosterChanged`, ver `TryClaimGlobalBroadcast` — só dispara em
+  join/saída/mudo/surdo/tela/sessão sincronizada/transição de "falando",
+  nunca a cada amostra de nível de 80ms) e Program.cs faz a ponte para o
+  hub de workspace, escopando a quem tem acesso ao servidor daquele canal
+  (`ListServerMemberUserIdsForChannelAsync`).
+
+**Decisão de arquitetura**: o hub NÃO passa pelo `IVoiceRealtimeBackplane`
+(Redis) — é local ao processo, como o roster de `VoiceSignalingRegistry`
+sem backplane. Numa implantação multi-instância, um usuário conectado a uma
+réplica diferente da que originou o evento simplesmente não o recebe até a
+próxima ação própria dele reabrir a conexão contra a réplica certa (mesma
+lacuna já aceita e documentada para `ListPresence()`/rota REST legada de
+presença — ver [unresolved.md](unresolved.md)). Escolhido deliberadamente
+para manter este primeiro corte simples; se REDIS_URL para o backplane de
+voz já estiver em produção, estender `WorkspaceRealtimeRegistry` para
+publicar/assinar pelo mesmo Redis é o próximo passo natural.
+
+## Testes do hub de workspace
+
+`tests/rendered-html.test.mjs` cobre por regex sobre o código-fonte: o
+endpoint de ticket e o upgrade WS, a ausência de retomada/linger
+(`WorkspaceRealtime.cs` não referencia `LingerCts`/`resumeSessionId`), o
+efeito de conexão com backoff e `resyncAll` no frontend, a ausência dos
+antigos `setInterval` de 1s/3s/4s, o evento `RosterChanged`/
+`TryClaimGlobalBroadcast` em `VoiceSignalingRegistry`, e as assinaturas
+`Task<Guid?> RespondFriendRequestAsync`/`Task<IReadOnlyList<Guid>>
+CreateChannelMentionsAsync`/`Task<PrivateCall?> ExpireRingingCallIfStaleAsync`
+que passaram a devolver os destinatários certos para o push. Não há teste
+de integração real do WebSocket (mesma limitação de cobertura que
+`VoiceSignaling.cs` tinha antes de `VoiceSignalingConcurrencyTests.cs` —
+aqui não há um cenário multi-sessão complexo o bastante para justificar o
+mesmo investimento ainda).
 
 ## Reconexão
 

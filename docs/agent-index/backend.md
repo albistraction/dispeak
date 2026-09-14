@@ -28,6 +28,7 @@ por arquivo.
 | `[SYMBOL:Program]` | [`Program.cs`](../../backend/Program.cs) | composição DI, CORS, rate limiting, exception handler com TraceId, todos os `app.MapX` — ver [api.md](api.md) |
 | `[SYMBOL:AppDatabase]` | [`Database.cs`](../../backend/Database.cs) + `Database.*.cs` | toda a persistência SQL (Npgsql cru, sem EF/Dapper) — ver [database.md](database.md) |
 | `[SYMBOL:VoiceSignalingRegistry]` | [`VoiceSignaling.cs`](../../backend/VoiceSignaling.cs) | tickets de uso único + WebSocket de sinalização + presença "quente" em memória — ver [realtime.md](realtime.md) e [media-and-webrtc.md](media-and-webrtc.md) |
+| `[SYMBOL:WorkspaceRealtimeRegistry]` | [`WorkspaceRealtime.cs`](../../backend/WorkspaceRealtime.cs) | hub WebSocket por sessão de usuário (não por sala) que substitui o polling REST de chamada privada/amizades/DMs/membros/menções/presença de voz global — ver [realtime.md](realtime.md#hub-de-workspace-sessão-de-usuário) |
 | `[SYMBOL:ChatTypingRegistry]` | [`ChatTypingRegistry.cs`](../../backend/ChatTypingRegistry.cs) | indicador de digitação em memória, TTL implícito de 4s |
 | `[SYMBOL:CloudflareTurnService]` | [`CloudflareTurnService.cs`](../../backend/CloudflareTurnService.cs) | troca segredo TURN por credenciais efêmeras; filtra resposta para aceitar só host Cloudflare |
 | `[SYMBOL:CloudflareR2Service]` | [`CloudflareR2Service.cs`](../../backend/CloudflareR2Service.cs) | upload de mídia, detecção real de tipo por magic number |
@@ -44,9 +45,13 @@ passa por aqui. Inventário completo em [api.md](api.md).
 ## Dependências internas
 
 `Program.cs` chama `AppDatabase` para tudo que toca banco,
-`VoiceSignalingRegistry`/`ChatTypingRegistry` para estado em memória, e os
-serviços `Cloudflare*`/`Giphy*`/`YouTube*`/`Email*`/`MediaProxy*` para
-integrações externas — todos registrados via injeção de dependência.
+`VoiceSignalingRegistry`/`WorkspaceRealtimeRegistry`/`ChatTypingRegistry`
+para estado em memória, e os serviços
+`Cloudflare*`/`Giphy*`/`YouTube*`/`Email*`/`MediaProxy*` para integrações
+externas — todos registrados via injeção de dependência.
+`VoiceSignalingRegistry.RosterChanged` é assinado uma vez (perto de
+`app.Run()`) para alimentar `WorkspaceRealtimeRegistry` — a única ponte
+direta entre os dois registries em memória.
 
 ## Dependências externas
 

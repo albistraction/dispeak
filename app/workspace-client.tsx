@@ -6,6 +6,7 @@ import { RiFileCopyFill, RiPencilFill, RiGroupFill, RiMoonFill, RiLogoutBoxRFill
 import { API_URL, api, prefetch } from "./api-client";
 import { ensureConcordDesktopBridge } from "./concord-desktop";
 import { useEscapeClose } from "./overlay-utils";
+import { computeBackoffDelayMs } from "./room-client/connection-recovery";
 import RoomClient, { type RoomClientHandle, type VoiceConnectionStats } from "./room-client";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
 import { Badge, Button, Dialog, FormError, IconButton, ImageCropDialog, InlineLabel, Select, TextArea, TextInput, Toast, type CropKind } from "./ui";
@@ -153,7 +154,6 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const directRoomRef = useRef<RoomClientHandle>(null);
   const localVoiceRef = useRef({ level: 0, muted: false, outputMuted: false, screenSharing: false, syncSession: false });
   const activeVoiceChannelRef = useRef("");
-  const presenceHeartbeatPendingRef = useRef<Promise<void> | null>(null);
   const realtimePresenceRef = useRef(new Map<string, { member: VoiceMember; receivedAt: number }>());
   const departedPresenceRef = useRef(new Map<string, number>());
   const privateCallRef = useRef<PrivateCall | null>(null);
@@ -383,64 +383,103 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       void fetch(`${API_URL}/api/presence/leave?sessionId=${encodeURIComponent(sessionId)}`, { method: "POST", credentials: "include", keepalive: true, cache: "no-store" }).catch(() => undefined);
     };
   }, []);
+  // async function (não const) de propósito: fica hoisted no escopo do componente,
+  // então o hub de tempo real abaixo (workspaceEventHandlersRef) e o efeito de
+  // resync de reconexão podem referenciá-la mesmo definida mais adiante no arquivo.
+  async function refreshCall() {
+    try {
+      const result = await api<{ call: PrivateCall | null }>("/api/private-calls/active", { cache: "no-store" });
+      const previous = privateCallRef.current;
+      privateCallRef.current = result.call;
+      setPrivateCall(result.call);
+      if (result.call) {
+        setWorkspaceMode("friends");
+        setDirectId(result.call.conversationId);
+        setChannelId("");
+      } else if (previous && activeVoiceChannelRef.current === previous.conversationId) {
+        await leaveVoice();
+      }
+    } catch { /* mantém a chamada atual durante uma falha transitória */ }
+  }
+  useEffect(() => { void refreshCall(); }, []);
+  async function refreshMembers() {
+    if (!membersOpen || !server) return;
+    try {
+      const result = await api<{ members: ServerMember[] }>(`/api/servers/${server.id}/members`, { cache: "no-store" });
+      setMembers(result.members);
+    } catch { /* mantém o último estado durante falhas transitórias */ }
+  }
+  async function refreshMentions() {
+    try {
+      const result = await api<{ notifications: MentionNotification[] }>("/api/notifications", { cache: "no-store" });
+      applyMentionNotifications(result.notifications);
+    } catch { /* mantém as notificações atuais durante falhas transitórias */ }
+  }
+  useEffect(() => { void refreshMentions(); }, []);
+  // Substitui o polling REST periódico (chamada privada a cada 1s, amizades/DMs
+  // a cada 4s, membros do servidor a cada 4s quando o painel está aberto,
+  // menções a cada 3s e presença de voz global a cada 3s — ver histórico de
+  // commits) por UMA conexão WebSocket de sessão de usuário (não por sala; a
+  // sala de voz continua com sua própria sinalização em RoomClient/VoiceSignaling.cs).
+  // Ticket de curta duração via REST, igual ao padrão já usado pela sinalização
+  // de voz — ver backend/WorkspaceRealtime.cs. Sem retomada/linger de propósito:
+  // ao contrário da malha de voz, uma queda deste socket não tem nenhum efeito
+  // colateral visível a outros usuários, então uma reconexão simplesmente
+  // resincroniza cada fatia por REST em vez de tentar preservar/repetir eventos.
+  // refreshSocial() lança em falha (outros chamadores tratam o erro pra mostrar
+  // mensagem) — aqui o disparo é em segundo plano, então engole a falha
+  // transitória como todo o resto desta seção (o próximo evento tenta de novo).
+  const refreshSocialSilently = () => void refreshSocial().catch(() => undefined);
+  const workspaceEventHandlersRef = useRef<{ handle: (type: string, payload: unknown) => void; resyncAll: () => Promise<void> }>({ handle: () => {}, resyncAll: async () => {} });
+  workspaceEventHandlersRef.current.handle = (type, payload) => {
+    if (type === "call_changed") void refreshCall();
+    else if (type === "social_changed") refreshSocialSilently();
+    else if (type === "members_changed") void refreshMembers();
+    else if (type === "mention_changed") void refreshMentions();
+    else if (type === "voice_roster_changed") applyVoiceRosterChange(payload);
+  };
+  workspaceEventHandlersRef.current.resyncAll = async () => {
+    await Promise.all([refreshCall(), refreshSocial().catch(() => undefined), refreshMembers(), refreshMentions(), refreshVoiceRoster()]);
+  };
   useEffect(() => {
     let active = true;
-    const refreshCall = async () => {
+    let socket: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
+    let reconnectAttempt = 0;
+    let everConnected = false;
+    const scheduleReconnect = () => {
+      if (!active) return;
+      const delay = computeBackoffDelayMs(reconnectAttempt, { baseMs: 1000, capMs: 8000 });
+      reconnectAttempt += 1;
+      reconnectTimer = window.setTimeout(() => { reconnectTimer = null; void connect(); }, delay);
+    };
+    const connect = async () => {
+      if (!active || socket) return;
       try {
-        const result = await api<{ call: PrivateCall | null }>("/api/private-calls/active", { cache: "no-store" });
+        const result = await api<{ ticket: string }>("/api/workspace/signal-ticket", { method: "POST", cache: "no-store" });
         if (!active) return;
-        const previous = privateCallRef.current;
-        privateCallRef.current = result.call;
-        setPrivateCall(result.call);
-        if (result.call) {
-          setWorkspaceMode("friends");
-          setDirectId(result.call.conversationId);
-          setChannelId("");
-        } else if (previous && activeVoiceChannelRef.current === previous.conversationId) {
-          await leaveVoice();
-        }
-      } catch { /* mantém a chamada atual durante uma falha transitória */ }
+        const webSocketBase = API_URL.replace(/^http:/, "ws:").replace(/^https:/, "wss:");
+        const nextSocket = new WebSocket(`${webSocketBase}/ws/workspace?ticket=${encodeURIComponent(result.ticket)}`);
+        socket = nextSocket;
+        nextSocket.onopen = () => {
+          reconnectAttempt = 0;
+          // A primeira conexão da montagem não precisa de resync: load() e os
+          // efeitos de fetch inicial de cada fatia já cobrem isso. Só uma
+          // reconexão de verdade pode ter perdido eventos enquanto caiu.
+          if (everConnected) void workspaceEventHandlersRef.current.resyncAll();
+          everConnected = true;
+        };
+        nextSocket.onmessage = (event) => {
+          let parsed: { type?: string; payload?: unknown };
+          try { parsed = JSON.parse(String(event.data)); } catch { return; }
+          if (typeof parsed.type === "string") workspaceEventHandlersRef.current.handle(parsed.type, parsed.payload);
+        };
+        nextSocket.onclose = () => { if (socket === nextSocket) socket = null; if (active) scheduleReconnect(); };
+        nextSocket.onerror = () => nextSocket.close();
+      } catch { if (active) scheduleReconnect(); }
     };
-    void refreshCall();
-    const interval = window.setInterval(refreshCall, 1000);
-    return () => { active = false; window.clearInterval(interval); };
-  }, []);
-  useEffect(() => {
-    let active = true;
-    const refresh = async () => {
-      try {
-        const [overview, conversations] = await Promise.all([api<FriendOverview>("/api/friends", { cache: "no-store" }), api<{ conversations: DirectConversation[] }>("/api/direct", { cache: "no-store" })]);
-        if (!active) return;
-        applySocialOverview(overview); setDirectConversations(conversations.conversations);
-      } catch { /* mantém o último estado durante falhas transitórias */ }
-    };
-    const interval = window.setInterval(refresh, 4000);
-    return () => { active = false; window.clearInterval(interval); };
-  }, []);
-  useEffect(() => {
-    if (!membersOpen || !serverId) return;
-    let active = true;
-    const refresh = async () => {
-      try {
-        const result = await api<{ members: ServerMember[] }>(`/api/servers/${serverId}/members`, { cache: "no-store" });
-        if (active) setMembers(result.members);
-      } catch { /* mantém o último estado durante falhas transitórias */ }
-    };
-    void refresh();
-    const interval = window.setInterval(refresh, 4000);
-    return () => { active = false; window.clearInterval(interval); };
-  }, [membersOpen, serverId]);
-  useEffect(() => {
-    let active = true;
-    const refresh = async () => {
-      try {
-        const result = await api<{ notifications: MentionNotification[] }>("/api/notifications", { cache: "no-store" });
-        if (active) applyMentionNotifications(result.notifications);
-      } catch { /* mantém as notificações atuais durante falhas transitórias */ }
-    };
-    void refresh();
-    const interval = window.setInterval(refresh, 3000);
-    return () => { active = false; window.clearInterval(interval); };
+    void connect();
+    return () => { active = false; if (reconnectTimer !== null) window.clearTimeout(reconnectTimer); socket?.close(); };
   }, []);
   useEffect(() => {
     if (!privateCall || privateCall.status !== "ringing") return;
@@ -478,73 +517,34 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     const savedMicGain = Number(localStorage.getItem("concord-mic-gain"));
     if (Number.isFinite(savedMicGain) && savedMicGain >= 0) setMicGain(Math.min(2, savedMicGain));
   }, []);
-  useEffect(() => {
-    let active = true;
-    const refresh = async () => {
-      try {
-        const result = await api<{ members: VoiceMember[] }>("/api/voice/presence", { cache: "no-store" });
-        if (!active) return;
-        const now = Date.now();
-        const merged = new Map(result.members
-          .filter((member) => now - (departedPresenceRef.current.get(member.userId) ?? -Infinity) >= REALTIME_PRESENCE_GRACE_MS)
-          .map((member) => [member.userId, member]));
-        realtimePresenceRef.current.forEach(({ member, receivedAt }, userId) => {
-          if (now - receivedAt < REALTIME_PRESENCE_GRACE_MS) {
-            // O caminho P2P (voiceMemberFromPeer) não carrega screenSharing/syncSession —
-            // sempre confia no valor que acabou de vir do backend pra esses dois campos,
-            // mesmo preferindo o dado em tempo real pra nível/mudo. Sem isso, o ícone da
-            // sidebar apagava a cada atualização de voz de quem já está na mesma chamada.
-            const backendTruth = merged.get(userId);
-            merged.set(userId, { ...member, screenSharing: backendTruth?.screenSharing ?? member.screenSharing, syncSession: backendTruth?.syncSession ?? member.syncSession });
-          }
-          else realtimePresenceRef.current.delete(userId);
-        });
-        departedPresenceRef.current.forEach((departedAt, userId) => {
-          if (now - departedAt >= REALTIME_PRESENCE_GRACE_MS) departedPresenceRef.current.delete(userId);
-        });
-        setVoiceMembers([...merged.values()].sort((left, right) => Date.parse(left.joinedAt) - Date.parse(right.joinedAt)));
+  // Seed inicial (mount) e resync depois de uma reconexão do hub — dali em
+  // diante, join/saída/mudo/surdo/tela/sessão sincronizada chegam por push
+  // (evento "voice_roster_changed", ver applyVoiceRosterChange) em vez de poll.
+  // upsertRealtimePresence já resolve o merge com o que a malha P2P da sala
+  // ativa publica em tempo real (realtimePresenceRef) — não precisa duplicar
+  // essa lógica aqui, só respeitar quem acabou de sair (departedPresenceRef).
+  async function refreshVoiceRoster() {
+    try {
+      const result = await api<{ members: VoiceMember[] }>("/api/voice/presence", { cache: "no-store" });
+      const now = Date.now();
+      for (const member of result.members) {
+        if (now - (departedPresenceRef.current.get(member.userId) ?? -Infinity) < REALTIME_PRESENCE_GRACE_MS) continue;
+        upsertRealtimePresence(member);
       }
-      catch { /* a sessão pode estar sendo restaurada */ }
-    };
-    void refresh();
-    const interval = window.setInterval(refresh, 3000);
-    return () => { active = false; window.clearInterval(interval); };
-  }, []);
+    } catch { /* a sessão pode estar sendo restaurada */ }
+  }
+  useEffect(() => { void refreshVoiceRoster(); }, []);
+  function applyVoiceRosterChange(payload: unknown) {
+    const data = payload as { kind?: string; member?: VoiceMember } | null;
+    if (!data?.member) return;
+    if (data.kind === "left") removeRealtimePresence(data.member.userId);
+    else upsertRealtimePresence(data.member);
+  }
   useEffect(() => {
     /* mantém o próprio indicador de "transmitindo tela"/"sessão sincronizada" (visível
        pros outros na sidebar sem precisar entrar na call) em sincronia com o dock local */
     localVoiceRef.current = { ...localVoiceRef.current, screenSharing: mediaState.screen, syncSession: mediaState.movie };
   }, [mediaState.screen, mediaState.movie]);
-  useEffect(() => {
-    if (!activeVoiceChannelId) return;
-    // O medidor do RoomClient publica atividade pelo WebSocket a cada 80ms.
-    // Este envio periódico é apenas um watchdog para restaurar o estado caso
-    // uma transição coincida com uma reconexão da sinalização.
-    const websocketHeartbeat = () => {
-      if (activeVoiceChannelRef.current !== activeVoiceChannelId) return;
-      activeRoomRef.current?.updatePresence(localVoiceRef.current.level, localVoiceRef.current.muted, localVoiceRef.current.outputMuted);
-    };
-    const databaseHeartbeat = () => {
-      if (activeVoicePrivate) return;
-      if (activeVoiceChannelRef.current !== activeVoiceChannelId || presenceHeartbeatPendingRef.current) return;
-      const pending = api(`/api/voice/${activeVoiceChannelId}/presence`, {
-        method: "POST",
-        body: JSON.stringify(localVoiceRef.current),
-        cache: "no-store",
-      }).then(() => undefined).catch(() => undefined).finally(() => {
-        if (presenceHeartbeatPendingRef.current === pending) presenceHeartbeatPendingRef.current = null;
-      });
-      presenceHeartbeatPendingRef.current = pending;
-    };
-    websocketHeartbeat();
-    databaseHeartbeat();
-    const websocketInterval = window.setInterval(websocketHeartbeat, 5000);
-    const databaseInterval = window.setInterval(databaseHeartbeat, 1500);
-    return () => {
-      window.clearInterval(websocketInterval);
-      window.clearInterval(databaseInterval);
-    };
-  }, [activeVoiceChannelId, activeVoicePrivate]);
   useEffect(() => {
     if (!activeVoiceChannelId) return;
     const leaveOnPageHide = () => {
@@ -893,7 +893,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }
 
   async function refreshSocial() {
-    const [overview, conversations] = await Promise.all([api<FriendOverview>("/api/friends"), api<{ conversations: DirectConversation[] }>("/api/direct")]);
+    const [overview, conversations] = await Promise.all([api<FriendOverview>("/api/friends", { cache: "no-store" }), api<{ conversations: DirectConversation[] }>("/api/direct", { cache: "no-store" })]);
     applySocialOverview(overview); setDirectConversations(conversations.conversations);
   }
 
@@ -1134,7 +1134,6 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     realtimePresenceRef.current.delete(user.id);
     departedPresenceRef.current.set(user.id, Date.now());
     setVoiceMembers((current) => current.filter((member) => member.userId !== user.id));
-    await presenceHeartbeatPendingRef.current;
     await api("/api/voice/presence", { method: "DELETE" }).catch(() => undefined);
   }
 

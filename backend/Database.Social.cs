@@ -167,12 +167,14 @@ public sealed partial class AppDatabase
         return created;
     }
 
-    public async Task<bool> RespondFriendRequestAsync(Guid requestId, Guid receiverId, bool accept, CancellationToken ct)
+    // Devolve o id de quem enviou o pedido (não bool) para que Program.cs
+    // saiba a quem, além de quem respondeu, avisar via WorkspaceRealtimeRegistry.
+    public async Task<Guid?> RespondFriendRequestAsync(Guid requestId, Guid receiverId, bool accept, CancellationToken ct)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
-        await using var command = new NpgsqlCommand("UPDATE friend_requests SET status=@status,responded_at=now() WHERE id=@id AND receiver_id=@user AND status='pending'", connection);
+        await using var command = new NpgsqlCommand("UPDATE friend_requests SET status=@status,responded_at=now() WHERE id=@id AND receiver_id=@user AND status='pending' RETURNING sender_id", connection);
         command.Parameters.AddWithValue("status", accept ? "accepted" : "rejected"); command.Parameters.AddWithValue("id", requestId); command.Parameters.AddWithValue("user", receiverId);
-        return await command.ExecuteNonQueryAsync(ct) == 1;
+        return await command.ExecuteScalarAsync(ct) as Guid?;
     }
 
     public async Task<bool> RemoveFriendAsync(Guid userId, Guid friendId, CancellationToken ct)
