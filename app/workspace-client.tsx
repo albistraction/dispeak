@@ -6,6 +6,7 @@ import { RiFileCopyFill, RiPencilFill, RiGroupFill, RiMoonFill, RiLogoutBoxRFill
 import { API_URL, api, prefetch } from "./api-client";
 import { ensureConcordDesktopBridge } from "./concord-desktop";
 import { useEscapeClose } from "./overlay-utils";
+import { extractYouTubeVideoId } from "./playback-sync";
 import { computeBackoffDelayMs } from "./room-client/connection-recovery";
 import RoomClient, { type RoomClientHandle, type VoiceConnectionStats } from "./room-client";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
@@ -45,6 +46,9 @@ type LiveActivityPopover = {
   screenSharing: boolean;
   syncSession: boolean;
   previewStream: MediaStream | null;
+  // Sessão sincronizada nunca tem stream pra assinar (mídia não passa pelo
+  // Concord) — isto é só metadado (ver getSyncPreview em room-client.tsx).
+  syncPreview: { kind: "video" | "youtube"; mediaUrl: string; mediaTitle: string } | null;
   left: number;
   top: number;
 };
@@ -59,9 +63,24 @@ function LiveActivityPreview({ activity }: { activity: LiveActivityPopover }) {
     return () => { if (video.srcObject === activity.previewStream) video.srcObject = null; };
   }, [activity.previewStream]);
 
+  const youtubeId = activity.syncPreview?.kind === "youtube" ? extractYouTubeVideoId(activity.syncPreview.mediaUrl) : null;
+
   return <div className="relative aspect-video w-full overflow-hidden bg-stone-950">
     {activity.previewStream
       ? <video ref={videoRef} className="h-full w-full bg-black object-contain" autoPlay playsInline muted aria-label={`Prévia da transmissão de ${activity.displayName}`} />
+      : youtubeId
+      // Só a miniatura pública do vídeo — não é ao vivo (a posição real só o
+      // player de quem está assistindo sabe), mas identifica o que está passando.
+      ? <div className="relative h-full w-full">
+        <img className="h-full w-full object-cover" src={`https://img.youtube.com/vi/${youtubeId}/hqdefault.jpg`} alt="" />
+        <div className="absolute inset-0 bg-gradient-to-b from-black/40 via-transparent to-transparent" />
+        <span className="absolute left-3 right-3 top-3 truncate text-center text-[10px] font-medium text-white/80">{activity.syncPreview!.mediaTitle}</span>
+      </div>
+      : activity.syncPreview
+      // URL direta: o próprio navegador de quem visualiza carrega o mesmo
+      // arquivo que o condutor já carrega (nunca passa pelo Concord) — dá
+      // pra tocar de verdade aqui, não só uma miniatura.
+      ? <video className="h-full w-full bg-black object-contain" src={activity.syncPreview.mediaUrl} autoPlay loop muted playsInline aria-label={`Prévia de ${activity.syncPreview.mediaTitle}`} />
       : <div className="absolute inset-0 grid place-items-center" style={{ backgroundColor: activity.accentColor ?? "#68806e" }}>
         <div className="absolute inset-0 bg-gradient-to-br from-black/5 via-black/25 to-black/70" />
         <ProfileAvatar name={activity.displayName} url={activity.avatarUrl} accent={activity.accentColor} className="relative h-16 w-16 text-lg ring-2 ring-white/60" />
@@ -963,6 +982,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       syncSession: Boolean(member.syncSession),
       previewStream: member.screenSharing && activeVoiceChannelId === target.id && !activeVoicePrivate
         ? roomRef.current?.getLivePreview(member.userId, "screen") ?? null
+        : null,
+      syncPreview: member.syncSession && activeVoiceChannelId === target.id && !activeVoicePrivate
+        ? roomRef.current?.getSyncPreview() ?? null
         : null,
       left: Math.max(10, Math.min(anchor.left, window.innerWidth - width - 10)),
       top: Math.max(10, anchor.bottom + height > window.innerHeight ? anchor.top - height - 8 : anchor.bottom + 8),

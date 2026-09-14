@@ -78,6 +78,9 @@ export type SyncMedia = { title: string; url: string };
 // nem o backend chega a ver o vídeo; só id, posição e play/pause trafegam.
 export type SyncKind = "video" | "youtube";
 export type SyncSession = { id: string; conductor: boolean; mediaUrl: string; mediaTitle: string; kind: SyncKind };
+/** Recorte de SyncSession pro popover de atividade — só o que dá pra mostrar
+ * sem entrar na sala (ver getSyncPreview em room-client.tsx). */
+export type SyncPreview = { kind: SyncKind; mediaUrl: string; mediaTitle: string };
 
 export type VoiceSuppressorHandle = {
   rawStream: MediaStream;
@@ -132,6 +135,10 @@ export type RoomClientHandle = {
   /** Retorna somente uma faixa já negociada para a prévia do popover. Não
    * conecta na chamada, não seleciona o player e nunca inicia áudio. */
   getLivePreview(userId: string, kind: "screen" | "camera"): MediaStream | null;
+  /** Metadados (não a mídia em si) da sessão sincronizada ativa nesta sala,
+   * pro popover mostrar algo sem entrar na chamada. Sem stream porque não
+   * existe: sessão sincronizada nunca passa vídeo pelo WebRTC do Concord. */
+  getSyncPreview(): SyncPreview | null;
   getConnectionStats(): Promise<VoiceConnectionStats>;
   leaveVoice(): void;
   /** Só tem efeito quando a recuperação automática da sinalização já desistiu
