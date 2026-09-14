@@ -3388,6 +3388,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   async function tuneScreenSenders() {
+    // Via SFU só existe UM upload (o Cloudflare Realtime faz o fan-out pros
+    // espectadores do lado dele), então o orçamento nunca é dividido por
+    // par — sempre peerCount 1, igual ao publish() inicial. Sem isto aqui,
+    // a publicação via SFU nunca recebia o warmup nem o reajuste por perda
+    // de pacote depois do primeiro quadro (só a malha P2P abaixo tinha).
+    const sfuPublication = screenSfuPublicationRef.current;
+    const sfuSender = sfuPublication ? sfuSessionRef.current?.videoSenderFor(sfuPublication) : null;
+    if (sfuSender) await applyScreenEncoding(sfuSender, 1, await packetLossOf(sfuSender));
+
     const peerCount = screenMeshSendersRef.current.size;
     if (peerCount === 0) return;
     for (const senders of screenMeshSendersRef.current.values()) {
@@ -3430,6 +3439,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           sfuSessionId: publication.sessionId,
           sfuTracks: publication.tracks,
         });
+        startScreenTuning();
         screenTransportStartingRef.current = false;
         return "sfu";
       } catch {
