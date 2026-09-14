@@ -59,6 +59,12 @@ imperativamente: `prepareMicrophone`, `setMuted`, `setOutputMuted`,
 `toggleScreenShare`, `toggleCamera`, `toggleSyncSession`, `leaveVoice`,
 `updatePresence`, `applyVoiceSettings`, `changeMicrophone`, `watchLive`.
 
+Avatar, ícone de servidor e capas não são enviados imediatamente após a
+seleção. `ImageCropDialog` abre um editor local em canvas com arraste, zoom e
+posição horizontal/vertical; ele exporta o recorte final quadrado, 3:1 ou 4:1
+e só então `uploadProfileAsset` envia o arquivo ao R2. Nenhuma coordenada de
+recorte ou imagem original sai do navegador.
+
 O selo **Ao vivo** ao lado de um participante abre o popover ancorado
 `live-activity-popover`, com prévia de identidade e uma ação **Assistir**
 separada para tela ou sessão sincronizada. A ação navega para a sala, entra
@@ -199,8 +205,9 @@ WASM, import dinâmico dentro de `createVoiceSuppressor`).
 Desde 2026-09-10 o frontend usa Tailwind CSS no JSX (ver
 `.claude/docs/design-system.md` para tokens, tema claro/escuro e catálogo
 completo). Primitivos compartilhados vivem em `app/ui/` (`button.tsx`,
-`avatar.tsx`, `badge.tsx`, `dialog.tsx`, `field.tsx`, `toast.tsx`, barrel em
-`index.ts`) e devem ser reutilizados em vez de recriados. `app/page.tsx`
+`avatar.tsx`, `badge.tsx`, `dialog.tsx`, `field.tsx`,
+`image-crop-dialog.tsx`, `toast.tsx`, barrel em `index.ts`) e devem ser
+reutilizados em vez de recriados. `app/page.tsx`
 delega o painel de administração para `app/features/account/admin-panel.tsx`
 — primeiro uso do padrão `app/features/<área>/` sugerido para extrações
 futuras de `room-client.tsx`/`workspace-client.tsx` (esses dois continuam,
