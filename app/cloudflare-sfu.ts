@@ -276,6 +276,17 @@ export class CloudflareSfuSession {
     });
   }
 
+  // Devolve o RTCRtpSender de vídeo de uma publicação para quem precisa
+  // reajustar bitrate/resolução depois (warmup, perda de pacote — ver
+  // tuneScreenSenders em room-client.tsx). `publish()` só fixa o teto inicial
+  // uma vez; sem este acesso, a publicação via SFU nunca era retunada depois
+  // do primeiro quadro, diferente do que já acontecia na malha P2P.
+  videoSenderFor(publication: SfuPublication): RTCRtpSender | null {
+    const track = publication.tracks.find((item) => item.kind === "video");
+    if (!track) return null;
+    return this.published.get(track.trackName)?.transceiver.sender ?? null;
+  }
+
   subscribe(tracks: SfuTrackDescriptor[]): Promise<MediaStream> {
     return this.enqueue(async () => {
       this.assertOpen();
