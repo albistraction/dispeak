@@ -285,6 +285,9 @@ popover `live-source-picker`. Ele usa `MediaTile` para mostrar a prévia das
 tracks remotas de tela/webcam já negociadas e `SourceTile` para a sessão
 sincronizada; abrir o popover não altera o player, e cada item só é exibido
 nele depois da ação local **Assistir**.
+`RoomClientHandle.getLivePreview` expõe ao workspace somente a referência de
+uma faixa já negociada, para uma prévia muda no popover externo; a função não
+entra em chamada, não assina mídia nova e não altera a fonte selecionada.
 
 | Controle | Local (por participante) | Sincronizado |
 |---|---|---|
