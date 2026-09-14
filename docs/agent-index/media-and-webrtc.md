@@ -272,6 +272,20 @@ O indicador de rede do dock chama `[SYMBOL:getConnectionStats]` no
 resume a cada 2 segundos latência, jitter, perda cumulativa, protocolo e tipo
 da rota ICE (direta ou relay/TURN), sem enviar telemetria ao backend.
 
+A disponibilidade de uma faixa remota e a escolha do player são estados
+separados. `media_state`/`sync_start` podem cadastrar tela, webcam ou sessão,
+mas não tomam o foco do chat. Somente `[SYMBOL:requestLiveWatch]`, exposto ao
+workspace como `RoomClientHandle.watchLive`, seleciona a fonte pedida; se a
+track ainda estiver negociando, a intenção expira em 15 segundos. Quando a
+fonte escolhida termina, o player fecha e volta ao chat em vez de alternar
+automaticamente para outra transmissão.
+
+Enquanto nenhuma fonte está selecionada, `live-source-trigger` expõe o
+popover `live-source-picker`. Ele usa `MediaTile` para mostrar a prévia das
+tracks remotas de tela/webcam já negociadas e `SourceTile` para a sessão
+sincronizada; abrir o popover não altera o player, e cada item só é exibido
+nele depois da ação local **Assistir**.
+
 | Controle | Local (por participante) | Sincronizado |
 |---|---|---|
 | volume de reprodução, PiP | ✅ local | — |

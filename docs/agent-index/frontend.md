@@ -57,7 +57,17 @@ vindos do WS via `RoomClient`), dock de microfone, perfil/avatar/banner
 `page.tsx`. Guarda `RoomClientHandle` via `roomRef` e o dirige
 imperativamente: `prepareMicrophone`, `setMuted`, `setOutputMuted`,
 `toggleScreenShare`, `toggleCamera`, `toggleSyncSession`, `leaveVoice`,
-`updatePresence`, `applyVoiceSettings`, `changeMicrophone`.
+`updatePresence`, `applyVoiceSettings`, `changeMicrophone`, `watchLive`.
+
+O selo **Ao vivo** ao lado de um participante abre o popover ancorado
+`live-activity-popover`, com prévia de identidade e uma ação **Assistir**
+separada para tela ou sessão sincronizada. A ação navega para a sala, entra
+na voz quando necessário e só então chama `RoomClientHandle.watchLive`.
+Entrar numa sala de voz por si só não seleciona nem abre mídia remota.
+Depois de conectado, o botão `live-source-trigger` da barra da conversa abre
+`live-source-picker`, com prévia real das faixas WebRTC disponíveis (tela e
+webcam) e da sessão sincronizada. Cada fonte continua exigindo seu próprio
+clique em **Assistir**, inclusive em ligações privadas.
 
 O botão **Servidores** da barra superior abre o popover `server-inbox-panel`:
 ele lista apenas os servidores retornados pela API (logo, somente aqueles dos
@@ -131,7 +141,7 @@ Arquivo mais sensível do projeto. Exporta `RoomClient`
 ```text
 { prepareMicrophone, changeMicrophone, applyVoiceSettings, setMuted,
   setOutputMuted, updatePresence, toggleScreenShare, toggleCamera,
-  toggleSyncSession, getConnectionStats, leaveVoice }
+  toggleSyncSession, watchLive, getConnectionStats, leaveVoice }
 ```
 
 É instanciado por `workspace-client.tsx`, que passa
