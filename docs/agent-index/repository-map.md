@@ -32,7 +32,8 @@ finneCall/
 │   ├── chat-voice-note.tsx            # player de mensagem de voz gravada
 │   ├── complete-emoji-picker.tsx      # wrapper pt-BR do emoji-picker-react (code-split via lazy)
 │   ├── ui/
-│   │   └── image-crop-dialog.tsx       # enquadramento local de avatar, ícone e capas antes do upload
+│   │   ├── image-crop-dialog.tsx       # enquadramento local de avatar, ícone e capas antes do upload
+│   │   └── tooltip-provider.tsx        # hints globais customizados, fixos acima de overlays
 │   ├── globals.css                    # design system inteiro (classes semânticas, ~2983 linhas)
 │   └── chatgpt-auth.ts                # ⚠ resíduo do template — confirmado sem import real, não usar
 ├── backend/                          # ASP.NET Core 10 minimal API, namespace Circulo.Api

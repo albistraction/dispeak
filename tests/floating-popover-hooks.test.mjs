@@ -22,3 +22,20 @@ test("ancora o controle da sidebar na própria divisória no desktop", async () 
   assert.match(workspace, /aria-controls="channel-list-drawer"/);
   assert.doesNotMatch(workspace, /<header[^>]*>[\s\S]{0,500}<IconButton className="hidden md:inline-flex" onClick=\{toggleSidebarCollapsed\}/);
 });
+
+test("substitui title nativo por hints globais do Concord", async () => {
+  const [provider, buttons, layout, workspace] = await Promise.all([
+    readFile(new URL("app/ui/tooltip-provider.tsx", root), "utf8"),
+    readFile(new URL("app/ui/button.tsx", root), "utf8"),
+    readFile(new URL("app/layout.tsx", root), "utf8"),
+    readFile(new URL("app/workspace-client.tsx", root), "utf8"),
+  ]);
+
+  assert.match(provider, /const TOOLTIP_DELAY_MS = 180/);
+  assert.match(provider, /className="concord-tooltip /);
+  assert.match(provider, /position|style=\{\{ left: tooltip\.x, top: tooltip\.y/);
+  assert.match(provider, /new MutationObserver/);
+  assert.equal(buttons.match(/data-tooltip=\{title\}/g)?.length, 2);
+  assert.match(layout, /<TooltipProvider \/>/);
+  assert.equal(workspace.match(/onClick=\{\(\) => (?:selectText\(item\)|void enterVoice\(item\))\} data-tooltip=\{item\.name\}/g)?.length, 2);
+});

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
+import { TooltipProvider } from "./ui/tooltip-provider";
 import "./globals.css";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -27,6 +28,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
           <img src="/concord-mark.png" alt="" className="h-14 w-14 animate-brand-breathe object-contain" />
         </div>
         {children}
+        <TooltipProvider />
       </body>
     </html>
   );
