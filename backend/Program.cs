@@ -942,9 +942,9 @@ app.MapPost("/api/voice/{channelId:guid}/presence", async (Guid channelId, Voice
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
-    if (!await db.UpsertVoicePresenceAsync(channelId, user.Id, input.Level, input.Muted, input.OutputMuted, input.ScreenSharing, input.SyncSession, ct))
+    if (!await db.UpsertVoicePresenceAsync(channelId, user.Id, input.Level, input.Muted, input.OutputMuted, input.ScreenSharing, input.SyncSession, input.SyncSessionConductor, ct))
         return Results.NotFound(new { message = "Sala de voz não encontrada." });
-    signaling.UpdatePresence(channelId, user.Id, input.Level, input.Muted, input.OutputMuted, input.ScreenSharing, input.SyncSession);
+    signaling.UpdatePresence(channelId, user.Id, input.Level, input.Muted, input.OutputMuted, input.ScreenSharing, input.SyncSession, input.SyncSessionConductor);
     return Results.Ok(new { joined = true });
 });
 
@@ -1007,6 +1007,7 @@ static object BuildVoiceMemberPayload(VoicePresence presence) => new
     lastSeen = presence.LastSeen,
     screenSharing = presence.ScreenSharing,
     syncSession = presence.SyncSession,
+    syncSessionConductor = presence.SyncSessionConductor,
 };
 
 static async Task<AppUser?> CurrentUser(HttpContext context, AppDatabase db, CancellationToken ct) =>

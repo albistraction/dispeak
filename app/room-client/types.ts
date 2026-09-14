@@ -171,7 +171,7 @@ export type RoomClientProps = {
   onVoicePresenceUpsert(member: VoiceMember): void;
   onVoicePresenceRemove(userId: string): void;
   onLocalVoiceActivity(level: number, muted: boolean): void;
-  onMediaStateChange?(state: { screen: boolean; camera: boolean; movie: boolean }): void;
+  onMediaStateChange?(state: { screen: boolean; camera: boolean; movie: boolean; movieConductor: boolean }): void;
   onVoiceChannelUnavailable(): void;
   /** Barra compacta de status de voz só ≤760px, grudada acima do composer —
    * ver .mobile-voice-status no CSS. activeVoiceChannelId (acima) já controla

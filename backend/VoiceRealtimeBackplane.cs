@@ -72,6 +72,7 @@ public sealed record VoiceSessionRecord(
     bool OutputMuted,
     bool ScreenSharing,
     bool SyncSession,
+    bool SyncSessionConductor,
     DateTimeOffset JoinedAt,
     DateTimeOffset LastSeen,
     string State,
@@ -108,7 +109,7 @@ public interface IVoiceRealtimeBackplane
     // ---- Roster global / presença ----
     Task RegisterSessionAsync(VoiceSessionRecord record, TimeSpan ttl, CancellationToken cancellationToken);
     Task<bool> RenewSessionAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, TimeSpan ttl, CancellationToken cancellationToken);
-    Task<bool> UpdateSessionPresenceAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, bool muted, bool outputMuted, bool screenSharing, bool syncSession, TimeSpan ttl, CancellationToken cancellationToken);
+    Task<bool> UpdateSessionPresenceAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, bool muted, bool outputMuted, bool screenSharing, bool syncSession, bool syncSessionConductor, TimeSpan ttl, CancellationToken cancellationToken);
     Task<VoiceSessionRecord?> MarkSessionLingeringAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, TimeSpan ttl, CancellationToken cancellationToken);
     /// Remoção CONDICIONAL — só remove se `expectedInstanceId`/`expectedGeneration`
     /// ainda baterem (nunca um `TryRemove` cego: uma rotina antiga de limpeza
@@ -417,9 +418,9 @@ public sealed class InMemoryVoiceRealtimeBackplane(VoiceBackplaneStore? store = 
     public Task RegisterSessionAsync(VoiceSessionRecord record, TimeSpan ttl, CancellationToken cancellationToken) { _store.RegisterSession(record, ttl); return Task.CompletedTask; }
     public Task<bool> RenewSessionAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, TimeSpan ttl, CancellationToken cancellationToken) =>
         Task.FromResult(_store.RenewSession(roomId, sessionId, expectedInstanceId, expectedGeneration, ttl));
-    public Task<bool> UpdateSessionPresenceAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, bool muted, bool outputMuted, bool screenSharing, bool syncSession, TimeSpan ttl, CancellationToken cancellationToken)
+    public Task<bool> UpdateSessionPresenceAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, bool muted, bool outputMuted, bool screenSharing, bool syncSession, bool syncSessionConductor, TimeSpan ttl, CancellationToken cancellationToken)
     {
-        var updated = _store.UpdateSessionState(roomId, sessionId, expectedInstanceId, expectedGeneration, "active", record => record with { Muted = muted, OutputMuted = outputMuted, ScreenSharing = screenSharing, SyncSession = syncSession, LastSeen = DateTimeOffset.UtcNow }, ttl);
+        var updated = _store.UpdateSessionState(roomId, sessionId, expectedInstanceId, expectedGeneration, "active", record => record with { Muted = muted, OutputMuted = outputMuted, ScreenSharing = screenSharing, SyncSession = syncSession, SyncSessionConductor = syncSessionConductor, LastSeen = DateTimeOffset.UtcNow }, ttl);
         return Task.FromResult(updated is not null);
     }
     public Task<VoiceSessionRecord?> MarkSessionLingeringAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, TimeSpan ttl, CancellationToken cancellationToken) =>
@@ -512,6 +513,9 @@ public sealed class RedisVoiceRealtimeBackplane : IVoiceRealtimeBackplane, IDisp
         return 1
         """;
 
+    // ARGV novo (SyncSessionConductor) foi acrescentado no FINAL (ARGV[11]) de
+    // propósito — evita renumerar os ARGV existentes e o risco de corromper
+    // presença já em produção por um índice errado.
     private const string UpdatePresenceScript = """
         local raw = redis.call('GET', KEYS[1])
         if not raw then return 0 end
@@ -523,6 +527,7 @@ public sealed class RedisVoiceRealtimeBackplane : IVoiceRealtimeBackplane, IDisp
         rec.SyncSession = ARGV[7] == '1'
         rec.LastSeen = ARGV[8]
         rec.ExpiresAt = ARGV[9]
+        rec.SyncSessionConductor = ARGV[11] == '1'
         redis.call('SET', KEYS[1], cjson.encode(rec), 'EX', ARGV[10])
         return 1
         """;
@@ -727,13 +732,15 @@ public sealed class RedisVoiceRealtimeBackplane : IVoiceRealtimeBackplane, IDisp
         return (long)result == 1;
     }
 
-    public async Task<bool> UpdateSessionPresenceAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, bool muted, bool outputMuted, bool screenSharing, bool syncSession, TimeSpan ttl, CancellationToken cancellationToken)
+    public async Task<bool> UpdateSessionPresenceAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, bool muted, bool outputMuted, bool screenSharing, bool syncSession, bool syncSessionConductor, TimeSpan ttl, CancellationToken cancellationToken)
     {
         var db = _connection.GetDatabase();
         var now = DateTimeOffset.UtcNow;
+        // syncSessionConductor vai no ÚLTIMO ARGV (11) de propósito — ver
+        // comentário em UpdatePresenceScript.
         var result = await db.ScriptEvaluateAsync(UpdatePresenceScript,
             [SessionKeyPrefix + sessionId.ToString("N")],
-            [roomId.ToString(), expectedInstanceId, expectedGeneration.ToString(), muted ? "1" : "0", outputMuted ? "1" : "0", screenSharing ? "1" : "0", syncSession ? "1" : "0", now.ToString("O"), now.Add(ttl).ToString("O"), (long)ttl.TotalSeconds]);
+            [roomId.ToString(), expectedInstanceId, expectedGeneration.ToString(), muted ? "1" : "0", outputMuted ? "1" : "0", screenSharing ? "1" : "0", syncSession ? "1" : "0", now.ToString("O"), now.Add(ttl).ToString("O"), (long)ttl.TotalSeconds, syncSessionConductor ? "1" : "0"]);
         return (long)result == 1;
     }
 

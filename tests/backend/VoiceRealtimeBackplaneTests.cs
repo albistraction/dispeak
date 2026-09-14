@@ -8,7 +8,7 @@ namespace Circulo.Api.Tests;
 public class VoiceRealtimeBackplaneTests
 {
     private static VoiceSessionRecord Session(Guid roomId, Guid sessionId, Guid userId, string instanceId, string state = "active", long generation = 0) =>
-        new(roomId, sessionId, userId, instanceId, "Pessoa", null, "#68806e", false, false, false, false,
+        new(roomId, sessionId, userId, instanceId, "Pessoa", null, "#68806e", false, false, false, false, false,
             DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, state, DateTimeOffset.UtcNow.AddMinutes(1), generation);
 
     [Fact]
@@ -89,7 +89,7 @@ public class VoiceRealtimeBackplaneTests
         await backplane.MarkSessionLingeringAsync(roomId, sessionId, "old", 0, TimeSpan.FromSeconds(5), CancellationToken.None);
         var claimed = await backplane.TryClaimLingeringSessionAsync(roomId, sessionId, userId, TimeSpan.FromSeconds(5), CancellationToken.None);
         var active = await backplane.TryTransferSessionAsync(roomId, sessionId, "old", claimed!.Generation, "new", TimeSpan.FromSeconds(30), CancellationToken.None);
-        Assert.False(await backplane.UpdateSessionPresenceAsync(roomId, sessionId, "old", 0, true, true, true, true, TimeSpan.FromSeconds(30), CancellationToken.None));
+        Assert.False(await backplane.UpdateSessionPresenceAsync(roomId, sessionId, "old", 0, true, true, true, true, true, TimeSpan.FromSeconds(30), CancellationToken.None));
         var current = await backplane.GetSessionAsync(roomId, sessionId, CancellationToken.None);
         Assert.Equal("new", current!.InstanceId);
         Assert.False(current.Muted);
