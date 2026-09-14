@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { RiNotificationFill, RiCameraFill, RiChat3Fill, RiCheckboxCircleFill, RiCastFill, RiHeadphoneFill, RiMicFill, RiMicOffFill, RiArrowDownSFill, RiArrowRightSFill, RiPhoneFill, RiSendPlaneFill, RiVolumeUpFill, RiVolumeMuteFill, RiDeleteBinFill } from "@remixicon/react";
+import { RiNotificationFill, RiCameraFill, RiChat3Fill, RiCheckboxCircleFill, RiCastFill, RiHeadphoneFill, RiMicFill, RiMicOffFill, RiArrowDownSFill, RiArrowRightSFill, RiPhoneFill, RiPlayFill, RiSendPlaneFill, RiVolumeUpFill, RiVolumeMuteFill, RiDeleteBinFill } from "@remixicon/react";
 import { RiFileCopyFill, RiPencilFill, RiGroupFill, RiMoonFill, RiLogoutBoxRFill, RiMenuFill, RiMore2Fill, RiMovieFill, RiAddFill, RiSearchFill, RiSettings3Fill, RiVoiceprintFill, RiSunFill, RiSignalTowerFill, RiUserAddFill, RiVideoOnFill, RiVideoOffFill, RiCloseFill, RiSidebarFoldFill, RiSidebarUnfoldFill } from "@remixicon/react";
 import { API_URL, api, prefetch } from "./api-client";
 import { ensureConcordDesktopBridge } from "./concord-desktop";
@@ -30,6 +30,21 @@ const MEDIA_DOCK_ACTION_BASE = "!h-8 !w-full rounded-lg";
 const mediaDockActionClass = (active: boolean) => `${MEDIA_DOCK_ACTION_BASE} ${active
   ? "!bg-brand-500 !text-white hover:!bg-brand-600"
   : "!bg-stone-100 !text-stone-600 hover:!bg-stone-200 dark:!bg-white/5 dark:!text-stone-300 dark:hover:!bg-white/10"}`;
+
+type LiveWatchKind = "screen" | "camera" | "sync";
+type LiveActivityPopover = {
+  userId: string;
+  displayName: string;
+  avatarUrl?: string | null;
+  accentColor?: string;
+  serverId: string;
+  channelId: string;
+  channelName: string;
+  screenSharing: boolean;
+  syncSession: boolean;
+  left: number;
+  top: number;
+};
 
 export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: User; onLogout: () => void; adminPanel?: React.ReactNode }) {
   const [profileUser, setProfileUser] = useState(user);
@@ -69,7 +84,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [notice, setNotice] = useState("");
   const [invitingFriendId, setInvitingFriendId] = useState("");
   const [pendingInvite, setPendingInvite] = useState<PendingInvite | null>(null);
-  const [pendingVoiceJoin, setPendingVoiceJoin] = useState<{ serverId: string; channelId: string } | null>(null);
+  const [pendingVoiceJoin, setPendingVoiceJoin] = useState<{ serverId: string; channelId: string; watch?: { userId: string; kind: LiveWatchKind } } | null>(null);
   const [activeVoiceChannelId, setActiveVoiceChannelId] = useState("");
   const [voiceElapsedSeconds, setVoiceElapsedSeconds] = useState(0);
   const voiceJoinedAtRef = useRef<number | null>(null);
@@ -106,7 +121,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [channelListWidth, setChannelListWidth] = useState(CHANNEL_LIST_DEFAULT_WIDTH);
   const channelListWidthRef = useRef(CHANNEL_LIST_DEFAULT_WIDTH);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [activityModal, setActivityModal] = useState<{ displayName: string; screenSharing: boolean; syncSession: boolean } | null>(null);
+  const [activityPopover, setActivityPopover] = useState<LiveActivityPopover | null>(null);
   const isInitialLoadRef = useRef(true);
   const [mediaState, setMediaState] = useState({ screen: false, camera: false, movie: false });
   const roomRef = useRef<RoomClientHandle>(null);
@@ -244,7 +259,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     return () => window.clearTimeout(timeout);
   }, [notice]);
   useEffect(() => {
-    if (!serverMenuOpen && !notificationsOpen && !ownProfileOpen && !profileView && !friendMenuFor && !memberVolumeMenu && !quickAudioMenu && !connectionStatsOpen && !channelDrawerOpen) return;
+    if (!serverMenuOpen && !notificationsOpen && !ownProfileOpen && !profileView && !activityPopover && !friendMenuFor && !memberVolumeMenu && !quickAudioMenu && !connectionStatsOpen && !channelDrawerOpen) return;
     const closeAllFloatingPanels = () => {
       setServerMenuOpen(false);
       setNotificationsOpen(false);
@@ -252,6 +267,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       setPresenceMenuOpen(false);
       setProfileView(null);
       setProfileAnchor(null);
+      setActivityPopover(null);
       setFriendMenuFor("");
       setMemberVolumeMenu(null);
       setQuickAudioMenu("");
@@ -271,6 +287,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
         setProfileView(null);
         setProfileAnchor(null);
       }
+      if (activityPopover && !target.closest(".live-activity-popover, .live-activity-trigger")) setActivityPopover(null);
       if (friendMenuFor && !target.closest(".friend-more-menu, .friend-more-trigger")) setFriendMenuFor("");
       if (memberVolumeMenu && !target.closest(".member-context-menu")) setMemberVolumeMenu(null);
       if (quickAudioMenu && !target.closest(".voice-quick-menu, .voice-dock-shortcut-caret")) setQuickAudioMenu("");
@@ -281,7 +298,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     document.addEventListener("pointerdown", dismissFloatingPanels, true);
     document.addEventListener("keydown", dismissOnEscape);
     return () => { document.removeEventListener("pointerdown", dismissFloatingPanels, true); document.removeEventListener("keydown", dismissOnEscape); };
-  }, [serverMenuOpen, notificationsOpen, ownProfileOpen, profileView, friendMenuFor, memberVolumeMenu, quickAudioMenu, connectionStatsOpen, channelDrawerOpen]);
+  }, [serverMenuOpen, notificationsOpen, ownProfileOpen, profileView, activityPopover, friendMenuFor, memberVolumeMenu, quickAudioMenu, connectionStatsOpen, channelDrawerOpen]);
   /* Esc fecha modais não-destrutivos; confirmação de exclusão e ligação recebida ficam de fora de propósito. */
   useEscapeClose(dialog !== null, () => { setDialog(null); setError(""); });
   useEscapeClose(settingsOpen, closeSettingsModal);
@@ -289,7 +306,6 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   useEscapeClose(peopleOpen, closePeopleModal);
   useEscapeClose(membersOpen, closeMembersModal);
   useEscapeClose(pendingInvite !== null, cancelPendingInvite);
-  useEscapeClose(activityModal !== null, () => setActivityModal(null));
   useEffect(() => {
     let active = true;
     let pending = false;
@@ -543,8 +559,11 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }, [quickAudioMenu]);
   useEffect(() => {
     if (!pendingVoiceJoin || !channel || channel.id !== pendingVoiceJoin.channelId || channel.kind !== "voice") return;
+    const pending = pendingVoiceJoin;
     setPendingVoiceJoin(null);
-    void enterVoice(channel);
+    void enterVoice(channel).then(() => {
+      if (pending.watch) roomRef.current?.watchLive(pending.watch.userId, pending.watch.kind);
+    });
   }, [pendingVoiceJoin, channel]);
   useEffect(() => {
     const bridge = ensureConcordDesktopBridge();
@@ -882,6 +901,49 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Não foi possível abrir este perfil.");
     }
+  }
+
+  function openLiveActivity(member: VoiceMember, target: Channel, anchor: { left: number; right: number; top: number; bottom: number }) {
+    const width = Math.min(340, window.innerWidth - 20);
+    const height = member.screenSharing && member.syncSession ? 390 : 315;
+    setServerMenuOpen(false);
+    setNotificationsOpen(false);
+    setOwnProfileOpen(false);
+    setPresenceMenuOpen(false);
+    setProfileView(null);
+    setProfileAnchor(null);
+    setActivityPopover({
+      userId: member.userId,
+      displayName: member.displayName,
+      avatarUrl: member.userId === user.id ? profileUser.avatarUrl : member.avatarUrl,
+      accentColor: member.userId === user.id ? profileUser.accentColor : member.accentColor,
+      serverId: target.serverId,
+      channelId: target.id,
+      channelName: target.name,
+      screenSharing: Boolean(member.screenSharing),
+      syncSession: Boolean(member.syncSession),
+      left: Math.max(10, Math.min(anchor.left, window.innerWidth - width - 10)),
+      top: Math.max(10, anchor.bottom + height > window.innerHeight ? anchor.top - height - 8 : anchor.bottom + 8),
+    });
+  }
+
+  async function watchLive(activity: LiveActivityPopover, kind: LiveWatchKind) {
+    const targetServer = servers.find((item) => item.id === activity.serverId);
+    const target = targetServer?.channels.find((item) => item.id === activity.channelId && item.kind === "voice");
+    if (!targetServer || !target) {
+      setActivityPopover(null);
+      setNotice("Essa transmissão não está mais disponível.");
+      return;
+    }
+    setActivityPopover(null);
+    if (activeVoiceChannelId && (activeVoicePrivate || activeVoiceChannelId !== target.id)) await leaveVoice();
+    setWorkspaceMode("servers");
+    setServerId(targetServer.id);
+    setChannelId(target.id);
+    setDirectId("");
+    setChannelDrawerOpen(false);
+    setPendingVoiceJoin({ serverId: targetServer.id, channelId: target.id, watch: { userId: activity.userId, kind } });
+    setNotice(kind === "sync" ? "Abrindo a sessão sincronizada…" : kind === "camera" ? "Abrindo a webcam…" : "Abrindo a transmissão…");
   }
 
   async function sendFriendRequest(person: FriendSummary) {
@@ -1341,7 +1403,44 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                     {!sidebarCollapsed && <IconButton size="sm" className="hidden group-hover:inline-flex" onClick={() => void copyInviteLink(item.id)} aria-label={`Copiar convite da sala de voz ${item.name}`} title="Convidar para esta sala de voz"><RiUserAddFill className="h-3.5 w-3.5" /></IconButton>}
                     {!sidebarCollapsed && (canManageServer || item.createdBy === user.id) && <button className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-full text-stone-400 hover:bg-red-100 hover:text-red-600 group-hover:inline-flex dark:hover:bg-red-950/40" onClick={() => requestChannelDeletion(item)} aria-label={`Remover sala de voz ${item.name}`} title="Remover sala"><RiDeleteBinFill className="h-3.5 w-3.5" /></button>}
                   </div>
-                  {!sidebarCollapsed && <div className="ml-5 grid gap-0.5 py-0.5">{voiceMembers.filter((member) => member.channelId === item.id && (member.userId !== user.id || item.id === activeVoiceChannelId)).map((member) => { const isLocal = member.userId === user.id; const level = isLocal ? localVoiceRef.current.level : member.level; const memberMuted = isLocal ? localVoiceRef.current.muted : member.muted; const memberOutputMuted = isLocal ? localVoiceRef.current.outputMuted : member.outputMuted; const memberScreenSharing = isLocal ? mediaState.screen : Boolean(member.screenSharing); const memberSyncSession = isLocal ? mediaState.movie : Boolean(member.syncSession); const avatar = isLocal ? profileUser.avatarUrl : member.avatarUrl; const accent = isLocal ? profileUser.accentColor : member.accentColor; return <div className="flex items-center gap-2 rounded-md px-2 py-1 text-xs" key={member.userId} onContextMenu={(event) => { if (isLocal) return; event.preventDefault(); const width = 176; const height = 64; setMemberVolumeMenu({ userId: member.userId, displayName: member.displayName, left: Math.max(8, Math.min(event.clientX, window.innerWidth - width - 8)), top: Math.max(8, Math.min(event.clientY, window.innerHeight - height - 8)) }); }}><button className={`profile-open-button inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full p-0 leading-none transition-shadow ${level > 8 && !memberMuted ? "ring-2 ring-brand-400 ring-offset-2 ring-offset-stone-100 dark:ring-offset-stone-900" : ""} ${memberMuted ? "opacity-60" : ""}`} onClick={() => void openProfile(member.userId)} aria-label={`Ver perfil de ${member.displayName}`}><ProfileAvatar name={member.displayName} url={avatar} accent={accent} className="!h-6 !w-6 !text-[9px]" /></button><span className="min-w-0 flex-1 truncate text-stone-600 dark:text-stone-300">{member.displayName}</span>{memberScreenSharing && <button type="button" className="flex items-center gap-1 rounded-sm bg-red-600 px-1.5 py-0.5 text-[10px] font-bold uppercase leading-none tracking-wide text-white hover:bg-red-700" title="Transmitindo tela" aria-label={`${member.displayName} está transmitindo a tela`} onClick={(event) => { event.stopPropagation(); setActivityModal({ displayName: member.displayName, screenSharing: true, syncSession: memberSyncSession }); }}><i className="h-1.5 w-1.5 shrink-0 rounded-full bg-white animate-pulse" />Ao vivo</button>}{memberSyncSession && <button type="button" className="text-brand-600 hover:text-brand-700 dark:text-brand-400 dark:hover:text-brand-300" title="Em sessão sincronizada" aria-label={`${member.displayName} está em sessão sincronizada`} onClick={(event) => { event.stopPropagation(); setActivityModal({ displayName: member.displayName, screenSharing: memberScreenSharing, syncSession: true }); }}><RiMovieFill className="h-3.5 w-3.5" /></button>}{memberOutputMuted && <span className="text-red-500" title="Áudio totalmente mutado" aria-label="Áudio totalmente mutado"><RiHeadphoneFill className="h-3 w-3" /></span>}{memberMuted && <RiMicOffFill className="h-3 w-3 text-stone-400" />}</div>; })}</div>}
+                  {!sidebarCollapsed && <div className="ml-5 grid gap-0.5 py-0.5">{voiceMembers
+                    .filter((member) => member.channelId === item.id && (member.userId !== user.id || item.id === activeVoiceChannelId))
+                    .map((member) => {
+                      const isLocal = member.userId === user.id;
+                      const level = isLocal ? localVoiceRef.current.level : member.level;
+                      const memberMuted = isLocal ? localVoiceRef.current.muted : member.muted;
+                      const memberOutputMuted = isLocal ? localVoiceRef.current.outputMuted : member.outputMuted;
+                      const memberScreenSharing = isLocal ? mediaState.screen : Boolean(member.screenSharing);
+                      const memberSyncSession = isLocal ? mediaState.movie : Boolean(member.syncSession);
+                      const avatar = isLocal ? profileUser.avatarUrl : member.avatarUrl;
+                      const accent = isLocal ? profileUser.accentColor : member.accentColor;
+                      const liveMember = { ...member, screenSharing: memberScreenSharing, syncSession: memberSyncSession };
+                      const showLiveTrigger = memberScreenSharing || memberSyncSession;
+                      return <div className="flex items-center gap-2 rounded-md px-2 py-1 text-xs" key={member.userId} onContextMenu={(event) => {
+                        if (isLocal) return;
+                        event.preventDefault();
+                        const width = 176;
+                        const height = 64;
+                        setMemberVolumeMenu({ userId: member.userId, displayName: member.displayName, left: Math.max(8, Math.min(event.clientX, window.innerWidth - width - 8)), top: Math.max(8, Math.min(event.clientY, window.innerHeight - height - 8)) });
+                      }}>
+                        <button className={`profile-open-button inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full p-0 leading-none transition-shadow ${level > 8 && !memberMuted ? "ring-2 ring-brand-400 ring-offset-2 ring-offset-stone-100 dark:ring-offset-stone-900" : ""} ${memberMuted ? "opacity-60" : ""}`} onClick={() => void openProfile(member.userId)} aria-label={`Ver perfil de ${member.displayName}`}><ProfileAvatar name={member.displayName} url={avatar} accent={accent} className="!h-6 !w-6 !text-[9px]" /></button>
+                        <span className="min-w-0 flex-1 truncate text-stone-600 dark:text-stone-300">{member.displayName}</span>
+                        {showLiveTrigger && <button
+                          type="button"
+                          className="live-activity-trigger flex items-center gap-1 rounded-md bg-red-600 px-1.5 py-1 text-[10px] font-bold uppercase leading-none tracking-wide text-white shadow-sm hover:bg-red-700"
+                          title={memberScreenSharing && memberSyncSession ? "Tela e sessão ao vivo" : memberScreenSharing ? "Transmitindo tela" : "Em sessão sincronizada"}
+                          aria-label={`Ver o que ${member.displayName} está transmitindo`}
+                          aria-expanded={activityPopover?.userId === member.userId && activityPopover.channelId === item.id}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            const box = event.currentTarget.getBoundingClientRect();
+                            openLiveActivity(liveMember, item, { left: box.left, right: box.right, top: box.top, bottom: box.bottom });
+                          }}
+                        ><i className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-white" />Ao vivo</button>}
+                        {memberOutputMuted && <span className="text-red-500" title="Áudio totalmente mutado" aria-label="Áudio totalmente mutado"><RiHeadphoneFill className="h-3 w-3" /></span>}
+                        {memberMuted && <RiMicOffFill className="h-3 w-3 text-stone-400" />}
+                      </div>;
+                    })}</div>}
                 </div>)}
               </section>
             </>}</> : <section className="p-2.5">
@@ -1629,19 +1728,36 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
         </div>}
       </Dialog>
 
-      <Dialog open={Boolean(activityModal)} onClose={() => setActivityModal(null)} title="No momento" className="max-w-sm">
-        {activityModal && <div className="grid gap-3 p-5">
-          {activityModal.screenSharing && <div className="flex items-center gap-3 rounded-lg bg-stone-100 p-3 dark:bg-white/5">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-red-600 text-white"><RiCastFill className="h-4 w-4" /></span>
-            <p className="text-sm"><b>{activityModal.displayName}</b> está transmitindo a tela nesta sala.</p>
-          </div>}
-          {activityModal.syncSession && <div className="flex items-center gap-3 rounded-lg bg-stone-100 p-3 dark:bg-white/5">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-100 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300"><RiMovieFill className="h-4 w-4" /></span>
-            <p className="text-sm"><b>{activityModal.displayName}</b> está numa sessão sincronizada, assistindo algo com o grupo.</p>
-          </div>}
-          <p className="text-xs text-stone-400">Entre na chamada de voz desta sala pra ver ao vivo.</p>
-        </div>}
-      </Dialog>
+      {activityPopover && <aside
+        className="live-activity-popover fixed z-[600] w-[min(340px,calc(100vw-20px))] overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900"
+        role="dialog"
+        aria-label={`Atividade ao vivo de ${activityPopover.displayName}`}
+        style={{ left: activityPopover.left, top: activityPopover.top }}
+      >
+        <button className="absolute right-2 top-2 z-10 rounded-full bg-black/30 p-1.5 text-white hover:bg-black/50" onClick={() => setActivityPopover(null)} aria-label="Fechar atividade ao vivo"><RiCloseFill className="h-3.5 w-3.5" /></button>
+        <div className="relative h-28 overflow-hidden" style={{ backgroundColor: activityPopover.accentColor ?? "#68806e" }}>
+          <div className="absolute inset-0 bg-gradient-to-br from-black/5 via-black/25 to-black/70" />
+          <div className="absolute -bottom-7 -right-4 h-24 w-24 rounded-full border border-white/10 bg-white/10" />
+          <div className="absolute inset-x-4 bottom-3 flex items-end gap-3 text-white">
+            <ProfileAvatar name={activityPopover.displayName} url={activityPopover.avatarUrl} accent={activityPopover.accentColor} className="h-12 w-12 text-sm ring-2 ring-white/70" />
+            <span className="min-w-0 flex-1"><small className="block text-[10px] font-bold uppercase tracking-[0.16em] text-white/70">Ao vivo agora</small><b className="block truncate text-base">{activityPopover.displayName}</b><small className="block truncate text-xs text-white/75">{activityPopover.channelName}</small></span>
+            <span className="mb-0.5 flex items-center gap-1 rounded-md bg-red-600 px-2 py-1 text-[10px] font-bold uppercase tracking-wide"><i className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />Live</span>
+          </div>
+        </div>
+        <div className="grid gap-2.5 p-3.5">
+          <p className="text-xs text-stone-500 dark:text-stone-400">Escolha o que quer abrir. Entrar na voz sozinho não inicia nenhum player.</p>
+          {activityPopover.screenSharing && <section className="flex items-center gap-3 rounded-xl border border-stone-200 p-3 dark:border-stone-700 dark:bg-white/[0.03]">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-300"><RiCastFill className="h-4 w-4" /></span>
+            <span className="min-w-0 flex-1"><b className="block text-sm">Transmissão de tela</b><small className="block truncate text-xs text-stone-500 dark:text-stone-400">Imagem e áudio compartilhados</small></span>
+            <Button size="sm" variant="primary" onClick={() => void watchLive(activityPopover, "screen")}><RiPlayFill className="h-3.5 w-3.5" /> Assistir</Button>
+          </section>}
+          {activityPopover.syncSession && <section className="flex items-center gap-3 rounded-xl border border-stone-200 p-3 dark:border-stone-700 dark:bg-white/[0.03]">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-brand-50 text-brand-700 dark:bg-brand-950/50 dark:text-brand-300"><RiMovieFill className="h-4 w-4" /></span>
+            <span className="min-w-0 flex-1"><b className="block text-sm">Sessão sincronizada</b><small className="block truncate text-xs text-stone-500 dark:text-stone-400">Filme ou vídeo com o grupo</small></span>
+            <Button size="sm" variant="primary" onClick={() => void watchLive(activityPopover, "sync")}><RiPlayFill className="h-3.5 w-3.5" /> Assistir</Button>
+          </section>}
+        </div>
+      </aside>}
       {memberVolumeMenu && <div className="fixed z-[600] w-44 overflow-hidden rounded-xl border border-stone-200 bg-white p-3 shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="menu" style={{ left: memberVolumeMenu.left, top: memberVolumeMenu.top }}>
         <div className="mb-2 truncate text-xs font-semibold">{memberVolumeMenu.displayName}</div>
         <div className="flex items-center gap-2">

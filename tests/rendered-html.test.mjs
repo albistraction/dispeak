@@ -601,7 +601,12 @@ test("mantém as fontes independentes, elimina transmissões fantasmas e organiz
   assert.match(room, /event\.track\.addEventListener\("ended"/);
   assert.match(room, /event\.track\.kind === "video"\) \{\s*removeRemoteBroadcast\(broadcastId\)/);
   assert.match(room, /remoteBroadcasts\.filter\(\(item\) => item\.id !== selectedBroadcastId\)\.map\(\(item\) => <MediaTile key=\{item\.id\}/);
-  assert.match(room, /if \(\(!selectedViewRef\.current && !syncSessionRef\.current\) \|\| selectedViewRef\.current === incoming\.id \|\| replacesSelected\) selectBroadcast/);
+  assert.match(room, /if \(selectedViewRef\.current === incoming\.id \|\| replacesSelected\) selectBroadcast/);
+  assert.doesNotMatch(room, /if \(\(!selectedViewRef\.current && !syncSessionRef\.current\) \|\| selectedViewRef\.current === incoming\.id/);
+  assert.match(room, /pendingLiveWatchRef/);
+  assert.match(room, /watchLive: requestLiveWatch/);
+  assert.match(workspace, /Entrar na voz sozinho não inicia nenhum player/);
+  assert.match(room, /function selectFallbackSource\(\) \{[\s\S]*setSelectedBroadcastId\(""\)/);
   assert.match(room, /audio\.muted = screenVolumeRef\.current === 0 \|\| selectedViewRef\.current === "sync"/);
 
   // Par que cai (ou fecha a aba sem avisar via media_state) precisa liberar a
@@ -661,6 +666,26 @@ test("oferece múltiplas telas, webcam, conversas privadas e mídia no chat", as
   assert.match(worker, /img-src 'self' data: https:/);
   assert.match(mediaProxy, /addresses\.Any\(IsPrivate\)/);
   assert.doesNotMatch(mediaProxy, /image\/svg/);
+});
+
+test("só abre transmissão remota depois do clique explícito em Assistir", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const roomTypes = await readFile(new URL("app/room-client/types.ts", root), "utf8");
+
+  assert.match(roomTypes, /watchLive\(userId: string, kind: "screen" \| "camera" \| "sync"\): void/);
+  assert.match(room, /const pendingLiveWatchRef/);
+  assert.match(room, /watchLive: requestLiveWatch/);
+  assert.match(room, /if \(selectedViewRef\.current === incoming\.id \|\| replacesSelected\) selectBroadcast/);
+  assert.doesNotMatch(room, /if \(\(!selectedViewRef\.current && !syncSessionRef\.current\) \|\| selectedViewRef\.current === incoming\.id/);
+  assert.match(room, /function selectFallbackSource\(\) \{[\s\S]*setSelectedBroadcastId\(""\)/);
+  assert.match(room, /className="live-source-picker/);
+  assert.match(room, /<MediaTile stream=\{item\.stream\}[\s\S]*Webcam ao vivo/);
+  assert.match(room, /Escolha o que assistir/);
+  assert.match(workspace, /className="live-activity-popover/);
+  assert.match(workspace, /Entrar na voz sozinho não inicia nenhum player/);
+  assert.match(workspace, /onClick=\{\(\) => void watchLive\(activityPopover, "screen"\)\}/);
+  assert.match(workspace, /onClick=\{\(\) => void watchLive\(activityPopover, "sync"\)\}/);
 });
 
 test("ligações privadas tocam e só conectam o destinatário depois do aceite", async () => {

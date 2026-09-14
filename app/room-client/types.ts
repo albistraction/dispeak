@@ -125,6 +125,10 @@ export type RoomClientHandle = {
   toggleScreenShare(): void;
   toggleCamera(): void;
   toggleSyncSession(): void;
+  /** Seleciona uma fonte ao vivo somente depois de uma ação explícita do
+   * espectador. Se a mídia ainda estiver negociando, mantém a intenção por
+   * alguns segundos e a aplica assim que a faixa chegar. */
+  watchLive(userId: string, kind: "screen" | "camera" | "sync"): void;
   getConnectionStats(): Promise<VoiceConnectionStats>;
   leaveVoice(): void;
   /** Só tem efeito quando a recuperação automática da sinalização já desistiu
