@@ -24,11 +24,13 @@ test("ancora o controle da sidebar na própria divisória no desktop", async () 
 });
 
 test("substitui title nativo por hints globais do Concord", async () => {
-  const [provider, buttons, layout, workspace] = await Promise.all([
+  const [provider, buttons, layout, workspace, room, dialog] = await Promise.all([
     readFile(new URL("app/ui/tooltip-provider.tsx", root), "utf8"),
     readFile(new URL("app/ui/button.tsx", root), "utf8"),
     readFile(new URL("app/layout.tsx", root), "utf8"),
     readFile(new URL("app/workspace-client.tsx", root), "utf8"),
+    readFile(new URL("app/room-client.tsx", root), "utf8"),
+    readFile(new URL("app/ui/dialog.tsx", root), "utf8"),
   ]);
 
   assert.match(provider, /const TOOLTIP_DELAY_MS = 180/);
@@ -38,4 +40,7 @@ test("substitui title nativo por hints globais do Concord", async () => {
   assert.equal(buttons.match(/data-tooltip=\{title\}/g)?.length, 2);
   assert.match(layout, /<TooltipProvider \/>/);
   assert.equal(workspace.match(/onClick=\{\(\) => (?:selectText\(item\)|void enterVoice\(item\))\} data-tooltip=\{item\.name\}/g)?.length, 2);
+  for (const source of [workspace, room, dialog]) {
+    assert.doesNotMatch(source, /<[a-z][\w-]*\b[^>]*\btitle=/s);
+  }
 });
