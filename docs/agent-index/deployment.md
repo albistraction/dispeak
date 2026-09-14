@@ -47,7 +47,7 @@ Uma única `Content-Security-Policy`, montada por diretiva:
 | `style-src` | `'self' 'unsafe-inline'` |
 | `img-src` | `'self' data: https:` |
 | `media-src` | `'self' blob: https: http:` |
-| `connect-src` | `'self' https: wss://backend-concord-chat-production.up.railway.app http://localhost:* ws://localhost:*` — **domínio do backend de produção hardcoded aqui, não vem de env var** |
+| `connect-src` | `'self' https: wss://backend-concord-chat-production.up.railway.app wss://backend-concord-chat-homologacao.up.railway.app http://localhost:* ws://localhost:*` — **os domínios Railway de produção e homologação são hardcoded aqui, não vêm de env var** |
 | `object-src` | `'none'` |
 | `frame-src` | `https://www.youtube.com https://www.youtube-nocookie.com` |
 | `base-uri` | `'self'` |
@@ -121,9 +121,9 @@ para YouTube). Ver [testing.md](testing.md).
 
 - Mudar a CSP quebra em produção **silenciosamente** até rodar `npm test` —
   nem toda diretiva tem asserção própria.
-- O domínio do backend de produção está hardcoded em `connect-src` — trocar
-  o domínio do backend exige editar `worker/index.ts` e o teste
-  correspondente juntos.
+- Os domínios dos backends de produção e homologação estão hardcoded em
+  `connect-src` — trocar ou adicionar um domínio exige editar
+  `worker/index.ts` e o teste correspondente juntos.
 - `NEXT_PUBLIC_*` mudam só com rebuild do frontend — não é uma env var de
   runtime.
 - Cookie de sessão cross-domain exige HTTPS nos dois serviços e
