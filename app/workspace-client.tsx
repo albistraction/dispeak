@@ -1376,7 +1376,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
 
   const isDark = theme === "dark";
   return (
-    <main className="community-shell flex h-screen min-h-0 flex-col bg-stone-50 text-stone-900 dark:bg-stone-950 dark:text-stone-100" data-theme={theme} onPointerDownCapture={() => primeUiSounds()}>
+    <main className="community-shell flex min-h-0 flex-col bg-stone-50 text-stone-900 dark:bg-stone-950 dark:text-stone-100" data-theme={theme} onPointerDownCapture={() => primeUiSounds()}>
       <header className="flex h-16 shrink-0 items-center gap-3 border-b border-stone-200 bg-stone-50 px-3 dark:border-stone-800 dark:bg-stone-950">
         <span className="flex min-w-0 items-center gap-2 font-semibold"><img src="/concord-mark.png" alt="Concord" className="h-10 w-10 object-contain" /></span>
         <IconButton className="hidden md:inline-flex" onClick={toggleSidebarCollapsed} aria-pressed={sidebarCollapsed} aria-label={sidebarCollapsed ? "Expandir barra lateral" : "Recolher barra lateral"} title={sidebarCollapsed ? "Expandir barra lateral" : "Recolher barra lateral"}>{sidebarCollapsed ? <RiSidebarUnfoldFill className="h-4 w-4" /> : <RiSidebarFoldFill className="h-4 w-4" />}</IconButton>

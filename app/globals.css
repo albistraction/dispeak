@@ -49,6 +49,16 @@
 }
 
 @layer components {
+  /* Mantém o workspace colado à viewport visual. Em navegadores mobile,
+     100vh pode ignorar a barra dinâmica e deixar uma faixa sob o compositor. */
+  .community-shell {
+    height: 100vh;
+    overflow: hidden;
+  }
+  @supports (height: 100dvh) {
+    .community-shell { height: 100dvh; }
+  }
+
   /* Scrollbars finos e discretos — usados em listas de canais, chat e catálogo */
   .thin-scroll {
     scrollbar-width: thin;
