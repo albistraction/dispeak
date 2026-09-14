@@ -64,6 +64,9 @@ O selo **Ao vivo** ao lado de um participante abre o popover ancorado
 separada para tela ou sessão sincronizada. A ação navega para a sala, entra
 na voz quando necessário e só então chama `RoomClientHandle.watchLive`.
 Entrar numa sala de voz por si só não seleciona nem abre mídia remota.
+Quando a track de tela já foi negociada na sala atual, o popover obtém uma
+prévia muda por `RoomClientHandle.getLivePreview`; fora da sala, mantém uma
+prévia visual de identidade sem conectar, tocar áudio ou abrir o player.
 Depois de conectado, o botão `live-source-trigger` da barra da conversa abre
 `live-source-picker`, com prévia real das faixas WebRTC disponíveis (tela e
 webcam) e da sessão sincronizada. Cada fonte continua exigindo seu próprio

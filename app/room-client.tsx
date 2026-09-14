@@ -334,7 +334,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     + Number(Boolean(cameraStreamRef.current && selectedBroadcastId !== "local-camera"))
     + remoteBroadcasts.filter((item) => item.id !== selectedBroadcastId).length;
   const availableRemoteLiveCount = Number(Boolean(syncSession)) + remoteBroadcasts.length;
-  const liveSourceTrigger = !broadcastActive && availableRemoteLiveCount > 0 && <button type="button" className="live-source-trigger inline-flex h-7 items-center gap-1.5 rounded-md bg-red-600 px-2 text-[10px] font-bold uppercase tracking-wide text-white shadow-sm hover:bg-red-700" aria-expanded={liveSourcePickerOpen} onClick={() => setLiveSourcePickerOpen((open) => !open)}><i className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />Ao vivo{availableRemoteLiveCount > 1 ? ` · ${availableRemoteLiveCount}` : ""}</button>;
+  const liveSourceTrigger = !broadcastActive && availableRemoteLiveCount > 0 && <button type="button" className="live-source-trigger inline-flex h-7 items-center gap-1.5 rounded-md bg-red-600 px-2 text-[10px] font-bold uppercase tracking-wide text-white shadow-sm hover:bg-red-700" aria-expanded={liveSourcePickerOpen} onClick={() => setLiveSourcePickerOpen((open) => !open)}><i className="h-1.5 w-1.5 rounded-full bg-white/90 ring-1 ring-white/35" />Ao vivo{availableRemoteLiveCount > 1 ? ` · ${availableRemoteLiveCount}` : ""}</button>;
   const visibleMessages = messageScope === "direct" && messageSearch.trim()
     ? messages.filter((item) => `${item.displayName} ${item.body}`.toLocaleLowerCase("pt-BR").includes(messageSearch.trim().toLocaleLowerCase("pt-BR")))
     : messages;
@@ -994,6 +994,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     toggleCamera: () => { if (!isConnectedToVoice) { setNotice("Entre em uma sala de voz antes de ligar a webcam."); return; } if (!cameraStarting) void toggleCamera(); },
     toggleSyncSession: () => { if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de abrir um filme."); return; } if (syncSessionRef.current) stopSyncSession(); else setSyncModal(true); },
     watchLive: requestLiveWatch,
+    getLivePreview,
     getConnectionStats,
     leaveVoice,
     retryVoiceConnection: () => manualRetryRef.current?.(),
@@ -3835,6 +3836,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (!fulfillPendingLiveWatch()) setNotice("Conectando à transmissão…");
   }
 
+  function getLivePreview(userId: string, kind: "screen" | "camera") {
+    if (userId === user.id) return kind === "screen" ? screenStreamRef.current : cameraStreamRef.current;
+    return remoteBroadcastsRef.current.find((item) => item.userId === userId && item.kind === kind)?.stream ?? null;
+  }
+
   function selectSyncView() {
     if (!syncSessionRef.current) return;
     selectedViewRef.current = "sync";
@@ -4391,13 +4397,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           <span className="relative"><small className="block text-[10px] font-bold uppercase tracking-[0.16em] text-white/70">Ao vivo nesta sala</small><b className="text-sm">Escolha o que assistir</b></span>
         </header>
         <div className="thin-scroll grid max-h-[min(420px,calc(100vh-96px))] gap-2 overflow-y-auto p-3">
-          {syncSession && <section className="flex items-center gap-3 rounded-xl border border-stone-200 p-2.5 dark:border-stone-700 dark:bg-white/[0.03]">
-            <SourceTile label={`Sessão — ${syncSession.mediaTitle}`} selected={false} onSelect={() => { selectSyncView(); setLiveSourcePickerOpen(false); }} />
-            <span className="min-w-0 flex-1"><b className="block truncate text-xs">{syncSession.mediaTitle}</b><small className="mt-0.5 block text-[10px] text-stone-500 dark:text-stone-400">Sessão sincronizada</small><Button className="mt-2 w-full" size="sm" variant="primary" onClick={() => { selectSyncView(); setLiveSourcePickerOpen(false); }}><RiPlayFill className="h-3.5 w-3.5" /> Assistir</Button></span>
+          {syncSession && <section className="grid min-w-0 gap-2.5 rounded-xl border border-stone-200 p-2.5 dark:border-stone-700 dark:bg-white/[0.03]">
+            <SourceTile className="w-full" label={`Sessão — ${syncSession.mediaTitle}`} selected={false} onSelect={() => { selectSyncView(); setLiveSourcePickerOpen(false); }} />
+            <div className="flex min-w-0 items-center gap-2.5"><span className="min-w-0 flex-1"><b className="block truncate text-xs">{syncSession.mediaTitle}</b><small className="mt-0.5 block text-[10px] text-stone-500 dark:text-stone-400">Sessão sincronizada</small></span><Button className="shrink-0" size="sm" variant="primary" onClick={() => { selectSyncView(); setLiveSourcePickerOpen(false); }}><RiPlayFill className="h-3.5 w-3.5" /> Assistir</Button></div>
           </section>}
-          {remoteBroadcasts.map((item) => <section className="flex items-center gap-3 rounded-xl border border-stone-200 p-2.5 dark:border-stone-700 dark:bg-white/[0.03]" key={item.id}>
-            <MediaTile stream={item.stream} label={`${item.displayName} — ${item.kind === "screen" ? "tela" : "webcam"}`} kind={item.kind} selected={false} onSelect={() => { selectBroadcast(item); setLiveSourcePickerOpen(false); }} />
-            <span className="min-w-0 flex-1"><b className="block truncate text-xs">{item.displayName}</b><small className="mt-0.5 block text-[10px] text-stone-500 dark:text-stone-400">{item.kind === "screen" ? "Transmissão de tela" : "Webcam ao vivo"}</small><Button className="mt-2 w-full" size="sm" variant="primary" onClick={() => { selectBroadcast(item); setLiveSourcePickerOpen(false); }}><RiPlayFill className="h-3.5 w-3.5" /> Assistir</Button></span>
+          {remoteBroadcasts.map((item) => <section className="grid min-w-0 gap-2.5 rounded-xl border border-stone-200 p-2.5 dark:border-stone-700 dark:bg-white/[0.03]" key={item.id}>
+            <MediaTile className="w-full" stream={item.stream} label={`${item.displayName} — ${item.kind === "screen" ? "tela" : "webcam"}`} kind={item.kind} selected={false} onSelect={() => { selectBroadcast(item); setLiveSourcePickerOpen(false); }} />
+            <div className="flex min-w-0 items-center gap-2.5"><span className="min-w-0 flex-1"><b className="block truncate text-xs">{item.displayName}</b><small className="mt-0.5 block text-[10px] text-stone-500 dark:text-stone-400">{item.kind === "screen" ? "Transmissão de tela" : "Webcam ao vivo"}</small></span><Button className="shrink-0" size="sm" variant="primary" onClick={() => { selectBroadcast(item); setLiveSourcePickerOpen(false); }}><RiPlayFill className="h-3.5 w-3.5" /> Assistir</Button></div>
           </section>)}
         </div>
       </aside>}

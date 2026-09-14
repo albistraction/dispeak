@@ -42,9 +42,32 @@ type LiveActivityPopover = {
   channelName: string;
   screenSharing: boolean;
   syncSession: boolean;
+  previewStream: MediaStream | null;
   left: number;
   top: number;
 };
+
+function LiveActivityPreview({ activity }: { activity: LiveActivityPopover }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !activity.previewStream) return;
+    video.srcObject = activity.previewStream;
+    void video.play().catch(() => undefined);
+    return () => { if (video.srcObject === activity.previewStream) video.srcObject = null; };
+  }, [activity.previewStream]);
+
+  return <div className="relative aspect-video w-full overflow-hidden bg-stone-950">
+    {activity.previewStream
+      ? <video ref={videoRef} className="h-full w-full bg-black object-contain" autoPlay playsInline muted aria-label={`Prévia da transmissão de ${activity.displayName}`} />
+      : <div className="absolute inset-0 grid place-items-center" style={{ backgroundColor: activity.accentColor ?? "#68806e" }}>
+        <div className="absolute inset-0 bg-gradient-to-br from-black/5 via-black/25 to-black/70" />
+        <ProfileAvatar name={activity.displayName} url={activity.avatarUrl} accent={activity.accentColor} className="relative h-16 w-16 text-lg ring-2 ring-white/60" />
+        <span className="absolute left-3 right-3 top-3 truncate text-center text-[10px] font-medium text-white/70">Prévia disponível ao conectar à sala</span>
+      </div>}
+    <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/80 to-transparent" />
+  </div>;
+}
 
 export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: User; onLogout: () => void; adminPanel?: React.ReactNode }) {
   const [profileUser, setProfileUser] = useState(user);
@@ -904,8 +927,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }
 
   function openLiveActivity(member: VoiceMember, target: Channel, anchor: { left: number; right: number; top: number; bottom: number }) {
-    const width = Math.min(340, window.innerWidth - 20);
-    const height = member.screenSharing && member.syncSession ? 390 : 315;
+    const width = Math.min(360, window.innerWidth - 20);
+    const height = member.screenSharing && member.syncSession ? 510 : 410;
     setServerMenuOpen(false);
     setNotificationsOpen(false);
     setOwnProfileOpen(false);
@@ -922,6 +945,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       channelName: target.name,
       screenSharing: Boolean(member.screenSharing),
       syncSession: Boolean(member.syncSession),
+      previewStream: member.screenSharing && activeVoiceChannelId === target.id && !activeVoicePrivate
+        ? roomRef.current?.getLivePreview(member.userId, "screen") ?? null
+        : null,
       left: Math.max(10, Math.min(anchor.left, window.innerWidth - width - 10)),
       top: Math.max(10, anchor.bottom + height > window.innerHeight ? anchor.top - height - 8 : anchor.bottom + 8),
     });
@@ -1436,7 +1462,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                             const box = event.currentTarget.getBoundingClientRect();
                             openLiveActivity(liveMember, item, { left: box.left, right: box.right, top: box.top, bottom: box.bottom });
                           }}
-                        ><i className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-white" />Ao vivo</button>}
+                        ><i className="h-1.5 w-1.5 shrink-0 rounded-full bg-white/90 ring-1 ring-white/35" />Ao vivo</button>}
                         {memberOutputMuted && <span className="text-red-500" title="Áudio totalmente mutado" aria-label="Áudio totalmente mutado"><RiHeadphoneFill className="h-3 w-3" /></span>}
                         {memberMuted && <RiMicOffFill className="h-3 w-3 text-stone-400" />}
                       </div>;
@@ -1729,32 +1755,29 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       </Dialog>
 
       {activityPopover && <aside
-        className="live-activity-popover fixed z-[600] w-[min(340px,calc(100vw-20px))] overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900"
+        className="live-activity-popover thin-scroll fixed z-[600] max-h-[calc(100vh-20px)] w-[min(360px,calc(100vw-20px))] overflow-x-hidden overflow-y-auto rounded-2xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900"
         role="dialog"
         aria-label={`Atividade ao vivo de ${activityPopover.displayName}`}
         style={{ left: activityPopover.left, top: activityPopover.top }}
       >
-        <button className="absolute right-2 top-2 z-10 rounded-full bg-black/30 p-1.5 text-white hover:bg-black/50" onClick={() => setActivityPopover(null)} aria-label="Fechar atividade ao vivo"><RiCloseFill className="h-3.5 w-3.5" /></button>
-        <div className="relative h-28 overflow-hidden" style={{ backgroundColor: activityPopover.accentColor ?? "#68806e" }}>
-          <div className="absolute inset-0 bg-gradient-to-br from-black/5 via-black/25 to-black/70" />
-          <div className="absolute -bottom-7 -right-4 h-24 w-24 rounded-full border border-white/10 bg-white/10" />
+        <div className="relative overflow-hidden">
+          <LiveActivityPreview activity={activityPopover} />
+          <button className="absolute right-2 top-2 z-10 rounded-full bg-black/45 p-1.5 text-white hover:bg-black/65" onClick={() => setActivityPopover(null)} aria-label="Fechar atividade ao vivo"><RiCloseFill className="h-3.5 w-3.5" /></button>
           <div className="absolute inset-x-4 bottom-3 flex items-end gap-3 text-white">
             <ProfileAvatar name={activityPopover.displayName} url={activityPopover.avatarUrl} accent={activityPopover.accentColor} className="h-12 w-12 text-sm ring-2 ring-white/70" />
             <span className="min-w-0 flex-1"><small className="block text-[10px] font-bold uppercase tracking-[0.16em] text-white/70">Ao vivo agora</small><b className="block truncate text-base">{activityPopover.displayName}</b><small className="block truncate text-xs text-white/75">{activityPopover.channelName}</small></span>
-            <span className="mb-0.5 flex items-center gap-1 rounded-md bg-red-600 px-2 py-1 text-[10px] font-bold uppercase tracking-wide"><i className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />Live</span>
+            <span className="mb-0.5 flex shrink-0 items-center gap-1 rounded-md bg-red-600 px-2 py-1 text-[10px] font-bold uppercase tracking-wide"><i className="h-1.5 w-1.5 rounded-full bg-white/90 ring-1 ring-white/35" />Ao vivo</span>
           </div>
         </div>
         <div className="grid gap-2.5 p-3.5">
           <p className="text-xs text-stone-500 dark:text-stone-400">Escolha o que quer abrir. Entrar na voz sozinho não inicia nenhum player.</p>
-          {activityPopover.screenSharing && <section className="flex items-center gap-3 rounded-xl border border-stone-200 p-3 dark:border-stone-700 dark:bg-white/[0.03]">
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-300"><RiCastFill className="h-4 w-4" /></span>
-            <span className="min-w-0 flex-1"><b className="block text-sm">Transmissão de tela</b><small className="block truncate text-xs text-stone-500 dark:text-stone-400">Imagem e áudio compartilhados</small></span>
-            <Button size="sm" variant="primary" onClick={() => void watchLive(activityPopover, "screen")}><RiPlayFill className="h-3.5 w-3.5" /> Assistir</Button>
+          {activityPopover.screenSharing && <section className="grid min-w-0 gap-2.5 rounded-xl border border-stone-200 p-3 dark:border-stone-700 dark:bg-white/[0.03]">
+            <div className="flex min-w-0 items-center gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-300"><RiCastFill className="h-4 w-4" /></span><span className="min-w-0 flex-1"><b className="block text-sm">Transmissão de tela</b><small className="block truncate text-xs text-stone-500 dark:text-stone-400">Imagem e áudio compartilhados</small></span></div>
+            <Button className="w-full" size="sm" variant="primary" onClick={() => void watchLive(activityPopover, "screen")}><RiPlayFill className="h-3.5 w-3.5" /> Assistir</Button>
           </section>}
-          {activityPopover.syncSession && <section className="flex items-center gap-3 rounded-xl border border-stone-200 p-3 dark:border-stone-700 dark:bg-white/[0.03]">
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-brand-50 text-brand-700 dark:bg-brand-950/50 dark:text-brand-300"><RiMovieFill className="h-4 w-4" /></span>
-            <span className="min-w-0 flex-1"><b className="block text-sm">Sessão sincronizada</b><small className="block truncate text-xs text-stone-500 dark:text-stone-400">Filme ou vídeo com o grupo</small></span>
-            <Button size="sm" variant="primary" onClick={() => void watchLive(activityPopover, "sync")}><RiPlayFill className="h-3.5 w-3.5" /> Assistir</Button>
+          {activityPopover.syncSession && <section className="grid min-w-0 gap-2.5 rounded-xl border border-stone-200 p-3 dark:border-stone-700 dark:bg-white/[0.03]">
+            <div className="flex min-w-0 items-center gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-brand-50 text-brand-700 dark:bg-brand-950/50 dark:text-brand-300"><RiMovieFill className="h-4 w-4" /></span><span className="min-w-0 flex-1"><b className="block text-sm">Sessão sincronizada</b><small className="block truncate text-xs text-stone-500 dark:text-stone-400">Filme ou vídeo com o grupo</small></span></div>
+            <Button className="w-full" size="sm" variant="primary" onClick={() => void watchLive(activityPopover, "sync")}><RiPlayFill className="h-3.5 w-3.5" /> Assistir</Button>
           </section>}
         </div>
       </aside>}

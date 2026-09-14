@@ -674,15 +674,19 @@ test("só abre transmissão remota depois do clique explícito em Assistir", asy
   const roomTypes = await readFile(new URL("app/room-client/types.ts", root), "utf8");
 
   assert.match(roomTypes, /watchLive\(userId: string, kind: "screen" \| "camera" \| "sync"\): void/);
+  assert.match(roomTypes, /getLivePreview\(userId: string, kind: "screen" \| "camera"\): MediaStream \| null/);
   assert.match(room, /const pendingLiveWatchRef/);
   assert.match(room, /watchLive: requestLiveWatch/);
+  assert.match(room, /getLivePreview/);
   assert.match(room, /if \(selectedViewRef\.current === incoming\.id \|\| replacesSelected\) selectBroadcast/);
   assert.doesNotMatch(room, /if \(\(!selectedViewRef\.current && !syncSessionRef\.current\) \|\| selectedViewRef\.current === incoming\.id/);
   assert.match(room, /function selectFallbackSource\(\) \{[\s\S]*setSelectedBroadcastId\(""\)/);
   assert.match(room, /className="live-source-picker/);
-  assert.match(room, /<MediaTile stream=\{item\.stream\}[\s\S]*Webcam ao vivo/);
+  assert.match(room, /<MediaTile className="w-full" stream=\{item\.stream\}[\s\S]*Webcam ao vivo/);
   assert.match(room, /Escolha o que assistir/);
   assert.match(workspace, /className="live-activity-popover/);
+  assert.match(workspace, /<LiveActivityPreview activity=\{activityPopover\}/);
+  assert.match(workspace, />Ao vivo<\/span>/);
   assert.match(workspace, /Entrar na voz sozinho não inicia nenhum player/);
   assert.match(workspace, /onClick=\{\(\) => void watchLive\(activityPopover, "screen"\)\}/);
   assert.match(workspace, /onClick=\{\(\) => void watchLive\(activityPopover, "sync"\)\}/);
