@@ -1400,7 +1400,6 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     <main className="community-shell flex min-h-0 flex-col bg-stone-50 text-stone-900 dark:bg-stone-950 dark:text-stone-100" data-theme={theme} onPointerDownCapture={() => primeUiSounds()}>
       <header className="flex h-16 shrink-0 items-center gap-3 border-b border-stone-200 bg-stone-50 px-3 dark:border-stone-800 dark:bg-stone-950">
         <span className="flex min-w-0 items-center gap-2 font-semibold"><img src="/concord-mark.png" alt="Concord" className="h-10 w-10 object-contain" /></span>
-        <IconButton className="hidden md:inline-flex" onClick={toggleSidebarCollapsed} aria-pressed={sidebarCollapsed} aria-label={sidebarCollapsed ? "Expandir barra lateral" : "Recolher barra lateral"} title={sidebarCollapsed ? "Expandir barra lateral" : "Recolher barra lateral"}>{sidebarCollapsed ? <RiSidebarUnfoldFill className="h-4 w-4" /> : <RiSidebarFoldFill className="h-4 w-4" />}</IconButton>
         <button type="button" className="inline-flex h-9 items-center gap-2 rounded-lg px-2.5 text-sm font-medium text-stone-600 hover:bg-stone-100 md:hidden dark:text-stone-300 dark:hover:bg-white/10" aria-expanded={channelDrawerOpen} aria-controls="channel-list-drawer" aria-label={channelDrawerOpen ? "Fechar lista de salas" : "Abrir lista de salas"} onClick={() => { setMembersOpen(false); setChannelDrawerOpen((current) => !current); }} title={channelDrawerOpen ? "Fechar lista de salas" : "Abrir lista de salas"}>{channelDrawerOpen ? <RiCloseFill className="h-4 w-4" /> : <RiMenuFill className="h-4 w-4" />}<span>{channelDrawerOpen ? "Fechar" : workspaceMode === "friends" ? "Conversas" : "Salas"}</span></button>
         <nav className="relative flex h-full items-stretch" aria-label="Áreas do Concord">
           <button type="button" className={`relative inline-flex items-center gap-2 border-b-2 px-3 text-sm font-medium transition-colors ${workspaceMode === "servers" ? "border-brand-500 text-stone-950 dark:text-stone-50" : "border-transparent text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"}`} aria-expanded={serverMenuOpen} aria-controls="server-inbox-panel" onClick={() => { setNotificationsOpen(false); if (workspaceMode === "friends" && server) { setWorkspaceMode("servers"); setDirectId(""); setServerMenuOpen(false); return; } setServerMenuOpen((current) => !current); }} title={workspaceMode === "friends" && server ? `Voltar para ${server.name}` : "Ver servidores"}>Servidores{serverPendingCount > 0 && <Badge tone="danger">{serverPendingCount > 99 ? "99+" : serverPendingCount}</Badge>}<RiArrowDownSFill className="h-3.5 w-3.5" /></button>
@@ -1583,6 +1582,18 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           </footer>
           {!sidebarCollapsed && <div className="absolute inset-y-0 right-0 hidden w-1.5 cursor-col-resize hover:bg-brand-200 md:block dark:hover:bg-brand-800" role="slider" aria-orientation="vertical" aria-label="Redimensionar lista de canais" aria-valuenow={channelListWidth} aria-valuemin={CHANNEL_LIST_MIN_WIDTH} aria-valuemax={CHANNEL_LIST_MAX_WIDTH} tabIndex={0} onPointerDown={startChannelListResize} onKeyDown={(event) => { if (event.key === "ArrowLeft") { const next = Math.max(CHANNEL_LIST_MIN_WIDTH, channelListWidthRef.current - 16); channelListWidthRef.current = next; setChannelListWidth(next); localStorage.setItem(CHANNEL_LIST_WIDTH_KEY, String(next)); } else if (event.key === "ArrowRight") { const next = Math.min(CHANNEL_LIST_MAX_WIDTH, channelListWidthRef.current + 16); channelListWidthRef.current = next; setChannelListWidth(next); localStorage.setItem(CHANNEL_LIST_WIDTH_KEY, String(next)); } }} />}
         </aside>
+        <button
+          type="button"
+          className="sidebar-edge-toggle absolute top-1/2 z-50 hidden h-11 w-6 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-stone-200 bg-stone-50 text-stone-500 shadow-sm transition-[left,background-color,color,box-shadow] hover:bg-white hover:text-brand-700 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 md:grid dark:border-stone-700 dark:bg-stone-900 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-brand-300"
+          style={{ left: sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : channelListWidth }}
+          onClick={toggleSidebarCollapsed}
+          aria-controls="channel-list-drawer"
+          aria-pressed={sidebarCollapsed}
+          aria-label={sidebarCollapsed ? "Expandir barra lateral" : "Recolher barra lateral"}
+          title={sidebarCollapsed ? "Expandir barra lateral" : "Recolher barra lateral"}
+        >
+          {sidebarCollapsed ? <RiSidebarUnfoldFill className="h-3.5 w-3.5" /> : <RiSidebarFoldFill className="h-3.5 w-3.5" />}
+        </button>
         <section className="community-content relative flex min-w-0 flex-1 flex-col overflow-hidden">
           {directChannel && <div style={{ display: workspaceMode === "friends" ? undefined : "none" }} className="flex h-full min-h-0 flex-col overflow-hidden">
             {privateCall?.conversationId === directChannel.id && <section className="grid shrink-0 gap-3 border-b border-stone-200 bg-stone-900 p-4 text-white dark:border-stone-800" aria-live="polite">
