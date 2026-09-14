@@ -21,7 +21,7 @@ import { AsyncSerialQueue } from "./room-client/async-message-queue";
 import { SignalIntentQueue, type SignalIntentKey } from "./room-client/signal-intent-queue";
 import { MIC_CLICK_CUT_DB, MIC_CLICK_CUT_HZ, MIC_CLICK_CUT_Q, MIC_CLICK_CUT2_DB, MIC_CLICK_CUT2_HZ, MIC_CLICK_CUT2_Q, MIC_DEESS_DB, MIC_DEESS_HZ, MIC_DEESS_Q, MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_LEVELER_MAX_BOOST_DB, MIC_LEVELER_MAX_CUT_DB, MIC_LEVELER_POLL_MS, MIC_LEVELER_SMOOTHING, MIC_LEVELER_TARGET_DB, MIC_LEVELER_TIME_CONSTANT_S, MIC_LIMITER_DRIVE, MIC_MAX_BITRATE_BPS, MIC_PRESENCE_DB, MIC_PRESENCE_HZ, MIC_PRESENCE_Q, MIC_PROXIMITY_CUT_DB, MIC_PROXIMITY_CUT_HZ, MIC_PROXIMITY_CUT_Q, STRONG_GATE_FLOOR, STRONG_GATE_HOLD_MS, STRONG_GATE_THRESHOLD_DB, enableOpusFecAndDtx, usesNativeNoiseSuppression, usesRnnoise, type VoiceSettings } from "./voice-settings";
 import type { VoiceMember } from "./workspace-client";
-import type { ChatMediaTab, ChatMessage, ConcordDisplayMediaOptions, FilmesJrPlayback, FilmesJrQueue, FilmesJrTitle, GifResult, MentionCandidate, MessageReaction, PeerInfo, RemoteBroadcast, RoomClientHandle, RoomClientProps, ScreenSenders, SignalMessage, SyncKind, SyncMedia, SyncSession, SyncSourceTab, TurnConfiguration, UserSticker, VoiceConnectionStats, VoiceSuppressorHandle, VoteChoice, VoteState, WireMessage, YouTubeApi, YouTubePlayerInstance, YouTubePlayerState, YouTubeVideo } from "./room-client/types";
+import type { ChatMediaTab, ChatMessage, ConcordDisplayMediaOptions, FilmesJrPlayback, FilmesJrQueue, FilmesJrTitle, GifResult, MentionCandidate, MessageReaction, PeerInfo, RemoteBroadcast, RoomClientHandle, RoomClientProps, ScreenSenders, SignalMessage, SyncKind, SyncMedia, SyncPreview, SyncSession, SyncSourceTab, TurnConfiguration, UserSticker, VoiceConnectionStats, VoiceSuppressorHandle, VoteChoice, VoteState, WireMessage, YouTubeApi, YouTubePlayerInstance, YouTubePlayerState, YouTubeVideo } from "./room-client/types";
 import { ICE_RELAY_FALLBACK_ATTEMPTS, baseRtcConfig, publicStunServers, safeTurnServers } from "./room-client/rtc-config";
 import { MEDIA_CDN_URL, displayedMediaUrl } from "./room-client/media-cdn";
 import { CatalogArtwork, catalogEpisodeCode, catalogEpisodeName, catalogTitleName, catalogTitleTags, catalogTitleYear } from "./room-client/catalog";
@@ -995,6 +995,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     toggleSyncSession: () => { if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de abrir um filme."); return; } if (syncSessionRef.current) stopSyncSession(); else setSyncModal(true); },
     watchLive: requestLiveWatch,
     getLivePreview,
+    getSyncPreview,
     getConnectionStats,
     leaveVoice,
     retryVoiceConnection: () => manualRetryRef.current?.(),
@@ -3839,6 +3840,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   function getLivePreview(userId: string, kind: "screen" | "camera") {
     if (userId === user.id) return kind === "screen" ? screenStreamRef.current : cameraStreamRef.current;
     return remoteBroadcastsRef.current.find((item) => item.userId === userId && item.kind === kind)?.stream ?? null;
+  }
+
+  function getSyncPreview(): SyncPreview | null {
+    const session = syncSessionRef.current;
+    return session ? { kind: session.kind, mediaUrl: session.mediaUrl, mediaTitle: session.mediaTitle } : null;
   }
 
   function selectSyncView() {
