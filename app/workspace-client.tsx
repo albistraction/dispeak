@@ -8,7 +8,7 @@ import { ensureConcordDesktopBridge } from "./concord-desktop";
 import { useEscapeClose } from "./overlay-utils";
 import RoomClient, { type RoomClientHandle, type VoiceConnectionStats } from "./room-client";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
-import { Badge, Button, Dialog, FormError, IconButton, InlineLabel, Select, TextArea, TextInput, Toast } from "./ui";
+import { Badge, Button, Dialog, FormError, IconButton, ImageCropDialog, InlineLabel, Select, TextArea, TextInput, Toast, type CropKind } from "./ui";
 import { DEFAULT_VOICE_SETTINGS, normalizeVoiceSettings, type VoiceSettings } from "./voice-settings";
 import type { Channel, DeleteTarget, DirectConversation, FriendOverview, FriendSummary, InvitePreviewServer, MentionNotification, MicrophoneOption, PendingInvite, PresenceStatus, PrivateCall, Server, ServerMember, User, UserSearchResult, VoiceMember } from "./workspace-client/types";
 import { PRESENCE_DOT_CLASS, ProfileAvatar, PresenceRing } from "./workspace-client/profile-avatar";
@@ -32,6 +32,7 @@ const mediaDockActionClass = (active: boolean) => `${MEDIA_DOCK_ACTION_BASE} ${a
   : "!bg-stone-100 !text-stone-600 hover:!bg-stone-200 dark:!bg-white/5 dark:!text-stone-300 dark:hover:!bg-white/10"}`;
 
 type LiveWatchKind = "screen" | "camera" | "sync";
+type ProfileAssetTarget = "avatar" | "banner" | "server-icon" | "server-banner";
 type LiveActivityPopover = {
   userId: string;
   displayName: string;
@@ -138,7 +139,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [profileDraft, setProfileDraft] = useState({ displayName: user.displayName, bio: user.bio ?? "", avatarUrl: user.avatarUrl ?? "", bannerUrl: user.bannerUrl ?? "", accentColor: user.accentColor ?? "#68806e" });
   const [serverDraft, setServerDraft] = useState<{ name: string; description: string; iconUrl: string; bannerUrl: string; accentColor: string } | null>(null);
   const [serverSettingsOpen, setServerSettingsOpen] = useState(false);
-  const [profileUploading, setProfileUploading] = useState<"avatar" | "banner" | "server-icon" | "server-banner" | null>(null);
+  const [profileUploading, setProfileUploading] = useState<ProfileAssetTarget | null>(null);
+  const [imageCrop, setImageCrop] = useState<{ file: File; target: ProfileAssetTarget } | null>(null);
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [channelListWidth, setChannelListWidth] = useState(CHANNEL_LIST_DEFAULT_WIDTH);
@@ -324,8 +326,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }, [serverMenuOpen, notificationsOpen, ownProfileOpen, profileView, activityPopover, friendMenuFor, memberVolumeMenu, quickAudioMenu, connectionStatsOpen, channelDrawerOpen]);
   /* Esc fecha modais não-destrutivos; confirmação de exclusão e ligação recebida ficam de fora de propósito. */
   useEscapeClose(dialog !== null, () => { setDialog(null); setError(""); });
-  useEscapeClose(settingsOpen, closeSettingsModal);
-  useEscapeClose(serverSettingsOpen, closeServerSettingsModal);
+  useEscapeClose(settingsOpen && !imageCrop, closeSettingsModal);
+  useEscapeClose(serverSettingsOpen && !imageCrop, closeServerSettingsModal);
+  useEscapeClose(Boolean(imageCrop), () => setImageCrop(null));
   useEscapeClose(peopleOpen, closePeopleModal);
   useEscapeClose(membersOpen, closeMembersModal);
   useEscapeClose(pendingInvite !== null, cancelPendingInvite);
@@ -765,7 +768,20 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     }
   }
 
-  async function uploadProfileAsset(file: File, target: "avatar" | "banner" | "server-icon" | "server-banner") {
+  function prepareProfileAsset(file: File, target: ProfileAssetTarget) {
+    setError("");
+    setImageCrop({ file, target });
+  }
+
+  async function confirmProfileAsset(file: File) {
+    const target = imageCrop?.target;
+    if (!target) return;
+    if (target === "avatar" || target === "banner") settingsDirtyRef.current = true;
+    setImageCrop(null);
+    await uploadProfileAsset(file, target);
+  }
+
+  async function uploadProfileAsset(file: File, target: ProfileAssetTarget) {
     setProfileUploading(target); setError("");
     try {
       const form = new FormData(); form.append("file", file);
@@ -1375,6 +1391,11 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }
 
   const isDark = theme === "dark";
+  const imageCropKind: CropKind | null = imageCrop
+    ? imageCrop.target === "avatar" || imageCrop.target === "server-icon"
+      ? "avatar"
+      : imageCrop.target === "banner" ? "profile-banner" : "server-banner"
+    : null;
   return (
     <main className="community-shell flex min-h-0 flex-col bg-stone-50 text-stone-900 dark:bg-stone-950 dark:text-stone-100" data-theme={theme} onPointerDownCapture={() => primeUiSounds()}>
       <header className="flex h-16 shrink-0 items-center gap-3 border-b border-stone-200 bg-stone-50 px-3 dark:border-stone-800 dark:bg-stone-950">
@@ -1512,9 +1533,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               <button type="button" className={`own-profile-trigger flex min-w-0 items-center gap-2 rounded-lg p-1 text-left hover:bg-stone-100 dark:hover:bg-white/5 ${sidebarCollapsed ? "" : "flex-1"}`} onClick={() => { if (ownProfileOpen) setPresenceMenuOpen(false); setOwnProfileOpen(!ownProfileOpen); }} aria-expanded={ownProfileOpen} title={activeVoiceChannelId ? "Conectado à chamada" : "fora da chamada"}><PresenceRing status={profileUser.presenceStatus}><ProfileAvatar name={profileUser.displayName} url={profileUser.avatarUrl} accent={profileUser.accentColor} /></PresenceRing>{!sidebarCollapsed && <span className="min-w-0 flex-1"><b className="block truncate text-xs">{profileUser.displayName}</b><small className="block truncate text-[11px] text-stone-500 dark:text-stone-400">{activeVoiceChannelId ? `Em voz · ${Math.floor(voiceElapsedSeconds / 60)}:${String(voiceElapsedSeconds % 60).padStart(2, "0")}` : `@${profileUser.username}`}</small></span>}</button>
               {!sidebarCollapsed && <div className="flex items-center gap-0.5">
                 <span className="relative flex items-center"><IconButton size="sm" active={micControlMuted} disabled={outputControlMuted} aria-pressed={micControlMuted} aria-label={micControlMuted ? "Ativar microfone" : "Mutar microfone"} title={outputControlMuted ? "Ative o áudio antes de ativar o microfone" : (activeVoiceChannelId ? (micControlMuted ? "Ativar microfone" : "Mutar microfone") : (micControlMuted ? "Entrar com microfone mudo" : "Entrar com microfone ligado"))} onClick={toggleMicrophoneControl}>{micControlMuted ? <RiMicOffFill className="h-4 w-4" /> : <RiMicFill className="h-4 w-4" />}</IconButton></span>
-                <IconButton size="sm" aria-expanded={quickAudioMenu === "mic"} aria-label="Mais opções de microfone" title="Mais opções de microfone" onClick={() => setQuickAudioMenu((current) => current === "mic" ? "" : "mic")}><RiArrowDownSFill className="h-3 w-3" /></IconButton>
+                <IconButton size="sm" className="voice-dock-shortcut-caret" aria-expanded={quickAudioMenu === "mic"} aria-label="Mais opções de microfone" title="Mais opções de microfone" onClick={() => setQuickAudioMenu((current) => current === "mic" ? "" : "mic")}><RiArrowDownSFill className="h-3 w-3" /></IconButton>
                 <IconButton size="sm" active={outputControlMuted} aria-pressed={outputControlMuted} aria-label={outputControlMuted ? "Ativar som" : "Mutar som"} title={activeVoiceChannelId ? (outputControlMuted ? "Ativar som" : "Mutar som e microfone") : (outputControlMuted ? "Entrar com som mudo" : "Entrar com som e microfone mudos")} onClick={toggleOutputControl}>{outputControlMuted ? <RiVolumeMuteFill className="h-4 w-4" /> : <RiHeadphoneFill className="h-4 w-4" />}</IconButton>
-                <IconButton size="sm" aria-expanded={quickAudioMenu === "output"} aria-label="Mais opções de áudio" title="Mais opções de áudio" onClick={() => setQuickAudioMenu((current) => current === "output" ? "" : "output")}><RiArrowDownSFill className="h-3 w-3" /></IconButton>
+                <IconButton size="sm" className="voice-dock-shortcut-caret" aria-expanded={quickAudioMenu === "output"} aria-label="Mais opções de áudio" title="Mais opções de áudio" onClick={() => setQuickAudioMenu((current) => current === "output" ? "" : "output")}><RiArrowDownSFill className="h-3 w-3" /></IconButton>
                 <IconButton size="sm" aria-label="Configurações de voz" title="Configurações de voz" onClick={() => void openSettings()}><RiSettings3Fill className="h-4 w-4" /></IconButton>
               </div>}
               {sidebarCollapsed && <IconButton size="sm" aria-label="Configurações de voz" title="Configurações de voz" onClick={() => void openSettings()}><RiSettings3Fill className="h-4 w-4" /></IconButton>}
@@ -1540,7 +1561,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               </div>}
               <p className="border-t border-stone-200 px-3.5 py-2 text-[10px] text-stone-400 dark:border-stone-800">Atualiza automaticamente a cada 2 segundos.</p>
             </div>}
-            {quickAudioMenu === "mic" && <div className="absolute bottom-full left-2 z-[600] mb-2 w-72 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Opções de microfone">
+            {quickAudioMenu === "mic" && <div className="voice-quick-menu absolute bottom-full left-2 z-[600] mb-2 w-72 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Opções de microfone">
               <header className="flex items-center justify-between border-b border-stone-200 px-3.5 py-2.5 text-sm font-semibold dark:border-stone-800"><span className="flex items-center gap-2"><RiMicFill className="h-4 w-4" /><b>Microfone</b></span><button type="button" onClick={() => setQuickAudioMenu("")} aria-label="Fechar opções de microfone" className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"><RiCloseFill className="h-4 w-4" /></button></header>
               <div className="grid gap-2.5 p-3.5">
                 <label className="grid gap-1 text-xs"><span className="flex items-center justify-between text-stone-500"><small>Dispositivo de entrada</small></span><Select value={selectedMicrophone} onChange={(event) => { if (activeVoiceChannelId) void changeMicrophone(event.target.value); else setSelectedMicrophone(event.target.value); }} aria-label="Dispositivo de entrada">{microphones.length ? microphones.map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>) : <option value="">Padrão do sistema</option>}</Select></label>
@@ -1552,7 +1573,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                 <button type="button" className="flex items-center gap-2 border-t border-stone-200 pt-2.5 text-left text-xs font-medium text-stone-600 dark:border-stone-800 dark:text-stone-300" onClick={() => { setQuickAudioMenu(""); void openSettings(); }}><RiSettings3Fill className="h-3.5 w-3.5" /><span>Configurações de voz</span></button>
               </div>
             </div>}
-            {quickAudioMenu === "output" && <div className="absolute bottom-full left-2 z-[600] mb-2 w-72 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Opções de áudio">
+            {quickAudioMenu === "output" && <div className="voice-quick-menu absolute bottom-full left-2 z-[600] mb-2 w-72 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Opções de áudio">
               <header className="flex items-center justify-between border-b border-stone-200 px-3.5 py-2.5 text-sm font-semibold dark:border-stone-800"><span className="flex items-center gap-2"><RiHeadphoneFill className="h-4 w-4" /><b>Áudio da chamada</b></span><button type="button" onClick={() => setQuickAudioMenu("")} aria-label="Fechar opções de áudio" className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"><RiCloseFill className="h-4 w-4" /></button></header>
               <div className="grid gap-3 p-3.5">
                 <div className="grid gap-1"><span className="flex items-center justify-between text-xs text-stone-500"><small>Volume das vozes</small><b>{Math.round(masterVolume * 100)}%</b></span><input className="range-slider w-full text-brand-500" type="range" min={0} max={100} value={Math.round(masterVolume * 100)} onChange={(event) => changeMasterVolume(Number(event.target.value) / 100)} aria-label="Volume geral da chamada" /><p className="text-[10px] text-stone-400">Não altera filmes nem transmissões.</p></div>
@@ -1655,9 +1676,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               <div className="overflow-hidden rounded-xl border border-stone-200 dark:border-stone-800">
                 <div className="h-16 bg-cover bg-center" style={{ backgroundColor: profileDraft.accentColor, backgroundImage: profileDraft.bannerUrl ? `linear-gradient(90deg,rgba(24,25,22,.25),rgba(24,25,22,.1)),url(${profileMediaUrl(profileDraft.bannerUrl)})` : undefined }} />
                 <div className="flex items-center gap-3 p-3">
-                  <label className="relative cursor-pointer" title={profileUploading === "avatar" ? "Enviando foto de perfil…" : "Alterar foto de perfil"}><ProfileAvatar name={profileDraft.displayName || "Você"} url={profileDraft.avatarUrl} accent={profileDraft.accentColor} className="h-12 w-12" /><span className="absolute inset-0 grid place-items-center rounded-full bg-black/0 text-white opacity-0 transition-opacity hover:bg-black/40 hover:opacity-100" aria-hidden="true"><RiCameraFill className="h-4 w-4" /></span><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={Boolean(profileUploading)} onChange={(event) => { settingsDirtyRef.current = true; const file = event.target.files?.[0]; if (file) void uploadProfileAsset(file, "avatar"); event.currentTarget.value = ""; }} /></label>
+                  <label className="relative cursor-pointer" title={profileUploading === "avatar" ? "Enviando foto de perfil…" : "Alterar foto de perfil"}><ProfileAvatar name={profileDraft.displayName || "Você"} url={profileDraft.avatarUrl} accent={profileDraft.accentColor} className="h-12 w-12" /><span className="absolute inset-0 grid place-items-center rounded-full bg-black/0 text-white opacity-0 transition-opacity hover:bg-black/40 hover:opacity-100" aria-hidden="true"><RiCameraFill className="h-4 w-4" /></span><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={Boolean(profileUploading)} onChange={(event) => { const file = event.target.files?.[0]; if (file) prepareProfileAsset(file, "avatar"); event.currentTarget.value = ""; }} /></label>
                   <span className="min-w-0 flex-1 text-xs"><b className="block truncate text-sm">{profileDraft.displayName || "Seu nome"}</b><small className="block truncate text-stone-500 dark:text-stone-400">@{profileUser.username} · {profileDraft.bio || "Escreva uma apresentação curta."}</small></span>
-                  <label className="cursor-pointer text-stone-400 hover:text-stone-700 dark:hover:text-stone-200" title={profileUploading === "banner" ? "Enviando banner…" : "Alterar banner"}><RiCameraFill className="h-4 w-4" /><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={Boolean(profileUploading)} onChange={(event) => { settingsDirtyRef.current = true; const file = event.target.files?.[0]; if (file) void uploadProfileAsset(file, "banner"); event.currentTarget.value = ""; }} /></label>
+                  <label className="cursor-pointer text-stone-400 hover:text-stone-700 dark:hover:text-stone-200" title={profileUploading === "banner" ? "Enviando banner…" : "Alterar banner"}><RiCameraFill className="h-4 w-4" /><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={Boolean(profileUploading)} onChange={(event) => { const file = event.target.files?.[0]; if (file) prepareProfileAsset(file, "banner"); event.currentTarget.value = ""; }} /></label>
                 </div>
               </div>
               <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Nome de exibição<TextInput value={profileDraft.displayName} minLength={2} maxLength={80} onChange={(event) => { settingsDirtyRef.current = true; setProfileDraft((current) => ({ ...current, displayName: event.target.value })); }} required /></label>
@@ -1686,9 +1707,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               <div className="overflow-hidden rounded-xl border border-stone-200 dark:border-stone-800">
                 <div className="h-16 bg-cover bg-center" style={{ backgroundColor: serverDraft.accentColor, backgroundImage: serverDraft.bannerUrl ? `linear-gradient(90deg,rgba(24,25,22,.28),rgba(24,25,22,.12)),url(${profileMediaUrl(serverDraft.bannerUrl)})` : undefined }} />
                 <div className="flex items-center gap-3 p-3">
-                  <label className="relative cursor-pointer" title={profileUploading === "server-icon" ? "Enviando ícone…" : "Alterar ícone do servidor"}><ProfileAvatar name={serverDraft.name || "Servidor"} url={serverDraft.iconUrl} accent={serverDraft.accentColor} className="h-12 w-12" /><span className="absolute inset-0 grid place-items-center rounded-full bg-black/0 text-white opacity-0 transition-opacity hover:bg-black/40 hover:opacity-100" aria-hidden="true"><RiCameraFill className="h-4 w-4" /></span><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={Boolean(profileUploading)} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadProfileAsset(file, "server-icon"); event.currentTarget.value = ""; }} /></label>
+                  <label className="relative cursor-pointer" title={profileUploading === "server-icon" ? "Enviando ícone…" : "Alterar ícone do servidor"}><ProfileAvatar name={serverDraft.name || "Servidor"} url={serverDraft.iconUrl} accent={serverDraft.accentColor} className="h-12 w-12" /><span className="absolute inset-0 grid place-items-center rounded-full bg-black/0 text-white opacity-0 transition-opacity hover:bg-black/40 hover:opacity-100" aria-hidden="true"><RiCameraFill className="h-4 w-4" /></span><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={Boolean(profileUploading)} onChange={(event) => { const file = event.target.files?.[0]; if (file) prepareProfileAsset(file, "server-icon"); event.currentTarget.value = ""; }} /></label>
                   <span className="min-w-0 flex-1 text-xs"><b className="block truncate text-sm">{serverDraft.name || "Servidor"}</b><small className="block truncate text-stone-500 dark:text-stone-400">{serverDraft.description || "Servidor privado do Concord"}</small></span>
-                  <label className="cursor-pointer text-stone-400 hover:text-stone-700 dark:hover:text-stone-200" title={profileUploading === "server-banner" ? "Enviando banner…" : "Alterar banner"}><RiCameraFill className="h-4 w-4" /><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={Boolean(profileUploading)} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadProfileAsset(file, "server-banner"); event.currentTarget.value = ""; }} /></label>
+                  <label className="cursor-pointer text-stone-400 hover:text-stone-700 dark:hover:text-stone-200" title={profileUploading === "server-banner" ? "Enviando banner…" : "Alterar banner"}><RiCameraFill className="h-4 w-4" /><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={Boolean(profileUploading)} onChange={(event) => { const file = event.target.files?.[0]; if (file) prepareProfileAsset(file, "server-banner"); event.currentTarget.value = ""; }} /></label>
                 </div>
               </div>
               <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Nome<TextInput value={serverDraft.name} minLength={2} maxLength={60} onChange={(event) => setServerDraft((current) => current ? { ...current, name: event.target.value } : current)} required /></label>
@@ -1700,6 +1721,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           </form>
         </div>}
       </Dialog>
+      {imageCrop && imageCropKind && <ImageCropDialog file={imageCrop.file} kind={imageCropKind} onCancel={() => setImageCrop(null)} onConfirm={confirmProfileAsset} />}
       <Dialog open={peopleOpen} onClose={closePeopleModal} title="Adicionar amigo">
         <div className="grid gap-5 p-5">
           <section className="grid gap-2.5"><h2 className="text-sm font-semibold">Encontrar uma pessoa</h2><p className="text-xs text-stone-500 dark:text-stone-400">Use o @nome permanente escolhido por ela no cadastro.</p>
@@ -1733,8 +1755,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       </Dialog>
       {profileView && <aside className="profile-card-popover fixed z-[600] w-[min(330px,calc(100vw-20px))] overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label={`Perfil de ${profileView.displayName}`} style={profileAnchor ? { left: profileAnchor.left, top: profileAnchor.top } : undefined}>
         <button className="absolute right-2 top-2 z-10 rounded-full bg-black/30 p-1.5 text-white hover:bg-black/50" onClick={() => { setProfileView(null); setProfileAnchor(null); }} aria-label="Fechar perfil"><RiCloseFill className="h-3.5 w-3.5" /></button>
-        <article style={{ background: profileView.accentColor ?? "#68806e" }}>
-          <div className="h-16 bg-cover bg-center" style={{ backgroundImage: profileView.bannerUrl ? `linear-gradient(90deg,rgba(22,23,20,.22),rgba(22,23,20,.08)),url(${profileMediaUrl(profileView.bannerUrl)})` : undefined }} />
+        <article>
+          <div className="h-16 bg-cover bg-center" style={{ backgroundColor: profileView.accentColor ?? "#68806e", backgroundImage: profileView.bannerUrl ? `linear-gradient(90deg,rgba(22,23,20,.22),rgba(22,23,20,.08)),url(${profileMediaUrl(profileView.bannerUrl)})` : undefined }} />
           <div className="-mt-8 pl-4"><PresenceRing status={profileView.presenceStatus}><ProfileAvatar name={profileView.displayName} url={profileView.avatarUrl} accent={profileView.accentColor} className="h-16 w-16 text-base ring-4 ring-white dark:ring-stone-900" /></PresenceRing></div>
           <div className="grid gap-1 bg-white p-4 dark:bg-stone-900">
             <h2 className="text-base font-semibold">{profileView.displayName}</h2>
@@ -1781,7 +1803,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           </section>}
         </div>
       </aside>}
-      {memberVolumeMenu && <div className="fixed z-[600] w-44 overflow-hidden rounded-xl border border-stone-200 bg-white p-3 shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="menu" style={{ left: memberVolumeMenu.left, top: memberVolumeMenu.top }}>
+      {memberVolumeMenu && <div className="member-context-menu fixed z-[600] w-44 overflow-hidden rounded-xl border border-stone-200 bg-white p-3 shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="menu" style={{ left: memberVolumeMenu.left, top: memberVolumeMenu.top }}>
         <div className="mb-2 truncate text-xs font-semibold">{memberVolumeMenu.displayName}</div>
         <div className="flex items-center gap-2">
           {(memberVolumes[memberVolumeMenu.userId] ?? 1) === 0 ? <RiVolumeMuteFill className="h-4 w-4 shrink-0 text-stone-400" /> : <RiVolumeUpFill className="h-4 w-4 shrink-0 text-stone-400" />}
