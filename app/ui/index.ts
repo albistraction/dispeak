@@ -5,3 +5,4 @@ export { Dialog } from "./dialog";
 export { ImageCropDialog, type CropKind } from "./image-crop-dialog";
 export { Field, TextInput, TextArea, Select, FormError, InlineLabel } from "./field";
 export { Toast } from "./toast";
+export { TooltipProvider } from "./tooltip-provider";

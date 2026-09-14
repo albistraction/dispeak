@@ -1,5 +1,15 @@
 @import "tailwindcss";
 
+@keyframes concord-tooltip-enter {
+  from { opacity: 0; scale: .96; }
+  to { opacity: 1; scale: 1; }
+}
+
+.concord-tooltip {
+  animation: concord-tooltip-enter 120ms ease-out both;
+  transform-origin: center;
+}
+
 /* Concord — sistema visual Tailwind. Tema claro/escuro é alternado pelo app
    escrevendo data-theme="light"|"dark" na raiz (.community-shell / .account-page),
    nunca por prefers-color-scheme sozinho — ver toggleTheme() em workspace-client.tsx

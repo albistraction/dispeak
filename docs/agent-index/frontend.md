@@ -206,7 +206,8 @@ Desde 2026-09-10 o frontend usa Tailwind CSS no JSX (ver
 `.claude/docs/design-system.md` para tokens, tema claro/escuro e catálogo
 completo). Primitivos compartilhados vivem em `app/ui/` (`button.tsx`,
 `avatar.tsx`, `badge.tsx`, `dialog.tsx`, `field.tsx`,
-`image-crop-dialog.tsx`, `toast.tsx`, barrel em `index.ts`) e devem ser
+`image-crop-dialog.tsx`, `tooltip-provider.tsx`, `toast.tsx`, barrel em
+`index.ts`) e devem ser
 reutilizados em vez de recriados. `app/page.tsx`
 delega o painel de administração para `app/features/account/admin-panel.tsx`
 — primeiro uso do padrão `app/features/<área>/` sugerido para extrações
@@ -215,6 +216,13 @@ por ora, como arquivos únicos por decisão de risco: sua lógica de
 WebRTC/áudio/presença é sensível demais para fatiar sem uma bateria de testes
 comportamentais que ainda não existe — só a camada de apresentação/JSX foi
 migrada para Tailwind).
+
+`TooltipProvider`, montado uma única vez em `app/layout.tsx`, converte os
+`title` residuais em hints visuais do Concord e também atende elementos com
+`data-tooltip`. O popup usa posicionamento `fixed`, portanto não é recortado
+por sidebars, players ou modais com `overflow`; `Button` e `IconButton`
+encaminham seu `title` diretamente para `data-tooltip` para evitar o tooltip
+nativo desde o primeiro paint interativo.
 
 ## Estado persistido no cliente
 

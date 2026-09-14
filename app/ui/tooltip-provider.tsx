@@ -1,0 +1,139 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+type TooltipState = {
+  text: string;
+  x: number;
+  y: number;
+  side: "top" | "bottom";
+};
+
+const TOOLTIP_SELECTOR = "[data-tooltip], [title]";
+const TOOLTIP_DELAY_MS = 180;
+
+function tooltipText(element: HTMLElement) {
+  return element.dataset.tooltip?.trim() || element.getAttribute("title")?.trim() || "";
+}
+
+function absorbNativeTitle(element: HTMLElement) {
+  const title = element.getAttribute("title")?.trim();
+  if (!title) return;
+  element.dataset.tooltip = title;
+  element.removeAttribute("title");
+}
+
+function tooltipPosition(element: HTMLElement, text: string): Omit<TooltipState, "text"> {
+  const rect = element.getBoundingClientRect();
+  const estimatedWidth = Math.min(288, Math.max(72, text.length * 7 + 24));
+  const safeHalfWidth = Math.min(estimatedWidth / 2, Math.max(36, window.innerWidth / 2 - 8));
+  const x = Math.min(window.innerWidth - safeHalfWidth, Math.max(safeHalfWidth, rect.left + rect.width / 2));
+  const side = rect.top >= 72 ? "top" : "bottom";
+  return { x, y: side === "top" ? rect.top - 10 : rect.bottom + 10, side };
+}
+
+export function TooltipProvider() {
+  const [tooltip, setTooltip] = useState<TooltipState | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    function clearTimer() {
+      if (timerRef.current === null) return;
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+
+    function hide() {
+      clearTimer();
+      triggerRef.current = null;
+      setTooltip(null);
+    }
+
+    function findTrigger(target: EventTarget | null) {
+      return target instanceof Element ? target.closest<HTMLElement>(TOOLTIP_SELECTOR) : null;
+    }
+
+    function show(element: HTMLElement, immediate = false) {
+      absorbNativeTitle(element);
+      const text = tooltipText(element);
+      if (!text || element.getAttribute("aria-disabled") === "true") return;
+      clearTimer();
+      triggerRef.current = element;
+      const reveal = () => {
+        if (triggerRef.current !== element || !element.isConnected) return;
+        setTooltip({ text, ...tooltipPosition(element, text) });
+      };
+      if (immediate) reveal();
+      else timerRef.current = window.setTimeout(reveal, TOOLTIP_DELAY_MS);
+    }
+
+    function handlePointerOver(event: PointerEvent) {
+      if (event.pointerType === "touch") return;
+      const element = findTrigger(event.target);
+      if (!element || element === triggerRef.current) return;
+      show(element);
+    }
+
+    function handlePointerOut(event: PointerEvent) {
+      const element = findTrigger(event.target);
+      if (!element || element !== triggerRef.current) return;
+      if (event.relatedTarget instanceof Node && element.contains(event.relatedTarget)) return;
+      hide();
+    }
+
+    function handleFocusIn(event: FocusEvent) {
+      const element = findTrigger(event.target);
+      if (element) show(element, true);
+    }
+
+    function handleFocusOut(event: FocusEvent) {
+      const element = findTrigger(event.target);
+      if (element && element === triggerRef.current) hide();
+    }
+
+    function absorbTitles(root: ParentNode) {
+      if (root instanceof HTMLElement && root.hasAttribute("title")) absorbNativeTitle(root);
+      root.querySelectorAll<HTMLElement>("[title]").forEach(absorbNativeTitle);
+    }
+
+    absorbTitles(document.body);
+    const observer = new MutationObserver((mutations) => {
+      for (const mutation of mutations) {
+        if (mutation.type === "attributes" && mutation.target instanceof HTMLElement) absorbNativeTitle(mutation.target);
+        mutation.addedNodes.forEach((node) => { if (node instanceof HTMLElement) absorbTitles(node); });
+      }
+    });
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["title"] });
+
+    document.addEventListener("pointerover", handlePointerOver, true);
+    document.addEventListener("pointerout", handlePointerOut, true);
+    document.addEventListener("focusin", handleFocusIn, true);
+    document.addEventListener("focusout", handleFocusOut, true);
+    document.addEventListener("pointerdown", hide, true);
+    window.addEventListener("resize", hide);
+    document.addEventListener("scroll", hide, true);
+    return () => {
+      clearTimer();
+      observer.disconnect();
+      document.removeEventListener("pointerover", handlePointerOver, true);
+      document.removeEventListener("pointerout", handlePointerOut, true);
+      document.removeEventListener("focusin", handleFocusIn, true);
+      document.removeEventListener("focusout", handleFocusOut, true);
+      document.removeEventListener("pointerdown", hide, true);
+      window.removeEventListener("resize", hide);
+      document.removeEventListener("scroll", hide, true);
+    };
+  }, []);
+
+  if (!tooltip) return null;
+  const above = tooltip.side === "top";
+  return <div
+    className="concord-tooltip pointer-events-none fixed z-[2147483000] max-w-[min(18rem,calc(100vw-1rem))] rounded-lg border border-stone-700/80 bg-stone-950 px-3 py-2 text-center text-xs font-semibold leading-snug text-stone-50 shadow-xl shadow-black/20 dark:border-stone-300/70 dark:bg-stone-100 dark:text-stone-950"
+    role="tooltip"
+    style={{ left: tooltip.x, top: tooltip.y, transform: above ? "translate(-50%, -100%)" : "translate(-50%, 0)" }}
+  >
+    {tooltip.text}
+    <i className={`absolute left-1/2 h-2 w-2 -translate-x-1/2 rotate-45 border-stone-700/80 bg-stone-950 dark:border-stone-300/70 dark:bg-stone-100 ${above ? "-bottom-1 border-b border-r" : "-top-1 border-l border-t"}`} aria-hidden="true" />
+  </div>;
+}
