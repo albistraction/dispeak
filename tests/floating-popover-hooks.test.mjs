@@ -33,13 +33,17 @@ test("substitui title nativo por hints globais do Concord", async () => {
     readFile(new URL("app/ui/dialog.tsx", root), "utf8"),
   ]);
 
+  assert.match(provider, /const TOOLTIP_SELECTOR = "\[data-tooltip\]"/);
   assert.match(provider, /const TOOLTIP_DELAY_MS = 180/);
   assert.match(provider, /className="concord-tooltip /);
   assert.match(provider, /position|style=\{\{ left: tooltip\.x, top: tooltip\.y/);
   assert.match(provider, /new MutationObserver/);
-  assert.equal(buttons.match(/data-tooltip=\{title\}/g)?.length, 2);
+  assert.equal(buttons.match(/data-tooltip=\{title\}/g)?.length, 1);
+  assert.match(buttons, /data-tooltip=\{buttonProps\.disabled \? title : undefined\}/);
   assert.match(layout, /<TooltipProvider \/>/);
-  assert.equal(workspace.match(/onClick=\{\(\) => (?:selectText\(item\)|void enterVoice\(item\))\} data-tooltip=\{item\.name\}/g)?.length, 2);
+  assert.match(workspace, /data-tooltip=\{item\.name\}>#<\/span>/);
+  assert.match(workspace, /data-tooltip=\{item\.name\}><RiVolumeUpFill/);
+  assert.doesNotMatch(workspace, /data-tooltip="Amigos"/);
   for (const source of [workspace, room, dialog]) {
     assert.doesNotMatch(source, /<[a-z][\w-]*\b[^>]*\btitle=/s);
   }

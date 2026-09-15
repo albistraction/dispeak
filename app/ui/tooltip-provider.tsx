@@ -9,17 +9,17 @@ type TooltipState = {
   side: "top" | "bottom";
 };
 
-const TOOLTIP_SELECTOR = "[data-tooltip], [title]";
+const TOOLTIP_SELECTOR = "[data-tooltip]";
 const TOOLTIP_DELAY_MS = 180;
 
 function tooltipText(element: HTMLElement) {
-  return element.dataset.tooltip?.trim() || element.getAttribute("title")?.trim() || "";
+  return element.dataset.tooltip?.trim() || "";
 }
 
-function absorbNativeTitle(element: HTMLElement) {
+function suppressNativeTitle(element: HTMLElement) {
   const title = element.getAttribute("title")?.trim();
   if (!title) return;
-  element.dataset.tooltip = title;
+  if (!element.getAttribute("aria-label") && !element.textContent?.trim()) element.setAttribute("aria-label", title);
   element.removeAttribute("title");
 }
 
@@ -55,7 +55,6 @@ export function TooltipProvider() {
     }
 
     function show(element: HTMLElement, immediate = false) {
-      absorbNativeTitle(element);
       const text = tooltipText(element);
       if (!text || element.getAttribute("aria-disabled") === "true") return;
       clearTimer();
@@ -92,16 +91,16 @@ export function TooltipProvider() {
       if (element && element === triggerRef.current) hide();
     }
 
-    function absorbTitles(root: ParentNode) {
-      if (root instanceof HTMLElement && root.hasAttribute("title")) absorbNativeTitle(root);
-      root.querySelectorAll<HTMLElement>("[title]").forEach(absorbNativeTitle);
+    function suppressTitles(root: ParentNode) {
+      if (root instanceof HTMLElement && root.hasAttribute("title")) suppressNativeTitle(root);
+      root.querySelectorAll<HTMLElement>("[title]").forEach(suppressNativeTitle);
     }
 
-    absorbTitles(document.body);
+    suppressTitles(document.body);
     const observer = new MutationObserver((mutations) => {
       for (const mutation of mutations) {
-        if (mutation.type === "attributes" && mutation.target instanceof HTMLElement) absorbNativeTitle(mutation.target);
-        mutation.addedNodes.forEach((node) => { if (node instanceof HTMLElement) absorbTitles(node); });
+        if (mutation.type === "attributes" && mutation.target instanceof HTMLElement) suppressNativeTitle(mutation.target);
+        mutation.addedNodes.forEach((node) => { if (node instanceof HTMLElement) suppressTitles(node); });
       }
     });
     observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["title"] });

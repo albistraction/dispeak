@@ -228,12 +228,14 @@ WebRTC/áudio/presença é sensível demais para fatiar sem uma bateria de teste
 comportamentais que ainda não existe — só a camada de apresentação/JSX foi
 migrada para Tailwind).
 
-`TooltipProvider`, montado uma única vez em `app/layout.tsx`, converte os
-`title` residuais em hints visuais do Concord e também atende elementos com
-`data-tooltip`. O popup usa posicionamento `fixed`, portanto não é recortado
-por sidebars, players ou modais com `overflow`; `Button` e `IconButton`
-encaminham seu `title` diretamente para `data-tooltip` para evitar o tooltip
-nativo desde o primeiro paint interativo.
+`TooltipProvider`, montado uma única vez em `app/layout.tsx`, remove `title`
+nativo residual e só mostra hints visuais em elementos explicitamente
+marcados com `data-tooltip`. O popup usa posicionamento `fixed`, portanto não
+é recortado por sidebars, players ou modais com `overflow`. `IconButton`
+encaminha seu `title` para `data-tooltip`; `Button` só faz isso quando está
+desabilitado e o texto explica o impedimento. Controles com texto visível não
+devem receber hint redundante. Nas listas de canais, apenas os símbolos `#` e
+de som exibem o nome da sala.
 
 ## Estado persistido no cliente
 
