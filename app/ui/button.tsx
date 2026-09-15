@@ -19,7 +19,7 @@ const variants: Record<ButtonVariant, string> = {
 
 export function Button({ variant = "secondary", size = "md", className = "", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant; size?: ButtonSize }) {
   const { title, ...buttonProps } = props;
-  return <button type="button" className={`${base} ${sizes[size]} ${variants[variant]} ${className}`} data-tooltip={title} {...buttonProps} />;
+  return <button type="button" className={`${base} ${sizes[size]} ${variants[variant]} ${className}`} data-tooltip={buttonProps.disabled ? title : undefined} {...buttonProps} />;
 }
 
 export function IconButton({ active = false, className = "", size = "md", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { active?: boolean; size?: ButtonSize }) {
