@@ -56,7 +56,7 @@ privada). Handler: `VoiceSignalingRegistry.RunAsync`
      — o próprio cliente saiu de propósito): remoção imediata,
      `[EVENT:peer_left]` para a sala na hora.
    - **Qualquer outro motivo** (queda de rede, exceção, aba fechada sem clean
-     close): a vaga "adorme" por `LingerGraceSeconds` (15s) em vez de ser
+   close): a vaga "adorme" por `LingerGraceSeconds` (75s) em vez de ser
      removida — ver próxima seção.
 6. `CloseRoomAsync` (chamado ao deletar servidor/canal em `Program.cs`)
    remove tickets pendentes **e vagas adormecidas** da sala e fecha à força
@@ -77,7 +77,7 @@ Fluxo:
 
 1. Socket cai sem `NormalClosure` → `BeginLingerOrRemoveAsync` muda a sessão
    global de `active` para `lingering` por compare-and-set e agenda a remoção
-   definitiva em `LingerGraceSeconds` (15s). O registro guarda dono e geração;
+   definitiva em `LingerGraceSeconds` (75s). O registro guarda dono e geração;
    a sessão não aparece como ativa no roster durante esse intervalo.
 2. Cliente (`room-client.tsx`) **não** chama `closeVoiceMesh()` ao perder o
    socket — mostra "Reconectando", mantém peers/mídia local, e tenta
@@ -85,7 +85,7 @@ Fluxo:
 3. `CreateTicketAsync` tenta `TryClaimLingeringSessionAsync`: uma única
    requisição concorrente muda `lingering` para `claimed` e incrementa a
    geração. O TTL do claim é o menor entre o prazo restante da vaga e o do
-   ticket, portanto pedir um ticket nunca amplia os 15s originais.
+   ticket, portanto pedir um ticket nunca amplia os 75s originais.
 4. Ao consumir o ticket, `RunAsync` ativa a vaga com
    `TryTransferSessionAsync`. Na mesma réplica, reaproveita o `Client` e faz
    `Rebind`; em outra, assume a mesma `sessionId`, abre um `Client` local e
@@ -263,13 +263,15 @@ socket não tem nenhum efeito colateral visível a outros usuários (não existe
 par remoto observando esta conexão), então não há nada a preservar — o
 cliente reabre com um ticket novo e, numa reconexão real (não na primeira
 conexão da montagem), chama `resyncAll()` para resincronizar cada fatia por
-REST uma vez, em vez de o servidor tentar reenviar eventos perdidos. O
-keep-alive nativo do protocolo WebSocket (`UseWebSockets(KeepAliveInterval=
-20s)`, já configurado globalmente em `Program.cs`) basta para detectar queda
-— nenhuma mensagem de aplicação (`heartbeat`) é enviada por este canal, ao
-contrário do WS de sinalização de voz.
+REST uma vez, em vez de o servidor tentar reenviar eventos perdidos. Além do
+keep-alive nativo, o cliente envia `[EVENT:heartbeat]` a cada 15s e o backend
+responde `[EVENT:heartbeat_ack]`; 45s sem nenhuma resposta/evento força o
+fechamento do socket meio-aberto. Busca do ticket e abertura do WS têm timeout
+próprio (8s/10s), e `online`, `visibilitychange` e `pageshow` antecipam a
+próxima tentativa.
 
-**Eventos** (`{type, payload?}`, servidor→cliente, canal unidirecional): a
+**Eventos** (`{type, payload?}`): o único evento cliente→servidor é
+`heartbeat`, respondido por `heartbeat_ack`. Entre os eventos de negócio, a
 maioria carrega só o `type` — `call_changed`, `social_changed`,
 `members_changed` (payload opcional `{serverId}`), `mention_changed` — e o
 cliente decide qual REST já existente refazer
@@ -335,7 +337,7 @@ Cliente (`app/room-client.tsx`), efeito de `activeVoiceChannelId`:
 - **Uma queda de sinalização não derruba peers/mídia local na hora.** No
   primeiro `onclose` de um episódio: marca `signalingPhaseRef = "recovering"`,
   grava o instante da queda e arma `armMeshTeardownTimer`
-  (`SIGNALING_RECONNECT_GRACE_MS`, 12s) — só se esse timer disparar (a
+  (`SIGNALING_RECONNECT_GRACE_MS`, 60s) — só se esse timer disparar (a
   sinalização não voltou a tempo) é que `closeVoiceMesh`/`stopCurrentScreen`/
   `stopCamera` rodam de verdade (`shouldTeardownAfterSignalingLoss`, em
   `app/room-client/connection-recovery.ts`).
@@ -406,6 +408,7 @@ da chamada.
 
 - Backend: fechamento normal (código 1000) remove a vaga na hora; qualquer
   outro motivo chama `BeginLingerOrRemoveAsync` por `LingerGraceSeconds`
+  (75s)
   antes de remover de verdade (ver
   "Retomada de sessão" acima). `CloseRoomAsync` força o fechamento de
   todos os sockets de uma sala (e cancela vagas adormecidas dela) ao deletar
@@ -487,8 +490,12 @@ estiver definida no ambiente de teste — sem Redis disponível, o teste é
 pulado explicitamente (não finge sucesso). `ListPresence` e
 `ChatTypingRegistry` continuam sem teste dedicado.
 `tests/connection-recovery.test.mjs` cobre a matemática pura do lado cliente
-(politeness, decisão de colisão de oferta, backoff, janela de estabilidade
-ICE, agregação de status, teardown por perda de sinalização) e
+(politeness, decisão de colisão de oferta, backoff, filtragem de candidato por
+ICE ufrag, janela de estabilidade ICE, agregação de status e teardown por
+perda de sinalização) e
 `tests/async-message-queue.test.mjs` cobre a fila serializada (ordem,
 isolamento de erro, rejeição assíncrona real capturada, limite, `clear()`/
-`dispose()`). Ver [testing.md](testing.md).
+`dispose()`). `tests/realtime-resilience.test.mjs` trava os
+timeouts/heartbeat do hub, a preservação do peer durante queda do backend, o
+descarte de sessão obsoleta e o backoff single-flight do polling de chat. Ver
+[testing.md](testing.md).

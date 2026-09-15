@@ -101,6 +101,30 @@ export function shouldTeardownAfterSignalingLoss(disconnectedAtMs: number, nowMs
 }
 
 /**
+ * Candidatos trickle ICE podem chegar depois que um ICE restart já instalou
+ * outra remoteDescription. Aplicar um candidato da geração anterior provoca
+ * `Unknown ufrag` e, pior, pode alimentar o watchdog que recria o peer em
+ * loop. Quando ambos os lados expõem o usernameFragment, só aceitamos o
+ * candidato se ele pertencer a uma das credenciais ICE do SDP remoto atual.
+ * Navegadores antigos que omitem o campo continuam compatíveis.
+ */
+export function iceCandidateMatchesRemoteDescription(candidate: RTCIceCandidateInit, description: RTCSessionDescriptionInit | null): boolean {
+  // Alguns navegadores não preenchem `usernameFragment`, embora mantenham o
+  // atributo `ufrag` no texto do candidato. Aproveita esse fallback para não
+  // deixar passar justamente o candidato obsoleto visto nos logs do Firefox.
+  const candidateUfrag = candidate.usernameFragment?.trim()
+    || candidate.candidate.match(/(?:^|\s)ufrag\s+([^\s]+)/i)?.[1]?.trim();
+  const sdp = description?.sdp;
+  if (!candidateUfrag || !sdp) return true;
+  const remoteUfrags = new Set(
+    [...sdp.matchAll(/^a=ice-ufrag:([^\r\n]+)$/gm)]
+      .map((match) => match[1]?.trim())
+      .filter((value): value is string => Boolean(value)),
+  );
+  return remoteUfrags.size === 0 || remoteUfrags.has(candidateUfrag);
+}
+
+/**
  * Estado visível ao usuário. Corrige o problema de tratar "um peer conectado"
  * como "a chamada inteira está bem": com `degraded` a UI pode continuar
  * mostrando "conectado" no geral mas sinalizar problema pontual por

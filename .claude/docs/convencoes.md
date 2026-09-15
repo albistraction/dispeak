@@ -42,7 +42,9 @@ decorativa, sem comentário óbvio. Siga isso.
 - **Nunca** chame `fetch` direto. Sempre `api<T>(path, init)` de `app/api-client.ts`
   (já faz `credentials: "include"`, `Content-Type`, extração de `body.message` e
   204 → `undefined`).
-- Mensagens/histórico de chat e digitação continuam **polling** HTTP. Desde a
+- Mensagens/histórico de chat e digitação continuam **polling** HTTP, sempre
+  single-flight por `setTimeout` recursivo e com backoff em falha (nunca
+  `setInterval`, que acumula requisições quando o backend cai). Desde a
   migração de 2026-09-14, chamada privada, amizades/DMs, membros de servidor,
   menções e presença de voz global (fora da sala ativa do usuário) usam o hub
   de tempo real de sessão (`backend/WorkspaceRealtime.cs` + `/ws/workspace`,

@@ -17,10 +17,10 @@ namespace Circulo.Api;
 // colateral visível a outros usuários (não existe par remoto assistindo esta
 // conexão), então não há nada a preservar além dos próprios dados — o
 // cliente só reabre com um ticket novo e resincroniza cada fatia por REST
-// (ver resyncAll em workspace-client.tsx). O keep-alive nativo do WebSocket
-// (ping/pong do protocolo, `UseWebSockets(KeepAliveInterval=20s)` em
-// Program.cs) já garante detecção de queda sem mensagens de aplicação
-// repetidas — nenhum heartbeat de aplicação é implementado aqui de propósito.
+// (ver resyncAll em workspace-client.tsx). Além do keep-alive nativo do
+// protocolo, o navegador envia um heartbeat de aplicação e recebe
+// `heartbeat_ack`: assim o próprio cliente detecta sockets meio-abertos que
+// alguns proxies deixam presos sem `close` e força uma reconexão controlada.
 //
 // Nunca guarda nem transporta mídia — só notificações efêmeras "algo mudou,
 // refaça o GET" (ou, no caso da presença de voz global, o próprio dado, já
@@ -88,10 +88,14 @@ public sealed class WorkspaceRealtimeRegistry
                     if (result.MessageType != WebSocketMessageType.Text) break;
                     await payloadStream.WriteAsync(buffer.AsMemory(0, result.Count), cancellationToken);
                 } while (!result.EndOfMessage);
-                // Canal deliberadamente unidirecional servidor→cliente — nenhuma
-                // mensagem de aplicação é esperada do cliente, então qualquer
-                // texto recebido é só descartado (só existimos para drenar o
-                // socket e detectar o fechamento).
+                if (result.MessageType != WebSocketMessageType.Text || payloadStream.Length > 1024) continue;
+                try
+                {
+                    using var document = JsonDocument.Parse(payloadStream.ToArray());
+                    if (document.RootElement.TryGetProperty("type", out var type) && type.GetString() == "heartbeat")
+                        await TrySendAsync(connection, BuildMessage("heartbeat_ack", null));
+                }
+                catch (JsonException) { /* mensagens desconhecidas/malformadas são ignoradas */ }
             }
         }
         catch (OperationCanceledException) { }

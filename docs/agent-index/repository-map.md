@@ -65,6 +65,7 @@ finneCall/
 │   ├── rendered-html.test.mjs         # maior suíte: render real do worker + regex sobre código-fonte
 │   ├── playback-sync.test.mjs         # comportamento real
 │   ├── player-fullscreen.test.mjs     # alvo e fallbacks de tela cheia dos players
+│   ├── realtime-resilience.test.mjs   # WebSocket persistente, ICE obsoleto e backoff do chat
 │   ├── screen-capture.test.mjs        # comportamento real
 │   ├── screen-quality.test.mjs        # comportamento real
 │   ├── voice-settings.test.mjs        # comportamento real

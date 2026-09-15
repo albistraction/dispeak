@@ -4,6 +4,7 @@ import {
   aggregateCallStatus,
   computeBackoffDelayMs,
   decideOfferCollision,
+  iceCandidateMatchesRemoteDescription,
   iceRouteIsStable,
   isPolitePeer,
   perPeerStatus,
@@ -50,9 +51,20 @@ test("shouldForceRelay só depois de ultrapassar o limite de tentativas", () => 
 });
 
 test("shouldTeardownAfterSignalingLoss respeita a janela de tolerância", () => {
-  assert.equal(shouldTeardownAfterSignalingLoss(0, 5_000, 12_000), false);
-  assert.equal(shouldTeardownAfterSignalingLoss(0, 12_000, 12_000), true);
-  assert.equal(shouldTeardownAfterSignalingLoss(0, 30_000, 12_000), true);
+  assert.equal(shouldTeardownAfterSignalingLoss(0, 30_000, 60_000), false);
+  assert.equal(shouldTeardownAfterSignalingLoss(0, 60_000, 60_000), true);
+  assert.equal(shouldTeardownAfterSignalingLoss(0, 90_000, 60_000), true);
+});
+
+test("descarta candidato ICE de uma negociação antiga pelo ufrag", () => {
+  const currentDescription = {
+    type: "offer",
+    sdp: "v=0\r\na=group:BUNDLE 0\r\na=ice-ufrag:geracao-atual\r\n",
+  };
+  assert.equal(iceCandidateMatchesRemoteDescription({ candidate: "candidate:1 1 udp 1 127.0.0.1 9 typ host", usernameFragment: "geracao-atual" }, currentDescription), true);
+  assert.equal(iceCandidateMatchesRemoteDescription({ candidate: "candidate:2 1 udp 1 127.0.0.1 9 typ host", usernameFragment: "geracao-antiga" }, currentDescription), false);
+  assert.equal(iceCandidateMatchesRemoteDescription({ candidate: "candidate:3 1 udp 1 127.0.0.1 9 typ host ufrag geracao-antiga" }, currentDescription), false, "também lê o ufrag do texto do candidato no Firefox");
+  assert.equal(iceCandidateMatchesRemoteDescription({ candidate: "candidate:4 1 udp 1 127.0.0.1 9 typ host" }, currentDescription), true, "mantém compatibilidade com navegadores que não informam ufrag");
 });
 
 test("aggregateCallStatus nunca reporta 'connected' se algum par está com problema", () => {

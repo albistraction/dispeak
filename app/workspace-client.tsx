@@ -21,6 +21,10 @@ export type { InvitePreviewChannel, InvitePreviewServer, User, VoiceMember } fro
 const REALTIME_PRESENCE_GRACE_MS = 12_000;
 const USER_PRESENCE_HEARTBEAT_MS = 20_000;
 const USER_PRESENCE_IDLE_MS = 5 * 60_000;
+const WORKSPACE_TICKET_TIMEOUT_MS = 8_000;
+const WORKSPACE_SOCKET_OPEN_TIMEOUT_MS = 10_000;
+const WORKSPACE_HEARTBEAT_MS = 15_000;
+const WORKSPACE_STALE_AFTER_MS = 45_000;
 const EMPTY_FRIENDS: FriendOverview = { friends: [], incoming: [], outgoing: [] };
 const PRESENCE_LABELS: Record<PresenceStatus, string> = { online: "Disponível", away: "Ausente", busy: "Ocupado", do_not_disturb: "Não incomodar", invisible: "Offline" };
 const CHANNEL_LIST_MIN_WIDTH = 248;
@@ -464,24 +468,66 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     let active = true;
     let socket: WebSocket | null = null;
     let reconnectTimer: number | null = null;
+    let socketOpenTimer: number | null = null;
+    let heartbeatTimer: number | null = null;
+    let livenessTimer: number | null = null;
+    let ticketController: AbortController | null = null;
+    let connecting = false;
     let reconnectAttempt = 0;
     let everConnected = false;
+    let lastServerActivityAt = 0;
+    const clearConnectionTimers = () => {
+      if (socketOpenTimer !== null) window.clearTimeout(socketOpenTimer);
+      if (heartbeatTimer !== null) window.clearInterval(heartbeatTimer);
+      if (livenessTimer !== null) window.clearInterval(livenessTimer);
+      socketOpenTimer = null;
+      heartbeatTimer = null;
+      livenessTimer = null;
+    };
     const scheduleReconnect = () => {
-      if (!active) return;
+      if (!active || reconnectTimer !== null) return;
       const delay = computeBackoffDelayMs(reconnectAttempt, { baseMs: 1000, capMs: 8000 });
       reconnectAttempt += 1;
       reconnectTimer = window.setTimeout(() => { reconnectTimer = null; void connect(); }, delay);
     };
+    const nudgeReconnect = () => {
+      if (!active) return;
+      if (connecting || socket?.readyState === WebSocket.OPEN || socket?.readyState === WebSocket.CONNECTING) return;
+      socket = null;
+      if (reconnectTimer !== null) { window.clearTimeout(reconnectTimer); reconnectTimer = null; }
+      void connect();
+    };
+    const handleOnline = () => nudgeReconnect();
+    const handleVisible = () => { if (document.visibilityState === "visible") nudgeReconnect(); };
     const connect = async () => {
-      if (!active || socket) return;
+      if (!active || socket || connecting) return;
+      connecting = true;
+      const controller = new AbortController();
+      ticketController = controller;
+      const ticketTimeout = window.setTimeout(() => controller.abort(), WORKSPACE_TICKET_TIMEOUT_MS);
       try {
-        const result = await api<{ ticket: string }>("/api/workspace/signal-ticket", { method: "POST", cache: "no-store" });
+        const result = await api<{ ticket: string }>("/api/workspace/signal-ticket", { method: "POST", cache: "no-store", signal: controller.signal });
         if (!active) return;
         const webSocketBase = API_URL.replace(/^http:/, "ws:").replace(/^https:/, "wss:");
         const nextSocket = new WebSocket(`${webSocketBase}/ws/workspace?ticket=${encodeURIComponent(result.ticket)}`);
         socket = nextSocket;
+        socketOpenTimer = window.setTimeout(() => {
+          socketOpenTimer = null;
+          if (socket === nextSocket && nextSocket.readyState !== WebSocket.OPEN) nextSocket.close();
+        }, WORKSPACE_SOCKET_OPEN_TIMEOUT_MS);
         nextSocket.onopen = () => {
+          if (socketOpenTimer !== null) { window.clearTimeout(socketOpenTimer); socketOpenTimer = null; }
           reconnectAttempt = 0;
+          lastServerActivityAt = Date.now();
+          const sendHeartbeat = () => {
+            if (nextSocket.readyState === WebSocket.OPEN) nextSocket.send(JSON.stringify({ type: "heartbeat" }));
+          };
+          sendHeartbeat();
+          heartbeatTimer = window.setInterval(sendHeartbeat, WORKSPACE_HEARTBEAT_MS);
+          livenessTimer = window.setInterval(() => {
+            if (nextSocket.readyState === WebSocket.OPEN && Date.now() - lastServerActivityAt >= WORKSPACE_STALE_AFTER_MS)
+              nextSocket.close(4000, "heartbeat timeout");
+          }, WORKSPACE_HEARTBEAT_MS);
           // A primeira conexão da montagem não precisa de resync: load() e os
           // efeitos de fetch inicial de cada fatia já cobrem isso. Só uma
           // reconexão de verdade pode ter perdido eventos enquanto caiu.
@@ -491,14 +537,38 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
         nextSocket.onmessage = (event) => {
           let parsed: { type?: string; payload?: unknown };
           try { parsed = JSON.parse(String(event.data)); } catch { return; }
+          lastServerActivityAt = Date.now();
+          if (parsed.type === "heartbeat_ack") return;
           if (typeof parsed.type === "string") workspaceEventHandlersRef.current.handle(parsed.type, parsed.payload);
         };
-        nextSocket.onclose = () => { if (socket === nextSocket) socket = null; if (active) scheduleReconnect(); };
+        nextSocket.onclose = () => {
+          if (socket !== nextSocket) return;
+          socket = null;
+          clearConnectionTimers();
+          if (active) scheduleReconnect();
+        };
         nextSocket.onerror = () => nextSocket.close();
       } catch { if (active) scheduleReconnect(); }
+      finally {
+        window.clearTimeout(ticketTimeout);
+        if (ticketController === controller) ticketController = null;
+        connecting = false;
+      }
     };
+    window.addEventListener("online", handleOnline);
+    document.addEventListener("visibilitychange", handleVisible);
+    window.addEventListener("pageshow", handleVisible);
     void connect();
-    return () => { active = false; if (reconnectTimer !== null) window.clearTimeout(reconnectTimer); socket?.close(); };
+    return () => {
+      active = false;
+      window.removeEventListener("online", handleOnline);
+      document.removeEventListener("visibilitychange", handleVisible);
+      window.removeEventListener("pageshow", handleVisible);
+      ticketController?.abort();
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      clearConnectionTimers();
+      socket?.close(1000, "workspace desmontado");
+    };
   }, []);
   useEffect(() => {
     if (!privateCall || privateCall.status !== "ringing") return;
