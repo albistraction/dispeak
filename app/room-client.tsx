@@ -39,6 +39,19 @@ const GIF_DISCOVERY_TERMS = ["GIFs em alta", "hello", "lol", "love", "happy birt
 const GIF_FAVORITES_KEY = "concord-gif-favorites";
 const CompleteEmojiPicker = lazy(() => import("./complete-emoji-picker"));
 
+type WebkitFullscreenDocument = Document & {
+  webkitExitFullscreen?: () => Promise<void> | void;
+  webkitFullscreenElement?: Element | null;
+};
+
+type WebkitFullscreenElement = HTMLElement & {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+};
+
+type WebkitFullscreenVideo = HTMLVideoElement & {
+  webkitEnterFullscreen?: () => void;
+};
+
 // Uma queda de WebSocket não pode derrubar peers/mídia na hora — dá esta
 // janela para a sinalização se recompor (o backend também segura a vaga por
 // um tempo compatível, ver VoiceSignalingRegistry) antes de desistir de vez.
@@ -72,6 +85,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamVideoRef = useRef<HTMLVideoElement>(null);
+  const playerShellRef = useRef<HTMLDivElement>(null);
   const screenAudioRef = useRef<HTMLAudioElement>(null);
   const chatLogRef = useRef<HTMLDivElement>(null);
   const screenVolumeRef = useRef(1);
@@ -618,20 +632,33 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const syncPlayer = videoRef.current;
     const streamPlayer = streamVideoRef.current;
     setPictureInPictureSupported(Boolean(document.pictureInPictureEnabled && ((syncPlayer && typeof syncPlayer.requestPictureInPicture === "function") || (streamPlayer && typeof streamPlayer.requestPictureInPicture === "function"))));
-    const updateFullscreen = () => setPlayerFullscreen(Boolean(document.fullscreenElement));
+    const fullscreenDocument = document as WebkitFullscreenDocument;
+    const updateFullscreen = () => setPlayerFullscreen(Boolean(document.fullscreenElement ?? fullscreenDocument.webkitFullscreenElement));
+    const enterVideoFullscreen = () => setPlayerFullscreen(true);
+    const leaveVideoFullscreen = () => setPlayerFullscreen(false);
     const enterPictureInPicture = () => setPictureInPicture(true);
     const leavePictureInPicture = () => setPictureInPicture(false);
     document.addEventListener("fullscreenchange", updateFullscreen);
+    document.addEventListener("webkitfullscreenchange", updateFullscreen);
     syncPlayer?.addEventListener("enterpictureinpicture", enterPictureInPicture);
     syncPlayer?.addEventListener("leavepictureinpicture", leavePictureInPicture);
     streamPlayer?.addEventListener("enterpictureinpicture", enterPictureInPicture);
     streamPlayer?.addEventListener("leavepictureinpicture", leavePictureInPicture);
+    syncPlayer?.addEventListener("webkitbeginfullscreen", enterVideoFullscreen);
+    syncPlayer?.addEventListener("webkitendfullscreen", leaveVideoFullscreen);
+    streamPlayer?.addEventListener("webkitbeginfullscreen", enterVideoFullscreen);
+    streamPlayer?.addEventListener("webkitendfullscreen", leaveVideoFullscreen);
     return () => {
       document.removeEventListener("fullscreenchange", updateFullscreen);
+      document.removeEventListener("webkitfullscreenchange", updateFullscreen);
       syncPlayer?.removeEventListener("enterpictureinpicture", enterPictureInPicture);
       syncPlayer?.removeEventListener("leavepictureinpicture", leavePictureInPicture);
       streamPlayer?.removeEventListener("enterpictureinpicture", enterPictureInPicture);
       streamPlayer?.removeEventListener("leavepictureinpicture", leavePictureInPicture);
+      syncPlayer?.removeEventListener("webkitbeginfullscreen", enterVideoFullscreen);
+      syncPlayer?.removeEventListener("webkitendfullscreen", leaveVideoFullscreen);
+      streamPlayer?.removeEventListener("webkitbeginfullscreen", enterVideoFullscreen);
+      streamPlayer?.removeEventListener("webkitendfullscreen", leaveVideoFullscreen);
     };
   }, []);
 
@@ -2308,7 +2335,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     playerControlsTimerRef.current = null;
     if (!playerControlsAutoHide) return;
     playerControlsTimerRef.current = window.setTimeout(() => {
-      const player = activePlayerElement()?.closest<HTMLElement>(".retro-player");
+      const player = playerShellRef.current;
       if (player?.contains(document.activeElement)) return;
       setPlayerControlsVisible(false);
     }, 2800);
@@ -2321,9 +2348,34 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   async function togglePlayerFullscreen() {
+    const fullscreenDocument = document as WebkitFullscreenDocument;
     try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await activePlayerElement()?.closest<HTMLElement>(".retro-player")?.requestFullscreen();
+      if (document.fullscreenElement ?? fullscreenDocument.webkitFullscreenElement) {
+        if (typeof document.exitFullscreen === "function") await document.exitFullscreen();
+        else if (typeof fullscreenDocument.webkitExitFullscreen === "function") await fullscreenDocument.webkitExitFullscreen();
+        return;
+      }
+
+      const playerShell = playerShellRef.current as WebkitFullscreenElement | null;
+      if (!playerShell) {
+        setNotice("O player ainda não está pronto para abrir em tela cheia.");
+        return;
+      }
+      if (typeof playerShell.requestFullscreen === "function") {
+        await playerShell.requestFullscreen();
+        return;
+      }
+      if (typeof playerShell.webkitRequestFullscreen === "function") {
+        await playerShell.webkitRequestFullscreen();
+        return;
+      }
+
+      const activeVideo = activePlayerElement() as WebkitFullscreenVideo | null;
+      if (typeof activeVideo?.webkitEnterFullscreen === "function") {
+        activeVideo.webkitEnterFullscreen();
+        return;
+      }
+      setNotice("Este navegador não oferece tela cheia para este player.");
     } catch {
       setNotice("O navegador não permitiu abrir o player em tela cheia.");
     }
@@ -4424,7 +4476,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               <IconButton size="sm" className="text-stone-200 hover:bg-white/10 hover:text-white" onClick={selectFallbackSource} aria-label="Fechar player ao vivo" title="Fechar player e voltar ao chat"><RiCloseFill className="h-3.5 w-3.5" /></IconButton>
             </div>
           </div>
-          <div className="relative min-h-[340px] flex-1 overflow-hidden rounded-xl bg-black" onPointerMove={revealPlayerControls} onPointerDown={revealPlayerControls} onFocusCapture={revealPlayerControls} onBlurCapture={revealPlayerControls}>
+          <div ref={playerShellRef} className="player-shell relative min-h-[340px] flex-1 overflow-hidden rounded-xl bg-black" onPointerMove={revealPlayerControls} onPointerDown={revealPlayerControls} onFocusCapture={revealPlayerControls} onBlurCapture={revealPlayerControls}>
             <video
               ref={videoRef}
               autoPlay={false}

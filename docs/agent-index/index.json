@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-09-14T00:00:00Z",
+  "generatedAt": "2026-09-15T00:00:00Z",
   "project": {
     "name": "Concord",
     "description": "Sala privada para um grupo pequeno assistir algo junto, com voz, chat, amizades, mensagens diretas, chamada privada e votação de pausa. Voz/webcam usam WebRTC P2P; tela usa Cloudflare Realtime SFU com fallback P2P.",
@@ -225,6 +225,7 @@
     { "path": "worker/index.ts", "purpose": "Entrada Cloudflare Worker: CSP, headers de segurança, otimização de imagem", "module": "DEPLOY", "importantSymbols": [], "dependsOn": [], "usedBy": [] },
     { "path": "tests/rendered-html.test.mjs", "purpose": "Maior suíte: render real do worker + dezenas de asserções de regex sobre código-fonte", "module": "", "importantSymbols": [], "dependsOn": ["worker/index.ts", "app/room-client.tsx", "app/workspace-client.tsx", "backend/*.cs"], "usedBy": [] },
     { "path": "tests/playback-sync.test.mjs", "purpose": "Testa app/playback-sync.ts como comportamento real", "module": "PLAYBACK_SYNC", "importantSymbols": [], "dependsOn": ["app/playback-sync.ts"], "usedBy": [] },
+    { "path": "tests/player-fullscreen.test.mjs", "purpose": "Trava o alvo real do fullscreen e os fallbacks padrão/WebKit dos players", "module": "PLAYBACK_SYNC", "importantSymbols": [], "dependsOn": ["app/room-client.tsx", "app/globals.css"], "usedBy": [] },
     { "path": "tests/screen-capture.test.mjs", "purpose": "Testa app/screen-capture.ts como comportamento real", "module": "SCREEN_SHARE", "importantSymbols": [], "dependsOn": ["app/screen-capture.ts"], "usedBy": [] },
     { "path": "tests/screen-quality.test.mjs", "purpose": "Testa app/screen-quality.ts como comportamento real (o mais exaustivo)", "module": "SCREEN_SHARE", "importantSymbols": [], "dependsOn": ["app/screen-quality.ts"], "usedBy": [] },
     { "path": "tests/voice-settings.test.mjs", "purpose": "Testa app/voice-settings.ts como comportamento real", "module": "VOICE", "importantSymbols": [], "dependsOn": ["app/voice-settings.ts"], "usedBy": [] },
