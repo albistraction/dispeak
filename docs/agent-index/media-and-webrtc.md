@@ -292,6 +292,7 @@ entra em chamada, não assina mídia nova e não altera a fonte selecionada.
 | Controle | Local (por participante) | Sincronizado |
 |---|---|---|
 | volume de reprodução, PiP | ✅ local | — |
+| tela cheia | ✅ local; abre o contêiner comum do player e possui fallback WebKit/iOS | — |
 | play/pause/seek do vídeo direto | — | ✅ só o condutor emite, seguidores recebem |
 | barra do player do YouTube | condutor tem `controls:1` (barra real do YouTube) | seguidor tem `controls:0`, nunca vira fonte |
 | mudo/volume do próprio microfone | ✅ local | — |
