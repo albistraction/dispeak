@@ -173,7 +173,7 @@ O que ainda precisa ser confirmado antes de escalar produção:
   exercitar conexão; ainda convém um ensaio multi-processo que cubra Pub/Sub,
   scripts Lua, TTL e failover do provedor.
 - **Railway durante deploy/escala**: validar que o proxy mantém WebSocket e
-  permite a reconexão cair em outra réplica durante os 15s de linger, sem
+  permite a reconexão cair em outra réplica durante os 75s de linger, sem
   `peer_left` falso nem sessão fantasma.
 - **Indicador de digitação**: `ChatTypingRegistry` continua local à réplica.
   O roster e a presença usados pela sinalização são globais, mas o texto

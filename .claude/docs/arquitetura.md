@@ -34,7 +34,7 @@ WebSocket, nada persistido). Áudio, vídeo de tela e mensagens de controle
 |---|---|
 | `app/layout.tsx` | Único **server component**. Metadata/OG dinâmico a partir dos headers. `lang="pt-BR"`. |
 | `app/page.tsx` | `"use client"`. Portão de conta: login, pedido de cadastro, estado pendente, `AdminPanel` de aprovação. Decide entre gate e `WorkspaceClient`. |
-| `app/workspace-client.tsx` | Casca da comunidade: lista de servidores, salas de texto/voz, presença de voz (poll 1 s), heartbeat de presença (800 ms), dock de microfone, diálogos de criação. Guarda o `RoomClientHandle` via ref. |
+| `app/workspace-client.tsx` | Casca da comunidade: lista de servidores, salas de texto/voz, hub WebSocket resiliente de workspace, presença e dock de microfone. Guarda o `RoomClientHandle` via ref. |
 | `app/room-client.tsx` | O núcleo. Sinalização WS, malha WebRTC de voz/webcam, SFU de tela com fallback, microfone + medidor, datachannel, chat, player e modais. **É o arquivo mais sensível do projeto.** |
 | `app/api-client.ts` | `API_URL` + `api<T>()`. Todo acesso HTTP ao backend passa por aqui. |
 | `app/globals.css` | Tokens Tailwind (`@theme`), variant de tema escuro e utilitários pontuais. O estilo em si é Tailwind no JSX — ver `design-system.md`. |
@@ -123,12 +123,12 @@ outro `type` é descartado silenciosamente.
 Uma queda de WebSocket (troca de Wi-Fi, aba suspensa) **não** derruba mais a
 malha WebRTC na hora. `POST .../signal-ticket` aceita `?resumeSessionId=`; se
 o backend ainda estiver segurando a vaga (`VoiceSignalingRegistry`, "vaga
-adormecida" por até 15s depois de uma queda não intencional — código de
+adormecida" por até 75s depois de uma queda não intencional — código de
 fechamento diferente de 1000), o mesmo `sessionId` é reaproveitado e nenhum
 `peer_left`/`peer_joined` é emitido: os outros participantes nunca sabem que
 algo caiu, e o `RTCPeerConnection` deles nunca é tocado. O cliente
 (`room-client.tsx`) espelha isso: só faz teardown completo
-(`closeVoiceMesh`/parar tela/câmera) depois de 12s sem reconectar
+(`closeVoiceMesh`/parar tela/câmera) depois de 60s sem reconectar
 (`SIGNALING_RECONNECT_GRACE_MS`), e reconcilia o roster no `signal_ready`
 seguinte em vez de reconstruir tudo do zero a cada blip. Detalhe completo,
 incluindo o graceful shutdown (`server_draining`, código de fechamento 4009,
@@ -158,7 +158,7 @@ O que passa pelo backplane hoje:
 | Relay de `offer`/`answer`/`ice_candidate` quando o `targetSessionId` não está nesta instância | `RouteSignalAsync` publica; `HandleBackplaneRelayAsync` (assinado uma vez por instância) entrega se a sessão estiver aqui |
 | Roster global e presença de voz | Cada sessão tem lease de 30s, renovado por heartbeat dedicado; mutações usam compare-and-set por `InstanceId` + `Generation` |
 | Tickets distribuídos de uso único | Ticket é guardado no backplane e consumido atomicamente (`GETDEL` no Redis), podendo ser emitido e usado em réplicas diferentes |
-| Retomada entre réplicas | A vaga passa por `active` → `lingering` → `claimed` → `active`; claim e transferência são atômicos, incrementam `Generation` e não estendem os 15s originais de tolerância |
+| Retomada entre réplicas | A vaga passa por `active` → `lingering` → `claimed` → `active`; claim e transferência são atômicos, incrementam `Generation` e não estendem os 75s originais de tolerância |
 | Snapshot da sessão sincronizada | `TryApplySyncStateAsync` é a fonte única de verdade; `signal_ready` lê o snapshot compartilhado mesmo se o condutor está em outra réplica |
 | Fechamento e transferência | `room_closed` e `session_transfer_away` removem sockets/estado da réplica antiga sem apagar uma geração mais nova |
 
@@ -200,10 +200,10 @@ contrário da malha de voz, uma queda deste socket não tem nenhum efeito
 colateral visível a outros usuários (não existe par remoto assistindo esta
 conexão), então não há nada a preservar — o cliente reabre com um ticket
 novo e resincroniza cada fatia por REST uma vez (`resyncAll`), só numa
-reconexão de verdade (não na primeira conexão da montagem). O keep-alive
-nativo do WebSocket (`UseWebSockets(KeepAliveInterval=20s)`, já configurado
-globalmente) basta para detectar queda — nenhuma mensagem de aplicação
-repetida é enviada por este canal.
+reconexão de verdade (não na primeira conexão da montagem). Ticket e abertura
+do socket têm timeouts de 8s/10s. O cliente manda `heartbeat` a cada 15s, o
+backend responde `heartbeat_ack`, e 45s sem atividade encerram um socket
+meio-aberto; eventos de rede/retomada da página antecipam a reconexão.
 
 A maioria dos eventos (`call_changed`, `social_changed`, `members_changed`,
 `mention_changed`) carrega só o tipo — o cliente decide qual GET já

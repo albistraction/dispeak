@@ -903,6 +903,11 @@ test("hub de tempo real de workspace substitui o polling REST por eventos empurr
   assert.match(workspace, /ws\/workspace\?ticket=/);
   assert.match(workspace, /computeBackoffDelayMs\(reconnectAttempt, \{ baseMs: 1000, capMs: 8000 \}\)/);
   assert.match(workspace, /workspaceEventHandlersRef\.current\.resyncAll/);
+  assert.match(workspace, /WORKSPACE_SOCKET_OPEN_TIMEOUT_MS = 10_000/);
+  assert.match(workspace, /WORKSPACE_HEARTBEAT_MS = 15_000/);
+  assert.match(workspace, /WORKSPACE_STALE_AFTER_MS = 45_000/);
+  assert.match(workspace, /window\.addEventListener\("online", handleOnline\)/);
+  assert.match(workspaceRealtime, /BuildMessage\("heartbeat_ack", null\)/);
   assert.doesNotMatch(workspace, /window\.setInterval\(refreshCall, 1000\)/);
   assert.doesNotMatch(workspace, /window\.setInterval\(refresh, 3000\)/);
 

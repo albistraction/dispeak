@@ -41,8 +41,8 @@ public sealed class VoiceSignalingRegistry
     // da janela (ver CreateTicketAsync/resumeSessionId) — na MESMA instância
     // ou numa OUTRA — a sessão é retomada sem que a malha WebRTC dos demais
     // participantes fique sabendo que algo caiu.
-    private const int LingerGraceSeconds = 15;
-    // Seam só para teste: encolhe a janela de linger sem esperar 15s reais.
+    private const int LingerGraceSeconds = 75;
+    // Seam só para teste: encolhe a janela de linger sem esperar 75s reais.
     // Zero (padrão) = comportamento de produção inalterado.
     internal TimeSpan LingerGraceOverrideForTests { private get; set; } = TimeSpan.Zero;
     private TimeSpan EffectiveLingerGrace => LingerGraceOverrideForTests > TimeSpan.Zero ? LingerGraceOverrideForTests : TimeSpan.FromSeconds(LingerGraceSeconds);

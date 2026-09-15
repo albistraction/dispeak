@@ -29,7 +29,7 @@ import { formatMessageDay, messageDayKey, messageMentionsUsername, renderMessage
 import { InviteMessageEmbed, extractInviteLink } from "./room-client/invite-message-embed";
 import { MediaTile } from "./room-client/media-tile";
 import { SourceTile } from "./room-client/source-tile";
-import { aggregateCallStatus, computeBackoffDelayMs, decideOfferCollision, iceRouteIsStable, isPolitePeer, perPeerStatus, shouldForceRelay, shouldTeardownAfterSignalingLoss, type SignalingPhase } from "./room-client/connection-recovery";
+import { aggregateCallStatus, computeBackoffDelayMs, decideOfferCollision, iceCandidateMatchesRemoteDescription, iceRouteIsStable, isPolitePeer, perPeerStatus, shouldForceRelay, shouldTeardownAfterSignalingLoss, type SignalingPhase } from "./room-client/connection-recovery";
 
 export type { RoomClientHandle, VoiceConnectionStats } from "./room-client/types";
 
@@ -55,7 +55,11 @@ type WebkitFullscreenVideo = HTMLVideoElement & {
 // Uma queda de WebSocket não pode derrubar peers/mídia na hora — dá esta
 // janela para a sinalização se recompor (o backend também segura a vaga por
 // um tempo compatível, ver VoiceSignalingRegistry) antes de desistir de vez.
-const SIGNALING_RECONNECT_GRACE_MS = 12_000;
+// O plano de mídia já estabelecido continua independente do WebSocket. Um
+// cold start/deploy do Railway pode facilmente ultrapassar os 12s antigos;
+// preservar a malha por um minuto evita transformar indisponibilidade breve
+// do backend em queda artificial de áudio, webcam ou transmissão.
+const SIGNALING_RECONNECT_GRACE_MS = 60_000;
 // Nenhuma chamada de rede da sinalização pode ficar presa por tempo
 // indeterminado — sem isso, uma rede que "black-hola" pacotes (em vez de
 // recusar a conexão) trava a tentativa de reconexão silenciosamente.
@@ -78,6 +82,10 @@ const ICE_RESTART_CONNECTIVITY_WATCHDOG_MS = 10_000;
 // confiável (WebSocket) — mantém o snapshot do backend vivo para quem entra
 // no meio sem inundar a sinalização com uma mensagem a cada 2s.
 const SYNC_WS_HEARTBEAT_EVERY = 5;
+const MESSAGE_POLL_INTERVAL_MS = 3_000;
+const MESSAGE_POLL_MAX_BACKOFF_MS = 30_000;
+const TYPING_POLL_INTERVAL_MS = 1_200;
+const TYPING_POLL_MAX_BACKOFF_MS = 12_000;
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
   { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup },
@@ -410,35 +418,52 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   useEffect(() => {
     let active = true;
+    let timer: number | null = null;
+    let failures = 0;
     knownMessageIdsRef.current = null;
     const loadMessages = async () => {
       try {
         const result = await api<{ messages: ChatMessage[] }>(messageEndpoint);
         if (!active) return;
+        failures = 0;
         const known = knownMessageIdsRef.current;
         if (known && result.messages.some((item) => !known.has(item.id) && item.userId !== user.id)) playUiSound("message");
         knownMessageIdsRef.current = new Set(result.messages.map((item) => item.id));
         setMessages(result.messages);
-      } catch { /* a sessão pode estar sendo restaurada */ }
+      } catch { failures += 1; }
+      finally {
+        if (!active) return;
+        const delay = failures === 0
+          ? MESSAGE_POLL_INTERVAL_MS
+          : computeBackoffDelayMs(failures, { baseMs: MESSAGE_POLL_INTERVAL_MS, capMs: MESSAGE_POLL_MAX_BACKOFF_MS });
+        timer = window.setTimeout(() => void loadMessages(), delay);
+      }
     };
     void loadMessages();
-    const interval = window.setInterval(loadMessages, 3000);
-    return () => { active = false; window.clearInterval(interval); };
+    return () => { active = false; if (timer !== null) window.clearTimeout(timer); };
   }, [channel.id, messageEndpoint, messageScope, user.id]);
 
   useEffect(() => {
     let active = true;
+    let timer: number | null = null;
+    let failures = 0;
     const refreshTyping = async () => {
       try {
         const result = await api<{ users: { userId: string; displayName: string }[] }>(typingEndpoint, { cache: "no-store" });
-        if (active) setTypingUsers(result.users);
-      } catch { if (active) setTypingUsers([]); }
+        if (active) { failures = 0; setTypingUsers(result.users); }
+      } catch { if (active) { failures += 1; setTypingUsers([]); } }
+      finally {
+        if (!active) return;
+        const delay = failures === 0
+          ? TYPING_POLL_INTERVAL_MS
+          : computeBackoffDelayMs(failures, { baseMs: TYPING_POLL_INTERVAL_MS, capMs: TYPING_POLL_MAX_BACKOFF_MS });
+        timer = window.setTimeout(() => void refreshTyping(), delay);
+      }
     };
     void refreshTyping();
-    const interval = window.setInterval(refreshTyping, 1200);
     return () => {
       active = false;
-      window.clearInterval(interval);
+      if (timer !== null) window.clearTimeout(timer);
       if (typingStopTimerRef.current) window.clearTimeout(typingStopTimerRef.current);
       void api(typingEndpoint, { method: "DELETE" }).catch(() => undefined);
     };
@@ -1290,6 +1315,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       return;
     }
 
+    // offer/answer/candidate atrasado de uma sessão que já saiu não pode
+    // ressuscitar um RTCPeerConnection fantasma. O roster reconciliado por
+    // signal_ready/peer_joined é a autoridade sobre quem ainda pertence à sala.
+    if (!voicePeerInfoBySessionRef.current.has(data.senderSessionId)) return;
     const peer = createVoiceMeshPeer(data.senderSessionId);
     if (data.type === "ice_candidate") {
       // Candidato relacionado a uma oferta que decidimos ignorar de propósito
@@ -1297,11 +1326,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // novo quando enxergar a nossa oferta, então nem vale a pena tentar.
       if (ignoreOfferRef.current.get(data.senderSessionId)) return;
       if (peer.remoteDescription) {
+        if (!iceCandidateMatchesRemoteDescription(data.candidate, peer.remoteDescription)) return;
         try { await peer.addIceCandidate(data.candidate); }
         catch (error) { console.warn("Concord: candidato ICE rejeitado", data.senderSessionId, error); }
       } else {
         const pending = pendingIceRef.current.get(data.senderSessionId) ?? [];
-        pending.push(data.candidate);
+        // Uma negociação normal usa poucos candidatos. O teto impede um par
+        // instável de acumular indefinidamente candidatos de gerações antigas.
+        if (pending.length < 128) pending.push(data.candidate);
         pendingIceRef.current.set(data.senderSessionId, pending);
       }
       return;
@@ -1360,7 +1392,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   async function flushPendingIce(sessionId: string, peer: RTCPeerConnection) {
     const candidates = pendingIceRef.current.get(sessionId) ?? [];
     pendingIceRef.current.delete(sessionId);
-    for (const candidate of candidates) await peer.addIceCandidate(candidate).catch(() => undefined);
+    for (const candidate of candidates) {
+      if (!iceCandidateMatchesRemoteDescription(candidate, peer.remoteDescription)) continue;
+      await peer.addIceCandidate(candidate).catch(() => undefined);
+    }
   }
 
   async function offerToPeer(targetSessionId: string) {
@@ -1376,8 +1411,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const offer = await peer.createOffer();
       if (offer.sdp) offer.sdp = enableOpusFecAndDtx(offer.sdp);
       await peer.setLocalDescription(offer);
-      if (!sendSignal({ type: "offer", targetSessionId, description: peer.localDescription })) pendingRenegotiationRef.current.add(targetSessionId);
-      armConnectivityWatchdog(targetSessionId, PEER_CONNECTIVITY_WATCHDOG_MS);
+      const sent = sendSignal({ type: "offer", targetSessionId, description: peer.localDescription });
+      if (!sent) pendingRenegotiationRef.current.add(targetSessionId);
+      else armConnectivityWatchdog(targetSessionId, PEER_CONNECTIVITY_WATCHDOG_MS);
     } catch (error) {
       console.warn("Concord: falha ao criar/enviar oferta inicial", targetSessionId, error);
       pendingRenegotiationRef.current.add(targetSessionId); // tenta de novo quando o par estabilizar
@@ -1446,7 +1482,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const offer = await peer.createOffer({ iceRestart: true });
       if (offer.sdp) offer.sdp = enableOpusFecAndDtx(offer.sdp);
       await peer.setLocalDescription(offer);
-      sendSignal({ type: "offer", targetSessionId, description: peer.localDescription });
+      if (!sendSignal({ type: "offer", targetSessionId, description: peer.localDescription })) {
+        pendingRenegotiationRef.current.add(targetSessionId);
+        return;
+      }
       updatePeerStatus();
       setNotice(forcingRelay ? "A conexão direta falhou várias vezes; estabilizando pelo servidor de relay…" : "A rota P2P mudou. Reconectando o áudio e a transmissão…");
       armConnectivityWatchdog(targetSessionId, ICE_RESTART_CONNECTIVITY_WATCHDOG_MS);
@@ -1470,6 +1509,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const peer = voiceMeshPeersRef.current.get(targetSessionId);
       if (!peer || peer.connectionState === "connected") return;
       const stillWanted = voicePeerInfoBySessionRef.current.has(targetSessionId);
+      // Se o backend/sinalização estiver fora, destruir o peer não ajuda:
+      // não há como enviar a oferta do substituto e o RTP existente ainda
+      // pode estar fluindo. Deixa uma renegociação pendente para signal_ready
+      // e conserva áudio/vídeo em vez de entrar numa tempestade de recriações.
+      if (stillWanted && signalSocketRef.current?.readyState !== WebSocket.OPEN) {
+        pendingRenegotiationRef.current.add(targetSessionId);
+        updatePeerStatus();
+        return;
+      }
       console.warn("Concord: negociação com par não convergiu a tempo; recriando RTCPeerConnection", targetSessionId, peer.connectionState);
       removeVoicePeer(targetSessionId);
       if (stillWanted && signalSocketRef.current?.readyState === WebSocket.OPEN) void offerToPeer(targetSessionId);
