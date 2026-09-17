@@ -41,7 +41,7 @@ public class VoiceRealtimeBackplaneTests
     }
 
     [Fact]
-    public async Task Reivindicacao_de_vaga_e_atomica_e_nao_estende_o_ttl_original()
+    public async Task Reivindicacao_de_vaga_e_atomica_e_usa_piso_minimo_quando_a_janela_original_e_curta()
     {
         var store = new VoiceBackplaneStore();
         var a = new InMemoryVoiceRealtimeBackplane(store);
@@ -56,8 +56,16 @@ public class VoiceRealtimeBackplaneTests
             a.TryClaimLingeringSessionAsync(roomId, sessionId, userId, TimeSpan.FromSeconds(45), CancellationToken.None),
             b.TryClaimLingeringSessionAsync(roomId, sessionId, userId, TimeSpan.FromSeconds(45), CancellationToken.None));
         Assert.Equal(1, claims.Count(claim => claim is not null));
+        // A janela original de linger (100ms) já passou, mas a reivindicação
+        // usa um piso mínimo (VoiceBackplaneStore.MinimumClaimGraceMs) — sem
+        // ele a vaga expirava do armazenamento antes do handshake do
+        // WebSocket ter qualquer chance real de chegar a
+        // TryTransferSessionAsync (bug real corrigido: peer_left espúrio
+        // numa retomada que ia terminar de se conectar segundos depois).
         await Task.Delay(180);
-        Assert.Null(await a.GetSessionAsync(roomId, sessionId, CancellationToken.None));
+        var stillClaimed = await a.GetSessionAsync(roomId, sessionId, CancellationToken.None);
+        Assert.NotNull(stillClaimed);
+        Assert.Equal("claimed", stillClaimed!.State);
     }
 
     [Fact]

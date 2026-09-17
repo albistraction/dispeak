@@ -46,6 +46,22 @@ public sealed class VoiceSignalingRegistry
     // Zero (padrão) = comportamento de produção inalterado.
     internal TimeSpan LingerGraceOverrideForTests { private get; set; } = TimeSpan.Zero;
     private TimeSpan EffectiveLingerGrace => LingerGraceOverrideForTests > TimeSpan.Zero ? LingerGraceOverrideForTests : TimeSpan.FromSeconds(LingerGraceSeconds);
+    // Uma vaga "claimed" (ticket de retomada já emitido — TryClaimLingeringSessionAsync
+    // rodou) nunca tem `ExpiresAt` além do prazo original de linger (é sempre
+    // min(resto do linger, TTL do ticket) — ver TryClaimLingeringSessionAsync),
+    // então o timer antigo de linger e o teto da reivindicação vencem quase no
+    // MESMO instante quando a retomada acontece perto do fim da janela. Isso
+    // não deixa tempo real para o handshake do WebSocket (rede + backend, mais
+    // lento desde a migração pro Railway) terminar de chegar a RunAsync/
+    // TryTransferSessionAsync — o timer antigo removia a sessão "claimed" na
+    // hora, publicando peer_left para uma retomada que ia se completar
+    // instantes depois. Este é um prazo FIXO adicional (independente do TTL da
+    // reivindicação), calibrado com folga sobre o próprio SOCKET_OPEN_TIMEOUT_MS
+    // do cliente (10s, ver app/room-client.tsx) para dar tempo real ao
+    // handshake antes de considerar a retomada abandonada de verdade.
+    private const int ClaimHandshakeGraceSeconds = 15;
+    internal TimeSpan ClaimHandshakeGraceOverrideForTests { private get; set; } = TimeSpan.Zero;
+    private TimeSpan EffectiveClaimHandshakeGrace => ClaimHandshakeGraceOverrideForTests > TimeSpan.Zero ? ClaimHandshakeGraceOverrideForTests : TimeSpan.FromSeconds(ClaimHandshakeGraceSeconds);
     // TTL do arrendamento da sessão no roster global — precisa ser maior que
     // qualquer intervalo real de renovação; o cliente envia heartbeat a cada
     // 10s e mensagens de sinalização/presença também renovam o lease.
@@ -539,10 +555,34 @@ public sealed class VoiceSignalingRegistry
     /// ainda formos os donos, generation batendo: uma rotina antiga nunca
     /// remove uma sessão que já foi transferida/retomada por outra
     /// instância) e anuncia `peer_left` exatamente uma vez.
-    private async Task RemoveDefinitivelyAsync(Guid channelId, ConcurrentDictionary<Guid, Client> room, Client client, CancellationToken cancellationToken, long? lingerGeneration = null)
+    private async Task RemoveDefinitivelyAsync(Guid channelId, ConcurrentDictionary<Guid, Client> room, Client client, CancellationToken cancellationToken, long? lingerGeneration = null, bool awaitedClaimGrace = false)
     {
         var record = await _backplane.GetSessionAsync(channelId, client.SessionId, cancellationToken);
         if (lingerGeneration is not null && record is { State: "active" }) return; // a retomada venceu a corrida com o timer antigo
+        // "claimed" = uma retomada já reivindicou a vaga (ticket emitido,
+        // TryClaimLingeringSessionAsync rodou) mas o handshake do WebSocket
+        // ainda não terminou de chegar até RunAsync/TryTransferSessionAsync.
+        // BUG REAL corrigido aqui: o timer antigo de linger, ao encontrar
+        // "claimed", removia a sessão usando a geração ATUAL da própria
+        // reivindicação (só porque o estado batia), publicando peer_left para
+        // uma retomada que ia terminar de se conectar instantes depois. Uma
+        // vaga "claimed" NUNCA tem `ExpiresAt` além do prazo original de
+        // linger (é sempre min(resto do linger, TTL do ticket) — ver
+        // TryClaimLingeringSessionAsync), então esperar só até `ExpiresAt` não
+        // ajuda: numa retomada perto do fim da janela, os dois prazos vencem
+        // quase no MESMO instante, sem tempo real para o handshake de rede
+        // (mais lento desde a migração pro Railway) terminar. Por isso a
+        // espera extra aqui é um prazo FIXO (EffectiveClaimHandshakeGrace),
+        // não o TTL da própria reivindicação — e só uma vez por episódio
+        // (`awaitedClaimGrace`), para nunca esperar indefinidamente.
+        if (!awaitedClaimGrace && lingerGeneration is not null && record?.State == "claimed")
+        {
+            try { await Task.Delay(EffectiveClaimHandshakeGrace, cancellationToken); }
+            catch (OperationCanceledException) { return; }
+            if (client.TransferredAway) return;
+            await RemoveDefinitivelyAsync(channelId, room, client, cancellationToken, lingerGeneration, awaitedClaimGrace: true);
+            return;
+        }
         var generationToRemove = record?.State == "claimed" && lingerGeneration is not null ? record.Generation : lingerGeneration ?? record?.Generation;
         var removed = record is not null && generationToRemove is not null && record.InstanceId == _instanceId
             && await _backplane.TryRemoveSessionAsync(channelId, client.SessionId, _instanceId, generationToRemove.Value, cancellationToken);

@@ -157,4 +157,94 @@ public class VoiceSignalingConcurrencyTests
         ctsB.Cancel();
         await Task.WhenAny(Task.WhenAll(runA, runB), Task.Delay(1000));
     }
+
+    // Regressão do bug real: o timer antigo de linger, ao encontrar a vaga já
+    // "claimed" (ticket de retomada emitido, handshake do WebSocket ainda em
+    // voo), removia a sessão na hora usando a geração da própria reivindicação
+    // — publicando peer_left para uma retomada que ia terminar de se conectar
+    // instantes depois. `ClaimHandshakeGraceOverrideForTests` dá tempo real
+    // (fixo, não o TTL da reivindicação) para o handshake terminar antes de
+    // desistir — ver o comentário em RemoveDefinitivelyAsync.
+    [Fact]
+    public async Task Timer_antigo_de_linger_nao_derruba_retomada_claimed_que_termina_dentro_da_folga()
+    {
+        var store = new VoiceBackplaneStore();
+        var backplane = new InMemoryVoiceRealtimeBackplane(store);
+        var registry = new VoiceSignalingRegistry(NullLogger<VoiceSignalingRegistry>.Instance, backplane, "instance-a")
+        {
+            LingerGraceOverrideForTests = TimeSpan.FromMilliseconds(50),
+            ClaimHandshakeGraceOverrideForTests = TimeSpan.FromMilliseconds(500),
+        };
+        var roomId = Guid.NewGuid();
+        var user = Usuario();
+        var observer = Usuario("Observadora");
+        using var observerCts = new CancellationTokenSource();
+        var observerSocket = new ControllableWebSocket();
+        var observerRun = registry.Test_RunSessionAsync(roomId, observer.Id, observer.DisplayName, observerSocket, observerCts.Token);
+        await Task.Delay(30); // observadora entra antes do resto da sequência, pra poder testemunhar um peer_left indevido
+
+        var sessionId = await SeedLingeringAsync(registry, roomId, user);
+        var ticket = await registry.CreateTicketAsync(roomId, user, sessionId, CancellationToken.None);
+        Assert.Equal(sessionId, ticket.SessionId); // reivindicou a vaga adormecida (senão teria vindo uma sessão nova)
+
+        // Garante que o timer antigo de linger (50ms) já disparou e encontrou
+        // a vaga "claimed" (entrou na folga extra) ANTES da retomada de
+        // verdade sequer começar — é exatamente a janela onde o bug antigo
+        // derrubava a sessão.
+        await Task.Delay(120);
+        Assert.Equal("claimed", (await backplane.GetSessionAsync(roomId, sessionId, CancellationToken.None))?.State);
+
+        using var resumeCts = new CancellationTokenSource();
+        var resumeSocket = new ControllableWebSocket();
+        var resumeRun = registry.Test_ResumeSessionAsync(roomId, sessionId, user.Id, user.DisplayName, resumeSocket, resumeCts.Token);
+        await WaitUntilAsync(() => backplane.GetSessionAsync(roomId, sessionId, CancellationToken.None).Result?.State == "active", timeoutMs: 3000);
+
+        // Espera passar da folga extra inteira (500ms) para garantir que a
+        // releitura atrasada do timer antigo já rodou e não desfez nada.
+        await Task.Delay(600);
+        var record = await backplane.GetSessionAsync(roomId, sessionId, CancellationToken.None);
+        Assert.Equal("active", record!.State);
+        lock (observerSocket.SentMessages) Assert.DoesNotContain(observerSocket.SentMessages, message => message.Contains("peer_left", StringComparison.Ordinal));
+
+        resumeCts.Cancel();
+        observerCts.Cancel();
+        await Task.WhenAny(Task.WhenAll(resumeRun, observerRun), Task.Delay(1000));
+    }
+
+    // Contraparte do teste acima: uma reivindicação que NUNCA termina de fato
+    // (o handshake nunca chega) continua sendo limpa de verdade — a folga
+    // extra dá mais tempo, não imunidade permanente.
+    [Fact]
+    public async Task Reivindicacao_abandonada_ainda_assim_publica_peer_left_apos_a_folga()
+    {
+        var store = new VoiceBackplaneStore();
+        var backplane = new InMemoryVoiceRealtimeBackplane(store);
+        var registry = new VoiceSignalingRegistry(NullLogger<VoiceSignalingRegistry>.Instance, backplane, "instance-a")
+        {
+            LingerGraceOverrideForTests = TimeSpan.FromMilliseconds(30),
+            ClaimHandshakeGraceOverrideForTests = TimeSpan.FromMilliseconds(120),
+        };
+        var roomId = Guid.NewGuid();
+        var user = Usuario();
+        var observer = Usuario("Observadora");
+        using var observerCts = new CancellationTokenSource();
+        var observerSocket = new ControllableWebSocket();
+        var observerRun = registry.Test_RunSessionAsync(roomId, observer.Id, observer.DisplayName, observerSocket, observerCts.Token);
+        await Task.Delay(30);
+
+        var sessionId = await SeedLingeringAsync(registry, roomId, user);
+        var ticket = await registry.CreateTicketAsync(roomId, user, sessionId, CancellationToken.None);
+        Assert.Equal(sessionId, ticket.SessionId);
+        // Nunca abre o WebSocket de retomada de verdade — simula um ticket
+        // reivindicado e abandonado (aba fechada antes de completar).
+
+        await WaitUntilAsync(() =>
+        {
+            lock (observerSocket.SentMessages) return observerSocket.SentMessages.Any(message => message.Contains("peer_left", StringComparison.Ordinal));
+        }, timeoutMs: 3000);
+        Assert.Null(await backplane.GetSessionAsync(roomId, sessionId, CancellationToken.None));
+
+        observerCts.Cancel();
+        await Task.WhenAny(observerRun, Task.Delay(1000));
+    }
 }
