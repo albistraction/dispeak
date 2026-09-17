@@ -667,7 +667,7 @@ test("oferece múltiplas telas, webcam, conversas privadas e mídia no chat", as
   assert.match(direct, /CanAccessCallAsync/);
   assert.match(database, /CREATE TABLE IF NOT EXISTS direct_messages/);
   assert.match(database, /CREATE TABLE IF NOT EXISTS user_stickers/);
-  assert.match(worker, /img-src 'self' data: https:/);
+  assert.match(worker, /img-src 'self' data: blob: https:/);
   assert.match(mediaProxy, /addresses\.Any\(IsPrivate\)/);
   assert.doesNotMatch(mediaProxy, /image\/svg/);
 });
