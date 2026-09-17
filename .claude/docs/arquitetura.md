@@ -280,7 +280,24 @@ por `refreshTurnConfiguration`) preserva o `"relay"` forçado de um par que
 ainda não estabilizou, para não desfazer o fallback no meio da recuperação.
 Se um par não voltar a `connected` dentro do prazo depois de uma oferta
 inicial ou de um ICE restart (`armConnectivityWatchdog`), o
-`RTCPeerConnection` inteiro é recriado em vez de ficar preso.
+`RTCPeerConnection` inteiro é recriado em vez de ficar preso. Essa recriação
+conta como mais uma tentativa fracassada no MESMO `iceRestartAttemptsRef` que
+`handleIceConnectionState`/`restartIcePeer` usam — `removeVoicePeer` aceita
+`{ preserveIceRestartState: true }` para essa chamada específica, e o par
+recém-criado já nasce com `iceTransportPolicy: "relay"` se o contador
+combinado já ultrapassou `ICE_RELAY_FALLBACK_ATTEMPTS`. Sem isso, uma rota que
+precisa de relay nunca chegava a acumular tentativas suficientes: o watchdog
+recriava o par (zerando o contador) antes do ICE restart normal ter chance de
+declarar `failed`, e a negociação ficava presa recriando o `RTCPeerConnection`
+indefinidamente sem nunca escalar para o fallback.
+
+O indicador visível (sidebar/roster, `peerStatus`/`perPeerStatus`) reage a
+`connectionState` por `onconnectionstatechange`, mas não instantaneamente
+quando o par PIORA: `scheduleUpdatePeerStatus`/`PEER_STATUS_SETTLE_MS` dão
+2,5s de folga antes de refletir `disconnected`/`failed` na UI — o mesmo
+espírito da folga de ~4s que `handleIceConnectionState` já dava antes de
+sequer tentar um ICE restart, porque esse estado costuma se autorresolver
+sozinho. Uma melhora (`connected`) continua imediata, sem folga.
 
 Ofertas simultâneas (glare) usam um "perfect negotiation" mínimo:
 `isPolitePeer(localSessionId, remoteSessionId)` decide deterministicamente

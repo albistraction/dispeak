@@ -77,6 +77,16 @@ const ICE_STABILITY_WINDOW_MS = 30_000;
 // o RTCPeerConnection inteiro é recriado do zero.
 const PEER_CONNECTIVITY_WATCHDOG_MS = 15_000;
 const ICE_RESTART_CONNECTIVITY_WATCHDOG_MS = 10_000;
+// `RTCPeerConnection.connectionState` passa por "disconnected" com frequência
+// só por uma oscilação momentânea de rede que se autorresolve sozinha (o
+// próprio handleIceConnectionState só decide de fato reiniciar o ICE depois de
+// ~4s, para dar essa chance) — mas antes desta constante existir, o indicador
+// visível ao usuário (peerStatus/perPeerStatus, ver connection-recovery.ts)
+// reagia no primeiríssimo tick, fazendo o participante "sumir"/piscar como
+// desconectado na sidebar mesmo quando a mídia nunca chegou a cair. Um estado
+// que MELHORA (voltou a "connected") ainda é refletido na hora — só a
+// degradação espera essa folga.
+const PEER_STATUS_SETTLE_MS = 2_500;
 // A posição do heartbeat corre pelo datachannel a cada SYNC_HEARTBEAT_MS (fast
 // path). Só a cada N desses ticks ela também viaja pelo plano de controle
 // confiável (WebSocket) — mantém o snapshot do backend vivo para quem entra
@@ -158,6 +168,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // app/room-client/connection-recovery.ts (iceRouteIsStable).
   const iceStableSinceRef = useRef(new Map<string, number>());
   const connectivityWatchdogTimersRef = useRef(new Map<string, number>());
+  // Dá uma folga antes de refletir um estado "problemático" no peerStatus
+  // visível (sidebar/roster) — ver PEER_STATUS_SETTLE_MS: um "disconnected"
+  // de um único tick que se autorrecupera não deveria piscar o participante.
+  const peerStatusSettleTimersRef = useRef(new Map<string, number>());
   // "Perfect negotiation" mínimo: sinaliza quando ESTE lado está com uma
   // oferta em voo para aquele par, para handleSignalMessage resolver glare
   // (colisão de ofertas) de forma determinística em vez de sempre dar
@@ -1519,8 +1533,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         return;
       }
       console.warn("Concord: negociação com par não convergiu a tempo; recriando RTCPeerConnection", targetSessionId, peer.connectionState);
-      removeVoicePeer(targetSessionId);
-      if (stillWanted && signalSocketRef.current?.readyState === WebSocket.OPEN) void offerToPeer(targetSessionId);
+      // Conta como mais uma tentativa fracassada na mesma rota — mesmo
+      // contador usado por handleIceConnectionState/restartIcePeer, para que
+      // uma sequência de recriações (sem nunca passar por "failed" a tempo do
+      // ICE restart normal contar) também escale para relay forçado.
+      const attempts = (iceRestartAttemptsRef.current.get(targetSessionId) ?? 0) + 1;
+      iceRestartAttemptsRef.current.set(targetSessionId, attempts);
+      removeVoicePeer(targetSessionId, { preserveIceRestartState: true });
+      if (stillWanted && signalSocketRef.current?.readyState === WebSocket.OPEN) {
+        const nextPeer = createVoiceMeshPeer(targetSessionId);
+        if (shouldForceRelay(attempts, ICE_RELAY_FALLBACK_ATTEMPTS)) nextPeer.setConfiguration({ ...rtcConfigRef.current, iceTransportPolicy: "relay" });
+        void offerToPeer(targetSessionId);
+      }
     }, timeoutMs);
     connectivityWatchdogTimersRef.current.set(targetSessionId, timer);
   }
@@ -1603,7 +1627,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     peer.ondatachannel = (event) => bindControlChannel(targetSessionId, event.channel);
     peer.ontrack = (event) => attachRemoteTrack(targetSessionId, event);
     peer.onconnectionstatechange = () => {
-      updatePeerStatus();
+      scheduleUpdatePeerStatus(targetSessionId, peer.connectionState === "disconnected" || peer.connectionState === "failed");
       if (peer.connectionState === "connected") clearConnectivityWatchdog(targetSessionId);
       // Mais um par significa mais uma cópia do vídeo saindo daqui. Redistribui o
       // orçamento assim que ele conecta, senão a transmissão fica estourando o
@@ -1807,17 +1831,47 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setPeerStatus(aggregateCallStatus(peers, signalingPhaseRef.current));
   }
 
-  function removeVoicePeer(sessionId: string) {
+  function clearPeerStatusSettleTimer(targetSessionId: string) {
+    const timer = peerStatusSettleTimersRef.current.get(targetSessionId);
+    if (timer === undefined) return;
+    window.clearTimeout(timer);
+    peerStatusSettleTimersRef.current.delete(targetSessionId);
+  }
+
+  // Só adia a atualização quando o par está PIORANDO (`troubled`) — uma
+  // melhora (voltou a "connected") é refletida na hora, sem folga, para não
+  // atrasar a boa notícia. Ver PEER_STATUS_SETTLE_MS.
+  function scheduleUpdatePeerStatus(targetSessionId: string, troubled: boolean) {
+    if (!troubled) { clearPeerStatusSettleTimer(targetSessionId); updatePeerStatus(); return; }
+    if (peerStatusSettleTimersRef.current.has(targetSessionId)) return; // já tem uma folga em andamento — não reinicia a contagem
+    const timer = window.setTimeout(() => {
+      peerStatusSettleTimersRef.current.delete(targetSessionId);
+      updatePeerStatus();
+    }, PEER_STATUS_SETTLE_MS);
+    peerStatusSettleTimersRef.current.set(targetSessionId, timer);
+  }
+
+  function removeVoicePeer(sessionId: string, options?: { preserveIceRestartState?: boolean }) {
     const restartTimer = iceRestartTimersRef.current.get(sessionId);
     if (restartTimer !== undefined) window.clearTimeout(restartTimer);
     iceRestartTimersRef.current.delete(sessionId);
-    iceRestartAttemptsRef.current.delete(sessionId);
-    iceStableSinceRef.current.delete(sessionId);
+    // preserveIceRestartState: quando quem está chamando é o próprio watchdog
+    // de conectividade recriando o RTCPeerConnection do MESMO participante (não
+    // uma saída de verdade), zerar o contador de tentativas aqui apagava o
+    // histórico de tentativas de ICE restart — a escalada para relay forçado
+    // (shouldForceRelay/ICE_RELAY_FALLBACK_ATTEMPTS) nunca era alcançada numa
+    // rota ruim, porque o watchdog recriava o par antes do contador acumular
+    // tentativas suficientes, resetando para zero a cada vez. Ver armConnectivityWatchdog.
+    if (!options?.preserveIceRestartState) {
+      iceRestartAttemptsRef.current.delete(sessionId);
+      iceStableSinceRef.current.delete(sessionId);
+    }
     makingOfferRef.current.delete(sessionId);
     ignoreOfferRef.current.delete(sessionId);
     isSettingRemoteAnswerPendingRef.current.delete(sessionId);
     pendingRenegotiationRef.current.delete(sessionId);
     clearConnectivityWatchdog(sessionId);
+    clearPeerStatusSettleTimer(sessionId);
     voiceMeshChannelsRef.current.get(sessionId)?.close();
     voiceMeshChannelsRef.current.delete(sessionId);
     voiceMeshPeersRef.current.get(sessionId)?.close();
