@@ -305,7 +305,19 @@ export class CloudflareSfuSession {
       const pending = requested.map((descriptor, index) => {
         const mid = responseTracks[index]?.mid;
         if (!mid) throw new Error("O SFU respondeu sem identificar uma track remota.");
-        return this.waitForTrack(mid).then((track) => ({ descriptor, track }));
+        const waiter = this.waitForTrack(mid).then((track) => ({ descriptor, track }));
+        // waitForTrack() já arma o timeout de 10s aqui, mas só ganhamos um
+        // catch de verdade mais abaixo, em `Promise.all(pending)` — depois de
+        // vários awaits de rede (setRemoteDescription/createAnswer/
+        // setLocalDescription/renegotiate). Se o timeout disparar antes
+        // disso (mais fácil agora, com a latência maior até o backend), o
+        // navegador já registra a rejeição como "uncaught (in promise)"
+        // nesse instante, mesmo o catch de quem chamou subscribe() acabando
+        // pegando o erro segundos depois. Este catch vazio só marca a
+        // promise como "tratada" cedo — a rejeição real continua fluindo
+        // normalmente por `Promise.all(pending)`, sem ser engolida aqui.
+        waiter.catch(() => {});
+        return waiter;
       });
 
       await this.peer.setRemoteDescription(response.sessionDescription);

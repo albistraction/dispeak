@@ -163,6 +163,31 @@ alguém), **migra automaticamente para o fallback em malha**
 começar a transmitir) — o usuário não precisa parar e transmitir de novo. A
 captura local (tela) nunca é interrompida durante toda essa recuperação.
 
+### Falha ao assinar UMA transmissão (`subscribeSfuBroadcast`)
+
+`CloudflareSfuSession.subscribe()` espera a track remota aparecer via
+`waitForTrack` (timeout de 10s) — pode estourar por uma corrida transitória
+(a publicação do outro lado ainda propagando no Cloudflare Calls) sem que o
+transporte em si esteja com problema. `subscribeSfuBroadcast` repete a MESMA
+chamada uma vez (`subscribeSfuTracksWithRetry`,
+`SFU_SUBSCRIBE_RETRY_DELAY_MS`) antes de desistir — repetir é seguro porque
+as tracks que falharam nunca entraram em `subscribed`, então são pedidas do
+zero. Se falhar de novo, só aciona `beginSfuRecovery` (fecha/recria a sessão
+inteira) quando `sfu.connectionPhase === "failed"` — reagir a
+`"connecting"/"recovering"` anteciparia a decisão que
+`handleConnectionStateChange`/`DISCONNECT_GRACE_MS` já toma com mais
+contexto. Com o transporte saudável, o problema é desta track específica (ex.:
+o remetente parou antes da assinatura completar); fechar a sessão inteira
+derrubaria as outras transmissões que este cliente já estava assistindo bem
+por ela — bug corrigido depois de um relato em produção (logs "não convergiu"/
+"Uncaught… A track do SFU não chegou a tempo").
+`CloudflareSfuSession.subscribe()` também anexa um `.catch(() => {})` vazio
+em cada promise de espera assim que ela é criada, só para marcá-la como
+"tratada" cedo — o timeout de 10s roda em paralelo aos awaits de negociação
+(`setRemoteDescription`/`createAnswer`/`setLocalDescription`/`renegotiate`) e
+pode disparar antes do `Promise.all` que consome a rejeição de verdade mais
+abaixo, o que o navegador já registrava como "uncaught (in promise)".
+
 ## Áudio da transmissão
 
 Sempre `contentHint="music"` (não passa pelos filtros de voz — regra
