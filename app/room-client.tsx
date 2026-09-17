@@ -96,6 +96,15 @@ const MESSAGE_POLL_INTERVAL_MS = 3_000;
 const MESSAGE_POLL_MAX_BACKOFF_MS = 30_000;
 const TYPING_POLL_INTERVAL_MS = 1_200;
 const TYPING_POLL_MAX_BACKOFF_MS = 12_000;
+// Uma assinatura de track do SFU (CloudflareSfuSession.subscribe) pode
+// estourar o timeout de espera por um motivo transitório — corrida entre a
+// publicação do outro lado terminar de propagar no Cloudflare Calls e a
+// nossa assinatura chegar, ou só a latência maior até o backend comendo
+// mais do orçamento de 10s antes mesmo da espera pela track começar. Repetir
+// a MESMA chamada é seguro (as tracks que falharam nunca entraram no
+// `subscribed` da sessão, então são pedidas de novo do zero) e resolve a
+// maioria desses casos sem precisar tocar na sessão SFU inteira.
+const SFU_SUBSCRIBE_RETRY_DELAY_MS = 1_500;
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
   { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup },
@@ -2219,7 +2228,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       return;
     }
     try {
-      const stream = await sfu.subscribe(tracks);
+      const stream = await subscribeSfuTracksWithRetry(sfu, tracks);
       if (stoppedBroadcastsRef.current.has(broadcastId)) {
         sfu.forgetSubscription(tracks);
         return;
@@ -2241,14 +2250,39 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       } else {
         upsertRemoteBroadcast({ id: broadcastId, sessionId: senderSessionId, userId: senderUserId, displayName, kind, stream } satisfies RemoteBroadcast);
       }
-    } catch {
-      if (sfuSessionRef.current === sfu) {
-        sfu.close();
-        sfuSessionRef.current = null;
-      }
-      setNotice("Não foi possível assinar a transmissão pelo SFU. Aguarde e tente entrar novamente na chamada.");
+    } catch (error) {
+      // Uma assinatura que falha (mesmo depois de repetir, ver
+      // subscribeSfuTracksWithRetry) não significa que a SESSÃO SFU inteira
+      // morreu — fechá-la sempre aqui derrubava TODAS as outras transmissões
+      // que este cliente já estava assistindo por ela, mesmo com a mídia
+      // delas passando bem, e nunca tentava de novo sozinho (mandava o
+      // usuário sair e voltar). Só aciona a autorrecuperação de sessão (a
+      // mesma usada por onStateChange/onFreeze — fecha, recria com
+      // backoff/até 3 tentativas e restaura publicação + as demais
+      // assinaturas) se o transporte já foi declarado "failed" por
+      // handleConnectionStateChange (que já dá sua própria janela de graça a
+      // um "disconnected" transitório — ver DISCONNECT_GRACE_MS). Reagir aqui
+      // a "connecting"/"recovering" seria antecipar essa decisão e recriar a
+      // sessão cedo demais. Com o transporte saudável, o problema é desta
+      // track/transmissão específica (ex.: o remetente parou antes da
+      // assinatura completar) — recriar a sessão inteira não ia resolver.
+      console.warn("Concord: falha ao assinar transmissão pelo SFU", broadcastId, error);
+      if (sfuSessionRef.current === sfu && sfu.connectionPhase === "failed") beginSfuRecovery(sfu);
+      else setNotice(`Não foi possível assinar a transmissão de ${displayName} pelo SFU.`);
     } finally {
       sfuPendingBroadcastsRef.current.delete(broadcastId);
+    }
+  }
+
+  // Retry único e de curto prazo antes de tratar a assinatura como
+  // definitivamente falha — ver SFU_SUBSCRIBE_RETRY_DELAY_MS.
+  async function subscribeSfuTracksWithRetry(sfu: CloudflareSfuSession, tracks: SfuTrackDescriptor[]): Promise<MediaStream> {
+    try {
+      return await sfu.subscribe(tracks);
+    } catch (error) {
+      console.warn("Concord: primeira tentativa de assinar tracks do SFU falhou, tentando de novo", error);
+      await new Promise<void>((resolve) => window.setTimeout(resolve, SFU_SUBSCRIBE_RETRY_DELAY_MS));
+      return sfu.subscribe(tracks);
     }
   }
 
