@@ -85,15 +85,46 @@ Fluxo:
 3. `CreateTicketAsync` tenta `TryClaimLingeringSessionAsync`: uma única
    requisição concorrente muda `lingering` para `claimed` e incrementa a
    geração. O TTL do claim é o menor entre o prazo restante da vaga e o do
-   ticket, portanto pedir um ticket nunca amplia os 75s originais.
+   ticket, mas nunca menos que `MinimumClaimGraceMs` (15s, ver ponto 6) — na
+   prática, pedir um ticket normalmente não amplia os 75s originais, exceto
+   nesse piso mínimo deliberado.
 4. Ao consumir o ticket, `RunAsync` ativa a vaga com
    `TryTransferSessionAsync`. Na mesma réplica, reaproveita o `Client` e faz
    `Rebind`; em outra, assume a mesma `sessionId`, abre um `Client` local e
    publica `session_transfer_away` para o dono antigo encerrar o socket velho.
    A geração impede qualquer cleanup atrasado de apagar a posse nova.
 5. Nenhum `peer_left`/`peer_joined` é emitido numa retomada válida. Se claim,
-   ticket ou transferência expirar/perder a corrida, o socket é recusado e a
-   vaga é removida definitivamente no prazo original.
+   ticket ou transferência expirar/perder a corrida de verdade, o socket é
+   recusado e a vaga é removida definitivamente.
+6. **Bug real corrigido (relatado em produção como "chamada desconectando
+   aleatoriamente e tocando o som de saída, sem nenhum erro no console" —
+   depois de já ter corrigido o watchdog de ICE do mesh e o timeout de
+   assinatura do SFU, que eram outros dois problemas distintos):**
+   `RemoveDefinitivelyAsync` (timer antigo de `BeginLingerOrRemoveAsync`), ao
+   encontrar a vaga já `claimed` (ticket emitido, handshake do WebSocket ainda
+   em voo), removia a sessão IMEDIATAMENTE usando a geração atual da
+   reivindicação — publicando `peer_left` (e logo um `peer_joined` com
+   sessionId novo) para uma retomada que ia terminar de se conectar instantes
+   depois. Ficou muito mais fácil de acontecer com a latência maior até o
+   backend desde a migração pro Railway: (a) o claim reivindicado perto do
+   fim da janela de 75s ficava com TTL efetivo perto de zero — a própria
+   CHAVE expirava do armazenamento antes do handshake terminar, mesmo sem
+   nenhuma remoção ativa (daí `MinimumClaimGraceMs`, o piso do ponto 3); (b)
+   mesmo com a chave viva, o timer antigo não dava nenhuma chance ao
+   handshake em voo — daí `ClaimHandshakeGraceSeconds`
+   (`VoiceSignalingRegistry`, 15s, calibrado com folga sobre o
+   `SOCKET_OPEN_TIMEOUT_MS` de 10s do cliente): ao achar `claimed`,
+   `RemoveDefinitivelyAsync` agora espera essa folga fixa e reconfere antes de
+   decidir — se a retomada completou nesse meio-tempo (`state` virou
+   `active`), não faz nada; senão, remove de verdade e publica `peer_left`
+   normalmente (uma reivindicação abandonada continua sendo limpa). Testes:
+   `Timer_antigo_de_linger_nao_derruba_retomada_claimed_que_termina_dentro_da_folga`
+   e `Reivindicacao_abandonada_ainda_assim_publica_peer_left_apos_a_folga`
+   (`tests/backend/VoiceSignalingConcurrencyTests.cs`),
+   `Reivindicacao_de_vaga_e_atomica_e_usa_piso_minimo_quando_a_janela_original_e_curta`
+   (`tests/backend/VoiceRealtimeBackplaneTests.cs`). Corrigido tanto no
+   backplane em memória (`VoiceBackplaneStore`) quanto no Redis (script Lua
+   `ClaimLingeringScript`) — os dois precisam da mesma regra.
 
 No lado do cliente, `signal_ready` reconcilia o roster: numa retomada (mesmo
 `sessionId` antes/depois) só remove pares que **não estão mais** no roster

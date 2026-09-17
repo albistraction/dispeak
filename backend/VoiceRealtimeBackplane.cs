@@ -186,6 +186,18 @@ public sealed class VoiceBackplaneStore
 {
     private sealed record Entry<T>(T Value, DateTimeOffset ExpiresAt);
 
+    // Uma reivindicação de vaga adormecida (TryClaimLingeringSession) perto do
+    // fim da janela original de linger sobrava quase zero tempo real de vida
+    // no armazenamento (o teto era sempre min(resto do linger, TTL do
+    // ticket) — nunca estendia além do prazo original) — a chave literalmente
+    // expirava do dicionário ANTES do handshake do WebSocket (mais lento desde
+    // a migração pro Railway) conseguir chegar a TryTransferSessionAsync, e
+    // ninguém achava mais a reivindicação para completar a retomada. Este piso
+    // é uma extensão pequena e DELIBERADA só nesse caso raro (reivindicar
+    // tarde demais), nunca uma licença pra lingar indefinidamente — mesmo
+    // valor de VoiceSignalingRegistry.ClaimHandshakeGraceSeconds (a folga que
+    // o timer antigo de linger também passou a dar antes de desistir de vez).
+    private const long MinimumClaimGraceMs = 15_000;
     private readonly ConcurrentDictionary<Guid, Entry<VoiceSessionRecord>> _sessions = new();
     private readonly ConcurrentDictionary<string, Entry<VoiceTicketRecord>> _tickets = new();
     private readonly ConcurrentDictionary<Guid, Entry<SyncSnapshotRecord>> _snapshots = new();
@@ -298,11 +310,15 @@ public sealed class VoiceBackplaneStore
             if (!_sessions.TryGetValue(sessionId, out var entry) || entry.ExpiresAt <= DateTimeOffset.UtcNow) return null;
             var record = entry.Value;
             if (record.RoomId != roomId || record.UserId != userId || record.State != "lingering") return null;
-            // Nunca estende além do prazo original da vaga adormecida: o teto
-            // efetivo é o MENOR entre o que já restava dela e o ttl pedido
-            // (normalmente o TTL do ticket) — mesma regra de
-            // VoiceSignalingRegistry.TryClaimLingeringSeat, agora também aqui.
-            var effectiveExpiresAt = entry.ExpiresAt < DateTimeOffset.UtcNow.Add(ttl) ? entry.ExpiresAt : DateTimeOffset.UtcNow.Add(ttl);
+            // O teto efetivo é o MENOR entre o que já restava da vaga
+            // adormecida e o ttl pedido (normalmente o TTL do ticket) —
+            // mesma regra de VoiceSignalingRegistry, agora também aqui. Mas
+            // nunca menos que MinimumClaimGraceMs (ver comentário na
+            // constante): uma reivindicação bem no fim da janela original
+            // ainda ganha uma folga mínima real para o handshake terminar.
+            var cappedExpiresAt = entry.ExpiresAt < DateTimeOffset.UtcNow.Add(ttl) ? entry.ExpiresAt : DateTimeOffset.UtcNow.Add(ttl);
+            var minimumExpiresAt = DateTimeOffset.UtcNow.AddMilliseconds(MinimumClaimGraceMs);
+            var effectiveExpiresAt = cappedExpiresAt > minimumExpiresAt ? cappedExpiresAt : minimumExpiresAt;
             var claimed = record with { State = "claimed", Generation = record.Generation + 1, ExpiresAt = effectiveExpiresAt };
             _sessions[sessionId] = new Entry<VoiceSessionRecord>(claimed, effectiveExpiresAt);
             return claimed;
@@ -456,6 +472,10 @@ public sealed class InMemoryVoiceRealtimeBackplane(VoiceBackplaneStore? store = 
 /// sincronizada). Nunca guarda SDP/ICE indefinidamente, nunca é usado para mídia.
 public sealed class RedisVoiceRealtimeBackplane : IVoiceRealtimeBackplane, IDisposable
 {
+    // Mesmo valor e mesma razão de VoiceBackplaneStore.MinimumClaimGraceMs —
+    // ver o comentário lá. Duplicado de propósito (script Lua vs. C#), no
+    // mesmo espírito das outras duas implementações deste arquivo.
+    private const long MinimumClaimGraceMs = 15_000;
     private const string EventsChannel = "concord:voice:events:v1";
     private const string SessionKeyPrefix = "concord:voice:session:v1:"; // + sessionId
     private const string RosterKeyPrefix = "concord:voice:roster:v1:"; // + roomId (SET de sessionIds)
@@ -468,7 +488,10 @@ public sealed class RedisVoiceRealtimeBackplane : IVoiceRealtimeBackplane, IDisp
     private static readonly JsonSerializerOptions WireOptions = new() { PropertyNamingPolicy = null }; // PascalCase — igual ao default do System.Text.Json usado no resto do backend
 
     // Lua: reivindicação atômica de uma vaga adormecida (ver
-    // VoiceBackplaneStore.TryClaimLingeringSession — mesma regra).
+    // VoiceBackplaneStore.TryClaimLingeringSession — mesma regra, inclusive o
+    // piso mínimo ARGV[5]/ARGV[6]: sem ele, reivindicar perto do fim da
+    // janela original de linger deixava a chave expirar do Redis antes do
+    // handshake do WebSocket terminar de chegar a TryTransferSessionAsync).
     private const string ClaimLingeringScript = """
         local raw = redis.call('GET', KEYS[1])
         if not raw then return false end
@@ -478,9 +501,12 @@ public sealed class RedisVoiceRealtimeBackplane : IVoiceRealtimeBackplane, IDisp
         local requested = tonumber(ARGV[3])
         if remaining <= 0 or requested <= 0 then return false end
         local effective = math.min(remaining, requested)
+        local minimumMs = tonumber(ARGV[5])
+        if effective < minimumMs then effective = minimumMs end
         rec.State = 'claimed'
         rec.Generation = rec.Generation + 1
         if rec.ExpiresAt > ARGV[4] then rec.ExpiresAt = ARGV[4] end
+        if rec.ExpiresAt < ARGV[6] then rec.ExpiresAt = ARGV[6] end
         local encoded = cjson.encode(rec)
         redis.call('SET', KEYS[1], encoded, 'PX', effective)
         return encoded
@@ -815,7 +841,9 @@ public sealed class RedisVoiceRealtimeBackplane : IVoiceRealtimeBackplane, IDisp
     public async Task<VoiceSessionRecord?> TryClaimLingeringSessionAsync(Guid roomId, Guid sessionId, Guid userId, TimeSpan ttl, CancellationToken cancellationToken)
     {
         var db = _connection.GetDatabase();
-        var result = await db.ScriptEvaluateAsync(ClaimLingeringScript, [SessionKeyPrefix + sessionId.ToString("N")], [roomId.ToString(), userId.ToString(), Math.Max(1L, (long)ttl.TotalMilliseconds), DateTimeOffset.UtcNow.Add(ttl).ToString("O")]);
+        var now = DateTimeOffset.UtcNow;
+        var result = await db.ScriptEvaluateAsync(ClaimLingeringScript, [SessionKeyPrefix + sessionId.ToString("N")],
+            [roomId.ToString(), userId.ToString(), Math.Max(1L, (long)ttl.TotalMilliseconds), now.Add(ttl).ToString("O"), MinimumClaimGraceMs, now.AddMilliseconds(MinimumClaimGraceMs).ToString("O")]);
         return DeserializeScriptResult<VoiceSessionRecord>(result);
     }
 
