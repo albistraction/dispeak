@@ -6,6 +6,9 @@ import {
   MIC_MAX_BITRATE_BPS,
   MIC_PRESENCE_DB,
   MIC_PROXIMITY_CUT_DB,
+  NOISE_SUPPRESSION_DESCRIPTIONS,
+  NOISE_SUPPRESSION_LABELS,
+  NOISE_SUPPRESSION_ORDER,
   STRONG_GATE_THRESHOLD_DB,
   enableOpusFecAndDtx,
   normalizeVoiceSettings,
@@ -30,6 +33,17 @@ test("cada perfil ativa somente o processamento esperado", () => {
   assert.equal(usesNativeNoiseSuppression("balanced"), false);
   assert.equal(usesRnnoise("strong"), true);
   assert.equal(usesNativeNoiseSuppression("strong"), true);
+});
+
+test("os três modos de supressão têm rótulo e descrição em pt-BR, sem duplicidade", () => {
+  assert.deepEqual(NOISE_SUPPRESSION_ORDER, ["light", "balanced", "strong"]);
+  for (const profile of NOISE_SUPPRESSION_ORDER) {
+    assert.ok(NOISE_SUPPRESSION_LABELS[profile], `falta rótulo para o perfil ${profile}`);
+    assert.ok(NOISE_SUPPRESSION_DESCRIPTIONS[profile], `falta descrição para o perfil ${profile}`);
+  }
+  const labels = NOISE_SUPPRESSION_ORDER.map((profile) => NOISE_SUPPRESSION_LABELS[profile]);
+  assert.equal(new Set(labels).size, labels.length, "rótulos não podem se repetir entre os modos");
+  assert.deepEqual(labels, ["Desligado", "Padrão", "Forte"]);
 });
 
 test("o gate forte fica progressivamente mais seletivo", () => {

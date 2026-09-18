@@ -126,6 +126,22 @@ export function normalizeVoiceSettings(value: unknown): VoiceSettings {
   };
 }
 
+// Rótulos e ordem dos três modos expostos na UI (menu rápido + configurações).
+// "light" = Desligado (só filtro nativo do navegador, sem RNNoise/gate),
+// "balanced" = Padrão (RNNoise, sem gate — prioriza naturalidade),
+// "strong" = Forte (RNNoise + gate — mais agressivo contra ruído contínuo).
+export const NOISE_SUPPRESSION_ORDER: NoiseSuppressionProfile[] = ["light", "balanced", "strong"];
+export const NOISE_SUPPRESSION_LABELS: Record<NoiseSuppressionProfile, string> = {
+  light: "Desligado",
+  balanced: "Padrão",
+  strong: "Forte",
+};
+export const NOISE_SUPPRESSION_DESCRIPTIONS: Record<NoiseSuppressionProfile, string> = {
+  light: "Mantém só o cancelamento de eco nativo do navegador. Sua voz não passa pelo supressor neural.",
+  balanced: "Cancelamento de eco nativo + RNNoise equilibrado. Prioriza naturalidade da voz.",
+  strong: "RNNoise mais agressivo com gate — reduz ventilador, teclado e ruído contínuo sem cortar sílabas.",
+};
+
 export function usesRnnoise(profile: NoiseSuppressionProfile) {
   return profile !== "light";
 }

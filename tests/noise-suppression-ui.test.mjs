@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+const root = new URL("../", import.meta.url);
+
+// Cobre a interface de 3 modos (Desligado/Padrão/Forte) e as garantias da
+// pipeline de microfone (RNNoise em AudioWorklet/WASM) que o restante da
+// suíte legada (tests/rendered-html.test.mjs) não trava mais isoladamente —
+// ver docs/agent-index/media-and-webrtc.md e .claude/docs/arquitetura.md.
+
+test("expõe os três modos de supressão (Desligado/Padrão/Forte) no menu rápido e nas configurações", async () => {
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const voiceSettings = await readFile(new URL("app/voice-settings.ts", root), "utf8");
+
+  assert.match(voiceSettings, /NOISE_SUPPRESSION_ORDER: NoiseSuppressionProfile\[\] = \["light", "balanced", "strong"\]/);
+  assert.match(voiceSettings, /light: "Desligado"/);
+  assert.match(voiceSettings, /balanced: "Padrão"/);
+  assert.match(voiceSettings, /strong: "Forte"/);
+
+  // As duas superfícies (menu rápido do dock e aba "Voz e vídeo" das
+  // configurações) usam a mesma fonte de rótulos/ordem — nunca uma lista
+  // duplicada e possivelmente divergente.
+  const occurrences = workspace.match(/NOISE_SUPPRESSION_ORDER\.map\(/g) ?? [];
+  assert.equal(occurrences.length, 2, "o seletor de 3 modos precisa existir no menu rápido e nas configurações completas");
+  assert.match(workspace, /role="radiogroup" aria-label="Nível de supressão de ruído"/);
+
+  // O clique no menu rápido não pode fechar sobre a variável do laço do
+  // .map() diretamente numa chamada a uma função com efeitos colaterais
+  // (setVoiceSettings/localStorage/replaceTrack) — isso reintroduz um bug
+  // de análise do React Compiler nesta base de código (arquivo mega-componente)
+  // que gera falsos positivos de pureza/refs em outros pontos do arquivo.
+  // dataset.mode evita capturar `mode` no fechamento.
+  assert.match(workspace, /onClick=\{\(event\) => void setNoiseSuppressionMode\(event\.currentTarget\.dataset\.mode as NoiseSuppressionProfile\)\}/);
+});
+
+test("troca de modo de supressão nunca renegocia nem cria um segundo pipeline", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const enableMicSource = room.slice(room.indexOf("async function enableMic("), room.indexOf("function activePlayerElement"));
+
+  assert.doesNotMatch(enableMicSource, /renegotiatePeer/, "trocar de perfil de supressão não pode disparar renegociação WebRTC");
+  // Uma única faixa processada é criada e reaproveitada em TODOS os
+  // remetentes já existentes (nunca uma faixa por peer).
+  assert.match(enableMicSource, /await Promise\.all\(\[\.\.\.voiceMeshMicSendersRef\.current\.values\(\)\]\.map\(async \(sender\) => \{ await sender\.replaceTrack\(newTrack\); await tuneMicEncoding\(sender\); \}\)\);/);
+  // Mudo e ganho sobrevivem à troca de pipeline.
+  assert.match(enableMicSource, /newTrack\.enabled = !micMutedRef\.current;/);
+});
+
+test("preserva o ganho de entrada configurado pelo usuário ao recriar o supressor", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const suppressorSource = room.slice(room.indexOf("async function createVoiceSuppressor"), room.indexOf("function workletUrl"));
+  assert.match(suppressorSource, /inputGain\.gain\.value = micGainRef\.current;/);
+});
+
+test("falha do AudioWorklet/WASM cai de volta para o stream nativo sem derrubar a chamada", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const enableMicSource = room.slice(room.indexOf("async function enableMic("), room.indexOf("function activePlayerElement"));
+
+  // createVoiceSuppressor (que carrega o worklet/WASM do RNNoise) roda dentro
+  // de um try/catch interno: qualquer falha (AudioWorklet indisponível, WASM
+  // não carrega, SIMD ausente) recaptura getUserMedia só com o processamento
+  // nativo do navegador — nunca deixa o usuário sem microfone.
+  const innerTry = enableMicSource.slice(enableMicSource.indexOf("let outgoingStream = capturedStream;"), enableMicSource.indexOf("const newTrack = outgoingStream"));
+  assert.match(innerTry, /nextSuppressor = await createVoiceSuppressor\(capturedStream, settings\);/);
+  assert.match(innerTry, /\} catch \{/);
+  assert.match(innerTry, /audio: microphoneConstraints\(deviceId, settings, true\)/, "fallback deve reforçar o processamento nativo (fallbackToNativeOnly)");
+  assert.match(innerTry, /setVoiceSuppressionMode\("browser"\)/);
+
+  // E uma falha em QUALQUER etapa (inclusive fora do bloco acima) restaura
+  // a UI para um estado seguro em vez de travar sem microfone.
+  assert.match(enableMicSource, /setVoiceSuppressionMode\("off"\)/);
+  assert.match(enableMicSource, /Permissão do microfone negada ou dispositivo indisponível\./);
+});
+
+test("usa AudioWorklet (nunca ScriptProcessorNode, obsoleto/thread principal) para o RNNoise", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  assert.doesNotMatch(room, /ScriptProcessorNode/);
+  assert.match(room, /context\.audioWorklet\.addModule/);
+  assert.match(room, /RnnoiseWorkletNode/);
+});
+
+test("o medidor visual não roda a cada frame de áudio nem trava a UI por RNNoise", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  // O grafo de áudio (AudioWorkletNode) processa fora da thread principal e
+  // independe de requestAnimationFrame — só a UI (medidor/aureola) usa rAF,
+  // que o navegador já pausa sozinho com a aba em segundo plano; a
+  // supressão de ruído em si (Web Audio/AudioWorklet) continua ativa.
+  const meterSource = room.slice(room.indexOf("function startMicrophoneMeter"), room.indexOf("function stopMicrophoneMeter"));
+  assert.match(meterSource, /requestAnimationFrame\(update\)/);
+  assert.match(meterSource, /timestamp - lastActivitySentRef\.current > 80/, "presença é agregada/limitada, não enviada por amostra de áudio");
+});
+
+test("libera todos os nós de áudio, tracks, workletnode e o AudioContext ao trocar/encerrar o supressor", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const disposeSource = room.slice(room.indexOf("function disposeVoiceSuppressor"), room.indexOf("function startMicrophoneMeter"));
+  assert.match(disposeSource, /outputStream\.getTracks\(\)\.forEach\(\(track\) => track\.stop\(\)\)/);
+  assert.match(disposeSource, /rawStream\.getTracks\(\)\.forEach\(\(track\) => track\.stop\(\)\)/);
+  assert.match(disposeSource, /void handle\.context\.close\(\)/);
+});
+
+test("o teste de microfone deixa ouvir a própria voz processada com aviso de fone e libera o áudio ao fechar", async () => {
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const roomTypes = await readFile(new URL("app/room-client/types.ts", root), "utf8");
+
+  assert.match(roomTypes, /getMicMonitorStream\(\): MediaStream \| null;/);
+  assert.match(workspace, /Ouvir minha voz processada/);
+  assert.match(workspace, /Use fones de ouvido: ouvir pela caixa de som pode causar eco\./);
+  // O efeito que liga a monitoração sempre limpa (pause + solta srcObject),
+  // tanto ao reexecutar (troca de modo/objetivo) quanto ao desmontar.
+  const monitorEffect = workspace.slice(workspace.indexOf("const audio = micMonitorAudioRef.current;") - 40, workspace.indexOf("const audio = micMonitorAudioRef.current;") + 700);
+  assert.match(monitorEffect, /audio\.pause\(\); audio\.srcObject = null;/);
+  // Fechar o menu do microfone (mudar de aba do popover) também encerra o teste.
+  assert.match(workspace, /setMicTestActive\(false\); setMicListenEnabled\(false\); setLocalVoiceLevel\(0\);/);
+});
