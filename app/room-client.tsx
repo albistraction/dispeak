@@ -91,6 +91,14 @@ const ICE_STABILITY_WINDOW_MS = 30_000;
 // o RTCPeerConnection inteiro é recriado do zero.
 const PEER_CONNECTIVITY_WATCHDOG_MS = 15_000;
 const ICE_RESTART_CONNECTIVITY_WATCHDOG_MS = 10_000;
+// O watchdog de conectividade só pode recriar um RTCPeerConnection se a
+// sinalização estiver "ready" continuamente há pelo menos esta janela. Sem
+// isso, durante um blip do backend (ex.: reinício no Railway) o socket abre,
+// fica "ready" por alguns segundos e cai de novo (código 1006) antes do
+// ICE/troca de candidatos ter qualquer chance de convergir — o watchdog então
+// recria o peer repetidamente sem jamais poder ter sucesso, só gerando churn.
+// Ver armConnectivityWatchdog: usa o mesmo iceRouteIsStable de ICE_STABILITY_WINDOW_MS.
+const SIGNAL_STABILITY_WINDOW_MS = 5_000;
 // `RTCPeerConnection.connectionState` passa por "disconnected" com frequência
 // só por uma oscilação momentânea de rede que se autorresolve sozinha (o
 // próprio handleIceConnectionState só decide de fato reiniciar o ICE depois de
@@ -215,6 +223,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const pendingRenegotiationRef = useRef(new Set<string>());
   const signalingPhaseRef = useRef<SignalingPhase>("idle");
   const signalingDisconnectedAtRef = useRef<number | null>(null);
+  // Desde quando a sinalização está continuamente "ready" nesta tentativa —
+  // null enquanto não está pronta. Ver SIGNAL_STABILITY_WINDOW_MS/armConnectivityWatchdog.
+  const signalReadySinceRef = useRef<number | null>(null);
   const meshTeardownTimerRef = useRef<number | null>(null);
   // Preenchido pelo efeito de sinalização; permite ao botão manual "Tentar
   // novamente" (só aparece depois que a recuperação automática desiste, ver
@@ -985,12 +996,17 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           clearMeshTeardownTimer();
           signalingDisconnectedAtRef.current = null;
           signalingPhaseRef.current = "connected";
-        } else if (signalingPhaseRef.current !== "recovering") {
+          signalReadySinceRef.current = Date.now();
+        } else {
+          // Qualquer fase que não seja "ready" quebra a sequência estável
+          // atual — uma nova tentativa (mesmo que rapidíssima) não herda a
+          // estabilidade da anterior.
+          signalReadySinceRef.current = null;
           // Numa recuperação (fase já "recovering") a fase não regride para
           // "connecting" só porque uma nova tentativa começou — é a MESMA
           // fonte de verdade (signalingPhaseRef) que decide o status visual
           // via updatePeerStatus/aggregateCallStatus.
-          signalingPhaseRef.current = "connecting";
+          if (signalingPhaseRef.current !== "recovering") signalingPhaseRef.current = "connecting";
         }
         console.debug(`Concord: sinalização época=${epoch} fase=${phase}`);
         updatePeerStatus();
@@ -1625,7 +1641,16 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // não há como enviar a oferta do substituto e o RTP existente ainda
       // pode estar fluindo. Deixa uma renegociação pendente para signal_ready
       // e conserva áudio/vídeo em vez de entrar numa tempestade de recriações.
-      if (stillWanted && signalSocketRef.current?.readyState !== WebSocket.OPEN) {
+      //
+      // A mesma lógica vale quando o socket ESTÁ aberto mas a sinalização
+      // ainda não provou estar estável (menos de SIGNAL_STABILITY_WINDOW_MS
+      // desde o último signal_ready): num blip do backend (ex.: reinício no
+      // Railway), o socket abre, fica "ready" por poucos segundos e cai nos
+      // 1006 antes do ICE ter qualquer chance de convergir — sem essa checagem
+      // o watchdog recria o RTCPeerConnection repetidamente, sem nunca poder
+      // ter sucesso, só gerando churn. Ver signalReadySinceRef/onPhaseChange.
+      const signalingStable = iceRouteIsStable(signalReadySinceRef.current, Date.now(), SIGNAL_STABILITY_WINDOW_MS);
+      if (stillWanted && (signalSocketRef.current?.readyState !== WebSocket.OPEN || !signalingStable)) {
         pendingRenegotiationRef.current.add(targetSessionId);
         updatePeerStatus();
         return;

@@ -248,6 +248,18 @@ Resumo do lado WebRTC:
 - `[SYMBOL:removeVoicePeer]` fecha datachannel+peer e limpa todos os `Map`/
   `Set` associados àquele `sessionId` (áudio, tracks remotas, timers
   pendentes, senders, anúncios de mídia).
+- `[SYMBOL:armConnectivityWatchdog]` recria o `RTCPeerConnection` do zero se
+  ele não voltar a `connected` dentro do prazo. Só faz isso se o WebSocket de
+  sinalização estiver aberto **e** tiver ficado `ready` continuamente por pelo
+  menos `SIGNAL_STABILITY_WINDOW_MS` (5s) — durante um blip curto do backend
+  (ex.: reinício no Railway, sockets caindo com código 1006 poucos segundos
+  depois de abrir), o socket "ready" momentâneo nunca dá tempo do ICE
+  convergir, e recriar o peer nesse cenário só gera churn sem chance real de
+  sucesso. Nesses casos a intenção fica pendente (`pendingRenegotiationRef`) e
+  é retomada no próximo `signal_ready` que provar estabilidade — ver
+  `signalReadySinceRef`/`onPhaseChange` e `iceRouteIsStable` em
+  `connection-recovery.ts` (mesma função usada para a janela de estabilidade
+  do ICE).
 
 ## STUN e TURN
 
