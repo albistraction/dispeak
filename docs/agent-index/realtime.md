@@ -88,6 +88,14 @@ Fluxo:
    ticket, mas nunca menos que `MinimumClaimGraceMs` (15s, ver ponto 6) — na
    prática, pedir um ticket normalmente não amplia os 75s originais, exceto
    nesse piso mínimo deliberado.
+   Existe uma janela anterior importante: o navegador pode receber o código
+   `1006` antes de o `ReceiveAsync` do backend observar o fechamento e trocar
+   `active → lingering`. Se o mesmo `resumeSessionId` ainda estiver `active`
+   (ou já `claimed` por outra tentativa), `CreateTicketAsync` devolve
+   `RetryResume` e o endpoint responde **409 retryable** com `Retry-After: 1`,
+   sem armazenar ticket e sem criar outro `sessionId`. O backoff single-flight
+   do cliente repete a mesma retomada. Isso impede sessões fantasmas e a
+   cascata `peer_left/peer_joined` + renegociação vista em produção.
 4. Ao consumir o ticket, `RunAsync` ativa a vaga com
    `TryTransferSessionAsync`. Na mesma réplica, reaproveita o `Client` e faz
    `Rebind`; em outra, assume a mesma `sessionId`, abre um `Client` local e
@@ -454,6 +462,12 @@ volta sozinha", "participante piscando na sidebar"):
   das mensagens") chegar dentro do prazo, o socket é considerado meio-aberto
   (proxy engoliu o FIN sem entregar `close`) e é fechado para forçar uma
   recuperação controlada, sem esperar o timeout nativo do navegador.
+- Falha transitória de Redis/backplane durante a renovação do lease ou o
+  roteamento de uma mensagem é isolada dentro do loop de `RunAsync`: é logada,
+  mas não escapa da requisição e não transforma uma oscilação do plano de
+  controle em fechamento WebSocket `1006`. Para `heartbeat`, o processo ainda
+  responde `heartbeat_ack` e tenta renovar o lease novamente no próximo ciclo;
+  áudio/vídeo continuam P2P/SFU e não dependem do Redis para transportar bytes.
 - Timeout próprio para a busca do ticket (`TICKET_FETCH_TIMEOUT_MS`, 8s, via
   `AbortController` combinado com o abort da própria conexão) e para a
   abertura do socket (`SOCKET_OPEN_TIMEOUT_MS`, 10s — força `close()` se ainda

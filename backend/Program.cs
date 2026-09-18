@@ -256,6 +256,11 @@ app.MapPost("/api/voice/{channelId:guid}/signal-ticket", async (Guid channelId, 
     if (user is null) return Results.Unauthorized();
     if (!await db.VoiceChannelExistsAsync(channelId, user.Id, ct)) return Results.NotFound(new { message = "Sala de voz não encontrada." });
     var ticket = await signaling.CreateTicketAsync(channelId, user, resumeSessionId, ct);
+    if (ticket.RetryResume)
+    {
+        context.Response.Headers.RetryAfter = "1";
+        return Results.Conflict(new { message = "A sessão anterior ainda está encerrando.", retryable = true, retryAfterMs = 1000 });
+    }
     var ice = await turn.GetConfigurationAsync(ct);
     return Results.Ok(new
     {
@@ -293,6 +298,14 @@ app.MapPost("/api/calls/{roomId:guid}/signal-ticket", async (Guid roomId, Guid? 
     // mesmo sessionId é reaproveitado e os outros participantes nunca
     // percebem que o WebSocket caiu — o RTCPeerConnection deles não é tocado.
     var ticket = await signaling.CreateTicketAsync(roomId, user, resumeSessionId, ct);
+    if (ticket.RetryResume)
+    {
+        // O browser pode observar 1006 antes de o backend observar o FIN e
+        // marcar a vaga como lingering. Não crie outra identidade durante
+        // essa janela: peça ao cliente para repetir a retomada.
+        context.Response.Headers.RetryAfter = "1";
+        return Results.Conflict(new { message = "A sessão anterior ainda está encerrando.", retryable = true, retryAfterMs = 1000 });
+    }
     var ice = await turn.GetConfigurationAsync(ct);
     return Results.Ok(new { ticket = ticket.Token, sessionId = ticket.SessionId, turnConfigured = ice.Configured, iceServers = ice.IceServers, turnExpiresAt = ice.ExpiresAt });
 }).RequireRateLimiting("turn");

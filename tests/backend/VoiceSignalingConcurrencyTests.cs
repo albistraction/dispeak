@@ -81,8 +81,38 @@ public class VoiceSignalingConcurrencyTests
         var sessionId = await SeedLingeringAsync(registry, roomId, user);
         var tickets = await Task.WhenAll(Enumerable.Range(0, 20)
             .Select(_ => Task.Run(() => registry.CreateTicketAsync(roomId, user, sessionId, CancellationToken.None))));
-        Assert.Equal(1, tickets.Count(ticket => ticket.SessionId == sessionId));
-        Assert.Equal(20, tickets.Select(ticket => ticket.Token).Distinct().Count());
+        Assert.All(tickets, ticket => Assert.Equal(sessionId, ticket.SessionId));
+        Assert.Equal(1, tickets.Count(ticket => !ticket.RetryResume));
+        Assert.Equal(19, tickets.Count(ticket => ticket.RetryResume));
+        Assert.Single(tickets.Where(ticket => !ticket.RetryResume).Select(ticket => ticket.Token).Distinct());
+    }
+
+    [Fact]
+    public async Task Retomada_pedida_antes_do_backend_observar_1006_nao_cria_sessao_fantasma()
+    {
+        var store = new VoiceBackplaneStore();
+        var backplane = new InMemoryVoiceRealtimeBackplane(store);
+        var registry = new VoiceSignalingRegistry(NullLogger<VoiceSignalingRegistry>.Instance, backplane, "instance-a");
+        var roomId = Guid.NewGuid();
+        var user = Usuario();
+        using var cts = new CancellationTokenSource();
+        var socket = new ControllableWebSocket();
+        var run = registry.Test_RunSessionAsync(roomId, user.Id, user.DisplayName, socket, cts.Token);
+
+        await WaitUntilAsync(() => backplane.GetRoomSessionsAsync(roomId, CancellationToken.None).Result.Count == 1);
+        var active = Assert.Single(await backplane.GetRoomSessionsAsync(roomId, CancellationToken.None));
+        Assert.Equal("active", active.State);
+
+        // Simula exatamente a ordem vista em produção: o navegador já
+        // recebeu 1006, mas o ReceiveAsync do backend ainda não terminou.
+        var retry = await registry.CreateTicketAsync(roomId, user, active.SessionId, CancellationToken.None);
+        Assert.True(retry.RetryResume);
+        Assert.Equal(active.SessionId, retry.SessionId);
+        Assert.Empty(retry.Token);
+        Assert.Single(await backplane.GetRoomSessionsAsync(roomId, CancellationToken.None));
+
+        cts.Cancel();
+        await Task.WhenAny(run, Task.Delay(1000));
     }
 
     [Fact]

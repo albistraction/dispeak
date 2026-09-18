@@ -74,7 +74,13 @@ public sealed class VoiceSignalingRegistry
     private const int TicketTtlSeconds = 45;
     private static readonly TimeSpan MaxSyncSnapshotAge = TimeSpan.FromHours(12);
 
-    public sealed record SignalingTicket(string Token, Guid SessionId);
+    // RetryResume=true não é um ticket consumível: significa que o navegador
+    // pediu para retomar uma sessão que o backplane ainda enxerga como ativa
+    // (ou que outra tentativa já reivindicou). Isso acontece numa janela real
+    // de corrida: o browser recebe 1006 antes de o ReceiveAsync do backend
+    // terminar e marcar a sessão como lingering. Emitir uma sessão NOVA nesse
+    // instante criava identidades fantasmas e reconstruía toda a malha.
+    public sealed record SignalingTicket(string Token, Guid SessionId, bool RetryResume = false);
 
     private sealed class Client(Guid sessionId, Guid userId, string displayName, string? avatarUrl, string accentColor, WebSocket socket)
     {
@@ -217,25 +223,63 @@ public sealed class VoiceSignalingRegistry
 
     public async Task<SignalingTicket> CreateTicketAsync(Guid channelId, AppUser user, Guid? resumeSessionId, CancellationToken cancellationToken)
     {
-        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
-        var expiresAt = DateTimeOffset.UtcNow.AddSeconds(TicketTtlSeconds);
-
         // A reivindicação da vaga adormecida acontece AQUI, de forma atômica
         // e DISTRIBUÍDA (Redis: script Lua compare-and-set; memória: lock por
         // sessão) — nunca só localmente. É isso que impede dois pedidos
         // concorrentes de ticket com o mesmo resumeSessionId, emitidos por
         // QUALQUER combinação de réplicas, de ganharem os dois o mesmo
-        // sessionId. Um pedido que perde a corrida recebe uma sessão nova.
+        // sessionId. Pedidos que chegam enquanto a sessão ainda está active
+        // ou já claimed recebem RetryResume, nunca uma identidade paralela.
         Guid sessionId;
         var isResume = false;
         if (resumeSessionId is { } candidate)
         {
             var claimed = await _backplane.TryClaimLingeringSessionAsync(channelId, candidate, user.Id, TimeSpan.FromSeconds(TicketTtlSeconds), cancellationToken);
-            if (claimed is not null) { sessionId = candidate; isResume = true; }
-            else sessionId = Guid.NewGuid();
+            if (claimed is not null)
+            {
+                sessionId = candidate;
+                isResume = true;
+            }
+            else
+            {
+                // O fechamento 1006 chega primeiro ao navegador e pode levar
+                // mais alguns instantes para desbloquear ReceiveAsync no
+                // servidor. Nesse intervalo a sessão antiga ainda é
+                // "active". Também pode existir um claim já em voo. Em ambos
+                // os casos, responder com um sessionId novo é incorreto:
+                // deixa a identidade antiga no roster e força peer_left /
+                // peer_joined + renegociação em cascata. O endpoint converte
+                // este resultado em 409 retryable; a máquina single-flight do
+                // cliente tenta o MESMO resumeSessionId novamente.
+                var existing = await _backplane.GetSessionAsync(channelId, candidate, cancellationToken);
+                if (existing is { } matching
+                    && matching.RoomId == channelId
+                    && matching.UserId == user.Id
+                    && matching.State is "active" or "claimed")
+                    return new SignalingTicket(string.Empty, candidate, RetryResume: true);
+
+                // A sessão pode ter mudado de active para lingering entre o
+                // primeiro CAS e a leitura acima. Tenta reivindicar uma vez
+                // mais antes de concluir que a vaga realmente desapareceu.
+                if (existing is { State: "lingering" } lingering
+                    && lingering.RoomId == channelId
+                    && lingering.UserId == user.Id)
+                {
+                    claimed = await _backplane.TryClaimLingeringSessionAsync(channelId, candidate, user.Id, TimeSpan.FromSeconds(TicketTtlSeconds), cancellationToken);
+                    if (claimed is not null)
+                    {
+                        sessionId = candidate;
+                        isResume = true;
+                    }
+                    else return new SignalingTicket(string.Empty, candidate, RetryResume: true);
+                }
+                else sessionId = Guid.NewGuid();
+            }
         }
         else sessionId = Guid.NewGuid();
 
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        var expiresAt = DateTimeOffset.UtcNow.AddSeconds(TicketTtlSeconds);
         var ticket = new VoiceTicketRecord(channelId, sessionId, isResume, user.Id, user.DisplayName, user.AvatarUrl, user.AccentColor, expiresAt);
         // Ticket opaco armazenado no backplane com TTL — QUALQUER réplica
         // pode consumi-lo (GETDEL/CAS atômico, ver TryConsumeTicketAsync),
@@ -541,8 +585,36 @@ public sealed class VoiceSignalingRegistry
                 } while (!result.EndOfMessage);
 
                 if (result.MessageType != WebSocketMessageType.Text || payloadStream.Length > 256_000) continue;
-                await _backplane.RenewSessionAsync(channelId, current.SessionId, _instanceId, current.Generation, SessionLeaseTtl, cancellationToken);
-                await RouteSignalAsync(channelId, room, current, Encoding.UTF8.GetString(payloadStream.ToArray()), cancellationToken);
+                var rawMessage = Encoding.UTF8.GetString(payloadStream.ToArray());
+                try
+                {
+                    // Redis/backplane é o plano de controle compartilhado,
+                    // não o transporte da mídia. Uma oscilação transitória
+                    // dele não pode escapar deste loop e abortar o WebSocket
+                    // com 1006 — isso derrubava a presença e iniciava uma
+                    // reconstrução de malha mesmo com o áudio P2P saudável.
+                    await _backplane.RenewSessionAsync(channelId, current.SessionId, _instanceId, current.Generation, SessionLeaseTtl, cancellationToken);
+                    await RouteSignalAsync(channelId, room, current, rawMessage, cancellationToken);
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (WebSocketException) { throw; }
+                catch (ObjectDisposedException) { throw; }
+                catch (Exception error)
+                {
+                    logger.LogWarning(error,
+                        "Falha transitória no plano de controle da sinalização para {UserId} na sala {ChannelId}; mantendo o WebSocket aberto",
+                        current.UserId, channelId);
+
+                    // O heartbeat também alimenta o watchdog do navegador.
+                    // Mesmo se o lease distribuído não pôde ser renovado
+                    // neste instante, confirma que ESTE socket/processo está
+                    // vivo. O próximo heartbeat tenta o Redis novamente.
+                    if (IsHeartbeat(rawMessage))
+                    {
+                        current.Touch();
+                        await SendAsync(current, new { type = "heartbeat_ack" }, cancellationToken);
+                    }
+                }
             }
         }
         catch (OperationCanceledException) { }
@@ -567,6 +639,18 @@ public sealed class VoiceSignalingRegistry
                 await BeginLingerOrRemoveAsync(channelId, room, current);
             }
         }
+    }
+
+    private static bool IsHeartbeat(string raw)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(raw);
+            return document.RootElement.TryGetProperty("type", out var type)
+                && type.ValueKind == JsonValueKind.String
+                && type.GetString() == "heartbeat";
+        }
+        catch (JsonException) { return false; }
     }
 
     private async Task RegisterFreshSessionAsync(Guid channelId, Client current, CancellationToken cancellationToken)
