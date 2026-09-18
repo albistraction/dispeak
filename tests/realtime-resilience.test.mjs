@@ -113,3 +113,28 @@ test("roster de voz é reconciliado por sessão (duas abas do mesmo usuário nã
   assert.match(models, /Guid SessionId = default\)/);
   assert.match(signaling, /public void Touch\(\) => Interlocked\.Exchange\(ref _lastSeen, DateTimeOffset\.UtcNow\.ToUnixTimeMilliseconds\(\)\)/);
 });
+
+// Bug real observado em produção: um blip curto do backend (Railway
+// reiniciando) faz o WebSocket de sinalização ficar "ready" por poucos
+// segundos e cair (código 1006) antes do ICE ter qualquer chance de
+// convergir. Sem checar a estabilidade da sinalização, o watchdog de
+// conectividade recriava o RTCPeerConnection repetidamente (visto nos logs
+// como "negociação com par não convergiu a tempo" duas vezes seguidas para o
+// mesmo par), sem nunca poder ter sucesso — só gerando churn.
+test("watchdog de conectividade so recria o peer com sinalizacao estavel", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+
+  assert.match(room, /const SIGNAL_STABILITY_WINDOW_MS = 5_000;/);
+  assert.match(room, /const signalReadySinceRef = useRef<number \| null>\(null\);/);
+
+  // onPhaseChange: "ready" marca desde quando está estável; qualquer outra
+  // fase (nova tentativa, mesmo que rapidíssima) zera a contagem.
+  assert.match(room, /if \(phase === "ready"\) \{[\s\S]{0,600}signalReadySinceRef\.current = Date\.now\(\);/);
+  assert.match(room, /\} else \{[\s\S]{0,600}signalReadySinceRef\.current = null;/);
+
+  // armConnectivityWatchdog: recriar o peer exige socket aberto E sinalização
+  // estável há SIGNAL_STABILITY_WINDOW_MS — reusa a mesma iceRouteIsStable do
+  // ICE_STABILITY_WINDOW_MS, não uma checagem paralela inventada.
+  assert.match(room, /const signalingStable = iceRouteIsStable\(signalReadySinceRef\.current, Date\.now\(\), SIGNAL_STABILITY_WINDOW_MS\);/);
+  assert.match(room, /if \(stillWanted && \(signalSocketRef\.current\?\.readyState !== WebSocket\.OPEN \|\| !signalingStable\)\) \{[\s\S]{0,150}pendingRenegotiationRef\.current\.add\(targetSessionId\)/);
+});
