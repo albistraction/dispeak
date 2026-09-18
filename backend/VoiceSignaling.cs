@@ -74,12 +74,9 @@ public sealed class VoiceSignalingRegistry
     private const int TicketTtlSeconds = 45;
     private static readonly TimeSpan MaxSyncSnapshotAge = TimeSpan.FromHours(12);
 
-    // RetryResume=true não é um ticket consumível: significa que o navegador
-    // pediu para retomar uma sessão que o backplane ainda enxerga como ativa
-    // (ou que outra tentativa já reivindicou). Isso acontece numa janela real
-    // de corrida: o browser recebe 1006 antes de o ReceiveAsync do backend
-    // terminar e marcar a sessão como lingering. Emitir uma sessão NOVA nesse
-    // instante criava identidades fantasmas e reconstruía toda a malha.
+    // RetryResume=true não é um ticket consumível: significa que outra
+    // tentativa já reivindicou (`claimed`) a mesma sessão. O cliente espera a
+    // tentativa em voo em vez de criar uma identidade paralela.
     public sealed record SignalingTicket(string Token, Guid SessionId, bool RetryResume = false);
 
     private sealed class Client(Guid sessionId, Guid userId, string displayName, string? avatarUrl, string accentColor, WebSocket socket)
@@ -109,6 +106,7 @@ public sealed class VoiceSignalingRegistry
         public string DisplayName { get; } = displayName;
         public string? AvatarUrl { get; } = avatarUrl;
         public string AccentColor { get; } = accentColor;
+        private long _socketBinding = 1;
         public WebSocket Socket { get; private set; } = socket;
         public SemaphoreSlim SendLock { get; } = new(1, 1);
         public long LastSeen => Interlocked.Read(ref _lastSeen);
@@ -123,7 +121,15 @@ public sealed class VoiceSignalingRegistry
         public CancellationTokenSource? LingerCts { get; set; }
 
         public void MarkTransferredAway() => Volatile.Write(ref _transferredAway, 1);
-        public void Rebind(WebSocket socket) => Socket = socket;
+        public long SocketBinding => Interlocked.Read(ref _socketBinding);
+        public bool IsCurrentBinding(long binding, WebSocket socket) =>
+            Interlocked.Read(ref _socketBinding) == binding && ReferenceEquals(Socket, socket);
+        public (long Binding, WebSocket PreviousSocket) Rebind(WebSocket socket)
+        {
+            var previous = Socket;
+            Socket = socket;
+            return (Interlocked.Increment(ref _socketBinding), previous);
+        }
         public void SetGeneration(long generation) => Interlocked.Exchange(ref _generation, generation);
 
         public void UpdatePresence(int level, bool muted, bool outputMuted, bool screenSharing = false, bool syncSession = false, bool syncSessionConductor = false)
@@ -234,7 +240,11 @@ public sealed class VoiceSignalingRegistry
         var isResume = false;
         if (resumeSessionId is { } candidate)
         {
-            var claimed = await _backplane.TryClaimLingeringSessionAsync(channelId, candidate, user.Id, TimeSpan.FromSeconds(TicketTtlSeconds), cancellationToken);
+            // Aceita tanto lingering quanto active: em produção o proxy pode
+            // entregar 1006 ao browser antes de o ReceiveAsync antigo acordar
+            // no backend. O claim atômico preserva a sessionId e invalida a
+            // geração antiga; RunAsync substitui o binding físico do socket.
+            var claimed = await _backplane.TryClaimSessionForReconnectAsync(channelId, candidate, user.Id, TimeSpan.FromSeconds(TicketTtlSeconds), cancellationToken);
             if (claimed is not null)
             {
                 sessionId = candidate;
@@ -265,7 +275,7 @@ public sealed class VoiceSignalingRegistry
                     && lingering.RoomId == channelId
                     && lingering.UserId == user.Id)
                 {
-                    claimed = await _backplane.TryClaimLingeringSessionAsync(channelId, candidate, user.Id, TimeSpan.FromSeconds(TicketTtlSeconds), cancellationToken);
+                    claimed = await _backplane.TryClaimSessionForReconnectAsync(channelId, candidate, user.Id, TimeSpan.FromSeconds(TicketTtlSeconds), cancellationToken);
                     if (claimed is not null)
                     {
                         sessionId = candidate;
@@ -456,6 +466,7 @@ public sealed class VoiceSignalingRegistry
     {
         var room = _rooms.GetOrAdd(channelId, _ => new ConcurrentDictionary<Guid, Client>());
         Client current;
+        long socketBinding;
         var isResume = ticket.IsResume;
 
         if (isResume && room.TryGetValue(ticket.SessionId, out var existingLocal))
@@ -469,9 +480,16 @@ public sealed class VoiceSignalingRegistry
             if (activated is not null)
             {
                 existingLocal.LingerCts?.Cancel();
-                existingLocal.Rebind(socket);
+                var rebound = existingLocal.Rebind(socket);
+                socketBinding = rebound.Binding;
                 existingLocal.SetGeneration(activated.Generation);
                 current = existingLocal;
+                // O socket anterior pode continuar preso no proxy mesmo
+                // depois de o navegador já ter observado 1006. Aborta o
+                // transporte físico antigo; o binding monotônico garante que
+                // o finally daquele RunAsync não linga/remove a sessão nova.
+                try { rebound.PreviousSocket.Abort(); }
+                catch (ObjectDisposedException) { }
                 logger.LogInformation("Sinalização: {UserId} retomou a sessão {SessionId} na sala {ChannelId} sem reconstruir a malha (mesma instância)", ticket.UserId, ticket.SessionId, channelId);
             }
             else
@@ -489,6 +507,7 @@ public sealed class VoiceSignalingRegistry
             // instância antiga é avisada (`session_transfer_away`) para
             // abandonar o timer de linger sem anunciar `peer_left`.
             current = new Client(ticket.SessionId, ticket.UserId, ticket.DisplayName, ticket.AvatarUrl, ticket.AccentColor, socket);
+            socketBinding = current.SocketBinding;
             var previousOwner = await _backplane.GetSessionAsync(channelId, ticket.SessionId, cancellationToken);
             var transferred = previousOwner is not null
                 ? await _backplane.TryTransferSessionAsync(channelId, ticket.SessionId, previousOwner.InstanceId, previousOwner.Generation, _instanceId, SessionLeaseTtl, cancellationToken)
@@ -511,6 +530,7 @@ public sealed class VoiceSignalingRegistry
         else
         {
             current = new Client(ticket.SessionId, ticket.UserId, ticket.DisplayName, ticket.AvatarUrl, ticket.AccentColor, socket);
+            socketBinding = current.SocketBinding;
             room[current.SessionId] = current;
             await RegisterFreshSessionAsync(channelId, current, cancellationToken);
             logger.LogInformation("Sinalização: {UserId} entrou na sala {ChannelId} (sessão {SessionId})", ticket.UserId, channelId, ticket.SessionId);
@@ -568,7 +588,7 @@ public sealed class VoiceSignalingRegistry
         var closedCleanly = false;
         try
         {
-            while (socket.State == WebSocketState.Open && !cancellationToken.IsCancellationRequested)
+            while (socket.State == WebSocketState.Open && current.IsCurrentBinding(socketBinding, socket) && !cancellationToken.IsCancellationRequested)
             {
                 using var payloadStream = new MemoryStream();
                 WebSocketReceiveResult result;
@@ -583,6 +603,11 @@ public sealed class VoiceSignalingRegistry
                     if (result.MessageType != WebSocketMessageType.Text) break;
                     await payloadStream.WriteAsync(buffer.AsMemory(0, result.Count), cancellationToken);
                 } while (!result.EndOfMessage);
+
+                // Um RunAsync antigo pode ter sido desbloqueado pelo Abort
+                // feito durante Rebind. Ele não pode processar nem renovar
+                // nada usando a geração/socket da retomada nova.
+                if (!current.IsCurrentBinding(socketBinding, socket)) return;
 
                 if (result.MessageType != WebSocketMessageType.Text || payloadStream.Length > 256_000) continue;
                 var rawMessage = Encoding.UTF8.GetString(payloadStream.ToArray());
@@ -622,7 +647,12 @@ public sealed class VoiceSignalingRegistry
         catch (JsonException error) { logger.LogInformation(error, "Sinalização WebRTC inválida de {UserId}", ticket.UserId); }
         finally
         {
-            if (current.TransferredAway)
+            if (!current.IsCurrentBinding(socketBinding, socket))
+            {
+                // Binding físico substituído por uma retomada na mesma
+                // instância. A nova execução é a única dona do cleanup.
+            }
+            else if (current.TransferredAway)
             {
                 // A posse já foi transferida para outra instância (ver
                 // "session_transfer_away" em HandleBackplaneEventAsync) — não

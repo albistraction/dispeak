@@ -31,10 +31,10 @@ objeto nomeado (nunca array na raiz); erro sempre
 
 | Método | Rota | Auth | Rate limit | Request | Response | Arquivo | Consumidor |
 |---|---|---|---|---|---|---|---|
-| POST | `[ENDPOINT:POST:/api/voice/{channelId}/signal-ticket]` | sim | `turn` | query opcional `resumeSessionId` | 200 `{ticket,sessionId,turnConfigured,iceServers,turnExpiresAt}`; 409 `{message,retryable:true,retryAfterMs:1000}` se a sessão pedida ainda está `active/claimed` | Program.cs | **nenhum uso confirmado no frontend atual** — ver [unresolved.md](unresolved.md) |
+| POST | `[ENDPOINT:POST:/api/voice/{channelId}/signal-ticket]` | sim | `turn` | query opcional `resumeSessionId` | 200 `{ticket,sessionId,turnConfigured,iceServers,turnExpiresAt}`; retomada reivindica atomicamente sessão `active/lingering`; 409 `{message,retryable:true,retryAfterMs:1000}` somente se outro claim já está em voo | Program.cs | **nenhum uso confirmado no frontend atual** — ver [unresolved.md](unresolved.md) |
 | GET | `[ENDPOINT:GET:/api/voice/{channelId}/ice-servers]` | sim | `turn` | — | `{turnConfigured,iceServers,turnExpiresAt}` | Program.cs:157 | idem, sem uso confirmado |
 | GET | `[ENDPOINT:GET:/ws/voice/{channelId}]` | ticket na query | — | upgrade WS | — | Program.cs:166 | idem, sem uso confirmado |
-| POST | `[ENDPOINT:POST:/api/calls/{roomId}/signal-ticket]` | sim | `turn` | query opcional `resumeSessionId` | idem; 409 transitório impede criar outro `sessionId` na corrida browser-1006/backend-FIN | Program.cs | `app/room-client.tsx` — **rota real usada tanto para voz de canal quanto para chamada privada** (confirmado por grep) |
+| POST | `[ENDPOINT:POST:/api/calls/{roomId}/signal-ticket]` | sim | `turn` | query opcional `resumeSessionId` | idem; preserva o ID inclusive na corrida browser-1006/backend-FIN | Program.cs | `app/room-client.tsx` — **rota real usada tanto para voz de canal quanto para chamada privada** (confirmado por grep) |
 | GET | `[ENDPOINT:GET:/api/calls/{roomId}/ice-servers]` | sim | `turn` | — | idem | Program.cs:182 | `app/room-client.tsx`, confirmado |
 | GET | `[ENDPOINT:GET:/ws/calls/{roomId}]` | ticket na query | — | upgrade WS | — | Program.cs:191 | `app/room-client.tsx`, confirmado — ver [realtime.md](realtime.md) |
 | POST | `[ENDPOINT:POST:/api/calls/{roomId}/sfu/sessions]` | sim | `sfu` | — | `{configured,sessionId?}` | Program.cs | `app/cloudflare-sfu.ts`; cria sessão sem expor App Secret |

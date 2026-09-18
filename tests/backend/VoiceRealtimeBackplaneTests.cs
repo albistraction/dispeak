@@ -69,6 +69,24 @@ public class VoiceRealtimeBackplaneTests
     }
 
     [Fact]
+    public async Task Retomada_explicitamente_reivindica_sessao_ainda_active_sem_trocar_id()
+    {
+        var backplane = new InMemoryVoiceRealtimeBackplane();
+        var roomId = Guid.NewGuid();
+        var sessionId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        await backplane.RegisterSessionAsync(Session(roomId, sessionId, userId, "old"), TimeSpan.FromMinutes(1), CancellationToken.None);
+
+        var claimed = await backplane.TryClaimSessionForReconnectAsync(roomId, sessionId, userId, TimeSpan.FromSeconds(45), CancellationToken.None);
+
+        Assert.NotNull(claimed);
+        Assert.Equal(sessionId, claimed!.SessionId);
+        Assert.Equal("claimed", claimed.State);
+        Assert.Equal(1, claimed.Generation);
+        Assert.Null(await backplane.TryClaimSessionForReconnectAsync(roomId, sessionId, userId, TimeSpan.FromSeconds(45), CancellationToken.None));
+    }
+
+    [Fact]
     public async Task Sessao_reivindicada_volta_a_active_e_renova_com_a_nova_geracao()
     {
         var backplane = new InMemoryVoiceRealtimeBackplane();
