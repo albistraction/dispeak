@@ -11,10 +11,11 @@ import { computeBackoffDelayMs } from "./room-client/connection-recovery";
 import RoomClient, { type RoomClientHandle, type VoiceConnectionStats } from "./room-client";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
 import { Badge, Button, Dialog, FormError, IconButton, ImageCropDialog, InlineLabel, Select, TextArea, TextInput, Toast, type CropKind } from "./ui";
-import { DEFAULT_VOICE_SETTINGS, normalizeVoiceSettings, type VoiceSettings } from "./voice-settings";
+import { DEFAULT_VOICE_SETTINGS, NOISE_SUPPRESSION_DESCRIPTIONS, NOISE_SUPPRESSION_LABELS, NOISE_SUPPRESSION_ORDER, normalizeVoiceSettings, type NoiseSuppressionProfile, type VoiceSettings } from "./voice-settings";
 import type { Channel, DeleteTarget, DirectConversation, FriendOverview, FriendSummary, InvitePreviewServer, MentionNotification, MicrophoneOption, PendingInvite, PresenceStatus, PrivateCall, Server, ServerMember, User, UserSearchResult, VoiceMember } from "./workspace-client/types";
 import { PRESENCE_DOT_CLASS, ProfileAvatar, PresenceRing } from "./workspace-client/profile-avatar";
 import { profileMediaUrl } from "./workspace-client/media-cdn";
+import { createRevisionTracker, createVoiceRosterStore, deriveVisibleMembers, hasAnyActiveSession, isStaleRevision, recordAppliedRevision, reconcileVoiceRosterSnapshot, removeVoiceSession, sessionKeyFor, upsertVoiceSession } from "./workspace-client/voice-roster";
 
 export type { InvitePreviewChannel, InvitePreviewServer, User, VoiceMember } from "./workspace-client/types";
 
@@ -146,6 +147,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [connectionStats, setConnectionStats] = useState<VoiceConnectionStats | null>(null);
   const [connectionStatsLoading, setConnectionStatsLoading] = useState(false);
   const [micTestActive, setMicTestActive] = useState(false);
+  const [micListenEnabled, setMicListenEnabled] = useState(false);
+  const micMonitorAudioRef = useRef<HTMLAudioElement | null>(null);
   const [localVoiceLevel, setLocalVoiceLevel] = useState(0);
   const [, setLocalSpeaking] = useState(false);
   const [microphones, setMicrophones] = useState<MicrophoneOption[]>([]);
@@ -177,7 +180,16 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const directRoomRef = useRef<RoomClientHandle>(null);
   const localVoiceRef = useRef({ level: 0, muted: false, outputMuted: false, screenSharing: false, syncSession: false });
   const activeVoiceChannelRef = useRef("");
-  const realtimePresenceRef = useRef(new Map<string, { member: VoiceMember; receivedAt: number }>());
+  // Presença de voz "quente" reconciliada POR SESSÃO (não só por usuário) —
+  // ver app/workspace-client/voice-roster.ts. Corrige o bug real de duas
+  // abas/dispositivos do mesmo usuário: a saída de uma sessão nunca apaga a
+  // outra, só o usuário some quando NENHUMA sessão dele continua ativa.
+  const voiceRosterStoreRef = useRef(createVoiceRosterStore());
+  // Revisão monotônica por canal já aplicada (ver VoiceRosterChange.Revision
+  // no backend) — segunda linha de defesa contra um evento entregue fora de
+  // ordem, complementar à entrega ordenada por consumidor único do backend
+  // (VoiceRosterBridge).
+  const voiceRosterRevisionRef = useRef(createRevisionTracker());
   const departedPresenceRef = useRef(new Map<string, number>());
   const privateCallRef = useRef<PrivateCall | null>(null);
   const incomingRequestIdsRef = useRef<Set<string> | null>(null);
@@ -579,7 +591,13 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }, [privateCall?.id, privateCall?.status, user.id]);
   useEffect(() => {
     if (!privateCall) return;
-    const endOnPageHide = () => {
+    // Mesma ressalva do efeito de presença de voz logo abaixo: um `pagehide`
+    // que entra no BFCache (`event.persisted === true`) não é um encerramento
+    // de verdade — a página volta pelo `pageshow` segundos depois. Encerrar a
+    // ligação privada nesse caso derrubaria uma chamada que continuaria
+    // funcionando se a aba não tivesse sido "congelada" achando que era saída.
+    const endOnPageHide = (event: PageTransitionEvent) => {
+      if (event.persisted) return;
       const endpoint = `${API_URL}/api/private-calls/${privateCall.id}/end`;
       if (!navigator.sendBeacon(endpoint, new Blob([], { type: "text/plain" })))
         void fetch(endpoint, { method: "POST", credentials: "include", keepalive: true, cache: "no-store" });
@@ -608,25 +626,37 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }, []);
   // Seed inicial (mount) e resync depois de uma reconexão do hub — dali em
   // diante, join/saída/mudo/surdo/tela/sessão sincronizada chegam por push
-  // (evento "voice_roster_changed", ver applyVoiceRosterChange) em vez de poll.
-  // upsertRealtimePresence já resolve o merge com o que a malha P2P da sala
-  // ativa publica em tempo real (realtimePresenceRef) — não precisa duplicar
-  // essa lógica aqui, só respeitar quem acabou de sair (departedPresenceRef).
+  // (evento "voice_roster_changed", ver applyVoiceRosterChange) em vez de
+  // poll. Reconciliação AUTORITATIVA de verdade (ver
+  // reconcileVoiceRosterSnapshot): antes esta função só adicionava
+  // participantes — nunca removia quem não estava mais no snapshot, deixando
+  // fantasma depois de uma reconexão do hub que perdeu um "left" no meio.
   async function refreshVoiceRoster() {
+    // Capturado ANTES do fetch: uma sessão que chegar por push (voice_roster_changed)
+    // enquanto o snapshot ainda está em voo é mais NOVA que ele — a
+    // reconciliação nunca pode apagá-la só porque o snapshot (mais velho) não
+    // a contém ainda.
+    const fetchStartedAt = Date.now();
     try {
       const result = await api<{ members: VoiceMember[] }>("/api/voice/presence", { cache: "no-store" });
-      const now = Date.now();
-      for (const member of result.members) {
-        if (now - (departedPresenceRef.current.get(member.userId) ?? -Infinity) < REALTIME_PRESENCE_GRACE_MS) continue;
-        upsertRealtimePresence(member);
-      }
+      reconcileVoiceRosterSnapshot(voiceRosterStoreRef.current, result.members, {
+        now: Date.now(),
+        fetchStartedAt,
+        isRecentlyDeparted: (userId) => Date.now() - (departedPresenceRef.current.get(userId) ?? -Infinity) < REALTIME_PRESENCE_GRACE_MS,
+      });
+      setVoiceMembers(deriveVisibleMembers(voiceRosterStoreRef.current));
     } catch { /* a sessão pode estar sendo restaurada */ }
   }
   useEffect(() => { void refreshVoiceRoster(); }, []);
   function applyVoiceRosterChange(payload: unknown) {
-    const data = payload as { kind?: string; member?: VoiceMember } | null;
+    const data = payload as { kind?: string; member?: VoiceMember; revision?: number } | null;
     if (!data?.member) return;
-    if (data.kind === "left") removeRealtimePresence(data.member.userId);
+    const channelId = data.member.channelId;
+    // Segunda linha de defesa contra evento fora de ordem — a entrega em si
+    // já é ordenada por um único consumidor no backend (VoiceRosterBridge).
+    if (isStaleRevision(voiceRosterRevisionRef.current, channelId, data.revision)) return;
+    recordAppliedRevision(voiceRosterRevisionRef.current, channelId, data.revision);
+    if (data.kind === "left") removeRealtimePresence(data.member.userId, data.member.sessionId ?? undefined);
     else upsertRealtimePresence(data.member);
   }
   useEffect(() => {
@@ -636,7 +666,16 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }, [mediaState.screen, mediaState.movie]);
   useEffect(() => {
     if (!activeVoiceChannelId) return;
-    const leaveOnPageHide = () => {
+    // `pagehide` dispara não só ao fechar a aba de verdade, mas também ao
+    // entrar no BFCache (navegação para trás/frente, troca de app no celular
+    // que suspende a aba) — nesses casos `event.persisted === true` e a
+    // página volta pelo `pageshow` (ver o efeito de reconexão do hub) sem que
+    // a sinalização de voz ou a malha WebRTC tenham necessariamente caído.
+    // Sem esta checagem, um `pagehide` temporário apagava a presença de uma
+    // chamada que ia ser retomada instantes depois — bug real relatado como
+    // "sumiu da sidebar sem sair da call".
+    const leaveOnPageHide = (event: PageTransitionEvent) => {
+      if (event.persisted) return;
       const endpoint = `${API_URL}/api/voice/presence/leave`;
       if (!navigator.sendBeacon(endpoint, new Blob([], { type: "text/plain" })))
         void fetch(endpoint, { method: "POST", credentials: "include", keepalive: true, cache: "no-store" });
@@ -670,8 +709,24 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     return () => { active = false; window.clearInterval(interval); };
   }, [connectionStatsOpen, activeVoiceChannelId, activeVoicePrivate]);
   useEffect(() => {
-    if (quickAudioMenu !== "mic") { setMicTestActive(false); setLocalVoiceLevel(0); }
+    if (quickAudioMenu !== "mic") { setMicTestActive(false); setMicListenEnabled(false); setLocalVoiceLevel(0); }
   }, [quickAudioMenu]);
+  // Monitoração do teste de microfone: liga a própria voz processada (saída
+  // do supressor, já em uso pela chamada) num <audio> local só enquanto o
+  // teste E "ouvir minha voz" estiverem ativos. Reexecuta ao trocar de modo
+  // de supressão (voiceSettings muda depois de applyVoiceSettings), então a
+  // troca de Desligado/Padrão/Forte durante o teste sempre religa na saída
+  // nova sem precisar reabrir o microfone. O cleanup roda em toda
+  // reexecução e na desmontagem — nunca deixa a reprodução tocando sozinha.
+  useEffect(() => {
+    const audio = micMonitorAudioRef.current;
+    if (!audio) return;
+    if (!micTestActive || !micListenEnabled || !activeVoiceChannelId) { audio.pause(); audio.srcObject = null; return; }
+    const stream = activeRoomRef.current?.getMicMonitorStream() ?? null;
+    audio.srcObject = stream;
+    if (stream) void audio.play().catch(() => undefined);
+    return () => { audio.pause(); audio.srcObject = null; };
+  }, [micTestActive, micListenEnabled, activeVoiceChannelId, voiceSettings.noiseSuppression, voiceSettings.noiseGate, activeRoomRef]);
   useEffect(() => {
     if (!pendingVoiceJoin || !channel || channel.id !== pendingVoiceJoin.channelId || channel.kind !== "voice") return;
     const pending = pendingVoiceJoin;
@@ -1223,7 +1278,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     setVoiceMuted(false);
     setOutputMuted(false);
     localVoiceRef.current = { level: 0, muted: false, outputMuted: false, screenSharing: false, syncSession: false };
-    realtimePresenceRef.current.delete(user.id);
+    // Saída LOCAL explícita — sem sessionId remove TODAS as sessões próprias
+    // conhecidas nesta aba (não há nada a preservar: fomos nós que saímos).
+    removeVoiceSession(voiceRosterStoreRef.current, user.id);
     departedPresenceRef.current.set(user.id, Date.now());
     setVoiceMembers((current) => current.filter((member) => member.userId !== user.id));
     await api("/api/voice/presence", { method: "DELETE" }).catch(() => undefined);
@@ -1277,27 +1334,44 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     window.addEventListener("pointerup", onUp);
   }
 
+  // Reconciliada POR SESSÃO (ver app/workspace-client/voice-roster.ts) — a UI
+  // continua mostrando uma linha por usuário (deriveVisibleMembers escolhe a
+  // sessão mais recente como representante), mas uma saída só apaga a sessão
+  // que saiu de verdade, nunca o usuário inteiro enquanto outra sessão dele
+  // (duas abas, dois dispositivos) continuar ativa.
   function upsertRealtimePresence(rawMember: VoiceMember) {
     departedPresenceRef.current.delete(rawMember.userId);
+    const sessions = voiceRosterStoreRef.current.get(rawMember.userId);
+    const previousForSession = sessions?.get(sessionKeyFor(rawMember.sessionId))?.member;
+    // voiceMemberFromPeer (caminho P2P) não sabe se o par está transmitindo tela ou
+    // numa sessão sincronizada — preserva o último valor que veio do backend em vez
+    // de apagar pra undefined a cada atualização de nível/mudo vinda da malha.
+    const member: VoiceMember = { ...rawMember, screenSharing: rawMember.screenSharing ?? previousForSession?.screenSharing, syncSession: rawMember.syncSession ?? previousForSession?.syncSession, syncSessionConductor: rawMember.syncSessionConductor ?? previousForSession?.syncSessionConductor };
+    upsertVoiceSession(voiceRosterStoreRef.current, member, Date.now());
     setVoiceMembers((current) => {
-      const previous = current.find((item) => item.userId === rawMember.userId);
-      // voiceMemberFromPeer (caminho P2P) não sabe se o par está transmitindo tela ou
-      // numa sessão sincronizada — preserva o último valor que veio do backend em vez
-      // de apagar pra undefined a cada atualização de nível/mudo vinda da malha.
-      const member: VoiceMember = { ...rawMember, screenSharing: rawMember.screenSharing ?? previous?.screenSharing, syncSession: rawMember.syncSession ?? previous?.syncSession, syncSessionConductor: rawMember.syncSessionConductor ?? previous?.syncSessionConductor };
-      realtimePresenceRef.current.set(member.userId, { member, receivedAt: Date.now() });
-      const previousTalking = Boolean(previous && previous.level > 8 && !previous.muted);
-      const nextTalking = member.level > 8 && !member.muted;
-      if (previous && previous.channelId === member.channelId && previous.displayName === member.displayName && previous.avatarUrl === member.avatarUrl && previous.accentColor === member.accentColor && previous.muted === member.muted && previous.outputMuted === member.outputMuted && previous.screenSharing === member.screenSharing && previous.syncSession === member.syncSession && previous.syncSessionConductor === member.syncSessionConductor && previousTalking === nextTalking) return current;
-      return [...current.filter((item) => item.userId !== member.userId), member]
-        .sort((left, right) => Date.parse(left.joinedAt) - Date.parse(right.joinedAt));
+      const previousShown = current.find((item) => item.userId === member.userId);
+      const previousTalking = Boolean(previousShown && previousShown.level > 8 && !previousShown.muted);
+      const nextVisible = deriveVisibleMembers(voiceRosterStoreRef.current);
+      const nextShown = nextVisible.find((item) => item.userId === member.userId);
+      const nextTalking = Boolean(nextShown && nextShown.level > 8 && !nextShown.muted);
+      // Só troca a referência do array (re-renderiza) se o que a UI mostra
+      // para este usuário realmente mudou — evita re-render a cada amostra de
+      // nível de uma sessão que nem é a representante no momento.
+      if (previousShown && nextShown && previousShown.channelId === nextShown.channelId && previousShown.displayName === nextShown.displayName && previousShown.avatarUrl === nextShown.avatarUrl && previousShown.accentColor === nextShown.accentColor && previousShown.muted === nextShown.muted && previousShown.outputMuted === nextShown.outputMuted && previousShown.screenSharing === nextShown.screenSharing && previousShown.syncSession === nextShown.syncSession && previousShown.syncSessionConductor === nextShown.syncSessionConductor && previousTalking === nextTalking) return current;
+      return nextVisible;
     });
   }
 
-  function removeRealtimePresence(userId: string) {
-    realtimePresenceRef.current.delete(userId);
+  function removeRealtimePresence(userId: string, sessionId?: string) {
+    removeVoiceSession(voiceRosterStoreRef.current, userId, sessionId);
     departedPresenceRef.current.set(userId, Date.now());
-    setVoiceMembers((current) => current.filter((member) => member.userId !== userId));
+    setVoiceMembers((current) => {
+      // Outra sessão do mesmo usuário continua ativa (duas abas/dispositivos,
+      // ou uma vaga em linger sobrepondo a reconexão) — não some da sidebar,
+      // só atualiza para refletir a sessão remanescente mais recente.
+      if (hasAnyActiveSession(voiceRosterStoreRef.current, userId)) return deriveVisibleMembers(voiceRosterStoreRef.current);
+      return current.filter((member) => member.userId !== userId);
+    });
   }
 
   async function changeMicrophone(deviceId: string) {
@@ -1381,6 +1455,22 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   async function toggleQuickNoiseSuppression() {
     if (!activeVoiceChannelId) return;
     const next: VoiceSettings = { ...voiceSettings, noiseSuppression: voiceSettings.noiseSuppression !== "light" ? "light" : "strong", noiseGate: "aggressive" };
+    if (!await activeRoomRef.current?.applyVoiceSettings(next, selectedMicrophone || undefined)) {
+      setError("Não foi possível alterar a supressão de ruído.");
+      return;
+    }
+    setVoiceSettings(next);
+    localStorage.setItem("concord-voice-settings", JSON.stringify(next));
+  }
+
+  // Seletor explícito de 3 modos (Desligado/Padrão/Forte) — o botão rápido do
+  // dock (toggleQuickNoiseSuppression acima) continua um atalho binário
+  // ligar/desligar; este é o controle granular do menu de áudio e das
+  // configurações. Troca de modo nunca derruba a chamada: applyVoiceSettings
+  // já faz replaceTrack nos senders existentes (ver room-client.tsx).
+  async function setNoiseSuppressionMode(mode: NoiseSuppressionProfile) {
+    if (!activeVoiceChannelId) return;
+    const next: VoiceSettings = { ...voiceSettings, noiseSuppression: mode, noiseGate: mode === "strong" ? "aggressive" : voiceSettings.noiseGate };
     if (!await activeRoomRef.current?.applyVoiceSettings(next, selectedMicrophone || undefined)) {
       setError("Não foi possível alterar a supressão de ruído.");
       return;
@@ -1659,9 +1749,21 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               <header className="flex items-center justify-between border-b border-stone-200 px-3.5 py-2.5 text-sm font-semibold dark:border-stone-800"><span className="flex items-center gap-2"><RiMicFill className="h-4 w-4" /><b>Microfone</b></span><button type="button" onClick={() => setQuickAudioMenu("")} aria-label="Fechar opções de microfone" className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"><RiCloseFill className="h-4 w-4" /></button></header>
               <div className="grid gap-2.5 p-3.5">
                 <label className="grid gap-1 text-xs"><span className="flex items-center justify-between text-stone-500"><small>Dispositivo de entrada</small></span><Select value={selectedMicrophone} onChange={(event) => { if (activeVoiceChannelId) void changeMicrophone(event.target.value); else setSelectedMicrophone(event.target.value); }} aria-label="Dispositivo de entrada">{microphones.length ? microphones.map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>) : <option value="">Padrão do sistema</option>}</Select></label>
-                <section className="grid gap-2 rounded-lg bg-stone-100 p-2.5 dark:bg-white/5"><label className="flex items-start justify-between gap-3"><span className="text-xs"><b className="block">Supressão de ruído</b><small className="text-stone-500 dark:text-stone-400">Reduz teclado, ventilador e ruído contínuo. Sua voz é processada apenas neste dispositivo.</small></span><input type="checkbox" className="mt-0.5 h-4 w-8 shrink-0 accent-brand-500" checked={voiceSettings.noiseSuppression !== "light"} disabled={!activeVoiceChannelId} onChange={() => void toggleQuickNoiseSuppression()} aria-label="Supressão de ruído" /></label>
-                  <div className="grid gap-1.5"><b className="text-xs">Teste do microfone</b><div className="flex items-center gap-2"><Button size="sm" disabled={!activeVoiceChannelId} onClick={() => setMicTestActive((current) => !current)}>{micTestActive ? "Parar" : "Testar"}</Button><span className="flex flex-1 items-center gap-0.5" aria-label={micTestActive ? `Nível do microfone ${localVoiceLevel}%` : "Teste inativo"}>{Array.from({ length: 18 }, (_, index) => <i className={`h-3 w-1 rounded-full ${micTestActive && localVoiceLevel >= (index + 1) * 5 ? "bg-brand-500" : "bg-stone-300 dark:bg-stone-700"}`} key={index} />)}</span></div></div>
-                  <footer className="flex items-center justify-between text-[10px] text-stone-400"><span>Processado localmente pelo Concord</span><button type="button" className="font-medium text-brand-600 hover:underline dark:text-brand-300" onClick={() => { setQuickAudioMenu(""); void openSettings(); }}>Ajustes avançados</button></footer>
+                <section className="grid gap-2.5 rounded-lg bg-stone-100 p-2.5 dark:bg-white/5">
+                  <div className="grid gap-1.5">
+                    <span className="text-xs"><b className="block">Supressão de ruído</b><small className="text-stone-500 dark:text-stone-400">{NOISE_SUPPRESSION_DESCRIPTIONS[voiceSettings.noiseSuppression]}</small></span>
+                    <div className="flex gap-1" role="radiogroup" aria-label="Nível de supressão de ruído">
+                      {NOISE_SUPPRESSION_ORDER.map((mode) => <button type="button" role="radio" aria-checked={voiceSettings.noiseSuppression === mode} disabled={!activeVoiceChannelId} key={mode} data-mode={mode} className={`flex-1 rounded-full px-2 py-1 text-[11px] font-medium disabled:opacity-50 ${voiceSettings.noiseSuppression === mode ? "bg-brand-500 text-white" : "bg-stone-200 text-stone-600 hover:bg-stone-300 dark:bg-white/10 dark:text-stone-300 dark:hover:bg-white/20"}`} onClick={(event) => void setNoiseSuppressionMode(event.currentTarget.dataset.mode as NoiseSuppressionProfile)}>{NOISE_SUPPRESSION_LABELS[mode]}</button>)}
+                    </div>
+                  </div>
+                  <div className="grid gap-1.5 border-t border-stone-200 pt-2.5 dark:border-stone-800">
+                    <b className="text-xs">Teste do microfone</b>
+                    <div className="flex items-center gap-2"><Button size="sm" disabled={!activeVoiceChannelId} onClick={() => setMicTestActive((current) => !current)}>{micTestActive ? "Parar" : "Testar"}</Button><span className="flex flex-1 items-center gap-0.5" aria-label={micTestActive ? `Nível do microfone ${localVoiceLevel}%` : "Teste inativo"}>{Array.from({ length: 18 }, (_, index) => <i className={`h-3 w-1 rounded-full ${micTestActive && localVoiceLevel >= (index + 1) * 5 ? "bg-brand-500" : "bg-stone-300 dark:bg-stone-700"}`} key={index} />)}</span></div>
+                    {micTestActive && <label className="flex items-center gap-2 text-[11px] text-stone-500 dark:text-stone-400"><input type="checkbox" className="accent-brand-500" checked={micListenEnabled} onChange={(event) => setMicListenEnabled(event.target.checked)} aria-label="Ouvir minha voz processada" /> Ouvir minha voz processada</label>}
+                    {micTestActive && micListenEnabled && <p className="text-[10px] font-medium text-amber-600 dark:text-amber-400">Use fones de ouvido: ouvir pela caixa de som pode causar eco.</p>}
+                    <audio ref={micMonitorAudioRef} className="visually-hidden" muted={!micListenEnabled} aria-hidden="true"><track kind="captions" label="Sem legendas disponíveis" /></audio>
+                  </div>
+                  <footer className="flex items-center justify-between border-t border-stone-200 pt-2.5 text-[10px] text-stone-400 dark:border-stone-800"><span>Processado localmente pelo Concord</span><button type="button" className="font-medium text-brand-600 hover:underline dark:text-brand-300" onClick={() => { setQuickAudioMenu(""); void openSettings(); }}>Ajustes avançados</button></footer>
                 </section>
                 <div className="grid gap-1"><span className="flex items-center justify-between text-xs text-stone-500"><small>Ganho de entrada</small><b>{Math.round(micGain * 100)}%</b></span><input className="range-slider w-full text-brand-500" type="range" min={0} max={200} value={Math.round(micGain * 100)} onChange={(event) => changeMicGain(Number(event.target.value) / 100)} aria-label="Volume de entrada" /></div>
                 <button type="button" className="flex items-center gap-2 border-t border-stone-200 pt-2.5 text-left text-xs font-medium text-stone-600 dark:border-stone-800 dark:text-stone-300" onClick={() => { setQuickAudioMenu(""); void openSettings(); }}><RiSettings3Fill className="h-3.5 w-3.5" /><span>Configurações de voz</span></button>
@@ -1794,7 +1896,13 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             {settingsTab === "voice" && <><fieldset className="grid gap-3"><legend className="mb-1 text-sm font-semibold">Voz e microfone</legend>
               <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Microfone<Select value={selectedMicrophone} onChange={(event) => { settingsDirtyRef.current = true; if (activeVoiceChannelId) void changeMicrophone(event.target.value); else setSelectedMicrophone(event.target.value); }}>{microphones.length ? microphones.map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>) : <option value="">padrão do sistema</option>}</Select></label>
               {activeVoiceChannelId && <label className="grid gap-1 text-xs font-semibold text-stone-600 dark:text-stone-300"><span className="flex items-center gap-2">{masterVolume === 0 ? <RiVolumeMuteFill className="h-4 w-4" /> : <RiVolumeUpFill className="h-4 w-4" />}Volume da chamada</span><input className="range-slider text-brand-500" type="range" min={0} max={100} value={Math.round(masterVolume * 100)} onChange={(event) => changeMasterVolume(Number(event.target.value) / 100)} aria-label="Volume da chamada" /><small className="font-normal text-stone-400">{Math.round(masterVolume * 100)}%</small></label>}
-              <label className="flex items-center justify-between text-xs font-semibold text-stone-600 dark:text-stone-300">Supressão de ruído<input type="checkbox" className="h-4 w-8 accent-brand-500" checked={settingsDraft.noiseSuppression !== "light"} onChange={(event) => { settingsDirtyRef.current = true; setSettingsDraft((current) => current ? { ...current, noiseSuppression: event.target.checked ? "strong" : "light", noiseGate: "aggressive" } : current); }} /></label>
+              <div className="grid gap-1.5">
+                <span className="text-xs font-semibold text-stone-600 dark:text-stone-300">Supressão de ruído</span>
+                <div className="flex gap-1" role="radiogroup" aria-label="Nível de supressão de ruído">
+                  {NOISE_SUPPRESSION_ORDER.map((mode) => <button type="button" role="radio" aria-checked={settingsDraft.noiseSuppression === mode} key={mode} className={`flex-1 rounded-full px-2.5 py-1.5 text-xs font-medium ${settingsDraft.noiseSuppression === mode ? "bg-brand-500 text-white" : "bg-stone-100 text-stone-600 hover:bg-stone-200 dark:bg-white/5 dark:text-stone-300 dark:hover:bg-white/10"}`} onClick={() => { settingsDirtyRef.current = true; setSettingsDraft((current) => current ? { ...current, noiseSuppression: mode, noiseGate: mode === "strong" ? "aggressive" : current.noiseGate } : current); }}>{NOISE_SUPPRESSION_LABELS[mode]}</button>)}
+                </div>
+                <p className="text-[11px] font-normal text-stone-500 dark:text-stone-400">{NOISE_SUPPRESSION_DESCRIPTIONS[settingsDraft.noiseSuppression]}</p>
+              </div>
               <div className="grid gap-1.5"><InlineLabel><input type="checkbox" className="accent-brand-500" checked={settingsDraft.echoCancellation} onChange={(event) => { settingsDirtyRef.current = true; setSettingsDraft((current) => current ? { ...current, echoCancellation: event.target.checked } : current); }} /> Cancelamento de eco</InlineLabel><InlineLabel><input type="checkbox" className="accent-brand-500" checked={settingsDraft.autoGainControl} onChange={(event) => { settingsDirtyRef.current = true; setSettingsDraft((current) => current ? { ...current, autoGainControl: event.target.checked } : current); }} /> Ganho automático do microfone</InlineLabel></div>
             </fieldset>
             <fieldset className="grid gap-1.5 border-t border-stone-200 pt-4 dark:border-stone-800"><legend className="mb-1 text-sm font-semibold">Ao entrar em uma chamada</legend>

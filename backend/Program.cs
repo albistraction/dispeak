@@ -932,8 +932,14 @@ app.MapGet("/api/voice/presence", async (AppDatabase db, VoiceSignalingRegistry 
     var members = (await db.ListVoicePresenceAsync(user.Id, ct))
         .Concat(signaling.ListPresence().Where(member => accessibleChannels.Contains(member.ChannelId)))
         .GroupBy(member => member.UserId)
+        // O roster em memória (ListPresence) sempre tem LastSeen mais recente
+        // que a linha fria do Postgres para a MESMA sessão viva (heartbeat
+        // toca LastSeen local a cada 10s; a linha do Postgres só é escrita uma
+        // vez, ao entrar) — "mais recente vence" já favorece naturalmente a
+        // fonte quente sem precisar de uma regra de precedência por fonte.
         .Select(group => group.OrderByDescending(member => member.LastSeen).First())
         .OrderBy(member => member.JoinedAt)
+        .Select(VoiceRosterBridge.BuildVoiceMemberPayload)
         .ToArray();
     return Results.Ok(new { members });
 });
@@ -972,43 +978,15 @@ app.MapPost("/api/voice/presence/leave", async (AppDatabase db, VoiceSignalingRe
 // atravessa o backplane multi-instância (ver decisão em .claude/docs/arquitetura.md);
 // numa réplica diferente da que segura a sessão de voz, este evento simplesmente
 // não dispara (mesma lacuna já aceita e documentada para VoiceSignalingRegistry.ListPresence()).
-app.Services.GetRequiredService<VoiceSignalingRegistry>().RosterChanged += change =>
-{
-    _ = Task.Run(async () =>
-    {
-        try
-        {
-            var db = app.Services.GetRequiredService<AppDatabase>();
-            var realtime = app.Services.GetRequiredService<WorkspaceRealtimeRegistry>();
-            var memberIds = await db.ListServerMemberUserIdsForChannelAsync(change.Presence.ChannelId, CancellationToken.None);
-            var kind = change.Kind switch { VoiceRosterChangeKind.Left => "left", VoiceRosterChangeKind.Joined => "joined", _ => "updated" };
-            await realtime.PushToUsersAsync(memberIds, "voice_roster_changed", new { kind, member = BuildVoiceMemberPayload(change.Presence) });
-        }
-        catch (Exception error)
-        {
-            app.Logger.LogWarning(error, "Falha ao encaminhar presença de voz para o hub de workspace");
-        }
-    });
-};
+// Extraída para VoiceRosterBridge (entrega ORDENADA por um único consumidor —
+// ver comentário lá) para poder ser testada sem subir o host inteiro.
+_ = new VoiceRosterBridge(
+    app.Services.GetRequiredService<VoiceSignalingRegistry>(),
+    (channelId, ct) => app.Services.GetRequiredService<AppDatabase>().ListServerMemberUserIdsForChannelAsync(channelId, ct),
+    (userIds, type, payload) => app.Services.GetRequiredService<WorkspaceRealtimeRegistry>().PushToUsersAsync(userIds, type, payload),
+    error => app.Logger.LogWarning(error, "Falha ao encaminhar presença de voz para o hub de workspace"));
 
 app.Run();
-
-static object BuildVoiceMemberPayload(VoicePresence presence) => new
-{
-    channelId = presence.ChannelId,
-    userId = presence.UserId,
-    displayName = presence.DisplayName,
-    avatarUrl = presence.AvatarUrl,
-    accentColor = presence.AccentColor,
-    level = presence.Level,
-    muted = presence.Muted,
-    outputMuted = presence.OutputMuted,
-    joinedAt = presence.JoinedAt,
-    lastSeen = presence.LastSeen,
-    screenSharing = presence.ScreenSharing,
-    syncSession = presence.SyncSession,
-    syncSessionConductor = presence.SyncSessionConductor,
-};
 
 static async Task<AppUser?> CurrentUser(HttpContext context, AppDatabase db, CancellationToken ct) =>
     context.Request.Cookies.TryGetValue("circulo_session", out var token) ? await db.GetSessionUserAsync(token, ct) : null;

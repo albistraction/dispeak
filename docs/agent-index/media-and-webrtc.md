@@ -54,6 +54,34 @@ strong | shaped | browser`. Todas as constantes de tuning (frequências, dB,
 bitrate) vivem em [`app/voice-settings.ts`](../../app/voice-settings.ts),
 testadas em `tests/voice-settings.test.mjs`.
 
+Na UI (`app/workspace-client.tsx`), os três perfis de `NoiseSuppressionProfile`
+(`light|balanced|strong`) aparecem como um seletor de 3 modos — **Desligado /
+Padrão / Forte** (`NOISE_SUPPRESSION_ORDER`/`_LABELS`/`_DESCRIPTIONS` em
+`app/voice-settings.ts`) — tanto no menu rápido do microfone quanto na aba "Voz
+e vídeo" das configurações; `setNoiseSuppressionMode` (menu rápido, chamada
+enquanto em uma chamada ativa) e a edição direta de `settingsDraft` (aba de
+configurações, aplicada pelo autosave debounced já existente) convergem para
+`RoomClientHandle.applyVoiceSettings` → `enableMic`, que já fazia
+`replaceTrack` sem renegociar. O `onClick` de cada botão do menu rápido lê o
+modo por `event.currentTarget.dataset.mode` em vez de fechar sobre a variável
+do `.map()` — fechar sobre o valor do laço numa chamada a uma função com
+efeito colateral (`setVoiceSettings`/`localStorage`) nesse ponto específico do
+arquivo faz o plugin do React Compiler (eslint) relatar falsos positivos de
+pureza/refs/memoização em outros pontos do mesmo componente gigante; o padrão
+por `dataset` evita esse gatilho sem precisar tocar no resto do arquivo.
+
+`RoomClientHandle.getMicMonitorStream()` expõe a track processada (saída do
+supressor já em uso na chamada, ou a crua se a cadeia própria não estiver
+ativa) para o teste de microfone se ouvir — nunca cria uma segunda captura.
+O teste de microfone (menu rápido) toca essa faixa num `<audio>` local só
+quando "Ouvir minha voz processada" está marcado, com aviso para usar fones
+(risco de eco), e religa automaticamente ao trocar de modo durante o teste
+porque o efeito depende de `voiceSettings.noiseSuppression`/`noiseGate`. O
+indicador de nível do teste (e a presença "quente" de voz) continuam medindo
+o microfone **antes** do gate/RNNoise, de propósito — ver comentário em
+`startMicrophoneMeter`/`enableMic` (`app/room-client.tsx`): medir depois do
+gate faria uma voz baixa desaparecer da UI só porque o gate fechou.
+
 ## Webcam
 
 Fluxo simples e isolado: `toggleCamera`/`stopCamera`. `getUserMedia({video:
@@ -197,7 +225,13 @@ não pode passar pelos filtros de voz").
 ## Criação de peers e signaling
 
 Ver [realtime.md](realtime.md) para o protocolo completo do WebSocket de
-sinalização. Resumo do lado WebRTC:
+sinalização — incluindo a máquina de conexão por época
+(`app/room-client/voice-signal-connection.ts`) que decide QUANDO a
+sinalização está pronta e se uma reconexão é retomada ou é sessão nova
+(`decideSessionResumption`). Isso é o que garante que `createVoiceMeshPeer`/
+`offerToPeer` abaixo só rodem contra um roster que o backend já confirmou de
+verdade, e que uma retomada legítima nunca dispare `closeVoiceMesh()` à toa.
+Resumo do lado WebRTC:
 
 - `[SYMBOL:createVoiceMeshPeer]` cria `RTCPeerConnection`, adiciona a track
   de microfone (com `tuneMicEncoding`), replica tracks de tela/câmera já
@@ -397,8 +431,13 @@ tentativas, sucesso na 2ª tentativa fechando a sessão parcial da 1ª,
 cancelamento fechando uma sessão criada tardiamente em vez de assumi-la) e
 `tests/connection-recovery.test.mjs` cobre a recuperação de sinalização/ICE
 do lado mesh (politeness, decisão de colisão de oferta, backoff, janela de
-estabilidade, agregação de status) — todos com fakes simples, sem depender
-de `RTCPeerConnection` ou DOM reais. `tests/cloudflare-sfu.test.mjs` mistura
+estabilidade, agregação de status, `decideSessionResumption`) e
+`tests/voice-signal-connection.test.mjs` cobre a máquina de conexão da
+sinalização por época em si (single-flight, descarte de tentativa obsoleta,
+`onopen` nunca marca pronto, timeout de `signal_ready`) — ver
+[realtime.md](realtime.md#reconexão) para o desenho completo — todos com
+fakes simples, sem depender de `RTCPeerConnection` ou DOM reais.
+`tests/cloudflare-sfu.test.mjs` mistura
 os dois estilos: regex de
 invariante para a classe `CloudflareSfuSession` em si (não é possível
 importá-la dinamicamente em `node --test` porque `api-client.ts` usa sintaxe

@@ -113,10 +113,42 @@ GET    /ws/workspace?ticket=…            → WebSocket
 ## Protocolo de sinalização (WebSocket)
 
 Servidor → cliente: `signal_ready { sessionId, peers[] }`, `peer_joined`, `peer_left`,
+`heartbeat_ack` (resposta ao `heartbeat` do cliente — ver liveness abaixo),
 `server_draining` (aviso de graceful shutdown, ver abaixo).
 Cliente → servidor → par alvo: `offer` / `answer` (`description`), `ice_candidate`
 (`candidate`), sempre com `targetSessionId`. Payload máximo 256 KB; qualquer
 outro `type` é descartado silenciosamente.
+
+### Máquina de conexão por época (cliente)
+
+`app/room-client/voice-signal-connection.ts` (`VoiceSignalConnection`)
+concentra a decisão de QUANDO reconectar e QUANDO a chamada está de verdade
+"conectada" — extraído do componente para ser testável com fakes
+(`tests/voice-signal-connection.test.mjs`). Corrige três bugs reais
+("chamada desconecta e volta sozinha", participante piscando na sidebar):
+
+1. **Tentativas concorrentes**: `connect()` é idempotente com uma trava
+   (`connecting`) setada SINCRONAMENTE antes de qualquer `await` — `online`,
+   `visibilitychange`, `pageshow` e o timer de backoff podem chamar `connect()`
+   ao mesmo tempo sem nunca produzir mais de um fetch de ticket ou mais de um
+   socket. Uma época (`epoch`) monotônica identifica cada tentativa aceita;
+   todo callback interno confere socket+época antes de agir, então uma
+   tentativa vencida nunca processa mensagem nem altera estado.
+2. **Sessão candidata ≠ confirmada**: o `sessionId` devolvido pelo ticket
+   nunca é gravado como "sessão atual" diretamente — só serve de candidato.
+   Só depois de um `signal_ready` da época vigente, `decideSessionResumption`
+   (`app/room-client/connection-recovery.ts`) compara esse `sessionId` contra
+   o último CONFIRMADO (de uma tentativa anterior) para decidir
+   retomada-vs-sessão-nova; só então o novo id é gravado como confirmado.
+3. **`onopen` não é "conectado"**: confirma só o upgrade HTTP. A fase só
+   avança para `ready` (e só aí a UI mostra "conectado", o backoff zera e o
+   timer de teardown da malha é cancelado) quando `handleSignalMessage`
+   valida um `signal_ready` de verdade e chama `confirmReady(epoch)`. Um
+   timeout dedicado (`SIGNAL_READY_TIMEOUT_MS`, 8s) fecha só a tentativa se o
+   socket abriu mas o backend nunca confirmou; um watchdog de liveness pós-
+   `ready` (`SIGNAL_LIVENESS_STALE_MS`, 35s, usando `heartbeat_ack` como sinal
+   de vida) fecha um socket meio-aberto sem esperar o timeout nativo do
+   navegador/proxy.
 
 ### Retomada de sessão sem derrubar a malha
 
@@ -207,14 +239,32 @@ meio-aberto; eventos de rede/retomada da página antecipam a reconexão.
 
 A maioria dos eventos (`call_changed`, `social_changed`, `members_changed`,
 `mention_changed`) carrega só o tipo — o cliente decide qual GET já
-existente refazer. Só `voice_roster_changed` carrega o dado (a origem,
-`VoiceSignalingRegistry.RosterChanged`, já tem o snapshot em mãos, e o
-cliente já tinha `upsertRealtimePresence`/`removeRealtimePresence` prontos
-para aplicá-lo incrementalmente — o mesmo caminho já usado pela presença
-P2P da sala ativa). Esse evento nasce em `VoiceSignalingRegistry` só em
-transições que a sidebar realmente mostra (entrar/sair/mudo/surdo/tela/
-sessão sincronizada/começar-parar de falar), nunca a cada amostra de nível
-de 80ms — `TryClaimGlobalBroadcast` faz essa coalescência no servidor.
+existente refazer. Só `voice_roster_changed` carrega o dado
+(`{kind, revision, member}`, com `member.sessionId` identificando a CONEXÃO,
+não só a conta), porque a origem (`VoiceSignalingRegistry.RosterChanged`) já
+tem o snapshot em mãos e o cliente já tinha `upsertRealtimePresence`/
+`removeRealtimePresence` prontos para aplicá-lo incrementalmente — o mesmo
+caminho já usado pela presença P2P da sala ativa. Esse evento nasce em
+`VoiceSignalingRegistry` só em transições que a sidebar realmente mostra
+(entrar/sair/mudo/surdo/tela/sessão sincronizada/começar-parar de falar),
+nunca a cada amostra de nível de 80ms — `TryClaimGlobalBroadcast` faz essa
+coalescência no servidor. `backend/VoiceRosterBridge.cs` entrega esses
+eventos ao hub por um **único consumidor** (`Channel<VoiceRosterChange>`),
+não mais um `Task.Run` independente por evento — a versão anterior não tinha
+nenhuma relação de ordem entre eventos do mesmo canal, e uma consulta de
+membros mais lenta para um "Joined" podia ser ultrapassada por um "Left" mais
+rápido, entregando a sequência errada ao cliente (sessão "sumindo" da sidebar
+até o próximo evento corrigir sozinho). `revision` (monotônica por canal) é
+uma segunda linha de defesa no cliente contra um evento entregue fora de
+ordem por qualquer outro motivo.
+
+No cliente, `app/workspace-client/voice-roster.ts` reconcilia essa presença
+POR SESSÃO, não só por usuário (`Map<userId, Map<sessionId, ...>>`) — duas
+abas/dispositivos do mesmo usuário não se apagam mutuamente, e
+`refreshVoiceRoster` faz reconciliação autoritativa de verdade a partir do
+snapshot REST (remove fantasma, nunca apaga uma sessão mais nova que o
+próprio snapshot). Ver
+[`docs/agent-index/realtime.md`](../../docs/agent-index/realtime.md#hub-de-workspace-sessão-de-usuário).
 
 **Decisão de arquitetura**: o hub não passa pelo `IVoiceRealtimeBackplane`
 (Redis) — é local ao processo, como o roster de `VoiceSignalingRegistry`

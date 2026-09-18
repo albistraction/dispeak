@@ -29,7 +29,8 @@ import { formatMessageDay, messageDayKey, messageMentionsUsername, renderMessage
 import { InviteMessageEmbed, extractInviteLink } from "./room-client/invite-message-embed";
 import { MediaTile } from "./room-client/media-tile";
 import { SourceTile } from "./room-client/source-tile";
-import { aggregateCallStatus, computeBackoffDelayMs, decideOfferCollision, iceCandidateMatchesRemoteDescription, iceRouteIsStable, isPolitePeer, perPeerStatus, shouldForceRelay, shouldTeardownAfterSignalingLoss, type SignalingPhase } from "./room-client/connection-recovery";
+import { aggregateCallStatus, computeBackoffDelayMs, decideOfferCollision, decideSessionResumption, iceCandidateMatchesRemoteDescription, iceRouteIsStable, isPolitePeer, perPeerStatus, shouldForceRelay, shouldTeardownAfterSignalingLoss, type SignalingPhase } from "./room-client/connection-recovery";
+import { VoiceSignalConnection, type SignalConnectCallbacks, type SignalConnectDeps, type SignalSocketLike } from "./room-client/voice-signal-connection";
 
 export type { RoomClientHandle, VoiceConnectionStats } from "./room-client/types";
 
@@ -65,6 +66,19 @@ const SIGNALING_RECONNECT_GRACE_MS = 60_000;
 // recusar a conexão) trava a tentativa de reconexão silenciosamente.
 const TICKET_FETCH_TIMEOUT_MS = 8_000;
 const SOCKET_OPEN_TIMEOUT_MS = 10_000;
+// O socket pode abrir (upgrade HTTP concluído) sem o backend nunca confirmar
+// a sessão via signal_ready (ticket rejeitado tardiamente, retomada que
+// expirou, backend sobrecarregado) — sem este prazo, a tentativa ficaria presa
+// em "awaiting-signal-ready" para sempre. Fecha só ESTA tentativa e deixa o
+// backoff normal reconectar (ver VoiceSignalConnection.onSignalReadyTimeout).
+const SIGNAL_READY_TIMEOUT_MS = 8_000;
+// Depois de "ready", se nenhuma mensagem (heartbeat_ack, presence_state,
+// qualquer coisa) chegar por este prazo, o socket é considerado meio-aberto
+// (proxy engoliu o FIN mas não entrega mais nada) e é fechado para forçar uma
+// recuperação controlada — o cliente já manda heartbeat a cada 10s, então 3.5x
+// isso dá folga generosa sem esperar o timeout nativo (às vezes minutos) do
+// navegador/proxy.
+const SIGNAL_LIVENESS_STALE_MS = 35_000;
 // Código de fechamento que o backend usa para avisar de um graceful shutdown
 // (deploy). Diferente de 4004 (sala removida): aqui o cliente deve reconectar
 // na hora, sem tratar como saída definitiva.
@@ -207,7 +221,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // peerStatus === "failed") forçar uma nova tentativa sem esperar o usuário
   // sair e entrar de novo na sala de voz.
   const manualRetryRef = useRef<(() => void) | null>(null);
+  // Última sessão CONFIRMADA por um signal_ready — nunca escrita pelo ticket
+  // (candidato) diretamente. Ver app/room-client/voice-signal-connection.ts e
+  // decideSessionResumption em connection-recovery.ts.
   const localSessionIdRef = useRef("");
+  // Instância viva da máquina de conexão do efeito de sinalização abaixo —
+  // permite a handleSignalMessage (definida fora daquele efeito) confirmar um
+  // signal_ready só se a época dele ainda for a vigente.
+  const voiceSignalConnectionRef = useRef<VoiceSignalConnection<{ ticket: string; sessionId: string } & TurnConfiguration> | null>(null);
   // Fila de INTENÇÕES de sinalização (não de mensagens brutas) para quando
   // sendSignal falha por causa do WebSocket estar fechado — ver sendSignal,
   // flushPendingSignalIntents e app/room-client/signal-intent-queue.ts.
@@ -758,16 +779,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     sfuUnavailableRef.current = false;
 
     let active = true;
-    let socket: WebSocket | null = null;
     let reconnectTimer: number | null = null;
     let turnRefreshTimer: number | null = null;
-    let socketOpenTimer: number | null = null;
     let signalHeartbeatTimer: number | null = null;
     let reconnectAttempt = 0;
-    // Verdadeiro assim que a sinalização ficou pronta (signal_ready) alguma
-    // vez nesta montagem — só a partir daí uma queda conta como "recuperação"
-    // (com peers/mídia local preservados) em vez de uma conexão inicial normal.
-    let everConnected = false;
 
     // Serializa o processamento de mensagens recebidas: sem isso, várias
     // mensagens chegando em sequência rápida (comum logo após signal_ready,
@@ -775,15 +790,26 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     // handleSignalMessage concorrentemente, cada chamada mexendo no mesmo
     // RTCPeerConnection antes da anterior terminar — e uma rejeição
     // assíncrona (ex.: setRemoteDescription falhando) virava uma promise sem
-    // tratamento, já que só o JSON.parse tinha try/catch antes.
-    const inboundSignalQueue = new AsyncSerialQueue<SignalMessage>(
-      (message) => handleSignalMessage(message),
+    // tratamento, já que só o JSON.parse tinha try/catch antes. Cada item
+    // carrega a ÉPOCA da tentativa que o recebeu (VoiceSignalConnection já
+    // filtra por socket/época no recebimento — isto é uma segunda linha de
+    // defesa contra uma mensagem processada tardiamente, depois de uma
+    // tentativa mais nova já ter começado, confirmar algo que não devia).
+    const inboundSignalQueue = new AsyncSerialQueue<{ message: SignalMessage; epoch: number }>(
+      ({ message, epoch }) => handleSignalMessage(message, epoch),
       {
         maxPending: 300,
         onDropped: () => { if (active) setNotice("A sinalização recebeu mensagens demais de uma vez; algumas foram descartadas."); },
-        onError: (error, message) => console.warn("Concord: falha ao processar mensagem de sinalização", message, error),
+        onError: (error, item) => console.warn("Concord: falha ao processar mensagem de sinalização", item, error),
       },
     );
+
+    // Máquina de conexão (época monotônica + trava de tentativa única) — ver
+    // app/room-client/voice-signal-connection.ts. `voiceSignalConnectionRef`
+    // permite a `handleSignalMessage` (definida fora deste efeito) confirmar
+    // um `signal_ready` só se a época dele ainda for a vigente.
+    const connection = new VoiceSignalConnection<{ ticket: string; sessionId: string } & TurnConfiguration>();
+    voiceSignalConnectionRef.current = connection;
 
     const clearMeshTeardownTimer = () => {
       if (meshTeardownTimerRef.current === null) return;
@@ -870,17 +896,21 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       updatePeerStatus(); // aggregateCallStatus já preserva "recovering" sozinho quando é o caso
       reconnectTimer = window.setTimeout(() => {
         reconnectTimer = null;
-        void connectSocket();
+        connection.connect(connectionDeps, connectionCallbacks);
       }, delay);
     };
 
     // Reage a sinais de que a rede pode ter voltado (troca de Wi-Fi, aba
     // voltou a ficar visível, laptop saiu da suspensão) tentando reconectar na
     // hora em vez de esperar o próximo passo do backoff exponencial.
+    // `connection.connect` já é idempotente/single-flight — dez chamadores
+    // simultâneos (estes três eventos + o timer de backoff) nunca produzem
+    // mais de um pedido de ticket em voo (ver
+    // tests/voice-signal-connection.test.mjs).
     const nudgeReconnect = () => {
-      if (!active || signalSocketRef.current) return;
+      if (!active) return;
       if (reconnectTimer !== null) { window.clearTimeout(reconnectTimer); reconnectTimer = null; }
-      void connectSocket();
+      connection.connect(connectionDeps, connectionCallbacks);
     };
     const handleOnline = () => nudgeReconnect();
     const handleVisibilityOrResume = () => { if (document.visibilityState === "visible") nudgeReconnect(); };
@@ -888,112 +918,96 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     document.addEventListener("visibilitychange", handleVisibilityOrResume);
     window.addEventListener("pageshow", handleVisibilityOrResume);
 
-    const connectSocket = async () => {
-      if (signalSocketRef.current) return; // nunca duas tentativas de WebSocket em voo
-      const ticketController = new AbortController();
-      const ticketTimeout = window.setTimeout(() => ticketController.abort(), TICKET_FETCH_TIMEOUT_MS);
-      try {
-        // Numa recuperação, pede para retomar a MESMA sessão de antes: se o
-        // backend ainda estiver segurando a vaga (VoiceSignalingRegistry —
-        // janela de "linger"), os outros participantes nunca ficam sabendo que
-        // a sinalização caiu, e o RTCPeerConnection deles com a gente não é
-        // tocado — só o socket de sinalização é trocado por baixo.
-        const resumeSessionId = signalingPhaseRef.current === "recovering" ? localSessionIdRef.current : "";
-        const query = resumeSessionId ? `?resumeSessionId=${encodeURIComponent(resumeSessionId)}` : "";
-        const result = await api<{ ticket: string; sessionId: string } & TurnConfiguration>(`/api/calls/${activeVoiceChannelId}/signal-ticket${query}`, { method: "POST", signal: ticketController.signal });
-        if (!active) return;
-        installIceConfiguration(result);
-        scheduleTurnRefresh(result);
-        localSessionIdRef.current = result.sessionId;
-        const webSocketBase = API_URL.replace(/^http:/, "ws:").replace(/^https:/, "wss:");
-        const nextSocket = new WebSocket(`${webSocketBase}/ws/calls/${activeVoiceChannelId}?ticket=${encodeURIComponent(result.ticket)}`);
-        socket = nextSocket;
-        signalSocketRef.current = nextSocket;
-        // Numa recuperação (fase já "recovering") a fase não regride para
-        // "connecting" só porque um novo socket foi instanciado — é a MESMA
-        // fonte de verdade (signalingPhaseRef) que decide o status visual via
-        // updatePeerStatus/aggregateCallStatus, sem um segundo mecanismo
-        // paralelo tentando adivinhar o status anterior a partir do estado
-        // React já renderizado.
-        if (signalingPhaseRef.current !== "recovering") signalingPhaseRef.current = "connecting";
-        updatePeerStatus();
-        socketOpenTimer = window.setTimeout(() => {
-          socketOpenTimer = null;
-          // Socket preso em CONNECTING (rede "black-holando" pacotes em vez de
-          // recusar) — desiste desta tentativa específica em vez de esperar
-          // indefinidamente o navegador decidir que falhou sozinho.
-          if (signalSocketRef.current === nextSocket && nextSocket.readyState !== WebSocket.OPEN) nextSocket.close();
-        }, SOCKET_OPEN_TIMEOUT_MS);
+    const startSignalHeartbeat = (socket: SignalSocketLike) => {
+      if (signalHeartbeatTimer !== null) window.clearInterval(signalHeartbeatTimer);
+      signalHeartbeatTimer = window.setInterval(() => {
+        if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "heartbeat" }));
+      }, 10_000);
+    };
+    const stopSignalHeartbeat = () => {
+      if (signalHeartbeatTimer === null) return;
+      window.clearInterval(signalHeartbeatTimer);
+      signalHeartbeatTimer = null;
+    };
 
-        nextSocket.onopen = () => {
-          if (socketOpenTimer !== null) { window.clearTimeout(socketOpenTimer); socketOpenTimer = null; }
+    const connectionDeps: SignalConnectDeps<{ ticket: string; sessionId: string } & TurnConfiguration> = {
+      // Numa recuperação, pede para retomar a MESMA sessão de antes: se o
+      // backend ainda estiver segurando a vaga (VoiceSignalingRegistry —
+      // janela de "linger"), os outros participantes nunca ficam sabendo que
+      // a sinalização caiu, e o RTCPeerConnection deles com a gente não é
+      // tocado — só o socket de sinalização é trocado por baixo. Lê sempre a
+      // última sessão CONFIRMADA (localSessionIdRef só é gravada por
+      // handleSignalMessage, nunca por aqui — ver decideSessionResumption).
+      getResumeSessionId: () => signalingPhaseRef.current === "recovering" ? localSessionIdRef.current : "",
+      fetchTicket: async (resumeSessionId, signal) => {
+        const query = resumeSessionId ? `?resumeSessionId=${encodeURIComponent(resumeSessionId)}` : "";
+        // Timeout próprio (independente do timeout de abertura do socket):
+        // uma rede que "black-hola" pacotes em vez de recusar não pode travar
+        // esta busca indefinidamente. Encadeia o abort do controller da
+        // própria conexão (dispose()/nova tentativa) com o timeout local.
+        const timeoutController = new AbortController();
+        const forwardAbort = () => timeoutController.abort();
+        signal.addEventListener("abort", forwardAbort);
+        const ticketTimeout = window.setTimeout(forwardAbort, TICKET_FETCH_TIMEOUT_MS);
+        try {
+          return await api<{ ticket: string; sessionId: string } & TurnConfiguration>(`/api/calls/${activeVoiceChannelId}/signal-ticket${query}`, { method: "POST", signal: timeoutController.signal });
+        } finally {
+          window.clearTimeout(ticketTimeout);
+          signal.removeEventListener("abort", forwardAbort);
+        }
+      },
+      getTicketSessionId: (ticket) => ticket.sessionId,
+      createSocket: (ticket) => {
+        const webSocketBase = API_URL.replace(/^http:/, "ws:").replace(/^https:/, "wss:");
+        // Cast único e localizado: WebSocket satisfaz SignalSocketLike em
+        // runtime (readyState/send/close/onX), só a assinatura exata dos
+        // handlers do DOM diverge do tipo estrutural mínimo do módulo.
+        return new WebSocket(`${webSocketBase}/ws/calls/${activeVoiceChannelId}?ticket=${encodeURIComponent(ticket.ticket)}`) as unknown as SignalSocketLike;
+      },
+      setTimeout: (fn, ms) => window.setTimeout(fn, ms),
+      clearTimeout: (handle) => window.clearTimeout(handle),
+      setInterval: (fn, ms) => window.setInterval(fn, ms),
+      clearInterval: (handle) => window.clearInterval(handle),
+      socketOpenTimeoutMs: SOCKET_OPEN_TIMEOUT_MS,
+      signalReadyTimeoutMs: SIGNAL_READY_TIMEOUT_MS,
+      livenessStaleMs: SIGNAL_LIVENESS_STALE_MS,
+      now: () => Date.now(),
+    };
+
+    const connectionCallbacks: SignalConnectCallbacks<{ ticket: string; sessionId: string } & TurnConfiguration> = {
+      onPhaseChange: (phase, epoch) => {
+        if (!active) return;
+        if (phase === "ready") {
+          // Único lugar que marca "connected" de verdade — ver
+          // VoiceSignalConnection.confirmReady, chamado só por
+          // handleSignalMessage depois de validar um signal_ready real.
           reconnectAttempt = 0;
-          // O socket abriu de novo — cancela o relógio de teardown e limpa o
-          // marcador de "caiu às Xh" assim que a sinalização confirma que
-          // reconectou (signal_ready ainda vai reconciliar o roster de peers).
           clearMeshTeardownTimer();
           signalingDisconnectedAtRef.current = null;
           signalingPhaseRef.current = "connected";
-          everConnected = true;
-          nextSocket.send(JSON.stringify(buildPresenceIntent()));
-          if (signalHeartbeatTimer !== null) window.clearInterval(signalHeartbeatTimer);
-          signalHeartbeatTimer = window.setInterval(() => {
-            if (nextSocket.readyState === WebSocket.OPEN) nextSocket.send(JSON.stringify({ type: "heartbeat" }));
-          }, 10_000);
-        };
-        nextSocket.onmessage = (event) => {
-          let parsed: SignalMessage;
-          try { parsed = JSON.parse(String(event.data)) as SignalMessage; }
-          catch { setNotice("A chamada recebeu uma mensagem de sinalização inválida."); return; }
-          inboundSignalQueue.push(parsed);
-        };
-        nextSocket.onerror = () => { if (active) updatePeerStatus(); };
-        nextSocket.onclose = (event) => {
-          if (!active || signalSocketRef.current !== nextSocket) return;
-          if (socketOpenTimer !== null) { window.clearTimeout(socketOpenTimer); socketOpenTimer = null; }
-          if (signalHeartbeatTimer !== null) { window.clearInterval(signalHeartbeatTimer); signalHeartbeatTimer = null; }
-          signalSocketRef.current = null;
-
-          if (event.code === 4004) {
-            // Sala removida pelo backend: definitivo, nunca reconecta.
-            signalingPhaseRef.current = "failed";
-            localSessionIdRef.current = "";
-            clearMeshTeardownTimer();
-            signalingDisconnectedAtRef.current = null;
-            closeVoiceMesh();
-            setNotice("Esta sala de voz foi removida.");
-            onVoiceChannelUnavailable();
-            return;
-          }
-
-          // Reconexão imediata (com um pouco de jitter) quando é o próprio
-          // servidor avisando que está saindo de propósito — não há motivo
-          // para esperar o backoff normal contra uma queda conhecida.
-          const fastRetryMs = event.code === SERVER_DRAINING_CLOSE_CODE ? 300 + Math.round(Math.random() * 900) : undefined;
-
-          if (!everConnected) {
-            // Nunca chegou a conectar nesta montagem: não é uma "recuperação"
-            // de nada, é só uma tentativa inicial falhando — comportamento
-            // igual ao anterior (sem manter peers porque nunca existiram).
-            setNotice(event.code === SERVER_DRAINING_CLOSE_CODE ? "O servidor está sendo atualizado. Tentando novamente…" : "A sinalização caiu. Tentando reconectar a chamada…");
-            scheduleReconnect(fastRetryMs);
-            return;
-          }
-
-          const firstDropOfEpisode = signalingDisconnectedAtRef.current === null;
-          if (firstDropOfEpisode) signalingDisconnectedAtRef.current = Date.now();
-          signalingPhaseRef.current = "recovering";
-          updatePeerStatus();
-          armMeshTeardownTimer();
-          // Só avisa uma vez por episódio de queda — tentativas de reconexão
-          // que falham de novo não devem reempilhar a mesma notificação.
-          if (firstDropOfEpisode) setNotice(event.code === SERVER_DRAINING_CLOSE_CODE ? "O servidor foi atualizado. Reconectando a chamada…" : "A sinalização caiu. Reconectando a chamada (o áudio continua)…");
-          scheduleReconnect(fastRetryMs);
-        };
-      } catch (error) {
+        } else if (signalingPhaseRef.current !== "recovering") {
+          // Numa recuperação (fase já "recovering") a fase não regride para
+          // "connecting" só porque uma nova tentativa começou — é a MESMA
+          // fonte de verdade (signalingPhaseRef) que decide o status visual
+          // via updatePeerStatus/aggregateCallStatus.
+          signalingPhaseRef.current = "connecting";
+        }
+        console.debug(`Concord: sinalização época=${epoch} fase=${phase}`);
+        updatePeerStatus();
+      },
+      onTicket: (ticket, candidateSessionId, epoch) => {
         if (!active) return;
-        signalSocketRef.current = null;
-        if (!everConnected) setNotice(error instanceof Error ? `${error.message} Tentando novamente…` : "Não foi possível abrir a sinalização. Tentando novamente…");
+        installIceConfiguration(ticket);
+        scheduleTurnRefresh(ticket);
+        // NUNCA grava localSessionIdRef aqui — só handleSignalMessage
+        // confirma uma sessão, depois de decidir resume-vs-nova (ver
+        // decideSessionResumption em connection-recovery.ts).
+        console.debug(`Concord: sinalização época=${epoch} ticket aceito, candidato=${candidateSessionId.slice(0, 8)}…`);
+      },
+      onTicketFailed: (error, epoch) => {
+        if (!active) return;
+        console.debug(`Concord: sinalização época=${epoch} falhou ao buscar ticket`, error);
+        if (!localSessionIdRef.current) setNotice(error instanceof Error ? `${error.message} Tentando novamente…` : "Não foi possível abrir a sinalização. Tentando novamente…");
         else {
           if (signalingDisconnectedAtRef.current === null) signalingDisconnectedAtRef.current = Date.now();
           signalingPhaseRef.current = "recovering";
@@ -1001,9 +1015,70 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           armMeshTeardownTimer();
         }
         scheduleReconnect();
-      } finally {
-        window.clearTimeout(ticketTimeout);
-      }
+      },
+      onSocketOpen: (socket) => {
+        if (!active) return;
+        signalSocketRef.current = socket as unknown as WebSocket;
+        socket.send(JSON.stringify(buildPresenceIntent()));
+        startSignalHeartbeat(socket);
+      },
+      onMessage: (raw, epoch) => {
+        let parsed: SignalMessage;
+        try { parsed = JSON.parse(String(raw)) as SignalMessage; }
+        catch { if (active) setNotice("A chamada recebeu uma mensagem de sinalização inválida."); return; }
+        inboundSignalQueue.push({ message: parsed, epoch });
+      },
+      onSocketError: () => { if (active) updatePeerStatus(); },
+      onSignalReadyTimeout: (epoch) => {
+        console.debug(`Concord: sinalização época=${epoch} não recebeu signal_ready a tempo — fechando só esta tentativa`);
+      },
+      onLivenessTimeout: (epoch) => {
+        console.debug(`Concord: sinalização época=${epoch} sem atividade — socket meio-aberto, recuperando`);
+      },
+      onSocketClose: (info, epoch, everReadyThisAttempt) => {
+        if (!active) return;
+        console.debug(`Concord: sinalização época=${epoch} fechou código=${info.code} prontaNestaTentativa=${everReadyThisAttempt}`);
+        stopSignalHeartbeat();
+        signalSocketRef.current = null;
+
+        if (info.code === 4004) {
+          // Sala removida pelo backend: definitivo, nunca reconecta.
+          signalingPhaseRef.current = "failed";
+          localSessionIdRef.current = "";
+          clearMeshTeardownTimer();
+          signalingDisconnectedAtRef.current = null;
+          closeVoiceMesh();
+          setNotice("Esta sala de voz foi removida.");
+          onVoiceChannelUnavailable();
+          return;
+        }
+
+        // Reconexão imediata (com um pouco de jitter) quando é o próprio
+        // servidor avisando que está saindo de propósito — não há motivo
+        // para esperar o backoff normal contra uma queda conhecida.
+        const fastRetryMs = info.code === SERVER_DRAINING_CLOSE_CODE ? 300 + Math.round(Math.random() * 900) : undefined;
+
+        // localSessionIdRef só é preenchida por um signal_ready CONFIRMADO
+        // (handleSignalMessage) — vazia aqui significa que esta montagem
+        // nunca chegou a confirmar sessão nenhuma, então não é uma
+        // "recuperação" de nada, é só uma tentativa inicial falhando (sem
+        // peers/mídia para preservar, porque nunca existiram).
+        if (!localSessionIdRef.current) {
+          setNotice(info.code === SERVER_DRAINING_CLOSE_CODE ? "O servidor está sendo atualizado. Tentando novamente…" : "A sinalização caiu. Tentando reconectar a chamada…");
+          scheduleReconnect(fastRetryMs);
+          return;
+        }
+
+        const firstDropOfEpisode = signalingDisconnectedAtRef.current === null;
+        if (firstDropOfEpisode) signalingDisconnectedAtRef.current = Date.now();
+        signalingPhaseRef.current = "recovering";
+        updatePeerStatus();
+        armMeshTeardownTimer();
+        // Só avisa uma vez por episódio de queda — tentativas de reconexão
+        // que falham de novo não devem reempilhar a mesma notificação.
+        if (firstDropOfEpisode) setNotice(info.code === SERVER_DRAINING_CLOSE_CODE ? "O servidor foi atualizado. Reconectando a chamada…" : "A sinalização caiu. Reconectando a chamada (o áudio continua)…");
+        scheduleReconnect(fastRetryMs);
+      },
     };
 
     manualRetryRef.current = () => {
@@ -1011,18 +1086,19 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       signalingDisconnectedAtRef.current = null;
       signalingPhaseRef.current = "idle";
       reconnectAttempt = 0;
-      void connectSocket();
+      connection.connect(connectionDeps, connectionCallbacks);
     };
-    void connectSocket();
+    connection.connect(connectionDeps, connectionCallbacks);
 
     return () => {
       manualRetryRef.current = null;
       // Desmonte do efeito = saída manual desta sala de voz (usuário desligou,
       // trocou de canal, ou o componente inteiro desmontou) — o único outro
       // lugar que ainda faz teardown completo é teardownAfterSignalingLoss,
-      // depois de esgotar a janela de tolerância. Fecha com 1000 (normal) de
-      // propósito: o backend trata isso como saída definitiva, não linga a
-      // vaga (ver VoiceSignalingRegistry.RunAsync).
+      // depois de esgotar a janela de tolerância. dispose() fecha com 1000
+      // (normal) de propósito: o backend trata isso como saída definitiva,
+      // não linga a vaga (ver VoiceSignalingRegistry.RunAsync) — e invalida a
+      // época atual, então nenhum callback tardio desta tentativa roda depois.
       active = false;
       inboundSignalQueue.dispose();
       window.removeEventListener("online", handleOnline);
@@ -1030,14 +1106,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       window.removeEventListener("pageshow", handleVisibilityOrResume);
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       if (turnRefreshTimer !== null) window.clearTimeout(turnRefreshTimer);
-      if (socketOpenTimer !== null) window.clearTimeout(socketOpenTimer);
-      if (signalHeartbeatTimer !== null) window.clearInterval(signalHeartbeatTimer);
+      stopSignalHeartbeat();
       clearMeshTeardownTimer();
       signalingDisconnectedAtRef.current = null;
       signalingPhaseRef.current = "idle";
-      if (socket?.readyState === WebSocket.OPEN) socket.close(1000, "saindo da sala");
-      else socket?.close();
-      if (signalSocketRef.current === socket) signalSocketRef.current = null;
+      connection.dispose();
+      if (voiceSignalConnectionRef.current === connection) voiceSignalConnectionRef.current = null;
+      signalSocketRef.current = null;
       localSessionIdRef.current = "";
       closeVoiceMesh();
       stopCurrentScreen(false);
@@ -1072,6 +1147,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     getLivePreview,
     getSyncPreview,
     getConnectionStats,
+    getMicMonitorStream: () => voiceSuppressorRef.current?.outputStream ?? micStreamRef.current ?? null,
     leaveVoice,
     retryVoiceConnection: () => manualRetryRef.current?.(),
   }));
@@ -1170,6 +1246,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     return {
       channelId: activeVoiceChannelId,
       userId: peer.userId,
+      sessionId: peer.sessionId,
       displayName: peer.displayName,
       level: peer.level ?? 0,
       muted: peer.muted ?? false,
@@ -1181,15 +1258,25 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     };
   }
 
-  async function handleSignalMessage(data: SignalMessage) {
+  async function handleSignalMessage(data: SignalMessage, epoch: number) {
     if (data.type === "signal_ready") {
+      // Confirma esta tentativa como "pronta" primeiro — se a época já não
+      // for a vigente (mensagem processada tardiamente pela fila serializada,
+      // depois de uma tentativa mais nova já ter começado), aborta ANTES de
+      // tocar em qualquer estado de sessão/malha. Único lugar do app que marca
+      // a chamada como conectada (ver VoiceSignalConnection.confirmReady).
+      if (!voiceSignalConnectionRef.current?.confirmReady(epoch)) return;
       // A sinalização voltou de verdade — reconcilia qualquer intenção de
       // estado (presence/tela via SFU/sessão sincronizada) que ficou
       // pendente enquanto o socket estava fechado, sempre a partir do
       // estado ATUAL, nunca de um payload congelado (ver flushPendingSignalIntents).
       flushPendingSignalIntents();
-      const previousLocalSessionId = localSessionIdRef.current;
-      localSessionIdRef.current = data.sessionId;
+      // Compara sempre contra o último ID CONFIRMADO por um signal_ready
+      // ANTERIOR — nunca contra o candidato do ticket desta própria tentativa
+      // (ver decideSessionResumption). localSessionIdRef só é escrita aqui,
+      // depois da decisão, nunca no momento em que o ticket é aceito.
+      const previousConfirmedSessionId = localSessionIdRef.current;
+      const isResume = decideSessionResumption(previousConfirmedSessionId, data.sessionId);
       const freshRosterIds = new Set(data.peers.map((peer) => peer.sessionId));
       // Reconcilia com quem já tínhamos: uma retomada de sinalização (mesma
       // sessão, backend não avisou ninguém — ver VoiceSignalingRegistry) não
@@ -1197,7 +1284,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // perfeitamente vivo. Só remove quem realmente não está mais no roster
       // (saiu de verdade enquanto estávamos desconectados) e só oferece a
       // quem ainda não tem um par por aqui.
-      const isResume = previousLocalSessionId === data.sessionId;
       if (isResume) {
         for (const staleSessionId of [...voiceMeshPeersRef.current.keys()])
           if (!freshRosterIds.has(staleSessionId)) removeVoicePeer(staleSessionId);
@@ -1208,6 +1294,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         // RTCPeerConnection que tinham conosco assim que receberam peer_left.
         closeVoiceMesh();
       }
+      // Só grava a sessão como CONFIRMADA depois de decidir isResume acima —
+      // nunca antes (ver cabeçalho de decideSessionResumption).
+      localSessionIdRef.current = data.sessionId;
       voicePeerInfoBySessionRef.current.clear();
       for (const peer of data.peers) {
         voicePeerInfoBySessionRef.current.set(peer.sessionId, peer);
@@ -1285,7 +1374,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const departed = voicePeerInfoBySessionRef.current.get(data.sessionId);
       voicePeerInfoBySessionRef.current.delete(data.sessionId);
       const userId = departed?.userId ?? data.userId;
-      if (![...voicePeerInfoBySessionRef.current.values()].some((peer) => peer.userId === userId)) onVoicePresenceRemove(userId);
+      if (![...voicePeerInfoBySessionRef.current.values()].some((peer) => peer.userId === userId)) onVoicePresenceRemove(userId, data.sessionId);
       playUiSound("voice-leave");
       removeVoicePeer(data.sessionId);
       updatePeerStatus();

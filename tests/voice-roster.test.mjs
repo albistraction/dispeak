@@ -1,0 +1,160 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  createRevisionTracker,
+  createVoiceRosterStore,
+  deriveVisibleMembers,
+  hasAnyActiveSession,
+  isStaleRevision,
+  recordAppliedRevision,
+  reconcileVoiceRosterSnapshot,
+  removeVoiceSession,
+  sessionKeyFor,
+  upsertVoiceSession,
+} from "../app/workspace-client/voice-roster.ts";
+
+function member(overrides = {}) {
+  return {
+    channelId: "channel-1",
+    userId: "user-a",
+    sessionId: "session-1",
+    displayName: "Fulano",
+    level: 0,
+    muted: false,
+    outputMuted: false,
+    joinedAt: "2026-01-01T00:00:00.000Z",
+    lastSeen: "2026-01-01T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+test("Joined(A) seguido de Left(A) remove a sessão", () => {
+  const store = createVoiceRosterStore();
+  upsertVoiceSession(store, member(), 1);
+  assert.equal(hasAnyActiveSession(store, "user-a"), true);
+  removeVoiceSession(store, "user-a", "session-1");
+  assert.equal(hasAnyActiveSession(store, "user-a"), false);
+  assert.deepEqual(deriveVisibleMembers(store), []);
+});
+
+test("Joined(A2) seguido de Left(A1) mantém o usuário visível", () => {
+  const store = createVoiceRosterStore();
+  upsertVoiceSession(store, member({ sessionId: "session-1" }), 1);
+  upsertVoiceSession(store, member({ sessionId: "session-2" }), 2);
+  removeVoiceSession(store, "user-a", "session-1");
+  assert.equal(hasAnyActiveSession(store, "user-a"), true);
+  const visible = deriveVisibleMembers(store);
+  assert.equal(visible.length, 1);
+  assert.equal(visible[0].sessionId, "session-2");
+});
+
+test("duas abas do mesmo usuário: saída de uma mantém a outra", () => {
+  const store = createVoiceRosterStore();
+  upsertVoiceSession(store, member({ sessionId: "tab-1", displayName: "Fulano (aba 1)" }), 10);
+  upsertVoiceSession(store, member({ sessionId: "tab-2", displayName: "Fulano (aba 2)" }), 20);
+  removeVoiceSession(store, "user-a", "tab-1");
+  assert.equal(deriveVisibleMembers(store).length, 1);
+  assert.equal(deriveVisibleMembers(store)[0].sessionId, "tab-2");
+  removeVoiceSession(store, "user-a", "tab-2");
+  assert.equal(deriveVisibleMembers(store).length, 0);
+});
+
+test("evento com revisão antiga é ignorado", () => {
+  const tracker = createRevisionTracker();
+  recordAppliedRevision(tracker, "channel-1", 5);
+  assert.equal(isStaleRevision(tracker, "channel-1", 5), true, "revisão igual à já aplicada é descartada");
+  assert.equal(isStaleRevision(tracker, "channel-1", 3), true, "revisão menor é descartada");
+  assert.equal(isStaleRevision(tracker, "channel-1", 6), false, "revisão maior é aceita");
+  assert.equal(isStaleRevision(tracker, "channel-2", 1), false, "canal diferente não é afetado");
+});
+
+test("eventos são entregues/aplicados na ordem produzida (revisão crescente nunca regride)", () => {
+  const store = createVoiceRosterStore();
+  const tracker = createRevisionTracker();
+  const applyInOrder = [1, 2, 3];
+  for (const revision of applyInOrder) {
+    if (isStaleRevision(tracker, "channel-1", revision)) continue;
+    recordAppliedRevision(tracker, "channel-1", revision);
+    upsertVoiceSession(store, member({ level: revision * 10 }), revision);
+  }
+  assert.equal(deriveVisibleMembers(store)[0].level, 30);
+});
+
+test("reconexão aplica snapshot autoritativo (soma quem estava faltando)", () => {
+  const store = createVoiceRosterStore();
+  reconcileVoiceRosterSnapshot(store, [member({ userId: "user-a" }), member({ userId: "user-b", sessionId: "session-2" })], {
+    now: 100,
+    fetchStartedAt: 0,
+    isRecentlyDeparted: () => false,
+  });
+  const visible = deriveVisibleMembers(store).map((item) => item.userId).sort();
+  assert.deepEqual(visible, ["user-a", "user-b"]);
+});
+
+test("snapshot remove fantasmas (usuário que não está mais no snapshot autoritativo)", () => {
+  const store = createVoiceRosterStore();
+  upsertVoiceSession(store, member({ userId: "user-ghost" }), 1);
+  reconcileVoiceRosterSnapshot(store, [], {
+    now: 100,
+    fetchStartedAt: 50,
+    isRecentlyDeparted: () => false,
+  });
+  assert.deepEqual(deriveVisibleMembers(store), []);
+});
+
+test("snapshot não apaga sessão que chegou (por push) DEPOIS do snapshot ter começado a ser buscado", () => {
+  const store = createVoiceRosterStore();
+  const fetchStartedAt = 100;
+  // Sessão chega por push DEPOIS do fetch começar, mas a resposta do fetch
+  // (gerada antes disso) não a contém.
+  upsertVoiceSession(store, member({ userId: "user-late" }), 150);
+  reconcileVoiceRosterSnapshot(store, [], { now: 200, fetchStartedAt, isRecentlyDeparted: () => false });
+  assert.equal(hasAnyActiveSession(store, "user-late"), true, "sessão mais nova que o snapshot nunca deveria ser apagada por ele");
+});
+
+test("aba em segundo plano continua presente — reconciliação não depende de heartbeat visual/RAF, só de receivedAt", () => {
+  const store = createVoiceRosterStore();
+  // Sessão registrada há muito tempo (aba oculta, sem novas amostras de nível
+  // desde então) — a reconciliação não deve removê-la só por estar "velha",
+  // só se ela não estiver mais no snapshot autoritativo.
+  upsertVoiceSession(store, member({ userId: "user-background" }), 0);
+  reconcileVoiceRosterSnapshot(store, [member({ userId: "user-background" })], {
+    now: 999_999,
+    fetchStartedAt: 999_000,
+    isRecentlyDeparted: () => false,
+  });
+  assert.equal(hasAnyActiveSession(store, "user-background"), true);
+});
+
+test("usuário que saiu explicitamente há pouco não é ressuscitado por um snapshot atrasado", () => {
+  const store = createVoiceRosterStore();
+  reconcileVoiceRosterSnapshot(store, [member({ userId: "user-departed" })], {
+    now: 100,
+    fetchStartedAt: 0,
+    isRecentlyDeparted: (userId) => userId === "user-departed",
+  });
+  assert.equal(hasAnyActiveSession(store, "user-departed"), false);
+});
+
+test("não há pisca-pisca durante uma retomada válida: a mesma sessão sendo reaplicada não gera fantasma nem duplicata", () => {
+  const store = createVoiceRosterStore();
+  upsertVoiceSession(store, member(), 1);
+  upsertVoiceSession(store, member({ level: 5 }), 2); // mesma sessão, atualização
+  assert.equal(deriveVisibleMembers(store).length, 1);
+  assert.equal(deriveVisibleMembers(store)[0].level, 5);
+});
+
+test("sessionKeyFor trata sessionId ausente/vazio como um slot único por usuário (compatibilidade com payload degradado)", () => {
+  assert.equal(sessionKeyFor(undefined), sessionKeyFor(null));
+  assert.equal(sessionKeyFor(""), sessionKeyFor(undefined));
+  assert.notEqual(sessionKeyFor("session-1"), sessionKeyFor(undefined));
+});
+
+test("payload sem sessionId (Postgres frio) não conflita com uma sessão viva com sessionId real", () => {
+  const store = createVoiceRosterStore();
+  upsertVoiceSession(store, member({ sessionId: undefined }), 1);
+  upsertVoiceSession(store, member({ sessionId: "session-live" }), 2);
+  assert.equal(deriveVisibleMembers(store).length, 1, "mesmo usuário, duas fontes — ainda uma linha na sidebar");
+  removeVoiceSession(store, "user-a", "session-live");
+  assert.equal(hasAnyActiveSession(store, "user-a"), true, "a entrada sem sessão (Postgres) não foi removida por engano");
+});

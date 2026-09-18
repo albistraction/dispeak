@@ -4,6 +4,7 @@ import {
   aggregateCallStatus,
   computeBackoffDelayMs,
   decideOfferCollision,
+  decideSessionResumption,
   iceCandidateMatchesRemoteDescription,
   iceRouteIsStable,
   isPolitePeer,
@@ -123,4 +124,29 @@ test("decideOfferCollision: qualquer signalingState fora de stable conta como co
     const decision = decideOfferCollision({ polite: false, makingOffer: false, isSettingRemoteAnswerPending: false, signalingState });
     assert.equal(decision.collision, true, `signalingState ${signalingState} deveria contar como colisão`);
   }
+});
+
+test("decideSessionResumption: mesmo id do último signal_ready CONFIRMADO é retomada", () => {
+  assert.equal(decideSessionResumption("session-1", "session-1"), true);
+});
+
+test("decideSessionResumption: id diferente do confirmado é sessão nova", () => {
+  assert.equal(decideSessionResumption("session-1", "session-2"), false);
+});
+
+test("decideSessionResumption: primeira conexão da montagem (sem confirmado anterior) nunca é retomada", () => {
+  assert.equal(decideSessionResumption("", "session-1"), false);
+});
+
+test("decideSessionResumption: nunca compara contra o candidato do ticket desta MESMA tentativa (regressão do bug real)", () => {
+  // Cenário do bug: o código antigo gravava o id do ticket na ref ANTES do
+  // signal_ready confirmar, então "id anterior" e "id novo" eram sempre o
+  // mesmo valor lido da MESMA tentativa — a comparação nunca podia detectar
+  // uma retomada que falhou de verdade. Aqui simulamos a sequência CORRETA:
+  // o "anterior" vem de uma tentativa passada, current vem da tentativa atual.
+  const confirmedFromPreviousAttempt = "session-old";
+  const ticketPromisedForThisAttempt = "session-old"; // backend conseguiu segurar a vaga
+  assert.equal(decideSessionResumption(confirmedFromPreviousAttempt, ticketPromisedForThisAttempt), true);
+  const ticketPromisedAfterVagaExpirou = "session-new";
+  assert.equal(decideSessionResumption(confirmedFromPreviousAttempt, ticketPromisedAfterVagaExpirou), false);
 });
