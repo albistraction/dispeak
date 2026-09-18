@@ -51,9 +51,24 @@ Alterar friend_requests / regra de amizade
 
 ```text
 Alterar voice_presence / heartbeats de presença
-→ workspace-client.tsx (mescla REST + WS + timer de graça de 12s)
+→ workspace-client.tsx (mescla REST + WS + timer de graça de 12s, agora por
+  SESSÃO — ver app/workspace-client/voice-roster.ts)
 → indicador "quem está em voz" em toda a UI de servidores/salas
-→ risco de flicker/fantasma se os três intervalos (80ms/1500ms/3000ms) saírem de sincronia
+→ risco de flicker/fantasma se os três intervalos (80ms/heartbeat 10s/3000ms)
+  saírem de sincronia, ou se sessionId parar de chegar no payload
+→ VoiceRosterBridge.cs (ordem de entrega ao hub) e Client.Touch()/heartbeat_ack
+  em VoiceSignaling.cs (LastSeen local usado por ListPresence)
+```
+
+```text
+Alterar a máquina de conexão de sinalização de voz (época/fases/single-flight)
+→ app/room-client/voice-signal-connection.ts (VoiceSignalConnection)
+→ app/room-client.tsx (connectSocket/handleSignalMessage, wiring de deps/callbacks)
+→ app/room-client/connection-recovery.ts (decideSessionResumption)
+→ tests/voice-signal-connection.test.mjs, tests/connection-recovery.test.mjs,
+  tests/realtime-resilience.test.mjs (regex de uso real em room-client.tsx)
+→ risco: mudar a ordem "onopen só avança fase, só signal_ready confirma"
+  reintroduz a classe de bug corrigida (chamada desconectando sozinha)
 ```
 
 ```text

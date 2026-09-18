@@ -150,6 +150,26 @@ export function aggregateCallStatus(peers: PeerConnectionSnapshot[], signaling: 
   return "connecting";
 }
 
+/**
+ * Decide se um `signal_ready` representa a retomada da MESMA sessão ou uma
+ * sessão genuinamente nova — comparando sempre contra o último `sessionId`
+ * CONFIRMADO por um `signal_ready` anterior, nunca contra o `sessionId`
+ * CANDIDATO devolvido pelo ticket desta própria tentativa (ver
+ * app/room-client/voice-signal-connection.ts e VoiceSignalConnection.onTicket).
+ *
+ * Bug real corrigido: a versão anterior gravava o `sessionId` do ticket numa
+ * ref ANTES do WebSocket sequer abrir. Como o `sessionId` final do
+ * `signal_ready` é sempre o mesmo que o ticket já prometeu (resumido ou não),
+ * comparar "id do ticket desta tentativa" com "id do signal_ready desta
+ * mesma tentativa" é uma comparação trivial que SEMPRE dá igual — nunca
+ * detecta de verdade uma retomada que falhou (backend não conseguiu segurar a
+ * vaga e emitiu um sessionId novo), preservando um RTCPeerConnection órfão
+ * que os outros participantes já haviam fechado.
+ */
+export function decideSessionResumption(previousConfirmedSessionId: string, newSessionId: string): boolean {
+  return previousConfirmedSessionId !== "" && previousConfirmedSessionId === newSessionId;
+}
+
 /** Status individual exibido por participante — nunca escondido atrás do agregado. */
 export function perPeerStatus(peer: PeerConnectionSnapshot): "connecting" | "connected" | "recovering" | "failed" {
   if (peer.connection === "connected") return "connected";

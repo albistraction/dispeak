@@ -34,3 +34,82 @@ test("polling do chat é single-flight e recua durante 502", async () => {
   assert.match(room, /timer = window\.setTimeout\(\(\) => void loadMessages\(\), delay\)/);
   assert.match(room, /timer = window\.setTimeout\(\(\) => void refreshTyping\(\), delay\)/);
 });
+
+// Trava a correção da máquina de conexão de sinalização de voz (época +
+// trava de tentativa única + "conectado" só depois de signal_ready) — a
+// lógica em si mora em app/room-client/voice-signal-connection.ts, testada
+// de ponta a ponta com fakes em tests/voice-signal-connection.test.mjs; aqui
+// só travamos que room-client.tsx REALMENTE usa esse módulo do jeito certo,
+// por regex sobre o código-fonte (mesmo estilo dos outros testes deste arquivo).
+test("connectSocket usa a máquina de conexão por época em vez de checar só signalSocketRef", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+
+  assert.match(room, /import \{ VoiceSignalConnection, type SignalConnectCallbacks, type SignalConnectDeps, type SignalSocketLike \} from "\.\/room-client\/voice-signal-connection"/);
+  assert.match(room, /const connection = new VoiceSignalConnection<\{ ticket: string; sessionId: string \} & TurnConfiguration>\(\)/);
+  assert.match(room, /voiceSignalConnectionRef\.current = connection/);
+
+  // Bug real corrigido: NUNCA mais grava o sessionId do TICKET (candidato)
+  // direto na ref de sessão confirmada — só handleSignalMessage confirma,
+  // depois de decidir resume-vs-nova (decideSessionResumption).
+  assert.doesNotMatch(room, /localSessionIdRef\.current = result\.sessionId/);
+  assert.doesNotMatch(room, /localSessionIdRef\.current = ticket\.sessionId/);
+  assert.match(room, /decideSessionResumption\(previousConfirmedSessionId, data\.sessionId\)/);
+  assert.match(room, /localSessionIdRef\.current = data\.sessionId;/);
+
+  // onopen (aqui: onSocketOpen) nunca marca "connected" — só signal_ready
+  // (via confirmReady, chamado de dentro de handleSignalMessage) pode.
+  assert.match(room, /onSocketOpen: \(socket\) => \{[\s\S]*?signalSocketRef\.current = socket/);
+  assert.doesNotMatch(room, /onSocketOpen: \(socket\) => \{[\s\S]{0,400}signalingPhaseRef\.current = "connected"/);
+  assert.match(room, /if \(!voiceSignalConnectionRef\.current\?\.confirmReady\(epoch\)\) return;/);
+  assert.match(room, /phase === "ready"\) \{[\s\S]{0,400}signalingPhaseRef\.current = "connected";/);
+
+  // Timeout dedicado de signal_ready (distinto do timeout de abertura do
+  // socket) e liveness pós-ready (heartbeat sozinho não bastava — ver
+  // heartbeat_ack em VoiceSignaling.cs).
+  assert.match(room, /SIGNAL_READY_TIMEOUT_MS = 8_000/);
+  assert.match(room, /SIGNAL_LIVENESS_STALE_MS = 35_000/);
+  assert.match(room, /signalReadyTimeoutMs: SIGNAL_READY_TIMEOUT_MS/);
+  assert.match(room, /livenessStaleMs: SIGNAL_LIVENESS_STALE_MS/);
+
+  // Mensagens carregam a época de quem as recebeu — handleSignalMessage
+  // recebe epoch explicitamente, não só a mensagem.
+  assert.match(room, /async function handleSignalMessage\(data: SignalMessage, epoch: number\)/);
+  assert.match(room, /new AsyncSerialQueue<\{ message: SignalMessage; epoch: number \}>/);
+});
+
+test("VoiceSignalConnection: época/trava única/fases documentadas no módulo extraído", async () => {
+  const connectionModule = await readFile(new URL("app/room-client/voice-signal-connection.ts", root), "utf8");
+  assert.match(connectionModule, /if \(this\.disposed \|\| this\.connecting\) return;/);
+  assert.match(connectionModule, /if \(this\.currentSocket && this\.currentSocket\.readyState !== SIGNAL_SOCKET_CLOSED\) return;/);
+  assert.match(connectionModule, /confirmReady\(epoch: number\): boolean/);
+  assert.match(connectionModule, /if \(!isCurrentSocket\(\)\) return; \/\/ socket obsoleto/);
+});
+
+// Page lifecycle: um pagehide que entra no BFCache (event.persisted===true)
+// nunca pode apagar presença de voz nem encerrar uma ligação privada que a
+// própria página vai retomar pelo pageshow — bug real corrigido nesta rodada
+// (o handler de voz não checava `persisted` nenhuma vez antes).
+test("pagehide de voz e de ligação privada respeitam event.persisted (BFCache)", async () => {
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  assert.match(workspace, /const leaveOnPageHide = \(event: PageTransitionEvent\) => \{\s*if \(event\.persisted\) return;/);
+  assert.match(workspace, /const endOnPageHide = \(event: PageTransitionEvent\) => \{\s*if \(event\.persisted\) return;/);
+});
+
+// Roster/sidebar por SESSÃO, não só por usuário — ver app/workspace-client/voice-roster.ts.
+test("roster de voz é reconciliado por sessão (duas abas do mesmo usuário não se apagam)", async () => {
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const voiceRoster = await readFile(new URL("app/workspace-client/voice-roster.ts", root), "utf8");
+  const signaling = await readFile(new URL("backend/VoiceSignaling.cs", root), "utf8");
+  const models = await readFile(new URL("backend/Models.cs", root), "utf8");
+
+  assert.match(workspace, /voiceRosterStoreRef = useRef\(createVoiceRosterStore\(\)\)/);
+  assert.match(workspace, /function removeRealtimePresence\(userId: string, sessionId\?: string\)/);
+  assert.match(workspace, /reconcileVoiceRosterSnapshot\(voiceRosterStoreRef\.current, result\.members/);
+  assert.match(voiceRoster, /export type VoiceRosterStore = Map<string, Map<string, VoiceRosterEntry>>/);
+  assert.match(voiceRoster, /export function reconcileVoiceRosterSnapshot/);
+
+  // sessionId chega até o payload de VoicePresence/voice_roster_changed —
+  // sem isso a reconciliação por sessão no cliente não teria como funcionar.
+  assert.match(models, /Guid SessionId = default\)/);
+  assert.match(signaling, /public void Touch\(\) => Interlocked\.Exchange\(ref _lastSeen, DateTimeOffset\.UtcNow\.ToUnixTimeMilliseconds\(\)\)/);
+});

@@ -105,10 +105,10 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(workspace, /Entrar com microfone mudo/);
   assert.match(workspace, /Entrar com som mudo/);
   assert.match(workspace, /Configurações pessoais/);
-  assert.match(workspace, /Leve — filtro nativo/);
-  assert.match(workspace, /Equilibrada — RNNoise/);
-  assert.match(workspace, /Forte — RNNoise \+ gate/);
-  assert.match(workspace, /Áudio de mídia preservado/);
+  assert.match(workspace, /Desligado/);
+  assert.match(workspace, /Padrão/);
+  assert.match(workspace, /Forte/);
+  assert.match(workspace, /Não altera filmes nem transmissões\./);
   assert.match(workspace, /concord-voice-settings/);
   assert.match(workspace, /applyVoiceSettings/);
   assert.match(workspace, /Mutar microfone/);
@@ -885,6 +885,7 @@ test("hub de tempo real de workspace substitui o polling REST por eventos empurr
   const program = await readFile(new URL("backend/Program.cs", root), "utf8");
   const workspaceRealtime = await readFile(new URL("backend/WorkspaceRealtime.cs", root), "utf8");
   const signaling = await readFile(new URL("backend/VoiceSignaling.cs", root), "utf8");
+  const rosterBridge = await readFile(new URL("backend/VoiceRosterBridge.cs", root), "utf8");
   const social = await readFile(new URL("backend/Database.Social.cs", root), "utf8");
   const notifications = await readFile(new URL("backend/Database.Notifications.cs", root), "utf8");
   const direct = await readFile(new URL("backend/Database.Direct.cs", root), "utf8");
@@ -914,10 +915,16 @@ test("hub de tempo real de workspace substitui o polling REST por eventos empurr
   // Presença de voz global (sidebar, fora da sala ativa) migrou do poll de
   // GET /api/voice/presence a cada 3s para um evento agregado — nasce em
   // VoiceSignalingRegistry (só em transições que a sidebar mostra, não a
-  // cada amostra de 80ms) e chega como "voice_roster_changed".
+  // cada amostra de 80ms) e chega como "voice_roster_changed" via
+  // VoiceRosterBridge (consumidor único, entrega ORDENADA — ver
+  // VoiceRosterBridgeTests.cs), não mais um Task.Run independente por evento.
   assert.match(signaling, /public event Action<VoiceRosterChange>\? RosterChanged;/);
   assert.match(signaling, /TryClaimGlobalBroadcast/);
-  assert.match(program, /"voice_roster_changed"/);
+  assert.match(program, /new VoiceRosterBridge\(/);
+  assert.doesNotMatch(program, /RosterChanged \+= change =>\s*\{\s*_ = Task\.Run/, "cada evento de roster não pode mais disparar seu próprio Task.Run independente — sem ordem entre eles");
+  assert.match(rosterBridge, /"voice_roster_changed"/);
+  assert.match(rosterBridge, /Channel\.CreateUnbounded<VoiceRosterChange>/);
+  assert.match(rosterBridge, /sessionId = presence\.SessionId/);
   assert.match(workspace, /function applyVoiceRosterChange\(payload: unknown\)/);
   assert.match(workspace, /data\.kind === "left"\) removeRealtimePresence/);
 

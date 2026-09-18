@@ -21,7 +21,12 @@ namespace Circulo.Api;
 /// nível (80ms), que já é tempo real só dentro da própria sala via
 /// presence_update/malha P2P.
 public enum VoiceRosterChangeKind { Joined, Updated, Left }
-public sealed record VoiceRosterChange(VoiceRosterChangeKind Kind, VoicePresence Presence);
+// Revision é monotônica POR CANAL (ver VoiceSignalingRegistry.NextRosterRevision)
+// — o consumidor (Program.cs) entrega em ordem estrita via um único leitor de
+// Channel<T>, mas Revision existe como segunda linha de defesa: se um cliente
+// já aplicou uma revisão maior (ex.: por um resync concorrente), ele descarta
+// uma revisão menor que chegue atrasada em vez de regredir o estado exibido.
+public sealed record VoiceRosterChange(VoiceRosterChangeKind Kind, VoicePresence Presence, long Revision);
 
 public sealed class VoiceSignalingRegistry
 {
@@ -128,6 +133,17 @@ public sealed class VoiceSignalingRegistry
 
         public void MarkLeft() => Interlocked.Exchange(ref _lastSeen, 0);
 
+        /// Renova só o "estou vivo" (LastSeen local) sem tocar em nenhum outro
+        /// campo de presença — chamado pelo heartbeat dedicado, que não carrega
+        /// nível/mudo/etc. Antes desta correção, o heartbeat só renovava o lease
+        /// do backplane (RunAsync já fazia isso pra QUALQUER mensagem); o
+        /// LastSeen local (usado por ListPresence/Snapshot) só era tocado por
+        /// UpdatePresence (presence_update), que para de chegar assim que o
+        /// medidor de microfone (requestAnimationFrame) é suspenso numa aba em
+        /// segundo plano — fazendo a sessão "sumir" de ListPresence mesmo com o
+        /// socket e a malha WebRTC perfeitamente vivos.
+        public void Touch() => Interlocked.Exchange(ref _lastSeen, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+
         /// Compara o estado atual contra o último já entregue ao hub de
         /// workspace e atualiza atomicamente — retorna true só quando algo
         /// que a sidebar mostra (mudo, surdo, tela, sessão sincronizada ou a
@@ -158,7 +174,7 @@ public sealed class VoiceSignalingRegistry
         public VoicePresence Snapshot(Guid channelId) => new(
             channelId, UserId, DisplayName, Volatile.Read(ref _level), Muted, OutputMuted,
             DateTimeOffset.FromUnixTimeMilliseconds(_joinedAt), DateTimeOffset.FromUnixTimeMilliseconds(LastSeen),
-            AvatarUrl, AccentColor, ScreenSharing, SyncSession, SyncSessionConductor);
+            AvatarUrl, AccentColor, ScreenSharing, SyncSession, SyncSessionConductor, SessionId);
     }
 
     // Sessões FISICAMENTE conectadas a ESTE processo (o único lugar onde um
@@ -166,6 +182,10 @@ public sealed class VoiceSignalingRegistry
     // (todas as instâncias) vive no backplane, ver `IVoiceRealtimeBackplane.GetRoomSessionsAsync`.
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<Guid, Client>> _rooms = new();
     private volatile bool _draining;
+    // Monotônica POR CANAL, incrementada a cada Joined/Updated/Left publicado
+    // — ver VoiceRosterChange.Revision.
+    private readonly ConcurrentDictionary<Guid, long> _rosterRevisions = new();
+    private long NextRosterRevision(Guid channelId) => _rosterRevisions.AddOrUpdate(channelId, 1, (_, current) => current + 1);
     // Mesmo limiar de "falando" já usado pelo anel de destaque em
     // app/workspace-client.tsx (level > 8) — mantém a transição consistente
     // entre a visão local (malha P2P) e a visão global (este evento).
@@ -227,7 +247,15 @@ public sealed class VoiceSignalingRegistry
 
     public IReadOnlyList<VoicePresence> ListPresence()
     {
-        var cutoff = DateTimeOffset.UtcNow.AddSeconds(-6).ToUnixTimeMilliseconds();
+        // Precisa ser folgado o bastante para nunca excluir uma sessão viva
+        // entre dois heartbeats (cliente envia a cada 10s, ver
+        // app/room-client.tsx) — um corte de 6s (valor antigo) já descartava
+        // sessões saudáveis toda vez que o heartbeat, e não presence_update,
+        // era a única coisa renovando LastSeen (aba em segundo plano). 15s dá
+        // margem de sobra sobre os 10s do heartbeat sem se aproximar do TTL de
+        // 30s do lease global (uma sessão realmente morta ainda é excluída
+        // bem antes disso).
+        var cutoff = DateTimeOffset.UtcNow.AddSeconds(-15).ToUnixTimeMilliseconds();
         return _rooms
             .SelectMany(room => room.Value.Values.Select(client => (ChannelId: room.Key, Client: client)))
             .Where(entry => entry.Client.Socket.State == WebSocketState.Open && entry.Client.LastSeen >= cutoff)
@@ -443,7 +471,7 @@ public sealed class VoiceSignalingRegistry
             await RegisterFreshSessionAsync(channelId, current, cancellationToken);
             logger.LogInformation("Sinalização: {UserId} entrou na sala {ChannelId} (sessão {SessionId})", ticket.UserId, channelId, ticket.SessionId);
             current.TryClaimGlobalBroadcast(GlobalSpeakingLevelThreshold); // fixa a baseline antes do primeiro presence_update
-            RosterChanged?.Invoke(new(VoiceRosterChangeKind.Joined, current.Snapshot(channelId)));
+            RosterChanged?.Invoke(new(VoiceRosterChangeKind.Joined, current.Snapshot(channelId), NextRosterRevision(channelId)));
         }
 
         // Roster GLOBAL (todas as instâncias) menos eu mesmo — é isto que
@@ -593,7 +621,7 @@ public sealed class VoiceSignalingRegistry
         if (removed || record is null)
         {
             await PublishPeerLeftAsync(channelId, client, cancellationToken);
-            RosterChanged?.Invoke(new(VoiceRosterChangeKind.Left, client.Snapshot(channelId)));
+            RosterChanged?.Invoke(new(VoiceRosterChangeKind.Left, client.Snapshot(channelId), NextRosterRevision(channelId)));
         }
     }
 
@@ -681,10 +709,21 @@ public sealed class VoiceSignalingRegistry
             };
             await BroadcastToRoomAsync(channelId, sender.SessionId, update, cancellationToken);
             if (sender.TryClaimGlobalBroadcast(GlobalSpeakingLevelThreshold))
-                RosterChanged?.Invoke(new(VoiceRosterChangeKind.Updated, sender.Snapshot(channelId)));
+                RosterChanged?.Invoke(new(VoiceRosterChangeKind.Updated, sender.Snapshot(channelId), NextRosterRevision(channelId)));
             return;
         }
-        if (type == "heartbeat") return;
+        if (type == "heartbeat")
+        {
+            // Só renova "estou vivo" (LastSeen local) — RenewSessionAsync do
+            // lease global já rodou pra QUALQUER mensagem recebida, um pouco
+            // acima em RunAsync. heartbeat_ack deixa o cliente detectar um
+            // socket meio-aberto (proxy engoliu o FIN mas não entrega mais
+            // nada) sem depender só do timeout nativo do navegador — mesmo
+            // padrão já usado por WorkspaceRealtimeRegistry.
+            sender.Touch();
+            await SendAsync(sender, new { type = "heartbeat_ack" }, cancellationToken);
+            return;
+        }
         if (type == "media_stop")
         {
             var kind = root.TryGetProperty("kind", out var kindElement) ? kindElement.GetString() : null;

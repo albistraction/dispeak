@@ -64,7 +64,14 @@ public sealed record CreateStickerRequest(string Name, string Url);
 public sealed record ImportMediaRequest(string? Url);
 public sealed record UserSticker(Guid Id, Guid UserId, string Name, string Url, DateTimeOffset CreatedAt);
 public sealed record VoicePresenceRequest(int Level, bool Muted, bool OutputMuted, bool ScreenSharing = false, bool SyncSession = false, bool SyncSessionConductor = false);
-public sealed record VoicePresence(Guid ChannelId, Guid UserId, string DisplayName, int Level, bool Muted, bool OutputMuted, DateTimeOffset JoinedAt, DateTimeOffset LastSeen, string? AvatarUrl = null, string AccentColor = "#68806e", bool ScreenSharing = false, bool SyncSession = false, bool SyncSessionConductor = false);
+// SessionId identifica a conexão WebSocket individual (ver VoiceSignalingRegistry.Client)
+// que originou esta amostra — default Guid.Empty para quem veio só do Postgres
+// (voice_presence, sem noção de sessão viva), nunca para quem veio do roster
+// em memória (VoiceSignalingRegistry.ListPresence/Snapshot sempre preenche).
+// É o que permite ao frontend distinguir múltiplas sessões do MESMO usuário
+// (duas abas, dois dispositivos) em vez de agregar tudo só por UserId — ver
+// app/workspace-client/voice-roster.ts.
+public sealed record VoicePresence(Guid ChannelId, Guid UserId, string DisplayName, int Level, bool Muted, bool OutputMuted, DateTimeOffset JoinedAt, DateTimeOffset LastSeen, string? AvatarUrl = null, string AccentColor = "#68806e", bool ScreenSharing = false, bool SyncSession = false, bool SyncSessionConductor = false, Guid SessionId = default);
 
 public sealed record FrontendVersionInfo(string Version, string? Commit, DateTimeOffset? BuiltAt);
 public sealed record DesktopUpdateManifest(string Version, string MinimumVersion, string DownloadUrl, string Sha256, bool Mandatory, DateTimeOffset PublishedAt);

@@ -55,6 +55,22 @@ decorativa, sem comentário óbvio. Siga isso.
 - Preferências locais em `localStorage` com prefixo `concord-` (as chaves antigas
   usam `circulo-`; **não renomeie as existentes**, isso quebraria o estado dos
   usuários).
+- Presença/roster de voz é identificado **por sessão** (`sessionId` da
+  conexão), não só por conta — um usuário pode ter mais de uma sessão
+  simultânea (duas abas, dois dispositivos, uma vaga em linger sobreposta por
+  uma retomada). Ao adicionar/alterar um caminho de saída de presença, sempre
+  remova só a sessão específica; nunca apague o usuário inteiro a menos que
+  já esteja confirmado que nenhuma sessão dele continua ativa (ver
+  `app/workspace-client/voice-roster.ts` e `hasAnyActiveSession`).
+- Uma conexão WebSocket que reconecta (sinalização de voz, hub de workspace)
+  segue o padrão de **época monotônica + trava de tentativa única**: a trava
+  (`connecting`) é setada sincronamente antes do primeiro `await`, e todo
+  callback assíncrono confere `socket`/`epoch` atuais antes de tocar em
+  estado — nunca confie só em `if (refDoSocket) return` (a janela entre
+  "começou a conectar" e "socket criado" não é coberta por essa checagem
+  sozinha). `onopen` só confirma o upgrade HTTP; "conectado" de verdade só
+  depois do handshake de aplicação (`signal_ready`/equivalente) confirmar.
+  Ver `app/room-client/voice-signal-connection.ts` como referência.
 
 ### Erros e avisos
 

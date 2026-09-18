@@ -247,4 +247,55 @@ public class VoiceSignalingConcurrencyTests
         observerCts.Cancel();
         await Task.WhenAny(observerRun, Task.Delay(1000));
     }
+
+    // Regressão do gap descrito em docs/agent-index/realtime.md: antes desta
+    // correção, a mensagem "heartbeat" só renovava o lease global (30s) —
+    // Client.LastSeen (usado por ListPresence, exposto em
+    // GET /api/voice/presence) só era tocado por UpdatePresence
+    // (presence_update, que para de chegar com a aba em segundo plano porque
+    // depende do requestAnimationFrame do medidor de microfone). Uma sessão
+    // saudável, mandando só heartbeat, "sumia" de ListPresence sem que o
+    // socket ou a malha WebRTC tivessem caído.
+    [Fact]
+    public async Task Heartbeat_renova_LastSeen_local_e_responde_heartbeat_ack()
+    {
+        var registry = new VoiceSignalingRegistry(NullLogger<VoiceSignalingRegistry>.Instance);
+        var roomId = Guid.NewGuid();
+        var user = Usuario();
+        using var cts = new CancellationTokenSource();
+        var socket = new ControllableWebSocket();
+        var run = registry.Test_RunSessionAsync(roomId, user.Id, user.DisplayName, socket, cts.Token);
+        await WaitUntilAsync(() => registry.ListPresence().Any(member => member.UserId == user.Id));
+        var before = registry.ListPresence().Single(member => member.UserId == user.Id).LastSeen;
+
+        await Task.Delay(30);
+        socket.Enqueue("""{"type":"heartbeat"}""");
+        await WaitUntilAsync(() => { lock (socket.SentMessages) return socket.SentMessages.Any(message => message.Contains("heartbeat_ack", StringComparison.Ordinal)); });
+
+        var after = registry.ListPresence().Single(member => member.UserId == user.Id).LastSeen;
+        Assert.True(after > before, "heartbeat deveria renovar LastSeen local, não só o lease do backplane");
+        // heartbeat não é um evento de negócio — não deve, sozinho, aparecer
+        // como presence_state/voice_roster_changed (isso já é coberto por
+        // TryClaimGlobalBroadcast só mudar em transições reais).
+        lock (socket.SentMessages) Assert.DoesNotContain(socket.SentMessages, message => message.Contains("presence_state", StringComparison.Ordinal));
+
+        cts.Cancel();
+        await Task.WhenAny(run, Task.Delay(1000));
+    }
+
+    [Fact]
+    public async Task Snapshot_de_uma_sessao_viva_sempre_carrega_SessionId()
+    {
+        var registry = new VoiceSignalingRegistry(NullLogger<VoiceSignalingRegistry>.Instance);
+        var roomId = Guid.NewGuid();
+        var user = Usuario();
+        using var cts = new CancellationTokenSource();
+        var socket = new ControllableWebSocket();
+        var run = registry.Test_RunSessionAsync(roomId, user.Id, user.DisplayName, socket, cts.Token);
+        await WaitUntilAsync(() => registry.ListPresence().Any(member => member.UserId == user.Id));
+        var presence = registry.ListPresence().Single(member => member.UserId == user.Id);
+        Assert.NotEqual(Guid.Empty, presence.SessionId);
+        cts.Cancel();
+        await Task.WhenAny(run, Task.Delay(1000));
+    }
 }

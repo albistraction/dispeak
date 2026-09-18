@@ -204,7 +204,8 @@ Cliente↔servidor, JSON, campo `type` discrimina (ver
 | cliente→servidor→par | `[EVENT:ice_candidate]` | `candidate, targetSessionId` | roteado 1:1 |
 | cliente→servidor→sala | `[EVENT:sfu_media_state]` | `active,streamId,sfuSessionId,sfuTracks[]` | anuncia/encerra tela SFU; servidor anexa identidade do remetente |
 | cliente→servidor→sala | `[EVENT:sync_state]` | `active,version,id?,mediaUrl?,mediaTitle?,kind?,positionSeconds?,paused?` | início/fim (não heartbeat) da sessão sincronizada; servidor cacheia por sala e replica em `signal_ready`; `version` deduplica mensagem atrasada |
-| cliente→servidor | `[EVENT:heartbeat]` | — | renova o lease de 30s da sessão; não é retransmitido |
+| cliente→servidor | `[EVENT:heartbeat]` | — | renova o lease de 30s da sessão **e** o `LastSeen` local (`Client.Touch()`) usado por `ListPresence()`; não é retransmitido para a sala |
+| servidor→cliente | `[EVENT:heartbeat_ack]` | — | resposta direta ao heartbeat acima — o cliente usa isto (mais qualquer outra mensagem) como sinal de vida para o watchdog de liveness pós-`ready` (ver "Reconexão") |
 | servidor→cliente | `[EVENT:server_draining]` | — | broadcast para toda a sala pouco antes de um graceful shutdown fechar o socket com o código 4009 |
 
 ## Eventos (datachannel `"concord-control"`, sobre a malha WebRTC — não sobre o WS de sinalização)
@@ -244,11 +245,19 @@ Há uma presença geral de conta e dois níveis específicos para voz (ver tamb�
    sinalização. Durante uma chamada, o medidor de microfone do `RoomClient`
    mede RMS na entrada bruta (antes de RNNoise/gate), converte -58…-18 dBFS
    para o nível visual e publica essa mensagem diretamente a cada **80ms** —
-   essa é a ÚNICA fonte para quem já está na malha da sala. O antigo envio
+   essa é a fonte mais fina para quem já está na malha da sala, mas depende de
+   `requestAnimationFrame`, que navegadores suspendem numa aba em segundo
+   plano. Por isso o `[EVENT:heartbeat]` (10s, sempre por `setInterval`, nunca
+   por RAF) também chama `Client.Touch()` — renova só o `LastSeen` local sem
+   mexer em nível/mudo/etc., o bastante para `ListPresence()` continuar
+   enxergando a sessão como viva mesmo com a aba oculta. O antigo envio
    redundante a cada 5s no `WorkspaceClient` ("watchdog" pós-reconexão) foi
    removido: não fazia nada que o próprio `presence_update` de 80ms e a
    reconciliação de `signal_ready` já não cobrissem.
-   `ListPresence()` expõe isso via `[ENDPOINT:GET:/api/voice/presence]`.
+   `ListPresence()` expõe isso via `[ENDPOINT:GET:/api/voice/presence]`; o
+   corte de "sessão viva" é de **15 segundos** (folga sobre os 10s do
+   heartbeat — um corte mais curto excluía sessões saudáveis toda vez que só
+   o heartbeat, não `presence_update`, estava renovando `LastSeen`).
 3. **Presença fria de voz (Postgres)** — tabela `[TABLE:voice_presence]`,
    lida com merge por `GroupBy...OrderByDescending(LastSeen)` no endpoint
    acima. Só recebe uma escrita **única** no momento de entrar na sala
@@ -263,15 +272,29 @@ Há uma presença geral de conta e dois níveis específicos para voz (ver tamb�
    memória de `VoiceSignalingRegistry`, não do Postgres); o Postgres deixou
    de precisar ficar fresco para esse caminho.
 
-No cliente, `workspace-client.tsx` mescla ainda um terceiro nível: eventos
-WS repassados por `RoomClient` (`onVoicePresenceUpsert`/`Remove`) num `Map`
-local (`realtimePresenceRef`), e um `departedPresenceRef` que marca "saiu
-agora" por **12 segundos** para não ressuscitar uma linha antiga vinda do
-hub de workspace (`refreshVoiceRoster`, seed inicial/resync) que ainda não
-tinha sido apagada. Para não renderizar todo o workspace a cada amostra, a
-lista React só é atualizada quando o usuário começa/para de falar ou quando
-mute, deafen, perfil ou canal mudam; o `Map` continua recebendo todas as
-amostras.
+No cliente, `workspace-client.tsx` mescla ainda um terceiro nível: eventos WS
+repassados por `RoomClient` (`onVoicePresenceUpsert`/`Remove`) e eventos do
+hub (`voice_roster_changed`) num roster **por sessão**, não só por usuário —
+ver [`app/workspace-client/voice-roster.ts`](../../app/workspace-client/voice-roster.ts).
+Corrige um bug real: antes o `Map` era `userId → {member, receivedAt}`, então
+QUALQUER saída (uma aba entre várias, uma sessão adormecida sobreposta por uma
+retomada) apagava a pessoa inteira da sidebar mesmo com outra sessão dela
+ainda ativa — o "pisca-pisca" relatado em produção. Agora é
+`userId → Map<sessionKey, {member, receivedAt}>` (`sessionKey` = `sessionId`
+real, ou um slot único de compatibilidade para payload sem `sessionId`); a UI
+continua mostrando uma linha por usuário (a sessão mais recentemente
+atualizada representa a conta), mas uma saída só remove a sessão que saiu de
+verdade. `departedPresenceRef` continua marcando "saiu agora" por **12
+segundos** para não ressuscitar uma linha atrasada, e `refreshVoiceRoster`
+(seed inicial/resync após reconexão do hub) agora faz reconciliação
+AUTORITATIVA de verdade (`reconcileVoiceRosterSnapshot`): remove quem não está
+mais no snapshot (nunca deixa fantasma) sem apagar uma sessão que chegou por
+push depois do snapshot ter começado a ser buscado (comparação por
+`receivedAt >= fetchStartedAt`). `voice_roster_changed` carrega `revision`
+monotônica por canal (ver abaixo) como segunda linha de defesa contra um
+evento entregue fora de ordem. Para não renderizar todo o workspace a cada
+amostra, a lista React só troca de referência quando o que a UI mostra para o
+usuário realmente muda (mesma otimização de antes, agora ciente de sessão).
 
 ## Hub de workspace (sessão de usuário)
 
@@ -308,11 +331,15 @@ maioria carrega só o `type` — `call_changed`, `social_changed`,
 cliente decide qual REST já existente refazer
 (`refreshCall`/`refreshSocial`/`refreshMembers`/`refreshMentions`). Só
 `voice_roster_changed` carrega o dado (`{kind: "joined"|"updated"|"left",
-member: VoiceMember}`), porque a origem (`VoiceSignalingRegistry.RosterChanged`)
-já tem o snapshot em mãos e o cliente já tinha `upsertRealtimePresence`/
-`removeRealtimePresence` prontos para aplicá-lo incrementalmente (o mesmo
-caminho usado pela presença P2P da sala ativa) — reenviar um evento
-"genérico" aqui só para depois refazer o mesmo GET seria estritamente pior.
+revision: number, member: VoiceMember}`), porque a origem
+(`VoiceSignalingRegistry.RosterChanged`) já tem o snapshot em mãos e o
+cliente já tinha `upsertRealtimePresence`/`removeRealtimePresence` prontos
+para aplicá-lo incrementalmente (o mesmo caminho usado pela presença P2P da
+sala ativa) — reenviar um evento "genérico" aqui só para depois refazer o
+mesmo GET seria estritamente pior. `member.sessionId` identifica a CONEXÃO
+(não só a conta) — necessário para o cliente reconciliar por sessão (ver
+acima); `revision` é monotônica por canal, incrementada a cada
+Joined/Updated/Left.
 
 **Origem dos eventos** — a maioria nasce direto no handler REST que já
 mutava o dado (ex.: `POST /api/friends/requests` empurra `social_changed`
@@ -325,9 +352,22 @@ depois de gravar o pedido). Duas exceções:
 - `voice_roster_changed` nasce em `VoiceSignalingRegistry` (evento
   `RosterChanged`, ver `TryClaimGlobalBroadcast` — só dispara em
   join/saída/mudo/surdo/tela/sessão sincronizada/transição de "falando",
-  nunca a cada amostra de nível de 80ms) e Program.cs faz a ponte para o
-  hub de workspace, escopando a quem tem acesso ao servidor daquele canal
-  (`ListServerMemberUserIdsForChannelAsync`).
+  nunca a cada amostra de nível de 80ms) e é entregue ao hub de workspace por
+  [`backend/VoiceRosterBridge.cs`](../../backend/VoiceRosterBridge.cs), que
+  escopa a quem tem acesso ao servidor daquele canal
+  (`ListServerMemberUserIdsForChannelAsync`) e empurra via
+  `WorkspaceRealtimeRegistry.PushToUsersAsync`.
+  **Bug real corrigido nesta rodada**: a versão anterior disparava um
+  `_ = Task.Run(...)` INDEPENDENTE por evento, direto em `Program.cs` — sem
+  nenhuma relação de ordem entre eles, uma consulta de membros mais lenta para
+  um "Joined" podia ser ultrapassada por um "Left" mais rápido do mesmo canal,
+  entregando ao cliente a sequência errada (pisca-pisca de sessão). Agora
+  `RosterChanged` só escreve num `Channel<VoiceRosterChange>` (não bloqueante,
+  `TryWrite`) e um **único** consumidor de fundo (`Task.Run` de vida inteira
+  do processo, não um por evento) processa estritamente na ordem de chegada —
+  uma falha ao resolver um evento (`catch` + log) nunca trava os próximos.
+  Testado com latências artificiais em
+  [`VoiceRosterBridgeTests.cs`](../../tests/backend/VoiceRosterBridgeTests.cs).
 
 **Decisão de arquitetura**: o hub NÃO passa pelo `IVoiceRealtimeBackplane`
 (Redis) — é local ao processo, como o roster de `VoiceSignalingRegistry`
@@ -358,31 +398,88 @@ mesmo investimento ainda).
 
 ## Reconexão
 
-Cliente (`app/room-client.tsx`), efeito de `activeVoiceChannelId`:
+Cliente (`app/room-client.tsx`), efeito de `activeVoiceChannelId`, delegando a
+máquina de conexão em si a
+[`app/room-client/voice-signal-connection.ts`](../../app/room-client/voice-signal-connection.ts)
+(`VoiceSignalConnection`, testado com fakes em
+`tests/voice-signal-connection.test.mjs`):
 
-- `connectSocket` nunca deixa duas tentativas em voo (`if
-  (signalSocketRef.current) return`), tem timeout próprio para a busca do
-  ticket (`TICKET_FETCH_TIMEOUT_MS`, 8s, via `AbortController`) e para a
-  abertura do socket (`SOCKET_OPEN_TIMEOUT_MS`, 10s — força `close()` se
-  ainda estiver `CONNECTING`).
+**Bugs reais corrigidos nesta rodada** (relatados como "chamada desconecta e
+volta sozinha", "participante piscando na sidebar"):
+1. O `connectSocket` antigo só verificava `if (signalSocketRef.current)
+   return` — essa ref só era preenchida DEPOIS do fetch do ticket resolver.
+   No intervalo entre "começou a buscar o ticket" e "socket criado", `online`,
+   `visibilitychange`, `pageshow` e o timer de backoff podiam todos chamar
+   `connectSocket()` de novo, cada um com seu PRÓPRIO ticket — várias sessões
+   simultâneas do mesmo usuário no backend, malha reconstruída à toa.
+2. O ticket-fetch escrevia `localSessionIdRef.current = result.sessionId`
+   ANTES do `signal_ready` confirmar — como o `sessionId` final do
+   `signal_ready` é sempre o mesmo que o ticket promete, a comparação
+   "anterior vs. novo" de `handleSignalMessage` (decidir retomada-vs-nova
+   sessão) ficava sempre comparando o candidato desta MESMA tentativa contra
+   si mesmo, nunca contra o último id CONFIRMADO de uma tentativa anterior —
+   incapaz de detectar de verdade uma retomada que falhou.
+3. `onopen` marcava `connected` na hora — confirma só o upgrade HTTP, não que
+   o backend aceitou o ticket, ativou a sessão ou entregou o roster.
+
+**Arquitetura da correção** — época monotônica + trava de tentativa única:
+- `VoiceSignalConnection.connect(deps, callbacks)` é idempotente: `connecting`
+  é setado SINCRONAMENTE antes de qualquer `await`, e um socket já
+  aberto/abrindo faz qualquer chamada extra virar no-op — dez chamadores
+  simultâneos (`online`+`visibilitychange`+`pageshow`+backoff) nunca produzem
+  mais de um fetch de ticket em voo. Cada tentativa aceita ganha uma `epoch`
+  nova; todo callback interno (ticket resolvido, `onopen`, `onmessage`,
+  `onerror`, `onclose`, os dois timeouts) confere a identidade do socket e a
+  época ANTES de repassar qualquer coisa ao chamador — um socket substituído
+  nunca processa mais nada, nem entra na fila serializada do chamador
+  (`AsyncSerialQueue`, agora carregando `{message, epoch}`).
+- **Sessão candidata ≠ sessão confirmada.** `onTicket(ticket, candidateSessionId, epoch)`
+  NUNCA grava o id em `localSessionIdRef` — só o expõe para diagnóstico. Só
+  `handleSignalMessage` (ao processar um `signal_ready` da época vigente)
+  decide `decideSessionResumption(previousConfirmadoAntes, data.sessionId)`
+  (`app/room-client/connection-recovery.ts`) e SÓ ENTÃO grava
+  `localSessionIdRef.current = data.sessionId`.
+- **Fases**: `idle → fetching-ticket → opening-socket → awaiting-signal-ready
+  → ready`. `onopen` só avança para `awaiting-signal-ready` (mapeado para
+  `signalingPhaseRef = "connecting"`, preservando `"recovering"` se já
+  estava). Só `confirmReady(epoch)` — chamado por `handleSignalMessage` depois
+  de validar o `signal_ready` — marca `ready`
+  (`signalingPhaseRef = "connected"`, zera o backoff, cancela o timer de
+  teardown da malha). `confirmReady` com época obsoleta é no-op.
+- Timeout dedicado de `signal_ready` (`SIGNAL_READY_TIMEOUT_MS`, 8s): se o
+  socket abriu mas o backend nunca confirmou a sessão, fecha só ESTA
+  tentativa — o backoff normal reconecta.
+- Liveness pós-`ready` (`SIGNAL_LIVENESS_STALE_MS`, 35s ≈ 3.5× o heartbeat de
+  10s): se nenhuma mensagem (inclusive `heartbeat_ack`, novo — ver "Formato
+  das mensagens") chegar dentro do prazo, o socket é considerado meio-aberto
+  (proxy engoliu o FIN sem entregar `close`) e é fechado para forçar uma
+  recuperação controlada, sem esperar o timeout nativo do navegador.
+- Timeout próprio para a busca do ticket (`TICKET_FETCH_TIMEOUT_MS`, 8s, via
+  `AbortController` combinado com o abort da própria conexão) e para a
+  abertura do socket (`SOCKET_OPEN_TIMEOUT_MS`, 10s — força `close()` se ainda
+  estiver `CONNECTING`).
 - **Uma queda de sinalização não derruba peers/mídia local na hora.** No
-  primeiro `onclose` de um episódio: marca `signalingPhaseRef = "recovering"`,
-  grava o instante da queda e arma `armMeshTeardownTimer`
-  (`SIGNALING_RECONNECT_GRACE_MS`, 60s) — só se esse timer disparar (a
-  sinalização não voltou a tempo) é que `closeVoiceMesh`/`stopCurrentScreen`/
-  `stopCamera` rodam de verdade (`shouldTeardownAfterSignalingLoss`, em
-  `app/room-client/connection-recovery.ts`).
+  primeiro `onSocketClose` de um episódio (identificado por
+  `localSessionIdRef.current` já não estar vazio — ou seja, alguma tentativa
+  desta montagem já confirmou sessão alguma vez): marca
+  `signalingPhaseRef = "recovering"`, grava o instante da queda e arma
+  `armMeshTeardownTimer` (`SIGNALING_RECONNECT_GRACE_MS`, 60s) — só se esse
+  timer disparar (a sinalização não voltou a tempo) é que
+  `closeVoiceMesh`/`stopCurrentScreen`/`stopCamera` rodam de verdade
+  (`shouldTeardownAfterSignalingLoss`, em `app/room-client/connection-recovery.ts`).
 - `scheduleReconnect` usa `computeBackoffDelayMs` (exponencial `1000ms *
   2^tentativa`, teto 8s, **com jitter simétrico**), exceto num fechamento por
   `[EVENT:server_draining]`/código 4009, que reconecta quase na hora (jitter
   curto fixo) — o backend já avisou de propósito.
-- Toda reconexão pede `?resumeSessionId={sessionId anterior}` — se o backend
-  ainda estiver segurando a vaga (ver "Retomada de sessão" acima), o mesmo
-  `sessionId` volta e nada muda para os outros participantes.
+- Toda reconexão pede `?resumeSessionId={sessionId anterior}` — lido de
+  `localSessionIdRef.current` (o último CONFIRMADO) só quando
+  `signalingPhaseRef === "recovering"`. Se o backend ainda estiver segurando a
+  vaga (ver "Retomada de sessão" acima), o mesmo `sessionId` volta e nada
+  muda para os outros participantes.
 - `online`, `visibilitychange` (aba voltou visível) e `pageshow` (retomada de
   suspensão do SO) disparam `nudgeReconnect`, que cancela o backoff pendente e
-  tenta na hora — não espera o próximo passo do timer se a rede já sinalizou
-  que voltou.
+  chama `connection.connect(...)` — a própria trava de tentativa única decide
+  se isso produz uma tentativa nova ou vira no-op.
 - Código de fechamento `4004` (sala removida pelo backend) continua definitivo
   — não reconecta, dispara `onVoiceChannelUnavailable`.
 - Botão manual "Tentar novamente" (`RoomClientHandle.retryVoiceConnection`) só
@@ -434,6 +531,23 @@ Uma mensagem que lança erro (síncrono ou de uma rejeição assíncrona real, e
 próximas. Limite de itens pendentes (`maxPending`) descarta com aviso em vez
 de crescer sem fim; a fila é descartada (`dispose()`) ao trocar de sala/sair
 da chamada.
+
+## Ciclo de vida da página (BFCache, aba oculta)
+
+`app/workspace-client.tsx` registra `pagehide` para dois efeitos colaterais
+de rede best-effort: sair da presença de voz (`POST /api/voice/presence/leave`)
+e encerrar uma ligação privada (`POST /api/private-calls/{id}/end`). **Bug
+real corrigido nesta rodada**: o handler de presença de voz não checava
+`event.persisted` — `pagehide` dispara não só ao fechar a aba de verdade, mas
+também ao entrar no BFCache (navegação para trás/frente, um app mobile que
+suspende a aba trocando de app), casos em que `event.persisted === true` e a
+página volta pelo `pageshow` segundos depois (ver `nudgeReconnect` do hub)
+sem que a sinalização ou a malha WebRTC tenham necessariamente caído. Sem a
+checagem, um `pagehide` temporário apagava a presença de uma chamada que ia
+ser retomada — a pessoa "sumia" da sidebar sem ter saído. Os dois handlers
+agora recebem `event: PageTransitionEvent` e retornam cedo se
+`event.persisted`, no mesmo padrão já usado pelo `pagehide` da presença geral
+(`POST /api/presence/leave`, mais acima nesta seção).
 
 ## Limpeza de conexões antigas
 
@@ -518,15 +632,30 @@ provedor. Um teste de integração
 (`RedisVoiceRealtimeBackplane_conecta_e_reporta_saude_quando_ha_um_servidor_real`)
 só roda de verdade contra um Redis real se a variável `REDIS_URL_TEST`
 estiver definida no ambiente de teste — sem Redis disponível, o teste é
-pulado explicitamente (não finge sucesso). `ListPresence` e
-`ChatTypingRegistry` continuam sem teste dedicado.
+pulado explicitamente (não finge sucesso). `ListPresence` (heartbeat renova
+`LastSeen`/responde `heartbeat_ack`, `Snapshot()` sempre carrega `SessionId`)
+ganhou cobertura nova em `VoiceSignalingConcurrencyTests.cs` nesta rodada;
+`ChatTypingRegistry` continua sem teste dedicado.
+`tests/backend/VoiceRosterBridgeTests.cs` cobre a entrega ORDENADA de
+`RosterChanged` ao hub de workspace mesmo com latências artificiais variáveis
+por evento, isolamento de falha e `revision`/`sessionId` no payload.
 `tests/connection-recovery.test.mjs` cobre a matemática pura do lado cliente
 (politeness, decisão de colisão de oferta, backoff, filtragem de candidato por
-ICE ufrag, janela de estabilidade ICE, agregação de status e teardown por
-perda de sinalização) e
+ICE ufrag, janela de estabilidade ICE, agregação de status, teardown por
+perda de sinalização e `decideSessionResumption`) e
 `tests/async-message-queue.test.mjs` cobre a fila serializada (ordem,
 isolamento de erro, rejeição assíncrona real capturada, limite, `clear()`/
-`dispose()`). `tests/realtime-resilience.test.mjs` trava os
-timeouts/heartbeat do hub, a preservação do peer durante queda do backend, o
-descarte de sessão obsoleta e o backoff single-flight do polling de chat. Ver
+`dispose()`). `tests/voice-signal-connection.test.mjs` cobre a máquina de
+conexão por época com fetch/socket/timers falsos (single-flight sob dez
+chamadas concorrentes, descarte de resultado de época obsoleta inclusive
+durante `dispose()`, socket antigo nunca processa mensagem depois de
+substituído, `onopen` nunca marca pronto, timeout de `signal_ready`).
+`tests/voice-roster.test.mjs` cobre a reconciliação de presença por sessão
+(duas abas do mesmo usuário, snapshot autoritativo sem fantasma nem
+apagar sessão mais nova, revisão por canal). `tests/realtime-resilience.test.mjs`
+trava os timeouts/heartbeat do hub, a preservação do peer durante queda do
+backend, o descarte de sessão obsoleta, o backoff single-flight do polling de
+chat, o uso real de `VoiceSignalConnection`/`decideSessionResumption` em
+`room-client.tsx`, `pagehide` de voz/ligação privada respeitando
+`event.persisted` e a reconciliação por sessão em `workspace-client.tsx`. Ver
 [testing.md](testing.md).

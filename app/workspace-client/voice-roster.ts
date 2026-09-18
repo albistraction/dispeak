@@ -1,0 +1,138 @@
+// Presença de voz "quente" da sidebar (fora da sala ativa), reconciliada por
+// SESSÃO — não só por usuário. Extraído de workspace-client.tsx para ser
+// testável sem React/DOM (ver tests/voice-roster.test.mjs), no mesmo espírito
+// de app/room-client/connection-recovery.ts.
+//
+// Bug real corrigido: o código antigo guardava só `Map<userId, {member,
+// receivedAt}>` — todo evento de saída (seja da malha da sala ativa via
+// onVoicePresenceRemove, seja do hub via voice_roster_changed) apagava o
+// USUÁRIO INTEIRO. Com duas abas/dispositivos da mesma conta (ou uma sessão
+// antiga em linger sobrepondo uma nova depois de reconectar), a saída de UMA
+// sessão removia a pessoa inteira da sidebar mesmo com outra sessão dela
+// ainda ativa — o "pisca-pisca" relatado em produção.
+//
+// `refreshVoiceRoster` (snapshot de /api/voice/presence) também só ADICIONAVA
+// participantes antes — nunca removia fantasma nenhum. `reconcileVoiceRosterSnapshot`
+// corrige isso sem apagar uma sessão que chegou por push DEPOIS do snapshot
+// ter sido gerado (ver `fetchStartedAt`).
+import type { VoiceMember } from "./types";
+
+export type VoiceRosterEntry = { member: VoiceMember; receivedAt: number };
+// Chave externa é sempre userId (a sidebar agrega por CONTA, não por sala);
+// a chave interna é a sessão (sessionId da malha/roster, ou um slot único
+// para payloads antigos/degradados sem sessionId — ver sessionKeyFor).
+export type VoiceRosterStore = Map<string, Map<string, VoiceRosterEntry>>;
+
+export function createVoiceRosterStore(): VoiceRosterStore {
+  return new Map();
+}
+
+// Sessão sem identidade (payload antigo/degradado, sem sessionId — ex.: uma
+// réplica do backend ainda não atualizada durante um deploy misto) cai num
+// slot único por usuário, preservando o comportamento anterior ("última
+// escrita vence") só para esse caso de borda, sem quebrar compatibilidade.
+const NO_SESSION_KEY = "__no_session__";
+export function sessionKeyFor(sessionId: string | undefined | null): string {
+  return sessionId && sessionId.length > 0 ? sessionId : NO_SESSION_KEY;
+}
+
+/** Registra/atualiza UMA sessão do usuário — nunca apaga as demais sessões dele. */
+export function upsertVoiceSession(store: VoiceRosterStore, member: VoiceMember, now: number): void {
+  const key = sessionKeyFor(member.sessionId);
+  let sessions = store.get(member.userId);
+  if (!sessions) { sessions = new Map(); store.set(member.userId, sessions); }
+  sessions.set(key, { member, receivedAt: now });
+}
+
+/**
+ * Remove uma sessão específica do usuário. Sem `sessionId` (chamado pela
+ * saída LOCAL explícita — ver leaveVoice — ou por um payload degradado sem
+ * identidade de sessão), remove TODAS as sessões dele: nesse caminho
+ * específico já sabemos que não há mais nada a preservar.
+ */
+export function removeVoiceSession(store: VoiceRosterStore, userId: string, sessionId?: string): void {
+  const sessions = store.get(userId);
+  if (!sessions) return;
+  if (sessionId) sessions.delete(sessionKeyFor(sessionId));
+  else sessions.clear();
+  if (sessions.size === 0) store.delete(userId);
+}
+
+export function hasAnyActiveSession(store: VoiceRosterStore, userId: string): boolean {
+  return (store.get(userId)?.size ?? 0) > 0;
+}
+
+/** A sessão mais recentemente atualizada representa o usuário na sidebar (agregada por conta, não por sala). */
+function pickRepresentative(sessions: Map<string, VoiceRosterEntry>): VoiceMember {
+  let best: VoiceRosterEntry | null = null;
+  for (const entry of sessions.values()) if (!best || entry.receivedAt > best.receivedAt) best = entry;
+  // `sessions` nunca é criado vazio (ver upsertVoiceSession) nem mantido vazio
+  // (removeVoiceSession apaga a entrada do Map externo assim que esvazia) —
+  // best sempre existe para quem chega até aqui.
+  return best!.member;
+}
+
+/** Uma linha por usuário (a sessão mais recente representa a conta), ordenada por entrada — mesmo shape que a UI já espera. */
+export function deriveVisibleMembers(store: VoiceRosterStore): VoiceMember[] {
+  const members: VoiceMember[] = [];
+  for (const sessions of store.values()) if (sessions.size > 0) members.push(pickRepresentative(sessions));
+  return members.sort((left, right) => Date.parse(left.joinedAt) - Date.parse(right.joinedAt));
+}
+
+export type ReconcileSnapshotOptions = {
+  now: number;
+  /** Instante em que a busca do snapshot autoritativo começou — uma sessão local recebida DEPOIS disso (por um push concorrente) nunca é apagada pela reconciliação, mesmo que o snapshot (mais velho) não a contenha. */
+  fetchStartedAt: number;
+  /** Usuário saiu explicitamente há pouco (departedPresenceRef) — não ressuscita mesmo se o snapshot, por atraso do backend, ainda o contiver. */
+  isRecentlyDeparted(userId: string): boolean;
+};
+
+/**
+ * Reconciliação autoritativa de um snapshot completo (`/api/voice/presence`):
+ * remove quem não está mais lá (nunca deixa fantasma) e aplica quem está,
+ * sem apagar uma sessão mais nova que chegou por push depois do snapshot ter
+ * sido gerado.
+ *
+ * Limitação conhecida e deliberada (documentada em vez de forçar uma correção
+ * arriscada no formato do endpoint): o REST devolve um registro por USUÁRIO
+ * já agregado no backend (GroupBy + mais recente vence), não por sessão —
+ * então esta função só decide "este usuário deveria estar visível ou não",
+ * nunca reconstrói a lista completa de sessões dele a partir do snapshot.
+ * Isso já basta para nunca deixar fantasma nem apagar uma sessão nova, mas
+ * não é um roster por-sessão globalmente autoritativo (exigiria o endpoint
+ * devolver uma linha por sessão, não por usuário — ver relatório da tarefa).
+ */
+export function reconcileVoiceRosterSnapshot(store: VoiceRosterStore, snapshotMembers: VoiceMember[], options: ReconcileSnapshotOptions): void {
+  const snapshotUserIds = new Set(snapshotMembers.map((member) => member.userId));
+  for (const userId of [...store.keys()]) {
+    if (snapshotUserIds.has(userId) || options.isRecentlyDeparted(userId)) continue;
+    const sessions = store.get(userId);
+    const newerThanSnapshot = sessions && [...sessions.values()].some((entry) => entry.receivedAt >= options.fetchStartedAt);
+    if (newerThanSnapshot) continue; // uma sessão push chegou depois do snapshot ter sido gerado — não é fantasma
+    store.delete(userId);
+  }
+  for (const member of snapshotMembers) {
+    if (options.isRecentlyDeparted(member.userId)) continue;
+    upsertVoiceSession(store, member, options.now);
+  }
+}
+
+// Segunda linha de defesa contra evento fora de ordem (ver VoiceRosterChange.Revision
+// no backend) — complementar à entrega ordenada por consumidor único
+// (VoiceRosterBridge): mesmo que algo reordene no transporte, uma revisão
+// menor ou igual à já aplicada PARA AQUELE CANAL nunca regride o estado.
+export type RevisionTracker = Map<string, number>;
+export function createRevisionTracker(): RevisionTracker {
+  return new Map();
+}
+/** true = evento deve ser descartado (revisão já vista ou mais antiga). */
+export function isStaleRevision(tracker: RevisionTracker, channelId: string, revision: number | undefined): boolean {
+  if (revision === undefined) return false; // payload sem revisão (ex.: snapshot REST) — não se aplica
+  const last = tracker.get(channelId);
+  return last !== undefined && revision <= last;
+}
+export function recordAppliedRevision(tracker: RevisionTracker, channelId: string, revision: number | undefined): void {
+  if (revision === undefined) return;
+  const last = tracker.get(channelId);
+  if (last === undefined || revision > last) tracker.set(channelId, revision);
+}

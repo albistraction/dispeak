@@ -140,6 +140,11 @@ export type RoomClientHandle = {
    * existe: sessão sincronizada nunca passa vídeo pelo WebRTC do Concord. */
   getSyncPreview(): SyncPreview | null;
   getConnectionStats(): Promise<VoiceConnectionStats>;
+  /** Faixa de áudio já processada (saída do supressor de ruído, ou a faixa
+   * crua se a cadeia própria não estiver ativa) para o teste de microfone se
+   * ouvir. Nunca cria captura nova — só expõe o que já está em uso na
+   * chamada, então nunca gera um segundo pipeline concorrente. */
+  getMicMonitorStream(): MediaStream | null;
   leaveVoice(): void;
   /** Só tem efeito quando a recuperação automática da sinalização já desistiu
    * (`VoiceConnectionStats.status === "failed"`) — ver room-client.tsx. */
@@ -176,7 +181,8 @@ export type RoomClientProps = {
   onOpenMembers?(): void;
   membersPanelOpen?: boolean;
   onVoicePresenceUpsert(member: VoiceMember): void;
-  onVoicePresenceRemove(userId: string): void;
+  /** sessionId (quando conhecido) permite ao chamador remover só ESSA sessão do usuário — ver app/workspace-client/voice-roster.ts. */
+  onVoicePresenceRemove(userId: string, sessionId?: string): void;
   onLocalVoiceActivity(level: number, muted: boolean): void;
   onMediaStateChange?(state: { screen: boolean; camera: boolean; movie: boolean; movieConductor: boolean }): void;
   onVoiceChannelUnavailable(): void;
