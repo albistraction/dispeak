@@ -134,6 +134,11 @@ public interface IVoiceRealtimeBackplane
     /// da vaga e o do ticket) e devolve o registro atualizado, ou `null` se
     /// não havia vaga elegível.
     Task<VoiceSessionRecord?> TryClaimLingeringSessionAsync(Guid roomId, Guid sessionId, Guid userId, TimeSpan ttl, CancellationToken cancellationToken);
+    /// Retomada iniciada pelo próprio cliente depois de observar a queda do
+    /// WebSocket. Aceita `active` OU `lingering`: proxies podem entregar o
+    /// 1006 ao navegador antes de o ReceiveAsync do servidor observar o FIN.
+    /// A transição para `claimed` é atômica e preserva a mesma sessionId.
+    Task<VoiceSessionRecord?> TryClaimSessionForReconnectAsync(Guid roomId, Guid sessionId, Guid userId, TimeSpan ttl, CancellationToken cancellationToken);
 
     // ---- Sessão sincronizada — fonte única de verdade ----
     Task<SyncStateApplyOutcome> TryApplySyncStateAsync(Guid roomId, SyncStateWrite write, TimeSpan ttl, CancellationToken cancellationToken);
@@ -325,6 +330,22 @@ public sealed class VoiceBackplaneStore
         }
     }
 
+    public VoiceSessionRecord? TryClaimSessionForReconnect(Guid roomId, Guid sessionId, Guid userId, TimeSpan ttl)
+    {
+        lock (RoomLock(sessionId))
+        {
+            if (!_sessions.TryGetValue(sessionId, out var entry) || entry.ExpiresAt <= DateTimeOffset.UtcNow) return null;
+            var record = entry.Value;
+            if (record.RoomId != roomId || record.UserId != userId || record.State is not ("active" or "lingering")) return null;
+            var cappedExpiresAt = entry.ExpiresAt < DateTimeOffset.UtcNow.Add(ttl) ? entry.ExpiresAt : DateTimeOffset.UtcNow.Add(ttl);
+            var minimumExpiresAt = DateTimeOffset.UtcNow.AddMilliseconds(MinimumClaimGraceMs);
+            var effectiveExpiresAt = cappedExpiresAt > minimumExpiresAt ? cappedExpiresAt : minimumExpiresAt;
+            var claimed = record with { State = "claimed", Generation = record.Generation + 1, ExpiresAt = effectiveExpiresAt };
+            _sessions[sessionId] = new Entry<VoiceSessionRecord>(claimed, effectiveExpiresAt);
+            return claimed;
+        }
+    }
+
     public void StoreTicket(string token, VoiceTicketRecord ticket, TimeSpan ttl) => _tickets[token] = new Entry<VoiceTicketRecord>(ticket, DateTimeOffset.UtcNow.Add(ttl));
 
     public VoiceTicketRecord? TryConsumeTicket(string token)
@@ -452,6 +473,8 @@ public sealed class InMemoryVoiceRealtimeBackplane(VoiceBackplaneStore? store = 
     public Task<VoiceTicketRecord?> TryConsumeTicketAsync(string token, CancellationToken cancellationToken) => Task.FromResult(_store.TryConsumeTicket(token));
     public Task<VoiceSessionRecord?> TryClaimLingeringSessionAsync(Guid roomId, Guid sessionId, Guid userId, TimeSpan ttl, CancellationToken cancellationToken) =>
         Task.FromResult(_store.TryClaimLingeringSession(roomId, sessionId, userId, ttl));
+    public Task<VoiceSessionRecord?> TryClaimSessionForReconnectAsync(Guid roomId, Guid sessionId, Guid userId, TimeSpan ttl, CancellationToken cancellationToken) =>
+        Task.FromResult(_store.TryClaimSessionForReconnect(roomId, sessionId, userId, ttl));
 
     public Task<SyncStateApplyOutcome> TryApplySyncStateAsync(Guid roomId, SyncStateWrite write, TimeSpan ttl, CancellationToken cancellationToken) => Task.FromResult(_store.ApplySyncState(roomId, write, ttl));
     public Task<SyncSnapshotRecord?> GetSyncSnapshotAsync(Guid roomId, CancellationToken cancellationToken) => Task.FromResult(_store.GetSnapshot(roomId));
@@ -497,6 +520,29 @@ public sealed class RedisVoiceRealtimeBackplane : IVoiceRealtimeBackplane, IDisp
         if not raw then return false end
         local rec = cjson.decode(raw)
         if rec.RoomId ~= ARGV[1] or rec.UserId ~= ARGV[2] or rec.State ~= 'lingering' then return false end
+        local remaining = redis.call('PTTL', KEYS[1])
+        local requested = tonumber(ARGV[3])
+        if remaining <= 0 or requested <= 0 then return false end
+        local effective = math.min(remaining, requested)
+        local minimumMs = tonumber(ARGV[5])
+        if effective < minimumMs then effective = minimumMs end
+        rec.State = 'claimed'
+        rec.Generation = rec.Generation + 1
+        if rec.ExpiresAt > ARGV[4] then rec.ExpiresAt = ARGV[4] end
+        if rec.ExpiresAt < ARGV[6] then rec.ExpiresAt = ARGV[6] end
+        local encoded = cjson.encode(rec)
+        redis.call('SET', KEYS[1], encoded, 'PX', effective)
+        return encoded
+        """;
+
+    // Mesmo CAS acima, mas também aceita `active`. É a retomada explícita do
+    // cliente que já observou 1006 enquanto o proxy ainda não soltou o loop
+    // antigo no backend; preserva a identidade sem esperar o TTL de 30s.
+    private const string ClaimReconnectScript = """
+        local raw = redis.call('GET', KEYS[1])
+        if not raw then return false end
+        local rec = cjson.decode(raw)
+        if rec.RoomId ~= ARGV[1] or rec.UserId ~= ARGV[2] or (rec.State ~= 'active' and rec.State ~= 'lingering') then return false end
         local remaining = redis.call('PTTL', KEYS[1])
         local requested = tonumber(ARGV[3])
         if remaining <= 0 or requested <= 0 then return false end
@@ -843,6 +889,15 @@ public sealed class RedisVoiceRealtimeBackplane : IVoiceRealtimeBackplane, IDisp
         var db = _connection.GetDatabase();
         var now = DateTimeOffset.UtcNow;
         var result = await db.ScriptEvaluateAsync(ClaimLingeringScript, [SessionKeyPrefix + sessionId.ToString("N")],
+            [roomId.ToString(), userId.ToString(), Math.Max(1L, (long)ttl.TotalMilliseconds), now.Add(ttl).ToString("O"), MinimumClaimGraceMs, now.AddMilliseconds(MinimumClaimGraceMs).ToString("O")]);
+        return DeserializeScriptResult<VoiceSessionRecord>(result);
+    }
+
+    public async Task<VoiceSessionRecord?> TryClaimSessionForReconnectAsync(Guid roomId, Guid sessionId, Guid userId, TimeSpan ttl, CancellationToken cancellationToken)
+    {
+        var db = _connection.GetDatabase();
+        var now = DateTimeOffset.UtcNow;
+        var result = await db.ScriptEvaluateAsync(ClaimReconnectScript, [SessionKeyPrefix + sessionId.ToString("N")],
             [roomId.ToString(), userId.ToString(), Math.Max(1L, (long)ttl.TotalMilliseconds), now.Add(ttl).ToString("O"), MinimumClaimGraceMs, now.AddMilliseconds(MinimumClaimGraceMs).ToString("O")]);
         return DeserializeScriptResult<VoiceSessionRecord>(result);
     }

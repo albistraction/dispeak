@@ -82,23 +82,26 @@ Fluxo:
 2. Cliente (`room-client.tsx`) **não** chama `closeVoiceMesh()` ao perder o
    socket — mostra "Reconectando", mantém peers/mídia local, e tenta
    reconectar com `POST .../signal-ticket?resumeSessionId={sessionId antigo}`.
-3. `CreateTicketAsync` tenta `TryClaimLingeringSessionAsync`: uma única
-   requisição concorrente muda `lingering` para `claimed` e incrementa a
+3. `CreateTicketAsync` tenta `TryClaimSessionForReconnectAsync`: uma única
+   requisição concorrente muda `active` **ou** `lingering` para `claimed` e incrementa a
    geração. O TTL do claim é o menor entre o prazo restante da vaga e o do
    ticket, mas nunca menos que `MinimumClaimGraceMs` (15s, ver ponto 6) — na
    prática, pedir um ticket normalmente não amplia os 75s originais, exceto
    nesse piso mínimo deliberado.
    Existe uma janela anterior importante: o navegador pode receber o código
    `1006` antes de o `ReceiveAsync` do backend observar o fechamento e trocar
-   `active → lingering`. Se o mesmo `resumeSessionId` ainda estiver `active`
-   (ou já `claimed` por outra tentativa), `CreateTicketAsync` devolve
-   `RetryResume` e o endpoint responde **409 retryable** com `Retry-After: 1`,
-   sem armazenar ticket e sem criar outro `sessionId`. O backoff single-flight
-   do cliente repete a mesma retomada. Isso impede sessões fantasmas e a
+   `active → lingering`. Por isso a operação também reivindica `active`
+   atomicamente: invalida a geração do transporte antigo e emite o ticket
+   para a **mesma** `sessionId`, sem esperar o TTL. Só uma tentativa paralela
+   que já encontre `claimed` recebe **409 retryable** com `Retry-After: 1`.
+   Isso impede tanto o loop infinito de 409 quanto sessões fantasmas e a
    cascata `peer_left/peer_joined` + renegociação vista em produção.
 4. Ao consumir o ticket, `RunAsync` ativa a vaga com
    `TryTransferSessionAsync`. Na mesma réplica, reaproveita o `Client` e faz
-   `Rebind`; em outra, assume a mesma `sessionId`, abre um `Client` local e
+   `Rebind`; cada binding físico tem uma geração local monotônica e o socket
+   substituído é abortado. O loop/finally antigo detecta que perdeu o binding
+   e não pode lingar, remover nem renovar a conexão nova. Em outra réplica,
+   assume a mesma `sessionId`, abre um `Client` local e
    publica `session_transfer_away` para o dono antigo encerrar o socket velho.
    A geração impede qualquer cleanup atrasado de apagar a posse nova.
 5. Nenhum `peer_left`/`peer_joined` é emitido numa retomada válida. Se claim,

@@ -88,7 +88,7 @@ public class VoiceSignalingConcurrencyTests
     }
 
     [Fact]
-    public async Task Retomada_pedida_antes_do_backend_observar_1006_nao_cria_sessao_fantasma()
+    public async Task Retomada_pedida_antes_do_backend_observar_1006_substitui_socket_sem_criar_fantasma()
     {
         var store = new VoiceBackplaneStore();
         var backplane = new InMemoryVoiceRealtimeBackplane(store);
@@ -105,14 +105,28 @@ public class VoiceSignalingConcurrencyTests
 
         // Simula exatamente a ordem vista em produção: o navegador já
         // recebeu 1006, mas o ReceiveAsync do backend ainda não terminou.
-        var retry = await registry.CreateTicketAsync(roomId, user, active.SessionId, CancellationToken.None);
-        Assert.True(retry.RetryResume);
-        Assert.Equal(active.SessionId, retry.SessionId);
-        Assert.Empty(retry.Token);
+        var resumeTicket = await registry.CreateTicketAsync(roomId, user, active.SessionId, CancellationToken.None);
+        Assert.False(resumeTicket.RetryResume);
+        Assert.Equal(active.SessionId, resumeTicket.SessionId);
+        Assert.NotEmpty(resumeTicket.Token);
         Assert.Single(await backplane.GetRoomSessionsAsync(roomId, CancellationToken.None));
 
-        cts.Cancel();
+        using var resumedCts = new CancellationTokenSource();
+        var resumedSocket = new ControllableWebSocket();
+        var resumedRun = registry.Test_ResumeSessionAsync(roomId, active.SessionId, user.Id, user.DisplayName, resumedSocket, resumedCts.Token);
+        await WaitUntilAsync(() => backplane.GetSessionAsync(roomId, active.SessionId, CancellationToken.None).Result?.State == "active");
+
+        // O Abort do socket antigo desbloqueia seu RunAsync. O finally antigo
+        // não pode transformar a conexão nova em lingering nem removê-la.
         await Task.WhenAny(run, Task.Delay(1000));
+        await Task.Delay(50);
+        var resumed = await backplane.GetSessionAsync(roomId, active.SessionId, CancellationToken.None);
+        Assert.NotNull(resumed);
+        Assert.Equal("active", resumed!.State);
+        Assert.Single(await backplane.GetRoomSessionsAsync(roomId, CancellationToken.None));
+
+        resumedCts.Cancel();
+        await Task.WhenAny(resumedRun, Task.Delay(1000));
     }
 
     [Fact]
