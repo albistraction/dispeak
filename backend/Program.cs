@@ -100,7 +100,10 @@ var forwardedHeaders = new ForwardedHeadersOptions { ForwardedHeaders = Forwarde
 forwardedHeaders.KnownNetworks.Clear();
 forwardedHeaders.KnownProxies.Clear();
 app.UseForwardedHeaders(forwardedHeaders);
-app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });
+// Mantém tráfego de controle abaixo da janela de ociosidade observada no edge
+// do Railway (~7s). O heartbeat JSON do cliente também roda a cada 5s, mas o
+// keepalive do servidor protege inclusive abas com timers JS estrangulados.
+app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(5) });
 app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
 {
     var exception = context.Features.Get<IExceptionHandlerFeature>()?.Error;

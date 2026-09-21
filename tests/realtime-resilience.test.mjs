@@ -68,6 +68,8 @@ test("connectSocket usa a máquina de conexão por época em vez de checar só s
   // heartbeat_ack em VoiceSignaling.cs).
   assert.match(room, /SIGNAL_READY_TIMEOUT_MS = 8_000/);
   assert.match(room, /SIGNAL_LIVENESS_STALE_MS = 35_000/);
+  assert.match(room, /SIGNAL_HEARTBEAT_MS = 5_000/);
+  assert.match(room, /sendHeartbeat\(\);[\s\S]*?setInterval\(sendHeartbeat, SIGNAL_HEARTBEAT_MS\)/);
   assert.match(room, /signalReadyTimeoutMs: SIGNAL_READY_TIMEOUT_MS/);
   assert.match(room, /livenessStaleMs: SIGNAL_LIVENESS_STALE_MS/);
 
