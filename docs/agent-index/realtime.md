@@ -460,8 +460,12 @@ volta sozinha", "participante piscando na sidebar"):
 - Timeout dedicado de `signal_ready` (`SIGNAL_READY_TIMEOUT_MS`, 8s): se o
   socket abriu mas o backend nunca confirmou a sessão, fecha só ESTA
   tentativa — o backoff normal reconecta.
-- Liveness pós-`ready` (`SIGNAL_LIVENESS_STALE_MS`, 35s ≈ 3.5× o heartbeat de
-  10s): se nenhuma mensagem (inclusive `heartbeat_ack`, novo — ver "Formato
+- Keepalive em duas camadas abaixo da janela de ociosidade observada no edge
+  do Railway: o cliente envia `heartbeat` **imediatamente no `onopen`** e a
+  cada `SIGNAL_HEARTBEAT_MS` (5s); o middleware ASP.NET também envia controle
+  WebSocket a cada 5s. A segunda camada continua funcionando quando uma aba em
+  segundo plano sofre throttling severo dos timers JavaScript.
+- Liveness pós-`ready` (`SIGNAL_LIVENESS_STALE_MS`, 35s): se nenhuma mensagem (inclusive `heartbeat_ack`, novo — ver "Formato
   das mensagens") chegar dentro do prazo, o socket é considerado meio-aberto
   (proxy engoliu o FIN sem entregar `close`) e é fechado para forçar uma
   recuperação controlada, sem esperar o timeout nativo do navegador.

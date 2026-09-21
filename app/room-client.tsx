@@ -72,12 +72,16 @@ const SOCKET_OPEN_TIMEOUT_MS = 10_000;
 // em "awaiting-signal-ready" para sempre. Fecha só ESTA tentativa e deixa o
 // backoff normal reconectar (ver VoiceSignalConnection.onSignalReadyTimeout).
 const SIGNAL_READY_TIMEOUT_MS = 8_000;
+// O edge do Railway pode encerrar um WebSocket ocioso antes do primeiro
+// heartbeat antigo de 10s (em produção os 1006 apareciam ~7s após ready).
+// Envia um frame imediatamente e mantém tráfego de aplicação a cada 5s;
+// isso também renova o lease distribuído com folga sobre seu TTL de 30s.
+const SIGNAL_HEARTBEAT_MS = 5_000;
 // Depois de "ready", se nenhuma mensagem (heartbeat_ack, presence_state,
 // qualquer coisa) chegar por este prazo, o socket é considerado meio-aberto
 // (proxy engoliu o FIN mas não entrega mais nada) e é fechado para forçar uma
-// recuperação controlada — o cliente já manda heartbeat a cada 10s, então 3.5x
-// isso dá folga generosa sem esperar o timeout nativo (às vezes minutos) do
-// navegador/proxy.
+// recuperação controlada. 35s tolera throttling temporário da aba sem esperar
+// o timeout nativo (às vezes minutos) do navegador/proxy.
 const SIGNAL_LIVENESS_STALE_MS = 35_000;
 // Código de fechamento que o backend usa para avisar de um graceful shutdown
 // (deploy). Diferente de 4004 (sala removida): aqui o cliente deve reconectar
@@ -931,9 +935,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
     const startSignalHeartbeat = (socket: SignalSocketLike) => {
       if (signalHeartbeatTimer !== null) window.clearInterval(signalHeartbeatTimer);
-      signalHeartbeatTimer = window.setInterval(() => {
+      const sendHeartbeat = () => {
         if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "heartbeat" }));
-      }, 10_000);
+      };
+      // Não deixa uma janela ociosa entre o upgrade e o primeiro tick — foi
+      // justamente nela que o edge encerrava a conexão com 1006.
+      sendHeartbeat();
+      signalHeartbeatTimer = window.setInterval(sendHeartbeat, SIGNAL_HEARTBEAT_MS);
     };
     const stopSignalHeartbeat = () => {
       if (signalHeartbeatTimer === null) return;

@@ -69,7 +69,7 @@ public sealed class VoiceSignalingRegistry
     private TimeSpan EffectiveClaimHandshakeGrace => ClaimHandshakeGraceOverrideForTests > TimeSpan.Zero ? ClaimHandshakeGraceOverrideForTests : TimeSpan.FromSeconds(ClaimHandshakeGraceSeconds);
     // TTL do arrendamento da sessão no roster global — precisa ser maior que
     // qualquer intervalo real de renovação; o cliente envia heartbeat a cada
-    // 10s e mensagens de sinalização/presença também renovam o lease.
+    // 5s e mensagens de sinalização/presença também renovam o lease.
     private static readonly TimeSpan SessionLeaseTtl = TimeSpan.FromSeconds(30);
     private const int TicketTtlSeconds = 45;
     private static readonly TimeSpan MaxSyncSnapshotAge = TimeSpan.FromHours(12);
@@ -302,11 +302,11 @@ public sealed class VoiceSignalingRegistry
     public IReadOnlyList<VoicePresence> ListPresence()
     {
         // Precisa ser folgado o bastante para nunca excluir uma sessão viva
-        // entre dois heartbeats (cliente envia a cada 10s, ver
+        // entre dois heartbeats (cliente envia a cada 5s, ver
         // app/room-client.tsx) — um corte de 6s (valor antigo) já descartava
         // sessões saudáveis toda vez que o heartbeat, e não presence_update,
         // era a única coisa renovando LastSeen (aba em segundo plano). 15s dá
-        // margem de sobra sobre os 10s do heartbeat sem se aproximar do TTL de
+        // margem de sobra sobre os 5s do heartbeat sem se aproximar do TTL de
         // 30s do lease global (uma sessão realmente morta ainda é excluída
         // bem antes disso).
         var cutoff = DateTimeOffset.UtcNow.AddSeconds(-15).ToUnixTimeMilliseconds();
@@ -642,7 +642,10 @@ public sealed class VoiceSignalingRegistry
                 }
             }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            logger.LogInformation("WebSocket WebRTC cancelado pelo transporte para {UserId} na sala {ChannelId}; estado={SocketState}", ticket.UserId, channelId, socket.State);
+        }
         catch (WebSocketException error) { logger.LogInformation(error, "WebSocket WebRTC encerrado de forma anormal para {UserId}", ticket.UserId); }
         catch (JsonException error) { logger.LogInformation(error, "Sinalização WebRTC inválida de {UserId}", ticket.UserId); }
         finally
