@@ -99,6 +99,11 @@ track a cada peer existente (`cameraMeshSendersRef`) e renegocia.
 `displayAudioConstraints()`/`restrictOwnAudio` de
 [`app/screen-capture.ts`](../../app/screen-capture.ts) para tentar isolar a
 própria chamada de voz do áudio compartilhado.
+No navegador, `displayVideoConstraints()` pede até 1080p e usa 30 FPS por
+padrão para reduzir a carga em jogos pesados; o modal permite optar por 60 FPS.
+`captureFpsCeiling()` garante que o teto enviado ao WebRTC nunca ultrapasse
+o escolhido, mesmo quando o navegador reporta uma taxa maior em `getSettings()`.
+O limite é só da captura/transmissão; não altera o FPS do jogo.
 
 `applyScreenContentHints`: vídeo com `contentHint` `"motion"` (perfil jogo)
 ou `"detail"` (perfil nitidez); áudio sempre `"music"`.

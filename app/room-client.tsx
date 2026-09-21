@@ -11,7 +11,7 @@ import { SCREEN_TUNE_INTERVAL_MS, WARMUP_MS, screenEncodingFor, warmupScaleFor, 
 import { Button, Dialog, FormError, IconButton, InlineLabel, Select, TextInput, Toast } from "./ui";
 import { SYNC_HEARTBEAT_MS, catalogDurationSeconds, correctionFor, expectedPosition, extractYouTubeVideoId, formatPosition, normalizeCatalogPlaybacks, normalizeMediaUrl, sameCatalogPlayback, shouldReloadSyncMedia } from "./playback-sync";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
-import { displayAudioConstraints, ownCallAudioIsolationConfirmed } from "./screen-capture";
+import { captureFpsCeiling, displayAudioConstraints, displayVideoConstraints, ownCallAudioIsolationConfirmed, type BrowserCaptureFps } from "./screen-capture";
 import { ensureConcordDesktopBridge, isConcordDesktop, type CaptureErrorInfo, type CaptureSource, type CaptureState } from "./concord-desktop";
 import { createDesktopGameAudioTrack } from "./desktop-capture-audio";
 import { createDesktopGameVideoTrack } from "./desktop-capture-video";
@@ -296,6 +296,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [lastUrl, setLastUrl] = useState("");
   const [shareAudio, setShareAudio] = useState(true);
   const [shareProfile, setShareProfile] = useState<ScreenQualityProfile>("clarity");
+  const [browserCaptureFps, setBrowserCaptureFps] = useState<BrowserCaptureFps>(30);
   const [shareModal, setShareModal] = useState(false);
   const [shareCaptureError, setShareCaptureError] = useState("");
   const [desktopSources, setDesktopSources] = useState<CaptureSource[]>([]);
@@ -3808,16 +3809,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         suppressLocalAudioPlayback?: boolean;
       };
       const options: ConcordDisplayMediaOptions = {
-        video: {
-          width: { ideal: 1920, max: 1920 },
-          height: { ideal: 1080, max: 1080 },
-          // Os dois perfis aceitam 60fps. Em conteúdo quase estático (menu,
-          // desktop) 30fps parecia fluido, mas gameplay expunha o teto como
-          // travadas. A diferença entre os perfis continua sendo a estratégia
-          // de degradação/bitrate, não uma cadência artificialmente menor.
-          frameRate: { ideal: 60, max: 60 },
-          ...(shareProfile === "game" ? { displaySurface: "window" } : {}),
-        },
+        // 30 fps é o ponto de partida estável em PCs onde capturar/codificar
+        // 60 fps compete com jogos pesados. Quem tiver folga pode optar por 60.
+        video: displayVideoConstraints(browserCaptureFps, shareProfile === "game"),
         // `restrictOwnAudio` pede ao navegador que retire da captura tudo que
         // nasce nesta aba (vozes da call e sons do Concord), preservando o som
         // da guia, janela ou jogo escolhido.
@@ -3854,7 +3848,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     // (Windows/driver/monitor às vezes concedem menos) em vez de assumir que
     // o pedido foi atendido; o encoder abaixo precisa do valor real, não do
     // pedido, senão sub-tuna a malha achando que tem mais fps do que existe.
-    screenTargetFpsRef.current = capturedVideoSettings?.frameRate && Number.isFinite(capturedVideoSettings.frameRate) && capturedVideoSettings.frameRate > 0 ? Math.round(capturedVideoSettings.frameRate) : 30;
+    screenTargetFpsRef.current = captureFpsCeiling(browserCaptureFps, capturedVideoSettings?.frameRate);
     const capturedAudio = stream.getAudioTracks().length > 0;
     // Antes isto interrompia a transmissão inteira (parava o stream e voltava
     // pro modal) sempre que o navegador não entregava áudio junto — o que em
@@ -3898,9 +3892,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const transportLabel = transport === "sfu" ? "SFU" : "P2P";
       setNotice(hasAudio
         ? callAudioIsolationConfirmed
-          ? `Tela ${transportLabel} ativa em Full HD/30 fps, ${profileLabel}, com áudio e voz da call isolada.`
-          : `Tela ${transportLabel} ativa em Full HD/30 fps, ${profileLabel}, com áudio. Para garantir que a call não seja enviada, compartilhe somente a guia ou janela do conteúdo.`
-        : `Tela ${transportLabel} ativa em Full HD/30 fps, ${profileLabel}, sem áudio${noAudioReason}`);
+          ? `Tela ${transportLabel} ativa em até Full HD/${screenTargetFpsRef.current} fps, ${profileLabel}, com áudio e voz da call isolada.`
+          : `Tela ${transportLabel} ativa em até Full HD/${screenTargetFpsRef.current} fps, ${profileLabel}, com áudio. Para garantir que a call não seja enviada, compartilhe somente a guia ou janela do conteúdo.`
+        : `Tela ${transportLabel} ativa em até Full HD/${screenTargetFpsRef.current} fps, ${profileLabel}, sem áudio${noAudioReason}`);
     } catch (caught) {
       await stopCurrentScreen(true).catch(() => undefined);
       const name = caught instanceof DOMException ? caught.name : "";
@@ -4811,7 +4805,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             </div>}
           </div>
           <div className="flex min-h-[30px] items-center justify-between gap-3.5 rounded-lg bg-stone-900 px-3 py-1.5 text-[10px] text-stone-400">
-            <div className="truncate font-mono">{viewingSyncSession && syncSession ? <>{syncSession.kind === "youtube" ? "Player oficial do YouTube" : "URL direta"} • mídia não passa pelo Concord{syncSession.conductor && ` • ${Object.keys(syncReady).length} conectado(s)`}</> : <>Fonte escolhida localmente • Full HD até 30 fps • áudio {screenHasAudio ? "ligado" : "indisponível/desligado"}</>}</div>
+            <div className="truncate font-mono">{viewingSyncSession && syncSession ? <>{syncSession.kind === "youtube" ? "Player oficial do YouTube" : "URL direta"} • mídia não passa pelo Concord{syncSession.conductor && ` • ${Object.keys(syncReady).length} conectado(s)`}</> : selectedBroadcastId === "local-screen" ? <>Transmissão local • até Full HD/{screenTargetFpsRef.current} fps • áudio {screenHasAudio ? "ligado" : "indisponível/desligado"}</> : "Transmissão selecionada"}</div>
           </div>
           {alternativeBroadcastCount > 0 && <div className="flex gap-1.5 overflow-x-auto" aria-label="Outras fontes disponíveis">{syncSession && selectedBroadcastId !== "sync" && <SourceTile label={`Sessão — ${syncSession.mediaTitle}`} selected={false} onSelect={selectSyncView} />}{screenStreamRef.current && selectedBroadcastId !== "local-screen" && <MediaTile stream={screenStreamRef.current} label={`${user.displayName} — tela`} kind="screen" selected={false} onSelect={() => { if (screenStreamRef.current) selectLocalBroadcast(screenStreamRef.current, "local-screen"); }} />}{cameraStreamRef.current && selectedBroadcastId !== "local-camera" && <MediaTile stream={cameraStreamRef.current} label={`${user.displayName} — webcam`} kind="camera" selected={false} onSelect={() => { if (cameraStreamRef.current) selectLocalBroadcast(cameraStreamRef.current, "local-camera"); }} />}{remoteBroadcasts.filter((item) => item.id !== selectedBroadcastId).map((item) => <MediaTile key={item.id} stream={item.stream} label={`${item.displayName} — ${item.kind === "screen" ? "tela" : "webcam"}`} kind={item.kind} selected={false} onSelect={() => selectBroadcast(item)} />)}</div>}
         </section>
@@ -4954,6 +4948,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         {!isConcordDesktop() && <section className="grid gap-2.5" aria-labelledby="share-quality-title">
           <div><b className="text-sm" id="share-quality-title">Qualidade e áudio</b><small className="block text-xs text-stone-400">Ajuste o perfil antes de abrir o seletor do navegador.</small></div>
           <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Perfil de transmissão<Select value={shareProfile} onChange={(event) => { setShareCaptureError(""); changeShareProfile(event.target.value as ScreenQualityProfile); }}><option value="clarity">Máxima nitidez — até 8 Mbps</option><option value="game">Jogo do Windows — áudio isolado, até 4,5 Mbps</option></Select></label>
+          <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Quadros da transmissão<Select value={browserCaptureFps} onChange={(event) => setBrowserCaptureFps(Number(event.target.value) as BrowserCaptureFps)}><option value={30}>30 FPS — menor carga, recomendado para jogos pesados</option><option value={60}>60 FPS — exige mais do computador</option></Select></label>
           <small className="text-xs text-stone-400">{shareProfile === "game" ? "Prioriza quadros estáveis e reduz a resolução antes de congelar quando a rede aperta." : "Mantém 1080p e mais detalhe; exige mais GPU e upload do transmissor."}</small>
           <InlineLabel><input type="checkbox" className="accent-brand-500" checked={shareAudio} onChange={(event) => { setShareCaptureError(""); setShareAudio(event.target.checked); }} /><span><b className="block">Compartilhar áudio da fonte</b><small className="text-stone-400">O Concord tenta capturar somente o áudio da janela escolhida.</small></span></InlineLabel>
           <small className="text-xs text-stone-400">O Concord solicita ao navegador que retire as vozes desta chamada. O isolamento depende do suporte do navegador.</small>
