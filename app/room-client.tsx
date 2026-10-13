@@ -123,14 +123,21 @@ const MESSAGE_POLL_MAX_BACKOFF_MS = 30_000;
 const TYPING_POLL_INTERVAL_MS = 1_200;
 const TYPING_POLL_MAX_BACKOFF_MS = 12_000;
 // Uma assinatura de track do SFU (CloudflareSfuSession.subscribe) pode
-// estourar o timeout de espera por um motivo transitório — corrida entre a
-// publicação do outro lado terminar de propagar no Cloudflare Calls e a
-// nossa assinatura chegar, ou só a latência maior até o backend comendo
-// mais do orçamento de 10s antes mesmo da espera pela track começar. Repetir
-// a MESMA chamada é seguro (as tracks que falharam nunca entraram no
-// `subscribed` da sessão, então são pedidas de novo do zero) e resolve a
-// maioria desses casos sem precisar tocar na sessão SFU inteira.
-const SFU_SUBSCRIBE_RETRY_DELAY_MS = 1_500;
+// falhar por um motivo transitório — corrida entre a publicação do outro
+// lado terminar de propagar no Cloudflare Calls e a nossa assinatura
+// chegar, ou um blip curto do backend (mesma classe de instabilidade já
+// vista na sinalização de voz — ver SIGNAL_STABILITY_WINDOW_MS) derrubando
+// a chamada HTTP de negociação/renegociação. Repetir a MESMA chamada é
+// seguro (as tracks que falharam nunca entraram no `subscribed` da sessão,
+// então são pedidas de novo do zero). Um único retry de 1,5s não sobrevivia
+// a um blip de alguns segundos — as duas tentativas caíam dentro da mesma
+// janela de instabilidade e a transmissão (em especial compartilhamento de
+// tela) ficava simplesmente sem assinar pro espectador. Várias tentativas
+// com backoff, cobrindo uma janela comparável, resolvem isso sem precisar
+// tocar na sessão SFU inteira.
+const SFU_SUBSCRIBE_MAX_ATTEMPTS = 4;
+const SFU_SUBSCRIBE_RETRY_BASE_MS = 1_000;
+const SFU_SUBSCRIBE_RETRY_CAP_MS = 4_000;
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
   { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup },
@@ -2397,15 +2404,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }
   }
 
-  // Retry único e de curto prazo antes de tratar a assinatura como
-  // definitivamente falha — ver SFU_SUBSCRIBE_RETRY_DELAY_MS.
+  // Várias tentativas com backoff antes de tratar a assinatura como
+  // definitivamente falha — ver SFU_SUBSCRIBE_MAX_ATTEMPTS.
   async function subscribeSfuTracksWithRetry(sfu: CloudflareSfuSession, tracks: SfuTrackDescriptor[]): Promise<MediaStream> {
-    try {
-      return await sfu.subscribe(tracks);
-    } catch (error) {
-      console.warn("Concord: primeira tentativa de assinar tracks do SFU falhou, tentando de novo", error);
-      await new Promise<void>((resolve) => window.setTimeout(resolve, SFU_SUBSCRIBE_RETRY_DELAY_MS));
-      return sfu.subscribe(tracks);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await sfu.subscribe(tracks);
+      } catch (error) {
+        if (attempt >= SFU_SUBSCRIBE_MAX_ATTEMPTS - 1) throw error;
+        console.warn("Concord: tentativa de assinar tracks do SFU falhou, tentando de novo", attempt + 1, error);
+        const delay = computeBackoffDelayMs(attempt, { baseMs: SFU_SUBSCRIBE_RETRY_BASE_MS, capMs: SFU_SUBSCRIBE_RETRY_CAP_MS });
+        await new Promise<void>((resolve) => window.setTimeout(resolve, delay));
+      }
     }
   }
 

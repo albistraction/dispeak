@@ -140,3 +140,25 @@ test("watchdog de conectividade so recria o peer com sinalizacao estavel", async
   assert.match(room, /const signalingStable = iceRouteIsStable\(signalReadySinceRef\.current, Date\.now\(\), SIGNAL_STABILITY_WINDOW_MS\);/);
   assert.match(room, /if \(stillWanted && \(signalSocketRef\.current\?\.readyState !== WebSocket\.OPEN \|\| !signalingStable\)\) \{[\s\S]{0,150}pendingRenegotiationRef\.current\.add\(targetSessionId\)/);
 });
+
+// Bug real reportado por usuários: a assinatura de uma transmissão de tela
+// pelo SFU (CloudflareSfuSession.subscribe) falhava com "Não foi possível
+// concluir a operação" durante um blip curto do backend, e o único retry
+// (1,5s depois) ainda caía dentro da mesma janela de instabilidade — a
+// transmissão simplesmente não aparecia pro espectador, sem mais tentativas.
+// Isso levou gente a migrar pra outra plataforma. A correção troca o retry
+// único por várias tentativas com backoff (mesmo helper já usado no polling
+// de chat e na reconexão de sinalização — computeBackoffDelayMs).
+test("assinatura de transmissão pelo SFU tenta várias vezes com backoff antes de desistir", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+
+  assert.match(room, /const SFU_SUBSCRIBE_MAX_ATTEMPTS = 4;/);
+  assert.match(room, /const SFU_SUBSCRIBE_RETRY_BASE_MS = 1_000;/);
+  assert.match(room, /const SFU_SUBSCRIBE_RETRY_CAP_MS = 4_000;/);
+
+  assert.match(room, /async function subscribeSfuTracksWithRetry\(sfu: CloudflareSfuSession, tracks: SfuTrackDescriptor\[\]\): Promise<MediaStream> \{[\s\S]{0,600}for \(let attempt = 0; ; attempt\+\+\) \{/);
+  assert.match(room, /if \(attempt >= SFU_SUBSCRIBE_MAX_ATTEMPTS - 1\) throw error;/);
+  assert.match(room, /computeBackoffDelayMs\(attempt, \{ baseMs: SFU_SUBSCRIBE_RETRY_BASE_MS, capMs: SFU_SUBSCRIBE_RETRY_CAP_MS \}\)/);
+
+  assert.doesNotMatch(room, /SFU_SUBSCRIBE_RETRY_DELAY_MS/);
+});
