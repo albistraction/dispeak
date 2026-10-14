@@ -1646,3 +1646,24 @@ test("chat desktop e mobile compartilham mensagens planas e uma única dock de c
   assert.match(room, /<TextInput className="flex-1" ref=\{messageInputRef\} id="chat-input"/);
   assert.match(room, /<IconButton active=\{recordingAudio\} className=\{recordingAudio \? "text-red-600" : ""\} disabled=\{mediaUploading\} onClick=\{\(\) => recordingAudio \? stopAudioRecording\(false\) : void startAudioRecording\(\)\}/);
 });
+
+test("soundboard: o botão só existe durante chamada ativa e a mistura sai pela malha E pelo alto-falante local", async () => {
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const soundboard = await readFile(new URL("app/room-client/soundboard.ts", root), "utf8");
+  const roomTypes = await readFile(new URL("app/room-client/types.ts", root), "utf8");
+
+  // mesma condição que já guarda o resto do dock de voz (activeVoiceChannelId) — nunca aparece fora de uma chamada
+  assert.match(workspace, /\{activeVoiceChannelId && <IconButton size="sm" className="soundboard-trigger"[\s\S]*?onClick=\{\(\) => \{ setQuickAudioMenu\(""\); setConnectionStatsOpen\(false\); setSoundboardOpen\(\(current\) => !current\); \}\}><RiSoundModuleFill/);
+  // atribuição ao MyInstants, exigida pelo README do projeto não-oficial
+  assert.match(workspace, /Sons via MyInstants \(não oficial\)/);
+
+  // o método fica no contrato do handle, não é uma função solta inacessível pelo workspace
+  assert.match(roomTypes, /playSoundboardSound\(mp3Url: string\): Promise<boolean>;/);
+
+  // a mistura nunca para de sair pelos dois lados: suppressor.destination (todo mundo na chamada ouve)
+  // E ctx.destination (quem clicou também ouve) — perder qualquer um dos dois quebra a garantia do soundboard
+  assert.match(soundboard, /gain\.connect\(suppressor\.destination\);/);
+  assert.match(soundboard, /gain\.connect\(ctx\.destination\);/);
+  // suppressor null (fallback nativo do navegador, sem grafo Web Audio) nunca lança — só não toca
+  assert.match(soundboard, /if \(!suppressor\) return false;/);
+});

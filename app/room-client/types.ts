@@ -162,6 +162,12 @@ export type RoomClientHandle = {
   /** Só tem efeito quando a recuperação automática da sinalização já desistiu
    * (`VoiceConnectionStats.status === "failed"`) — ver room-client.tsx. */
   retryVoiceConnection(): void;
+  /** Busca+decodifica (com cache por URL) e mistura um som do soundboard no
+   * MESMO destino do supressor de ruído do microfone — sai pela track de voz
+   * já em uso, não por um canal separado. `false` quando não há supressor
+   * ativo agora (fallback nativo do navegador, sem grafo Web Audio) ou a
+   * busca/decodificação falha. */
+  playSoundboardSound(mp3Url: string): Promise<boolean>;
 };
 
 export type VoiceConnectionStats = {
