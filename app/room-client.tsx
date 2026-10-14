@@ -290,7 +290,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const audioContextRef = useRef<AudioContext | null>(null);
   const desktopAudioContextRef = useRef<AudioContext | null>(null);
   const desktopGameCaptureActiveRef = useRef(false);
-  const meterFrameRef = useRef<number | null>(null);
+  // setInterval, não requestAnimationFrame: rAF é pausado/quase zerado pelo
+  // navegador em aba oculta/sem foco, e esse loop é quem chama
+  // broadcastVoiceActivity — com rAF, a presença "quente" de alguém
+  // congelava pros outros sempre que essa pessoa saía de foco da aba do
+  // Concord (bug relatado: anel verde só aparecia com a aba efetivamente
+  // aberta). setInterval continua rodando em background (só mais
+  // espaçado depois de um tempo oculto), o que já é suficiente aqui.
+  const meterIntervalRef = useRef<number | null>(null);
   const meterSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const meterAnalyserRef = useRef<AnalyserNode | null>(null);
   const meterOwnsAudioContextRef = useRef(false);
@@ -3223,14 +3230,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         broadcastVoiceActivity(visibleLevel, micMutedRef.current, outputMutedRef.current);
         lastActivitySentRef.current = timestamp;
       }
-      meterFrameRef.current = requestAnimationFrame(update);
     };
     update();
+    meterIntervalRef.current = window.setInterval(update, 80);
   }
 
   function stopMicrophoneMeter() {
-    if (meterFrameRef.current) cancelAnimationFrame(meterFrameRef.current);
-    meterFrameRef.current = null;
+    if (meterIntervalRef.current) clearInterval(meterIntervalRef.current);
+    meterIntervalRef.current = null;
     meterSourceRef.current?.disconnect();
     meterAnalyserRef.current?.disconnect();
     meterSourceRef.current = null;
