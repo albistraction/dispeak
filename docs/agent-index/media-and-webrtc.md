@@ -163,6 +163,16 @@ microfone, não uma track separada nem um broadcast SFU.
   destination` (o `MediaStreamAudioDestinationNode` que já alimenta a
   malha WebRTC — é assim que todo mundo ouve) e `ctx.destination` (saída
   de hardware local — quem tocou também ouve). Sons se sobrepõem livremente.
+- **Mute não silencia o soundboard** (corrigido em 2026-10-16, era bug
+  inicial): mutar o mic era feito via `track.enabled=false` na track toda
+  — como o soundboard mistura na MESMA track, ficava mudo pra todo mundo
+  junto com a voz. Agora o mute é um `GainNode` próprio (`micMuteGain`,
+  entre `limiter` e `destination`, nos dois ramos da cadeia) que silencia
+  só a contribuição do mic; `destination`/a track ficam sempre "enabled"
+  quando há suppressor, e o soundboard conecta direto em `destination`,
+  por fora desse gain — continua audível pros outros mesmo com o mic
+  mutado (igual ao soundboard do Discord). `setMicrophoneMuted` só volta a
+  usar `track.enabled` no fallback nativo (sem suppressor, sem gain).
 - **Ponto crítico de correção**: `createVoiceSuppressor` recria o
   `AudioContext`/`destination` do zero em toda troca de perfil/microfone/
   degradação do aprimoramento de voz no servidor (ver seção "Captura de

@@ -42,8 +42,30 @@ test("troca de modo de supressão nunca renegocia nem cria um segundo pipeline",
   // Uma única faixa processada é criada e reaproveitada em TODOS os
   // remetentes já existentes (nunca uma faixa por peer).
   assert.match(enableMicSource, /await Promise\.all\(\[\.\.\.voiceMeshMicSendersRef\.current\.values\(\)\]\.map\(async \(sender\) => \{ await sender\.replaceTrack\(newTrack\); await tuneMicEncoding\(sender\); \}\)\);/);
-  // Mudo e ganho sobrevivem à troca de pipeline.
-  assert.match(enableMicSource, /newTrack\.enabled = !micMutedRef\.current;/);
+  // Mudo e ganho sobrevivem à troca de pipeline. Com grafo Web Audio (há
+  // suppressor), a track fica sempre "enabled" — o mute real é o
+  // micMuteGain criado dentro de createVoiceSuppressor (ver teste próprio
+  // abaixo), não track.enabled; só no fallback nativo (sem suppressor,
+  // sem gain pra mutar) é que track.enabled ainda reflete o mudo.
+  assert.match(enableMicSource, /newTrack\.enabled = nextSuppressor \? true : !micMutedRef\.current;/);
+});
+
+test("mutar o microfone silencia só a contribuição do mic (micMuteGain), não a track inteira — soundboard continua audível pros outros", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const suppressorSource = room.slice(room.indexOf("async function createVoiceSuppressor"), room.indexOf("function workletUrl"));
+  assert.match(suppressorSource, /micMuteGain = context\.createGain\(\);/);
+  assert.match(suppressorSource, /micMuteGain\.gain\.value = micMutedRef\.current \? 0 : 1;/);
+  // O gain de mute tem que estar ENTRE o limiter e o destino final, nos
+  // dois ramos (perfil "strong" com gate, e os demais sem gate) — nunca
+  // sendo bypassado por nenhum caminho da cadeia.
+  assert.match(suppressorSource, /connect\(gate\)\.connect\(limiter\)\.connect\(micMuteGain\)\.connect\(destination\);/);
+  assert.match(suppressorSource, /connect\(limiter\)\.connect\(micMuteGain\)\.connect\(destination\);/);
+
+  const muteSource = room.slice(room.indexOf("function setMicrophoneMuted"), room.indexOf("function mediaTitle"));
+  assert.match(muteSource, /suppressor\.micMuteGain\.gain\.setTargetAtTime\(muted \? 0 : 1, suppressor\.context\.currentTime, 0\.01\);/);
+  // Fallback nativo (sem suppressor/sem gain) continua mutando pela track —
+  // é o único caminho possível ali, e o soundboard já não funciona nesse modo.
+  assert.match(muteSource, /micStreamRef\.current\?\.getAudioTracks\(\)\.forEach\(\(track\) => \{ track\.enabled = !muted; \}\);/);
 });
 
 test("preserva o ganho de entrada configurado pelo usuário ao recriar o supressor", async () => {

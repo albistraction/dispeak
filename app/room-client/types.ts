@@ -97,6 +97,10 @@ export type VoiceSuppressorHandle = {
   source: MediaStreamAudioSourceNode;
   compressor: DynamicsCompressorNode;
   destination: MediaStreamAudioDestinationNode;
+  /** Silencia só a contribuição do mic (não a track inteira) — o soundboard
+   * conecta direto em `destination`, por fora deste gain, e continua
+   * audível pros outros mesmo com o mic mutado. Ver setMicrophoneMuted. */
+  micMuteGain: GainNode;
   highPass: BiquadFilterNode;
   proximityCut: BiquadFilterNode;
   clickCut: BiquadFilterNode;
