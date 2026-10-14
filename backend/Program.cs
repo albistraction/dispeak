@@ -55,10 +55,15 @@ builder.Services.AddHttpClient<YouTubeSearchService>(client =>
     client.BaseAddress = new Uri("https://www.googleapis.com/youtube/v3/");
     client.Timeout = TimeSpan.FromSeconds(8);
 });
+// O wrapper de terceiro (myinstants-api.vercel.app) ficou indisponível
+// (DEPLOYMENT_PAUSED) — o backend lê o HTML do próprio myinstants.com
+// diretamente (ver MyInstantsService.cs). User-Agent de navegador real:
+// sem isso o site pode servir conteúdo diferente/bloquear a requisição.
 builder.Services.AddHttpClient<MyInstantsService>(client =>
 {
-    client.BaseAddress = new Uri("https://myinstants-api.vercel.app");
+    client.BaseAddress = new Uri("https://www.myinstants.com/");
     client.Timeout = TimeSpan.FromSeconds(8);
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36");
 });
 builder.Services.AddHttpClient<FilmesJrCatalogService>(client => client.Timeout = TimeSpan.FromSeconds(12))
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });

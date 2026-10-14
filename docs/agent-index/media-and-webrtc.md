@@ -133,16 +133,23 @@ gate faria uma voz baixa desaparecer da UI só porque o gate fechou.
 ## Soundboard (MyInstants)
 
 `[MODULE:SOUNDBOARD]`. Qualquer participante toca um som do MyInstants
-(API pública não-oficial, sem chave, `https://myinstants-api.vercel.app`)
 audivelmente pra todo mundo na chamada — pelo **mesmo** canal/track do
 microfone, não uma track separada nem um broadcast SFU.
 
 - Busca: `[ENDPOINT:GET:/api/myinstants/search]` (`q`+`page`) e
   `[ENDPOINT:GET:/api/myinstants/trending]` (`page`), ambos autenticados,
-  `.RequireRateLimiting("media-search")` — mesmo estilo de
-  `[SYMBOL:GiphyGifService]`/`[SYMBOL:YouTubeSearchService]`
-  (`backend/MyInstantsService.cs`). Sem `IsConfigured`: a API não exige
-  credencial.
+  `.RequireRateLimiting("media-search")`. MyInstants não tem API pública/
+  JSON — `backend/MyInstantsService.cs` lê o HTML renderizado pelo próprio
+  `myinstants.com` (`HtmlAgilityPack`), extraindo `id`/`título`/URL do MP3
+  de cada `<div class="instant">`. Substituiu, em 2026-10-16, um wrapper de
+  terceiro (`myinstants-api.vercel.app`) que ficou indisponível
+  (`DEPLOYMENT_PAUSED`) — risco a monitorar: mudança no HTML do site quebra
+  o parser (mitigado por `tests/backend/MyInstantsServiceTests.cs`, que
+  trava a estrutura esperada, mas só é avisado numa mudança real se alguém
+  rodar os testes depois). `HasNext` é heurística (página com ≥30 de 36
+  resultados sugere que há mais, não é um campo real do servidor — o site
+  usa scroll infinito, não paginação com metadado). Sem `IsConfigured`: não
+  precisa de credencial.
 - Bytes do MP3: reaproveita `[ENDPOINT:GET:/api/media/proxy]` já existente
   (`backend/MediaProxyService.cs`, cuja whitelist de `Content-Type` passou
   a aceitar `audio/mpeg`) — nunca aponta pro domínio do MyInstants
@@ -474,8 +481,9 @@ modelos `DeepFilterNet3`/`Silero VAD` em `backend/VoiceEnhanceModels/`
 (`.onnx`/`.bin`, não segredo, versionado no repo); a FFT do STFT é
 implementação própria (`backend/VoiceEnhanceFft.cs`, ver arquitetura.md),
 não depende de `MathNet.Numerics` (removida em 2026-10-14). Soundboard:
-API pública do MyInstants (sem lib cliente nova — busca via backend,
-`backend/MyInstantsService.cs`).
+`HtmlAgilityPack` (pura managed) pra ler o HTML do `myinstants.com`
+diretamente — nenhuma lib nova no cliente, a busca é só via backend
+(`backend/MyInstantsService.cs`).
 
 ## Variáveis de ambiente
 
