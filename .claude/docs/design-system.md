@@ -113,22 +113,25 @@ envolvem controles nativos — o mapeamento vive em
 `eslint.config.mjs` → `settings["jsx-a11y"].components`. Se criar um novo
 primitivo de campo, adicione-o lá também.
 
-## Ícones — Iconoir (sólido)
+## Ícones — Remix Icon (preenchido)
 
-FontAwesome, `lucide-react` e `@phosphor-icons/react` foram removidos.
-A interface inteira usa **`iconoir-react`**, no estilo preenchido: sempre
-importado do subpath `iconoir-react/solid` (`import { Microphone } from
-"iconoir-react/solid"`) e dimensionado por classe Tailwind (`h-4 w-4` etc.),
-sem prop `weight` (o import já garante o traço sólido).
+FontAwesome, `lucide-react`, `@phosphor-icons/react` e `iconoir-react` (este
+último citado em revisões antigas deste documento, nunca chegou a ficar —
+não está em `package.json` e nenhum arquivo importa dele) foram todos
+removidos/descartados. A interface inteira usa **`@remixicon/react`**, no
+estilo preenchido: sempre o nome termina em `Fill` (`RiMicFill`,
+`RiBugFill`, `RiCloseFill`), nunca a variante `Line` (traço fino) como
+padrão — dimensionado por classe Tailwind (`h-4 w-4` etc.).
 
-O conjunto `/solid` do iconoir cobre uma parte do catálogo (~290 ícones); para
-o resto, importe do subpath `iconoir-react/regular` (mesma família visual,
-traço fino) — é a única exceção tolerada a "tudo preenchido" e existe só onde
-o iconoir não publica uma variante sólida daquele ícone. Antes de escolher um
-ícone novo, confira o nome exato em `node_modules/iconoir-react/dist/esm/solid/`
-(ou `.../regular/`) — os nomes do iconoir raramente coincidem com os de
-lucide/phosphor (ex.: `ChevronDown` → `NavArrowDown`, `X` → `Xmark`, `Mic` →
-`Microphone`/`MicrophoneMute`). Nunca desenhe SVG manualmente.
+A variante `Line` (ex.: `RiMicLine`) é a única exceção tolerada a "tudo
+preenchido", usada só quando o estado é "neutro/desligado" e precisa
+contrastar visualmente do estado "ativo/preenchido" do mesmo ícone (raro —
+confirme no código existente antes de usar). Antes de escolher um ícone
+novo, confira o nome exato em `node_modules/@remixicon/react/dist/*.d.ts`
+ou no catálogo em remixicon.com — os nomes do Remix Icon raramente
+coincidem com os de lucide/phosphor/iconoir (ex.: `ChevronDown` →
+`RiArrowDownSFill`, `X` → `RiCloseFill`, `Mic` → `RiMicFill`/`RiMicOffFill`).
+Nunca desenhe SVG manualmente.
 
 ## Catálogo de superfícies
 
@@ -165,8 +168,9 @@ lucide/phosphor (ex.: `ChevronDown` → `NavArrowDown`, `X` → `Xmark`, `Mic` �
 
 - [ ] Usei um componente de `app/ui/` em vez de recriar botão/input/modal.
 - [ ] Toda cor de superfície/texto/borda tem par `dark:` equivalente.
-- [ ] Ícone vem de `iconoir-react/solid` (ou `/regular` só quando o ícone não
-      existe em `/solid`), dimensionado por classe (`h-4 w-4` etc.).
+- [ ] Ícone vem de `@remixicon/react`, variante `Fill` (ou `Line` só quando
+      é o estado "neutro" ao lado da mesma variante preenchida "ativo"),
+      dimensionado por classe (`h-4 w-4` etc.).
 - [ ] Nenhuma classe CSS solta foi adicionada fora de `app/globals.css`.
 - [ ] A superfície não empilha servidor+canais+chat+membros sempre visíveis
       ao mesmo tempo (ver "Identidade visual" acima).
