@@ -1562,13 +1562,14 @@ test("tela de Amigos em largura cheia (abas, busca, ativo agora) e gate com hold
   // a descrição do modo "Forte" na UI não cita o número de ms do hold time
   // (o mecanismo STRONG_GATE_HOLD_MS continua intacto, verificado acima) —
   // hoje é texto simples em voice-settings.ts, reaproveitado pelo rótulo da
-  // opção na UI em vez de um parágrafo dedicado com o número técnico. Desde
-  // a exceção documentada ao "backend nunca vê mídia" (round-trip de
-  // aprimoramento no servidor pro perfil Forte, ver
-  // .claude/docs/arquitetura.md), a descrição avisa sobre o servidor e o
-  // fallback automático — ver tests/voice-settings.test.mjs para a asserção
-  // completa.
-  assert.match(voiceSettings, /strong: "Sua voz passa por um aprimoramento neural no servidor/);
+  // opção na UI em vez de um parágrafo dedicado com o número técnico. O
+  // round-trip de aprimoramento no servidor pro perfil Forte (exceção
+  // documentada ao "backend nunca vê mídia", ver .claude/docs/arquitetura.md)
+  // está temporariamente desligado via CLOUD_VOICE_ENHANCE_ENABLED=false em
+  // room-client.tsx (2026-10-14, backend mais lento que tempo real cortava a
+  // voz) — a descrição não pode prometer servidor enquanto isso estiver
+  // desligado; ver tests/voice-settings.test.mjs para a asserção completa.
+  assert.match(voiceSettings, /strong: "RNNoise mais agressivo com gate/);
 });
 
 test("mobile ≤760px: hambúrguer vira drawer a sidebar de canais e uma barra compacta de voz gruda acima do composer", async () => {

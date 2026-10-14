@@ -136,17 +136,20 @@ export const NOISE_SUPPRESSION_LABELS: Record<NoiseSuppressionProfile, string> =
   balanced: "Padrão",
   strong: "Forte",
 };
-// "strong" é a única exceção ao princípio "o backend nunca vê mídia" (ver
-// CLAUDE.md e .claude/docs/arquitetura.md, seção "Aprimoramento de voz no
-// backend"): o áudio do microfone passa por um round-trip 1:1 com o servidor
-// (processamento neural — DeepFilterNet3 + VAD), nunca gravado, logado nem
-// repassado a terceiros, e cai automaticamente pro processamento local
-// (RNNoise + gate) se o servidor não responder a tempo ou a conexão degradar
-// no meio da chamada.
+// "strong" é a única exceção PLANEJADA ao princípio "o backend nunca vê
+// mídia" (ver CLAUDE.md e .claude/docs/arquitetura.md, seção "Aprimoramento
+// de voz no backend"): o áudio do microfone passaria por um round-trip 1:1
+// com o servidor (DeepFilterNet3 + VAD). TEMPORARIAMENTE DESLIGADO
+// (CLOUD_VOICE_ENHANCE_ENABLED=false em room-client.tsx, 2026-10-14): o
+// backend processa cada frame mais lento que tempo real durante fala
+// (~64ms pra 20ms de áudio), o que cortava a voz em produção. A descrição
+// abaixo reflete o comportamento REAL enquanto a chave estiver desligada —
+// religue os dois juntos (aqui e em room-client.tsx) só depois de validar o
+// desempenho do backend sob carga de verdade.
 export const NOISE_SUPPRESSION_DESCRIPTIONS: Record<NoiseSuppressionProfile, string> = {
   light: "Mantém só o cancelamento de eco nativo do navegador. Sua voz não passa pelo supressor neural.",
   balanced: "Cancelamento de eco nativo + RNNoise equilibrado. Prioriza naturalidade da voz.",
-  strong: "Sua voz passa por um aprimoramento neural no servidor (nunca gravado ou guardado) antes de ir pros outros participantes — reduz ventilador, teclado e ruído contínuo bem mais que o processamento local. Se o servidor não responder a tempo, cai automaticamente pro processamento local (RNNoise + gate).",
+  strong: "RNNoise mais agressivo com gate — reduz ventilador, teclado e ruído contínuo sem cortar sílabas.",
 };
 
 export function usesRnnoise(profile: NoiseSuppressionProfile) {
