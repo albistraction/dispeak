@@ -79,14 +79,19 @@ test("usa AudioWorklet (nunca ScriptProcessorNode, obsoleto/thread principal) pa
   assert.match(room, /RnnoiseWorkletNode/);
 });
 
-test("o medidor visual não roda a cada frame de áudio nem trava a UI por RNNoise", async () => {
+test("o medidor visual não roda a cada frame de áudio nem trava a UI por RNNoise, e continua transmitindo presença com a aba em segundo plano", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   // O grafo de áudio (AudioWorkletNode) processa fora da thread principal e
-  // independe de requestAnimationFrame — só a UI (medidor/aureola) usa rAF,
-  // que o navegador já pausa sozinho com a aba em segundo plano; a
-  // supressão de ruído em si (Web Audio/AudioWorklet) continua ativa.
+  // independe deste timer — só a UI (medidor/anel de presença) usa este
+  // loop. Bug corrigido em 2026-10-14: com requestAnimationFrame, o
+  // navegador pausa/quase zera o rAF em aba oculta/sem foco, e é esse loop
+  // quem chama broadcastVoiceActivity — então a presença "quente" de quem
+  // saía de foco da aba congelava pros outros participantes (reportado como
+  // "o anel verde só aparece quando o outro está com a aba aberta"). Por
+  // isso o loop usa setInterval, que continua rodando em segundo plano.
   const meterSource = room.slice(room.indexOf("function startMicrophoneMeter"), room.indexOf("function stopMicrophoneMeter"));
-  assert.match(meterSource, /requestAnimationFrame\(update\)/);
+  assert.match(meterSource, /window\.setInterval\(update, 80\)/);
+  assert.doesNotMatch(meterSource, /requestAnimationFrame/);
   assert.match(meterSource, /timestamp - lastActivitySentRef\.current > 80/, "presença é agregada/limitada, não enviada por amostra de áudio");
 });
 
