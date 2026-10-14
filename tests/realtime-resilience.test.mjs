@@ -156,9 +156,44 @@ test("assinatura de transmissão pelo SFU tenta várias vezes com backoff antes 
   assert.match(room, /const SFU_SUBSCRIBE_RETRY_BASE_MS = 1_000;/);
   assert.match(room, /const SFU_SUBSCRIBE_RETRY_CAP_MS = 4_000;/);
 
-  assert.match(room, /async function subscribeSfuTracksWithRetry\(sfu: CloudflareSfuSession, tracks: SfuTrackDescriptor\[\]\): Promise<MediaStream> \{[\s\S]{0,600}for \(let attempt = 0; ; attempt\+\+\) \{/);
+  assert.match(room, /async function subscribeSfuTracksWithRetry\(sfu: CloudflareSfuSession, tracks: SfuTrackDescriptor\[\], onFirstFailure: \(\) => void\): Promise<MediaStream> \{[\s\S]{0,600}for \(let attempt = 0; ; attempt\+\+\) \{/);
   assert.match(room, /if \(attempt >= SFU_SUBSCRIBE_MAX_ATTEMPTS - 1\) throw error;/);
   assert.match(room, /computeBackoffDelayMs\(attempt, \{ baseMs: SFU_SUBSCRIBE_RETRY_BASE_MS, capMs: SFU_SUBSCRIBE_RETRY_CAP_MS \}\)/);
 
   assert.doesNotMatch(room, /SFU_SUBSCRIBE_RETRY_DELAY_MS/);
+});
+
+// Reclamação real de usuário: o indicador "ao vivo" aparece, mas quem tenta
+// assistir recebe só um erro de assinatura do SFU e nunca vê a transmissão —
+// mesmo com a ligação de voz (sempre P2P) já aberta com quem está
+// transmitindo. A correção: quando a PRIMEIRA tentativa de assinatura pelo
+// SFU falha (sessão nunca abriu, ou a chamada HTTP de negociação falhou), o
+// espectador já pede a MESMA tela direto pelo par mesh que já existe — não
+// espera as tentativas com backoff restantes esgotarem (~8s) para ter
+// imagem; o SFU continua tentando se recuperar em paralelo.
+test("assinatura da tela pelo SFU falhando pede fallback por P2P já na primeira falha", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const types = await readFile(new URL("app/room-client/types.ts", root), "utf8");
+
+  assert.match(types, /\{ type: "request_mesh_fallback"; streamId: string \}/);
+
+  // addScreenTracksToMeshPeer é a ÚNICA rotina que põe a track de tela num
+  // par da malha — reaproveitada por quem entra depois (createVoiceMeshPeer),
+  // pelo fallback de publicação inteira (publishScreenToMesh) e por este
+  // fallback por espectador, sem reinventar a lógica em cada lugar.
+  assert.match(room, /function addScreenTracksToMeshPeer\(targetSessionId: string, peer: RTCPeerConnection, stream: MediaStream\)/);
+  assert.match(room, /if \(screen && !screenSfuPublicationRef\.current && !screenTransportStartingRef\.current\) addScreenTracksToMeshPeer\(targetSessionId, peer, screen\);/);
+  assert.match(room, /for \(const \[sessionId, peer\] of voiceMeshPeersRef\.current\) addScreenTracksToMeshPeer\(sessionId, peer, stream\);/);
+
+  // Caminho "SFU nunca abriu": instantâneo, sem retry possível mesmo.
+  assert.match(room, /if \(!sfu\) \{[\s\S]{0,200}requestScreenMeshFallback\(senderSessionId, streamId\)/);
+  // Caminho "SFU abriu mas a assinatura falhou": dispara na PRIMEIRA falha
+  // (attempt === 0), não depois de esgotar SFU_SUBSCRIBE_MAX_ATTEMPTS.
+  assert.match(room, /async function subscribeSfuTracksWithRetry\(sfu: CloudflareSfuSession, tracks: SfuTrackDescriptor\[\], onFirstFailure: \(\) => void\): Promise<MediaStream> \{[\s\S]{0,300}if \(attempt === 0\) onFirstFailure\(\);/);
+  assert.match(room, /subscribeSfuTracksWithRetry\(sfu, tracks, \(\) => requestScreenMeshFallback\(senderSessionId, streamId\)\)/);
+  assert.match(room, /function requestScreenMeshFallback\(senderSessionId: string, streamId: string\) \{[\s\S]{0,200}dataChannel\?\.readyState === "open"/);
+
+  // Lado do transmissor: recebe o pedido pelo canal de dados já existente com
+  // ESTE espectador e só atende se a tela pedida ainda é a que está no ar.
+  assert.match(room, /if \(data\.type === "request_mesh_fallback"\) \{[\s\S]{0,700}screen\?\.id === data\.streamId && peer[\s\S]{0,200}addScreenTracksToMeshPeer\(senderSessionId, peer, screen\)/);
 });

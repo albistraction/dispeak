@@ -1745,17 +1745,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }
 
     const screen = screenStreamRef.current;
-    if (screen && !screenSfuPublicationRef.current && !screenTransportStartingRef.current) {
-      const senders: ScreenSenders = {};
-      const videoTrack = screen.getVideoTracks()[0];
-      const audioTrack = screen.getAudioTracks()[0];
-      if (videoTrack) {
-        senders.video = peer.addTrack(videoTrack, screen);
-        preferHardwareFriendlyVideoCodec(peer.getTransceivers().find((t) => t.sender === senders.video));
-      }
-      if (audioTrack) senders.audio = peer.addTrack(audioTrack, screen);
-      screenMeshSendersRef.current.set(targetSessionId, senders);
-    }
+    if (screen && !screenSfuPublicationRef.current && !screenTransportStartingRef.current) addScreenTracksToMeshPeer(targetSessionId, peer, screen);
     const camera = cameraStreamRef.current;
     const cameraTrack = camera?.getVideoTracks()[0];
     if (camera && cameraTrack) cameraMeshSendersRef.current.set(targetSessionId, peer.addTrack(cameraTrack, camera));
@@ -2354,11 +2344,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const sfu = await ensureSfuSession();
     if (!sfu) {
       sfuPendingBroadcastsRef.current.delete(broadcastId);
-      setNotice("A transmissão usa SFU, mas este cliente não conseguiu abrir a rota da Cloudflare.");
+      requestScreenMeshFallback(senderSessionId, streamId);
+      setNotice("A transmissão usa SFU, mas este cliente não conseguiu abrir a rota da Cloudflare — pedindo a tela direto por P2P.");
       return;
     }
     try {
-      const stream = await subscribeSfuTracksWithRetry(sfu, tracks);
+      const stream = await subscribeSfuTracksWithRetry(sfu, tracks, () => requestScreenMeshFallback(senderSessionId, streamId));
       if (stoppedBroadcastsRef.current.has(broadcastId)) {
         sfu.forgetSubscription(tracks);
         return;
@@ -2397,20 +2388,36 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // track/transmissão específica (ex.: o remetente parou antes da
       // assinatura completar) — recriar a sessão inteira não ia resolver.
       console.warn("Concord: falha ao assinar transmissão pelo SFU", broadcastId, error);
+      // O fallback por P2P já foi pedido logo na primeira falha (ver
+      // onFirstFailure em subscribeSfuTracksWithRetry) — não espera as
+      // tentativas restantes esgotarem para o espectador ter imagem.
       if (sfuSessionRef.current === sfu && sfu.connectionPhase === "failed") beginSfuRecovery(sfu);
-      else setNotice(`Não foi possível assinar a transmissão de ${displayName} pelo SFU.`);
+      else setNotice(`O SFU falhou ao assinar a transmissão de ${displayName} — pedindo direto por P2P.`);
     } finally {
       sfuPendingBroadcastsRef.current.delete(broadcastId);
     }
   }
 
+  // Dispara pelo canal de dados que já existe com o transmissor (mesma
+  // ligação de voz em malha) — nunca pelo WebSocket da sala, que não
+  // identifica o streamId do jeito que o transmissor precisa aqui.
+  function requestScreenMeshFallback(senderSessionId: string, streamId: string) {
+    const dataChannel = voiceMeshChannelsRef.current.get(senderSessionId);
+    if (dataChannel?.readyState === "open") dataChannel.send(JSON.stringify({ type: "request_mesh_fallback", streamId } satisfies WireMessage));
+  }
+
   // Várias tentativas com backoff antes de tratar a assinatura como
-  // definitivamente falha — ver SFU_SUBSCRIBE_MAX_ATTEMPTS.
-  async function subscribeSfuTracksWithRetry(sfu: CloudflareSfuSession, tracks: SfuTrackDescriptor[]): Promise<MediaStream> {
+  // definitivamente falha — ver SFU_SUBSCRIBE_MAX_ATTEMPTS. `onFirstFailure`
+  // dispara depois da PRIMEIRA tentativa (nunca espera o backoff inteiro
+  // esgotar): o espectador não pode ficar ~8s sem imagem só porque ainda
+  // restam tentativas no SFU — o pedido de fallback por P2P já sai de
+  // imediato, em paralelo, enquanto o SFU continua tentando se recuperar.
+  async function subscribeSfuTracksWithRetry(sfu: CloudflareSfuSession, tracks: SfuTrackDescriptor[], onFirstFailure: () => void): Promise<MediaStream> {
     for (let attempt = 0; ; attempt++) {
       try {
         return await sfu.subscribe(tracks);
       } catch (error) {
+        if (attempt === 0) onFirstFailure();
         if (attempt >= SFU_SUBSCRIBE_MAX_ATTEMPTS - 1) throw error;
         console.warn("Concord: tentativa de assinar tracks do SFU falhou, tentando de novo", attempt + 1, error);
         const delay = computeBackoffDelayMs(attempt, { baseMs: SFU_SUBSCRIBE_RETRY_BASE_MS, capMs: SFU_SUBSCRIBE_RETRY_CAP_MS });
@@ -2438,6 +2445,21 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         }
         else {
           playUiSound("stream-start");
+        }
+        return;
+      }
+      if (data.type === "request_mesh_fallback") {
+        // Este espectador específico não conseguiu assinar a tela pelo SFU
+        // (ver subscribeSfuBroadcast) — a ligação de voz com ele já é P2P
+        // (todo participante tem um RTCPeerConnection na malha), então dá
+        // pra carregar a tela direto por esse mesmo par, sem depender do SFU
+        // de volta. Outros espectadores continuam no SFU normalmente.
+        const screen = screenStreamRef.current;
+        const peer = voiceMeshPeersRef.current.get(senderSessionId);
+        if (screen?.id === data.streamId && peer) {
+          addScreenTracksToMeshPeer(senderSessionId, peer, screen);
+          void renegotiatePeer(senderSessionId);
+          startScreenTuning();
         }
         return;
       }
@@ -3783,21 +3805,28 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // esgotar a autorrecuperação do SFU em pleno voo (beginSfuRecovery) — os
   // dois casos precisam do mesmo "publica nos peers já existentes e
   // renegocia", sem reabrir o seletor de tela nem duplicar tracks.
+  // Reaproveitado por createVoiceMeshPeer (par novo entrando enquanto a tela
+  // já vai por mesh), publishScreenToMesh (todos os pares, fallback de
+  // publicação) e pelo fallback por espectador (handleWireMessage ->
+  // "request_mesh_fallback", quando só a ASSINATURA de um espectador
+  // específico falhou pelo SFU, sem a sessão SFU inteira ter caído).
+  function addScreenTracksToMeshPeer(targetSessionId: string, peer: RTCPeerConnection, stream: MediaStream) {
+    const existingSenders = screenMeshSendersRef.current.get(targetSessionId);
+    if (existingSenders?.video || existingSenders?.audio) return; // já publicando nesse par (ex.: chamada repetida)
+    const senders: ScreenSenders = {};
+    const videoTrack = stream.getVideoTracks()[0];
+    const audioTrack = stream.getAudioTracks()[0];
+    if (videoTrack) {
+      senders.video = peer.addTrack(videoTrack, stream);
+      preferHardwareFriendlyVideoCodec(peer.getTransceivers().find((transceiver) => transceiver.sender === senders.video));
+    }
+    if (audioTrack) senders.audio = peer.addTrack(audioTrack, stream);
+    screenMeshSendersRef.current.set(targetSessionId, senders);
+  }
+
   async function publishScreenToMesh(stream: MediaStream) {
     broadcastWire({ type: "media_state", kind: "screen", active: true, streamId: stream.id, displayName: user.displayName, transport: "mesh" });
-    for (const [sessionId, peer] of voiceMeshPeersRef.current) {
-      const existingSenders = screenMeshSendersRef.current.get(sessionId);
-      if (existingSenders?.video || existingSenders?.audio) continue; // já publicando nesse par (ex.: chamada repetida)
-      const senders: ScreenSenders = {};
-      const videoTrack = stream.getVideoTracks()[0];
-      const audioTrack = stream.getAudioTracks()[0];
-      if (videoTrack) {
-        senders.video = peer.addTrack(videoTrack, stream);
-        preferHardwareFriendlyVideoCodec(peer.getTransceivers().find((transceiver) => transceiver.sender === senders.video));
-      }
-      if (audioTrack) senders.audio = peer.addTrack(audioTrack, stream);
-      screenMeshSendersRef.current.set(sessionId, senders);
-    }
+    for (const [sessionId, peer] of voiceMeshPeersRef.current) addScreenTracksToMeshPeer(sessionId, peer, stream);
     await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
     startScreenTuning();
   }
