@@ -197,3 +197,42 @@ test("assinatura da tela pelo SFU falhando pede fallback por P2P já na primeira
   // ESTE espectador e só atende se a tela pedida ainda é a que está no ar.
   assert.match(room, /if \(data\.type === "request_mesh_fallback"\) \{[\s\S]{0,700}screen\?\.id === data\.streamId && peer[\s\S]{0,200}addScreenTracksToMeshPeer\(senderSessionId, peer, screen\)/);
 });
+
+// Item 3 — "nunca duas plataformas conectadas na mesma conta ao mesmo tempo":
+// a conexão mais NOVA expulsa a mais ANTIGA só quando a plataforma (web vs
+// desktop) é DIFERENTE — abas/dispositivos da MESMA plataforma continuam
+// coexistindo (decisão deliberada, ver teste de roster por sessão acima).
+test("exclusividade de voz cross-plataforma: platform viaja no ticket e só expulsa plataforma diferente", async () => {
+  const [room, signaling, backplane, models] = await Promise.all([
+    readFile(new URL("app/room-client.tsx", root), "utf8"),
+    readFile(new URL("backend/VoiceSignaling.cs", root), "utf8"),
+    readFile(new URL("backend/VoiceRealtimeBackplane.cs", root), "utf8"),
+    readFile(new URL("backend/Models.cs", root), "utf8"),
+  ]);
+
+  // Frontend manda a plataforma no pedido de ticket (reaproveita isConcordDesktop(),
+  // já usado para a captura de jogo — não inventa um segundo detector).
+  assert.match(room, /body: JSON\.stringify\(\{ platform: isConcordDesktop\(\) \? "desktop" : "web" \}\)/);
+
+  // Backend: Platform chega ao ticket e à sessão em memória, com default "web"
+  // para compatibilidade com clientes antigos que não mandam corpo.
+  assert.match(backplane, /public sealed record VoiceTicketRecord\([\s\S]*?string Platform = "web"\)/);
+  assert.match(models, /public sealed record SignalTicketRequest\(string\? Platform = null\)/);
+  assert.match(signaling, /public string Platform \{ get; \} = platform;/);
+
+  // A expulsão só dispara numa sessão NOVA (nunca numa retomada) e só contra
+  // plataforma DIFERENTE — nunca entre duas sessões da mesma plataforma.
+  assert.match(signaling, /await EvictOtherPlatformSessionsAsync\(current\.UserId, current\.Platform, cancellationToken\);/);
+  assert.match(signaling, /!string\.Equals\(entry\.Client\.Platform, platform, StringComparison\.Ordinal\)/);
+  assert.match(signaling, /type = "evicted_by_other_platform"/);
+  assert.match(signaling, /EvictedByOtherPlatformCloseCode = 4011/);
+  // Nunca chamada no ramo de retomada (mesma sessão/plataforma continuando).
+  assert.doesNotMatch(signaling, /isResume[\s\S]{0,400}EvictOtherPlatformSessionsAsync/);
+
+  // Frontend: ao ver esse código de fechamento específico, sai da chamada
+  // (mesmo caminho de um hangup normal — onVoiceChannelUnavailable) em vez de
+  // reconectar (não chama scheduleReconnect neste bloco).
+  assert.match(room, /const EVICTED_BY_OTHER_PLATFORM_CLOSE_CODE = 4011;/);
+  assert.match(room, /if \(info\.code === EVICTED_BY_OTHER_PLATFORM_CLOSE_CODE\) \{[\s\S]{0,900}onVoiceChannelUnavailable\(\);\s*return;\s*\}/);
+  assert.doesNotMatch(room, /if \(info\.code === EVICTED_BY_OTHER_PLATFORM_CLOSE_CODE\) \{[\s\S]{0,900}scheduleReconnect/);
+});

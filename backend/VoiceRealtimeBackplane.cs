@@ -83,7 +83,11 @@ public sealed record VoiceSessionRecord(
 /// da que emitiu o ticket o consuma (`TryConsumeTicketAsync` é atômico e de
 /// uso único, tipo `GETDEL`). Nunca logado (o token em si já é a chave, não
 /// um campo do valor).
-public sealed record VoiceTicketRecord(Guid RoomId, Guid SessionId, bool IsResume, Guid UserId, string DisplayName, string? AvatarUrl, string AccentColor, DateTimeOffset ExpiresAt);
+/// `Platform` ("web" ou "desktop") alimenta a exclusividade cross-plataforma
+/// em `VoiceSignalingRegistry.EvictOtherPlatformSessionsAsync` — default
+/// "web" por compatibilidade com tickets antigos/serializados antes desta
+/// mudança (nunca existiam com este campo).
+public sealed record VoiceTicketRecord(Guid RoomId, Guid SessionId, bool IsResume, Guid UserId, string DisplayName, string? AvatarUrl, string AccentColor, DateTimeOffset ExpiresAt, string Platform = "web");
 
 public sealed record SyncSnapshotRecord(Guid ConductorSessionId, string Epoch, long Revision, DateTimeOffset UpdatedAt, string? PayloadJson);
 

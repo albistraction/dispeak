@@ -97,7 +97,7 @@ builder.Services.AddRateLimiter(options =>
 
 var app = builder.Build();
 var forwardedHeaders = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto };
-forwardedHeaders.KnownNetworks.Clear();
+forwardedHeaders.KnownIPNetworks.Clear();
 forwardedHeaders.KnownProxies.Clear();
 app.UseForwardedHeaders(forwardedHeaders);
 // Mantém tráfego de controle abaixo da janela de ociosidade observada no edge
@@ -290,7 +290,7 @@ app.MapGet("/ws/voice/{channelId:guid}", async (Guid channelId, VoiceSignalingRe
     await signaling.AcceptAsync(channelId, context.Request.Query["ticket"].ToString(), context);
 });
 
-app.MapPost("/api/calls/{roomId:guid}/signal-ticket", async (Guid roomId, Guid? resumeSessionId, AppDatabase db, VoiceSignalingRegistry signaling, CloudflareTurnService turn, HttpContext context, CancellationToken ct) =>
+app.MapPost("/api/calls/{roomId:guid}/signal-ticket", async (Guid roomId, Guid? resumeSessionId, SignalTicketRequest? body, AppDatabase db, VoiceSignalingRegistry signaling, CloudflareTurnService turn, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
@@ -300,7 +300,11 @@ app.MapPost("/api/calls/{roomId:guid}/signal-ticket", async (Guid roomId, Guid? 
     // Se a vaga ainda estiver "adormecida" (ver VoiceSignalingRegistry), o
     // mesmo sessionId é reaproveitado e os outros participantes nunca
     // percebem que o WebSocket caiu — o RTCPeerConnection deles não é tocado.
-    var ticket = await signaling.CreateTicketAsync(roomId, user, resumeSessionId, ct);
+    // platform ("web"/"desktop", ver app/concord-desktop.ts): alimenta a
+    // exclusividade cross-plataforma — conectar da mesma conta por outra
+    // plataforma expulsa a sessão de voz antiga (nunca entre abas da mesma
+    // plataforma). Ausente = "web" (cliente antigo).
+    var ticket = await signaling.CreateTicketAsync(roomId, user, resumeSessionId, ct, body?.Platform ?? "web");
     if (ticket.RetryResume)
     {
         // O browser pode observar 1006 antes de o backend observar o FIN e

@@ -79,7 +79,7 @@ public sealed class VoiceSignalingRegistry
     // tentativa em voo em vez de criar uma identidade paralela.
     public sealed record SignalingTicket(string Token, Guid SessionId, bool RetryResume = false);
 
-    private sealed class Client(Guid sessionId, Guid userId, string displayName, string? avatarUrl, string accentColor, WebSocket socket)
+    private sealed class Client(Guid sessionId, Guid userId, string displayName, string? avatarUrl, string accentColor, string platform, WebSocket socket)
     {
         private readonly long _joinedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         private long _lastSeen = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -90,6 +90,7 @@ public sealed class VoiceSignalingRegistry
         private int _syncSession;
         private int _syncSessionConductor;
         private int _transferredAway;
+        private int _evicted;
         private long _generation;
         // Último estado "significativo" já entregue ao hub de workspace
         // (RosterChanged) — evita reenviar um evento global a cada amostra
@@ -106,6 +107,11 @@ public sealed class VoiceSignalingRegistry
         public string DisplayName { get; } = displayName;
         public string? AvatarUrl { get; } = avatarUrl;
         public string AccentColor { get; } = accentColor;
+        // "web" ou "desktop" — ver VoiceTicketRecord.Platform. Só usado para a
+        // exclusividade cross-plataforma (EvictOtherPlatformSessionsAsync);
+        // nunca para distinguir abas/dispositivos da MESMA plataforma, que
+        // continuam coexistindo livremente.
+        public string Platform { get; } = platform;
         private long _socketBinding = 1;
         public WebSocket Socket { get; private set; } = socket;
         public SemaphoreSlim SendLock { get; } = new(1, 1);
@@ -118,9 +124,16 @@ public sealed class VoiceSignalingRegistry
         /// anunciar `peer_left`: a posse só mudou de instância, a sessão
         /// continua viva do ponto de vista de todo mundo na sala.
         public bool TransferredAway => Volatile.Read(ref _transferredAway) == 1;
+        /// Marcado por `EvictOtherPlatformSessionsAsync` quando uma sessão NOVA
+        /// do mesmo usuário, em outra plataforma, assume exclusividade — assim
+        /// como `TransferredAway`, avisa o `finally` de `RunAsync` desta sessão
+        /// para NÃO lingar/remover/anunciar `peer_left` de novo (quem expulsou
+        /// já fez a remoção definitiva).
+        public bool Evicted => Volatile.Read(ref _evicted) == 1;
         public CancellationTokenSource? LingerCts { get; set; }
 
         public void MarkTransferredAway() => Volatile.Write(ref _transferredAway, 1);
+        public void MarkEvicted() => Volatile.Write(ref _evicted, 1);
         public long SocketBinding => Interlocked.Read(ref _socketBinding);
         public bool IsCurrentBinding(long binding, WebSocket socket) =>
             Interlocked.Read(ref _socketBinding) == binding && ReferenceEquals(Socket, socket);
@@ -227,8 +240,14 @@ public sealed class VoiceSignalingRegistry
     private BackplaneEnvelope BuildEnvelope(string eventType, Guid roomId, Guid? targetSessionId, Guid sessionId, JsonElement? payload) => new(
         BackplaneContract.Version, Guid.NewGuid().ToString("N"), eventType, _instanceId, roomId, targetSessionId, sessionId, 0, DateTimeOffset.UtcNow, payload);
 
-    public async Task<SignalingTicket> CreateTicketAsync(Guid channelId, AppUser user, Guid? resumeSessionId, CancellationToken cancellationToken)
+    /// `platform` ("web"/"desktop") vem do corpo do pedido de ticket (ver
+    /// `/api/calls/{roomId}/signal-ticket` em Program.cs); fica depois de
+    /// `cancellationToken` com valor padrão para não quebrar os call sites
+    /// (inclusive testes) que ainda passam só 4 argumentos — qualquer valor
+    /// que não seja exatamente "desktop" é tratado como "web".
+    public async Task<SignalingTicket> CreateTicketAsync(Guid channelId, AppUser user, Guid? resumeSessionId, CancellationToken cancellationToken, string platform = "web")
     {
+        var normalizedPlatform = platform == "desktop" ? "desktop" : "web";
         // A reivindicação da vaga adormecida acontece AQUI, de forma atômica
         // e DISTRIBUÍDA (Redis: script Lua compare-and-set; memória: lock por
         // sessão) — nunca só localmente. É isso que impede dois pedidos
@@ -290,7 +309,7 @@ public sealed class VoiceSignalingRegistry
 
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
         var expiresAt = DateTimeOffset.UtcNow.AddSeconds(TicketTtlSeconds);
-        var ticket = new VoiceTicketRecord(channelId, sessionId, isResume, user.Id, user.DisplayName, user.AvatarUrl, user.AccentColor, expiresAt);
+        var ticket = new VoiceTicketRecord(channelId, sessionId, isResume, user.Id, user.DisplayName, user.AvatarUrl, user.AccentColor, expiresAt, normalizedPlatform);
         // Ticket opaco armazenado no backplane com TTL — QUALQUER réplica
         // pode consumi-lo (GETDEL/CAS atômico, ver TryConsumeTicketAsync),
         // não só a que o emitiu. O token em si nunca é logado (só o
@@ -408,10 +427,10 @@ public sealed class VoiceSignalingRegistry
     /// Seam só para teste: dirige um ciclo completo de RunAsync sem precisar
     /// de HttpContext/TestServer. Passa pelo backplane de verdade (registro
     /// de sessão etc.), exatamente como AcceptAsync faria.
-    internal async Task<Guid> Test_RunSessionAsync(Guid channelId, Guid userId, string displayName, WebSocket socket, CancellationToken cancellationToken)
+    internal async Task<Guid> Test_RunSessionAsync(Guid channelId, Guid userId, string displayName, WebSocket socket, CancellationToken cancellationToken, string platform = "web")
     {
         var sessionId = Guid.NewGuid();
-        var ticket = new VoiceTicketRecord(channelId, sessionId, false, userId, displayName, null, "#68806e", DateTimeOffset.UtcNow.AddSeconds(TicketTtlSeconds));
+        var ticket = new VoiceTicketRecord(channelId, sessionId, false, userId, displayName, null, "#68806e", DateTimeOffset.UtcNow.AddSeconds(TicketTtlSeconds), platform);
         await RunAsync(channelId, ticket, socket, cancellationToken);
         return sessionId;
     }
@@ -506,7 +525,7 @@ public sealed class VoiceSignalingRegistry
             // (CAS por instanceId+generation — nunca um TryRemove cego); a
             // instância antiga é avisada (`session_transfer_away`) para
             // abandonar o timer de linger sem anunciar `peer_left`.
-            current = new Client(ticket.SessionId, ticket.UserId, ticket.DisplayName, ticket.AvatarUrl, ticket.AccentColor, socket);
+            current = new Client(ticket.SessionId, ticket.UserId, ticket.DisplayName, ticket.AvatarUrl, ticket.AccentColor, ticket.Platform, socket);
             socketBinding = current.SocketBinding;
             var previousOwner = await _backplane.GetSessionAsync(channelId, ticket.SessionId, cancellationToken);
             var transferred = previousOwner is not null
@@ -529,8 +548,13 @@ public sealed class VoiceSignalingRegistry
         }
         else
         {
-            current = new Client(ticket.SessionId, ticket.UserId, ticket.DisplayName, ticket.AvatarUrl, ticket.AccentColor, socket);
+            current = new Client(ticket.SessionId, ticket.UserId, ticket.DisplayName, ticket.AvatarUrl, ticket.AccentColor, ticket.Platform, socket);
             socketBinding = current.SocketBinding;
+            // Exclusividade cross-plataforma (ver EvictOtherPlatformSessionsAsync):
+            // só numa entrada genuinamente NOVA, nunca numa retomada (que é a
+            // MESMA sessão/plataforma continuando). Antes de registrar esta
+            // sessão, para o scan não se encontrar como "outra" sessão.
+            await EvictOtherPlatformSessionsAsync(current.UserId, current.Platform, cancellationToken);
             room[current.SessionId] = current;
             await RegisterFreshSessionAsync(channelId, current, cancellationToken);
             logger.LogInformation("Sinalização: {UserId} entrou na sala {ChannelId} (sessão {SessionId})", ticket.UserId, channelId, ticket.SessionId);
@@ -662,6 +686,12 @@ public sealed class VoiceSignalingRegistry
                 // linga, não remove, não anuncia peer_left: a sessão
                 // continua viva do ponto de vista de todo mundo na sala.
             }
+            else if (current.Evicted)
+            {
+                // Expulsa por EvictOtherPlatformSessionsAsync — quem assumiu a
+                // exclusividade cross-plataforma já fez a remoção definitiva e
+                // publicou peer_left; não repete nada aqui.
+            }
             else if (closedCleanly)
             {
                 logger.LogInformation("Sinalização: {UserId} saiu da sala {ChannelId} (sessão {SessionId})", current.UserId, channelId, current.SessionId);
@@ -758,6 +788,51 @@ public sealed class VoiceSignalingRegistry
     {
         var relay = JsonSerializer.SerializeToElement(new { type = "sync_state", senderSessionId, active = false, payload = (object?)null });
         await _backplane.PublishEventAsync(BuildEnvelope("room_broadcast", channelId, null, senderSessionId, relay), cancellationToken);
+    }
+
+    public const int EvictedByOtherPlatformCloseCode = 4011;
+
+    /// Exclusividade cross-PLATAFORMA (web vs desktop), igual ao "você está em
+    /// uma chamada em outro lugar" do Discord: uma conta só deveria estar numa
+    /// chamada de voz por vez. A conexão mais NOVA expulsa qualquer sessão mais
+    /// ANTIGA do MESMO usuário com plataforma DIFERENTE, em QUALQUER sala — mas
+    /// NUNCA entre duas sessões da MESMA plataforma (duas abas/dispositivos do
+    /// mesmo navegador continuam coexistindo de propósito, ver
+    /// app/workspace-client/voice-roster.ts e arquitetura.md). Chamado só na
+    /// entrada de uma sessão genuinamente NOVA (nunca numa retomada — ver
+    /// RunAsync), antes dela entrar no roster.
+    ///
+    /// LIMITAÇÃO CONHECIDA: só alcança sessões conectadas a ESTA instância do
+    /// processo (`_rooms` é por-processo; o roster GLOBAL do backplane só sabe
+    /// listar sessões por SALA, nunca "todas as sessões de um usuário, em
+    /// qualquer sala, em qualquer instância" — não existe esse índice em
+    /// `IVoiceRealtimeBackplane` hoje). Numa sessão antiga hospedada em OUTRA
+    /// réplica (só possível com REDIS_URL configurada), esta função não a
+    /// encontra e não a expulsa. Resolver isso de verdade exigiria um novo
+    /// índice reverso por usuário mantido atomicamente ao lado de
+    /// registro/remoção/transferência de sessão em VoiceRealtimeBackplane.cs —
+    /// superfície grande e sensível (scripts Lua do Redis inclusos) que não foi
+    /// tocada aqui para não arriscar o fluxo de retomada/roster já testado. Em
+    /// produção de instância única (sem REDIS_URL, o padrão hoje) isso não é
+    /// uma lacuna real: `_rooms` já contém todas as sessões do processo.
+    private async Task EvictOtherPlatformSessionsAsync(Guid userId, string platform, CancellationToken cancellationToken)
+    {
+        var others = _rooms
+            .SelectMany(room => room.Value.Values.Select(client => (ChannelId: room.Key, Client: client)))
+            .Where(entry => entry.Client.UserId == userId && entry.Client.Socket.State == WebSocketState.Open && !string.Equals(entry.Client.Platform, platform, StringComparison.Ordinal))
+            .ToArray();
+        foreach (var (channelId, client) in others)
+        {
+            client.MarkEvicted();
+            await TrySendAsync(client, new { type = "evicted_by_other_platform" }, CancellationToken.None);
+            try { await client.Socket.CloseOutputAsync((WebSocketCloseStatus)EvictedByOtherPlatformCloseCode, "Conectado em outra plataforma", CancellationToken.None); }
+            catch (WebSocketException) { }
+            catch (ObjectDisposedException) { }
+            finally { try { client.Socket.Abort(); } catch (ObjectDisposedException) { } }
+            if (_rooms.TryGetValue(channelId, out var room))
+                await RemoveDefinitivelyAsync(channelId, room, client, cancellationToken);
+            logger.LogInformation("Sinalização: {UserId} foi desconectado da sala {ChannelId} (sessão {SessionId}) por conectar em outra plataforma", client.UserId, channelId, client.SessionId);
+        }
     }
 
     /// Não remove a vaga na hora: dá `EffectiveLingerGrace` para a mesma

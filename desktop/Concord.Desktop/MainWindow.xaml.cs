@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Concord.Desktop.Bridge;
 using Concord.Desktop.Capture;
 using Concord.Desktop.Configuration;
@@ -26,6 +27,8 @@ public partial class MainWindow : Window
     private INativeUpdater? _nativeUpdater;
     private TrayIconService? _trayIcon;
     private bool _allowClose;
+    private WindowState _preFullscreenWindowState = WindowState.Normal;
+    private DispatcherTimer? _updateBannerTimer;
 
     public MainWindow()
     {
@@ -79,12 +82,24 @@ public partial class MainWindow : Window
         _messageBridge = new WebViewMessageBridge(
             core, originPolicy, _coordinator, new ProcessEnumerator(), _updateService, windowsSessionId, appVersion);
         _messageBridge.ServerContextChanged += OnServerContextChanged;
+        // Aviso curto e não bloqueante — a troca de arquivos em si só ocorre
+        // no próximo fechamento orgânico do app (ver DesktopUpdateService),
+        // isto só avisa que já está pronta.
+        _updateService.NativeUpdateReady += (_, _) => ShowUpdateReadyBanner();
 
         core.HistoryChanged += (_, _) =>
         {
             BackButton.IsEnabled = core.CanGoBack;
             ForwardButton.IsEnabled = core.CanGoForward;
         };
+
+        // Sem isto, o fullscreen pedido pela página (ex.: player de vídeo) só
+        // cobria a área do WebView2 (altura da janela menos os 36px da
+        // titlebar customizada em WindowChrome), nunca a tela cheia real —
+        // a Fullscreen API do navegador não tem como saber que existe uma
+        // barra nativa WPF irmã do WebView2. Maximiza a janela e esconde a
+        // titlebar enquanto durar, e restaura os dois ao sair.
+        core.ContainsFullScreenElementChanged += OnContainsFullScreenElementChanged;
 
         _updateService.Start();
     }
@@ -119,6 +134,33 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ShowUpdateReadyBanner()
+    {
+        UpdateReadyBanner.Visibility = Visibility.Visible;
+        _updateBannerTimer?.Stop();
+        _updateBannerTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
+        _updateBannerTimer.Tick += (_, _) => { UpdateReadyBanner.Visibility = Visibility.Collapsed; _updateBannerTimer!.Stop(); };
+        _updateBannerTimer.Start();
+    }
+
+    private void OnContainsFullScreenElementChanged(object? sender, object e)
+    {
+        if (Browser.CoreWebView2 is null) return;
+        if (Browser.CoreWebView2.ContainsFullScreenElement)
+        {
+            _preFullscreenWindowState = WindowState;
+            TitleBarGrid.Visibility = Visibility.Collapsed;
+            TitleBarRow.Height = new GridLength(0);
+            if (WindowState != WindowState.Maximized) WindowState = WindowState.Maximized;
+        }
+        else
+        {
+            TitleBarGrid.Visibility = Visibility.Visible;
+            TitleBarRow.Height = new GridLength(36);
+            WindowState = _preFullscreenWindowState;
+        }
+    }
+
     private void OnMinimizeClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
 
     private void OnMaximizeClick(object sender, RoutedEventArgs e) =>
@@ -140,6 +182,7 @@ public partial class MainWindow : Window
 
     private void OnClosed(object? sender, EventArgs args)
     {
+        _updateBannerTimer?.Stop();
         _trayIcon?.Dispose();
         _ = _coordinator?.DisposeAsync();
         _ = _updateService?.DisposeAsync();

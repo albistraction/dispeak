@@ -14,6 +14,7 @@ Sala privada para assistir junto com amigos. A aplicação tem frontend React/Vi
 - sinalização instantânea por WebSocket, sem gravar SDP ou ICE no PostgreSQL;
 - servidores STUN públicos do Google e fallbacks configuráveis para descoberta de endereços;
 - recuperação automática do WebSocket e reinício de ICE quando a rota P2P muda;
+- exclusividade de chamada entre plataformas: conectar numa chamada de voz pelo app desktop enquanto a mesma conta já está em outra pelo navegador (ou vice-versa) encerra a sessão mais antiga com um aviso — igual ao "você está em uma chamada em outro lugar" do Discord. Várias abas do mesmo navegador continuam coexistindo normalmente;
 - servidores e salas de texto ou voz criados pelos próprios usuários;
 - tela de Amigos em largura cheia com abas (Disponível, Todos, Pendente, Adicionar amigo), busca, lista completa com avatar/status/mensagem/remover amizade e coluna "Ativo agora" (sala de voz ou ligação privada);
 - lista de amigos aceitos abre conversa privada com um clique, no modal de amigos e no seletor de chats privados;

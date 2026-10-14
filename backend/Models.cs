@@ -74,5 +74,11 @@ public sealed record VoicePresenceRequest(int Level, bool Muted, bool OutputMute
 // app/workspace-client/voice-roster.ts.
 public sealed record VoicePresence(Guid ChannelId, Guid UserId, string DisplayName, int Level, bool Muted, bool OutputMuted, DateTimeOffset JoinedAt, DateTimeOffset LastSeen, string? AvatarUrl = null, string AccentColor = "#68806e", bool ScreenSharing = false, bool SyncSession = false, bool SyncSessionConductor = false, Guid SessionId = default);
 
+// Corpo opcional do POST .../signal-ticket — "desktop" ou "web" (ver
+// app/concord-desktop.ts isConcordDesktop()); ausente/nulo/qualquer outro
+// valor é tratado como "web" por VoiceSignalingRegistry.CreateTicketAsync,
+// para compatibilidade com clientes antigos que ainda não enviam corpo.
+public sealed record SignalTicketRequest(string? Platform = null);
+
 public sealed record FrontendVersionInfo(string Version, string? Commit, DateTimeOffset? BuiltAt);
 public sealed record DesktopUpdateManifest(string Version, string MinimumVersion, string DownloadUrl, string Sha256, bool Mandatory, DateTimeOffset PublishedAt);

@@ -2,7 +2,7 @@
 
 import { FormEvent, Fragment, Suspense, forwardRef, lazy, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { RiCastFill, RiMicFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiWindowFill, RiArrowDownSFill, RiAttachmentFill, RiFullscreenExitFill, RiPencilFill, RiEmotionFill, RiFullscreenFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiPictureInPictureFill, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill } from "@remixicon/react";
+import { RiCastFill, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiWindowFill, RiArrowDownSFill, RiAttachmentFill, RiFullscreenExitFill, RiPencilFill, RiEmotionFill, RiFullscreenFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiPictureInPictureFill, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill } from "@remixicon/react";
 import type { EmojiClickData } from "emoji-picker-react";
 import { API_URL, api } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
@@ -87,6 +87,12 @@ const SIGNAL_LIVENESS_STALE_MS = 35_000;
 // (deploy). Diferente de 4004 (sala removida): aqui o cliente deve reconectar
 // na hora, sem tratar como saída definitiva.
 const SERVER_DRAINING_CLOSE_CODE = 4009;
+// Exclusividade cross-plataforma (VoiceSignalingRegistry.EvictedByOtherPlatformCloseCode
+// no backend): a MESMA conta entrou numa chamada de voz por outra plataforma
+// (web↔desktop) — a sessão nova "roubou" o lugar de propósito, então
+// reconectar aqui criaria um cabo de guerra. Sai da chamada como num
+// hangup normal, igual a 4004.
+const EVICTED_BY_OTHER_PLATFORM_CLOSE_CODE = 4011;
 // Só considera uma rota ICE "recuperada" (pode zerar o contador de tentativas
 // de restart) depois de ficar estável por essa janela — ver connection-recovery.ts.
 const ICE_STABILITY_WINDOW_MS = 30_000;
@@ -140,7 +146,7 @@ const SFU_SUBSCRIBE_RETRY_BASE_MS = 1_000;
 const SFU_SUBSCRIBE_RETRY_CAP_MS = 4_000;
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup },
+  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup, onToggleMic, onToggleOutput },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -977,7 +983,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         signal.addEventListener("abort", forwardAbort);
         const ticketTimeout = window.setTimeout(forwardAbort, TICKET_FETCH_TIMEOUT_MS);
         try {
-          return await api<{ ticket: string; sessionId: string } & TurnConfiguration>(`/api/calls/${activeVoiceChannelId}/signal-ticket${query}`, { method: "POST", signal: timeoutController.signal });
+          // Exclusividade cross-plataforma (ver VoiceSignalingRegistry.EvictOtherPlatformSessionsAsync
+          // no backend): conectar da mesma conta pelo app desktop expulsa uma
+          // sessão de voz web antiga (e vice-versa) — nunca entre abas da
+          // MESMA plataforma.
+          return await api<{ ticket: string; sessionId: string } & TurnConfiguration>(`/api/calls/${activeVoiceChannelId}/signal-ticket${query}`, { method: "POST", signal: timeoutController.signal, body: JSON.stringify({ platform: isConcordDesktop() ? "desktop" : "web" }) });
         } finally {
           window.clearTimeout(ticketTimeout);
           signal.removeEventListener("abort", forwardAbort);
@@ -1081,6 +1091,21 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           signalingDisconnectedAtRef.current = null;
           closeVoiceMesh();
           setNotice("Esta sala de voz foi removida.");
+          onVoiceChannelUnavailable();
+          return;
+        }
+
+        if (info.code === EVICTED_BY_OTHER_PLATFORM_CLOSE_CODE) {
+          // A sessão nova "roubou" o lugar de propósito (ver comentário da
+          // constante) — nunca entra no fluxo normal de reconexão (seria um
+          // cabo de guerra com a sessão que acabou de assumir). Sai da
+          // chamada pelo mesmo caminho de um hangup normal.
+          signalingPhaseRef.current = "failed";
+          localSessionIdRef.current = "";
+          clearMeshTeardownTimer();
+          signalingDisconnectedAtRef.current = null;
+          closeVoiceMesh();
+          setNotice("Você entrou em uma chamada por outro dispositivo — esta sessão foi encerrada.");
           onVoiceChannelUnavailable();
           return;
         }
@@ -4797,6 +4822,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             {broadcastActive && selectedBroadcastId && <div className={`pointer-events-none absolute inset-x-0 top-0 z-[4] grid gap-0.5 bg-gradient-to-b from-black/70 to-transparent p-4 text-stone-100 transition-all ${playerControlsAutoHide ? (playerControlsVisible ? "opacity-100" : "-translate-y-1 opacity-0") : ""}`}>
               <small className="text-[10px] font-bold uppercase tracking-wide text-brand-300">{viewingSyncSession ? "Sessão sincronizada" : selectedRemoteBroadcast?.kind === "camera" ? "Webcam ao vivo" : "Transmissão ao vivo"}</small>
               <strong className="truncate text-base font-semibold">{viewingSyncSession && syncSession ? syncSession.mediaTitle : selectedRemoteBroadcast?.displayName ?? user.displayName}</strong>
+            </div>}
+            {/* Em tela cheia o fullscreen do navegador esconde tudo fora do .player-shell,
+                inclusive o dock de voz da sidebar (workspace-client.tsx) — sem isto não dá
+                para mutar o microfone ou o áudio sem sair da tela cheia. Reaproveita o mesmo
+                estado/ação do dock (micMuted/outputMuted locais + onToggleMic/onToggleOutput
+                vindos do workspace), nunca um segundo canal de mute. */}
+            {playerFullscreen && isConnectedToVoice && <div className={`absolute right-3.5 top-3.5 z-[5] flex items-center gap-1.5 rounded-xl border border-white/10 bg-stone-950/85 px-1.5 py-1.5 text-stone-100 backdrop-blur transition-all ${playerControlsAutoHide ? (playerControlsVisible ? "opacity-100" : "-translate-y-1 opacity-0") : ""}`} aria-label="Controles de voz em tela cheia">
+              <IconButton size="sm" active={micMuted} disabled={outputMuted} aria-pressed={micMuted} aria-label={micMuted ? "Ativar microfone" : "Mutar microfone"} title={outputMuted ? "Ative o áudio antes de ativar o microfone" : (micMuted ? "Ativar microfone" : "Mutar microfone")} className="text-stone-100 hover:bg-white/10" onClick={() => onToggleMic?.()}>{micMuted ? <RiMicOffFill className="h-3.5 w-3.5" /> : <RiMicFill className="h-3.5 w-3.5" />}</IconButton>
+              <IconButton size="sm" active={outputMuted} aria-pressed={outputMuted} aria-label={outputMuted ? "Ativar som" : "Mutar som"} title={outputMuted ? "Ativar som" : "Mutar som e microfone"} className="text-stone-100 hover:bg-white/10" onClick={() => onToggleOutput?.()}>{outputMuted ? <RiVolumeMuteFill className="h-3.5 w-3.5" /> : <RiHeadphoneFill className="h-3.5 w-3.5" />}</IconButton>
             </div>}
             {viewingSyncSession && syncSession?.conductor && syncMedia && syncPlayerPaused && <button type="button" className="absolute left-1/2 top-1/2 z-[5] grid h-16 w-16 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-white/25 bg-black/70 text-white backdrop-blur hover:bg-brand-600" onClick={() => void toggleConductorPlayback()} aria-label="Reproduzir para todos" data-tooltip="Reproduzir para todos"><RiPlayFill className="h-6 w-6" /></button>}
             {viewingSyncSession && syncSession?.conductor && filmesJrQueue && hasFilmesJrEpisodeList && filmesJrEpisodesOpen && <div className="absolute inset-0 z-[6] flex justify-end bg-black/50" onPointerDown={(event) => { if (event.target === event.currentTarget) setFilmesJrEpisodesOpen(false); }}>

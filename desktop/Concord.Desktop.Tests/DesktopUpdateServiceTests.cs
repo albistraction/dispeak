@@ -76,4 +76,32 @@ public class DesktopUpdateServiceTests
 
         Assert.NotNull(updater.Applied);
     }
+
+    // Desde 2026-10-14: "abra o app e ele se atualiza sozinho" vale para
+    // QUALQUER atualização baixada/validada, não só as marcadas mandatory —
+    // ver o comentário de DesktopUpdateService. As duas próximas travam essa
+    // mudança de comportamento.
+    [Fact]
+    public async Task CheckNativeOnceAsync_NonMandatoryUpdate_AppliesWhenIdle()
+    {
+        var http = new FakeUpdateHttpClient { NativeManifest = Manifest("2.0.0", mandatory: false) };
+        var updater = new FakeNativeUpdater();
+        var service = new DesktopUpdateService(http, "1.0.0", () => false, updater);
+
+        await service.CheckNativeOnceAsync(CancellationToken.None);
+
+        Assert.NotNull(updater.Applied); // antes só aplicava sozinho se mandatory
+    }
+
+    [Fact]
+    public async Task CheckNativeOnceAsync_NonMandatoryUpdate_DoesNotApplyWhileCaptureIsBusy()
+    {
+        var http = new FakeUpdateHttpClient { NativeManifest = Manifest("2.0.0", mandatory: false) };
+        var updater = new FakeNativeUpdater();
+        var service = new DesktopUpdateService(http, "1.0.0", () => true /* capturando */, updater);
+
+        await service.CheckNativeOnceAsync(CancellationToken.None);
+
+        Assert.Null(updater.Applied); // a proteção contra interromper captura continua valendo pra qualquer update
+    }
 }
