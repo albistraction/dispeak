@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { CSSProperties, FormEvent, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { RiBugFill } from "@remixicon/react";
 import { ApiError, api } from "./api-client";
@@ -9,12 +9,14 @@ import { playUiSound, primeUiSounds } from "./ui-sounds";
 import { Button, Dialog, FormError, TextArea, TextInput, Toast } from "./ui";
 
 const RUN_IN_MS = 650;
-const PORTAL_OPEN_MS = 480;
-const WAIT_MS = 1750;
-const PORTAL_CLOSE_MS = 480;
+const VORTEX_OPEN_MS = 420;
+const WAIT_MS = 1100;
+const VORTEX_CLOSE_MS = 300;
+const POP_MS = 320;
 const RUN_OUT_MS = 650;
+const SPARK_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315];
 
-type AnimPhase = "run-in" | "portal-open" | "waiting" | "portal-close" | "run-out";
+type AnimPhase = "run-in" | "vortex-open" | "waiting" | "vortex-close" | "pop-out" | "run-out";
 type Point = { x: number; y: number };
 
 const viewportCenter = (): Point => ({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
@@ -24,17 +26,15 @@ const viewportCenter = (): Point => ({ x: window.innerWidth / 2, y: window.inner
  * <Toast>). Toda identidade (nome/e-mail/id) vem do usuário autenticado no
  * backend; o formulário só coleta título e descrição.
  *
- * Fechar o modal — por sucesso, Cancelar, clique no backdrop ou Esc — sempre
- * dispara a mesma animação via createPortal: o inseto corre do botão real
- * (posição lida por getBoundingClientRect no instante do fechamento) até o
- * centro da tela, "abre um portal" preto que cresce a partir dali, some
- * dentro dele por alguns segundos e volta entrando pela lateral direita até
- * encaixar de novo na posição do botão.
+ * A animação (inseto corre até o centro, entra girando num pequeno portal,
+ * some por um instante e estoura de volta pra fora antes de correr pro
+ * botão) só acontece quando o report É ENVIADO com sucesso — fechar sem
+ * reportar (Cancelar, clique no backdrop, Esc) fecha na hora, sem festa.
  *
  * A sequência roda como uma função assíncrona comum (chamada por um handler,
  * não por um `useEffect`) para que cada troca de estado fique dentro de um
  * callback de timer/rAF em vez do corpo síncrono de um efeito — é só assim
- * que dá pra encadear 5 fases sem cair na regra `set-state-in-effect`. */
+ * que dá pra encadear várias fases sem cair na regra `set-state-in-effect`. */
 export function BugReportWidget() {
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
@@ -44,15 +44,20 @@ export function BugReportWidget() {
   const [notice, setNotice] = useState("");
   const [phase, setPhase] = useState<AnimPhase | null>(null);
   const [bugPos, setBugPos] = useState<Point>({ x: 0, y: 0 });
-  const [portalOpen, setPortalOpen] = useState(false);
+  const [vortexOpen, setVortexOpen] = useState(false);
   const [runnerVisible, setRunnerVisible] = useState(false);
-  const [instantJump, setInstantJump] = useState(false);
+  const [sparkBurst, setSparkBurst] = useState(0);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const mountedRef = useRef(true);
   const timersRef = useRef<number[]>([]);
   const rafsRef = useRef<number[]>([]);
 
-  useEscapeClose(open, () => closeWithAnimation());
+  function closeModal() {
+    setOpen(false);
+    setError("");
+  }
+
+  useEscapeClose(open, closeModal);
 
   useEffect(() => {
     if (!notice) return;
@@ -75,69 +80,61 @@ export function BugReportWidget() {
     return new Promise<void>((resolve) => { rafsRef.current.push(requestAnimationFrame(() => resolve())); });
   }
 
-  async function runCloseSequence(home: Point) {
+  async function runCelebration() {
+    const rect = buttonRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const home = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    const center = viewportCenter();
+    primeUiSounds();
+
     // Fase 1 — corrida até o centro da tela.
+    setBugPos(home);
+    setVortexOpen(false);
     setPhase("run-in");
     playUiSound("bug-scurry");
     setRunnerVisible(true);
     await nextFrame();
     if (!mountedRef.current) return;
-    setBugPos(viewportCenter());
+    setBugPos(center);
     await wait(RUN_IN_MS);
     if (!mountedRef.current) return;
 
-    // Fase 2 — o portal se abre (clip-path crescendo) e o inseto encolhe.
-    setPhase("portal-open");
+    // Fase 2 — o portal abre girando e o inseto é "puxado" (encolhe girando).
+    setPhase("vortex-open");
     playUiSound("bug-portal-open");
     setRunnerVisible(false);
     await nextFrame();
     if (!mountedRef.current) return;
-    setPortalOpen(true);
-    await wait(PORTAL_OPEN_MS);
+    setVortexOpen(true);
+    await wait(VORTEX_OPEN_MS);
     if (!mountedRef.current) return;
 
-    // Fase 3 — espera com a tela preta, "o inseto sumiu por um tempo".
+    // Fase 3 — o portal continua girando sozinho por um instante, sem o inseto.
     setPhase("waiting");
     await wait(WAIT_MS);
     if (!mountedRef.current) return;
 
-    // Fase 4 (início) — o portal se fecha revelando o app de novo.
-    setPhase("portal-close");
+    // Fase 4 — o portal se fecha e estoura algumas faíscas.
+    setPhase("vortex-close");
     playUiSound("bug-portal-close");
-    setPortalOpen(false);
-    await wait(PORTAL_CLOSE_MS);
+    setVortexOpen(false);
+    setSparkBurst((n) => n + 1);
+    await wait(VORTEX_CLOSE_MS);
     if (!mountedRef.current) return;
 
-    // Fase 4 (retorno) — reaparece pela borda direita e corre até encaixar
-    // de volta na posição real do botão. O salto até a borda precisa ser
-    // instantâneo (sem a transição de left/top), senão a mesma transição
-    // usada na ida arrastaria o inseto visivelmente até lá.
+    // Fase 5 — o inseto estoura de volta pra fora, no mesmo ponto do portal.
+    setPhase("pop-out");
+    setRunnerVisible(true);
+    await wait(POP_MS);
+    if (!mountedRef.current) return;
+
+    // Fase 6 — corre de volta pra posição real do botão.
     setPhase("run-out");
     playUiSound("bug-scurry");
-    setInstantJump(true);
-    setBugPos({ x: window.innerWidth + 60, y: window.innerHeight / 2 });
-    setRunnerVisible(true);
-    await nextFrame();
-    await nextFrame();
-    if (!mountedRef.current) return;
-    setInstantJump(false);
     setBugPos(home);
     await wait(RUN_OUT_MS);
     if (!mountedRef.current) return;
     setPhase(null);
-  }
-
-  function closeWithAnimation() {
-    setOpen(false);
-    setError("");
-    if (phase) return; // animação de um fechamento anterior ainda rodando
-    const rect = buttonRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const home = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-    setBugPos(home);
-    setPortalOpen(false);
-    primeUiSounds();
-    void runCloseSequence(home);
   }
 
   async function submit(event: FormEvent) {
@@ -149,8 +146,9 @@ export function BugReportWidget() {
       await api<{ message: string }>("/api/bug-reports", { method: "POST", body: JSON.stringify({ title, description }) });
       setTitle("");
       setDescription("");
-      closeWithAnimation();
+      setOpen(false);
       setNotice("Bug reportado. Obrigado por ajudar a melhorar o Concord!");
+      void runCelebration();
     } catch (caught) { setError(caught instanceof ApiError ? caught.message : "Não foi possível enviar o report."); }
     finally { setSending(false); }
   }
@@ -167,20 +165,27 @@ export function BugReportWidget() {
       >
         <RiBugFill className="h-6 w-6" />
       </button>
-      <Dialog open={open} onClose={closeWithAnimation} closeDisabled={sending} title="Reportar um bug" labelledBy="bug-report-title">
+      <Dialog open={open} onClose={closeModal} closeDisabled={sending} title="Reportar um bug" labelledBy="bug-report-title">
         <form className="grid gap-3.5 p-5" onSubmit={submit}>
           <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Título<TextInput value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Resuma o problema em poucas palavras" minLength={3} maxLength={120} required /></label>
           <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Descrição<TextArea value={description} onChange={(event) => setDescription(event.target.value)} placeholder="O que aconteceu, o que você esperava e como reproduzir" rows={5} minLength={10} maxLength={4000} required /></label>
           <FormError>{error}</FormError>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" onClick={closeWithAnimation} disabled={sending}>Cancelar</Button>
+            <Button type="button" variant="ghost" onClick={closeModal} disabled={sending}>Cancelar</Button>
             <Button type="submit" variant="primary" disabled={sending}>{sending ? "Enviando…" : "Enviar"}</Button>
           </div>
         </form>
       </Dialog>
       {phase && typeof document !== "undefined" && createPortal(<>
-        <div aria-hidden className={`bug-portal-veil pointer-events-none z-[1300] ${portalOpen ? "bug-portal-veil-open" : ""}`} />
-        <div aria-hidden className="bug-runner pointer-events-none z-[1301]" style={{ left: bugPos.x, top: bugPos.y, transition: instantJump ? "none" : undefined }}>
+        <div aria-hidden className={`bug-vortex pointer-events-none z-[1300] ${vortexOpen ? "bug-vortex-open" : ""}`} style={{ left: bugPos.x, top: bugPos.y }} />
+        {sparkBurst > 0 && SPARK_ANGLES.map((angle) => (
+          <span key={`${sparkBurst}-${angle}`} aria-hidden className="bug-spark pointer-events-none z-[1301]" style={{ left: bugPos.x, top: bugPos.y, "--spark-angle": `${angle}deg` } as CSSProperties} />
+        ))}
+        <div
+          aria-hidden
+          className={`bug-runner pointer-events-none z-[1302] ${phase === "pop-out" ? "animate-bug-pop" : ""}`}
+          style={{ left: bugPos.x, top: bugPos.y }}
+        >
           <RiBugFill className={`h-7 w-7 text-brand-300 drop-shadow-lg transition-[opacity,transform] duration-300 ${runnerVisible ? "scale-100 opacity-100 animate-bug-scurry" : "scale-0 opacity-0"}`} />
         </div>
       </>, document.body)}
