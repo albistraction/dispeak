@@ -114,6 +114,10 @@ decorativa, sem comentário óbvio. Siga isso.
 - `FRONTEND_URL` alimenta o CORS — múltiplas origens separadas por vírgula.
 - Segredo nunca no repositório; some a variável em `.env.example` (raiz e/ou
   `backend/.env.example`) e documente no `README.md`.
+- Áudio recebido por `/ws/calls/{roomId}/voice-enhance` (aprimoramento de voz
+  do perfil "Forte") nunca é logado (nem em `catch`/erro), nunca gravado em
+  disco, nunca persistido em tabela nenhuma — existe só em memória pela
+  duração do processamento de um frame.
 
 ## 5. Testes
 
@@ -140,7 +144,11 @@ todo `<select>` tem `<label htmlFor>`, `<audio>` tem `aria-label`, botões têm
   do Tailwind no JSX** (ver `design-system.md`) e evite CSS solto fora de
   `app/globals.css`/`app/ui/`.
 - Não construir em cima de `db/`, `drizzle/` ou `examples/` (resíduo do template).
-- Não mover mídia para o backend sem decisão arquitetural explícita (o P2P é o produto).
+- Não mover mídia para o backend sem decisão arquitetural explícita (o P2P é
+  o produto) — a única exceção hoje é o aprimoramento de voz do perfil
+  "Forte" (`backend/VoiceEnhance.cs`, ver `arquitetura.md`), decidida e
+  documentada em 2026-10-14; essa exceção não abre a porta para outras sem o
+  mesmo nível de decisão explícita.
 - Não introduzir analytics, telemetria ou terceiros — o rodapé promete "Sem analytics".
 - Não fazer nada que contorne DRM.
 

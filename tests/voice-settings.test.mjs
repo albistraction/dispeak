@@ -46,6 +46,20 @@ test("os três modos de supressão têm rótulo e descrição em pt-BR, sem dupl
   assert.deepEqual(labels, ["Desligado", "Padrão", "Forte"]);
 });
 
+// Exceção documentada ao "o backend nunca vê mídia" (ver CLAUDE.md e
+// .claude/docs/arquitetura.md): o perfil "Forte" passa por um round-trip de
+// aprimoramento no servidor. O rótulo continua "Forte" (não é um toggle
+// opt-in separado — decisão de produto já tomada), mas a descrição precisa
+// avisar sobre o servidor, a ausência de gravação/persistência e o fallback
+// automático pro processamento local.
+test("a descrição do perfil Forte avisa sobre o aprimoramento no servidor, sem gravação, e o fallback automático", () => {
+  const description = NOISE_SUPPRESSION_DESCRIPTIONS.strong;
+  assert.match(description, /servidor/i);
+  assert.match(description, /nunca (é |foi )?grava/i);
+  assert.match(description, /processamento local/i);
+  assert.equal(NOISE_SUPPRESSION_LABELS.strong, "Forte");
+});
+
 test("o gate forte fica progressivamente mais seletivo", () => {
   assert.ok(STRONG_GATE_THRESHOLD_DB.gentle < STRONG_GATE_THRESHOLD_DB.medium);
   assert.ok(STRONG_GATE_THRESHOLD_DB.medium < STRONG_GATE_THRESHOLD_DB.aggressive);

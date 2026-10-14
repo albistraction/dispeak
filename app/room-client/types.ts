@@ -1,6 +1,7 @@
 import type { SfuTrackDescriptor } from "../cloudflare-sfu";
 import type { VoiceSettings } from "../voice-settings";
 import type { User, VoiceMember } from "../workspace-client";
+import type { VoiceEnhanceConnection } from "./voice-enhance-connection";
 
 export type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
 export type MessageReaction = { kind: "emoji" | "sticker"; value: string; count: number; reactedByMe: boolean };
@@ -111,6 +112,11 @@ export type VoiceSuppressorHandle = {
   levelerGain?: GainNode;
   levelerAnalyser?: AnalyserNode;
   levelerTimer?: number;
+  /** Perfil "Forte" com aprimoramento no servidor (round-trip DeepFilterNet3/Silero VAD) — ver app/room-client/voice-enhance-connection.ts. Presentes só enquanto o round-trip estiver ativo (nunca no perfil local/degradado). */
+  enhanceConnection?: VoiceEnhanceConnection;
+  enhanceCaptureNode?: AudioWorkletNode;
+  enhancePlaybackNode?: AudioWorkletNode;
+  cloudEnhanceActive?: boolean;
 };
 
 export type ScreenSenders = { video?: RTCRtpSender; audio?: RTCRtpSender };

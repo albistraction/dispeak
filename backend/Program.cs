@@ -20,6 +20,15 @@ if (string.IsNullOrWhiteSpace(redisUrl))
 else
     builder.Services.AddSingleton<IVoiceRealtimeBackplane>(sp => new RedisVoiceRealtimeBackplane(redisUrl, sp.GetRequiredService<ILoggerFactory>().CreateLogger<RedisVoiceRealtimeBackplane>(), redisRequired));
 builder.Services.AddSingleton<VoiceSignalingRegistry>();
+// Aprimoramento de voz no servidor (perfil "Forte" — exceção explícita a "o
+// backend não vê mídia", ver .claude/docs/arquitetura.md#aprimoramento-de-
+// voz-no-backend-perfil-forte): round-trip de supressão de ruído neural
+// (DeepFilterNet3 + Silero VAD). VOICE_ENHANCE_MAX_SESSIONS limita sessões
+// simultâneas (CPU-bound); ausente = padrão conservador de 8.
+var voiceEnhanceMaxSessions = int.TryParse(builder.Configuration["VOICE_ENHANCE_MAX_SESSIONS"], out var parsedMaxSessions) && parsedMaxSessions > 0 ? parsedMaxSessions : 8;
+builder.Services.AddSingleton(new VoiceEnhanceCapacityLimiter(voiceEnhanceMaxSessions));
+builder.Services.AddSingleton<VoiceEnhanceRegistry>();
+builder.Services.AddHostedService<VoiceEnhanceHostedService>();
 builder.Services.AddSingleton<SfuSessionRegistry>();
 builder.Services.AddSingleton<ChatTypingRegistry>();
 // Hub de sessão de usuário (não por sala) — substitui o polling REST de
@@ -91,6 +100,9 @@ builder.Services.AddRateLimiter(options =>
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 240, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     options.AddPolicy("workspace-ticket", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("voice-enhance", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
@@ -388,6 +400,33 @@ app.MapGet("/ws/calls/{roomId:guid}", async (Guid roomId, VoiceSignalingRegistry
 {
     if (!context.WebSockets.IsWebSocketRequest) { context.Response.StatusCode = StatusCodes.Status400BadRequest; return; }
     await signaling.AcceptAsync(roomId, context.Request.Query["ticket"].ToString(), context);
+});
+
+// Aprimoramento de voz no servidor (perfil "Forte"): round-trip de
+// supressão de ruído neural — o cliente manda o áudio do PRÓPRIO microfone,
+// recebe de volta já aprimorado e usa isso como a track real da malha P2P.
+// A malha em si NUNCA passa pelo backend; só este pipe privado 1:1 por
+// conexão processa áudio de verdade (ver .claude/docs/arquitetura.md).
+app.MapPost("/api/calls/{roomId:guid}/voice-enhance/ticket", async (Guid roomId, VoiceEnhanceTicketRequest? body, AppDatabase db, VoiceEnhanceRegistry enhance, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    if (!await db.CanAccessCallAsync(roomId, user.Id, ct)) return Results.NotFound(new { message = "Chamada não encontrada." });
+    if (body is null || body.SessionId == Guid.Empty) return Results.BadRequest(new { message = "Sessão de voz inválida." });
+
+    var result = await enhance.CreateTicketAsync(roomId, body.SessionId, user.Id, ct);
+    return result.Outcome switch
+    {
+        VoiceEnhanceRegistry.TicketOutcome.SessionNaoAtiva => Results.BadRequest(new { message = "Sua sessão de voz não está ativa nesta sala." }),
+        VoiceEnhanceRegistry.TicketOutcome.CapacidadeEsgotada => Results.Json(new { message = "Aprimoramento de voz no servidor está no limite agora." }, statusCode: StatusCodes.Status503ServiceUnavailable),
+        _ => Results.Ok(new VoiceEnhanceTicketResponse(result.Token!, result.ExpiresInMs)),
+    };
+}).RequireRateLimiting("voice-enhance");
+
+app.MapGet("/ws/calls/{roomId:guid}/voice-enhance", async (Guid roomId, VoiceEnhanceRegistry enhance, HttpContext context) =>
+{
+    if (!context.WebSockets.IsWebSocketRequest) { context.Response.StatusCode = StatusCodes.Status400BadRequest; return; }
+    await enhance.AcceptAsync(roomId, context.Request.Query["ticket"].ToString(), context);
 });
 
 // Hub de tempo real da sessão de usuário (não por sala) — mesmo padrão de

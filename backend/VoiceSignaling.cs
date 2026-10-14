@@ -424,6 +424,20 @@ public sealed class VoiceSignalingRegistry
         await RunAsync(channelId, ticket, socket, context.RequestAborted);
     }
 
+    /// Usado pelo aprimoramento de voz no servidor (`VoiceEnhanceRegistry`,
+    /// ver VoiceEnhance.cs) para confirmar que o `sessionId` informado pelo
+    /// cliente é uma sessão de sinalização de voz GENUINAMENTE ativa nesta
+    /// sala e deste usuário antes de emitir um ticket de aprimoramento —
+    /// nunca aceita um sessionId arbitrário, de outra sala ou de outro
+    /// usuário. Consulta o roster global do backplane (a mesma fonte que
+    /// `signal_ready` já usa), sem duplicar estado nem manter um roster
+    /// paralelo no novo registry.
+    public async Task<bool> IsSessionActiveInRoomAsync(Guid roomId, Guid sessionId, Guid userId, CancellationToken cancellationToken)
+    {
+        var record = await _backplane.GetSessionAsync(roomId, sessionId, cancellationToken);
+        return record is not null && record.RoomId == roomId && record.UserId == userId && record.State == "active";
+    }
+
     /// Seam só para teste: dirige um ciclo completo de RunAsync sem precisar
     /// de HttpContext/TestServer. Passa pelo backplane de verdade (registro
     /// de sessão etc.), exatamente como AcceptAsync faria.

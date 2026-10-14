@@ -21,10 +21,15 @@ Três processos, dois deploys hoje (Railway) e três containers em `docker-compo
         └─────────┘
 ```
 
-Princípio central: **o backend nunca vê mídia.** Ele guarda contas, servidores,
-salas e chat, e serve apenas como *signaling server* (troca de SDP/ICE via
-WebSocket, nada persistido). Áudio, vídeo de tela e mensagens de controle
-(votação, playback) trafegam por WebRTC direto entre navegadores.
+Princípio central: **o backend nunca vê mídia de vídeo, tela ou webcam.** Ele
+guarda contas, servidores, salas e chat, e serve apenas como *signaling
+server* (troca de SDP/ICE via WebSocket, nada persistido). Vídeo de tela e
+mensagens de controle (votação, playback) trafegam por WebRTC direto entre
+navegadores. Exceção pontual e documentada: o perfil de supressão de ruído
+"Forte" passa o áudio do próprio microfone do usuário por um round-trip de
+aprimoramento no backend antes dele entrar na malha — ver
+[Aprimoramento de voz no backend (perfil "Forte")](#aprimoramento-de-voz-no-backend-perfil-forte).
+A malha continua 100% P2P para distribuir voz/webcam entre participantes.
 
 ## Camadas e arquivos
 
@@ -423,6 +428,65 @@ do threshold por `STRONG_GATE_HOLD_MS` (70ms) contínuos** — cliques de teclad
 são picos de poucos ms e não sustentam esse tempo, então nunca abrem o gate.
 Fechar continua imediato (sem hold), assim que o nível cai abaixo do threshold.
 
+## Aprimoramento de voz no backend (perfil "Forte")
+
+Exceção explícita e deliberada (2026-10-14) ao princípio "o backend nunca vê
+mídia", registrada também em `CLAUDE.md`. O backend **não** se torna relay/SFU
+da chamada — a malha P2P continua carregando a voz entre participantes
+exatamente como nos outros perfis. O backend entra só como um serviço de
+aprimoramento em loop fechado: o cliente manda o áudio do PRÓPRIO microfone,
+o backend aplica DeepFilterNet3 (supressão de ruído neural) + Silero VAD
+(detecção de atividade de voz), devolve pro MESMO cliente, que usa esse áudio
+já aprimorado como a track real enviada à malha (`backend/VoiceEnhance.cs`,
+`backend/VoiceEnhanceOnnx.cs`, `backend/VoiceEnhanceDsp.cs`;
+`app/room-client/voice-enhance-connection.ts` + os dois worklets de
+captura/playback).
+
+**Fluxo**: `POST /api/calls/{roomId}/voice-enhance/ticket` (autenticado, exige
+`sessionId` de sinalização de voz já ativo naquela sala, reserva uma vaga em
+`VoiceEnhanceCapacityLimiter` — no teto, `503` e o cliente nem tenta) → ticket
+de uso único (TTL curto) → `GET /ws/calls/{roomId}/voice-enhance?ticket=...`
+(WebSocket **binário**, fora do backplane Redis — é um pipe privado 1:1 local
+à instância que aceitou o socket, sem necessidade de estado compartilhado
+entre réplicas). Cada mensagem é um frame de 20ms: cabeçalho de 8 bytes
+(`sequence`+`timestampMs`) + 1920 bytes PCM16LE mono 48kHz; o servidor separa
+em 2 hops de 10ms, roda o VAD (pula a inferência cara do DF3 em silêncio) e o
+DeepFilterNet3, devolve o áudio aprimorado com o mesmo cabeçalho ecoado (o
+cliente mede RTT com isso). `sequence = 0xFFFFFFFF` é o sinal de controle de
+drenagem graciosa do servidor.
+
+**Nunca logado, gravado ou persistido** — nem o payload de áudio, nem em
+`catch`/mensagens de erro, em nenhum ponto do pipeline.
+
+**Fallback automático**: se o ticket/WebSocket falhar ao conectar, o cliente
+cai de imediato pro processamento local (RNNoise + gate, o mesmo do perfil
+forte de antes dessa feature), sem retry. Se a conexão cair ou degradar
+(RTT alto, underruns) DURANTE a chamada, há até 1 tentativa de reconexão; se
+falhar de novo, degrada permanentemente pro resto daquela chamada (nunca
+oscila entre servidor/local) — `shouldDegradeToLocal` em
+`app/room-client/voice-enhance-connection.ts` é a decisão pura por trás disso.
+
+**Modelos**: `deepfilter.onnx` (DeepFilterNet3, checkpoint público
+`Rikorose/DeepFilterNet` v0.5.6) + `deepfilter-auxiliary.bin` (matrizes ERB e
+janela de análise/síntese, carregadas do arquivo, não re-derivadas) +
+`silero_vad.onnx`, todos em `backend/VoiceEnhanceModels/`. O grafo do DF3 só
+contém a rede (máscara ERB + coeficientes de deep filter); o STFT/ISTFT e a
+normalização de features são implementados em `VoiceEnhanceDsp.cs`/
+`VoiceEnhanceOnnx.cs` a partir dos parâmetros públicos do modelo — a
+normalização e o lookahead de 2 frames ainda não foram validados bit-a-bit
+contra o checkpoint PyTorch original (lacuna conhecida, não assumir
+equivalência perceptual perfeita sem medir).
+
+**Limite de capacidade**: `VOICE_ENHANCE_MAX_SESSIONS` (env var, padrão
+conservador) limita sessões simultâneas — Railway hoje é vCPU compartilhada,
+sem GPU, e a inferência é CPU-bound; sob sobrecarga a saída é sempre degradar
+sessões pro processamento local, nunca deixar fila de frames crescer. Rodar
+no mesmo processo que a API (não um serviço separado) é uma decisão revisável
+se a telemetria mostrar o backend sufocando — ver "Limites conhecidos".
+
+**Fora de escopo**: remoção de outra voz ao fundo (o "Background Voice
+Removal"/BVC da Krisp) — não há modelo aberto maduro e leve equivalente hoje.
+
 ## Sessão sincronizada de arquivo local (`playback-sync.ts` + `room-client.tsx`)
 
 Alternativa à transmissão: **nenhum vídeo trafega**. Cada participante abre a
@@ -551,3 +615,11 @@ modelagem de ameaça e riscos conhecidos: [`docs/agent-index/desktop.md`](../../
 - DRM de serviços de streaming pode gerar tela preta ou remover áudio. **O projeto
   não contorna DRM e não deve passar a contornar.**
 - P2P revela IP entre participantes.
+- Aprimoramento de voz no backend (perfil "Forte") roda hoje no mesmo
+  processo da API, limitado por `VOICE_ENHANCE_MAX_SESSIONS` — CPU
+  compartilhada do Railway, sem GPU, então cada sessão simultânea tem custo
+  real. Se a telemetria mostrar o backend sufocando sob carga, separar esse
+  serviço em um segundo deploy Railway é o próximo passo natural (decisão
+  revisável, não definitiva). Normalização de features e lookahead do
+  DeepFilterNet3 não foram validados bit-a-bit contra o checkpoint PyTorch
+  original — qualidade percebida pode divergir da referência.

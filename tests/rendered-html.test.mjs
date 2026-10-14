@@ -1559,11 +1559,16 @@ test("tela de Amigos em largura cheia (abas, busca, ativo agora) e gate com hold
   assert.match(voiceSettings, /export const MIC_CLICK_CUT_HZ = 3000;/);
   assert.match(room, /clickCut\.frequency\.value = MIC_CLICK_CUT_HZ/);
   assert.match(room, /chainEnd\.connect\(proximityCut\)\.connect\(clickCut\)[\s\S]*?\.connect\(presenceBoost\)[\s\S]*?\.connect\(compressor\);/);
-  // a descrição do modo "Forte" na UI não cita mais o número de ms do hold
-  // time (o mecanismo STRONG_GATE_HOLD_MS continua intacto, verificado acima)
-  // — hoje é texto simples em voice-settings.ts, reaproveitado pelo rótulo
-  // da opção na UI em vez de um parágrafo dedicado com o número técnico.
-  assert.match(voiceSettings, /strong: "RNNoise mais agressivo com gate — reduz ventilador, teclado e ruído contínuo sem cortar sílabas\."/);
+  // a descrição do modo "Forte" na UI não cita o número de ms do hold time
+  // (o mecanismo STRONG_GATE_HOLD_MS continua intacto, verificado acima) —
+  // hoje é texto simples em voice-settings.ts, reaproveitado pelo rótulo da
+  // opção na UI em vez de um parágrafo dedicado com o número técnico. Desde
+  // a exceção documentada ao "backend nunca vê mídia" (round-trip de
+  // aprimoramento no servidor pro perfil Forte, ver
+  // .claude/docs/arquitetura.md), a descrição avisa sobre o servidor e o
+  // fallback automático — ver tests/voice-settings.test.mjs para a asserção
+  // completa.
+  assert.match(voiceSettings, /strong: "Sua voz passa por um aprimoramento neural no servidor/);
 });
 
 test("mobile ≤760px: hambúrguer vira drawer a sidebar de canais e uma barra compacta de voz gruda acima do composer", async () => {

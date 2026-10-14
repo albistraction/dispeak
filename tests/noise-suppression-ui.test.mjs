@@ -98,6 +98,44 @@ test("libera todos os nós de áudio, tracks, workletnode e o AudioContext ao tr
   assert.match(disposeSource, /void handle\.context\.close\(\)/);
 });
 
+test("o aprimoramento de voz no servidor só é tentado no perfil Forte, nunca em Padrão/Desligado", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const suppressorSource = room.slice(room.indexOf("async function createVoiceSuppressor"), room.indexOf("function workletUrl"));
+  // A tentativa de round-trip fica dentro do mesmo bloco condicionado a
+  // usesRnnoise(settings.noiseSuppression), mas com uma guarda adicional e
+  // explícita por settings.noiseSuppression === "strong" — nunca em
+  // "balanced"/"light".
+  const cloudAttempt = suppressorSource.slice(suppressorSource.indexOf('if (settings.noiseSuppression === "strong" && !voiceEnhanceDegradedRef.current'), suppressorSource.indexOf("if (!cloudEnhanceActive)"));
+  assert.match(cloudAttempt, /new VoiceEnhanceConnection\(/);
+  assert.match(cloudAttempt, /new AudioWorkletNode\(context, VOICE_ENHANCE_CAPTURE_WORKLET_NAME/);
+  assert.match(cloudAttempt, /new AudioWorkletNode\(context, VOICE_ENHANCE_PLAYBACK_WORKLET_NAME/);
+  // Falha na montagem do round-trip cai pro RNNoise local de sempre, sem
+  // deixar nenhum dos três objetos pendurado.
+  assert.match(cloudAttempt, /} catch \{\s*enhanceConnection\?\.close\(\);\s*enhanceCaptureNode\?\.disconnect\(\);\s*enhancePlaybackNode\?\.disconnect\(\);/);
+});
+
+test("degradar o round-trip de aprimoramento reconstrói a cadeia pelo caminho local, de forma permanente nesta chamada", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const suppressorSource = room.slice(room.indexOf("async function createVoiceSuppressor"), room.indexOf("function workletUrl"));
+  assert.match(suppressorSource, /connection\.onDegraded\(\(\) => \{/);
+  assert.match(suppressorSource, /voiceEnhanceDegradedRef\.current = true;/);
+  assert.match(suppressorSource, /void enableMic\(undefined, voiceSettingsRef\.current, true\);/);
+});
+
+test("fechar/trocar o supressor encerra o WebSocket de aprimoramento e os dois worklet nodes simetricamente ao RNNoise", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const disposeSource = room.slice(room.indexOf("function disposeVoiceSuppressor"), room.indexOf("function startMicrophoneMeter"));
+  assert.match(disposeSource, /handle\.enhanceConnection\?\.close\(\);/);
+  assert.match(disposeSource, /handle\.enhanceCaptureNode\?\.disconnect\(\);/);
+  assert.match(disposeSource, /handle\.enhancePlaybackNode\?\.disconnect\(\);/);
+});
+
+test("a saída da sala/troca de canal reseta a degradação permanente — a próxima chamada tem uma chance nova de usar o servidor", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  assert.match(room, /function leaveVoice\(\) \{\s*voiceEnhanceDegradedRef\.current = false;/);
+  assert.match(room, /localSessionIdRef\.current = "";\s*voiceEnhanceDegradedRef\.current = false;/);
+});
+
 test("o teste de microfone deixa ouvir a própria voz processada com aviso de fone e libera o áudio ao fechar", async () => {
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
   const roomTypes = await readFile(new URL("app/room-client/types.ts", root), "utf8");

@@ -5,9 +5,13 @@
 ## Responsabilidade
 
 Tudo relacionado a captura, processamento e transporte de mídia em tempo
-real. **Regra central do projeto**: o backend nunca vê bytes de áudio/vídeo
-de chamada — só sinaliza (ver [realtime.md](realtime.md)), emite
-credenciais TURN efêmeras e autentica a negociação do SFU. Concentrado quase inteiro em
+real. **Regra central do projeto**: o backend nunca vê bytes de vídeo/tela de
+chamada — só sinaliza (ver [realtime.md](realtime.md)), emite credenciais
+TURN efêmeras e autentica a negociação do SFU. **Exceção pontual e
+documentada** (ver "Aprimoramento de voz no backend" abaixo): no perfil de
+supressão "Forte", o áudio do próprio microfone passa em round-trip pelo
+backend para aprimoramento neural, nunca logado/gravado, nunca relayed a
+terceiros. Concentrado quase inteiro em
 [`app/room-client.tsx`](../../app/room-client.tsx), com apoio de
 `voice-settings.ts`, `screen-capture.ts`, `screen-quality.ts` e
 `playback-sync.ts`.
@@ -30,11 +34,21 @@ Pipeline em `enableMic`/`microphoneConstraints`/`createVoiceSuppressor`
    `autoGainControl` configuráveis por `[SYMBOL:VoiceSettings]`
    (`app/voice-settings.ts`), `channelCount:1`, `sampleRate:{ideal:48000}`.
 2. Cadeia Web Audio, roda para **todos** os perfis de supressão:
-   `source → highPass (MIC_HIGHPASS_HZ/Q) → [RNNoise worklet, só se
-   usesRnnoise(profile)] → proximityCut → presenceBoost → compressor →
-   destination`. No perfil `"strong"` insere um gate (analyser + GainNode)
-   entre `compressor` e `destination`.
-3. `[SYMBOL:preferOpusAudioCodec]` coloca `audio/opus` no início das
+   `source → highPass (MIC_HIGHPASS_HZ/Q) → [RNNoise worklet OU round-trip de
+   aprimoramento no backend, só se usesRnnoise(profile)] → proximityCut →
+   presenceBoost → compressor → destination`. No perfil `"strong"` insere um
+   gate (analyser + GainNode) entre `compressor` e `destination` — usado
+   sempre que o round-trip de aprimoramento não está ativo (local puro ou
+   degradado).
+3. **Perfil `"strong"` tenta primeiro o aprimoramento no backend** (ver seção
+   dedicada abaixo) em vez da RNNoise local: abre `VoiceEnhanceConnection`
+   (`app/room-client/voice-enhance-connection.ts`) + os worklets de
+   captura/playback (`voice-enhance-capture-worklet.ts`/
+   `voice-enhance-playback-worklet.ts`). Se a conexão falhar ao abrir, ou cair/
+   degradar durante a chamada (RTT alto, underruns), cai automaticamente para
+   o caminho local de sempre (RNNoise + gate) — `shouldDegradeToLocal` é a
+   decisão pura por trás disso.
+4. `[SYMBOL:preferOpusAudioCodec]` coloca `audio/opus` no início das
    preferências do transceiver antes da primeira oferta (com fallback para a
    ordem nativa em navegadores antigos). `[SYMBOL:tuneMicEncoding]` fixa
    `maxBitrate = MIC_MAX_BITRATE_BPS` (96000) no `RTCRtpSender` via
@@ -45,14 +59,48 @@ Pipeline em `enableMic`/`microphoneConstraints`/`createVoiceSuppressor`
    `useinbandfec=1;usedtx=1` — não existe API JS própria para FEC/DTX do
    Opus, só ajuste de SDP; a função nunca lança e devolve o SDP intacto se
    não encontrar Opus, então uma negociação nunca quebra por causa disso.
-4. Fallback: se a cadeia Web Audio falhar (ex.: `AudioWorklet`
+5. Fallback: se a cadeia Web Audio falhar (ex.: `AudioWorklet`
    indisponível), volta para o stream nativo puro do navegador
    (`voiceSuppressionMode="browser"`).
 
 Estados de `[SYMBOL:voiceSuppressionMode]`: `off | loading | rnnoise |
-strong | shaped | browser`. Todas as constantes de tuning (frequências, dB,
-bitrate) vivem em [`app/voice-settings.ts`](../../app/voice-settings.ts),
-testadas em `tests/voice-settings.test.mjs`.
+strong | cloud-enhanced | shaped | browser` (`"cloud-enhanced"` = perfil
+"Forte" com o round-trip de aprimoramento no backend ativo; `"strong"` agora
+também cobre o caso desse mesmo perfil rodando localmente, degradado). Todas
+as constantes de tuning (frequências, dB, bitrate) vivem em
+[`app/voice-settings.ts`](../../app/voice-settings.ts), testadas em
+`tests/voice-settings.test.mjs`.
+
+### Aprimoramento de voz no backend (perfil "Forte")
+
+Exceção pontual à regra central, documentada em `CLAUDE.md` e
+`.claude/docs/arquitetura.md#aprimoramento-de-voz-no-backend-perfil-forte`.
+O backend NUNCA se torna relay/SFU da chamada — só aplica DeepFilterNet3 +
+Silero VAD (`backend/VoiceEnhance*.cs`, ONNX Runtime) ao áudio do PRÓPRIO
+microfone do usuário, num round-trip fechado, e devolve pro mesmo cliente.
+
+- `[ENDPOINT:POST:/api/calls/{roomId}/voice-enhance/ticket]` — autenticado,
+  exige `sessionId` de sinalização já ativo na sala, reserva capacidade
+  (`VOICE_ENHANCE_MAX_SESSIONS`), devolve ticket de uso único.
+- `[ENDPOINT:GET:/ws/calls/{roomId}/voice-enhance]` — WebSocket **binário**
+  (não JSON), fora do backplane Redis (pipe 1:1 local à instância). Frame:
+  cabeçalho de 8 bytes (`sequence`+`timestampMs`) + 1920 bytes PCM16LE mono
+  48kHz (20ms); o servidor separa em 2 hops de 10ms, roda VAD+DeepFilterNet3
+  e devolve com o cabeçalho ecoado. `sequence=0xFFFFFFFF` é o sinal de
+  drenagem graciosa.
+- Cliente: `app/room-client/voice-enhance-connection.ts`
+  (`VoiceEnhanceConnection` + `shouldDegradeToLocal`, função pura) e os dois
+  worklets de código-fonte próprio `voice-enhance-capture-worklet.ts`/
+  `voice-enhance-playback-worklet.ts` (carregados via `Blob`+
+  `URL.createObjectURL`, mesmo padrão de `app/desktop-capture-audio.ts` —
+  `?url` do Vite não serve porque não transpila TS antes de expor a URL).
+- Fallback: falha ao conectar → local imediato, sem retry. Queda/degradação
+  durante a chamada → até 1 reconexão; se falhar de novo, degrada
+  permanentemente pro resto da chamada.
+- Nunca logado/gravado/persistido em nenhum ponto do pipeline, inclusive em
+  caminhos de erro.
+- Fora de escopo: remoção de outra voz ao fundo (BVC/"Background Voice
+  Removal" da Krisp) — sem modelo aberto equivalente maduro hoje.
 
 Na UI (`app/workspace-client.tsx`), os três perfis de `NoiseSuppressionProfile`
 (`light|balanced|strong`) aparecem como um seletor de 3 modos — **Desligado /
@@ -377,15 +425,21 @@ entra em chamada, não assina mídia nova e não altera a fonte selecionada.
 
 ## Dependências externas
 
-`@sapphi-red/web-noise-suppressor` (RNNoise WASM, import dinâmico). Nenhuma
-outra lib de mídia de terceiro.
+Frontend: `@sapphi-red/web-noise-suppressor` (RNNoise WASM, import dinâmico).
+Nenhuma outra lib de mídia de terceiro no cliente. Backend:
+`Microsoft.ML.OnnxRuntime` + `MathNet.Numerics` (STFT/FFT pura managed, sem
+binário nativo extra) para o aprimoramento de voz do perfil "Forte" — modelos
+`DeepFilterNet3`/`Silero VAD` em `backend/VoiceEnhanceModels/` (`.onnx`/`.bin`,
+não segredo, versionado no repo).
 
 ## Variáveis de ambiente
 
 `[ENV:CLOUDFLARE_TURN_KEY_ID]`, `[ENV:CLOUDFLARE_TURN_API_TOKEN]`,
 `[ENV:CLOUDFLARE_TURN_TTL_SECONDS]` (backend, TURN) e
 `[ENV:CLOUDFLARE_SFU_APP_ID]`, `[ENV:CLOUDFLARE_SFU_APP_SECRET]` (backend,
-SFU). Nenhuma env var ou segredo do lado do cliente controla mídia.
+SFU), `[ENV:VOICE_ENHANCE_MAX_SESSIONS]` (backend, teto de sessões
+simultâneas de aprimoramento de voz, padrão conservador). Nenhuma env var ou
+segredo do lado do cliente controla mídia.
 
 ## Catálogo privado FilmesJr
 
@@ -454,6 +508,11 @@ sinalização por época em si (single-flight, descarte de tentativa obsoleta,
 `onopen` nunca marca pronto, timeout de `signal_ready`) — ver
 [realtime.md](realtime.md#reconexão) para o desenho completo — todos com
 fakes simples, sem depender de `RTCPeerConnection` ou DOM reais.
+`tests/voice-enhance-connection.test.mjs` cobre `shouldDegradeToLocal` e a
+máquina de estados de `VoiceEnhanceConnection` (conexão/degradação/retomada)
+com WebSocket fake, e `tests/backend/VoiceEnhanceTests.cs` cobre ticket,
+`VoiceEnhanceCapacityLimiter` e o DSP puro (`VoiceEnhanceDsp.cs`) sem carregar
+nenhum `.onnx` real (deliberado, mantém a suíte rápida).
 `tests/cloudflare-sfu.test.mjs` mistura
 os dois estilos: regex de
 invariante para a classe `CloudflareSfuSession` em si (não é possível
@@ -478,3 +537,9 @@ nunca vazando segredo). Ver [testing.md](testing.md).
 - Mudar nomes de mensagem (`SignalMessage`/`WireMessage`) exige espelhar o
   backend (`VoiceSignaling.cs`) e o cliente ao mesmo tempo — mensagem
   desconhecida é descartada silenciosamente dos dois lados.
+- Aprimoramento de voz no backend: CPU compartilhada no Railway, sem GPU —
+  `VOICE_ENHANCE_MAX_SESSIONS` precisa de calibração real sob carga, não só
+  teórica. Normalização de features e lookahead do DeepFilterNet3 ainda não
+  foram validados bit-a-bit contra o checkpoint PyTorch original (lacuna
+  conhecida). Round-trip soma latência (lookahead do modelo + rede + jitter
+  buffer) ao caminho de voz quando ativo.
