@@ -2821,7 +2821,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       else previousStream?.getTracks().forEach((track) => track.stop());
       voiceSuppressorRef.current = nextSuppressor;
       micStreamRef.current = outgoingStream;
-      newTrack.enabled = !micMutedRef.current;
+      // Com grafo Web Audio, a track fica sempre "enabled": o mute já foi
+      // aplicado via micMuteGain na criação do suppressor (ver
+      // createVoiceSuppressor) — deixar a track desabilitada aqui bloquearia
+      // também o soundboard, que precisa da track ligada pra sair pros outros
+      // mesmo com o mic mutado. Sem suppressor (fallback nativo), não existe
+      // gain pra mutar — track.enabled é a única forma, como antes.
+      newTrack.enabled = nextSuppressor ? true : !micMutedRef.current;
       // A presença visual mede o microfone antes do gate/RNNoise. Assim uma voz
       // baixa não desaparece da sidebar só porque a supressão fechou o gate.
       startMicrophoneMeter(capturedStream, nextSuppressor?.context);
@@ -2884,6 +2890,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     let suppressor: (AudioWorkletNode & { destroy(): void }) | null = null;
     let compressor: DynamicsCompressorNode | null = null;
     let destination: MediaStreamAudioDestinationNode | null = null;
+    let micMuteGain: GainNode | null = null;
     let gate: GainNode | null = null;
     let gateAnalyser: AnalyserNode | null = null;
     let gateTimer: number | undefined;
@@ -2978,6 +2985,17 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
       destination = context.createMediaStreamDestination();
       destination.channelCount = 1;
+
+      // Mutar o microfone é um GainNode (não mais track.enabled no destino
+      // final) especificamente pra silenciar SÓ a contribuição do mic nesse
+      // nó — o soundboard (app/room-client/soundboard.ts) conecta direto no
+      // `destination`, por fora deste gain, então continua audível pros
+      // outros participantes mesmo com o mic mutado (igual ao soundboard do
+      // Discord). A track em si nunca é desabilitada enquanto este grafo
+      // existir; ver setMicrophoneMuted.
+      micMuteGain = context.createGain();
+      micMuteGain.channelCount = 1;
+      micMuteGain.gain.value = micMutedRef.current ? 0 : 1;
 
       // Soft-clip (tanh) em vez de limitador "duro": o realce de presença e o
       // compressor às vezes empurram um pico acima de 0dBFS, e um clipping
@@ -3086,7 +3104,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         gate.gain.value = 1;
         gateAnalyser = context.createAnalyser();
         gateAnalyser.fftSize = 256;
-        compressor.connect(gate).connect(limiter).connect(destination);
+        compressor.connect(gate).connect(limiter).connect(micMuteGain).connect(destination);
         compressor.connect(gateAnalyser);
         const samples = new Float32Array(gateAnalyser.fftSize);
         const threshold = STRONG_GATE_THRESHOLD_DB[settings.noiseGate];
@@ -3114,7 +3132,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           // abrupto no começo de cada frase.
           gate.gain.setTargetAtTime(gateOpen ? 1 : STRONG_GATE_FLOOR[settings.noiseGate], now, gateOpen ? 0.015 : 0.12);
         }, 40);
-      } else compressor.connect(limiter).connect(destination);
+      } else compressor.connect(limiter).connect(micMuteGain).connect(destination);
 
       if (levelerGain) {
         levelerAnalyser = context.createAnalyser();
@@ -3141,7 +3159,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
       if (!destination.stream.getAudioTracks()[0]) throw new Error("O processamento de voz não criou saída de áudio.");
       return {
-        rawStream, outputStream: destination.stream, context, source, inputGain, highPass, proximityCut, clickCut, clickCut2, presenceBoost, deEss, limiter, compressor, destination,
+        rawStream, outputStream: destination.stream, context, source, inputGain, highPass, proximityCut, clickCut, clickCut2, presenceBoost, deEss, limiter, compressor, destination, micMuteGain,
         ...(suppressor ? { suppressor } : {}),
         ...(gate ? { gate } : {}),
         ...(gateAnalyser ? { gateAnalyser } : {}),
@@ -3176,6 +3194,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       gateAnalyser?.disconnect();
       levelerGain?.disconnect();
       levelerAnalyser?.disconnect();
+      micMuteGain?.disconnect();
       destination?.disconnect();
       void context.close();
       throw error;
@@ -3213,6 +3232,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     handle.gateAnalyser?.disconnect();
     handle.levelerGain?.disconnect();
     handle.levelerAnalyser?.disconnect();
+    handle.micMuteGain.disconnect();
     handle.destination.disconnect();
     handle.outputStream.getTracks().forEach((track) => track.stop());
     handle.rawStream.getTracks().forEach((track) => track.stop());
@@ -3267,7 +3287,20 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   function setMicrophoneMuted(muted: boolean) {
     micMutedRef.current = muted;
-    micStreamRef.current?.getAudioTracks().forEach((track) => { track.enabled = !muted; });
+    const suppressor = voiceSuppressorRef.current;
+    if (suppressor) {
+      // Gain, não track.enabled: silencia só a contribuição do MIC no
+      // destino final — a track continua "enabled" de verdade, então o
+      // soundboard (que conecta direto em suppressor.destination, por fora
+      // deste gain) continua audível pros outros mesmo mutado. Ramp curto
+      // (10ms) só pra não estalar na troca, não é um fade perceptível.
+      suppressor.micMuteGain.gain.setTargetAtTime(muted ? 0 : 1, suppressor.context.currentTime, 0.01);
+    } else {
+      // Sem grafo Web Audio (fallback nativo do navegador) não há onde
+      // aplicar um gain — track.enabled é a única forma de mutar aqui, e
+      // nesse caminho o soundboard já não funciona mesmo (sem destination).
+      micStreamRef.current?.getAudioTracks().forEach((track) => { track.enabled = !muted; });
+    }
     setMicMuted(muted);
     onLocalVoiceActivity(muted ? 0 : micLevel, muted);
     broadcastVoiceActivity(muted ? 0 : micLevel, muted, outputMutedRef.current);
