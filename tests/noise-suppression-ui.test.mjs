@@ -105,7 +105,11 @@ test("o aprimoramento de voz no servidor só é tentado no perfil Forte, nunca e
   // usesRnnoise(settings.noiseSuppression), mas com uma guarda adicional e
   // explícita por settings.noiseSuppression === "strong" — nunca em
   // "balanced"/"light".
-  const cloudAttempt = suppressorSource.slice(suppressorSource.indexOf('if (settings.noiseSuppression === "strong" && !voiceEnhanceDegradedRef.current'), suppressorSource.indexOf("if (!cloudEnhanceActive)"));
+  // CLOUD_VOICE_ENHANCE_ENABLED (room-client.tsx) é o kill switch temporário
+  // do round-trip (2026-10-14, backend mais lento que tempo real durante
+  // fala cortava a voz) — a guarda abaixo continua existindo no código,
+  // só precedida por esse flag.
+  const cloudAttempt = suppressorSource.slice(suppressorSource.indexOf('&& settings.noiseSuppression === "strong" && !voiceEnhanceDegradedRef.current'), suppressorSource.indexOf("if (!cloudEnhanceActive)"));
   assert.match(cloudAttempt, /new VoiceEnhanceConnection\(/);
   assert.match(cloudAttempt, /new AudioWorkletNode\(context, VOICE_ENHANCE_CAPTURE_WORKLET_NAME/);
   assert.match(cloudAttempt, /new AudioWorkletNode\(context, VOICE_ENHANCE_PLAYBACK_WORKLET_NAME/);

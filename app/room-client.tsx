@@ -112,6 +112,18 @@ const ICE_RESTART_CONNECTIVITY_WATCHDOG_MS = 10_000;
 // recria o peer repetidamente sem jamais poder ter sucesso, só gerando churn.
 // Ver armConnectivityWatchdog: usa o mesmo iceRouteIsStable de ICE_STABILITY_WINDOW_MS.
 const SIGNAL_STABILITY_WINDOW_MS = 5_000;
+// Kill switch temporário (2026-10-14): o backend do aprimoramento de voz
+// (DeepFilterNet3, VoiceEnhance.cs) processa cada frame de 20ms de forma
+// síncrona e serial — com fala real (VAD acima do limiar) isso mede ~64ms
+// pra um frame de 20ms, ou seja, roda a ~1/3 da velocidade real quando
+// alguém está falando, que é exatamente quando a qualidade importa.
+// Resultado em produção: a conexão acumula atraso, o jitter buffer de
+// playback (2-4 frames) estoura e a voz corta. Desligado até o backend ter
+// uma correção real (otimizar o DSP/ONNX ou descartar DF3 por frame sob
+// atraso, sem deixar fila crescer) validada sob carga — ver
+// .claude/docs/arquitetura.md#aprimoramento-de-voz-no-backend-perfil-forte.
+// Religar só depois de medir de verdade, não de cabeça.
+const CLOUD_VOICE_ENHANCE_ENABLED = false;
 // `RTCPeerConnection.connectionState` passa por "disconnected" com frequência
 // só por uma oscilação momentânea de rede que se autorresolve sozinha (o
 // próprio handleIceConnectionState só decide de fato reiniciar o ICE depois de
@@ -2987,7 +2999,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         // sinalização ainda não confirmou sessionId (corrida rara: entrando
         // na voz agora, signal_ready ainda não chegou) ou se já degradou
         // permanentemente nesta chamada.
-        if (settings.noiseSuppression === "strong" && !voiceEnhanceDegradedRef.current && localSessionIdRef.current) {
+        if (CLOUD_VOICE_ENHANCE_ENABLED && settings.noiseSuppression === "strong" && !voiceEnhanceDegradedRef.current && localSessionIdRef.current) {
           try {
             await Promise.all([loadVoiceEnhanceCaptureWorkletModule(context), loadVoiceEnhancePlaybackWorkletModule(context)]);
             enhanceCaptureNode = new AudioWorkletNode(context, VOICE_ENHANCE_CAPTURE_WORKLET_NAME, { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
