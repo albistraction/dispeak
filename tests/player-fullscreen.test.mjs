@@ -29,3 +29,28 @@ test("acompanha entrada e saída de fullscreen padrão e Safari", async () => {
   assert.match(room, /addEventListener\("webkitbeginfullscreen", enterVideoFullscreen\)/);
   assert.match(room, /addEventListener\("webkitendfullscreen", leaveVideoFullscreen\)/);
 });
+
+test("mostra mic/fone em tela cheia reaproveitando o mute já existente, sem canal de estado novo", async () => {
+  const [room, types, workspace] = await Promise.all([
+    readFile(new URL("app/room-client.tsx", root), "utf8"),
+    readFile(new URL("app/room-client/types.ts", root), "utf8"),
+    readFile(new URL("app/workspace-client.tsx", root), "utf8"),
+  ]);
+
+  // O overlay só existe dentro do .player-shell e só quando o navegador
+  // realmente fullscreenou esse container E a chamada está conectada —
+  // nunca aparece flutuando fora dele (fullscreen não "vaza" DOM irmão).
+  assert.match(room, /\{playerFullscreen && isConnectedToVoice && <div className=\{`absolute right-3\.5 top-3\.5/);
+  assert.match(room, /onClick=\{\(\) => onToggleMic\?\.\(\)\}/);
+  assert.match(room, /onClick=\{\(\) => onToggleOutput\?\.\(\)\}/);
+  // O mute exibido/alternado é o mesmo estado local já usado pelo dock de
+  // voz (micMuted/outputMuted, espelhados via setMuted/setOutputMuted no
+  // ref) — não duplica em nova prop de estado.
+  assert.match(room, /active=\{micMuted\} disabled=\{outputMuted\}/);
+  assert.match(room, /active=\{outputMuted\}.*aria-pressed=\{outputMuted\}/);
+  assert.match(types, /onToggleMic\?\(\): void;/);
+  assert.match(types, /onToggleOutput\?\(\): void;/);
+  // workspace-client.tsx passa os mesmos toggles já usados pelo dock da
+  // sidebar (toggleVoiceMute/toggleOutputMute) — mesma via, sem atalho novo.
+  assert.match(workspace, /onToggleMic=\{toggleVoiceMute\} onToggleOutput=\{toggleOutputMute\}/);
+});

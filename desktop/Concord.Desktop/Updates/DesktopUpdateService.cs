@@ -28,15 +28,24 @@ public sealed class UpdateHttpClient : IUpdateHttpClient
 }
 
 /// <summary>
-/// Só detecta e anuncia. Quem decide QUANDO é seguro agir é quem tem o
-/// contexto certo: o frontend (React) sabe se o usuário está em chamada e
-/// decide sozinho a hora de recarregar (`update.available` chega, ele guarda
-/// a flag e só chama <c>location.reload()</c> quando a chamada/transmissão
-/// termina); para o app nativo, este serviço nunca fecha/reinicia o processo
-/// por conta própria — só baixa, valida e fica pronto (`update.ready`), e a
-/// troca real acontece ou no próximo fechamento orgânico do app, ou quando o
-/// usuário clica em "reiniciar" na notificação. Ver <see cref="NativeCaptureCoordinator"/>
-/// para o único sinal nativo de "ocupado" (captura de jogo em andamento).
+/// Detecta, baixa e valida uma atualização nativa; a troca de arquivos em si
+/// (<see cref="VelopackNativeUpdater"/>) só acontece de fato quando o processo
+/// atual sair (fechamento orgânico pela bandeja, ou pelo próximo reinício do
+/// Windows) — este serviço nunca mata o processo em pé. Até 2026-10-14, só uma
+/// atualização marcada <see cref="UpdateManifest.Mandatory"/> armava o
+/// relançamento automático depois dessa saída (<c>restart: true</c>); as
+/// demais só ficavam prontas sem relançar (eram pegas por
+/// <see cref="INativeUpdater.ApplyOnExitIfReady"/> no <c>OnClosed</c>, sem
+/// reabrir o app). Mudança: "abra o app e ele se atualiza sozinho" vale para
+/// QUALQUER atualização baixada e verificada com sucesso — a única condição
+/// que resta é não interromper uma captura de jogo em andamento (o
+/// <c>isNativeCaptureBusy</c> recebido no construtor). <c>Mandatory</c>
+/// continua chegando ao frontend pela bridge do WebView2 para uso futuro, mas
+/// não influencia mais esta decisão. Quem sabe se é seguro agir imediatamente
+/// é o frontend — por isso o app nativo nunca fecha o processo por conta
+/// própria, só arma a troca para o próximo fechamento orgânico. Ver
+/// <see cref="NativeCaptureCoordinator"/> para o único sinal nativo de
+/// "ocupado".
 /// </summary>
 public sealed class DesktopUpdateService : IAsyncDisposable
 {
@@ -102,7 +111,11 @@ public sealed class DesktopUpdateService : IAsyncDisposable
         if (!downloaded) return;
         NativeUpdateReady?.Invoke(this, manifest);
 
-        if (manifest.Mandatory && !_isNativeCaptureBusy())
+        // Antes exigia manifest.Mandatory também — agora qualquer atualização
+        // já baixada/validada arma o relançamento automático no próximo
+        // fechamento, bastando não haver captura de jogo em andamento (nunca
+        // interrompe uma gravação). Ver o comentário da classe.
+        if (!_isNativeCaptureBusy())
             await _nativeUpdater.ApplyOnNextRestartAsync(manifest, ct).ConfigureAwait(false);
     }
 

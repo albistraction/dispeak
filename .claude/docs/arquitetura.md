@@ -277,6 +277,38 @@ publicar/assinar pelo mesmo Redis do backplane de voz é o próximo passo
 natural caso vire necessário. Detalhe completo, incluindo o protocolo de
 eventos e os testes, em [`docs/agent-index/realtime.md`](../../docs/agent-index/realtime.md#hub-de-workspace-sessão-de-usuário).
 
+## Exclusividade de chamada entre plataformas (web ↔ desktop)
+
+Uma conta só deveria estar numa chamada de voz por vez — igual ao "você está
+em uma chamada em outro lugar" do Discord. `/api/calls/{roomId}/signal-ticket`
+recebe `platform` (`"web"`/`"desktop"`, de `isConcordDesktop()`) no corpo do
+pedido; `VoiceSignalingRegistry.Client` guarda esse valor (default `"web"`
+para compatibilidade com clientes que não mandam corpo). Ao registrar uma
+sessão genuinamente NOVA (nunca numa retomada — é a mesma sessão/plataforma
+continuando), `EvictOtherPlatformSessionsAsync` procura outra sessão ATIVA do
+MESMO usuário com plataforma DIFERENTE, em qualquer sala, e a expulsa: envia
+`{"type":"evicted_by_other_platform"}`, fecha o socket com o código 4011 e
+remove a sessão do roster pelo mesmo caminho de uma saída definitiva (`peer_left`
+incluído). O cliente, ao ver o código 4011, não tenta reconectar (seria um
+cabo de guerra com a sessão que acabou de assumir) — mostra um aviso e sai da
+chamada como num hangup normal (`onVoiceChannelUnavailable`). **Só entre
+plataformas diferentes**: múltiplas abas/dispositivos da MESMA plataforma
+continuam coexistindo (decisão deliberada, ver "Hub de tempo real de
+workspace" acima e `app/workspace-client/voice-roster.ts`).
+
+**Limitação conhecida (aceita deliberadamente):** a expulsão só alcança
+sessões conectadas à MESMA instância do processo (`VoiceSignalingRegistry._rooms`,
+por-processo). `IVoiceRealtimeBackplane` hoje só sabe listar sessões por SALA
+(`GetRoomSessionsAsync`); não existe um índice "todas as sessões de um
+usuário, em qualquer sala, em qualquer instância" para alcançar uma sessão
+antiga hospedada numa réplica DIFERENTE (só possível com `REDIS_URL`
+configurada). Resolver isso de verdade exigiria um novo índice reverso por
+usuário mantido atomicamente ao lado de registro/remoção/transferência de
+sessão em `VoiceRealtimeBackplane.cs` (scripts Lua do Redis inclusos) — não
+foi feito para não arriscar o fluxo de retomada/roster multi-instância já
+testado. Em produção de instância única (sem `REDIS_URL`, o padrão hoje) isso
+não é uma lacuna real.
+
 ## Protocolo de aplicação (RTCDataChannel)
 
 Definido em `room-client.tsx` como `WireMessage`:

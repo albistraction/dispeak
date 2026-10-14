@@ -64,11 +64,11 @@
 
     <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="36" />
+            <RowDefinition x:Name="TitleBarRow" Height="36" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Grid Grid.Row="0" Background="#171815">
+        <Grid x:Name="TitleBarGrid" Grid.Row="0" Background="#171815">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
@@ -109,7 +109,7 @@
                 Background="#20211e"
                 BorderBrush="#42443d"
                 BorderThickness="1">
-                <TextBlock Text="Atualização pronta — reiniciar" Foreground="#e5e1d8" />
+                <TextBlock Text="Atualização pronta — será aplicada ao fechar o Concord" Foreground="#e5e1d8" />
             </Border>
         </Grid>
     </Grid>

@@ -199,6 +199,11 @@ export type RoomClientProps = {
   mobileVoiceLabel?: string;
   mobileVoiceHangupTitle?: string;
   onMobileVoiceHangup?(): void;
+  /** Alterna mic/áudio ligados pelo workspace (`toggleVoiceMute`/`toggleOutputMute`) —
+   * o overlay de tela cheia do player chama por aqui em vez de duplicar estado:
+   * o mute em si continua só em `micMuted`/`outputMuted`, internos a este componente. */
+  onToggleMic?(): void;
+  onToggleOutput?(): void;
 };
 
 export type TurnConfiguration = {

@@ -327,6 +327,66 @@ public class VoiceSignalingConcurrencyTests
         await Task.WhenAny(run, Task.Delay(1000));
     }
 
+    // Item 3 — exclusividade cross-plataforma: a conta só deveria estar numa
+    // chamada de voz por vez. Uma sessão NOVA em plataforma DIFERENTE (web↔
+    // desktop) expulsa a antiga (qualquer sala); a MESMA plataforma nunca se
+    // expulsa (duas abas coexistem de propósito, ver voice-roster.ts).
+    [Fact]
+    public async Task Sessao_nova_em_plataforma_diferente_expulsa_a_antiga_com_codigo_distinto()
+    {
+        var registry = new VoiceSignalingRegistry(NullLogger<VoiceSignalingRegistry>.Instance);
+        var roomId = Guid.NewGuid();
+        var user = Usuario();
+        using var ctsWeb = new CancellationTokenSource();
+        var webSocket = new ControllableWebSocket();
+        var webRun = registry.Test_RunSessionAsync(roomId, user.Id, user.DisplayName, webSocket, ctsWeb.Token, "web");
+        await WaitUntilAsync(() => registry.ListPresence().Any(member => member.UserId == user.Id));
+
+        using var ctsDesktop = new CancellationTokenSource();
+        var desktopSocket = new ControllableWebSocket();
+        var desktopRun = registry.Test_RunSessionAsync(roomId, user.Id, user.DisplayName, desktopSocket, ctsDesktop.Token, "desktop");
+
+        await WaitUntilAsync(() => webSocket.State != WebSocketState.Open);
+        lock (webSocket.SentMessages) Assert.Contains(webSocket.SentMessages, message => message.Contains("evicted_by_other_platform", StringComparison.Ordinal));
+        // A sessão desktop (mais nova) continua viva e é a única restante —
+        // a antiga (web) saiu de verdade do roster, não só do socket.
+        await WaitUntilAsync(() => { lock (desktopSocket.SentMessages) return desktopSocket.SentMessages.Any(message => message.Contains("\"type\":\"signal_ready\"", StringComparison.Ordinal)); });
+        await WaitUntilAsync(() => registry.ListPresence().Count(member => member.UserId == user.Id) == 1);
+
+        ctsWeb.Cancel();
+        ctsDesktop.Cancel();
+        await Task.WhenAny(Task.WhenAll(webRun, desktopRun), Task.Delay(1000));
+    }
+
+    [Fact]
+    public async Task Duas_sessoes_da_mesma_plataforma_nunca_se_expulsam()
+    {
+        var registry = new VoiceSignalingRegistry(NullLogger<VoiceSignalingRegistry>.Instance);
+        var roomId = Guid.NewGuid();
+        var user = Usuario();
+        using var ctsFirst = new CancellationTokenSource();
+        var firstSocket = new ControllableWebSocket();
+        var firstRun = registry.Test_RunSessionAsync(roomId, user.Id, user.DisplayName, firstSocket, ctsFirst.Token, "web");
+        await WaitUntilAsync(() => registry.ListPresence().Any(member => member.UserId == user.Id));
+
+        using var ctsSecond = new CancellationTokenSource();
+        var secondSocket = new ControllableWebSocket();
+        var secondRun = registry.Test_RunSessionAsync(roomId, user.Id, user.DisplayName, secondSocket, ctsSecond.Token, "web");
+        await WaitUntilAsync(() => registry.ListPresence().Count(member => member.UserId == user.Id) >= 1);
+
+        // Dá tempo de sobra para uma expulsão indevida acontecer, se o bug
+        // existisse — duas abas/dispositivos da MESMA plataforma precisam
+        // coexistir (ver app/workspace-client/voice-roster.ts).
+        await Task.Delay(150);
+        Assert.Equal(WebSocketState.Open, firstSocket.State);
+        Assert.Equal(WebSocketState.Open, secondSocket.State);
+        lock (firstSocket.SentMessages) Assert.DoesNotContain(firstSocket.SentMessages, message => message.Contains("evicted_by_other_platform", StringComparison.Ordinal));
+
+        ctsFirst.Cancel();
+        ctsSecond.Cancel();
+        await Task.WhenAny(Task.WhenAll(firstRun, secondRun), Task.Delay(1000));
+    }
+
     [Fact]
     public async Task Snapshot_de_uma_sessao_viva_sempre_carrega_SessionId()
     {
