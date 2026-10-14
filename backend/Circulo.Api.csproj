@@ -19,6 +19,13 @@
          custava ~7ms/chamada (quase todo o orçamento de um hop de 10ms),
          suficiente pra cortar a voz em produção. -->
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.31.0" />
+    <!-- Soundboard (MyInstants, backend/MyInstantsService.cs): o site não tem
+         API pública/JSON — o wrapper de terceiro que existia antes (github.com/
+         abdipr/myinstants-api) ficou indisponível (DEPLOYMENT_PAUSED), então o
+         backend lê o HTML renderizado pelo servidor diretamente, igual ao que
+         aquele wrapper fazia internamente (PHP + simple_html_dom). HtmlAgilityPack
+         é pura managed, padrão de fato pra parsing de HTML em .NET. -->
+    <PackageReference Include="HtmlAgilityPack" Version="1.11.72" />
   </ItemGroup>
   <ItemGroup>
     <!-- Modelos ONNX/config do aprimoramento de voz: não são código, então o

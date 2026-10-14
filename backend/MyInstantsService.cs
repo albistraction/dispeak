@@ -1,54 +1,104 @@
-using System.Text.Json;
+using System.Text.RegularExpressions;
+using HtmlAgilityPack;
 
 namespace Circulo.Api;
 
 public sealed record MyInstantsSound(string Id, string Title, string Mp3Url);
 public sealed record MyInstantsSearchResult(IReadOnlyList<MyInstantsSound> Results, int Page, bool HasNext);
 
-// API pública não-oficial do MyInstants (github.com/abdipr/myinstants-api),
-// sem chave/credencial — por isso não existe IsConfigured aqui como em
-// GiphyGifService/YouTubeSearchService (ambos dependem de uma chave externa).
+// MyInstants não tem API pública/JSON. O wrapper de terceiro que existia
+// antes (github.com/abdipr/myinstants-api) ficou indisponível
+// (DEPLOYMENT_PAUSED na Vercel) — por isso este serviço lê o HTML
+// renderizado pelo próprio servidor myinstants.com, igual ao que aquele
+// wrapper fazia internamente (PHP + simple_html_dom). Estrutura confirmada
+// por inspeção direta da página real (2026-10-16): cada som é um
+// `<div class="instant">` com um `<button class="small-button"
+// onclick="play('/media/sounds/<slug>.mp3', 'loader-<id>', '<slug>')">` e um
+// `<a class="instant-link link-secondary" href="/en/instant/<slug>/">Título</a>`
+// — sem chave/credencial, igual à API antiga.
 public sealed class MyInstantsService(HttpClient client, ILogger<MyInstantsService> logger)
 {
+    // Observado empiricamente (2026-10-16): tanto /en/search/ quanto
+    // /en/trending/<região>/ devolvem até 36 resultados por página, sem
+    // nenhum campo de "total"/"has_next" (a paginação real do site é
+    // scroll infinito via JS, não uma API com esse metadado). Heurística:
+    // uma página "cheia" sugere que pode haver mais; uma página mais curta
+    // é o fim da lista. Dá uma margem abaixo de 36 pra não falhar por uma
+    // variação pequena no tamanho real da página.
+    private const int FullPageThreshold = 30;
+
     public Task<MyInstantsSearchResult?> SearchAsync(string query, int page, CancellationToken ct) =>
-        RequestAsync($"search?q={Uri.EscapeDataString(query)}&page={page}", ct);
+        RequestAsync($"en/search/?name={Uri.EscapeDataString(query)}&page={page}", page, ct);
 
+    // Região fixa ("us") por simplicidade/determinismo — o site geodetecta
+    // a região pelo IP quando você visita a home sem path, mas fixar evita
+    // depender de onde o container do Railway está e dá o mesmo resultado
+    // pra todo mundo.
     public Task<MyInstantsSearchResult?> TrendingAsync(int page, CancellationToken ct) =>
-        RequestAsync($"trending?page={page}", ct);
+        RequestAsync($"en/trending/us/?page={page}", page, ct);
 
-    private async Task<MyInstantsSearchResult?> RequestAsync(string path, CancellationToken ct)
+    private async Task<MyInstantsSearchResult?> RequestAsync(string path, int page, CancellationToken ct)
     {
-        using var response = await client.GetAsync(path, ct);
-        if (!response.IsSuccessStatusCode)
+        HttpResponseMessage response;
+        try
         {
-            logger.LogWarning("Busca de sons do MyInstants falhou com status {Status}", response.StatusCode);
+            response = await client.GetAsync(path, ct);
+        }
+        catch (Exception error) when (error is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(error, "Busca de sons do MyInstants falhou (rede/timeout)");
             return null;
         }
-        await using var body = await response.Content.ReadAsStreamAsync(ct);
-        using var json = await JsonDocument.ParseAsync(body, cancellationToken: ct);
-        var results = new List<MyInstantsSound>();
-        if (json.RootElement.TryGetProperty("data", out var items))
+        using (response)
         {
-            foreach (var item in items.EnumerateArray())
+            if (!response.IsSuccessStatusCode)
             {
-                if (!item.TryGetProperty("id", out var idElement) || !item.TryGetProperty("title", out var titleElement)) continue;
-                var mp3Url = Mp3Url(item);
-                if (mp3Url is null) continue;
-                var id = idElement.GetString();
-                var title = titleElement.GetString();
-                if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(title)) continue;
-                results.Add(new(id, title, mp3Url));
+                logger.LogWarning("Busca de sons do MyInstants falhou com status {Status}", response.StatusCode);
+                return null;
             }
+            var html = await response.Content.ReadAsStringAsync(ct);
+            var results = ParseInstants(html);
+            return new MyInstantsSearchResult(results, page, results.Count >= FullPageThreshold);
         }
-        var page = json.RootElement.TryGetProperty("page", out var pageElement) && pageElement.TryGetInt32(out var pageValue) ? pageValue : 1;
-        var hasNext = json.RootElement.TryGetProperty("has_next", out var hasNextElement) && hasNextElement.ValueKind == JsonValueKind.True;
-        return new(results, page, hasNext);
     }
 
-    private static string? Mp3Url(JsonElement item)
+    private static readonly Regex PlayOnClick = new(@"play\('([^']+)'", RegexOptions.Compiled);
+
+    private static List<MyInstantsSound> ParseInstants(string html)
     {
-        if (!item.TryGetProperty("mp3", out var mp3Element)) return null;
-        var value = mp3Element.GetString();
-        return Uri.TryCreate(value, UriKind.Absolute, out var parsed) && parsed.Scheme == Uri.UriSchemeHttps ? value : null;
+        var doc = new HtmlDocument();
+        doc.LoadHtml(html);
+        var results = new List<MyInstantsSound>();
+        var nodes = doc.DocumentNode.SelectNodes("//div[@class='instant']");
+        if (nodes is null) return results;
+
+        foreach (var node in nodes)
+        {
+            var button = node.SelectSingleNode(".//button[contains(@class,'small-button')]");
+            var onClick = button?.GetAttributeValue("onclick", null);
+            var mp3Match = onClick is null ? null : PlayOnClick.Match(onClick);
+            if (mp3Match is null || !mp3Match.Success) continue;
+            var mp3Path = mp3Match.Groups[1].Value;
+
+            var link = node.SelectSingleNode(".//a[contains(@class,'instant-link')]");
+            var title = link?.InnerText is null ? null : HtmlEntity.DeEntitize(link.InnerText).Trim();
+            if (string.IsNullOrWhiteSpace(title)) continue;
+
+            var slug = ExtractSlug(link?.GetAttributeValue("href", null)) ?? mp3Path;
+            var mp3Url = $"https://www.myinstants.com{mp3Path}";
+            if (!Uri.TryCreate(mp3Url, UriKind.Absolute, out var parsed) || parsed.Scheme != Uri.UriSchemeHttps) continue;
+
+            results.Add(new MyInstantsSound(slug, title, mp3Url));
+        }
+        return results;
+    }
+
+    // "/en/instant/<slug>/" -> "<slug>".
+    private static string? ExtractSlug(string? href)
+    {
+        if (string.IsNullOrWhiteSpace(href)) return null;
+        var trimmed = href.Trim('/');
+        var lastSegment = trimmed.Split('/').LastOrDefault();
+        return string.IsNullOrWhiteSpace(lastSegment) ? null : lastSegment;
     }
 }
