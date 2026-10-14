@@ -1565,11 +1565,10 @@ test("tela de Amigos em largura cheia (abas, busca, ativo agora) e gate com hold
   // opção na UI em vez de um parágrafo dedicado com o número técnico. O
   // round-trip de aprimoramento no servidor pro perfil Forte (exceção
   // documentada ao "backend nunca vê mídia", ver .claude/docs/arquitetura.md)
-  // está temporariamente desligado via CLOUD_VOICE_ENHANCE_ENABLED=false em
-  // room-client.tsx (2026-10-14, backend mais lento que tempo real cortava a
-  // voz) — a descrição não pode prometer servidor enquanto isso estiver
-  // desligado; ver tests/voice-settings.test.mjs para a asserção completa.
-  assert.match(voiceSettings, /strong: "RNNoise mais agressivo com gate/);
+  // está religado desde 2026-10-14 (desempenho do backend corrigido — FFT
+  // própria + ONNX single-threaded) — ver tests/voice-settings.test.mjs
+  // para a asserção completa.
+  assert.match(voiceSettings, /strong: "Sua voz passa por um aprimoramento neural no servidor/);
 });
 
 test("mobile ≤760px: hambúrguer vira drawer a sidebar de canais e uma barra compacta de voz gruda acima do composer", async () => {

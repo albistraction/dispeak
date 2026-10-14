@@ -477,9 +477,31 @@ normalização e o lookahead de 2 frames ainda não foram validados bit-a-bit
 contra o checkpoint PyTorch original (lacuna conhecida, não assumir
 equivalência perceptual perfeita sem medir).
 
-**Limite de capacidade**: `VOICE_ENHANCE_MAX_SESSIONS` (env var, padrão
-conservador) limita sessões simultâneas — Railway hoje é vCPU compartilhada,
-sem GPU, e a inferência é CPU-bound; sob sobrecarga a saída é sempre degradar
+**Desempenho (corrigido em 2026-10-14, histórico de incidente)**: a primeira
+versão desta feature processava cada hop de 10ms em ~32ms (MathNet.Numerics
+não cacheia o setup do Bluestein pra FFT de tamanho não-potência-de-2 —
+recalculava do zero a cada chamada, e intercalado com a inferência ONNX real
+isso subia pra ~7ms só na FFT), caindo pra trás do tempo real durante fala e
+cortando a voz em produção — por isso o kill switch
+`CLOUD_VOICE_ENHANCE_ENABLED` existiu temporariamente. Corrigido substituindo
+a FFT por uma implementação própria com setup precomputado estaticamente
+(`backend/VoiceEnhanceFft.cs`, Bluestein, verificada contra DFT de força
+bruta em `tests/backend/VoiceEnhanceFftTests.cs`) e forçando `SessionOptions`
+de thread único nas duas `InferenceSession`s (`SingleThreadedSessionOptions`
+em `VoiceEnhanceOnnx.cs` — o paralelismo automático do ONNX Runtime piora a
+cauda de latência pra um modelo deste tamanho, medido empiricamente). Com as
+duas correções, `ProcessHop` completo mede p50≈2,1ms p99≈3,8ms numa única
+sessão (antes: p50≈5-12ms, max observado de até 121ms) — margem confortável
+contra o orçamento de ~10ms/hop.
+
+**Limite de capacidade**: `VOICE_ENHANCE_MAX_SESSIONS` (env var, padrão **4**,
+reduzido de 8 em 2026-10-14) limita sessões simultâneas — Railway hoje é vCPU
+compartilhada, sem GPU, e a inferência é CPU-bound. Medido empiricamente que 8
+sessões concorrentes numa máquina de 4 núcleos já degradam a cauda (p99≈11ms/
+hop, passando do orçamento de 20ms/frame) por oversubscription; sem saber o
+número real de vCPUs do container no Railway, o padrão foi reduzido por
+segurança — calibrar com os logs de p50/p95 reais (`VoiceEnhanceSession.
+RecordLatency`) antes de aumentar. Sob sobrecarga a saída é sempre degradar
 sessões pro processamento local, nunca deixar fila de frames crescer. Rodar
 no mesmo processo que a API (não um serviço separado) é uma decisão revisável
 se a telemetria mostrar o backend sufocando — ver "Limites conhecidos".

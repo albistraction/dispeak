@@ -46,17 +46,19 @@ test("os três modos de supressão têm rótulo e descrição em pt-BR, sem dupl
   assert.deepEqual(labels, ["Desligado", "Padrão", "Forte"]);
 });
 
-// O round-trip de aprimoramento no servidor (ver CLAUDE.md e
-// .claude/docs/arquitetura.md, "Aprimoramento de voz no backend") está
-// temporariamente desligado via CLOUD_VOICE_ENHANCE_ENABLED=false em
-// room-client.tsx (2026-10-14, backend mais lento que tempo real durante
-// fala cortava a voz em produção) — a descrição não pode prometer algo que
-// não está acontecendo. Reative esta asserção (mencionar "servidor") junto
-// da chave, não antes.
-test("a descrição do perfil Forte não promete servidor enquanto CLOUD_VOICE_ENHANCE_ENABLED estiver desligado", () => {
+// Exceção documentada ao "o backend nunca vê mídia" (ver CLAUDE.md e
+// .claude/docs/arquitetura.md): o perfil "Forte" passa por um round-trip de
+// aprimoramento no servidor (CLOUD_VOICE_ENHANCE_ENABLED=true em
+// room-client.tsx, religado em 2026-10-14 depois de corrigir o desempenho
+// do backend — FFT própria com setup precomputado + ONNX single-threaded).
+// O rótulo continua "Forte" (não é um toggle opt-in separado — decisão de
+// produto já tomada), mas a descrição precisa avisar sobre o servidor, a
+// ausência de gravação/persistência e o fallback automático.
+test("a descrição do perfil Forte avisa sobre o aprimoramento no servidor, sem gravação, e o fallback automático", () => {
   const description = NOISE_SUPPRESSION_DESCRIPTIONS.strong;
-  assert.doesNotMatch(description, /servidor/i);
-  assert.match(description, /gate|RNNoise/i);
+  assert.match(description, /servidor/i);
+  assert.match(description, /nunca (é |foi )?grava/i);
+  assert.match(description, /processamento local/i);
   assert.equal(NOISE_SUPPRESSION_LABELS.strong, "Forte");
 });
 

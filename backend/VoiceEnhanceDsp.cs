@@ -1,5 +1,4 @@
 using System.Numerics;
-using MathNet.Numerics.IntegralTransforms;
 
 namespace Circulo.Api;
 
@@ -100,16 +99,28 @@ public static class VoiceEnhanceDsp
     /// (overlap de 50% — o chamador concatena os 480 amostras do hop anterior
     /// com as 480 do hop atual). Aplica a janela e devolve os 481 bins
     /// complexos não-redundantes do FFT real de 960 pontos.
+    ///
+    /// Implementação via VoiceEnhanceFft (Bluestein com setup precomputado
+    /// estaticamente), não MathNet.Numerics — ver comentário no cabeçalho de
+    /// VoiceEnhanceFft.cs pro porquê: MathNet não cacheia o setup do
+    /// Bluestein entre chamadas, e intercalado com a inferência ONNX real
+    /// isso media ~7ms/chamada (quase todo o orçamento de 10ms de um hop).
+    /// Os buffers `double[]` abaixo são alocados por CHAMADA (não estáticos,
+    /// não compartilhados) — seguro para conexões concorrentes, cada uma
+    /// com sua própria pilha de chamadas.
     public static Complex[] Analyze(ReadOnlySpan<float> frame960)
     {
         if (frame960.Length != FftSize) throw new ArgumentException($"Frame de análise precisa ter {FftSize} amostras.", nameof(frame960));
-        var buffer = new Complex[FftSize];
-        for (var i = 0; i < FftSize; i++) buffer[i] = new Complex(frame960[i] * AnalysisWindow[i], 0);
-        // MathNet usa Bluestein para tamanhos que não são potência de 2 —
-        // funciona para 960 sem exigir padding, só mais lento que uma FFT
-        // rádix-2 "nativa" (aceitável no orçamento de CPU do perfil "Forte").
-        Fourier.Forward(buffer, FourierOptions.AsymmetricScaling);
-        return buffer[..FreqBins];
+        Span<double> windowed = stackalloc double[FftSize];
+        for (var i = 0; i < FftSize; i++) windowed[i] = frame960[i] * AnalysisWindow[i];
+        Span<double> outRe = stackalloc double[FftSize];
+        Span<double> outIm = stackalloc double[FftSize];
+        var scratchRe = new double[2048];
+        var scratchIm = new double[2048];
+        VoiceEnhanceFft.Forward(windowed, outRe, outIm, scratchRe, scratchIm);
+        var buffer = new Complex[FreqBins];
+        for (var i = 0; i < FreqBins; i++) buffer[i] = new Complex(outRe[i], outIm[i]);
+        return buffer;
     }
 
     /// Inverso de Analyze: reconstrói os 960 pontos complexos (simetria
@@ -120,12 +131,16 @@ public static class VoiceEnhanceDsp
     public static float[] Synthesize(ReadOnlySpan<Complex> spectrum481)
     {
         if (spectrum481.Length != FreqBins) throw new ArgumentException($"Espectro de síntese precisa ter {FreqBins} bins.", nameof(spectrum481));
-        var buffer = new Complex[FftSize];
-        for (var i = 0; i < FreqBins; i++) buffer[i] = spectrum481[i];
-        for (var i = FreqBins; i < FftSize; i++) buffer[i] = Complex.Conjugate(spectrum481[FftSize - i]);
-        Fourier.Inverse(buffer, FourierOptions.AsymmetricScaling);
+        Span<double> fullRe = stackalloc double[FftSize];
+        Span<double> fullIm = stackalloc double[FftSize];
+        for (var i = 0; i < FreqBins; i++) { fullRe[i] = spectrum481[i].Real; fullIm[i] = spectrum481[i].Imaginary; }
+        for (var i = FreqBins; i < FftSize; i++) { fullRe[i] = spectrum481[FftSize - i].Real; fullIm[i] = -spectrum481[FftSize - i].Imaginary; }
+        Span<double> timeDomain = stackalloc double[FftSize];
+        var scratchRe = new double[2048];
+        var scratchIm = new double[2048];
+        VoiceEnhanceFft.Inverse(fullRe, fullIm, timeDomain, scratchRe, scratchIm);
         var output = new float[FftSize];
-        for (var i = 0; i < FftSize; i++) output[i] = (float)(buffer[i].Real * AnalysisWindow[i]);
+        for (var i = 0; i < FftSize; i++) output[i] = (float)(timeDomain[i] * AnalysisWindow[i]);
         return output;
     }
 

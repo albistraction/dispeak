@@ -112,18 +112,18 @@ const ICE_RESTART_CONNECTIVITY_WATCHDOG_MS = 10_000;
 // recria o peer repetidamente sem jamais poder ter sucesso, só gerando churn.
 // Ver armConnectivityWatchdog: usa o mesmo iceRouteIsStable de ICE_STABILITY_WINDOW_MS.
 const SIGNAL_STABILITY_WINDOW_MS = 5_000;
-// Kill switch temporário (2026-10-14): o backend do aprimoramento de voz
-// (DeepFilterNet3, VoiceEnhance.cs) processa cada frame de 20ms de forma
-// síncrona e serial — com fala real (VAD acima do limiar) isso mede ~64ms
-// pra um frame de 20ms, ou seja, roda a ~1/3 da velocidade real quando
-// alguém está falando, que é exatamente quando a qualidade importa.
-// Resultado em produção: a conexão acumula atraso, o jitter buffer de
-// playback (2-4 frames) estoura e a voz corta. Desligado até o backend ter
-// uma correção real (otimizar o DSP/ONNX ou descartar DF3 por frame sob
-// atraso, sem deixar fila crescer) validada sob carga — ver
+// Religado em 2026-10-14 depois de corrigir a causa raiz do corte de voz:
+// o backend recalculava o setup da FFT (Bluestein via MathNet.Numerics) do
+// zero a cada chamada — intercalado com a inferência ONNX real, isso media
+// ~7ms só na FFT (quase todo o orçamento de 10ms de um hop). Substituído por
+// uma FFT própria com setup precomputado estaticamente
+// (backend/VoiceEnhanceFft.cs, verificada contra DFT de força bruta) +
+// SessionOptions de thread único nas duas InferenceSession (o paralelismo
+// automático do ONNX Runtime piorava a cauda de latência pra um modelo
+// deste tamanho). Medido depois da correção: ProcessHop completo p50≈2,1ms
+// p99≈3,8ms numa sessão (era p50≈5-12ms, max observado de até 121ms) — ver
 // .claude/docs/arquitetura.md#aprimoramento-de-voz-no-backend-perfil-forte.
-// Religar só depois de medir de verdade, não de cabeça.
-const CLOUD_VOICE_ENHANCE_ENABLED = false;
+const CLOUD_VOICE_ENHANCE_ENABLED = true;
 // `RTCPeerConnection.connectionState` passa por "disconnected" com frequência
 // só por uma oscilação momentânea de rede que se autorresolve sozinha (o
 // próprio handleIceConnectionState só decide de fato reiniciar o ICE depois de
