@@ -184,69 +184,64 @@
     transition: left .65s ease-in-out, top .65s ease-in-out;
   }
 
-  /* "Portal" que o inseto abre ao fechar o modal de bug report: um disco
-     contido (nunca a tela inteira — a primeira versão cobria tudo de preto e
-     ficava com cara de app quebrado) com dois anéis giratórios em sentidos
-     opostos e um núcleo escuro, como um pequeno portal mágico. */
-  @keyframes bug-vortex-spin { to { transform: rotate(360deg); } }
-  @keyframes bug-vortex-spin-reverse { to { transform: rotate(-360deg); } }
-  .bug-vortex {
-    position: fixed;
-    width: 0;
-    height: 0;
-    border-radius: 9999px;
-    opacity: 0;
-    transform: translate(-50%, -50%) scale(.4);
-    transition: width .42s cubic-bezier(.34, 1.56, .64, 1), height .42s cubic-bezier(.34, 1.56, .64, 1), opacity .3s ease, transform .42s cubic-bezier(.34, 1.56, .64, 1);
+  /* Segunda versão da animação de "reportado com sucesso": a primeira (um
+     vórtex girando em anéis cônicos coloridos) lia como efeito de carregamento
+     de estoque, destoando da paleta quieta/terrosa do resto do app. Esta troca
+     o "portal mágico" por algo literal ao próprio ato de reportar um bug: o
+     inseto chega ao centro e é achatado (squash de desenho animado), deixando
+     uma marca de tinta discreta tom-sobre-tom por baixo — nunca desaparece de
+     vista, então não tem instante em que pareça que o app travou — e depois
+     "desachata" de volta e corre pro botão. Uma marca, sem cor nova, sem giro. */
+  @keyframes bug-squash-impact {
+    0% { transform: scaleX(1) scaleY(1); }
+    100% { transform: scaleX(1.85) scaleY(.16); }
   }
-  .bug-vortex.bug-vortex-open {
-    width: 168px;
-    height: 168px;
+  @keyframes bug-unsquash {
+    0% { transform: scaleX(1.85) scaleY(.16); }
+    60% { transform: scaleX(.82) scaleY(1.22); }
+    100% { transform: scaleX(1) scaleY(1); }
+  }
+  .animate-bug-squash { animation: bug-squash-impact .22s cubic-bezier(.55, 0, .85, .35) both; }
+  .animate-bug-unsquash { animation: bug-unsquash .3s cubic-bezier(.34, 1.56, .64, 1) both; }
+
+  /* Marca de tinta sob o inseto achatado — mesma família tonal do texto
+     (`--color-stone-900`), nunca a cor da marca: é sombra, não decoração. */
+  .bug-smudge {
+    position: fixed;
+    width: 54px;
+    height: 20px;
+    border-radius: 9999px;
+    transform: translate(-50%, -50%) scale(.4);
+    background: radial-gradient(ellipse, color-mix(in oklab, var(--color-stone-900) 55%, transparent) 0%, transparent 75%);
+    opacity: 0;
+    transition: opacity .22s ease, transform .22s cubic-bezier(.55, 0, .85, .35);
+  }
+  :root:not([data-theme="light"]) .bug-smudge {
+    background: radial-gradient(ellipse, color-mix(in oklab, black 70%, transparent) 0%, transparent 75%);
+  }
+  .bug-smudge.bug-smudge-visible {
     opacity: 1;
     transform: translate(-50%, -50%) scale(1);
   }
-  .bug-vortex::before, .bug-vortex::after {
-    content: "";
-    position: absolute;
-    inset: 0;
+
+  /* Poeira curta no instante do impacto — 3 partículas quietas (tom stone,
+     não brand): reforça o "splat" sem virar confete colorido. */
+  @keyframes bug-dust-puff {
+    0% { transform: translate(-50%, -50%) rotate(var(--dust-angle)) translateX(2px) scale(1); opacity: .55; }
+    100% { transform: translate(-50%, -50%) rotate(var(--dust-angle)) translateX(26px) scale(0); opacity: 0; }
+  }
+  .bug-dust {
+    position: fixed;
+    width: 5px;
+    height: 5px;
     border-radius: 9999px;
-  }
-  .bug-vortex::before {
-    background: conic-gradient(from 0deg, color-mix(in oklab, var(--color-brand-400) 85%, transparent), transparent 35%, color-mix(in oklab, var(--color-brand-600) 85%, transparent) 60%, transparent 90%);
-    animation: bug-vortex-spin 1.1s linear infinite;
-  }
-  .bug-vortex::after {
-    inset: 18%;
-    background: radial-gradient(circle, #000 55%, color-mix(in oklab, var(--color-brand-900) 70%, black) 100%);
-    animation: bug-vortex-spin-reverse 1.6s linear infinite;
-    box-shadow: 0 0 36px 6px color-mix(in oklab, var(--color-brand-400) 45%, transparent);
+    background: color-mix(in oklab, var(--color-stone-500) 80%, transparent);
+    animation: bug-dust-puff .36s ease-out forwards;
   }
   @media (prefers-reduced-motion: reduce) {
-    .bug-vortex::before, .bug-vortex::after { animation: none; }
+    .animate-bug-squash, .animate-bug-unsquash, .bug-dust { animation: none; }
+    .bug-smudge { transition: opacity .12s linear; }
   }
-
-  /* Faíscas que estouram do portal no instante em que ele se fecha de volta —
-     cada <span> recebe o ângulo via --spark-angle inline (ver bug-report.tsx). */
-  @keyframes bug-spark-fly {
-    0% { transform: translate(-50%, -50%) rotate(var(--spark-angle)) translateX(0) scale(1); opacity: 1; }
-    100% { transform: translate(-50%, -50%) rotate(var(--spark-angle)) translateX(64px) scale(0); opacity: 0; }
-  }
-  .bug-spark {
-    position: fixed;
-    width: 6px;
-    height: 6px;
-    border-radius: 9999px;
-    background: color-mix(in oklab, var(--color-brand-400) 90%, transparent);
-    animation: bug-spark-fly .5s ease-out forwards;
-  }
-
-  /* Pulo de "estourou pra fora do portal" antes de correr de volta pro botão. */
-  @keyframes bug-pop-out {
-    0% { transform: translate(-50%, -50%) scale(0) rotate(0deg); }
-    55% { transform: translate(-50%, -50%) scale(1.3) rotate(10deg); }
-    100% { transform: translate(-50%, -50%) scale(1) rotate(0deg); }
-  }
-  .animate-bug-pop { animation: bug-pop-out .32s cubic-bezier(.34, 1.56, .64, 1) both; }
 
   /* Splash estático em app/layout.tsx: aparece no primeiro paint (puro HTML/CSS,
      antes do JS do cliente carregar) e é removido assim que app/page.tsx monta.
