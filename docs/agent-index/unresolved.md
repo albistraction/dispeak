@@ -184,6 +184,18 @@ O que ainda precisa ser confirmado antes de escalar produção:
   global. Remover ou distribuir esse caminho legado requer mapear primeiro
   todos os consumidores.
 
+## Pesquisa futura, fora de escopo deliberadamente (2026-10-14)
+
+**Remoção de outra voz ao fundo** ("Background Voice Removal"/BVC da Krisp,
+usado pelo Discord Nitro) ficou fora do escopo do aprimoramento de voz no
+backend (perfil "Forte", ver
+[media-and-webrtc.md](media-and-webrtc.md#aprimoramento-de-voz-no-backend-perfil-forte))
+por decisão deliberada, não por esquecimento: não há modelo aberto maduro e
+leve equivalente hoje (exigiria separação de fala direcionada/diarização,
+bem mais pesado que DeepFilterNet3+Silero VAD). Se isso vier a ser pedido no
+futuro, começar com um levantamento de modelos abertos de extração de
+locutor-alvo antes de desenhar a integração.
+
 ## Como resolver estes itens
 
 Cada um exige confirmação humana ou uma decisão de produto — nenhum foi

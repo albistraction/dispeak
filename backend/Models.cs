@@ -80,5 +80,15 @@ public sealed record VoicePresence(Guid ChannelId, Guid UserId, string DisplayNa
 // para compatibilidade com clientes antigos que ainda não enviam corpo.
 public sealed record SignalTicketRequest(string? Platform = null);
 
+// Aprimoramento de voz no servidor (perfil "Forte" — exceção explícita a "o
+// backend não vê mídia", ver .claude/docs/arquitetura.md#aprimoramento-de-
+// voz-no-backend-perfil-forte): SessionId é o sessionId da sinalização de voz
+// (VoiceSignalingRegistry) desta mesma conexão de chamada, validado contra o
+// roster ativo da sala antes de qualquer ticket ser emitido (ver
+// VoiceEnhanceRegistry.CreateTicketAsync) — nunca aceita um sessionId
+// arbitrário ou de outro usuário/sala.
+public sealed record VoiceEnhanceTicketRequest(Guid SessionId);
+public sealed record VoiceEnhanceTicketResponse(string Ticket, int ExpiresInMs);
+
 public sealed record FrontendVersionInfo(string Version, string? Commit, DateTimeOffset? BuiltAt);
 public sealed record DesktopUpdateManifest(string Version, string MinimumVersion, string DownloadUrl, string Sha256, bool Mandatory, DateTimeOffset PublishedAt);

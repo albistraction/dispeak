@@ -31,6 +31,9 @@ import { MediaTile } from "./room-client/media-tile";
 import { SourceTile } from "./room-client/source-tile";
 import { aggregateCallStatus, computeBackoffDelayMs, decideOfferCollision, decideSessionResumption, iceCandidateMatchesRemoteDescription, iceRouteIsStable, isPolitePeer, perPeerStatus, shouldForceRelay, shouldTeardownAfterSignalingLoss, type SignalingPhase } from "./room-client/connection-recovery";
 import { VoiceSignalConnection, type SignalConnectCallbacks, type SignalConnectDeps, type SignalSocketLike } from "./room-client/voice-signal-connection";
+import { VoiceEnhanceConnection, type EnhanceSocketLike, type VoiceEnhanceTicket } from "./room-client/voice-enhance-connection";
+import { VOICE_ENHANCE_CAPTURE_WORKLET_NAME, loadVoiceEnhanceCaptureWorkletModule } from "./room-client/voice-enhance-capture-worklet";
+import { VOICE_ENHANCE_PLAYBACK_WORKLET_NAME, loadVoiceEnhancePlaybackWorkletModule } from "./room-client/voice-enhance-playback-worklet";
 
 export type { RoomClientHandle, VoiceConnectionStats } from "./room-client/types";
 
@@ -178,6 +181,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const lastTypingTouchRef = useRef(0);
   const micStreamRef = useRef<MediaStream | null>(null);
   const voiceSuppressorRef = useRef<VoiceSuppressorHandle | null>(null);
+  // Degradação PERMANENTE do perfil "Forte" nesta chamada (round-trip de
+  // aprimoramento de voz caiu/ficou lento demais) — nunca volta a tentar o
+  // servidor até o usuário sair da voz e entrar de novo (ver leaveVoice e a
+  // limpeza do efeito de sinalização), pra nunca oscilar entre servidor e
+  // processamento local no meio da mesma chamada.
+  const voiceEnhanceDegradedRef = useRef(false);
   const micGainRef = useRef(1);
   const signalSocketRef = useRef<WebSocket | null>(null);
   const rtcConfigRef = useRef<RTCConfiguration>(baseRtcConfig);
@@ -396,7 +405,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [syncPosition, setSyncPosition] = useState(0);
   const [syncDuration, setSyncDuration] = useState(0);
   const [syncPlayerPaused, setSyncPlayerPaused] = useState(true);
-  const [voiceSuppressionMode, setVoiceSuppressionMode] = useState<"off" | "loading" | "rnnoise" | "strong" | "shaped" | "browser">("off");
+  const [voiceSuppressionMode, setVoiceSuppressionMode] = useState<"off" | "loading" | "rnnoise" | "strong" | "cloud-enhanced" | "shaped" | "browser">("off");
   const [chatOpenDuringBroadcast, setChatOpenDuringBroadcast] = useState(false);
 
   const isCurrentVoiceChannel = Boolean(activeVoiceChannelId) && activeVoiceChannelId === callRoomId;
@@ -423,7 +432,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const watchingBroadcast = viewingSyncSession || viewingRemoteBroadcast;
   const showViewerControls = watchingBroadcast;
   const playerControlsAutoHide = showViewerControls && !(viewingSyncSession && conductingSyncSession);
-  const voiceSuppressionLabel = voiceSuppressionMode === "strong" ? "SUPRESSÃO FORTE" : voiceSuppressionMode === "rnnoise" ? "RNNOISE" : voiceSuppressionMode === "shaped" ? "REALCE" : voiceSuppressionMode === "browser" ? "FILTRO NATIVO" : "VOZ";
+  const voiceSuppressionLabel = voiceSuppressionMode === "cloud-enhanced" ? "FORTE (SERVIDOR)" : voiceSuppressionMode === "strong" ? "SUPRESSÃO FORTE" : voiceSuppressionMode === "rnnoise" ? "RNNOISE" : voiceSuppressionMode === "shaped" ? "REALCE" : voiceSuppressionMode === "browser" ? "FILTRO NATIVO" : "VOZ";
   const alternativeBroadcastCount = Number(Boolean(syncSession && selectedBroadcastId !== "sync"))
     + Number(Boolean(screenStreamRef.current && selectedBroadcastId !== "local-screen"))
     + Number(Boolean(cameraStreamRef.current && selectedBroadcastId !== "local-camera"))
@@ -1171,6 +1180,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (voiceSignalConnectionRef.current === connection) voiceSignalConnectionRef.current = null;
       signalSocketRef.current = null;
       localSessionIdRef.current = "";
+      voiceEnhanceDegradedRef.current = false; // saindo da sala/troca de canal — não é mais a mesma "chamada" pro round-trip de aprimoramento
       closeVoiceMesh();
       stopCurrentScreen(false);
       void stopCamera(false);
@@ -2746,7 +2756,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       try {
         nextSuppressor = await createVoiceSuppressor(capturedStream, settings);
         outgoingStream = nextSuppressor.outputStream;
-        setVoiceSuppressionMode(settings.noiseSuppression === "strong" ? "strong" : settings.noiseSuppression === "balanced" ? "rnnoise" : "shaped");
+        setVoiceSuppressionMode(nextSuppressor.cloudEnhanceActive ? "cloud-enhanced" : settings.noiseSuppression === "strong" ? "strong" : settings.noiseSuppression === "balanced" ? "rnnoise" : "shaped");
       } catch {
         capturedStream.getTracks().forEach((track) => track.stop());
         capturedStream = await navigator.mediaDevices.getUserMedia({
@@ -2843,6 +2853,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     let levelerGain: GainNode | null = null;
     let levelerAnalyser: AnalyserNode | null = null;
     let levelerTimer: number | undefined;
+    let enhanceConnection: VoiceEnhanceConnection | null = null;
+    let enhanceCaptureNode: AudioWorkletNode | null = null;
+    let enhancePlaybackNode: AudioWorkletNode | null = null;
+    let cloudEnhanceActive = false;
     try {
       await context.resume();
       source = context.createMediaStreamSource(rawStream);
@@ -2966,20 +2980,67 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         inputGain.connect(highPass);
       }
       if (usesRnnoise(settings.noiseSuppression)) {
-        const [{ loadRnnoise, RnnoiseWorkletNode }, workletModule, wasmModule, simdModule] = await Promise.all([
-          import("@sapphi-red/web-noise-suppressor"),
-          import("@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url"),
-          import("@sapphi-red/web-noise-suppressor/rnnoise.wasm?url"),
-          import("@sapphi-red/web-noise-suppressor/rnnoise_simd.wasm?url"),
-        ]);
-        const wasmBinary = await loadRnnoise({ url: workletUrl(wasmModule), simdUrl: workletUrl(simdModule) });
-        await context.audioWorklet.addModule(workletUrl(workletModule));
-        suppressor = new RnnoiseWorkletNode(context, { wasmBinary, maxChannels: 1 });
-        suppressor.channelCount = 1;
-        suppressor.channelCountMode = "explicit";
-        suppressor.channelInterpretation = "speakers";
-        chainEnd.connect(suppressor);
-        chainEnd = suppressor;
+        // Perfil "Forte" tenta primeiro o aprimoramento de voz no SERVIDOR
+        // (DeepFilterNet3 + Silero VAD, round-trip 1:1 — exceção documentada
+        // ao "o backend nunca vê mídia", ver .claude/docs/arquitetura.md
+        // "Aprimoramento de voz no backend"). Só cai pro RNNoise local se a
+        // sinalização ainda não confirmou sessionId (corrida rara: entrando
+        // na voz agora, signal_ready ainda não chegou) ou se já degradou
+        // permanentemente nesta chamada.
+        if (settings.noiseSuppression === "strong" && !voiceEnhanceDegradedRef.current && localSessionIdRef.current) {
+          try {
+            await Promise.all([loadVoiceEnhanceCaptureWorkletModule(context), loadVoiceEnhancePlaybackWorkletModule(context)]);
+            enhanceCaptureNode = new AudioWorkletNode(context, VOICE_ENHANCE_CAPTURE_WORKLET_NAME, { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
+            enhancePlaybackNode = new AudioWorkletNode(context, VOICE_ENHANCE_PLAYBACK_WORKLET_NAME, { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] });
+            const connection = new VoiceEnhanceConnection({
+              fetchTicket: () => api<VoiceEnhanceTicket>(`/api/calls/${activeVoiceChannelId}/voice-enhance/ticket`, { method: "POST", body: JSON.stringify({ sessionId: localSessionIdRef.current }) }),
+              createSocket: (ticket) => {
+                const webSocketBase = API_URL.replace(/^http:/, "ws:").replace(/^https:/, "wss:");
+                return new WebSocket(`${webSocketBase}/ws/calls/${activeVoiceChannelId}/voice-enhance?ticket=${encodeURIComponent(ticket.ticket)}`) as unknown as EnhanceSocketLike;
+              },
+            });
+            connection.onEnhancedFrame((frame) => enhancePlaybackNode?.port.postMessage(frame, [frame]));
+            enhancePlaybackNode.port.onmessage = (event) => connection.reportUnderrun(event.data as number);
+            enhanceCaptureNode.port.onmessage = (event) => connection.sendFrame(event.data as ArrayBuffer);
+            // Degradação PERMANENTE pro resto da chamada (nunca oscila) —
+            // reconstrói a cadeia pelo mesmo caminho já usado quando o
+            // microfone troca sozinho (ver listener "ended" em enableMic);
+            // com voiceEnhanceDegradedRef já true, a reconstrução cai no
+            // RNNoise local abaixo em vez de tentar o servidor de novo.
+            connection.onDegraded(() => {
+              if (voiceEnhanceDegradedRef.current) return;
+              voiceEnhanceDegradedRef.current = true;
+              setNotice("O aprimoramento de voz pelo servidor ficou indisponível. Usando o processamento local pelo resto da chamada.");
+              void enableMic(undefined, voiceSettingsRef.current, true);
+            });
+            connection.connect();
+            chainEnd.connect(enhanceCaptureNode);
+            chainEnd = enhancePlaybackNode;
+            enhanceConnection = connection;
+            cloudEnhanceActive = true;
+          } catch {
+            enhanceConnection?.close();
+            enhanceCaptureNode?.disconnect();
+            enhancePlaybackNode?.disconnect();
+            enhanceConnection = null; enhanceCaptureNode = null; enhancePlaybackNode = null; cloudEnhanceActive = false;
+          }
+        }
+        if (!cloudEnhanceActive) {
+          const [{ loadRnnoise, RnnoiseWorkletNode }, workletModule, wasmModule, simdModule] = await Promise.all([
+            import("@sapphi-red/web-noise-suppressor"),
+            import("@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url"),
+            import("@sapphi-red/web-noise-suppressor/rnnoise.wasm?url"),
+            import("@sapphi-red/web-noise-suppressor/rnnoise_simd.wasm?url"),
+          ]);
+          const wasmBinary = await loadRnnoise({ url: workletUrl(wasmModule), simdUrl: workletUrl(simdModule) });
+          await context.audioWorklet.addModule(workletUrl(workletModule));
+          suppressor = new RnnoiseWorkletNode(context, { wasmBinary, maxChannels: 1 });
+          suppressor.channelCount = 1;
+          suppressor.channelCountMode = "explicit";
+          suppressor.channelInterpretation = "speakers";
+          chainEnd.connect(suppressor);
+          chainEnd = suppressor;
+        }
       }
       chainEnd.connect(proximityCut).connect(clickCut).connect(clickCut2).connect(presenceBoost).connect(deEss).connect(compressor);
 
@@ -3051,10 +3112,17 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         ...(levelerGain ? { levelerGain } : {}),
         ...(levelerAnalyser ? { levelerAnalyser } : {}),
         ...(levelerTimer !== undefined ? { levelerTimer } : {}),
+        ...(enhanceConnection ? { enhanceConnection } : {}),
+        ...(enhanceCaptureNode ? { enhanceCaptureNode } : {}),
+        ...(enhancePlaybackNode ? { enhancePlaybackNode } : {}),
+        ...(cloudEnhanceActive ? { cloudEnhanceActive } : {}),
       };
     } catch (error) {
       if (gateTimer !== undefined) window.clearInterval(gateTimer);
       if (levelerTimer !== undefined) window.clearInterval(levelerTimer);
+      enhanceConnection?.close();
+      enhanceCaptureNode?.disconnect();
+      enhancePlaybackNode?.disconnect();
       source?.disconnect();
       inputGain?.disconnect();
       highPass?.disconnect();
@@ -3096,6 +3164,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     handle.limiter.disconnect();
     handle.suppressor?.destroy();
     handle.suppressor?.disconnect();
+    // Fecha o round-trip de aprimoramento no servidor (se estava ativo) e
+    // solta os dois worklet nodes — simétrico ao suppressor.destroy() acima,
+    // nunca deixa o WebSocket binário aberto depois de sair da chamada,
+    // mudar de perfil ou mutar permanentemente.
+    handle.enhanceConnection?.close();
+    handle.enhanceCaptureNode?.disconnect();
+    handle.enhancePlaybackNode?.disconnect();
     handle.compressor.disconnect();
     handle.gate?.disconnect();
     handle.gateAnalyser?.disconnect();
@@ -4418,6 +4493,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   function leaveVoice() {
+    voiceEnhanceDegradedRef.current = false; // chamada terminou — a próxima entrada na voz tem uma chance nova de usar o servidor
     signalSocketRef.current?.close(1000, "saindo da sala");
     signalSocketRef.current = null;
     closeVoiceMesh();
