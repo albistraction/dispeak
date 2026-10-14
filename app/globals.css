@@ -184,18 +184,69 @@
     transition: left .65s ease-in-out, top .65s ease-in-out;
   }
 
-  /* "Portal" que o inseto abre: papel de parede preto que se expande a partir
-     do centro da tela (clip-path circle) e depois se retrai do mesmo ponto. */
-  .bug-portal-veil {
+  /* "Portal" que o inseto abre ao fechar o modal de bug report: um disco
+     contido (nunca a tela inteira — a primeira versão cobria tudo de preto e
+     ficava com cara de app quebrado) com dois anéis giratórios em sentidos
+     opostos e um núcleo escuro, como um pequeno portal mágico. */
+  @keyframes bug-vortex-spin { to { transform: rotate(360deg); } }
+  @keyframes bug-vortex-spin-reverse { to { transform: rotate(-360deg); } }
+  .bug-vortex {
     position: fixed;
+    width: 0;
+    height: 0;
+    border-radius: 9999px;
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(.4);
+    transition: width .42s cubic-bezier(.34, 1.56, .64, 1), height .42s cubic-bezier(.34, 1.56, .64, 1), opacity .3s ease, transform .42s cubic-bezier(.34, 1.56, .64, 1);
+  }
+  .bug-vortex.bug-vortex-open {
+    width: 168px;
+    height: 168px;
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  .bug-vortex::before, .bug-vortex::after {
+    content: "";
+    position: absolute;
     inset: 0;
-    background: #000;
-    clip-path: circle(0% at 50% 50%);
-    transition: clip-path .48s ease-in-out;
+    border-radius: 9999px;
   }
-  .bug-portal-veil.bug-portal-veil-open {
-    clip-path: circle(150% at 50% 50%);
+  .bug-vortex::before {
+    background: conic-gradient(from 0deg, color-mix(in oklab, var(--color-brand-400) 85%, transparent), transparent 35%, color-mix(in oklab, var(--color-brand-600) 85%, transparent) 60%, transparent 90%);
+    animation: bug-vortex-spin 1.1s linear infinite;
   }
+  .bug-vortex::after {
+    inset: 18%;
+    background: radial-gradient(circle, #000 55%, color-mix(in oklab, var(--color-brand-900) 70%, black) 100%);
+    animation: bug-vortex-spin-reverse 1.6s linear infinite;
+    box-shadow: 0 0 36px 6px color-mix(in oklab, var(--color-brand-400) 45%, transparent);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .bug-vortex::before, .bug-vortex::after { animation: none; }
+  }
+
+  /* Faíscas que estouram do portal no instante em que ele se fecha de volta —
+     cada <span> recebe o ângulo via --spark-angle inline (ver bug-report.tsx). */
+  @keyframes bug-spark-fly {
+    0% { transform: translate(-50%, -50%) rotate(var(--spark-angle)) translateX(0) scale(1); opacity: 1; }
+    100% { transform: translate(-50%, -50%) rotate(var(--spark-angle)) translateX(64px) scale(0); opacity: 0; }
+  }
+  .bug-spark {
+    position: fixed;
+    width: 6px;
+    height: 6px;
+    border-radius: 9999px;
+    background: color-mix(in oklab, var(--color-brand-400) 90%, transparent);
+    animation: bug-spark-fly .5s ease-out forwards;
+  }
+
+  /* Pulo de "estourou pra fora do portal" antes de correr de volta pro botão. */
+  @keyframes bug-pop-out {
+    0% { transform: translate(-50%, -50%) scale(0) rotate(0deg); }
+    55% { transform: translate(-50%, -50%) scale(1.3) rotate(10deg); }
+    100% { transform: translate(-50%, -50%) scale(1) rotate(0deg); }
+  }
+  .animate-bug-pop { animation: bug-pop-out .32s cubic-bezier(.34, 1.56, .64, 1) both; }
 
   /* Splash estático em app/layout.tsx: aparece no primeiro paint (puro HTML/CSS,
      antes do JS do cliente carregar) e é removido assim que app/page.tsx monta.

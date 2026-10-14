@@ -60,24 +60,32 @@ test("frontend tem o botão flutuante e o modal de reportar bug, montados uma ve
 
   assert.match(bugReport, /"use client"/);
   assert.match(bugReport, /RiBugFill/);
-  assert.match(bugReport, /<Dialog open={open} onClose={closeWithAnimation}/);
+  assert.match(bugReport, /<Dialog open={open} onClose={closeModal}/);
   assert.match(bugReport, /api<\{ message: string \}>\("\/api\/bug-reports", \{ method: "POST"/);
   assert.match(bugReport, /createPortal\(/);
   assert.match(bugReport, /getBoundingClientRect/);
-  assert.match(bugReport, /bug-portal-veil/);
+  assert.match(bugReport, /bug-vortex/);
 
   assert.match(workspace, /import \{ BugReportWidget \} from "\.\/bug-report"/);
   assert.match(workspace, /<BugReportWidget \/>/);
 });
 
-test("a animação de fechar o modal sempre passa pelas 5 fases, mesmo saindo por Esc/backdrop/cancelar", async () => {
+// Feedback real de uso: a primeira versão tocava a animação em QUALQUER
+// fechamento do modal (cancelar, backdrop, Esc, sucesso) — ficou estranho
+// fechar sem reportar e ver o inseto sumir num portal. Agora só o envio
+// COM SUCESSO dispara a festa; os outros fechamentos são instantâneos.
+test("animação só acontece depois de reportar com sucesso — cancelar/backdrop/Esc fecham sem festa", async () => {
   const bugReport = await readFile(new URL("app/bug-report.tsx", root), "utf8");
 
-  // As mesmas 5 fases descritas na especificação, nesta ordem de transição.
-  assert.match(bugReport, /"run-in" \| "portal-open" \| "waiting" \| "portal-close" \| "run-out"/);
-  assert.match(bugReport, /useEscapeClose\(open, \(\) => closeWithAnimation\(\)\)/);
-  // Cancelar e o próprio onClose do Dialog (backdrop/Esc/X) chamam a mesma função.
-  assert.match(bugReport, /onClick={closeWithAnimation}/);
-  // Sucesso também passa pela mesma função antes do aviso de confirmação.
-  assert.match(bugReport, /closeWithAnimation\(\);\s*\n\s*setNotice\(/);
+  // As 6 fases da celebração, nesta ordem de transição.
+  assert.match(bugReport, /"run-in" \| "vortex-open" \| "waiting" \| "vortex-close" \| "pop-out" \| "run-out"/);
+
+  // closeModal (sem animação) é o único handler de Cancelar/backdrop/Esc/X.
+  assert.match(bugReport, /function closeModal\(\) \{\s*\n\s*setOpen\(false\);\s*\n\s*setError\(""\);\s*\n\s*\}/);
+  assert.match(bugReport, /useEscapeClose\(open, closeModal\)/);
+  assert.match(bugReport, /onClick={closeModal}/);
+  assert.doesNotMatch(bugReport, /closeModal[\s\S]{0,80}runCelebration/);
+
+  // runCelebration só é chamado dentro de submit(), depois do POST ter dado certo.
+  assert.match(bugReport, /await api<\{ message: string \}>\("\/api\/bug-reports"[\s\S]{0,250}void runCelebration\(\);/);
 });
