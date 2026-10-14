@@ -28,6 +28,7 @@ Sala privada para assistir junto com amigos. A aplicação tem frontend React/Vi
 - senhas com PBKDF2-SHA256 e sessões em cookie `HttpOnly`;
 - banco PostgreSQL e containers separados para frontend e backend;
 - Concord Desktop (Windows, opcional): mesma interface do Railway dentro de um WebView2, com captura nativa de áudio isolado por processo (WASAPI process loopback) e vídeo de uma janela específica (Windows Graphics Capture) para transmitir jogos sem vazar Discord ou sons do Windows — ver [`desktop/README.md`](desktop/README.md).
+- botão flutuante "Reportar bug": formulário curto (título + descrição) que chega por e-mail ao administrador com o relato e a identidade de quem está logado; ao fechar o modal, uma pequena animação ("a corrida até o portal") comemora o envio.
 
 ## Rodar com Docker
 
@@ -75,6 +76,7 @@ Crie um projeto no Railway com um banco PostgreSQL e dois serviços ligados ao m
    - `PUBLIC_API_URL`: domínio público HTTPS deste backend, sem barra final;
    - `RESEND_API_KEY`: chave da API Resend;
    - `EMAIL_FROM`: remetente verificado, por exemplo `Concord <contas@seudominio.com>`;
+   - `BUG_REPORT_EMAIL`: caixa de entrada que recebe o e-mail do botão "Reportar bug". Reaproveita `RESEND_API_KEY`/`EMAIL_FROM`; sem ela, o report fica indisponível (503) sem derrubar o backend;
    - `CLOUDFLARE_TURN_KEY_ID`: ID da chave TURN criada no Cloudflare Realtime;
    - `CLOUDFLARE_TURN_API_TOKEN`: token secreto associado à chave TURN;
    - `CLOUDFLARE_TURN_TTL_SECONDS`: opcional, `3600` por padrão (mínimo 300, máximo 172800).

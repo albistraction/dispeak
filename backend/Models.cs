@@ -38,6 +38,7 @@ public sealed record CreateServerRequest(string Name);
 public sealed record UpdateServerProfileRequest(string Name, string? Description, string? IconUrl, string? BannerUrl, string? AccentColor);
 public sealed record CreateChannelRequest(string Name, string Kind);
 public sealed record PostMessageRequest(string Body, string? MediaUrl = null, string? MediaKind = null, Guid? ReplyToMessageId = null);
+public sealed record BugReportRequest(string Title, string Description);
 public sealed record EditMessageRequest(string Body);
 public sealed record ToggleMessageReactionRequest(string Kind, string Value);
 public sealed record MessageReaction(string Kind, string Value, int Count, bool ReactedByMe);

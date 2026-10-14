@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { RiNotificationFill, RiCameraFill, RiChat3Fill, RiCheckboxCircleFill, RiCastFill, RiHeadphoneFill, RiMicFill, RiMicOffFill, RiArrowDownSFill, RiArrowRightSFill, RiPhoneFill, RiPlayFill, RiSendPlaneFill, RiVolumeUpFill, RiVolumeMuteFill, RiDeleteBinFill } from "@remixicon/react";
 import { RiFileCopyFill, RiPencilFill, RiGroupFill, RiMoonFill, RiLogoutBoxRFill, RiMenuFill, RiMore2Fill, RiMovieFill, RiAddFill, RiSearchFill, RiSettings3Fill, RiVoiceprintFill, RiSunFill, RiSignalTowerFill, RiUserAddFill, RiVideoOnFill, RiVideoOffFill, RiCloseFill, RiSidebarFoldFill, RiSidebarUnfoldFill } from "@remixicon/react";
 import { API_URL, api, prefetch } from "./api-client";
+import { BugReportWidget } from "./bug-report";
 import { ensureConcordDesktopBridge } from "./concord-desktop";
 import { useEscapeClose } from "./overlay-utils";
 import { extractYouTubeVideoId } from "./playback-sync";
@@ -2026,6 +2027,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
         </div>
       </div>}
       <Toast>{notice}</Toast>
+      <BugReportWidget />
     </main>
   );
 }

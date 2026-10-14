@@ -149,6 +149,54 @@
     .animate-brand-breathe { animation: none; }
   }
 
+  /* Botão flutuante "Reportar bug" (app/bug-report.tsx) — pulso sutil de
+     chamada de atenção, mais lento e discreto que .animate-brand-breathe. */
+  @keyframes bug-button-pulse {
+    0%, 100% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-brand-500) 55%, transparent); }
+    50% { box-shadow: 0 0 0 9px color-mix(in oklab, var(--color-brand-500) 0%, transparent); }
+  }
+  .animate-bug-pulse {
+    animation: bug-button-pulse 2.6s ease-out infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .animate-bug-pulse { animation: none; }
+  }
+
+  /* Corridinha de pernas curtas do inseto na animação de fechar o modal de
+     bug report — leve esquisha/balanço, não só uma translação reta. */
+  @keyframes bug-scurry {
+    0%, 100% { transform: scaleX(1) scaleY(1) rotate(0deg); }
+    25% { transform: scaleX(1.18) scaleY(.85) rotate(-6deg); }
+    50% { transform: scaleX(.86) scaleY(1.12) rotate(0deg); }
+    75% { transform: scaleX(1.18) scaleY(.85) rotate(6deg); }
+  }
+  .animate-bug-scurry {
+    animation: bug-scurry .22s ease-in-out infinite;
+  }
+
+  /* Envelope fixo que carrega o inseto de uma posição real (getBoundingClientRect
+     do botão) até o centro da tela e de volta — a transição de left/top é o
+     que dá a sensação de corrida; o filho controla separadamente o fade/escala
+     ao entrar e sair do portal. */
+  .bug-runner {
+    position: fixed;
+    transform: translate(-50%, -50%);
+    transition: left .65s ease-in-out, top .65s ease-in-out;
+  }
+
+  /* "Portal" que o inseto abre: papel de parede preto que se expande a partir
+     do centro da tela (clip-path circle) e depois se retrai do mesmo ponto. */
+  .bug-portal-veil {
+    position: fixed;
+    inset: 0;
+    background: #000;
+    clip-path: circle(0% at 50% 50%);
+    transition: clip-path .48s ease-in-out;
+  }
+  .bug-portal-veil.bug-portal-veil-open {
+    clip-path: circle(150% at 50% 50%);
+  }
+
   /* Splash estático em app/layout.tsx: aparece no primeiro paint (puro HTML/CSS,
      antes do JS do cliente carregar) e é removido assim que app/page.tsx monta.
      Não depende de [data-theme] (só existe em runtime) — usa prefers-color-scheme. */
