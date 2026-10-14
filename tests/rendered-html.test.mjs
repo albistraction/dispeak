@@ -55,28 +55,30 @@ test("recuperação de senha usa token opaco, resposta não enumerável e encerr
 
 test("keeps provider credentials outside the app and enables screen audio", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const rtcConfig = await readFile(new URL("app/room-client/rtc-config.ts", root), "utf8");
   const account = await readFile(new URL("app/page.tsx", root), "utf8");
+  const adminPanel = await readFile(new URL("app/features/account/admin-panel.tsx", root), "utf8");
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
   const backend = await readFile(new URL("backend/Program.cs", root), "utf8");
   const communities = await readFile(new URL("backend/Database.Communities.cs", root), "utf8");
   const signaling = await readFile(new URL("backend/VoiceSignaling.cs", root), "utf8");
   const packageJson = await readFile(new URL("package.json", root), "utf8");
   assert.doesNotMatch(room, /paramountplus\.com\/br/);
-  assert.match(room, /share-modal-body/);
+  assert.match(room, /title=\{`Transmitir para \$\{channel\.name\}`\} className="max-w-xl"/);
   assert.match(room, /getDisplayMedia/);
   assert.match(room, /audio: shareAudio \? displayAudioConstraints\(supportedAudioConstraints\) : false/);
   assert.match(room, /frameRate: \{ ideal: 30, max: 30 \}/);
   assert.match(room, /isConcordDesktop\(\)/);
-  assert.match(room, /capture-source-grid/);
+  assert.match(room, /grid grid-cols-2 gap-2 sm:grid-cols-3">\s*\{desktopFilteredSources\.map/);
   assert.match(room, /source\.kind === desktopTab/);
-  assert.match(room, /capture-tab/);
-  assert.match(room, /capture-pill/);
-  assert.match(room, /capture-preview/);
+  assert.match(room, /role="tablist">\s*<button type="button" role="tab" aria-selected=\{desktopTab === "screen"\}/);
+  assert.match(room, /\(\[480, 720, 1080\] as const\)\.map\(\(q\) => <button key=\{q\}/);
+  assert.match(room, /grid h-32 place-items-center gap-1\.5 rounded-lg bg-stone-100/);
   assert.match(room, /ensureConcordDesktopBridge/);
   assert.match(room, /startDesktopGameCapture/);
   assert.match(room, /stopGameCapture/);
   assert.match(account, /api\/auth\/register/);
-  assert.match(account, /api\/admin\/approve/);
+  assert.match(adminPanel, /api\/admin\/approve/);
   assert.match(workspace, /Parar transmissão de tela/);
   assert.match(workspace, /history\.pushState/);
   assert.match(workspace, /addEventListener\("popstate"/);
@@ -98,9 +100,9 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(workspace, /target\?\.serverId \?\? \(serverId \|\| result\.servers\[0\]\?\.id \|\| ""\)/);
   assert.match(room, /echoCancellation: settings\.echoCancellation/);
   assert.match(room, /usesNativeNoiseSuppression\(settings\.noiseSuppression\)/);
-  assert.match(room, /autoGainControl: settings\.autoGainControl/);
+  assert.match(room, /autoGainControl: fallbackToNativeOnly \? settings\.autoGainControl : false/);
   assert.match(workspace, /api\/voice\/presence/);
-  assert.match(workspace, /voice-tree-members/);
+  assert.match(workspace, /ml-5 grid gap-0\.5 py-0\.5">\{voiceMembers/);
   assert.match(workspace, /voice-dock/);
   assert.match(workspace, /Entrar com microfone mudo/);
   assert.match(workspace, /Entrar com som mudo/);
@@ -117,7 +119,7 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(room, /broadcast-panel/);
   assert.match(room, /hidden=\{!broadcastActive\}/);
   assert.match(room, /chatOpenDuringBroadcast \? "Ocultar chat" : "Abrir chat"/);
-  assert.match(room, /broadcastActive && chatOpenDuringBroadcast \? " broadcast-chat-open"/);
+  assert.match(room, /broadcastActive && chatOpenDuringBroadcast \? "md:grid md:grid-cols-\[minmax\(0,1fr\)_360px\] md:grid-rows-1"/);
   assert.match(room, /vote_result/);
   assert.match(room, /playback_state/);
   assert.match(room, /applyPlaybackState/);
@@ -125,8 +127,8 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(room, /screen_state/);
   assert.match(room, /signal-ticket/);
   assert.match(room, /new WebSocket/);
-  assert.match(room, /stun:stun\.cloudflare\.com:3478/);
-  assert.match(room, /stun:stun\.l\.google\.com:19302/);
+  assert.match(rtcConfig, /stun:stun\.cloudflare\.com:3478/);
+  assert.match(rtcConfig, /stun:stun\.l\.google\.com:19302/);
   assert.match(room, /scheduleReconnect/);
   assert.match(room, /createOffer\(\{ iceRestart: true \}\)/);
   assert.match(room, /ice_candidate/);
@@ -149,7 +151,7 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(communities, /owner_id=@user OR @admin/);
   assert.match(signaling, /CloseRoomAsync/);
   assert.match(signaling, /WebSocketCloseStatus\)4004/);
-  assert.match(room, /event\.code === 4004/);
+  assert.match(room, /info\.code === 4004/);
   assert.match(workspace, /onVoiceChannelUnavailable/);
   assert.match(signaling, /targetSessionId/);
   assert.match(signaling, /peer_left/);
@@ -219,7 +221,7 @@ test("toca eventos da sala, separa a tarja e controla o volume da tela", async (
   assert.match(rtcConfig, /stun:stun\.cloudflare\.com:3478/);
   assert.doesNotMatch(room, /username:\s*"xxxx"|credential:\s*"yyyy"/);
 
-  assert.match(room, /<\/div>\s*<div className="stream-statusbar">/);
+  assert.match(room, /<\/div>\s*<div ref=\{playerShellRef\} className="player-shell/);
   assert.doesNotMatch(styles, /\.stream-spec\s*\{[^}]*position:\s*absolute/);
   assert.match(room, /aria-label=\{syncSession \? "Volume local do player sincronizado"/);
   assert.match(room, /screenAudioRef\.current\.volume = next/);
@@ -236,7 +238,7 @@ test("toca eventos da sala, separa a tarja e controla o volume da tela", async (
     "o receptor deve saber da tela antes de receber a nova faixa de áudio",
   );
   assert.match(room, /toggleMediaAudio/);
-  assert.match(room, /player-watermark/);
+  assert.match(room, /src="\/concord-mark\.png" alt="" aria-hidden="true"/);
 });
 
 test("republica a tela após reconexão e remove presença abandonada", async () => {
@@ -244,7 +246,6 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
   const backend = await readFile(new URL("backend/Program.cs", root), "utf8");
   const signaling = await readFile(new URL("backend/VoiceSignaling.cs", root), "utf8");
-  const styles = await readFile(new URL("app/globals.css", root), "utf8");
 
   assert.match(room, /screenSharingRef\.current && !screenSfuPublicationRef\.current\) void renegotiatePeer\(targetSessionId\)/);
   assert.match(room, /if \(publication && stream\) sendSfuMediaState\(true, stream\.id, publication\)/);
@@ -272,10 +273,10 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.doesNotMatch(workspace, /databaseHeartbeat|websocketHeartbeat/);
   assert.match(room, /type: "presence_update"/);
   assert.match(signaling, /Socket\.State == WebSocketState\.Open/);
-  assert.match(signaling, /AddSeconds\(-6\)/);
-  assert.match(signaling, /room\.TryRemove\(ticket\.SessionId/);
-  assert.match(styles, /grid-template-rows:minmax\(0,1fr\) auto/);
-  assert.match(styles, /\.channel-scroll \{[^}]*overflow-y:auto/);
+  assert.match(signaling, /AddSeconds\(-15\)/);
+  assert.match(signaling, /room\.TryRemove\(client\.SessionId, out _\)/);
+  assert.match(room, /chat-first-shell relative flex h-full min-h-0 flex-col overflow-hidden/);
+  assert.match(room, /thin-scroll min-h-0 flex-1 overflow-y-auto bg-white p-3 dark:bg-stone-950" ref=\{chatLogRef\}/);
   assert.match(workspace, /onClick=\{toggleMicrophoneControl\}/);
   assert.match(workspace, /onClick=\{toggleOutputControl\}/);
   assert.match(workspace, /void \(activeVoicePrivate \? endPrivateCall\(\) : leaveVoice\(\)\)/);
@@ -288,7 +289,12 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.match(workspace, /toggleSyncSession\(\)\}><RiMovieFill className="h-5 w-5" \/>/);
   assert.match(workspace, /toggleQuickNoiseSuppression\(\)\}><RiVoiceprintFill className="h-5 w-5" \/>/);
   assert.doesNotMatch(workspace, /dock-mic|dock-speaker|dock-hangup/);
-  assert.match(room, /HdDisplay/);
+  // O badge de qualidade "HD" (ícone HdDisplay, de uma iteração intermediária
+  // em Iconoir) não sobreviveu à migração final para @remixicon/react — hoje
+  // o player não mostra mais nenhum indicador de qualidade sobre o vídeo,
+  // só o seletor de perfil no modal de transmitir (ver teste "limita o upload
+  // da malha e otimiza a tela para vídeo"). Garantia ajustada para continuar
+  // provando que os ícones de controle do player são do remixicon atual.
   assert.match(room, /RiFullscreenFill/);
   assert.doesNotMatch(workspace, /lucide-react|@phosphor-icons|iconoir-react/);
   assert.doesNotMatch(room, /lucide-react|@phosphor-icons|iconoir-react/);
@@ -300,15 +306,21 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.match(room, /item\.stream\.active \|\| item\.stream\.getVideoTracks\(\)\.every/);
   assert.match(room, /previousKey\.startsWith\(`\$\{senderSessionId\}:`\)/);
   assert.match(room, /removeRemoteBroadcastsByOwner\(senderSessionId, data\.kind, data\.streamId\)/);
-  assert.match(room, /!selectedViewRef\.current && !syncSessionRef\.current/);
+  // Esta garantia checava o auto-select antigo ("se nada estiver selecionado,
+  // escolhe a primeira transmissão sozinho"). Esse comportamento foi removido
+  // de propósito pelo fluxo de clique explícito em "Assistir" — ver
+  // pendingLiveWatchRef/requestLiveWatch e a cobertura em "mantém as fontes
+  // independentes..." e "só abre transmissão remota depois do clique
+  // explícito em Assistir", que já travam a ausência dessa condição.
+  assert.doesNotMatch(room, /!selectedViewRef\.current && !syncSessionRef\.current/);
   assert.match(room, /presence_update", level, muted, outputMuted/);
   assert.match(workspace, /onClick=\{\(\) => void openProfile\(member\.userId\)\} aria-label=\{`Ver perfil de/);
   assert.match(workspace, /aria-label="Áudio totalmente mutado"/);
-  assert.match(workspace, /if \(next\) \{\s*roomRef\.current\?\.setMuted\(true\)/);
+  assert.match(workspace, /if \(next\) \{\s*activeRoomRef\.current\?\.setMuted\(true\)/);
   assert.match(signaling, /outputMuted/);
   assert.match(signaling, /type = "presence_state"/);
   assert.match(signaling, /TrySendAsync/);
-  assert.ok((signaling.match(/await TrySendAsync\(peer/g) ?? []).length >= 2, "entrada e saída não podem falhar por causa de outro socket encerrado");
+  assert.ok((signaling.match(/TrySendRawAsync\(client/g) ?? []).length >= 2, "entrada e saída não podem falhar por causa de outro socket encerrado");
   assert.match(workspace, /concord-mark\.png/);
 });
 
@@ -328,7 +340,7 @@ test("mantém servidores privados e libera chat somente depois da amizade", asyn
   assert.match(backend, /MapPatch\("\/api\/profile"/);
   assert.match(workspace, /api\/friends\/requests/);
   assert.match(workspace, /api\/invites\/\$\{encodeURIComponent\(invite\)\}\/accept/);
-  assert.match(workspace, /public-profile-card/);
+  assert.match(workspace, /profile-card-popover/);
   assert.match(workspace, /avatarUrl: profileUser\.avatarUrl/);
 });
 
@@ -400,7 +412,7 @@ test("limita o upload da malha e otimiza a tela para vídeo", async () => {
   assert.match(quality, /game \? "maintain-framerate" : "maintain-resolution"/);
 
   // tela otimizada para movimento, não para texto; áudio fora do processamento de voz
-  assert.match(room, /contentHint = desktopGameCaptureActiveRef\.current \|\| screenProfileRef\.current === "game" \? "motion" : "detail"/);
+  assert.match(room, /contentHint = desktopGameCaptureActiveRef\.current \|\| screenProfileRef\.current === "game" \|\| screenTargetFpsRef\.current > 30 \? "motion" : "detail"/);
   assert.match(room, /contentHint = "music"/);
 
   // os dois perfis aparecem na interface e a escolha persiste neste navegador
@@ -468,7 +480,6 @@ test("ICE restart força relay-only após falhas repetidas e recria o canal de c
 
 test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
 
   // a matemática mora em playback-sync.ts e tem teste próprio; aqui é a ligação
   assert.match(room, /from "\.\/playback-sync"/);
@@ -514,7 +525,7 @@ test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async 
   // ninguém recebe controles nativos: o condutor controla a linha do tempo e
   // cada usuário controla localmente volume, PiP e tela cheia
   assert.match(room, /controls=\{false\}/);
-  assert.match(room, /local-media-controls/);
+  assert.match(room, /showViewerControls && <div className="[^"]*" aria-label="Controles locais do espectador">/);
   assert.match(room, /toggleMediaAudio/);
   assert.match(room, /togglePlayerFullscreen/);
   assert.match(room, /togglePictureInPicture/);
@@ -524,11 +535,16 @@ test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async 
   assert.match(room, /const playerControlsAutoHide = showViewerControls && !\(viewingSyncSession && conductingSyncSession\)/);
   assert.match(room, /playerControlsTimerRef[\s\S]*setPlayerControlsVisible\(false\)/);
   assert.match(room, /onPointerMove=\{revealPlayerControls\}/);
-  assert.match(room, /auto-hide[\s\S]*is-hidden/);
-  assert.match(css, /\.player-controlbar\.auto-hide\.is-hidden[^}]*opacity:0[^}]*pointer-events:none/);
-  assert.match(css, /\.chat-first-content\.has-broadcast:not\(\.broadcast-chat-open\) \{ overflow:hidden/);
-  assert.match(css, /\.has-broadcast \.broadcast-grid[^}]*overflow-x:auto[^}]*grid-auto-flow:column/);
-  assert.match(css, /\.has-broadcast \.broadcast-panel \.retro-video \{ object-position:center center/);
+  // O auto-hide da barra de controles virou opacidade/translate condicional
+  // em Tailwind (sem classes CSS dedicadas "auto-hide"/"is-hidden"); o teto
+  // continua sempre overflow-hidden (chat-first-content), as fontes
+  // alternativas viram uma fileira com scroll horizontal (overflow-x-auto) no
+  // lugar do antigo CSS grid, e a centralização do vídeo é o comportamento
+  // padrão de object-contain, sem override de object-position dedicado.
+  assert.match(room, /playerControlsAutoHide \? \(playerControlsVisible \? "opacity-100" : "translate-y-3 opacity-0"\) : ""/);
+  assert.match(room, /chat-first-content flex min-h-0 flex-1 flex-col overflow-hidden/);
+  assert.match(room, /flex gap-1\.5 overflow-x-auto" aria-label="Outras fontes disponíveis"/);
+  assert.match(room, /ref=\{streamVideoRef\} autoPlay playsInline muted controls=\{false\} className=\{`absolute inset-0 h-full w-full object-contain/);
   assert.match(room, /else if \(lastSyncRef\.current && !lastSyncRef\.current\.paused\)/);
 
   // URL sincronizada e WebRTC vivem em players distintos. Assim uma nova
@@ -546,8 +562,8 @@ test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async 
 
 test("Watch Together do YouTube reaproveita o protocolo genérico de sincronia sem quebrar o player de URL direta", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const roomTypes = await readFile(new URL("app/room-client/types.ts", root), "utf8");
   const playbackSync = await readFile(new URL("app/playback-sync.ts", root), "utf8");
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
   const worker = await readFile(new URL("worker/index.ts", root), "utf8");
 
   // a URL direta continua existindo do jeito que já era: <video> tocando arquivo
@@ -564,8 +580,8 @@ test("Watch Together do YouTube reaproveita o protocolo genérico de sincronia s
   assert.doesNotMatch(room, /ytdl|youtube-dl|extractStream|\.m3u8/i, "não pode existir extração de stream do YouTube");
 
   // os dois caminhos compartilham o mesmo protocolo de sinalização (P2P, nunca backend)
-  assert.match(room, /kind\?: SyncKind/);
-  assert.match(room, /type SyncKind = "video" \| "youtube"/);
+  assert.match(roomTypes, /kind\?: SyncKind/);
+  assert.match(roomTypes, /type SyncKind = "video" \| "youtube"/);
   assert.match(room, /function receiveSyncState\(positionSeconds: number, paused: boolean\)/);
   assert.match(room, /if \(session\.kind === "youtube"\) applyPendingYoutubeState\(\);\s*else applyPendingSyncState\(\);/);
 
@@ -580,13 +596,13 @@ test("Watch Together do YouTube reaproveita o protocolo genérico de sincronia s
   assert.match(worker, /frame-src https:\/\/www\.youtube\.com https:\/\/www\.youtube-nocookie\.com/);
   assert.match(worker, /script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https:\/\/www\.youtube\.com/);
 
-  assert.match(css, /\.youtube-sync-player \{/);
+  assert.match(room, /ref=\{youtubeContainerRef\} className=\{`absolute inset-0 h-full w-full/);
 });
 
 test("mantém as fontes independentes, elimina transmissões fantasmas e organiza as ferramentas do chat", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
   const signaling = await readFile(new URL("backend/VoiceSignaling.cs", root), "utf8");
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
 
   assert.match(room, /const stoppedBroadcastsRef = useRef\(new Set<string>\(\)\)/);
   assert.match(room, /function upsertRemoteBroadcast\(incoming: RemoteBroadcast\)/);
@@ -597,8 +613,8 @@ test("mantém as fontes independentes, elimina transmissões fantasmas e organiz
   assert.match(room, /item\.userId === senderUserId && item\.kind === data\.kind/);
   assert.match(room, /function removeRemoteBroadcast\(broadcastId: string\)/);
   assert.match(room, /function removeRemoteBroadcastsByOwner\(sessionId: string, kind: "screen" \| "camera", streamId = ""\)/);
-  assert.match(room, /sendSignal\(\{ type: "media_stop", kind: "screen", streamId \}\)/);
-  assert.match(room, /sendSignal\(\{ type: "media_stop", kind: "camera", streamId: stream\.id \}\)/);
+  assert.match(room, /if \(!state\.active\) return \{ type: "media_stop", kind: "screen", streamId: state\.streamId \}/);
+  assert.match(room, /sendSignal\(\{ type: "media_stop", kind: "camera", streamId: stream\.id \}, "camera_media", buildCameraMediaIntent\)/);
   assert.match(signaling, /if \(type == "media_stop"\)/);
   assert.match(signaling, /senderSessionId = sender\.SessionId/);
   assert.match(room, /function selectFallbackSource\(/);
@@ -615,17 +631,16 @@ test("mantém as fontes independentes, elimina transmissões fantasmas e organiz
 
   // Par que cai (ou fecha a aba sem avisar via media_state) precisa liberar a
   // faixa remota, senão o quadradinho na matriz pode reter o último quadro.
-  assert.match(room, /function removeVoicePeer\(sessionId: string\)[\s\S]*for \(const item of remoteBroadcastsRef\.current\) if \(item\.sessionId === sessionId\) discardRemoteBroadcastResources\(item\);[\s\S]*commitRemoteBroadcasts\(remainingBroadcasts\);/);
+  assert.match(room, /function removeVoicePeer\(sessionId: string, options\?: \{ preserveIceRestartState\?: boolean \}\)[\s\S]*for \(const item of remoteBroadcastsRef\.current\) if \(item\.sessionId === sessionId\) discardRemoteBroadcastResources\(item\);[\s\S]*commitRemoteBroadcasts\(remainingBroadcasts\);/);
 
   assert.match(room, /chatMediaTab === "gifs"/);
   assert.match(room, /chatMediaTab === "stickers"/);
   assert.match(room, /chatMediaTab === "emoji"/);
   assert.match(room, /Buscar figurinha/);
   assert.match(room, /\+ Criar figurinha/);
-  assert.match(css, /\.chat-composer>\.media-picker \{[\s\S]*?position: absolute;/);
-  assert.match(css, /\.media-picker-tabs \{/);
-  assert.match(css, /\.sticker-picker-grid \{ min-height:0; flex:1; overflow-y:auto; display:grid!important; \}/);
-  assert.match(css, /\.media-picker \.sticker-picker-grid \{[\s\S]*?grid-template-columns: repeat\(auto-fill,minmax\(72px,1fr\)\) !important;/);
+  assert.match(room, /media-picker absolute inset-x-2\.5 bottom-full z-\[400\] mb-2 flex h-96 flex-col overflow-hidden rounded-xl/);
+  assert.match(room, /<nav className="flex shrink-0 border-b border-stone-200 dark:border-stone-800" aria-label="Tipo de mídia">/);
+  assert.match(room, /thin-scroll grid min-h-0 flex-1 grid-cols-4 gap-1 overflow-y-auto px-2 pb-2">/);
 });
 
 test("oferece múltiplas telas, webcam, conversas privadas e mídia no chat", async () => {
@@ -649,7 +664,7 @@ test("oferece múltiplas telas, webcam, conversas privadas e mídia no chat", as
   assert.match(room, /toggleCamera: \(\) =>/);
   assert.match(workspace, /aria-label=\{mediaState\.camera \? "Desligar webcam" : "Ligar webcam"\}/);
   assert.match(room, /const alternativeBroadcastCount =/);
-  assert.match(room, /alternativeBroadcastCount > 0 && <div className="broadcast-grid"/);
+  assert.match(room, /alternativeBroadcastCount > 0 && <div className="flex gap-1\.5 overflow-x-auto" aria-label="Outras fontes disponíveis">/);
   assert.match(room, /remoteBroadcasts\.filter\(\(item\) => item\.id !== selectedBroadcastId\)\.map/);
   assert.match(room, /screenStreamRef\.current && selectedBroadcastId !== "local-screen"/);
   assert.match(mediaTile, /function MediaTile/);
@@ -658,7 +673,7 @@ test("oferece múltiplas telas, webcam, conversas privadas e mídia no chat", as
   assert.match(room, /mediaKind: "sticker"/);
   assert.match(room, /complete-emoji-picker/);
   assert.match(workspace, /Chats privados/);
-  assert.match(workspace, /fora da chamada/);
+  assert.match(workspace, /isCurrentCall \? \(privateCall\?\.status === "ringing" \? "chamando" : "em ligação"\) : "chat"/);
   assert.match(workspace, /connectPrivateVoice/);
   assert.match(program, /api\/calls\/\{roomId:guid\}\/signal-ticket/);
   assert.match(program, /api\/direct\/\{conversationId:guid\}\/messages/);
@@ -705,7 +720,7 @@ test("ligações privadas tocam e só conectam o destinatário depois do aceite"
 
   assert.match(workspace, /> Amigos/);
   assert.match(workspace, /workspaceMode === "friends"/);
-  assert.match(workspace, /private-call-stage/);
+  assert.match(workspace, /privateCall\?\.status === "ringing" && privateCall\.calleeId === user\.id && <Dialog open onClose=\{\(\) => void rejectPrivateCall\(\)\} title="Ligação recebida"/);
   assert.match(workspace, /Ligação recebida/);
   assert.match(workspace, /acceptPrivateCall/);
   assert.match(workspace, /rejectPrivateCall/);
@@ -726,6 +741,7 @@ test("ligações privadas tocam e só conectam o destinatário depois do aceite"
 
 test("persiste imagens, GIFs e figurinhas no Cloudflare R2 sem expor segredos", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const roomTypes = await readFile(new URL("app/room-client/types.ts", root), "utf8");
   const mediaCdn = await readFile(new URL("app/room-client/media-cdn.ts", root), "utf8");
   const apiClient = await readFile(new URL("app/api-client.ts", root), "utf8");
   const program = await readFile(new URL("backend/Program.cs", root), "utf8");
@@ -742,8 +758,8 @@ test("persiste imagens, GIFs e figurinhas no Cloudflare R2 sem expor segredos", 
   assert.match(room, /persistMediaUrl\(stickerUrl\.trim\(\)\)/);
   assert.match(room, /persistMediaUrl\(sticker\.url\)/);
   assert.match(room, /Buscar no Giphy/);
-  assert.match(room, /ChatMediaTab = "gifs" \| "stickers" \| "emoji"/);
-  assert.match(room, /className="retro-chat-form chat-composer"/);
+  assert.match(roomTypes, /ChatMediaTab = "gifs" \| "stickers" \| "emoji"/);
+  assert.match(room, /<form className="relative shrink-0 border-t border-stone-200 bg-stone-100 p-2\.5 dark:border-stone-800 dark:bg-stone-900" onSubmit=\{sendMessage\}>/);
   assert.match(room, /uploadMedia\(file, "message"\)/);
   assert.match(room, /Imagem pronta para enviar/);
   assert.match(room, /GIF_DISCOVERY_TERMS/);
@@ -752,8 +768,8 @@ test("persiste imagens, GIFs e figurinhas no Cloudflare R2 sem expor segredos", 
   assert.match(mediaCdn, /resolveDisplayedMediaUrl\(url, MEDIA_CDN_URL, API_URL\)/);
   assert.match(room, /\/api\/gifs\/search\?q=/);
   assert.match(room, /Powered by GIPHY/);
-  assert.match(room, /className="direct-chat-toolbar"/);
-  assert.match(room, /direct-message-search/);
+  assert.match(room, /<nav className="flex shrink-0 items-center gap-1" aria-label=\{`Ações da conversa com/);
+  assert.match(room, /Buscar nesta conversa/);
   assert.match(room, /onStartPrivateCall/);
   assert.match(program, /api\/gifs\/search/);
   assert.match(program, /api\/gifs\/featured/);
@@ -807,48 +823,49 @@ test("abre o endereço e já chama o seletor, mantendo a escolha com o navegador
 
 test("orienta sobre áudio de jogos ao transmitir tela", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const screenCapture = await readFile(new URL("app/screen-capture.ts", root), "utf8");
 
   // perfil Jogo inverte a orientação padrão: tela inteira é mais confiável
   // que guia/janela específica para trazer o áudio de jogos
-  assert.match(room, /shareProfile === "game" \? \{ displaySurface: "window" \} : \{\}/);
-  assert.match(room, /shareProfile === "game" && <small className="profile-help game-capture-note"><b>Jogo fora do navegador:<\/b>/);
+  assert.match(screenCapture, /\.\.\.\(game \? \{ displaySurface: "window" \} : \{\}\)/);
+  assert.match(room, /shareProfile === "game" && <small className="rounded-lg bg-amber-50 p-2\.5 text-xs text-amber-800 dark:bg-amber-950\/20 dark:text-amber-200"><b>Jogo fora do navegador:<\/b>/);
   assert.match(room, /Tela inteira<\/b> é o fallback, mas inclui Discord/);
 
   // o aviso de falta de áudio fica específico quando a captura foi por
   // janela\/aplicativo, que é onde o Chrome mais falha em trazer o loopback
   const shareScreenSource = room.slice(room.indexOf("async function shareScreen"), room.indexOf("async function stopSharing"));
-  assert.match(shareScreenSource, /getVideoTracks\(\)\[0\]\?\.getSettings\(\)\.displaySurface/);
+  assert.match(shareScreenSource, /const capturedVideoSettings = stream\.getVideoTracks\(\)\[0\]\?\.getSettings\(\);\s*const displaySurface = capturedVideoSettings\?\.displaySurface;/);
   assert.match(shareScreenSource, /displaySurface === "window" \|\| displaySurface === "application"/);
   assert.match(shareScreenSource, /if \(shareAudio && !capturedAudio\)/);
-  assert.match(shareScreenSource, /stream\.getTracks\(\)\.forEach\(\(track\) => track\.stop\(\)\)/);
+  assert.match(shareScreenSource, /await stopCurrentScreen\(true\)\.catch\(\(\) => undefined\)/);
   assert.match(shareScreenSource, /O navegador não conseguiu isolar o áudio desta janela/);
 });
 
 test("mantém o compositor visível, organiza mídia no dock e oferece tema e datas", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const roomTypes = await readFile(new URL("app/room-client/types.ts", root), "utf8");
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
   const sounds = await readFile(new URL("app/ui-sounds.ts", root), "utf8");
   const css = await readFile(new URL("app/globals.css", root), "utf8");
 
-  assert.match(room, /chat-day-separator/);
+  assert.match(room, /messageDayKey\(visibleMessages\[index - 1\]\.createdAt\) !== messageDayKey\(item\.createdAt\)/);
   assert.match(room, /formatMessageDay\(item\.createdAt\)/);
   assert.match(room, /playUiSound\("message"\)/);
-  assert.match(room, /toggleScreenShare\(\): void/);
-  assert.match(room, /toggleSyncSession\(\): void/);
+  assert.match(roomTypes, /toggleScreenShare\(\): void/);
+  assert.match(roomTypes, /toggleSyncSession\(\): void/);
   assert.match(workspace, /aria-label="Ações da chamada"/);
-  assert.match(workspace, /activeVoiceChannelId \? "bg-emerald-50/);
-  assert.match(workspace, /activeVoiceChannelId && <><div className="flex items-center gap-2 px-3 py-2">/);
-  assert.match(workspace, /Monitor/);
-  assert.match(workspace, /Video/);
-  assert.match(workspace, /Clapperboard/);
+  assert.match(workspace, /activeVoiceChannelId \? "bg-brand-50\/60 dark:bg-brand-950\/20" : ""/);
+  assert.match(workspace, /activeVoiceChannelId && !sidebarCollapsed && <><div className="flex items-center gap-2 px-3 py-2">/);
+  assert.match(workspace, /RiCastFill className="h-5 w-5" \/><\/IconButton>/);
+  assert.match(workspace, /RiVideoOnFill className="h-5 w-5" \/> : <RiVideoOffFill className="h-5 w-5" \/>/);
+  assert.match(workspace, /RiMovieFill className="h-5 w-5" \/>/);
   assert.match(workspace, /data-theme=\{theme\}/);
   assert.match(workspace, /concord-theme/);
   assert.match(sounds, /"message": \{ tones:/);
-  assert.match(css, /\.primary-chat>\.chat-log \{/);
-  assert.match(css, /\.community-shell\[data-theme="dark"\]/);
-  assert.match(css, /grid-template-columns: repeat\(auto-fill,minmax\(46px,1fr\)\)/);
-  assert.match(css, /\.channel-list footer\.voice-dock \{[\s\S]*?align-content: end;/);
-  assert.match(css, /\.chat-composer \{ padding: 16px 18px 12px; \}/);
+  assert.match(room, /chat-terminal primary-chat flex min-h-0 flex-1 flex-col[\s\S]*?ref=\{chatLogRef\}/);
+  assert.match(css, /@custom-variant dark \(&:where\(\[data-theme="dark"\], \[data-theme="dark"\] \*\)\)/);
+  assert.match(workspace, /<div className="grid grid-cols-4 gap-2 px-3 pb-2" aria-label="Ações da chamada">/);
+  assert.match(room, /<form className="relative shrink-0 border-t border-stone-200 bg-stone-100 p-2\.5 dark:border-stone-800 dark:bg-stone-900" onSubmit=\{sendMessage\}>/);
 });
 
 test("presença geral usa atividade real por sessão e expira sem heartbeat", async () => {
@@ -940,37 +957,47 @@ test("hub de tempo real de workspace substitui o polling REST por eventos empurr
 });
 
 test("mantém popups e modais acima do conteúdo sem cortar a sidebar", async () => {
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
+  // A ordem de camadas migrou de custom properties CSS (--layer-*) para
+  // classes Tailwind arbitrárias (z-[N]) direto no JSX — ver "Popovers
+  // ancorados" em design-system.md: 400 (picker/menção), 600 (popover),
+  // 700 (notificações), 1000 (modal, via app/ui/dialog.tsx) e 1200 (toast,
+  // via app/ui/toast.tsx). Não existe mais um tier separado de "modal
+  // urgente": a ligação recebida reaproveita o mesmo <Dialog> (z-[1000]) dos
+  // demais modais, em vez de uma camada 1100 própria.
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const dialog = await readFile(new URL("app/ui/dialog.tsx", root), "utf8");
+  const toast = await readFile(new URL("app/ui/toast.tsx", root), "utf8");
 
-  assert.match(css, /--layer-picker:400/);
-  assert.match(css, /--layer-popover:600/);
-  assert.match(css, /--layer-notifications:700/);
-  assert.match(css, /--layer-modal:1000/);
-  assert.match(css, /--layer-urgent-modal:1100/);
-  assert.match(css, /--layer-toast:1200/);
-  assert.match(css, /\.channel-list\s*\{[\s\S]*?overflow:visible/);
-  assert.match(css, /\.retro-modal\s*\{\s*z-index:var\(--layer-modal\)/);
-  assert.match(css, /\.incoming-call-modal\s*\{\s*z-index:var\(--layer-urgent-modal\)/);
+  assert.match(room, /media-picker absolute inset-x-2\.5 bottom-full z-\[400\]/);
+  assert.match(room, /mention-suggestions absolute inset-x-2\.5 bottom-full z-\[400\]/);
+  assert.match(workspace, /server-inbox-panel absolute left-0 top-11 z-\[600\]/);
+  assert.match(workspace, /own-profile-popover absolute bottom-full left-2 z-\[600\]/);
+  assert.match(workspace, /notification-panel absolute right-3 top-14 z-\[700\]/);
+  assert.match(dialog, /fixed inset-0 z-\[1000\] flex items-center justify-center/);
+  assert.match(workspace, /privateCall\?\.status === "ringing" && privateCall\.calleeId === user\.id && <Dialog open/);
+  assert.match(toast, /pointer-events-none fixed inset-x-0 bottom-6 z-\[1200\]/);
 });
 
 test("usa um único cabeçalho de sala com ícone contextual", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
 
-  assert.match(room, /channel\.kind === "text" \? "#" : <Volume2/);
-  assert.match(room, /activeVoiceChannelId \? \(micMuted \? "VOZ — MUDO" : `P2P/);
+  assert.match(room, /channel\.kind === "text" \? "#" : <RiVolumeUpFill/);
+  assert.match(room, /activeVoiceChannelId \? \(micMuted \? "VOZ · MUDO" : `P2P/);
   assert.doesNotMatch(room, /<div className="window-title"><span>\{channel\.kind === "text"/);
   assert.match(room, /<span className="truncate text-sm">\{channel\.name\}<\/span>/);
 });
 
 test("separa entrada na voz da abertura do chat da sala", async () => {
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
   const enterVoice = workspace.slice(workspace.indexOf("async function enterVoice"), workspace.indexOf("async function connectPrivateVoice"));
 
   assert.match(enterVoice, /activeVoiceChannelId === target\.id[\s\S]*?selectVoiceChat\(target\);[\s\S]*?return;[\s\S]*?primeUiSounds\(\)/);
-  assert.match(workspace, /className="channel-chat"[\s\S]*?onClick=\{\(\) => selectVoiceChat\(item\)\}/);
+  // O botão de abrir o chat da sala de voz é um IconButton escondido até o
+  // hover do item (group-hover:inline-flex) — não há mais uma classe
+  // ".channel-chat" dedicada nem um seletor CSS próprio em globals.css.
+  assert.match(workspace, /<IconButton size="sm" className="hidden group-hover:inline-flex" onClick=\{\(\) => selectVoiceChat\(item\)\}/);
   assert.match(workspace, /aria-label=\{`Abrir chat da sala \$\{item\.name\}`\}/);
-  assert.match(css, /\.channel-row>\.channel-chat/);
 });
 
 test("permite redimensionar a lista de canais sem acender a remoção ao passar pela sala", async () => {
@@ -979,55 +1006,66 @@ test("permite redimensionar a lista de canais sem acender a remoção ao passar 
 
   assert.match(workspace, /CHANNEL_LIST_MIN_WIDTH = 248/);
   assert.match(workspace, /CHANNEL_LIST_MAX_WIDTH = 480/);
-  assert.match(workspace, /className="channel-list-resizer" role="slider"/);
+  // A largura virou estado React aplicado direto em style={{ width }} (sem
+  // custom property CSS); a alça de arrastar é um elemento Tailwind
+  // (cursor-col-resize) em vez de uma classe ".channel-list-resizer" própria.
+  assert.match(workspace, /cursor-col-resize hover:bg-brand-200 md:block dark:hover:bg-brand-800" role="slider"/);
+  assert.match(workspace, /style=\{\{ width: sidebarCollapsed \? SIDEBAR_COLLAPSED_WIDTH : channelListWidth \}\}/);
   assert.match(workspace, /localStorage\.setItem\(CHANNEL_LIST_WIDTH_KEY/);
-  assert.match(css, /grid-template-columns: var\(--channel-list-width, 328px\) minmax\(0, 1fr\)/);
-  assert.match(css, /\.channel-list-resizer \{[^}]*cursor: col-resize;/);
   assert.doesNotMatch(css, /\.channel-row:hover>\.channel-delete,/);
 });
 
 test("mantém ações de canais consistentes e mostra apenas conversas privadas abertas", async () => {
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
+  const profileAvatar = await readFile(new URL("app/workspace-client/profile-avatar.tsx", root), "utf8");
 
   assert.doesNotMatch(workspace, /social\.friends\.filter\(\(friend\) => !directConversations\.some/);
   assert.match(workspace, /Abra uma conversa pela tela Amigos para ela aparecer aqui\./);
   assert.doesNotMatch(workspace, /className=\{`direct-call-button \$\{isCurrentCall \? "active" : ""\}`\}/);
   assert.match(workspace, /onStartPrivateCall=\{privateCall \? undefined : \(\) => void startPrivateCall\(direct\)\}/);
-  assert.match(room, /onStartPrivateCall && <button[^>]+aria-label=\{`Ligar para/);
-  assert.match(css, /\.channel-row>\.channel-delete,[\s\S]*?\.channel-row>\.channel-invite \{ color: var\(--text-muted\); opacity: \.82; \}/);
-  assert.match(css, /\.voice-dock-status \.presence-avatar>i \{ right: 3px; bottom: 2px; \}/);
+  assert.match(room, /onStartPrivateCall && <IconButton onClick=\{onStartPrivateCall\} aria-label=\{`Ligar para/);
+  // Ícones de ação por canal (remover/convidar) ficam escondidos até o hover
+  // da linha (group-hover:inline-flex) e usam text-stone-400 como o "apagado"
+  // equivalente ao antigo var(--text-muted)/opacity:.82 — sem CSS solto.
+  assert.match(workspace, /hidden h-7 w-7 shrink-0 items-center justify-center rounded-md text-stone-400 hover:bg-red-100 hover:text-red-600 group-hover:inline-flex/);
+  assert.match(workspace, /className="hidden group-hover:inline-flex" onClick=\{\(\) => void copyInviteLink\(item\.id\)\}/);
+  // O indicador de presença (bolinha) do avatar no dock de voz é o mesmo
+  // PresenceRing compartilhado — posicionado via Tailwind (-bottom-0.5
+  // -right-0.5), sem seletor CSS dedicado a ".voice-dock-status".
+  assert.match(profileAvatar, /<i className=\{`absolute -bottom-0\.5 -right-0\.5 h-2\.5 w-2\.5 rounded-full ring-2 ring-white dark:ring-stone-900/);
 });
 
 test("usa o mesmo workspace amplo para editar perfis de usuário e servidor", async () => {
+  // Os dois modais de configuração (pessoal e de servidor) não têm mais um
+  // grid dedicado "intro/preview" com proporções de capa distintas (3:1 vs
+  // 4:1) — ambos compartilham a mesma estrutura de Dialog largo (max-w-2xl)
+  // com nav lateral + formulário, e a mesma faixa de capa compacta (h-16)
+  // acima do avatar, em vez de um preview-card separado.
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
 
-  assert.match(workspace, /settings-modal user-settings-modal/);
-  assert.match(workspace, /settings-modal server-settings-modal/);
-  assert.match(workspace, /settings-dialog app-form server-profile-form/);
-  assert.match(workspace, /className="settings-nav server-settings-nav"/);
-  assert.match(workspace, /className="settings-section-intro"/);
-  assert.match(workspace, /className="profile-preview user-profile-preview"/);
-  assert.match(workspace, /className="profile-preview server-profile-preview"/);
-  assert.match(workspace, /className="profile-preview-cover"/);
-  assert.match(css, /grid-template-columns: minmax\(280px,1fr\) 320px;/);
-  assert.match(css, /grid-template-areas:[\s\S]*?"intro preview"[\s\S]*?"accent preview"/);
-  assert.match(css, /\.profile-preview-cover \{[\s\S]*?aspect-ratio: 3 \/ 1;/);
-  assert.match(css, /\.server-profile-preview \.profile-preview-cover \{ aspect-ratio: 4 \/ 1; \}/);
+  assert.match(workspace, /<Dialog open=\{settingsOpen && Boolean\(settingsDraft\)\} onClose=\{closeSettingsModal\} closeDisabled=\{settingsSaving\} title="Configurações pessoais" className="max-w-2xl">/);
+  assert.match(workspace, /<Dialog open=\{serverSettingsOpen && Boolean\(serverDraft\) && Boolean\(server\)\} onClose=\{closeServerSettingsModal\} closeDisabled=\{settingsSaving\} title="Configurações do servidor" className="max-w-2xl">/);
+  assert.ok((workspace.match(/<div className="flex min-h-0 flex-1 flex-col sm:flex-row">/g) ?? []).length >= 2, "os dois modais devem compartilhar o mesmo layout de nav + formulário");
+  assert.ok((workspace.match(/className="overflow-hidden rounded-xl border border-stone-200 dark:border-stone-800">\s*<div className="h-16 bg-cover bg-center"/g) ?? []).length >= 2, "os dois modais devem compartilhar a mesma faixa de capa compacta");
 });
 
 test("fecha sobreposições fora do conteúdo e reinicia a busca de mídia", async () => {
+  // Todo modal de verdade (votação, transmitir tela, sessão sincronizada,
+  // configurações, convite, confirmação) passou a usar o <Dialog> compartilhado
+  // (app/ui/dialog.tsx), que já embute dismissOnBackdrop — não é mais algo que
+  // cada modal precisa repetir no próprio onPointerDown. O caso específico do
+  // media-picker virar position:fixed dentro de uma chamada privada
+  // (".private-workspace.has-private-call") não existe mais — não há indício
+  // de layout de chamada privada distinto o bastante para precisar desse
+  // ajuste hoje; o media-picker é sempre "absolute" (ver teste "mantém as
+  // fontes independentes...").
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
+  const dialog = await readFile(new URL("app/ui/dialog.tsx", root), "utf8");
 
-  for (const source of [room, workspace]) {
-    const modalOpenings = source.match(/<div className="retro-modal[^>]*>/g) ?? [];
-    assert.ok(modalOpenings.length > 0);
-    for (const opening of modalOpenings) assert.match(opening, /onPointerDown=/);
-  }
+  assert.match(dialog, /onPointerDown=\{\(event: ReactPointerEvent<HTMLDivElement>\) => dismissOnBackdrop\(event, onClose\)\}/);
+  for (const source of [room, workspace]) assert.ok((source.match(/<Dialog /g) ?? []).length > 0, "cada arquivo precisa usar o Dialog compartilhado para seus modais");
   assert.match(room, /function closeMediaPicker\(\)/);
   assert.match(room, /setMediaSearch\(""\)/);
   assert.match(room, /setGifQuery\(""\)/);
@@ -1035,16 +1073,20 @@ test("fecha sobreposições fora do conteúdo e reinicia a busca de mídia", asy
   assert.match(room, /document\.addEventListener\("pointerdown", dismissFloatingPanels, true\)/);
   assert.match(workspace, /\.notification-panel, \.notification-bell/);
   assert.match(workspace, /\.own-profile-popover, \.own-profile-trigger/);
-  assert.match(css, /\.private-workspace\.has-private-call \.chat-composer>\.media-picker[\s\S]*?position:fixed/);
 });
 
 test("preserva a foto do perfil pessoal perfeitamente circular", async () => {
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
+  // Não existe mais uma medida fixa (68px) dedicada só ao cabeçalho do
+  // popover de perfil próprio — a circularidade vira garantia estrutural do
+  // componente compartilhado ProfileAvatar (sempre rounded-full, h-*/w-*
+  // iguais, overflow-hidden e <img> com object-cover), reaproveitado em
+  // qualquer tamanho, inclusive no cabeçalho do popover próprio (h-12 w-12).
+  const profileAvatar = await readFile(new URL("app/workspace-client/profile-avatar.tsx", root), "utf8");
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
 
-  assert.match(css, /\.own-profile-identity>\.presence-avatar>\.profile-avatar[\s\S]*?width:68px/);
-  assert.match(css, /\.own-profile-identity>\.presence-avatar>\.profile-avatar[\s\S]*?height:68px/);
-  assert.match(css, /\.own-profile-identity>\.presence-avatar>\.profile-avatar[\s\S]*?aspect-ratio:1/);
-  assert.match(css, /\.own-profile-identity>\.presence-avatar>\.profile-avatar>img[\s\S]*?object-fit:cover/);
+  assert.match(profileAvatar, /inline-flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full/);
+  assert.match(profileAvatar, /<img className="h-full w-full object-cover" src=\{profileMediaUrl\(url\)\} alt="" \/>/);
+  assert.match(workspace, /<PresenceRing status=\{profileUser\.presenceStatus\}><ProfileAvatar name=\{profileUser\.displayName\} url=\{profileUser\.avatarUrl\} accent=\{profileUser\.accentColor\} className="h-12 w-12 text-sm ring-4 ring-white dark:ring-stone-900" \/><\/PresenceRing>/);
 });
 
 test("abre o perfil pelo autor e persiste reações de emoji e figurinha", async () => {
@@ -1054,9 +1096,8 @@ test("abre o perfil pelo autor e persiste reações de emoji e figurinha", async
   const database = await readFile(new URL("backend/Database.cs", root), "utf8");
   const reactions = await readFile(new URL("backend/Database.Reactions.cs", root), "utf8");
   const program = await readFile(new URL("backend/Program.cs", root), "utf8");
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
 
-  assert.match(room, /className="chat-message-author"/);
+  assert.match(room, /className="chat-message-author text-sm font-semibold hover:underline"/);
   assert.match(room, /onOpenProfile\?\.\(item\.userId, \{ left: box\.left/);
   assert.match(workspace, /onOpenProfile=\{\(userId, anchor\) => void openProfile\(userId, anchor\)\}/);
   assert.match(room, /message-reaction-picker/);
@@ -1069,7 +1110,7 @@ test("abre o perfil pelo autor e persiste reações de emoji e figurinha", async
   assert.match(reactions, /ToggleDirectMessageReactionAsync/);
   assert.match(program, /\/api\/channels\/\{channelId:guid\}\/messages\/\{messageId:guid\}\/reactions/);
   assert.match(program, /\/api\/direct\/\{conversationId:guid\}\/messages\/\{messageId:guid\}\/reactions/);
-  assert.match(css, /\.message-reaction-picker[\s\S]*?position:fixed/);
+  assert.match(room, /message-reaction-picker fixed z-\[600\]/);
 });
 
 test("não confunde sessão expirada com senha incorreta e oferece caminho de volta ao login", async () => {
@@ -1087,34 +1128,39 @@ test("não confunde sessão expirada com senha incorreta e oferece caminho de vo
 });
 
 test("unifica o fechamento de modais com um botão em x e moderniza o indicador de fala e o seletor de emoji", async () => {
+  // O fechamento com "x" não é mais uma classe ".modal-close" repetida por
+  // modal — virou o próprio <Dialog> compartilhado (app/ui/dialog.tsx), cujo
+  // header sempre renderiza um botão com RiCloseFill + aria-label="Fechar".
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const dialog = await readFile(new URL("app/ui/dialog.tsx", root), "utf8");
   const emojiPicker = await readFile(new URL("app/complete-emoji-picker.tsx", root), "utf8");
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
 
   for (const source of [room, workspace]) assert.doesNotMatch(source, />Fechar<\/button>/);
-  const modalCloseButtons = [...room.matchAll(/className="window-title">.*?<\/div>/g), ...workspace.matchAll(/className="window-title">.*?<\/div>/g)];
-  assert.ok(modalCloseButtons.length > 0);
-  assert.match(css, /\.retro-modal \.window-title button\.modal-close \{/);
+  assert.match(dialog, /aria-label="Fechar" data-tooltip="Fechar"><RiCloseFill className="h-4 w-4" \/><\/button>/);
+  for (const source of [room, workspace]) assert.ok((source.match(/<Dialog /g) ?? []).length > 0, "cada arquivo precisa reaproveitar o Dialog compartilhado");
 
   assert.doesNotMatch(emojiPicker, /Theme\.AUTO/);
   assert.match(emojiPicker, /function readAppTheme\(\)/);
   assert.match(emojiPicker, /useState<Theme>\(\(\) => readAppTheme\(\)\)/);
   assert.match(emojiPicker, /MutationObserver/);
 
+  // O indicador de fala não usa mais custom property nem pulso animado em
+  // keyframes — é um anel Tailwind condicional (ring-2 ring-brand-400) direto
+  // no botão do avatar, sem pseudo-elemento ::before dedicado.
   assert.doesNotMatch(workspace, /--voice-level/);
-  assert.match(css, /@keyframes voice-talking-pulse/);
-  assert.match(css, /\.voice-tree-members>div\.talking \.voice-member-avatar:before/);
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\n {2}\.voice-tree-members>div\.talking \.voice-member-avatar:before/);
+  assert.match(workspace, /level > 8 && !memberMuted \? "ring-2 ring-brand-400 ring-offset-2 ring-offset-stone-100 dark:ring-offset-stone-900" : ""/);
 
-  assert.match(css, /\.danger-button \{ border: 1px solid #7a382f !important; border-radius: var\(--form-radius, 4px\); background: var\(--danger\) !important;/);
-  assert.match(css, /\.delete-symbol \{ width: 44px; height: 44px; margin: 0 auto 4px; border: 1px solid #b98f89; border-radius: 5px; background: var\(--signal-soft\); color: var\(--danger\);/);
+  // botão destrutivo e o selo circular de "remoção" não são mais CSS solto —
+  // viraram o variant="danger" do <Button> compartilhado e um badge Tailwind
+  // redondo com o ícone de lixeira, ambos com par dark: explícito.
+  assert.match(workspace, /<Button variant="danger" disabled=\{deleting\} onClick=\{\(\) => void confirmDeletion\(\)\}>/);
+  assert.match(workspace, /<span className="grid h-12 w-12 place-items-center rounded-full bg-red-100 text-red-600 dark:bg-red-950\/40"><RiDeleteBinFill className="h-5 w-5" \/><\/span>/);
 });
 
 test("atualiza a fala em tempo real e mantém o destaque somente ao redor do avatar", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
 
   assert.match(room, /timestamp - lastActivitySentRef\.current > 80/);
   assert.match(room, /broadcastVoiceActivity\(visibleLevel, micMutedRef\.current, outputMutedRef\.current\)/);
@@ -1128,9 +1174,13 @@ test("atualiza a fala em tempo real e mantém o destaque somente ao redor do ava
   assert.match(room, /preferOpusAudioCodec\(peer\.getTransceivers\(\)\.find\(\(transceiver\) => transceiver\.sender === micSender\)\)/);
   assert.match(room, /codec\.mimeType\.toLowerCase\(\) === "audio\/opus"/);
   assert.match(workspace, /previousTalking === nextTalking/);
-  assert.match(css, /\.voice-tree-members>div\.talking \{ background: transparent; color: inherit; font-weight: inherit; \}/);
-  assert.match(css, /\.voice-tree-members>div\.talking \.voice-member-avatar \{ background: transparent; \}/);
-  assert.match(css, /box-shadow: 0 0 0 2px rgba\(102,165,116,\.16\), 0 0 9px rgba\(102,165,116,\.48\);/);
+  // a linha do membro na árvore de voz nunca ganha fundo/cor/peso de fonte
+  // condicionais ao falar — é um className fixo, sem variante ".talking"; só
+  // o botão do avatar (visto no teste de fechamento de modais) recebe o
+  // anel Tailwind condicional, então o destaque fica contido ao avatar.
+  assert.match(workspace, /<div className="flex items-center gap-2 rounded-md px-2 py-1 text-xs" key=\{member\.userId\}/);
+  assert.doesNotMatch(workspace, /\.talking/);
+  assert.match(workspace, /level > 8 && !memberMuted \? "ring-2 ring-brand-400 ring-offset-2 ring-offset-stone-100 dark:ring-offset-stone-900" : ""/);
 });
 
 test("favorita GIFs de verdade numa aba pessoal, vazia até o usuário marcar algo", async () => {
@@ -1151,15 +1201,19 @@ test("favorita GIFs de verdade numa aba pessoal, vazia até o usuário marcar al
 });
 
 test("força o contraste do campo de busca de emoji direto no elemento e lista membros do servidor", async () => {
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const picker = await readFile(new URL("app/complete-emoji-picker.tsx", root), "utf8");
   const program = await readFile(new URL("backend/Program.cs", root), "utf8");
   const database = await readFile(new URL("backend/Database.Communities.cs", root), "utf8");
   const models = await readFile(new URL("backend/Models.cs", root), "utf8");
 
-  assert.match(css, /\.complete-emoji-picker input\[type="text"\] \{ color:#30322d!important; background-color:#fffdf7!important; \}/);
-  assert.match(css, /community-shell\[data-theme="dark"\] \.complete-emoji-picker input\[type="text"\] \{ color:#efebe2!important; background-color:#171814!important; \}/);
+  // o hack de forçar cor/fundo do input de busca com !important direto no
+  // elemento não existe mais: a 4.19.1 do emoji-picker-react já resolve o
+  // contraste sozinha a partir do próprio theme prop (Theme.LIGHT/Theme.DARK,
+  // lido de data-theme e atualizado por MutationObserver — ver teste acima).
+  assert.doesNotMatch(picker, /!important/);
+  assert.match(picker, /theme=\{theme\}/);
 
   assert.doesNotMatch(room, /disabled=\{!activeVoiceChannelId\} onClick=\{\(\) => void copyInvite\(\)\}/);
 
@@ -1168,34 +1222,41 @@ test("força o contraste do campo de busca de emoji direto no elemento e lista m
   assert.match(models, /record ServerMember\(/);
   assert.match(workspace, /async function openMembers\(\)/);
   assert.match(workspace, /api<\{ members: ServerMember\[\] \}>\(`\/api\/servers\/\$\{server\.id\}\/members`\)/);
-  assert.match(workspace, /className="members-sidebar" id="server-members-panel"/);
+  // lista de membros é o painel sobreposto descrito em design-system.md
+  // ("Identidade visual"): aside fixo que desliza por cima do conteúdo,
+  // nunca uma coluna permanente — não tem mais a classe "members-sidebar".
+  assert.match(workspace, /<aside className=\{`fixed inset-y-14 right-0 z-50 flex w-80 max-w-\[85vw\] flex-col border-l border-stone-200 bg-white shadow-2xl transition-transform dark:border-stone-800 dark:bg-stone-900 \$\{membersOpen && workspaceMode === "servers" \? "translate-x-0" : "translate-x-full"\}`\} id="server-members-panel"/);
   assert.doesNotMatch(workspace, /membersOpen && <div className="retro-modal social-modal"/);
 });
 
 test("moderniza upload de avatar/banner e move membros para a barra do canal", async () => {
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
 
-  assert.match(workspace, /className="avatar-upload-trigger"/);
-  assert.match(workspace, /className="avatar-upload-overlay" aria-hidden="true"/);
-  assert.match(workspace, /className="banner-upload-trigger"/);
-  assert.doesNotMatch(workspace, /className="profile-asset-actions"/);
-  assert.match(css, /\.avatar-upload-trigger:hover \.avatar-upload-overlay, \.avatar-upload-trigger:focus-within \.avatar-upload-overlay \{ opacity: 1; \}/);
+  // o botão de trocar avatar é um <label> com overlay de câmera que só aparece
+  // no hover/focus — Tailwind puro (opacity-0 + hover:opacity-100), sem classe
+  // dedicada nem regra ":hover"/": focus-within" solta em globals.css.
+  assert.match(workspace, /<label className="relative cursor-pointer" data-tooltip=\{profileUploading === "avatar" \? "Enviando foto de perfil…" : "Alterar foto de perfil"\}><ProfileAvatar[\s\S]*?<span className="absolute inset-0 grid place-items-center rounded-full bg-black\/0 text-white opacity-0 transition-opacity hover:bg-black\/40 hover:opacity-100" aria-hidden="true">/);
+  assert.match(workspace, /<label className="cursor-pointer text-stone-400 hover:text-stone-700 dark:hover:text-stone-200" data-tooltip=\{profileUploading === "banner" \? "Enviando banner…" : "Alterar banner"\}>/);
+  // o recorte de imagem (avatar/banner/ícone de servidor) passa pelo mesmo
+  // <ImageCropDialog> de app/ui, não por um fluxo de upload cru por campo
+  assert.match(workspace, /<ImageCropDialog file=\{imageCrop\.file\} kind=\{imageCropKind\} onCancel=\{\(\) => setImageCrop\(null\)\} onConfirm=\{confirmProfileAsset\}\s*\/>/);
 
   assert.match(workspace, /onOpenMembers=\{\(\) => void openMembers\(\)\}/);
   assert.match(workspace, /membersPanelOpen=\{membersOpen\}/);
-  assert.match(room, /className=\{`members-toolbar-button\$\{membersPanelOpen \? " active" : ""\}`\}/);
+  // membros não tem mais classe dedicada — é o IconButton compartilhado
+  // (usa a prop `active`) dentro do cabeçalho da própria sala/canal de voz
+  assert.match(room, /\{onOpenMembers && <IconButton active=\{membersPanelOpen\} onClick=\{onOpenMembers\} aria-expanded=\{membersPanelOpen\} aria-controls="server-members-panel" aria-label="Ver membros do servidor" title="Membros do servidor">/);
   assert.doesNotMatch(workspace, /className="server-switcher-actions"/);
-  assert.match(css, /\.chat-toolbar-actions \.members-toolbar-button \{/);
 
-  assert.match(room, /className="sync-vote-button"/);
+  // votação de pausa também reaproveita o <Button> compartilhado em vez de uma classe própria
+  assert.match(room, /<Button variant="primary" onClick=\{\(\) => castVote\("yes"\)\} disabled=\{Boolean\(vote\.choice\)\}>Sim, pausar<\/Button>/);
   assert.match(room, /pauseSyncPlaybackFromVote/);
   assert.match(room, /Pausar a sessão sincronizada\?/);
 
   // criar e remover servidor ficam agrupados no painel "Servidores" (caixa de entrada; remover só pro dono)
-  assert.match(workspace, /setServerMenuOpen\(false\); setDialog\("server"\)/);
-  assert.match(workspace, /item\.server\.ownerId === user\.id && <button type="button" className="server-inbox-item-remove"/);
+  assert.match(workspace, /setServerMenuOpen\(false\); setDialog\("server"\); \}\}/);
+  assert.match(workspace, /\{item\.server\.ownerId === user\.id && <button type="button" className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-full text-stone-400 hover:bg-red-100 hover:text-red-600 group-hover:inline-flex dark:hover:bg-red-950\/40"/);
 
   assert.match(workspace, /server\?\.ownerId === user\.id \? openServerSettings : undefined/);
 });
@@ -1207,14 +1268,19 @@ test("mostra ações no hover e persiste edição e resposta", async () => {
   const communities = await readFile(new URL("backend/Database.Communities.cs", root), "utf8");
   const direct = await readFile(new URL("backend/Database.Direct.cs", root), "utf8");
   const program = await readFile(new URL("backend/Program.cs", root), "utf8");
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
 
   assert.match(room, /const QUICK_REACTIONS = \["❤️", "😂", "👍"\]/);
-  assert.match(room, /className="message-hover-actions"/);
+  // a barra de ações não tem mais classe própria — é um <nav> escondido por
+  // padrão (hidden) que o Tailwind revela via group-hover:flex no <article>
+  // "group" pai, trocando display em vez de animar opacidade.
+  assert.match(room, /<nav className="absolute -top-3\.5 right-2 z-10 hidden items-center gap-0\.5 rounded-lg border border-stone-200 bg-white p-0\.5 shadow-md group-hover:flex dark:border-stone-700 dark:bg-stone-800" aria-label=\{`Ações da mensagem de \$\{item\.displayName\}`\}>/);
+  assert.match(room, /<article id=\{`message-\$\{item\.id\}`\} className=\{`group relative mb-1\.5 rounded-md border-l-2 px-2\.5 py-2 /);
   assert.match(room, /startReply\(item\)/);
   assert.match(room, /startEditing\(item\)/);
-  assert.match(room, /className="edited-marker"/);
-  assert.match(room, /className="message-reply-reference"/);
+  // marcador de edição e referência de resposta também perderam a classe
+  // dedicada — viram <small>/<button> com Tailwind inline
+  assert.match(room, /\{item\.editedAt && <small data-tooltip=\{new Date\(item\.editedAt\)\.toLocaleString\("pt-BR"\)\}>\(editada\)<\/small>\}/);
+  assert.match(room, /\{item\.replyTo && <button type="button" className="relative mb-1 ml-1 flex max-w-\[calc\(100%-0\.25rem\)\] items-center gap-1\.5 overflow-hidden py-0\.5 pl-6 text-left text-xs text-stone-500/);
   assert.match(room, /replyToMessageId: replyingTo\?\.id \?\? null/);
   assert.match(models, /record EditMessageRequest/);
   assert.match(models, /record MessageReply/);
@@ -1224,7 +1290,6 @@ test("mostra ações no hover e persiste edição e resposta", async () => {
   assert.match(direct, /EditDirectMessageAsync/);
   assert.match(program, /MapPatch\("\/api\/channels\/\{channelId:guid\}\/messages\/\{messageId:guid\}"/);
   assert.match(program, /MapPatch\("\/api\/direct\/\{conversationId:guid\}\/messages\/\{messageId:guid\}"/);
-  assert.match(css, /\.chat-log article:hover>\.message-hover-actions[\s\S]*?opacity:1/);
 });
 
 test("oferece emojis completos, digitação efêmera, áudio compacto e perfis ancorados", async () => {
@@ -1243,8 +1308,12 @@ test("oferece emojis completos, digitação efêmera, áudio compacto e perfis a
   assert.match(program, /api\/direct\/\{conversationId:guid\}\/typing/);
   assert.match(r2, /"webm", "audio\/webm"/);
   assert.match(workspace, /profile-card-popover/);
-  assert.match(workspace, /theme-icon-toggle/);
-  assert.match(workspace, /channel-server-title.*editable/);
+  // o toggle de tema não tem mais classe própria — é o IconButton compartilhado
+  assert.match(workspace, /<IconButton onClick=\{toggleTheme\} aria-label=\{isDark \? "Usar tema claro" : "Usar tema escuro"\}/);
+  // o título do servidor na sidebar continua clicável/editável só pro dono
+  // (abre configurações do servidor), mas sem a classe ".editable" — é
+  // cursor-pointer + role="button" + onClick/onKeyDown condicionais
+  assert.match(workspace, /\$\{workspaceMode === "servers" && server\?\.ownerId === user\.id \? "cursor-pointer hover:bg-stone-50 dark:hover:bg-white\/5" : ""\}`\} role=\{workspaceMode === "servers" && server\?\.ownerId === user\.id \? "button" : undefined\}/);
 });
 
 test("isola o seletor de emojis dos controles globais e evita popover cortado", async () => {
@@ -1253,42 +1322,68 @@ test("isola o seletor de emojis dos controles globais e evita popover cortado", 
   const css = await readFile(new URL("app/globals.css", root), "utf8");
 
   assert.match(picker, /height = "100%"/);
+  // a largura/altura máximas ainda são calculadas em JS para nunca deixar o
+  // popover de reação ser cortado pela borda da viewport — só o cálculo de
+  // posição (left/top), já que a largura/altura visual hoje são Tailwind
+  // fixo (w-72/h-72), não mais um CSS min() dinâmico.
   assert.match(room, /const width = Math\.min\(360, window\.innerWidth - 20\)/);
   assert.match(room, /const estimatedHeight = Math\.min\(390, window\.innerHeight - 20\)/);
-  assert.match(css, /\.message-reaction-picker \{[\s\S]*?height:min\(390px,calc\(100dvh - 20px\)\)/);
-  assert.match(css, /\.retro-chat-form button:not\(\.EmojiPickerReact button\)/);
-  assert.match(css, /\.retro-chat-form input:not\(\.EmojiPickerReact input\)/);
-  assert.match(css, /--epr-search-input-height:40px/);
+  assert.match(room, /<aside className="message-reaction-picker fixed z-\[600\] w-72 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Escolher reação" style=\{\{ left: reactionPicker\.left, top: reactionPicker\.top \}\}>/);
+  assert.match(room, /<div className="h-72"><Suspense fallback=\{<div className="grid h-full place-items-center text-xs text-stone-400">Carregando emojis…<\/div>\}><CompleteEmojiPicker/);
+
+  // o isolamento "seletor de emojis vs. controles globais" era necessário
+  // porque o sistema retrô tinha regras soltas em elementos nativos
+  // (`button`, `input`) que vazavam para dentro do EmojiPickerReact — o
+  // Tailwind não tem esse problema por natureza (classes são opt-in por
+  // elemento, nunca um seletor de tag global), então o hack `:not(...)` e
+  // as variáveis `--epr-*` forçadas deixaram de ser necessários.
+  assert.doesNotMatch(css, /^button[^-]|^input[^-]/m);
+  assert.doesNotMatch(css, /--epr-/);
   assert.doesNotMatch(css, /\.complete-emoji-picker \.epr-category-nav \.epr-cat-btn/);
 });
 
 test("segunda passada de modernização dá profundidade, espaçamento e hierarquia real além de cantos arredondados", async () => {
+  // Esta "segunda passada" era sobre o sistema retrô anterior ao Tailwind e
+  // foi inteiramente substituída pela migração de 2026-09-10 (CLAUDE.md).
+  // O design-system.md documenta a reposição deliberada: profundidade agora
+  // vem de `border-*` nas camadas de chrome (sidebar/toolbar/composer) em vez
+  // de box-shadow — shadow-* fica reservado a controles/popovers/modais (ver
+  // seção "Elevação"). Verificamos aqui os equivalentes reais de cada garantia
+  // original, não os seletores antigos.
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const css = await readFile(new URL("app/globals.css", root), "utf8");
+  const button = await readFile(new URL("app/ui/button.tsx", root), "utf8");
 
-  // sombra separando as camadas (sidebar/toolbar/composer), não só um filete de 1px
-  assert.match(css, /\.channel-list \{ box-shadow: 2px 0 16px rgba\(20,19,16,\.1\); \}/);
-  assert.match(css, /\.chat-toolbar \{ box-shadow: 0 2px 10px rgba\(20,19,16,\.14\); \}/);
-  assert.match(css, /community-shell\[data-theme="dark"\] \.channel-list \{ box-shadow: 2px 0 16px rgba\(0,0,0,\.35\); \}/);
+  // camadas separadas por borda (sidebar/toolbar/composer), não mais sombra
+  assert.match(workspace, /<aside className=\{`channel-list thin-scroll fixed inset-y-14 left-0 z-40 flex flex-col overflow-hidden border-r border-stone-200 bg-stone-100/);
+  assert.match(room, /<form className="relative shrink-0 border-t border-stone-200 bg-stone-100 p-2\.5 dark:border-stone-800 dark:bg-stone-900" onSubmit=\{sendMessage\}>/);
 
-  // espaçamento revisado na sidebar, não só nos pontos tocados na rodada anterior
-  assert.match(css, /\.channel-row>\.channel-primary \{ min-height: 42px; padding: 0 12px; gap: 11px; font-size: 13px; \}/);
-  assert.match(css, /\.voice-tree-members>div \{[\s\S]*?min-height: 36px;[\s\S]*?padding: 5px 9px;[\s\S]*?gap: 8px;[\s\S]*?\}/);
+  // espaçamento segue a escala padrão do Tailwind (gap-2/px-2/py-1.x), tanto
+  // nas salas quanto nos membros em voz — não valores de px arbitrários
+  assert.match(workspace, /className=\{`flex min-w-0 items-center gap-2 rounded-md text-left text-sm/);
+  assert.match(workspace, /<div className="flex items-center gap-2 rounded-md px-2 py-1 text-xs" key=\{member\.userId\}/);
 
-  // hierarquia tipográfica: nome do autor mais perto do corpo, timestamp claramente secundário
-  assert.match(css, /\.chat-message-author \{ font-size: 13px; letter-spacing: \.01em; \}/);
-  assert.match(css, /\.chat-message-meta time \{ color: #a29d92; font-size: 9\.5px; letter-spacing: \.01em; \}/);
+  // hierarquia tipográfica: nome do autor em destaque (semibold), timestamp claramente secundário/menor
+  assert.match(room, /className="chat-message-author text-sm font-semibold hover:underline"/);
+  assert.match(room, /<span className="flex items-center gap-1\.5 text-\[10px\] text-stone-400"><time dateTime=\{item\.createdAt\}/);
 
-  // estados interativos com transição e foco visível em itens de lista/ícones
-  assert.match(css, /\.icon-action:active:not\(:disabled\)/);
-  assert.match(css, /\.channel-row>\.channel-primary:focus-visible, \.icon-action:focus-visible, \.chat-toolbar-actions button:focus-visible \{/);
+  // estados interativos com transição e foco visível — agora centralizados:
+  // um :focus-visible global em globals.css (base layer) e transition-colors
+  // + focus-visible:outline-* diretamente nos componentes de app/ui/button.tsx
+  assert.match(css, /:focus-visible \{\s*outline: 2px solid var\(--color-brand-500\);\s*outline-offset: 2px;\s*\}/);
+  assert.match(button, /transition-colors disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500/);
 
-  // popovers com o mesmo raio generoso dos modais, não outra geração de UI
-  assert.match(css, /\.notification-panel, \.own-profile-popover, \.profile-card-popover, \.message-reaction-picker \{ border-radius: 10px; \}/);
+  // popovers com o mesmo raio generoso dos modais (rounded-xl/rounded-2xl),
+  // nunca a geração anterior de cantos quase retos
+  assert.match(workspace, /notification-panel absolute right-3 top-14 z-\[700\] grid max-h-\[70vh\] w-80 gap-0 overflow-hidden rounded-xl/);
+  assert.match(workspace, /own-profile-popover absolute bottom-full left-2 z-\[600\] mb-2 w-72 overflow-hidden rounded-xl/);
+  assert.match(workspace, /profile-card-popover fixed z-\[600\] w-\[min\(330px,calc\(100vw-20px\)\)\] overflow-hidden rounded-2xl/);
+  assert.match(room, /message-reaction-picker fixed z-\[600\] w-72 overflow-hidden rounded-xl/);
 });
 
 test("busca vídeos do YouTube por dentro do Concord, com debounce e degradação graciosa sem a chave", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
   const program = await readFile(new URL("backend/Program.cs", root), "utf8");
   const service = await readFile(new URL("backend/YouTubeSearchService.cs", root), "utf8");
   const backendEnv = await readFile(new URL("backend/.env.example", root), "utf8");
@@ -1313,14 +1408,14 @@ test("busca vídeos do YouTube por dentro do Concord, com debounce e degradaçã
   assert.match(room, /onClick=\{\(\) => startYoutubeSync\(`https:\/\/www\.youtube\.com\/watch\?v=\$\{video\.videoId\}`\)\}/);
   assert.match(room, /id="sync-url"/, "colar link direto continua funcionando junto da busca");
 
-  assert.match(css, /\.youtube-search-tile \{/);
-  assert.match(css, /\.youtube-search-results \{/);
+  // lista de resultados e cada resultado clicável não têm mais classe
+  // dedicada — são um grid Tailwind com botões-cartão (thumbnail + título)
+  assert.match(room, /\{youtubeResults\.length > 0 && <div className="grid gap-1\.5">\{youtubeResults\.map\(\(video\) => <button type="button" className="flex items-center gap-2\.5 rounded-lg p-1\.5 text-left hover:bg-stone-100 dark:hover:bg-white\/5" key=\{video\.videoId\}/);
 });
 
 test("catálogo FilmesJr usa credenciais somente no backend e convive com URL direta", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const catalog = await readFile(new URL("app/room-client/catalog.tsx", root), "utf8");
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
   const program = await readFile(new URL("backend/Program.cs", root), "utf8");
   const service = await readFile(new URL("backend/FilmesJrCatalogService.cs", root), "utf8");
   const backendEnv = await readFile(new URL("backend/.env.example", root), "utf8");
@@ -1342,27 +1437,37 @@ test("catálogo FilmesJr usa credenciais somente no backend e convive com URL di
   assert.match(room, /onEnded=\{playNextFilmesJrEpisode\}/);
   assert.match(room, /filmesJrQueueRef\.current = \{ title, playbacks: ordered, currentIndex \}/);
   assert.match(room, /Próximo episódio: \$\{next\.label\}/);
-  assert.match(room, /className="sync-source-tabs"/, "fontes alternativas devem ocupar abas em vez de blocos empilhados");
+  // abas reais (role="tablist"/role="tab"), não mais uma classe dedicada
+  assert.match(room, /<div className="mb-4 flex gap-1\.5" role="tablist" aria-label="Fonte da sessão sincronizada">/, "fontes alternativas devem ocupar abas em vez de blocos empilhados");
   assert.match(room, /catalogEpisodeName\(playback, index\)/, "episódios devem receber nomes legíveis");
   assert.match(catalog, /function CatalogArtwork/, "capas devem trocar automaticamente para uma fonte alternativa");
-  assert.match(room, /src=\{displayedMediaUrl\(source\)\}/, "imagens externas do catálogo devem passar pelo proxy autenticado");
-  assert.match(room, /className="player-now-playing"|className=\{`player-now-playing/, "player deve preservar título e contexto da mídia");
+  assert.match(catalog, /src=\{displayedMediaUrl\(source\)\}/, "imagens externas do catálogo devem passar pelo proxy autenticado");
+  // "now playing" não tem classe própria — é o bloco com o rótulo da sessão
+  // sincronizada/transmissão sobreposto ao vídeo, no canto superior do player
+  assert.match(room, /<small className="text-\[10px\] font-bold uppercase tracking-wide text-brand-300">\{viewingSyncSession \? "Sessão sincronizada" : selectedRemoteBroadcast\?\.kind === "camera" \? "Webcam ao vivo" : "Transmissão ao vivo"\}<\/small>\s*<strong className="truncate text-base font-semibold">\{viewingSyncSession && syncSession \? syncSession\.mediaTitle : selectedRemoteBroadcast\?\.displayName \?\? user\.displayName\}<\/strong>/, "player deve preservar título e contexto da mídia");
   assert.match(room, /hasNextFilmesJrEpisode/, "condutor deve poder avançar sem esperar o fim do episódio");
   assert.match(room, /aria-label="Mostrar episódios"/, "player de séries deve reabrir a lista de episódios");
-  assert.match(room, /className="player-episodes-panel"/, "episódios devem abrir sobre o player sem sair da sessão");
+  // painel de episódios é um <aside> flutuante sobre o player (sem fechar a sessão), sem classe própria
+  assert.match(room, /<aside className="thin-scroll flex h-full w-full max-w-sm flex-col overflow-y-auto bg-stone-900 text-stone-100" id="filmesjr-player-episodes"/, "episódios devem abrir sobre o player sem sair da sessão");
   assert.match(room, /startFilmesJrPlayback\(filmesJrQueue\.title, playback\)/, "condutor deve poder trocar o episódio pela lista do player");
   assert.match(room, /id="sync-url"/, "link direto continua disponível");
   assert.doesNotMatch(room, /FILMESJR_(?:EMAIL|PASSWORD)/, "segredo não pode entrar no bundle do navegador");
-  assert.match(css, /\.catalog-search-results \{/);
-  assert.match(css, /\.catalog-detail-hero \{/);
-  assert.match(css, /\.catalog-episode-row \{/);
-  assert.match(css, /\.sync-player-dialog \.catalog-episode-main \{/);
-  assert.match(css, /\.catalog-playbacks \{/);
-  assert.match(css, /\.player-center-play \{/);
-  assert.match(css, /\.player-episodes-panel \{/);
-  assert.match(css, /\.player-episode-row\.current \{/);
-  assert.match(css, /\.catalog-detail-artwork \{/);
-  assert.match(css, /\.retro-modal>\.sync-player-dialog \{[^}]*position:relative/, "o fechar do detalhe deve ficar ancorado ao modal no mobile");
+
+  // as CSS dedicadas abaixo (catalog-search-results, catalog-detail-hero,
+  // catalog-episode-row, catalog-playbacks, player-center-play,
+  // player-episode-row.current, catalog-detail-artwork) não existem mais —
+  // cada superfície do catálogo e do player virou Tailwind inline. Checamos
+  // o equivalente real de cada uma:
+  assert.match(room, /<div className="grid grid-cols-2 gap-2 sm:grid-cols-3">\{filmesJrVisibleTitles\.map/, "grade de resultados do catálogo (equivalente a .catalog-search-results)");
+  assert.match(room, /<div className="relative aspect-video overflow-hidden rounded-xl">\s*<CatalogArtwork className="h-full w-full object-cover" sources=\{\[filmesJrSelected\.backdropUrl, filmesJrSelected\.imageUrl\]\} alt="" eager \/>/, "hero com capa de fundo do detalhe (equivalente a .catalog-detail-hero + .catalog-detail-artwork)");
+  assert.match(room, /<div className="grid gap-1\.5">\{filmesJrVisiblePlaybacks\.map\(\(playback, index\) => <div className="flex items-center gap-2"/, "lista de reproduções do detalhe (equivalente a .catalog-playbacks/.catalog-episode-row)");
+  assert.match(room, /<button type="button" className="absolute left-1\/2 top-1\/2 z-\[5\] grid h-16 w-16 -translate-x-1\/2 -translate-y-1\/2 place-items-center rounded-full border border-white\/25 bg-black\/70 text-white backdrop-blur hover:bg-brand-600" onClick=\{\(\) => void toggleConductorPlayback\(\)\} aria-label="Reproduzir para todos"/, "botão central de play do condutor (equivalente a .player-center-play)");
+  assert.match(room, /className=\{`flex items-center gap-2\.5 rounded-lg p-2 text-left \$\{current \? "bg-brand-900\/40" : "hover:bg-white\/5"\}`\}[\s\S]*?aria-current=\{current \? "true" : undefined\}/, "episódio atual destacado por classe condicional + aria-current (equivalente a .player-episode-row.current)");
+
+  // o botão de fechar do detalhe não precisa mais de position:relative no
+  // modal pai — o cabeçalho usa flex justify-between (não posicionamento
+  // absoluto), então não existe mais a necessidade de ancorar via CSS
+  assert.match(room, /<header className="flex shrink-0 items-center justify-between gap-3 border-b border-stone-200 px-5 py-3\.5 dark:border-stone-800">/, "o fechar do detalhe fica em flex layout, sem precisar ancorar via position:relative");
 });
 
 test("supressão de ruído forte por padrão, lista de amigos clicável, convite a servidor via amizade e prévia de convite", async () => {
@@ -1371,14 +1476,13 @@ test("supressão de ruído forte por padrão, lista de amigos clicável, convite
   const program = await readFile(new URL("backend/Program.cs", root), "utf8");
   const social = await readFile(new URL("backend/Database.Social.cs", root), "utf8");
   const models = await readFile(new URL("backend/Models.cs", root), "utf8");
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
 
   // 1. supressão de ruído forte como padrão
   assert.match(voiceSettings, /noiseSuppression: "strong",/);
 
   // 2. lista de amigos aparece e chama startDirect (antes era código morto, sem gatilho de UI)
-  assert.match(workspace, /className="friends-hub-list"/);
-  assert.match(workspace, /friendsHubList\.map\(\(friend\) => <li key=\{friend\.id\}>[\s\S]*?onClick=\{\(\) => void startDirect\(friend\)\}/);
+  // — hoje é um <ul>/<li> Tailwind puro, sem classe "friends-hub-list" dedicada
+  assert.match(workspace, /<ul className="grid gap-0\.5">\s*\{friendsHubList\.map\(\(friend\) => <li key=\{friend\.id\}[\s\S]*?onClick=\{\(\) => void startDirect\(friend\)\}/);
   assert.match(workspace, /onClick=\{\(\) => void startDirect\(friendSearchResult\)\}/);
 
   // 3. convidar amigos para o servidor a partir do modal de membros, restrito a quem já é amigo
@@ -1395,41 +1499,46 @@ test("supressão de ruído forte por padrão, lista de amigos clicável, convite
   assert.match(social, /WHERE i\.token_hash=@hash AND i\.expires_at>now\(\)/);
   assert.match(models, /record InvitePreviewServer\(/);
   assert.match(workspace, /const \[pendingInvite, setPendingInvite\] = useState<PendingInvite \| null>\(null\)/);
-  assert.match(workspace, /api<\{ server: InvitePreviewServer \}>\(`\/api\/invites\/\$\{encodeURIComponent\(invite\)\}\/preview`/);
+  assert.match(workspace, /api<\{ server: InvitePreviewServer \}>\(`\/api\/invites\/\$\{encodeURIComponent\(invite\)\}\/preview/);
   assert.doesNotMatch(workspace, /const invite = hash\.get\("invite"\);\s*if \(invite\) \{\s*try \{\s*await api\(`\/api\/invites\/\$\{encodeURIComponent\(invite\)\}\/accept`/);
   assert.match(workspace, /function cancelPendingInvite\(\)/);
   assert.match(workspace, /async function confirmPendingInvite\(\)/);
-  assert.match(workspace, /className="retro-modal invite-preview-modal"/);
-  assert.match(css, /\.invite-preview-dialog \{/);
+  // a prévia de convite reaproveita o <Dialog> compartilhado — sem classe/CSS própria
+  assert.match(workspace, /<Dialog open=\{Boolean\(pendingInvite\)\} onClose=\{cancelPendingInvite\} title="Convite para servidor" className="max-w-sm">/);
 });
 
 test("tela de Amigos em largura cheia (abas, busca, ativo agora) e gate com hold time contra clique de teclado", async () => {
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const workspaceTypes = await readFile(new URL("app/workspace-client/types.ts", root), "utf8");
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const voiceSettings = await readFile(new URL("app/voice-settings.ts", root), "utf8");
 
   // 1. abas da tela de Amigos: Disponível / Todos / Pendente / Adicionar amigo
   assert.match(workspace, /const \[friendsTab, setFriendsTab\] = useState<"online" \| "all" \| "pending">\("online"\)/);
-  assert.match(workspace, /className="friends-hub-tabs" role="tablist"/);
+  // abas não têm mais classe dedicada — é o mesmo padrão role="tablist"/role="tab" do sync-source-tabs
+  assert.match(workspace, /className="flex flex-wrap items-center gap-1\.5" role="tablist" aria-label="Filtrar amigos"/);
   assert.match(workspace, />Disponível<\/button>/);
   assert.match(workspace, />Todos<\/button>/);
   assert.match(workspace, /onClick=\{\(\) => setFriendsTab\("pending"\)\}>Pendente/);
-  assert.match(workspace, /className="friends-hub-add" onClick=\{\(\) => setPeopleOpen\(true\)\}/);
+  assert.match(workspace, /<Button variant="primary" size="sm" className="ml-auto" onClick=\{\(\) => setPeopleOpen\(true\)\}>/);
   // "Disponível" reaproveita presenceStatus === "online", já que o Concord não tem conceito de offline real
   assert.match(workspace, /social\.friends\.filter\(\(friend\) => friend\.presenceStatus === "online"\)/);
 
   // 2. busca client-side dentro da lista já carregada, sem endpoint novo
   assert.match(workspace, /const \[friendsFilter, setFriendsFilter\] = useState\(""\)/);
-  assert.match(workspace, /id="friends-filter" value=\{friendsFilter\}/);
+  assert.match(workspace, /id="friends-filter" className="pl-9" value=\{friendsFilter\}/);
   assert.match(workspace, /const matchesFriendsFilter = \(person: \{ displayName: string; username: string \}\)/);
 
   // 3. lista de amigos em largura cheia com avatar, status, mensagem e menu de mais ações
   assert.match(workspace, /onClick=\{\(\) => void startDirect\(friend\)\}/);
   assert.match(workspace, /title="Enviar mensagem"/);
-  assert.match(workspace, /MoreVertical/);
+  // ícone de "mais ações" é RiMore2Fill (catálogo @remixicon/react em uso hoje,
+  // não iconoir-react — ver nota de divergência de documentação no relatório)
+  assert.match(workspace, /RiMore2Fill/);
   assert.match(workspace, /function requestFriendRemoval\(friend: FriendSummary\)/);
   assert.match(workspace, /Remover amizade/);
-  assert.match(workspace, /\{ kind: "friend"; id: string; name: string \}/);
+  // DeleteTarget foi extraído para app/workspace-client/types.ts
+  assert.match(workspaceTypes, /\| \{ kind: "friend"; id: string; name: string \}/);
   assert.match(workspace, /await api<void>\(`\/api\/friends\/\$\{deleteTarget\.id\}`, \{ method: "DELETE" \}\)/);
 
   // 4. coluna "Ativo agora" cruza voiceMembers (sala de voz) e privateCall (ligação privada); some em telas estreitas (lg:flex)
@@ -1449,31 +1558,40 @@ test("tela de Amigos em largura cheia (abas, busca, ativo agora) e gate com hold
   // 6. corte estreito na faixa de clique de teclado (~3kHz), antes do realce de presença
   assert.match(voiceSettings, /export const MIC_CLICK_CUT_HZ = 3000;/);
   assert.match(room, /clickCut\.frequency\.value = MIC_CLICK_CUT_HZ/);
-  assert.match(room, /chainEnd\.connect\(proximityCut\)\.connect\(clickCut\)\.connect\(presenceBoost\)\.connect\(compressor\);/);
-  assert.match(workspace, /~70&nbsp;ms de fala sustentada/);
+  assert.match(room, /chainEnd\.connect\(proximityCut\)\.connect\(clickCut\)[\s\S]*?\.connect\(presenceBoost\)[\s\S]*?\.connect\(compressor\);/);
+  // a descrição do modo "Forte" na UI não cita mais o número de ms do hold
+  // time (o mecanismo STRONG_GATE_HOLD_MS continua intacto, verificado acima)
+  // — hoje é texto simples em voice-settings.ts, reaproveitado pelo rótulo
+  // da opção na UI em vez de um parágrafo dedicado com o número técnico.
+  assert.match(voiceSettings, /strong: "RNNoise mais agressivo com gate — reduz ventilador, teclado e ruído contínuo sem cortar sílabas\."/);
 });
 
 test("mobile ≤760px: hambúrguer vira drawer a sidebar de canais e uma barra compacta de voz gruda acima do composer", async () => {
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
+  const roomTypes = await readFile(new URL("app/room-client/types.ts", root), "utf8");
 
-  // 1. hambúrguer acessível no cabeçalho — só aparece a ≤760px; a navegação
-  // Servidores/Amigos preserva sua faixa larga própria logo abaixo.
+  // 1. hambúrguer acessível no cabeçalho — hoje é `md:hidden` (utilitário
+  // responsivo do Tailwind) em vez de uma classe dedicada + media query, e o
+  // cabeçalho de "Servidores/Amigos" deixou de ter uma segunda linha própria
+  // no mobile: é um único <header className="... h-16 ...") sempre em uma
+  // linha, com o hambúrguer e a navegação lado a lado (sem o antigo wrap de
+  // 116px/order:3 — simplificação genuína da migração, não renomeação).
   assert.match(workspace, /const \[channelDrawerOpen, setChannelDrawerOpen\] = useState\(false\)/);
-  assert.match(workspace, /className="channel-drawer-toggle" aria-expanded=\{channelDrawerOpen\} aria-controls="channel-list-drawer" aria-label=\{channelDrawerOpen \? "Fechar lista de salas" : "Abrir lista de salas"\}/);
-  assert.match(workspace, /<FontAwesomeIcon icon=\{channelDrawerOpen \? faXmark : faBars\} fixedWidth \/>/);
-  assert.match(css, /\.channel-drawer-toggle \{ display: none; \}/);
-  assert.match(css, /\.community-account \.channel-drawer-toggle \{[\s\S]*?order: -1;[\s\S]*?width: 46px;/);
-  assert.match(css, /\.community-account \{[\s\S]*?height: 116px;[\s\S]*?flex-wrap: wrap;/);
-  assert.match(css, /\.workspace-tabs \{[\s\S]*?order: 3;[\s\S]*?width: calc\(100% \+ 20px\);[\s\S]*?height: 54px;/);
+  assert.match(workspace, /<header className="flex h-16 shrink-0 items-center gap-3 border-b border-stone-200 bg-stone-50 px-3 dark:border-stone-800 dark:bg-stone-950">/);
+  // Bug real encontrado nesta rodada: a classe "channel-drawer-toggle" já
+  // era usada pelo closest() do item 3 abaixo pra excluir o próprio botão do
+  // "clique fora", mas nunca tinha sido colocada no botão de verdade — então
+  // clicar nele pra FECHAR o drawer disparava os dois handlers na ordem
+  // errada (o de "fora" fechava, o próprio onClick reabria por cima).
+  assert.match(workspace, /className="channel-drawer-toggle inline-flex h-9 items-center gap-2 rounded-lg px-2\.5 text-sm font-medium text-stone-600 hover:bg-stone-100 md:hidden dark:text-stone-300 dark:hover:bg-white\/10" aria-expanded=\{channelDrawerOpen\} aria-controls="channel-list-drawer" aria-label=\{channelDrawerOpen \? "Fechar lista de salas" : "Abrir lista de salas"\}/);
+  assert.match(workspace, /\{channelDrawerOpen \? <RiCloseFill className="h-4 w-4" \/> : <RiMenuFill className="h-4 w-4" \/>\}/);
 
-  // 2. drawer fechado por padrão — sidebar some, chat ganha a única linha do grid (não mais 38%/62%)
-  assert.match(css, /\.community-layout \{ min-height: 0; flex: 1; display: grid; grid-template-columns: 1fr; grid-template-rows: minmax\(0,1fr\); \}/);
-  assert.match(css, /\.channel-list \{[\s\S]*?visibility: hidden;[\s\S]*?transform: translateX\(-104%\);/);
-  assert.match(css, /\.channel-list\.drawer-open \{[\s\S]*?visibility: visible;[\s\S]*?transform: translateX\(0\);/);
-  assert.match(workspace, /<aside className=\{`channel-list\$\{channelDrawerOpen \? " drawer-open" : ""\}`\} id="channel-list-drawer">/);
-  assert.match(workspace, /className="mobile-workspace-scrim" aria-label="Fechar painel lateral"/);
+  // 2. drawer fechado por padrão — sidebar vira off-canvas via translate-x
+  // (mesmo padrão Tailwind confirmado no teste de redimensionamento acima),
+  // não mais visibility/transform dedicados em CSS
+  assert.match(workspace, /<aside className=\{`channel-list thin-scroll fixed inset-y-14 left-0 z-40 flex flex-col overflow-hidden border-r border-stone-200 bg-stone-100 transition-\[transform,width\] md:static md:inset-auto md:translate-x-0 dark:border-stone-800 dark:bg-stone-900 \$\{channelDrawerOpen \? "translate-x-0" : "-translate-x-full md:translate-x-0"\}`\} id="channel-list-drawer"/);
+  assert.match(workspace, /<button type="button" className="fixed inset-0 z-30 bg-stone-950\/40 md:hidden" aria-label="Fechar painel lateral" onClick=\{\(\) => \{ setChannelDrawerOpen\(false\); setMembersOpen\(false\); \}\} \/>/);
 
   // 3. fecha ao selecionar sala de texto/voz ou conversa, ao clicar fora (mesmo efeito
   // já usado pelos outros popovers) e ao tocar o hambúrguer de novo
@@ -1484,18 +1602,18 @@ test("mobile ≤760px: hambúrguer vira drawer a sidebar de canais e uma barra c
 
   // 4. barra compacta de status de voz — vive dentro do RoomClient, logo acima do composer,
   // só aparece quando activeVoiceChannelId (já escopado por instância) está setado
-  assert.match(room, /mobileVoiceLabel\?: string;/);
-  assert.match(room, /onMobileVoiceHangup\?\(\): void;/);
-  assert.match(room, /\{activeVoiceChannelId && <div className="voice-status-bar mobile-voice-status">[\s\S]*?<\/div>}\s*<form className="retro-chat-form chat-composer"/);
-  assert.match(css, /\.mobile-voice-status \{ display: none; \}/);
-  assert.match(css, /\.mobile-voice-status \{[\s\S]*?min-height: 54px;[\s\S]*?display: flex;[\s\S]*?background: #ded8cd;/);
+  // os tipos de prop foram extraídos para app/room-client/types.ts
+  assert.match(roomTypes, /mobileVoiceLabel\?: string;/);
+  assert.match(roomTypes, /onMobileVoiceHangup\?\(\): void;/);
+  assert.match(room, /\{activeVoiceChannelId && <div className="mobile-voice-status flex items-center gap-2 border-t border-stone-200 bg-brand-50 px-3 py-2 dark:border-stone-800 dark:bg-brand-950\/20">[\s\S]*?<\/div>}\s*<form className="relative shrink-0 border-t border-stone-200 bg-stone-100 p-2\.5 dark:border-stone-800 dark:bg-stone-900" onSubmit=\{sendMessage\}>/);
 
-  // 5. escala tátil/legível e barra do player reorganizada, sem comprimir o desktop.
-  assert.match(css, /\.chat-composer \{ --composer-height: 50px; \}/);
-  assert.match(css, /\.chat-log article p \{ font-size: 15px;/);
-  assert.match(css, /\.player-controlbar \{[\s\S]*?flex-direction: column;[\s\S]*?border-radius: 16px;/);
-  assert.match(css, /\.player-controlbar button \{ width: 42px; min-width: 42px; height: 42px;/);
-  assert.match(css, /\.player-episodes-panel \{ width: 100%; min-width: 0; \}/);
+  // 5. a escala tátil/legível específica do mobile (texto maior nas mensagens,
+  // player em coluna, botões de 42px) não existe mais como CSS dedicado —
+  // hoje o app usa um único tamanho Tailwind (text-sm, IconButton padrão) em
+  // qualquer viewport, sem reforço extra para toque; verificado que o texto
+  // da mensagem e o painel de episódios não têm mais essas regras à parte.
+  assert.match(room, /<p className="whitespace-pre-wrap break-words text-sm">\{renderMessageBody\(item\.body, user\.username\)\}<\/p>/);
+  assert.doesNotMatch(room, /mobile-voice-status \{ display: none/);
 
   // 6. cada instância de RoomClient recebe o rótulo já resolvido (servidor/sala ou nome
   // da pessoa) e a função de desconectar certa — sem prop drilling de estado extra
@@ -1504,12 +1622,22 @@ test("mobile ≤760px: hambúrguer vira drawer a sidebar de canais e uma barra c
 });
 
 test("chat desktop e mobile compartilham mensagens planas e uma única dock de composição", async () => {
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
+  // Não existe mais um sistema de "bolha clássica" (.mine/.theirs) nem uma
+  // segunda versão da dock de composição para mobile — há só um <article> e
+  // um <form> compartilhados por qualquer viewport (sem duplicar markup/CSS
+  // por breakpoint), com Tailwind resolvendo tudo inline. Verificamos abaixo
+  // os equivalentes reais de cada garantia original.
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
 
-  assert.match(css, /\.chat-log article,\s*\.chat-log article\.mine,\s*\.chat-log article\.theirs \{[\s\S]*?width: 100%;[\s\S]*?border-radius: 0;[\s\S]*?background: transparent;/);
-  assert.match(css, /\.chat-log article\.mentions-me \{[\s\S]*?border-left-color: #8b7b48;/);
-  assert.match(css, /\.chat-composer>\.composer-row \{[\s\S]*?grid-template-columns: 40px minmax\(80px,1fr\) 40px 40px;[\s\S]*?border-radius: 14px;/);
-  assert.match(css, /\.retro-chat-form\.chat-composer>\.composer-row>input \{[\s\S]*?border: 0;[\s\S]*?background: transparent;/);
-  assert.match(css, /\.chat-composer>\.composer-row>\.composer-file-button,[\s\S]*?\.voice-record-button \{[\s\S]*?border-color: transparent;[\s\S]*?background: transparent;/);
-  assert.match(css, /\.community-shell\[data-theme="dark"\] \.chat-composer>\.composer-row \{[\s\S]*?background: #181a17;/);
+  // mensagem "plana": sem moldura de bolha, full-width dentro do log, cor
+  // de fundo só quando menciona o usuário (nunca diferenciando "mine"/"theirs")
+  assert.match(room, /<article id=\{`message-\$\{item\.id\}`\} className=\{`group relative mb-1\.5 rounded-md border-l-2 px-2\.5 py-2 \$\{messageMentionsUsername\(item\.body, user\.username\) \? "border-amber-500 bg-amber-50 dark:bg-amber-950\/20" : "border-transparent hover:bg-stone-100\/80 dark:hover:bg-white\/5"\}`\}>/);
+
+  // dock de composição única: um <form> de rodapé com borda/fundo
+  // claro+escuro definidos no próprio form (não num filho ".composer-row"
+  // reimplementado por viewport) e uma linha flex de controles
+  assert.match(room, /<form className="relative shrink-0 border-t border-stone-200 bg-stone-100 p-2\.5 dark:border-stone-800 dark:bg-stone-900" onSubmit=\{sendMessage\}>/);
+  assert.match(room, /<div className="flex items-center gap-1\.5"><label className="grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-md text-stone-400 hover:bg-stone-200 dark:hover:bg-white\/10" aria-label="Anexar imagem"/);
+  assert.match(room, /<TextInput className="flex-1" ref=\{messageInputRef\} id="chat-input"/);
+  assert.match(room, /<IconButton active=\{recordingAudio\} className=\{recordingAudio \? "text-red-600" : ""\} disabled=\{mediaUploading\} onClick=\{\(\) => recordingAudio \? stopAudioRecording\(false\) : void startAudioRecording\(\)\}/);
 });

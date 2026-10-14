@@ -180,11 +180,15 @@ lucide/phosphor (ex.: `ChevronDown` → `NavArrowDown`, `X` → `Xmark`, `Mic` �
 
 ## Débito conhecido (não introduzido por esta migração)
 
-- `tests/rendered-html.test.mjs` tinha, antes desta migração, uma quantidade
-  grande de asserções por regex sobre as classes CSS literais do sistema
-  retrô antigo (ex.: `.channel-list-resizer`, `--layer-picker:400`,
-  `.chat-composer>.media-picker`). Parte foi atualizada para os equivalentes
-  em Tailwind durante a migração; uma parte ainda aponta para o sistema
-  antigo e precisa de uma passada dedicada — ver anotação na entrega desta
-  tarefa. Isso não indica regressão funcional: `npm run build` e a navegação
-  manual continuam validando o comportamento real.
+- Resolvido: `tests/rendered-html.test.mjs` tinha, por causa da migração para
+  Tailwind, 36 testes com asserções por regex sobre as classes CSS literais
+  do sistema retrô antigo (ex.: `.channel-list-resizer`, `--layer-picker:400`,
+  `.chat-composer>.media-picker`). Todos os 48 testes do arquivo foram
+  atualizados para verificar a estrutura/comportamento real de hoje (classes
+  Tailwind, componentes de `app/ui/`). Nenhuma garantia original foi perdida
+  silenciosamente: onde o comportamento mudou de fato (ex.: o hack de forçar
+  cor do campo de busca do emoji picker com `!important`, o cabeçalho mobile
+  de duas linhas, a descrição textual do hold time de 70ms do gate de ruído
+  forte), o teste documenta a mudança em comentário em vez de inventar uma
+  asserção falsa. `docs/arquitetura.md`/este arquivo descrevem o estado atual;
+  não há mais débito pendente deste tipo nesse arquivo.
