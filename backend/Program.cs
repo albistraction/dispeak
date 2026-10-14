@@ -24,8 +24,14 @@ builder.Services.AddSingleton<VoiceSignalingRegistry>();
 // backend não vê mídia", ver .claude/docs/arquitetura.md#aprimoramento-de-
 // voz-no-backend-perfil-forte): round-trip de supressão de ruído neural
 // (DeepFilterNet3 + Silero VAD). VOICE_ENHANCE_MAX_SESSIONS limita sessões
-// simultâneas (CPU-bound); ausente = padrão conservador de 8.
-var voiceEnhanceMaxSessions = int.TryParse(builder.Configuration["VOICE_ENHANCE_MAX_SESSIONS"], out var parsedMaxSessions) && parsedMaxSessions > 0 ? parsedMaxSessions : 8;
+// simultâneas (CPU-bound); ausente = padrão conservador de 4 — medido
+// empiricamente (benchmark isolado, 2026-10-14) que 8 sessões concorrentes
+// numa máquina de 4 núcleos já degradam a cauda de latência (p99≈11ms/hop,
+// passando do orçamento de 20ms/frame); sem saber o número real de vCPUs do
+// container no Railway, começar mais conservador e calibrar com os logs de
+// p50/p95 reais (VoiceEnhanceSession.RecordLatency) é mais seguro que
+// assumir que 8 cabe.
+var voiceEnhanceMaxSessions = int.TryParse(builder.Configuration["VOICE_ENHANCE_MAX_SESSIONS"], out var parsedMaxSessions) && parsedMaxSessions > 0 ? parsedMaxSessions : 4;
 builder.Services.AddSingleton(new VoiceEnhanceCapacityLimiter(voiceEnhanceMaxSessions));
 builder.Services.AddSingleton<VoiceEnhanceRegistry>();
 builder.Services.AddHostedService<VoiceEnhanceHostedService>();

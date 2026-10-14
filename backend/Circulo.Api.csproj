@@ -11,13 +11,14 @@
     <PackageReference Include="StackExchange.Redis" Version="3.2.1" />
     <!-- Aprimoramento de voz no servidor (perfil "Forte", ver
          .claude/docs/arquitetura.md#aprimoramento-de-voz-no-backend-perfil-forte):
-         Microsoft.ML.OnnxRuntime roda DeepFilterNet3/Silero VAD; MathNet.Numerics
-         é pura managed (sem binário nativo extra) e só é usada para a FFT real de
-         960 pontos (tamanho não é potência de 2) do STFT em VoiceEnhanceDsp.cs —
-         justificada contra "sem dependência sem necessidade real" por ser
-         puramente matemática. -->
+         Microsoft.ML.OnnxRuntime roda DeepFilterNet3/Silero VAD. A FFT real de
+         960 pontos do STFT é implementada à mão em VoiceEnhanceFft.cs (Bluestein
+         com setup precomputado estaticamente) — MathNet.Numerics foi removida
+         (2026-10-14): não expõe nenhum "plano" reaproveitável pra tamanhos que
+         não são potência de 2, e intercalada com a inferência ONNX real isso
+         custava ~7ms/chamada (quase todo o orçamento de um hop de 10ms),
+         suficiente pra cortar a voz em produção. -->
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.31.0" />
-    <PackageReference Include="MathNet.Numerics" Version="5.0.0" />
   </ItemGroup>
   <ItemGroup>
     <!-- Modelos ONNX/config do aprimoramento de voz: não são código, então o

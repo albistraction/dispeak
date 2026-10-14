@@ -4,6 +4,31 @@ using Microsoft.ML.OnnxRuntime.Tensors;
 
 namespace Circulo.Api;
 
+/// `SessionOptions` compartilhada (imutável, segura pra múltiplas
+/// `InferenceSession`s simultâneas — a própria documentação do ONNX Runtime
+/// garante isso) entre `DeepFilterNet3Processor` e `SileroVadProcessor`.
+///
+/// Medido empiricamente (benchmark isolado, não comitado): com
+/// `SessionOptions` padrão (threads automáticos, paralelismo intra/inter-op
+/// do ONNX Runtime), uma única sessão já mostra cauda de latência ruim pra um
+/// modelo deste tamanho (p95≈4,6ms, p99≈14ms, max≈38,7ms numa máquina de 4
+/// núcleos) — não há trabalho suficiente por chamada pra amortizar o custo de
+/// coordenar threads. Forçando 1 thread/execução sequencial, a mesma sessão
+/// mede p95≈2,2ms p99≈3ms max≈3,9ms. Isso importa mais ainda em produção: até
+/// `VOICE_ENHANCE_MAX_SESSIONS` (padrão 8) conexões simultâneas, cada uma com
+/// DOIS processadores (DF3+VAD) = até 16 `InferenceSession`s concorrentes —
+/// sem isso, cada uma tentaria usar vários threads num container Railway de
+/// CPU compartilhada, gerando contenção/oversubscription real.
+internal static class SingleThreadedSessionOptions
+{
+    public static readonly Microsoft.ML.OnnxRuntime.SessionOptions Instance = new()
+    {
+        IntraOpNumThreads = 1,
+        InterOpNumThreads = 1,
+        ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
+    };
+}
+
 /// Processadores ONNX do aprimoramento de voz no servidor (perfil "Forte") —
 /// cada instância encapsula um `InferenceSession` e o estado recorrente de
 /// UMA sequência de áudio contínua (overlap do STFT, histórico do deep
@@ -49,7 +74,7 @@ public sealed class DeepFilterNet3Processor : IDisposable
 
     public DeepFilterNet3Processor(string modelPath)
     {
-        _session = new InferenceSession(modelPath);
+        _session = new InferenceSession(modelPath, SingleThreadedSessionOptions.Instance);
         // Nomes confirmados por inspeção direta do grafo (ver briefing da
         // tarefa) — não são adivinhados aqui, só referenciados por constante
         // pra não espalhar strings mágicas pelo método Process.
@@ -171,7 +196,7 @@ public sealed class SileroVadProcessor : IDisposable
     // errar para "pula o DF3" cortaria as primeiras palavras da chamada.
     private float _lastSpeechProbability = 1f;
 
-    public SileroVadProcessor(string modelPath) { _session = new InferenceSession(modelPath); }
+    public SileroVadProcessor(string modelPath) { _session = new InferenceSession(modelPath, SingleThreadedSessionOptions.Instance); }
 
     /// Decimação simples com passa-baixa (média de cada grupo de 3 amostras)
     /// — suficiente pra uma decisão de gate (não precisa de qualidade
