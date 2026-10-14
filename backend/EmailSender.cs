@@ -12,6 +12,11 @@ public sealed class EmailSender(HttpClient httpClient, IConfiguration configurat
         !string.IsNullOrWhiteSpace(configuration["EMAIL_FROM"]) &&
         configuration["FRONTEND_URL"]?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() is not null;
 
+    public bool IsBugReportConfigured =>
+        !string.IsNullOrWhiteSpace(configuration["RESEND_API_KEY"]) &&
+        !string.IsNullOrWhiteSpace(configuration["EMAIL_FROM"]) &&
+        !string.IsNullOrWhiteSpace(configuration["BUG_REPORT_EMAIL"]);
+
     public async Task<bool> SendApprovalAsync(string adminEmail, AppUser user, string token, CancellationToken cancellationToken)
     {
         var apiKey = configuration["RESEND_API_KEY"];
@@ -64,6 +69,37 @@ public sealed class EmailSender(HttpClient httpClient, IConfiguration configurat
         using var response = await httpClient.SendAsync(request, cancellationToken);
         if (response.IsSuccessStatusCode) return true;
         await LogProviderFailureAsync("recuperação de senha", response, cancellationToken);
+        return false;
+    }
+
+    public async Task<bool> SendBugReportAsync(AppUser reporter, string title, string description, string? userAgent, CancellationToken cancellationToken)
+    {
+        var apiKey = configuration["RESEND_API_KEY"];
+        var from = configuration["EMAIL_FROM"];
+        var to = configuration["BUG_REPORT_EMAIL"];
+        if (!IsBugReportConfigured || string.IsNullOrWhiteSpace(apiKey) || string.IsNullOrWhiteSpace(from) || string.IsNullOrWhiteSpace(to))
+        {
+            logger.LogWarning("Report de bug não enviado: configure RESEND_API_KEY, EMAIL_FROM e BUG_REPORT_EMAIL.");
+            return false;
+        }
+
+        var safeTitle = System.Net.WebUtility.HtmlEncode(title);
+        var safeDescription = System.Net.WebUtility.HtmlEncode(description).ReplaceLineEndings("<br>");
+        var safeName = System.Net.WebUtility.HtmlEncode(reporter.DisplayName);
+        var safeEmail = System.Net.WebUtility.HtmlEncode(reporter.Email);
+        var safeUserAgent = System.Net.WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(userAgent) ? "desconhecido" : userAgent);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.resend.com/emails");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        request.Content = JsonContent.Create(new
+        {
+            from,
+            to = new[] { to },
+            subject = $"Novo report de bug — Concord: {title}",
+            html = $"<h2>Novo report de bug</h2><p><b>{safeTitle}</b></p><p>{safeDescription}</p><hr><p>Enviado por <b>{safeName}</b> ({safeEmail}), id {reporter.Id}.</p><p>User-Agent: {safeUserAgent}</p>"
+        });
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        if (response.IsSuccessStatusCode) return true;
+        await LogProviderFailureAsync("report de bug", response, cancellationToken);
         return false;
     }
 
