@@ -1,4 +1,4 @@
-export type UiSound = "voice-enter" | "voice-leave" | "stream-start" | "mic-mute" | "mic-unmute" | "audio-mute" | "audio-unmute" | "call-ring" | "call-outgoing" | "message" | "bug-scurry" | "bug-portal-open" | "bug-portal-close";
+export type UiSound = "voice-enter" | "voice-leave" | "stream-start" | "mic-mute" | "mic-unmute" | "audio-mute" | "audio-unmute" | "call-ring" | "call-outgoing" | "message" | "bug-scurry" | "bug-squash" | "bug-unsquash";
 type UiTone = [frequency: number, delay: number, duration: number];
 type UiSoundProfile = { tones: UiTone[]; wave: OscillatorType; volume: number };
 
@@ -23,12 +23,12 @@ export const UI_SOUND_PROFILES: Record<UiSound, UiSoundProfile> = {
   // pernas curtas — vários blipes curtos e alternados, tocado nas fases 1 e 4
   // (ida e volta) da animação de fechamento do modal.
   "bug-scurry": { tones: [[920, 0, 0.035], [640, 0.045, 0.035], [980, 0.09, 0.035], [600, 0.135, 0.035], [940, 0.18, 0.035], [660, 0.225, 0.04]], wave: "square", volume: 0.026 },
-  // Sweep descendente — como se algo mergulhasse para dentro de um túnel.
-  // Toca quando o portal preto começa a se expandir.
-  "bug-portal-open": { tones: [[1200, 0, 0.07], [900, 0.045, 0.07], [650, 0.09, 0.08], [440, 0.14, 0.09], [280, 0.2, 0.12], [160, 0.27, 0.18]], wave: "sawtooth", volume: 0.03 },
-  // Sweep ascendente com um "pop" final agudo, como o inseto encaixando de
-  // volta no botão. Toca quando o portal começa a se fechar.
-  "bug-portal-close": { tones: [[160, 0, 0.1], [280, 0.07, 0.09], [440, 0.14, 0.08], [650, 0.2, 0.07], [900, 0.25, 0.06], [1300, 0.3, 0.05], [1760, 0.34, 0.06]], wave: "sawtooth", volume: 0.03 },
+  // Sweep descendente curto e seco — o "splat" do achatamento. Toca no
+  // instante do impacto (ver animate-bug-squash em globals.css).
+  "bug-squash": { tones: [[1200, 0, 0.07], [900, 0.045, 0.07], [650, 0.09, 0.08], [440, 0.14, 0.09], [280, 0.2, 0.12], [160, 0.27, 0.18]], wave: "sawtooth", volume: 0.03 },
+  // Sweep ascendente com um "pop" final agudo — o inseto se desachatando e
+  // voltando à forma, antes de correr de volta pro botão.
+  "bug-unsquash": { tones: [[160, 0, 0.1], [280, 0.07, 0.09], [440, 0.14, 0.08], [650, 0.2, 0.07], [900, 0.25, 0.06], [1300, 0.3, 0.05], [1760, 0.34, 0.06]], wave: "sawtooth", volume: 0.03 },
 };
 
 let sharedContext: AudioContext | null = null;

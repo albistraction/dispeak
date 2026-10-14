@@ -9,14 +9,13 @@ import { playUiSound, primeUiSounds } from "./ui-sounds";
 import { Button, Dialog, FormError, TextArea, TextInput, Toast } from "./ui";
 
 const RUN_IN_MS = 650;
-const VORTEX_OPEN_MS = 420;
+const SQUASH_MS = 220;
 const WAIT_MS = 1100;
-const VORTEX_CLOSE_MS = 300;
-const POP_MS = 320;
+const UNSQUASH_MS = 300;
 const RUN_OUT_MS = 650;
-const SPARK_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315];
+const DUST_ANGLES = [-35, 90, 210];
 
-type AnimPhase = "run-in" | "vortex-open" | "waiting" | "vortex-close" | "pop-out" | "run-out";
+type AnimPhase = "run-in" | "squash" | "waiting" | "unsquash" | "run-out";
 type Point = { x: number; y: number };
 
 const viewportCenter = (): Point => ({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
@@ -26,10 +25,13 @@ const viewportCenter = (): Point => ({ x: window.innerWidth / 2, y: window.inner
  * <Toast>). Toda identidade (nome/e-mail/id) vem do usuário autenticado no
  * backend; o formulário só coleta título e descrição.
  *
- * A animação (inseto corre até o centro, entra girando num pequeno portal,
- * some por um instante e estoura de volta pra fora antes de correr pro
- * botão) só acontece quando o report É ENVIADO com sucesso — fechar sem
- * reportar (Cancelar, clique no backdrop, Esc) fecha na hora, sem festa.
+ * A animação (inseto corre até o centro, é achatado como num desenho
+ * animado, deixa uma marca de tinta discreta, "desachata" de volta e corre
+ * pro botão) só acontece quando o report É ENVIADO com sucesso — fechar sem
+ * reportar (Cancelar, clique no backdrop, Esc) fecha na hora, sem festa. O
+ * inseto nunca fica invisível durante a sequência (fica achatado, mas
+ * visível) — a primeira versão escondia o inseto dentro de um efeito e isso
+ * lia como "a tela travou"; aqui sempre há algo acontecendo em cena.
  *
  * A sequência roda como uma função assíncrona comum (chamada por um handler,
  * não por um `useEffect`) para que cada troca de estado fique dentro de um
@@ -44,9 +46,8 @@ export function BugReportWidget() {
   const [notice, setNotice] = useState("");
   const [phase, setPhase] = useState<AnimPhase | null>(null);
   const [bugPos, setBugPos] = useState<Point>({ x: 0, y: 0 });
-  const [vortexOpen, setVortexOpen] = useState(false);
-  const [runnerVisible, setRunnerVisible] = useState(false);
-  const [sparkBurst, setSparkBurst] = useState(0);
+  const [smudgeVisible, setSmudgeVisible] = useState(false);
+  const [dustBurst, setDustBurst] = useState(0);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const mountedRef = useRef(true);
   const timersRef = useRef<number[]>([]);
@@ -84,51 +85,40 @@ export function BugReportWidget() {
     const rect = buttonRef.current?.getBoundingClientRect();
     if (!rect) return;
     const home = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-    const center = viewportCenter();
     primeUiSounds();
 
     // Fase 1 — corrida até o centro da tela.
     setBugPos(home);
-    setVortexOpen(false);
+    setSmudgeVisible(false);
     setPhase("run-in");
     playUiSound("bug-scurry");
-    setRunnerVisible(true);
     await nextFrame();
     if (!mountedRef.current) return;
-    setBugPos(center);
+    setBugPos(viewportCenter());
     await wait(RUN_IN_MS);
     if (!mountedRef.current) return;
 
-    // Fase 2 — o portal abre girando e o inseto é "puxado" (encolhe girando).
-    setPhase("vortex-open");
-    playUiSound("bug-portal-open");
-    setRunnerVisible(false);
-    await nextFrame();
-    if (!mountedRef.current) return;
-    setVortexOpen(true);
-    await wait(VORTEX_OPEN_MS);
+    // Fase 2 — achatamento no impacto: marca de tinta e poeira aparecem.
+    setPhase("squash");
+    playUiSound("bug-squash");
+    setSmudgeVisible(true);
+    setDustBurst((n) => n + 1);
+    await wait(SQUASH_MS);
     if (!mountedRef.current) return;
 
-    // Fase 3 — o portal continua girando sozinho por um instante, sem o inseto.
+    // Fase 3 — fica achatado (visível, não desaparece) por um instante.
     setPhase("waiting");
     await wait(WAIT_MS);
     if (!mountedRef.current) return;
 
-    // Fase 4 — o portal se fecha e estoura algumas faíscas.
-    setPhase("vortex-close");
-    playUiSound("bug-portal-close");
-    setVortexOpen(false);
-    setSparkBurst((n) => n + 1);
-    await wait(VORTEX_CLOSE_MS);
+    // Fase 4 — desachata de volta à forma normal; a marca desaparece com ele.
+    setPhase("unsquash");
+    playUiSound("bug-unsquash");
+    setSmudgeVisible(false);
+    await wait(UNSQUASH_MS);
     if (!mountedRef.current) return;
 
-    // Fase 5 — o inseto estoura de volta pra fora, no mesmo ponto do portal.
-    setPhase("pop-out");
-    setRunnerVisible(true);
-    await wait(POP_MS);
-    if (!mountedRef.current) return;
-
-    // Fase 6 — corre de volta pra posição real do botão.
+    // Fase 5 — corre de volta pra posição real do botão.
     setPhase("run-out");
     playUiSound("bug-scurry");
     setBugPos(home);
@@ -152,6 +142,8 @@ export function BugReportWidget() {
     } catch (caught) { setError(caught instanceof ApiError ? caught.message : "Não foi possível enviar o report."); }
     finally { setSending(false); }
   }
+
+  const squashedNow = phase === "squash" || phase === "waiting";
 
   return (
     <>
@@ -177,16 +169,12 @@ export function BugReportWidget() {
         </form>
       </Dialog>
       {phase && typeof document !== "undefined" && createPortal(<>
-        <div aria-hidden className={`bug-vortex pointer-events-none z-[1300] ${vortexOpen ? "bug-vortex-open" : ""}`} style={{ left: bugPos.x, top: bugPos.y }} />
-        {sparkBurst > 0 && SPARK_ANGLES.map((angle) => (
-          <span key={`${sparkBurst}-${angle}`} aria-hidden className="bug-spark pointer-events-none z-[1301]" style={{ left: bugPos.x, top: bugPos.y, "--spark-angle": `${angle}deg` } as CSSProperties} />
+        <div aria-hidden className={`bug-smudge pointer-events-none z-[1300] ${smudgeVisible ? "bug-smudge-visible" : ""}`} style={{ left: bugPos.x, top: bugPos.y }} />
+        {dustBurst > 0 && DUST_ANGLES.map((angle) => (
+          <span key={`${dustBurst}-${angle}`} aria-hidden className="bug-dust pointer-events-none z-[1301]" style={{ left: bugPos.x, top: bugPos.y, "--dust-angle": `${angle}deg` } as CSSProperties} />
         ))}
-        <div
-          aria-hidden
-          className={`bug-runner pointer-events-none z-[1302] ${phase === "pop-out" ? "animate-bug-pop" : ""}`}
-          style={{ left: bugPos.x, top: bugPos.y }}
-        >
-          <RiBugFill className={`h-7 w-7 text-brand-300 drop-shadow-lg transition-[opacity,transform] duration-300 ${runnerVisible ? "scale-100 opacity-100 animate-bug-scurry" : "scale-0 opacity-0"}`} />
+        <div aria-hidden className="bug-runner pointer-events-none z-[1302]" style={{ left: bugPos.x, top: bugPos.y }}>
+          <RiBugFill className={`h-7 w-7 text-brand-500 drop-shadow-lg dark:text-brand-300 ${phase === "run-in" || phase === "run-out" ? "animate-bug-scurry" : ""} ${phase === "squash" ? "animate-bug-squash" : ""} ${phase === "unsquash" ? "animate-bug-unsquash" : ""} ${squashedNow && phase !== "squash" ? "scale-x-[1.85] scale-y-[.16]" : ""}`} />
         </div>
       </>, document.body)}
       <Toast>{notice}</Toast>

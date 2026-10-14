@@ -6,21 +6,21 @@ import { UI_SOUND_PROFILES } from "../app/ui-sounds.ts";
 const root = new URL("../", import.meta.url);
 
 test("ui-sounds ganhou as três chaves novas da animação de bug report, com síntese de verdade", () => {
-  for (const key of ["bug-scurry", "bug-portal-open", "bug-portal-close"]) {
+  for (const key of ["bug-scurry", "bug-squash", "bug-unsquash"]) {
     const profile = UI_SOUND_PROFILES[key];
     assert.ok(profile, `falta o perfil de som ${key}`);
     assert.ok(profile.tones.length > 1, `${key} deveria ter mais de um tom`);
     assert.ok(profile.volume > 0 && profile.volume < 0.1, `${key} deveria seguir o volume baixo padrão da UI`);
   }
 
-  // "abrir" desce em frequência (mergulhar no portal) e "fechar" sobe
-  // (emergir/encaixar de volta) — assinaturas sonoras opostas de propósito.
-  const open = UI_SOUND_PROFILES["bug-portal-open"];
-  const close = UI_SOUND_PROFILES["bug-portal-close"];
-  const openFrequencies = open.tones.map(([frequency]) => frequency);
-  const closeFrequencies = close.tones.map(([frequency]) => frequency);
-  assert.ok(openFrequencies.every((frequency, index) => index === 0 || frequency < openFrequencies[index - 1]));
-  assert.ok(closeFrequencies.every((frequency, index) => index === 0 || frequency > closeFrequencies[index - 1]));
+  // "achatar" desce em frequência (o "splat" do impacto) e "desachatar" sobe
+  // (voltando à forma) — assinaturas sonoras opostas de propósito.
+  const squash = UI_SOUND_PROFILES["bug-squash"];
+  const unsquash = UI_SOUND_PROFILES["bug-unsquash"];
+  const squashFrequencies = squash.tones.map(([frequency]) => frequency);
+  const unsquashFrequencies = unsquash.tones.map(([frequency]) => frequency);
+  assert.ok(squashFrequencies.every((frequency, index) => index === 0 || frequency < squashFrequencies[index - 1]));
+  assert.ok(unsquashFrequencies.every((frequency, index) => index === 0 || frequency > unsquashFrequencies[index - 1]));
 });
 
 test("backend expõe /api/bug-reports autenticado e lê BUG_REPORT_EMAIL de IConfiguration, nunca hardcoded", async () => {
@@ -64,7 +64,7 @@ test("frontend tem o botão flutuante e o modal de reportar bug, montados uma ve
   assert.match(bugReport, /api<\{ message: string \}>\("\/api\/bug-reports", \{ method: "POST"/);
   assert.match(bugReport, /createPortal\(/);
   assert.match(bugReport, /getBoundingClientRect/);
-  assert.match(bugReport, /bug-vortex/);
+  assert.match(bugReport, /bug-smudge/);
 
   assert.match(workspace, /import \{ BugReportWidget \} from "\.\/bug-report"/);
   assert.match(workspace, /<BugReportWidget \/>/);
@@ -77,8 +77,8 @@ test("frontend tem o botão flutuante e o modal de reportar bug, montados uma ve
 test("animação só acontece depois de reportar com sucesso — cancelar/backdrop/Esc fecham sem festa", async () => {
   const bugReport = await readFile(new URL("app/bug-report.tsx", root), "utf8");
 
-  // As 6 fases da celebração, nesta ordem de transição.
-  assert.match(bugReport, /"run-in" \| "vortex-open" \| "waiting" \| "vortex-close" \| "pop-out" \| "run-out"/);
+  // As 5 fases da celebração, nesta ordem de transição.
+  assert.match(bugReport, /"run-in" \| "squash" \| "waiting" \| "unsquash" \| "run-out"/);
 
   // closeModal (sem animação) é o único handler de Cancelar/backdrop/Esc/X.
   assert.match(bugReport, /function closeModal\(\) \{\s*\n\s*setOpen\(false\);\s*\n\s*setError\(""\);\s*\n\s*\}/);
