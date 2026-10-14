@@ -130,6 +130,48 @@ o microfone **antes** do gate/RNNoise, de propósito — ver comentário em
 `startMicrophoneMeter`/`enableMic` (`app/room-client.tsx`): medir depois do
 gate faria uma voz baixa desaparecer da UI só porque o gate fechou.
 
+## Soundboard (MyInstants)
+
+`[MODULE:SOUNDBOARD]`. Qualquer participante toca um som do MyInstants
+(API pública não-oficial, sem chave, `https://myinstants-api.vercel.app`)
+audivelmente pra todo mundo na chamada — pelo **mesmo** canal/track do
+microfone, não uma track separada nem um broadcast SFU.
+
+- Busca: `[ENDPOINT:GET:/api/myinstants/search]` (`q`+`page`) e
+  `[ENDPOINT:GET:/api/myinstants/trending]` (`page`), ambos autenticados,
+  `.RequireRateLimiting("media-search")` — mesmo estilo de
+  `[SYMBOL:GiphyGifService]`/`[SYMBOL:YouTubeSearchService]`
+  (`backend/MyInstantsService.cs`). Sem `IsConfigured`: a API não exige
+  credencial.
+- Bytes do MP3: reaproveita `[ENDPOINT:GET:/api/media/proxy]` já existente
+  (`backend/MediaProxyService.cs`, cuja whitelist de `Content-Type` passou
+  a aceitar `audio/mpeg`) — nunca aponta pro domínio do MyInstants
+  diretamente no cliente, evitando problema de CORS no `decodeAudioData` e
+  dispensando entrada nova na CSP (tudo passa pelo próprio domínio do
+  backend, já liberado).
+- Mistura: `app/room-client/soundboard.ts` — `fetchAndDecodeSound` busca e
+  decodifica (cache por URL, nunca redecodifica o mesmo som);
+  `playSoundboardSound` cria um `AudioBufferSourceNode` novo a cada toque e
+  conecta num `GainNode` que alimenta **dois** destinos: `suppressor.
+  destination` (o `MediaStreamAudioDestinationNode` que já alimenta a
+  malha WebRTC — é assim que todo mundo ouve) e `ctx.destination` (saída
+  de hardware local — quem tocou também ouve). Sons se sobrepõem livremente.
+- **Ponto crítico de correção**: `createVoiceSuppressor` recria o
+  `AudioContext`/`destination` do zero em toda troca de perfil/microfone/
+  degradação do aprimoramento de voz no servidor (ver seção "Captura de
+  microfone" acima) — por isso `RoomClientHandle.playSoundboardSound`
+  (`app/room-client.tsx`) lê `voiceSuppressorRef.current` DUAS vezes: uma
+  pra decodificar (usa o `context` de então) e de novo, já depois do
+  `await` da busca/decodificação, imediatamente antes de tocar — nunca usa
+  a referência capturada antes do `await` pra misturar o som de verdade.
+- Limitação conhecida: sem grafo Web Audio (fallback nativo do navegador,
+  `voiceSuppressionMode === "browser"`), não há `destination` pra misturar
+  — `playSoundboardSound` devolve `false` sem lançar.
+- UI: botão próprio na barra permanente de controles de voz
+  (`app/workspace-client.tsx`), fora da grade 2×2 de ações de mídia — abre
+  popover com busca (mesmo padrão de debounce/`AbortController` do GIF
+  picker) e sub-abas "Buscar"/"Em alta".
+
 ## Webcam
 
 Fluxo simples e isolado: `toggleCamera`/`stopCamera`. `getUserMedia({video:
@@ -427,10 +469,13 @@ entra em chamada, não assina mídia nova e não altera a fonte selecionada.
 
 Frontend: `@sapphi-red/web-noise-suppressor` (RNNoise WASM, import dinâmico).
 Nenhuma outra lib de mídia de terceiro no cliente. Backend:
-`Microsoft.ML.OnnxRuntime` + `MathNet.Numerics` (STFT/FFT pura managed, sem
-binário nativo extra) para o aprimoramento de voz do perfil "Forte" — modelos
-`DeepFilterNet3`/`Silero VAD` em `backend/VoiceEnhanceModels/` (`.onnx`/`.bin`,
-não segredo, versionado no repo).
+`Microsoft.ML.OnnxRuntime` para o aprimoramento de voz do perfil "Forte" —
+modelos `DeepFilterNet3`/`Silero VAD` em `backend/VoiceEnhanceModels/`
+(`.onnx`/`.bin`, não segredo, versionado no repo); a FFT do STFT é
+implementação própria (`backend/VoiceEnhanceFft.cs`, ver arquitetura.md),
+não depende de `MathNet.Numerics` (removida em 2026-10-14). Soundboard:
+API pública do MyInstants (sem lib cliente nova — busca via backend,
+`backend/MyInstantsService.cs`).
 
 ## Variáveis de ambiente
 

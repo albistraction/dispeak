@@ -55,6 +55,11 @@ builder.Services.AddHttpClient<YouTubeSearchService>(client =>
     client.BaseAddress = new Uri("https://www.googleapis.com/youtube/v3/");
     client.Timeout = TimeSpan.FromSeconds(8);
 });
+builder.Services.AddHttpClient<MyInstantsService>(client =>
+{
+    client.BaseAddress = new Uri("https://myinstants-api.vercel.app");
+    client.Timeout = TimeSpan.FromSeconds(8);
+});
 builder.Services.AddHttpClient<FilmesJrCatalogService>(client => client.Timeout = TimeSpan.FromSeconds(12))
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
 builder.Services.AddHttpClient<CloudflareTurnService>(client =>
@@ -218,6 +223,22 @@ app.MapGet("/api/youtube/search", async (string? q, AppDatabase db, YouTubeSearc
     if (query.Length is < 2 or > 100) return Results.BadRequest(new { message = "Digite entre 2 e 100 caracteres para buscar vídeos." });
     var result = await youtube.SearchAsync(query, ct);
     return result is null ? Results.Json(new { message = "O YouTube não respondeu à busca." }, statusCode: StatusCodes.Status502BadGateway) : Results.Ok(result);
+}).RequireRateLimiting("media-search");
+
+app.MapGet("/api/myinstants/search", async (string? q, int? page, AppDatabase db, MyInstantsService myInstants, HttpContext context, CancellationToken ct) =>
+{
+    if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();
+    var query = (q ?? "").Trim();
+    if (query.Length is < 2 or > 80) return Results.BadRequest(new { message = "Digite entre 2 e 80 caracteres para buscar sons." });
+    var result = await myInstants.SearchAsync(query, Math.Max(page ?? 1, 1), ct);
+    return result is null ? Results.Json(new { message = "Não foi possível buscar sons agora. Tente de novo em um instante." }, statusCode: StatusCodes.Status502BadGateway) : Results.Ok(result);
+}).RequireRateLimiting("media-search");
+
+app.MapGet("/api/myinstants/trending", async (int? page, AppDatabase db, MyInstantsService myInstants, HttpContext context, CancellationToken ct) =>
+{
+    if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();
+    var result = await myInstants.TrendingAsync(Math.Max(page ?? 1, 1), ct);
+    return result is null ? Results.Json(new { message = "Não foi possível buscar sons agora. Tente de novo em um instante." }, statusCode: StatusCodes.Status502BadGateway) : Results.Ok(result);
 }).RequireRateLimiting("media-search");
 
 app.MapGet("/api/filmesjr/search", async (string? q, AppDatabase db, FilmesJrCatalogService filmes, HttpContext context, CancellationToken ct) =>

@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { RiNotificationFill, RiCameraFill, RiChat3Fill, RiCheckboxCircleFill, RiCastFill, RiHeadphoneFill, RiMicFill, RiMicOffFill, RiArrowDownSFill, RiArrowRightSFill, RiPhoneFill, RiPlayFill, RiSendPlaneFill, RiVolumeUpFill, RiVolumeMuteFill, RiDeleteBinFill } from "@remixicon/react";
-import { RiFileCopyFill, RiPencilFill, RiGroupFill, RiMoonFill, RiLogoutBoxRFill, RiMenuFill, RiMore2Fill, RiMovieFill, RiAddFill, RiSearchFill, RiSettings3Fill, RiVoiceprintFill, RiSunFill, RiSignalTowerFill, RiUserAddFill, RiVideoOnFill, RiVideoOffFill, RiCloseFill, RiSidebarFoldFill, RiSidebarUnfoldFill } from "@remixicon/react";
+import { RiFileCopyFill, RiPencilFill, RiGroupFill, RiMoonFill, RiLogoutBoxRFill, RiMenuFill, RiMore2Fill, RiMovieFill, RiAddFill, RiSearchFill, RiSettings3Fill, RiVoiceprintFill, RiSunFill, RiSignalTowerFill, RiSoundModuleFill, RiUserAddFill, RiVideoOnFill, RiVideoOffFill, RiCloseFill, RiSidebarFoldFill, RiSidebarUnfoldFill } from "@remixicon/react";
 import { API_URL, api, prefetch } from "./api-client";
 import { BugReportWidget } from "./bug-report";
 import { ensureConcordDesktopBridge } from "./concord-desktop";
@@ -41,6 +41,7 @@ const mediaDockActionClass = (active: boolean) => `${MEDIA_DOCK_ACTION_BASE} ${a
 
 type LiveWatchKind = "screen" | "camera" | "sync";
 type ProfileAssetTarget = "avatar" | "banner" | "server-icon" | "server-banner";
+type SoundboardSound = { id: string; title: string; mp3Url: string };
 type LiveActivityPopover = {
   userId: string;
   displayName: string;
@@ -147,6 +148,14 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [connectionStatsOpen, setConnectionStatsOpen] = useState(false);
   const [connectionStats, setConnectionStats] = useState<VoiceConnectionStats | null>(null);
   const [connectionStatsLoading, setConnectionStatsLoading] = useState(false);
+  const [soundboardOpen, setSoundboardOpen] = useState(false);
+  const [soundboardTab, setSoundboardTab] = useState<"search" | "trending">("trending");
+  const [soundboardQuery, setSoundboardQuery] = useState("");
+  const [soundboardResults, setSoundboardResults] = useState<SoundboardSound[]>([]);
+  const [soundboardTrending, setSoundboardTrending] = useState<SoundboardSound[]>([]);
+  const [soundboardLoading, setSoundboardLoading] = useState(false);
+  const [soundboardError, setSoundboardError] = useState("");
+  const [soundboardJustPlayed, setSoundboardJustPlayed] = useState("");
   const [micTestActive, setMicTestActive] = useState(false);
   const [micListenEnabled, setMicListenEnabled] = useState(false);
   const micMonitorAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -320,7 +329,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     return () => window.clearTimeout(timeout);
   }, [notice]);
   useEffect(() => {
-    if (!serverMenuOpen && !notificationsOpen && !ownProfileOpen && !profileView && !activityPopover && !friendMenuFor && !memberVolumeMenu && !quickAudioMenu && !connectionStatsOpen && !channelDrawerOpen) return;
+    if (!serverMenuOpen && !notificationsOpen && !ownProfileOpen && !profileView && !activityPopover && !friendMenuFor && !memberVolumeMenu && !quickAudioMenu && !connectionStatsOpen && !soundboardOpen && !channelDrawerOpen) return;
     const closeAllFloatingPanels = () => {
       setServerMenuOpen(false);
       setNotificationsOpen(false);
@@ -333,6 +342,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       setMemberVolumeMenu(null);
       setQuickAudioMenu("");
       setConnectionStatsOpen(false);
+      setSoundboardOpen(false);
       setChannelDrawerOpen(false);
     };
     const dismissFloatingPanels = (event: PointerEvent) => {
@@ -353,13 +363,14 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       if (memberVolumeMenu && !target.closest(".member-context-menu")) setMemberVolumeMenu(null);
       if (quickAudioMenu && !target.closest(".voice-quick-menu, .voice-dock-shortcut-caret")) setQuickAudioMenu("");
       if (connectionStatsOpen && !target.closest(".connection-stats-popover, .voice-network-trigger")) setConnectionStatsOpen(false);
+      if (soundboardOpen && !target.closest(".soundboard-popover, .soundboard-trigger")) setSoundboardOpen(false);
       if (channelDrawerOpen && !target.closest(".channel-list, .channel-drawer-toggle")) setChannelDrawerOpen(false);
     };
     const dismissOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") closeAllFloatingPanels(); };
     document.addEventListener("pointerdown", dismissFloatingPanels, true);
     document.addEventListener("keydown", dismissOnEscape);
     return () => { document.removeEventListener("pointerdown", dismissFloatingPanels, true); document.removeEventListener("keydown", dismissOnEscape); };
-  }, [serverMenuOpen, notificationsOpen, ownProfileOpen, profileView, activityPopover, friendMenuFor, memberVolumeMenu, quickAudioMenu, connectionStatsOpen, channelDrawerOpen]);
+  }, [serverMenuOpen, notificationsOpen, ownProfileOpen, profileView, activityPopover, friendMenuFor, memberVolumeMenu, quickAudioMenu, connectionStatsOpen, soundboardOpen, channelDrawerOpen]);
   /* Esc fecha modais não-destrutivos; confirmação de exclusão e ligação recebida ficam de fora de propósito. */
   useEscapeClose(dialog !== null, () => { setDialog(null); setError(""); });
   useEscapeClose(settingsOpen && !imageCrop, closeSettingsModal);
@@ -712,6 +723,36 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   useEffect(() => {
     if (quickAudioMenu !== "mic") { setMicTestActive(false); setMicListenEnabled(false); setLocalVoiceLevel(0); }
   }, [quickAudioMenu]);
+  // Mesmo padrão de debounce + AbortController do GIF search (app/room-client.tsx) — troca de endpoint pro soundboard MyInstants.
+  useEffect(() => {
+    if (!soundboardOpen) return;
+    const query = soundboardQuery.trim();
+    if (query.length < 2) { setSoundboardResults([]); setSoundboardError(""); return; }
+    const controller = new AbortController();
+    const timeout = window.setTimeout(async () => {
+      setSoundboardLoading(true);
+      setSoundboardError("");
+      try {
+        const result = await api<{ results: SoundboardSound[] }>(`/api/myinstants/search?q=${encodeURIComponent(query)}`, { signal: controller.signal });
+        setSoundboardResults(result.results);
+      } catch (caught) {
+        if (!(caught instanceof DOMException && caught.name === "AbortError")) setSoundboardError(caught instanceof Error ? caught.message : "Não foi possível buscar sons.");
+      } finally {
+        if (!controller.signal.aborted) setSoundboardLoading(false);
+      }
+    }, 350);
+    return () => { window.clearTimeout(timeout); controller.abort(); };
+  }, [soundboardOpen, soundboardQuery]);
+  useEffect(() => {
+    if (!soundboardOpen || soundboardTab !== "trending" || soundboardQuery.trim().length >= 2 || soundboardTrending.length) return;
+    const controller = new AbortController();
+    setSoundboardLoading(true);
+    api<{ results: SoundboardSound[] }>("/api/myinstants/trending", { signal: controller.signal })
+      .then((result) => setSoundboardTrending(result.results))
+      .catch((caught) => { if (!(caught instanceof DOMException && caught.name === "AbortError")) setSoundboardError(caught instanceof Error ? caught.message : "Não foi possível carregar os sons em alta."); })
+      .finally(() => { if (!controller.signal.aborted) setSoundboardLoading(false); });
+    return () => controller.abort();
+  }, [soundboardOpen, soundboardTab, soundboardQuery, soundboardTrending.length]);
   // Monitoração do teste de microfone: liga a própria voz processada (saída
   // do supressor, já em uso pela chamada) num <audio> local só enquanto o
   // teste E "ouvir minha voz" estiverem ativos. Reexecuta ao trocar de modo
@@ -1453,6 +1494,14 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     playUiSound(next ? "audio-mute" : "audio-unmute");
   }
 
+  // Seleção = ação, igual ao envio de GIF (sendGif em room-client.tsx): clicar
+  // já toca, sem passo de confirmação. O feedback visual (opacidade) some sozinho.
+  function triggerSoundboardSound(sound: SoundboardSound) {
+    setSoundboardJustPlayed(sound.id);
+    window.setTimeout(() => setSoundboardJustPlayed((current) => current === sound.id ? "" : current), 400);
+    void activeRoomRef.current?.playSoundboardSound(sound.mp3Url);
+  }
+
   async function toggleQuickNoiseSuppression() {
     if (!activeVoiceChannelId) return;
     const next: VoiceSettings = { ...voiceSettings, noiseSuppression: voiceSettings.noiseSuppression !== "light" ? "light" : "strong", noiseGate: "aggressive" };
@@ -1721,6 +1770,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                 <IconButton size="sm" className="voice-dock-shortcut-caret" aria-expanded={quickAudioMenu === "mic"} aria-label="Mais opções de microfone" title="Mais opções de microfone" onClick={() => setQuickAudioMenu((current) => current === "mic" ? "" : "mic")}><RiArrowDownSFill className="h-3 w-3" /></IconButton>
                 <IconButton size="sm" active={outputControlMuted} aria-pressed={outputControlMuted} aria-label={outputControlMuted ? "Ativar som" : "Mutar som"} title={activeVoiceChannelId ? (outputControlMuted ? "Ativar som" : "Mutar som e microfone") : (outputControlMuted ? "Entrar com som mudo" : "Entrar com som e microfone mudos")} onClick={toggleOutputControl}>{outputControlMuted ? <RiVolumeMuteFill className="h-4 w-4" /> : <RiHeadphoneFill className="h-4 w-4" />}</IconButton>
                 <IconButton size="sm" className="voice-dock-shortcut-caret" aria-expanded={quickAudioMenu === "output"} aria-label="Mais opções de áudio" title="Mais opções de áudio" onClick={() => setQuickAudioMenu((current) => current === "output" ? "" : "output")}><RiArrowDownSFill className="h-3 w-3" /></IconButton>
+                {activeVoiceChannelId && <IconButton size="sm" className="soundboard-trigger" active={soundboardOpen} aria-expanded={soundboardOpen} aria-label="Sons do soundboard" title="Sons do soundboard" onClick={() => { setQuickAudioMenu(""); setConnectionStatsOpen(false); setSoundboardOpen((current) => !current); }}><RiSoundModuleFill className="h-4 w-4" /></IconButton>}
                 <IconButton size="sm" aria-label="Configurações de voz" title="Configurações de voz" onClick={() => void openSettings()}><RiSettings3Fill className="h-4 w-4" /></IconButton>
               </div>}
               {sidebarCollapsed && <IconButton size="sm" aria-label="Configurações de voz" title="Configurações de voz" onClick={() => void openSettings()}><RiSettings3Fill className="h-4 w-4" /></IconButton>}
@@ -1776,6 +1826,24 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                 <div className="grid gap-1"><span className="flex items-center justify-between text-xs text-stone-500"><small>Volume das vozes</small><b>{Math.round(masterVolume * 100)}%</b></span><input className="range-slider w-full text-brand-500" type="range" min={0} max={100} value={Math.round(masterVolume * 100)} onChange={(event) => changeMasterVolume(Number(event.target.value) / 100)} aria-label="Volume geral da chamada" /><p className="text-[10px] text-stone-400">Não altera filmes nem transmissões.</p></div>
                 <button type="button" className="flex items-center gap-2 border-t border-stone-200 pt-2.5 text-left text-xs font-medium text-stone-600 dark:border-stone-800 dark:text-stone-300" onClick={() => { setQuickAudioMenu(""); void openSettings(); }}><RiSettings3Fill className="h-3.5 w-3.5" /><span>Configurações de voz</span></button>
               </div>
+            </div>}
+            {soundboardOpen && <div className="soundboard-popover absolute bottom-full right-2 z-[600] mb-2 flex h-96 w-80 flex-col overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Sons do soundboard">
+              <header className="flex items-center justify-between border-b border-stone-200 px-3.5 py-2.5 text-sm font-semibold dark:border-stone-800"><span className="flex items-center gap-2"><RiSoundModuleFill className="h-4 w-4" /><b>Sons</b></span><button type="button" onClick={() => setSoundboardOpen(false)} aria-label="Fechar sons" className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"><RiCloseFill className="h-4 w-4" /></button></header>
+              <label className="relative m-2.5 shrink-0 block"><RiSearchFill className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" /><span className="visually-hidden">Buscar som</span><TextInput className="pl-8" value={soundboardQuery} onChange={(event) => setSoundboardQuery(event.target.value)} placeholder="Buscar som…" /></label>
+              {soundboardQuery.trim().length < 2 && <nav className="flex shrink-0 gap-1.5 px-2.5 pb-1.5" aria-label="Modo de exibição de sons">
+                <button type="button" className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${soundboardTab === "trending" ? "bg-brand-500 text-white" : "bg-stone-100 text-stone-600 dark:bg-white/5 dark:text-stone-300"}`} onClick={() => setSoundboardTab("trending")}>Em alta</button>
+                <button type="button" className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${soundboardTab === "search" ? "bg-brand-500 text-white" : "bg-stone-100 text-stone-600 dark:bg-white/5 dark:text-stone-300"}`} onClick={() => setSoundboardTab("search")}>Buscar</button>
+              </nav>}
+              <div className="thin-scroll min-h-0 flex-1 overflow-y-auto px-2.5">
+                {soundboardQuery.trim().length < 2 && soundboardTab === "trending" && <div className="grid grid-cols-2 gap-1.5">{soundboardTrending.map((sound) => <button type="button" key={sound.id} disabled={!activeVoiceChannelId} data-tooltip={sound.title} className={`truncate rounded-lg bg-stone-100 px-2.5 py-2 text-left text-xs font-medium transition-opacity hover:bg-stone-200 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white/5 dark:hover:bg-white/10 ${soundboardJustPlayed === sound.id ? "opacity-40" : ""}`} onClick={() => triggerSoundboardSound(sound)}>{sound.title}</button>)}</div>}
+                {soundboardQuery.trim().length < 2 && soundboardTab === "trending" && soundboardTrending.length === 0 && <p className="p-4 text-center text-xs text-stone-400">{soundboardLoading ? "Carregando sons em alta…" : "Nenhum som em alta encontrado."}</p>}
+                {soundboardQuery.trim().length < 2 && soundboardTab === "search" && <p className="p-4 text-center text-xs text-stone-400">Digite ao menos 2 letras para buscar.</p>}
+                {soundboardQuery.trim().length >= 2 && soundboardLoading && soundboardResults.length === 0 && <p className="p-4 text-center text-xs text-stone-400">Buscando…</p>}
+                {soundboardError && <div className="m-1 rounded-lg bg-red-50 p-2 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300">{soundboardError}</div>}
+                {soundboardQuery.trim().length >= 2 && soundboardResults.length > 0 && <div className="grid grid-cols-2 gap-1.5">{soundboardResults.map((sound) => <button type="button" key={sound.id} disabled={!activeVoiceChannelId} data-tooltip={sound.title} className={`truncate rounded-lg bg-stone-100 px-2.5 py-2 text-left text-xs font-medium transition-opacity hover:bg-stone-200 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white/5 dark:hover:bg-white/10 ${soundboardJustPlayed === sound.id ? "opacity-40" : ""}`} onClick={() => triggerSoundboardSound(sound)}>{sound.title}</button>)}</div>}
+                {soundboardQuery.trim().length >= 2 && !soundboardLoading && soundboardResults.length === 0 && !soundboardError && <p className="p-4 text-center text-xs text-stone-400">Nenhum som encontrado.</p>}
+              </div>
+              <footer className="shrink-0 border-t border-stone-200 px-3.5 py-1.5 text-[10px] text-stone-400 dark:border-stone-800"><small>Sons via MyInstants (não oficial)</small></footer>
             </div>}
           </footer>
           {!sidebarCollapsed && <div className="absolute inset-y-0 right-0 hidden w-1.5 cursor-col-resize hover:bg-brand-200 md:block dark:hover:bg-brand-800" role="slider" aria-orientation="vertical" aria-label="Redimensionar lista de canais" aria-valuenow={channelListWidth} aria-valuemin={CHANNEL_LIST_MIN_WIDTH} aria-valuemax={CHANNEL_LIST_MAX_WIDTH} tabIndex={0} onPointerDown={startChannelListResize} onKeyDown={(event) => { if (event.key === "ArrowLeft") { const next = Math.max(CHANNEL_LIST_MIN_WIDTH, channelListWidthRef.current - 16); channelListWidthRef.current = next; setChannelListWidth(next); localStorage.setItem(CHANNEL_LIST_WIDTH_KEY, String(next)); } else if (event.key === "ArrowRight") { const next = Math.min(CHANNEL_LIST_MAX_WIDTH, channelListWidthRef.current + 16); channelListWidthRef.current = next; setChannelListWidth(next); localStorage.setItem(CHANNEL_LIST_WIDTH_KEY, String(next)); } }} />}

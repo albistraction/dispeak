@@ -19,6 +19,7 @@ import { CloudflareSfuSession, type SfuPublication, type SfuTrackDescriptor } fr
 import { SfuRecoveryController } from "./room-client/sfu-recovery-controller";
 import { AsyncSerialQueue } from "./room-client/async-message-queue";
 import { SignalIntentQueue, type SignalIntentKey } from "./room-client/signal-intent-queue";
+import { fetchAndDecodeSound, playSoundboardSound as mixSoundboardSound } from "./room-client/soundboard";
 import { MIC_CLICK_CUT_DB, MIC_CLICK_CUT_HZ, MIC_CLICK_CUT_Q, MIC_CLICK_CUT2_DB, MIC_CLICK_CUT2_HZ, MIC_CLICK_CUT2_Q, MIC_DEESS_DB, MIC_DEESS_HZ, MIC_DEESS_Q, MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_LEVELER_MAX_BOOST_DB, MIC_LEVELER_MAX_CUT_DB, MIC_LEVELER_POLL_MS, MIC_LEVELER_SMOOTHING, MIC_LEVELER_TARGET_DB, MIC_LEVELER_TIME_CONSTANT_S, MIC_LIMITER_DRIVE, MIC_MAX_BITRATE_BPS, MIC_PRESENCE_DB, MIC_PRESENCE_HZ, MIC_PRESENCE_Q, MIC_PROXIMITY_CUT_DB, MIC_PROXIMITY_CUT_HZ, MIC_PROXIMITY_CUT_Q, STRONG_GATE_FLOOR, STRONG_GATE_HOLD_MS, STRONG_GATE_THRESHOLD_DB, enableOpusFecAndDtx, usesNativeNoiseSuppression, usesRnnoise, type VoiceSettings } from "./voice-settings";
 import type { VoiceMember } from "./workspace-client";
 import type { ChatMediaTab, ChatMessage, ConcordDisplayMediaOptions, FilmesJrPlayback, FilmesJrQueue, FilmesJrTitle, GifResult, MentionCandidate, MessageReaction, PeerInfo, RemoteBroadcast, RoomClientHandle, RoomClientProps, ScreenSenders, SignalMessage, SyncKind, SyncMedia, SyncPreview, SyncSession, SyncSourceTab, TurnConfiguration, UserSticker, VoiceConnectionStats, VoiceSuppressorHandle, VoteChoice, VoteState, WireMessage, YouTubeApi, YouTubePlayerInstance, YouTubePlayerState, YouTubeVideo } from "./room-client/types";
@@ -193,6 +194,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const lastTypingTouchRef = useRef(0);
   const micStreamRef = useRef<MediaStream | null>(null);
   const voiceSuppressorRef = useRef<VoiceSuppressorHandle | null>(null);
+  // AudioBuffer decodificado sobrevive a troca de perfil/microfone (não é
+  // amarrado ao AudioContext que o decodificou) — cache por URL de mp3, nunca
+  // rebusca/redecodifica o mesmo som (ver app/room-client/soundboard.ts).
+  const soundboardCacheRef = useRef<Map<string, AudioBuffer>>(new Map());
   // Degradação PERMANENTE do perfil "Forte" nesta chamada (round-trip de
   // aprimoramento de voz caiu/ficou lento demais) — nunca volta a tentar o
   // servidor até o usuário sair da voz e entrar de novo (ver leaveVoice e a
@@ -1236,7 +1241,20 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     getMicMonitorStream: () => voiceSuppressorRef.current?.outputStream ?? micStreamRef.current ?? null,
     leaveVoice,
     retryVoiceConnection: () => manualRetryRef.current?.(),
+    playSoundboardSound,
   }));
+
+  async function playSoundboardSound(mp3Url: string): Promise<boolean> {
+    const suppressorAtFetchTime = voiceSuppressorRef.current;
+    if (!suppressorAtFetchTime) return false; // fallback nativo do navegador (sem grafo Web Audio) — não há onde misturar
+    try {
+      const buffer = await fetchAndDecodeSound(mp3Url, API_URL, suppressorAtFetchTime.context, soundboardCacheRef.current);
+      // relê o supressor ATUAL (pode ter trocado de perfil/microfone durante o fetch/decode) — nunca usa a referência capturada acima para tocar
+      return mixSoundboardSound(buffer, voiceSuppressorRef.current);
+    } catch {
+      return false; // busca/decodificação pode falhar por rede transitória — não vira toast, só não toca
+    }
+  }
 
   async function getConnectionStats(): Promise<VoiceConnectionStats> {
     type CandidatePairStats = RTCStats & { currentRoundTripTime?: number; localCandidateId?: string; remoteCandidateId?: string };

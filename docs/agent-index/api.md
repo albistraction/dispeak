@@ -21,6 +21,8 @@ objeto nomeado (nunca array na raiz); erro sempre
 | GET | `[ENDPOINT:GET:/api/gifs/search]` | sim | `media-search` | query `q`, `pos` | `GiphyGifSearch{results,next}` | Program.cs:87 | `app/room-client.tsx` (busca de GIF no chat) |
 | GET | `[ENDPOINT:GET:/api/gifs/featured]` | sim | `media-search` | — | idem | Program.cs:98 | `app/room-client.tsx` |
 | GET | `[ENDPOINT:GET:/api/youtube/search]` | sim | `media-search` | query `q` | `YouTubeSearchResult{results}` | Program.cs:106 | `app/room-client.tsx` (Watch Together) |
+| GET | `[ENDPOINT:GET:/api/myinstants/search]` | sim | `media-search` | query `q`, `page` | `MyInstantsSearchResult{results,page,hasNext}` | Program.cs:228 | `app/workspace-client.tsx` (soundboard) |
+| GET | `[ENDPOINT:GET:/api/myinstants/trending]` | sim | `media-search` | query `page` | idem | Program.cs:237 | `app/workspace-client.tsx` (soundboard, aba "Em alta") |
 | GET | `[ENDPOINT:GET:/api/filmesjr/featured]` | sim | `media-search` | — | `FilmesJrSearchResult{results}` com imagens HTTPS normalizadas | Program.cs | `app/room-client.tsx` (capas iniciais do catálogo privado via proxy autenticado) |
 | GET | `[ENDPOINT:GET:/api/filmesjr/search]` | sim | `media-search` | query `q` | `FilmesJrSearchResult{results}` | Program.cs | `app/room-client.tsx` (catálogo privado no player sincronizado) |
 | GET | `[ENDPOINT:GET:/api/filmesjr/titles/{id}]` | sim | `media-search` | id interno UUID ou externalId | `{title: FilmesJrTitle}`; consulta primeiro o detalhe ao vivo e, para UUID não encontrado, recua ao catálogo persistido | Program.cs | `app/room-client.tsx` (filme/temporadas/episódios) |
