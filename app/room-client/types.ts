@@ -54,7 +54,14 @@ export type WireMessage =
   | { type: "sync_state"; id: string; positionSeconds: number; paused: boolean }
   | { type: "sync_ready"; id: string; mediaUrl: string }
   | { type: "sync_stop"; id: string }
-  | { type: "voice_activity"; level: number; muted: boolean; outputMuted: boolean };
+  | { type: "voice_activity"; level: number; muted: boolean; outputMuted: boolean }
+  // Pedido direto (pelo canal de dados já existente com o transmissor, não
+  // pelo WebSocket da sala) de reenvio da tela por P2P quando a assinatura
+  // via SFU falha de vez para este espectador — ver subscribeSfuBroadcast e
+  // addScreenTracksToMeshPeer em room-client.tsx. Nunca falha
+  // silenciosamente: se o SFU não entrega, o par mesh já existe (é a mesma
+  // ligação de voz) e pode carregar a tela também.
+  | { type: "request_mesh_fallback"; streamId: string };
 
 // Assinatura mínima da IFrame Player API oficial do YouTube que este arquivo
 // realmente usa — evita depender de um pacote de tipos só para isso.
