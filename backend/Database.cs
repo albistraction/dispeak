@@ -415,6 +415,30 @@ public sealed partial class AppDatabase : IAsyncDisposable
         return await reader.ReadAsync(cancellationToken) ? ReadUser(reader) : null;
     }
 
+    // Linha expirada só parava de autenticar (WHERE expires_at > now() na
+    // leitura) — nunca era removida, acúmulo de lixo sem TTL/cron (achado em
+    // auditoria, 2026-10-15). Chamado por SessionCleanupService a cada hora.
+    public async Task<int> DeleteExpiredSessionsAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand("DELETE FROM sessions WHERE expires_at < now()", connection);
+        return await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    // "Sair de todos os dispositivos" — apaga toda sessão do usuário, exceto
+    // opcionalmente a sessão atual (quem pediu continua logado na própria aba).
+    public async Task<int> DeleteAllSessionsForUserAsync(Guid userId, string? exceptToken, CancellationToken cancellationToken)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            exceptToken is null
+                ? "DELETE FROM sessions WHERE user_id = @user"
+                : "DELETE FROM sessions WHERE user_id = @user AND token_hash <> @exceptHash", connection);
+        command.Parameters.AddWithValue("user", userId);
+        if (exceptToken is not null) command.Parameters.AddWithValue("exceptHash", PasswordHasher.HashToken(exceptToken));
+        return await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     public async Task DeleteSessionAsync(string token, CancellationToken cancellationToken)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);

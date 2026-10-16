@@ -170,6 +170,21 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(DEFAULT_VOICE_SETTINGS);
   const [settingsDraft, setSettingsDraft] = useState<VoiceSettings | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // "Sair de todos os dispositivos" (ver docs/agent-index/unresolved.md item
+  // 8, recurso de segurança que faltava): confirmação de 2 cliques em vez de
+  // um modal novo — o 1º clique troca o rótulo por 4s, o 2º de verdade chama
+  // a API. Encerra a sessão atual também (quem pediu espera isso).
+  const [logoutAllConfirming, setLogoutAllConfirming] = useState(false);
+  async function logoutAllDevices() {
+    if (!logoutAllConfirming) {
+      setLogoutAllConfirming(true);
+      window.setTimeout(() => setLogoutAllConfirming(false), 4000);
+      return;
+    }
+    setLogoutAllConfirming(false);
+    await api("/api/auth/logout-all", { method: "POST" }).catch(() => undefined);
+    onLogout();
+  }
   const [settingsTab, setSettingsTab] = useState<"profile" | "voice">("profile");
   const settingsDirtyRef = useRef(false);
   const settingsApplyTimeoutRef = useRef<number | null>(null);
@@ -1961,6 +1976,11 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Nome de exibição<TextInput value={profileDraft.displayName} minLength={2} maxLength={80} onChange={(event) => { settingsDirtyRef.current = true; setProfileDraft((current) => ({ ...current, displayName: event.target.value })); }} required /></label>
               <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Sobre você<TextArea value={profileDraft.bio} maxLength={280} rows={3} onChange={(event) => { settingsDirtyRef.current = true; setProfileDraft((current) => ({ ...current, bio: event.target.value })); }} placeholder="Jogos, filmes e o que seus amigos devem saber…" /></label>
               <label className="flex items-center justify-between text-xs font-semibold text-stone-600 dark:text-stone-300">Cor do perfil<input type="color" className="h-8 w-14 rounded border border-stone-300 dark:border-stone-700" value={profileDraft.accentColor} onChange={(event) => { settingsDirtyRef.current = true; setProfileDraft((current) => ({ ...current, accentColor: event.target.value })); }} /></label>
+              <div className="grid gap-1.5 border-t border-stone-200 pt-4 dark:border-stone-800">
+                <span className="text-xs font-semibold text-stone-600 dark:text-stone-300">Segurança</span>
+                <p className="text-[11px] font-normal text-stone-500 dark:text-stone-400">Encerra a sessão em todos os aparelhos onde você está logado, inclusive este.</p>
+                <Button type="button" variant={logoutAllConfirming ? "danger" : "secondary"} className="w-fit" onClick={() => void logoutAllDevices()}>{logoutAllConfirming ? "Clique de novo para confirmar" : "Sair de todos os dispositivos"}</Button>
+              </div>
             </fieldset>}
             {settingsTab === "voice" && <><fieldset className="grid gap-3"><legend className="mb-1 text-sm font-semibold">Voz e microfone</legend>
               <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Microfone<Select value={selectedMicrophone} onChange={(event) => { settingsDirtyRef.current = true; if (activeVoiceChannelId) void changeMicrophone(event.target.value); else setSelectedMicrophone(event.target.value); }}>{microphones.length ? microphones.map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>) : <option value="">padrão do sistema</option>}</Select></label>

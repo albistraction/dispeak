@@ -26,8 +26,8 @@ objeto nomeado (nunca array na raiz); erro sempre
 | GET | `[ENDPOINT:GET:/api/filmesjr/featured]` | sim | `media-search` | — | `FilmesJrSearchResult{results}` com imagens HTTPS normalizadas | Program.cs | `app/room-client.tsx` (capas iniciais do catálogo privado via proxy autenticado) |
 | GET | `[ENDPOINT:GET:/api/filmesjr/search]` | sim | `media-search` | query `q` | `FilmesJrSearchResult{results}` | Program.cs | `app/room-client.tsx` (catálogo privado no player sincronizado) |
 | GET | `[ENDPOINT:GET:/api/filmesjr/titles/{id}]` | sim | `media-search` | id interno UUID ou externalId | `{title: FilmesJrTitle}`; consulta primeiro o detalhe ao vivo e, para UUID não encontrado, recua ao catálogo persistido | Program.cs | `app/room-client.tsx` (filme/temporadas/episódios) |
-| POST | `[ENDPOINT:POST:/api/media/upload]` | sim | — | multipart `IFormFile` | `{media: StoredMedia}` | Program.cs:116 | `app/room-client.tsx` (anexo de chat), `app/workspace-client.tsx` (avatar/banner/ícone de servidor) |
-| POST | `[ENDPOINT:POST:/api/media/import]` | sim | — | `ImportMediaRequest{Url}` | `{media}` | Program.cs:127 | `app/room-client.tsx` (colar link vira figurinha/imagem) |
+| POST | `[ENDPOINT:POST:/api/media/upload]` | sim | `media-upload` | multipart `IFormFile` | `{media: StoredMedia}` | Program.cs:116 | `app/room-client.tsx` (anexo de chat), `app/workspace-client.tsx` (avatar/banner/ícone de servidor) |
+| POST | `[ENDPOINT:POST:/api/media/import]` | sim | `media-upload` | `ImportMediaRequest{Url}` | `{media}` | Program.cs:127 | `app/room-client.tsx` (colar link vira figurinha/imagem) |
 
 ## Sinalização de voz e chamada (WebRTC)
 
@@ -56,6 +56,7 @@ objeto nomeado (nunca array na raiz); erro sempre
 | POST | `[ENDPOINT:POST:/api/auth/forgot-password]` | não | `password-reset-request` (6/h/IP) | `ForgotPasswordRequest{Email}` | 202 genérico, sem revelar se a conta existe; 503 para todos os endereços quando o transporte de e-mail não está configurado | Program.cs |
 | POST | `[ENDPOINT:POST:/api/auth/reset-password]` | token no body | `auth` | `ResetPasswordRequest{Token,Password}` | 200 e revoga sessões, ou 400 se inválido/expirado/usado | Program.cs |
 | POST | `[ENDPOINT:POST:/api/auth/logout]` | não | — | — | 204 + apaga cookie | Program.cs:239 |
+| POST | `[ENDPOINT:POST:/api/auth/logout-all]` | sim | `auth` | — | `{sessionsRemoved}` + apaga cookie — "sair de todos os dispositivos", apaga TODA sessão do usuário, inclusive a atual | Program.cs |
 | GET | `[ENDPOINT:GET:/api/auth/me]` | sim | — | — | `{user}` | Program.cs:246 |
 | GET | `[ENDPOINT:GET:/api/admin/pending]` | admin | — | — | `{users[]}` | Program.cs:252 |
 | POST | `[ENDPOINT:POST:/api/admin/approve]` | admin | — | `{UserId}` | `{approved:true}` | Program.cs:259 |
@@ -66,7 +67,7 @@ objeto nomeado (nunca array na raiz); erro sempre
 | Método | Rota | Auth | Request | Response | Arquivo | Consumidor |
 |---|---|---|---|---|---|---|
 | GET | `[ENDPOINT:GET:/api/profile]` | sim | — | `{user}` | Program.cs:281 | `app/workspace-client.tsx` |
-| GET | `[ENDPOINT:GET:/api/profiles/{userId}]` | sim | — | `{user}` (mesmo shape do próprio) | Program.cs:287 | `app/workspace-client.tsx` (`openProfile`) |
+| GET | `[ENDPOINT:GET:/api/profiles/{userId}]` | sim | — | `{user}` via `PublicProfile()` — mesmo shape de `PublicUser()` **sem `email`** (corrigido em 2026-10-15, vazava o email de qualquer usuário) | Program.cs:287 | `app/workspace-client.tsx` (`openProfile`) |
 | PATCH | `[ENDPOINT:PATCH:/api/profile]` | sim | `UpdateProfileRequest` | `{user}` | Program.cs:294 | `app/workspace-client.tsx` (`saveSettings`) |
 | PATCH | `[ENDPOINT:PATCH:/api/profile/status]` | sim | `{Status}` (online\|away\|busy\|do_not_disturb\|invisible) | `{user}` | Program.cs:309 | `app/workspace-client.tsx`; empurra `members_changed` (hub de workspace) a todo colega de servidor |
 

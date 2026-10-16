@@ -83,6 +83,7 @@ builder.Services.AddProblemDetails();
 // Core cortaria o aviso pela metade num deploy comum.
 builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(15));
 builder.Services.AddHostedService<VoiceSignalingHostedService>();
+builder.Services.AddHostedService<SessionCleanupService>();
 
 var allowedOrigins = (builder.Configuration["FRONTEND_URL"] ?? "http://localhost:3000")
     .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -109,6 +110,13 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("media-search", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    // Upload é mais caro que busca (I/O real com R2 + leitura de assinatura
+    // do arquivo, não só uma chamada a uma API de terceiro) — faltava rate
+    // limit aqui enquanto media-search já tinha (achado em auditoria,
+    // 2026-10-15). Mais apertado que media-search de propósito.
+    options.AddPolicy("media-upload", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     options.AddPolicy("user-search", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
@@ -282,7 +290,7 @@ app.MapPost("/api/media/upload", async (IFormFile file, AppDatabase db, Cloudfla
     return stored is null
         ? Results.BadRequest(new { message = "Arquivo inválido. Use imagem ou áudio WebM/Ogg com até 8 MB." })
         : Results.Ok(new { media = stored });
-}).DisableAntiforgery();
+}).DisableAntiforgery().RequireRateLimiting("media-upload");
 
 app.MapPost("/api/media/import", async (ImportMediaRequest input, AppDatabase db, MediaProxyService proxy, CloudflareR2Service storage, HttpContext context, CancellationToken ct) =>
 {
@@ -295,7 +303,7 @@ app.MapPost("/api/media/import", async (ImportMediaRequest input, AppDatabase db
     return stored is null
         ? Results.BadRequest(new { message = "Arquivo inválido. Use PNG, JPEG, GIF, WebP ou AVIF com até 8 MB." })
         : Results.Ok(new { media = stored });
-});
+}).RequireRateLimiting("media-upload");
 
 app.MapPost("/api/voice/{channelId:guid}/signal-ticket", async (Guid channelId, Guid? resumeSessionId, AppDatabase db, VoiceSignalingRegistry signaling, CloudflareTurnService turn, HttpContext context, CancellationToken ct) =>
 {
@@ -557,6 +565,19 @@ app.MapPost("/api/auth/logout", async (AppDatabase db, HttpContext context, Canc
     return Results.NoContent();
 });
 
+// "Sair de todos os dispositivos" — recurso de segurança que faltava (ver
+// docs/agent-index/unresolved.md item 8). Apaga toda sessão do usuário,
+// inclusive a atual: quem pedir precisa logar de novo na própria aba também
+// — é a expectativa de quem usa esse botão (ex.: suspeita de conta comprometida).
+app.MapPost("/api/auth/logout-all", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    var removed = await db.DeleteAllSessionsForUserAsync(user.Id, exceptToken: null, ct);
+    context.Response.Cookies.Delete("circulo_session", CookieOptions(context));
+    return Results.Ok(new { sessionsRemoved = removed });
+}).RequireRateLimiting("auth");
+
 app.MapGet("/api/auth/me", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
@@ -627,7 +648,7 @@ app.MapGet("/api/profiles/{userId:guid}", async (Guid userId, AppDatabase db, Ht
 {
     if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();
     var profile = await db.GetProfileAsync(userId, ct);
-    return profile is null ? Results.NotFound() : Results.Ok(new { user = PublicUser(profile) });
+    return profile is null ? Results.NotFound() : Results.Ok(new { user = PublicProfile(profile) });
 });
 
 app.MapPatch("/api/profile", async (UpdateProfileRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
@@ -1108,6 +1129,11 @@ static async Task<AppUser?> CurrentUser(HttpContext context, AppDatabase db, Can
     context.Request.Cookies.TryGetValue("circulo_session", out var token) ? await db.GetSessionUserAsync(token, ct) : null;
 
 static object PublicUser(AppUser user) => new { id = user.Id, displayName = user.DisplayName, username = user.Username, email = user.Email, role = user.Role, status = user.Status, presenceStatus = user.PresenceStatus, createdAt = user.CreatedAt, avatarUrl = user.AvatarUrl, bannerUrl = user.BannerUrl, bio = user.Bio, accentColor = user.AccentColor };
+// Visão de outro usuário (GET /api/profiles/{userId}) — mesmo shape de
+// PublicUser, sem email: PublicUser é só pra "eu mesmo" (login, /api/profile,
+// /api/admin/pending) e vazava o email de QUALQUER usuário pra quem só abrisse
+// o perfil de outra pessoa (achado em auditoria, 2026-10-15).
+static object PublicProfile(AppUser user) => new { id = user.Id, displayName = user.DisplayName, username = user.Username, role = user.Role, status = user.Status, presenceStatus = user.PresenceStatus, createdAt = user.CreatedAt, avatarUrl = user.AvatarUrl, bannerUrl = user.BannerUrl, bio = user.Bio, accentColor = user.AccentColor };
 static bool ValidUsername(string username) => System.Text.RegularExpressions.Regex.IsMatch(username, "^[a-z0-9][a-z0-9._-]{2,31}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 static string CleanMentionQuery(string? query)
 {

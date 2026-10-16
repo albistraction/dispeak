@@ -25,14 +25,18 @@ propagar a informação desatualizada.
 
 ## Backend
 
-1. **`PublicUser()` expõe `email`** também em `/api/profiles/{userId}`
-   (perfil de outra pessoa), não só em `/api/profile` (o próprio) — mesmo
-   shape para os dois casos, sem campo "perfil público" reduzido. Pode ser
-   intencional (app fechado, convite por admin) ou descuido de privacidade
-   — não dá para confirmar só pela leitura do código.
-2. **`sessions` nunca é limpa** por job de fundo — linha expirada só para
-   de autenticar (`WHERE expires_at > now()` na leitura), não é removida.
-   Acúmulo de lixo sem TTL/cron.
+1. ~~`PublicUser()` expõe `email` também em `/api/profiles/{userId}`~~ —
+   **resolvido em 2026-10-15**: era mesmo um descuido, não intencional.
+   `GET /api/profiles/{userId}` passou a usar `PublicProfile()` (novo
+   helper, mesmo shape sem `email`); `PublicUser()` (com email) continua só
+   para rotas "sobre mim mesmo" (login, `/api/profile`, `/api/admin/pending`
+   — admin precisa ver o email pra aprovar cadastro).
+2. ~~`sessions` nunca é limpa` por job de fundo~~ — **resolvido em
+   2026-10-15**: `backend/SessionCleanupService.cs` (`BackgroundService`,
+   roda de hora em hora) apaga `WHERE expires_at < now()`. Também ganhou
+   "sair de todos os dispositivos" (`POST /api/auth/logout-all`,
+   `AppDatabase.DeleteAllSessionsForUserAsync`) — recurso de segurança que
+   também faltava, era o item 8 abaixo.
 3. ~~`private_calls` com `status:"ringing"` expira só sob demanda~~ —
    **resolvido em 2026-09-14** (migração do polling de workspace para
    WebSocket): `POST /api/direct/{conversationId}/calls` agora agenda um
@@ -49,15 +53,19 @@ propagar a informação desatualizada.
 5. **Rate limiting é só por IP**, nunca por usuário autenticado —
    múltiplos usuários atrás do mesmo NAT/proxy compartilham o mesmo balde
    (`auth`, `turn`, `media-search`, `user-search`).
-6. **`POST /api/media/upload` não tem `RequireRateLimiting`**, enquanto
-   `media-search` (busca de GIF/YouTube) tem — possível assimetria não
-   intencional, já que upload é potencialmente mais caro (I/O com R2).
+6. ~~`POST /api/media/upload` não tem `RequireRateLimiting`~~ — **resolvido
+   em 2026-10-15**: era mesmo assimetria não intencional. Nova política
+   `media-upload` (20/min/IP, mais apertada que `media-search`), aplicada
+   em `/api/media/upload` e também em `/api/media/import` (que não tinha
+   rate limit NENHUM, achado durante a correção — mesma categoria de risco).
 7. Timeouts HTTP diferentes entre `MediaProxyService`,
    `GiphyGifService`/`YouTubeSearchService` e `CloudflareTurnService` (8s,
    8s/6s, respectivamente conforme leitura) — sem problema funcional
    aparente, só não há um padrão único documentado no código.
-8. **Nenhum mecanismo de revogação de sessão em massa** (tipo "sair de
-   todos os dispositivos") existe hoje.
+8. ~~Nenhum mecanismo de revogação de sessão em massa~~ — **resolvido em
+   2026-10-15**: `POST /api/auth/logout-all` (botão "Sair de todos os
+   dispositivos" em Configurações → Perfil, confirmação de 2 cliques)
+   apaga toda sessão do usuário, inclusive a atual.
 9. **Não confirmado**: se `POST /api/voice/{channelId}/presence` limpa
    implicitamente a presença de um canal anterior ao trocar de sala
    pública para pública (só a transição público→privado chama
