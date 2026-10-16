@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-16T00:00:00Z",
+  "generatedAt": "2026-10-17T00:00:00Z",
   "project": {
     "name": "Concord",
     "description": "Sala privada para um grupo pequeno assistir algo junto, com voz, chat, amizades, mensagens diretas, chamada privada e votação de pausa. Voz/webcam usam WebRTC P2P; tela usa Cloudflare Realtime SFU com fallback P2P.",
@@ -10,9 +10,9 @@
     {
       "id": "AUTH",
       "description": "Login próprio, cadastro pendente, aprovação por admin, recuperação de senha por token de uso único e sessão via cookie HttpOnly.",
-      "files": ["backend/Program.cs", "backend/Database.cs", "backend/PasswordHasher.cs", "backend/EmailSender.cs", "app/page.tsx", "app/api-client.ts", "app/features/account/admin-panel.tsx"],
-      "symbols": ["CurrentUser", "PublicUser", "SetSessionCookie", "PasswordHasher", "AppDatabase.CreatePasswordResetTokenAsync", "AppDatabase.ResetPasswordAsync", "AdminPanel"],
-      "endpoints": ["POST:/api/auth/register", "POST:/api/auth/login", "POST:/api/auth/forgot-password", "POST:/api/auth/reset-password", "POST:/api/auth/logout", "GET:/api/auth/me", "GET:/api/admin/pending", "POST:/api/admin/approve", "GET:/api/admin/approve-token"],
+      "files": ["backend/Program.cs", "backend/Database.cs", "backend/PasswordHasher.cs", "backend/EmailSender.cs", "backend/SessionCleanupService.cs", "app/page.tsx", "app/api-client.ts", "app/features/account/admin-panel.tsx"],
+      "symbols": ["CurrentUser", "PublicUser", "PublicProfile", "SetSessionCookie", "PasswordHasher", "AppDatabase.CreatePasswordResetTokenAsync", "AppDatabase.ResetPasswordAsync", "AppDatabase.DeleteExpiredSessionsAsync", "AppDatabase.DeleteAllSessionsForUserAsync", "SessionCleanupService", "AdminPanel"],
+      "endpoints": ["POST:/api/auth/register", "POST:/api/auth/login", "POST:/api/auth/forgot-password", "POST:/api/auth/reset-password", "POST:/api/auth/logout", "POST:/api/auth/logout-all", "GET:/api/auth/me", "GET:/api/admin/pending", "POST:/api/admin/approve", "GET:/api/admin/approve-token"],
       "events": [],
       "dependencies": ["SERVERS", "DIRECT", "FRIENDS", "MEDIA"],
       "documentation": "docs/agent-index/authentication.md"
@@ -195,6 +195,7 @@
     { "path": "backend/FilmesJrCatalogService.cs", "purpose": "Login Bearer server-to-server e normalização do catálogo privado FilmesJr; nunca expõe conta/token", "module": "MEDIA", "importantSymbols": ["FilmesJrCatalogService", "FilmesJrTitle", "FilmesJrPlayback"], "dependsOn": [], "usedBy": ["backend/Program.cs", "app/room-client.tsx (via HTTP normalizado)"] },
     { "path": "backend/EmailSender.cs", "purpose": "E-mails de aprovação e recuperação de senha via Resend", "module": "AUTH", "importantSymbols": ["SendApprovalAsync", "SendPasswordResetAsync"], "dependsOn": [], "usedBy": ["backend/Program.cs"] },
     { "path": "backend/PasswordHasher.cs", "purpose": "PBKDF2-SHA256 (310k iterações), geração de tokens opacos", "module": "AUTH", "importantSymbols": ["PasswordHasher"], "dependsOn": [], "usedBy": ["backend/Database.cs"] },
+    { "path": "backend/SessionCleanupService.cs", "purpose": "BackgroundService que roda de hora em hora e apaga sessões expiradas (AppDatabase.DeleteExpiredSessionsAsync) — antes disso a tabela sessions nunca era limpa, só parava de autenticar (achado em auditoria, 2026-10-15)", "module": "AUTH", "importantSymbols": ["SessionCleanupService"], "dependsOn": ["backend/Database.cs"], "usedBy": ["backend/Program.cs"] },
     { "path": "backend/Models.cs", "purpose": "DTOs (record) de request/response", "module": "", "importantSymbols": [], "dependsOn": [], "usedBy": ["backend/Program.cs"] },
     { "path": "app/api-client.ts", "purpose": "api<T>() — único ponto de fetch para o backend, tratamento de sessão expirada", "module": "", "importantSymbols": ["api", "ApiError", "onSessionExpired"], "dependsOn": [], "usedBy": ["app/page.tsx", "app/workspace-client.tsx", "app/room-client.tsx"] },
     { "path": "app/layout.tsx", "purpose": "Único server component, metadata/OG dinâmico e montagem do provedor global de tooltips", "module": "", "importantSymbols": ["generateMetadata", "RootLayout"], "dependsOn": ["app/ui/tooltip-provider.tsx"], "usedBy": [] },
