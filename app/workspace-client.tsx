@@ -2052,29 +2052,26 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           </div>
         </aside>
       </div>
-      {privateCall?.status === "ringing" && privateCall.calleeId === user.id && <Dialog open onClose={() => void rejectPrivateCall()} title="Ligação recebida" className="max-w-xs">
-        <div className="grid justify-items-center gap-2 p-6 text-center">
+      {privateCall?.status === "ringing" && privateCall.calleeId === user.id && <Dialog open onClose={() => void rejectPrivateCall()} title="Ligação recebida" description="Chamada privada" footer={<><Button className="flex-1" variant="danger" onClick={() => void rejectPrivateCall()}><RiPhoneFill className="h-4 w-4 rotate-[135deg]" /> Recusar</Button><Button className="flex-1" variant="primary" onClick={() => void acceptPrivateCall()}><RiPhoneFill className="h-4 w-4" /> Atender</Button></>}>
+        <div className="grid justify-items-center gap-2 text-center">
           <i className="grid h-16 w-16 place-items-center rounded-full bg-brand-500 text-lg font-bold text-white">{privateCall.callerDisplayName.slice(0, 2).toUpperCase()}</i>
-          <small className="text-[10px] font-semibold uppercase tracking-wide text-stone-400">Chamada privada</small>
-          <h2 className="text-lg font-semibold">{privateCall.callerDisplayName}</h2>
+          <b className="text-base/5 font-semibold text-stone-900 dark:text-stone-100">{privateCall.callerDisplayName}</b>
           <p className="text-sm text-stone-500 dark:text-stone-400">está ligando para você…</p>
-          <div className="mt-2 flex gap-2"><Button variant="danger" onClick={() => void rejectPrivateCall()}><RiPhoneFill className="h-4 w-4 rotate-[135deg]" /> Recusar</Button><Button variant="primary" onClick={() => void acceptPrivateCall()}><RiPhoneFill className="h-4 w-4" /> Atender</Button></div>
         </div>
       </Dialog>}
-      <Dialog open={Boolean(dialog)} onClose={() => { setDialog(null); setError(""); }} title={dialog === "server" ? "Criar servidor" : `Criar sala de ${dialog === "text" ? "texto" : "voz"}`}>
-        <form className="grid gap-3.5 p-5" onSubmit={dialog === "server" ? createServer : createChannel}>
-          <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">{dialog === "server" ? "Nome do servidor" : "Nome da sala"}<TextInput name="name" minLength={2} maxLength={60} required /></label>
+      <Dialog open={Boolean(dialog)} onClose={() => { setDialog(null); setError(""); }} title={dialog === "server" ? "Criar servidor" : `Criar sala de ${dialog === "text" ? "texto" : "voz"}`} description={dialog === "server" ? "Dê um nome ao servidor. Dá para mudar depois nas configurações." : `A sala aparece na lista de ${dialog === "text" ? "texto" : "voz"} do servidor.`} footer={<Button className="w-full" variant="primary" type="submit" form="create-dialog-form">Criar</Button>}>
+        <form id="create-dialog-form" className="grid gap-3.5" onSubmit={dialog === "server" ? createServer : createChannel}>
+          <label className="grid gap-2 text-sm/[18px] font-medium text-stone-600 dark:text-stone-300">{dialog === "server" ? "Nome do servidor" : "Nome da sala"}<TextInput name="name" minLength={2} maxLength={60} required /></label>
           <FormError>{error}</FormError>
-          <Button variant="primary" type="submit">Criar</Button>
         </form>
       </Dialog>
-      <Dialog open={settingsOpen && Boolean(settingsDraft)} onClose={closeSettingsModal} closeDisabled={settingsSaving} title="Configurações pessoais" className="max-w-2xl">
+      <Dialog open={settingsOpen && Boolean(settingsDraft)} onClose={closeSettingsModal} closeDisabled={settingsSaving} title="Configurações pessoais" size="lg" body="flush">
         {settingsDraft && <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
           <nav className="flex shrink-0 gap-1 border-b border-stone-200 p-2 sm:w-40 sm:flex-col sm:border-b-0 sm:border-r dark:border-stone-800">
             <button type="button" className={`rounded-lg px-3 py-2 text-left text-sm font-medium ${settingsTab === "profile" ? "bg-brand-100 text-brand-800 dark:bg-brand-800/40 dark:text-brand-100" : "text-stone-600 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-white/5"}`} onClick={() => setSettingsTab("profile")}>Perfil</button>
             <button type="button" className={`rounded-lg px-3 py-2 text-left text-sm font-medium ${settingsTab === "voice" ? "bg-brand-100 text-brand-800 dark:bg-brand-800/40 dark:text-brand-100" : "text-stone-600 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-white/5"}`} onClick={() => setSettingsTab("voice")}>Voz e vídeo</button>
           </nav>
-          <div className="grid flex-1 gap-4 p-5">
+          <div className="grid flex-1 gap-4 px-6 py-4">
             {settingsTab === "profile" && <fieldset className="grid gap-4"><div><h2 className="text-base font-semibold">Perfil</h2><p className="text-xs text-stone-500 dark:text-stone-400">Escolha como seu nome, apresentação e identidade visual aparecem no Concord.</p></div>
               <div className="overflow-hidden rounded-xl border border-stone-200 dark:border-stone-800">
                 <div className="h-16 bg-cover bg-center" style={{ backgroundColor: profileDraft.accentColor, backgroundImage: profileDraft.bannerUrl ? `linear-gradient(90deg,rgba(24,25,22,.25),rgba(24,25,22,.1)),url(${profileMediaUrl(profileDraft.bannerUrl)})` : undefined }} />
@@ -2113,10 +2110,10 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           </div>
         </div>}
       </Dialog>
-      <Dialog open={serverSettingsOpen && Boolean(serverDraft) && Boolean(server)} onClose={closeServerSettingsModal} closeDisabled={settingsSaving} title="Configurações do servidor" className="max-w-2xl">
+      <Dialog open={serverSettingsOpen && Boolean(serverDraft) && Boolean(server)} onClose={closeServerSettingsModal} closeDisabled={settingsSaving} title="Configurações do servidor" size="lg" body="flush" footer={<><Button type="button" onClick={closeServerSettingsModal}>Cancelar</Button><Button type="submit" form="server-profile-form" variant="primary" disabled={settingsSaving}>{settingsSaving ? "Salvando…" : "Salvar perfil"}</Button></>}>
         {serverDraft && server && <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
           <nav className="shrink-0 border-b border-stone-200 p-3 text-xs text-stone-400 sm:w-40 sm:border-b-0 sm:border-r dark:border-stone-800" aria-label="Configurações do servidor"><small>Servidor de {server.name}</small><div className="mt-2 rounded-lg bg-brand-100 px-3 py-2 text-sm font-medium text-brand-800 dark:bg-brand-800/40 dark:text-brand-100">Perfil do servidor</div></nav>
-          <form className="grid flex-1 gap-4 p-5" onSubmit={saveServerProfile}>
+          <form id="server-profile-form" className="grid flex-1 gap-4 px-6 py-4" onSubmit={saveServerProfile}>
             <fieldset className="grid gap-4"><div><h2 className="text-base font-semibold">Identidade de {server.name}</h2><p className="text-xs text-stone-500 dark:text-stone-400">Defina como o servidor aparece para membros e em links de convite.</p></div>
               <div className="overflow-hidden rounded-xl border border-stone-200 dark:border-stone-800">
                 <div className="h-16 bg-cover bg-center" style={{ backgroundColor: serverDraft.accentColor, backgroundImage: serverDraft.bannerUrl ? `linear-gradient(90deg,rgba(24,25,22,.28),rgba(24,25,22,.12)),url(${profileMediaUrl(serverDraft.bannerUrl)})` : undefined }} />
@@ -2131,14 +2128,13 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               <label className="flex items-center justify-between text-xs font-semibold text-stone-600 dark:text-stone-300">Cor do servidor<input type="color" className="h-8 w-14 rounded border border-stone-300 dark:border-stone-700" value={serverDraft.accentColor} onChange={(event) => setServerDraft((current) => current ? { ...current, accentColor: event.target.value } : current)} /></label>
             </fieldset>
             <FormError>{error}</FormError>
-            <div className="flex items-center justify-end gap-2"><Button type="button" onClick={closeServerSettingsModal}>Cancelar</Button><Button type="submit" variant="primary" disabled={settingsSaving}>{settingsSaving ? "Salvando…" : "Salvar perfil"}</Button></div>
           </form>
         </div>}
       </Dialog>
       {imageCrop && imageCropKind && <ImageCropDialog file={imageCrop.file} kind={imageCropKind} onCancel={() => setImageCrop(null)} onConfirm={confirmProfileAsset} />}
-      <Dialog open={peopleOpen} onClose={closePeopleModal} title="Adicionar amigo">
-        <div className="grid gap-5 p-5">
-          <section className="grid gap-2.5"><h2 className="text-sm font-semibold">Encontrar uma pessoa</h2><p className="text-xs text-stone-500 dark:text-stone-400">Use o @nome permanente escolhido por ela no cadastro.</p>
+      <Dialog open={peopleOpen} onClose={closePeopleModal} title="Adicionar amigo" description="Use o @nome permanente escolhido por ela no cadastro.">
+        <div className="grid gap-5">
+          <section className="grid gap-2.5" aria-label="Encontrar uma pessoa">
             <form className="flex gap-2" onSubmit={searchFriend}>
               <div className="relative flex-1"><RiSearchFill className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" /><TextInput className="pl-9" value={friendSearch} onChange={(event) => { setFriendSearch(event.target.value); setFriendSearchStatus("idle"); setFriendSearchResult(null); setFriendSearchError(""); }} minLength={3} maxLength={33} placeholder="@nome" autoComplete="off" /></div>
               <Button variant="primary" type="submit" disabled={friendSearchStatus === "loading"}>{friendSearchStatus === "loading" ? "Buscando…" : "Buscar"}</Button>
@@ -2152,19 +2148,18 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           {social.outgoing.length > 0 && <section><h2 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-stone-400">Aguardando resposta</h2>{social.outgoing.map((request) => <article key={request.id} className="flex items-center gap-2.5 py-1.5"><button onClick={() => void openProfile(request.userId)} aria-label={`Ver perfil de ${request.displayName}`}><ProfileAvatar name={request.displayName} url={request.avatarUrl} /></button><span><b className="block text-sm">{request.displayName}</b><small className="text-xs text-stone-500 dark:text-stone-400">@{request.username}</small></span></article>)}</section>}
         </div>
       </Dialog>
-      <Dialog open={Boolean(pendingInvite)} onClose={cancelPendingInvite} title="Convite para servidor" className="max-w-sm">
-        {pendingInvite && <div className="grid justify-items-center gap-2 p-6 text-center">
+      <Dialog open={Boolean(pendingInvite)} onClose={cancelPendingInvite} title="Convite para servidor" description="Você recebeu um convite para entrar neste servidor." footer={pendingInvite?.server.channel ? <Button className="w-full" variant="primary" onClick={() => void confirmPendingInvite()}><RiVolumeUpFill className="h-4 w-4" /> Entrar na chamada de voz</Button> : <><Button onClick={cancelPendingInvite}>Cancelar</Button><Button variant="primary" onClick={() => void confirmPendingInvite()}>Entrar</Button></>}>
+        {pendingInvite && <div className="grid justify-items-center gap-2 text-center">
           <ProfileAvatar name={pendingInvite.server.name} url={pendingInvite.server.iconUrl} className="h-14 w-14 text-base" />
-          <h2 className="text-lg font-semibold">{pendingInvite.server.name}</h2>
-          {pendingInvite.server.description && <p className="text-xs text-stone-500 dark:text-stone-400">{pendingInvite.server.description}</p>}
+          <b className="text-base/5 font-semibold text-stone-900 dark:text-stone-100">{pendingInvite.server.name}</b>
+          {pendingInvite.server.description && <p className="text-sm text-stone-500 dark:text-stone-400">{pendingInvite.server.description}</p>}
           <p className="text-xs text-stone-400">{pendingInvite.server.memberCount} membro{pendingInvite.server.memberCount === 1 ? "" : "s"}</p>
           <FormError>{error}</FormError>
-          {pendingInvite.server.channel ? <div className="mt-2 grid w-full gap-2.5 rounded-xl border border-stone-200 bg-stone-50 p-4 text-left dark:border-stone-800 dark:bg-white/5">
-            <div className="flex items-center gap-2 text-sm"><RiVolumeUpFill className="h-4 w-4" /><b>{pendingInvite.server.channel.name}</b></div>
-            <p className="text-xs text-stone-500 dark:text-stone-400">{pendingInvite.server.channel.voiceMembers.length === 0 ? "Ninguém está em voz" : pendingInvite.server.channel.voiceMembers.join(", ")}</p>
-            <Button variant="primary" onClick={() => void confirmPendingInvite()}><RiVolumeUpFill className="h-4 w-4" /> Entrar na chamada de voz</Button>
-            <small className="text-[10px] text-stone-400">Apenas membros do servidor podem ver quem está em um canal de voz.</small>
-          </div> : <div className="mt-2 flex gap-2"><Button onClick={cancelPendingInvite}>Cancelar</Button><Button variant="primary" onClick={() => void confirmPendingInvite()}>Entrar</Button></div>}
+          {pendingInvite.server.channel && <div className="mt-2 grid w-full gap-2 rounded-lg border border-stone-200 bg-stone-50 p-4 text-left dark:border-stone-800 dark:bg-white/5">
+            <div className="flex items-center gap-2 text-base/5"><RiVolumeUpFill className="h-5 w-5 shrink-0 text-stone-500 dark:text-stone-400" /><b className="font-medium">{pendingInvite.server.channel.name}</b></div>
+            <p className="text-sm text-stone-500 dark:text-stone-400">{pendingInvite.server.channel.voiceMembers.length === 0 ? "Ninguém está em voz" : pendingInvite.server.channel.voiceMembers.join(", ")}</p>
+            <small className="text-xs text-stone-400">Apenas membros do servidor podem ver quem está em um canal de voz.</small>
+          </div>}
         </div>}
       </Dialog>
       {profileView && <aside className="profile-card-popover fixed z-[600] w-[min(330px,calc(100vw-20px))] overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label={`Perfil de ${profileView.displayName}`} style={profileAnchor ? { left: profileAnchor.left, top: profileAnchor.top } : undefined}>
@@ -2179,14 +2174,10 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           </div>
         </article>
       </aside>}
-      <Dialog open={Boolean(deleteTarget)} onClose={closeDeleteModal} closeDisabled={deleting} title="Confirmar remoção" className="max-w-sm">
-        {deleteTarget && <div className="grid justify-items-center gap-2 p-6 text-center">
-          <span className="grid h-12 w-12 place-items-center rounded-full bg-red-100 text-red-600 dark:bg-red-950/40"><RiDeleteBinFill className="h-5 w-5" /></span>
-          <h2 className="text-lg font-semibold">{deleteTarget.kind === "server" ? "Remover servidor?" : deleteTarget.kind === "channel" ? "Remover sala?" : "Desfazer amizade?"}</h2>
-          <p className="text-sm"><b>{deleteTarget.name}</b>{deleteTarget.kind === "friend" ? " deixará de ser seu amigo." : " será removido permanentemente."}</p>
-          <p className="text-xs text-stone-500 dark:text-stone-400">{deleteTarget.kind === "server" ? "Todas as salas, mensagens e chamadas deste servidor também serão apagadas." : deleteTarget.kind === "channel" ? `As mensagens${deleteTarget.channelKind === "voice" ? " e a chamada ativa" : ""} desta sala também serão apagadas.` : "Vocês podem voltar a ser amigos depois, mas o pedido precisa ser enviado de novo. As conversas privadas continuam disponíveis."}</p>
+      <Dialog open={Boolean(deleteTarget)} onClose={closeDeleteModal} closeDisabled={deleting} title={deleteTarget ? (deleteTarget.kind === "server" ? "Remover servidor?" : deleteTarget.kind === "channel" ? "Remover sala?" : "Desfazer amizade?") : "Confirmar remoção"} description={deleteTarget && <><b className="font-semibold text-stone-800 dark:text-stone-100">{deleteTarget.name}</b>{deleteTarget.kind === "friend" ? " deixará de ser seu amigo." : " será removido permanentemente."}</>} footer={deleteTarget && <><Button disabled={deleting} onClick={closeDeleteModal}>Cancelar</Button><Button variant="danger" disabled={deleting} onClick={() => void confirmDeletion()}>{deleting ? "Removendo…" : deleteTarget.kind === "friend" ? "Desfazer amizade" : "Remover definitivamente"}</Button></>}>
+        {deleteTarget && <div className="grid gap-3 text-center">
+          <p className="text-sm text-stone-500 dark:text-stone-400">{deleteTarget.kind === "server" ? "Todas as salas, mensagens e chamadas deste servidor também serão apagadas." : deleteTarget.kind === "channel" ? `As mensagens${deleteTarget.channelKind === "voice" ? " e a chamada ativa" : ""} desta sala também serão apagadas.` : "Vocês podem voltar a ser amigos depois, mas o pedido precisa ser enviado de novo. As conversas privadas continuam disponíveis."}</p>
           <FormError>{error}</FormError>
-          <div className="mt-2 flex gap-2"><Button disabled={deleting} onClick={closeDeleteModal}>Cancelar</Button><Button variant="danger" disabled={deleting} onClick={() => void confirmDeletion()}>{deleting ? "Removendo…" : deleteTarget.kind === "friend" ? "Desfazer amizade" : "Remover definitivamente"}</Button></div>
         </div>}
       </Dialog>
 

@@ -2,13 +2,13 @@
 
 import { FormEvent, Suspense, forwardRef, lazy, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiWindowFill, RiArrowDownSFill, RiAttachmentFill, RiFullscreenExitFill, RiPencilFill, RiEmotionFill, RiFullscreenFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiPictureInPictureFill, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill } from "@remixicon/react";
+import { RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiWindowFill, RiArrowDownSFill, RiAttachmentFill, RiFullscreenExitFill, RiPencilFill, RiEmotionFill, RiFullscreenFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiPictureInPictureFill, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill, RiHistoryFill, RiArrowRightSFill } from "@remixicon/react";
 import type { EmojiClickData } from "emoji-picker-react";
 import { API_URL, api } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
-import { dismissOnBackdrop, useEscapeClose } from "./overlay-utils";
+import { useEscapeClose } from "./overlay-utils";
 import { SCREEN_TUNE_INTERVAL_MS, WARMUP_MS, screenEncodingFor, warmupScaleFor, type ScreenQualityProfile } from "./screen-quality";
-import { Avatar, Button, Dialog, FormError, IconButton, InlineLabel, Select, TextInput, Toast } from "./ui";
+import { Avatar, Button, DIALOG_OPTION_CLASS, Dialog, FormError, IconButton, InlineLabel, Select, TextInput, Toast } from "./ui";
 import { SYNC_HEARTBEAT_MS, catalogDurationSeconds, correctionFor, expectedPosition, extractYouTubeVideoId, formatPosition, normalizeCatalogPlaybacks, normalizeMediaUrl, sameCatalogPlayback, shouldReloadSyncMedia } from "./playback-sync";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
 import { captureFpsCeiling, displayAudioConstraints, displayVideoConstraints, ownCallAudioIsolationConfirmed, type BrowserCaptureFps } from "./screen-capture";
@@ -5125,19 +5125,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         </section>
       </main>
 
-      <Dialog open={Boolean(vote)} onClose={() => setVote(null)} title="Votação para pausar" className="max-w-sm">
-        {vote && <div className="grid justify-items-center gap-2.5 p-6 text-center">
-          <span className="grid h-12 w-12 place-items-center rounded-full bg-stone-100 text-lg font-bold dark:bg-white/10">Ⅱ</span>
-          <h2 className="text-lg font-semibold">Pausar a sessão sincronizada?</h2>
-          <p className="text-xs text-stone-500 dark:text-stone-400">A maioria dos participantes da chamada precisa aprovar.</p>
+      <Dialog open={Boolean(vote)} onClose={() => setVote(null)} title="Pausar a sessão sincronizada?" description="A maioria dos participantes da chamada precisa aprovar." footer={vote && <><Button onClick={() => castVote("no")} disabled={Boolean(vote.choice)}>Não</Button><Button variant="primary" onClick={() => castVote("yes")} disabled={Boolean(vote.choice)}>Sim, pausar</Button></>}>
+        {vote && <div className="grid justify-items-center gap-2.5 text-center">
           <div className="h-2 w-full overflow-hidden rounded-full bg-stone-200 dark:bg-stone-800"><span className="block h-full bg-brand-500 transition-all" style={{ width: `${Math.min(100, vote.yes / Math.max(1, vote.total) * 100)}%` }} /></div>
-          <small className="text-stone-400">Sim: {vote.yes} &nbsp;|&nbsp; Não: {vote.no} &nbsp;|&nbsp; Participantes: {vote.total}</small>
-          <div className="mt-1 flex gap-2"><Button variant="primary" onClick={() => castVote("yes")} disabled={Boolean(vote.choice)}>Sim, pausar</Button><Button onClick={() => castVote("no")} disabled={Boolean(vote.choice)}>Não</Button></div>
+          <small className="text-sm text-stone-500 dark:text-stone-400">Sim: {vote.yes} &nbsp;|&nbsp; Não: {vote.no} &nbsp;|&nbsp; Participantes: {vote.total}</small>
         </div>}
       </Dialog>
-      <Dialog open={shareModal} onClose={() => { setShareCaptureError(""); setShareModal(false); }} title={`Transmitir para ${channel.name}`} className="max-w-xl">
-        <div className="grid gap-4 p-5">
-        {!isConcordDesktop() && <header className="flex items-center gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-brand-100 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300"><RiCastFill className="h-5 w-5" /></span><div><h2 className="text-sm font-semibold">Escolha o que transmitir</h2><p className="text-xs text-stone-500 dark:text-stone-400">Compartilhe uma tela, janela ou guia com as pessoas desta sala.</p></div></header>}
+      <Dialog open={shareModal} onClose={() => { setShareCaptureError(""); setShareModal(false); }} title={`Transmitir para ${channel.name}`} size="md" description={isConcordDesktop() ? "Compartilhe uma tela ou janela com as pessoas desta sala." : "Compartilhe uma tela, janela ou guia com as pessoas desta sala."} footer={<><Button onClick={() => { setShareCaptureError(""); setShareModal(false); }}>Cancelar</Button><Button variant="primary" onClick={() => void shareScreen()}><RiCastFill className="h-4 w-4" /> {isConcordDesktop() ? "Usar captura do navegador (alternativa)" : shareProfile === "game" ? "Escolher jogo ou tela" : "Escolher tela, janela ou guia"}</Button></>}>
+        <div className="grid gap-4">
         {isConcordDesktop() && <section className="grid gap-3" aria-labelledby="desktop-capture-title">
           <div className="flex items-center justify-between gap-2"><div><b className="text-sm" id="desktop-capture-title">Capturar janela ou app (recomendado)</b><small className="block text-xs text-stone-400">Sem o seletor do Windows, sem o aviso de &quot;compartilhando tela&quot;.</small></div>
             <Button size="sm" onClick={() => void refreshDesktopCaptureSources()} disabled={desktopSourcesLoading}>{desktopSourcesLoading ? "Atualizando…" : "Atualizar lista"}</Button>
@@ -5198,23 +5193,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             <TextInput className="flex-1" id="share-url" name="url" type="text" inputMode="url" placeholder="youtube.com/watch?v=…" value={shareUrl} onChange={(event) => setShareUrl(event.target.value)} autoComplete="off" />
             <Button variant="primary" type="submit">Abrir e transmitir</Button>
           </form>
-          {lastUrl && <button type="button" className="rounded-lg bg-stone-100 px-3 py-2 text-left text-xs dark:bg-white/5" onClick={() => void openAndShare(lastUrl)}><span className="block font-medium">Abrir novamente</span><small className="text-stone-400">{lastUrl.replace(/^https?:\/\//, "").slice(0, 58)}</small></button>}
+          {lastUrl && <button type="button" className={DIALOG_OPTION_CLASS} onClick={() => void openAndShare(lastUrl)}><RiHistoryFill className="h-5 w-5 shrink-0 text-stone-500 dark:text-stone-400" /><span className="min-w-0 flex-1"><span className="block">Abrir novamente</span><small className="block truncate text-xs font-normal text-stone-500 dark:text-stone-400">{lastUrl.replace(/^https?:\/\//, "").slice(0, 58)}</small></span><RiArrowRightSFill className="h-5 w-5 shrink-0 text-stone-400" /></button>}
         </section>}
-        <footer className="flex justify-end gap-2 border-t border-stone-200 pt-4 dark:border-stone-800"><Button onClick={() => { setShareCaptureError(""); setShareModal(false); }}>Cancelar</Button><Button variant="primary" onClick={() => void shareScreen()}><RiCastFill className="h-4 w-4" /> {isConcordDesktop() ? "Usar captura do navegador (alternativa)" : shareProfile === "game" ? "Escolher jogo ou tela" : "Escolher tela, janela ou guia"}</Button></footer>
         </div>
       </Dialog>
-      {syncModal && typeof document !== "undefined" && createPortal(<div className="fixed inset-0 z-[1000] flex items-center justify-center bg-stone-950/55 p-4 backdrop-blur-[2px]" role="dialog" aria-modal="true" onPointerDown={(event) => dismissOnBackdrop(event, closeSyncModal)}>
-        <section className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-stone-900">
-          <header className="flex shrink-0 items-center justify-between gap-3 border-b border-stone-200 px-5 py-3.5 dark:border-stone-800">
-            <span className="truncate text-sm font-semibold">{syncSession && !syncSession.conductor ? "Recarregar player sincronizado" : filmesJrSelected ? catalogTitleName(filmesJrSelected) : "Escolher o que assistir"}</span>
-            <button type="button" className="inline-flex h-7 w-7 items-center justify-center rounded-full text-stone-500 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-white/10" onClick={closeSyncModal} aria-label="Fechar" data-tooltip="Fechar"><RiCloseFill className="h-4 w-4" /></button>
-          </header>
-          <div className="thin-scroll min-h-0 flex-1 overflow-y-auto p-5">
-            {syncSession && !syncSession.conductor ? <div className="grid justify-items-center gap-2 py-6 text-center">
-              <span className="text-3xl">▶</span>
-              <h2 className="text-lg font-semibold">Recarregar o mesmo link</h2>
-              <p className="text-sm text-stone-500 dark:text-stone-400">O condutor compartilhou <b>{syncSession.mediaTitle}</b>. {syncSession.kind === "youtube" ? "O Concord reabre o player oficial do YouTube e sincroniza posição, play e pausa." : "O Concord carrega esse endereço diretamente no seu navegador e sincroniza somente posição, play e pausa."}</p>
-            </div> : <>
+      {syncModal && typeof document !== "undefined" && createPortal(<Dialog open onClose={closeSyncModal} size="lg" labelledBy={filmesJrSelected ? "filmesjr-title" : undefined} title={syncSession && !syncSession.conductor ? "Recarregar player sincronizado" : filmesJrSelected ? catalogTitleName(filmesJrSelected) : "Escolher o que assistir"} description={syncSession && !syncSession.conductor ? <>O condutor compartilhou <b className="font-semibold text-stone-800 dark:text-stone-100">{syncSession.mediaTitle}</b>. {syncSession.kind === "youtube" ? "O Concord reabre o player oficial do YouTube e sincroniza posição, play e pausa." : "O Concord carrega esse endereço diretamente no seu navegador e sincroniza somente posição, play e pausa."}</> : filmesJrSelected ? undefined : "Escolha um filme, uma série, um vídeo do YouTube ou um link direto para assistir com a sala."} footer={syncSession && !syncSession.conductor ? <Button className="w-full" variant="primary" type="submit" form="sync-reload-form">Recarregar player</Button> : undefined}>
+            {syncSession && !syncSession.conductor ? null : <>
               {!filmesJrSelected && <div className="mb-4 flex gap-1.5" role="tablist" aria-label="Fonte da sessão sincronizada">
                 <button type="button" role="tab" aria-selected={syncSourceTab === "catalog"} className={`flex-1 rounded-lg py-2 text-xs font-medium ${syncSourceTab === "catalog" ? "bg-brand-500 text-white" : "bg-stone-100 dark:bg-white/5"}`} onClick={() => setSyncSourceTab("catalog")}>Catálogo</button>
                 <button type="button" role="tab" aria-selected={syncSourceTab === "youtube"} className={`flex-1 rounded-lg py-2 text-xs font-medium ${syncSourceTab === "youtube" ? "bg-brand-500 text-white" : "bg-stone-100 dark:bg-white/5"}`} onClick={() => setSyncSourceTab("youtube")}>YouTube</button>
@@ -5228,7 +5212,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                   <button type="button" className="absolute left-3 top-3 rounded-full bg-black/60 px-3 py-1.5 text-xs font-medium text-white hover:bg-black/75" onClick={() => { setFilmesJrSelected(null); setFilmesJrSelectedSeason(null); }} aria-label="Voltar ao catálogo">← Catálogo</button>
                 </div>
                 <div className="grid gap-3">
-                  <h2 className="text-lg font-semibold" id="filmesjr-title">{catalogTitleName(filmesJrSelected)}</h2>
                   <div className="flex flex-wrap gap-1.5 text-[11px] text-stone-500 dark:text-stone-400">
                     <span className="rounded-full bg-stone-100 px-2 py-0.5 dark:bg-white/5">{filmesJrSelected.isSeries ? "Série" : "Filme"}</span>
                     {filmesJrSelectedYear && <span className="rounded-full bg-stone-100 px-2 py-0.5 dark:bg-white/5">{filmesJrSelectedYear}</span>}
@@ -5284,7 +5267,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               </form></section>}
             </>}
 
-            {syncSession && !syncSession.conductor && <form className="mt-4 grid gap-3 border-t border-stone-200 pt-4 dark:border-stone-800" onSubmit={(event) => {
+            {syncSession && !syncSession.conductor && <form id="sync-reload-form" className="grid gap-3" onSubmit={(event) => {
               event.preventDefault();
               const youtubeId = extractYouTubeVideoId(syncUrl);
               if (syncSession.kind === "youtube" && youtubeId) { void createYoutubePlayer(youtubeId, false); setSyncModal(false); }
@@ -5293,11 +5276,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300" htmlFor="sync-url">URL compartilhada pelo condutor
                 <TextInput id="sync-url" name="sync-url" type="url" inputMode="url" placeholder="https://cdn.exemplo.com/video.mp4" value={syncUrl} onChange={(event) => setSyncUrl(event.target.value)} autoComplete="off" required />
               </label>
-              <Button variant="primary" type="submit">Recarregar player</Button>
             </form>}
-          </div>
-        </section>
-      </div>, document.body)}
+      </Dialog>, document.body)}
       <Toast>{notice}</Toast>
     </div>
   );

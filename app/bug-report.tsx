@@ -157,15 +157,14 @@ export function BugReportWidget() {
       >
         <RiBugFill className="h-6 w-6" />
       </button>
-      <Dialog open={open} onClose={closeModal} closeDisabled={sending} title="Reportar um bug" labelledBy="bug-report-title">
-        <form className="grid gap-3.5 p-5" onSubmit={submit}>
-          <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Título<TextInput value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Resuma o problema em poucas palavras" minLength={3} maxLength={120} required /></label>
-          <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Descrição<TextArea value={description} onChange={(event) => setDescription(event.target.value)} placeholder="O que aconteceu, o que você esperava e como reproduzir" rows={5} minLength={10} maxLength={4000} required /></label>
+      <Dialog open={open} onClose={closeModal} closeDisabled={sending} title="Reportar um bug" description="Conte o que deu errado. A identificação da sua conta vai junto automaticamente." labelledBy="bug-report-title" footer={<>
+        <Button type="button" variant="ghost" onClick={closeModal} disabled={sending}>Cancelar</Button>
+        <Button type="submit" form="bug-report-form" variant="primary" disabled={sending}>{sending ? "Enviando…" : "Enviar"}</Button>
+      </>}>
+        <form id="bug-report-form" className="grid gap-4" onSubmit={submit}>
+          <label className="grid gap-2 text-sm/[18px] font-medium text-stone-600 dark:text-stone-300">Título<TextInput value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Resuma o problema em poucas palavras" minLength={3} maxLength={120} required /></label>
+          <label className="grid gap-2 text-sm/[18px] font-medium text-stone-600 dark:text-stone-300">Descrição<TextArea value={description} onChange={(event) => setDescription(event.target.value)} placeholder="O que aconteceu, o que você esperava e como reproduzir" rows={5} minLength={10} maxLength={4000} required /></label>
           <FormError>{error}</FormError>
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" onClick={closeModal} disabled={sending}>Cancelar</Button>
-            <Button type="submit" variant="primary" disabled={sending}>{sending ? "Enviando…" : "Enviar"}</Button>
-          </div>
         </form>
       </Dialog>
       {phase && typeof document !== "undefined" && createPortal(<>
