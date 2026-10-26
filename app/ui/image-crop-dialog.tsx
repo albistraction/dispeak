@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { RiCropFill, RiRefreshLine } from "@remixicon/react";
+import { RiRefreshLine } from "@remixicon/react";
 import { Button } from "./button";
 import { Dialog } from "./dialog";
 
@@ -97,12 +97,12 @@ export function ImageCropDialog({ file, kind, onCancel, onConfirm }: { file: Fil
     await onConfirm(new File([blob], `${baseName}-concord.${extension}`, { type: outputType }));
   }
 
-  return <Dialog open onClose={onCancel} closeDisabled={exporting} title={roundPreview ? "Enquadrar foto" : "Enquadrar capa"} className="max-w-xl">
-    <div className="grid gap-4 p-5">
-      <header className="flex items-start gap-3">
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-brand-100 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300"><RiCropFill className="h-5 w-5" /></span>
-        <span><b className="block text-sm">Ajuste antes de publicar</b><small className="text-xs text-stone-500 dark:text-stone-400">Arraste a imagem para reposicionar e use o zoom para definir o recorte.</small></span>
-      </header>
+  return <Dialog open onClose={onCancel} closeDisabled={exporting} title={roundPreview ? "Enquadrar foto" : "Enquadrar capa"} description="Arraste a imagem para reposicionar e use o zoom para definir o recorte." size="md" footer={<>
+    <Button className="mr-auto" variant="ghost" onClick={resetCrop} disabled={!ready || exporting}><RiRefreshLine className="h-4 w-4" /> Restaurar</Button>
+    <Button onClick={onCancel} disabled={exporting}>Cancelar</Button>
+    <Button variant="primary" onClick={() => void applyCrop()} disabled={!ready || exporting}>{exporting ? "Preparando…" : "Aplicar enquadramento"}</Button>
+  </>}>
+    <div className="grid gap-4">
       <div className={`mx-auto w-full overflow-hidden border border-stone-300 bg-stone-950 shadow-inner dark:border-stone-700 ${roundPreview ? "max-w-72 rounded-full" : "rounded-xl"}`} style={{ aspectRatio: `${size.width} / ${size.height}` }}>
         <canvas ref={canvasRef} width={size.width} height={size.height} className={`h-full w-full touch-none object-cover ${ready ? "cursor-grab active:cursor-grabbing" : "opacity-40"}`} onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={() => { dragRef.current = null; }} onPointerCancel={() => { dragRef.current = null; }} aria-label="Prévia do enquadramento" />
       </div>
@@ -116,10 +116,6 @@ export function ImageCropDialog({ file, kind, onCancel, onConfirm }: { file: Fil
         </div>
         {file.type === "image/gif" && <small className="text-amber-700 dark:text-amber-300">O recorte usa o primeiro quadro do GIF.</small>}
       </section>
-      <footer className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <Button className="w-full sm:w-auto" size="sm" variant="ghost" onClick={resetCrop} disabled={!ready || exporting}><RiRefreshLine className="h-4 w-4" /> Restaurar</Button>
-        <span className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto"><Button onClick={onCancel} disabled={exporting}>Cancelar</Button><Button variant="primary" onClick={() => void applyCrop()} disabled={!ready || exporting}>{exporting ? "Preparando…" : "Aplicar enquadramento"}</Button></span>
-      </footer>
     </div>
   </Dialog>;
 }

@@ -64,7 +64,7 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   const signaling = await readFile(new URL("backend/VoiceSignaling.cs", root), "utf8");
   const packageJson = await readFile(new URL("package.json", root), "utf8");
   assert.doesNotMatch(room, /paramountplus\.com\/br/);
-  assert.match(room, /title=\{`Transmitir para \$\{channel\.name\}`\} className="max-w-xl"/);
+  assert.match(room, /title=\{`Transmitir para \$\{channel\.name\}`\} size="md"/);
   assert.match(room, /getDisplayMedia/);
   assert.match(room, /audio: shareAudio \? displayAudioConstraints\(supportedAudioConstraints\) : false/);
   assert.match(room, /frameRate: \{ ideal: 30, max: 30 \}/);
@@ -1064,13 +1064,13 @@ test("mantém ações de canais consistentes e mostra apenas conversas privadas 
 test("usa o mesmo workspace amplo para editar perfis de usuário e servidor", async () => {
   // Os dois modais de configuração (pessoal e de servidor) não têm mais um
   // grid dedicado "intro/preview" com proporções de capa distintas (3:1 vs
-  // 4:1) — ambos compartilham a mesma estrutura de Dialog largo (max-w-2xl)
+  // 4:1) — ambos compartilham a mesma estrutura de Dialog largo (size="lg", 680)
   // com nav lateral + formulário, e a mesma faixa de capa compacta (h-16)
   // acima do avatar, em vez de um preview-card separado.
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
 
-  assert.match(workspace, /<Dialog open=\{settingsOpen && Boolean\(settingsDraft\)\} onClose=\{closeSettingsModal\} closeDisabled=\{settingsSaving\} title="Configurações pessoais" className="max-w-2xl">/);
-  assert.match(workspace, /<Dialog open=\{serverSettingsOpen && Boolean\(serverDraft\) && Boolean\(server\)\} onClose=\{closeServerSettingsModal\} closeDisabled=\{settingsSaving\} title="Configurações do servidor" className="max-w-2xl">/);
+  assert.match(workspace, /<Dialog open=\{settingsOpen && Boolean\(settingsDraft\)\} onClose=\{closeSettingsModal\} closeDisabled=\{settingsSaving\} title="Configurações pessoais" size="lg" body="flush">/);
+  assert.match(workspace, /<Dialog open=\{serverSettingsOpen && Boolean\(serverDraft\) && Boolean\(server\)\} onClose=\{closeServerSettingsModal\} closeDisabled=\{settingsSaving\} title="Configurações do servidor" size="lg" body="flush" footer=/);
   assert.ok((workspace.match(/<div className="flex min-h-0 flex-1 flex-col sm:flex-row">/g) ?? []).length >= 2, "os dois modais devem compartilhar o mesmo layout de nav + formulário");
   assert.ok((workspace.match(/className="overflow-hidden rounded-xl border border-stone-200 dark:border-stone-800">\s*<div className="h-16 bg-cover bg-center"/g) ?? []).length >= 2, "os dois modais devem compartilhar a mesma faixa de capa compacta");
 });
@@ -1162,7 +1162,7 @@ test("unifica o fechamento de modais com um botão em x e moderniza o indicador 
   const emojiPicker = await readFile(new URL("app/complete-emoji-picker.tsx", root), "utf8");
 
   for (const source of [room, workspace]) assert.doesNotMatch(source, />Fechar<\/button>/);
-  assert.match(dialog, /aria-label="Fechar" data-tooltip="Fechar"><RiCloseFill className="h-4 w-4" \/><\/button>/);
+  assert.match(dialog, /aria-label="Fechar" data-tooltip="Fechar"><RiCloseFill className="h-6 w-6" \/><\/button>/);
   for (const source of [room, workspace]) assert.ok((source.match(/<Dialog /g) ?? []).length > 0, "cada arquivo precisa reaproveitar o Dialog compartilhado");
 
   assert.doesNotMatch(emojiPicker, /Theme\.AUTO/);
@@ -1180,7 +1180,9 @@ test("unifica o fechamento de modais com um botão em x e moderniza o indicador 
   // viraram o variant="danger" do <Button> compartilhado e um badge Tailwind
   // redondo com o ícone de lixeira, ambos com par dark: explícito.
   assert.match(workspace, /<Button variant="danger" disabled=\{deleting\} onClick=\{\(\) => void confirmDeletion\(\)\}>/);
-  assert.match(workspace, /<span className="grid h-12 w-12 place-items-center rounded-full bg-red-100 text-red-600 dark:bg-red-950\/40"><RiDeleteBinFill className="h-5 w-5" \/><\/span>/);
+  // Desde a régua de modal (2026-10-26) o selo de lixeira saiu: a pergunta vira
+  // o título do Dialog e o botão de perigo fica à direita no rodapé, depois do Cancelar.
+  assert.match(workspace, /footer=\{deleteTarget && <><Button disabled=\{deleting\} onClick=\{closeDeleteModal\}>Cancelar<\/Button><Button variant="danger" disabled=\{deleting\}/);
 });
 
 test("atualiza a fala em tempo real e mantém o destaque somente ao redor do avatar", async () => {
@@ -1489,10 +1491,12 @@ test("catálogo FilmesJr usa credenciais somente no backend e convive com URL di
   assert.match(room, /<button type="button" className="absolute left-1\/2 top-1\/2 z-\[5\] grid h-16 w-16 -translate-x-1\/2 -translate-y-1\/2 place-items-center rounded-full border border-white\/25 bg-black\/70 text-white backdrop-blur hover:bg-brand-600" onClick=\{\(\) => void toggleConductorPlayback\(\)\} aria-label="Reproduzir para todos"/, "botão central de play do condutor (equivalente a .player-center-play)");
   assert.match(room, /className=\{`flex items-center gap-2\.5 rounded-lg p-2 text-left \$\{current \? "bg-brand-900\/40" : "hover:bg-white\/5"\}`\}[\s\S]*?aria-current=\{current \? "true" : undefined\}/, "episódio atual destacado por classe condicional + aria-current (equivalente a .player-episode-row.current)");
 
-  // o botão de fechar do detalhe não precisa mais de position:relative no
-  // modal pai — o cabeçalho usa flex justify-between (não posicionamento
-  // absoluto), então não existe mais a necessidade de ancorar via CSS
-  assert.match(room, /<header className="flex shrink-0 items-center justify-between gap-3 border-b border-stone-200 px-5 py-3\.5 dark:border-stone-800">/, "o fechar do detalhe fica em flex layout, sem precisar ancorar via position:relative");
+  // desde a régua de modal (2026-10-26) o catálogo abre no <Dialog> compartilhado:
+  // o fechar é absoluto (12/16 do canto) e ancora no próprio cartão "relative"
+  // do Dialog, então o modal da sessão não precisa ancorar nada por conta própria
+  const dialog = await readFile(new URL("app/ui/dialog.tsx", root), "utf8");
+  assert.match(room, /createPortal\(<Dialog open onClose=\{closeSyncModal\}/, "o catálogo usa o Dialog compartilhado");
+  assert.match(dialog, /<section className=\{`relative flex max-h-full w-full flex-col/, "o cartão do Dialog ancora o fechar absoluto");
 });
 
 test("supressão de ruído forte por padrão, lista de amigos clicável, convite a servidor via amizade e prévia de convite", async () => {
@@ -1529,7 +1533,7 @@ test("supressão de ruído forte por padrão, lista de amigos clicável, convite
   assert.match(workspace, /function cancelPendingInvite\(\)/);
   assert.match(workspace, /async function confirmPendingInvite\(\)/);
   // a prévia de convite reaproveita o <Dialog> compartilhado — sem classe/CSS própria
-  assert.match(workspace, /<Dialog open=\{Boolean\(pendingInvite\)\} onClose=\{cancelPendingInvite\} title="Convite para servidor" className="max-w-sm">/);
+  assert.match(workspace, /<Dialog open=\{Boolean\(pendingInvite\)\} onClose=\{cancelPendingInvite\} title="Convite para servidor" description=/);
 });
 
 test("tela de Amigos em largura cheia (abas, busca, ativo agora) e gate com hold time contra clique de teclado", async () => {
@@ -1776,5 +1780,42 @@ test("painel do usuário segue a ordem e a geometria do Discord e a barra de ser
   // barra de servidores: rodapé só com conteúdo; a sidebar aberta não passa nada (sem linha solta)
   assert.match(rail, /\{footer && <div className="server-rail-footer /);
   assert.match(workspace, /footer=\{sidebarCollapsed \? <span className="flex flex-col items-center gap-1\.5" aria-label="Controles de voz">[\s\S]*?<\/span> : undefined\} \/>/);
-  assert.doesNotMatch(workspace, /footer=\{<>/);
+  // escopo só no <ServerRail>: o rodapé de ações do <Dialog> (régua de modal) usa footer={<>…</>} de propósito
+  assert.doesNotMatch(workspace, /<ServerRail [^\n]*?footer=\{<>/);
+});
+
+test("modais seguem a régua de geometria da referência sem herdar as cores dela", async () => {
+  // Só estrutura e medida vêm da referência (1440x900); cor continua nos tokens stone/brand com par claro/escuro.
+  const dialog = await readFile(new URL("app/ui/dialog.tsx", root), "utf8");
+  const button = await readFile(new URL("app/ui/button.tsx", root), "utf8");
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+
+  // camada externa com 56/24 de respiro; cartão de raio 12 e borda 1 com par escuro; larguras 444/576/680
+  assert.match(dialog, /fixed inset-0 z-\[1000\] flex items-center justify-center bg-stone-950\/55 px-6 py-14/);
+  assert.match(dialog, /rounded-\[12px\] border border-stone-200 bg-white shadow-2xl dark:border-stone-800 dark:bg-stone-900/);
+  assert.match(dialog, /sm: "max-w-\[444px\]", md: "max-w-\[576px\]", lg: "max-w-\[680px\]"/);
+  // cabeçalho 24 16 0 sem borda inferior, título 24\/32 bold centralizado, descrição 16\/20
+  assert.match(dialog, /<header className="shrink-0 rounded-t-\[12px\] px-4 pt-6 text-center">/);
+  assert.match(dialog, /<h1 id=\{titleId\} className="px-8 text-2xl\/8 font-bold /);
+  assert.match(dialog, /\{description && <div className="mt-2 px-4 text-base\/5 font-normal /);
+  assert.doesNotMatch(dialog, /<header[^>]*border-b/);
+  // fechar 32x32 com ícone 24, a 12 do topo e 16 da direita, raio 4
+  assert.match(dialog, /absolute right-4 top-3 inline-flex h-8 w-8 items-center justify-center rounded-\[4px\]/);
+  // corpo 8 8 8 24 (lista) ou 16 24 (formulário); rodapé 16 24 com ações à direita e gap 8
+  assert.match(dialog, /list: "py-2 pl-6 pr-2", form: "px-6 py-4"/);
+  assert.match(dialog, /<footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 rounded-b-\[12px\] px-6 py-4">/);
+  // item de lista clicável: 54 de altura, raio 8, borda 1, ícone a 17 e texto 16/20 a 53
+  assert.match(dialog, /DIALOG_OPTION_CLASS = "flex h-\[54px\] w-full items-center gap-4 rounded-lg border border-stone-200 pl-4 pr-3 text-left text-base\/5 font-medium/);
+  assert.match(room, /className=\{DIALOG_OPTION_CLASS\} onClick=\{\(\) => void openAndShare\(lastUrl\)\}/);
+  // botão md 40 de altura, raio 8, texto 16/20 peso 500; sm 32 com texto 14
+  assert.match(button, /inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg font-medium/);
+  assert.match(button, /sm: "h-8 px-3 text-sm",\s*md: "h-10 px-4 text-base\/5",/);
+  // a sessão sincronizada saiu do modal montado à mão: é o mesmo Dialog, só portalizado
+  assert.match(room, /createPortal\(<Dialog open onClose=\{closeSyncModal\} size="lg"/);
+  assert.doesNotMatch(room, /role="dialog" aria-modal="true"/);
+  // ações dos formulários vivem no rodapé, ligadas ao <form> pelo atributo form
+  assert.match(workspace, /<Button className="w-full" variant="primary" type="submit" form="create-dialog-form">Criar<\/Button>/);
+  assert.match(workspace, /<Button type="submit" form="server-profile-form" variant="primary"/);
+  assert.match(room, /<Button className="w-full" variant="primary" type="submit" form="sync-reload-form">Recarregar player<\/Button>/);
 });

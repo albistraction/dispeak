@@ -49,6 +49,22 @@ escala do Tailwind não bate com essa régua, e as asserções em
 | Composer | `form` com padding 0 8 e margin-top −16 (sem sobreposição quando a barra de voz está acima); caixa de 56, texto 16/22 começando a 64 da borda da caixa | — |
 | Lista de membros | não medida; cabeçalho 49, linhas de ≥ 42 com avatar 32, margem 8, raio 8 | — |
 
+### Régua de geometria dos modais (2026-10-26)
+
+Mesma regra: medida da referência, cor do Concord (`bg-white dark:bg-stone-900`,
+borda `stone-200`/`stone-800`, backdrop `stone-950/55` com blur leve).
+
+| Elemento | Medida | Onde |
+|---|---|---|
+| Camada externa | padding 56 24 (`px-6 py-14`); o cartão nunca encosta na borda e rola o corpo quando passa da altura | `Dialog` |
+| Cartão | raio 12, borda 1, `shadow-2xl`; `size` `sm` 444 (padrão), `md` 576, `lg` 680; `className` com largura própria ainda vence | `DIALOG_WIDTHS` |
+| Cabeçalho | padding 24 16 0, sem borda inferior; título `h1` 24/32 bold centralizado; `description` 16/20 peso 400 atenuada logo abaixo | `Dialog` |
+| Fechar | 32x32, ícone 24, absoluto a 12 do topo e 16 da direita, raio 4 | `Dialog` |
+| Corpo | `body="list"` 8 8 8 24 (espaço para a barra de rolagem), `body="form"` 16 24 (padrão), `body="flush"` sem padding lateral (configurações com nav própria) | `DIALOG_BODIES` |
+| Rodapé | `footer`: padding 16 24, ações à direita com gap 8; ação única principal pode ocupar a largura toda (`className="w-full"`); submit fora do `<form>` usa o atributo `form="id"` | `Dialog` |
+| Item de lista clicável | 54 de altura, raio 8, borda 1, ícone 20 a 17 da esquerda, texto 16/20 a 53, seta 20 à direita | `DIALOG_OPTION_CLASS` |
+| Botão | `md` 40 de altura, raio 8, texto 16/20 peso 500, padding 0 16; `sm` 32, raio 8, texto 14 (barras e popovers) | `ui/button.tsx` |
+
 Limite de propriedade intelectual (inegociável): nada de código, CSS, ícones,
 logo, sons, fonte gg sans ou do "blurple" do Discord. Use os tokens do
 Concord (`brand-*`, `stone-*`), `lucide-react` e tema claro/escuro reais.
@@ -87,8 +103,8 @@ Concord (`brand-*`, `stone-*`), `lucide-react` e tema claro/escuro reais.
   `gap-2.5`, `p-3`, `p-3.5`, `p-4`, `p-5`) — os valores mais usados no app já
   convergem para esses múltiplos; não invente valores arbitrários como
   `p-[13px]` sem necessidade real.
-- **Raio**: `rounded-md` (controles e botões), `rounded-xl`/`rounded-2xl`
-  (cartões, modais e painéis), `rounded-full` apenas para avatares, indicadores,
+- **Raio**: `rounded-md` (campos), `rounded-lg` (botões e itens de lista em
+  modal), `rounded-[12px]` (modais), `rounded-xl`/`rounded-2xl` (cartões e painéis), `rounded-full` apenas para avatares, indicadores,
   badges e filtros que sejam semanticamente pílulas. Evite repetir cápsulas em
   navegação, canais e ações comuns: a silhueta mais contida é parte da identidade.
 - **Elevação**: `shadow-sm` (controles), `shadow-md`/`shadow-lg` (popovers
@@ -126,7 +142,7 @@ Antes de escrever markup novo, procure aqui. Não crie um botão/input/modal
 | `button.tsx` | `Button`, `IconButton` | `Button` para ações com rótulo (`variant`: `primary`/`secondary`/`ghost`/`danger`, `size`: `sm`/`md`). `IconButton` para ações só-ícone compactas com cantos discretos (usa `active` para estado pressionado/selecionado, não uma classe custom). |
 | `avatar.tsx` | `Avatar`, `PresenceAvatar` | Avatar circular com fallback de iniciais e `accent` (cor de fundo). `PresenceAvatar` acrescenta o indicador de presença (bolinha) — mas `room-client.tsx`/`workspace-client.tsx` ainda têm sua própria `ProfileAvatar`/`PresenceRing` locais por compatibilidade com o `profileMediaUrl()` de cada arquivo; mantenha a mesma aparência se criar uma nova instância. |
 | `badge.tsx` | `Badge` | Contador circular/pílula (`tone`: `brand`/`danger`/`neutral`) — menções, pendências, participantes. |
-| `dialog.tsx` | `Dialog` | Modal centralizado padrão: backdrop com blur, cartão `rounded-2xl`, barra de título com botão fechar, fecha ao clicar fora (`dismissOnBackdrop`). Combine com `useEscapeClose` (em `app/overlay-utils.ts`) no componente pai para Esc — `Dialog` não decide sozinho quando Esc é seguro (confirmações destrutivas e ligações recebidas não fecham por Esc, ver `convencoes.md`). |
+| `dialog.tsx` | `Dialog`, `DIALOG_OPTION_CLASS` | Modal centralizado padrão: backdrop com blur, cartão de raio 12 com borda, cabeçalho centralizado (`title` + `description`), corpo (`body`), rodapé de ações (`footer`), fechar no canto, fecha ao clicar fora (`dismissOnBackdrop`) — ver "Régua de geometria dos modais". Combine com `useEscapeClose` (em `app/overlay-utils.ts`) no componente pai para Esc — `Dialog` não decide sozinho quando Esc é seguro (confirmações destrutivas e ligações recebidas não fecham por Esc, ver `convencoes.md`). |
 | `field.tsx` | `Field`, `TextInput`, `TextArea`, `Select`, `FormError`, `InlineLabel` | Controles de formulário com borda/foco consistentes. `TextInput` encaminha `ref` (necessário para o input de mensagem e de edição). `FormError` já decide não renderizar nada quando vazio. |
 | `toast.tsx` | `Toast` | Aviso efêmero fixo no rodapé (substitui o antigo `.retro-toast`) — mesmo padrão de 4,2 s controlado pelo componente pai (`setNotice`/`useEffect` com `setTimeout`). |
 
@@ -177,8 +193,8 @@ Nunca desenhe SVG manualmente.
 - **Modais**: sempre via `Dialog` — votação, criar servidor/sala,
   configurações pessoais/servidor, adicionar amigo, convite pendente,
   confirmação de remoção, ligação recebida, compartilhar tela, sessão
-  sincronizada (este último usa `createPortal` para escapar do overflow do
-  player, mas mantém a mesma estrutura visual do `Dialog`).
+  sincronizada (este último é o próprio `Dialog` dentro de um `createPortal`
+  para escapar do overflow do player).
 - **Popovers ancorados** (não são `Dialog`): menu de servidores, notificações,
   perfil próprio/alheio, menu de volume por participante, menus rápidos de
   áudio — `absolute`/`fixed` posicionados relativo ao acionador ou a
