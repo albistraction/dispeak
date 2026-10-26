@@ -33,7 +33,9 @@ export function UnsavedChangesBar({ shakeKey, saving, disabled, onReset, onSave 
 }
 
 /* Editor de perfil (camada própria de 1202x800, raio 16): controles à esquerda (242), prévia ao vivo no centro
-   (padding 48 32 0 48, cartão de 400 — o mesmo ProfileCard do popover) e, se couber, como o perfil aparece nas listas. */
+   (padding 48 32 0 48, cartão de 400 — o mesmo ProfileCard do popover) e, se couber, como o perfil aparece nas listas.
+   Fundo da área central/direita no tom do painel da janela (stone-50 / stone-800, um acima da coluna de controles no escuro);
+   o cartão se destaca por anel e sombra, não por um fundo quase preto ao redor. */
 export function ProfileEditor({ open, suspended = false, user, draft, dirty, saving, uploading, error, onDraftChange, onPickAsset, onRemoveAsset, onSave, onReset, onClose }: { open: boolean; suspended?: boolean; user: User; draft: ProfileDraft; dirty: boolean; saving: boolean; uploading: ProfileAssetKind | null; error: string; onDraftChange(patch: Partial<ProfileDraft>): void; onPickAsset(file: File, kind: ProfileAssetKind): void; onRemoveAsset(kind: ProfileAssetKind): void; onSave(): void; onReset(): void; onClose(): void }) {
   const layerRef = useRef<HTMLElement>(null);
   const [collapsed, setCollapsed] = useState(false);
@@ -60,8 +62,8 @@ export function ProfileEditor({ open, suspended = false, user, draft, dirty, sav
   };
   return (
     <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-stone-950/55 backdrop-blur-[2px] sm:p-6" role="dialog" aria-modal="true" aria-labelledby="profile-editor-title" onPointerDown={(event: ReactPointerEvent<HTMLDivElement>) => dismissOnBackdrop(event, requestClose)}>
-      <section ref={layerRef} tabIndex={-1} className="profile-editor relative flex h-full w-full flex-col overflow-y-auto bg-stone-50 text-stone-900 outline-none sm:h-[min(800px,100%)] sm:max-w-[1202px] sm:rounded-2xl sm:border sm:border-stone-200 sm:shadow-2xl lg:flex-row lg:overflow-hidden dark:bg-stone-950 dark:text-stone-100 sm:dark:border-stone-800">
-        <aside className={`profile-editor-controls thin-scroll flex shrink-0 flex-col border-b border-stone-200 bg-white lg:overflow-y-auto lg:border-b-0 lg:border-r dark:border-stone-800 dark:bg-stone-900 ${collapsed ? "lg:w-14" : "lg:w-[242px]"}`} aria-label="Controles do perfil">
+      <section ref={layerRef} tabIndex={-1} className="profile-editor relative flex h-full w-full flex-col overflow-y-auto bg-stone-50 text-stone-900 outline-none sm:h-[min(800px,100%)] sm:max-w-[1202px] sm:rounded-2xl sm:border sm:border-stone-200 sm:shadow-2xl lg:flex-row lg:overflow-hidden dark:bg-stone-800 dark:text-stone-100 sm:dark:border-stone-700">
+        <aside className={`profile-editor-controls thin-scroll flex shrink-0 flex-col border-b border-stone-200 bg-white lg:overflow-y-auto lg:border-b-0 lg:border-r dark:border-stone-700 dark:bg-stone-900 ${collapsed ? "lg:w-14" : "lg:w-[242px]"}`} aria-label="Controles do perfil">
           <header className={`flex h-14 shrink-0 items-center gap-2 pt-4 ${collapsed ? "lg:justify-center lg:px-0" : ""} px-4`}>
             <h2 id="profile-editor-title" className={`min-w-0 flex-1 truncate text-base/5 font-semibold ${collapsed ? "lg:sr-only" : ""}`}>Perfil</h2>
             <IconButton size="sm" className="hidden lg:inline-flex" onClick={() => setCollapsed((current) => !current)} aria-expanded={!collapsed} aria-label={collapsed ? "Mostrar controles do perfil" : "Recolher controles do perfil"} title={collapsed ? "Mostrar controles" : "Recolher controles"}>{collapsed ? <RiSidebarUnfoldFill className="h-5 w-5" /> : <RiSidebarFoldFill className="h-5 w-5" />}</IconButton>
@@ -89,11 +91,11 @@ export function ProfileEditor({ open, suspended = false, user, draft, dirty, sav
           </div>
         </aside>
         <div className="profile-editor-preview thin-scroll flex min-w-0 flex-1 flex-col items-center px-4 pt-8 lg:overflow-y-auto lg:pb-0 lg:pl-12 lg:pr-8 lg:pt-12 xl:w-[480px] xl:flex-none" aria-label="Prévia ao vivo do perfil">
-          <div className="w-full max-w-[400px] flex-1 shrink-0 overflow-hidden rounded-t-2xl border border-b-0 border-stone-200 bg-white pb-24 shadow-xl lg:w-[400px] dark:border-stone-700 dark:bg-stone-900">
+          <div className="w-full max-w-[400px] flex-1 shrink-0 overflow-hidden rounded-t-2xl bg-white pb-24 shadow-xl ring-1 ring-stone-200 lg:w-[400px] dark:bg-stone-900 dark:shadow-black/40 dark:ring-stone-700">
             <ProfileCard profile={preview} size="preview" editing={{ onDisplayNameChange: (displayName) => onDraftChange({ displayName }), onBioChange: (bio) => onDraftChange({ bio }) }} actions={<><Button size="sm" variant="primary" className="flex-1" disabled title="Prévia — é assim que os outros veem"><RiChat1Fill className="h-4 w-4" /> Mensagem</Button><IconButton size="sm" disabled aria-label="Mais opções (prévia)" title="Prévia — é assim que os outros veem"><RiMoreFill className="h-5 w-5" /></IconButton></>} />
           </div>
         </div>
-        <aside className="profile-editor-elsewhere thin-scroll hidden min-w-0 flex-1 flex-col gap-6 border-l border-stone-200 px-8 pb-24 pt-12 xl:flex xl:overflow-y-auto dark:border-stone-800" aria-label="Como o perfil aparece em outros lugares">
+        <aside className="profile-editor-elsewhere thin-scroll hidden min-w-0 flex-1 flex-col gap-6 border-l border-stone-200 px-8 pb-24 pt-12 xl:flex xl:overflow-y-auto dark:border-stone-700" aria-label="Como o perfil aparece em outros lugares">
           <section className="grid gap-2">
             <h3 className={SECTION_TITLE}>Na lista de membros</h3>
             <div className="rounded-lg bg-stone-100 p-2 dark:bg-stone-900">
@@ -102,7 +104,7 @@ export function ProfileEditor({ open, suspended = false, user, draft, dirty, sav
           </section>
           <section className="grid gap-2">
             <h3 className={SECTION_TITLE}>No card de perfil</h3>
-            <div className="w-full max-w-[330px] overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-lg dark:border-stone-700 dark:bg-stone-900"><ProfileCard profile={preview} /></div>
+            <div className="w-full max-w-[300px] overflow-hidden rounded-lg bg-white shadow-lg ring-1 ring-stone-200 dark:bg-stone-900 dark:ring-stone-700"><ProfileCard profile={preview} /></div>
           </section>
         </aside>
         <IconButton size="sm" className="fixed right-4 top-4 z-30 bg-white/80 sm:right-8 sm:top-8 lg:absolute lg:right-4 lg:top-4 backdrop-blur dark:bg-stone-900/80" onClick={requestClose} aria-label="Fechar editor de perfil" title="Fechar"><RiCloseFill className="h-5 w-5" /></IconButton>

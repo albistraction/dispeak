@@ -40,8 +40,9 @@ const RAIL_WIDTH = 72;
    (58 de altura a 8 da borda; ele cobre 16px do fim da lista). Cresce com a dock de voz — ver userDockRef. */
 const USER_DOCK_MIN_INSET = 50;
 const USER_DOCK_OVERLAP = 8;
-/* banner do servidor: primeiro item da lista de canais, 136 de altura; o cabeçalho de 49 flutua sobre o topo dele e ganha fundo quando ele sai de baixo (136 − 49) */
-const CHANNEL_BANNER_SCROLL_OFFSET = 87;
+/* banner do servidor: primeiro item da lista de canais, 130 de altura a partir de y=0 e o próximo item 15 abaixo (y=145);
+   o cabeçalho de 49 flutua sobre o topo dele e ganha fundo quando ele sai de baixo (130 − 49) */
+const CHANNEL_BANNER_SCROLL_OFFSET = 81;
 const CHANNEL_LIST_WIDTH_KEY = "concord-channel-list-width";
 const MEMBERS_OPEN_KEY = "concord-members-open";
 const COLLAPSED_CATEGORIES_KEY = "concord-collapsed-categories";
@@ -1230,8 +1231,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       : null;
     const resolvedAnchor = anchor ?? activeTrigger;
     if (resolvedAnchor) {
-      const width = Math.min(330, window.innerWidth - 20);
-      const height = 390;
+      const width = Math.min(300, window.innerWidth - 20);
+      const height = 435;
       setProfileAnchor({
         left: Math.max(10, Math.min(resolvedAnchor.left, window.innerWidth - width - 10)),
         top: Math.max(10, resolvedAnchor.bottom + height > window.innerHeight ? resolvedAnchor.top - height - 8 : resolvedAnchor.bottom + 8),
@@ -1799,7 +1800,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             </header>
             <ul className="thin-scroll min-h-0 flex-1 overflow-y-auto pb-3" aria-label={workspaceMode === "friends" ? "Conversas" : server ? `Salas de ${server.name}` : "Salas"} onScroll={(event) => setChannelBannerScrolled(event.currentTarget.scrollTop > CHANNEL_BANNER_SCROLL_OFFSET)}>
               {workspaceMode === "servers" ? <>{servers.length === 0 ? <li className="grid justify-items-center gap-2.5 p-6 text-center"><p className="text-xs text-stone-500 dark:text-stone-400">Você ainda não tem um servidor.</p><Button variant="primary" onClick={() => setDialog("server")}>Criar o primeiro</Button></li> : <>
-                {channelBanner && <li aria-hidden="true" className="channel-banner h-[136px] bg-stone-300 bg-cover bg-center dark:bg-stone-950" style={{ backgroundImage: `linear-gradient(180deg,rgba(24,25,22,.72),rgba(24,25,22,.3) 36%,rgba(24,25,22,0) 72%),url(${profileMediaUrl(channelBanner)})` }} />}
+                {channelBanner && <li aria-hidden="true" className="channel-banner h-[130px] bg-stone-300 [&+li]:pt-[15px] bg-cover bg-center dark:bg-stone-950" style={{ backgroundImage: `linear-gradient(180deg,rgba(24,25,22,.72),rgba(24,25,22,.3) 36%,rgba(24,25,22,0) 72%),url(${profileMediaUrl(channelBanner)})` }} />}
                 <ChannelCategory label="Salas de texto" collapsed={collapsedCategories.includes("text")} onToggle={() => toggleCategory("text")} createLabel="Criar sala de texto" onCreate={() => setDialog("text")}>
                   {grouped.text.filter((item) => !collapsedCategories.includes("text") || item.id === channel?.id).map((item) => <li className="py-px" key={item.id}><div className={channelRowClass(item.id === channel?.id)}><button type="button" className={CHANNEL_LINK_CLASS} aria-current={item.id === channel?.id ? "page" : undefined} onClick={() => selectText(item)}><RiHashtag className="h-5 w-5 shrink-0 opacity-70" /><span className="truncate">{item.name}</span></button>{(canManageServer || item.createdBy === user.id) && <button type="button" className={CHANNEL_DELETE_ACTION_CLASS} onClick={() => requestChannelDeletion(item)} aria-label={`Remover sala de texto ${item.name}`} data-tooltip="Remover sala"><RiDeleteBinFill className="h-4 w-4" /></button>}</div></li>)}
                 </ChannelCategory>
@@ -2092,7 +2093,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       <SettingsLayer open={settingsOpen && Boolean(settingsDraft)} user={profileUser} section={settingsSection} onSectionChange={setSettingsSection} onEditProfile={openProfileEditor} onClose={closeSettingsModal}>
         {settingsSection === "profile" && <section className="grid gap-4">
           <p className={SETTINGS_HINT}>É assim que as outras pessoas veem você no Concord. Avatar, banner, cor, nome e apresentação mudam no editor de perfil, com prévia ao vivo.</p>
-          <div className="w-full max-w-[330px] overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-lg dark:border-stone-700 dark:bg-stone-900"><ProfileCard profile={profileUser} /></div>
+          <div className="w-full max-w-[300px] overflow-hidden rounded-lg bg-white shadow-lg ring-1 ring-stone-200 dark:bg-stone-900 dark:ring-stone-700"><ProfileCard profile={profileUser} /></div>
           <Button variant="primary" className="w-fit" onClick={openProfileEditor}><RiPencilFill className="h-4 w-4" /> Editar perfil</Button>
         </section>}
         {settingsSection === "account" && <>
@@ -2114,7 +2115,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             {(["light", "dark"] as const).map((option) => <button type="button" role="radio" aria-checked={theme === option} key={option} className={`flex h-[72px] items-center gap-3 rounded-lg border-2 px-4 text-left text-base/5 font-medium transition-colors ${theme === option ? "border-brand-500 bg-brand-50 text-brand-800 dark:bg-brand-900/30 dark:text-brand-100" : "border-stone-200 text-stone-700 hover:bg-stone-100 dark:border-stone-700 dark:text-stone-200 dark:hover:bg-white/5"}`} onClick={() => changeTheme(option)}>{option === "light" ? <RiSunFill className="h-5 w-5" /> : <RiMoonFill className="h-5 w-5" />}{option === "light" ? "Claro" : "Escuro"}</button>)}
           </div>
         </section>}
-        {settingsSection === "voice" && settingsDraft && <><fieldset className="grid gap-5"><legend className="mb-3 text-base/5 font-semibold">Voz e microfone</legend>
+        {settingsSection === "voice" && settingsDraft && <><fieldset className="grid gap-5"><legend className="mb-3 text-sm/[18px] font-medium text-stone-500 dark:text-stone-400">Entrada de áudio</legend>
           <label className={`grid gap-2 ${SETTINGS_FIELD_LABEL}`}>Microfone<Select value={selectedMicrophone} onChange={(event) => { settingsDirtyRef.current = true; if (activeVoiceChannelId) void changeMicrophone(event.target.value); else setSelectedMicrophone(event.target.value); }}>{microphones.length ? microphones.map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>) : <option value="">padrão do sistema</option>}</Select></label>
           {activeVoiceChannelId && <label className={`grid gap-2 ${SETTINGS_FIELD_LABEL}`}><span className="flex items-center gap-2">{masterVolume === 0 ? <RiVolumeMuteFill className="h-5 w-5" /> : <RiVolumeUpFill className="h-5 w-5" />}Volume da chamada</span><input className="range-slider text-brand-500" type="range" min={0} max={100} value={Math.round(masterVolume * 100)} onChange={(event) => changeMasterVolume(Number(event.target.value) / 100)} aria-label="Volume da chamada" /><small className="text-sm font-normal text-stone-400">{Math.round(masterVolume * 100)}%</small></label>}
           <div className="grid gap-2">
@@ -2185,7 +2186,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           </div>}
         </div>}
       </Dialog>
-      {profileView && <aside className="profile-card-popover fixed z-[600] w-[min(330px,calc(100vw-20px))] overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label={`Perfil de ${profileView.displayName}`} style={profileAnchor ? { left: profileAnchor.left, top: profileAnchor.top } : undefined}>
+      {profileView && <aside className="profile-card-popover fixed z-[600] w-[min(300px,calc(100vw-20px))] overflow-hidden rounded-lg bg-white shadow-2xl ring-1 ring-stone-200 dark:bg-stone-900 dark:ring-stone-700" role="dialog" aria-label={`Perfil de ${profileView.displayName}`} style={profileAnchor ? { left: profileAnchor.left, top: profileAnchor.top } : undefined}>
         <button className="absolute right-2 top-2 z-10 rounded-full bg-black/30 p-1.5 text-white hover:bg-black/50" onClick={() => { setProfileView(null); setProfileAnchor(null); }} aria-label="Fechar perfil"><RiCloseFill className="h-3.5 w-3.5" /></button>
         <ProfileCard profile={profileView} />
       </aside>}

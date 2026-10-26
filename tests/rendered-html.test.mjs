@@ -1125,7 +1125,7 @@ test("camada de configurações e editor de perfil seguem a régua medida (2026-
   assert.match(editor, /w-full max-w-\[400px\] [^"]*rounded-t-2xl [^"]*lg:w-\[400px\]/);
   assert.match(editor, /<ProfileCard profile=\{preview\} size="preview" editing=\{/);
   assert.match(workspace, /profile-card-popover fixed [^>]*>[\s\S]*?<ProfileCard profile=\{profileView\} \/>/);
-  assert.match(card, /preview: \{ banner: "h-\[220px\]", avatarBox: "left-\[25px\] top-\[156px\]", avatar: "3xl", avatarRing: "ring-\[6px\]"[^}]*name: "text-2xl\/8 font-semibold", handle: "text-sm\/\[18px\]" \}/);
+  assert.match(card, /preview: \{ banner: "h-\[140px\] rounded-t-2xl", avatarBox: "left-\[32px\] top-\[80px\]", avatar: "4xl", avatarRing: "ring-\[9px\]"[^}]*name: "text-2xl\/8 font-semibold", handle: "text-sm\/\[18px\]" \}/);
   assert.match(card, /aria-label="Nome de exibição \(editar na prévia\)"/);
   assert.match(card, /aria-label="Sobre você \(editar na prévia\)"/);
   assert.match(card, /<h3 className=\{SECTION_LABEL\}>Membro desde<\/h3>/);
@@ -1485,7 +1485,8 @@ test("segunda passada de modernização dá profundidade, espaçamento e hierarq
   // nunca a geração anterior de cantos quase retos
   assert.match(workspace, /notification-panel fixed inset-x-2 top-\[57px\] z-\[700\] grid max-h-\[70vh\] gap-0 overflow-hidden rounded-xl[^"]*sm:left-auto sm:w-80/);
   assert.match(workspace, /own-profile-popover absolute bottom-full left-2 z-\[600\] mb-2 w-72 overflow-hidden rounded-xl/);
-  assert.match(workspace, /profile-card-popover fixed z-\[600\] w-\[min\(330px,calc\(100vw-20px\)\)\] overflow-hidden rounded-2xl/);
+  // exceção medida: o card de perfil tem 300 e raio 8 (o banner 300x105 tem raio 8 só em cima)
+  assert.match(workspace, /profile-card-popover fixed z-\[600\] w-\[min\(300px,calc\(100vw-20px\)\)\] overflow-hidden rounded-lg /);
   assert.match(room, /message-reaction-picker fixed z-\[600\] w-72 overflow-hidden rounded-xl/);
 });
 
@@ -1908,16 +1909,16 @@ test("segunda passada da régua: cabeçalho de 49 com banner, categoria 14/18, b
   const button = await readFile(new URL("app/ui/button.tsx", root), "utf8");
   const bugReport = await readFile(new URL("app/bug-report.tsx", root), "utf8");
 
-  // cabeçalho da coluna de canais: 49 sempre, também com banner (a linha flutua sobre o topo dele; o banner de 136 é o primeiro item da lista e rola junto)
+  // cabeçalho da coluna de canais: 49 sempre, também com banner (a linha flutua sobre o topo dele; o banner de 130 é o primeiro item da lista e rola junto)
   const channelHeader = workspace.match(/<header className=\{`h-\[49px\] p-2 [^\n]*/)?.[0] ?? "";
   assert.ok(channelHeader, "cabeçalho da coluna de canais precisa ter h-[49px] p-2 fixo");
   assert.match(channelHeader, /channelBanner \? `absolute inset-x-0 top-0 z-10/);
   assert.doesNotMatch(workspace, /server-menu-trigger[^"]*\$\{server\.bannerUrl \? "h-20/);
   assert.doesNotMatch(workspace, /server\?\.bannerUrl \? "" : "h-\[49px\] p-2"/);
   assert.match(workspace, /className=\{`server-menu-trigger flex h-8 w-full items-center gap-2 rounded-lg px-2 /);
-  assert.match(workspace, /\{channelBanner && <li aria-hidden="true" className="channel-banner h-\[136px\] [^"]*" style=\{\{ backgroundImage: `linear-gradient\(180deg,rgba\(24,25,22,\.72\)/);
+  assert.match(workspace, /\{channelBanner && <li aria-hidden="true" className="channel-banner h-\[130px\] [^"]*" style=\{\{ backgroundImage: `linear-gradient\(180deg,rgba\(24,25,22,\.72\)/);
   assert.match(workspace, /onScroll=\{\(event\) => setChannelBannerScrolled\(event\.currentTarget\.scrollTop > CHANNEL_BANNER_SCROLL_OFFSET\)\}/);
-  assert.match(workspace, /const CHANNEL_BANNER_SCROLL_OFFSET = 87;/);
+  assert.match(workspace, /const CHANNEL_BANNER_SCROLL_OFFSET = 81;/);
 
   // categoria: texto 14/18 peso 500, sem caixa alta nem tracking, seta de 12 DEPOIS do texto com gap 4
   const category = workspace.slice(workspace.indexOf("function ChannelCategory("), workspace.indexOf("export default function WorkspaceClient"));
@@ -1962,4 +1963,40 @@ test("segunda passada da régua: cabeçalho de 49 com banner, categoria 14/18, b
   // alça de recolher: invisível com a coluna aberta até hover/foco nela ou na área de resize (continua no Tab)
   assert.match(workspace, /className="sidebar-edge-toggle [^"]*opacity-0 [^"]*hover:opacity-100 focus-visible:opacity-100 aria-pressed:opacity-100 peer-has-\[\[data-channel-resizer\]:hover\]:opacity-100/);
   assert.match(workspace, /role="slider" data-channel-resizer /);
+});
+
+test("régua do banner isolado: servidor 130/15, card de perfil 300/105/80@16,61 e prévia 400/140/120@32,80", async () => {
+  // Remedido isolando só a imagem do banner (a medição anterior pegou o bloco banner+avatar). Só geometria; cores do Concord.
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const card = await readFile(new URL("app/workspace-client/profile-card.tsx", root), "utf8");
+  const avatar = await readFile(new URL("app/workspace-client/profile-avatar.tsx", root), "utf8");
+  const editor = await readFile(new URL("app/workspace-client/profile-editor.tsx", root), "utf8");
+
+  // banner do servidor: 130 de altura em cover a partir de y=0, primeiro item 15 abaixo (y=145), cabeçalho ganha fundo depois de 130 − 49
+  assert.match(workspace, /className="channel-banner h-\[130px\] [^"]*\[&\+li\]:pt-\[15px\]/);
+  assert.match(workspace, /className="channel-banner [^"]*bg-cover bg-center/);
+  assert.match(workspace, /const CHANNEL_BANNER_SCROLL_OFFSET = 81;/);
+  assert.doesNotMatch(workspace, /channel-banner h-\[136px\]/);
+
+  // popover: 300 de largura, raio 8; banner 300x105 com raio 8 em cima; avatar 80 com anel de 6 (92) no canto 16,61; conteúdo 16 abaixo do avatar
+  assert.match(card, /popover: \{ banner: "h-\[105px\] rounded-t-lg", avatarBox: "left-\[16px\] top-\[61px\]", avatar: "3xl", avatarRing: "ring-\[6px\]", dot: "bottom-0\.5 right-0\.5 h-\[18px\] w-\[18px\] [^"]*", body: "gap-3 px-4 pb-4 pt-\[52px\]"/);
+  assert.match(avatar, /"3xl": "h-20 w-20 /);
+  assert.match(workspace, /profile-card-popover fixed z-\[600\] w-\[min\(300px,calc\(100vw-20px\)\)\] overflow-hidden rounded-lg [^"]*ring-1 /);
+  assert.match(workspace, /const width = Math\.min\(300, window\.innerWidth - 20\);/);
+  assert.doesNotMatch(`${workspace}\n${editor}`, /max-w-\[330px\]|min\(330px/);
+  // mini-card "No card de perfil" e a seção Perfil das configurações usam o mesmo ProfileCard popover de 300
+  assert.match(editor, /<div className="w-full max-w-\[300px\] overflow-hidden rounded-lg [^"]*"><ProfileCard profile=\{preview\} \/><\/div>/);
+  assert.match(workspace, /<div className="w-full max-w-\[300px\] overflow-hidden rounded-lg [^"]*"><ProfileCard profile=\{profileUser\} \/><\/div>/);
+
+  // prévia: 400 de largura, banner 400x140 com raio 16 em cima, avatar 120 com anel de 9 (138) no canto 32,80, nome 24/32 logo abaixo
+  assert.match(card, /preview: \{ banner: "h-\[140px\] rounded-t-2xl", avatarBox: "left-\[32px\] top-\[80px\]", avatar: "4xl", avatarRing: "ring-\[9px\]", dot: "[^"]*h-\[26px\] w-\[26px\][^"]*", body: "gap-4 px-4 pb-6 pt-\[76px\]", name: "text-2xl\/8 font-semibold"/);
+  assert.match(avatar, /"4xl": "h-\[120px\] w-\[120px\] /);
+  assert.doesNotMatch(avatar, /h-32 w-32/);
+  assert.match(editor, /w-full max-w-\[400px\] [^"]*rounded-t-2xl [^"]*ring-1 [^"]*lg:w-\[400px\]/);
+
+  // fundo do editor no tom do painel (nunca quase preto no escuro) e "Voz e vídeo" sem subtítulo repetido
+  assert.match(editor, /profile-editor relative [^"]*bg-stone-50 [^"]*dark:bg-stone-800 /);
+  assert.doesNotMatch(editor, /profile-editor relative [^"]*dark:bg-stone-950/);
+  assert.match(workspace, /settingsSection === "voice" && settingsDraft && <><fieldset className="grid gap-5"><legend className="mb-3 text-sm\/\[18px\] font-medium text-stone-500 dark:text-stone-400">/);
+  assert.doesNotMatch(workspace, />Voz e microfone<\/legend>/);
 });

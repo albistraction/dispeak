@@ -10,12 +10,13 @@ export const PRESENCE_LABELS: Record<PresenceStatus, string> = { online: "Dispon
 export type ProfileCardData = { displayName: string; username: string; bio?: string | null; avatarUrl?: string | null; bannerUrl?: string | null; accentColor?: string; presenceStatus: PresenceStatus; createdAt?: string };
 type ProfileCardEditing = { onDisplayNameChange(value: string): void; onBioChange(value: string): void };
 
-/* Mesma estrutura nos dois tamanhos — o popover que os outros abrem e a prévia ao vivo do editor de perfil.
-   preview: banner 400x220, avatar 128 a 25 da esquerda cruzando a borda do banner (anel de 6 na cor do cartão), nome 24/32.
-   popover: banner 64, avatar 64, nome 16 — a geometria compacta de sempre do card ancorado. */
+/* Mesma estrutura nos dois tamanhos — o popover que os outros abrem e a prévia ao vivo do editor de perfil (medido isolando só a imagem do banner).
+   popover: cartão de 300, banner 300x105 com raio 8 em cima, avatar 80 (anel de 6 = 92) com o canto em x=16 y=61 cruzando a borda do banner.
+   preview: cartão de 400, banner 400x140 com raio 16 em cima, avatar 120 (anel de 9 = 138) com o canto em x=32 y=80, nome 24/32.
+   Nos dois o conteúdo começa 16 abaixo do avatar (pt = topo + avatar + 16 − banner) e o ponto de status fica no canto inferior direito, proporcional (18 no 80, 26 no 120). */
 const PROFILE_CARD_SIZES = {
-  popover: { banner: "h-16", avatarBox: "left-4 top-8", avatar: "2xl", avatarRing: "ring-4", dot: "bottom-0 right-0 h-4 w-4 ring-[3px]", body: "gap-3 px-4 pb-4 pt-12", name: "text-base/5 font-semibold", handle: "text-xs" },
-  preview: { banner: "h-[220px]", avatarBox: "left-[25px] top-[156px]", avatar: "3xl", avatarRing: "ring-[6px]", dot: "bottom-1 right-1 h-7 w-7 ring-[5px]", body: "gap-4 px-4 pb-6 pt-20", name: "text-2xl/8 font-semibold", handle: "text-sm/[18px]" },
+  popover: { banner: "h-[105px] rounded-t-lg", avatarBox: "left-[16px] top-[61px]", avatar: "3xl", avatarRing: "ring-[6px]", dot: "bottom-0.5 right-0.5 h-[18px] w-[18px] ring-4", body: "gap-3 px-4 pb-4 pt-[52px]", name: "text-base/5 font-semibold", handle: "text-xs" },
+  preview: { banner: "h-[140px] rounded-t-2xl", avatarBox: "left-[32px] top-[80px]", avatar: "4xl", avatarRing: "ring-[9px]", dot: "bottom-1 right-1 h-[26px] w-[26px] ring-[5px]", body: "gap-4 px-4 pb-6 pt-[76px]", name: "text-2xl/8 font-semibold", handle: "text-sm/[18px]" },
 } as const;
 
 const SECTION_LABEL = "text-xs/4 font-medium text-stone-500 dark:text-stone-400";
