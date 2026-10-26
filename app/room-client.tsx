@@ -163,7 +163,7 @@ const SFU_SUBSCRIBE_RETRY_BASE_MS = 1_000;
 const SFU_SUBSCRIBE_RETRY_CAP_MS = 4_000;
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup, onToggleMic, onToggleOutput, navigationSlot, channelTopic, authorDirectory },
+  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup, onToggleMic, onToggleOutput, navigationSlot, headerActions, channelTopic, authorDirectory },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -4905,6 +4905,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           <IconButton className="profile-open-button" onClick={(event) => { if (!directPeerId) { setNotice(`Conversa privada com ${directPeerName ?? channel.name}.`); return; } const box = event.currentTarget.getBoundingClientRect(); onOpenProfile?.(directPeerId, { left: box.left, right: box.right, top: box.top, bottom: box.bottom }); }} aria-label="Ver informações do amigo" title="Informações do amigo"><RiAccountCircleFill className="h-4 w-4" /></IconButton>
         </nav>
         <label className="relative hidden sm:block"><span className="visually-hidden">Buscar nesta conversa</span><RiSearchFill className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" /><input className="w-40 rounded-lg border border-stone-300 bg-white py-1.5 pl-8 pr-2.5 text-xs focus-visible:border-brand-500 dark:border-stone-700 dark:bg-stone-900" value={messageSearch} onChange={(event) => setMessageSearch(event.target.value)} placeholder={`Buscar ${directPeerName ?? channel.name}`} /></label>
+        {headerActions}
       </section> : <section className="flex h-[49px] shrink-0 items-center gap-3 border-b border-stone-200 bg-white py-2 pl-4 pr-2 leading-5 shadow-sm dark:border-stone-900 dark:bg-stone-800" aria-label={`Cabeçalho de ${channel.kind === "text" ? "#" : ""}${channel.name}`}>
         {navigationSlot}
         <div className="flex min-w-0 flex-1 items-center gap-2"><span aria-hidden="true" className="shrink-0 text-stone-400 dark:text-stone-500">{channel.kind === "text" ? <RiHashtag className="h-5 w-5" /> : <RiVolumeUpFill className="h-5 w-5" />}</span><h1 className="truncate text-base font-semibold leading-5 text-stone-900 dark:text-stone-50">{channel.name}</h1>{channelTopic && <><span className="hidden h-5 w-px shrink-0 bg-stone-300 md:block dark:bg-stone-600" aria-hidden="true" /><p className="hidden min-w-0 truncate text-xs text-stone-500 md:block dark:text-stone-400" data-tooltip={channelTopic}>{channelTopic}</p></>}</div>
@@ -4913,6 +4914,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           <span className="hidden border-l border-stone-300 pl-2.5 font-mono text-[10px] font-medium tracking-[0.12em] text-stone-500 sm:inline dark:border-stone-700 dark:text-stone-400">{activeVoiceChannelId ? (micMuted ? "VOZ · MUDO" : `P2P · ${peerStatus.toUpperCase()} · ${voiceSuppressionLabel}`) : "CHAT"}</span>
           {audioPlaybackBlocked && <Button size="sm" variant="primary" onClick={() => void playRemoteAudio()}>Ativar áudio</Button>}
           {onOpenMembers && <IconButton active={membersPanelOpen} onClick={onOpenMembers} aria-expanded={membersPanelOpen} aria-controls="server-members-panel" aria-label="Ver membros do servidor" title="Membros do servidor"><RiGroupFill className="h-4 w-4" /></IconButton>}
+          {headerActions}
         </div>
       </section>}
       {liveSourcePickerOpen && <aside className="live-source-picker absolute right-3 top-16 z-[600] w-[min(340px,calc(100vw-20px))] overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Fontes ao vivo nesta sala">

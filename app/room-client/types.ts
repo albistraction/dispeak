@@ -223,6 +223,8 @@ export type RoomClientProps = {
   onToggleOutput?(): void;
   /** Botão de abrir a gaveta de servidores/canais (só em telas estreitas) — o workspace decide o conteúdo; aqui só ocupa o início do cabeçalho. */
   navigationSlot?: ReactNode;
+  /** Ações globais (notificações, tema) que o workspace pendura na ponta direita do cabeçalho — canal e conversa privada. */
+  headerActions?: ReactNode;
   /** Linha secundária do cabeçalho do canal (o modelo de dados não tem tópico por canal — o workspace monta um resumo). */
   channelTopic?: string;
   /** Avatar/cor por userId para o cabeçalho dos grupos de mensagens — ChatMessage não carrega avatar, então o workspace junta o que já conhece (membros, amigos, você). */
