@@ -1744,9 +1744,11 @@ test("painel do usuário segue a ordem e a geometria do Discord e a barra de ser
   // seção de voz, linha 1: sinal/estatísticas, texto, supressão de ruído e desconectar; linha 2: webcam, tela, sessão e soundboard
   assert.ok(isAscending(order(["Ver estatísticas da conexão", "Voz conectada", "Desligar supressão de ruído", "Desconectar da sala de voz", "aria-label=\"Ações da chamada\"", "Desligar webcam", "Parar transmissão de tela", "Encerrar sessão de filme", "Sons do soundboard", "own-profile-trigger", "Mutar microfone", "Mais opções de microfone", "Mutar som", "Mais opções de áudio", "Configurações de voz"])));
   // 159 com voz (1 + 101 com divisor + 56 + 1) e 58 sem voz: borda real, fundo neutro único (sem bg-brand-50 ao conectar)
-  assert.match(dock, /user-dock absolute bottom-2 left-2 z-20 max-w-\[calc\(100%-16px\)\] rounded-lg border border-stone-200 bg-white shadow-lg dark:border-stone-800 dark:bg-stone-950/);
+  // o painel flutua: um tom acima das colunas atrás dele (claro: branco sobre stone-100/200; escuro: stone-800 sobre stone-900/950), com borda e sombra
+  assert.match(dock, /user-dock absolute bottom-2 left-2 z-20 max-w-\[calc\(100%-16px\)\] rounded-lg border border-stone-300\/80 bg-white shadow-xl shadow-stone-900\/15 dark:border-white\/10 dark:bg-stone-800 dark:shadow-black\/50/);
+  assert.doesNotMatch(dock.slice(0, dock.indexOf(">")), /dark:bg-stone-9[05]0/);
   assert.doesNotMatch(dock.slice(0, dock.indexOf(">")), /bg-brand-50|activeVoiceChannelId \?/);
-  assert.match(dock, /<div className="voice-dock-status flex h-\[101px\] flex-col gap-3 border-b border-stone-200 p-3 dark:border-stone-800">/);
+  assert.match(dock, /<div className="voice-dock-status flex h-\[101px\] flex-col gap-3 border-b border-stone-200 p-3 dark:border-white\/10">/);
   assert.match(dock, /<div className="grid grid-cols-4 gap-2" aria-label="Ações da chamada">/);
   // supressão ativa é só cor de ícone, não bloco cheio
   assert.doesNotMatch(dock, /mediaDockActionClass\(voiceSettings\.noiseSuppression/);
