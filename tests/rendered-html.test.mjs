@@ -376,16 +376,16 @@ test("separa @nome imutável do nome de exibição e avisa novas solicitações"
   assert.match(workspace, /playUiSound\("message"\)/);
 });
 
-test("notificações e tema ficam na ponta direita de todo cabeçalho, não no rodapé da barra de servidores", async () => {
+test("reportar bug, notificações e tema ficam na ponta direita de todo cabeçalho, não no rodapé da barra de servidores", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const types = await readFile(new URL("app/room-client/types.ts", root), "utf8");
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
 
   assert.match(types, /headerActions\?: ReactNode;/);
-  assert.match(workspace, /const headerActions = <span className="header-actions ml-auto[^"]*">\s*<IconButton className="notification-bell relative"[\s\S]*?aria-expanded=\{notificationsOpen\}[\s\S]*?title="Notificações"[\s\S]*?<IconButton onClick=\{toggleTheme\}/);
+  assert.match(workspace, /const headerActions = <span className="header-actions ml-auto[^"]*">\s*<IconButton size="sm" className=\{`bug-report-trigger [\s\S]*?aria-label="Reportar um bug" title="Reportar um bug"><RiBugFill className="h-5 w-5" \/><\/IconButton>\s*<IconButton size="sm" className="notification-bell relative"[\s\S]*?aria-expanded=\{notificationsOpen\}[\s\S]*?title="Notificações"[\s\S]*?<IconButton size="sm" onClick=\{toggleTheme\}/);
   // canal e conversa privada (RoomClient) + Amigos + estado vazio sem servidor
   assert.equal((workspace.match(/headerActions=\{headerActions\}/g) ?? []).length, 2);
-  assert.match(workspace, /<h1 className="text-base font-semibold">Amigos<\/h1>\{headerActions\}<\/header>/);
+  assert.match(workspace, /<h1 className="text-base font-medium leading-5">Amigos<\/h1>\{headerActions\}<\/header>/);
   assert.match(workspace, /<b className="text-base font-semibold md:hidden">Concord<\/b>\{headerActions\}<\/header>/);
   assert.equal((room.match(/\{headerActions\}/g) ?? []).length, 2);
   // o rodapé da ServerRail só guarda os controles de voz da sidebar recolhida
@@ -1004,10 +1004,11 @@ test("mantém popups e modais acima do conteúdo sem cortar a sidebar", async ()
 test("usa um único cabeçalho de sala com ícone contextual", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
 
-  assert.match(room, /channel\.kind === "text" \? "#" : <RiVolumeUpFill/);
-  assert.match(room, /activeVoiceChannelId \? \(micMuted \? "VOZ · MUDO" : `P2P/);
+  assert.match(room, /\{channel\.kind === "text" \? <RiHashtag className="h-5 w-5" \/> : <RiVolumeUpFill className="h-5 w-5" \/>\}/);
+  // o rótulo mono "CHAT"/"P2P · …" saiu do cabeçalho: estado da malha e supressão vivem no popover de estatísticas da conexão
+  assert.doesNotMatch(room, /activeVoiceChannelId \? \(micMuted \? "VOZ · MUDO" : `P2P/);
   assert.doesNotMatch(room, /<div className="window-title"><span>\{channel\.kind === "text"/);
-  assert.match(room, /<span className="truncate text-sm">\{channel\.name\}<\/span>/);
+  assert.match(room, /<h1 className="truncate text-base font-medium leading-5 text-stone-900 dark:text-stone-50">\{channel\.name\}<\/h1>/);
 });
 
 test("separa entrada na voz da abertura do chat da sala", async () => {
@@ -1109,9 +1110,11 @@ test("preserva a foto do perfil pessoal perfeitamente circular", async () => {
   const profileAvatar = await readFile(new URL("app/workspace-client/profile-avatar.tsx", root), "utf8");
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
 
-  assert.match(profileAvatar, /inline-flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full/);
+  // tamanho por prop (h e w iguais em cada entrada), nunca uma classe h-* somada ao padrão
+  assert.match(profileAvatar, /inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full font-semibold text-white \$\{PROFILE_AVATAR_SIZES\[size\]\}/);
+  for (const [, height, width] of profileAvatar.matchAll(/"h-(\d+) w-(\d+) /g)) assert.equal(height, width);
   assert.match(profileAvatar, /<img className="h-full w-full object-cover" src=\{profileMediaUrl\(url\)\} alt="" \/>/);
-  assert.match(workspace, /<PresenceRing status=\{profileUser\.presenceStatus\}><ProfileAvatar name=\{profileUser\.displayName\} url=\{profileUser\.avatarUrl\} accent=\{profileUser\.accentColor\} className="h-12 w-12 text-sm ring-4 ring-white dark:ring-stone-900" \/><\/PresenceRing>/);
+  assert.match(workspace, /<PresenceRing status=\{profileUser\.presenceStatus\}><ProfileAvatar name=\{profileUser\.displayName\} url=\{profileUser\.avatarUrl\} accent=\{profileUser\.accentColor\} size="lg" className="ring-4 ring-white dark:ring-stone-900" \/><\/PresenceRing>/);
 });
 
 test("abre o perfil pelo autor e persiste reações de emoji e figurinha", async () => {
@@ -1273,7 +1276,7 @@ test("moderniza upload de avatar/banner e move membros para a barra do canal", a
   assert.match(workspace, /membersPanelOpen=\{membersOpen\}/);
   // membros não tem mais classe dedicada — é o IconButton compartilhado
   // (usa a prop `active`) dentro do cabeçalho da própria sala/canal de voz
-  assert.match(room, /\{onOpenMembers && <IconButton active=\{membersPanelOpen\} onClick=\{onOpenMembers\} aria-expanded=\{membersPanelOpen\} aria-controls="server-members-panel" aria-label="Ver membros do servidor" title="Membros do servidor">/);
+  assert.match(room, /\{onOpenMembers && <IconButton active=\{membersPanelOpen\} onClick=\{onOpenMembers\} aria-expanded=\{membersPanelOpen\} aria-controls="server-members-panel" aria-label="Ver membros do servidor" title="Membros do servidor" size="sm"><RiGroupFill className="h-5 w-5" \/>/);
   assert.doesNotMatch(workspace, /className="server-switcher-actions"/);
 
   // votação de pausa também reaproveita o <Button> compartilhado em vez de uma classe própria
@@ -1336,7 +1339,7 @@ test("oferece emojis completos, digitação efêmera, áudio compacto e perfis a
   assert.match(r2, /"webm", "audio\/webm"/);
   assert.match(workspace, /profile-card-popover/);
   // o toggle de tema não tem mais classe própria — é o IconButton compartilhado
-  assert.match(workspace, /<IconButton onClick=\{toggleTheme\} aria-label=\{isDark \? "Usar tema claro" : "Usar tema escuro"\}/);
+  assert.match(workspace, /<IconButton size="sm" onClick=\{toggleTheme\} aria-label=\{isDark \? "Usar tema claro" : "Usar tema escuro"\}/);
   // o título do servidor na sidebar continua clicável/editável só pro dono
   // (abre configurações do servidor), mas sem a classe ".editable" — é
   // cursor-pointer + role="button" + onClick/onKeyDown condicionais
@@ -1730,10 +1733,10 @@ test("shell estilo Discord segue a régua de geometria: 72/317, cabeçalhos de 4
   assert.match(room, /text-base leading-\[22px\] text-stone-800 dark:text-stone-100/);
   // a lista de mensagens é um <ol> focável (rola pelo teclado)
   assert.match(room, /<ol className="grid[^"]*" tabIndex=\{0\} aria-label=/);
-  // composer: padding 0 8, margin-top -16 sobre o fim da lista, caixa de 56 com texto 16/22 começando a 64 da borda
+  // composer: padding 0 8, margin-top -16 sobre o fim da lista, caixa de 56 com texto 16/22 começando a 64 da borda (12 + anexo de 32 + 20)
   assert.match(room, /<form className=\{`relative shrink-0 px-2 pb-2 \$\{activeVoiceChannelId \? "bg-white pt-2 dark:bg-stone-800" : "-mt-4"\}`\} onSubmit=\{sendMessage\}>/);
-  assert.match(room, /<div className="flex min-h-14 items-center rounded-lg bg-stone-100 pr-2 dark:bg-stone-900\/70"><label className="ml-3 grid h-10 w-10 /);
-  assert.match(room, /!py-\[17px\] !pl-3 !pr-1\.5 !text-base !leading-\[22px\]/);
+  assert.match(room, /<div className="flex min-h-14 items-center rounded-lg bg-stone-100 pr-\[13px\] dark:bg-stone-900\/70"><label className="ml-3 grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-lg /);
+  assert.match(room, /!py-\[17px\] !pl-5 !pr-1\.5 !text-base !leading-\[22px\]/);
 });
 
 test("painel do usuário segue a ordem e a geometria do Discord e a barra de servidores não desenha rodapé vazio", async () => {
@@ -1818,4 +1821,68 @@ test("modais seguem a régua de geometria da referência sem herdar as cores del
   assert.match(workspace, /<Button className="w-full" variant="primary" type="submit" form="create-dialog-form">Criar<\/Button>/);
   assert.match(workspace, /<Button type="submit" form="server-profile-form" variant="primary"/);
   assert.match(room, /<Button className="w-full" variant="primary" type="submit" form="sync-reload-form">Recarregar player<\/Button>/);
+});
+
+test("segunda passada da régua: cabeçalho de 49 com banner, categoria 14/18, botões de 32, sem rótulo mono e sem botão de bug flutuante", async () => {
+  // Medido contra a referência a 1440x900; só geometria — as cores seguem stone/brand com par claro/escuro.
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const rail = await readFile(new URL("app/workspace-client/server-rail.tsx", root), "utf8");
+  const button = await readFile(new URL("app/ui/button.tsx", root), "utf8");
+  const bugReport = await readFile(new URL("app/bug-report.tsx", root), "utf8");
+
+  // cabeçalho da coluna de canais: 49 sempre, também com banner (a linha flutua sobre o topo dele; o banner de 136 é o primeiro item da lista e rola junto)
+  const channelHeader = workspace.match(/<header className=\{`h-\[49px\] p-2 [^\n]*/)?.[0] ?? "";
+  assert.ok(channelHeader, "cabeçalho da coluna de canais precisa ter h-[49px] p-2 fixo");
+  assert.match(channelHeader, /channelBanner \? `absolute inset-x-0 top-0 z-10/);
+  assert.doesNotMatch(workspace, /server-menu-trigger[^"]*\$\{server\.bannerUrl \? "h-20/);
+  assert.doesNotMatch(workspace, /server\?\.bannerUrl \? "" : "h-\[49px\] p-2"/);
+  assert.match(workspace, /className=\{`server-menu-trigger flex h-8 w-full items-center gap-2 rounded-lg px-2 /);
+  assert.match(workspace, /\{channelBanner && <li aria-hidden="true" className="channel-banner h-\[136px\] [^"]*" style=\{\{ backgroundImage: `linear-gradient\(180deg,rgba\(24,25,22,\.72\)/);
+  assert.match(workspace, /onScroll=\{\(event\) => setChannelBannerScrolled\(event\.currentTarget\.scrollTop > CHANNEL_BANNER_SCROLL_OFFSET\)\}/);
+  assert.match(workspace, /const CHANNEL_BANNER_SCROLL_OFFSET = 87;/);
+
+  // categoria: texto 14/18 peso 500, sem caixa alta nem tracking, seta de 12 DEPOIS do texto com gap 4
+  const category = workspace.slice(workspace.indexOf("function ChannelCategory("), workspace.indexOf("export default function WorkspaceClient"));
+  assert.match(category, /items-center gap-1 text-left text-sm\/\[18px\] font-medium /);
+  assert.doesNotMatch(category, /uppercase|tracking-/);
+  assert.match(category, /<span className="truncate">\{label\}<\/span><RiArrowDownSLine className=\{`h-3 w-3 shrink-0 transition-transform \$\{collapsed \? "-rotate-90" : ""\}`\} \/>/);
+
+  // botões dos cabeçalhos de 49 e do composer: IconButton sm = 32, raio 8; ícone 20; gap 8
+  assert.match(button, /const dimension = size === "sm" \? "h-8 w-8 rounded-lg" : "h-9 w-9 rounded-md";/);
+  const headerActions = workspace.slice(workspace.indexOf("const headerActions ="), workspace.indexOf("</span>;", workspace.indexOf("const headerActions =")));
+  assert.match(headerActions, /header-actions ml-auto flex shrink-0 items-center gap-2/);
+  assert.equal((headerActions.match(/<IconButton /g) ?? []).length, (headerActions.match(/<IconButton size="sm" /g) ?? []).length);
+  assert.doesNotMatch(headerActions, /h-4 w-4/);
+  const channelHeaderRoom = room.slice(room.indexOf("aria-label={`Cabeçalho de "), room.indexOf("</section>}", room.indexOf("aria-label={`Cabeçalho de ")));
+  assert.match(channelHeaderRoom, /<h1 className="truncate text-base font-medium leading-5 /);
+  assert.doesNotMatch(channelHeaderRoom, /font-mono|"CHAT"|P2P · /);
+  assert.doesNotMatch(room, /\? "VOZ · MUDO" :/);
+  const composerBox = room.slice(room.indexOf('<div className="flex min-h-14 items-center rounded-lg'), room.indexOf("</form>", room.indexOf('<div className="flex min-h-14 items-center rounded-lg')));
+  assert.match(composerBox, /<span className="composer-actions flex shrink-0 items-center gap-2">/);
+  assert.equal((composerBox.match(/<IconButton /g) ?? []).length, 2);
+  assert.equal((composerBox.match(/ size="sm">/g) ?? []).length, 2);
+  assert.doesNotMatch(composerBox, /h-4 w-4|h-10 w-10/);
+  // o estado P2P e o perfil de supressão continuam visíveis, no popover de estatísticas
+  assert.match(room, /suppression: micMuted \? `\$\{voiceSuppressionLabel\} · microfone mudo` : voiceSuppressionLabel,/);
+  assert.match(workspace, /<small className="block text-stone-400">Supressão de ruído<\/small><b>\{connectionStats\?\.suppression \?\? "—"\}<\/b>/);
+
+  // reportar bug: gatilho de 32 no cabeçalho, nada fixed por cima do composer; a animação parte do botão visível
+  assert.doesNotMatch(bugReport, /fixed bottom-|h-14 w-14|animate-bug-pulse/);
+  assert.match(bugReport, /export type BugReportHandle = \{ open\(anchor: HTMLElement\): void \};/);
+  assert.match(bugReport, /document\.querySelectorAll<HTMLElement>\("\.bug-report-trigger"\)/);
+  assert.match(workspace, /<BugReportWidget ref=\{bugReportRef\} onCelebratingChange=\{setBugCelebrating\} \/>/);
+
+  // avatares do shell: tamanho pela prop, sem h-*/w-* sobrepostos ao padrão de 36
+  assert.doesNotMatch(workspace, /<ProfileAvatar [^>]*className="[^"]*\bh-\d/);
+  assert.doesNotMatch(workspace, /!h-6 !w-6/);
+  assert.match(workspace, /accent=\{profileUser\.accentColor\} size="sm" \/><\/PresenceRing>/);
+
+  // separador da barra de servidores: 1px (32x1, raio 1)
+  assert.match(rail, /<span className="h-px w-8 shrink-0 rounded-\[1px\] /);
+  assert.doesNotMatch(rail, /h-0\.5 w-8/);
+
+  // alça de recolher: invisível com a coluna aberta até hover/foco nela ou na área de resize (continua no Tab)
+  assert.match(workspace, /className="sidebar-edge-toggle [^"]*opacity-0 [^"]*hover:opacity-100 focus-visible:opacity-100 aria-pressed:opacity-100 peer-has-\[\[data-channel-resizer\]:hover\]:opacity-100/);
+  assert.match(workspace, /role="slider" data-channel-resizer /);
 });

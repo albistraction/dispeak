@@ -149,19 +149,6 @@
     .animate-brand-breathe { animation: none; }
   }
 
-  /* Botão flutuante "Reportar bug" (app/bug-report.tsx) — pulso sutil de
-     chamada de atenção, mais lento e discreto que .animate-brand-breathe. */
-  @keyframes bug-button-pulse {
-    0%, 100% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-brand-500) 55%, transparent); }
-    50% { box-shadow: 0 0 0 9px color-mix(in oklab, var(--color-brand-500) 0%, transparent); }
-  }
-  .animate-bug-pulse {
-    animation: bug-button-pulse 2.6s ease-out infinite;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .animate-bug-pulse { animation: none; }
-  }
-
   /* Corridinha de pernas curtas do inseto na animação de fechar o modal de
      bug report — leve esquisha/balanço, não só uma translação reta. */
   @keyframes bug-scurry {

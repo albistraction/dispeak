@@ -30,7 +30,7 @@ Sala privada para assistir junto com amigos. A aplicação tem frontend React/Vi
 - senhas com PBKDF2-SHA256 e sessões em cookie `HttpOnly`;
 - banco PostgreSQL e containers separados para frontend e backend;
 - Concord Desktop (Windows, opcional): mesma interface do Railway dentro de um WebView2, com captura nativa de áudio isolado por processo (WASAPI process loopback) e vídeo de uma janela específica (Windows Graphics Capture) para transmitir jogos sem vazar Discord ou sons do Windows — ver [`desktop/README.md`](desktop/README.md).
-- botão flutuante "Reportar bug": formulário curto (título + descrição) que chega por e-mail ao administrador com o relato e a identidade de quem está logado; ao fechar o modal, uma pequena animação ("a corrida até o portal") comemora o envio.
+- botão "Reportar um bug" no cabeçalho (ícone de inseto, ao lado das notificações): formulário curto (título + descrição) que chega por e-mail ao administrador com o relato e a identidade de quem está logado; ao fechar o modal, uma pequena animação ("a corrida até o portal") comemora o envio.
 
 ## Rodar com Docker
 

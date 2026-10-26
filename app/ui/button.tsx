@@ -25,10 +25,11 @@ export function Button({ variant = "secondary", size = "md", className = "", ...
 
 export function IconButton({ active = false, className = "", size = "md", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { active?: boolean; size?: ButtonSize }) {
   const { title, ...buttonProps } = props;
-  const dimension = size === "sm" ? "h-8 w-8" : "h-9 w-9";
+  /* sm é a régua dos cabeçalhos de 49, do composer e da dock (32, raio 8); md mantém 36 com raio 6 */
+  const dimension = size === "sm" ? "h-8 w-8 rounded-lg" : "h-9 w-9 rounded-md";
   return <button
     type="button"
-    className={`inline-flex ${dimension} shrink-0 items-center justify-center rounded-md text-stone-600 transition-colors hover:bg-stone-200/70 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 dark:text-stone-300 dark:hover:bg-white/10 ${active ? "bg-brand-100 text-brand-700 hover:bg-brand-200 dark:bg-brand-800/60 dark:text-brand-200" : ""} ${className}`}
+    className={`inline-flex ${dimension} shrink-0 items-center justify-center text-stone-600 transition-colors hover:bg-stone-200/70 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 dark:text-stone-300 dark:hover:bg-white/10 ${active ? "bg-brand-100 text-brand-700 hover:bg-brand-200 dark:bg-brand-800/60 dark:text-brand-200" : ""} ${className}`}
     data-tooltip={title}
     {...buttonProps}
   />;
