@@ -6,7 +6,7 @@ type TooltipState = {
   text: string;
   x: number;
   y: number;
-  side: "top" | "bottom";
+  side: "top" | "bottom" | "right";
 };
 
 const TOOLTIP_SELECTOR = "[data-tooltip]";
@@ -25,6 +25,8 @@ function suppressNativeTitle(element: HTMLElement) {
 
 function tooltipPosition(element: HTMLElement, text: string): Omit<TooltipState, "text"> {
   const rect = element.getBoundingClientRect();
+  /* barra vertical de servidores: o rótulo sai pela direita, nunca por cima do ícone vizinho */
+  if (element.dataset.tooltipSide === "right") return { x: rect.right + 12, y: rect.top + rect.height / 2, side: "right" };
   const estimatedWidth = Math.min(288, Math.max(72, text.length * 7 + 24));
   const safeHalfWidth = Math.min(estimatedWidth / 2, Math.max(36, window.innerWidth / 2 - 8));
   const x = Math.min(window.innerWidth - safeHalfWidth, Math.max(safeHalfWidth, rect.left + rect.width / 2));
@@ -127,12 +129,13 @@ export function TooltipProvider() {
 
   if (!tooltip) return null;
   const above = tooltip.side === "top";
+  const right = tooltip.side === "right";
   return <div
     className="concord-tooltip pointer-events-none fixed z-[2147483000] max-w-[min(18rem,calc(100vw-1rem))] rounded-lg border border-stone-700/80 bg-stone-950 px-3 py-2 text-center text-xs font-semibold leading-snug text-stone-50 shadow-xl shadow-black/20 dark:border-stone-300/70 dark:bg-stone-100 dark:text-stone-950"
     role="tooltip"
-    style={{ left: tooltip.x, top: tooltip.y, transform: above ? "translate(-50%, -100%)" : "translate(-50%, 0)" }}
+    style={{ left: tooltip.x, top: tooltip.y, transform: right ? "translate(0, -50%)" : above ? "translate(-50%, -100%)" : "translate(-50%, 0)" }}
   >
     {tooltip.text}
-    <i className={`absolute left-1/2 h-2 w-2 -translate-x-1/2 rotate-45 border-stone-700/80 bg-stone-950 dark:border-stone-300/70 dark:bg-stone-100 ${above ? "-bottom-1 border-b border-r" : "-top-1 border-l border-t"}`} aria-hidden="true" />
+    <i className={`absolute h-2 w-2 rotate-45 border-stone-700/80 bg-stone-950 dark:border-stone-300/70 dark:bg-stone-100 ${right ? "-left-1 top-1/2 -translate-y-1/2 border-b border-l" : above ? "-bottom-1 left-1/2 -translate-x-1/2 border-b border-r" : "-top-1 left-1/2 -translate-x-1/2 border-l border-t"}`} aria-hidden="true" />
   </div>;
 }

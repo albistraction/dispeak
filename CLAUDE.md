@@ -34,9 +34,13 @@ Para implementar features, use o agente [`dev-concord`](.claude/agents/dev-conco
   do backend, como já é o caso de `/api/calls/{roomId}/ice-servers`.
 - **Origem nova (API, `wss:`, mídia) precisa entrar na CSP em `worker/index.ts`.**
 - Sem analytics, sem dependência supérflua, **sem contornar DRM**.
-- **Não copie o layout do Discord** (barra de servidores + lista de canais +
-  chat com lista de membros lado a lado) — a interface deve ter identidade
-  visual própria.
+- **Layout no estilo Discord é permitido** (decisão de 2026-10-26, substitui a
+  antiga proibição): barra vertical de servidores + lista de canais + chat +
+  lista de membros lado a lado. O limite continua sendo propriedade
+  intelectual: **nunca** extrair/copiar código, CSS, ícones, logo, sons, a
+  fonte gg sans ou a cor de marca "blurple" do Discord — a estrutura é
+  inspirada, a implementação e os assets são do Concord (tokens próprios,
+  `lucide-react`, tema claro/escuro).
 
 ## Comandos
 

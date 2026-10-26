@@ -1097,7 +1097,7 @@ test("abre o perfil pelo autor e persiste reações de emoji e figurinha", async
   const reactions = await readFile(new URL("backend/Database.Reactions.cs", root), "utf8");
   const program = await readFile(new URL("backend/Program.cs", root), "utf8");
 
-  assert.match(room, /className="chat-message-author text-sm font-semibold hover:underline"/);
+  assert.match(room, /className="chat-message-author text-base font-semibold leading-\[22px\] hover:underline"/);
   assert.match(room, /onOpenProfile\?\.\(item\.userId, \{ left: box\.left/);
   assert.match(workspace, /onOpenProfile=\{\(userId, anchor\) => void openProfile\(userId, anchor\)\}/);
   assert.match(room, /message-reaction-picker/);
@@ -1365,7 +1365,7 @@ test("segunda passada de modernização dá profundidade, espaçamento e hierarq
   assert.match(workspace, /<div className="flex items-center gap-2 rounded-md px-2 py-1 text-xs" key=\{member\.userId\}/);
 
   // hierarquia tipográfica: nome do autor em destaque (semibold), timestamp claramente secundário/menor
-  assert.match(room, /className="chat-message-author text-sm font-semibold hover:underline"/);
+  assert.match(room, /className="chat-message-author text-base font-semibold leading-\[22px\] hover:underline"/);
   assert.match(room, /<span className="flex items-center gap-1\.5 text-\[10px\] text-stone-400"><time dateTime=\{item\.createdAt\}/);
 
   // estados interativos com transição e foco visível — agora centralizados:
@@ -1666,4 +1666,42 @@ test("soundboard: o botão só existe durante chamada ativa e a mistura sai pela
   assert.match(soundboard, /gain\.connect\(ctx\.destination\);/);
   // suppressor null (fallback nativo do navegador, sem grafo Web Audio) nunca lança — só não toca
   assert.match(soundboard, /if \(!suppressor\) return false;/);
+});
+
+test("shell estilo Discord segue a régua de geometria: 72/317, cabeçalhos de 49, painel do usuário flutuante e faixa de 72 nas mensagens", async () => {
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const rail = await readFile(new URL("app/workspace-client/server-rail.tsx", root), "utf8");
+
+  // barra de servidores 72 + coluna de canais 317 (padrão, continua redimensionável)
+  assert.match(rail, /w-\[72px\]/);
+  assert.match(workspace, /const CHANNEL_LIST_DEFAULT_WIDTH = 317;/);
+  assert.match(workspace, /onPointerDown=\{startChannelListResize\}/);
+  // as duas colunas reservam embaixo a faixa do painel flutuante, que acompanha a altura real da dock (cresce com a voz)
+  assert.match(workspace, /const USER_DOCK_MIN_INSET = 50;/);
+  assert.match(workspace, /new ResizeObserver\(/);
+  assert.match(workspace, /bottomInset=\{sidebarCollapsed && wideLayout \? 0 : userDockInset\}/);
+  assert.match(workspace, /style=\{\{ width: channelListWidth, paddingBottom: userDockInset \}\} aria-label="Canais"/);
+  // painel do usuário: section rotulada a 8/8, largura 72 + canais - 16 (373 no padrão), linha de 58 com recuo de 12 até o avatar
+  assert.match(workspace, /<section ref=\{userDockRef\} className=\{`user-dock absolute bottom-2 left-2 z-20[^`]*rounded-lg[\s\S]*?style=\{\{ width: RAIL_WIDTH \+ channelListWidth - 16 \}\} aria-label="Painel do usuário">/);
+  assert.match(workspace, /<div className=\{`flex h-\[58px\] items-center gap-0\.5 px-2 /);
+  // cabeçalhos de 49 (48 + borda) na coluna de canais, no canal e na lista de membros
+  assert.match(workspace, /h-\[49px\] p-2/);
+  assert.match(workspace, /<header className="flex h-\[49px\] shrink-0 items-center justify-between gap-2 border-b/);
+  assert.match(room, /<section className="flex h-\[49px\] shrink-0 items-center gap-3 border-b border-stone-200 bg-white py-2 pl-4 pr-2 leading-5[^"]*" aria-label=\{`Cabeçalho de /);
+  // canais: linhas de 34 (32 + 1 em cima e embaixo), raio 8; categoria com linha de 24 a 16 da borda
+  assert.match(workspace, /const channelRowClass = \(active: boolean\) => `group flex min-h-8 items-center gap-0\.5 rounded-lg /);
+  assert.match(workspace, /<li className="py-px" key=\{item\.id\}><div className=\{channelRowClass\(item\.id === channel\?\.id\)\}>/);
+  assert.match(workspace, /<div className="flex h-6 items-center pl-4 pr-2">/);
+  // mensagens: conteúdo a 72 da borda do main (2 de borda + 70), 17 entre grupos, texto 16/22, avatar 40 a 16 da borda
+  assert.match(room, /<main className=\{`chat-first-content /);
+  assert.match(room, /className=\{`group relative border-l-2 py-0\.5 pl-\[70px\] pr-6 \$\{newGroup \? "mt-\[17px\]" : ""\}/);
+  assert.match(room, /className=\{`absolute left-\[14px\] block rounded-full/);
+  assert.match(room, /text-base leading-\[22px\] text-stone-800 dark:text-stone-100/);
+  // a lista de mensagens é um <ol> focável (rola pelo teclado)
+  assert.match(room, /<ol className="grid[^"]*" tabIndex=\{0\} aria-label=/);
+  // composer: padding 0 8, margin-top -16 sobre o fim da lista, caixa de 56 com texto 16/22 começando a 64 da borda
+  assert.match(room, /<form className=\{`relative shrink-0 px-2 pb-2 \$\{activeVoiceChannelId \? "bg-white pt-2 dark:bg-stone-800" : "-mt-4"\}`\} onSubmit=\{sendMessage\}>/);
+  assert.match(room, /<div className="flex min-h-14 items-center rounded-lg bg-stone-100 pr-2 dark:bg-stone-900\/70"><label className="ml-3 grid h-10 w-10 /);
+  assert.match(room, /!py-\[17px\] !pl-3 !pr-1\.5 !text-base !leading-\[22px\]/);
 });
