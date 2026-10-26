@@ -17,6 +17,9 @@ import type { Channel, DeleteTarget, DirectConversation, FriendOverview, FriendS
 import { PRESENCE_DOT_CLASS, ProfileAvatar, PresenceRing } from "./workspace-client/profile-avatar";
 import { profileMediaUrl } from "./workspace-client/media-cdn";
 import { ServerRail } from "./workspace-client/server-rail";
+import { PRESENCE_LABELS, ProfileCard, formatMemberSince } from "./workspace-client/profile-card";
+import { ProfileEditor, profileDraftDirty, profileDraftFrom } from "./workspace-client/profile-editor";
+import { SETTINGS_FIELD_LABEL, SETTINGS_HINT, SettingsLayer, type SettingsSection } from "./workspace-client/settings-layer";
 import { createRevisionTracker, createVoiceRosterStore, deriveVisibleMembers, hasAnyActiveSession, isStaleRevision, recordAppliedRevision, reconcileVoiceRosterSnapshot, removeVoiceSession, sessionKeyFor, upsertVoiceSession } from "./workspace-client/voice-roster";
 
 export type { InvitePreviewChannel, InvitePreviewServer, User, VoiceMember } from "./workspace-client/types";
@@ -29,7 +32,6 @@ const WORKSPACE_SOCKET_OPEN_TIMEOUT_MS = 10_000;
 const WORKSPACE_HEARTBEAT_MS = 15_000;
 const WORKSPACE_STALE_AFTER_MS = 45_000;
 const EMPTY_FRIENDS: FriendOverview = { friends: [], incoming: [], outgoing: [] };
-const PRESENCE_LABELS: Record<PresenceStatus, string> = { online: "Disponível", away: "Ausente", busy: "Ocupado", do_not_disturb: "Não incomodar", invisible: "Offline" };
 const CHANNEL_LIST_MIN_WIDTH = 220;
 const CHANNEL_LIST_MAX_WIDTH = 400;
 const CHANNEL_LIST_DEFAULT_WIDTH = 317;
@@ -224,10 +226,13 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     await api("/api/auth/logout-all", { method: "POST" }).catch(() => undefined);
     onLogout();
   }
-  const [settingsTab, setSettingsTab] = useState<"profile" | "voice">("profile");
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("voice");
+  const [profileEditorOpen, setProfileEditorOpen] = useState(false);
+  const [profileSaving, setProfileSaving] = useState(false);
   const settingsDirtyRef = useRef(false);
   const settingsApplyTimeoutRef = useRef<number | null>(null);
-  const [profileDraft, setProfileDraft] = useState({ displayName: user.displayName, bio: user.bio ?? "", avatarUrl: user.avatarUrl ?? "", bannerUrl: user.bannerUrl ?? "", accentColor: user.accentColor ?? "#68806e" });
+  const [profileDraft, setProfileDraft] = useState(() => profileDraftFrom(user));
+  const profileDirty = profileDraftDirty(profileDraft, profileUser);
   const [serverDraft, setServerDraft] = useState<{ name: string; description: string; iconUrl: string; bannerUrl: string; accentColor: string } | null>(null);
   const [serverSettingsOpen, setServerSettingsOpen] = useState(false);
   const [profileUploading, setProfileUploading] = useState<ProfileAssetTarget | null>(null);
@@ -454,7 +459,6 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }, [serverMenuOpen, notificationsOpen, ownProfileOpen, profileView, activityPopover, friendMenuFor, memberVolumeMenu, quickAudioMenu, connectionStatsOpen, soundboardOpen, channelDrawerOpen]);
   /* Esc fecha modais não-destrutivos; confirmação de exclusão e ligação recebida ficam de fora de propósito. */
   useEscapeClose(dialog !== null, () => { setDialog(null); setError(""); });
-  useEscapeClose(settingsOpen && !imageCrop, closeSettingsModal);
   useEscapeClose(serverSettingsOpen && !imageCrop, closeServerSettingsModal);
   useEscapeClose(Boolean(imageCrop), () => setImageCrop(null));
   useEscapeClose(peopleOpen, closePeopleModal);
@@ -1036,14 +1040,26 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     return preferred;
   }
 
-  async function openSettings() {
+  async function openSettings(section: SettingsSection = "voice") {
     setError("");
-    setSettingsTab("profile");
+    setSettingsSection(section);
     settingsDirtyRef.current = false;
     setSettingsDraft({ ...voiceSettings });
-    setProfileDraft({ displayName: profileUser.displayName, bio: profileUser.bio ?? "", avatarUrl: profileUser.avatarUrl ?? "", bannerUrl: profileUser.bannerUrl ?? "", accentColor: profileUser.accentColor ?? "#68806e" });
     setSettingsOpen(true);
     await refreshMicrophones().catch(() => undefined);
+  }
+
+  /* o editor de perfil é uma camada própria: abre sozinho (popover do perfil) ou por cima das configurações; só fecha sem rascunho pendente */
+  function openProfileEditor() { setError(""); setProfileDraft(profileDraftFrom(profileUser)); setProfileEditorOpen(true); }
+  function closeProfileEditor() { setProfileEditorOpen(false); setError(""); }
+  function resetProfileDraft() { setProfileDraft(profileDraftFrom(profileUser)); setError(""); }
+
+  async function saveProfile() {
+    if (profileDraft.displayName.trim().length < 2) { setError("O nome de exibição precisa ter pelo menos 2 caracteres."); return; }
+    setProfileSaving(true); setError("");
+    try { const result = await api<{ user: User }>("/api/profile", { method: "PATCH", body: JSON.stringify(profileDraft) }); setProfileUser(result.user); setProfileDraft(profileDraftFrom(result.user)); }
+    catch (caught) { setError(caught instanceof Error ? caught.message : "Não foi possível salvar o perfil."); }
+    finally { setProfileSaving(false); }
   }
 
   async function updatePresenceStatus(status: PresenceStatus) {
@@ -1067,7 +1083,6 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   async function confirmProfileAsset(file: File) {
     const target = imageCrop?.target;
     if (!target) return;
-    if (target === "avatar" || target === "banner") settingsDirtyRef.current = true;
     setImageCrop(null);
     await uploadProfileAsset(file, target);
   }
@@ -1092,8 +1107,6 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     try {
       if (activeVoiceChannelId && !await activeRoomRef.current?.applyVoiceSettings(settingsDraft, selectedMicrophone || undefined))
         throw new Error("Não foi possível aplicar as configurações ao microfone atual.");
-      const profileResult = await api<{ user: User }>("/api/profile", { method: "PATCH", body: JSON.stringify(profileDraft) });
-      setProfileUser(profileResult.user);
       setVoiceSettings(settingsDraft);
       localStorage.setItem("concord-voice-settings", JSON.stringify(settingsDraft));
       if (selectedMicrophone) localStorage.setItem("concord-microphone-device", selectedMicrophone);
@@ -1106,7 +1119,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     if (settingsApplyTimeoutRef.current) window.clearTimeout(settingsApplyTimeoutRef.current);
     settingsApplyTimeoutRef.current = window.setTimeout(() => { void applySettings(); }, 600);
     return () => { if (settingsApplyTimeoutRef.current) window.clearTimeout(settingsApplyTimeoutRef.current); };
-  }, [settingsOpen, settingsDraft, profileDraft, selectedMicrophone]);
+  }, [settingsOpen, settingsDraft, selectedMicrophone]);
 
   async function copyInviteLink(channelId?: string) {
     if (!server) return;
@@ -1696,11 +1709,11 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     window.setTimeout(() => setProfileIdCopied(false), 1800);
   }
 
-  function toggleTheme() {
-    const next = theme === "dark" ? "light" : "dark";
+  function changeTheme(next: "light" | "dark") {
     setTheme(next);
     localStorage.setItem("concord-theme", next);
   }
+  function toggleTheme() { changeTheme(theme === "dark" ? "light" : "dark"); }
 
   function resetFriendFinder() {
     setFriendSearch("");
@@ -1863,7 +1876,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                 {profileUser.bio && <p className="text-xs text-stone-600 dark:text-stone-300">{profileUser.bio}</p>}
                 {activeVoiceChannelId && <section className="grid gap-1.5 rounded-lg bg-stone-100 p-2.5 text-xs dark:bg-white/5"><header className="flex items-center justify-between font-semibold text-stone-500 dark:text-stone-400"><b>Em voz</b></header><div className="flex items-center gap-2"><RiVolumeUpFill className="h-3.5 w-3.5 text-brand-600" /><span><b className="block text-stone-800 dark:text-stone-100">{activeVoicePrivate ? "Chamada privada" : activeVoiceLabel}</b><small className="text-stone-500 dark:text-stone-400">{activeVoicePrivate ? `com ${activeVoiceLabel}` : `em ${server?.name ?? "servidor"}`}</small></span></div><Button size="sm" variant="secondary" onClick={focusActiveVoice}>Abrir chamada de voz</Button></section>}
                 <section className="grid gap-0.5">
-                  <button type="button" className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-xs font-medium text-stone-600 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-white/5" onClick={() => { setOwnProfileOpen(false); setPresenceMenuOpen(false); void openSettings(); }}><RiPencilFill className="h-3.5 w-3.5" /><span>Editar perfil</span></button>
+                  <button type="button" className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-xs font-medium text-stone-600 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-white/5" onClick={() => { setOwnProfileOpen(false); setPresenceMenuOpen(false); openProfileEditor(); }}><RiPencilFill className="h-3.5 w-3.5" /><span>Editar perfil</span></button>
                   <button type="button" className="presence-menu-trigger flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-xs font-medium text-stone-600 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-white/5" aria-expanded={presenceMenuOpen} onClick={() => setPresenceMenuOpen((current) => !current)}><i className={`h-2.5 w-2.5 rounded-full ${PRESENCE_DOT_CLASS[profileUser.presenceStatus]}`} /><span className="flex-1">{PRESENCE_LABELS[profileUser.presenceStatus]}</span><RiArrowRightSFill className="h-3.5 w-3.5" /></button>
                 </section>
                 <section className="grid gap-0.5 border-t border-stone-200 pt-2 dark:border-stone-800"><button type="button" className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-xs font-medium text-stone-500 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-white/5" onClick={() => void copyOwnUserId()}><RiFileCopyFill className="h-3.5 w-3.5" /><span>{profileIdCopied ? "ID copiado" : "Copiar ID do usuário"}</span></button><button type="button" className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-xs font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30" onClick={onLogout}><RiLogoutBoxRFill className="h-3.5 w-3.5" /><span>Sair</span></button></section>
@@ -2076,51 +2089,50 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           <FormError>{error}</FormError>
         </form>
       </Dialog>
-      <Dialog open={settingsOpen && Boolean(settingsDraft)} onClose={closeSettingsModal} closeDisabled={settingsSaving} title="Configurações pessoais" size="lg" body="flush">
-        {settingsDraft && <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
-          <nav className="flex shrink-0 gap-1 border-b border-stone-200 p-2 sm:w-40 sm:flex-col sm:border-b-0 sm:border-r dark:border-stone-800">
-            <button type="button" className={`rounded-lg px-3 py-2 text-left text-sm font-medium ${settingsTab === "profile" ? "bg-brand-100 text-brand-800 dark:bg-brand-800/40 dark:text-brand-100" : "text-stone-600 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-white/5"}`} onClick={() => setSettingsTab("profile")}>Perfil</button>
-            <button type="button" className={`rounded-lg px-3 py-2 text-left text-sm font-medium ${settingsTab === "voice" ? "bg-brand-100 text-brand-800 dark:bg-brand-800/40 dark:text-brand-100" : "text-stone-600 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-white/5"}`} onClick={() => setSettingsTab("voice")}>Voz e vídeo</button>
-          </nav>
-          <div className="grid flex-1 gap-4 px-6 py-4">
-            {settingsTab === "profile" && <fieldset className="grid gap-4"><div><h2 className="text-base font-semibold">Perfil</h2><p className="text-xs text-stone-500 dark:text-stone-400">Escolha como seu nome, apresentação e identidade visual aparecem no Concord.</p></div>
-              <div className="overflow-hidden rounded-xl border border-stone-200 dark:border-stone-800">
-                <div className="h-16 bg-cover bg-center" style={{ backgroundColor: profileDraft.accentColor, backgroundImage: profileDraft.bannerUrl ? `linear-gradient(90deg,rgba(24,25,22,.25),rgba(24,25,22,.1)),url(${profileMediaUrl(profileDraft.bannerUrl)})` : undefined }} />
-                <div className="flex items-center gap-3 p-3">
-                  <label className="relative cursor-pointer" data-tooltip={profileUploading === "avatar" ? "Enviando foto de perfil…" : "Alterar foto de perfil"}><ProfileAvatar name={profileDraft.displayName || "Você"} url={profileDraft.avatarUrl} accent={profileDraft.accentColor} size="lg" /><span className="absolute inset-0 grid place-items-center rounded-full bg-black/0 text-white opacity-0 transition-opacity hover:bg-black/40 hover:opacity-100" aria-hidden="true"><RiCameraFill className="h-4 w-4" /></span><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={Boolean(profileUploading)} onChange={(event) => { const file = event.target.files?.[0]; if (file) prepareProfileAsset(file, "avatar"); event.currentTarget.value = ""; }} /></label>
-                  <span className="min-w-0 flex-1 text-xs"><b className="block truncate text-sm">{profileDraft.displayName || "Seu nome"}</b><small className="block truncate text-stone-500 dark:text-stone-400">@{profileUser.username} · {profileDraft.bio || "Escreva uma apresentação curta."}</small></span>
-                  <label className="cursor-pointer text-stone-400 hover:text-stone-700 dark:hover:text-stone-200" data-tooltip={profileUploading === "banner" ? "Enviando banner…" : "Alterar banner"}><RiCameraFill className="h-4 w-4" /><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={Boolean(profileUploading)} onChange={(event) => { const file = event.target.files?.[0]; if (file) prepareProfileAsset(file, "banner"); event.currentTarget.value = ""; }} /></label>
-                </div>
-              </div>
-              <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Nome de exibição<TextInput value={profileDraft.displayName} minLength={2} maxLength={80} onChange={(event) => { settingsDirtyRef.current = true; setProfileDraft((current) => ({ ...current, displayName: event.target.value })); }} required /></label>
-              <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Sobre você<TextArea value={profileDraft.bio} maxLength={280} rows={3} onChange={(event) => { settingsDirtyRef.current = true; setProfileDraft((current) => ({ ...current, bio: event.target.value })); }} placeholder="Jogos, filmes e o que seus amigos devem saber…" /></label>
-              <label className="flex items-center justify-between text-xs font-semibold text-stone-600 dark:text-stone-300">Cor do perfil<input type="color" className="h-8 w-14 rounded border border-stone-300 dark:border-stone-700" value={profileDraft.accentColor} onChange={(event) => { settingsDirtyRef.current = true; setProfileDraft((current) => ({ ...current, accentColor: event.target.value })); }} /></label>
-              <div className="grid gap-1.5 border-t border-stone-200 pt-4 dark:border-stone-800">
-                <span className="text-xs font-semibold text-stone-600 dark:text-stone-300">Segurança</span>
-                <p className="text-[11px] font-normal text-stone-500 dark:text-stone-400">Encerra a sessão em todos os aparelhos onde você está logado, inclusive este.</p>
-                <Button type="button" variant={logoutAllConfirming ? "danger" : "secondary"} className="w-fit" onClick={() => void logoutAllDevices()}>{logoutAllConfirming ? "Clique de novo para confirmar" : "Sair de todos os dispositivos"}</Button>
-              </div>
-            </fieldset>}
-            {settingsTab === "voice" && <><fieldset className="grid gap-3"><legend className="mb-1 text-sm font-semibold">Voz e microfone</legend>
-              <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Microfone<Select value={selectedMicrophone} onChange={(event) => { settingsDirtyRef.current = true; if (activeVoiceChannelId) void changeMicrophone(event.target.value); else setSelectedMicrophone(event.target.value); }}>{microphones.length ? microphones.map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>) : <option value="">padrão do sistema</option>}</Select></label>
-              {activeVoiceChannelId && <label className="grid gap-1 text-xs font-semibold text-stone-600 dark:text-stone-300"><span className="flex items-center gap-2">{masterVolume === 0 ? <RiVolumeMuteFill className="h-4 w-4" /> : <RiVolumeUpFill className="h-4 w-4" />}Volume da chamada</span><input className="range-slider text-brand-500" type="range" min={0} max={100} value={Math.round(masterVolume * 100)} onChange={(event) => changeMasterVolume(Number(event.target.value) / 100)} aria-label="Volume da chamada" /><small className="font-normal text-stone-400">{Math.round(masterVolume * 100)}%</small></label>}
-              <div className="grid gap-1.5">
-                <span className="text-xs font-semibold text-stone-600 dark:text-stone-300">Supressão de ruído</span>
-                <div className="flex gap-1" role="radiogroup" aria-label="Nível de supressão de ruído">
-                  {NOISE_SUPPRESSION_ORDER.map((mode) => <button type="button" role="radio" aria-checked={settingsDraft.noiseSuppression === mode} key={mode} className={`flex-1 rounded-full px-2.5 py-1.5 text-xs font-medium ${settingsDraft.noiseSuppression === mode ? "bg-brand-500 text-white" : "bg-stone-100 text-stone-600 hover:bg-stone-200 dark:bg-white/5 dark:text-stone-300 dark:hover:bg-white/10"}`} onClick={() => { settingsDirtyRef.current = true; setSettingsDraft((current) => current ? { ...current, noiseSuppression: mode, noiseGate: mode === "strong" ? "aggressive" : current.noiseGate } : current); }}>{NOISE_SUPPRESSION_LABELS[mode]}</button>)}
-                </div>
-                <p className="text-[11px] font-normal text-stone-500 dark:text-stone-400">{NOISE_SUPPRESSION_DESCRIPTIONS[settingsDraft.noiseSuppression]}</p>
-              </div>
-              <div className="grid gap-1.5"><InlineLabel><input type="checkbox" className="accent-brand-500" checked={settingsDraft.echoCancellation} onChange={(event) => { settingsDirtyRef.current = true; setSettingsDraft((current) => current ? { ...current, echoCancellation: event.target.checked } : current); }} /> Cancelamento de eco</InlineLabel><InlineLabel><input type="checkbox" className="accent-brand-500" checked={settingsDraft.autoGainControl} onChange={(event) => { settingsDirtyRef.current = true; setSettingsDraft((current) => current ? { ...current, autoGainControl: event.target.checked } : current); }} /> Ganho automático do microfone</InlineLabel></div>
-            </fieldset>
-            <fieldset className="grid gap-1.5 border-t border-stone-200 pt-4 dark:border-stone-800"><legend className="mb-1 text-sm font-semibold">Ao entrar em uma chamada</legend>
-              <InlineLabel><input type="checkbox" className="accent-brand-500" checked={joinMicMuted} disabled={joinOutputMuted} onChange={(event) => updateJoinMicMuted(event.target.checked)} /> Entrar com microfone mudo</InlineLabel>
-              <InlineLabel><input type="checkbox" className="accent-brand-500" checked={joinOutputMuted} onChange={(event) => { if (event.target.checked) updateJoinMicMuted(true); updateJoinOutputMuted(event.target.checked); }} /> Entrar sem ouvir áudio</InlineLabel>
-            </fieldset></>}
-            <FormError>{error}</FormError>
+      <SettingsLayer open={settingsOpen && Boolean(settingsDraft)} user={profileUser} section={settingsSection} onSectionChange={setSettingsSection} onEditProfile={openProfileEditor} onClose={closeSettingsModal}>
+        {settingsSection === "profile" && <section className="grid gap-4">
+          <p className={SETTINGS_HINT}>É assim que as outras pessoas veem você no Concord. Avatar, banner, cor, nome e apresentação mudam no editor de perfil, com prévia ao vivo.</p>
+          <div className="w-full max-w-[330px] overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-lg dark:border-stone-700 dark:bg-stone-900"><ProfileCard profile={profileUser} /></div>
+          <Button variant="primary" className="w-fit" onClick={openProfileEditor}><RiPencilFill className="h-4 w-4" /> Editar perfil</Button>
+        </section>}
+        {settingsSection === "account" && <>
+          <section className="grid gap-4 rounded-lg border border-stone-200 p-4 dark:border-stone-700">
+            <div className="grid gap-1"><h2 className={SETTINGS_FIELD_LABEL}>Nome de usuário</h2><p className={SETTINGS_HINT}>@{profileUser.username}</p></div>
+            <div className="grid gap-1"><h2 className={SETTINGS_FIELD_LABEL}>E-mail</h2><p className={SETTINGS_HINT}>{profileUser.email}</p></div>
+            {formatMemberSince(profileUser.createdAt) && <div className="grid gap-1"><h2 className={SETTINGS_FIELD_LABEL}>Membro desde</h2><p className={SETTINGS_HINT}>{formatMemberSince(profileUser.createdAt)}</p></div>}
+          </section>
+          <section className="grid gap-2 border-t border-stone-200 pt-6 dark:border-stone-700">
+            <h2 className={SETTINGS_FIELD_LABEL}>Segurança</h2>
+            <p className={SETTINGS_HINT}>Encerra a sessão em todos os aparelhos onde você está logado, inclusive este.</p>
+            <Button type="button" variant={logoutAllConfirming ? "danger" : "secondary"} className="w-fit" onClick={() => void logoutAllDevices()}>{logoutAllConfirming ? "Clique de novo para confirmar" : "Sair de todos os dispositivos"}</Button>
+          </section>
+        </>}
+        {settingsSection === "appearance" && <section className="grid gap-3">
+          <h2 className={SETTINGS_FIELD_LABEL}>Tema</h2>
+          <p className={SETTINGS_HINT}>O botão de tema nos cabeçalhos continua alternando entre os dois.</p>
+          <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="Tema">
+            {(["light", "dark"] as const).map((option) => <button type="button" role="radio" aria-checked={theme === option} key={option} className={`flex h-[72px] items-center gap-3 rounded-lg border-2 px-4 text-left text-base/5 font-medium transition-colors ${theme === option ? "border-brand-500 bg-brand-50 text-brand-800 dark:bg-brand-900/30 dark:text-brand-100" : "border-stone-200 text-stone-700 hover:bg-stone-100 dark:border-stone-700 dark:text-stone-200 dark:hover:bg-white/5"}`} onClick={() => changeTheme(option)}>{option === "light" ? <RiSunFill className="h-5 w-5" /> : <RiMoonFill className="h-5 w-5" />}{option === "light" ? "Claro" : "Escuro"}</button>)}
           </div>
-        </div>}
-      </Dialog>
+        </section>}
+        {settingsSection === "voice" && settingsDraft && <><fieldset className="grid gap-5"><legend className="mb-3 text-base/5 font-semibold">Voz e microfone</legend>
+          <label className={`grid gap-2 ${SETTINGS_FIELD_LABEL}`}>Microfone<Select value={selectedMicrophone} onChange={(event) => { settingsDirtyRef.current = true; if (activeVoiceChannelId) void changeMicrophone(event.target.value); else setSelectedMicrophone(event.target.value); }}>{microphones.length ? microphones.map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>) : <option value="">padrão do sistema</option>}</Select></label>
+          {activeVoiceChannelId && <label className={`grid gap-2 ${SETTINGS_FIELD_LABEL}`}><span className="flex items-center gap-2">{masterVolume === 0 ? <RiVolumeMuteFill className="h-5 w-5" /> : <RiVolumeUpFill className="h-5 w-5" />}Volume da chamada</span><input className="range-slider text-brand-500" type="range" min={0} max={100} value={Math.round(masterVolume * 100)} onChange={(event) => changeMasterVolume(Number(event.target.value) / 100)} aria-label="Volume da chamada" /><small className="text-sm font-normal text-stone-400">{Math.round(masterVolume * 100)}%</small></label>}
+          <div className="grid gap-2">
+            <span className={SETTINGS_FIELD_LABEL}>Supressão de ruído</span>
+            <div className="flex gap-1" role="radiogroup" aria-label="Nível de supressão de ruído">
+              {NOISE_SUPPRESSION_ORDER.map((mode) => <button type="button" role="radio" aria-checked={settingsDraft.noiseSuppression === mode} key={mode} className={`h-8 flex-1 rounded-lg px-2.5 text-sm font-medium ${settingsDraft.noiseSuppression === mode ? "bg-brand-500 text-white" : "bg-stone-100 text-stone-600 hover:bg-stone-200 dark:bg-white/5 dark:text-stone-300 dark:hover:bg-white/10"}`} onClick={() => { settingsDirtyRef.current = true; setSettingsDraft((current) => current ? { ...current, noiseSuppression: mode, noiseGate: mode === "strong" ? "aggressive" : current.noiseGate } : current); }}>{NOISE_SUPPRESSION_LABELS[mode]}</button>)}
+            </div>
+            <p className={SETTINGS_HINT}>{NOISE_SUPPRESSION_DESCRIPTIONS[settingsDraft.noiseSuppression]}</p>
+          </div>
+          <div className="grid gap-2"><InlineLabel className="!text-sm"><input type="checkbox" className="accent-brand-500" checked={settingsDraft.echoCancellation} onChange={(event) => { settingsDirtyRef.current = true; setSettingsDraft((current) => current ? { ...current, echoCancellation: event.target.checked } : current); }} /> Cancelamento de eco</InlineLabel><InlineLabel className="!text-sm"><input type="checkbox" className="accent-brand-500" checked={settingsDraft.autoGainControl} onChange={(event) => { settingsDirtyRef.current = true; setSettingsDraft((current) => current ? { ...current, autoGainControl: event.target.checked } : current); }} /> Ganho automático do microfone</InlineLabel></div>
+        </fieldset>
+        <fieldset className="grid gap-2 border-t border-stone-200 pt-6 dark:border-stone-700"><legend className="mb-3 text-base/5 font-medium">Ao entrar em uma chamada</legend>
+          <InlineLabel className="!text-sm"><input type="checkbox" className="accent-brand-500" checked={joinMicMuted} disabled={joinOutputMuted} onChange={(event) => updateJoinMicMuted(event.target.checked)} /> Entrar com microfone mudo</InlineLabel>
+          <InlineLabel className="!text-sm"><input type="checkbox" className="accent-brand-500" checked={joinOutputMuted} onChange={(event) => { if (event.target.checked) updateJoinMicMuted(true); updateJoinOutputMuted(event.target.checked); }} /> Entrar sem ouvir áudio</InlineLabel>
+        </fieldset></>}
+        {!profileEditorOpen && <FormError>{error}</FormError>}
+      </SettingsLayer>
+      <ProfileEditor open={profileEditorOpen} suspended={Boolean(imageCrop)} user={profileUser} draft={profileDraft} dirty={profileDirty} saving={profileSaving} uploading={profileUploading === "avatar" || profileUploading === "banner" ? profileUploading : null} error={error} onDraftChange={(patch) => setProfileDraft((current) => ({ ...current, ...patch }))} onPickAsset={prepareProfileAsset} onRemoveAsset={(kind) => setProfileDraft((current) => ({ ...current, [kind === "avatar" ? "avatarUrl" : "bannerUrl"]: "" }))} onSave={() => void saveProfile()} onReset={resetProfileDraft} onClose={closeProfileEditor} />
       <Dialog open={serverSettingsOpen && Boolean(serverDraft) && Boolean(server)} onClose={closeServerSettingsModal} closeDisabled={settingsSaving} title="Configurações do servidor" size="lg" body="flush" footer={<><Button type="button" onClick={closeServerSettingsModal}>Cancelar</Button><Button type="submit" form="server-profile-form" variant="primary" disabled={settingsSaving}>{settingsSaving ? "Salvando…" : "Salvar perfil"}</Button></>}>
         {serverDraft && server && <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
           <nav className="shrink-0 border-b border-stone-200 p-3 text-xs text-stone-400 sm:w-40 sm:border-b-0 sm:border-r dark:border-stone-800" aria-label="Configurações do servidor"><small>Servidor de {server.name}</small><div className="mt-2 rounded-lg bg-brand-100 px-3 py-2 text-sm font-medium text-brand-800 dark:bg-brand-800/40 dark:text-brand-100">Perfil do servidor</div></nav>
@@ -2175,15 +2187,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       </Dialog>
       {profileView && <aside className="profile-card-popover fixed z-[600] w-[min(330px,calc(100vw-20px))] overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label={`Perfil de ${profileView.displayName}`} style={profileAnchor ? { left: profileAnchor.left, top: profileAnchor.top } : undefined}>
         <button className="absolute right-2 top-2 z-10 rounded-full bg-black/30 p-1.5 text-white hover:bg-black/50" onClick={() => { setProfileView(null); setProfileAnchor(null); }} aria-label="Fechar perfil"><RiCloseFill className="h-3.5 w-3.5" /></button>
-        <article>
-          <div className="h-16 bg-cover bg-center" style={{ backgroundColor: profileView.accentColor ?? "#68806e", backgroundImage: profileView.bannerUrl ? `linear-gradient(90deg,rgba(22,23,20,.22),rgba(22,23,20,.08)),url(${profileMediaUrl(profileView.bannerUrl)})` : undefined }} />
-          <div className="-mt-8 pl-4"><PresenceRing status={profileView.presenceStatus}><ProfileAvatar name={profileView.displayName} url={profileView.avatarUrl} accent={profileView.accentColor} size="2xl" className="ring-4 ring-white dark:ring-stone-900" /></PresenceRing></div>
-          <div className="grid gap-1 bg-white p-4 dark:bg-stone-900">
-            <h2 className="text-base font-semibold">{profileView.displayName}</h2>
-            <small className="text-xs text-stone-500 dark:text-stone-400">@{profileView.username} · {PRESENCE_LABELS[profileView.presenceStatus]}</small>
-            <p className="mt-1 text-sm text-stone-600 dark:text-stone-300">{profileView.bio || "Este usuário ainda não escreveu uma apresentação."}</p>
-          </div>
-        </article>
+        <ProfileCard profile={profileView} />
       </aside>}
       <Dialog open={Boolean(deleteTarget)} onClose={closeDeleteModal} closeDisabled={deleting} title={deleteTarget ? (deleteTarget.kind === "server" ? "Remover servidor?" : deleteTarget.kind === "channel" ? "Remover sala?" : "Desfazer amizade?") : "Confirmar remoção"} description={deleteTarget && <><b className="font-semibold text-stone-800 dark:text-stone-100">{deleteTarget.name}</b>{deleteTarget.kind === "friend" ? " deixará de ser seu amigo." : " será removido permanentemente."}</>} footer={deleteTarget && <><Button disabled={deleting} onClick={closeDeleteModal}>Cancelar</Button><Button variant="danger" disabled={deleting} onClick={() => void confirmDeletion()}>{deleting ? "Removendo…" : deleteTarget.kind === "friend" ? "Desfazer amizade" : "Remover definitivamente"}</Button></>}>
         {deleteTarget && <div className="grid gap-3 text-center">

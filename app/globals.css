@@ -149,6 +149,19 @@
     .animate-brand-breathe { animation: none; }
   }
 
+  /* Barra de alterações não salvas: tremor curto quando alguém tenta fechar com rascunho pendente */
+  @keyframes unsaved-shake {
+    0%, 100% { transform: translateX(0); }
+    20%, 60% { transform: translateX(-6px); }
+    40%, 80% { transform: translateX(6px); }
+  }
+  .animate-unsaved-shake {
+    animation: unsaved-shake 320ms ease-in-out both;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .animate-unsaved-shake { animation: none; }
+  }
+
   /* Corridinha de pernas curtas do inseto na animação de fechar o modal de
      bug report — leve esquisha/balanço, não só uma translação reta. */
   @keyframes bug-scurry {

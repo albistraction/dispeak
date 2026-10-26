@@ -1062,18 +1062,93 @@ test("mantém ações de canais consistentes e mostra apenas conversas privadas 
   assert.match(profileAvatar, /<i className=\{`absolute -bottom-0\.5 -right-0\.5 h-2\.5 w-2\.5 rounded-full ring-2 ring-white dark:ring-stone-900/);
 });
 
-test("usa o mesmo workspace amplo para editar perfis de usuário e servidor", async () => {
-  // Os dois modais de configuração (pessoal e de servidor) não têm mais um
-  // grid dedicado "intro/preview" com proporções de capa distintas (3:1 vs
-  // 4:1) — ambos compartilham a mesma estrutura de Dialog largo (size="lg", 680)
-  // com nav lateral + formulário, e a mesma faixa de capa compacta (h-16)
-  // acima do avatar, em vez de um preview-card separado.
+test("configurações pessoais viram camada própria e o servidor continua no Dialog largo", async () => {
+  // Desde 2026-10-26 as configurações pessoais saíram do Dialog de 680 com nav
+  // de duas abas: são a SettingsLayer (barra lateral + conteúdo) e o perfil é
+  // editado no ProfileEditor (ver o teste da geometria logo abaixo). As
+  // configurações do servidor seguem no Dialog largo com nav + formulário.
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
 
-  assert.match(workspace, /<Dialog open=\{settingsOpen && Boolean\(settingsDraft\)\} onClose=\{closeSettingsModal\} closeDisabled=\{settingsSaving\} title="Configurações pessoais" size="lg" body="flush">/);
+  assert.match(workspace, /<SettingsLayer open=\{settingsOpen && Boolean\(settingsDraft\)\} user=\{profileUser\} section=\{settingsSection\} onSectionChange=\{setSettingsSection\} onEditProfile=\{openProfileEditor\} onClose=\{closeSettingsModal\}>/);
+  assert.doesNotMatch(workspace, /title="Configurações pessoais" size="lg"/);
   assert.match(workspace, /<Dialog open=\{serverSettingsOpen && Boolean\(serverDraft\) && Boolean\(server\)\} onClose=\{closeServerSettingsModal\} closeDisabled=\{settingsSaving\} title="Configurações do servidor" size="lg" body="flush" footer=/);
-  assert.ok((workspace.match(/<div className="flex min-h-0 flex-1 flex-col sm:flex-row">/g) ?? []).length >= 2, "os dois modais devem compartilhar o mesmo layout de nav + formulário");
-  assert.ok((workspace.match(/className="overflow-hidden rounded-xl border border-stone-200 dark:border-stone-800">\s*<div className="h-16 bg-cover bg-center"/g) ?? []).length >= 2, "os dois modais devem compartilhar a mesma faixa de capa compacta");
+  assert.match(workspace, /<div className="flex min-h-0 flex-1 flex-col sm:flex-row">/);
+  assert.match(workspace, /className="overflow-hidden rounded-xl border border-stone-200 dark:border-stone-800">\s*<div className="h-16 bg-cover bg-center"/);
+});
+
+test("camada de configurações e editor de perfil seguem a régua medida (2026-10-26)", async () => {
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const layer = await readFile(new URL("app/workspace-client/settings-layer.tsx", root), "utf8");
+  const editor = await readFile(new URL("app/workspace-client/profile-editor.tsx", root), "utf8");
+  const card = await readFile(new URL("app/workspace-client/profile-card.tsx", root), "utf8");
+  const overlay = await readFile(new URL("app/overlay-utils.ts", root), "utf8");
+  const css = await readFile(new URL("app/globals.css", root), "utf8");
+
+  // camada: 1360x820 a 40 de cada borda, raio 12, borda 1, fundo escurecido; tela cheia no mobile
+  assert.match(layer, /className="fixed inset-0 z-\[1000\] bg-stone-950\/55 backdrop-blur-\[2px\]" role="dialog" aria-modal="true" aria-label="Configurações pessoais"/);
+  assert.match(layer, /settings-layer absolute inset-0 flex [^"]*sm:inset-10 sm:m-auto sm:max-h-\[820px\] sm:max-w-\[1360px\] sm:rounded-\[12px\] sm:border /);
+  // barra lateral de 253 (padding 16 0 0 12), cabeçalho com avatar 48 + "Editar perfil", busca de 38 e grupos
+  assert.match(layer, /settings-sidebar w-full shrink-0 flex-col bg-stone-100 pl-3 pt-4 sm:flex sm:w-\[253px\]/);
+  assert.match(layer, /size="lg" \/><\/PresenceRing>[\s\S]*?text-base\/5 font-semibold[\s\S]*?onClick=\{onEditProfile\}>Editar perfil <RiPencilFill/);
+  assert.match(layer, /relative mr-3 mt-4 h-\[38px\] shrink-0[\s\S]*?aria-label="Buscar nas configurações"/);
+  assert.match(layer, /fold\(`\$\{item\.label\} \$\{item\.keywords\}`\)\.includes\(needle\)/);
+  assert.match(layer, /label: "Configurações de usuário", items: \[\r?\n\s*\{ id: "profile", label: "Perfil"[\s\S]*?\{ id: "account", label: "Conta e segurança"/);
+  assert.match(layer, /label: "Experiência", items: \[\r?\n\s*\{ id: "voice", label: "Voz e vídeo"[\s\S]*?\{ id: "appearance", label: "Aparência"/);
+  assert.match(layer, /flex h-9 w-full items-center gap-2\.5 rounded-lg px-2\.5 text-left text-base\/5/);
+  assert.match(layer, /text-sm\/\[18px\] font-medium text-stone-500 dark:text-stone-400">\{group\.label\}<\/h2>/);
+  // conteúdo: título 16/20 peso 500 a 24 do topo, fechar 32x32 raio 8, corpo de até 700 com rolagem própria
+  assert.match(layer, /pl-4 pr-16 pt-6">[\s\S]*?<h1 className="truncate text-base\/5 font-medium">\{SETTINGS_LABELS\[section\]\}<\/h1>/);
+  assert.match(layer, /<IconButton size="sm" className="absolute right-4 top-4 z-10" onClick=\{onClose\} aria-label="Fechar configurações"/);
+  assert.match(layer, /overflow-y-auto px-4 pb-10 pt-6">\s*<div className="mx-auto grid w-full max-w-\[700px\] gap-8">/);
+  assert.match(layer, /export const SETTINGS_FIELD_LABEL = "text-base\/5 font-medium/);
+  // "Sair de todos os dispositivos" mora em Conta e segurança; o tema também em Aparência (sem tirar o botão dos cabeçalhos)
+  assert.match(workspace, /settingsSection === "account" && <>[\s\S]*?Sair de todos os dispositivos/);
+  assert.match(workspace, /settingsSection === "appearance"[\s\S]*?role="radiogroup" aria-label="Tema"[\s\S]*?onClick=\{\(\) => changeTheme\(option\)\}/);
+  assert.match(workspace, /<IconButton size="sm" onClick=\{toggleTheme\}/);
+
+  // editor: camada de 1202x800, raio 16, coluna de controles de 242
+  assert.match(editor, /profile-editor relative flex h-full w-full [^"]*sm:h-\[min\(800px,100%\)\] sm:max-w-\[1202px\] sm:rounded-2xl/);
+  assert.match(editor, /profile-editor-controls [^`]*\$\{collapsed \? "lg:w-14" : "lg:w-\[242px\]"\}/);
+  assert.match(editor, /<h2 id="profile-editor-title" className=\{`min-w-0 flex-1 truncate text-base\/5 font-semibold/);
+  assert.match(editor, /const SECTION_TITLE = "text-sm\/\[18px\] font-medium/);
+  assert.match(editor, /grid content-start gap-6 px-4 /);
+  // blocos de avatar e banner de 100x100, raio 8, gap 8, "+" de 32 quando vazios, remoção quando há imagem
+  assert.match(editor, /const ASSET_BLOCK = "relative grid h-\[100px\] w-\[100px\] cursor-pointer place-items-center overflow-hidden rounded-lg /);
+  assert.match(editor, /<div className="flex gap-2">\{assetBlock\("avatar", "Avatar"\)\}\{assetBlock\("banner", "Banner"\)\}<\/div>/);
+  assert.match(editor, /<RiAddLine className="h-8 w-8" aria-hidden="true" \/>/);
+  assert.match(editor, /onClick=\{\(\) => onRemoveAsset\(kind\)\} aria-label=\{`Remover \$\{label\.toLowerCase\(\)\}`\}/);
+  // campo de cor de 208x40, raio 8, que abre o seletor nativo ao clicar
+  assert.match(editor, /relative flex h-10 w-\[208px\] items-center gap-2\.5 rounded-lg border/);
+  assert.match(editor, /<input id="profile-accent-color" type="color" className="absolute inset-0 h-full w-full cursor-pointer opacity-0"/);
+  // prévia ao vivo: área com padding 48 32 0 48, cartão de 400 com raio 16 em cima — o MESMO ProfileCard do popover
+  assert.match(editor, /lg:pb-0 lg:pl-12 lg:pr-8 lg:pt-12/);
+  assert.match(editor, /w-full max-w-\[400px\] [^"]*rounded-t-2xl [^"]*lg:w-\[400px\]/);
+  assert.match(editor, /<ProfileCard profile=\{preview\} size="preview" editing=\{/);
+  assert.match(workspace, /profile-card-popover fixed [^>]*>[\s\S]*?<ProfileCard profile=\{profileView\} \/>/);
+  assert.match(card, /preview: \{ banner: "h-\[220px\]", avatarBox: "left-\[25px\] top-\[156px\]", avatar: "3xl", avatarRing: "ring-\[6px\]"[^}]*name: "text-2xl\/8 font-semibold", handle: "text-sm\/\[18px\]" \}/);
+  assert.match(card, /aria-label="Nome de exibição \(editar na prévia\)"/);
+  assert.match(card, /aria-label="Sobre você \(editar na prévia\)"/);
+  assert.match(card, /<h3 className=\{SECTION_LABEL\}>Membro desde<\/h3>/);
+  assert.match(card, /const SECTION_LABEL = "text-xs\/4 font-medium/);
+  assert.match(editor, /<Button size="sm" variant="primary" className="flex-1" disabled title="Prévia — é assim que os outros veem">/);
+
+  // alterações não salvas: barra flutuante (raio 8, sombra, padding 10 16) que substitui o salvar e treme ao tentar fechar
+  assert.match(editor, /unsaved-changes-bar [^`]*rounded-lg border px-4 py-2\.5 shadow-2xl/);
+  assert.match(editor, /Cuidado — você tem alterações não salvas!/);
+  assert.match(editor, />Redefinir<\/button>/);
+  assert.match(editor, /<Button size="sm" variant="primary" onClick=\{onSave\}[^>]*>\{saving \? "Salvando…" : "Salvar alterações"\}<\/Button>/);
+  assert.match(editor, /function requestClose\(\) \{ if \(dirty \|\| saving\) setShakeKey\(\(current\) => current \+ 1\); else onClose\(\); \}/);
+  assert.match(editor, /\{dirty && <UnsavedChangesBar key=\{shakeKey\}/);
+  assert.match(css, /@keyframes unsaved-shake/);
+  assert.match(workspace, /const profileDirty = profileDraftDirty\(profileDraft, profileUser\);/);
+  // o perfil não pega mais carona no autosave da voz
+  assert.doesNotMatch(workspace, /\}, \[settingsOpen, settingsDraft, profileDraft, selectedMicrophone\]\);/);
+
+  // acessibilidade: as duas camadas prendem o foco e tratam o Esc (o editor respeita o rascunho)
+  assert.match(overlay, /export function useFocusTrap\(/);
+  assert.match(layer, /useFocusTrap\(layerRef, open, false, onClose\);/);
+  assert.match(editor, /useFocusTrap\(layerRef, open, suspended, requestClose\);/);
+  assert.match(editor, /role="dialog" aria-modal="true" aria-labelledby="profile-editor-title"/);
 });
 
 test("fecha sobreposições fora do conteúdo e reinicia a busca de mídia", async () => {
@@ -1266,8 +1341,10 @@ test("moderniza upload de avatar/banner e move membros para a barra do canal", a
   // o botão de trocar avatar é um <label> com overlay de câmera que só aparece
   // no hover/focus — Tailwind puro (opacity-0 + hover:opacity-100), sem classe
   // dedicada nem regra ":hover"/": focus-within" solta em globals.css.
-  assert.match(workspace, /<label className="relative cursor-pointer" data-tooltip=\{profileUploading === "avatar" \? "Enviando foto de perfil…" : "Alterar foto de perfil"\}><ProfileAvatar[\s\S]*?<span className="absolute inset-0 grid place-items-center rounded-full bg-black\/0 text-white opacity-0 transition-opacity hover:bg-black\/40 hover:opacity-100" aria-hidden="true">/);
-  assert.match(workspace, /<label className="cursor-pointer text-stone-400 hover:text-stone-700 dark:hover:text-stone-200" data-tooltip=\{profileUploading === "banner" \? "Enviando banner…" : "Alterar banner"\}>/);
+  // desde 2026-10-26 o avatar/banner pessoal muda nos blocos de 100x100 do editor de perfil; o ícone do servidor mantém o overlay de câmera no hover
+  assert.match(workspace, /<label className="relative cursor-pointer" data-tooltip=\{profileUploading === "server-icon" \? "Enviando ícone…" : "Alterar ícone do servidor"\}><ProfileAvatar[\s\S]*?<span className="absolute inset-0 grid place-items-center rounded-full bg-black\/0 text-white opacity-0 transition-opacity hover:bg-black\/40 hover:opacity-100" aria-hidden="true">/);
+  assert.match(workspace, /<label className="cursor-pointer text-stone-400 hover:text-stone-700 dark:hover:text-stone-200" data-tooltip=\{profileUploading === "server-banner" \? "Enviando banner…" : "Alterar banner"\}>/);
+  assert.match(workspace, /onPickAsset=\{prepareProfileAsset\}/);
   // o recorte de imagem (avatar/banner/ícone de servidor) passa pelo mesmo
   // <ImageCropDialog> de app/ui, não por um fluxo de upload cru por campo
   assert.match(workspace, /<ImageCropDialog file=\{imageCrop\.file\} kind=\{imageCropKind\} onCancel=\{\(\) => setImageCrop\(null\)\} onConfirm=\{confirmProfileAsset\}\s*\/>/);

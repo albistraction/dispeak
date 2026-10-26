@@ -21,6 +21,7 @@ Sala privada para assistir junto com amigos. A aplicação tem frontend React/Vi
 - lista de amigos aceitos abre conversa privada com um clique, no modal de amigos e no seletor de chats privados;
 - convite de servidor restrito a amigos: escolher "Convidar" na lista de amigos gera o link e já o envia como mensagem na conversa privada;
 - convite por link mostra uma prévia do servidor (nome, ícone e quantidade de membros) antes de confirmar a entrada, em vez de entrar automaticamente;
+- configurações pessoais em camada própria, com barra lateral pesquisável (Perfil, Conta e segurança, Voz e vídeo, Aparência), e editor de perfil com prévia ao vivo do card que os outros veem (avatar, banner, cor, nome e “Sobre você” editáveis direto na prévia); alterações de perfil só valem ao clicar em “Salvar alterações” na barra de alterações não salvas, que treme se você tentar fechar sem salvar ou redefinir;
 - histórico persistente e independente em cada sala;
 - medidor de atividade do microfone, silenciar e reativar;
 - modal de configuração da transmissão e botão para encerrá-la;
