@@ -3,7 +3,7 @@ import { profileMediaUrl } from "./media-cdn";
 import type { PresenceStatus } from "./types";
 
 /* tamanho só pela prop: h-8 somado ao h-9 padrão perdia para o 36 no CSS gerado */
-const PROFILE_AVATAR_SIZES = { xs: "h-6 w-6 text-[9px]", sm: "h-8 w-8 text-[10px]", md: "h-9 w-9 text-[11px]", lg: "h-12 w-12 text-sm", xl: "h-14 w-14 text-base", "2xl": "h-16 w-16 text-lg", "3xl": "h-32 w-32 text-4xl" } as const;
+const PROFILE_AVATAR_SIZES = { xs: "h-6 w-6 text-[9px]", sm: "h-8 w-8 text-[10px]", md: "h-9 w-9 text-[11px]", lg: "h-12 w-12 text-sm", xl: "h-14 w-14 text-base", "2xl": "h-16 w-16 text-lg", "3xl": "h-20 w-20 text-2xl", "4xl": "h-[120px] w-[120px] text-4xl" } as const;
 
 export function ProfileAvatar({ name, url, accent, size = "md", className = "" }: { name: string; url?: string | null; accent?: string; size?: keyof typeof PROFILE_AVATAR_SIZES; className?: string }) {
   return (
