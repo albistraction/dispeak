@@ -10,8 +10,8 @@ type CropKind = "avatar" | "profile-banner" | "server-banner";
 
 const OUTPUT_SIZE: Record<CropKind, { width: number; height: number }> = {
   avatar: { width: 768, height: 768 },
-  "profile-banner": { width: 1200, height: 400 },
-  "server-banner": { width: 1200, height: 300 },
+  "profile-banner": { width: 1200, height: 480 },
+  "server-banner": { width: 960, height: 540 },
 };
 
 function clamp(value: number, minimum: number, maximum: number) {
