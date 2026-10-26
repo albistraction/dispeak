@@ -10,8 +10,8 @@ test("enquadra avatares e capas localmente antes do upload", async () => {
   const editor = await readFile(new URL("app/workspace-client/profile-editor.tsx", root), "utf8");
 
   assert.match(crop, /avatar: \{ width: 768, height: 768 \}/);
-  assert.match(crop, /"profile-banner": \{ width: 1200, height: 400 \}/);
-  assert.match(crop, /"server-banner": \{ width: 1200, height: 300 \}/);
+  assert.match(crop, /"profile-banner": \{ width: 1200, height: 480 \}/);
+  assert.match(crop, /"server-banner": \{ width: 960, height: 540 \}/);
   assert.match(crop, /context\.drawImage\(image, drawX, drawY, drawWidth, drawHeight\)/);
   assert.match(crop, /canvas\.toBlob/);
   // avatar e banner pessoais passam pelo editor de perfil (onPickAsset → prepareProfileAsset); ícone e banner do servidor continuam direto
