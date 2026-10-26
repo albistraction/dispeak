@@ -10,26 +10,47 @@ solto fora de `app/globals.css` (que hoje só contém tokens, reset e um punhado
 de utilitários que o Tailwind não cobre nativamente) nem reintroduza classes
 semânticas old-school.
 
-## Identidade visual — não é um clone de Discord
+## Estrutura — estilo Discord (decisão de 2026-10-26)
 
-`CLAUDE.md` proíbe explicitamente reproduzir a estrutura clássica do Discord
-(barra vertical de ícones de servidor + lista de canais + chat + lista de
-membros, as quatro colunas sempre visíveis ao mesmo tempo). O Concord resolve
-isso assim:
+A antiga proibição de reproduzir a estrutura do Discord foi revogada pelo
+dono do projeto. O shell do workspace segue a composição clássica:
 
-- **Trocador de servidor é um menu suspenso no topo** (`.server-inbox-panel`
-  em `workspace-client.tsx`), não uma barra vertical de ícones permanente.
-- **Lista de membros é um painel sobreposto** (`aside` com `translate-x-full`/
-  `translate-x-0`, `fixed inset-y-14 right-0`), que desliza por cima do
-  conteúdo quando aberta — nunca uma quinta/quarta coluna fixa ocupando
-  espaço permanentemente.
-- **Lista de canais** é uma coluna redimensionável (`channelListWidth`) que
-  vira gaveta (`drawer`) em telas estreitas, com scrim, exatamente como já
-  funcionava antes — isso não mudou.
+- **Barra vertical de servidores** à esquerda (ícones redondos que viram
+  "squircle" no hover/ativo, indicador em pílula na borda esquerda, botão de
+  criar/entrar em servidor no fim).
+- **Lista de canais** (cabeçalho com nome do servidor + menu, categorias
+  recolhíveis, canais de texto/voz com participantes de voz aninhados,
+  painel do usuário no rodapé com mic/fone/configurações).
+- **Área principal** (cabeçalho do canal, mensagens agrupadas por autor,
+  composer no rodapé).
+- **Lista de membros** como coluna fixa à direita, agrupada por status,
+  alternável pelo cabeçalho; vira gaveta em telas estreitas.
 
-Qualquer redesenho futuro de superfície nova deve preservar essa distinção
-estrutural. Se uma tela nova parecer "servidor | canais | chat | membros"
-todos simultâneos e permanentes, pare e reconsidere a composição.
+### Régua de geometria do shell (2026-10-26)
+
+Só proporção, espaçamento e densidade vêm da referência medida (viewport
+1440x900); cor, tipografia, ícones e tokens continuam do Concord. Valores
+arbitrários (`w-[72px]`, `h-[49px]`, `pl-[70px]`) são deliberados aqui — a
+escala do Tailwind não bate com essa régua, e as asserções em
+`tests/rendered-html.test.mjs` travam os números.
+
+| Elemento | Medida | Onde |
+|---|---|---|
+| Barra de servidores | 72 de largura, ícones 40x40 centralizados (x=16) | `server-rail.tsx`, `ui/rail-button.tsx` |
+| Coluna de canais | 317 por padrão (`CHANNEL_LIST_DEFAULT_WIDTH`), continua redimensionável 220–400 | `workspace-client.tsx` |
+| Faixa reservada embaixo (rail + canais) | 50 com o painel em repouso; acompanha a altura real da dock quando a voz conecta (`ResizeObserver`, altura − 8) | `userDockInset` |
+| Cabeçalhos (canais, canal, amigos, membros) | 49 (48 + borda); canais com padding 8 e gatilho de 32; canal com padding 8 8 8 16 | — |
+| Item de canal | linha de 34 (`py-px` + 32), margem lateral 8, raio 8 | `channelRowClass` |
+| Título de categoria | 40 (16 em cima + linha de 24 com padding 0 8 0 16) | `ChannelCategory` |
+| Painel do usuário | `section` flutuante a 8/8 do canto, largura 72 + canais − 16 (373 no padrão), linha de 58, avatar 32 com recuo de 12, raio 8 | `user-dock` |
+| Grupo de mensagens | faixa de 72 (2 de borda de menção + 70), padding direito 24, 17 entre grupos, avatar 40 a 16 da borda; continuação mostra o horário na faixa no hover | `room-client.tsx` |
+| Texto de mensagem / autor | 16/22 | — |
+| Composer | `form` com padding 0 8 e margin-top −16 (sem sobreposição quando a barra de voz está acima); caixa de 56, texto 16/22 começando a 64 da borda da caixa | — |
+| Lista de membros | não medida; cabeçalho 49, linhas de ≥ 42 com avatar 32, margem 8, raio 8 | — |
+
+Limite de propriedade intelectual (inegociável): nada de código, CSS, ícones,
+logo, sons, fonte gg sans ou do "blurple" do Discord. Use os tokens do
+Concord (`brand-*`, `stone-*`), `lucide-react` e tema claro/escuro reais.
 
 ## Tokens (`app/globals.css`)
 

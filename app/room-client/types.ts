@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { SfuTrackDescriptor } from "../cloudflare-sfu";
 import type { VoiceSettings } from "../voice-settings";
 import type { User, VoiceMember } from "../workspace-client";
@@ -220,6 +221,12 @@ export type RoomClientProps = {
    * o mute em si continua só em `micMuted`/`outputMuted`, internos a este componente. */
   onToggleMic?(): void;
   onToggleOutput?(): void;
+  /** Botão de abrir a gaveta de servidores/canais (só em telas estreitas) — o workspace decide o conteúdo; aqui só ocupa o início do cabeçalho. */
+  navigationSlot?: ReactNode;
+  /** Linha secundária do cabeçalho do canal (o modelo de dados não tem tópico por canal — o workspace monta um resumo). */
+  channelTopic?: string;
+  /** Avatar/cor por userId para o cabeçalho dos grupos de mensagens — ChatMessage não carrega avatar, então o workspace junta o que já conhece (membros, amigos, você). */
+  authorDirectory?: ReadonlyMap<string, { avatarUrl?: string | null; accentColor?: string }>;
 };
 
 export type TurnConfiguration = {

@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { RiNotificationFill, RiCameraFill, RiChat3Fill, RiCheckboxCircleFill, RiCastFill, RiHeadphoneFill, RiMicFill, RiMicOffFill, RiArrowDownSFill, RiArrowRightSFill, RiPhoneFill, RiPlayFill, RiSendPlaneFill, RiVolumeUpFill, RiVolumeMuteFill, RiDeleteBinFill } from "@remixicon/react";
-import { RiFileCopyFill, RiPencilFill, RiGroupFill, RiMoonFill, RiLogoutBoxRFill, RiMenuFill, RiMore2Fill, RiMovieFill, RiAddFill, RiSearchFill, RiSettings3Fill, RiVoiceprintFill, RiSunFill, RiSignalTowerFill, RiSoundModuleFill, RiUserAddFill, RiVideoOnFill, RiVideoOffFill, RiCloseFill, RiSidebarFoldFill, RiSidebarUnfoldFill } from "@remixicon/react";
+import { RiFileCopyFill, RiPencilFill, RiGroupFill, RiMoonFill, RiLogoutBoxRFill, RiMenuFill, RiMore2Fill, RiMovieFill, RiAddFill, RiSearchFill, RiSettings3Fill, RiVoiceprintFill, RiSunFill, RiSignalTowerFill, RiSoundModuleFill, RiUserAddFill, RiVideoOnFill, RiVideoOffFill, RiCloseFill, RiSidebarFoldFill, RiSidebarUnfoldFill, RiHashtag, RiArrowDownSLine, RiVipCrownFill } from "@remixicon/react";
 import { API_URL, api, prefetch } from "./api-client";
 import { BugReportWidget } from "./bug-report";
 import { ensureConcordDesktopBridge } from "./concord-desktop";
@@ -16,6 +16,7 @@ import { DEFAULT_VOICE_SETTINGS, NOISE_SUPPRESSION_DESCRIPTIONS, NOISE_SUPPRESSI
 import type { Channel, DeleteTarget, DirectConversation, FriendOverview, FriendSummary, InvitePreviewServer, MentionNotification, MicrophoneOption, PendingInvite, PresenceStatus, PrivateCall, Server, ServerMember, User, UserSearchResult, VoiceMember } from "./workspace-client/types";
 import { PRESENCE_DOT_CLASS, ProfileAvatar, PresenceRing } from "./workspace-client/profile-avatar";
 import { profileMediaUrl } from "./workspace-client/media-cdn";
+import { ServerRail } from "./workspace-client/server-rail";
 import { createRevisionTracker, createVoiceRosterStore, deriveVisibleMembers, hasAnyActiveSession, isStaleRevision, recordAppliedRevision, reconcileVoiceRosterSnapshot, removeVoiceSession, sessionKeyFor, upsertVoiceSession } from "./workspace-client/voice-roster";
 
 export type { InvitePreviewChannel, InvitePreviewServer, User, VoiceMember } from "./workspace-client/types";
@@ -29,11 +30,21 @@ const WORKSPACE_HEARTBEAT_MS = 15_000;
 const WORKSPACE_STALE_AFTER_MS = 45_000;
 const EMPTY_FRIENDS: FriendOverview = { friends: [], incoming: [], outgoing: [] };
 const PRESENCE_LABELS: Record<PresenceStatus, string> = { online: "Disponível", away: "Ausente", busy: "Ocupado", do_not_disturb: "Não incomodar", invisible: "Offline" };
-const CHANNEL_LIST_MIN_WIDTH = 248;
-const CHANNEL_LIST_MAX_WIDTH = 480;
-const CHANNEL_LIST_DEFAULT_WIDTH = 328;
-const SIDEBAR_COLLAPSED_WIDTH = 64;
+const CHANNEL_LIST_MIN_WIDTH = 220;
+const CHANNEL_LIST_MAX_WIDTH = 400;
+const CHANNEL_LIST_DEFAULT_WIDTH = 317;
+const RAIL_WIDTH = 72;
+/* faixa que a barra de servidores e a coluna de canais reservam embaixo para o painel do usuário flutuante
+   (58 de altura a 8 da borda; ele cobre 16px do fim da lista). Cresce com a dock de voz — ver userDockRef. */
+const USER_DOCK_MIN_INSET = 50;
+const USER_DOCK_OVERLAP = 8;
 const CHANNEL_LIST_WIDTH_KEY = "concord-channel-list-width";
+const MEMBERS_OPEN_KEY = "concord-members-open";
+const COLLAPSED_CATEGORIES_KEY = "concord-collapsed-categories";
+const WIDE_LAYOUT_QUERY = "(min-width: 1024px)";
+const SERVER_MENU_ITEM = "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-stone-700 hover:bg-brand-500 hover:text-white dark:text-stone-200 dark:hover:bg-brand-500 dark:hover:text-white";
+const channelRowClass = (active: boolean) => `group flex min-h-8 items-center gap-0.5 rounded-lg pr-1 transition-colors ${active ? "bg-stone-300/60 text-stone-900 dark:bg-white/10 dark:text-white" : "text-stone-500 hover:bg-stone-200/70 hover:text-stone-800 dark:text-stone-400 dark:hover:bg-white/5 dark:hover:text-stone-100"}`;
+const isWideLayout = () => typeof window !== "undefined" && window.matchMedia(WIDE_LAYOUT_QUERY).matches;
 const MEDIA_DOCK_ACTION_BASE = "!h-8 !w-full rounded-lg";
 const mediaDockActionClass = (active: boolean) => `${MEDIA_DOCK_ACTION_BASE} ${active
   ? "!bg-brand-500 !text-white hover:!bg-brand-600"
@@ -97,6 +108,17 @@ function LiveActivityPreview({ activity }: { activity: LiveActivityPopover }) {
   </div>;
 }
 
+/* Categoria recolhível da coluna de canais (salas de texto, salas de voz, chats privados). */
+function ChannelCategory({ label, collapsed, onToggle, onCreate, createLabel, children }: { label: string; collapsed: boolean; onToggle: () => void; onCreate?: () => void; createLabel?: string; children: React.ReactNode }) {
+  return <li className="pt-4">
+    <div className="flex h-6 items-center pl-4 pr-2">
+      <h2 className="min-w-0 flex-1"><button type="button" className="flex w-full min-w-0 items-center gap-0.5 text-left text-[11px] font-semibold uppercase tracking-wide text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-100" aria-expanded={!collapsed} onClick={onToggle}><RiArrowDownSLine className={`h-3.5 w-3.5 shrink-0 transition-transform ${collapsed ? "-rotate-90" : ""}`} /><span className="truncate">{label}</span></button></h2>
+      {onCreate && <button type="button" className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-stone-500 hover:bg-stone-200 hover:text-stone-800 dark:text-stone-400 dark:hover:bg-white/10 dark:hover:text-stone-100" onClick={onCreate} aria-label={createLabel} data-tooltip={createLabel}><RiAddFill className="h-4 w-4" /></button>}
+    </div>
+    <ul className="grid px-2" aria-label={label}>{children}</ul>
+  </li>;
+}
+
 export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: User; onLogout: () => void; adminPanel?: React.ReactNode }) {
   const [profileUser, setProfileUser] = useState(user);
   const [servers, setServers] = useState<Server[]>([]);
@@ -125,7 +147,10 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [friendMenuFor, setFriendMenuFor] = useState("");
   const [memberVolumeMenu, setMemberVolumeMenu] = useState<{ userId: string; displayName: string; left: number; top: number } | null>(null);
   const [dialog, setDialog] = useState<"server" | "text" | "voice" | null>(null);
-  const [membersOpen, setMembersOpen] = useState(false);
+  // Coluna fixa de membros em telas largas (aberta por padrão, preferência lembrada); gaveta sobreposta nas estreitas.
+  const [membersOpen, setMembersOpen] = useState(() => isWideLayout() && localStorage.getItem(MEMBERS_OPEN_KEY) !== "0");
+  const [wideLayout, setWideLayout] = useState(isWideLayout);
+  const [collapsedCategories, setCollapsedCategories] = useState<string[]>(() => { if (typeof window === "undefined") return []; try { const saved: unknown = JSON.parse(localStorage.getItem(COLLAPSED_CATEGORIES_KEY) ?? "[]"); return Array.isArray(saved) ? saved.filter((item): item is string => typeof item === "string") : []; } catch { return []; } });
   const [channelDrawerOpen, setChannelDrawerOpen] = useState(false); // sidebar de canais em drawer, só ≤760px — ver .channel-list.drawer-open no CSS
   const [members, setMembers] = useState<ServerMember[]>([]);
   const [membersLoading, setMembersLoading] = useState(false);
@@ -197,6 +222,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [channelListWidth, setChannelListWidth] = useState(CHANNEL_LIST_DEFAULT_WIDTH);
   const channelListWidthRef = useRef(CHANNEL_LIST_DEFAULT_WIDTH);
+  const userDockRef = useRef<HTMLElement>(null);
+  const [userDockInset, setUserDockInset] = useState(USER_DOCK_MIN_INSET);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activityPopover, setActivityPopover] = useState<LiveActivityPopover | null>(null);
   const isInitialLoadRef = useRef(true);
@@ -324,6 +351,19 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   useEffect(() => {
     setSidebarCollapsed(localStorage.getItem("concord-sidebar-collapsed") === "1");
   }, []);
+  useEffect(() => {
+    const query = window.matchMedia(WIDE_LAYOUT_QUERY);
+    const onChange = () => setWideLayout(query.matches);
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+  function toggleCategory(key: string) {
+    setCollapsedCategories((current) => {
+      const next = current.includes(key) ? current.filter((item) => item !== key) : [...current, key];
+      localStorage.setItem(COLLAPSED_CATEGORIES_KEY, JSON.stringify(next));
+      return next;
+    });
+  }
   function toggleSidebarCollapsed() {
     setSidebarCollapsed((current) => {
       const next = !current;
@@ -337,6 +377,15 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     const clamped = Math.min(CHANNEL_LIST_MAX_WIDTH, Math.max(CHANNEL_LIST_MIN_WIDTH, saved));
     channelListWidthRef.current = clamped;
     setChannelListWidth(clamped);
+  }, []);
+  // A dock flutuante cresce quando a voz conecta (status + ações da chamada): a faixa reservada acompanha a altura real.
+  useEffect(() => {
+    const dock = userDockRef.current;
+    if (!dock || typeof ResizeObserver === "undefined") return;
+    let active = true;
+    const observer = new ResizeObserver(() => { if (active && dock.offsetHeight > 0) setUserDockInset(Math.max(USER_DOCK_MIN_INSET, dock.offsetHeight - USER_DOCK_OVERLAP)); });
+    observer.observe(dock);
+    return () => { active = false; observer.disconnect(); };
   }, []);
   useEffect(() => {
     if (!notice) return;
@@ -363,7 +412,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     const dismissFloatingPanels = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Element)) return;
-      if (serverMenuOpen && !target.closest(".server-inbox-panel, .server-inbox-trigger")) setServerMenuOpen(false);
+      if (serverMenuOpen && !target.closest(".server-menu-panel, .server-menu-trigger")) setServerMenuOpen(false);
       if (notificationsOpen && !target.closest(".notification-panel, .notification-bell")) setNotificationsOpen(false);
       if (ownProfileOpen && !target.closest(".own-profile-popover, .own-profile-trigger")) {
         setOwnProfileOpen(false);
@@ -392,7 +441,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   useEscapeClose(serverSettingsOpen && !imageCrop, closeServerSettingsModal);
   useEscapeClose(Boolean(imageCrop), () => setImageCrop(null));
   useEscapeClose(peopleOpen, closePeopleModal);
-  useEscapeClose(membersOpen, closeMembersModal);
+  useEscapeClose(membersOpen && !wideLayout, closeMembersModal);
   useEscapeClose(pendingInvite !== null, cancelPendingInvite);
   useEffect(() => {
     let active = true;
@@ -829,8 +878,32 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     const membersInVoice = voiceMembers.filter((member) => channelIds.has(member.channelId)).length;
     return { server: item, pending: unread.length, preview: unread[0] ? `#${unread[0].sourceName}: ${unread[0].body}` : membersInVoice ? `${membersInVoice} pessoa${membersInVoice === 1 ? "" : "s"} em voz` : "Tudo lido" };
   }), [servers, mentionNotifications, voiceMembers]);
-  const serverPendingCount = serverInboxItems.reduce((sum, item) => sum + item.pending, 0);
   const canManageServer = Boolean(server && (server.ownerId === user.id || user.role === "admin"));
+  const serverKey = server?.id ?? "";
+  // A lista de membros também alimenta os avatares do chat, então carrega a cada troca de servidor (uma chamada, não polling).
+  useEffect(() => {
+    if (!serverKey) return;
+    let active = true;
+    api<{ members: ServerMember[] }>(`/api/servers/${serverKey}/members`, { cache: "no-store" })
+      .then((result) => { if (active) setMembers(result.members); })
+      .catch(() => undefined)
+      .finally(() => { if (active) setMembersLoading(false); });
+    return () => { active = false; };
+  }, [serverKey]);
+  const memberGroups = useMemo(() => [
+    { label: "Dono", members: members.filter((member) => member.isOwner) },
+    { label: "Disponível", members: members.filter((member) => !member.isOwner && member.presenceStatus !== "invisible") },
+    { label: "Offline", members: members.filter((member) => !member.isOwner && member.presenceStatus === "invisible") },
+  ].filter((group) => group.members.length > 0), [members]);
+  const voiceUserIds = useMemo(() => { const channelIds = new Set(server?.channels.map((item) => item.id) ?? []); return new Set(voiceMembers.filter((member) => channelIds.has(member.channelId)).map((member) => member.userId)); }, [voiceMembers, server]);
+  const authorDirectory = useMemo(() => {
+    const directory = new Map<string, { avatarUrl?: string | null; accentColor?: string }>();
+    for (const member of members) directory.set(member.id, { avatarUrl: member.avatarUrl, accentColor: member.accentColor });
+    for (const friend of social.friends) directory.set(friend.id, { avatarUrl: friend.avatarUrl, accentColor: friend.accentColor });
+    for (const item of directConversations) directory.set(item.otherUserId, { avatarUrl: item.otherAvatarUrl, accentColor: item.accentColor });
+    directory.set(profileUser.id, { avatarUrl: profileUser.avatarUrl, accentColor: profileUser.accentColor });
+    return directory;
+  }, [members, social.friends, directConversations, profileUser]);
   const friendsFilterNormalized = friendsFilter.trim().toLocaleLowerCase("pt-BR");
   const matchesFriendsFilter = (person: { displayName: string; username: string }) => !friendsFilterNormalized || person.displayName.toLocaleLowerCase("pt-BR").includes(friendsFilterNormalized) || person.username.toLocaleLowerCase("pt-BR").includes(friendsFilterNormalized);
   // "Disponível" reaproveita o rótulo já usado por PRESENCE_LABELS.online — o Concord não
@@ -1048,6 +1121,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
 
   async function openMembers() {
     if (!server) return;
+    if (isWideLayout()) localStorage.setItem(MEMBERS_OPEN_KEY, membersOpen ? "0" : "1");
     if (membersOpen) {
       setMembersOpen(false);
       return;
@@ -1063,7 +1137,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     finally { setMembersLoading(false); }
   }
 
-  function closeMembersModal() { setMembersOpen(false); }
+  function closeMembersModal() { if (isWideLayout()) localStorage.setItem(MEMBERS_OPEN_KEY, "0"); setMembersOpen(false); }
 
   async function inviteFriendToServer(friend: FriendSummary) {
     if (!server || invitingFriendId) return;
@@ -1360,13 +1434,20 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   function selectServer(target: Server) {
     const currentChannel = target.id === serverId && target.channels.some((item) => item.id === channelId) ? channelId : "";
     const nextChannel = currentChannel || target.channels.find((item) => item.kind === "text")?.id || target.channels[0]?.id || "";
+    if (target.id !== serverId) { setMembers([]); setMembersLoading(true); }
     setWorkspaceMode("servers");
     setServerId(target.id);
     setChannelId(nextChannel);
     setDirectId("");
-    setMembersOpen(false);
+    if (!isWideLayout()) setMembersOpen(false);
     setServerMenuOpen(false);
-    setChannelDrawerOpen(false);
+  }
+
+  /* botão "início" da barra de servidores — mesma regra do antigo atalho Amigos do cabeçalho: não larga a conversa em ligação */
+  function openFriendsHome() {
+    setServerMenuOpen(false);
+    if (directId && directId !== activeVoiceChannelId) setDirectId("");
+    setWorkspaceMode("friends");
   }
 
   function startChannelListResize(event: React.PointerEvent<HTMLDivElement>) {
@@ -1637,33 +1718,18 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }
 
   const isDark = theme === "dark";
+  const channelVoiceCount = channel?.kind === "voice" ? voiceMembers.filter((member) => member.channelId === channel.id).length : 0;
+  const channelTopic = !channel || !server ? "" : channel.kind === "voice" ? `Sala de voz · ${channelVoiceCount === 0 ? "ninguém conectado" : `${channelVoiceCount} conectado${channelVoiceCount === 1 ? "" : "s"}`}` : server.description || `Sala de texto de ${server.name}`;
+  const navigationButton = <button type="button" className="channel-drawer-toggle -ml-1 grid h-9 w-9 shrink-0 place-items-center rounded-md text-stone-500 hover:bg-stone-100 hover:text-stone-800 md:hidden dark:text-stone-400 dark:hover:bg-white/10 dark:hover:text-stone-100" aria-expanded={channelDrawerOpen} aria-controls="channel-list-drawer" aria-label={channelDrawerOpen ? "Fechar lista de salas" : "Abrir lista de salas"} onClick={() => { setMembersOpen(false); setChannelDrawerOpen((current) => !current); }}>{channelDrawerOpen ? <RiCloseFill className="h-5 w-5" /> : <RiMenuFill className="h-5 w-5" />}</button>;
   const imageCropKind: CropKind | null = imageCrop
     ? imageCrop.target === "avatar" || imageCrop.target === "server-icon"
       ? "avatar"
       : imageCrop.target === "banner" ? "profile-banner" : "server-banner"
     : null;
   return (
-    <main className="community-shell flex min-h-0 flex-col bg-stone-50 text-stone-900 dark:bg-stone-950 dark:text-stone-100" data-theme={theme} onPointerDownCapture={() => primeUiSounds()}>
-      <header className="flex h-16 shrink-0 items-center gap-3 border-b border-stone-200 bg-stone-50 px-3 dark:border-stone-800 dark:bg-stone-950">
-        <span className="flex min-w-0 items-center gap-2 font-semibold"><img src="/concord-mark.png" alt="Concord" className="h-10 w-10 object-contain" /></span>
-        <button type="button" className="channel-drawer-toggle inline-flex h-9 items-center gap-2 rounded-lg px-2.5 text-sm font-medium text-stone-600 hover:bg-stone-100 md:hidden dark:text-stone-300 dark:hover:bg-white/10" aria-expanded={channelDrawerOpen} aria-controls="channel-list-drawer" aria-label={channelDrawerOpen ? "Fechar lista de salas" : "Abrir lista de salas"} onClick={() => { setMembersOpen(false); setChannelDrawerOpen((current) => !current); }}>{channelDrawerOpen ? <RiCloseFill className="h-4 w-4" /> : <RiMenuFill className="h-4 w-4" />}<span>{channelDrawerOpen ? "Fechar" : workspaceMode === "friends" ? "Conversas" : "Salas"}</span></button>
-        <nav className="relative flex h-full items-stretch" aria-label="Áreas do Concord">
-          <button type="button" className={`relative inline-flex items-center gap-2 border-b-2 px-3 text-sm font-medium transition-colors ${workspaceMode === "servers" ? "border-brand-500 text-stone-950 dark:text-stone-50" : "border-transparent text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"}`} aria-expanded={serverMenuOpen} aria-controls="server-inbox-panel" onClick={() => { setNotificationsOpen(false); if (workspaceMode === "friends" && server) { setWorkspaceMode("servers"); setDirectId(""); setServerMenuOpen(false); return; } setServerMenuOpen((current) => !current); }}>Servidores{serverPendingCount > 0 && <Badge tone="danger">{serverPendingCount > 99 ? "99+" : serverPendingCount}</Badge>}<RiArrowDownSFill className="h-3.5 w-3.5" /></button>
-          {serverMenuOpen && <aside className="server-inbox-panel absolute left-0 top-11 z-[600] grid w-80 gap-0 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" id="server-inbox-panel" aria-label="Seus servidores">
-            <header className="flex items-center justify-between border-b border-stone-200 px-4 py-3 dark:border-stone-800"><span><small className="block text-[10px] uppercase tracking-wide text-stone-400">Caixa de entrada</small><strong className="text-sm">Seus espaços</strong></span>{serverPendingCount > 0 && <output aria-label={`${serverPendingCount} mensagens pendentes`}><Badge tone="danger">{serverPendingCount}</Badge></output>}</header>
-            <div className="thin-scroll max-h-80 overflow-y-auto p-1.5">{serverInboxItems.length === 0 ? <p className="p-3 text-xs text-stone-500">Você ainda não participa de nenhum servidor.</p> : serverInboxItems.map((item) => <div className={`group flex items-center gap-1 rounded-lg px-1 ${item.server.id === serverId && workspaceMode === "servers" ? "bg-brand-50 dark:bg-brand-900/30" : "hover:bg-stone-100 dark:hover:bg-white/5"}`} key={item.server.id}><button type="button" className="flex min-w-0 flex-1 items-center gap-3 py-2 text-left" aria-current={item.server.id === serverId && workspaceMode === "servers" ? "page" : undefined} onClick={() => selectServer(item.server)}><ProfileAvatar name={item.server.name} url={item.server.iconUrl} accent={item.server.accentColor} className="h-9 w-9" /><span className="min-w-0 flex-1"><strong className="block truncate text-sm">{item.server.name}</strong><small className="block truncate text-xs text-stone-500 dark:text-stone-400">{item.preview}</small></span>{item.pending > 0 && <Badge tone="danger">{item.pending > 99 ? "99+" : item.pending}</Badge>}</button>{item.server.ownerId === user.id && <button type="button" className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-full text-stone-400 hover:bg-red-100 hover:text-red-600 group-hover:inline-flex dark:hover:bg-red-950/40" onClick={(event) => { event.stopPropagation(); setServerMenuOpen(false); setError(""); setDeleteTarget({ kind: "server", id: item.server.id, name: item.server.name }); }} aria-label={`Remover servidor ${item.server.name}`} data-tooltip="Remover servidor"><RiDeleteBinFill className="h-3.5 w-3.5" /></button>}</div>)}</div>
-            <footer className="border-t border-stone-200 p-2.5 dark:border-stone-800"><button type="button" className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-medium text-brand-700 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-900/30" onClick={() => { setServerMenuOpen(false); setDialog("server"); }}><RiAddFill className="h-4 w-4" /> Criar servidor</button></footer>
-          </aside>}
-          <button type="button" className={`relative inline-flex items-center gap-2 border-b-2 px-3 text-sm font-medium transition-colors ${workspaceMode === "friends" ? "border-brand-500 text-stone-950 dark:text-stone-50" : "border-transparent text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"}`} onClick={() => { setServerMenuOpen(false); setMembersOpen(false); setChannelDrawerOpen(false); if (directId && directId !== activeVoiceChannelId) setDirectId(""); setWorkspaceMode("friends"); }}><RiGroupFill className="h-3.5 w-3.5" /> Amigos{privateCall?.status === "ringing" && privateCall.calleeId === user.id ? <i className="h-2 w-2 rounded-full bg-red-500" /> : null}</button>
-        </nav>
-        <span className="ml-auto flex items-center gap-1.5">
-          <span className="hidden text-xs text-stone-500 lg:inline dark:text-stone-400">{profileUser.email}</span>
-          <IconButton className="relative" onClick={() => { setServerMenuOpen(false); setNotificationsOpen((current) => !current); }} aria-label={notificationCount ? `${notificationCount} notificações` : "Nenhuma notificação"} title="Notificações"><RiNotificationFill className="h-4 w-4" />{notificationCount > 0 && <span className="absolute -right-0.5 -top-0.5"><Badge tone="danger">{notificationCount > 99 ? "99+" : notificationCount}</Badge></span>}</IconButton>
-          <IconButton onClick={toggleTheme} aria-label={isDark ? "Usar tema claro" : "Usar tema escuro"} title={isDark ? "Tema claro" : "Tema escuro"}>{isDark ? <RiSunFill className="h-4 w-4" /> : <RiMoonFill className="h-4 w-4" />}</IconButton>
-          <IconButton onClick={onLogout} aria-label="Sair" title="Sair"><RiLogoutBoxRFill className="h-4 w-4" /></IconButton>
-        </span>
-      </header>
-      {notificationsOpen && <aside className="notification-panel absolute right-3 top-14 z-[700] grid max-h-[70vh] w-80 gap-0 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900">
+    <div className="community-shell flex min-h-0 flex-col bg-white text-stone-900 dark:bg-stone-800 dark:text-stone-100" data-theme={theme} onPointerDownCapture={() => primeUiSounds()}>
+      {adminPanel}
+      {notificationsOpen && <aside className="notification-panel fixed bottom-3 left-2 right-2 z-[700] grid max-h-[70vh] gap-0 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl sm:left-[80px] sm:right-auto sm:w-80 dark:border-stone-700 dark:bg-stone-900" aria-label="Notificações">
         <header className="flex items-center justify-between border-b border-stone-200 px-4 py-3 text-sm font-semibold dark:border-stone-800"><span className="flex items-center gap-2"><RiNotificationFill className="h-4 w-4" /> Notificações</span><button onClick={() => setNotificationsOpen(false)} aria-label="Fechar notificações" className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"><RiCloseFill className="h-4 w-4" /></button></header>
         <div className="thin-scroll overflow-y-auto p-2">
           {notificationCount === 0 && <p className="p-3 text-xs text-stone-500 dark:text-stone-400"><b className="block text-stone-700 dark:text-stone-200">Tudo tranquilo.</b>Nenhuma menção ou solicitação pendente.</p>}
@@ -1671,31 +1737,45 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           {social.incoming.length > 0 && <section><h3 className="px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-stone-400">Pedidos de amizade</h3>{social.incoming.map((request) => <article key={request.id} className="flex items-center gap-2.5 rounded-lg px-2 py-2"><ProfileAvatar name={request.displayName} url={request.avatarUrl} /><span className="min-w-0 flex-1"><b className="block text-xs">{request.displayName}</b><small className="block text-[11px] text-stone-500 dark:text-stone-400">@{request.username} quer adicionar você</small></span><IconButton size="sm" className="text-brand-600" onClick={() => void respondFriendRequest(request.id, true)} aria-label={`Aceitar ${request.displayName}`}><RiCheckboxCircleFill className="h-3.5 w-3.5" /></IconButton><IconButton size="sm" className="text-red-600" onClick={() => void respondFriendRequest(request.id, false)} aria-label={`Recusar ${request.displayName}`}><RiCloseFill className="h-3.5 w-3.5" /></IconButton></article>)}</section>}
         </div>
       </aside>}
-      {adminPanel}
       <div className="relative flex min-h-0 flex-1">
-        {(channelDrawerOpen || (membersOpen && workspaceMode === "servers")) && <button type="button" className="fixed inset-0 z-30 bg-stone-950/40 md:hidden" aria-label="Fechar painel lateral" onClick={() => { setChannelDrawerOpen(false); setMembersOpen(false); }} />}
-        <aside className={`channel-list thin-scroll fixed inset-y-14 left-0 z-40 flex flex-col overflow-hidden border-r border-stone-200 bg-stone-100 transition-[transform,width] md:static md:inset-auto md:translate-x-0 dark:border-stone-800 dark:bg-stone-900 ${channelDrawerOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"}`} id="channel-list-drawer" style={{ width: sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : channelListWidth }}>
-          <div className="thin-scroll min-h-0 flex-1 overflow-y-auto">
-            <div className={`relative flex items-center gap-2.5 border-b border-stone-200 bg-cover bg-center p-3.5 dark:border-stone-800 ${sidebarCollapsed ? "justify-center px-2" : ""} ${workspaceMode === "servers" && server?.ownerId === user.id ? "cursor-pointer hover:bg-stone-50 dark:hover:bg-white/5" : ""}`} role={workspaceMode === "servers" && server?.ownerId === user.id ? "button" : undefined} tabIndex={workspaceMode === "servers" && server?.ownerId === user.id ? 0 : undefined} onClick={workspaceMode === "servers" && server?.ownerId === user.id ? openServerSettings : undefined} onKeyDown={workspaceMode === "servers" && server?.ownerId === user.id ? (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openServerSettings(); } } : undefined} data-tooltip={sidebarCollapsed ? (workspaceMode === "friends" ? "Amigos" : server?.name ?? "Nenhum servidor") : undefined} style={{ backgroundImage: !sidebarCollapsed && server?.bannerUrl && workspaceMode === "servers" ? `linear-gradient(90deg,rgba(24,25,22,.85),rgba(24,25,22,.35)),url(${profileMediaUrl(server.bannerUrl)})` : undefined }}>
-              {workspaceMode === "servers" && server && <ProfileAvatar name={server.name} url={server.iconUrl} accent={server.accentColor} className={`h-11 w-11 !rounded-lg text-sm ${server.bannerUrl && !sidebarCollapsed ? "ring-white/40" : ""}`} />}
-              {!sidebarCollapsed && <span className={`min-w-0 flex-1 ${server?.bannerUrl && workspaceMode === "servers" ? "text-white" : ""}`}><small className={`block text-[11px] font-medium ${server?.bannerUrl && workspaceMode === "servers" ? "text-white/70" : "text-stone-500 dark:text-stone-400"}`}>{workspaceMode === "friends" ? "Área pessoal" : "Servidor atual"}</small><b className="block truncate text-sm">{workspaceMode === "friends" ? "Amigos" : server?.name ?? "Nenhum servidor"}</b>{workspaceMode === "servers" && server?.description && <em className={`block truncate text-xs not-italic ${server.bannerUrl ? "text-white/80" : "text-stone-500 dark:text-stone-400"}`}>{server.description}</em>}</span>}
-              {!sidebarCollapsed && workspaceMode === "servers" && server && <IconButton size="sm" onClick={(event) => { event.stopPropagation(); void copyInviteLink(); }} aria-label="Copiar convite do servidor" title="Copiar convite do servidor" className={server.bannerUrl ? "text-white hover:bg-white/20" : ""}><RiUserAddFill className="h-4 w-4" /></IconButton>}
-            </div>
-            {workspaceMode === "servers" ? <>{servers.length === 0 ? <div className="grid justify-items-center gap-2.5 p-6 text-center"><p className="text-xs text-stone-500 dark:text-stone-400">Você ainda não tem um servidor.</p><Button variant="primary" onClick={() => setDialog("server")}>Criar o primeiro</Button></div> : <>
-              <section className="p-2.5">
-                {!sidebarCollapsed && <div className="mb-1 flex items-center justify-between px-1.5"><h2 className="text-xs font-medium text-stone-500 dark:text-stone-400">Salas de texto</h2><button className="grid h-6 w-6 place-items-center rounded-md text-brand-700 hover:bg-stone-200 dark:text-brand-300 dark:hover:bg-white/10" onClick={() => setDialog("text")} aria-label="Criar sala de texto" data-tooltip="Criar sala de texto"><RiAddFill className="h-3.5 w-3.5" /></button></div>}
-                {grouped.text.map((item) => <div className={`group flex items-center gap-1 ${sidebarCollapsed ? "justify-center" : ""}`} key={item.id}><button className={`flex min-w-0 items-center gap-2 rounded-md text-left text-sm ${sidebarCollapsed ? "h-9 w-9 justify-center rounded-lg border-l-0 px-0" : "flex-1 border-l-2 px-2 py-1.5"} ${item.id === channel?.id ? (sidebarCollapsed ? "bg-brand-100 font-semibold text-brand-700 dark:bg-brand-900/40 dark:text-brand-300" : "border-brand-500 bg-white font-semibold text-stone-900 shadow-sm dark:bg-stone-800 dark:text-stone-50") : "border-transparent text-stone-600 hover:bg-white/70 dark:text-stone-300 dark:hover:bg-white/5"}`} onClick={() => selectText(item)}><span className={item.id === channel?.id ? "text-brand-600 dark:text-brand-300" : "text-stone-400"} data-tooltip={item.name}>#</span>{!sidebarCollapsed && <span className="truncate">{item.name}</span>}</button>{!sidebarCollapsed && (canManageServer || item.createdBy === user.id) && <button className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-md text-stone-400 hover:bg-red-100 hover:text-red-600 group-hover:inline-flex dark:hover:bg-red-950/40" onClick={() => requestChannelDeletion(item)} aria-label={`Remover sala de texto ${item.name}`} data-tooltip="Remover sala"><RiDeleteBinFill className="h-3.5 w-3.5" /></button>}</div>)}
-              </section>
-              <section className="p-2.5 pt-0">
-                {!sidebarCollapsed && <div className="mb-1 flex items-center justify-between px-1.5"><h2 className="text-xs font-medium text-stone-500 dark:text-stone-400">Salas de voz</h2><button className="grid h-6 w-6 place-items-center rounded-md text-brand-700 hover:bg-stone-200 dark:text-brand-300 dark:hover:bg-white/10" onClick={() => setDialog("voice")} aria-label="Criar sala de voz" data-tooltip="Criar sala de voz"><RiAddFill className="h-3.5 w-3.5" /></button></div>}
-                {grouped.voice.map((item) => <div className="mb-0.5" key={item.id}>
-                  <div className={`group flex items-center gap-1 ${sidebarCollapsed ? "justify-center" : ""}`}>
-                    <button className={`flex min-w-0 items-center gap-2 rounded-md text-left text-sm ${sidebarCollapsed ? "h-9 w-9 justify-center rounded-lg border-l-0 px-0" : "flex-1 border-l-2 px-2 py-1.5"} ${item.id === channel?.id ? (sidebarCollapsed ? "bg-brand-100 font-semibold text-brand-700 dark:bg-brand-900/40 dark:text-brand-300" : "border-brand-500 bg-white font-semibold text-stone-900 shadow-sm dark:bg-stone-800 dark:text-stone-50") : "border-transparent text-stone-600 hover:bg-white/70 dark:text-stone-300 dark:hover:bg-white/5"} ${item.id === activeVoiceChannelId ? "text-brand-700 dark:text-brand-300" : ""}`} onClick={() => void enterVoice(item)}><span className="shrink-0" data-tooltip={item.name}><RiVolumeUpFill className="h-3.5 w-3.5" /></span>{!sidebarCollapsed && <span className="truncate">{item.name}</span>}</button>
-                    {!sidebarCollapsed && <IconButton size="sm" className="hidden group-hover:inline-flex" onClick={() => selectVoiceChat(item)} aria-label={`Abrir chat da sala ${item.name}`} title="Abrir chat da sala"><RiChat3Fill className="h-3.5 w-3.5" /></IconButton>}
-                    {!sidebarCollapsed && <IconButton size="sm" className="hidden group-hover:inline-flex" onClick={() => void copyInviteLink(item.id)} aria-label={`Copiar convite da sala de voz ${item.name}`} title="Convidar para esta sala de voz"><RiUserAddFill className="h-3.5 w-3.5" /></IconButton>}
-                    {!sidebarCollapsed && (canManageServer || item.createdBy === user.id) && <button className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-full text-stone-400 hover:bg-red-100 hover:text-red-600 group-hover:inline-flex dark:hover:bg-red-950/40" onClick={() => requestChannelDeletion(item)} aria-label={`Remover sala de voz ${item.name}`} data-tooltip="Remover sala"><RiDeleteBinFill className="h-3.5 w-3.5" /></button>}
-                  </div>
-                  {!sidebarCollapsed && <div className="ml-5 grid gap-0.5 py-0.5">{voiceMembers
+        {channelDrawerOpen && <button type="button" className="fixed inset-0 z-30 bg-stone-950/40 md:hidden" aria-label="Fechar painel lateral" onClick={() => { setChannelDrawerOpen(false); setMembersOpen(false); }} />}
+        <div className={`channel-list fixed inset-y-0 left-0 z-40 flex max-w-[calc(100vw-3rem)] shadow-2xl transition-transform md:static md:max-w-none md:translate-x-0 md:shadow-none ${channelDrawerOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"}`} id="channel-list-drawer">
+          <ServerRail items={serverInboxItems} activeServerId={workspaceMode === "servers" ? serverId : ""} homeActive={workspaceMode === "friends"} homeBadge={social.incoming.length + (privateCall?.status === "ringing" && privateCall.calleeId === user.id ? 1 : 0)} onHome={openFriendsHome} onSelect={selectServer} onCreate={() => { setServerMenuOpen(false); setDialog("server"); }} bottomInset={sidebarCollapsed && wideLayout ? 0 : userDockInset} footer={<>
+            {sidebarCollapsed && <span className="hidden flex-col items-center gap-1.5 md:flex" aria-label="Controles de voz">
+              <IconButton active={micControlMuted} disabled={outputControlMuted} aria-pressed={micControlMuted} aria-label={micControlMuted ? "Ativar microfone" : "Mutar microfone"} title={micControlMuted ? "Ativar microfone" : "Mutar microfone"} onClick={toggleMicrophoneControl}>{micControlMuted ? <RiMicOffFill className="h-4 w-4" /> : <RiMicFill className="h-4 w-4" />}</IconButton>
+              <IconButton active={outputControlMuted} aria-pressed={outputControlMuted} aria-label={outputControlMuted ? "Ativar som" : "Mutar som"} title={outputControlMuted ? "Ativar som" : "Mutar som"} onClick={toggleOutputControl}>{outputControlMuted ? <RiVolumeMuteFill className="h-4 w-4" /> : <RiHeadphoneFill className="h-4 w-4" />}</IconButton>
+              {activeVoiceChannelId && <IconButton className="text-red-600 hover:bg-red-100 dark:hover:bg-red-950/40" aria-label={activeVoicePrivate ? "Encerrar ligação privada" : "Desconectar da sala de voz"} title={activeVoicePrivate ? "Encerrar ligação" : "Desconectar"} onClick={() => void (activeVoicePrivate ? endPrivateCall() : leaveVoice())}><RiPhoneFill className="h-4 w-4 rotate-[135deg]" /></IconButton>}
+              <IconButton aria-label="Configurações de voz" title="Configurações de voz" onClick={() => void openSettings()}><RiSettings3Fill className="h-4 w-4" /></IconButton>
+            </span>}
+            <IconButton className="notification-bell relative" active={notificationsOpen} onClick={() => { setServerMenuOpen(false); setNotificationsOpen((current) => !current); }} aria-expanded={notificationsOpen} aria-label={notificationCount ? `${notificationCount} notificações` : "Nenhuma notificação"} title="Notificações"><RiNotificationFill className="h-4 w-4" />{notificationCount > 0 && <span className="absolute -right-0.5 -top-0.5"><Badge tone="danger">{notificationCount > 99 ? "99+" : notificationCount}</Badge></span>}</IconButton>
+            <IconButton onClick={toggleTheme} aria-label={isDark ? "Usar tema claro" : "Usar tema escuro"} title={isDark ? "Tema claro" : "Tema escuro"}>{isDark ? <RiSunFill className="h-4 w-4" /> : <RiMoonFill className="h-4 w-4" />}</IconButton>
+          </>} />
+          <nav className={`relative flex min-w-0 flex-col bg-stone-100 dark:bg-stone-900 ${sidebarCollapsed ? "md:hidden" : ""}`} style={{ width: channelListWidth, paddingBottom: userDockInset }} aria-label="Canais">
+            {/* 49px (48 + borda), padding 8: o gatilho ocupa os 32 internos e o nome cai a 16 da borda, alinhado aos ícones dos canais */}
+            <header className={`relative shrink-0 border-b border-stone-200 font-medium dark:border-stone-950/60 ${workspaceMode === "servers" && server?.bannerUrl ? "" : "h-[49px] p-2"}`}>
+              {workspaceMode === "servers" && server ? <button type="button" className={`server-menu-trigger flex w-full gap-2 bg-cover bg-center text-left transition-colors ${server.bannerUrl ? "h-20 items-end px-4 pb-2.5 text-white" : "h-8 items-center rounded-lg px-2 text-stone-900 hover:bg-stone-200/70 dark:text-stone-50 dark:hover:bg-white/5"}`} style={{ backgroundImage: server.bannerUrl ? `linear-gradient(180deg,rgba(24,25,22,.15),rgba(24,25,22,.8)),url(${profileMediaUrl(server.bannerUrl)})` : undefined }} aria-expanded={serverMenuOpen} aria-controls="server-menu-panel" aria-haspopup="menu" onClick={() => { setNotificationsOpen(false); setServerMenuOpen((current) => !current); }}><span className="min-w-0 flex-1"><b className="block truncate text-base font-semibold leading-5">{server.name}</b>{server.bannerUrl && server.description && <small className={`block truncate text-[11px] font-normal ${server.bannerUrl ? "text-white/80" : "text-stone-500 dark:text-stone-400"}`}>{server.description}</small>}</span>{serverMenuOpen ? <RiCloseFill className="h-5 w-5 shrink-0" /> : <RiArrowDownSLine className="h-5 w-5 shrink-0" />}</button> : <div className="flex h-8 items-center px-2"><b className="truncate text-base font-semibold leading-5">{workspaceMode === "friends" ? "Conversas" : "Nenhum servidor"}</b></div>}
+              {serverMenuOpen && server && workspaceMode === "servers" && <div className="server-menu-panel absolute inset-x-2 top-full z-[600] mt-1.5 grid gap-0.5 rounded-xl border border-stone-200 bg-white p-1.5 shadow-2xl dark:border-stone-700 dark:bg-stone-900" id="server-menu-panel" role="menu" aria-label={`Ações de ${server.name}`}>
+                <button type="button" role="menuitem" className={SERVER_MENU_ITEM} onClick={() => { setServerMenuOpen(false); void copyInviteLink(); }}><RiUserAddFill className="h-4 w-4 shrink-0" /><span className="flex-1">Convidar pessoas</span></button>
+                {server.ownerId === user.id && <button type="button" role="menuitem" className={SERVER_MENU_ITEM} onClick={() => { setServerMenuOpen(false); openServerSettings(); }}><RiSettings3Fill className="h-4 w-4 shrink-0" /><span className="flex-1">Configurações do servidor</span></button>}
+                <button type="button" role="menuitem" className={SERVER_MENU_ITEM} onClick={() => { setServerMenuOpen(false); setDialog("text"); }}><RiHashtag className="h-4 w-4 shrink-0" /><span className="flex-1">Criar sala de texto</span></button>
+                <button type="button" role="menuitem" className={SERVER_MENU_ITEM} onClick={() => { setServerMenuOpen(false); setDialog("voice"); }}><RiVolumeUpFill className="h-4 w-4 shrink-0" /><span className="flex-1">Criar sala de voz</span></button>
+                {server.ownerId === user.id && <><span className="my-1 h-px bg-stone-200 dark:bg-stone-800" aria-hidden="true" /><button type="button" role="menuitem" className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-red-600 hover:bg-red-600 hover:text-white dark:text-red-400 dark:hover:bg-red-600 dark:hover:text-white" onClick={() => { setServerMenuOpen(false); setError(""); setDeleteTarget({ kind: "server", id: server.id, name: server.name }); }}><RiDeleteBinFill className="h-4 w-4 shrink-0" /><span className="flex-1">Remover servidor</span></button></>}
+              </div>}
+            </header>
+            <ul className="thin-scroll min-h-0 flex-1 overflow-y-auto pb-3" aria-label={workspaceMode === "friends" ? "Conversas" : server ? `Salas de ${server.name}` : "Salas"}>
+              {workspaceMode === "servers" ? <>{servers.length === 0 ? <li className="grid justify-items-center gap-2.5 p-6 text-center"><p className="text-xs text-stone-500 dark:text-stone-400">Você ainda não tem um servidor.</p><Button variant="primary" onClick={() => setDialog("server")}>Criar o primeiro</Button></li> : <>
+                <ChannelCategory label="Salas de texto" collapsed={collapsedCategories.includes("text")} onToggle={() => toggleCategory("text")} createLabel="Criar sala de texto" onCreate={() => setDialog("text")}>
+                  {grouped.text.filter((item) => !collapsedCategories.includes("text") || item.id === channel?.id).map((item) => <li className="py-px" key={item.id}><div className={channelRowClass(item.id === channel?.id)}><button type="button" className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1.5 text-left text-sm font-medium" aria-current={item.id === channel?.id ? "page" : undefined} onClick={() => selectText(item)}><RiHashtag className="h-4 w-4 shrink-0 opacity-70" /><span className="truncate">{item.name}</span></button>{(canManageServer || item.createdBy === user.id) && <button className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-md text-stone-400 hover:bg-red-100 hover:text-red-600 group-hover:inline-flex group-focus-within:inline-flex dark:hover:bg-red-950/40" onClick={() => requestChannelDeletion(item)} aria-label={`Remover sala de texto ${item.name}`} data-tooltip="Remover sala"><RiDeleteBinFill className="h-3.5 w-3.5" /></button>}</div></li>)}
+                </ChannelCategory>
+                <ChannelCategory label="Salas de voz" collapsed={collapsedCategories.includes("voice")} onToggle={() => toggleCategory("voice")} createLabel="Criar sala de voz" onCreate={() => setDialog("voice")}>
+                  {grouped.voice.filter((item) => !collapsedCategories.includes("voice") || item.id === channel?.id || item.id === activeVoiceChannelId).map((item) => <li className="py-px" key={item.id}>
+                    <div className={channelRowClass(item.id === channel?.id)}>
+                      <button type="button" className={`flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1.5 text-left text-sm font-medium ${item.id === activeVoiceChannelId ? "text-brand-700 dark:text-brand-300" : ""}`} aria-current={item.id === channel?.id ? "page" : undefined} onClick={() => void enterVoice(item)}><RiVolumeUpFill className={`h-4 w-4 shrink-0 ${item.id === activeVoiceChannelId ? "" : "opacity-70"}`} /><span className="truncate">{item.name}</span></button>
+                      <IconButton size="sm" className="hidden group-hover:inline-flex" onClick={() => selectVoiceChat(item)} aria-label={`Abrir chat da sala ${item.name}`} title="Abrir chat da sala"><RiChat3Fill className="h-3.5 w-3.5" /></IconButton>
+                      <IconButton size="sm" className="hidden group-hover:inline-flex" onClick={() => void copyInviteLink(item.id)} aria-label={`Copiar convite da sala de voz ${item.name}`} title="Convidar para esta sala de voz"><RiUserAddFill className="h-3.5 w-3.5" /></IconButton>
+                      {(canManageServer || item.createdBy === user.id) && <button className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-md text-stone-400 hover:bg-red-100 hover:text-red-600 group-hover:inline-flex group-focus-within:inline-flex dark:hover:bg-red-950/40" onClick={() => requestChannelDeletion(item)} aria-label={`Remover sala de voz ${item.name}`} data-tooltip="Remover sala"><RiDeleteBinFill className="h-3.5 w-3.5" /></button>}
+                    </div>
+                  <div className="ml-5 grid gap-0.5 py-0.5">{voiceMembers
                     .filter((member) => member.channelId === item.id && (member.userId !== user.id || item.id === activeVoiceChannelId))
                     .map((member) => {
                       const isLocal = member.userId === user.id;
@@ -1736,18 +1816,23 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                         {memberOutputMuted && <span className="text-red-500" data-tooltip="Áudio totalmente mutado" aria-label="Áudio totalmente mutado"><RiHeadphoneFill className="h-3 w-3" /></span>}
                         {memberMuted && <RiMicOffFill className="h-3 w-3 text-stone-400" />}
                       </div>;
-                    })}</div>}
-                </div>)}
-              </section>
-            </>}</> : <section className="p-2.5">
-              {!sidebarCollapsed && <h2 className="mb-1.5 px-1.5 text-[11px] font-semibold uppercase tracking-wide text-stone-400">Chats privados</h2>}
-              {!sidebarCollapsed && social.incoming.length > 0 && <button className="mb-1.5 flex w-full items-center gap-2 rounded-lg bg-brand-50 px-2.5 py-2 text-xs font-medium text-brand-700 dark:bg-brand-900/30 dark:text-brand-200" onClick={() => setNotificationsOpen(true)}><RiNotificationFill className="h-3.5 w-3.5" /> {social.incoming.length} solicitação(ões) pendente(s)</button>}
-              {!sidebarCollapsed && directConversations.length === 0 && <small className="block px-1.5 text-xs italic text-stone-400">Abra uma conversa pela tela Amigos para ela aparecer aqui.</small>}
-              {directConversations.map((item) => { const isCurrentCall = privateCall?.conversationId === item.id; return <button key={item.id} className={`flex w-full items-center gap-2.5 rounded-lg text-left text-sm ${sidebarCollapsed ? "justify-center px-0 py-1.5" : "px-2 py-2"} ${item.id === directId ? "bg-brand-100 dark:bg-brand-800/40" : "hover:bg-stone-100 dark:hover:bg-white/5"}`} onClick={() => { setDirectId(item.id); setChannelId(""); setChannelDrawerOpen(false); }} data-tooltip={sidebarCollapsed ? item.otherDisplayName : undefined}><ProfileAvatar className="h-8 w-8" name={item.otherDisplayName} url={item.otherAvatarUrl} accent={item.accentColor} />{!sidebarCollapsed && <><span className="min-w-0 flex-1 truncate">{item.otherDisplayName}</span><small className={isCurrentCall ? "text-brand-600" : "text-stone-400"}>{isCurrentCall ? (privateCall?.status === "ringing" ? "chamando" : "em ligação") : "chat"}</small></>}</button>; })}
-            </section>}
-          </div>
-          <footer className={`relative shrink-0 border-t border-stone-200 dark:border-stone-800 ${activeVoiceChannelId ? "bg-brand-50/60 dark:bg-brand-950/20" : ""}`}>
-            {ownProfileOpen && <aside className="own-profile-popover absolute bottom-full left-2 z-[600] mb-2 w-72 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900">
+                    })}</div>
+                  </li>)}
+                </ChannelCategory>
+              </>}</> : <>
+                <li className="grid gap-0.5 px-2 pt-3"><div className={channelRowClass(!directId)}><button type="button" className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-sm font-medium" aria-current={!directId ? "page" : undefined} onClick={() => { if (directId && directId !== activeVoiceChannelId) setDirectId(""); setChannelDrawerOpen(false); }}><RiGroupFill className="h-4 w-4 shrink-0 opacity-70" /> Amigos{social.incoming.length > 0 && <Badge tone="danger" className="ml-auto">{social.incoming.length}</Badge>}</button></div></li>
+                <ChannelCategory label="Chats privados" collapsed={collapsedCategories.includes("direct")} onToggle={() => toggleCategory("direct")} createLabel="Adicionar amigo" onCreate={() => setPeopleOpen(true)}>
+                  {social.incoming.length > 0 && <li><button type="button" className="mb-1 flex w-full items-center gap-2 rounded-md bg-brand-50 px-2.5 py-2 text-xs font-medium text-brand-700 dark:bg-brand-900/30 dark:text-brand-200" onClick={() => setNotificationsOpen(true)}><RiNotificationFill className="h-3.5 w-3.5" /> {social.incoming.length} solicitação(ões) pendente(s)</button></li>}
+                  {directConversations.length === 0 && <li><small className="block px-2 text-xs italic text-stone-400">Abra uma conversa pela tela Amigos para ela aparecer aqui.</small></li>}
+                  {directConversations.filter((item) => !collapsedCategories.includes("direct") || item.id === directId).map((item) => { const isCurrentCall = privateCall?.conversationId === item.id; return <li className="py-px" key={item.id}><div className={channelRowClass(item.id === directId)}><button type="button" className="flex min-w-0 flex-1 items-center gap-2.5 px-2 py-1.5 text-left text-sm font-medium" aria-current={item.id === directId ? "page" : undefined} onClick={() => { setDirectId(item.id); setChannelId(""); setChannelDrawerOpen(false); }}><ProfileAvatar className="h-8 w-8" name={item.otherDisplayName} url={item.otherAvatarUrl} accent={item.accentColor} /><span className="min-w-0 flex-1 truncate">{item.otherDisplayName}</span><small className={`text-[11px] font-normal ${isCurrentCall ? "text-brand-600 dark:text-brand-300" : "text-stone-400"}`}>{isCurrentCall ? (privateCall?.status === "ringing" ? "chamando" : "em ligação") : "chat"}</small></button></div></li>; })}
+                </ChannelCategory>
+              </>}
+            </ul>
+          {!sidebarCollapsed && <div className="absolute inset-y-0 right-0 hidden w-1.5 cursor-col-resize hover:bg-brand-200 md:block dark:hover:bg-brand-800" role="slider" aria-orientation="vertical" aria-label="Redimensionar lista de canais" aria-valuenow={channelListWidth} aria-valuemin={CHANNEL_LIST_MIN_WIDTH} aria-valuemax={CHANNEL_LIST_MAX_WIDTH} tabIndex={0} onPointerDown={startChannelListResize} onKeyDown={(event) => { if (event.key === "ArrowLeft") { const next = Math.max(CHANNEL_LIST_MIN_WIDTH, channelListWidthRef.current - 16); channelListWidthRef.current = next; setChannelListWidth(next); localStorage.setItem(CHANNEL_LIST_WIDTH_KEY, String(next)); } else if (event.key === "ArrowRight") { const next = Math.min(CHANNEL_LIST_MAX_WIDTH, channelListWidthRef.current + 16); channelListWidthRef.current = next; setChannelListWidth(next); localStorage.setItem(CHANNEL_LIST_WIDTH_KEY, String(next)); } }} />}
+          </nav>
+          {/* painel do usuário: camada flutuante sobre barra + coluna (largura 72 + canais - 16, a 8/8 do canto), não rodapé da coluna */}
+          <section ref={userDockRef} className={`user-dock absolute bottom-2 left-2 z-20 max-w-[calc(100%-16px)] rounded-lg shadow-lg ring-1 ring-stone-300/70 dark:shadow-black/40 dark:ring-stone-800 ${sidebarCollapsed ? "md:hidden" : ""} ${activeVoiceChannelId ? "bg-brand-50 dark:bg-stone-950" : "bg-white dark:bg-stone-950"}`} style={{ width: RAIL_WIDTH + channelListWidth - 16 }} aria-label="Painel do usuário">
+            {ownProfileOpen && <aside className="own-profile-popover absolute bottom-full left-2 z-[600] mb-2 w-72 overflow-hidden rounded-xl max-w-[calc(100vw-5.5rem)] border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900">
               <div className="h-14 bg-cover bg-center" style={{ backgroundColor: profileUser.accentColor ?? "#68806e", backgroundImage: profileUser.bannerUrl ? `linear-gradient(90deg,rgba(22,23,20,.18),rgba(22,23,20,.05)),url(${profileMediaUrl(profileUser.bannerUrl)})` : undefined }} />
               <div className="-mt-6 grid gap-2.5 p-3.5">
                 <div className="flex items-center gap-2.5"><PresenceRing status={profileUser.presenceStatus}><ProfileAvatar name={profileUser.displayName} url={profileUser.avatarUrl} accent={profileUser.accentColor} className="h-12 w-12 text-sm ring-4 ring-white dark:ring-stone-900" /></PresenceRing><span className="min-w-0"><b className="block truncate text-sm">{profileUser.displayName}</b><small className="block text-xs text-stone-500 dark:text-stone-400">@{profileUser.username}</small></span></div>
@@ -1757,7 +1842,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                   <button type="button" className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-xs font-medium text-stone-600 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-white/5" onClick={() => { setOwnProfileOpen(false); setPresenceMenuOpen(false); void openSettings(); }}><RiPencilFill className="h-3.5 w-3.5" /><span>Editar perfil</span></button>
                   <button type="button" className="presence-menu-trigger flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-xs font-medium text-stone-600 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-white/5" aria-expanded={presenceMenuOpen} onClick={() => setPresenceMenuOpen((current) => !current)}><i className={`h-2.5 w-2.5 rounded-full ${PRESENCE_DOT_CLASS[profileUser.presenceStatus]}`} /><span className="flex-1">{PRESENCE_LABELS[profileUser.presenceStatus]}</span><RiArrowRightSFill className="h-3.5 w-3.5" /></button>
                 </section>
-                <section className="border-t border-stone-200 pt-2 dark:border-stone-800"><button type="button" className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-xs font-medium text-stone-500 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-white/5" onClick={() => void copyOwnUserId()}><RiFileCopyFill className="h-3.5 w-3.5" /><span>{profileIdCopied ? "ID copiado" : "Copiar ID do usuário"}</span></button></section>
+                <section className="grid gap-0.5 border-t border-stone-200 pt-2 dark:border-stone-800"><button type="button" className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-xs font-medium text-stone-500 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-white/5" onClick={() => void copyOwnUserId()}><RiFileCopyFill className="h-3.5 w-3.5" /><span>{profileIdCopied ? "ID copiado" : "Copiar ID do usuário"}</span></button><button type="button" className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-xs font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30" onClick={onLogout}><RiLogoutBoxRFill className="h-3.5 w-3.5" /><span>Sair</span></button></section>
               </div>
               {presenceMenuOpen && <aside className="absolute bottom-2 left-full ml-2 grid w-60 gap-0.5 overflow-hidden rounded-xl border border-stone-200 bg-white p-1.5 shadow-2xl dark:border-stone-700 dark:bg-stone-900" aria-label="Escolher status">{([
                 ["online", "Disponível", "Você aparece disponível"],
@@ -1767,30 +1852,29 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                 ["invisible", "Invisível", "Você aparece offline"],
               ] as [PresenceStatus, string, string][]).map(([status, label, description]) => <button type="button" className={`flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-xs ${profileUser.presenceStatus === status ? "bg-brand-50 dark:bg-brand-900/30" : "hover:bg-stone-100 dark:hover:bg-white/5"}`} key={status} onClick={() => void updatePresenceStatus(status)}><i className={`h-2.5 w-2.5 rounded-full ${PRESENCE_DOT_CLASS[status]}`} /><span className="flex-1"><b className="block text-stone-800 dark:text-stone-100">{label}</b><small className="text-stone-500 dark:text-stone-400">{description}</small></span>{profileUser.presenceStatus === status && <RiCheckboxCircleFill className="h-3.5 w-3.5 text-brand-600" />}</button>)}</aside>}
             </aside>}
-            {activeVoiceChannelId && !sidebarCollapsed && <><div className="flex items-center gap-2 px-3 py-2">
+            {activeVoiceChannelId && <><div className="flex items-center gap-1 px-2 py-2">
               <IconButton size="sm" aria-expanded={connectionStatsOpen} aria-label="Ver estatísticas da conexão" title="Estatísticas da conexão" onClick={() => { setQuickAudioMenu(""); setConnectionStatsOpen((current) => { const next = !current; if (next) { setConnectionStats(null); setConnectionStatsLoading(true); } return next; }); }}><RiSignalTowerFill className="h-4 w-4" /></IconButton>
               <span className="min-w-0 flex-1 text-xs"><b className="block text-brand-700 dark:text-brand-300">Voz conectada</b><small className="block truncate text-stone-500 dark:text-stone-400">{activeVoicePrivate ? activeVoiceLabel : `${activeVoiceServerName} / ${activeVoiceLabel}`}</small></span>
+              <IconButton size="sm" className="soundboard-trigger" active={soundboardOpen} aria-expanded={soundboardOpen} aria-label="Sons do soundboard" title="Sons do soundboard" onClick={() => { setQuickAudioMenu(""); setConnectionStatsOpen(false); setSoundboardOpen((current) => !current); }}><RiSoundModuleFill className="h-4 w-4" /></IconButton>
               <IconButton size="sm" className="text-red-600 hover:bg-red-100 dark:hover:bg-red-950/40" aria-label={activeVoicePrivate ? "Encerrar ligação privada" : "Desconectar da sala de voz"} title={activeVoicePrivate ? "Encerrar ligação" : "Desconectar"} onClick={() => void (activeVoicePrivate ? endPrivateCall() : leaveVoice())}><RiPhoneFill className="h-4 w-4 rotate-[135deg]" /></IconButton>
             </div>
-            <div className="grid grid-cols-4 gap-2 px-3 pb-2" aria-label="Ações da chamada">
+            <div className="grid grid-cols-4 gap-1.5 px-2 pb-2" aria-label="Ações da chamada">
               <IconButton className={mediaDockActionClass(mediaState.camera)} disabled={!mediaControlsAvailable} aria-pressed={mediaState.camera} aria-label={mediaState.camera ? "Desligar webcam" : "Ligar webcam"} title={mediaControlsAvailable ? (mediaState.camera ? "Desligar webcam" : "Ligar webcam") : "Entre em uma sala de voz para usar a webcam"} onClick={() => activeRoomRef.current?.toggleCamera()}>{mediaState.camera ? <RiVideoOnFill className="h-5 w-5" /> : <RiVideoOffFill className="h-5 w-5" />}</IconButton>
               <IconButton className={mediaDockActionClass(mediaState.screen)} disabled={!mediaControlsAvailable} aria-pressed={mediaState.screen} aria-label={mediaState.screen ? "Parar transmissão de tela" : "Transmitir tela"} title={mediaControlsAvailable ? (mediaState.screen ? "Parar transmissão de tela" : "Transmitir tela") : "Entre em uma sala de voz para transmitir"} onClick={() => activeRoomRef.current?.toggleScreenShare()}><RiCastFill className="h-5 w-5" /></IconButton>
               <IconButton className={mediaDockActionClass(mediaState.movie)} disabled={!syncControlsAvailable} aria-pressed={mediaState.movie} aria-label={mediaState.movie ? "Encerrar sessão de filme" : "Abrir sessão de filme"} title={syncControlsAvailable ? (mediaState.movie ? "Encerrar sessão sincronizada" : "Sessão sincronizada") : "Entre na sala exibida para abrir um filme"} onClick={() => activeRoomRef.current?.toggleSyncSession()}><RiMovieFill className="h-5 w-5" /></IconButton>
               <IconButton className={mediaDockActionClass(voiceSettings.noiseSuppression !== "light")} aria-pressed={voiceSettings.noiseSuppression !== "light"} aria-label={voiceSettings.noiseSuppression !== "light" ? "Desligar supressão de ruído" : "Ligar supressão de ruído"} title={voiceSettings.noiseSuppression !== "light" ? "Desligar supressão de ruído" : "Ligar supressão de ruído"} onClick={() => void toggleQuickNoiseSuppression()}><RiVoiceprintFill className="h-5 w-5" /></IconButton>
             </div></>}
-            <div className={`flex items-center gap-1 border-t border-stone-200 p-2 dark:border-stone-800 ${sidebarCollapsed ? "flex-col" : ""}`}>
-              <button type="button" className={`own-profile-trigger flex min-w-0 items-center gap-2 rounded-lg p-1 text-left hover:bg-stone-100 dark:hover:bg-white/5 ${sidebarCollapsed ? "" : "flex-1"}`} onClick={() => { if (ownProfileOpen) setPresenceMenuOpen(false); setOwnProfileOpen(!ownProfileOpen); }} aria-expanded={ownProfileOpen} data-tooltip={sidebarCollapsed ? profileUser.displayName : undefined}><PresenceRing status={profileUser.presenceStatus}><ProfileAvatar name={profileUser.displayName} url={profileUser.avatarUrl} accent={profileUser.accentColor} /></PresenceRing>{!sidebarCollapsed && <span className="min-w-0 flex-1"><b className="block truncate text-xs">{profileUser.displayName}</b><small className="block truncate text-[11px] text-stone-500 dark:text-stone-400">{activeVoiceChannelId ? `Em voz · ${Math.floor(voiceElapsedSeconds / 60)}:${String(voiceElapsedSeconds % 60).padStart(2, "0")}` : `@${profileUser.username}`}</small></span>}</button>
-              {!sidebarCollapsed && <div className="flex items-center gap-0.5">
-                <span className="relative flex items-center"><IconButton size="sm" active={micControlMuted} disabled={outputControlMuted} aria-pressed={micControlMuted} aria-label={micControlMuted ? "Ativar microfone" : "Mutar microfone"} title={outputControlMuted ? "Ative o áudio antes de ativar o microfone" : (activeVoiceChannelId ? (micControlMuted ? "Ativar microfone" : "Mutar microfone") : (micControlMuted ? "Entrar com microfone mudo" : "Entrar com microfone ligado"))} onClick={toggleMicrophoneControl}>{micControlMuted ? <RiMicOffFill className="h-4 w-4" /> : <RiMicFill className="h-4 w-4" />}</IconButton></span>
-                <IconButton size="sm" className="voice-dock-shortcut-caret" aria-expanded={quickAudioMenu === "mic"} aria-label="Mais opções de microfone" title="Mais opções de microfone" onClick={() => setQuickAudioMenu((current) => current === "mic" ? "" : "mic")}><RiArrowDownSFill className="h-3 w-3" /></IconButton>
-                <IconButton size="sm" active={outputControlMuted} aria-pressed={outputControlMuted} aria-label={outputControlMuted ? "Ativar som" : "Mutar som"} title={activeVoiceChannelId ? (outputControlMuted ? "Ativar som" : "Mutar som e microfone") : (outputControlMuted ? "Entrar com som mudo" : "Entrar com som e microfone mudos")} onClick={toggleOutputControl}>{outputControlMuted ? <RiVolumeMuteFill className="h-4 w-4" /> : <RiHeadphoneFill className="h-4 w-4" />}</IconButton>
-                <IconButton size="sm" className="voice-dock-shortcut-caret" aria-expanded={quickAudioMenu === "output"} aria-label="Mais opções de áudio" title="Mais opções de áudio" onClick={() => setQuickAudioMenu((current) => current === "output" ? "" : "output")}><RiArrowDownSFill className="h-3 w-3" /></IconButton>
-                {activeVoiceChannelId && <IconButton size="sm" className="soundboard-trigger" active={soundboardOpen} aria-expanded={soundboardOpen} aria-label="Sons do soundboard" title="Sons do soundboard" onClick={() => { setQuickAudioMenu(""); setConnectionStatsOpen(false); setSoundboardOpen((current) => !current); }}><RiSoundModuleFill className="h-4 w-4" /></IconButton>}
-                <IconButton size="sm" aria-label="Configurações de voz" title="Configurações de voz" onClick={() => void openSettings()}><RiSettings3Fill className="h-4 w-4" /></IconButton>
-              </div>}
-              {sidebarCollapsed && <IconButton size="sm" aria-label="Configurações de voz" title="Configurações de voz" onClick={() => void openSettings()}><RiSettings3Fill className="h-4 w-4" /></IconButton>}
-            </div>
-            {connectionStatsOpen && <div className="absolute bottom-full right-2 z-[600] mb-2 w-72 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Estatísticas da conexão">
+              <div className={`flex h-[58px] items-center gap-0.5 px-2 ${activeVoiceChannelId ? "border-t border-stone-200 dark:border-stone-800" : ""}`}>
+                <button type="button" className="own-profile-trigger flex min-w-0 flex-1 items-center gap-2 rounded-md p-1 text-left hover:bg-stone-300/50 dark:hover:bg-white/5" onClick={() => { if (ownProfileOpen) setPresenceMenuOpen(false); setOwnProfileOpen(!ownProfileOpen); }} aria-expanded={ownProfileOpen} aria-label={`Seu perfil: ${profileUser.displayName}, ${PRESENCE_LABELS[profileUser.presenceStatus]}`}><PresenceRing status={profileUser.presenceStatus}><ProfileAvatar name={profileUser.displayName} url={profileUser.avatarUrl} accent={profileUser.accentColor} className="h-8 w-8" /></PresenceRing><span className="min-w-0 flex-1"><b className="block truncate text-xs">{profileUser.displayName}</b><small className="block truncate text-[11px] text-stone-500 dark:text-stone-400">{activeVoiceChannelId ? `Em voz · ${Math.floor(voiceElapsedSeconds / 60)}:${String(voiceElapsedSeconds % 60).padStart(2, "0")}` : PRESENCE_LABELS[profileUser.presenceStatus]}</small></span></button>
+                <div className="flex shrink-0 items-center">
+                  <IconButton size="sm" className="!w-7" active={micControlMuted} disabled={outputControlMuted} aria-pressed={micControlMuted} aria-label={micControlMuted ? "Ativar microfone" : "Mutar microfone"} title={outputControlMuted ? "Ative o áudio antes de ativar o microfone" : (activeVoiceChannelId ? (micControlMuted ? "Ativar microfone" : "Mutar microfone") : (micControlMuted ? "Entrar com microfone mudo" : "Entrar com microfone ligado"))} onClick={toggleMicrophoneControl}>{micControlMuted ? <RiMicOffFill className="h-4 w-4" /> : <RiMicFill className="h-4 w-4" />}</IconButton>
+                  <IconButton size="sm" className="voice-dock-shortcut-caret !w-4" aria-expanded={quickAudioMenu === "mic"} aria-label="Mais opções de microfone" title="Mais opções de microfone" onClick={() => setQuickAudioMenu((current) => current === "mic" ? "" : "mic")}><RiArrowDownSFill className="h-3 w-3" /></IconButton>
+                  <IconButton size="sm" className="!w-7" active={outputControlMuted} aria-pressed={outputControlMuted} aria-label={outputControlMuted ? "Ativar som" : "Mutar som"} title={activeVoiceChannelId ? (outputControlMuted ? "Ativar som" : "Mutar som e microfone") : (outputControlMuted ? "Entrar com som mudo" : "Entrar com som e microfone mudos")} onClick={toggleOutputControl}>{outputControlMuted ? <RiVolumeMuteFill className="h-4 w-4" /> : <RiHeadphoneFill className="h-4 w-4" />}</IconButton>
+                  <IconButton size="sm" className="voice-dock-shortcut-caret !w-4" aria-expanded={quickAudioMenu === "output"} aria-label="Mais opções de áudio" title="Mais opções de áudio" onClick={() => setQuickAudioMenu((current) => current === "output" ? "" : "output")}><RiArrowDownSFill className="h-3 w-3" /></IconButton>
+                  <IconButton size="sm" className="!w-7" aria-label="Configurações de voz" title="Configurações de voz" onClick={() => void openSettings()}><RiSettings3Fill className="h-4 w-4" /></IconButton>
+                </div>
+              </div>
+            {connectionStatsOpen && <div className="connection-stats-popover absolute bottom-full left-2 z-[600] mb-2 w-72 max-w-[calc(100vw-5.5rem)] overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Estatísticas da conexão">
               <header className="flex items-center justify-between border-b border-stone-200 px-3.5 py-2.5 text-sm font-semibold dark:border-stone-800"><span className="flex items-center gap-2"><RiSignalTowerFill className="h-4 w-4" /><b>Conexão de voz</b></span><button type="button" onClick={() => setConnectionStatsOpen(false)} aria-label="Fechar estatísticas" className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"><RiCloseFill className="h-4 w-4" /></button></header>
               {connectionStatsLoading && !connectionStats ? <p className="p-3.5 text-xs text-stone-500">Medindo conexão…</p> : <div className="grid grid-cols-2 gap-2.5 p-3.5 text-xs">
                 <span><small className="block text-stone-400">Estado</small><b className={connectionStats?.status === "connected" ? "text-brand-600" : connectionStats?.status === "failed" ? "text-red-600" : "text-amber-600"}>{connectionStats?.status === "connected" ? "Conectada" : connectionStats?.status === "degraded" ? "Instável" : connectionStats?.status === "recovering" ? "Reconectando" : connectionStats?.status === "failed" ? "Falhou" : connectionStats?.status === "connecting" ? "Conectando" : connectionStats?.status === "offline" ? "Offline" : "Aguardando"}</b></span>
@@ -1811,7 +1895,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               </div>}
               <p className="border-t border-stone-200 px-3.5 py-2 text-[10px] text-stone-400 dark:border-stone-800">Atualiza automaticamente a cada 2 segundos.</p>
             </div>}
-            {quickAudioMenu === "mic" && <div className="voice-quick-menu absolute bottom-full left-2 z-[600] mb-2 w-72 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Opções de microfone">
+            {quickAudioMenu === "mic" && <div className="voice-quick-menu absolute bottom-full left-2 z-[600] mb-2 w-72 max-w-[calc(100vw-5.5rem)] overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Opções de microfone">
               <header className="flex items-center justify-between border-b border-stone-200 px-3.5 py-2.5 text-sm font-semibold dark:border-stone-800"><span className="flex items-center gap-2"><RiMicFill className="h-4 w-4" /><b>Microfone</b></span><button type="button" onClick={() => setQuickAudioMenu("")} aria-label="Fechar opções de microfone" className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"><RiCloseFill className="h-4 w-4" /></button></header>
               <div className="grid gap-2.5 p-3.5">
                 <label className="grid gap-1 text-xs"><span className="flex items-center justify-between text-stone-500"><small>Dispositivo de entrada</small></span><Select value={selectedMicrophone} onChange={(event) => { if (activeVoiceChannelId) void changeMicrophone(event.target.value); else setSelectedMicrophone(event.target.value); }} aria-label="Dispositivo de entrada">{microphones.length ? microphones.map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>) : <option value="">Padrão do sistema</option>}</Select></label>
@@ -1835,14 +1919,14 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                 <button type="button" className="flex items-center gap-2 border-t border-stone-200 pt-2.5 text-left text-xs font-medium text-stone-600 dark:border-stone-800 dark:text-stone-300" onClick={() => { setQuickAudioMenu(""); void openSettings(); }}><RiSettings3Fill className="h-3.5 w-3.5" /><span>Configurações de voz</span></button>
               </div>
             </div>}
-            {quickAudioMenu === "output" && <div className="voice-quick-menu absolute bottom-full left-2 z-[600] mb-2 w-72 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Opções de áudio">
+            {quickAudioMenu === "output" && <div className="voice-quick-menu absolute bottom-full left-2 z-[600] mb-2 w-72 max-w-[calc(100vw-5.5rem)] overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Opções de áudio">
               <header className="flex items-center justify-between border-b border-stone-200 px-3.5 py-2.5 text-sm font-semibold dark:border-stone-800"><span className="flex items-center gap-2"><RiHeadphoneFill className="h-4 w-4" /><b>Áudio da chamada</b></span><button type="button" onClick={() => setQuickAudioMenu("")} aria-label="Fechar opções de áudio" className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"><RiCloseFill className="h-4 w-4" /></button></header>
               <div className="grid gap-3 p-3.5">
                 <div className="grid gap-1"><span className="flex items-center justify-between text-xs text-stone-500"><small>Volume das vozes</small><b>{Math.round(masterVolume * 100)}%</b></span><input className="range-slider w-full text-brand-500" type="range" min={0} max={100} value={Math.round(masterVolume * 100)} onChange={(event) => changeMasterVolume(Number(event.target.value) / 100)} aria-label="Volume geral da chamada" /><p className="text-[10px] text-stone-400">Não altera filmes nem transmissões.</p></div>
                 <button type="button" className="flex items-center gap-2 border-t border-stone-200 pt-2.5 text-left text-xs font-medium text-stone-600 dark:border-stone-800 dark:text-stone-300" onClick={() => { setQuickAudioMenu(""); void openSettings(); }}><RiSettings3Fill className="h-3.5 w-3.5" /><span>Configurações de voz</span></button>
               </div>
             </div>}
-            {soundboardOpen && <div className="soundboard-popover absolute bottom-full right-2 z-[600] mb-2 flex h-96 w-80 flex-col overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Sons do soundboard">
+            {soundboardOpen && <div className="soundboard-popover absolute bottom-full left-2 z-[600] mb-2 flex h-96 w-80 max-w-[calc(100vw-5.5rem)] flex-col overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Sons do soundboard">
               <header className="flex items-center justify-between border-b border-stone-200 px-3.5 py-2.5 text-sm font-semibold dark:border-stone-800"><span className="flex items-center gap-2"><RiSoundModuleFill className="h-4 w-4" /><b>Sons</b></span><button type="button" onClick={() => setSoundboardOpen(false)} aria-label="Fechar sons" className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"><RiCloseFill className="h-4 w-4" /></button></header>
               <label className="relative m-2.5 shrink-0 block"><RiSearchFill className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" /><span className="visually-hidden">Buscar som</span><TextInput className="pl-8" value={soundboardQuery} onChange={(event) => setSoundboardQuery(event.target.value)} placeholder="Buscar som…" /></label>
               {soundboardQuery.trim().length < 2 && <nav className="flex shrink-0 gap-1.5 px-2.5 pb-1.5" aria-label="Modo de exibição de sons">
@@ -1860,22 +1944,21 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               </div>
               <footer className="shrink-0 border-t border-stone-200 px-3.5 py-1.5 text-[10px] text-stone-400 dark:border-stone-800"><small>Sons via MyInstants (não oficial)</small></footer>
             </div>}
-          </footer>
-          {!sidebarCollapsed && <div className="absolute inset-y-0 right-0 hidden w-1.5 cursor-col-resize hover:bg-brand-200 md:block dark:hover:bg-brand-800" role="slider" aria-orientation="vertical" aria-label="Redimensionar lista de canais" aria-valuenow={channelListWidth} aria-valuemin={CHANNEL_LIST_MIN_WIDTH} aria-valuemax={CHANNEL_LIST_MAX_WIDTH} tabIndex={0} onPointerDown={startChannelListResize} onKeyDown={(event) => { if (event.key === "ArrowLeft") { const next = Math.max(CHANNEL_LIST_MIN_WIDTH, channelListWidthRef.current - 16); channelListWidthRef.current = next; setChannelListWidth(next); localStorage.setItem(CHANNEL_LIST_WIDTH_KEY, String(next)); } else if (event.key === "ArrowRight") { const next = Math.min(CHANNEL_LIST_MAX_WIDTH, channelListWidthRef.current + 16); channelListWidthRef.current = next; setChannelListWidth(next); localStorage.setItem(CHANNEL_LIST_WIDTH_KEY, String(next)); } }} />}
-        </aside>
+          </section>
+        </div>
         <button
           type="button"
           className="sidebar-edge-toggle absolute top-1/2 z-50 hidden h-11 w-6 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-stone-200 bg-stone-50 text-stone-500 shadow-sm transition-[left,background-color,color,box-shadow] hover:bg-white hover:text-brand-700 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 md:grid dark:border-stone-700 dark:bg-stone-900 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-brand-300"
-          style={{ left: sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : channelListWidth }}
+          style={{ left: RAIL_WIDTH + (sidebarCollapsed ? 0 : channelListWidth) }}
           onClick={toggleSidebarCollapsed}
           aria-controls="channel-list-drawer"
           aria-pressed={sidebarCollapsed}
-          aria-label={sidebarCollapsed ? "Expandir barra lateral" : "Recolher barra lateral"}
-          data-tooltip={sidebarCollapsed ? "Expandir barra lateral" : "Recolher barra lateral"}
+          aria-label={sidebarCollapsed ? "Mostrar lista de salas" : "Ocultar lista de salas"}
+          data-tooltip={sidebarCollapsed ? "Mostrar lista de salas" : "Ocultar lista de salas"}
         >
           {sidebarCollapsed ? <RiSidebarUnfoldFill className="h-3.5 w-3.5" /> : <RiSidebarFoldFill className="h-3.5 w-3.5" />}
         </button>
-        <section className="community-content relative flex min-w-0 flex-1 flex-col overflow-hidden">
+        <section className="community-content relative flex min-w-0 flex-1 flex-col overflow-hidden bg-white dark:bg-stone-800">
           {directChannel && <div style={{ display: workspaceMode === "friends" ? undefined : "none" }} className="flex h-full min-h-0 flex-col overflow-hidden">
             {privateCall?.conversationId === directChannel.id && <section className="grid shrink-0 gap-3 border-b border-stone-200 bg-stone-900 p-4 text-white dark:border-stone-800" aria-live="polite">
               <div className="flex items-center justify-between gap-3"><span className="grid gap-0.5"><small className="text-[10px] uppercase tracking-wide text-stone-300">Ligação privada</small><b className="text-sm">{privateCall.status === "ringing" ? (privateCall.callerId === user.id ? `Ligando para ${privateCallOtherName}…` : `${privateCallOtherName} está ligando…`) : `Em ligação com ${privateCallOtherName}`}</b></span><span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold tracking-wide ${privateCall.status === "ringing" ? "bg-amber-500/20 text-amber-300" : "bg-brand-500/20 text-brand-300"}`}>{privateCall.status === "ringing" ? "CHAMANDO" : "CONECTADA"}</span></div>
@@ -1885,9 +1968,11 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               </div>
               <Button variant="danger" className="mx-auto" onClick={() => void endPrivateCall()}><RiPhoneFill className="h-4 w-4 rotate-[135deg]" /> Encerrar</Button>
             </section>}
-            <div className="min-h-0 flex-1"><RoomClient ref={directRoomRef} user={profileUser} channel={directChannel} messageScope="direct" directPeerName={direct.otherDisplayName} directPeerId={direct.otherUserId} masterVolume={masterVolume} memberVolumes={memberVolumes} micGain={micGain} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onStartPrivateCall={privateCall ? undefined : () => void startPrivateCall(direct)} callRoomId={directChannel.id} activeVoiceChannelId={activeVoicePrivate ? activeVoiceChannelId : ""} voiceSettings={voiceSettings} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void endPrivateCall(); void load(); }} onLocalVoiceActivity={handleLocalVoiceActivity} mobileVoiceLabel={activeVoiceLabel} mobileVoiceHangupTitle="Encerrar ligação" onMobileVoiceHangup={() => void endPrivateCall()} onToggleMic={toggleVoiceMute} onToggleOutput={toggleOutputMute} /></div>
+            <div className="min-h-0 flex-1"><RoomClient ref={directRoomRef} user={profileUser} channel={directChannel} messageScope="direct" navigationSlot={navigationButton} authorDirectory={authorDirectory} directPeerName={direct.otherDisplayName} directPeerId={direct.otherUserId} masterVolume={masterVolume} memberVolumes={memberVolumes} micGain={micGain} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onStartPrivateCall={privateCall ? undefined : () => void startPrivateCall(direct)} callRoomId={directChannel.id} activeVoiceChannelId={activeVoicePrivate ? activeVoiceChannelId : ""} voiceSettings={voiceSettings} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void endPrivateCall(); void load(); }} onLocalVoiceActivity={handleLocalVoiceActivity} mobileVoiceLabel={activeVoiceLabel} mobileVoiceHangupTitle="Encerrar ligação" onMobileVoiceHangup={() => void endPrivateCall()} onToggleMic={toggleVoiceMute} onToggleOutput={toggleOutputMute} /></div>
           </div>}
-          {workspaceMode === "friends" && !directChannel && <div className="flex h-full min-h-0 gap-4 overflow-hidden p-4">
+          {workspaceMode === "friends" && !directChannel && <div className="flex h-full min-h-0 flex-col">
+            <header className="flex h-[49px] shrink-0 items-center gap-2 border-b border-stone-200 py-2 pl-4 pr-2 leading-5 shadow-sm dark:border-stone-900">{navigationButton}<RiGroupFill className="h-5 w-5 text-stone-400 dark:text-stone-500" /><h1 className="text-base font-semibold">Amigos</h1></header>
+            <div className="flex min-h-0 flex-1 gap-4 overflow-hidden p-4">
             <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
               <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Filtrar amigos">
                 <button type="button" role="tab" aria-selected={friendsTab === "online"} className={`rounded-full px-3 py-1.5 text-xs font-medium ${friendsTab === "online" ? "bg-brand-500 text-white" : "bg-stone-100 text-stone-600 hover:bg-stone-200 dark:bg-white/5 dark:text-stone-300"}`} onClick={() => setFriendsTab("online")}>Disponível</button>
@@ -1924,19 +2009,21 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               <h2 className="text-[11px] font-semibold uppercase tracking-wide text-stone-400">Ativo agora</h2>
               {activeFriends.length === 0 ? <p className="text-xs text-stone-500 dark:text-stone-400">Nenhum amigo em sala de voz ou ligação agora.</p> : <ul className="grid gap-2">{activeFriends.map(({ friend, detail }) => <li key={friend.id} className="flex items-center gap-2.5"><ProfileAvatar name={friend.displayName} url={friend.avatarUrl} accent={friend.accentColor} /><span className="min-w-0"><b className="block truncate text-xs">{friend.displayName}</b><small className="block truncate text-[11px] text-stone-500 dark:text-stone-400">{detail}</small></span></li>)}</ul>}
             </aside>
+            </div>
           </div>}
           <div style={{ display: workspaceMode === "servers" ? undefined : "none" }} className="h-full min-h-0 overflow-hidden">
-          {channel && server ? <RoomClient ref={roomRef} user={profileUser} channel={channel} callRoomId={channel.id} activeVoiceChannelId={activeVoicePrivate ? "" : activeVoiceChannelId} masterVolume={masterVolume} memberVolumes={memberVolumes} micGain={micGain} voiceSettings={voiceSettings} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onOpenMembers={() => void openMembers()} membersPanelOpen={membersOpen} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void leaveVoice(); void load(); }} onLocalVoiceActivity={handleLocalVoiceActivity} mobileVoiceLabel={`${activeVoiceServerName} / ${activeVoiceLabel}`} mobileVoiceHangupTitle="Desconectar" onMobileVoiceHangup={() => void leaveVoice()} onToggleMic={toggleVoiceMute} onToggleOutput={toggleOutputMute} /> : <div className="grid h-full place-content-center text-center"><h1 className="font-display text-xl text-stone-500 dark:text-stone-400">Crie ou entre em um servidor</h1><p className="mt-1 text-sm text-stone-400">Servidores são privados e aparecem somente para membros.</p></div>}
+          {channel && server ? <RoomClient ref={roomRef} user={profileUser} channel={channel} callRoomId={channel.id} navigationSlot={navigationButton} channelTopic={channelTopic} authorDirectory={authorDirectory} activeVoiceChannelId={activeVoicePrivate ? "" : activeVoiceChannelId} masterVolume={masterVolume} memberVolumes={memberVolumes} micGain={micGain} voiceSettings={voiceSettings} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onOpenMembers={() => void openMembers()} membersPanelOpen={membersOpen} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void leaveVoice(); void load(); }} onLocalVoiceActivity={handleLocalVoiceActivity} mobileVoiceLabel={`${activeVoiceServerName} / ${activeVoiceLabel}`} mobileVoiceHangupTitle="Desconectar" onMobileVoiceHangup={() => void leaveVoice()} onToggleMic={toggleVoiceMute} onToggleOutput={toggleOutputMute} /> : <div className="flex h-full min-h-0 flex-col"><header className="flex h-[49px] shrink-0 items-center gap-2 border-b border-stone-200 py-2 pl-4 pr-2 shadow-sm md:hidden dark:border-stone-900">{navigationButton}<b className="text-base font-semibold">Concord</b></header><div className="grid flex-1 place-content-center p-6 text-center"><h1 className="font-display text-xl text-stone-500 dark:text-stone-400">Crie ou entre em um servidor</h1><p className="mt-1 text-sm text-stone-400">Servidores são privados e aparecem somente para membros. Use o botão + na barra à esquerda ou abra um convite.</p></div></div>}
           </div>
         </section>
-        {membersOpen && workspaceMode === "servers" && <button type="button" className="fixed inset-0 z-40 bg-stone-950/30" aria-label="Fechar membros" onClick={closeMembersModal} />}
-        <aside className={`fixed inset-y-14 right-0 z-50 flex w-80 max-w-[85vw] flex-col border-l border-stone-200 bg-white shadow-2xl transition-transform dark:border-stone-800 dark:bg-stone-900 ${membersOpen && workspaceMode === "servers" ? "translate-x-0" : "translate-x-full"}`} id="server-members-panel" aria-label={server ? `Membros de ${server.name}` : "Membros do servidor"} aria-hidden={!(membersOpen && workspaceMode === "servers")}>
-          <header className="flex shrink-0 items-center justify-between border-b border-stone-200 px-4 py-3 dark:border-stone-800"><span className="flex items-center gap-2 text-sm font-semibold"><RiGroupFill className="h-4 w-4" /><span><b className="block">Membros</b><small className="block text-xs font-normal text-stone-400">{server?.name}</small></span></span><button type="button" onClick={closeMembersModal} aria-label="Fechar membros" data-tooltip="Fechar" className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"><RiCloseFill className="h-4 w-4" /></button></header>
-          <div className="thin-scroll min-h-0 flex-1 overflow-y-auto p-3">
-            {!membersLoading && social.friends.filter((friend) => !members.some((member) => member.id === friend.id)).length > 0 && <section className="mb-4"><h2 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-stone-400">Convidar amigos</h2>{social.friends.filter((friend) => !members.some((member) => member.id === friend.id)).map((friend) => <article key={friend.id} className="flex items-center gap-2.5 py-1.5"><button onClick={() => void openProfile(friend.id)} aria-label={`Ver perfil de ${friend.displayName}`}><ProfileAvatar name={friend.displayName} url={friend.avatarUrl} accent={friend.accentColor} /></button><span className="min-w-0 flex-1"><b className="block truncate text-sm">{friend.displayName}</b><small className="text-xs text-stone-500 dark:text-stone-400">@{friend.username}</small></span><IconButton size="sm" disabled={invitingFriendId === friend.id} onClick={() => void inviteFriendToServer(friend)} aria-label={`Convidar ${friend.displayName} para o servidor`} title={invitingFriendId === friend.id ? "Enviando…" : "Convidar"}><RiSendPlaneFill className="h-3.5 w-3.5" /></IconButton></article>)}</section>}
-            <section><h2 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-stone-400">{membersLoading ? "Carregando…" : `${members.length} membro${members.length === 1 ? "" : "s"}`}</h2>
-              {!membersLoading && members.map((member) => <article key={member.id} className="flex items-center gap-2.5 py-1.5"><button onClick={() => void openProfile(member.id)} aria-label={`Ver perfil de ${member.displayName}`}><ProfileAvatar name={member.displayName} url={member.avatarUrl} accent={member.accentColor} /></button><span className="min-w-0 flex-1"><b className="block truncate text-sm">{member.displayName}</b><small className="block truncate text-xs text-stone-500 dark:text-stone-400">@{member.username} · {PRESENCE_LABELS[member.presenceStatus]}</small></span>{member.isOwner && <span className="rounded-full bg-brand-100 px-2 py-0.5 text-[10px] font-semibold text-brand-700 dark:bg-brand-900/40 dark:text-brand-200">Dono</span>}</article>)}
-            </section>
+        {membersOpen && workspaceMode === "servers" && <button type="button" className="fixed inset-0 z-40 bg-stone-950/30 lg:hidden" aria-label="Fechar membros" onClick={closeMembersModal} />}
+        <aside className={`fixed inset-y-0 right-0 z-50 flex w-72 max-w-[85vw] flex-col border-l border-stone-200 bg-stone-100 shadow-2xl transition-transform lg:static lg:z-auto lg:w-60 lg:max-w-none lg:shadow-none dark:border-stone-950/60 dark:bg-stone-900 ${membersOpen && workspaceMode === "servers" ? "translate-x-0" : "translate-x-full lg:hidden"}`} id="server-members-panel" aria-label="Membros" aria-hidden={!(membersOpen && workspaceMode === "servers")}>
+          <header className="flex h-[49px] shrink-0 items-center justify-between gap-2 border-b border-stone-200 py-2 pl-4 pr-2 dark:border-stone-950/60"><span className="flex min-w-0 items-center gap-2 text-sm font-semibold"><RiGroupFill className="h-4 w-4 shrink-0 text-stone-400 dark:text-stone-500" /><span className="truncate">Membros</span>{members.length > 0 && <span className="font-normal text-stone-400">{members.length}</span>}</span><IconButton size="sm" className="lg:hidden" onClick={closeMembersModal} aria-label="Fechar membros" title="Fechar"><RiCloseFill className="h-4 w-4" /></IconButton></header>
+          <div className="thin-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+            {membersLoading || members.length === 0 ? <p className="px-2 pt-4 text-xs text-stone-400">Carregando…</p> : memberGroups.map((group) => <section className="pt-4" key={group.label}>
+              <h2 className="flex h-6 items-center px-2 text-[11px] font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">{group.label} — {group.members.length}</h2>
+              {group.members.map((member) => <button type="button" key={member.id} className={`my-px flex min-h-[42px] w-full items-center gap-2.5 rounded-lg px-2 text-left hover:bg-stone-200/70 dark:hover:bg-white/5 ${member.presenceStatus === "invisible" ? "opacity-50 hover:opacity-100" : ""}`} onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); void openProfile(member.id, { left: box.left - 340, right: box.left, top: box.top, bottom: box.bottom }); }} aria-label={`Ver perfil de ${member.displayName}`}><PresenceRing status={member.presenceStatus}><ProfileAvatar name={member.displayName} url={member.avatarUrl} accent={member.accentColor} className="h-8 w-8" /></PresenceRing><span className="min-w-0 flex-1"><b className="flex items-center gap-1 text-sm font-medium text-stone-700 dark:text-stone-200"><span className="truncate">{member.displayName}</span>{member.isOwner && <RiVipCrownFill className="h-3.5 w-3.5 shrink-0 text-brand-600 dark:text-brand-300" aria-hidden="true" />}</b><small className="block truncate text-xs text-stone-500 dark:text-stone-400">{voiceUserIds.has(member.id) ? "Em uma sala de voz" : PRESENCE_LABELS[member.presenceStatus]}</small></span>{voiceUserIds.has(member.id) && <RiVolumeUpFill className="h-3.5 w-3.5 shrink-0 text-brand-600 dark:text-brand-300" aria-hidden="true" />}</button>)}
+            </section>)}
+            <div className="pt-4">{!membersLoading && social.friends.filter((friend) => !members.some((member) => member.id === friend.id)).length > 0 && <section><h2 className="mb-1 px-2 text-[11px] font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">Convidar amigos</h2>{social.friends.filter((friend) => !members.some((member) => member.id === friend.id)).map((friend) => <article key={friend.id} className="flex items-center gap-2.5 px-2 py-1.5"><button onClick={() => void openProfile(friend.id)} aria-label={`Ver perfil de ${friend.displayName}`}><ProfileAvatar name={friend.displayName} url={friend.avatarUrl} accent={friend.accentColor} /></button><span className="min-w-0 flex-1"><b className="block truncate text-sm">{friend.displayName}</b><small className="text-xs text-stone-500 dark:text-stone-400">@{friend.username}</small></span><IconButton size="sm" disabled={invitingFriendId === friend.id} onClick={() => void inviteFriendToServer(friend)} aria-label={`Convidar ${friend.displayName} para o servidor`} title={invitingFriendId === friend.id ? "Enviando…" : "Convidar"}><RiSendPlaneFill className="h-3.5 w-3.5" /></IconButton></article>)}</section>}</div>
             <FormError>{error}</FormError>
           </div>
         </aside>
@@ -2116,6 +2203,6 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       </div>}
       <Toast>{notice}</Toast>
       <BugReportWidget />
-    </main>
+    </div>
   );
 }
