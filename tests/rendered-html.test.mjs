@@ -376,6 +376,28 @@ test("separa @nome imutável do nome de exibição e avisa novas solicitações"
   assert.match(workspace, /playUiSound\("message"\)/);
 });
 
+test("notificações e tema ficam na ponta direita de todo cabeçalho, não no rodapé da barra de servidores", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const types = await readFile(new URL("app/room-client/types.ts", root), "utf8");
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+
+  assert.match(types, /headerActions\?: ReactNode;/);
+  assert.match(workspace, /const headerActions = <span className="header-actions ml-auto[^"]*">\s*<IconButton className="notification-bell relative"[\s\S]*?aria-expanded=\{notificationsOpen\}[\s\S]*?title="Notificações"[\s\S]*?<IconButton onClick=\{toggleTheme\}/);
+  // canal e conversa privada (RoomClient) + Amigos + estado vazio sem servidor
+  assert.equal((workspace.match(/headerActions=\{headerActions\}/g) ?? []).length, 2);
+  assert.match(workspace, /<h1 className="text-base font-semibold">Amigos<\/h1>\{headerActions\}<\/header>/);
+  assert.match(workspace, /<b className="text-base font-semibold md:hidden">Concord<\/b>\{headerActions\}<\/header>/);
+  assert.equal((room.match(/\{headerActions\}/g) ?? []).length, 2);
+  // o rodapé da ServerRail só guarda os controles de voz da sidebar recolhida
+  const railFooter = workspace.match(/<ServerRail [\s\S]*?<\/>\} \/>/)?.[0] ?? "";
+  assert.ok(railFooter.includes("Controles de voz"));
+  assert.doesNotMatch(railFooter, /notification-bell|toggleTheme/);
+  // painel abre ancorado no canto superior direito, logo abaixo do cabeçalho de 49px
+  assert.match(workspace, /notification-panel fixed inset-x-2 top-\[57px\][^"]*max-h-\[70vh\][^"]*sm:left-auto sm:w-80/);
+  assert.doesNotMatch(workspace, /notification-panel fixed bottom-3/);
+  assert.match(workspace, /\.notification-panel, \.notification-bell/);
+});
+
 test("notifica menções válidas e oferece autocomplete por membros da conversa", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
@@ -973,7 +995,7 @@ test("mantém popups e modais acima do conteúdo sem cortar a sidebar", async ()
   assert.match(room, /mention-suggestions absolute inset-x-2\.5 bottom-full z-\[400\]/);
   assert.match(workspace, /server-inbox-panel absolute left-0 top-11 z-\[600\]/);
   assert.match(workspace, /own-profile-popover absolute bottom-full left-2 z-\[600\]/);
-  assert.match(workspace, /notification-panel absolute right-3 top-14 z-\[700\]/);
+  assert.match(workspace, /notification-panel fixed inset-x-2 top-\[57px\] z-\[700\]/);
   assert.match(dialog, /fixed inset-0 z-\[1000\] flex items-center justify-center/);
   assert.match(workspace, /privateCall\?\.status === "ringing" && privateCall\.calleeId === user\.id && <Dialog open/);
   assert.match(toast, /pointer-events-none fixed inset-x-0 bottom-6 z-\[1200\]/);
@@ -1376,7 +1398,7 @@ test("segunda passada de modernização dá profundidade, espaçamento e hierarq
 
   // popovers com o mesmo raio generoso dos modais (rounded-xl/rounded-2xl),
   // nunca a geração anterior de cantos quase retos
-  assert.match(workspace, /notification-panel absolute right-3 top-14 z-\[700\] grid max-h-\[70vh\] w-80 gap-0 overflow-hidden rounded-xl/);
+  assert.match(workspace, /notification-panel fixed inset-x-2 top-\[57px\] z-\[700\] grid max-h-\[70vh\] gap-0 overflow-hidden rounded-xl[^"]*sm:left-auto sm:w-80/);
   assert.match(workspace, /own-profile-popover absolute bottom-full left-2 z-\[600\] mb-2 w-72 overflow-hidden rounded-xl/);
   assert.match(workspace, /profile-card-popover fixed z-\[600\] w-\[min\(330px,calc\(100vw-20px\)\)\] overflow-hidden rounded-2xl/);
   assert.match(room, /message-reaction-picker fixed z-\[600\] w-72 overflow-hidden rounded-xl/);
