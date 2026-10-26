@@ -102,7 +102,7 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(room, /usesNativeNoiseSuppression\(settings\.noiseSuppression\)/);
   assert.match(room, /autoGainControl: fallbackToNativeOnly \? settings\.autoGainControl : false/);
   assert.match(workspace, /api\/voice\/presence/);
-  assert.match(workspace, /ml-5 grid gap-0\.5 py-0\.5">\{voiceMembers/);
+  assert.match(workspace, /ml-7 grid py-px">\{voiceMembers/);
   assert.match(workspace, /voice-dock/);
   assert.match(workspace, /Entrar com microfone mudo/);
   assert.match(workspace, /Entrar com som mudo/);
@@ -389,7 +389,7 @@ test("notificações e tema ficam na ponta direita de todo cabeçalho, não no r
   assert.match(workspace, /<b className="text-base font-semibold md:hidden">Concord<\/b>\{headerActions\}<\/header>/);
   assert.equal((room.match(/\{headerActions\}/g) ?? []).length, 2);
   // o rodapé da ServerRail só guarda os controles de voz da sidebar recolhida
-  const railFooter = workspace.match(/<ServerRail [\s\S]*?<\/>\} \/>/)?.[0] ?? "";
+  const railFooter = workspace.match(/<ServerRail [\s\S]*?: undefined\} \/>/)?.[0] ?? "";
   assert.ok(railFooter.includes("Controles de voz"));
   assert.doesNotMatch(railFooter, /notification-bell|toggleTheme/);
   // painel abre ancorado no canto superior direito, logo abaixo do cabeçalho de 49px
@@ -1015,10 +1015,10 @@ test("separa entrada na voz da abertura do chat da sala", async () => {
   const enterVoice = workspace.slice(workspace.indexOf("async function enterVoice"), workspace.indexOf("async function connectPrivateVoice"));
 
   assert.match(enterVoice, /activeVoiceChannelId === target\.id[\s\S]*?selectVoiceChat\(target\);[\s\S]*?return;[\s\S]*?primeUiSounds\(\)/);
-  // O botão de abrir o chat da sala de voz é um IconButton escondido até o
-  // hover do item (group-hover:inline-flex) — não há mais uma classe
+  // O botão de abrir o chat da sala de voz é uma ação neutra escondida até o
+  // hover do item (CHANNEL_ACTION_CLASS, group-hover:grid) — não há mais uma classe
   // ".channel-chat" dedicada nem um seletor CSS próprio em globals.css.
-  assert.match(workspace, /<IconButton size="sm" className="hidden group-hover:inline-flex" onClick=\{\(\) => selectVoiceChat\(item\)\}/);
+  assert.match(workspace, /<button type="button" className=\{CHANNEL_ACTION_CLASS\} onClick=\{\(\) => selectVoiceChat\(item\)\}/);
   assert.match(workspace, /aria-label=\{`Abrir chat da sala \$\{item\.name\}`\}/);
 });
 
@@ -1047,11 +1047,14 @@ test("mantém ações de canais consistentes e mostra apenas conversas privadas 
   assert.doesNotMatch(workspace, /className=\{`direct-call-button \$\{isCurrentCall \? "active" : ""\}`\}/);
   assert.match(workspace, /onStartPrivateCall=\{privateCall \? undefined : \(\) => void startPrivateCall\(direct\)\}/);
   assert.match(room, /onStartPrivateCall && <IconButton onClick=\{onStartPrivateCall\} aria-label=\{`Ligar para/);
-  // Ícones de ação por canal (remover/convidar) ficam escondidos até o hover
-  // da linha (group-hover:inline-flex) e usam text-stone-400 como o "apagado"
-  // equivalente ao antigo var(--text-muted)/opacity:.82 — sem CSS solto.
-  assert.match(workspace, /hidden h-7 w-7 shrink-0 items-center justify-center rounded-md text-stone-400 hover:bg-red-100 hover:text-red-600 group-hover:inline-flex/);
-  assert.match(workspace, /className="hidden group-hover:inline-flex" onClick=\{\(\) => void copyInviteLink\(item\.id\)\}/);
+  // Ícones de ação por canal (chat/convidar/remover) ficam escondidos até o hover
+  // da linha (group-hover:grid), neutros e do mesmo tamanho; o remover só fica
+  // vermelho no hover do próprio botão, sem fundo vermelho — sem CSS solto.
+  assert.match(workspace, /const CHANNEL_ACTION_BASE = "hidden h-6 w-6 shrink-0 place-items-center rounded-md text-stone-500 transition-colors group-hover:grid group-focus-within:grid dark:text-stone-400";/);
+  assert.match(workspace, /const CHANNEL_DELETE_ACTION_CLASS = `\$\{CHANNEL_ACTION_BASE\} hover:text-red-600 dark:hover:text-red-400`;/);
+  assert.doesNotMatch(workspace, /CHANNEL_ACTION_BASE = "[^"]*(bg-red|text-red)/);
+  assert.match(workspace, /className=\{CHANNEL_ACTION_CLASS\} onClick=\{\(\) => void copyInviteLink\(item\.id\)\}/);
+  assert.equal((workspace.match(/className=\{CHANNEL_DELETE_ACTION_CLASS\} onClick=\{\(\) => requestChannelDeletion\(item\)\}/g) ?? []).length, 2);
   // O indicador de presença (bolinha) do avatar no dock de voz é o mesmo
   // PresenceRing compartilhado — posicionado via Tailwind (-bottom-0.5
   // -right-0.5), sem seletor CSS dedicado a ".voice-dock-status".
@@ -1200,7 +1203,7 @@ test("atualiza a fala em tempo real e mantém o destaque somente ao redor do ava
   // condicionais ao falar — é um className fixo, sem variante ".talking"; só
   // o botão do avatar (visto no teste de fechamento de modais) recebe o
   // anel Tailwind condicional, então o destaque fica contido ao avatar.
-  assert.match(workspace, /<div className="flex items-center gap-2 rounded-md px-2 py-1 text-xs" key=\{member\.userId\}/);
+  assert.match(workspace, /<div className="flex h-8 items-center gap-2 rounded-lg px-2 text-sm" key=\{member\.userId\}/);
   assert.doesNotMatch(workspace, /\.talking/);
   assert.match(workspace, /level > 8 && !memberMuted \? "ring-2 ring-brand-400 ring-offset-2 ring-offset-stone-100 dark:ring-offset-stone-900" : ""/);
 });
@@ -1384,7 +1387,7 @@ test("segunda passada de modernização dá profundidade, espaçamento e hierarq
   // espaçamento segue a escala padrão do Tailwind (gap-2/px-2/py-1.x), tanto
   // nas salas quanto nos membros em voz — não valores de px arbitrários
   assert.match(workspace, /className=\{`flex min-w-0 items-center gap-2 rounded-md text-left text-sm/);
-  assert.match(workspace, /<div className="flex items-center gap-2 rounded-md px-2 py-1 text-xs" key=\{member\.userId\}/);
+  assert.match(workspace, /<div className="flex h-8 items-center gap-2 rounded-lg px-2 text-sm" key=\{member\.userId\}/);
 
   // hierarquia tipográfica: nome do autor em destaque (semibold), timestamp claramente secundário/menor
   assert.match(room, /className="chat-message-author text-base font-semibold leading-\[22px\] hover:underline"/);
@@ -1675,7 +1678,8 @@ test("soundboard: o botão só existe durante chamada ativa e a mistura sai pela
   const roomTypes = await readFile(new URL("app/room-client/types.ts", root), "utf8");
 
   // mesma condição que já guarda o resto do dock de voz (activeVoiceChannelId) — nunca aparece fora de uma chamada
-  assert.match(workspace, /\{activeVoiceChannelId && <IconButton size="sm" className="soundboard-trigger"[\s\S]*?onClick=\{\(\) => \{ setQuickAudioMenu\(""\); setConnectionStatsOpen\(false\); setSoundboardOpen\(\(current\) => !current\); \}\}><RiSoundModuleFill/);
+  const voiceDock = workspace.slice(workspace.indexOf("{activeVoiceChannelId && <div className=\"voice-dock-status"), workspace.indexOf("{/* linha do usuário"));
+  assert.match(voiceDock, /<IconButton className=\{`soundboard-trigger \$\{mediaDockActionClass\(soundboardOpen\)\}`\}[\s\S]*?onClick=\{\(\) => \{ setQuickAudioMenu\(""\); setConnectionStatsOpen\(false\); setSoundboardOpen\(\(current\) => !current\); \}\}><RiSoundModuleFill/);
   // atribuição ao MyInstants, exigida pelo README do projeto não-oficial
   assert.match(workspace, /Sons via MyInstants \(não oficial\)/);
 
@@ -1706,7 +1710,7 @@ test("shell estilo Discord segue a régua de geometria: 72/317, cabeçalhos de 4
   assert.match(workspace, /style=\{\{ width: channelListWidth, paddingBottom: userDockInset \}\} aria-label="Canais"/);
   // painel do usuário: section rotulada a 8/8, largura 72 + canais - 16 (373 no padrão), linha de 58 com recuo de 12 até o avatar
   assert.match(workspace, /<section ref=\{userDockRef\} className=\{`user-dock absolute bottom-2 left-2 z-20[^`]*rounded-lg[\s\S]*?style=\{\{ width: RAIL_WIDTH \+ channelListWidth - 16 \}\} aria-label="Painel do usuário">/);
-  assert.match(workspace, /<div className=\{`flex h-\[58px\] items-center gap-0\.5 px-2 /);
+  assert.match(workspace, /<div className="flex h-14 items-center gap-1 px-3">/);
   // cabeçalhos de 49 (48 + borda) na coluna de canais, no canal e na lista de membros
   assert.match(workspace, /h-\[49px\] p-2/);
   assert.match(workspace, /<header className="flex h-\[49px\] shrink-0 items-center justify-between gap-2 border-b/);
@@ -1726,4 +1730,49 @@ test("shell estilo Discord segue a régua de geometria: 72/317, cabeçalhos de 4
   assert.match(room, /<form className=\{`relative shrink-0 px-2 pb-2 \$\{activeVoiceChannelId \? "bg-white pt-2 dark:bg-stone-800" : "-mt-4"\}`\} onSubmit=\{sendMessage\}>/);
   assert.match(room, /<div className="flex min-h-14 items-center rounded-lg bg-stone-100 pr-2 dark:bg-stone-900\/70"><label className="ml-3 grid h-10 w-10 /);
   assert.match(room, /!py-\[17px\] !pl-3 !pr-1\.5 !text-base !leading-\[22px\]/);
+});
+
+test("painel do usuário segue a ordem e a geometria do Discord e a barra de servidores não desenha rodapé vazio", async () => {
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const rail = await readFile(new URL("app/workspace-client/server-rail.tsx", root), "utf8");
+  const avatar = await readFile(new URL("app/ui/avatar.tsx", root), "utf8");
+  const profileAvatar = await readFile(new URL("app/workspace-client/profile-avatar.tsx", root), "utf8");
+  const dock = workspace.slice(workspace.indexOf("<section ref={userDockRef}"), workspace.indexOf("{connectionStatsOpen && <div className=\"connection-stats-popover"));
+  const order = (labels) => labels.map((label) => { const index = dock.indexOf(label); assert.ok(index >= 0, `faltou ${label} no painel`); return index; });
+  const isAscending = (indexes) => indexes.every((value, index) => index === 0 || indexes[index - 1] < value);
+
+  // seção de voz, linha 1: sinal/estatísticas, texto, supressão de ruído e desconectar; linha 2: webcam, tela, sessão e soundboard
+  assert.ok(isAscending(order(["Ver estatísticas da conexão", "Voz conectada", "Desligar supressão de ruído", "Desconectar da sala de voz", "aria-label=\"Ações da chamada\"", "Desligar webcam", "Parar transmissão de tela", "Encerrar sessão de filme", "Sons do soundboard", "own-profile-trigger", "Mutar microfone", "Mais opções de microfone", "Mutar som", "Mais opções de áudio", "Configurações de voz"])));
+  // 159 com voz (1 + 101 com divisor + 56 + 1) e 58 sem voz: borda real, fundo neutro único (sem bg-brand-50 ao conectar)
+  assert.match(dock, /user-dock absolute bottom-2 left-2 z-20 max-w-\[calc\(100%-16px\)\] rounded-lg border border-stone-200 bg-white shadow-lg dark:border-stone-800 dark:bg-stone-950/);
+  assert.doesNotMatch(dock.slice(0, dock.indexOf(">")), /bg-brand-50|activeVoiceChannelId \?/);
+  assert.match(dock, /<div className="voice-dock-status flex h-\[101px\] flex-col gap-3 border-b border-stone-200 p-3 dark:border-stone-800">/);
+  assert.match(dock, /<div className="grid grid-cols-4 gap-2" aria-label="Ações da chamada">/);
+  // supressão ativa é só cor de ícone, não bloco cheio
+  assert.doesNotMatch(dock, /mediaDockActionClass\(voiceSettings\.noiseSuppression/);
+  assert.match(dock, /voiceSettings\.noiseSuppression !== "light" \? "!text-brand-600 dark:!text-brand-300" : ""/);
+  // linha do usuário: nome 16/18 e status 12/13; mic e fone divididos (32 + 1 + 16), mutado em vermelho em vez de bg-brand-100
+  assert.match(dock, /<b className="block truncate text-base font-medium leading-\[18px\]">\{profileUser\.displayName\}<\/b><small className="block truncate text-xs leading-\[13px\]/);
+  assert.match(workspace, /const DOCK_SPLIT_MAIN_CLASS = "!rounded-l-lg !rounded-r-none";/);
+  assert.match(workspace, /const DOCK_SPLIT_CARET_CLASS = "voice-dock-shortcut-caret !w-4 !rounded-l-none !rounded-r-lg";/);
+  assert.equal((dock.match(/<span className="flex gap-px">/g) ?? []).length, 2);
+  assert.match(dock, /className=\{`\$\{DOCK_SPLIT_MAIN_CLASS\} \$\{micControlMuted \? DOCK_DANGER_ICON_CLASS : ""\}`\}/);
+  assert.doesNotMatch(dock, /active=\{micControlMuted\}/);
+  // reserva da faixa: altura real - 8 (159 → 151), mínimo 50 (58 sem voz)
+  assert.match(workspace, /setUserDockInset\(Math\.max\(USER_DOCK_MIN_INSET, dock\.offsetHeight - USER_DOCK_OVERLAP\)\)/);
+  assert.match(workspace, /const USER_DOCK_OVERLAP = 8;/);
+
+  // canal: link de 32 com padding 4 8, ícone 20 e texto 16; ativo usa o texto forte, nunca a cor de marca
+  assert.match(workspace, /const CHANNEL_LINK_CLASS = "flex h-8 min-w-0 flex-1 items-center gap-1\.5 px-2 py-1 text-left text-base leading-5";/);
+  assert.doesNotMatch(workspace, /item\.id === activeVoiceChannelId \? "text-brand-700/);
+  // conectados em voz: linhas de 32, sem opacidade nem anel padrão no avatar
+  assert.match(workspace, /return <div className="flex h-8 items-center gap-2 rounded-lg px-2 text-sm" key=\{member\.userId\}/);
+  assert.doesNotMatch(workspace, /memberMuted \? "opacity-60"/);
+  assert.doesNotMatch(avatar, /ring-white\/70/);
+  assert.doesNotMatch(profileAvatar, /ring-white\/70/);
+
+  // barra de servidores: rodapé só com conteúdo; a sidebar aberta não passa nada (sem linha solta)
+  assert.match(rail, /\{footer && <div className="server-rail-footer /);
+  assert.match(workspace, /footer=\{sidebarCollapsed \? <span className="flex flex-col items-center gap-1\.5" aria-label="Controles de voz">[\s\S]*?<\/span> : undefined\} \/>/);
+  assert.doesNotMatch(workspace, /footer=\{<>/);
 });

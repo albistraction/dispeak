@@ -40,9 +40,10 @@ escala do Tailwind não bate com essa régua, e as asserções em
 | Coluna de canais | 317 por padrão (`CHANNEL_LIST_DEFAULT_WIDTH`), continua redimensionável 220–400 | `workspace-client.tsx` |
 | Faixa reservada embaixo (rail + canais) | 50 com o painel em repouso; acompanha a altura real da dock quando a voz conecta (`ResizeObserver`, altura − 8) | `userDockInset` |
 | Cabeçalhos (canais, canal, amigos, membros) | 49 (48 + borda); canais com padding 8 e gatilho de 32; canal com padding 8 8 8 16 | — |
-| Item de canal | linha de 34 (`py-px` + 32), margem lateral 8, raio 8 | `channelRowClass` |
+| Item de canal | linha de 34 (`py-px` + 32), margem lateral 8, raio 8; link de 32 com padding 4 8, ícone 20 a 8 da esquerda, texto 16 peso 400 (ativo: texto forte, nunca cor de marca); ações do hover neutras de 24 (chat, convidar, remover — vermelho só no hover do próprio botão) | `channelRowClass`, `CHANNEL_LINK_CLASS`, `CHANNEL_ACTION_CLASS` |
+| Conectados em voz | linhas de 32 a 36 da borda da coluna, avatar 24 sem anel nem opacidade; quem fala ganha só `ring-brand-400` | `ml-7` sob o canal de voz |
 | Título de categoria | 40 (16 em cima + linha de 24 com padding 0 8 0 16) | `ChannelCategory` |
-| Painel do usuário | `section` flutuante a 8/8 do canto, largura 72 + canais − 16 (373 no padrão), linha de 58, avatar 32 com recuo de 12, raio 8 | `user-dock` |
+| Painel do usuário | `section` flutuante a 8/8 do canto, largura 72 + canais − 16 (373 no padrão), raio 8, borda real de 1, fundo neutro único (não muda com a voz). Sem voz: 58 (1 + linha de 56 + 1). Com voz: 159 (1 + seção de voz de 100 + divisor de 1 + 56 + 1). Seção de voz: linha 1 = sinal 40x32, "Voz conectada" 16/20 + canal 12/16, supressão de ruído e desconectar (32, raio 8); linha 2 = webcam, tela, sessão sincronizada e soundboard (32 de altura, gap 8). Linha do usuário: padding 12, avatar 32 sem anel, nome 16/18, status 12/13; mic e fone divididos (32 raio `8 0 0 8` + 1 + seta 16 raio `0 8 8 0`), configurações 32; mutado = ícone vermelho | `user-dock` |
 | Grupo de mensagens | faixa de 72 (2 de borda de menção + 70), padding direito 24, 17 entre grupos, avatar 40 a 16 da borda; continuação mostra o horário na faixa no hover | `room-client.tsx` |
 | Texto de mensagem / autor | 16/22 | — |
 | Composer | `form` com padding 0 8 e margin-top −16 (sem sobreposição quando a barra de voz está acima); caixa de 56, texto 16/22 começando a 64 da borda da caixa | — |
@@ -165,9 +166,9 @@ Nunca desenhe SVG manualmente.
   sair; corpo em `flex` (lista de canais + conteúdo); dock de voz no rodapé
   da lista de canais com popovers ancorados (`absolute bottom-full`) para
   microfone/áudio/estatísticas de conexão. Quando a voz está conectada, as
-  quatro ações de mídia (webcam, tela, sessão de filme, supressão de ruído)
-  formam uma grade 2×2 (`grid grid-cols-2 gap-2`) que ocupa toda a largura da
-  dock, com botões maiores (`h-11 w-full`) e ícones Iconoir sólidos.
+  quatro ações de mídia (webcam, tela, sessão sincronizada, soundboard)
+  formam uma fileira `grid grid-cols-4 gap-2` de botões de 32; supressão de
+  ruído e desconectar ficam na linha de status (ver a régua acima).
 - **Núcleo da sala** (`room-client.tsx`): cabeçalho de sala (texto ou voz),
   painel de transmissão/sessão sincronizada (`bg-stone-950`, controles
   translúcidos com auto-hide), chat com balões sem moldura de "bolha"
