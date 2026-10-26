@@ -19,7 +19,7 @@ export function ServerRail({ items, activeServerId, homeActive, homeBadge, onHom
   return <nav className="server-rail flex h-full w-[72px] shrink-0 flex-col bg-stone-200 dark:bg-stone-950" aria-label="Servidores" style={{ paddingBottom: bottomInset }}>
     <div className="thin-scroll flex min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto overflow-x-hidden py-3">
       <RailButton label="Amigos e conversas" tone="image" active={homeActive} badge={countBadge(homeBadge)} onClick={onHome}><img src="/concord-mark.png" alt="" className="h-8 w-8 object-contain" /></RailButton>
-      <span className="h-0.5 w-8 shrink-0 rounded-full bg-stone-300 dark:bg-stone-800" aria-hidden="true" />
+      <span className="h-px w-8 shrink-0 rounded-[1px] bg-stone-300 dark:bg-stone-800" aria-hidden="true" />
       {items.map((item) => {
         const active = item.server.id === activeServerId;
         const label = item.preview && item.preview !== "Tudo lido" ? `${item.server.name} · ${item.preview}` : item.server.name;

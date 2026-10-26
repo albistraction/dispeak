@@ -1,6 +1,6 @@
 "use client";
 
-import { CSSProperties, FormEvent, useEffect, useRef, useState } from "react";
+import { CSSProperties, FormEvent, forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { RiBugFill } from "@remixicon/react";
 import { ApiError, api } from "./api-client";
@@ -20,14 +20,28 @@ type Point = { x: number; y: number };
 
 const viewportCenter = (): Point => ({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
 
-/** Botão flutuante "Reportar bug" + modal, autocontido (não depende de
- * estado do WorkspaceClient — só é montado uma vez dentro dele, perto do
- * <Toast>). Toda identidade (nome/e-mail/id) vem do usuário autenticado no
+export type BugReportHandle = { open(anchor: HTMLElement): void };
+
+/* O gatilho mora nos headerActions, que podem estar montados em mais de um cabeçalho ao mesmo tempo
+   (a conversa privada fica com display:none no modo servidores) — a casa do inseto é o que está visível. */
+function triggerCenter(anchor: HTMLElement | null): Point | null {
+  for (const element of [anchor, ...document.querySelectorAll<HTMLElement>(".bug-report-trigger")]) {
+    if (!element?.isConnected) continue;
+    const rect = element.getBoundingClientRect();
+    if (rect.width && rect.height) return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  }
+  return null;
+}
+
+/** Modal "Reportar bug" + animação, montado uma vez no WorkspaceClient (perto
+ * do <Toast>). O gatilho é um IconButton de 32 nos headerActions (antes das
+ * notificações), que chama `open(anchor)` pelo handle — não existe mais botão
+ * flutuante `fixed` por cima do composer. Toda identidade (nome/e-mail/id) vem do usuário autenticado no
  * backend; o formulário só coleta título e descrição.
  *
  * A animação (inseto corre até o centro, é achatado como num desenho
  * animado, deixa uma marca de tinta discreta, "desachata" de volta e corre
- * pro botão) só acontece quando o report É ENVIADO com sucesso — fechar sem
+ * pro botão do cabeçalho) só acontece quando o report É ENVIADO com sucesso — fechar sem
  * reportar (Cancelar, clique no backdrop, Esc) fecha na hora, sem festa. O
  * inseto nunca fica invisível durante a sequência (fica achatado, mas
  * visível) — a primeira versão escondia o inseto dentro de um efeito e isso
@@ -37,7 +51,7 @@ const viewportCenter = (): Point => ({ x: window.innerWidth / 2, y: window.inner
  * não por um `useEffect`) para que cada troca de estado fique dentro de um
  * callback de timer/rAF em vez do corpo síncrono de um efeito — é só assim
  * que dá pra encadear várias fases sem cair na regra `set-state-in-effect`. */
-export function BugReportWidget() {
+export const BugReportWidget = forwardRef<BugReportHandle, { onCelebratingChange?: (active: boolean) => void }>(function BugReportWidget({ onCelebratingChange }, ref) {
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -48,7 +62,7 @@ export function BugReportWidget() {
   const [bugPos, setBugPos] = useState<Point>({ x: 0, y: 0 });
   const [smudgeVisible, setSmudgeVisible] = useState(false);
   const [dustBurst, setDustBurst] = useState(0);
-  const buttonRef = useRef<HTMLButtonElement>(null);
+  const anchorRef = useRef<HTMLElement | null>(null);
   const mountedRef = useRef(true);
   const timersRef = useRef<number[]>([]);
   const rafsRef = useRef<number[]>([]);
@@ -59,6 +73,7 @@ export function BugReportWidget() {
   }
 
   useEscapeClose(open, closeModal);
+  useImperativeHandle(ref, () => ({ open: (anchor) => { anchorRef.current = anchor; primeUiSounds(); setOpen(true); } }), []);
 
   useEffect(() => {
     if (!notice) return;
@@ -82,10 +97,10 @@ export function BugReportWidget() {
   }
 
   async function runCelebration() {
-    const rect = buttonRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const home = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    const home = triggerCenter(anchorRef.current);
+    if (!home) return;
     primeUiSounds();
+    onCelebratingChange?.(true);
 
     // Fase 1 — corrida até o centro da tela.
     setBugPos(home);
@@ -118,13 +133,14 @@ export function BugReportWidget() {
     await wait(UNSQUASH_MS);
     if (!mountedRef.current) return;
 
-    // Fase 5 — corre de volta pra posição real do botão.
+    // Fase 5 — corre de volta pra posição real do botão (relida: a janela pode ter mudado de tamanho).
     setPhase("run-out");
     playUiSound("bug-scurry");
-    setBugPos(home);
+    setBugPos(triggerCenter(anchorRef.current) ?? home);
     await wait(RUN_OUT_MS);
     if (!mountedRef.current) return;
     setPhase(null);
+    onCelebratingChange?.(false);
   }
 
   async function submit(event: FormEvent) {
@@ -147,16 +163,6 @@ export function BugReportWidget() {
 
   return (
     <>
-      <button
-        ref={buttonRef}
-        type="button"
-        onClick={() => { primeUiSounds(); setOpen(true); }}
-        className={`fixed bottom-6 right-6 z-[900] grid h-14 w-14 place-items-center rounded-full bg-brand-500 text-white shadow-2xl transition-[opacity,transform] hover:scale-105 hover:bg-brand-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 dark:bg-brand-600 dark:hover:bg-brand-500 ${phase ? "pointer-events-none opacity-0" : "animate-bug-pulse"}`}
-        aria-label="Reportar um bug"
-        data-tooltip="Reportar um bug"
-      >
-        <RiBugFill className="h-6 w-6" />
-      </button>
       <Dialog open={open} onClose={closeModal} closeDisabled={sending} title="Reportar um bug" description="Conte o que deu errado. A identificação da sua conta vai junto automaticamente." labelledBy="bug-report-title" footer={<>
         <Button type="button" variant="ghost" onClick={closeModal} disabled={sending}>Cancelar</Button>
         <Button type="submit" form="bug-report-form" variant="primary" disabled={sending}>{sending ? "Enviando…" : "Enviar"}</Button>
@@ -179,4 +185,4 @@ export function BugReportWidget() {
       <Toast>{notice}</Toast>
     </>
   );
-}
+});

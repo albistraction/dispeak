@@ -183,6 +183,8 @@ export type VoiceConnectionStats = {
   packetLossPercent: number | null;
   route: "direct" | "relay" | "mixed" | "unknown";
   protocol: string | null;
+  /** Perfil de supressão de ruído em uso no microfone local (rótulo pt-BR), mostrado no popover de estatísticas. */
+  suppression: string;
   /** Estado individual por participante — nunca escondido atrás do status
    * agregado acima (ver app/room-client/connection-recovery.ts, perPeerStatus). */
   perPeer: { userId: string; displayName: string; status: "connecting" | "connected" | "recovering" | "failed" }[];

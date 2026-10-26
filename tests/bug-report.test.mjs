@@ -52,7 +52,7 @@ test("backend não quebra sem BUG_REPORT_EMAIL — só loga aviso e responde gra
   assert.match(emailSender, /logger\.LogWarning\("Report de bug não enviado/);
 });
 
-test("frontend tem o botão flutuante e o modal de reportar bug, montados uma vez no workspace", async () => {
+test("frontend tem o gatilho no cabeçalho e o modal de reportar bug, montados uma vez no workspace", async () => {
   const [bugReport, workspace] = await Promise.all([
     readFile(new URL("app/bug-report.tsx", root), "utf8"),
     readFile(new URL("app/workspace-client.tsx", root), "utf8"),
@@ -66,8 +66,11 @@ test("frontend tem o botão flutuante e o modal de reportar bug, montados uma ve
   assert.match(bugReport, /getBoundingClientRect/);
   assert.match(bugReport, /bug-smudge/);
 
-  assert.match(workspace, /import \{ BugReportWidget \} from "\.\/bug-report"/);
-  assert.match(workspace, /<BugReportWidget \/>/);
+  assert.match(workspace, /import \{ BugReportWidget, type BugReportHandle \} from "\.\/bug-report"/);
+  assert.equal((workspace.match(/<BugReportWidget /g) ?? []).length, 1);
+  // o gatilho é um IconButton de 32 nos headerActions (antes das notificações), não um botão fixed sobre o composer
+  assert.match(workspace, /className=\{`bug-report-trigger [\s\S]{0,120}onClick=\{\(event\) => bugReportRef\.current\?\.open\(event\.currentTarget\)\}/);
+  assert.doesNotMatch(bugReport, /className=\{`fixed /);
 });
 
 // Feedback real de uso: a primeira versão tocava a animação em QUALQUER
