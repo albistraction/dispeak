@@ -2000,3 +2000,41 @@ test("régua do banner isolado: servidor 130/15, card de perfil 300/105/80@16,61
   assert.match(workspace, /settingsSection === "voice" && settingsDraft && <><fieldset className="grid gap-5"><legend className="mb-3 text-sm\/\[18px\] font-medium text-stone-500 dark:text-stone-400">/);
   assert.doesNotMatch(workspace, />Voz e microfone<\/legend>/);
 });
+
+test("cronômetro é da CHAMADA, ao lado da sala de voz, e não da pessoa na linha do usuário", async () => {
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const timer = await readFile(new URL("app/workspace-client/call-timer.tsx", root), "utf8");
+  const roster = await readFile(new URL("app/workspace-client/voice-roster.ts", root), "utf8");
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const bridge = await readFile(new URL("backend/VoiceRosterBridge.cs", root), "utf8");
+  const signaling = await readFile(new URL("backend/VoiceSignaling.cs", root), "utf8");
+  const ownRowStart = workspace.indexOf("className=\"own-profile-trigger");
+  const ownRow = workspace.slice(ownRowStart, workspace.indexOf("</button>", ownRowStart));
+  assert.ok(ownRowStart >= 0, "faltou a linha do usuário");
+
+  // linha do usuário: só "Em voz" com o alto-falante pequeno, sem cronômetro nem tempo local de entrada
+  assert.match(ownRow, /activeVoiceChannelId \? <><RiVolumeUpFill className="mr-1 inline-block h-3 w-3 align-\[-2px\]" aria-hidden="true" \/>Em voz<\/> : PRESENCE_LABELS\[profileUser\.presenceStatus\]/);
+  assert.doesNotMatch(ownRow, /CallTimer|Em voz ·|padStart/);
+  assert.doesNotMatch(workspace, /voiceElapsedSeconds|voiceJoinedAtRef/);
+
+  // linha da sala de voz: cronômetro à direita do nome, a partir do callStartedAt do canal
+  assert.match(workspace, /const callStartsByChannel = useMemo\(\(\) => callStartedAtByChannel\(voiceMembers\), \[voiceMembers\]\);/);
+  assert.match(workspace, /onClick=\{\(\) => void enterVoice\(item\)\}><RiVolumeUpFill [^>]*\/><span className="truncate">\{item\.name\}<\/span>\{callStartsByChannel\.has\(item\.id\) && <CallTimer startedAt=\{callStartsByChannel\.get\(item\.id\)!\} className="ml-auto pl-1" \/>\}<\/button>/);
+  // ligação privada (sem lista de canais): ao lado do nome na seção "Voz conectada"
+  assert.match(workspace, /\{activeVoicePrivate && callStartsByChannel\.has\(activeVoiceChannelId\) && <CallTimer startedAt=\{callStartsByChannel\.get\(activeVoiceChannelId\)!\} \/>\}/);
+  assert.match(workspace, /callStartedAt: rawMember\.callStartedAt \?\? \(previousForSession\?\.channelId === rawMember\.channelId \? previousForSession\.callStartedAt : undefined\)/);
+  assert.match(room, /callStartedAt: peer\.callStartedAt \?\? null,/);
+
+  // mono pequeno na cor de "conectado" com par claro/escuro, e um único tique de 1s compartilhado
+  assert.match(timer, /font-mono text-xs tabular-nums text-brand-600 dark:text-brand-300/);
+  assert.equal((timer.match(/setInterval\(/g) ?? []).length, 1);
+  assert.match(timer, /if \(callClockInterval === null\) callClockInterval = window\.setInterval\(/);
+  assert.match(timer, /if \(callClockListeners\.size === 0 && callClockInterval !== null\) \{ window\.clearInterval\(callClockInterval\); callClockInterval = null; \}/);
+  assert.match(timer, /formatCallElapsed\(second \* 1000 - startedAt\)/);
+  assert.match(roster, /member\.callStartedAt \? Date\.parse\(member\.callStartedAt\)/);
+
+  // backend expõe callStartedAt no REST/hub e na sinalização (inclusive ligação privada)
+  assert.match(bridge, /callStartedAt = presence\.CallStartedAt,/);
+  assert.match(signaling, /if \(others\.Length == 0\) _callStartedAt\[channelId\] = current\.JoinedAt;/);
+  assert.match(signaling, /type = "signal_ready",\s*sessionId = current\.SessionId,\s*callStartedAt,/);
+});

@@ -15,7 +15,7 @@ export type PrivateCall = { id: string; conversationId: string; callerId: string
 // apague a outra (ver app/workspace-client/voice-roster.ts). Ausente/vazio só
 // em payloads que não carregam identidade de sessão (ex.: linha fria só do
 // Postgres, sem sessão de socket viva conhecida).
-export type VoiceMember = { channelId: string; userId: string; sessionId?: string | null; displayName: string; avatarUrl?: string | null; accentColor?: string; level: number; muted: boolean; outputMuted: boolean; joinedAt: string; lastSeen: string; screenSharing?: boolean; syncSession?: boolean; syncSessionConductor?: boolean };
+export type VoiceMember = { channelId: string; userId: string; sessionId?: string | null; displayName: string; avatarUrl?: string | null; accentColor?: string; level: number; muted: boolean; outputMuted: boolean; joinedAt: string; callStartedAt?: string | null; lastSeen: string; screenSharing?: boolean; syncSession?: boolean; syncSessionConductor?: boolean };
 export type ServerMember = { id: string; displayName: string; username: string; avatarUrl?: string | null; accentColor?: string; presenceStatus: PresenceStatus; isOwner: boolean; joinedAt: string };
 export type MicrophoneOption = { deviceId: string; label: string };
 export type InvitePreviewChannel = { id: string; name: string; voiceMembers: string[] };

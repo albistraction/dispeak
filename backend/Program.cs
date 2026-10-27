@@ -1075,10 +1075,10 @@ app.MapGet("/api/voice/presence", async (AppDatabase db, VoiceSignalingRegistry 
         // vez, ao entrar) — "mais recente vence" já favorece naturalmente a
         // fonte quente sem precisar de uma regra de precedência por fonte.
         .Select(group => group.OrderByDescending(member => member.LastSeen).First())
-        .OrderBy(member => member.JoinedAt)
-        .Select(VoiceRosterBridge.BuildVoiceMemberPayload)
-        .ToArray();
-    return Results.Ok(new { members });
+        .OrderBy(member => member.JoinedAt);
+    // callStartedAt é por CANAL (tempo da chamada, igual para todos), não por membro.
+    var payload = VoiceRosterBridge.WithCallStartedAt(members).Select(VoiceRosterBridge.BuildVoiceMemberPayload).ToArray();
+    return Results.Ok(new { members = payload });
 });
 
 app.MapPost("/api/voice/{channelId:guid}/presence", async (Guid channelId, VoicePresenceRequest input, AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>

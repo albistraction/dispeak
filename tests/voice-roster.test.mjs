@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  callStartedAtByChannel,
   createRevisionTracker,
   createVoiceRosterStore,
   deriveVisibleMembers,
+  formatCallElapsed,
   hasAnyActiveSession,
   isStaleRevision,
   recordAppliedRevision,
@@ -157,4 +159,26 @@ test("payload sem sessionId (Postgres frio) não conflita com uma sessão viva c
   assert.equal(deriveVisibleMembers(store).length, 1, "mesmo usuário, duas fontes — ainda uma linha na sidebar");
   removeVoiceSession(store, "user-a", "session-live");
   assert.equal(hasAnyActiveSession(store, "user-a"), true, "a entrada sem sessão (Postgres) não foi removida por engano");
+});
+
+test("callStartedAtByChannel usa o tempo da chamada vindo do servidor, não o joinedAt de cada um", () => {
+  const starts = callStartedAtByChannel([
+    member({ userId: "a", joinedAt: "2026-01-01T00:10:00.000Z", callStartedAt: "2026-01-01T00:00:00.000Z" }),
+    member({ userId: "b", joinedAt: "2026-01-01T00:05:00.000Z" }),
+    member({ userId: "c", channelId: "channel-2", joinedAt: "2026-01-01T01:00:00.000Z" }),
+    member({ userId: "d", channelId: "channel-2", joinedAt: "2026-01-01T00:30:00.000Z", callStartedAt: null }),
+  ]);
+  assert.equal(starts.get("channel-1"), Date.parse("2026-01-01T00:00:00.000Z"));
+  // servidor antigo (sem callStartedAt): menor joinedAt dos membros atuais
+  assert.equal(starts.get("channel-2"), Date.parse("2026-01-01T00:30:00.000Z"));
+  assert.equal(starts.has("channel-3"), false);
+});
+
+test("formatCallElapsed usa m:ss abaixo de 1 hora e h:mm:ss a partir dela, nunca negativo", () => {
+  assert.equal(formatCallElapsed(0), "0:00");
+  assert.equal(formatCallElapsed(65_000), "1:05");
+  assert.equal(formatCallElapsed(59 * 60_000 + 59_000), "59:59");
+  assert.equal(formatCallElapsed(3_600_000), "1:00:00");
+  assert.equal(formatCallElapsed(3 * 3_600_000 + 7 * 60_000 + 9_000), "3:07:09");
+  assert.equal(formatCallElapsed(-5_000), "0:00");
 });

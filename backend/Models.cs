@@ -72,7 +72,11 @@ public sealed record VoicePresenceRequest(int Level, bool Muted, bool OutputMute
 // É o que permite ao frontend distinguir múltiplas sessões do MESMO usuário
 // (duas abas, dois dispositivos) em vez de agregar tudo só por UserId — ver
 // app/workspace-client/voice-roster.ts.
-public sealed record VoicePresence(Guid ChannelId, Guid UserId, string DisplayName, int Level, bool Muted, bool OutputMuted, DateTimeOffset JoinedAt, DateTimeOffset LastSeen, string? AvatarUrl = null, string AccentColor = "#68806e", bool ScreenSharing = false, bool SyncSession = false, bool SyncSessionConductor = false, Guid SessionId = default);
+// CallStartedAt é o instante em que a CHAMADA do canal começou (a sala passou
+// de 0 para 1 participante) — igual para todos, não o JoinedAt de quem está
+// sendo descrito. Nulo quando a origem não sabe (linha fria do Postgres);
+// VoiceRosterBridge.WithCallStartedAt completa pelo menor JoinedAt do canal.
+public sealed record VoicePresence(Guid ChannelId, Guid UserId, string DisplayName, int Level, bool Muted, bool OutputMuted, DateTimeOffset JoinedAt, DateTimeOffset LastSeen, string? AvatarUrl = null, string AccentColor = "#68806e", bool ScreenSharing = false, bool SyncSession = false, bool SyncSessionConductor = false, Guid SessionId = default, DateTimeOffset? CallStartedAt = null);
 
 // Corpo opcional do POST .../signal-ticket — "desktop" ou "web" (ver
 // app/concord-desktop.ts isConcordDesktop()); ausente/nulo/qualquer outro

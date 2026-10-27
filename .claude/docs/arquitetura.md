@@ -282,6 +282,42 @@ publicar/assinar pelo mesmo Redis do backplane de voz é o próximo passo
 natural caso vire necessário. Detalhe completo, incluindo o protocolo de
 eventos e os testes, em [`docs/agent-index/realtime.md`](../../docs/agent-index/realtime.md#hub-de-workspace-sessão-de-usuário).
 
+## Cronômetro da chamada (`callStartedAt`)
+
+O tempo mostrado é o DA CHAMADA, não o de quem está conectado: começa quando
+a sala de voz (ou a ligação privada) passa de 0 para 1 participante, não zera
+quando alguém sai e outro continua e só zera quando a sala esvazia — igual
+para todos que olham. `VoiceSignalingRegistry` guarda esse instante por canal
+(`_callStartedAt`): numa entrada nova, roster global do backplane vazio (sem
+contar a própria sessão, contando vagas em linger) = chamada nova; caso
+contrário preserva o registro ou, sem registro, adota o menor `JoinedAt` do
+roster global. O registro some quando a última sessão LOCAL do canal sai.
+
+Exposto como `callStartedAt` em todo payload de presença que o cliente já
+consome: membro do REST `/api/voice/presence` e de `voice_roster_changed`
+(`VoiceRosterBridge.BuildVoiceMemberPayload`), `signal_ready` (topo e cada
+par), `peer_joined` e `presence_state` — esses três últimos são a única fonte
+na ligação privada, que não passa pelo hub de workspace. O REST completa por
+canal com `VoiceRosterBridge.WithCallStartedAt` (menor `CallStartedAt`
+conhecido; sem nenhum, menor `JoinedAt` — linha fria do Postgres).
+
+No cliente, `callStartedAtByChannel` (`app/workspace-client/voice-roster.ts`)
+faz o mesmo cálculo sobre os membros visíveis (com o mesmo fallback para
+servidor antigo) e `<CallTimer>` (`app/workspace-client/call-timer.tsx`)
+mostra `m:ss`/`h:mm:ss` à direita do nome da sala ocupada e, na ligação
+privada, ao lado do nome na seção "Voz conectada". Um único `setInterval` de
+1s é compartilhado por todos os cronômetros (liga com o primeiro montado,
+desliga com o último) e só eles re-renderizam a cada segundo.
+
+**Limitação conhecida (multi-instância)**: o registro é por processo. Uma
+réplica que não viu a sala nascer infere o início pelo menor `JoinedAt` do
+roster global no momento da entrada — se quem abriu a chamada já saiu, o
+cronômetro dessa réplica fica mais tarde que o real (o cliente usa o menor
+valor que receber, o que atenua). Instância única não tem essa lacuna.
+Resolver de vez exige uma chave por sala no backplane mantida atomicamente
+com registro/remoção de sessão. O relógio do cliente não é corrigido contra o
+do servidor; diferença negativa aparece como `0:00`.
+
 ## Exclusividade de chamada entre plataformas (web ↔ desktop)
 
 Uma conta só deveria estar numa chamada de voz por vez — igual ao "você está

@@ -20,7 +20,8 @@ import { ServerRail } from "./workspace-client/server-rail";
 import { PRESENCE_LABELS, ProfileCard, formatMemberSince } from "./workspace-client/profile-card";
 import { ProfileEditor, profileDraftDirty, profileDraftFrom } from "./workspace-client/profile-editor";
 import { SETTINGS_FIELD_LABEL, SETTINGS_HINT, SettingsLayer, type SettingsSection } from "./workspace-client/settings-layer";
-import { createRevisionTracker, createVoiceRosterStore, deriveVisibleMembers, hasAnyActiveSession, isStaleRevision, recordAppliedRevision, reconcileVoiceRosterSnapshot, removeVoiceSession, sessionKeyFor, upsertVoiceSession } from "./workspace-client/voice-roster";
+import { CallTimer } from "./workspace-client/call-timer";
+import { callStartedAtByChannel, createRevisionTracker, createVoiceRosterStore, deriveVisibleMembers, hasAnyActiveSession, isStaleRevision, recordAppliedRevision, reconcileVoiceRosterSnapshot, removeVoiceSession, sessionKeyFor, upsertVoiceSession } from "./workspace-client/voice-roster";
 
 export type { InvitePreviewChannel, InvitePreviewServer, User, VoiceMember } from "./workspace-client/types";
 
@@ -179,8 +180,6 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [pendingInvite, setPendingInvite] = useState<PendingInvite | null>(null);
   const [pendingVoiceJoin, setPendingVoiceJoin] = useState<{ serverId: string; channelId: string; watch?: { userId: string; kind: LiveWatchKind } } | null>(null);
   const [activeVoiceChannelId, setActiveVoiceChannelId] = useState("");
-  const [voiceElapsedSeconds, setVoiceElapsedSeconds] = useState(0);
-  const voiceJoinedAtRef = useRef<number | null>(null);
   const [activeVoicePrivate, setActiveVoicePrivate] = useState(false);
   const [voiceMembers, setVoiceMembers] = useState<VoiceMember[]>([]);
   const [masterVolume, setMasterVolume] = useState(1);
@@ -935,6 +934,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const friendsHubIncoming = social.incoming.filter(matchesFriendsFilter);
   const friendsHubOutgoing = social.outgoing.filter(matchesFriendsFilter);
   const voiceChannelLookup = useMemo(() => new Map(servers.flatMap((item) => item.channels.filter((entry) => entry.kind === "voice").map((entry) => [entry.id, { channel: entry, server: item }] as const))), [servers]);
+  // Tempo DA CHAMADA por sala ocupada (ver callStartedAtByChannel) — o tique de 1s é único e compartilhado (CallTimer).
+  const callStartsByChannel = useMemo(() => callStartedAtByChannel(voiceMembers), [voiceMembers]);
   const activeFriends = useMemo(() => social.friends.map((friend) => {
     const voice = voiceMembers.find((member) => member.userId === friend.id);
     const voiceRoom = voice ? voiceChannelLookup.get(voice.channelId) : undefined;
@@ -1132,16 +1133,6 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       setNotice(channelId ? "Convite da sala de voz copiado. Ao abrir o link, seu amigo entra direto nela." : "Convite do servidor copiado. Ao abrir o link, seu amigo entra automaticamente.");
     } catch { setNotice("Não foi possível copiar o link automaticamente."); }
   }
-
-  useEffect(() => {
-    if (!activeVoiceChannelId) { voiceJoinedAtRef.current = null; setVoiceElapsedSeconds(0); return; }
-    voiceJoinedAtRef.current = Date.now();
-    setVoiceElapsedSeconds(0);
-    const interval = window.setInterval(() => {
-      if (voiceJoinedAtRef.current) setVoiceElapsedSeconds(Math.floor((Date.now() - voiceJoinedAtRef.current) / 1000));
-    }, 1000);
-    return () => window.clearInterval(interval);
-  }, [activeVoiceChannelId]);
 
   function openServerSettings() {
     if (!server) return;
@@ -1515,7 +1506,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     // voiceMemberFromPeer (caminho P2P) não sabe se o par está transmitindo tela ou
     // numa sessão sincronizada — preserva o último valor que veio do backend em vez
     // de apagar pra undefined a cada atualização de nível/mudo vinda da malha.
-    const member: VoiceMember = { ...rawMember, screenSharing: rawMember.screenSharing ?? previousForSession?.screenSharing, syncSession: rawMember.syncSession ?? previousForSession?.syncSession, syncSessionConductor: rawMember.syncSessionConductor ?? previousForSession?.syncSessionConductor };
+    const member: VoiceMember = { ...rawMember, screenSharing: rawMember.screenSharing ?? previousForSession?.screenSharing, syncSession: rawMember.syncSession ?? previousForSession?.syncSession, syncSessionConductor: rawMember.syncSessionConductor ?? previousForSession?.syncSessionConductor, callStartedAt: rawMember.callStartedAt ?? (previousForSession?.channelId === rawMember.channelId ? previousForSession.callStartedAt : undefined) };
     upsertVoiceSession(voiceRosterStoreRef.current, member, Date.now());
     setVoiceMembers((current) => {
       const previousShown = current.find((item) => item.userId === member.userId);
@@ -1526,7 +1517,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       // Só troca a referência do array (re-renderiza) se o que a UI mostra
       // para este usuário realmente mudou — evita re-render a cada amostra de
       // nível de uma sessão que nem é a representante no momento.
-      if (previousShown && nextShown && previousShown.channelId === nextShown.channelId && previousShown.displayName === nextShown.displayName && previousShown.avatarUrl === nextShown.avatarUrl && previousShown.accentColor === nextShown.accentColor && previousShown.muted === nextShown.muted && previousShown.outputMuted === nextShown.outputMuted && previousShown.screenSharing === nextShown.screenSharing && previousShown.syncSession === nextShown.syncSession && previousShown.syncSessionConductor === nextShown.syncSessionConductor && previousTalking === nextTalking) return current;
+      if (previousShown && nextShown && previousShown.channelId === nextShown.channelId && previousShown.displayName === nextShown.displayName && previousShown.avatarUrl === nextShown.avatarUrl && previousShown.accentColor === nextShown.accentColor && previousShown.muted === nextShown.muted && previousShown.outputMuted === nextShown.outputMuted && previousShown.screenSharing === nextShown.screenSharing && previousShown.syncSession === nextShown.syncSession && previousShown.syncSessionConductor === nextShown.syncSessionConductor && previousShown.callStartedAt === nextShown.callStartedAt && previousTalking === nextTalking) return current;
       return nextVisible;
     });
   }
@@ -1807,7 +1798,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                 <ChannelCategory label="Salas de voz" collapsed={collapsedCategories.includes("voice")} onToggle={() => toggleCategory("voice")} createLabel="Criar sala de voz" onCreate={() => setDialog("voice")}>
                   {grouped.voice.filter((item) => !collapsedCategories.includes("voice") || item.id === channel?.id || item.id === activeVoiceChannelId).map((item) => <li className="py-px" key={item.id}>
                     <div className={channelRowClass(item.id === channel?.id)}>
-                      <button type="button" className={CHANNEL_LINK_CLASS} aria-current={item.id === channel?.id ? "page" : undefined} onClick={() => void enterVoice(item)}><RiVolumeUpFill className="h-5 w-5 shrink-0 opacity-70" /><span className="truncate">{item.name}</span></button>
+                      <button type="button" className={CHANNEL_LINK_CLASS} aria-current={item.id === channel?.id ? "page" : undefined} onClick={() => void enterVoice(item)}><RiVolumeUpFill className="h-5 w-5 shrink-0 opacity-70" /><span className="truncate">{item.name}</span>{callStartsByChannel.has(item.id) && <CallTimer startedAt={callStartsByChannel.get(item.id)!} className="ml-auto pl-1" />}</button>
                       <button type="button" className={CHANNEL_ACTION_CLASS} onClick={() => selectVoiceChat(item)} aria-label={`Abrir chat da sala ${item.name}`} data-tooltip="Abrir chat da sala"><RiChat3Fill className="h-4 w-4" /></button>
                       <button type="button" className={CHANNEL_ACTION_CLASS} onClick={() => void copyInviteLink(item.id)} aria-label={`Copiar convite da sala de voz ${item.name}`} data-tooltip="Convidar para esta sala de voz"><RiUserAddFill className="h-4 w-4" /></button>
                       {(canManageServer || item.createdBy === user.id) && <button type="button" className={CHANNEL_DELETE_ACTION_CLASS} onClick={() => requestChannelDeletion(item)} aria-label={`Remover sala de voz ${item.name}`} data-tooltip="Remover sala"><RiDeleteBinFill className="h-4 w-4" /></button>}
@@ -1894,7 +1885,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             {activeVoiceChannelId && <div className="voice-dock-status flex h-[101px] flex-col gap-3 border-b border-stone-200 p-3 dark:border-white/10">
               <div className="flex h-8 items-center">
               <IconButton size="sm" className={`!w-10 ${DOCK_ICON_CLASS} !text-brand-600 dark:!text-brand-300`} aria-expanded={connectionStatsOpen} aria-label="Ver estatísticas da conexão" title="Estatísticas da conexão" onClick={() => { setQuickAudioMenu(""); setConnectionStatsOpen((current) => { const next = !current; if (next) { setConnectionStats(null); setConnectionStatsLoading(true); } return next; }); }}><RiSignalTowerFill className="h-5 w-5" /></IconButton>
-              <span className="min-w-0 flex-1 pr-1"><b className="block truncate text-base font-medium leading-5 text-brand-700 dark:text-brand-300">Voz conectada</b><small className="block truncate text-xs leading-4 text-stone-500 dark:text-stone-400">{activeVoicePrivate ? activeVoiceLabel : `${activeVoiceServerName} / ${activeVoiceLabel}`}</small></span>
+              <span className="min-w-0 flex-1 pr-1"><b className="block truncate text-base font-medium leading-5 text-brand-700 dark:text-brand-300">Voz conectada</b><small className="flex min-w-0 items-center gap-1.5 text-xs leading-4 text-stone-500 dark:text-stone-400"><span className="truncate">{activeVoicePrivate ? activeVoiceLabel : `${activeVoiceServerName} / ${activeVoiceLabel}`}</span>{activeVoicePrivate && callStartsByChannel.has(activeVoiceChannelId) && <CallTimer startedAt={callStartsByChannel.get(activeVoiceChannelId)!} />}</small></span>
               <span className="flex shrink-0 items-center gap-1">
                 <IconButton size="sm" className={`${DOCK_ICON_CLASS} ${voiceSettings.noiseSuppression !== "light" ? "!text-brand-600 dark:!text-brand-300" : ""}`} aria-pressed={voiceSettings.noiseSuppression !== "light"} aria-label={voiceSettings.noiseSuppression !== "light" ? "Desligar supressão de ruído" : "Ligar supressão de ruído"} title={voiceSettings.noiseSuppression !== "light" ? "Desligar supressão de ruído" : "Ligar supressão de ruído"} onClick={() => void toggleQuickNoiseSuppression()}><RiVoiceprintFill className="h-5 w-5" /></IconButton>
                 <IconButton size="sm" className={`${DOCK_ICON_CLASS} ${DOCK_DANGER_ICON_CLASS} hover:bg-red-100 dark:hover:bg-red-950/40`} aria-label={activeVoicePrivate ? "Encerrar ligação privada" : "Desconectar da sala de voz"} title={activeVoicePrivate ? "Encerrar ligação" : "Desconectar"} onClick={() => void (activeVoicePrivate ? endPrivateCall() : leaveVoice())}><RiPhoneFill className="h-5 w-5 rotate-[135deg]" /></IconButton>
@@ -1909,7 +1900,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             </div>}
               {/* linha do usuário: 56, padding 12, avatar 32 a 12 e texto a 52 */}
               <div className="flex h-14 items-center gap-1 px-3">
-                <button type="button" className="own-profile-trigger -ml-1 flex min-w-0 flex-1 items-center gap-2 rounded-lg py-1 pl-1 pr-2 text-left hover:bg-stone-100 dark:hover:bg-white/5" onClick={() => { if (ownProfileOpen) setPresenceMenuOpen(false); setOwnProfileOpen(!ownProfileOpen); }} aria-expanded={ownProfileOpen} aria-label={`Seu perfil: ${profileUser.displayName}, ${PRESENCE_LABELS[profileUser.presenceStatus]}`}><PresenceRing status={profileUser.presenceStatus} dotClassName="dark:!ring-stone-800"><ProfileAvatar name={profileUser.displayName} url={profileUser.avatarUrl} accent={profileUser.accentColor} size="sm" /></PresenceRing><span className="min-w-0 flex-1"><b className="block truncate text-base font-medium leading-[18px]">{profileUser.displayName}</b><small className="block truncate text-xs leading-[13px] text-stone-500 dark:text-stone-400">{activeVoiceChannelId ? `Em voz · ${Math.floor(voiceElapsedSeconds / 60)}:${String(voiceElapsedSeconds % 60).padStart(2, "0")}` : PRESENCE_LABELS[profileUser.presenceStatus]}</small></span></button>
+                <button type="button" className="own-profile-trigger -ml-1 flex min-w-0 flex-1 items-center gap-2 rounded-lg py-1 pl-1 pr-2 text-left hover:bg-stone-100 dark:hover:bg-white/5" onClick={() => { if (ownProfileOpen) setPresenceMenuOpen(false); setOwnProfileOpen(!ownProfileOpen); }} aria-expanded={ownProfileOpen} aria-label={`Seu perfil: ${profileUser.displayName}, ${PRESENCE_LABELS[profileUser.presenceStatus]}`}><PresenceRing status={profileUser.presenceStatus} dotClassName="dark:!ring-stone-800"><ProfileAvatar name={profileUser.displayName} url={profileUser.avatarUrl} accent={profileUser.accentColor} size="sm" /></PresenceRing><span className="min-w-0 flex-1"><b className="block truncate text-base font-medium leading-[18px]">{profileUser.displayName}</b><small className="block truncate text-xs leading-[13px] text-stone-500 dark:text-stone-400">{activeVoiceChannelId ? <><RiVolumeUpFill className="mr-1 inline-block h-3 w-3 align-[-2px]" aria-hidden="true" />Em voz</> : PRESENCE_LABELS[profileUser.presenceStatus]}</small></span></button>
                 <div className="flex shrink-0 items-center gap-1">
                   <span className="flex gap-px">
                   <IconButton size="sm" className={`${DOCK_SPLIT_MAIN_CLASS} ${micControlMuted ? DOCK_DANGER_ICON_CLASS : ""}`} disabled={outputControlMuted} aria-pressed={micControlMuted} aria-label={micControlMuted ? "Ativar microfone" : "Mutar microfone"} title={outputControlMuted ? "Ative o áudio antes de ativar o microfone" : (activeVoiceChannelId ? (micControlMuted ? "Ativar microfone" : "Mutar microfone") : (micControlMuted ? "Entrar com microfone mudo" : "Entrar com microfone ligado"))} onClick={toggleMicrophoneControl}>{micControlMuted ? <RiMicOffFill className="h-5 w-5" /> : <RiMicFill className="h-5 w-5" />}</IconButton>
