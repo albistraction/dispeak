@@ -192,11 +192,12 @@ app.MapGet("/api/desktop/manifest", (IConfiguration config) =>
 
     return Results.Ok(new DesktopUpdateManifest(
         version,
-        config["DESKTOP_MIN_VERSION"] ?? "1.0.0",
+        config["DESKTOP_MIN_VERSION"] ?? version,
         downloadUrl,
         sha256,
         Mandatory: config["DESKTOP_MANDATORY"] == "true",
-        PublishedAt: DateTimeOffset.TryParse(config["DESKTOP_PUBLISHED_AT"], out var publishedAt) ? publishedAt : DateTimeOffset.UtcNow));
+        PublishedAt: DateTimeOffset.TryParse(config["DESKTOP_PUBLISHED_AT"], out var publishedAt) ? publishedAt : DateTimeOffset.UtcNow,
+        FeedUrl: string.IsNullOrWhiteSpace(config["DESKTOP_FEED_URL"]) ? null : config["DESKTOP_FEED_URL"]));
 });
 
 app.MapGet("/api/media/proxy", async (string url, AppDatabase db, MediaProxyService media, HttpContext context, CancellationToken ct) =>

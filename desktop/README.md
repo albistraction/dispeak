@@ -187,39 +187,37 @@ vpk upload github `
 Isso cria a release no GitHub e sobe **todos** os arquivos gerados pelo
 `vpk pack` como assets — é importante usar este comando (ou subir os
 arquivos manualmente, todos juntos, na mesma release) em vez de só o
-`.exe`, porque `VelopackNativeUpdater` (via `Velopack.Sources.GithubSource`)
+`.exe`, porque `VelopackNativeUpdater` (via `Velopack.Sources.SimpleWebSource`, no endereço de `DESKTOP_FEED_URL`)
 espera encontrar o arquivo `RELEASES` e os `.nupkg` ao lado do instalador
 para descobrir e aplicar atualizações incrementais.
 
-### 3. Calcular o SHA-256 e apontar o backend
+### 3. Apontar o backend (o app não tem nenhum endereço de release embutido)
+
+O `publish.ps1` (abaixo) já imprime estes valores. No serviço **backend** do Railway, defina:
+
+- `DESKTOP_APP_VERSION` — a versão nova, ex. `0.7.41`;
+- `DESKTOP_FEED_URL` — a pasta https do feed Velopack (onde estão `releases.win.json` e os
+  `.nupkg`). No GitHub Releases, use `https://github.com/<dono>/<repo>/releases/latest/download/`:
+  aponta sempre para a release mais recente, então não muda a cada versão. Pode ser R2 ou
+  qualquer host estático — trocar onde os releases moram **não exige rebuild do app**;
+- `DESKTOP_SHA256` — o SHA-256 do **pacote completo** `ConcordDesktop-<versão>-full.nupkg`
+  (o mesmo de `releases.win.json`), **não** o do Setup.exe — é contra ele que o updater compara;
+- `DESKTOP_DOWNLOAD_URL` — URL pública do `ConcordDesktop-win-Setup.exe` (instalação nova);
+- `DESKTOP_MIN_VERSION` — versão mínima aceita (padrão: a própria `DESKTOP_APP_VERSION`);
+- `DESKTOP_MANDATORY` — `false` até validar o fluxo.
+
+Nenhuma credencial (o `GITHUB_TOKEN` do passo 2) entra no Railway nem chega ao cliente. O
+repositório de releases precisa ser **público**: o app baixa sem token.
+
+### 4. Atalho: `publish.ps1`
 
 ```powershell
-Get-FileHash .\Releases\ConcordDesktop-win-Setup.exe -Algorithm SHA256
+cd desktop
+.\publish.ps1 -Version 0.7.41 -OutputDir C:\caminho\dos\releases
 ```
 
-No serviço **backend** do Railway, defina:
-
-- `DESKTOP_APP_VERSION` — a versão nova, ex. `1.0.0`;
-- `DESKTOP_DOWNLOAD_URL` — a URL pública do `ConcordDesktop-win-Setup.exe` na
-  release do GitHub (aparece na própria página da release);
-- `DESKTOP_SHA256` — o hash calculado acima;
-- `DESKTOP_MIN_VERSION` — versão mínima ainda aceita sem forçar update
-  (comece igual à própria `DESKTOP_APP_VERSION` na primeira publicação);
-- `DESKTOP_MANDATORY` — `false` na primeira publicação (não force nada
-  antes de validar que o fluxo de atualização funciona de verdade).
-
-Nenhuma credencial (o `GITHUB_TOKEN` usado no passo 2) entra no Railway nem
-chega ao cliente — só a URL pública do asset e o hash.
-
-### 4. Apontar o app para o seu repositório de releases
-
-Antes do passo 1, se ainda não fez isso, defina o repositório de releases
-que o app vai consultar — ou como variável de ambiente ao rodar/empacotar
-(`CONCORD_DESKTOP_RELEASES_REPO=https://github.com/sua-org/concord-desktop-releases`),
-ou trocando `DefaultDesktopReleasesRepoUrl` em
-`Concord.Desktop/Configuration/DesktopEnvironment.cs` (fica vazio de
-propósito no repositório público — sem ele, o app roda normalmente, só sem
-autoatualização nativa).
+Faz o passo 1 com a versão certa no assembly (`-p:Version` — sem isso todo build se apresenta
+como 1.0.0 e nunca parece "mais novo" que o manifesto) e imprime as variáveis do passo 3.
 
 ### 5. Testar antes de distribuir
 

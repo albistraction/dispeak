@@ -73,9 +73,8 @@ public partial class MainWindow : Window
         _coordinator.FrameCaptured += (_, frame) => _videoBridge.PublishFrame(frame.Width, frame.Height, frame.Bgra.Span, frame.TimestampMicros);
 
         var httpClient = new HttpClient { BaseAddress = new Uri(DesktopEnvironment.ApiBaseUrl) };
-        _nativeUpdater = DesktopEnvironment.DesktopReleasesRepoUrl is { Length: > 0 } repoUrl
-            ? new VelopackNativeUpdater(repoUrl)
-            : new NullNativeUpdater();
+        // O endereço do feed vem do manifesto do backend (feedUrl), nunca do app.
+        _nativeUpdater = new VelopackNativeUpdater();
         _updateService = new DesktopUpdateService(
             new UpdateHttpClient(httpClient), appVersion, () => _coordinator.IsCapturing, _nativeUpdater);
 
