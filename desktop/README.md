@@ -191,23 +191,22 @@ arquivos manualmente, todos juntos, na mesma release) em vez de só o
 espera encontrar o arquivo `RELEASES` e os `.nupkg` ao lado do instalador
 para descobrir e aplicar atualizações incrementais.
 
-### 3. Apontar o backend (o app não tem nenhum endereço de release embutido)
+### 3. Apontar o backend (uma vez só)
 
-O `publish.ps1` (abaixo) já imprime estes valores. No serviço **backend** do Railway, defina:
+No serviço **backend** do Railway, uma única variável:
 
-- `DESKTOP_APP_VERSION` — a versão nova, ex. `0.7.41`;
 - `DESKTOP_FEED_URL` — a pasta https do feed Velopack (onde estão `releases.win.json` e os
-  `.nupkg`). No GitHub Releases, use `https://github.com/<dono>/<repo>/releases/latest/download/`:
-  aponta sempre para a release mais recente, então não muda a cada versão. Pode ser R2 ou
-  qualquer host estático — trocar onde os releases moram **não exige rebuild do app**;
-- `DESKTOP_SHA256` — o SHA-256 do **pacote completo** `ConcordDesktop-<versão>-full.nupkg`
-  (o mesmo de `releases.win.json`), **não** o do Setup.exe — é contra ele que o updater compara;
-- `DESKTOP_DOWNLOAD_URL` — URL pública do `ConcordDesktop-win-Setup.exe` (instalação nova);
-- `DESKTOP_MIN_VERSION` — versão mínima aceita (padrão: a própria `DESKTOP_APP_VERSION`);
-- `DESKTOP_MANDATORY` — `false` até validar o fluxo.
+  `.nupkg`). No GitHub Releases: `https://github.com/<dono>/<repo>/releases/latest/download/`.
 
-Nenhuma credencial (o `GITHUB_TOKEN` do passo 2) entra no Railway nem chega ao cliente. O
-repositório de releases precisa ser **público**: o app baixa sem token.
+Só isso. O backend lê o `releases.win.json` (cache de 5 min) e monta o manifesto sozinho:
+versão = maior pacote completo, hash = SHA-256 desse pacote, instalador =
+`ConcordDesktop-win-Setup.exe` na mesma pasta. Publicar uma versão nova é só subir a release —
+nada muda no Railway. Opcional: `DESKTOP_MANDATORY=true` para forçar a atualização.
+
+O app também não tem endereço nenhum embutido: recebe o `feedUrl` do manifesto. Trocar onde os
+releases moram (outro repo, R2, qualquer host estático) é trocar essa variável, sem rebuild.
+O repositório de releases precisa ser **público**: o app baixa sem token. Nenhuma credencial
+(o `GITHUB_TOKEN` do passo 2) entra no Railway nem chega ao cliente.
 
 ### 4. Atalho: `publish.ps1`
 
@@ -217,7 +216,7 @@ cd desktop
 ```
 
 Faz o passo 1 com a versão certa no assembly (`-p:Version` — sem isso todo build se apresenta
-como 1.0.0 e nunca parece "mais novo" que o manifesto) e imprime as variáveis do passo 3.
+como 1.0.0 e nunca parece "mais novo" que o manifesto).
 
 ### 5. Testar antes de distribuir
 

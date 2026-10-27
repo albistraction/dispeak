@@ -65,6 +65,8 @@ builder.Services.AddHttpClient<MyInstantsService>(client =>
     client.Timeout = TimeSpan.FromSeconds(8);
     client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36");
 });
+builder.Services.AddSingleton<DesktopFeedService>(services => new DesktopFeedService(services.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(DesktopFeedService)), services.GetRequiredService<IConfiguration>(), services.GetRequiredService<ILogger<DesktopFeedService>>()));
+builder.Services.AddHttpClient(nameof(DesktopFeedService), client => client.Timeout = TimeSpan.FromSeconds(8));
 builder.Services.AddHttpClient<FilmesJrCatalogService>(client => client.Timeout = TimeSpan.FromSeconds(12))
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
 builder.Services.AddHttpClient<CloudflareTurnService>(client =>
@@ -180,25 +182,12 @@ app.MapGet("/api/app-version", (IConfiguration config) => Results.Ok(new Fronten
     DateTimeOffset.TryParse(config["FRONTEND_BUILT_AT"], out var builtAt) ? builtAt : null)));
 
 // Manifesto do instalador nativo (Velopack), consumido pelo mesmo update
-// service. O binário em si nunca passa pelo Railway — só a URL assinada
-// (GitHub Releases/R2) e o SHA-256 esperado. Sem credencial de storage aqui.
-app.MapGet("/api/desktop/manifest", (IConfiguration config) =>
-{
-    var version = config["DESKTOP_APP_VERSION"];
-    var downloadUrl = config["DESKTOP_DOWNLOAD_URL"];
-    var sha256 = config["DESKTOP_SHA256"];
-    if (string.IsNullOrWhiteSpace(version) || string.IsNullOrWhiteSpace(downloadUrl) || string.IsNullOrWhiteSpace(sha256))
-        return Results.NotFound(new { message = "Nenhuma versão do app desktop publicada ainda." });
-
-    return Results.Ok(new DesktopUpdateManifest(
-        version,
-        config["DESKTOP_MIN_VERSION"] ?? version,
-        downloadUrl,
-        sha256,
-        Mandatory: config["DESKTOP_MANDATORY"] == "true",
-        PublishedAt: DateTimeOffset.TryParse(config["DESKTOP_PUBLISHED_AT"], out var publishedAt) ? publishedAt : DateTimeOffset.UtcNow,
-        FeedUrl: string.IsNullOrWhiteSpace(config["DESKTOP_FEED_URL"]) ? null : config["DESKTOP_FEED_URL"]));
-});
+// service. Tudo sai do próprio feed (DESKTOP_FEED_URL → releases.win.json):
+// publicar versão nova é só subir a release. O binário nunca passa pelo Railway.
+app.MapGet("/api/desktop/manifest", async (DesktopFeedService feed, CancellationToken ct) =>
+    await feed.GetManifestAsync(ct) is { } manifest
+        ? Results.Ok(manifest)
+        : Results.NotFound(new { message = "Nenhuma versão do app desktop publicada ainda." }));
 
 app.MapGet("/api/media/proxy", async (string url, AppDatabase db, MediaProxyService media, HttpContext context, CancellationToken ct) =>
 {

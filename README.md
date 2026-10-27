@@ -149,7 +149,7 @@ Cliente nativo opcional em `desktop/` (C#/.NET 8, WPF, WebView2 e Velopack, tota
 
 Publicar uma atualização **web** (frontend): é o deploy normal do Railway — nada além disso, o desktop recarrega sozinho.
 
-Publicar uma atualização **nativa** (executável): `dotnet publish` + `vpk pack` (assinado) + `vpk upload github` para um repositório de releases dedicado, depois calcule o SHA-256 e defina no serviço backend do Railway: `DESKTOP_APP_VERSION`, `DESKTOP_DOWNLOAD_URL`, `DESKTOP_SHA256`, `DESKTOP_MIN_VERSION` (se for exigir a atualização) e `DESKTOP_MANDATORY`. Passo a passo completo (certificado de assinatura, criação do repositório de releases, comandos) em [`desktop/README.md`](desktop/README.md).
+Publicar uma atualização **nativa** (executável): `dotnet publish` + `vpk pack` (assinado) + `vpk upload github` para um repositório de releases dedicado. No backend do Railway basta uma variável, configurada uma vez: `DESKTOP_FEED_URL` (ex.: `https://github.com/<dono>/<repo>/releases/latest/download/`) — versão e hash saem do próprio feed. Passo a passo completo (certificado de assinatura, criação do repositório de releases, comandos) em [`desktop/README.md`](desktop/README.md).
 
 ## Limites importantes
 
