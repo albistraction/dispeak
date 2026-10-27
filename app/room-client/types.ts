@@ -223,6 +223,16 @@ export type RoomClientProps = {
    * o mute em si continua só em `micMuted`/`outputMuted`, internos a este componente. */
   onToggleMic?(): void;
   onToggleOutput?(): void;
+  /** Menu rápido de dispositivo aberto no painel do usuário — a barra de chamada em tela
+   * cheia abre os MESMOS menus pelas setas (`toggleQuickAudioMenu` do workspace). */
+  audioMenu?: "mic" | "output" | "";
+  onToggleAudioMenu?(kind: "mic" | "output"): void;
+  soundboardOpen?: boolean;
+  onToggleSoundboard?(): void;
+  /** Host dentro do .player-shell (só existe com a barra de chamada em tela cheia montada):
+   * o workspace renderiza os popovers do painel do usuário nele por portal, porque um
+   * portal para document.body fica por baixo do elemento em tela cheia. */
+  onFullscreenPopoverHost?(host: HTMLElement | null): void;
   /** Botão de abrir a gaveta de servidores/canais (só em telas estreitas) — o workspace decide o conteúdo; aqui só ocupa o início do cabeçalho. */
   navigationSlot?: ReactNode;
   /** Ações globais (notificações, tema) que o workspace pendura na ponta direita do cabeçalho — canal e conversa privada. */
