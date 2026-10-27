@@ -95,4 +95,4 @@ public sealed record VoiceEnhanceTicketRequest(Guid SessionId);
 public sealed record VoiceEnhanceTicketResponse(string Ticket, int ExpiresInMs);
 
 public sealed record FrontendVersionInfo(string Version, string? Commit, DateTimeOffset? BuiltAt);
-public sealed record DesktopUpdateManifest(string Version, string MinimumVersion, string DownloadUrl, string Sha256, bool Mandatory, DateTimeOffset PublishedAt);
+public sealed record DesktopUpdateManifest(string Version, string MinimumVersion, string DownloadUrl, string Sha256, bool Mandatory, DateTimeOffset PublishedAt, string? FeedUrl = null);

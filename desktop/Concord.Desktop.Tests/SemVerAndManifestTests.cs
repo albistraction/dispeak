@@ -56,4 +56,22 @@ public class UpdateManifestTests
         Assert.False(Manifest("1.0.0", sha: new string('z', 64)).IsValidSha256());
         Assert.True(Manifest("1.0.0", sha: new string('f', 64)).IsValidSha256());
     }
+
+    [Fact]
+    public void HasValidFeedUrl_AcceptsOnlyAbsoluteHttps()
+    {
+        Assert.False((Manifest("1.0.0") with { FeedUrl = null }).HasValidFeedUrl());
+        Assert.False((Manifest("1.0.0") with { FeedUrl = "http://example.com/feed/" }).HasValidFeedUrl());
+        Assert.False((Manifest("1.0.0") with { FeedUrl = "releases/" }).HasValidFeedUrl());
+        Assert.True((Manifest("1.0.0") with { FeedUrl = "https://github.com/owner/repo/releases/latest/download/" }).HasValidFeedUrl());
+    }
+
+    [Fact]
+    public void Manifest_ReadsFeedUrlFromBackendJson()
+    {
+        const string json = "{\"version\":\"0.7.41\",\"minimumVersion\":\"0.7.41\",\"downloadUrl\":\"https://x/Setup.exe\",\"sha256\":\"" + "ab" + "\",\"mandatory\":false,\"publishedAt\":\"2026-10-26T00:00:00Z\",\"feedUrl\":\"https://feed.example/\"}";
+        var manifest = System.Text.Json.JsonSerializer.Deserialize<UpdateManifest>(json)!;
+        Assert.Equal("https://feed.example/", manifest.FeedUrl);
+        Assert.True(manifest.HasValidFeedUrl());
+    }
 }
