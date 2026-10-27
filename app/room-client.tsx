@@ -1,8 +1,8 @@
 "use client";
 
-import { FormEvent, Suspense, forwardRef, lazy, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { FormEvent, Suspense, forwardRef, lazy, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiWindowFill, RiArrowDownSFill, RiAttachmentFill, RiFullscreenExitFill, RiPencilFill, RiEmotionFill, RiFullscreenFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiPictureInPictureFill, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill, RiHistoryFill, RiArrowRightSFill } from "@remixicon/react";
+import { RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiWindowFill, RiArrowDownSFill, RiAttachmentFill, RiFullscreenExitFill, RiPencilFill, RiEmotionFill, RiFullscreenFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiPictureInPictureFill, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill, RiHistoryFill, RiArrowRightSFill, RiVideoOnFill, RiVideoOffFill, RiMovieFill, RiSoundModuleFill } from "@remixicon/react";
 import type { EmojiClickData } from "emoji-picker-react";
 import { API_URL, api } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
@@ -162,13 +162,28 @@ const SFU_SUBSCRIBE_MAX_ATTEMPTS = 4;
 const SFU_SUBSCRIBE_RETRY_BASE_MS = 1_000;
 const SFU_SUBSCRIBE_RETRY_CAP_MS = 4_000;
 
+/* Barra de chamada em tela cheia: botões de 48, raio 8, ícone 24, gap 8, sobre gradiente
+   escuro (fica sempre por cima de vídeo, então não segue o tema claro). Mutado = ícone vermelho. */
+const CALL_BAR_BUTTON_CLASS = "!h-12 !w-12 !rounded-lg focus-visible:!outline-brand-300";
+const CALL_BAR_SPLIT_MAIN_CLASS = `${CALL_BAR_BUTTON_CLASS} !rounded-r-none !bg-stone-800/90 !text-stone-100 hover:!bg-stone-700`;
+const CALL_BAR_SPLIT_CARET_CLASS = "voice-dock-shortcut-caret !h-12 !w-5 !rounded-l-none !rounded-r-lg !bg-stone-800/90 !text-stone-300 hover:!bg-stone-700 hover:!text-stone-100 focus-visible:!outline-brand-300";
+const CALL_BAR_MUTED_CLASS = "!text-red-400";
+const CALL_BAR_HANGUP_CLASS = `${CALL_BAR_BUTTON_CLASS} !w-14 !bg-red-600 !text-white hover:!bg-red-700`;
+const callBarActionClass = (active: boolean) => `${CALL_BAR_BUTTON_CLASS} ${active ? "!bg-brand-500 !text-white hover:!bg-brand-600" : "!bg-stone-800/90 !text-stone-100 hover:!bg-stone-700"}`;
+
+/* Os controles do player não somem com foco de teclado dentro dele nem com um menu
+   da barra de chamada aberto (os popovers do workspace entram por portal no host). */
+function playerControlsPinned(player: HTMLElement | null, popoverHost: HTMLElement | null) { const focused = document.activeElement; return Boolean(popoverHost?.childElementCount) || Boolean(player && focused && player.contains(focused) && focused.matches(":focus-visible")); }
+
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup, onToggleMic, onToggleOutput, navigationSlot, headerActions, channelTopic, authorDirectory },
+  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup, onToggleMic, onToggleOutput, audioMenu = "", onToggleAudioMenu, soundboardOpen = false, onToggleSoundboard, onFullscreenPopoverHost, navigationSlot, headerActions, channelTopic, authorDirectory },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamVideoRef = useRef<HTMLVideoElement>(null);
   const playerShellRef = useRef<HTMLDivElement>(null);
+  const fullscreenPopoverHostRef = useRef<HTMLDivElement | null>(null);
+  const bindFullscreenPopoverHost = useCallback((node: HTMLDivElement | null) => { fullscreenPopoverHostRef.current = node; onFullscreenPopoverHost?.(node); }, [onFullscreenPopoverHost]);
   const screenAudioRef = useRef<HTMLAudioElement>(null);
   const chatLogRef = useRef<HTMLDivElement>(null);
   const screenVolumeRef = useRef(1);
@@ -456,7 +471,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const viewingRemoteBroadcast = Boolean(selectedRemoteBroadcast);
   const watchingBroadcast = viewingSyncSession || viewingRemoteBroadcast;
   const showViewerControls = watchingBroadcast;
-  const playerControlsAutoHide = showViewerControls && !(viewingSyncSession && conductingSyncSession);
+  const fullscreenCallBar = playerFullscreen && isConnectedToVoice;
+  /* em tela cheia com voz tudo some com o mouse parado, inclusive para quem conduz a sessão ou vê a própria tela */
+  const playerControlsAutoHide = (showViewerControls && !(viewingSyncSession && conductingSyncSession)) || fullscreenCallBar;
   const voiceSuppressionLabel = voiceSuppressionMode === "cloud-enhanced" ? "Forte (servidor)" : voiceSuppressionMode === "strong" ? "Supressão forte" : voiceSuppressionMode === "rnnoise" ? "RNNoise" : voiceSuppressionMode === "shaped" ? "Realce" : voiceSuppressionMode === "browser" ? "Filtro nativo" : voiceSuppressionMode === "loading" ? "Carregando…" : "Desligada";
   const alternativeBroadcastCount = Number(Boolean(syncSession && selectedBroadcastId !== "sync"))
     + Number(Boolean(screenStreamRef.current && selectedBroadcastId !== "local-screen"))
@@ -753,7 +770,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     playerControlsTimerRef.current = null;
     setPlayerControlsVisible(true);
     if (!playerControlsAutoHide) return;
-    playerControlsTimerRef.current = window.setTimeout(() => setPlayerControlsVisible(false), 2800);
+    playerControlsTimerRef.current = window.setTimeout(() => { if (!playerControlsPinned(playerShellRef.current, fullscreenPopoverHostRef.current)) setPlayerControlsVisible(false); }, 2800);
     return () => {
       if (playerControlsTimerRef.current !== null) window.clearTimeout(playerControlsTimerRef.current);
       playerControlsTimerRef.current = null;
@@ -1232,9 +1249,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setMuted: setMicrophoneMuted,
     setOutputMuted: setPlaybackOutputMuted,
     updatePresence: (level, muted, outputMuted) => { broadcastVoiceActivity(level, muted, outputMuted); },
-    toggleScreenShare: () => { if (!isConnectedToVoice) { setNotice("Entre em uma sala de voz antes de transmitir."); return; } if (screenSharingRef.current) void stopSharing(); else { setShareCaptureError(""); setShareModal(true); } },
-    toggleCamera: () => { if (!isConnectedToVoice) { setNotice("Entre em uma sala de voz antes de ligar a webcam."); return; } if (!cameraStarting) void toggleCamera(); },
-    toggleSyncSession: () => { if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de abrir um filme."); return; } if (syncSessionRef.current) stopSyncSession(); else setSyncModal(true); },
+    toggleScreenShare: () => requestScreenShareToggle(),
+    toggleCamera: () => requestCameraToggle(),
+    toggleSyncSession: () => requestSyncSessionToggle(),
     watchLive: requestLiveWatch,
     getLivePreview,
     getSyncPreview,
@@ -2697,16 +2714,20 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     changeScreenVolume(screenVolumeRef.current > 0 ? 0 : Math.max(0.1, previousScreenVolumeRef.current));
   }
 
+  function requestScreenShareToggle() { if (!isConnectedToVoice) { setNotice("Entre em uma sala de voz antes de transmitir."); return; } if (screenSharingRef.current) void stopSharing(); else { setShareCaptureError(""); setShareModal(true); } }
+  function requestCameraToggle() { if (!isConnectedToVoice) { setNotice("Entre em uma sala de voz antes de ligar a webcam."); return; } if (!cameraStarting) void toggleCamera(); }
+  function requestSyncSessionToggle() { if (!isCurrentVoiceChannel) { setNotice("Entre nesta sala de voz antes de abrir um filme."); return; } if (syncSessionRef.current) stopSyncSession(); else setSyncModal(true); }
+  /* Os modais de transmitir tela e de sessão sincronizada vivem fora do .player-shell
+     (o de sessão é portal para o body): em tela cheia ficariam invisíveis por baixo
+     dela, então a barra de chamada sai da tela cheia antes de abrir um deles. */
+  async function runOutsidePlayerFullscreen(action: () => void) { const fullscreenDocument = document as WebkitFullscreenDocument; if (document.fullscreenElement ?? fullscreenDocument.webkitFullscreenElement) await togglePlayerFullscreen(); action(); }
+
   function revealPlayerControls() {
     setPlayerControlsVisible(true);
     if (playerControlsTimerRef.current !== null) window.clearTimeout(playerControlsTimerRef.current);
     playerControlsTimerRef.current = null;
     if (!playerControlsAutoHide) return;
-    playerControlsTimerRef.current = window.setTimeout(() => {
-      const player = playerShellRef.current;
-      if (player?.contains(document.activeElement)) return;
-      setPlayerControlsVisible(false);
-    }, 2800);
+    playerControlsTimerRef.current = window.setTimeout(() => { if (!playerControlsPinned(playerShellRef.current, fullscreenPopoverHostRef.current)) setPlayerControlsVisible(false); }, 2800);
   }
 
   function changeShareProfile(profile: ScreenQualityProfile) {
@@ -4978,14 +4999,30 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               <small className="text-[10px] font-bold uppercase tracking-wide text-brand-300">{viewingSyncSession ? "Sessão sincronizada" : selectedRemoteBroadcast?.kind === "camera" ? "Webcam ao vivo" : "Transmissão ao vivo"}</small>
               <strong className="truncate text-base font-semibold">{viewingSyncSession && syncSession ? syncSession.mediaTitle : selectedRemoteBroadcast?.displayName ?? user.displayName}</strong>
             </div>}
-            {/* Em tela cheia o fullscreen do navegador esconde tudo fora do .player-shell,
-                inclusive o dock de voz da sidebar (workspace-client.tsx) — sem isto não dá
-                para mutar o microfone ou o áudio sem sair da tela cheia. Reaproveita o mesmo
-                estado/ação do dock (micMuted/outputMuted locais + onToggleMic/onToggleOutput
-                vindos do workspace), nunca um segundo canal de mute. */}
-            {playerFullscreen && isConnectedToVoice && <div className={`absolute right-3.5 top-3.5 z-[5] flex items-center gap-1.5 rounded-xl border border-white/10 bg-stone-950/85 px-1.5 py-1.5 text-stone-100 backdrop-blur transition-all ${playerControlsAutoHide ? (playerControlsVisible ? "opacity-100" : "-translate-y-1 opacity-0") : ""}`} aria-label="Controles de voz em tela cheia">
-              <IconButton size="sm" active={micMuted} disabled={outputMuted} aria-pressed={micMuted} aria-label={micMuted ? "Ativar microfone" : "Mutar microfone"} title={outputMuted ? "Ative o áudio antes de ativar o microfone" : (micMuted ? "Ativar microfone" : "Mutar microfone")} className="text-stone-100 hover:bg-white/10" onClick={() => onToggleMic?.()}>{micMuted ? <RiMicOffFill className="h-3.5 w-3.5" /> : <RiMicFill className="h-3.5 w-3.5" />}</IconButton>
-              <IconButton size="sm" active={outputMuted} aria-pressed={outputMuted} aria-label={outputMuted ? "Ativar som" : "Mutar som"} title={outputMuted ? "Ativar som" : "Mutar som e microfone"} className="text-stone-100 hover:bg-white/10" onClick={() => onToggleOutput?.()}>{outputMuted ? <RiVolumeMuteFill className="h-3.5 w-3.5" /> : <RiHeadphoneFill className="h-3.5 w-3.5" />}</IconButton>
+            {/* Em tela cheia só o .player-shell fica visível — o painel do usuário (workspace-client.tsx)
+                some junto com o resto. A barra repete os controles dele no rodapé, centralizada,
+                chamando as mesmas ações (onToggleMic/onToggleOutput, toggles deste componente,
+                onMobileVoiceHangup), nunca um segundo estado de mute. Os menus de dispositivo e o
+                soundboard do workspace entram por portal no host abaixo, dentro da tela cheia:
+                um portal para document.body ficaria por baixo dela. */}
+            {fullscreenCallBar && <div className={`fullscreen-call-bar pointer-events-none absolute inset-x-0 bottom-0 z-[7] flex justify-center bg-gradient-to-t from-black/85 via-black/45 to-transparent px-4 pb-4 pt-16 transition-all ${playerControlsVisible ? "opacity-100" : "translate-y-3 opacity-0"}`}>
+              <div className={`relative flex items-center gap-2 ${playerControlsVisible ? "pointer-events-auto" : "pointer-events-none"}`} role="toolbar" aria-label="Controles da chamada em tela cheia">
+                <div ref={bindFullscreenPopoverHost} className="fullscreen-popover-host absolute bottom-full left-1/2 mb-2 h-0 w-80 max-w-[calc(100vw-2rem)] -translate-x-1/2" />
+                <span className="flex gap-px">
+                  <IconButton className={`${CALL_BAR_SPLIT_MAIN_CLASS} ${micMuted ? CALL_BAR_MUTED_CLASS : ""}`} disabled={outputMuted} aria-pressed={micMuted} aria-label={micMuted ? "Ativar microfone" : "Mutar microfone"} title={outputMuted ? "Ative o áudio antes de ativar o microfone" : (micMuted ? "Ativar microfone" : "Mutar microfone")} onClick={() => onToggleMic?.()}>{micMuted ? <RiMicOffFill className="h-6 w-6" /> : <RiMicFill className="h-6 w-6" />}</IconButton>
+                  {onToggleAudioMenu && <IconButton className={CALL_BAR_SPLIT_CARET_CLASS} aria-haspopup="dialog" aria-expanded={audioMenu === "mic"} aria-label="Mais opções de microfone" title="Mais opções de microfone" onClick={() => onToggleAudioMenu("mic")}><RiArrowDownSFill className="h-4 w-4" /></IconButton>}
+                </span>
+                <span className="flex gap-px">
+                  <IconButton className={`${CALL_BAR_SPLIT_MAIN_CLASS} ${outputMuted ? CALL_BAR_MUTED_CLASS : ""}`} aria-pressed={outputMuted} aria-label={outputMuted ? "Ativar som" : "Mutar som"} title={outputMuted ? "Ativar som" : "Mutar som e microfone"} onClick={() => onToggleOutput?.()}>{outputMuted ? <RiVolumeMuteFill className="h-6 w-6" /> : <RiHeadphoneFill className="h-6 w-6" />}</IconButton>
+                  {onToggleAudioMenu && <IconButton className={CALL_BAR_SPLIT_CARET_CLASS} aria-haspopup="dialog" aria-expanded={audioMenu === "output"} aria-label="Mais opções de áudio" title="Mais opções de áudio" onClick={() => onToggleAudioMenu("output")}><RiArrowDownSFill className="h-4 w-4" /></IconButton>}
+                </span>
+                <IconButton className={callBarActionClass(cameraSharing)} disabled={cameraStarting} aria-pressed={cameraSharing} aria-label={cameraSharing ? "Desligar webcam" : "Ligar webcam"} title={cameraSharing ? "Desligar webcam" : "Ligar webcam"} onClick={requestCameraToggle}>{cameraSharing ? <RiVideoOnFill className="h-6 w-6" /> : <RiVideoOffFill className="h-6 w-6" />}</IconButton>
+                <IconButton className={callBarActionClass(screenSharing)} aria-pressed={screenSharing} aria-label={screenSharing ? "Parar transmissão de tela" : "Transmitir tela"} title={screenSharing ? "Parar transmissão de tela" : "Transmitir tela (sai da tela cheia para escolher a fonte)"} onClick={() => { if (screenSharing) requestScreenShareToggle(); else void runOutsidePlayerFullscreen(requestScreenShareToggle); }}><RiCastFill className="h-6 w-6" /></IconButton>
+                <IconButton className={callBarActionClass(Boolean(syncSession))} disabled={!isCurrentVoiceChannel} aria-pressed={Boolean(syncSession)} aria-label={syncSession ? "Encerrar sessão de filme" : "Abrir sessão de filme"} title={isCurrentVoiceChannel ? (syncSession ? "Encerrar sessão sincronizada" : "Sessão sincronizada (sai da tela cheia para escolher o filme)") : "Entre na sala exibida para abrir um filme"} onClick={() => { if (syncSessionRef.current) requestSyncSessionToggle(); else void runOutsidePlayerFullscreen(requestSyncSessionToggle); }}><RiMovieFill className="h-6 w-6" /></IconButton>
+                {onToggleSoundboard && <IconButton className={`soundboard-trigger ${callBarActionClass(soundboardOpen)}`} aria-haspopup="dialog" aria-expanded={soundboardOpen} aria-label="Sons do soundboard" title="Sons do soundboard" onClick={onToggleSoundboard}><RiSoundModuleFill className="h-6 w-6" /></IconButton>}
+                {onMobileVoiceHangup && <><i className="mx-1 h-8 w-px bg-white/20" aria-hidden="true" /><IconButton className={CALL_BAR_HANGUP_CLASS} aria-label={mobileVoiceHangupTitle ?? "Desconectar"} title={mobileVoiceHangupTitle ?? "Desconectar"} onClick={onMobileVoiceHangup}><RiPhoneFill className="h-6 w-6 rotate-[135deg]" /></IconButton></>}
+              </div>
+              <IconButton className={`${callBarActionClass(false)} absolute bottom-4 right-4 ${playerControlsVisible ? "pointer-events-auto" : "pointer-events-none"}`} onClick={() => void togglePlayerFullscreen()} aria-label="Sair da tela cheia" title="Sair da tela cheia"><RiFullscreenExitFill className="h-6 w-6" /></IconButton>
             </div>}
             {viewingSyncSession && syncSession?.conductor && syncMedia && syncPlayerPaused && <button type="button" className="absolute left-1/2 top-1/2 z-[5] grid h-16 w-16 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-white/25 bg-black/70 text-white backdrop-blur hover:bg-brand-600" onClick={() => void toggleConductorPlayback()} aria-label="Reproduzir para todos" data-tooltip="Reproduzir para todos"><RiPlayFill className="h-6 w-6" /></button>}
             {viewingSyncSession && syncSession?.conductor && filmesJrQueue && hasFilmesJrEpisodeList && filmesJrEpisodesOpen && <div className="absolute inset-0 z-[6] flex justify-end bg-black/50" onPointerDown={(event) => { if (event.target === event.currentTarget) setFilmesJrEpisodesOpen(false); }}>
@@ -5014,7 +5051,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 </div>
               </aside>
             </div>}
-            {broadcastActive && !(viewingSyncSession && syncSession?.kind === "youtube") && ((viewingSyncSession && conductingSyncSession) || showViewerControls) && <div className={`absolute inset-x-3.5 bottom-3.5 z-[4] flex min-h-[52px] items-center gap-2 rounded-xl border border-white/10 bg-stone-950/85 px-2.5 py-1.5 text-stone-100 backdrop-blur transition-all ${playerControlsAutoHide ? (playerControlsVisible ? "opacity-100" : "translate-y-3 opacity-0") : ""}`}>
+            {broadcastActive && !(viewingSyncSession && syncSession?.kind === "youtube") && ((viewingSyncSession && conductingSyncSession) || showViewerControls) && <div className={`absolute inset-x-3.5 ${fullscreenCallBar ? "bottom-[84px]" : "bottom-3.5"} z-[4] flex min-h-[52px] items-center gap-2 rounded-xl border border-white/10 bg-stone-950/85 px-2.5 py-1.5 text-stone-100 backdrop-blur transition-all ${playerControlsAutoHide ? (playerControlsVisible ? "opacity-100" : "translate-y-3 opacity-0") : ""}`}>
               {viewingSyncSession && syncSession?.conductor && <div className="flex min-w-0 flex-1 items-center gap-1.5">
                 <IconButton size="sm" className="text-stone-100 hover:bg-white/10" onClick={() => void toggleConductorPlayback()} aria-label={syncPlayerPaused ? "Reproduzir para todos" : "Pausar para todos"} title={syncPlayerPaused ? "Reproduzir para todos" : "Pausar para todos"}>{syncPlayerPaused ? <RiPlayFill className="h-3.5 w-3.5" /> : <RiPauseFill className="h-3.5 w-3.5" />}</IconButton>
                 <input className="range-slider min-w-0 flex-1 text-brand-400" type="range" min="0" max={Math.max(0, effectiveSyncDuration)} step="0.1" value={Math.min(syncPosition, Math.max(0, effectiveSyncDuration))} disabled={!effectiveSyncDuration} onChange={(event) => seekConductor(Number(event.target.value))} aria-label="Posição sincronizada do filme" />
@@ -5028,7 +5065,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 <input className="range-slider w-16 text-brand-400" type="range" min="0" max="100" step="1" value={Math.round(screenVolume * 100)} onChange={(event) => changeScreenVolume(Number(event.target.value) / 100)} aria-label={syncSession ? "Volume local do player sincronizado" : "Volume local da transmissão de tela"} />
                 <span className="w-8 shrink-0 text-right text-[10px] text-stone-300">{Math.round(screenVolume * 100)}%</span>
                 <IconButton size="sm" active={pictureInPicture} className="text-stone-100 hover:bg-white/10" disabled={!pictureInPictureSupported} onClick={() => void togglePictureInPicture()} aria-label={pictureInPicture ? "Fechar Picture-in-Picture" : "Abrir Picture-in-Picture"} title={pictureInPictureSupported ? (pictureInPicture ? "Fechar Picture-in-Picture" : "Picture-in-Picture") : "Picture-in-Picture indisponível neste navegador"}><RiPictureInPictureFill className="h-3.5 w-3.5" /></IconButton>
-                <IconButton size="sm" active={playerFullscreen} className="text-stone-100 hover:bg-white/10" onClick={() => void togglePlayerFullscreen()} aria-label={playerFullscreen ? "Sair da tela cheia" : "Abrir em tela cheia"} title={playerFullscreen ? "Sair da tela cheia" : "Tela cheia"}>{playerFullscreen ? <RiFullscreenExitFill className="h-3.5 w-3.5" /> : <RiFullscreenFill className="h-3.5 w-3.5" />}</IconButton>
+                {!fullscreenCallBar && <IconButton size="sm" active={playerFullscreen} className="text-stone-100 hover:bg-white/10" onClick={() => void togglePlayerFullscreen()} aria-label={playerFullscreen ? "Sair da tela cheia" : "Abrir em tela cheia"} title={playerFullscreen ? "Sair da tela cheia" : "Tela cheia"}>{playerFullscreen ? <RiFullscreenExitFill className="h-3.5 w-3.5" /> : <RiFullscreenFill className="h-3.5 w-3.5" />}</IconButton>}
               </div>}
             </div>}
           </div>

@@ -37,17 +37,19 @@ test("mostra mic/fone em tela cheia reaproveitando o mute já existente, sem can
     readFile(new URL("app/workspace-client.tsx", root), "utf8"),
   ]);
 
-  // O overlay só existe dentro do .player-shell e só quando o navegador
+  // A barra de chamada só existe dentro do .player-shell e só quando o navegador
   // realmente fullscreenou esse container E a chamada está conectada —
   // nunca aparece flutuando fora dele (fullscreen não "vaza" DOM irmão).
-  assert.match(room, /\{playerFullscreen && isConnectedToVoice && <div className=\{`absolute right-3\.5 top-3\.5/);
+  // Substituiu a pílula do canto superior direito (ver rendered-html.test.mjs).
+  assert.match(room, /const fullscreenCallBar = playerFullscreen && isConnectedToVoice;/);
+  assert.match(room, /\{fullscreenCallBar && <div className=\{`fullscreen-call-bar /);
   assert.match(room, /onClick=\{\(\) => onToggleMic\?\.\(\)\}/);
   assert.match(room, /onClick=\{\(\) => onToggleOutput\?\.\(\)\}/);
   // O mute exibido/alternado é o mesmo estado local já usado pelo dock de
   // voz (micMuted/outputMuted, espelhados via setMuted/setOutputMuted no
   // ref) — não duplica em nova prop de estado.
-  assert.match(room, /active=\{micMuted\} disabled=\{outputMuted\}/);
-  assert.match(room, /active=\{outputMuted\}.*aria-pressed=\{outputMuted\}/);
+  assert.match(room, /micMuted \? CALL_BAR_MUTED_CLASS : ""\}`\} disabled=\{outputMuted\} aria-pressed=\{micMuted\}/);
+  assert.match(room, /outputMuted \? CALL_BAR_MUTED_CLASS : ""\}`\} aria-pressed=\{outputMuted\}/);
   assert.match(types, /onToggleMic\?\(\): void;/);
   assert.match(types, /onToggleOutput\?\(\): void;/);
   // workspace-client.tsx passa os mesmos toggles já usados pelo dock da

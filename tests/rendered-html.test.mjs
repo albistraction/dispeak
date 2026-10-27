@@ -554,7 +554,8 @@ test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async 
   assert.match(room, /const viewingSyncSession = Boolean\(syncSession && selectedBroadcastId === "sync"\)/);
   assert.match(room, /const viewingRemoteBroadcast = Boolean\(selectedRemoteBroadcast\)/);
   assert.match(room, /const showViewerControls = watchingBroadcast;/);
-  assert.match(room, /const playerControlsAutoHide = showViewerControls && !\(viewingSyncSession && conductingSyncSession\)/);
+  // em tela cheia com voz a barra de chamada também some com o mouse parado (inclusive para o condutor)
+  assert.match(room, /const playerControlsAutoHide = \(showViewerControls && !\(viewingSyncSession && conductingSyncSession\)\) \|\| fullscreenCallBar;/);
   assert.match(room, /playerControlsTimerRef[\s\S]*setPlayerControlsVisible\(false\)/);
   assert.match(room, /onPointerMove=\{revealPlayerControls\}/);
   // O auto-hide da barra de controles virou opacidade/translate condicional
@@ -1764,7 +1765,9 @@ test("soundboard: o botão só existe durante chamada ativa e a mistura sai pela
 
   // mesma condição que já guarda o resto do dock de voz (activeVoiceChannelId) — nunca aparece fora de uma chamada
   const voiceDock = workspace.slice(workspace.indexOf("{activeVoiceChannelId && <div className=\"voice-dock-status"), workspace.indexOf("{/* linha do usuário"));
-  assert.match(voiceDock, /<IconButton className=\{`soundboard-trigger \$\{mediaDockActionClass\(soundboardOpen\)\}`\}[\s\S]*?onClick=\{\(\) => \{ setQuickAudioMenu\(""\); setConnectionStatsOpen\(false\); setSoundboardOpen\(\(current\) => !current\); \}\}><RiSoundModuleFill/);
+  // o mesmo toggle serve o painel e a barra de chamada em tela cheia (room-client.tsx)
+  assert.match(voiceDock, /<IconButton className=\{`soundboard-trigger \$\{mediaDockActionClass\(soundboardOpen\)\}`\}[\s\S]*?onClick=\{toggleSoundboardPanel\}><RiSoundModuleFill/);
+  assert.match(workspace, /function toggleSoundboardPanel\(\) \{ setQuickAudioMenu\(""\); setConnectionStatsOpen\(false\); setSoundboardOpen\(\(current\) => !current\); \}/);
   // atribuição ao MyInstants, exigida pelo README do projeto não-oficial
   assert.match(workspace, /Sons via MyInstants \(não oficial\)/);
 
@@ -2037,4 +2040,47 @@ test("cronômetro é da CHAMADA, ao lado da sala de voz, e não da pessoa na lin
   assert.match(bridge, /callStartedAt = presence\.CallStartedAt,/);
   assert.match(signaling, /if \(others\.Length == 0\) _callStartedAt\[channelId\] = current\.JoinedAt;/);
   assert.match(signaling, /type = "signal_ready",\s*sessionId = current\.SessionId,\s*callStartedAt,/);
+});
+
+test("tela cheia com voz ganha a barra de chamada centralizada embaixo, com popovers dentro da tela cheia", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const types = await readFile(new URL("app/room-client/types.ts", root), "utf8");
+  const shellStart = room.indexOf('<div ref={playerShellRef} className="player-shell');
+  const shellEnd = room.indexOf('<div className="flex min-h-[30px] items-center justify-between', shellStart);
+  assert.ok(shellStart > 0 && shellEnd > shellStart, "player-shell precisa existir");
+  const shell = room.slice(shellStart, shellEnd);
+  // só com voz conectada, dentro do elemento que entra em tela cheia, centralizada no rodapé sobre gradiente escuro
+  assert.match(room, /const fullscreenCallBar = playerFullscreen && isConnectedToVoice;/);
+  assert.match(shell, /\{fullscreenCallBar && <div className=\{`fullscreen-call-bar pointer-events-none absolute inset-x-0 bottom-0 z-\[7\] flex justify-center bg-gradient-to-t from-black\/85/);
+  const bar = shell.slice(shell.indexOf("{fullscreenCallBar && <div"));
+  assert.match(bar, /role="toolbar" aria-label="Controles da chamada em tela cheia"/);
+  // mesmos controles do painel do usuário, chamando as mesmas ações
+  assert.match(bar, /aria-pressed=\{micMuted\}.*onClick=\{\(\) => onToggleMic\?\.\(\)\}/);
+  assert.match(bar, /aria-expanded=\{audioMenu === "mic"\} aria-label="Mais opções de microfone"/);
+  assert.match(bar, /aria-pressed=\{outputMuted\}.*onClick=\{\(\) => onToggleOutput\?\.\(\)\}/);
+  assert.match(bar, /aria-expanded=\{audioMenu === "output"\} aria-label="Mais opções de áudio"/);
+  assert.match(bar, /aria-pressed=\{cameraSharing\}.*onClick=\{requestCameraToggle\}/);
+  assert.match(bar, /aria-pressed=\{screenSharing\}.*void runOutsidePlayerFullscreen\(requestScreenShareToggle\)/);
+  assert.match(bar, /aria-pressed=\{Boolean\(syncSession\)\}.*void runOutsidePlayerFullscreen\(requestSyncSessionToggle\)/);
+  assert.match(bar, /soundboard-trigger.*aria-expanded=\{soundboardOpen\}.*onClick=\{onToggleSoundboard\}/);
+  assert.match(bar, /aria-label=\{mobileVoiceHangupTitle \?\? "Desconectar"\}.*onClick=\{onMobileVoiceHangup\}/);
+  assert.match(bar, /aria-label="Sair da tela cheia"/);
+  // régua: 48 de altura, raio 8, ícone 24; mutado = ícone vermelho
+  assert.match(room, /const CALL_BAR_BUTTON_CLASS = "!h-12 !w-12 !rounded-lg/);
+  assert.match(room, /const CALL_BAR_MUTED_CLASS = "!text-red-400";/);
+  // a pílula antiga do canto superior direito não volta
+  assert.doesNotMatch(room, /aria-label="Controles de voz em tela cheia"/);
+  assert.doesNotMatch(room, /playerFullscreen && isConnectedToVoice && <div className=\{`absolute right-3\.5 top-3\.5/);
+  // auto-ocultar não esconde com foco de teclado nem com menu aberto no host
+  assert.match(room, /function playerControlsPinned\(player: HTMLElement \| null, popoverHost: HTMLElement \| null\) \{ const focused = document\.activeElement; return Boolean\(popoverHost\?\.childElementCount\) \|\| Boolean\(player && focused && player\.contains\(focused\) && focused\.matches\(":focus-visible"\)\); \}/);
+  // popovers: host dentro da barra (logo, dentro do player-shell) e portal para ele, nunca para document.body
+  assert.match(bar, /<div ref=\{bindFullscreenPopoverHost\} className="fullscreen-popover-host /);
+  assert.match(types, /onFullscreenPopoverHost\?\(host: HTMLElement \| null\): void;/);
+  assert.match(workspace, /const dockPopover = \(node: React\.ReactNode\) => fullscreenPopoverHost \? createPortal\(node, fullscreenPopoverHost\) : node;/);
+  assert.match(workspace, /\{quickAudioMenu === "mic" && dockPopover\(<div className="voice-quick-menu/);
+  assert.match(workspace, /\{quickAudioMenu === "output" && dockPopover\(<div className="voice-quick-menu/);
+  assert.match(workspace, /\{soundboardOpen && dockPopover\(<div className="soundboard-popover/);
+  assert.doesNotMatch(workspace, /createPortal\([^)]*document\.body/);
+  assert.match(workspace, /onToggleAudioMenu=\{toggleQuickAudioMenu\} soundboardOpen=\{soundboardOpen\} onToggleSoundboard=\{toggleSoundboardPanel\} onFullscreenPopoverHost=\{setFullscreenPopoverHost\}/);
 });
