@@ -112,7 +112,8 @@ test("roster de voz é reconciliado por sessão (duas abas do mesmo usuário nã
 
   // sessionId chega até o payload de VoicePresence/voice_roster_changed —
   // sem isso a reconciliação por sessão no cliente não teria como funcionar.
-  assert.match(models, /Guid SessionId = default\)/);
+  // (CallStartedAt veio depois, opcional, sem quebrar o contrato)
+  assert.match(models, /Guid SessionId = default(, DateTimeOffset\? CallStartedAt = null)?\)/);
   assert.match(signaling, /public void Touch\(\) => Interlocked\.Exchange\(ref _lastSeen, DateTimeOffset\.UtcNow\.ToUnixTimeMilliseconds\(\)\)/);
 });
 

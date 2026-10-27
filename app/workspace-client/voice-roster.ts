@@ -136,3 +136,31 @@ export function recordAppliedRevision(tracker: RevisionTracker, channelId: strin
   const last = tracker.get(channelId);
   if (last === undefined || revision > last) tracker.set(channelId, revision);
 }
+
+// Cronômetro da CHAMADA (não de quem está conectado), como o da lista de
+// canais do Discord: começa quando a sala passa de 0 para 1 participante,
+// não zera quando alguém sai e outro continua, só quando a sala esvazia. O
+// backend manda `callStartedAt` por membro (o mesmo valor para todo o canal);
+// o menor conhecido vence. Sem nenhum (servidor antigo, linha fria), cai no
+// menor `joinedAt` dos membros atuais.
+export function callStartedAtByChannel(members: VoiceMember[]): Map<string, number> {
+  const known = new Map<string, number>();
+  const fallback = new Map<string, number>();
+  for (const member of members) {
+    const callStartedAt = member.callStartedAt ? Date.parse(member.callStartedAt) : Number.NaN;
+    if (Number.isFinite(callStartedAt)) known.set(member.channelId, Math.min(known.get(member.channelId) ?? Infinity, callStartedAt));
+    const joinedAt = Date.parse(member.joinedAt);
+    if (Number.isFinite(joinedAt)) fallback.set(member.channelId, Math.min(fallback.get(member.channelId) ?? Infinity, joinedAt));
+  }
+  for (const [channelId, joinedAt] of fallback) if (!known.has(channelId)) known.set(channelId, joinedAt);
+  return known;
+}
+
+/** `m:ss` abaixo de 1 hora, `h:mm:ss` a partir dela; relógio adiantado em relação ao servidor nunca dá negativo. */
+export function formatCallElapsed(elapsedMs: number): string {
+  const total = Math.max(0, Math.floor(elapsedMs / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = String(total % 60).padStart(2, "0");
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}` : `${minutes}:${seconds}`;
+}

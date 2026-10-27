@@ -116,6 +116,7 @@ public sealed class VoiceSignalingRegistry
         public WebSocket Socket { get; private set; } = socket;
         public SemaphoreSlim SendLock { get; } = new(1, 1);
         public long LastSeen => Interlocked.Read(ref _lastSeen);
+        public DateTimeOffset JoinedAt => DateTimeOffset.FromUnixTimeMilliseconds(_joinedAt);
         public long Generation => Interlocked.Read(ref _generation);
         /// Marcado quando outra instância assume esta sessão via retomada
         /// cross-instância (`session_transfer_away`) — o loop de recepção
@@ -211,6 +212,60 @@ public sealed class VoiceSignalingRegistry
     // — ver VoiceRosterChange.Revision.
     private readonly ConcurrentDictionary<Guid, long> _rosterRevisions = new();
     private long NextRosterRevision(Guid channelId) => _rosterRevisions.AddOrUpdate(channelId, 1, (_, current) => current + 1);
+    // Instante em que a CHAMADA de cada canal começou (a sala passou de 0 para
+    // 1 participante no roster GLOBAL do backplane) — é o cronômetro mostrado
+    // ao lado da sala na lista de canais: igual para todos, não zera quando
+    // alguém sai e outro continua, só quando a sala esvazia.
+    //
+    // LIMITAÇÃO CONHECIDA: o registro é POR PROCESSO e só vive enquanto este
+    // processo tiver ao menos uma sessão local no canal. Uma réplica que não
+    // viu a sala nascer (REDIS_URL, chamada aberta em outra instância) infere
+    // o valor pelo menor JoinedAt do roster global no momento em que alguém
+    // entra por ela — se quem abriu a chamada já tiver saído, o cronômetro
+    // dessa réplica fica mais tarde que o real. Instância única (padrão hoje)
+    // não tem essa lacuna. Resolver de vez exigiria uma chave por sala no
+    // backplane mantida atomicamente com registro/remoção de sessão (scripts
+    // Lua do Redis inclusos) — não tocado aqui pelo mesmo motivo de
+    // EvictOtherPlatformSessionsAsync.
+    private readonly ConcurrentDictionary<Guid, DateTimeOffset> _callStartedAt = new();
+    private readonly object _callStartedAtLock = new();
+
+    /// Entrada genuinamente NOVA: sem mais ninguém no roster global (nem em
+    /// linger) a chamada começa agora; caso contrário preserva o registro
+    /// existente ou, sem registro, adota o menor JoinedAt conhecido.
+    private void TrackCallStart(Guid channelId, Client current, IReadOnlyList<VoiceSessionRecord> roomSessions)
+    {
+        var others = roomSessions.Where(session => session.SessionId != current.SessionId).Select(session => session.JoinedAt).ToArray();
+        lock (_callStartedAtLock)
+        {
+            if (others.Length == 0) _callStartedAt[channelId] = current.JoinedAt;
+            else _callStartedAt.GetOrAdd(channelId, _ => others.Append(current.JoinedAt).Min());
+        }
+    }
+
+    /// Retomada (mesma instância ou vinda de outra): nunca reinicia a chamada,
+    /// só garante um registro quando este processo ainda não tinha nenhum.
+    private void EnsureCallStart(Guid channelId, IReadOnlyList<VoiceSessionRecord> roomSessions)
+    {
+        if (roomSessions.Count == 0) return;
+        lock (_callStartedAtLock) _callStartedAt.GetOrAdd(channelId, _ => roomSessions.Min(session => session.JoinedAt));
+    }
+
+    private void ForgetCallIfLocallyEmpty(Guid channelId, ConcurrentDictionary<Guid, Client> room)
+    {
+        lock (_callStartedAtLock) if (room.IsEmpty) _callStartedAt.TryRemove(channelId, out _);
+    }
+
+    /// Sem registro (corrida entre saída e entrada), cai no menor JoinedAt das
+    /// sessões locais — nunca devolve um valor de uma chamada já encerrada.
+    private DateTimeOffset? CallStartedAtFor(Guid channelId)
+    {
+        if (_callStartedAt.TryGetValue(channelId, out var startedAt)) return startedAt;
+        var local = _rooms.TryGetValue(channelId, out var room) ? room.Values.Select(client => client.JoinedAt).ToArray() : [];
+        return local.Length > 0 ? local.Min() : null;
+    }
+
+    private VoicePresence SnapshotOf(Client client, Guid channelId) => client.Snapshot(channelId) with { CallStartedAt = CallStartedAtFor(channelId) };
     // Mesmo limiar de "falando" já usado pelo anel de destaque em
     // app/workspace-client.tsx (level > 8) — mantém a transição consistente
     // entre a visão local (malha P2P) e a visão global (este evento).
@@ -334,7 +389,7 @@ public sealed class VoiceSignalingRegistry
             .Where(entry => entry.Client.Socket.State == WebSocketState.Open && entry.Client.LastSeen >= cutoff)
             .GroupBy(entry => entry.Client.UserId)
             .Select(group => group.OrderByDescending(entry => entry.Client.LastSeen).First())
-            .Select(entry => entry.Client.Snapshot(entry.ChannelId))
+            .Select(entry => SnapshotOf(entry.Client, entry.ChannelId))
             .OrderBy(member => member.JoinedAt)
             .ToArray();
     }
@@ -365,6 +420,7 @@ public sealed class VoiceSignalingRegistry
 
     public async Task CloseRoomAsync(Guid channelId)
     {
+        _callStartedAt.TryRemove(channelId, out _);
         if (_rooms.TryRemove(channelId, out var room))
         {
             foreach (var client in room.Values)
@@ -458,9 +514,9 @@ public sealed class VoiceSignalingRegistry
         return RunAsync(channelId, ticket, socket, cancellationToken);
     }
 
-    private static object BuildPeerInfo(string type, Client peer, Guid channelId)
+    private object BuildPeerInfo(string type, Client peer, Guid channelId)
     {
-        var presence = peer.Snapshot(channelId);
+        var presence = SnapshotOf(peer, channelId);
         return new
         {
             type,
@@ -473,6 +529,7 @@ public sealed class VoiceSignalingRegistry
             avatarUrl = presence.AvatarUrl,
             accentColor = presence.AccentColor,
             joinedAt = presence.JoinedAt,
+            callStartedAt = presence.CallStartedAt,
             lastSeen = presence.LastSeen,
         };
     }
@@ -501,6 +558,7 @@ public sealed class VoiceSignalingRegistry
         Client current;
         long socketBinding;
         var isResume = ticket.IsResume;
+        IReadOnlyList<VoiceSessionRecord>? allSessions = null;
 
         if (isResume && room.TryGetValue(ticket.SessionId, out var existingLocal))
         {
@@ -573,12 +631,18 @@ public sealed class VoiceSignalingRegistry
             await RegisterFreshSessionAsync(channelId, current, cancellationToken);
             logger.LogInformation("Sinalização: {UserId} entrou na sala {ChannelId} (sessão {SessionId})", ticket.UserId, channelId, ticket.SessionId);
             current.TryClaimGlobalBroadcast(GlobalSpeakingLevelThreshold); // fixa a baseline antes do primeiro presence_update
-            RosterChanged?.Invoke(new(VoiceRosterChangeKind.Joined, current.Snapshot(channelId), NextRosterRevision(channelId)));
+            // Lido já aqui (e reaproveitado no signal_ready abaixo) para o
+            // Joined sair com o callStartedAt certo: sala vazia = chamada nova.
+            allSessions = await _backplane.GetRoomSessionsAsync(channelId, cancellationToken);
+            TrackCallStart(channelId, current, allSessions);
+            RosterChanged?.Invoke(new(VoiceRosterChangeKind.Joined, SnapshotOf(current, channelId), NextRosterRevision(channelId)));
         }
 
         // Roster GLOBAL (todas as instâncias) menos eu mesmo — é isto que
         // permite dois usuários em réplicas diferentes se descobrirem.
-        var allSessions = await _backplane.GetRoomSessionsAsync(channelId, cancellationToken);
+        allSessions ??= await _backplane.GetRoomSessionsAsync(channelId, cancellationToken);
+        if (isResume) EnsureCallStart(channelId, allSessions);
+        var callStartedAt = CallStartedAtFor(channelId);
         var peers = allSessions.Where(session => session.SessionId != current.SessionId && session.State == "active").ToArray();
         var syncSnapshotRecord = await _backplane.GetSyncSnapshotAsync(channelId, cancellationToken);
         JsonElement? syncState = null;
@@ -592,6 +656,7 @@ public sealed class VoiceSignalingRegistry
         {
             type = "signal_ready",
             sessionId = current.SessionId,
+            callStartedAt,
             peers = peers.Select(peer => new
             {
                 sessionId = peer.SessionId,
@@ -603,6 +668,7 @@ public sealed class VoiceSignalingRegistry
                 avatarUrl = peer.AvatarUrl,
                 accentColor = peer.AccentColor,
                 joinedAt = peer.JoinedAt,
+                callStartedAt,
                 lastSeen = peer.LastSeen,
             }),
             syncState,
@@ -777,12 +843,13 @@ public sealed class VoiceSignalingRegistry
             && await _backplane.TryRemoveSessionAsync(channelId, client.SessionId, _instanceId, generationToRemove.Value, cancellationToken);
         if (record is not null && !removed) return; // outra instância/geração já assumiu; esta limpeza ficou obsoleta
         RemoveClientLocal(room, client);
+        ForgetCallIfLocallyEmpty(channelId, room);
         var conductorCleared = await _backplane.ClearSyncSnapshotIfConductorAsync(channelId, client.SessionId, cancellationToken);
         if (conductorCleared) await PublishSyncStopAsync(channelId, client.SessionId, cancellationToken);
         if (removed || record is null)
         {
             await PublishPeerLeftAsync(channelId, client, cancellationToken);
-            RosterChanged?.Invoke(new(VoiceRosterChangeKind.Left, client.Snapshot(channelId), NextRosterRevision(channelId)));
+            RosterChanged?.Invoke(new(VoiceRosterChangeKind.Left, SnapshotOf(client, channelId), NextRosterRevision(channelId)));
         }
     }
 
@@ -866,6 +933,7 @@ public sealed class VoiceSignalingRegistry
             client.LingerCts = null;
             room.TryRemove(new KeyValuePair<Guid, Client>(client.SessionId, client));
             client.SendLock.Dispose();
+            ForgetCallIfLocallyEmpty(channelId, room);
             return;
         }
         _ = Task.Delay(grace, cts.Token).ContinueWith(async task =>
@@ -911,11 +979,12 @@ public sealed class VoiceSignalingRegistry
                 avatarUrl = presence.AvatarUrl,
                 accentColor = presence.AccentColor,
                 joinedAt = presence.JoinedAt,
+                callStartedAt = CallStartedAtFor(channelId),
                 lastSeen = presence.LastSeen,
             };
             await BroadcastToRoomAsync(channelId, sender.SessionId, update, cancellationToken);
             if (sender.TryClaimGlobalBroadcast(GlobalSpeakingLevelThreshold))
-                RosterChanged?.Invoke(new(VoiceRosterChangeKind.Updated, sender.Snapshot(channelId), NextRosterRevision(channelId)));
+                RosterChanged?.Invoke(new(VoiceRosterChangeKind.Updated, SnapshotOf(sender, channelId), NextRosterRevision(channelId)));
             return;
         }
         if (type == "heartbeat")
@@ -1086,6 +1155,7 @@ public sealed class VoiceSignalingRegistry
                         oldClient.MarkTransferredAway();
                         oldClient.LingerCts?.Cancel();
                         RemoveClientLocal(room, oldClient);
+                        ForgetCallIfLocallyEmpty(envelope.RoomId, room);
                     }
                     return;
                 case "room_closed":
@@ -1104,6 +1174,7 @@ public sealed class VoiceSignalingRegistry
                         client.Socket.Abort();
                     }
                     _rooms.TryRemove(envelope.RoomId, out _);
+                    _callStartedAt.TryRemove(envelope.RoomId, out _);
                     await _backplane.ClearRoomSyncSnapshotAsync(envelope.RoomId, CancellationToken.None);
                     return;
             }

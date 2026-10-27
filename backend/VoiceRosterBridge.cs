@@ -62,6 +62,19 @@ public sealed class VoiceRosterBridge : IDisposable
         }
     }
 
+    /// Completa `CallStartedAt` por canal num snapshot já agregado (REST
+    /// `/api/voice/presence`): o menor `CallStartedAt` conhecido entre os
+    /// membros do canal vence (o registro do processo que viu a sala passar
+    /// de 0 para 1); sem nenhum (linhas frias do Postgres, sessão em outra
+    /// réplica), cai no menor `JoinedAt` dos participantes atuais. Todos os
+    /// membros do mesmo canal saem com o MESMO valor.
+    public static IReadOnlyList<VoicePresence> WithCallStartedAt(IEnumerable<VoicePresence> members)
+    {
+        var list = members.ToArray();
+        var startedAtByChannel = list.GroupBy(member => member.ChannelId).ToDictionary(group => group.Key, group => group.Min(member => member.CallStartedAt) ?? group.Min(member => member.JoinedAt));
+        return list.Select(member => member with { CallStartedAt = startedAtByChannel[member.ChannelId] }).ToArray();
+    }
+
     /// Compartilhado com o endpoint REST `/api/voice/presence` (Program.cs) —
     /// uma única definição do shape público de um membro de voz.
     public static object BuildVoiceMemberPayload(VoicePresence presence) => new
@@ -79,6 +92,7 @@ public sealed class VoiceRosterBridge : IDisposable
         muted = presence.Muted,
         outputMuted = presence.OutputMuted,
         joinedAt = presence.JoinedAt,
+        callStartedAt = presence.CallStartedAt,
         lastSeen = presence.LastSeen,
         screenSharing = presence.ScreenSharing,
         syncSession = presence.SyncSession,
