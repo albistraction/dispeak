@@ -6,6 +6,7 @@ import { RiFileCopyFill, RiPencilFill, RiGroupFill, RiMoonFill, RiLogoutBoxRFill
 import { API_URL, api, prefetch } from "./api-client";
 import { BugReportWidget, type BugReportHandle } from "./bug-report";
 import { ensureConcordDesktopBridge } from "./concord-desktop";
+import { DesktopUpdateBanner } from "./workspace-client/desktop-update-banner";
 import { useEscapeClose } from "./overlay-utils";
 import { extractYouTubeVideoId } from "./playback-sync";
 import { computeBackoffDelayMs } from "./room-client/connection-recovery";
@@ -1759,6 +1760,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   return (
     <div className="community-shell flex min-h-0 flex-col bg-white text-stone-900 dark:bg-stone-800 dark:text-stone-100" data-theme={theme} onPointerDownCapture={() => primeUiSounds()}>
       {adminPanel}
+      <DesktopUpdateBanner />
       {notificationsOpen && <aside className="notification-panel fixed inset-x-2 top-[57px] z-[700] grid max-h-[70vh] gap-0 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl sm:left-auto sm:w-80 dark:border-stone-700 dark:bg-stone-900" style={{ top: notificationsTop }} id="notification-panel" aria-label="Notificações">
         <header className="flex items-center justify-between border-b border-stone-200 px-4 py-3 text-sm font-semibold dark:border-stone-800"><span className="flex items-center gap-2"><RiNotificationFill className="h-4 w-4" /> Notificações</span><button onClick={() => setNotificationsOpen(false)} aria-label="Fechar notificações" className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"><RiCloseFill className="h-4 w-4" /></button></header>
         <div className="thin-scroll overflow-y-auto p-2">
