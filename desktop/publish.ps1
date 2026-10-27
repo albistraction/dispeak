@@ -4,10 +4,9 @@
 #
 # O que faz: publish self-contained com a versão certa no assembly (o app usa
 # a versão do assembly para comparar com o manifesto — sem -p:Version todo
-# build se apresentaria como 1.0.0), empacota com vpk e imprime os valores
-# que o backend precisa (DESKTOP_*). O endereço do feed não entra no app: ele
-# vem do backend (DESKTOP_FEED_URL), então trocar onde os releases moram não
-# exige rebuild.
+# build se apresentaria como 1.0.0) e empacota com vpk. Depois é só subir os
+# arquivos como release: o backend lê versão e hash do próprio feed
+# (DESKTOP_FEED_URL, configurado uma única vez no Railway).
 param(
     [Parameter(Mandatory = $true)][string]$Version,
     [string]$OutputDir = (Join-Path $PSScriptRoot "Concord.Desktop\Releases"),
@@ -40,7 +39,6 @@ if ($SignParams) { $packArgs += @("--signParams", $SignParams) }
 vpk @packArgs
 if ($LASTEXITCODE -ne 0) { throw "vpk pack falhou" }
 
-# O updater compara DESKTOP_SHA256 com o hash do pacote completo declarado no feed — não com o do Setup.exe.
 $feed = Get-Content (Join-Path $OutputDir "releases.win.json") -Raw | ConvertFrom-Json
 $full = $feed.Assets | Where-Object { $_.Version -eq $Version -and $_.Type -eq "Full" } | Select-Object -First 1
 if (-not $full) { throw "Pacote completo $Version não encontrado em releases.win.json" }
@@ -51,10 +49,5 @@ Get-ChildItem $OutputDir -File | Where-Object { $_.Name -like "*$Version*" -or $
     ForEach-Object { Write-Host ("  {0,-40} {1,8:N1} MB" -f $_.Name, ($_.Length / 1MB)) }
 Write-Host ""
 Write-Host "Suba esses arquivos como assets de uma release com a tag v$Version (vpk upload github ... --tag v$Version --publish)."
-Write-Host "Depois, no backend (Railway):" -ForegroundColor Green
-Write-Host "  DESKTOP_APP_VERSION=$Version"
-Write-Host "  DESKTOP_MIN_VERSION=$Version"
-Write-Host "  DESKTOP_SHA256=$($full.SHA256)"
-Write-Host "  DESKTOP_DOWNLOAD_URL=https://github.com/<dono>/<repo>/releases/download/v$Version/ConcordDesktop-win-Setup.exe"
-Write-Host "  DESKTOP_FEED_URL=https://github.com/<dono>/<repo>/releases/latest/download/"
-Write-Host "  DESKTOP_MANDATORY=false"
+Write-Host "Nada a mudar no Railway: o backend lê versão e hash do próprio feed (DESKTOP_FEED_URL, configurado uma vez)."
+Write-Host "SHA-256 do pacote completo, para conferência: $($full.SHA256)"
