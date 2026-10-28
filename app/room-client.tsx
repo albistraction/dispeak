@@ -20,7 +20,7 @@ import { SfuRecoveryController } from "./room-client/sfu-recovery-controller";
 import { AsyncSerialQueue } from "./room-client/async-message-queue";
 import { SignalIntentQueue, type SignalIntentKey } from "./room-client/signal-intent-queue";
 import { DEFAULT_SOUNDBOARD_PREFS, fetchAndDecodeSound, isSoundboardSoundUrl, playSoundboardBuffer, soundboardRingMs } from "./room-client/soundboard";
-import { MIC_COMPRESSOR, MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_LEVELER_MAX_BOOST_DB, MIC_LEVELER_MAX_CUT_DB, MIC_LEVELER_POLL_MS, MIC_LEVELER_SMOOTHING, MIC_LEVELER_TARGET_DB, MIC_LEVELER_TIME_CONSTANT_S, MIC_MAX_BITRATE_BPS, RNNOISE_DC_FILTER, RNNOISE_LATENCY_SAMPLES, VOICE_GATE_OPEN_DB, dryMixGain, neuralSuppressorFor, softLimiterCurve, tuneOpusSdp, usesNativeNoiseSuppression, voiceGateParams, type NeuralSuppressor, type VoiceSettings } from "./voice-settings";
+import { MIC_LEVELER_POLL_MS, MIC_MAX_BITRATE_BPS, nativeMicProcessing, tuneOpusSdp, type NeuralSuppressor, type VoiceSettings } from "./voice-settings";
 import type { VoiceMember } from "./workspace-client";
 import type { ChatMediaTab, ChatMessage, ConcordDisplayMediaOptions, FilmesJrPlayback, FilmesJrQueue, FilmesJrTitle, GifResult, MentionCandidate, MessageReaction, PeerInfo, RemoteBroadcast, RoomClientHandle, RoomClientProps, ScreenSenders, SignalMessage, SyncKind, SyncMedia, SyncPreview, SyncSession, SyncSourceTab, TurnConfiguration, UserSticker, VoiceConnectionStats, VoiceSuppressorHandle, VoteChoice, VoteState, WireMessage, YouTubeApi, YouTubePlayerInstance, YouTubePlayerState, YouTubeVideo } from "./room-client/types";
 import { ICE_RELAY_FALLBACK_ATTEMPTS, baseRtcConfig, publicStunServers, safeTurnServers } from "./room-client/rtc-config";
@@ -39,8 +39,7 @@ import { VoiceSignalConnection, type SignalConnectCallbacks, type SignalConnectD
 import { VoiceEnhanceConnection, type EnhanceSocketLike, type VoiceEnhanceTicket } from "./room-client/voice-enhance-connection";
 import { VOICE_ENHANCE_CAPTURE_WORKLET_NAME, loadVoiceEnhanceCaptureWorkletModule } from "./room-client/voice-enhance-capture-worklet";
 import { VOICE_ENHANCE_PLAYBACK_WORKLET_NAME, loadVoiceEnhancePlaybackWorkletModule } from "./room-client/voice-enhance-playback-worklet";
-import { createVoiceGateNode, loadVoiceGateWorkletModule } from "./room-client/voice-gate-worklet";
-import { createVoiceDryMixNode, loadVoiceDryMixWorkletModule } from "./room-client/voice-dry-mix-worklet";
+import { buildVoiceChain, type VoiceChain } from "./room-client/voice-chain";
 
 export type { RoomClientHandle, VoiceConnectionStats } from "./room-client/types";
 
@@ -2054,7 +2053,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   useEffect(() => {
     micGainRef.current = micGain;
-    if (voiceSuppressorRef.current) voiceSuppressorRef.current.inputGain.gain.value = micGain;
+    if (voiceSuppressorRef.current) voiceSuppressorRef.current.chain.inputGain.gain.value = micGain;
   }, [micGain]);
 
   function attachRemoteTrack(targetSessionId: string, event: RTCTrackEvent) {
@@ -3013,8 +3012,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     return {
       deviceId: deviceId ? { exact: deviceId } : undefined,
       echoCancellation: settings.echoCancellation,
-      noiseSuppression: fallbackToNativeOnly || usesNativeNoiseSuppression(settings.noiseSuppression),
-      autoGainControl: fallbackToNativeOnly ? settings.autoGainControl : false,
+      ...nativeMicProcessing(settings, fallbackToNativeOnly),
       channelCount: 1,
       // Captura já a 48 kHz quando o dispositivo deixa (o AudioContext da
       // cadeia é 48 kHz fixo; se o driver só der 44,1 kHz o navegador
@@ -3024,66 +3022,25 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     };
   }
 
-  // A cadeia roda para todo perfil de supressão, inclusive "light", e é
-  // transparente: passa-altas suave → [RNNoise + seco alinhado] → compressor
-  // suave → [gate] → limitador linear até −6 dBFS. Só o supressor (RNNoise
-  // nos dois perfis neurais — neuralSuppressorFor), o limite de atenuação
-  // (dryMixGain) e o gate de voz (voiceGateParams) dependem do perfil.
+  // A cadeia em si (inputGain → [nivelador → highPass → RNNoise com limite
+  // de atenuação e gate por VAD → compressor] → limitador) é montada por
+  // buildVoiceChain (app/room-client/voice-chain.ts), a MESMA função que o
+  // scripts/voice-bench.mjs mede num OfflineAudioContext. Aqui só entram o
+  // contexto ao vivo, o round-trip do servidor (desligado), o mudo, o monitor
+  // do teste do microfone e o timer do nivelador.
   async function createVoiceSuppressor(rawStream: MediaStream, settings: VoiceSettings): Promise<VoiceSuppressorHandle> {
     const context = new AudioContext({ sampleRate: 48000 });
     let source: MediaStreamAudioSourceNode | null = null;
-    let inputGain: GainNode | null = null;
-    let highPass: BiquadFilterNode | null = null;
-    let limiter: WaveShaperNode | null = null;
-    let suppressor: (AudioWorkletNode & { destroy(): void }) | null = null;
-    let dryMix: AudioWorkletNode | null = null;
-    let compressor: DynamicsCompressorNode | null = null;
+    let chain: VoiceChain | null = null;
     let destination: MediaStreamAudioDestinationNode | null = null;
     let monitorDestination: MediaStreamAudioDestinationNode | null = null;
     let micMuteGain: GainNode | null = null;
-    let suppressorKind: NeuralSuppressor | null = null;
-    let gate: AudioWorkletNode | null = null;
-    let levelerGain: GainNode | null = null;
-    let levelerAnalyser: AnalyserNode | null = null;
     let levelerTimer: number | undefined;
-    let enhanceConnection: VoiceEnhanceConnection | null = null;
-    let enhanceCaptureNode: AudioWorkletNode | null = null;
-    let enhancePlaybackNode: AudioWorkletNode | null = null;
-    let cloudEnhanceActive = false;
+    // Preenchido dentro do gancho insertCloudEnhance (objeto, não let: o TS não acompanha atribuição dentro de closure).
+    const enhance: { connection: VoiceEnhanceConnection | null; capture: AudioWorkletNode | null; playback: AudioWorkletNode | null } = { connection: null, capture: null, playback: null };
     try {
       await context.resume();
       source = context.createMediaStreamSource(rawStream);
-
-      // Ganho de entrada controlado pelo usuário (sensibilidade do microfone) —
-      // aplicado antes de qualquer processamento, pra o resto da cadeia (gate,
-      // compressor, limitador) reagir ao nível já ajustado, igual um fader de
-      // pré-amp de verdade.
-      inputGain = context.createGain();
-      inputGain.gain.value = micGainRef.current;
-      inputGain.channelCount = 1;
-      inputGain.channelCountMode = "explicit";
-
-      // Cadeia TRANSPARENTE (2026-10-28): só um passa-altas Butterworth de 2ª
-      // ordem (12 dB/oitava) para rumble. Os cortes fixos de proximidade,
-      // "clique" (1,7/3 kHz), de-esser e o realce de presença saíram: tiravam
-      // a faixa de inteligibilidade e deixavam a voz abafada (ver
-      // voice-settings.ts, MIC_HIGHPASS_HZ).
-      highPass = context.createBiquadFilter();
-      highPass.type = "highpass";
-      highPass.frequency.value = MIC_HIGHPASS_HZ;
-      highPass.Q.value = MIC_HIGHPASS_Q;
-      highPass.channelCount = 1;
-      highPass.channelCountMode = "explicit";
-
-      compressor = context.createDynamicsCompressor();
-      compressor.channelCount = 1;
-      compressor.channelCountMode = "explicit";
-      compressor.channelInterpretation = "speakers";
-      compressor.threshold.value = MIC_COMPRESSOR.thresholdDb;
-      compressor.knee.value = MIC_COMPRESSOR.kneeDb;
-      compressor.ratio.value = MIC_COMPRESSOR.ratio;
-      compressor.attack.value = MIC_COMPRESSOR.attackS;
-      compressor.release.value = MIC_COMPRESSOR.releaseS;
 
       destination = context.createMediaStreamDestination();
       // Retorno do teste do microfone: a mesma voz processada, mas antes do mudo,
@@ -3100,59 +3057,41 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       micMuteGain.channelCount = 1;
       micMuteGain.gain.value = micMutedRef.current ? 0 : 1;
 
-      // Limitador: linear exato até −6 dBFS e curva tanh só acima (ver
-      // softLimiterCurve) — protege de clipping digital sem colorir a fala.
-      limiter = context.createWaveShaper();
-      limiter.curve = softLimiterCurve();
-      limiter.oversample = "2x";
-      limiter.channelCount = 1;
-      limiter.channelCountMode = "explicit";
-
-      let chainEnd: AudioNode = highPass;
-      source.connect(inputGain);
-      if (settings.autoGainControl) {
-        // Nivelador: ajusta bem devagar (segundos, não sílabas) pra compensar
-        // gente que fala baixo ou longe do microfone, medindo o volume real
-        // que sai no fim da cadeia (depois do compressor) e corrigindo aqui,
-        // no começo — substitui o autoGainControl nativo do navegador (ver
-        // microphoneConstraints), que é mais rápido e imprevisível.
-        levelerGain = context.createGain();
-        levelerGain.gain.value = 1;
-        levelerGain.channelCount = 1;
-        levelerGain.channelCountMode = "explicit";
-        inputGain.connect(levelerGain).connect(highPass);
-      } else {
-        inputGain.connect(highPass);
-      }
-      const neural = neuralSuppressorFor(settings.noiseSuppression);
-      if (neural) {
-        // Perfil "Forte" tenta primeiro o aprimoramento de voz no SERVIDOR
+      chain = await buildVoiceChain(context, source, settings, {
+        inputGain: micGainRef.current,
+        loadRnnoiseWasm,
+        isSuppressorBroken: (kind) => brokenNeuralSuppressorsRef.current.has(kind),
+        // Se o processador do RNNoise lançar na thread de áudio (ou o WASM
+        // não instanciar lá dentro), o nó passa a emitir silêncio.
+        // Reconstrói a cadeia no mesmo microfone sem esse supressor.
+        onSuppressorError: (kind) => {
+          if (brokenNeuralSuppressorsRef.current.has(kind)) return;
+          brokenNeuralSuppressorsRef.current.add(kind);
+          setNotice("O supressor de ruído travou neste dispositivo. Reconfigurando o microfone…");
+          void enableMic(rawStream.getAudioTracks()[0]?.getSettings().deviceId, voiceSettingsRef.current, true);
+        },
+        // Perfil "Forte" tentaria primeiro o aprimoramento de voz no SERVIDOR
         // (DeepFilterNet3 + Silero VAD, round-trip 1:1 — exceção documentada
         // ao "o backend nunca vê mídia", ver .claude/docs/arquitetura.md
-        // "Aprimoramento de voz no backend"). Só cai pro RNNoise local se a
-        // sinalização ainda não confirmou sessionId (corrida rara: entrando
-        // na voz agora, signal_ready ainda não chegou) ou se já degradou
-        // permanentemente nesta chamada.
-        if (CLOUD_VOICE_ENHANCE_ENABLED && settings.noiseSuppression === "strong" && !voiceEnhanceDegradedRef.current && localSessionIdRef.current) {
+        // "Aprimoramento de voz no backend"). Desligado: CLOUD_VOICE_ENHANCE_ENABLED.
+        insertCloudEnhance: async (chainEnd) => {
+          if (!CLOUD_VOICE_ENHANCE_ENABLED || settings.noiseSuppression !== "strong" || voiceEnhanceDegradedRef.current || !localSessionIdRef.current) return null;
           try {
             await Promise.all([loadVoiceEnhanceCaptureWorkletModule(context), loadVoiceEnhancePlaybackWorkletModule(context)]);
-            enhanceCaptureNode = new AudioWorkletNode(context, VOICE_ENHANCE_CAPTURE_WORKLET_NAME, { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
-            enhancePlaybackNode = new AudioWorkletNode(context, VOICE_ENHANCE_PLAYBACK_WORKLET_NAME, { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] });
-            const connection = new VoiceEnhanceConnection({
+            const captureNode = enhance.capture = new AudioWorkletNode(context, VOICE_ENHANCE_CAPTURE_WORKLET_NAME, { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
+            const playbackNode = enhance.playback = new AudioWorkletNode(context, VOICE_ENHANCE_PLAYBACK_WORKLET_NAME, { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] });
+            const connection = enhance.connection = new VoiceEnhanceConnection({
               fetchTicket: () => api<VoiceEnhanceTicket>(`/api/calls/${activeVoiceChannelId}/voice-enhance/ticket`, { method: "POST", body: JSON.stringify({ sessionId: localSessionIdRef.current }) }),
               createSocket: (ticket) => {
                 const webSocketBase = API_URL.replace(/^http:/, "ws:").replace(/^https:/, "wss:");
                 return new WebSocket(`${webSocketBase}/ws/calls/${activeVoiceChannelId}/voice-enhance?ticket=${encodeURIComponent(ticket.ticket)}`) as unknown as EnhanceSocketLike;
               },
             });
-            connection.onEnhancedFrame((frame) => enhancePlaybackNode?.port.postMessage(frame, [frame]));
-            enhancePlaybackNode.port.onmessage = (event) => connection.reportUnderrun(event.data as number);
-            enhanceCaptureNode.port.onmessage = (event) => connection.sendFrame(event.data as ArrayBuffer);
-            // Degradação PERMANENTE pro resto da chamada (nunca oscila) —
-            // reconstrói a cadeia pelo mesmo caminho já usado quando o
-            // microfone troca sozinho (ver listener "ended" em enableMic);
-            // com voiceEnhanceDegradedRef já true, a reconstrução cai no
-            // RNNoise local abaixo em vez de tentar o servidor de novo.
+            connection.onEnhancedFrame((frame) => playbackNode.port.postMessage(frame, [frame]));
+            playbackNode.port.onmessage = (event) => connection.reportUnderrun(event.data as number);
+            captureNode.port.onmessage = (event) => connection.sendFrame(event.data as ArrayBuffer);
+            // Degradação PERMANENTE pro resto da chamada (nunca oscila): com
+            // voiceEnhanceDegradedRef já true, a reconstrução cai no RNNoise local.
             connection.onDegraded(() => {
               if (voiceEnhanceDegradedRef.current) return;
               voiceEnhanceDegradedRef.current = true;
@@ -3160,132 +3099,40 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               void enableMic(undefined, voiceSettingsRef.current, true);
             });
             connection.connect();
-            chainEnd.connect(enhanceCaptureNode);
-            chainEnd = enhancePlaybackNode;
-            enhanceConnection = connection;
-            cloudEnhanceActive = true;
+            chainEnd.connect(captureNode);
+            return playbackNode;
           } catch {
-            enhanceConnection?.close();
-            enhanceCaptureNode?.disconnect();
-            enhancePlaybackNode?.disconnect();
-            enhanceConnection = null; enhanceCaptureNode = null; enhancePlaybackNode = null; cloudEnhanceActive = false;
+            enhance.connection?.close();
+            enhance.capture?.disconnect();
+            enhance.playback?.disconnect();
+            Object.assign(enhance, { connection: null, capture: null, playback: null });
+            return null;
           }
-        }
-        if (!cloudEnhanceActive) {
-          // Exatamente UM supressor neural (RNNoise, banda cheia), em
-          // AudioWorklet a 48 kHz, antes do Opus. Se ele não carregar, a
-          // exceção sobe e enableMic cai pro filtro nativo do navegador. Um
-          // supressor que já travou nesta aba (processorerror) não é tentado
-          // de novo.
-          if (brokenNeuralSuppressorsRef.current.has(neural)) throw new Error("O supressor de ruído travou neste dispositivo.");
-          suppressor = await createNeuralSuppressorNode(context);
-          suppressorKind = neural;
-          const runningKind = suppressorKind;
-          // O processador do pacote não tem como avisar falha depois de
-          // montado: se ele lançar na thread de áudio, o nó passa a emitir
-          // silêncio. Reconstrói a cadeia no mesmo microfone sem esse supressor.
-          suppressor.onprocessorerror = () => {
-            if (brokenNeuralSuppressorsRef.current.has(runningKind)) return;
-            brokenNeuralSuppressorsRef.current.add(runningKind);
-            setNotice("O supressor de ruído travou neste dispositivo. Reconfigurando o microfone…");
-            void enableMic(rawStream.getAudioTracks()[0]?.getSettings().deviceId, voiceSettingsRef.current, true);
-          };
-          suppressor.channelCount = 1;
-          suppressor.channelCountMode = "explicit";
-          suppressor.channelInterpretation = "speakers";
-          chainEnd.connect(suppressor);
-          // Limite de atenuação (voice-dry-mix-worklet.ts): o seco volta a
-          // 10^(-lim/20), atrasado exatamente a latência do RNNoise e com o
-          // mesmo passa-altas de DC dele — sem filtro pente, sem "musical
-          // noise". Se o worklet não carregar, segue 100% molhado como antes.
-          const dryGain = dryMixGain(settings.noiseSuppression);
-          if (dryGain !== null) {
-            try {
-              await loadVoiceDryMixWorkletModule(context);
-              dryMix = createVoiceDryMixNode(context, { dryGain, delaySamples: RNNOISE_LATENCY_SAMPLES, dcFilter: RNNOISE_DC_FILTER });
-              suppressor.connect(dryMix, 0, 0);
-              chainEnd.connect(dryMix, 0, 1);
-            } catch { dryMix?.disconnect(); dryMix = null; }
-          }
-          chainEnd = dryMix ?? suppressor;
-        }
-      }
-      chainEnd.connect(compressor);
-
-      // Gate de voz na thread de áudio (ver voice-gate-worklet.ts): ataque de
-      // 5 ms com lookahead, histerese, hold de 250 ms, release de 150 ms e
-      // piso, nunca silêncio digital. Só existe com supressor neural
-      // ("Padrão"/"Forte"); se o worklet do gate falhar, a voz segue sem gate
-      // em vez de derrubar a cadeia inteira.
-      const gateParams = voiceGateParams(settings.noiseSuppression, settings.noiseGate);
-      let gateOpen = false;
-      if (gateParams) {
-        try {
-          await loadVoiceGateWorkletModule(context);
-          gate = createVoiceGateNode(context, gateParams);
-          gate.port.onmessage = (event) => { gateOpen = event.data === true; };
-        } catch { gate = null; }
-      }
-      if (gate) compressor.connect(gate).connect(limiter).connect(micMuteGain).connect(destination);
-      else compressor.connect(limiter).connect(micMuteGain).connect(destination);
-      limiter.connect(monitorDestination);
-
-      if (levelerGain) {
-        levelerAnalyser = context.createAnalyser();
-        levelerAnalyser.fftSize = 1024;
-        compressor.connect(levelerAnalyser);
-        const samples = new Float32Array(levelerAnalyser.fftSize);
-        let smoothedDb = MIC_LEVELER_TARGET_DB;
-        let warm = false;
-        levelerTimer = window.setInterval(() => {
-          if (!levelerGain || !levelerAnalyser || context.state === "closed") return;
-          levelerAnalyser.getFloatTimeDomainData(samples);
-          const rms = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length);
-          const levelDb = 20 * Math.log10(Math.max(rms, 0.00001));
-          // Silêncio (ex.: gate fechado, ninguém falando) não deve puxar o
-          // nivelador pra cima tentando "amplificar o silêncio" — só ajusta
-          // com base em trechos com sinal de verdade. Com gate, "fala" é o
-          // estado do próprio gate: o resíduo de ruído acima de -56 dB numa
-          // sala barulhenta não vira motivo pra subir o ganho.
-          if (levelDb < VOICE_GATE_OPEN_DB.gentle || (gate && !gateOpen)) return;
-          smoothedDb = warm ? smoothedDb + (levelDb - smoothedDb) * MIC_LEVELER_SMOOTHING : levelDb;
-          warm = true;
-          const correctionDb = Math.max(-MIC_LEVELER_MAX_CUT_DB, Math.min(MIC_LEVELER_MAX_BOOST_DB, MIC_LEVELER_TARGET_DB - smoothedDb));
-          levelerGain.gain.setTargetAtTime(Math.pow(10, correctionDb / 20), context.currentTime, MIC_LEVELER_TIME_CONSTANT_S);
-        }, MIC_LEVELER_POLL_MS);
+        },
+      });
+      chain.output.connect(micMuteGain).connect(destination);
+      chain.output.connect(monitorDestination);
+      if (chain.levelerTick) {
+        const tick = chain.levelerTick;
+        levelerTimer = window.setInterval(() => { if (context.state !== "closed") tick(); }, MIC_LEVELER_POLL_MS);
       }
 
       if (!destination.stream.getAudioTracks()[0]) throw new Error("O processamento de voz não criou saída de áudio.");
       return {
-        rawStream, outputStream: destination.stream, monitorStream: monitorDestination.stream, monitorDestination, context, source, inputGain, highPass, limiter, compressor, destination, micMuteGain,
-        ...(suppressor ? { suppressor } : {}),
-        ...(dryMix ? { dryMix } : {}),
-        ...(gate ? { gate } : {}),
-        ...(suppressorKind ? { suppressorKind } : {}),
-        ...(levelerGain ? { levelerGain } : {}),
-        ...(levelerAnalyser ? { levelerAnalyser } : {}),
+        rawStream, outputStream: destination.stream, monitorStream: monitorDestination.stream, monitorDestination, context, source, destination, micMuteGain, chain,
         ...(levelerTimer !== undefined ? { levelerTimer } : {}),
-        ...(enhanceConnection ? { enhanceConnection } : {}),
-        ...(enhanceCaptureNode ? { enhanceCaptureNode } : {}),
-        ...(enhancePlaybackNode ? { enhancePlaybackNode } : {}),
-        ...(cloudEnhanceActive ? { cloudEnhanceActive } : {}),
+        ...(enhance.connection ? { enhanceConnection: enhance.connection } : {}),
+        ...(enhance.capture ? { enhanceCaptureNode: enhance.capture } : {}),
+        ...(enhance.playback ? { enhancePlaybackNode: enhance.playback } : {}),
+        ...(chain.cloudEnhanceActive ? { cloudEnhanceActive: true } : {}),
       };
     } catch (error) {
       if (levelerTimer !== undefined) window.clearInterval(levelerTimer);
-      enhanceConnection?.close();
-      enhanceCaptureNode?.disconnect();
-      enhancePlaybackNode?.disconnect();
+      enhance.connection?.close();
+      enhance.capture?.disconnect();
+      enhance.playback?.disconnect();
       source?.disconnect();
-      inputGain?.disconnect();
-      highPass?.disconnect();
-      limiter?.disconnect();
-      suppressor?.destroy();
-      suppressor?.disconnect();
-      dryMix?.disconnect();
-      compressor?.disconnect();
-      gate?.disconnect();
-      levelerGain?.disconnect();
-      levelerAnalyser?.disconnect();
+      chain?.disconnect();
       micMuteGain?.disconnect();
       destination?.disconnect();
       monitorDestination?.disconnect();
@@ -3298,45 +3145,35 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     return typeof module === "string" ? module : module.default ?? "";
   }
 
-  // Worklet + WASM do pacote servidos pela própria origem (`?url` do Vite,
-  // nunca CDN). WebAssembly.validate antes de criar o nó: o processador do
-  // pacote instancia o WASM depois, assíncrono, e se falhar lá (asset
-  // devolvido como HTML, WASM recusado) o nó fica emitindo silêncio para
-  // sempre — microfone mudo sem erro nenhum.
-  async function createNeuralSuppressorNode(context: AudioContext): Promise<AudioWorkletNode & { destroy(): void }> {
-    const [{ loadRnnoise, RnnoiseWorkletNode }, workletModule, wasmModule, simdModule] = await Promise.all([
+  // WASM do RNNoise do pacote servido pela própria origem (`?url` do Vite,
+  // nunca CDN; SIMD quando o navegador suporta). O processador é nosso
+  // (voice-rnnoise-worklet.ts). WebAssembly.validate antes de criar o nó:
+  // asset devolvido como HTML ou WASM recusado vira exceção aqui, e
+  // enableMic cai para o filtro nativo, em vez de microfone mudo sem erro.
+  async function loadRnnoiseWasm(): Promise<ArrayBuffer> {
+    const [{ loadRnnoise }, wasmModule, simdModule] = await Promise.all([
       import("@sapphi-red/web-noise-suppressor"),
-      import("@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url"),
       import("@sapphi-red/web-noise-suppressor/rnnoise.wasm?url"),
       import("@sapphi-red/web-noise-suppressor/rnnoise_simd.wasm?url"),
     ]);
     const wasmBinary = await loadRnnoise({ url: workletUrl(wasmModule), simdUrl: workletUrl(simdModule) });
     if (!WebAssembly.validate(wasmBinary)) throw new Error("O RNNoise não é suportado neste navegador.");
-    await context.audioWorklet.addModule(workletUrl(workletModule));
-    return new RnnoiseWorkletNode(context, { wasmBinary, maxChannels: 1 });
+    return wasmBinary;
   }
 
   function disposeVoiceSuppressor(handle = voiceSuppressorRef.current) {
     if (!handle) return;
     if (handle.levelerTimer !== undefined) window.clearInterval(handle.levelerTimer);
     handle.source.disconnect();
-    handle.inputGain.disconnect();
-    handle.highPass.disconnect();
-    handle.limiter.disconnect();
-    handle.suppressor?.destroy();
-    handle.suppressor?.disconnect();
-    handle.dryMix?.disconnect();
+    // Solta todos os nós da cadeia e o estado do RNNoise (destroy no worklet).
+    handle.chain.disconnect();
     // Fecha o round-trip de aprimoramento no servidor (se estava ativo) e
-    // solta os dois worklet nodes — simétrico ao suppressor.destroy() acima,
+    // solta os dois worklet nodes — simétrico ao chain.disconnect() acima,
     // nunca deixa o WebSocket binário aberto depois de sair da chamada,
     // mudar de perfil ou mutar permanentemente.
     handle.enhanceConnection?.close();
     handle.enhanceCaptureNode?.disconnect();
     handle.enhancePlaybackNode?.disconnect();
-    handle.compressor.disconnect();
-    handle.gate?.disconnect();
-    handle.levelerGain?.disconnect();
-    handle.levelerAnalyser?.disconnect();
     handle.micMuteGain.disconnect();
     handle.destination.disconnect();
     handle.monitorDestination.disconnect();

@@ -12,6 +12,7 @@
     "test": "npm run build && node --test \"tests/**/*.test.mjs\"",
     "test:backend": "dotnet test tests/backend",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
+    "voice-bench": "node scripts/voice-bench.mjs",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {

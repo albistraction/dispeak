@@ -159,20 +159,21 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(signaling, /peer_left/);
   assert.doesNotMatch(packageJson, /livekit/i);
   assert.match(room, /voiceMeshPeersRef/);
-  assert.match(room, /RnnoiseWorkletNode/);
+  // Cadeia do microfone em app/room-client/voice-chain.ts (buildVoiceChain,
+  // a mesma que scripts/voice-bench.mjs mede); RNNoise num processador próprio.
+  const voiceChain = await readFile(new URL("app/room-client/voice-chain.ts", root), "utf8");
   assert.match(room, /rnnoise_simd\.wasm\?url/);
-  assert.match(room, /createDynamicsCompressor/);
+  assert.match(room, /chain = await buildVoiceChain\(context, source, settings,/);
+  assert.match(voiceChain, /createDynamicsCompressor/);
   assert.match(room, /destination\.channelCount = 1/);
-  assert.match(room, /compressor\.channelCount = 1/);
-  assert.match(room, /const gateParams = voiceGateParams\(settings\.noiseSuppression, settings\.noiseGate\);/);
-  assert.match(room, /gate = createVoiceGateNode\(context, gateParams\);/);
+  assert.match(voiceChain, /gate: voiceVadGateParams\(settings\.noiseSuppression, settings\.noiseGate\)/);
   assert.match(room, /disposeVoiceSuppressor/);
   const shareScreenSource = room.slice(room.indexOf("async function shareScreen"), room.indexOf("async function stopSharing"));
   assert.doesNotMatch(shareScreenSource, /createVoiceSuppressor|microphoneConstraints/, "o áudio da tela não pode passar pelos filtros de voz");
   const suppressorSource = room.slice(room.indexOf("async function createVoiceSuppressor"), room.indexOf("function workletUrl"));
-  assert.match(suppressorSource, /highPass\.frequency\.value = MIC_HIGHPASS_HZ/);
+  assert.match(voiceChain, /highPass\.frequency\.value = MIC_HIGHPASS_HZ/);
   // Cadeia transparente (2026-10-28): nada de EQ fixo cortando a faixa da voz.
-  assert.doesNotMatch(suppressorSource, /proximityCut|clickCut|presenceBoost|deEss/, "EQ fixo na cadeia do microfone deixava a voz abafada");
+  assert.doesNotMatch(suppressorSource + voiceChain, /proximityCut|clickCut|presenceBoost|deEss/, "EQ fixo na cadeia do microfone deixava a voz abafada");
   assert.match(suppressorSource, /limiter\.curve = softLimiterCurve\(\);/);
   assert.match(room, /if \(answer\.sdp\) answer\.sdp = tuneOpusSdp\(answer\.sdp\);/);
   assert.match(room, /sampleRate: \{ ideal: 48000 \},\s*sampleSize: \{ ideal: 16 \},/);
@@ -1705,19 +1706,21 @@ test("tela de Amigos em largura cheia (abas, busca, ativo agora) e gate com hold
   assert.match(workspace, /const activeFriends = useMemo\(\(\) => social\.friends\.map/);
   assert.match(workspace, /privateCall\.status === "accepted" && \(privateCall\.callerId === friend\.id \|\| privateCall\.calleeId === friend\.id\)/);
 
-  // 5. gate de voz (reescrito em 2026-10-28, "voz cortando"): roda em AudioWorklet, com
-  // confirmação curta contra clique de teclado coberta por lookahead (não come o começo
-  // da sílaba) e hold longo pra pausa entre palavras não fechar. O comportamento é
-  // testado executando o processador em tests/voice-gate-worklet.test.mjs.
-  assert.match(voiceSettings, /export const VOICE_GATE_HOLD_MS = 250;/);
-  assert.match(voiceSettings, /export const VOICE_GATE_LOOKAHEAD_MS = 20;/);
+  // 5. gate de voz (terceira rodada, 2026-10-28, medida em scripts/voice-bench.mjs):
+  // guiado pelo VAD do RNNoise dentro do worklet do supressor, não por energia —
+  // hold longo pra pausa entre palavras não fechar e lookahead pra não comer o
+  // começo da sílaba. O comportamento é testado executando o processador real
+  // em tests/voice-rnnoise-worklet.test.mjs.
+  assert.match(voiceSettings, /holdMs: 300,/);
+  assert.match(voiceSettings, /export const VOICE_VAD_LOOKAHEAD_FRAMES = [1-9];/);
   assert.match(voiceSettings, /noiseGate: "aggressive",/);
   assert.doesNotMatch(room, /STRONG_GATE_HOLD_MS|gateAnalyser|gateTimer/, "o gate de setInterval/AnalyserNode na thread principal não pode voltar");
 
   // 6. os cortes fixos de "clique de teclado" (1,7/3 kHz) saíram em 2026-10-28:
   // tiravam a faixa de inteligibilidade da voz. Clique é trabalho do supressor + gate.
   assert.doesNotMatch(voiceSettings, /MIC_CLICK_CUT|MIC_DEESS|MIC_PRESENCE|MIC_PROXIMITY/);
-  assert.match(room, /chainEnd\.connect\(compressor\);/);
+  const voiceChain = await readFile(new URL("app/room-client/voice-chain.ts", root), "utf8");
+  assert.match(voiceChain, /chainEnd\.connect\(compressor\)/);
   // a descrição do modo "Forte" na UI não cita números técnicos do gate nem
   // promete voz abafada — ver tests/voice-settings.test.mjs.
   assert.match(voiceSettings, /strong: "O mesmo supressor no seu dispositivo, com atenuação maior e gate mais firme/);
