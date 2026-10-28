@@ -23,71 +23,51 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   version: VOICE_SETTINGS_VERSION,
 };
 
-// Gate de voz (AudioWorklet, app/room-client/voice-gate-worklet.ts) que roda
-// DEPOIS do supressor neural nos perfis "Padrão" (sempre "gentle") e "Forte"
-// (nível escolhido, "aggressive" por padrão). Reescrito em 2026-10-28: o gate
-// antigo media 5 ms de áudio a cada 40 ms na thread principal, fechava na hora
-// sem hold e exigia 70 ms contínuos acima do limiar para reabrir — comia o
-// começo de toda frase e o fim de toda palavra ("voz cortando").
-// Limiar de ABERTURA, em dBFS RMS medido depois do compressor. Fala normal
-// sai do compressor/nivelador por volta de -18 dBFS e fala baixa perto de
-// -35; o fechamento (abertura - histerese) fica bem abaixo disso nos três.
-export const VOICE_GATE_OPEN_DB: Record<NoiseGateLevel, number> = {
-  gentle: -56,
-  medium: -52,
-  aggressive: -48,
+// Supressão de ruído — terceira rodada (2026-10-28), MEDIDA na bancada
+// (scripts/voice-bench.mjs, `npm run voice-bench`: a mesma buildVoiceChain
+// num OfflineAudioContext do Chromium, fala real do TTS + ventilador,
+// teclado e TV). O que os números mostraram e o que mudou por causa deles:
+// - o gate de ENERGIA depois do RNNoise era quem cortava a voz: 13 cortes /
+//   1 s em 40 s de fala baixa com ventilador no "Forte"; com teclado e TV ele
+//   abria e a redução era 0 dB. Saiu. No lugar, um gate guiado pelo VAD do
+//   próprio RNNoise (probabilidade de voz por quadro de 10 ms), dentro do
+//   worklet do supressor (app/room-client/voice-rnnoise-worklet.ts);
+// - o compressor somava ~5 dB de "makeup" automático e o nivelador mais 6 dB
+//   em TUDO, ruído incluso: no "Desligado" o ruído saía 9-10 dB MAIS alto
+//   que entrou. O makeup agora é compensado (MIC_COMPRESSOR_MAKEUP_DB).
+// Detector de voz do supressor (VAD do RNNoise + energia acima do piso de
+// ruído — ver VoiceActivityParams em voice-rnnoise-worklet.ts). Sempre
+// ligado nos perfis com supressor: o nivelador só ajusta o ganho com voz.
+export const VOICE_ACTIVITY = {
+  openProbability: 0.5,
+  closeProbability: 0.2,
+  holdMs: 300,
+  softProbability: 0.01,
+  softAboveFloorDb: 12,
+  softConfirmFrames: 3,
+  softHoldMs: 80,
+};
+// Atraso extra do áudio (quadros de 10 ms) para o gate abrir ANTES do começo
+// da sílaba. A decisão já enxerga 1 quadro à frente (o RNNoise devolve o
+// quadro anterior), então 1 aqui = 20 ms de antecedência.
+export const VOICE_VAD_LOOKAHEAD_FRAMES = 1;
+export const VOICE_VAD_ATTACK_MS = 5;
+export const VOICE_VAD_RELEASE_MS = 150;
+// Piso do gate por VAD, em dB (nunca mudo total: silêncio digital soa como
+// corte). "Padrão": raso. "Forte": pela sensibilidade guardada (sem UI
+// própria; escolher o "Forte" grava "aggressive").
+export const VOICE_VAD_FLOOR_DB: { balanced: number; strong: Record<NoiseGateLevel, number> } = {
+  balanced: -10,
+  strong: { gentle: -15, medium: -20, aggressive: -30 },
 };
 
-// Histerese: só fecha quando o nível cai este tanto ABAIXO do limiar de
-// abertura — fim de palavra e consoante surda (bem mais baixos que a vogal)
-// não derrubam o gate no meio da frase.
-export const VOICE_GATE_HYSTERESIS_DB = 6;
+export type VoiceVadGate = { floor: number; attackMs: number; releaseMs: number };
 
-// Piso do gate fechado: nunca 0 (mudo total soa como corte abrupto e, sem
-// ruído nenhum, o codec trata a pausa como silêncio digital). O supressor
-// neural + o limite de atenuação já derrubaram o ruído; o piso só limpa o
-// resíduo. O "gentle" (sempre o do "Padrão") é raso de propósito: −12 dB.
-export const VOICE_GATE_FLOOR: Record<NoiseGateLevel, number> = {
-  gentle: 0.25, // ≈ -12dB
-  medium: 0.1, // ≈ -20dB
-  aggressive: 0.05, // ≈ -26dB
-};
-
-// Tempo contínuo acima do limiar antes de abrir — rejeita clique de teclado
-// (pico de poucos ms) sem comer o início da fala, porque o áudio passa por um
-// lookahead (atraso) maior que confirmação + ataque: quando o gate decide
-// abrir, o começo da sílaba ainda não saiu.
-export const VOICE_GATE_CONFIRM_MS: Record<NoiseGateLevel, number> = {
-  gentle: 0,
-  medium: 5,
-  aggressive: 10,
-};
-export const VOICE_GATE_LOOKAHEAD_MS = 20;
-export const VOICE_GATE_ATTACK_MS = 5;
-// Hold depois que o nível cai abaixo do limiar de fechamento: pausa entre
-// palavras (100-250 ms) não fecha o gate.
-export const VOICE_GATE_HOLD_MS = 250;
-export const VOICE_GATE_RELEASE_MS = 150;
-
-export type VoiceGateParams = {
-  openDb: number;
-  closeDb: number;
-  floor: number;
-  confirmMs: number;
-  lookaheadMs: number;
-  attackMs: number;
-  holdMs: number;
-  releaseMs: number;
-};
-
-// "light" não tem gate (só o filtro nativo do navegador); "balanced" usa
-// sempre o gate suave, independente da sensibilidade guardada; "strong" usa
-// a sensibilidade escolhida.
-export function voiceGateParams(profile: NoiseSuppressionProfile, level: NoiseGateLevel): VoiceGateParams | null {
+// "light" (Desligado) não tem supressor nem gate.
+export function voiceVadGateParams(profile: NoiseSuppressionProfile, level: NoiseGateLevel): VoiceVadGate | null {
   if (profile === "light") return null;
-  const effective: NoiseGateLevel = profile === "balanced" ? "gentle" : level;
-  const openDb = VOICE_GATE_OPEN_DB[effective];
-  return { openDb, closeDb: openDb - VOICE_GATE_HYSTERESIS_DB, floor: VOICE_GATE_FLOOR[effective], confirmMs: VOICE_GATE_CONFIRM_MS[effective], lookaheadMs: VOICE_GATE_LOOKAHEAD_MS, attackMs: VOICE_GATE_ATTACK_MS, holdMs: VOICE_GATE_HOLD_MS, releaseMs: VOICE_GATE_RELEASE_MS };
+  const floorDb = profile === "balanced" ? VOICE_VAD_FLOOR_DB.balanced : VOICE_VAD_FLOOR_DB.strong[level];
+  return { floor: Math.pow(10, floorDb / 20), attackMs: VOICE_VAD_ATTACK_MS, releaseMs: VOICE_VAD_RELEASE_MS };
 }
 
 // Limite de atenuação (o `atten_lim_db` do DeepFilterNet): o RNNoise a 100%
@@ -99,27 +79,13 @@ export function voiceGateParams(profile: NoiseSuppressionProfile, level: NoiseGa
 export const NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB: Record<NoiseSuppressionProfile, number | null> = {
   light: null,
   balanced: 18,
-  strong: 30,
+  strong: 40,
 };
 
 export function dryMixGain(profile: NoiseSuppressionProfile): number | null {
   const limitDb = NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB[profile];
   return limitDb === null ? null : Math.pow(10, -limitDb / 20);
 }
-
-// Latência do RnnoiseWorkletNode do @sapphi-red/web-noise-suppressor 0.4.1,
-// medida rodando o worklet real com o WASM do pacote (correlação cruzada,
-// tests/voice-dry-mix-worklet.test.mjs): 512 amostras do buffer circular do
-// pacote (`delay = 5·128` lido logo depois de escrever o bloco atual) + 480
-// do próprio RNNoise (janela com sobreposição de meio quadro: a saída de um
-// quadro é a entrada do quadro anterior). 992 amostras = 20,7 ms a 48 kHz.
-// Não são 480: com o seco atrasado só 10 ms a mistura vira filtro pente.
-export const RNNOISE_LATENCY_SAMPLES = 992;
-// O RNNoise passa a entrada por um passa-altas de DC (biquad do denoise.c,
-// b = [1, -2, 1], a = [1, -1.99599, 0.996]) antes de analisar. O caminho
-// seco aplica o MESMO filtro: sem ele sobra diferença de fase nos graves
-// (resíduo seco×molhado em fala: −23 dB; com ele: −36 dB).
-export const RNNOISE_DC_FILTER = { b1: -2, b2: 1, a1: -1.99599, a2: 0.996 };
 
 // Cadeia do microfone TRANSPARENTE (2026-10-28): só um passa-altas suave para
 // rumble (Butterworth de 2ª ordem, 12 dB/oitava). Os cortes fixos que
@@ -134,6 +100,13 @@ export const MIC_HIGHPASS_Q = Math.SQRT1_2;
 // Compressor suave (DynamicsCompressorNode): só segura os picos de quem
 // aproxima a boca do microfone, não "achata" a fala.
 export const MIC_COMPRESSOR = { thresholdDb: -24, kneeDb: 18, ratio: 2.5, attackS: 0.006, releaseS: 0.25 };
+// O DynamicsCompressorNode aplica um ganho de "makeup" automático em TODO o
+// sinal (não dá para desligar pela API), ruído incluso. Com MIC_COMPRESSOR ele
+// é de +4,93 dB, medido no Chromium pela bancada (`npm run voice-bench`
+// imprime o valor; Firefox usa o mesmo algoritmo do Blink). Um GainNode logo
+// depois desfaz isso: o compressor só abaixa os picos, quem decide o volume
+// é o nivelador (e só com voz).
+export const MIC_COMPRESSOR_MAKEUP_DB = 4.93;
 
 // Limitador no fim da cadeia: EXATAMENTE linear até MIC_LIMITER_THRESHOLD
 // (−6 dBFS) e só acima disso uma curva tanh que encosta em 1 sem quinas.
@@ -168,10 +141,14 @@ export const MIC_OPUS_AVERAGE_BITRATE_BPS = 64000;
 // pro nível médio de VÁRIOS segundos, não sílaba a sílaba — o compressor já
 // citado acima cuida do ataque rápido; o leveler só corrige o "alguém falando
 // muito baixo/muito perto do microfone" ao longo do tempo, como um fader que
-// um engenheiro de áudio vai ajustando aos poucos. Reforço máximo de 6 dB:
-// mais que isso sobe junto o resíduo do supressor e os artefatos.
+// um engenheiro de áudio vai ajustando aos poucos. Só existe com o supressor
+// ("Padrão"/"Forte") e só mede enquanto o VAD do RNNoise diz que há voz —
+// nunca persegue o ruído das pausas. No "Desligado" quem cuida disso é o
+// autoGainControl nativo, se o usuário deixou ligado (nativeMicProcessing).
 export const MIC_LEVELER_TARGET_DB = -18;
-export const MIC_LEVELER_MAX_BOOST_DB = 6;
+export const MIC_LEVELER_MAX_BOOST_DB = 10;
+// Abaixo disto (dBFS RMS) o quadro medido é tratado como silêncio.
+export const MIC_LEVELER_SILENCE_DB = -56;
 export const MIC_LEVELER_MAX_CUT_DB = 9;
 // Constante de tempo do ajuste de ganho (setTargetAtTime) — grande de propósito:
 // alto o bastante pra nunca soar como o volume "respirando" durante uma frase.
@@ -204,10 +181,10 @@ export function normalizeVoiceSettings(value: unknown): VoiceSettings {
 }
 
 // Rótulos e ordem dos três modos expostos na UI (menu rápido + configurações).
-// "light" = Desligado (só filtro nativo do navegador, sem supressor neural/gate),
-// "balanced" = Padrão (RNNoise com limite de 18 dB + gate suave — o padrão),
-// "strong" = Forte (RNNoise com limite de 30 dB + gate na sensibilidade
-// escolhida). Exatamente UM supressor por vez: com o neural ligado o
+// "light" = Desligado (só o filtro nativo do navegador — ver nativeMicProcessing),
+// "balanced" = Padrão (RNNoise com limite de 18 dB + gate por VAD raso — o padrão),
+// "strong" = Forte (RNNoise com limite de 40 dB + gate por VAD na
+// sensibilidade guardada). Exatamente UM supressor por vez: com o neural ligado o
 // noiseSuppression nativo fica desligado (dois supressores em série deixam a
 // voz robótica e picotada).
 export const NOISE_SUPPRESSION_ORDER: NoiseSuppressionProfile[] = ["light", "balanced", "strong"];
@@ -238,9 +215,20 @@ export function usesRnnoise(profile: NoiseSuppressionProfile) {
   return profile !== "light";
 }
 
-// Nunca dois supressores em série: o nativo só entra quando não há neural.
-export function usesNativeNoiseSuppression(profile: NoiseSuppressionProfile) {
-  return profile === "light";
+// O que o getUserMedia pede ao processamento NATIVO do navegador.
+// - Nunca dois supressores em série: com o RNNoise ligado o nativo fica
+//   desligado, e o AGC nativo também (o nivelador próprio faz isso).
+// - "Desligado" = só o filtro nativo do navegador (o supressor dele é o único
+//   da cadeia) + o AGC nativo, se o usuário deixou "Ganho automático" ligado
+//   (a cadeia própria do "Desligado" não tem nivelador). Medido na bancada
+//   (`npm run voice-bench -- --native`, ventilador, fala a −24 dBFS de pico):
+//   o noiseSuppression nativo do Chromium tira 15 dB de ruído em relação à
+//   fala com 1 corte de 30 ms em 44 s — não é ele que corta a voz.
+// - fallback = a cadeia própria não montou (RNNoise não carregou): mesma
+//   coisa, o supressor e o AGC nativos entram no lugar.
+export function nativeMicProcessing(settings: Pick<VoiceSettings, "noiseSuppression" | "autoGainControl">, fallback = false): { noiseSuppression: boolean; autoGainControl: boolean } {
+  if (fallback || settings.noiseSuppression === "light") return { noiseSuppression: true, autoGainControl: settings.autoGainControl };
+  return { noiseSuppression: false, autoGainControl: false };
 }
 
 // Ajusta os parâmetros do Opus na linha `a=fmtp` (não há API JS para isso;

@@ -462,15 +462,20 @@ chegar (só quando alguém reabria a chamada do zero) carregava uma posição be
 mais adiantada que a do último estado conhecido, aparecendo como o vídeo
 "pulando" segundos.
 
-## Timbre e bitrate da voz (`room-client.tsx` + `voice-settings.ts`)
+## Timbre e bitrate da voz (`voice-chain.ts` + `voice-settings.ts`)
 
-`createVoiceSuppressor` monta uma cadeia Web Audio **transparente** num
-`AudioContext` fixo em 48 kHz (`inputGain` → nivelador → `highPass` →
-[RNNoise ‖ seco alinhado → `dryMix`], se o perfil usa supressor →
-`DynamicsCompressor` → gate de voz, se o perfil usa → `limiter` →
-[`monitorDestination`] → `micMuteGain` → `destination`) para todo perfil de
-supressão, inclusive "light" — só o supressor, o limite de atenuação e o gate
-ficam condicionados ao perfil.
+A cadeia Web Audio do microfone é montada por `buildVoiceChain`
+(`app/room-client/voice-chain.ts`), uma função pura que recebe o contexto e o
+nó de origem. `createVoiceSuppressor` (`room-client.tsx`) chama ela num
+`AudioContext` fixo em 48 kHz e liga a saída em [`monitorDestination`] e
+`micMuteGain` → `destination`; `scripts/voice-bench.mjs` chama a **mesma**
+função num `OfflineAudioContext` para medir (ver "Bancada" abaixo).
+
+- "Desligado" (`light`): `inputGain` → `limiter`. Nada mais — o supressor e o
+  AGC são os nativos do navegador (`nativeMicProcessing`).
+- "Padrão"/"Forte": `inputGain` → [nivelador] → `highPass` → RNNoise
+  (`voice-rnnoise-worklet.ts`: limite de atenuação + gate por VAD) →
+  `DynamicsCompressor` → compensação do makeup → `limiter`.
 
 Desde 2026-10-28 ("voz robotizada e abafada") não há EQ fixo: o `highPass` é
 um Butterworth de 2ª ordem em `MIC_HIGHPASS_HZ` (75 Hz, Q 0,707, 12 dB/oitava)
@@ -479,10 +484,15 @@ e só. Os antigos `proximityCut` (220 Hz −3 dB), `clickCut` (3 kHz −6 dB),
 (6,5 kHz −3,5 dB) saíram — dois cortes de 4-6 dB bem na faixa de
 inteligibilidade eram boa parte do "abafado", e empilhavam com o supressor.
 Compressor (`MIC_COMPRESSOR`): −24 dB, ratio 2,5, knee 18, ataque 6 ms,
-release 250 ms (já eram esses). Limitador (`softLimiterCurve`): linear
-**exato** até `MIC_LIMITER_THRESHOLD` (0,5 = −6 dBFS) e tanh só acima; o
-`tanh(0,6·x)/0,6` antigo mexia no sinal inteiro. Nivelador: reforço máximo
-`MIC_LEVELER_MAX_BOOST_DB` 6 dB (era 9 — subia junto o resíduo do supressor).
+release 250 ms. O `DynamicsCompressorNode` aplica um **makeup automático**
+de +4,93 dB em todo o sinal (medido pela bancada; não dá para desligar pela
+API) — um `GainNode` logo depois desfaz isso (`MIC_COMPRESSOR_MAKEUP_DB`),
+senão o ruído que sobrou subia junto. Limitador (`softLimiterCurve`): linear
+**exato** até `MIC_LIMITER_THRESHOLD` (0,5 = −6 dBFS) e tanh só acima.
+Nivelador: alvo −18 dBFS, reforço máximo `MIC_LEVELER_MAX_BOOST_DB` (10 dB),
+constante de tempo de 2,5 s, e **só mede enquanto o VAD do RNNoise diz que há
+voz** (`levelerTick`; o app chama por `setInterval`, a bancada por
+`OfflineAudioContext.suspend`) — nunca persegue o ruído das pausas.
 
 `getUserMedia` pede `channelCount: 1`, `sampleRate: { ideal: 48000 }` e
 `sampleSize: { ideal: 16 }`; se o driver só der 44,1 kHz o navegador
@@ -502,8 +512,6 @@ transparente para fala), `stereo=0;sprop-stereo=0` se ausentes,
 `maxplaybackrate`/`sprop-maxcapturerate` abaixo de 48000 viram 48000 e
 `usedtx=1` vira `usedtx=0`.
 
-O gate de voz e o limite de atenuação são descritos na seção seguinte.
-
 ## Supressão de ruído no cliente (2026-10-28)
 
 Decisão: para chamada navegador↔navegador (malha P2P), a supressão roda **no
@@ -513,92 +521,131 @@ Fora Soft, "Real-time noise suppression: Krisp, RNNoise, DeepFilterNet
 integration"). Supressão no servidor é para SIP/agente de IA, onde o servidor
 já recebe o áudio de qualquer jeito.
 
-**Um supressor só.** Com supressor neural ligado, `getUserMedia` pede
-`noiseSuppression: false` (`usesNativeNoiseSuppression` só é `true` em
-"Desligado"); `echoCancellation` continua a escolha do usuário (ligado por
-padrão) e `autoGainControl` nativo fica desligado (o nivelador próprio faz
-isso). Dois supressores em série deixam a voz robótica e picotada — até
-2026-10-28 o "Forte" empilhava o filtro nativo com o RNNoise/DeepFilterNet3.
+**Um supressor só** (`nativeMicProcessing`). Com o RNNoise ligado,
+`getUserMedia` pede `noiseSuppression: false` e `autoGainControl: false` (o
+nivelador próprio faz isso); no "Desligado" (e no fallback, se o RNNoise não
+carregar) o supressor nativo é o único, e o AGC nativo segue a escolha do
+usuário. `echoCancellation` é sempre a escolha do usuário (ligado por padrão).
+Dois supressores em série deixam a voz robótica e picotada.
 
-| Perfil | Supressor (`neuralSuppressorFor`) | Limite de atenuação | Gate (`voiceGateParams`) | Nativo |
+| Perfil | Supressor | Limite de atenuação | Gate por VAD (`voiceVadGateParams`) | Nativo |
 |---|---|---|---|---|
-| Desligado (`light`) | nenhum | — | nenhum | `noiseSuppression: true` |
-| Padrão (`balanced`, padrão) | RNNoise (WASM, SIMD se houver) | 18 dB | sempre `gentle` (piso −12 dB) | desligado |
-| Forte (`strong`) | RNNoise | 30 dB | `noiseGate` do usuário (`aggressive` por padrão) | desligado |
+| Desligado (`light`) | nativo do navegador | — | nenhum | `noiseSuppression: true`, AGC do usuário |
+| Padrão (`balanced`, padrão) | RNNoise (WASM, SIMD se houver) | 18 dB | piso −10 dB | desligado |
+| Forte (`strong`) | RNNoise | 40 dB | piso pela sensibilidade guardada: −15/−20/−30 dB (`aggressive` por padrão) | desligado |
 
 **Pacote**: `@sapphi-red/web-noise-suppressor` **0.4.1** (MIT, versão exata
-no `package.json`; a 0.4.1 corrige o vazamento do worklet node após
-`destroy()`, relevante porque a cadeia é recriada a cada troca de perfil).
-Worklet + WASM são importados com `?url` dentro de
-`createNeuralSuppressorNode` — o Vite emite os arquivos com hash em
-`/assets/` da **própria origem**, carregados sob demanda. Nada de CDN.
-Tamanhos: `rnnoise.wasm` 153 KB / `rnnoise_simd.wasm` 157 KB (só um dos dois
-é baixado) + worklet 64 KB. CSP: nada novo — `script-src 'self'
-'wasm-unsafe-eval' blob:` e `connect-src 'self'` já cobriam worklet, `fetch`
-do WASM e os worklets próprios carregados por Blob.
+no `package.json`) — usado **só pelo WASM do RNNoise** (`rnnoise.wasm` 153 KB
+/ `rnnoise_simd.wasm` 157 KB, só um dos dois é baixado, importados com `?url`
+em `loadRnnoiseWasm`: o Vite emite com hash em `/assets/` da **própria
+origem**, sob demanda; nada de CDN) e pelo `loadRnnoise` (escolhe SIMD). O
+processador do pacote (`RnnoiseWorkletNode`) **não é mais usado**. CSP: nada
+novo — `script-src 'self' 'wasm-unsafe-eval' blob:` e `connect-src 'self'`
+cobrem o `fetch` do WASM e o worklet próprio carregado por Blob.
 
-**GTCRN saiu (2026-10-28, "voz robotizada e abafada").** Entre a primeira
-versão desta seção e a correção, o "Forte" (então padrão de fábrica) rodava
-o GTCRN do mesmo pacote, que trabalha a 16 kHz por dentro: a voz saía
-limitada a ~8 kHz de banda. Os dois perfis neurais agora são o RNNoise
-(48 kHz, banda cheia); o "Forte" só difere no limite de atenuação e no gate.
+**GTCRN saiu (2026-10-28, "voz robotizada e abafada").** O "Forte" chegou a
+rodar o GTCRN do mesmo pacote, que trabalha a 16 kHz por dentro: a voz saía
+limitada a ~8 kHz de banda. Os dois perfis neurais são o RNNoise (48 kHz,
+banda cheia); o "Forte" só difere no limite de atenuação e no piso do gate.
 
-**Limite de atenuação** (`app/room-client/voice-dry-mix-worklet.ts`, o
-`atten_lim_db` do DeepFilterNet). RNNoise 100% "molhado" zera bandas quadro
-a quadro e isso soa robótico/metálico (musical noise). O worklet
-`concord-voice-dry-mix` recebe o molhado (entrada 0, saída do RNNoise) e o
-seco (entrada 1, o mesmo ponto que alimenta o RNNoise) e sai
-`molhado·(1 − g) + seco·g`, `g = 10^(−lim/20)` (`dryMixGain`,
-`NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB`). Fala que o RNNoise deixa passar
-inteira sai com ganho unitário; ruído que ele zera sai exatamente `lim` dB
-abaixo. O alinhamento é o que importa — seco desalinhado com 18 dB de limite
-vira filtro pente de ~2,5 dB:
+### Processador do RNNoise (`app/room-client/voice-rnnoise-worklet.ts`)
 
-- `RNNOISE_LATENCY_SAMPLES = 992` (20,7 ms), **não** 480: 512 do buffer
-  circular do `RnnoiseWorkletNode` (lê `5·128` amostras atrás logo depois de
-  escrever o bloco atual) + 480 do próprio RNNoise (janela com sobreposição
-  de meio quadro). Medido rodando o worklet + WASM reais do pacote em Node
-  (correlação cruzada) em `tests/voice-dry-mix-worklet.test.mjs` — se uma
-  atualização do pacote mudar o buffer, o teste quebra;
-- o seco passa pelo mesmo passa-altas de DC que o RNNoise aplica por dentro
-  (`RNNOISE_DC_FILTER`, biquad do `denoise.c`): resíduo molhado×seco em fala
-  sintética cai de −23 dB para −36 dB;
-- atraso por ring buffer de amostras inteiras, não `DelayNode` (atraso em
-  segundos não é múltiplo exato de amostra e a interpolação filtra o seco);
-- se o worklet não carregar, a cadeia segue 100% molhada (como antes).
+Processador **nosso** (string JS carregada por Blob, mesmo padrão dos outros
+worklets), que instancia o WASM do RNNoise dentro do worklet e chama
+`rnnoise_process_frame` direto, por quadro de 10 ms (480 amostras). Substituiu
+o processador do pacote + os worklets `concord-voice-dry-mix` e
+`concord-voice-gate` (removidos) porque a bancada mostrou dois problemas que
+nenhum ajuste de fora resolvia:
 
-**Falha nunca é silenciosa.** O processador do pacote instancia o WASM de
-forma assíncrona dentro do worklet e, se isso falhar, emite silêncio para
-sempre sem erro. Por isso `createNeuralSuppressorNode` roda
-`WebAssembly.validate(wasmBinary)` na thread principal antes de criar o nó
-(pega "asset devolvido como HTML"). RNNoise falhou → filtro nativo do
+1. o processador do pacote **descarta a probabilidade de voz (VAD)** que o
+   RNNoise devolve. Sem ela, o único jeito de fechar o som entre as falas era
+   um gate de **energia** depois do supressor — e ele cortava sílaba fraca no
+   meio da frase e abria para qualquer clique de teclado ou TV (redução de
+   ruído ≈ 0 dB nesses dois casos);
+2. a latência dele (buffer circular de 512 + 480 amostras) obrigava o seco do
+   limite de atenuação a ser realinhado de fora, num segundo worklet.
+
+Por quadro:
+
+- **Limite de atenuação** (o `atten_lim_db` do DeepFilterNet): saída =
+  `molhado·(1 − g) + seco·g`, `g = 10^(−lim/20)` (`dryMixGain`,
+  `NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB`). RNNoise 100% molhado zera bandas
+  quadro a quadro e soa robótico (musical noise); com o seco por baixo,
+  nenhuma banda cai mais que `lim` dB. O seco é **alinhado por construção**:
+  o RNNoise devolve o quadro anterior limpo, então o seco usado é o quadro
+  anterior, com o mesmo passa-altas de DC que o `denoise.c` aplica na entrada
+  (resíduo molhado×seco em vogal sintética: −35,6 dB).
+- **Detector de voz** (`VOICE_ACTIVITY`): voz se o VAD ≥ 0,5; com voz, VAD ≥
+  0,2 renova o hold de 300 ms. Fricativa/começo de palavra tem VAD baixo
+  (0,05-0,3): conta como voz se o VAD passar de 0,01 **e** o quadro estiver
+  12 dB acima do piso de ruído (mínimo móvel, sobe 5 dB/s) por 3 quadros
+  seguidos — clique de teclado é curto, fricativa não —, segurando só 80 ms.
+- **Gate por VAD** (`voiceVadGateParams`): sem voz, desce até o piso do
+  perfil (release linear de 150 ms; nunca mudo total); com voz, sobe em 5 ms.
+  O áudio sai `VOICE_VAD_LOOKAHEAD_FRAMES` (1) quadro atrasado e a decisão já
+  enxerga 1 quadro à frente: o gate abre ~20 ms **antes** do começo da sílaba.
+- Posta `true`/`false` nas transições do VAD (o nivelador só mede com voz).
+- Latência total: `voiceRnnoiseLatencySamples(lookahead)` = 448 (pré-enchimento
+  da fila de saída, o pior resto de 128·k mod 480) + 480 (RNNoise) + 480 ×
+  lookahead = **1408 amostras (29,3 ms)**; a cadeia inteira mede 38 ms na
+  bancada (era 49 ms com o processador do pacote + dry-mix + gate).
+- Nada é alocado por quadro na thread de áudio (buffers em pool).
+
+`tests/voice-rnnoise-worklet.test.mjs` executa a string real do processador
+em `node:vm` com o WASM real do pacote: latência exata para lookahead 0/1/2,
+molhado e seco alinhados, ganho unitário com voz contínua, começo de sílaba
+intacto e pausa no piso, atenuação do Forte ≥ Padrão + 10 dB em ruído sem
+voz, `destroy`, e WASM inválido avisando a thread principal.
+
+**Falha nunca é silenciosa.** `loadRnnoiseWasm` roda
+`WebAssembly.validate(wasmBinary)` na thread principal antes de montar a
+cadeia (pega "asset devolvido como HTML"): RNNoise falhou → filtro nativo do
 navegador (aviso "Não foi possível carregar a supressão de ruído…", modo
-`browser`). Se o supressor lançar erro já montado (`onprocessorerror`), ele
-entra em `brokenNeuralSuppressorsRef` e a cadeia é reconstruída no mesmo
-microfone sem ele.
+`browser`). Se o WASM não instanciar dentro do worklet, o processador posta
+`{ error }`; se lançar já montado, `onprocessorerror`. Nos dois casos o
+supressor entra em `brokenNeuralSuppressorsRef` e a cadeia é reconstruída no
+mesmo microfone sem ele.
 
-**Gate de voz** (`app/room-client/voice-gate-worklet.ts`, processador
-autoral carregado por Blob, mesmo padrão dos worklets de aprimoramento),
-entre `compressor` e `limiter`. Decide por bloco de 128 amostras na thread
-de áudio, com energia de janela de 2 blocos (~5 ms):
+### Bancada (`scripts/voice-bench.mjs`, `npm run voice-bench`)
 
-- abre quando o nível passa de `VOICE_GATE_OPEN_DB` (−56/−52/−48 dBFS) por
-  `VOICE_GATE_CONFIRM_MS` (0/5/10 ms) — rejeita clique curto de teclado;
-- o áudio sai com `VOICE_GATE_LOOKAHEAD_MS` (20 ms) de atraso num ring
-  buffer, maior que confirmação + ataque (`VOICE_GATE_ATTACK_MS`, 5 ms):
-  quando o gate decide abrir, o começo da sílaba ainda não saiu;
-- histerese de `VOICE_GATE_HYSTERESIS_DB` (6 dB): só conta como "caiu"
-  abaixo de `openDb - 6` (o fechamento mais alto, −54 dBFS no `aggressive`,
-  fica bem abaixo de fala baixa depois do compressor, ~−35 dBFS);
-- hold de `VOICE_GATE_HOLD_MS` (250 ms) e release linear de
-  `VOICE_GATE_RELEASE_MS` (150 ms) até `VOICE_GATE_FLOOR` (−12/−20/−26 dB,
-  nunca 0);
-- posta `true`/`false` só nas transições; o nivelador usa isso para ajustar
-  o ganho apenas durante fala (não persegue o resíduo de ruído).
+Nada de afinar às cegas: a bancada abre o Edge/Chrome do sistema em headless
+(DevTools Protocol pelo `WebSocket` global do Node, sem dependência nova), serve `app/` com os tipos removidos
+(`stripTypeScriptTypes` do Node) e roda `buildVoiceChain` num
+`OfflineAudioContext` com fala real (TTS do Windows em pt-BR, gerado uma vez
+em `tests/fixtures/voice/`, fora do git) + chiado de microfone a −75 dBFS +
+ruído sintético determinístico: ventilador (rosa + zumbido, −45 dBFS),
+teclado (rajadas de cliques ressonantes, pico −26 dBFS) e TV (4 vozes
+abafadas, −42 dBFS), com a fala a −12, −24 e −36 dBFS de pico. Métricas
+(`scripts/voice-bench-metrics.mjs`, testadas em
+`tests/voice-bench-metrics.test.mjs`): atraso por correlação, **cortes**
+(fala audível que sai > 10 dB abaixo da referência por ≥ 30 ms), redução de
+ruído nos silêncios (absoluta e relativa à fala), distância log-espectral e
+balanço acima de 4 kHz. `--native` mede o filtro nativo via
+`--use-file-for-fake-audio-capture`; `--app-root` mede outra cópia de `app/`
+(o "antes"); `--wav` grava os WAVs para ouvir. Não roda no `npm test`
+(precisa de navegador).
 
-`tests/voice-gate-worklet.test.mjs` executa a string real do processador em
-`node:vm` (onset não cortado, clique rejeitado, hold, histerese, piso, e fala
-contínua a −35 dBFS com pausas de 150 ms passando intacta nos três níveis).
+Resultado (Edge 156, 2026-10-28; "antes" = cadeia do commit 663a4ba):
+
+| Cenário | Antes (Padrão / Forte agressivo) | Depois (Padrão / Forte agressivo) |
+|---|---|---|
+| Ventilador, fala −24: redução rel. à fala, cortes | 17,1 / 28,2 dB, 0 / 0 | 21,7 / 31,6 dB, 0 / 0 |
+| Teclado, fala −24: redução rel. à fala, cortes | 0,5 / 0,6 dB, 0 / 0 | 6,9 / 9,4 dB, 1 (40 ms) / 2 (70 ms) |
+| Limpo, fala −24: cortes | 0 / 4 (140 ms) | 1 (30 ms) / 1 (30 ms) |
+| Limpo, fala −36: cortes | 5 (380 ms) / 8 (730 ms) | 4 (280 ms) / 6 (390 ms) |
+| TV, qualquer nível: redução rel. à fala | 0 dB | 0 dB |
+| Desligado, ventilador −24: ruído de saída (só a cadeia própria) | 9 dB acima da entrada | igual à entrada |
+| Atraso da cadeia | 49,3 ms | 38,0 ms |
+
+Limites conhecidos, medidos: falatório/TV não é reduzido (o RNNoise
+classifica voz de fundo como voz); o "s" fraco no começo de palavra de quem
+fala muito baixo (−36 dBFS de pico) ainda perde parte (o próprio RNNoise o
+trata como ruído — baixar o limiar de energia do detector para 6 dB tirou
+só 50-80 ms em 40 s); e com SNR negativa (fala a −36 com ventilador a −45) o
+VAD quase não reconhece voz, o nivelador não sobe e a saída fica ~17 dB mais
+baixa que a da cadeia antiga, com a mesma relação fala/ruído. O filtro
+nativo do Chromium (o "Desligado"), medido em tempo real no ventilador a
+−24: 15 dB de redução relativa à fala, 1 corte de 30 ms em 44 s.
 
 **Opus**: ver `tuneOpusSdp` na seção anterior. DTX (`usedtx=1`) saiu: com
 supressor + gate, toda pausa vira quase silêncio digital, o Opus para de
@@ -612,6 +659,18 @@ antigo (e o "Forte" antigo era o GTCRN). Depois de salvo na v2, um "Forte"
 escolhido de propósito é respeitado. O atalho rápido do microfone liga em
 "Padrão".
 
+**Diagnóstico de "voz cortando e não suprime nada" (2026-10-28, terceira
+rodada, medido na bancada)**:
+
+1. O gate de **energia** depois do RNNoise era quem cortava: 13 cortes / 1 s
+   em 40 s de fala baixa com ventilador no "Forte"; com teclado e TV ele
+   abria e a redução era 0 dB. Trocado pelo gate por VAD dentro do
+   processador do RNNoise.
+2. Makeup automático do compressor (+4,93 dB) e nivelador medindo o ruído
+   das pausas: no "Desligado" o ruído saía 9-10 dB **mais alto** do que
+   entrava. Makeup compensado; "Desligado" sem cadeia própria além do
+   limitador; nivelador só com voz.
+
 **Diagnóstico de "voz robotizada e abafada" (2026-10-28, segunda rodada)**,
 causas encontradas no código:
 
@@ -624,34 +683,22 @@ causas encontradas no código:
    a 32 kbps; o `maxBitrate` de 96 kbps do sender era só teto.
 5. Menores: limitador tanh atuando no sinal inteiro, nivelador com até +9 dB.
 
-Não eram causa: compressor (já suave), `getUserMedia` (já sem supressão
-nativa nem AGC com o neural ligado) e o lado de quem ouve (`<audio>` direto).
-
-**Diagnóstico de "voz cortando e não suprime nada" (2026-10-28)**, causas
-encontradas no código:
+**Diagnóstico de "voz cortando e não suprime nada" (2026-10-28, primeira
+rodada)**, causas encontradas no código:
 
 1. Gate antigo (perfil Forte, padrão de fábrica): `AnalyserNode` com
    `fftSize = 256` (5 ms de áudio) amostrado a cada 40 ms na thread
    principal, limiar −42 dBFS, **fechava no primeiro tick abaixo do limiar,
    sem hold nem histerese**, e só reabria depois de **70 ms contínuos**
-   acima — fim de palavra, consoante surda e o vale entre pulsos glotais
-   derrubavam o gate no meio da frase, e todo começo de frase perdia ≥70 ms.
-   Rodando em `setInterval`, ainda sujeito a throttling de aba em segundo
-   plano.
+   acima. Rodando em `setInterval`, ainda sujeito a throttling de aba em
+   segundo plano.
 2. Round-trip do Forte no servidor: o worklet de playback não pré-enche o
    jitter buffer (começa a tocar com 1 quadro), então qualquer jitter de
-   rede acima de 20 ms vira underrun (quadro repetido com fade de 0,6); a
-   degradação só acontecia com RTT > 400 ms ou > 6 underruns seguidos. E o
-   VAD do backend devolve o hop **cru** sempre que a probabilidade de fala
-   é < 0,3 (`ProcessHopWithGate`) — o ruído nos silêncios nunca era
-   suprimido, e a troca cru↔DeepFilterNet3 (com lookahead de 2 quadros)
-   gera descontinuidade a cada transição.
+   rede acima de 20 ms vira underrun; e o VAD do backend devolve o hop
+   **cru** sempre que a probabilidade de fala é < 0,3
+   (`ProcessHopWithGate`) — o ruído nos silêncios nunca era suprimido.
 3. `noiseSuppression` nativo ligado junto do supressor neural no Forte.
 4. DTX ligado (ver acima).
-
-Não eram causa: `micMuteGain` (rampa de 10 ms só na troca de mudo) e o
-nivelador (constante de tempo de 2,5 s, não bombeia) — este só ganhou a
-trava "só ajusta com o gate aberto".
 
 ## Aprimoramento de voz no backend (perfil "Forte")
 

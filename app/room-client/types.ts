@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { SfuTrackDescriptor } from "../cloudflare-sfu";
 import type { VoiceSettings } from "../voice-settings";
 import type { User, VoiceMember } from "../workspace-client";
+import type { VoiceChain } from "./voice-chain";
 import type { VoiceEnhanceConnection } from "./voice-enhance-connection";
 import type { CallGridParticipant } from "./call-grid-layout";
 
@@ -104,24 +105,13 @@ export type VoiceSuppressorHandle = {
   monitorDestination: MediaStreamAudioDestinationNode;
   context: AudioContext;
   source: MediaStreamAudioSourceNode;
-  compressor: DynamicsCompressorNode;
   destination: MediaStreamAudioDestinationNode;
   /** Silencia só a contribuição do mic (não a track inteira) — o soundboard
    * conecta direto em `destination`, por fora deste gain, e continua
    * audível pros outros mesmo com o mic mutado. Ver setMicrophoneMuted. */
   micMuteGain: GainNode;
-  highPass: BiquadFilterNode;
-  limiter: WaveShaperNode;
-  inputGain: GainNode;
-  suppressor?: AudioWorkletNode & { destroy(): void };
-  /** Supressor neural que de fato carregou. */
-  suppressorKind?: "rnnoise";
-  /** Limite de atenuação: mistura o seco alinhado à saída do supressor (app/room-client/voice-dry-mix-worklet.ts). */
-  dryMix?: AudioWorkletNode;
-  /** Gate de voz em AudioWorklet (app/room-client/voice-gate-worklet.ts) — só nos perfis com supressor neural. */
-  gate?: AudioWorkletNode;
-  levelerGain?: GainNode;
-  levelerAnalyser?: AnalyserNode;
+  /** Cadeia do microfone montada por buildVoiceChain (app/room-client/voice-chain.ts): ganho de entrada, supressor, compressor, limitador. */
+  chain: VoiceChain;
   levelerTimer?: number;
   /** Perfil "Forte" com aprimoramento no servidor (round-trip DeepFilterNet3/Silero VAD) — ver app/room-client/voice-enhance-connection.ts. Presentes só enquanto o round-trip estiver ativo (nunca no perfil local/degradado). */
   enhanceConnection?: VoiceEnhanceConnection;

@@ -5,6 +5,7 @@ import {
   MIC_COMPRESSOR,
   MIC_HIGHPASS_HZ,
   MIC_HIGHPASS_Q,
+  MIC_COMPRESSOR_MAKEUP_DB,
   MIC_LEVELER_MAX_BOOST_DB,
   MIC_LIMITER_THRESHOLD,
   MIC_MAX_BITRATE_BPS,
@@ -12,16 +13,18 @@ import {
   NOISE_SUPPRESSION_DESCRIPTIONS,
   NOISE_SUPPRESSION_LABELS,
   NOISE_SUPPRESSION_ORDER,
-  VOICE_GATE_FLOOR,
-  VOICE_GATE_OPEN_DB,
+  NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB,
+  VOICE_ACTIVITY,
   VOICE_SETTINGS_VERSION,
+  VOICE_VAD_FLOOR_DB,
+  VOICE_VAD_LOOKAHEAD_FRAMES,
   neuralSuppressorFor,
   normalizeVoiceSettings,
   softLimiterCurve,
+  nativeMicProcessing,
   tuneOpusSdp,
-  usesNativeNoiseSuppression,
   usesRnnoise,
-  voiceGateParams,
+  voiceVadGateParams,
 } from "../app/voice-settings.ts";
 
 test("normaliza preferências de voz incompletas ou inválidas", () => {
@@ -50,13 +53,18 @@ test("padrão de fábrica é o Padrão e a migração v1 → v2 só mexe no Fort
 
 test("cada perfil ativa somente o processamento esperado", () => {
   assert.equal(usesRnnoise("light"), false);
-  assert.equal(usesNativeNoiseSuppression("light"), true);
   assert.equal(usesRnnoise("balanced"), true);
-  assert.equal(usesNativeNoiseSuppression("balanced"), false);
   assert.equal(usesRnnoise("strong"), true);
+  // "Desligado" = só o filtro nativo do navegador; o AGC nativo segue a
+  // escolha do usuário (a cadeia própria do "Desligado" não tem nivelador).
+  assert.deepEqual(nativeMicProcessing({ noiseSuppression: "light", autoGainControl: true }), { noiseSuppression: true, autoGainControl: true });
+  assert.deepEqual(nativeMicProcessing({ noiseSuppression: "light", autoGainControl: false }), { noiseSuppression: true, autoGainControl: false });
   // Nunca dois supressores em série (o artigo de referência e o bug de voz
-  // robótica/picotada): com supressor neural, o nativo fica desligado.
-  assert.equal(usesNativeNoiseSuppression("strong"), false);
+  // robótica/picotada): com supressor neural, o nativo (e o AGC nativo) ficam desligados.
+  for (const profile of ["balanced", "strong"]) assert.deepEqual(nativeMicProcessing({ noiseSuppression: profile, autoGainControl: true }), { noiseSuppression: false, autoGainControl: false });
+  // Cadeia própria falhou: o nativo entra no lugar do RNNoise.
+  assert.deepEqual(nativeMicProcessing({ noiseSuppression: "strong", autoGainControl: true }, true), { noiseSuppression: true, autoGainControl: true });
+  assert.deepEqual(nativeMicProcessing({ noiseSuppression: "light", autoGainControl: false }, true), { noiseSuppression: true, autoGainControl: false });
   assert.equal(neuralSuppressorFor("light"), null);
   assert.equal(neuralSuppressorFor("balanced"), "rnnoise");
   // GTCRN saiu: roda a 16 kHz por dentro e cortava a voz acima de 8 kHz.
@@ -86,30 +94,38 @@ test("a descrição do perfil Forte fala do supressor local, não de servidor ne
   assert.equal(NOISE_SUPPRESSION_LABELS.strong, "Forte");
 });
 
-test("o gate fica progressivamente mais seletivo e nunca fecha em silêncio digital", () => {
-  assert.ok(VOICE_GATE_OPEN_DB.gentle < VOICE_GATE_OPEN_DB.medium);
-  assert.ok(VOICE_GATE_OPEN_DB.medium < VOICE_GATE_OPEN_DB.aggressive);
-  assert.ok(VOICE_GATE_FLOOR.gentle > VOICE_GATE_FLOOR.medium && VOICE_GATE_FLOOR.medium > VOICE_GATE_FLOOR.aggressive);
-  assert.ok(VOICE_GATE_FLOOR.aggressive > 0, "piso 0 vira silêncio digital entre frases");
-});
-
-test("voiceGateParams: sem gate no Desligado, gate suave fixo no Padrão, sensibilidade escolhida no Forte", () => {
-  assert.equal(voiceGateParams("light", "aggressive"), null);
-  assert.equal(voiceGateParams("balanced", "aggressive").openDb, VOICE_GATE_OPEN_DB.gentle);
-  assert.equal(voiceGateParams("strong", "medium").openDb, VOICE_GATE_OPEN_DB.medium);
+// Rodada 3 (2026-10-28, medida em scripts/voice-bench.mjs): o gate de
+// energia depois do RNNoise saiu; o que fecha entre as falas é o VAD do
+// próprio RNNoise, dentro do worklet do supressor.
+test("gate por VAD: sem gate no Desligado, raso no Padrão, pela sensibilidade no Forte, nunca mudo", () => {
+  assert.equal(voiceVadGateParams("light", "aggressive"), null);
+  const floorDb = (gate) => 20 * Math.log10(gate.floor);
+  assert.ok(Math.abs(floorDb(voiceVadGateParams("balanced", "aggressive")) - VOICE_VAD_FLOOR_DB.balanced) < 1e-9, "o Padrão ignora a sensibilidade guardada");
+  assert.ok(VOICE_VAD_FLOOR_DB.balanced >= -12, "o Padrão é o modo natural: piso raso");
+  assert.ok(VOICE_VAD_FLOOR_DB.strong.gentle > VOICE_VAD_FLOOR_DB.strong.medium && VOICE_VAD_FLOOR_DB.strong.medium > VOICE_VAD_FLOOR_DB.strong.aggressive);
   for (const profile of ["balanced", "strong"]) {
     for (const level of ["gentle", "medium", "aggressive"]) {
-      const params = voiceGateParams(profile, level);
-      assert.ok(params.closeDb < params.openDb, "histerese: fecha abaixo de onde abre");
-      // O áudio atrasado pelo lookahead garante que a decisão de abrir
-      // (confirmação + ataque) acontece antes do começo da sílaba sair.
-      assert.ok(params.lookaheadMs >= params.confirmMs + params.attackMs, `lookahead curto demais em ${profile}/${level}`);
-      assert.ok(params.attackMs <= 10, "ataque lento come a primeira sílaba");
-      assert.ok(params.holdMs >= 200, "hold curto fecha o gate entre palavras");
-      assert.ok(params.releaseMs >= 80 && params.releaseMs <= 300);
-      assert.ok(params.lookaheadMs <= 40, "o lookahead entra na latência boca-ouvido");
+      const gate = voiceVadGateParams(profile, level);
+      assert.ok(gate.floor > 0, "piso 0 vira silêncio digital entre frases");
+      assert.ok(gate.attackMs <= 10, "ataque lento come a primeira sílaba");
+      assert.ok(gate.releaseMs >= 80 && gate.releaseMs <= 300);
     }
   }
+});
+
+test("detector de voz: hold que segura a pausa entre palavras e abertura por fricativa sem abrir em clique", () => {
+  assert.ok(VOICE_ACTIVITY.holdMs >= 250, "hold curto fecha o gate entre palavras (medido: 200 ms já corta)");
+  assert.ok(VOICE_ACTIVITY.closeProbability < VOICE_ACTIVITY.openProbability, "histerese no VAD");
+  assert.ok(VOICE_ACTIVITY.softProbability < VOICE_ACTIVITY.closeProbability, "fricativa tem VAD baixo");
+  assert.ok(VOICE_ACTIVITY.softConfirmFrames >= 2, "1 quadro abre em todo clique de teclado");
+  // O lookahead entra na latência boca-ouvido.
+  assert.ok(VOICE_VAD_LOOKAHEAD_FRAMES >= 1 && VOICE_VAD_LOOKAHEAD_FRAMES <= 2);
+});
+
+test("limite de atenuação: 18 dB no Padrão, mais fundo no Forte, nenhum no Desligado", () => {
+  assert.equal(NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB.light, null);
+  assert.equal(NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB.balanced, 18);
+  assert.ok(NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB.strong > NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB.balanced);
 });
 
 test("a cadeia do microfone é transparente: só um passa-altas suave de rumble", () => {
@@ -117,13 +133,17 @@ test("a cadeia do microfone é transparente: só um passa-altas suave de rumble"
   assert.ok(Math.abs(MIC_HIGHPASS_Q - Math.SQRT1_2) < 1e-9, "Butterworth (12 dB/oitava), sem pico de ressonância");
 });
 
-test("compressor suave e nivelador com reforço máximo de 6 dB", () => {
+test("compressor suave, makeup automático compensado e nivelador com reforço limitado", () => {
   assert.ok(MIC_COMPRESSOR.thresholdDb <= -20 && MIC_COMPRESSOR.thresholdDb >= -28);
   assert.ok(MIC_COMPRESSOR.ratio >= 2.5 && MIC_COMPRESSOR.ratio <= 3);
   assert.ok(MIC_COMPRESSOR.kneeDb >= 10 && MIC_COMPRESSOR.kneeDb <= 20);
   assert.ok(MIC_COMPRESSOR.attackS >= 0.005 && MIC_COMPRESSOR.attackS <= 0.01);
   assert.ok(MIC_COMPRESSOR.releaseS >= 0.15 && MIC_COMPRESSOR.releaseS <= 0.25);
-  assert.ok(MIC_LEVELER_MAX_BOOST_DB <= 6, "reforço grande sobe o resíduo do supressor junto");
+  // Makeup medido no Chromium pela bancada (npm run voice-bench imprime o valor).
+  assert.ok(MIC_COMPRESSOR_MAKEUP_DB > 4 && MIC_COMPRESSOR_MAKEUP_DB < 6);
+  // O nivelador fica ANTES do RNNoise e só mede com voz: o ruído que ele
+  // sobe é suprimido depois. Ainda assim, limitado.
+  assert.ok(MIC_LEVELER_MAX_BOOST_DB <= 12);
 });
 
 test("limitador é linear exato até -6 dBFS e nunca passa de 0 dBFS", () => {

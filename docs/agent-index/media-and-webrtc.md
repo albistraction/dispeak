@@ -30,16 +30,17 @@ falhar, `[SYMBOL:publishScreenTransport]` volta automaticamente ao mesh.
 Pipeline em `enableMic`/`microphoneConstraints`/`createVoiceSuppressor`
 (`app/room-client.tsx`):
 
-1. `getUserMedia` com `echoCancellation`/`noiseSuppression`(nativo)/
-   `autoGainControl` configuráveis por `[SYMBOL:VoiceSettings]`
-   (`app/voice-settings.ts`), `channelCount:1`, `sampleRate:{ideal:48000}`.
-2. Cadeia Web Audio, roda para **todos** os perfis de supressão:
-   `source → highPass (MIC_HIGHPASS_HZ/Q) → [supressor neural em AudioWorklet:
-   RNNoise no "balanced", GTCRN no "strong" (cai pro RNNoise) —
-   neuralSuppressorFor(profile)] → proximityCut → presenceBoost → compressor →
-   [gate de voz em AudioWorklet, voiceGateParams(profile, noiseGate)] →
-   limiter → micMuteGain → destination`. Com supressor neural, o
-   `noiseSuppression` nativo fica desligado (um supressor só). Ver
+1. `getUserMedia` com `echoCancellation` e o que `nativeMicProcessing`
+   (`app/voice-settings.ts`) decide para `noiseSuppression`/`autoGainControl`
+   nativos (nunca dois supressores; "Desligado" sem supressor nenhum),
+   `channelCount:1`, `sampleRate:{ideal:48000}`.
+2. Cadeia Web Audio montada por `buildVoiceChain`
+   (`app/room-client/voice-chain.ts`, a mesma função que
+   `scripts/voice-bench.mjs` mede): "Desligado" = `inputGain → limiter`;
+   "Padrão"/"Forte" = `inputGain → [nivelador] → highPass → RNNoise
+   (processador próprio em AudioWorklet, voice-rnnoise-worklet.ts: limite de
+   atenuação + gate guiado pelo VAD do RNNoise) → compressor → compensação
+   do makeup → limiter`; depois `micMuteGain → destination`. Ver
    `.claude/docs/arquitetura.md#supressão-de-ruído-no-cliente-2026-10-28`.
 3. **Desligado por padrão desde 2026-10-28** (`CLOUD_VOICE_ENHANCE_ENABLED = false`). Quando ligado, o perfil `"strong"` tenta primeiro o aprimoramento no backend (ver seção
    dedicada abaixo) em vez da RNNoise local: abre `VoiceEnhanceConnection`
@@ -411,7 +412,7 @@ vaza para a próxima sala. No fallback remove a track de cada peer
 (`RTCRtpSender.replaceTrack(null)`/`removeTrack`), para o ciclo de tuning
 de bitrate, para as tracks locais (`MediaStreamTrack.stop()`), avisa via
 `media_state`/`screen_state` (datachannel), renegocia. `disposeVoiceSuppressor`
-desconecta todos os nós Web Audio, solta o worklet do gate, para as tracks de
+desconecta todos os nós Web Audio (`chain.disconnect()`, que também solta o estado do RNNoise no worklet), para as tracks de
 saída e da fonte, fecha o `AudioContext`.
 
 ## Sincronização de player (`[MODULE:PLAYBACK_SYNC]`)
