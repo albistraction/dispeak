@@ -230,12 +230,16 @@ public sealed class VoiceSignalingRegistry
     private readonly ConcurrentDictionary<Guid, DateTimeOffset> _callStartedAt = new();
     private readonly object _callStartedAtLock = new();
 
-    /// Entrada genuinamente NOVA: sem mais ninguém no roster global (nem em
-    /// linger) a chamada começa agora; caso contrário preserva o registro
-    /// existente ou, sem registro, adota o menor JoinedAt conhecido.
+    /// Entrada genuinamente NOVA: sem mais ninguém de fato na chamada a chamada
+    /// começa agora; caso contrário preserva o registro existente ou, sem
+    /// registro, adota o menor JoinedAt conhecido. Vaga em linger NÃO conta:
+    /// é uma conexão que caiu (app fechado, aba recarregada) — quem fecha o app
+    /// sozinho na sala e entra de novo como sessão nova começa uma chamada nova,
+    /// em vez de herdar o tempo da própria sessão-fantasma. Se a vaga for
+    /// retomada depois, EnsureCallStart mantém o registro novo.
     private void TrackCallStart(Guid channelId, Client current, IReadOnlyList<VoiceSessionRecord> roomSessions)
     {
-        var others = roomSessions.Where(session => session.SessionId != current.SessionId).Select(session => session.JoinedAt).ToArray();
+        var others = roomSessions.Where(session => session.SessionId != current.SessionId && session.State != "lingering").Select(session => session.JoinedAt).ToArray();
         lock (_callStartedAtLock)
         {
             if (others.Length == 0) _callStartedAt[channelId] = current.JoinedAt;

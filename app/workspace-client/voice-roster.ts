@@ -141,14 +141,16 @@ export function recordAppliedRevision(tracker: RevisionTracker, channelId: strin
 // canais do Discord: começa quando a sala passa de 0 para 1 participante,
 // não zera quando alguém sai e outro continua, só quando a sala esvazia. O
 // backend manda `callStartedAt` por membro (o mesmo valor para todo o canal);
-// o menor conhecido vence. Sem nenhum (servidor antigo, linha fria), cai no
-// menor `joinedAt` dos membros atuais.
+// o MAIS RECENTE conhecido vence — um membro que não recebeu atualização desde
+// uma chamada anterior (ex.: vaga em linger) carrega o início velho, e o
+// menor seguraria o cronômetro sem zerar. Sem nenhum (servidor antigo, linha
+// fria), cai no menor `joinedAt` dos membros atuais.
 export function callStartedAtByChannel(members: VoiceMember[]): Map<string, number> {
   const known = new Map<string, number>();
   const fallback = new Map<string, number>();
   for (const member of members) {
     const callStartedAt = member.callStartedAt ? Date.parse(member.callStartedAt) : Number.NaN;
-    if (Number.isFinite(callStartedAt)) known.set(member.channelId, Math.min(known.get(member.channelId) ?? Infinity, callStartedAt));
+    if (Number.isFinite(callStartedAt)) known.set(member.channelId, Math.max(known.get(member.channelId) ?? -Infinity, callStartedAt));
     const joinedAt = Date.parse(member.joinedAt);
     if (Number.isFinite(joinedAt)) fallback.set(member.channelId, Math.min(fallback.get(member.channelId) ?? Infinity, joinedAt));
   }
