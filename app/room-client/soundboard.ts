@@ -29,7 +29,7 @@ export async function fetchAndDecodeSound(mp3Url: string, apiUrl: string, contex
 
 /** Toca o som só na saída local de quem chamou (nunca na malha). Devolve a
  * duração em ms, ou 0 quando não tocou (volume zerado). */
-export function playSoundboardBuffer(buffer: AudioBuffer, context: BaseAudioContext, volume: number): number {
+export function playSoundboardBuffer(buffer: AudioBuffer, context: BaseAudioContext, volume: number, destination: AudioNode = context.destination): number {
   const level = Math.min(1, Math.max(0, volume));
   if (level <= 0) return 0;
   const source = context.createBufferSource();
@@ -37,7 +37,7 @@ export function playSoundboardBuffer(buffer: AudioBuffer, context: BaseAudioCont
   const gain = context.createGain();
   gain.gain.value = level;
   source.connect(gain);
-  gain.connect(context.destination);
+  gain.connect(destination);
   source.onended = () => { gain.disconnect(); source.disconnect(); }; // AudioBufferSourceNode é de uso único
   source.start();
   return Math.round((buffer.duration || 0) * 1000);

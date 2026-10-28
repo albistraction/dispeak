@@ -217,6 +217,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [soundboardPlayingIds, setSoundboardPlayingIds] = useState<string[]>([]);
   const soundboardPlayingTimersRef = useRef<Map<string, number>>(new Map());
   const [micTestActive, setMicTestActive] = useState(false);
+  // O medidor do RoomClient guarda o onLocalVoiceActivity de quando o microfone abriu;
+  // ler o estado do teste por ref evita que ele fique preso em "teste desligado".
+  const micTestActiveRef = useRef(false);
   const [micListenEnabled, setMicListenEnabled] = useState(false);
   const micMonitorAudioRef = useRef<HTMLAudioElement | null>(null);
   const [localVoiceLevel, setLocalVoiceLevel] = useState(0);
@@ -835,6 +838,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     return () => { active = false; window.clearInterval(interval); };
   }, [connectionStatsOpen, activeVoiceChannelId, activeVoicePrivate]);
   const toggleConnectionStats = () => { setQuickAudioMenu(""); setConnectionStatsOpen((current) => { const next = !current; if (next) { setConnectionStats(null); setConnectionStatsLoading(true); } return next; }); };
+  useEffect(() => { micTestActiveRef.current = micTestActive; }, [micTestActive]);
   useEffect(() => {
     if (quickAudioMenu !== "mic") { setMicTestActive(false); setMicListenEnabled(false); setLocalVoiceLevel(0); }
   }, [quickAudioMenu]);
@@ -1621,12 +1625,13 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     localStorage.setItem("concord-mic-gain", String(next));
   }
 
-  function handleLocalVoiceActivity(level: number, muted: boolean) {
+  function handleLocalVoiceActivity(level: number, muted: boolean, rawLevel = level) {
     localVoiceRef.current = { ...localVoiceRef.current, level, muted };
     setVoiceMuted(muted);
     const speaking = level > 8 && !muted;
     setLocalSpeaking((current) => current === speaking ? current : speaking);
-    if (micTestActive) setLocalVoiceLevel(muted ? 0 : level);
+    // o teste mostra o microfone mesmo mutado, como no Discord
+    if (micTestActiveRef.current) setLocalVoiceLevel(rawLevel);
   }
 
   function toggleMicrophoneControl() {

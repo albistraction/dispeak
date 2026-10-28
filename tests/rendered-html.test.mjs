@@ -1825,7 +1825,12 @@ test("soundboard: o botão só existe durante chamada ativa e o som é evento na
 
   // nunca mais misturado no microfone: toca só na saída local de quem chamou
   assert.doesNotMatch(soundboard, /suppressor\.destination/);
-  assert.match(soundboard, /gain\.connect\(context\.destination\);/);
+  assert.match(soundboard, /destination: AudioNode = context\.destination/);
+  assert.match(soundboard, /gain\.connect\(destination\);/);
+  // volume/mudo dos efeitos num ganho geral: mexer vale na hora, até para o som que já está tocando
+  assert.match(room, /soundboardMasterGainRef\.current\.connect\(context\.destination\);/);
+  assert.match(room, /const target = muted \|\| outputMutedRef\.current \? 0 : Math\.min\(1, Math\.max\(0, volume\)\);/);
+  assert.match(room, /setOutputMutedState\(muted\);\s*applySoundboardMasterGain\(\);/);
   // quem clica avisa a malha pelo datachannel e acende o próprio anel; nada de backend no caminho do evento
   const play = room.slice(room.indexOf("async function playSoundboardSound"), room.indexOf("async function getConnectionStats"));
   assert.match(play, /broadcastWire\(\{ type: "soundboard_play", mp3Url, durationMs \}\);/);
@@ -1838,7 +1843,7 @@ test("soundboard: o botão só existe durante chamada ativa e o som é evento na
   assert.match(wire, /onActivity\?\.\(peer\.userId, soundboardRingMs\(data\.durationMs\)\)/);
   assert.match(play, /if \(mix\.muted \|\| outputMutedRef\.current\) return;/);
   // volume dos efeitos multiplica o volume das vozes e o do participante, como as vozes
-  assert.match(play, /mix\.volume \* Math\.min\(1, Math\.max\(0, mix\.masterVolume \* \(mix\.memberVolumes\[userId\] \?\? 1\)\)\)/);
+  assert.match(play, /playSoundboardBuffer\(buffer, context, Math\.min\(1, Math\.max\(0, mix\.masterVolume \* \(mix\.memberVolumes\[userId\] \?\? 1\)\)\), output\)/);
 
   // preferências locais persistidas com try/catch, na chave própria
   assert.match(soundboard, /export const SOUNDBOARD_PREFS_KEY = "concord-soundboard";/);
