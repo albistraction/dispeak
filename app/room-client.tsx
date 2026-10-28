@@ -19,7 +19,7 @@ import { CloudflareSfuSession, type SfuPublication, type SfuTrackDescriptor } fr
 import { SfuRecoveryController } from "./room-client/sfu-recovery-controller";
 import { AsyncSerialQueue } from "./room-client/async-message-queue";
 import { SignalIntentQueue, type SignalIntentKey } from "./room-client/signal-intent-queue";
-import { fetchAndDecodeSound, playSoundboardSound as mixSoundboardSound } from "./room-client/soundboard";
+import { DEFAULT_SOUNDBOARD_PREFS, fetchAndDecodeSound, isSoundboardSoundUrl, playSoundboardBuffer, soundboardRingMs } from "./room-client/soundboard";
 import { MIC_CLICK_CUT_DB, MIC_CLICK_CUT_HZ, MIC_CLICK_CUT_Q, MIC_CLICK_CUT2_DB, MIC_CLICK_CUT2_HZ, MIC_CLICK_CUT2_Q, MIC_DEESS_DB, MIC_DEESS_HZ, MIC_DEESS_Q, MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_LEVELER_MAX_BOOST_DB, MIC_LEVELER_MAX_CUT_DB, MIC_LEVELER_POLL_MS, MIC_LEVELER_SMOOTHING, MIC_LEVELER_TARGET_DB, MIC_LEVELER_TIME_CONSTANT_S, MIC_LIMITER_DRIVE, MIC_MAX_BITRATE_BPS, MIC_PRESENCE_DB, MIC_PRESENCE_HZ, MIC_PRESENCE_Q, MIC_PROXIMITY_CUT_DB, MIC_PROXIMITY_CUT_HZ, MIC_PROXIMITY_CUT_Q, STRONG_GATE_FLOOR, STRONG_GATE_HOLD_MS, STRONG_GATE_THRESHOLD_DB, enableOpusFecAndDtx, usesNativeNoiseSuppression, usesRnnoise, type VoiceSettings } from "./voice-settings";
 import type { VoiceMember } from "./workspace-client";
 import type { ChatMediaTab, ChatMessage, ConcordDisplayMediaOptions, FilmesJrPlayback, FilmesJrQueue, FilmesJrTitle, GifResult, MentionCandidate, MessageReaction, PeerInfo, RemoteBroadcast, RoomClientHandle, RoomClientProps, ScreenSenders, SignalMessage, SyncKind, SyncMedia, SyncPreview, SyncSession, SyncSourceTab, TurnConfiguration, UserSticker, VoiceConnectionStats, VoiceSuppressorHandle, VoteChoice, VoteState, WireMessage, YouTubeApi, YouTubePlayerInstance, YouTubePlayerState, YouTubeVideo } from "./room-client/types";
@@ -180,7 +180,7 @@ const callBarActionClass = (active: boolean) => `${CALL_BAR_BUTTON_CLASS} ${acti
 function playerControlsPinned(player: HTMLElement | null, popoverHost: HTMLElement | null) { const focused = document.activeElement; return Boolean(popoverHost?.childElementCount) || Boolean(player && focused && player.contains(focused) && focused.matches(":focus-visible")); }
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup, onToggleMic, onToggleOutput, audioMenu = "", onToggleAudioMenu, soundboardOpen = false, onToggleSoundboard, onFullscreenPopoverHost, navigationSlot, headerActions, channelTopic, authorDirectory, callParticipants = EMPTY_CALL_PARTICIPANTS },
+  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup, onToggleMic, onToggleOutput, audioMenu = "", onToggleAudioMenu, soundboardOpen = false, onToggleSoundboard, onFullscreenPopoverHost, onCallBarPopoverHost, soundboardVolume = DEFAULT_SOUNDBOARD_PREFS.volume, soundboardMuted = false, onSoundboardActivity, navigationSlot, headerActions, channelTopic, authorDirectory, callParticipants = EMPTY_CALL_PARTICIPANTS },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -216,10 +216,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const lastTypingTouchRef = useRef(0);
   const micStreamRef = useRef<MediaStream | null>(null);
   const voiceSuppressorRef = useRef<VoiceSuppressorHandle | null>(null);
-  // AudioBuffer decodificado sobrevive a troca de perfil/microfone (não é
-  // amarrado ao AudioContext que o decodificou) — cache por URL de mp3, nunca
-  // rebusca/redecodifica o mesmo som (ver app/room-client/soundboard.ts).
+  // AudioBuffer decodificado não é amarrado ao AudioContext que o decodificou —
+  // cache por URL de mp3, nunca rebusca/redecodifica o mesmo som (ver
+  // app/room-client/soundboard.ts).
   const soundboardCacheRef = useRef<Map<string, AudioBuffer>>(new Map());
+  // Contexto só de reprodução dos sons (meus e dos outros), criado no primeiro
+  // som e fechado ao desmontar — fora do grafo do microfone, que é recriado a
+  // cada troca de perfil/dispositivo.
+  const soundboardPlaybackRef = useRef<AudioContext | null>(null);
+  // O datachannel guarda o handler da renderização em que abriu: volume/mudo
+  // e o aviso ao workspace precisam vir de um ref, não do closure.
+  const soundboardLastPlayRef = useRef(new Map<string, number>());
+  const soundboardMixRef = useRef({ volume: soundboardVolume, muted: soundboardMuted, masterVolume, memberVolumes, onActivity: onSoundboardActivity });
   // Degradação PERMANENTE do perfil "Forte" nesta chamada (round-trip de
   // aprimoramento de voz caiu/ficou lento demais) — nunca volta a tentar o
   // servidor até o usuário sair da voz e entrar de novo (ver leaveVoice e a
@@ -1292,16 +1300,43 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     playSoundboardSound,
   }));
 
-  async function playSoundboardSound(mp3Url: string): Promise<boolean> {
-    const suppressorAtFetchTime = voiceSuppressorRef.current;
-    if (!suppressorAtFetchTime) return false; // fallback nativo do navegador (sem grafo Web Audio) — não há onde misturar
+  function soundboardPlaybackContext() {
+    const context = soundboardPlaybackRef.current ?? new AudioContext();
+    soundboardPlaybackRef.current = context;
+    if (context.state === "suspended") void context.resume().catch(() => undefined);
+    return context;
+  }
+
+  // Som do soundboard é EVENTO na malha, não áudio misturado no microfone:
+  // cada participante toca localmente, com o próprio volume e mudo de efeitos
+  // (que valem também para os meus sons, só para mim). Ensurdecido (fone
+  // mutado) não ouve nada, igual às vozes.
+  async function playSoundboardSound(mp3Url: string): Promise<number> {
+    if (!isConnectedToVoice || !isSoundboardSoundUrl(mp3Url)) return 0;
     try {
-      const buffer = await fetchAndDecodeSound(mp3Url, API_URL, suppressorAtFetchTime.context, soundboardCacheRef.current);
-      // relê o supressor ATUAL (pode ter trocado de perfil/microfone durante o fetch/decode) — nunca usa a referência capturada acima para tocar
-      return mixSoundboardSound(buffer, voiceSuppressorRef.current);
+      const context = soundboardPlaybackContext();
+      const buffer = await fetchAndDecodeSound(mp3Url, API_URL, context, soundboardCacheRef.current);
+      const durationMs = Math.round(buffer.duration * 1000);
+      broadcastWire({ type: "soundboard_play", mp3Url, durationMs });
+      soundboardMixRef.current.onActivity?.(user.id, soundboardRingMs(durationMs));
+      const mix = soundboardMixRef.current;
+      if (!mix.muted && !outputMutedRef.current) playSoundboardBuffer(buffer, context, mix.volume * Math.min(1, mix.masterVolume));
+      return Math.max(1, durationMs);
     } catch {
-      return false; // busca/decodificação pode falhar por rede transitória — não vira toast, só não toca
+      return 0; // busca/decodificação pode falhar por rede transitória — não vira toast, só não toca
     }
+  }
+
+  async function playRemoteSoundboardSound(mp3Url: string, userId: string) {
+    if (soundboardMixRef.current.muted || outputMutedRef.current) return;
+    try {
+      const context = soundboardPlaybackContext();
+      const buffer = await fetchAndDecodeSound(mp3Url, API_URL, context, soundboardCacheRef.current);
+      // relê as preferências depois do fetch: o mudo pode ter mudado no meio
+      const mix = soundboardMixRef.current;
+      if (mix.muted || outputMutedRef.current) return;
+      playSoundboardBuffer(buffer, context, mix.volume * Math.min(1, Math.max(0, mix.masterVolume * (mix.memberVolumes[userId] ?? 1))));
+    } catch { /* som indisponível para este participante: o anel azul já acendeu, só não toca aqui */ }
   }
 
   async function getConnectionStats(): Promise<VoiceConnectionStats> {
@@ -1974,6 +2009,19 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }, [masterVolume, memberVolumes]);
 
   useEffect(() => {
+    soundboardMixRef.current = { volume: soundboardVolume, muted: soundboardMuted, masterVolume, memberVolumes, onActivity: onSoundboardActivity };
+  }, [soundboardVolume, soundboardMuted, masterVolume, memberVolumes, onSoundboardActivity]);
+
+  useEffect(() => {
+    const playback = soundboardPlaybackRef;
+    return () => {
+      const context = playback.current;
+      playback.current = null;
+      if (context) void context.close().catch(() => undefined);
+    };
+  }, []);
+
+  useEffect(() => {
     micGainRef.current = micGain;
     if (voiceSuppressorRef.current) voiceSuppressorRef.current.inputGain.gain.value = micGain;
   }, [micGain]);
@@ -2587,6 +2635,17 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         }
         return;
       }
+      if (data.type === "soundboard_play") {
+        const peer = voicePeerInfoBySessionRef.current.get(senderSessionId);
+        if (!peer || !isSoundboardSoundUrl(data.mp3Url)) return;
+        // um par não consegue metralhar sons: no máximo um a cada 750 ms por pessoa
+        const now = Date.now();
+        if (now - (soundboardLastPlayRef.current.get(peer.userId) ?? 0) < 750) return;
+        soundboardLastPlayRef.current.set(peer.userId, now);
+        soundboardMixRef.current.onActivity?.(peer.userId, soundboardRingMs(data.durationMs));
+        void playRemoteSoundboardSound(data.mp3Url, peer.userId);
+        return;
+      }
       if (data.type === "playback_state") { void applyPlaybackState(data.paused, false); return; }
       if (data.type === "sync_start") {
         const kind: SyncKind = data.kind === "youtube" ? "youtube" : "video";
@@ -2879,10 +2938,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       micStreamRef.current = outgoingStream;
       // Com grafo Web Audio, a track fica sempre "enabled": o mute já foi
       // aplicado via micMuteGain na criação do suppressor (ver
-      // createVoiceSuppressor) — deixar a track desabilitada aqui bloquearia
-      // também o soundboard, que precisa da track ligada pra sair pros outros
-      // mesmo com o mic mutado. Sem suppressor (fallback nativo), não existe
-      // gain pra mutar — track.enabled é a única forma, como antes.
+      // createVoiceSuppressor), com rampa curta e sem renegociar a track.
+      // (O soundboard não passa mais por aqui: virou evento na malha, ver
+      // app/room-client/soundboard.ts.) Sem suppressor (fallback nativo), não
+      // existe gain pra mutar — track.enabled é a única forma, como antes.
       newTrack.enabled = nextSuppressor ? true : !micMutedRef.current;
       // A presença visual mede o microfone antes do gate/RNNoise. Assim uma voz
       // baixa não desaparece da sidebar só porque a supressão fechou o gate.
@@ -3043,12 +3102,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       destination.channelCount = 1;
 
       // Mutar o microfone é um GainNode (não mais track.enabled no destino
-      // final) especificamente pra silenciar SÓ a contribuição do mic nesse
-      // nó — o soundboard (app/room-client/soundboard.ts) conecta direto no
-      // `destination`, por fora deste gain, então continua audível pros
-      // outros participantes mesmo com o mic mutado (igual ao soundboard do
-      // Discord). A track em si nunca é desabilitada enquanto este grafo
-      // existir; ver setMicrophoneMuted.
+      // final): a rampa de 10 ms não estala e a track não muda de estado. O
+      // soundboard não entra neste grafo (é evento na malha, tocado por cada
+      // participante — ver app/room-client/soundboard.ts). A track em si
+      // nunca é desabilitada enquanto este grafo existir; ver setMicrophoneMuted.
       micMuteGain = context.createGain();
       micMuteGain.channelCount = 1;
       micMuteGain.gain.value = micMutedRef.current ? 0 : 1;
@@ -3346,15 +3403,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const suppressor = voiceSuppressorRef.current;
     if (suppressor) {
       // Gain, não track.enabled: silencia só a contribuição do MIC no
-      // destino final — a track continua "enabled" de verdade, então o
-      // soundboard (que conecta direto em suppressor.destination, por fora
-      // deste gain) continua audível pros outros mesmo mutado. Ramp curto
+      // destino final — a track continua "enabled" de verdade. Ramp curto
       // (10ms) só pra não estalar na troca, não é um fade perceptível.
       suppressor.micMuteGain.gain.setTargetAtTime(muted ? 0 : 1, suppressor.context.currentTime, 0.01);
     } else {
       // Sem grafo Web Audio (fallback nativo do navegador) não há onde
-      // aplicar um gain — track.enabled é a única forma de mutar aqui, e
-      // nesse caminho o soundboard já não funciona mesmo (sem destination).
+      // aplicar um gain — track.enabled é a única forma de mutar aqui.
       micStreamRef.current?.getAudioTracks().forEach((track) => { track.enabled = !muted; });
     }
     setMicMuted(muted);
@@ -4569,18 +4623,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       <span className="flex items-center gap-1 rounded-xl bg-stone-900/90 p-1">
         <span className="flex gap-px">
           <IconButton className={`${CALL_BAR_SPLIT_MAIN_CLASS} ${micMuted ? CALL_BAR_MUTED_CLASS : ""}`} disabled={outputMuted} aria-pressed={micMuted} aria-label={micMuted ? "Ativar microfone" : "Mutar microfone"} title={outputMuted ? "Ative o áudio antes de ativar o microfone" : (micMuted ? "Ativar microfone" : "Mutar microfone")} onClick={() => onToggleMic?.()}>{micMuted ? <RiMicOffFill className="h-6 w-6" /> : <RiMicFill className="h-6 w-6" />}</IconButton>
-          {onToggleAudioMenu && <IconButton className={CALL_BAR_SPLIT_CARET_CLASS} aria-haspopup="dialog" aria-expanded={audioMenu === "mic"} aria-label="Mais opções de microfone" title="Mais opções de microfone" onClick={() => onToggleAudioMenu("mic")}><RiArrowDownSFill className="h-4 w-4" /></IconButton>}
+          {onToggleAudioMenu && <IconButton className={CALL_BAR_SPLIT_CARET_CLASS} aria-haspopup="dialog" aria-expanded={audioMenu === "mic"} aria-label="Mais opções de microfone" title="Mais opções de microfone" onClick={() => onToggleAudioMenu("mic", "call")}><RiArrowDownSFill className="h-4 w-4" /></IconButton>}
         </span>
         <span className="flex gap-px">
           <IconButton className={`${CALL_BAR_SPLIT_MAIN_CLASS} ${outputMuted ? CALL_BAR_MUTED_CLASS : ""}`} aria-pressed={outputMuted} aria-label={outputMuted ? "Ativar som" : "Mutar som"} title={outputMuted ? "Ativar som" : "Mutar som e microfone"} onClick={() => onToggleOutput?.()}>{outputMuted ? <RiVolumeMuteFill className="h-6 w-6" /> : <RiHeadphoneFill className="h-6 w-6" />}</IconButton>
-          {onToggleAudioMenu && <IconButton className={CALL_BAR_SPLIT_CARET_CLASS} aria-haspopup="dialog" aria-expanded={audioMenu === "output"} aria-label="Mais opções de áudio" title="Mais opções de áudio" onClick={() => onToggleAudioMenu("output")}><RiArrowDownSFill className="h-4 w-4" /></IconButton>}
+          {onToggleAudioMenu && <IconButton className={CALL_BAR_SPLIT_CARET_CLASS} aria-haspopup="dialog" aria-expanded={audioMenu === "output"} aria-label="Mais opções de áudio" title="Mais opções de áudio" onClick={() => onToggleAudioMenu("output", "call")}><RiArrowDownSFill className="h-4 w-4" /></IconButton>}
         </span>
         <IconButton className={callBarActionClass(cameraSharing)} disabled={cameraStarting} aria-pressed={cameraSharing} aria-label={cameraSharing ? "Desligar webcam" : "Ligar webcam"} title={cameraSharing ? "Desligar webcam" : "Ligar webcam"} onClick={requestCameraToggle}>{cameraSharing ? <RiVideoOnFill className="h-6 w-6" /> : <RiVideoOffFill className="h-6 w-6" />}</IconButton>
       </span>
       <span className="flex items-center gap-1 rounded-xl bg-stone-900/90 p-1">
         <IconButton className={callBarActionClass(screenSharing)} aria-pressed={screenSharing} aria-label={screenSharing ? "Parar transmissão de tela" : "Transmitir tela"} title={screenSharing ? "Parar transmissão de tela" : (playerFullscreen ? "Transmitir tela (sai da tela cheia para escolher a fonte)" : "Transmitir tela")} onClick={() => { if (screenSharing) requestScreenShareToggle(); else void runOutsidePlayerFullscreen(requestScreenShareToggle); }}><RiCastFill className="h-6 w-6" /></IconButton>
         <IconButton className={callBarActionClass(Boolean(syncSession))} disabled={!isCurrentVoiceChannel} aria-pressed={Boolean(syncSession)} aria-label={syncSession ? "Encerrar sessão de filme" : "Abrir sessão de filme"} title={isCurrentVoiceChannel ? (syncSession ? "Encerrar sessão sincronizada" : (playerFullscreen ? "Sessão sincronizada (sai da tela cheia para escolher o filme)" : "Sessão sincronizada")) : "Entre na sala exibida para abrir um filme"} onClick={() => { if (syncSessionRef.current) requestSyncSessionToggle(); else void runOutsidePlayerFullscreen(requestSyncSessionToggle); }}><RiMovieFill className="h-6 w-6" /></IconButton>
-        {onToggleSoundboard && <IconButton className={`soundboard-trigger ${callBarActionClass(soundboardOpen)}`} aria-haspopup="dialog" aria-expanded={soundboardOpen} aria-label="Sons do soundboard" title="Sons do soundboard" onClick={onToggleSoundboard}><RiSoundModuleFill className="h-6 w-6" /></IconButton>}
+        {onToggleSoundboard && <IconButton className={`soundboard-trigger ${callBarActionClass(soundboardOpen)}`} aria-haspopup="dialog" aria-expanded={soundboardOpen} aria-label="Sons do soundboard" title="Sons do soundboard" onClick={() => onToggleSoundboard("call")}><RiSoundModuleFill className="h-6 w-6" /></IconButton>}
       </span>
       {onMobileVoiceHangup && <><IconButton className={CALL_BAR_HANGUP_CLASS} aria-label={mobileVoiceHangupTitle ?? "Desconectar"} title={mobileVoiceHangupTitle ?? "Desconectar"} onClick={onMobileVoiceHangup}><RiPhoneFill className="h-6 w-6 rotate-[135deg]" /></IconButton></>}
     </>;
@@ -5116,7 +5170,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           </div>
           {callGridActive && <CallGrid tiles={callTiles} onSelect={focusCallTile} />}
           {!callGridActive && callStripTiles.length > 0 && <div className="thin-scroll flex shrink-0 gap-2 overflow-x-auto" aria-label="Outras fontes disponíveis">{callStripTiles.map((tile) => <CallTile key={tile.id} tile={tile} onSelect={focusCallTile} avatarSize="md" className="w-40 shrink-0" />)}</div>}
-          {isConnectedToVoice && !playerFullscreen && <div className="call-controls-bar flex shrink-0 flex-wrap items-center justify-center gap-2 pt-1" role="toolbar" aria-label="Controles da chamada">{renderCallControls()}</div>}
+          {/* Host centralizado acima da barra: menus de mic/fone e soundboard abertos POR ESTA barra
+              entram aqui por portal (workspace-client.tsx, origin "call"), não no painel da sidebar. */}
+          {isConnectedToVoice && !playerFullscreen && <div className="relative shrink-0"><div ref={onCallBarPopoverHost} className="call-bar-popover-host absolute bottom-full left-1/2 z-[600] h-0 w-0" /><div className="call-controls-bar flex flex-wrap items-center justify-center gap-2 pt-1" role="toolbar" aria-label="Controles da chamada">{renderCallControls()}</div></div>}
         </section>
         <section className={`chat-terminal primary-chat flex min-h-0 flex-1 flex-col ${broadcastActive && chatOpenDuringBroadcast ? "md:h-full md:min-h-0 md:border-l md:border-stone-800" : ""}`} hidden={broadcastActive && !chatOpenDuringBroadcast}>
           <div className={`thin-scroll min-h-0 flex-1 overflow-y-auto bg-white pt-1 dark:bg-stone-800 ${activeVoiceChannelId ? "pb-3" : "pb-6"}`} ref={chatLogRef}>{visibleMessages.length === 0 ? <div className="grid h-full place-content-center text-center text-xs text-stone-400">{messageSearch.trim() ? "Nenhuma mensagem encontrada nesta conversa." : <>Nenhuma mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}.<br />Comece a conversa desta sala.</>}</div> :

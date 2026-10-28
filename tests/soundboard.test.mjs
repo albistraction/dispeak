@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fetchAndDecodeSound, playSoundboardSound } from "../app/room-client/soundboard.ts";
+import { DEFAULT_SOUNDBOARD_PREFS, fetchAndDecodeSound, isSoundboardSoundUrl, normalizeSoundboardPrefs, playSoundboardBuffer, soundboardRingMs } from "../app/room-client/soundboard.ts";
+import { SOUNDBOARD_TONES, soundboardTone, soundboardToneIndex } from "../app/workspace-client/soundboard-tones.ts";
 
 test("fetchAndDecodeSound busca e decodifica uma vez só, reaproveitando o cache na segunda chamada com a mesma URL", async () => {
   let fetchCalls = 0;
@@ -28,42 +29,75 @@ test("fetchAndDecodeSound propaga erro quando o proxy responde mal, sem poluir o
   assert.equal(cache.size, 0);
 });
 
-test("playSoundboardSound devolve false sem lançar quando não há supressor (fallback nativo do navegador)", () => {
-  const buffer = {};
-  assert.equal(playSoundboardSound(buffer, null), false);
-});
-
-test("playSoundboardSound conecta no destino da malha WebRTC E no destino local, e inicia a reprodução", () => {
+test("playSoundboardBuffer toca só na saída local (nunca na malha), com o volume pedido, e devolve a duração em ms", () => {
   const calls = [];
   const fakeSource = { buffer: null, connect(target) { calls.push(["source.connect", target]); }, disconnect() { calls.push(["source.disconnect"]); }, start() { calls.push(["source.start"]); }, onended: null };
   const fakeGain = { gain: { value: 0 }, connect(target) { calls.push(["gain.connect", target]); }, disconnect() { calls.push(["gain.disconnect"]); } };
-  const fakeCtxDestination = { name: "ctx-destination" };
-  const fakeSuppressorDestination = { name: "suppressor-destination" };
-  const fakeSuppressor = {
-    context: { createBufferSource: () => fakeSource, createGain: () => fakeGain, destination: fakeCtxDestination },
-    destination: fakeSuppressorDestination,
-  };
+  const fakeDestination = { name: "ctx-destination" };
+  const context = { createBufferSource: () => fakeSource, createGain: () => fakeGain, destination: fakeDestination };
   const buffer = { duration: 1.2 };
 
-  const played = playSoundboardSound(buffer, fakeSuppressor, 0.5);
+  const durationMs = playSoundboardBuffer(buffer, context, 0.5);
 
-  assert.equal(played, true);
+  assert.equal(durationMs, 1200);
   assert.equal(fakeSource.buffer, buffer);
   assert.equal(fakeGain.gain.value, 0.5);
-  const gainConnectTargets = calls.filter(([name]) => name === "gain.connect").map(([, target]) => target);
-  assert.ok(gainConnectTargets.includes(fakeSuppressorDestination), "precisa conectar no destino da malha WebRTC (todo mundo ouve)");
-  assert.ok(gainConnectTargets.includes(fakeCtxDestination), "precisa conectar no destino local (quem clicou também ouve)");
-  assert.ok(calls.some(([name]) => name === "source.start"), "precisa iniciar a reprodução");
-
+  const gainTargets = calls.filter(([name]) => name === "gain.connect").map(([, target]) => target);
+  assert.deepEqual(gainTargets, [fakeDestination], "só o alto-falante local — o som não entra no microfone");
+  assert.ok(calls.some(([name]) => name === "source.start"));
   fakeSource.onended();
   assert.ok(calls.some(([name]) => name === "gain.disconnect"));
   assert.ok(calls.some(([name]) => name === "source.disconnect"));
 });
 
-test("playSoundboardSound usa volume padrão de 0.7 quando não informado", () => {
+test("playSoundboardBuffer com volume zero não toca nada e limita volume acima de 1", () => {
+  let started = 0;
   const fakeGain = { gain: { value: 0 }, connect() {}, disconnect() {} };
-  const fakeSource = { buffer: null, connect() {}, disconnect() {}, start() {}, onended: null };
-  const fakeSuppressor = { context: { createBufferSource: () => fakeSource, createGain: () => fakeGain, destination: {} }, destination: {} };
-  playSoundboardSound({}, fakeSuppressor);
-  assert.equal(fakeGain.gain.value, 0.7);
+  const context = { createBufferSource: () => ({ connect() {}, disconnect() {}, start() { started += 1; } }), createGain: () => fakeGain, destination: {} };
+  assert.equal(playSoundboardBuffer({ duration: 1 }, context, 0), 0);
+  assert.equal(started, 0);
+  playSoundboardBuffer({ duration: 1 }, context, 3);
+  assert.equal(fakeGain.gain.value, 1);
+});
+
+test("isSoundboardSoundUrl só aceita MP3 do MyInstants por https", () => {
+  assert.equal(isSoundboardSoundUrl("https://www.myinstants.com/media/sounds/dog.mp3"), true);
+  assert.equal(isSoundboardSoundUrl("https://myinstants.com/media/sounds/dog.mp3"), true);
+  assert.equal(isSoundboardSoundUrl("http://www.myinstants.com/media/sounds/dog.mp3"), false);
+  assert.equal(isSoundboardSoundUrl("https://evil.example/dog.mp3"), false);
+  assert.equal(isSoundboardSoundUrl("https://www.myinstants.com.evil.example/dog.mp3"), false);
+  assert.equal(isSoundboardSoundUrl(42), false);
+  assert.equal(isSoundboardSoundUrl("não é url"), false);
+});
+
+test("soundboardRingMs segue a duração do som com piso e teto, e cai em 2 s sem duração", () => {
+  assert.equal(soundboardRingMs(undefined), 2000);
+  assert.equal(soundboardRingMs(Number.NaN), 2000);
+  assert.equal(soundboardRingMs(-5), 2000);
+  assert.equal(soundboardRingMs(300), 1200);
+  assert.equal(soundboardRingMs(4321), 4321);
+  assert.equal(soundboardRingMs(120000), 15000);
+});
+
+test("normalizeSoundboardPrefs aceita só volume 0–1 e mudo booleano, com padrão de 70%", () => {
+  assert.deepEqual(DEFAULT_SOUNDBOARD_PREFS, { volume: 0.7, muted: false });
+  assert.deepEqual(normalizeSoundboardPrefs(null), { volume: 0.7, muted: false });
+  assert.deepEqual(normalizeSoundboardPrefs("lixo"), { volume: 0.7, muted: false });
+  assert.deepEqual(normalizeSoundboardPrefs({ volume: 0.3, muted: true }), { volume: 0.3, muted: true });
+  assert.deepEqual(normalizeSoundboardPrefs({ volume: 9, muted: "sim" }), { volume: 1, muted: false });
+  assert.deepEqual(normalizeSoundboardPrefs({ volume: "alto" }), { volume: 0.7, muted: false });
+});
+
+test("soundboardToneIndex é determinístico, fica dentro da paleta e espalha sons diferentes", () => {
+  assert.equal(soundboardToneIndex("dog-fart"), soundboardToneIndex("dog-fart"));
+  assert.equal(soundboardTone("dog-fart"), SOUNDBOARD_TONES[soundboardToneIndex("dog-fart")]);
+  const used = new Set();
+  for (let index = 0; index < 200; index++) {
+    const tone = soundboardToneIndex(`som-${index}`);
+    assert.ok(Number.isInteger(tone) && tone >= 0 && tone < SOUNDBOARD_TONES.length);
+    used.add(tone);
+  }
+  assert.equal(used.size, SOUNDBOARD_TONES.length, "200 sons precisam usar todas as cores da paleta");
+  assert.equal(soundboardToneIndex("", 8), soundboardToneIndex("", 8));
+  assert.equal(soundboardToneIndex("qualquer", 0), 0);
 });

@@ -353,7 +353,26 @@ não é uma lacuna real.
 ## Protocolo de aplicação (RTCDataChannel)
 
 Definido em `room-client.tsx` como `WireMessage`:
-`vote_request`, `vote`, `vote_result`, `playback_state`, `screen_state`.
+`vote_request`, `vote`, `vote_result`, `playback_state`, `screen_state`,
+`soundboard_play`.
+
+### Soundboard como evento, não como áudio no microfone (2026-10-28)
+
+Antes, o som do MyInstants era misturado no destino do supressor de ruído e
+saía pela mesma track de voz. Isso impedia o que se pede de um soundboard:
+cada um ajustar o volume ou silenciar os efeitos só para si, e a grade saber
+quem tocou. Agora quem clica busca e decodifica o MP3 (pelo
+`/api/media/proxy` de sempre), manda `soundboard_play { mp3Url, durationMs }`
+pelo datachannel da malha e toca localmente. Cada receptor descobre o
+remetente pela sessão do datachannel (nunca pelo payload), aceita só URL
+`https://(www.)myinstants.com`, acende o anel azul do remetente
+(`onSoundboardActivity`) e, se não silenciou os efeitos nem está com o fone
+mutado, busca o mesmo MP3 pelo proxy e toca no próprio `AudioContext` com
+`volume dos efeitos × volume das vozes × volume do participante`.
+Preferências locais em `localStorage["concord-soundboard"]`
+(`{ volume, muted }`). O que muda em custo: cada participante faz a própria
+busca do MP3 ao proxy (cacheada por URL no cliente). Nenhum áudio da chamada
+passa pelo backend; o mute do microfone continua sendo o `micMuteGain`.
 
 ## Controle de qualidade da malha (`room-client.tsx`)
 

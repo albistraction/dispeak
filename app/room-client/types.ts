@@ -64,7 +64,11 @@ export type WireMessage =
   // addScreenTracksToMeshPeer em room-client.tsx. Nunca falha
   // silenciosamente: se o SFU não entrega, o par mesh já existe (é a mesma
   // ligação de voz) e pode carregar a tela também.
-  | { type: "request_mesh_fallback"; streamId: string };
+  | { type: "request_mesh_fallback"; streamId: string }
+  // Alguém tocou um som do soundboard: cada receptor toca o MP3 localmente
+  // (volume/mudo próprios) e acende o anel azul de quem tocou. O remetente
+  // vem do datachannel (senderSessionId), nunca do payload.
+  | { type: "soundboard_play"; mp3Url: string; durationMs?: number };
 
 // Assinatura mínima da IFrame Player API oficial do YouTube que este arquivo
 // realmente usa — evita depender de um pacote de tipos só para isso.
@@ -172,12 +176,12 @@ export type RoomClientHandle = {
   showCallGrid(): void;
   /** Fecha a grade/o player e volta ao chat (ao clicar numa sala de texto). */
   closeCallView(): void;
-  /** Busca+decodifica (com cache por URL) e mistura um som do soundboard no
-   * MESMO destino do supressor de ruído do microfone — sai pela track de voz
-   * já em uso, não por um canal separado. `false` quando não há supressor
-   * ativo agora (fallback nativo do navegador, sem grafo Web Audio) ou a
+  /** Busca+decodifica (com cache por URL) um som do soundboard, avisa a malha
+   * (`soundboard_play` pelo datachannel — cada participante toca localmente,
+   * com o próprio volume/mudo) e toca aqui também. Devolve a duração em ms
+   * (para o estado "tocando" do botão), ou 0 quando não está na chamada ou a
    * busca/decodificação falha. */
-  playSoundboardSound(mp3Url: string): Promise<boolean>;
+  playSoundboardSound(mp3Url: string): Promise<number>;
 };
 
 export type VoiceConnectionStats = {
@@ -194,6 +198,9 @@ export type VoiceConnectionStats = {
    * agregado acima (ver app/room-client/connection-recovery.ts, perPeerStatus). */
   perPeer: { userId: string; displayName: string; status: "connecting" | "connected" | "recovering" | "failed" }[];
 };
+
+/** De onde veio o clique que abriu um popover do painel de voz: o painel do usuário na sidebar ou a barra de controles da chamada. */
+export type PopoverOrigin = "dock" | "call";
 
 export type RoomClientProps = {
   user: User;
@@ -231,13 +238,22 @@ export type RoomClientProps = {
   /** Menu rápido de dispositivo aberto no painel do usuário — a barra de chamada em tela
    * cheia abre os MESMOS menus pelas setas (`toggleQuickAudioMenu` do workspace). */
   audioMenu?: "mic" | "output" | "";
-  onToggleAudioMenu?(kind: "mic" | "output"): void;
+  onToggleAudioMenu?(kind: "mic" | "output", origin?: PopoverOrigin): void;
   soundboardOpen?: boolean;
-  onToggleSoundboard?(): void;
+  onToggleSoundboard?(origin?: PopoverOrigin): void;
   /** Host dentro do .player-shell (só existe com a barra de chamada em tela cheia montada):
    * o workspace renderiza os popovers do painel do usuário nele por portal, porque um
    * portal para document.body fica por baixo do elemento em tela cheia. */
   onFullscreenPopoverHost?(host: HTMLElement | null): void;
+  /** Host centralizado acima da barra de controles embaixo da grade/do player: os mesmos
+   * popovers abrem nele quando o clique veio dessa barra (`origin === "call"`), e não no
+   * painel do usuário da sidebar. */
+  onCallBarPopoverHost?(host: HTMLElement | null): void;
+  /** Volume (0–1) e mudo LOCAIS dos efeitos do soundboard — o que eu ouço, nunca o que os outros ouvem. */
+  soundboardVolume?: number;
+  soundboardMuted?: boolean;
+  /** Alguém (eu ou outro participante) tocou um som: o workspace acende o anel azul dele por `durationMs`. */
+  onSoundboardActivity?(userId: string, durationMs: number): void;
   /** Botão de abrir a gaveta de servidores/canais (só em telas estreitas) — o workspace decide o conteúdo; aqui só ocupa o início do cabeçalho. */
   navigationSlot?: ReactNode;
   /** Ações globais (notificações, tema) que o workspace pendura na ponta direita do cabeçalho — canal e conversa privada. */

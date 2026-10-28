@@ -21,7 +21,7 @@ export function bestGridLayout(count: number, width: number, height: number, gap
   return { columns: best.columns, rows: best.rows, tileWidth, tileHeight: Math.floor(tileWidth / aspect) };
 }
 
-export type CallGridParticipant = { userId: string; displayName: string; avatarUrl?: string | null; accentColor?: string; speaking: boolean; muted: boolean; deafened: boolean };
+export type CallGridParticipant = { userId: string; displayName: string; avatarUrl?: string | null; accentColor?: string; speaking: boolean; muted: boolean; deafened: boolean; /** tocando um som do soundboard agora (anel azul, vence o de fala) */ playingSound?: boolean };
 export type CallGridSource = { id: string; userId: string; displayName: string; kind: "screen" | "camera"; stream: MediaStream; local: boolean };
 /** `focusId` é o mesmo id que o player usa (`selectedBroadcastId`); `null` = quadradinho só de presença, sem nada para ampliar. */
 export type CallGridTile =

@@ -26,6 +26,9 @@ import { ServerSettingsLayer, serverDraftDirty, serverDraftFrom, type ServerDraf
 import { CallTimer } from "./workspace-client/call-timer";
 import type { CallGridParticipant } from "./room-client/call-grid-layout";
 import { CONNECTION_QUALITY_ICON, CONNECTION_QUALITY_TEXT, ConnectionStatsPopover, PING_HISTORY_MS, connectionQuality, type PingSample } from "./workspace-client/connection-stats-popover";
+import { SoundboardPopover, type SoundboardSound } from "./workspace-client/soundboard-popover";
+import { readSoundboardPrefs, writeSoundboardPrefs, type SoundboardPrefs } from "./room-client/soundboard";
+import type { PopoverOrigin } from "./room-client/types";
 import { callStartedAtByChannel, createRevisionTracker, createVoiceRosterStore, deriveVisibleMembers, hasAnyActiveSession, isStaleRevision, recordAppliedRevision, reconcileVoiceRosterSnapshot, removeVoiceSession, sessionKeyFor, upsertVoiceSession } from "./workspace-client/voice-roster";
 
 export type { InvitePreviewChannel, InvitePreviewServer, User, VoiceMember } from "./workspace-client/types";
@@ -73,7 +76,6 @@ const mediaDockActionClass = (active: boolean) => `${MEDIA_DOCK_ACTION_BASE} ${a
 
 type LiveWatchKind = "screen" | "camera" | "sync";
 type ProfileAssetTarget = "avatar" | "banner" | "server-icon" | "server-banner";
-type SoundboardSound = { id: string; title: string; mp3Url: string };
 type LiveActivityPopover = {
   userId: string;
   displayName: string;
@@ -192,6 +194,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [micGain, setMicGain] = useState(1);
   const [quickAudioMenu, setQuickAudioMenu] = useState<"mic" | "output" | "">("");
   const [fullscreenPopoverHost, setFullscreenPopoverHost] = useState<HTMLElement | null>(null);
+  // Barra de controles embaixo da grade/do player: os menus abertos POR ELA abrem centralizados acima dela.
+  const [callBarPopoverHost, setCallBarPopoverHost] = useState<HTMLElement | null>(null);
+  const [popoverOrigin, setPopoverOrigin] = useState<PopoverOrigin>("dock");
   const [connectionStatsOpen, setConnectionStatsOpen] = useState(false);
   const [connectionStats, setConnectionStats] = useState<VoiceConnectionStats | null>(null);
   const [connectionStatsLoading, setConnectionStatsLoading] = useState(false);
@@ -207,6 +212,10 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [soundboardLoading, setSoundboardLoading] = useState(false);
   const [soundboardError, setSoundboardError] = useState("");
   const [soundboardJustPlayed, setSoundboardJustPlayed] = useState("");
+  const [soundboardPrefs, setSoundboardPrefs] = useState<SoundboardPrefs>(readSoundboardPrefs);
+  // Quem está tocando um som agora (anel azul na grade e na sidebar); cada id some sozinho no fim do som.
+  const [soundboardPlayingIds, setSoundboardPlayingIds] = useState<string[]>([]);
+  const soundboardPlayingTimersRef = useRef<Map<string, number>>(new Map());
   const [micTestActive, setMicTestActive] = useState(false);
   const [micListenEnabled, setMicListenEnabled] = useState(false);
   const micMonitorAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -467,6 +476,10 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     document.addEventListener("keydown", dismissOnEscape);
     return () => { document.removeEventListener("pointerdown", dismissFloatingPanels, true); document.removeEventListener("keydown", dismissOnEscape); };
   }, [serverMenuOpen, notificationsOpen, ownProfileOpen, profileView, activityPopover, friendMenuFor, memberVolumeMenu, quickAudioMenu, connectionStatsOpen, soundboardOpen, channelDrawerOpen]);
+  useEffect(() => {
+    const timers = soundboardPlayingTimersRef.current;
+    return () => { timers.forEach((timer) => window.clearTimeout(timer)); timers.clear(); };
+  }, []);
   /* Esc fecha modais não-destrutivos; confirmação de exclusão e ligação recebida ficam de fora de propósito. */
   useEscapeClose(dialog !== null, () => { setDialog(null); setError(""); });
   useEscapeClose(Boolean(imageCrop), () => setImageCrop(null));
@@ -1636,15 +1649,28 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
 
   // Seleção = ação, igual ao envio de GIF (sendGif em room-client.tsx): clicar
   // já toca, sem passo de confirmação. O feedback visual (opacidade) some sozinho.
-  function toggleQuickAudioMenu(kind: "mic" | "output") { setSoundboardOpen(false); setQuickAudioMenu((current) => current === kind ? "" : kind); }
-  function toggleSoundboardPanel() { setQuickAudioMenu(""); setConnectionStatsOpen(false); setSoundboardOpen((current) => !current); }
+  // Clicar no mesmo controle fecha; clicar no par do OUTRO lugar (sidebar x barra da chamada) só muda o menu de lugar.
+  function toggleQuickAudioMenu(kind: "mic" | "output", origin: PopoverOrigin = "dock") { setSoundboardOpen(false); setQuickAudioMenu(quickAudioMenu === kind && popoverOrigin === origin ? "" : kind); setPopoverOrigin(origin); }
+  function toggleSoundboardPanel(origin: PopoverOrigin = "dock") { setQuickAudioMenu(""); setConnectionStatsOpen(false); setSoundboardOpen(!(soundboardOpen && popoverOrigin === origin)); setPopoverOrigin(origin); }
   /* Com a barra de chamada em tela cheia montada (room-client.tsx), os popovers do painel
-     entram no host dela: fora do elemento em tela cheia eles não aparecem. */
-  const dockPopover = (node: React.ReactNode) => fullscreenPopoverHost ? createPortal(node, fullscreenPopoverHost) : node;
-  function triggerSoundboardSound(sound: SoundboardSound) {
+     entram no host dela: fora do elemento em tela cheia eles não aparecem. Fora da tela cheia,
+     o que foi aberto pela barra embaixo da grade entra no host dela (centralizado acima da
+     barra); o que foi aberto pelo painel do usuário continua ancorado na sidebar. */
+  const popoverHost = fullscreenPopoverHost ?? (popoverOrigin === "call" ? callBarPopoverHost : null);
+  const dockPopover = (node: React.ReactNode) => popoverHost ? createPortal(node, popoverHost) : node;
+  const dockPopoverPlacement = popoverHost ? "left-1/2 -translate-x-1/2" : "left-2";
+  function changeSoundboardPrefs(next: SoundboardPrefs) { setSoundboardPrefs(next); writeSoundboardPrefs(next); }
+  function markSoundboardActivity(userId: string, durationMs: number) {
+    const timers = soundboardPlayingTimersRef.current;
+    const previous = timers.get(userId);
+    if (previous !== undefined) window.clearTimeout(previous);
+    setSoundboardPlayingIds((current) => current.includes(userId) ? current : [...current, userId]);
+    timers.set(userId, window.setTimeout(() => { timers.delete(userId); setSoundboardPlayingIds((current) => current.filter((id) => id !== userId)); }, durationMs));
+  }
+  async function triggerSoundboardSound(sound: SoundboardSound) {
     setSoundboardJustPlayed(sound.id);
-    window.setTimeout(() => setSoundboardJustPlayed((current) => current === sound.id ? "" : current), 400);
-    void activeRoomRef.current?.playSoundboardSound(sound.mp3Url);
+    const durationMs = (await activeRoomRef.current?.playSoundboardSound(sound.mp3Url)) || 0;
+    window.setTimeout(() => setSoundboardJustPlayed((current) => current === sound.id ? "" : current), Math.max(400, Math.min(15_000, durationMs)));
   }
 
   async function toggleQuickNoiseSuppression() {
@@ -1701,9 +1727,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     : "";
   // Quadradinhos da grade da chamada (RoomClient só desenha): o próprio usuário usa o estado local de fala/mudo, não o eco da malha.
   const activeCallMembers = activeVoiceChannelId ? voiceMembers.filter((member) => member.channelId === activeVoiceChannelId) : [];
-  const localCallParticipant: CallGridParticipant = { userId: profileUser.id, displayName: profileUser.displayName, avatarUrl: profileUser.avatarUrl, accentColor: profileUser.accentColor, speaking: localSpeaking && !voiceMuted, muted: voiceMuted, deafened: outputMuted };
+  const localCallParticipant: CallGridParticipant = { userId: profileUser.id, displayName: profileUser.displayName, avatarUrl: profileUser.avatarUrl, accentColor: profileUser.accentColor, speaking: localSpeaking && !voiceMuted, muted: voiceMuted, deafened: outputMuted, playingSound: soundboardPlayingIds.includes(profileUser.id) };
   const callParticipants: CallGridParticipant[] = !activeVoiceChannelId ? [] : [
-    ...activeCallMembers.map((member) => member.userId === profileUser.id ? localCallParticipant : { userId: member.userId, displayName: member.displayName, avatarUrl: member.avatarUrl, accentColor: member.accentColor, speaking: member.level > 8 && !member.muted, muted: member.muted, deafened: member.outputMuted }),
+    ...activeCallMembers.map((member) => member.userId === profileUser.id ? localCallParticipant : { userId: member.userId, displayName: member.displayName, avatarUrl: member.avatarUrl, accentColor: member.accentColor, speaking: member.level > 8 && !member.muted, muted: member.muted, deafened: member.outputMuted, playingSound: soundboardPlayingIds.includes(member.userId) }),
     ...(activeCallMembers.some((member) => member.userId === profileUser.id) ? [] : [localCallParticipant]),
   ];
   const activeVoiceServerName = activeVoiceChannelId && !activeVoicePrivate
@@ -1848,6 +1874,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                       const level = isLocal ? localVoiceRef.current.level : member.level;
                       const memberMuted = isLocal ? localVoiceRef.current.muted : member.muted;
                       const memberOutputMuted = isLocal ? localVoiceRef.current.outputMuted : member.outputMuted;
+                      // só se sabe de quem está NA MINHA chamada (o evento vem pela malha P2P)
+                      const memberPlayingSound = item.id === activeVoiceChannelId && soundboardPlayingIds.includes(member.userId);
                       const memberScreenSharing = isLocal ? mediaState.screen : Boolean(member.screenSharing);
                       // O badge "Ao vivo" da sidebar é por PESSOA: syncSession sozinho só
                       // diz que este membro está CIENTE da sessão compartilhada (é o que
@@ -1865,7 +1893,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                         const height = 64;
                         setMemberVolumeMenu({ userId: member.userId, displayName: member.displayName, left: Math.max(8, Math.min(event.clientX, window.innerWidth - width - 8)), top: Math.max(8, Math.min(event.clientY, window.innerHeight - height - 8)) });
                       }}>
-                        <button className={`profile-open-button inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full p-0 leading-none transition-shadow ${level > 8 && !memberMuted ? "ring-2 ring-brand-400 ring-offset-2 ring-offset-stone-100 dark:ring-offset-stone-900" : ""}`} onClick={() => void openProfile(member.userId)} aria-label={`Ver perfil de ${member.displayName}`}><ProfileAvatar name={member.displayName} url={avatar} accent={accent} size="xs" /></button>
+                        <button className={`profile-open-button inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full p-0 leading-none transition-shadow ${memberPlayingSound ? "ring-2 ring-sky-400 ring-offset-2 ring-offset-stone-100 dark:ring-offset-stone-900" : level > 8 && !memberMuted ? "ring-2 ring-brand-400 ring-offset-2 ring-offset-stone-100 dark:ring-offset-stone-900" : ""}`} onClick={() => void openProfile(member.userId)} aria-label={`Ver perfil de ${member.displayName}${memberPlayingSound ? " (tocando som)" : ""}`}><ProfileAvatar name={member.displayName} url={avatar} accent={accent} size="xs" /></button>
                         <span className="min-w-0 flex-1 truncate text-stone-600 dark:text-stone-300">{member.displayName}</span>
                         {showLiveTrigger && <button
                           type="button"
@@ -1933,7 +1961,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               <IconButton className={mediaDockActionClass(mediaState.camera)} disabled={!mediaControlsAvailable} aria-pressed={mediaState.camera} aria-label={mediaState.camera ? "Desligar webcam" : "Ligar webcam"} title={mediaControlsAvailable ? (mediaState.camera ? "Desligar webcam" : "Ligar webcam") : "Entre em uma sala de voz para usar a webcam"} onClick={() => activeRoomRef.current?.toggleCamera()}>{mediaState.camera ? <RiVideoOnFill className="h-5 w-5" /> : <RiVideoOffFill className="h-5 w-5" />}</IconButton>
               <IconButton className={mediaDockActionClass(mediaState.screen)} disabled={!mediaControlsAvailable} aria-pressed={mediaState.screen} aria-label={mediaState.screen ? "Parar transmissão de tela" : "Transmitir tela"} title={mediaControlsAvailable ? (mediaState.screen ? "Parar transmissão de tela" : "Transmitir tela") : "Entre em uma sala de voz para transmitir"} onClick={() => activeRoomRef.current?.toggleScreenShare()}><RiCastFill className="h-5 w-5" /></IconButton>
               <IconButton className={mediaDockActionClass(mediaState.movie)} disabled={!syncControlsAvailable} aria-pressed={mediaState.movie} aria-label={mediaState.movie ? "Encerrar sessão de filme" : "Abrir sessão de filme"} title={syncControlsAvailable ? (mediaState.movie ? "Encerrar sessão sincronizada" : "Sessão sincronizada") : "Entre na sala exibida para abrir um filme"} onClick={() => activeRoomRef.current?.toggleSyncSession()}><RiMovieFill className="h-5 w-5" /></IconButton>
-              <IconButton className={`soundboard-trigger ${mediaDockActionClass(soundboardOpen)}`} aria-expanded={soundboardOpen} aria-label="Sons do soundboard" title="Sons do soundboard" onClick={toggleSoundboardPanel}><RiSoundModuleFill className="h-5 w-5" /></IconButton>
+              <IconButton className={`soundboard-trigger ${mediaDockActionClass(soundboardOpen)}`} aria-expanded={soundboardOpen} aria-label="Sons do soundboard" title="Sons do soundboard" onClick={() => toggleSoundboardPanel()}><RiSoundModuleFill className="h-5 w-5" /></IconButton>
             </div>
             </div>}
               {/* linha do usuário: 56, padding 12, avatar 32 a 12 e texto a 52 */}
@@ -1952,7 +1980,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                 </div>
               </div>
             {connectionStatsOpen && <ConnectionStatsPopover stats={connectionStats} loading={connectionStatsLoading} samples={pingSamples} now={pingSamples.at(-1)?.at ?? 0} onClose={() => setConnectionStatsOpen(false)} onRetry={() => activeRoomRef.current?.retryVoiceConnection()} />}
-            {quickAudioMenu === "mic" && dockPopover(<div className="voice-quick-menu absolute bottom-full left-2 z-[600] mb-2 w-72 max-w-[calc(100vw-5.5rem)] overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Opções de microfone">
+            {quickAudioMenu === "mic" && dockPopover(<div className={`voice-quick-menu absolute bottom-full ${dockPopoverPlacement} z-[600] mb-2 w-72 max-w-[calc(100vw-5.5rem)] overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900`} role="dialog" aria-label="Opções de microfone">
               <header className="flex items-center justify-between border-b border-stone-200 px-3.5 py-2.5 text-sm font-semibold dark:border-stone-800"><span className="flex items-center gap-2"><RiMicFill className="h-4 w-4" /><b>Microfone</b></span><button type="button" onClick={() => setQuickAudioMenu("")} aria-label="Fechar opções de microfone" className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"><RiCloseFill className="h-4 w-4" /></button></header>
               <div className="grid gap-2.5 p-3.5">
                 <label className="grid gap-1 text-xs"><span className="flex items-center justify-between text-stone-500"><small>Dispositivo de entrada</small></span><Select value={selectedMicrophone} onChange={(event) => { if (activeVoiceChannelId) void changeMicrophone(event.target.value); else setSelectedMicrophone(event.target.value); }} aria-label="Dispositivo de entrada">{microphones.length ? microphones.map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>) : <option value="">Padrão do sistema</option>}</Select></label>
@@ -1976,31 +2004,14 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                 <button type="button" className="flex items-center gap-2 border-t border-stone-200 pt-2.5 text-left text-xs font-medium text-stone-600 dark:border-stone-800 dark:text-stone-300" onClick={() => { setQuickAudioMenu(""); void openSettings(); }}><RiSettings3Fill className="h-3.5 w-3.5" /><span>Configurações de voz</span></button>
               </div>
             </div>)}
-            {quickAudioMenu === "output" && dockPopover(<div className="voice-quick-menu absolute bottom-full left-2 z-[600] mb-2 w-72 max-w-[calc(100vw-5.5rem)] overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Opções de áudio">
+            {quickAudioMenu === "output" && dockPopover(<div className={`voice-quick-menu absolute bottom-full ${dockPopoverPlacement} z-[600] mb-2 w-72 max-w-[calc(100vw-5.5rem)] overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900`} role="dialog" aria-label="Opções de áudio">
               <header className="flex items-center justify-between border-b border-stone-200 px-3.5 py-2.5 text-sm font-semibold dark:border-stone-800"><span className="flex items-center gap-2"><RiHeadphoneFill className="h-4 w-4" /><b>Áudio da chamada</b></span><button type="button" onClick={() => setQuickAudioMenu("")} aria-label="Fechar opções de áudio" className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"><RiCloseFill className="h-4 w-4" /></button></header>
               <div className="grid gap-3 p-3.5">
                 <div className="grid gap-1"><span className="flex items-center justify-between text-xs text-stone-500"><small>Volume das vozes</small><b>{Math.round(masterVolume * 100)}%</b></span><input className="range-slider w-full text-brand-500" type="range" min={0} max={100} value={Math.round(masterVolume * 100)} onChange={(event) => changeMasterVolume(Number(event.target.value) / 100)} aria-label="Volume geral da chamada" /><p className="text-[10px] text-stone-400">Não altera filmes nem transmissões.</p></div>
                 <button type="button" className="flex items-center gap-2 border-t border-stone-200 pt-2.5 text-left text-xs font-medium text-stone-600 dark:border-stone-800 dark:text-stone-300" onClick={() => { setQuickAudioMenu(""); void openSettings(); }}><RiSettings3Fill className="h-3.5 w-3.5" /><span>Configurações de voz</span></button>
               </div>
             </div>)}
-            {soundboardOpen && dockPopover(<div className="soundboard-popover absolute bottom-full left-2 z-[600] mb-2 flex h-96 w-80 max-w-[calc(100vw-5.5rem)] flex-col overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Sons do soundboard">
-              <header className="flex items-center justify-between border-b border-stone-200 px-3.5 py-2.5 text-sm font-semibold dark:border-stone-800"><span className="flex items-center gap-2"><RiSoundModuleFill className="h-4 w-4" /><b>Sons</b></span><button type="button" onClick={() => setSoundboardOpen(false)} aria-label="Fechar sons" className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"><RiCloseFill className="h-4 w-4" /></button></header>
-              <label className="relative m-2.5 shrink-0 block"><RiSearchFill className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" /><span className="visually-hidden">Buscar som</span><TextInput className="pl-8" value={soundboardQuery} onChange={(event) => setSoundboardQuery(event.target.value)} placeholder="Buscar som…" /></label>
-              {soundboardQuery.trim().length < 2 && <nav className="flex shrink-0 gap-1.5 px-2.5 pb-1.5" aria-label="Modo de exibição de sons">
-                <button type="button" className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${soundboardTab === "trending" ? "bg-brand-500 text-white" : "bg-stone-100 text-stone-600 dark:bg-white/5 dark:text-stone-300"}`} onClick={() => setSoundboardTab("trending")}>Em alta</button>
-                <button type="button" className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${soundboardTab === "search" ? "bg-brand-500 text-white" : "bg-stone-100 text-stone-600 dark:bg-white/5 dark:text-stone-300"}`} onClick={() => setSoundboardTab("search")}>Buscar</button>
-              </nav>}
-              <div className="thin-scroll min-h-0 flex-1 overflow-y-auto px-2.5">
-                {soundboardQuery.trim().length < 2 && soundboardTab === "trending" && <div className="grid grid-cols-2 gap-1.5">{soundboardTrending.map((sound) => <button type="button" key={sound.id} disabled={!activeVoiceChannelId} data-tooltip={sound.title} className={`truncate rounded-lg bg-stone-100 px-2.5 py-2 text-left text-xs font-medium transition-opacity hover:bg-stone-200 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white/5 dark:hover:bg-white/10 ${soundboardJustPlayed === sound.id ? "opacity-40" : ""}`} onClick={() => triggerSoundboardSound(sound)}>{sound.title}</button>)}</div>}
-                {soundboardQuery.trim().length < 2 && soundboardTab === "trending" && soundboardTrending.length === 0 && <p className="p-4 text-center text-xs text-stone-400">{soundboardLoading ? "Carregando sons em alta…" : "Nenhum som em alta encontrado."}</p>}
-                {soundboardQuery.trim().length < 2 && soundboardTab === "search" && <p className="p-4 text-center text-xs text-stone-400">Digite ao menos 2 letras para buscar.</p>}
-                {soundboardQuery.trim().length >= 2 && soundboardLoading && soundboardResults.length === 0 && <p className="p-4 text-center text-xs text-stone-400">Buscando…</p>}
-                {soundboardError && <div className="m-1 rounded-lg bg-red-50 p-2 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300">{soundboardError}</div>}
-                {soundboardQuery.trim().length >= 2 && soundboardResults.length > 0 && <div className="grid grid-cols-2 gap-1.5">{soundboardResults.map((sound) => <button type="button" key={sound.id} disabled={!activeVoiceChannelId} data-tooltip={sound.title} className={`truncate rounded-lg bg-stone-100 px-2.5 py-2 text-left text-xs font-medium transition-opacity hover:bg-stone-200 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white/5 dark:hover:bg-white/10 ${soundboardJustPlayed === sound.id ? "opacity-40" : ""}`} onClick={() => triggerSoundboardSound(sound)}>{sound.title}</button>)}</div>}
-                {soundboardQuery.trim().length >= 2 && !soundboardLoading && soundboardResults.length === 0 && !soundboardError && <p className="p-4 text-center text-xs text-stone-400">Nenhum som encontrado.</p>}
-              </div>
-              <footer className="shrink-0 border-t border-stone-200 px-3.5 py-1.5 text-[10px] text-stone-400 dark:border-stone-800"><small>Sons via MyInstants (não oficial)</small></footer>
-            </div>)}
+            {soundboardOpen && dockPopover(<SoundboardPopover className={dockPopoverPlacement} query={soundboardQuery} onQueryChange={setSoundboardQuery} tab={soundboardTab} onTabChange={setSoundboardTab} trending={soundboardTrending} results={soundboardResults} loading={soundboardLoading} error={soundboardError} playingId={soundboardJustPlayed} canPlay={Boolean(activeVoiceChannelId)} volume={soundboardPrefs.volume} muted={soundboardPrefs.muted} onVolumeChange={(volume) => changeSoundboardPrefs({ ...soundboardPrefs, volume })} onToggleMuted={() => changeSoundboardPrefs({ ...soundboardPrefs, muted: !soundboardPrefs.muted })} onPlay={(sound) => void triggerSoundboardSound(sound)} onClose={() => setSoundboardOpen(false)} />)}
           </section>
         </div>
         <button
@@ -2025,7 +2036,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               </div>
               <Button variant="danger" className="mx-auto" onClick={() => void endPrivateCall()}><RiPhoneFill className="h-4 w-4 rotate-[135deg]" /> Encerrar</Button>
             </section>}
-            <div className="min-h-0 flex-1"><RoomClient ref={directRoomRef} user={profileUser} channel={directChannel} messageScope="direct" navigationSlot={navigationButton} headerActions={headerActions}authorDirectory={authorDirectory} directPeerName={direct.otherDisplayName} directPeerId={direct.otherUserId} masterVolume={masterVolume} memberVolumes={memberVolumes} micGain={micGain} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onStartPrivateCall={privateCall ? undefined : () => void startPrivateCall(direct)} callRoomId={directChannel.id} activeVoiceChannelId={activeVoicePrivate ? activeVoiceChannelId : ""} voiceSettings={voiceSettings} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void endPrivateCall(); void load(); }} onLocalVoiceActivity={handleLocalVoiceActivity} mobileVoiceLabel={activeVoiceLabel} mobileVoiceHangupTitle="Encerrar ligação" onMobileVoiceHangup={() => void endPrivateCall()} onToggleMic={toggleVoiceMute} onToggleOutput={toggleOutputMute} audioMenu={quickAudioMenu} onToggleAudioMenu={toggleQuickAudioMenu} soundboardOpen={soundboardOpen} onToggleSoundboard={toggleSoundboardPanel} onFullscreenPopoverHost={setFullscreenPopoverHost} callParticipants={callParticipants} /></div>
+            <div className="min-h-0 flex-1"><RoomClient ref={directRoomRef} user={profileUser} channel={directChannel} messageScope="direct" navigationSlot={navigationButton} headerActions={headerActions}authorDirectory={authorDirectory} directPeerName={direct.otherDisplayName} directPeerId={direct.otherUserId} masterVolume={masterVolume} memberVolumes={memberVolumes} micGain={micGain} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onStartPrivateCall={privateCall ? undefined : () => void startPrivateCall(direct)} callRoomId={directChannel.id} activeVoiceChannelId={activeVoicePrivate ? activeVoiceChannelId : ""} voiceSettings={voiceSettings} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void endPrivateCall(); void load(); }} onLocalVoiceActivity={handleLocalVoiceActivity} mobileVoiceLabel={activeVoiceLabel} mobileVoiceHangupTitle="Encerrar ligação" onMobileVoiceHangup={() => void endPrivateCall()} onToggleMic={toggleVoiceMute} onToggleOutput={toggleOutputMute} audioMenu={quickAudioMenu} onToggleAudioMenu={toggleQuickAudioMenu} soundboardOpen={soundboardOpen} onToggleSoundboard={toggleSoundboardPanel} onFullscreenPopoverHost={setFullscreenPopoverHost} onCallBarPopoverHost={setCallBarPopoverHost} soundboardVolume={soundboardPrefs.volume} soundboardMuted={soundboardPrefs.muted} onSoundboardActivity={markSoundboardActivity} callParticipants={callParticipants} /></div>
           </div>}
           {workspaceMode === "friends" && !directChannel && <div className="flex h-full min-h-0 flex-col">
             <header className="flex h-[49px] shrink-0 items-center gap-2 border-b border-stone-200 py-2 pl-4 pr-2 leading-5 shadow-sm dark:border-stone-900">{navigationButton}<RiGroupFill className="h-5 w-5 text-stone-400 dark:text-stone-500" /><h1 className="text-base font-medium leading-5">Amigos</h1>{headerActions}</header>
@@ -2069,7 +2080,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             </div>
           </div>}
           <div style={{ display: workspaceMode === "servers" ? undefined : "none" }} className="h-full min-h-0 overflow-hidden">
-          {channel && server ? <RoomClient ref={roomRef} user={profileUser} channel={channel} callRoomId={channel.id} navigationSlot={navigationButton} headerActions={headerActions}channelTopic={channelTopic} authorDirectory={authorDirectory} activeVoiceChannelId={activeVoicePrivate ? "" : activeVoiceChannelId} masterVolume={masterVolume} memberVolumes={memberVolumes} micGain={micGain} voiceSettings={voiceSettings} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onOpenMembers={() => void openMembers()} membersPanelOpen={membersOpen} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void leaveVoice(); void load(); }} onLocalVoiceActivity={handleLocalVoiceActivity} mobileVoiceLabel={`${activeVoiceServerName} / ${activeVoiceLabel}`} mobileVoiceHangupTitle="Desconectar" onMobileVoiceHangup={() => void leaveVoice()} onToggleMic={toggleVoiceMute} onToggleOutput={toggleOutputMute} audioMenu={quickAudioMenu} onToggleAudioMenu={toggleQuickAudioMenu} soundboardOpen={soundboardOpen} onToggleSoundboard={toggleSoundboardPanel} onFullscreenPopoverHost={setFullscreenPopoverHost} callParticipants={callParticipants} /> : <div className="flex h-full min-h-0 flex-col"><header className="flex h-[49px] shrink-0 items-center gap-2 border-b border-stone-200 py-2 pl-4 pr-2 shadow-sm dark:border-stone-900">{navigationButton}<b className="text-base font-semibold md:hidden">Concord</b>{headerActions}</header><div className="grid flex-1 place-content-center p-6 text-center"><h1 className="font-display text-xl text-stone-500 dark:text-stone-400">Crie ou entre em um servidor</h1><p className="mt-1 text-sm text-stone-400">Servidores são privados e aparecem somente para membros. Use o botão + na barra à esquerda ou abra um convite.</p></div></div>}
+          {channel && server ? <RoomClient ref={roomRef} user={profileUser} channel={channel} callRoomId={channel.id} navigationSlot={navigationButton} headerActions={headerActions}channelTopic={channelTopic} authorDirectory={authorDirectory} activeVoiceChannelId={activeVoicePrivate ? "" : activeVoiceChannelId} masterVolume={masterVolume} memberVolumes={memberVolumes} micGain={micGain} voiceSettings={voiceSettings} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onOpenMembers={() => void openMembers()} membersPanelOpen={membersOpen} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void leaveVoice(); void load(); }} onLocalVoiceActivity={handleLocalVoiceActivity} mobileVoiceLabel={`${activeVoiceServerName} / ${activeVoiceLabel}`} mobileVoiceHangupTitle="Desconectar" onMobileVoiceHangup={() => void leaveVoice()} onToggleMic={toggleVoiceMute} onToggleOutput={toggleOutputMute} audioMenu={quickAudioMenu} onToggleAudioMenu={toggleQuickAudioMenu} soundboardOpen={soundboardOpen} onToggleSoundboard={toggleSoundboardPanel} onFullscreenPopoverHost={setFullscreenPopoverHost} onCallBarPopoverHost={setCallBarPopoverHost} soundboardVolume={soundboardPrefs.volume} soundboardMuted={soundboardPrefs.muted} onSoundboardActivity={markSoundboardActivity} callParticipants={callParticipants} /> : <div className="flex h-full min-h-0 flex-col"><header className="flex h-[49px] shrink-0 items-center gap-2 border-b border-stone-200 py-2 pl-4 pr-2 shadow-sm dark:border-stone-900">{navigationButton}<b className="text-base font-semibold md:hidden">Concord</b>{headerActions}</header><div className="grid flex-1 place-content-center p-6 text-center"><h1 className="font-display text-xl text-stone-500 dark:text-stone-400">Crie ou entre em um servidor</h1><p className="mt-1 text-sm text-stone-400">Servidores são privados e aparecem somente para membros. Use o botão + na barra à esquerda ou abra um convite.</p></div></div>}
           </div>
         </section>
         {membersOpen && workspaceMode === "servers" && <button type="button" className="fixed inset-0 z-40 bg-stone-950/30 lg:hidden" aria-label="Fechar membros" onClick={closeMembersModal} />}

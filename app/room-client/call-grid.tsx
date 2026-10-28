@@ -25,6 +25,7 @@ const NAME_PILL = "absolute bottom-2 left-2 flex max-w-[calc(100%-1rem)] items-c
 /** Um quadradinho 16:9 da chamada: participante (avatar ou webcam), transmissão de tela/webcam ou a sessão sincronizada. `avatarSize` acompanha o tamanho do quadradinho. */
 export function CallTile({ tile, onSelect, selected = false, avatarSize = "xl", className = "" }: { tile: CallGridTile; onSelect?(focusId: string): void; selected?: boolean; avatarSize?: "md" | "lg" | "xl"; className?: string }) {
   const speaking = tile.kind === "participant" && tile.participant.speaking;
+  const playingSound = tile.kind === "participant" && Boolean(tile.participant.playingSound);
   const label = tile.kind === "participant" ? tile.participant.displayName : tile.kind === "stream" ? `${tile.source.displayName} — ${tile.source.kind === "screen" ? "tela" : "webcam"}` : `Sessão — ${tile.title}`;
   const body = <>
     {tile.kind === "participant" && (tile.camera ? <CallStreamVideo stream={tile.camera.stream} fit="cover" /> : <>
@@ -42,12 +43,13 @@ export function CallTile({ tile, onSelect, selected = false, avatarSize = "xl", 
       {tile.kind === "participant" && tile.participant.deafened ? <RiHeadphoneFill className="h-3.5 w-3.5 shrink-0 text-red-400" aria-hidden="true" /> : tile.kind === "participant" && tile.participant.muted && <RiMicOffFill className="h-3.5 w-3.5 shrink-0 text-red-400" aria-hidden="true" />}
     </span>
     {tile.focusId && onSelect && <span className="pointer-events-none absolute inset-0 grid place-items-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden="true"><span className="rounded-md bg-black/60 px-3 py-1.5 text-sm font-medium text-white">Assistir</span></span>}
-    <span className={`pointer-events-none absolute inset-0 rounded-lg ring-inset transition-shadow ${speaking ? "ring-2 ring-brand-400" : selected ? "ring-2 ring-brand-500" : "ring-1 ring-white/5 group-hover:ring-white/20"}`} aria-hidden="true" />
+    {/* anel do quadradinho: som do soundboard (azul, vence) > fala (marca) > selecionado > neutro */}
+    <span className={`pointer-events-none absolute inset-0 rounded-lg ring-inset transition-shadow ${playingSound ? "ring-[3px] ring-sky-400" : speaking ? "ring-2 ring-brand-400" : selected ? "ring-2 ring-brand-500" : "ring-1 ring-white/5 group-hover:ring-white/20"}`} aria-hidden="true" />
   </>;
   const shell = `group relative block aspect-video overflow-hidden rounded-lg ${TILE_SURFACE} ${className}`;
   const focusId = tile.focusId;
-  if (focusId && onSelect) return <button type="button" className={`${shell} text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400`} aria-label={`Assistir ${label}`} aria-pressed={selected} onClick={() => onSelect(focusId)}>{body}</button>;
-  const presence = tile.kind !== "participant" ? "" : tile.participant.deafened ? ", áudio totalmente mutado" : tile.participant.muted ? ", microfone mutado" : speaking ? ", falando" : "";
+  const presence = tile.kind !== "participant" ? "" : `${tile.participant.deafened ? ", áudio totalmente mutado" : tile.participant.muted ? ", microfone mutado" : speaking ? ", falando" : ""}${playingSound ? ", tocando som" : ""}`;
+  if (focusId && onSelect) return <button type="button" className={`${shell} text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400`} aria-label={`Assistir ${label}${presence}`} aria-pressed={selected} onClick={() => onSelect(focusId)}>{body}</button>;
   return <div className={shell} role="img" aria-label={`${label}${presence}`}>{body}</div>;
 }
 

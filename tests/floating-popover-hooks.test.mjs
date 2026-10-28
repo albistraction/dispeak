@@ -9,7 +9,8 @@ test("mantém interações de volume dentro dos popovers de áudio", async () =>
 
   assert.match(workspace, /memberVolumeMenu && <div className="member-context-menu /);
   assert.match(workspace, /memberVolumeMenu && !target\.closest\("\.member-context-menu"\)/);
-  assert.equal(workspace.match(/className="voice-quick-menu /g)?.length, 2);
+  // classe com posição variável (sidebar ou centralizado acima da barra da chamada), mas sempre os mesmos dois menus
+  assert.equal(workspace.match(/className=\{`voice-quick-menu absolute bottom-full \$\{dockPopoverPlacement\} /g)?.length, 2);
   assert.match(workspace, /const DOCK_SPLIT_CARET_CLASS = "voice-dock-shortcut-caret /);
   assert.equal(workspace.match(/className=\{DOCK_SPLIT_CARET_CLASS\}/g)?.length, 2);
   assert.match(workspace, /quickAudioMenu && !target\.closest\("\.voice-quick-menu, \.voice-dock-shortcut-caret"\)/);
