@@ -2220,7 +2220,10 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   assert.match(grid, /video\.srcObject = stream;/);
   assert.doesNotMatch(grid, /RTCPeerConnection|api\(|fetch\(/);
   // painel: grade quando aberto sem foco, player intacto (só escondido) quando ampliado, faixa sem a fonte ampliada
-  assert.match(room, /const callGridActive = callGridOpen && !focusedBroadcast && callTiles\.length > 0;/);
+  assert.match(room, /const callGridActive = callGridOpen && isConnectedToVoice && !focusedBroadcast && callTiles\.length > 0;/);
+  // clicar na sala de voz abre a grade, como no Discord (entrando ou já conectado)
+  assert.match(room, /showCallGrid: \(\) => setCallGrid\(true\),/);
+  assert.equal(workspace.match(/roomRef\.current\?\.showCallGrid\(\);/g)?.length, 2);
   assert.match(room, /const broadcastActive = focusedBroadcast \|\| callGridActive;/);
   assert.match(room, /className="player-shell relative min-h-\[340px\] flex-1 overflow-hidden rounded-xl bg-black" hidden=\{callGridActive\}/);
   assert.match(room, /\{callGridActive && <CallGrid tiles=\{callTiles\} onSelect=\{focusCallTile\} \/>\}/);
@@ -2233,7 +2236,8 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   assert.match(room, /aria-label="Ver chamada em grade"/);
   // grade aberta não é roubada pela auto-seleção ao publicar tela/webcam; sair da voz fecha a grade
   assert.equal((room.match(/if \(!selectedViewRef\.current && !callGridOpenRef\.current\) selectLocalBroadcast/g) ?? []).length, 3);
-  assert.match(room, /setSelectedBroadcastId\(""\);\s*setCallGrid\(false\);\s*clearRemoteScreen\(\);/);
+  // derrubar a malha (reconexão, troca de sala) não fecha a grade: fora da voz ela só some (isConnectedToVoice)
+  assert.match(room, /setSelectedBroadcastId\(""\);\s*clearRemoteScreen\(\);/);
   // roster vem do workspace (fala/mudo/avatar), o próprio usuário pelo estado local
   assert.match(types, /callParticipants\?: CallGridParticipant\[\];/);
   assert.match(workspace, /speaking: localSpeaking && !voiceMuted, muted: voiceMuted, deafened: outputMuted/);
