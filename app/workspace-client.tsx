@@ -1460,6 +1460,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }
 
   function selectText(target: Channel) {
+    // Como no Discord: a sala de texto aparece no lugar da grade/do player da chamada.
+    roomRef.current?.closeCallView();
     setWorkspaceMode("servers");
     setChannelId(target.id);
     setDirectId("");

@@ -2224,6 +2224,9 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   // clicar na sala de voz abre a grade, como no Discord (entrando ou já conectado)
   assert.match(room, /showCallGrid: \(\) => setCallGrid\(true\),/);
   assert.equal(workspace.match(/roomRef\.current\?\.showCallGrid\(\);/g)?.length, 2);
+  // e clicar numa sala de texto mostra a sala de texto
+  assert.match(room, /closeCallView: closeBroadcastPanel,/);
+  assert.match(workspace, /function selectText\(target: Channel\) \{[^}]*roomRef\.current\?\.closeCallView\(\);/);
   assert.match(room, /const broadcastActive = focusedBroadcast \|\| callGridActive;/);
   assert.match(room, /className="player-shell relative min-h-\[340px\] flex-1 overflow-hidden rounded-xl bg-black" hidden=\{callGridActive\}/);
   assert.match(room, /\{callGridActive && <CallGrid tiles=\{callTiles\} onSelect=\{focusCallTile\} \/>\}/);
