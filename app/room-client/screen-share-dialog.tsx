@@ -1,12 +1,12 @@
 "use client";
 
-import { RiArrowLeftFill, RiArrowRightSFill, RiBroadcastFill, RiComputerFill, RiGlobalFill, RiHistoryFill, RiRefreshFill, RiStopFill, RiVolumeUpFill, RiWindowFill } from "@remixicon/react";
+import { RiArrowLeftFill, RiBroadcastFill, RiComputerFill, RiRefreshFill, RiStopFill, RiVolumeUpFill, RiWindowFill } from "@remixicon/react";
 import { useId, useState } from "react";
 import type { KeyboardEvent } from "react";
 import type { CaptureSource, CaptureState } from "../concord-desktop";
 import type { BrowserCaptureFps } from "../screen-capture";
 import type { ScreenQualityProfile } from "../screen-quality";
-import { Button, DIALOG_OPTION_CLASS, Dialog, IconButton, InlineLabel, TextInput } from "../ui";
+import { Button, Dialog, IconButton, InlineLabel } from "../ui";
 
 export type DesktopTab = "screen" | "window";
 export type DesktopQuality = 480 | 720 | 1080;
@@ -15,7 +15,7 @@ export type DesktopFps = 15 | 30 | 60;
 /* Fonte de captura do app desktop — a lógica (listar, iniciar, parar) continua
  * em room-client.tsx; este modal só escolhe e dispara. */
 export type DesktopShareControls = { sources: CaptureSource[]; tab: DesktopTab; onTabChange(tab: DesktopTab): void; loading: boolean; onRefresh(): void; diagnostic: string | null; selectedKey: string | null; selectedSource: CaptureSource | null; sourceKey(source: CaptureSource): string; onSelect(key: string): void; quality: DesktopQuality; onQuality(quality: DesktopQuality): void; fps: DesktopFps; onFps(fps: DesktopFps): void; captureState: CaptureState | null; starting: boolean; onStart(): void; onStop(): void; onBrowserFallback(): void };
-export type WebShareControls = { profile: ScreenQualityProfile; onProfile(profile: ScreenQualityProfile): void; fps: BrowserCaptureFps; onFps(fps: BrowserCaptureFps): void; audio: boolean; onAudio(audio: boolean): void; onShare(): void; url: string; onUrl(url: string): void; lastUrl: string; onOpenAndShare(url: string): void };
+export type WebShareControls = { profile: ScreenQualityProfile; onProfile(profile: ScreenQualityProfile): void; fps: BrowserCaptureFps; onFps(fps: BrowserCaptureFps): void; audio: boolean; onAudio(audio: boolean): void; onShare(): void };
 type ScreenShareDialogProps = { open: boolean; onClose(): void; channelName: string; error: string; desktop: DesktopShareControls | null; web: WebShareControls };
 
 const SECTION_LABEL = "text-xs font-bold uppercase tracking-wide text-stone-500 dark:text-stone-400";
@@ -156,20 +156,9 @@ function WebShareDialog({ onClose, channelName, error, web }: ScreenShareDialogP
           </div>
           <small className="text-xs text-stone-500 dark:text-stone-400"><b className="font-semibold text-stone-700 dark:text-stone-200">{PROFILE_OPTIONS.find((option) => option.value === web.profile)?.hint}.</b> {profileHint}{web.fps === 60 && " 60 FPS exige mais do computador."}</small>
         </section>
-        <InlineLabel className="items-start gap-3 rounded-lg border border-stone-200 p-3 text-sm dark:border-stone-800"><input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-brand-500" checked={web.audio} onChange={(event) => web.onAudio(event.target.checked)} /><span className="grid gap-0.5"><b className="font-semibold text-stone-800 dark:text-stone-100">Compartilhar áudio da fonte</b><small className="text-xs font-normal text-stone-500 dark:text-stone-400">O Concord tenta capturar somente o áudio da janela escolhida e pede ao navegador que retire as vozes desta chamada — o isolamento depende do suporte do navegador.</small></span></InlineLabel>
+        <InlineLabel className="items-start gap-3 rounded-lg border border-stone-200 p-3 text-sm dark:border-stone-800"><input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-brand-500" checked={web.audio} onChange={(event) => web.onAudio(event.target.checked)} /><span className="grid gap-0.5"><b className="font-semibold text-stone-800 dark:text-stone-100">Transmitir o som também</b><small className="text-xs font-normal text-stone-500 dark:text-stone-400">Quem assiste ouve o áudio do que você escolher (vídeo, jogo, aba). As vozes desta chamada ficam de fora quando o navegador permite.</small></span></InlineLabel>
         {web.profile === "game" && <small className="rounded-lg bg-amber-50 p-2.5 text-xs text-amber-800 dark:bg-amber-950/20 dark:text-amber-200"><b>Jogo fora do navegador:</b> tente primeiro a <b>janela do jogo</b>; o Concord pedirá apenas o áudio dela. Se o navegador não oferecer essa faixa, <b>Tela inteira</b> é o fallback, mas inclui Discord e todos os sons do Windows.</small>}
         {error && <p className={ALERT_CLASS} role="alert">{error}</p>}
-        <details className="group rounded-lg border border-stone-200 dark:border-stone-800">
-          <summary className="flex h-11 cursor-pointer list-none items-center gap-2 rounded-lg px-3 text-sm font-medium text-stone-700 transition-colors hover:bg-stone-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 dark:text-stone-200 dark:hover:bg-white/5 [&::-webkit-details-marker]:hidden"><RiGlobalFill className="h-4 w-4 shrink-0 text-stone-400 dark:text-stone-500" />Abrir um site antes de transmitir<RiArrowRightSFill className="ml-auto h-5 w-5 shrink-0 text-stone-400 transition-transform group-open:rotate-90 motion-reduce:transition-none dark:text-stone-500" /></summary>
-          <div className="grid gap-2.5 px-3 pb-3 pt-1">
-            <small className="text-xs text-stone-500 dark:text-stone-400">Opcional — abre o site em outra guia e depois chama o seletor.</small>
-            <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); web.onOpenAndShare(web.url); }}>
-              <TextInput className="flex-1" id="share-url" name="url" type="text" inputMode="url" aria-label="Endereço do site" placeholder="youtube.com/watch?v=…" value={web.url} onChange={(event) => web.onUrl(event.target.value)} autoComplete="off" />
-              <Button variant="primary" type="submit">Abrir e transmitir</Button>
-            </form>
-            {web.lastUrl && <button type="button" className={DIALOG_OPTION_CLASS} onClick={() => web.onOpenAndShare(web.lastUrl)}><RiHistoryFill className="h-5 w-5 shrink-0 text-stone-500 dark:text-stone-400" /><span className="min-w-0 flex-1"><span className="block">Abrir novamente</span><small className="block truncate text-xs font-normal text-stone-500 dark:text-stone-400">{web.lastUrl.replace(/^https?:\/\//, "").slice(0, 58)}</small></span><RiArrowRightSFill className="h-5 w-5 shrink-0 text-stone-400" /></button>}
-          </div>
-        </details>
       </div>
     </Dialog>
   );

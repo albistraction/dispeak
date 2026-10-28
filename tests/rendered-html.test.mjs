@@ -823,19 +823,11 @@ test("persiste imagens, GIFs e figurinhas no Cloudflare R2 sem expor segredos", 
   }
 });
 
-test("abre o endereço e já chama o seletor, mantendo a escolha com o navegador", async () => {
+test("a escolha da fonte fica com o seletor do navegador, sem atalho de abrir site", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-
-  // campo de endereço genérico: qualquer site, não só um serviço fixo
-  assert.match(room, /openAndShare/);
   const shareDialog = await readFile(new URL("app/room-client/screen-share-dialog.tsx", root), "utf8");
-  assert.match(shareDialog, /id="share-url"/);
-  assert.match(shareDialog, /Abrir e transmitir/);
-  assert.match(room, /onOpenAndShare: \(url\) => void openAndShare\(url\)/);
-
-  // window.open só aceita http(s): javascript:/data: executariam código na origem
-  assert.match(room, /url\.protocol === "http:" \|\| url\.protocol === "https:"/);
-  assert.match(room, /normalizeShareUrl/);
+  assert.doesNotMatch(room, /openAndShare/);
+  assert.doesNotMatch(shareDialog, /Abrir um site antes de transmitir|id="share-url"/);
 
   // o seletor oferece tela, janela e guia, sem forçar a guia como origem
   assert.match(room, /monitorTypeSurfaces: "include"/);
@@ -1940,8 +1932,6 @@ test("modais seguem a régua de geometria da referência sem herdar as cores del
   assert.match(dialog, /<footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 rounded-b-\[12px\] px-6 py-4">/);
   // item de lista clicável: 54 de altura, raio 8, borda 1, ícone a 17 e texto 16/20 a 53
   assert.match(dialog, /DIALOG_OPTION_CLASS = "flex h-\[54px\] w-full items-center gap-4 rounded-lg border border-stone-200 pl-4 pr-3 text-left text-base\/5 font-medium/);
-  const shareDialog = await readFile(new URL("app/room-client/screen-share-dialog.tsx", root), "utf8");
-  assert.match(shareDialog, /className=\{DIALOG_OPTION_CLASS\} onClick=\{\(\) => web\.onOpenAndShare\(web\.lastUrl\)\}/);
   // botão md 40 de altura, raio 8, texto 16/20 peso 500; sm 32 com texto 14
   assert.match(button, /inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg font-medium/);
   assert.match(button, /sm: "h-8 px-3 text-sm",\s*md: "h-10 px-4 text-base\/5",/);
@@ -2176,9 +2166,8 @@ test("modal de transmissão segue o fluxo em dois passos: fonte e configuraçõe
   assert.match(shareDialog, /\{ value: "game", label: "Jogo"/);
   assert.match(shareDialog, /<ChipGroup label="Perfil" options=\{PROFILE_OPTIONS\} value=\{web\.profile\}/);
   assert.match(shareDialog, /\[\{ value: 30, label: "30 FPS" \}, \{ value: 60, label: "60 FPS" \}\]/);
-  assert.match(shareDialog, /Compartilhar áudio da fonte/);
+  assert.match(shareDialog, /Transmitir o som também/);
   assert.match(shareDialog, /onClick=\{web\.onShare\}><RiBroadcastFill className="h-4 w-4" \/> Ao vivo<\/Button>/);
-  assert.match(shareDialog, /<details className="group[^"]*">\s*<summary[^>]*>.*Abrir um site antes de transmitir/);
   assert.doesNotMatch(shareDialog, /<Select/, "perfil e fps não usam mais select");
 
   // toda superfície com par claro/escuro, sem hex fixo
