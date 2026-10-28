@@ -1342,6 +1342,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   async function enterVoice(target: Channel) {
     if (!activeVoicePrivate && activeVoiceChannelId === target.id) {
       selectVoiceChat(target);
+      roomRef.current?.showCallGrid();
       return;
     }
     primeUiSounds();
@@ -1358,6 +1359,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       setChannelId(target.id);
       setDirectId("");
       setChannelDrawerOpen(false);
+      roomRef.current?.showCallGrid();
       playUiSound("voice-enter");
     }
     else roomRef.current?.leaveVoice();

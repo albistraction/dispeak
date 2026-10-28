@@ -168,6 +168,8 @@ export type RoomClientHandle = {
   /** Só tem efeito quando a recuperação automática da sinalização já desistiu
    * (`VoiceConnectionStats.status === "failed"`) — ver room-client.tsx. */
   retryVoiceConnection(): void;
+  /** Abre a grade da chamada (ao clicar na sala de voz, como no Discord). */
+  showCallGrid(): void;
   /** Busca+decodifica (com cache por URL) e mistura um som do soundboard no
    * MESMO destino do supressor de ruído do microfone — sai pela track de voz
    * já em uso, não por um canal separado. `false` quando não há supressor

@@ -478,7 +478,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const callTiles = buildCallTiles(isConnectedToVoice ? callParticipants : EMPTY_CALL_PARTICIPANTS, callSources, syncSession ? syncSession.mediaTitle : null);
   // Painel aberto sem nada ampliado = grade; ampliar um quadradinho mostra o player de sempre e
   // os demais descem para a faixa de baixo (sem segundo <video> para a fonte ampliada).
-  const callGridActive = callGridOpen && !focusedBroadcast && callTiles.length > 0;
+  // A grade só existe com voz conectada: fora da chamada o pedido de grade fica guardado e
+  // volta sozinho na próxima entrada (como no Discord, que abre a chamada ao clicar na sala).
+  const callGridActive = callGridOpen && isConnectedToVoice && !focusedBroadcast && callTiles.length > 0;
   const broadcastActive = focusedBroadcast || callGridActive;
   const callStripTiles = callTiles.filter((tile) => tile.focusId !== selectedBroadcastId);
   const conductingSyncSession = Boolean(syncSession?.conductor);
@@ -1285,6 +1287,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     getMicMonitorStream: () => voiceSuppressorRef.current?.outputStream ?? micStreamRef.current ?? null,
     leaveVoice,
     retryVoiceConnection: () => manualRetryRef.current?.(),
+    showCallGrid: () => setCallGrid(true),
     playSoundboardSound,
   }));
 
@@ -2199,7 +2202,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     pendingLiveWatchRef.current = null;
     selectedViewRef.current = "";
     setSelectedBroadcastId("");
-    setCallGrid(false);
     clearRemoteScreen();
     // updatePeerStatus() (aggregateCallStatus) já trata peers=[] + signaling
     // "failed" como "failed" (preserva o botão "Tentar novamente") e
