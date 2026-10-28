@@ -50,7 +50,7 @@ test("troca de modo de supressão nunca renegocia nem cria um segundo pipeline",
   assert.match(enableMicSource, /newTrack\.enabled = nextSuppressor \? true : !micMutedRef\.current;/);
 });
 
-test("mutar o microfone silencia só a contribuição do mic (micMuteGain), não a track inteira — soundboard continua audível pros outros", async () => {
+test("mutar o microfone silencia só a contribuição do mic (micMuteGain), não a track inteira", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const suppressorSource = room.slice(room.indexOf("async function createVoiceSuppressor"), room.indexOf("function workletUrl"));
   assert.match(suppressorSource, /micMuteGain = context\.createGain\(\);/);
@@ -64,7 +64,7 @@ test("mutar o microfone silencia só a contribuição do mic (micMuteGain), não
   const muteSource = room.slice(room.indexOf("function setMicrophoneMuted"), room.indexOf("function mediaTitle"));
   assert.match(muteSource, /suppressor\.micMuteGain\.gain\.setTargetAtTime\(muted \? 0 : 1, suppressor\.context\.currentTime, 0\.01\);/);
   // Fallback nativo (sem suppressor/sem gain) continua mutando pela track —
-  // é o único caminho possível ali, e o soundboard já não funciona nesse modo.
+  // é o único caminho possível ali.
   assert.match(muteSource, /micStreamRef\.current\?\.getAudioTracks\(\)\.forEach\(\(track\) => \{ track\.enabled = !muted; \}\);/);
 });
 

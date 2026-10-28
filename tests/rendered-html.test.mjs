@@ -1804,28 +1804,77 @@ test("chat desktop e mobile compartilham mensagens planas e uma única dock de c
   assert.match(room, /<IconButton active=\{recordingAudio\} className=\{recordingAudio \? "text-red-600" : ""\} disabled=\{mediaUploading\} onClick=\{\(\) => recordingAudio \? stopAudioRecording\(false\) : void startAudioRecording\(\)\}/);
 });
 
-test("soundboard: o botão só existe durante chamada ativa e a mistura sai pela malha E pelo alto-falante local", async () => {
+test("soundboard: o botão só existe durante chamada ativa e o som é evento na malha, tocado por cada um com volume/mudo locais", async () => {
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const soundboard = await readFile(new URL("app/room-client/soundboard.ts", root), "utf8");
+  const popover = await readFile(new URL("app/workspace-client/soundboard-popover.tsx", root), "utf8");
   const roomTypes = await readFile(new URL("app/room-client/types.ts", root), "utf8");
 
   // mesma condição que já guarda o resto do dock de voz (activeVoiceChannelId) — nunca aparece fora de uma chamada
   const voiceDock = workspace.slice(workspace.indexOf("{activeVoiceChannelId && <div className=\"voice-dock-status"), workspace.indexOf("{/* linha do usuário"));
-  // o mesmo toggle serve o painel e a barra de chamada em tela cheia (room-client.tsx)
-  assert.match(voiceDock, /<IconButton className=\{`soundboard-trigger \$\{mediaDockActionClass\(soundboardOpen\)\}`\}[\s\S]*?onClick=\{toggleSoundboardPanel\}><RiSoundModuleFill/);
-  assert.match(workspace, /function toggleSoundboardPanel\(\) \{ setQuickAudioMenu\(""\); setConnectionStatsOpen\(false\); setSoundboardOpen\(\(current\) => !current\); \}/);
+  // o mesmo toggle serve o painel (origem "dock", padrão) e as barras de chamada (origem "call", room-client.tsx)
+  assert.match(voiceDock, /<IconButton className=\{`soundboard-trigger \$\{mediaDockActionClass\(soundboardOpen\)\}`\}[\s\S]*?onClick=\{\(\) => toggleSoundboardPanel\(\)\}><RiSoundModuleFill/);
+  assert.match(workspace, /function toggleSoundboardPanel\(origin: PopoverOrigin = "dock"\) \{ setQuickAudioMenu\(""\); setConnectionStatsOpen\(false\); setSoundboardOpen\(!\(soundboardOpen && popoverOrigin === origin\)\); setPopoverOrigin\(origin\); \}/);
   // atribuição ao MyInstants, exigida pelo README do projeto não-oficial
-  assert.match(workspace, /Sons via MyInstants \(não oficial\)/);
+  assert.match(popover, /Sons via MyInstants \(não oficial\)/);
 
-  // o método fica no contrato do handle, não é uma função solta inacessível pelo workspace
-  assert.match(roomTypes, /playSoundboardSound\(mp3Url: string\): Promise<boolean>;/);
+  // o método fica no contrato do handle e devolve a duração (estado "tocando" do botão)
+  assert.match(roomTypes, /playSoundboardSound\(mp3Url: string\): Promise<number>;/);
+  assert.match(roomTypes, /\| \{ type: "soundboard_play"; mp3Url: string; durationMs\?: number \}/);
 
-  // a mistura nunca para de sair pelos dois lados: suppressor.destination (todo mundo na chamada ouve)
-  // E ctx.destination (quem clicou também ouve) — perder qualquer um dos dois quebra a garantia do soundboard
-  assert.match(soundboard, /gain\.connect\(suppressor\.destination\);/);
-  assert.match(soundboard, /gain\.connect\(ctx\.destination\);/);
-  // suppressor null (fallback nativo do navegador, sem grafo Web Audio) nunca lança — só não toca
-  assert.match(soundboard, /if \(!suppressor\) return false;/);
+  // nunca mais misturado no microfone: toca só na saída local de quem chamou
+  assert.doesNotMatch(soundboard, /suppressor\.destination/);
+  assert.match(soundboard, /gain\.connect\(context\.destination\);/);
+  // quem clica avisa a malha pelo datachannel e acende o próprio anel; nada de backend no caminho do evento
+  const play = room.slice(room.indexOf("async function playSoundboardSound"), room.indexOf("async function getConnectionStats"));
+  assert.match(play, /broadcastWire\(\{ type: "soundboard_play", mp3Url, durationMs \}\);/);
+  assert.match(play, /soundboardMixRef\.current\.onActivity\?\.\(user\.id, soundboardRingMs\(durationMs\)\);/);
+  assert.doesNotMatch(play, /sendSignal\(/);
+  // quem recebe: remetente pela sessão do datachannel (nunca pelo payload), URL só do MyInstants, mudo/ensurdecido não toca
+  const wire = room.slice(room.indexOf('if (data.type === "soundboard_play")'), room.indexOf('if (data.type === "playback_state")'));
+  assert.match(wire, /const peer = voicePeerInfoBySessionRef\.current\.get\(senderSessionId\);/);
+  assert.match(wire, /if \(!peer \|\| !isSoundboardSoundUrl\(data\.mp3Url\)\) return;/);
+  assert.match(wire, /onActivity\?\.\(peer\.userId, soundboardRingMs\(data\.durationMs\)\)/);
+  assert.match(play, /if \(mix\.muted \|\| outputMutedRef\.current\) return;/);
+  // volume dos efeitos multiplica o volume das vozes e o do participante, como as vozes
+  assert.match(play, /mix\.volume \* Math\.min\(1, Math\.max\(0, mix\.masterVolume \* \(mix\.memberVolumes\[userId\] \?\? 1\)\)\)/);
+
+  // preferências locais persistidas com try/catch, na chave própria
+  assert.match(soundboard, /export const SOUNDBOARD_PREFS_KEY = "concord-soundboard";/);
+  assert.match(soundboard, /try \{ localStorage\.setItem\(SOUNDBOARD_PREFS_KEY, JSON\.stringify\(prefs\)\); \} catch/);
+  assert.match(workspace, /soundboardVolume=\{soundboardPrefs\.volume\} soundboardMuted=\{soundboardPrefs\.muted\} onSoundboardActivity=\{markSoundboardActivity\}/);
+});
+
+test("soundboard: popover no padrão (Soundboard + fechar), botões redondos por som, volume e mudo de efeitos", async () => {
+  const popover = await readFile(new URL("app/workspace-client/soundboard-popover.tsx", root), "utf8");
+  const tones = await readFile(new URL("app/workspace-client/soundboard-tones.ts", root), "utf8");
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+
+  // mesma superfície do popover de estatísticas da conexão, nos dois temas, com título e fechar
+  assert.match(popover, /soundboard-popover absolute bottom-full z-\[600\][^"`]*rounded-lg border border-stone-200 bg-white text-stone-900 shadow-2xl dark:border-stone-700 dark:bg-stone-900 dark:text-stone-100/);
+  assert.match(popover, /role="dialog" aria-label="Soundboard"/);
+  assert.match(popover, /<b className="flex-1 text-sm font-semibold">Soundboard<\/b>/);
+  assert.match(popover, /aria-label="Fechar soundboard"/);
+  // botão "instantâneo": esfera de 56 com gradiente radial na cor do som, afunda ao clicar, anel azul pulsante tocando
+  assert.match(popover, /h-14 w-14 overflow-hidden rounded-full bg-radial-\[at_35%_28%\] \$\{soundboardTone\(sound\.id \|\| sound\.title\)\}/);
+  assert.match(popover, /group-active:translate-y-0\.5 group-active:shadow-sm/);
+  assert.match(popover, /animate-ping rounded-full ring-2 ring-sky-400\/70/);
+  assert.match(popover, /line-clamp-2/);
+  assert.match(popover, /aria-label=\{`Tocar \$\{sound\.title\}`\}/);
+  // busca, abas e estados vazios continuam
+  assert.match(popover, /placeholder="Buscar som no MyInstants…"/);
+  assert.match(popover, />Em alta</);
+  assert.match(popover, /Nenhum som encontrado\./);
+  assert.match(popover, /Digite ao menos 2 letras para buscar\./);
+  // controle local: alto-falante (mudo) + range-slider de volume
+  assert.match(popover, /aria-label=\{muted \? "Ativar efeitos sonoros" : "Silenciar efeitos sonoros"\}/);
+  assert.match(popover, /<input className="range-slider [^"]*" type="range" min=\{0\} max=\{100\}.*?aria-label="Volume dos efeitos sonoros"/);
+  // paleta própria, sem violeta/índigo (blurple) e sem cor solta
+  assert.doesNotMatch(tones, /-(?:indigo|violet|purple)-|#5865f2/i);
+  // a cor sai de função pura e determinística (testada em tests/soundboard.test.mjs)
+  assert.match(tones, /export function soundboardToneIndex\(key: string/);
+  assert.doesNotMatch(workspace, /<header className="flex items-center justify-between border-b border-stone-200 px-3\.5 py-2\.5 text-sm font-semibold dark:border-stone-800"><span className="flex items-center gap-2"><RiSoundModuleFill/);
 });
 
 test("shell estilo Discord segue a régua de geometria: 72/317, cabeçalhos de 49, painel do usuário flutuante e faixa de 72 nas mensagens", async () => {
@@ -2102,15 +2151,17 @@ test("tela cheia com voz ganha a barra de chamada centralizada embaixo, com popo
   // mesmos controles do painel do usuário, chamando as mesmas ações (renderCallControls também alimenta a barra da grade)
   assert.ok(bar.includes("{renderCallControls()}"));
   const controls = room.slice(room.indexOf("function renderCallControls() {"), room.indexOf("function focusCallTile("));
-  assert.match(room, /\{isConnectedToVoice && !playerFullscreen && <div className="call-controls-bar [^"]*" role="toolbar" aria-label="Controles da chamada">\{renderCallControls\(\)\}<\/div>\}/);
+  // barra embaixo da grade/do player: host de popover próprio, centralizado acima dela, irmão do toolbar
+  assert.match(room, /\{isConnectedToVoice && !playerFullscreen && <div className="relative shrink-0"><div ref=\{onCallBarPopoverHost\} className="call-bar-popover-host absolute bottom-full left-1\/2 z-\[600\] h-0 w-0" \/><div className="call-controls-bar [^"]*" role="toolbar" aria-label="Controles da chamada">\{renderCallControls\(\)\}<\/div><\/div>\}/);
   assert.match(controls, /aria-pressed=\{micMuted\}.*onClick=\{\(\) => onToggleMic\?\.\(\)\}/);
-  assert.match(controls, /aria-expanded=\{audioMenu === "mic"\} aria-label="Mais opções de microfone"/);
+  // as setas e o soundboard da barra avisam de onde veio o clique ("call"), para o menu abrir acima da barra e não na sidebar
+  assert.match(controls, /aria-expanded=\{audioMenu === "mic"\} aria-label="Mais opções de microfone".*onClick=\{\(\) => onToggleAudioMenu\("mic", "call"\)\}/);
   assert.match(controls, /aria-pressed=\{outputMuted\}.*onClick=\{\(\) => onToggleOutput\?\.\(\)\}/);
-  assert.match(controls, /aria-expanded=\{audioMenu === "output"\} aria-label="Mais opções de áudio"/);
+  assert.match(controls, /aria-expanded=\{audioMenu === "output"\} aria-label="Mais opções de áudio".*onClick=\{\(\) => onToggleAudioMenu\("output", "call"\)\}/);
   assert.match(controls, /aria-pressed=\{cameraSharing\}.*onClick=\{requestCameraToggle\}/);
   assert.match(controls, /aria-pressed=\{screenSharing\}.*void runOutsidePlayerFullscreen\(requestScreenShareToggle\)/);
   assert.match(controls, /aria-pressed=\{Boolean\(syncSession\)\}.*void runOutsidePlayerFullscreen\(requestSyncSessionToggle\)/);
-  assert.match(controls, /soundboard-trigger.*aria-expanded=\{soundboardOpen\}.*onClick=\{onToggleSoundboard\}/);
+  assert.match(controls, /soundboard-trigger.*aria-expanded=\{soundboardOpen\}.*onClick=\{\(\) => onToggleSoundboard\("call"\)\}/);
   assert.match(controls, /aria-label=\{mobileVoiceHangupTitle \?\? "Desconectar"\}.*onClick=\{onMobileVoiceHangup\}/);
   assert.match(bar, /aria-label="Sair da tela cheia"/);
   // régua: 48 de altura, raio 8, ícone 24; mutado = ícone vermelho
@@ -2124,12 +2175,22 @@ test("tela cheia com voz ganha a barra de chamada centralizada embaixo, com popo
   // popovers: host dentro da barra (logo, dentro do player-shell) e portal para ele, nunca para document.body
   assert.match(bar, /<div ref=\{bindFullscreenPopoverHost\} className="fullscreen-popover-host /);
   assert.match(types, /onFullscreenPopoverHost\?\(host: HTMLElement \| null\): void;/);
-  assert.match(workspace, /const dockPopover = \(node: React\.ReactNode\) => fullscreenPopoverHost \? createPortal\(node, fullscreenPopoverHost\) : node;/);
-  assert.match(workspace, /\{quickAudioMenu === "mic" && dockPopover\(<div className="voice-quick-menu/);
-  assert.match(workspace, /\{quickAudioMenu === "output" && dockPopover\(<div className="voice-quick-menu/);
-  assert.match(workspace, /\{soundboardOpen && dockPopover\(<div className="soundboard-popover/);
+  // tela cheia vence sempre; fora dela, só o que foi aberto PELA barra da chamada vai para o host dela — o painel da sidebar continua ancorado
+  assert.match(types, /onCallBarPopoverHost\?\(host: HTMLElement \| null\): void;/);
+  assert.match(types, /onToggleAudioMenu\?\(kind: "mic" \| "output", origin\?: PopoverOrigin\): void;/);
+  assert.match(types, /onToggleSoundboard\?\(origin\?: PopoverOrigin\): void;/);
+  assert.match(workspace, /const popoverHost = fullscreenPopoverHost \?\? \(popoverOrigin === "call" \? callBarPopoverHost : null\);/);
+  assert.match(workspace, /const dockPopover = \(node: React\.ReactNode\) => popoverHost \? createPortal\(node, popoverHost\) : node;/);
+  assert.match(workspace, /const dockPopoverPlacement = popoverHost \? "left-1\/2 -translate-x-1\/2" : "left-2";/);
+  assert.match(workspace, /function toggleQuickAudioMenu\(kind: "mic" \| "output", origin: PopoverOrigin = "dock"\)/);
+  assert.match(workspace, /function toggleSoundboardPanel\(origin: PopoverOrigin = "dock"\)/);
+  assert.match(workspace, /\{quickAudioMenu === "mic" && dockPopover\(<div className=\{`voice-quick-menu absolute bottom-full \$\{dockPopoverPlacement\}/);
+  assert.match(workspace, /\{quickAudioMenu === "output" && dockPopover\(<div className=\{`voice-quick-menu absolute bottom-full \$\{dockPopoverPlacement\}/);
+  assert.match(workspace, /\{soundboardOpen && dockPopover\(<SoundboardPopover className=\{dockPopoverPlacement\}/);
   assert.doesNotMatch(workspace, /createPortal\([^)]*document\.body/);
-  assert.match(workspace, /onToggleAudioMenu=\{toggleQuickAudioMenu\} soundboardOpen=\{soundboardOpen\} onToggleSoundboard=\{toggleSoundboardPanel\} onFullscreenPopoverHost=\{setFullscreenPopoverHost\}/);
+  // fechar ao clicar fora continua por classe, independente de onde o portal colocou o popover
+  assert.match(workspace, /if \(soundboardOpen && !target\.closest\("\.soundboard-popover, \.soundboard-trigger"\)\) setSoundboardOpen\(false\);/);
+  assert.match(workspace, /onToggleAudioMenu=\{toggleQuickAudioMenu\} soundboardOpen=\{soundboardOpen\} onToggleSoundboard=\{toggleSoundboardPanel\} onFullscreenPopoverHost=\{setFullscreenPopoverHost\} onCallBarPopoverHost=\{setCallBarPopoverHost\}/);
 });
 
 test("modal de transmissão segue o fluxo em dois passos: fonte e configurações", async () => {
@@ -2214,6 +2275,12 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   assert.match(grid, /group relative block aspect-video overflow-hidden rounded-lg/);
   assert.match(grid, /bg-black\/60/);
   assert.match(grid, /ring-2 ring-brand-400/);
+  // tocando som do soundboard: anel azul, distinto do de fala e com prioridade sobre ele, e anunciado no rótulo
+  assert.match(layout, /playingSound\?: boolean/);
+  assert.match(grid, /\$\{playingSound \? "ring-\[3px\] ring-sky-400" : speaking \? "ring-2 ring-brand-400"/);
+  assert.match(grid, /\$\{playingSound \? ", tocando som" : ""\}/);
+  assert.match(workspace, /playingSound: soundboardPlayingIds\.includes\(member\.userId\)/);
+  assert.match(workspace, /memberPlayingSound \? "ring-2 ring-sky-400 ring-offset-2 ring-offset-stone-100 dark:ring-offset-stone-900" : level > 8/);
   assert.doesNotMatch(grid, /#(?:23a55a|3ba55c|5865f2)/i);
   assert.match(grid, />Ao vivo</);
   assert.match(grid, />Assistir</);
