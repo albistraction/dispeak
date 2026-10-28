@@ -164,8 +164,8 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(room, /createDynamicsCompressor/);
   assert.match(room, /destination\.channelCount = 1/);
   assert.match(room, /compressor\.channelCount = 1/);
-  assert.match(room, /STRONG_GATE_THRESHOLD_DB/);
-  assert.match(room, /gate\.gain\.setTargetAtTime/);
+  assert.match(room, /const gateParams = voiceGateParams\(settings\.noiseSuppression, settings\.noiseGate\);/);
+  assert.match(room, /gate = createVoiceGateNode\(context, gateParams\);/);
   assert.match(room, /disposeVoiceSuppressor/);
   const shareScreenSource = room.slice(room.indexOf("async function shareScreen"), room.indexOf("async function stopSharing"));
   assert.doesNotMatch(shareScreenSource, /createVoiceSuppressor|microphoneConstraints/, "o áudio da tela não pode passar pelos filtros de voz");
@@ -1704,28 +1704,24 @@ test("tela de Amigos em largura cheia (abas, busca, ativo agora) e gate com hold
   assert.match(workspace, /const activeFriends = useMemo\(\(\) => social\.friends\.map/);
   assert.match(workspace, /privateCall\.status === "accepted" && \(privateCall\.callerId === friend\.id \|\| privateCall\.calleeId === friend\.id\)/);
 
-  // 5. hold time no gate do modo forte: cliques de teclado (picos curtos) não sustentam o
-  // threshold por tempo suficiente para abrir o gate, então nunca deixam passar o ruído
-  assert.match(voiceSettings, /export const STRONG_GATE_HOLD_MS = 70;/);
+  // 5. gate de voz (reescrito em 2026-10-28, "voz cortando"): roda em AudioWorklet, com
+  // confirmação curta contra clique de teclado coberta por lookahead (não come o começo
+  // da sílaba) e hold longo pra pausa entre palavras não fechar. O comportamento é
+  // testado executando o processador em tests/voice-gate-worklet.test.mjs.
+  assert.match(voiceSettings, /export const VOICE_GATE_HOLD_MS = 250;/);
+  assert.match(voiceSettings, /export const VOICE_GATE_LOOKAHEAD_MS = 20;/);
   assert.match(voiceSettings, /noiseGate: "aggressive",/);
-  assert.match(room, /STRONG_GATE_HOLD_MS/);
-  assert.match(room, /let aboveSince: number \| null = null;/);
-  assert.match(room, /if \(!gateOpen && now - aboveSince >= STRONG_GATE_HOLD_MS \/ 1000\) gateOpen = true;/);
+  assert.doesNotMatch(room, /STRONG_GATE_HOLD_MS|gateAnalyser|gateTimer/, "o gate de setInterval/AnalyserNode na thread principal não pode voltar");
 
   // 6. corte estreito na faixa de clique de teclado (~3kHz), antes do realce de presença
   assert.match(voiceSettings, /export const MIC_CLICK_CUT_HZ = 3000;/);
   assert.match(room, /clickCut\.frequency\.value = MIC_CLICK_CUT_HZ/);
   assert.match(room, /chainEnd\.connect\(proximityCut\)\.connect\(clickCut\)[\s\S]*?\.connect\(presenceBoost\)[\s\S]*?\.connect\(compressor\);/);
-  // a descrição do modo "Forte" na UI não cita o número de ms do hold time
-  // (o mecanismo STRONG_GATE_HOLD_MS continua intacto, verificado acima) —
-  // hoje é texto simples em voice-settings.ts, reaproveitado pelo rótulo da
-  // opção na UI em vez de um parágrafo dedicado com o número técnico. O
-  // round-trip de aprimoramento no servidor pro perfil Forte (exceção
-  // documentada ao "backend nunca vê mídia", ver .claude/docs/arquitetura.md)
-  // está religado desde 2026-10-14 (desempenho do backend corrigido — FFT
-  // própria + ONNX single-threaded) — ver tests/voice-settings.test.mjs
-  // para a asserção completa.
-  assert.match(voiceSettings, /strong: "Sua voz passa por um aprimoramento neural no servidor/);
+  // a descrição do modo "Forte" na UI não cita números técnicos do gate —
+  // texto simples em voice-settings.ts. Desde 2026-10-28 o Forte é supressão
+  // local (GTCRN); o round-trip pro servidor ficou desligado por padrão — ver
+  // tests/voice-settings.test.mjs para a asserção completa.
+  assert.match(voiceSettings, /strong: "Supressor neural GTCRN no seu dispositivo/);
 });
 
 test("mobile ≤760px: hambúrguer vira drawer a sidebar de canais e uma barra compacta de voz gruda acima do composer", async () => {

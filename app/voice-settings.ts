@@ -15,28 +15,69 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   noiseGate: "aggressive",
 };
 
-export const STRONG_GATE_THRESHOLD_DB: Record<NoiseGateLevel, number> = {
-  gentle: -55,
-  medium: -48,
-  aggressive: -42,
+// Gate de voz (AudioWorklet, app/room-client/voice-gate-worklet.ts) que roda
+// DEPOIS do supressor neural nos perfis "Padrão" (sempre "gentle") e "Forte"
+// (nível escolhido, "aggressive" por padrão). Reescrito em 2026-10-28: o gate
+// antigo media 5 ms de áudio a cada 40 ms na thread principal, fechava na hora
+// sem hold e exigia 70 ms contínuos acima do limiar para reabrir — comia o
+// começo de toda frase e o fim de toda palavra ("voz cortando").
+// Limiar de ABERTURA, em dBFS RMS medido depois do compressor.
+export const VOICE_GATE_OPEN_DB: Record<NoiseGateLevel, number> = {
+  gentle: -56,
+  medium: -50,
+  aggressive: -45,
 };
 
-// Piso de ganho do gate fechado (silêncio): nunca foi 0 de propósito — um mudo
-// total soa como um corte abrupto/artificial toda vez que alguém para de
-// falar. Mas o piso precisa variar com o nível escolhido: "agressivo" é pra
-// quem quer o ambiente (teclado, ventilador, rua) o mais inaudível possível
-// no silêncio, então fecha bem mais do que "gentle".
-export const STRONG_GATE_FLOOR: Record<NoiseGateLevel, number> = {
-  gentle: 0.12, // ≈ -18dB
-  medium: 0.05, // ≈ -26dB
-  aggressive: 0.02, // ≈ -34dB
+// Histerese: só fecha quando o nível cai este tanto ABAIXO do limiar de
+// abertura — fim de palavra e consoante surda (bem mais baixos que a vogal)
+// não derrubam o gate no meio da frase.
+export const VOICE_GATE_HYSTERESIS_DB = 6;
+
+// Piso do gate fechado: nunca 0 (mudo total soa como corte abrupto e, sem
+// ruído nenhum, o codec trata a pausa como silêncio digital). O supressor
+// neural já tirou quase todo o ruído; o piso só limpa o resíduo.
+export const VOICE_GATE_FLOOR: Record<NoiseGateLevel, number> = {
+  gentle: 0.2, // ≈ -14dB
+  medium: 0.1, // ≈ -20dB
+  aggressive: 0.05, // ≈ -26dB
 };
 
-// Cliques de teclado são picos curtos (poucos ms) que podem cruzar o threshold
-// do gate por um instante sem serem fala de verdade. Exigir esse tempo mínimo
-// contínuo acima do threshold antes de abrir o gate distingue "clique" de
-// "início de frase" — fechar continua imediato (não tem hold time).
-export const STRONG_GATE_HOLD_MS = 70;
+// Tempo contínuo acima do limiar antes de abrir — rejeita clique de teclado
+// (pico de poucos ms) sem comer o início da fala, porque o áudio passa por um
+// lookahead (atraso) maior que confirmação + ataque: quando o gate decide
+// abrir, o começo da sílaba ainda não saiu.
+export const VOICE_GATE_CONFIRM_MS: Record<NoiseGateLevel, number> = {
+  gentle: 0,
+  medium: 5,
+  aggressive: 10,
+};
+export const VOICE_GATE_LOOKAHEAD_MS = 20;
+export const VOICE_GATE_ATTACK_MS = 5;
+// Hold depois que o nível cai abaixo do limiar de fechamento: pausa entre
+// palavras (100-250 ms) não fecha o gate.
+export const VOICE_GATE_HOLD_MS = 250;
+export const VOICE_GATE_RELEASE_MS = 150;
+
+export type VoiceGateParams = {
+  openDb: number;
+  closeDb: number;
+  floor: number;
+  confirmMs: number;
+  lookaheadMs: number;
+  attackMs: number;
+  holdMs: number;
+  releaseMs: number;
+};
+
+// "light" não tem gate (só o filtro nativo do navegador); "balanced" usa
+// sempre o gate suave, independente da sensibilidade guardada; "strong" usa
+// a sensibilidade escolhida.
+export function voiceGateParams(profile: NoiseSuppressionProfile, level: NoiseGateLevel): VoiceGateParams | null {
+  if (profile === "light") return null;
+  const effective: NoiseGateLevel = profile === "balanced" ? "gentle" : level;
+  const openDb = VOICE_GATE_OPEN_DB[effective];
+  return { openDb, closeDb: openDb - VOICE_GATE_HYSTERESIS_DB, floor: VOICE_GATE_FLOOR[effective], confirmMs: VOICE_GATE_CONFIRM_MS[effective], lookaheadMs: VOICE_GATE_LOOKAHEAD_MS, attackMs: VOICE_GATE_ATTACK_MS, holdMs: VOICE_GATE_HOLD_MS, releaseMs: VOICE_GATE_RELEASE_MS };
+}
 
 // Timbre do microfone, pensado para soar mais parecido com o processamento
 // "cheio" do Discord/Krisp: corta rumble e o "boom" de proximidade (grave
@@ -127,57 +168,69 @@ export function normalizeVoiceSettings(value: unknown): VoiceSettings {
 }
 
 // Rótulos e ordem dos três modos expostos na UI (menu rápido + configurações).
-// "light" = Desligado (só filtro nativo do navegador, sem RNNoise/gate),
-// "balanced" = Padrão (RNNoise, sem gate — prioriza naturalidade),
-// "strong" = Forte (RNNoise + gate — mais agressivo contra ruído contínuo).
+// "light" = Desligado (só filtro nativo do navegador, sem supressor neural/gate),
+// "balanced" = Padrão (RNNoise + gate suave — prioriza naturalidade),
+// "strong" = Forte (GTCRN + gate na sensibilidade escolhida; RNNoise se o GTCRN
+// não carregar). Exatamente UM supressor por vez: com o neural ligado o
+// noiseSuppression nativo fica desligado (dois supressores em série deixam a
+// voz robótica e picotada).
 export const NOISE_SUPPRESSION_ORDER: NoiseSuppressionProfile[] = ["light", "balanced", "strong"];
 export const NOISE_SUPPRESSION_LABELS: Record<NoiseSuppressionProfile, string> = {
   light: "Desligado",
   balanced: "Padrão",
   strong: "Forte",
 };
-// "strong" é a única exceção ao princípio "o backend nunca vê mídia" (ver
-// CLAUDE.md e .claude/docs/arquitetura.md, seção "Aprimoramento de voz no
-// backend"): o áudio do microfone passa por um round-trip 1:1 com o
-// servidor (DeepFilterNet3 + VAD), nunca gravado, logado nem repassado a
-// terceiros, e cai automaticamente pro processamento local (RNNoise + gate)
-// se o servidor não responder a tempo ou a conexão degradar no meio da
-// chamada. Religado em 2026-10-14 depois de corrigir o desempenho do
-// backend (FFT própria com setup precomputado + ONNX single-threaded, ver
-// arquitetura.md) — tinha sido desligado temporariamente por cortar a voz.
+// Desde 2026-10-28 o "Forte" roda inteiro no navegador (GTCRN em
+// AudioWorklet) — o round-trip pro servidor (DeepFilterNet3, exceção
+// documentada em CLAUDE.md) continua no código, mas desligado por padrão em
+// room-client.tsx (CLOUD_VOICE_ENHANCE_ENABLED): numa chamada P2P ele só
+// somava latência e buracos de jitter. Ver arquitetura.md, "Supressão de
+// ruído no cliente".
 export const NOISE_SUPPRESSION_DESCRIPTIONS: Record<NoiseSuppressionProfile, string> = {
-  light: "Mantém só o cancelamento de eco nativo do navegador. Sua voz não passa pelo supressor neural.",
-  balanced: "Cancelamento de eco nativo + RNNoise equilibrado. Prioriza naturalidade da voz.",
-  strong: "Sua voz passa por um aprimoramento neural no servidor (nunca gravado ou guardado) antes de ir pros outros participantes — reduz ventilador, teclado e ruído contínuo bem mais que o processamento local. Se o servidor não responder a tempo, cai automaticamente pro processamento local (RNNoise + gate).",
+  light: "Só o filtro de ruído nativo do navegador. Sua voz não passa pelo supressor neural.",
+  balanced: "Supressor neural RNNoise no seu dispositivo + gate suave. Prioriza a naturalidade da voz.",
+  strong: "Supressor neural GTCRN no seu dispositivo + gate mais firme: tira bem mais ventilador, teclado e ruído de rua, com a voz um pouco mais abafada. Nada sai do seu computador antes de ir para a chamada.",
 };
+
+// Supressor neural que cada perfil tenta primeiro ("light" não usa nenhum).
+// O "Forte" cai pro RNNoise se o GTCRN (WASM com SIMD) não carregar.
+export type NeuralSuppressor = "rnnoise" | "gtcrn";
+export function neuralSuppressorFor(profile: NoiseSuppressionProfile): NeuralSuppressor | null {
+  return profile === "strong" ? "gtcrn" : profile === "balanced" ? "rnnoise" : null;
+}
 
 export function usesRnnoise(profile: NoiseSuppressionProfile) {
   return profile !== "light";
 }
 
+// Nunca dois supressores em série: o nativo só entra quando não há neural.
 export function usesNativeNoiseSuppression(profile: NoiseSuppressionProfile) {
-  return profile !== "balanced";
+  return profile === "light";
 }
 
-// FEC (correção de erro antecipada embutida no próprio Opus) e DTX
-// (silêncio confortável — quase não manda pacote enquanto ninguém fala) não
-// têm nenhuma API JS própria; a única forma padrão de pedir os dois é ajustar
-// a linha `a=fmtp` do payload do Opus na descrição SDP antes de
-// setLocalDescription. Função pura e defensiva: se o SDP não tiver Opus (ou
-// vier num formato inesperado), devolve exatamente o que recebeu, sem lançar
-// — nunca pode ser a causa de uma negociação quebrar.
-export function enableOpusFecAndDtx(sdp: string): string {
-  const rtpmapMatch = sdp.match(/^a=rtpmap:(\d+) opus\/48000/im);
+// FEC (correção de erro antecipada embutida no próprio Opus) não tem API JS
+// própria; a única forma padrão de pedir é ajustar a linha `a=fmtp` do
+// payload do Opus na descrição SDP antes de setLocalDescription. DTX
+// (`usedtx=1`) foi retirado em 2026-10-28: com supressor neural + gate, toda
+// pausa vira quase silêncio digital, o VAD interno do Opus para de mandar
+// pacote e o começo da fala seguinte (sílaba baixa) é classificado como
+// silêncio — somava ao "voz cortando". O navegador não liga DTX sozinho.
+// Função pura e defensiva: se o SDP não tiver Opus (ou vier num formato
+// inesperado), devolve exatamente o que recebeu, sem lançar — nunca pode ser
+// a causa de uma negociação quebrar.
+export function enableOpusFec(sdp: string): string {
+  // A linha rtpmap INTEIRA (com o "/2" dos canais): casar só até "48000"
+  // fazia a linha fmtp nova ser inserida no meio dela.
+  const rtpmapMatch = sdp.match(/^a=rtpmap:(\d+) opus\/48000[^\r\n]*/im);
   if (!rtpmapMatch) return sdp;
   const payloadType = rtpmapMatch[1];
   const fmtpPattern = new RegExp(`^a=fmtp:${payloadType} (.+)$`, "im");
   const fmtpMatch = sdp.match(fmtpPattern);
   if (!fmtpMatch) {
     // Codec anunciado sem linha fmtp própria (raro, mas possível) — cria uma.
-    return sdp.replace(rtpmapMatch[0], `${rtpmapMatch[0]}\r\na=fmtp:${payloadType} useinbandfec=1;usedtx=1`);
+    return sdp.replace(rtpmapMatch[0], `${rtpmapMatch[0]}\r\na=fmtp:${payloadType} useinbandfec=1`);
   }
   let params = fmtpMatch[1];
   if (!/useinbandfec=/i.test(params)) params += ";useinbandfec=1";
-  if (!/usedtx=/i.test(params)) params += ";usedtx=1";
   return sdp.replace(fmtpMatch[0], `a=fmtp:${payloadType} ${params}`);
 }

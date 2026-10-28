@@ -26,8 +26,9 @@ guarda contas, servidores, salas e chat, e serve apenas como *signaling
 server* (troca de SDP/ICE via WebSocket, nada persistido). Vídeo de tela e
 mensagens de controle (votação, playback) trafegam por WebRTC direto entre
 navegadores. Exceção pontual e documentada: o perfil de supressão de ruído
-"Forte" passa o áudio do próprio microfone do usuário por um round-trip de
-aprimoramento no backend antes dele entrar na malha — ver
+"Forte" podia passar o áudio do próprio microfone do usuário por um round-trip de
+aprimoramento no backend antes dele entrar na malha (desligado por padrão
+desde 2026-10-28; a supressão hoje roda no navegador) — ver
 [Aprimoramento de voz no backend (perfil "Forte")](#aprimoramento-de-voz-no-backend-perfil-forte).
 A malha continua 100% P2P para distribuir voz/webcam entre participantes.
 
@@ -463,10 +464,12 @@ mais adiantada que a do último estado conhecido, aparecendo como o vídeo
 
 ## Timbre e bitrate da voz (`room-client.tsx` + `voice-settings.ts`)
 
-`createVoiceSuppressor` monta uma cadeia Web Audio (`highPass` → RNNoise, se o
-perfil usa → `proximityCut` → `clickCut` → `presenceBoost` → `DynamicsCompressor`
-→ gate, só no perfil forte) para todo perfil de supressão, inclusive "light" —
-só o WASM do RNNoise (a parte cara de CPU) fica condicionado a `usesRnnoise`.
+`createVoiceSuppressor` monta uma cadeia Web Audio (`inputGain` → nivelador →
+`highPass` → supressor neural, se o perfil usa → `proximityCut` → `clickCut` →
+`clickCut2` → `presenceBoost` → `deEss` → `DynamicsCompressor` → gate de voz,
+se o perfil usa → `limiter` → [`monitorDestination`] → `micMuteGain` →
+`destination`) para todo perfil de supressão, inclusive "light" — só o WASM
+do supressor e o gate ficam condicionados ao perfil.
 `clickCut` é um corte estreito peaking (~3kHz) antes do realce de presença,
 para não amplificar justo a faixa onde vive o ruído de clique de teclado. As
 constantes de tuning (`MIC_HIGHPASS_HZ`, `MIC_PROXIMITY_CUT_HZ/DB`,
@@ -477,13 +480,121 @@ fixa `maxBitrate` no `RTCRtpSender` do microfone assim que ele é criado em
 `replaceTrack` em `enableMic`, porque o padrão do navegador para Opus de voz é
 bem mais magro que isso.
 
-O gate do perfil forte (padrão, sensibilidade `noiseGate: "aggressive"`) mede
-RMS por `AnalyserNode` a cada 40ms e só abre depois que o nível fica **acima
-do threshold por `STRONG_GATE_HOLD_MS` (70ms) contínuos** — cliques de teclado
-são picos de poucos ms e não sustentam esse tempo, então nunca abrem o gate.
-Fechar continua imediato (sem hold), assim que o nível cai abaixo do threshold.
+O gate de voz é descrito na seção seguinte (substituiu o gate antigo de
+`AnalyserNode` + `setInterval`, e com ele `STRONG_GATE_HOLD_MS`).
+
+## Supressão de ruído no cliente (2026-10-28)
+
+Decisão: para chamada navegador↔navegador (malha P2P), a supressão roda **no
+cliente, num AudioWorklet, sobre o áudio cru e antes do encoder Opus** — nunca
+num Encoded Transform e nunca num round-trip pelo servidor (referência:
+Fora Soft, "Real-time noise suppression: Krisp, RNNoise, DeepFilterNet
+integration"). Supressão no servidor é para SIP/agente de IA, onde o servidor
+já recebe o áudio de qualquer jeito.
+
+**Um supressor só.** Com supressor neural ligado, `getUserMedia` pede
+`noiseSuppression: false` (`usesNativeNoiseSuppression` só é `true` em
+"Desligado"); `echoCancellation` continua a escolha do usuário (ligado por
+padrão) e `autoGainControl` nativo fica desligado (o nivelador próprio faz
+isso). Dois supressores em série deixam a voz robótica e picotada — até
+2026-10-28 o "Forte" empilhava o filtro nativo com o RNNoise/DeepFilterNet3.
+
+| Perfil | Supressor (`neuralSuppressorFor`) | Gate (`voiceGateParams`) | Nativo |
+|---|---|---|---|
+| Desligado (`light`) | nenhum | nenhum | `noiseSuppression: true` |
+| Padrão (`balanced`) | RNNoise (WASM, SIMD se houver) | sempre `gentle` | desligado |
+| Forte (`strong`, padrão) | GTCRN, cai pro RNNoise se não carregar | `noiseGate` do usuário (`aggressive` por padrão) | desligado |
+
+**Pacote**: `@sapphi-red/web-noise-suppressor` **0.4.1** (MIT, versão exata
+no `package.json`; a 0.4.1 corrige o vazamento do worklet node após
+`destroy()`, relevante porque a cadeia é recriada a cada troca de perfil).
+Worklet + WASM são importados com `?url` dentro de
+`createNeuralSuppressorNode` — o Vite emite os arquivos com hash em
+`/assets/` da **própria origem**, carregados sob demanda só no perfil que os
+usa. Nada de CDN. Tamanhos: RNNoise `rnnoise.wasm` 153 KB /
+`rnnoise_simd.wasm` 157 KB (só um dos dois é baixado) + worklet 64 KB;
+GTCRN `gtcrn.wasm` 197 KB (exige WASM SIMD) + worklet 9 KB. CSP: nada
+novo — `script-src 'self' 'wasm-unsafe-eval' blob:` e `connect-src 'self'`
+já cobriam worklet, `fetch` do WASM e o gate carregado por Blob.
+
+**GTCRN** (23,7 mil parâmetros) roda a 16 kHz internamente: com
+`AudioContext` a 48 kHz o pacote reamostra dentro do WASM (quadros de 768
+amostras = 16 ms), então a saída do "Forte" fica limitada a ~8 kHz de banda
+— a voz soa um pouco mais "abafada" que no "Padrão" (RNNoise é 48 kHz cheio)
+em troca de suprimir bem mais ruído não estacionário (teclado, rua). A
+descrição do perfil avisa isso.
+
+**Falha nunca é silenciosa.** Os processadores do pacote instanciam o WASM
+de forma assíncrona dentro do worklet e, se isso falhar, emitem silêncio
+para sempre sem erro. Por isso `createNeuralSuppressorNode` roda
+`WebAssembly.validate(wasmBinary)` na thread principal antes de criar o nó
+(pega "sem SIMD" e "asset devolvido como HTML"). GTCRN falhou → RNNoise
+(aviso "A supressão forte (GTCRN) não carregou…"); RNNoise falhou → filtro
+nativo do navegador (aviso "Não foi possível carregar a supressão de
+ruído…", modo `browser`). Se um supressor lançar erro já montado
+(`onprocessorerror`), ele entra em `brokenNeuralSuppressorsRef` e a cadeia
+é reconstruída no mesmo microfone sem ele.
+
+**Gate de voz** (`app/room-client/voice-gate-worklet.ts`, processador
+autoral carregado por Blob, mesmo padrão dos worklets de aprimoramento),
+entre `compressor` e `limiter`. Decide por bloco de 128 amostras na thread
+de áudio, com energia de janela de 2 blocos (~5 ms):
+
+- abre quando o nível passa de `VOICE_GATE_OPEN_DB` por `VOICE_GATE_CONFIRM_MS`
+  (0/5/10 ms) — rejeita clique curto de teclado;
+- o áudio sai com `VOICE_GATE_LOOKAHEAD_MS` (20 ms) de atraso num ring
+  buffer, maior que confirmação + ataque (`VOICE_GATE_ATTACK_MS`, 5 ms):
+  quando o gate decide abrir, o começo da sílaba ainda não saiu;
+- histerese de `VOICE_GATE_HYSTERESIS_DB` (6 dB): só conta como "caiu"
+  abaixo de `openDb - 6`;
+- hold de `VOICE_GATE_HOLD_MS` (250 ms) e release linear de
+  `VOICE_GATE_RELEASE_MS` (150 ms) até `VOICE_GATE_FLOOR` (−14/−20/−26 dB,
+  nunca 0);
+- posta `true`/`false` só nas transições; o nivelador usa isso para ajustar
+  o ganho apenas durante fala (não persegue o resíduo de ruído).
+
+`tests/voice-gate-worklet.test.mjs` executa a string real do processador em
+`node:vm` (onset não cortado, clique rejeitado, hold, histerese, piso).
+
+**Opus**: `enableOpusFec` pede só `useinbandfec=1`. DTX (`usedtx=1`) saiu:
+com supressor + gate, toda pausa vira quase silêncio digital, o Opus para de
+mandar pacote e o começo baixo da fala seguinte pode ser classificado como
+silêncio. O navegador não liga DTX por conta própria.
+
+**Diagnóstico de "voz cortando e não suprime nada" (2026-10-28)**, causas
+encontradas no código:
+
+1. Gate antigo (perfil Forte, padrão de fábrica): `AnalyserNode` com
+   `fftSize = 256` (5 ms de áudio) amostrado a cada 40 ms na thread
+   principal, limiar −42 dBFS, **fechava no primeiro tick abaixo do limiar,
+   sem hold nem histerese**, e só reabria depois de **70 ms contínuos**
+   acima — fim de palavra, consoante surda e o vale entre pulsos glotais
+   derrubavam o gate no meio da frase, e todo começo de frase perdia ≥70 ms.
+   Rodando em `setInterval`, ainda sujeito a throttling de aba em segundo
+   plano.
+2. Round-trip do Forte no servidor: o worklet de playback não pré-enche o
+   jitter buffer (começa a tocar com 1 quadro), então qualquer jitter de
+   rede acima de 20 ms vira underrun (quadro repetido com fade de 0,6); a
+   degradação só acontecia com RTT > 400 ms ou > 6 underruns seguidos. E o
+   VAD do backend devolve o hop **cru** sempre que a probabilidade de fala
+   é < 0,3 (`ProcessHopWithGate`) — o ruído nos silêncios nunca era
+   suprimido, e a troca cru↔DeepFilterNet3 (com lookahead de 2 quadros)
+   gera descontinuidade a cada transição.
+3. `noiseSuppression` nativo ligado junto do supressor neural no Forte.
+4. DTX ligado (ver acima).
+
+Não eram causa: `micMuteGain` (rampa de 10 ms só na troca de mudo) e o
+nivelador (constante de tempo de 2,5 s, não bombeia) — este só ganhou a
+trava "só ajusta com o gate aberto".
 
 ## Aprimoramento de voz no backend (perfil "Forte")
+
+> **Desligado por padrão desde 2026-10-28** (`CLOUD_VOICE_ENHANCE_ENABLED = false`
+> em `app/room-client.tsx`): o "Forte" passou a rodar GTCRN no navegador — ver
+> [Supressão de ruído no cliente](#supressão-de-ruído-no-cliente-2026-10-28). O
+> código abaixo (cliente e `backend/VoiceEnhance*.cs`) continua intacto para
+> reavaliação; antes de religar, pré-encher o jitter buffer do playback e
+> parar de devolver o áudio cru quando o VAD diz "não é fala".
 
 Exceção explícita e deliberada (2026-10-14) ao princípio "o backend nunca vê
 mídia", registrada também em `CLAUDE.md`. O backend **não** se torna relay/SFU

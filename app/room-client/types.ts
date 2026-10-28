@@ -119,9 +119,10 @@ export type VoiceSuppressorHandle = {
   limiter: WaveShaperNode;
   inputGain: GainNode;
   suppressor?: AudioWorkletNode & { destroy(): void };
-  gate?: GainNode;
-  gateAnalyser?: AnalyserNode;
-  gateTimer?: number;
+  /** Supressor neural que de fato carregou (o "Forte" cai de GTCRN pra RNNoise se precisar). */
+  suppressorKind?: "rnnoise" | "gtcrn";
+  /** Gate de voz em AudioWorklet (app/room-client/voice-gate-worklet.ts) — só nos perfis com supressor neural. */
+  gate?: AudioWorkletNode;
   levelerGain?: GainNode;
   levelerAnalyser?: AnalyserNode;
   levelerTimer?: number;
