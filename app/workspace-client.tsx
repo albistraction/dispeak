@@ -24,7 +24,7 @@ import { ProfileEditor, profileDraftDirty, profileDraftFrom } from "./workspace-
 import { SETTINGS_FIELD_LABEL, SETTINGS_HINT, SettingsLayer, type SettingsSection } from "./workspace-client/settings-layer";
 import { ServerSettingsLayer, serverDraftDirty, serverDraftFrom, type ServerDraft } from "./workspace-client/server-settings-layer";
 import { CallTimer } from "./workspace-client/call-timer";
-import { ConnectionStatsPopover, PING_HISTORY_MS, type PingSample } from "./workspace-client/connection-stats-popover";
+import { CONNECTION_QUALITY_ICON, CONNECTION_QUALITY_TEXT, ConnectionStatsPopover, PING_HISTORY_MS, connectionQuality, type PingSample } from "./workspace-client/connection-stats-popover";
 import { callStartedAtByChannel, createRevisionTracker, createVoiceRosterStore, deriveVisibleMembers, hasAnyActiveSession, isStaleRevision, recordAppliedRevision, reconcileVoiceRosterSnapshot, removeVoiceSession, sessionKeyFor, upsertVoiceSession } from "./workspace-client/voice-roster";
 
 export type { InvitePreviewChannel, InvitePreviewServer, User, VoiceMember } from "./workspace-client/types";
@@ -197,6 +197,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   // Por chamada: trocar de canal começa um histórico novo sem precisar de um efeito só para zerar.
   const [pingHistory, setPingHistory] = useState<{ channelId: string; samples: PingSample[] }>({ channelId: "", samples: [] });
   const pingSamples = pingHistory.channelId === activeVoiceChannelId ? pingHistory.samples : [];
+  const voiceQuality = connectionQuality(pingSamples.at(-1));
   const [soundboardOpen, setSoundboardOpen] = useState(false);
   const [soundboardTab, setSoundboardTab] = useState<"search" | "trending">("trending");
   const [soundboardQuery, setSoundboardQuery] = useState("");
@@ -809,7 +810,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       const stats = await activeRoomRef.current?.getConnectionStats().catch(() => null);
       if (!active) return;
       const at = Date.now();
-      const sample = { at, latencyMs: stats?.latencyMs ?? null, packetLossPercent: stats?.packetLossPercent ?? null };
+      const sample = { at, latencyMs: stats?.latencyMs ?? null, packetLossPercent: stats?.packetLossPercent ?? null, status: stats?.status ?? null };
       setPingHistory((current) => ({ channelId: activeVoiceChannelId, samples: [...(current.channelId === activeVoiceChannelId ? current.samples.filter((item) => item.at > at - PING_HISTORY_MS) : []), sample] }));
       if (!connectionStatsOpen) return;
       setConnectionStats(stats ?? null);
@@ -1908,9 +1909,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             {/* com voz: 1 + 101 (seção de voz, 100 + divisor de 1) + 56 + 1 = 159; sem voz: 1 + 56 + 1 = 58 */}
             {activeVoiceChannelId && <div className="voice-dock-status flex h-[101px] flex-col gap-3 border-b border-stone-200 p-3 dark:border-white/10">
               <div className="flex h-8 items-center">
-              <IconButton size="sm" className={`voice-network-trigger !w-10 ${DOCK_ICON_CLASS} !text-brand-600 dark:!text-brand-300`} aria-expanded={connectionStatsOpen} aria-label="Ver estatísticas da conexão" title="Estatísticas da conexão" onClick={toggleConnectionStats}><RiSignalTowerFill className="h-5 w-5" /></IconButton>
+              <IconButton size="sm" className={`voice-network-trigger !w-10 ${DOCK_ICON_CLASS} ${CONNECTION_QUALITY_ICON[voiceQuality]}`} aria-expanded={connectionStatsOpen} aria-label="Ver estatísticas da conexão" title="Estatísticas da conexão" onClick={toggleConnectionStats}><RiSignalTowerFill className="h-5 w-5" /></IconButton>
               {/* Como no Discord: o rótulo também abre o popover, e no hover vira "Detalhes da chamada" sublinhado. */}
-              <span className="min-w-0 flex-1 pr-1"><button type="button" className="voice-network-trigger group/status block max-w-full truncate text-left text-sm font-semibold leading-[18px] text-brand-700 hover:underline focus-visible:underline dark:text-brand-300" aria-expanded={connectionStatsOpen} onClick={toggleConnectionStats}><span className="group-hover/status:hidden group-focus-visible/status:hidden">Voz conectada</span><span className="hidden group-hover/status:inline group-focus-visible/status:inline">Detalhes da chamada</span></button><small className="flex min-w-0 items-center gap-1.5 text-xs leading-4 text-stone-500 dark:text-stone-400"><span className="truncate">{activeVoicePrivate ? activeVoiceLabel : `${activeVoiceServerName} / ${activeVoiceLabel}`}</span>{activeVoicePrivate && callStartsByChannel.has(activeVoiceChannelId) && <CallTimer startedAt={callStartsByChannel.get(activeVoiceChannelId)!} />}</small></span>
+              <span className="min-w-0 flex-1 pr-1"><button type="button" className={`voice-network-trigger group/status block max-w-full truncate text-left text-sm font-semibold leading-[18px] hover:underline focus-visible:underline ${CONNECTION_QUALITY_TEXT[voiceQuality]}`} aria-expanded={connectionStatsOpen} onClick={toggleConnectionStats}><span className="group-hover/status:hidden group-focus-visible/status:hidden">Voz conectada</span><span className="hidden group-hover/status:inline group-focus-visible/status:inline">Detalhes da chamada</span></button><small className="flex min-w-0 items-center gap-1.5 text-xs leading-4 text-stone-500 dark:text-stone-400"><span className="truncate">{activeVoicePrivate ? activeVoiceLabel : `${activeVoiceServerName} / ${activeVoiceLabel}`}</span>{activeVoicePrivate && callStartsByChannel.has(activeVoiceChannelId) && <CallTimer startedAt={callStartsByChannel.get(activeVoiceChannelId)!} />}</small></span>
               <span className="flex shrink-0 items-center gap-1">
                 <IconButton size="sm" className={`${DOCK_ICON_CLASS} ${voiceSettings.noiseSuppression !== "light" ? "!text-brand-600 dark:!text-brand-300" : ""}`} aria-pressed={voiceSettings.noiseSuppression !== "light"} aria-label={voiceSettings.noiseSuppression !== "light" ? "Desligar supressão de ruído" : "Ligar supressão de ruído"} title={voiceSettings.noiseSuppression !== "light" ? "Desligar supressão de ruído" : "Ligar supressão de ruído"} onClick={() => void toggleQuickNoiseSuppression()}><RiVoiceprintFill className="h-5 w-5" /></IconButton>
                 <IconButton size="sm" className={`${DOCK_ICON_CLASS} ${DOCK_DANGER_ICON_CLASS} hover:bg-red-100 dark:hover:bg-red-950/40`} aria-label={activeVoicePrivate ? "Encerrar ligação privada" : "Desconectar da sala de voz"} title={activeVoicePrivate ? "Encerrar ligação" : "Desconectar"} onClick={() => void (activeVoicePrivate ? endPrivateCall() : leaveVoice())}><RiPhoneFill className="h-5 w-5 rotate-[135deg]" /></IconButton>

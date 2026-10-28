@@ -5,7 +5,36 @@ import type { VoiceConnectionStats } from "../room-client";
 import { Button } from "../ui";
 
 /** Uma amostra do ping da chamada (`latencyMs` nulo = sem medida naquele instante). */
-export type PingSample = { at: number; latencyMs: number | null; packetLossPercent: number | null };
+export type PingSample = { at: number; latencyMs: number | null; packetLossPercent: number | null; status?: VoiceConnectionStats["status"] | null };
+
+export type ConnectionQuality = "good" | "fair" | "poor";
+
+/** Qualidade da voz como o Discord sinaliza no ícone: ping até 250 ms (e perda
+    baixa) é bom, até 500 ms é instável (amarelo), acima disso ou com a
+    conexão falhando/reconectando é ruim (vermelho). */
+export function connectionQuality(sample: PingSample | undefined): ConnectionQuality {
+  if (!sample) return "good";
+  if (sample.status === "failed" || sample.status === "offline") return "poor";
+  if (sample.status === "recovering" || sample.status === "connecting" || sample.status === "degraded") return "fair";
+  const latency = sample.latencyMs ?? 0, loss = sample.packetLossPercent ?? 0;
+  if (latency > 500 || loss >= 10) return "poor";
+  if (latency > 250 || loss >= 3) return "fair";
+  return "good";
+}
+
+/** Cor do ícone de sinal e do rótulo "Voz conectada" por qualidade (tokens do Concord). */
+export const CONNECTION_QUALITY_TEXT: Record<ConnectionQuality, string> = {
+  good: "text-brand-700 dark:text-brand-300",
+  fair: "text-amber-600 dark:text-amber-400",
+  poor: "text-red-600 dark:text-red-400",
+};
+
+/** Mesmas cores com `!`, para vencer a cor padrão do IconButton da doca. */
+export const CONNECTION_QUALITY_ICON: Record<ConnectionQuality, string> = {
+  good: "!text-brand-600 dark:!text-brand-300",
+  fair: "!text-amber-600 dark:!text-amber-400",
+  poor: "!text-red-600 dark:!text-red-400",
+};
 
 /** Janela do gráfico: os últimos 5 minutos, como no histórico de ping do Discord. */
 export const PING_HISTORY_MS = 5 * 60 * 1000;
