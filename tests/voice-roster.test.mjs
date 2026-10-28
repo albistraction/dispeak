@@ -174,6 +174,14 @@ test("callStartedAtByChannel usa o tempo da chamada vindo do servidor, não o jo
   assert.equal(starts.has("channel-3"), false);
 });
 
+test("callStartedAtByChannel: membro com início de uma chamada anterior não segura o cronômetro", () => {
+  const starts = callStartedAtByChannel([
+    member({ userId: "a", joinedAt: "2026-01-01T00:00:00.000Z", callStartedAt: "2026-01-01T00:00:00.000Z" }),
+    member({ userId: "b", joinedAt: "2026-01-01T02:00:00.000Z", callStartedAt: "2026-01-01T02:00:00.000Z" }),
+  ]);
+  assert.equal(starts.get("channel-1"), Date.parse("2026-01-01T02:00:00.000Z"));
+});
+
 test("formatCallElapsed usa m:ss abaixo de 1 hora e h:mm:ss a partir dela, nunca negativo", () => {
   assert.equal(formatCallElapsed(0), "0:00");
   assert.equal(formatCallElapsed(65_000), "1:05");

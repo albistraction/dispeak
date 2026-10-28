@@ -120,6 +120,37 @@ public class VoiceCallTimerTests
     }
 
     [Fact]
+    public async Task Cronometro_zera_quando_so_resta_a_vaga_em_linger_de_quem_fechou_o_app()
+    {
+        // Ana está sozinha, fecha o app (queda, não saída limpa — a vaga fica
+        // em linger) e entra de novo como sessão nova: chamada nova, não herda
+        // o tempo da própria sessão-fantasma.
+        var registry = new VoiceSignalingRegistry(NullLogger<VoiceSignalingRegistry>.Instance) { LingerGraceOverrideForTests = TimeSpan.FromMinutes(5) };
+        var roomId = Guid.NewGuid();
+        var ana = Usuario("Ana");
+        using var cts = new CancellationTokenSource();
+
+        var socketAntigo = new ScriptedWebSocket();
+        var runAntigo = registry.Test_RunSessionAsync(roomId, ana.Id, ana.DisplayName, socketAntigo, cts.Token);
+        await WaitUntilAsync(() => registry.ListPresence().Any(member => member.UserId == ana.Id));
+        var primeiraChamada = PresencaDe(registry, ana.Id).CallStartedAt;
+        socketAntigo.Abort();
+        await Task.WhenAny(runAntigo, Task.Delay(1000));
+        await WaitUntilAsync(() => !registry.ListPresence().Any(member => member.UserId == ana.Id));
+
+        await Task.Delay(40);
+        var socketNovo = new ScriptedWebSocket();
+        var runNovo = registry.Test_RunSessionAsync(roomId, ana.Id, ana.DisplayName, socketNovo, cts.Token);
+        await WaitUntilAsync(() => registry.ListPresence().Any(member => member.UserId == ana.Id));
+        var nova = PresencaDe(registry, ana.Id);
+        Assert.True(nova.CallStartedAt > primeiraChamada);
+        Assert.Equal(nova.JoinedAt, nova.CallStartedAt);
+
+        cts.Cancel();
+        await Task.WhenAny(runNovo, Task.Delay(1000));
+    }
+
+    [Fact]
     public async Task Evento_de_roster_e_signal_ready_carregam_callStartedAt_da_chamada()
     {
         var registry = new VoiceSignalingRegistry(NullLogger<VoiceSignalingRegistry>.Instance);
