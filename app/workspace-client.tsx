@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { RiBugFill, RiNotificationFill, RiCameraFill, RiChat3Fill, RiCheckboxCircleFill, RiCastFill, RiHeadphoneFill, RiMicFill, RiMicOffFill, RiArrowDownSFill, RiArrowRightSFill, RiPhoneFill, RiPlayFill, RiSendPlaneFill, RiVolumeUpFill, RiVolumeMuteFill, RiDeleteBinFill } from "@remixicon/react";
+import { RiBugFill, RiNotificationFill, RiChat3Fill, RiCheckboxCircleFill, RiCastFill, RiHeadphoneFill, RiMicFill, RiMicOffFill, RiArrowDownSFill, RiArrowRightSFill, RiPhoneFill, RiPlayFill, RiSendPlaneFill, RiVolumeUpFill, RiVolumeMuteFill, RiDeleteBinFill } from "@remixicon/react";
 import { RiFileCopyFill, RiPencilFill, RiGroupFill, RiMoonFill, RiLogoutBoxRFill, RiMenuFill, RiMore2Fill, RiMovieFill, RiAddFill, RiSearchFill, RiSettings3Fill, RiVoiceprintFill, RiSunFill, RiSignalTowerFill, RiSoundModuleFill, RiUserAddFill, RiVideoOnFill, RiVideoOffFill, RiCloseFill, RiSidebarFoldFill, RiSidebarUnfoldFill, RiHashtag, RiArrowDownSLine, RiVipCrownFill } from "@remixicon/react";
 import { API_URL, api, prefetch } from "./api-client";
 import { BugReportWidget, type BugReportHandle } from "./bug-report";
@@ -13,7 +13,7 @@ import { extractYouTubeVideoId } from "./playback-sync";
 import { computeBackoffDelayMs } from "./room-client/connection-recovery";
 import RoomClient, { type RoomClientHandle, type VoiceConnectionStats } from "./room-client";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
-import { Badge, Button, Dialog, FormError, IconButton, ImageCropDialog, InlineLabel, Select, TextArea, TextInput, Toast, type CropKind } from "./ui";
+import { Badge, Button, Dialog, FormError, IconButton, ImageCropDialog, InlineLabel, Select, TextInput, Toast, type CropKind } from "./ui";
 import { DEFAULT_VOICE_SETTINGS, NOISE_SUPPRESSION_DESCRIPTIONS, NOISE_SUPPRESSION_LABELS, NOISE_SUPPRESSION_ORDER, normalizeVoiceSettings, type NoiseSuppressionProfile, type VoiceSettings } from "./voice-settings";
 import type { Channel, DeleteTarget, DirectConversation, FriendOverview, FriendSummary, InvitePreviewServer, MentionNotification, MicrophoneOption, PendingInvite, PresenceStatus, PrivateCall, Server, ServerMember, User, UserSearchResult, VoiceMember } from "./workspace-client/types";
 import { PRESENCE_DOT_CLASS, ProfileAvatar, PresenceRing } from "./workspace-client/profile-avatar";
@@ -22,6 +22,7 @@ import { ServerRail } from "./workspace-client/server-rail";
 import { PRESENCE_LABELS, ProfileCard, formatMemberSince } from "./workspace-client/profile-card";
 import { ProfileEditor, profileDraftDirty, profileDraftFrom } from "./workspace-client/profile-editor";
 import { SETTINGS_FIELD_LABEL, SETTINGS_HINT, SettingsLayer, type SettingsSection } from "./workspace-client/settings-layer";
+import { ServerSettingsLayer, serverDraftDirty, serverDraftFrom, type ServerDraft } from "./workspace-client/server-settings-layer";
 import { CallTimer } from "./workspace-client/call-timer";
 import { callStartedAtByChannel, createRevisionTracker, createVoiceRosterStore, deriveVisibleMembers, hasAnyActiveSession, isStaleRevision, recordAppliedRevision, reconcileVoiceRosterSnapshot, removeVoiceSession, sessionKeyFor, upsertVoiceSession } from "./workspace-client/voice-roster";
 
@@ -236,7 +237,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const settingsApplyTimeoutRef = useRef<number | null>(null);
   const [profileDraft, setProfileDraft] = useState(() => profileDraftFrom(user));
   const profileDirty = profileDraftDirty(profileDraft, profileUser);
-  const [serverDraft, setServerDraft] = useState<{ name: string; description: string; iconUrl: string; bannerUrl: string; accentColor: string } | null>(null);
+  const [serverDraft, setServerDraft] = useState<ServerDraft | null>(null);
   const [serverSettingsOpen, setServerSettingsOpen] = useState(false);
   const [profileUploading, setProfileUploading] = useState<ProfileAssetTarget | null>(null);
   const [imageCrop, setImageCrop] = useState<{ file: File; target: ProfileAssetTarget } | null>(null);
@@ -462,7 +463,6 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }, [serverMenuOpen, notificationsOpen, ownProfileOpen, profileView, activityPopover, friendMenuFor, memberVolumeMenu, quickAudioMenu, connectionStatsOpen, soundboardOpen, channelDrawerOpen]);
   /* Esc fecha modais não-destrutivos; confirmação de exclusão e ligação recebida ficam de fora de propósito. */
   useEscapeClose(dialog !== null, () => { setDialog(null); setError(""); });
-  useEscapeClose(serverSettingsOpen && !imageCrop, closeServerSettingsModal);
   useEscapeClose(Boolean(imageCrop), () => setImageCrop(null));
   useEscapeClose(peopleOpen, closePeopleModal);
   useEscapeClose(membersOpen && !wideLayout, closeMembersModal);
@@ -1140,7 +1140,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   function openServerSettings() {
     if (!server) return;
     setError("");
-    setServerDraft({ name: server.name, description: server.description ?? "", iconUrl: server.iconUrl ?? "", bannerUrl: server.bannerUrl ?? "", accentColor: server.accentColor ?? "#68806e" });
+    setServerDraft(serverDraftFrom(server));
     setServerSettingsOpen(true);
   }
 
@@ -1180,14 +1180,15 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     } finally { setInvitingFriendId(""); }
   }
 
-  async function saveServerProfile(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!server || !serverDraft) return;
+  /* salvar mantém a camada aberta (como na referência): o rascunho renasce do que o backend devolveu e a barra some */
+  async function saveServerProfile() {
+    if (!server || !serverDraft || settingsSaving) return;
+    if (serverDraft.name.trim().length < 2) { setError("O nome do servidor precisa ter pelo menos 2 caracteres."); return; }
     setSettingsSaving(true); setError("");
     try {
       const result = await api<{ server: Server }>(`/api/servers/${server.id}`, { method: "PATCH", body: JSON.stringify(serverDraft) });
       setServers((current) => current.map((item) => item.id === server.id ? { ...item, ...result.server, channels: item.channels } : item));
-      setServerSettingsOpen(false); setServerDraft(null);
+      setServerDraft(serverDraftFrom({ ...server, ...result.server }));
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Não foi possível salvar o perfil do servidor."); }
     finally { setSettingsSaving(false); }
   }
@@ -1741,6 +1742,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     setServerDraft(null);
     setError("");
   }
+  function resetServerDraft() { if (server) setServerDraft(serverDraftFrom(server)); setError(""); }
+  function requestServerDeletionFromSettings() { if (!server) return; closeServerSettingsModal(); setDeleteTarget({ kind: "server", id: server.id, name: server.name }); }
 
   function closeDeleteModal() {
     setDeleteTarget(null);
@@ -2091,11 +2094,6 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
         </form>
       </Dialog>
       <SettingsLayer open={settingsOpen && Boolean(settingsDraft)} user={profileUser} section={settingsSection} onSectionChange={setSettingsSection} onEditProfile={openProfileEditor} onClose={closeSettingsModal}>
-        {settingsSection === "profile" && <section className="grid gap-4">
-          <p className={SETTINGS_HINT}>É assim que as outras pessoas veem você no Concord. Avatar, banner, cor, nome e apresentação mudam no editor de perfil, com prévia ao vivo.</p>
-          <div className="w-full max-w-[300px] overflow-hidden rounded-lg bg-white shadow-lg ring-1 ring-stone-200 dark:bg-stone-900 dark:ring-stone-700"><ProfileCard profile={profileUser} /></div>
-          <Button variant="primary" className="w-fit" onClick={openProfileEditor}><RiPencilFill className="h-4 w-4" /> Editar perfil</Button>
-        </section>}
         {settingsSection === "account" && <>
           <section className="grid gap-4 rounded-lg border border-stone-200 p-4 dark:border-stone-700">
             <div className="grid gap-1"><h2 className={SETTINGS_FIELD_LABEL}>Nome de usuário</h2><p className={SETTINGS_HINT}>@{profileUser.username}</p></div>
@@ -2134,27 +2132,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
         {!profileEditorOpen && <FormError>{error}</FormError>}
       </SettingsLayer>
       <ProfileEditor open={profileEditorOpen} suspended={Boolean(imageCrop)} user={profileUser} draft={profileDraft} dirty={profileDirty} saving={profileSaving} uploading={profileUploading === "avatar" || profileUploading === "banner" ? profileUploading : null} error={error} onDraftChange={(patch) => setProfileDraft((current) => ({ ...current, ...patch }))} onPickAsset={prepareProfileAsset} onRemoveAsset={(kind) => setProfileDraft((current) => ({ ...current, [kind === "avatar" ? "avatarUrl" : "bannerUrl"]: "" }))} onSave={() => void saveProfile()} onReset={resetProfileDraft} onClose={closeProfileEditor} />
-      <Dialog open={serverSettingsOpen && Boolean(serverDraft) && Boolean(server)} onClose={closeServerSettingsModal} closeDisabled={settingsSaving} title="Configurações do servidor" size="lg" body="flush" footer={<><Button type="button" onClick={closeServerSettingsModal}>Cancelar</Button><Button type="submit" form="server-profile-form" variant="primary" disabled={settingsSaving}>{settingsSaving ? "Salvando…" : "Salvar perfil"}</Button></>}>
-        {serverDraft && server && <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
-          <nav className="shrink-0 border-b border-stone-200 p-3 text-xs text-stone-400 sm:w-40 sm:border-b-0 sm:border-r dark:border-stone-800" aria-label="Configurações do servidor"><small>Servidor de {server.name}</small><div className="mt-2 rounded-lg bg-brand-100 px-3 py-2 text-sm font-medium text-brand-800 dark:bg-brand-800/40 dark:text-brand-100">Perfil do servidor</div></nav>
-          <form id="server-profile-form" className="grid flex-1 gap-4 px-6 py-4" onSubmit={saveServerProfile}>
-            <fieldset className="grid gap-4"><div><h2 className="text-base font-semibold">Identidade de {server.name}</h2><p className="text-xs text-stone-500 dark:text-stone-400">Defina como o servidor aparece para membros e em links de convite.</p></div>
-              <div className="overflow-hidden rounded-xl border border-stone-200 dark:border-stone-800">
-                <div className="h-16 bg-cover bg-center" style={{ backgroundColor: serverDraft.accentColor, backgroundImage: serverDraft.bannerUrl ? `linear-gradient(90deg,rgba(24,25,22,.28),rgba(24,25,22,.12)),url(${profileMediaUrl(serverDraft.bannerUrl)})` : undefined }} />
-                <div className="flex items-center gap-3 p-3">
-                  <label className="relative cursor-pointer" data-tooltip={profileUploading === "server-icon" ? "Enviando ícone…" : "Alterar ícone do servidor"}><ProfileAvatar name={serverDraft.name || "Servidor"} url={serverDraft.iconUrl} accent={serverDraft.accentColor} size="lg" /><span className="absolute inset-0 grid place-items-center rounded-full bg-black/0 text-white opacity-0 transition-opacity hover:bg-black/40 hover:opacity-100" aria-hidden="true"><RiCameraFill className="h-4 w-4" /></span><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={Boolean(profileUploading)} onChange={(event) => { const file = event.target.files?.[0]; if (file) prepareProfileAsset(file, "server-icon"); event.currentTarget.value = ""; }} /></label>
-                  <span className="min-w-0 flex-1 text-xs"><b className="block truncate text-sm">{serverDraft.name || "Servidor"}</b><small className="block truncate text-stone-500 dark:text-stone-400">{serverDraft.description || "Servidor privado do Concord"}</small></span>
-                  <label className="cursor-pointer text-stone-400 hover:text-stone-700 dark:hover:text-stone-200" data-tooltip={profileUploading === "server-banner" ? "Enviando banner…" : "Alterar banner"}><RiCameraFill className="h-4 w-4" /><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={Boolean(profileUploading)} onChange={(event) => { const file = event.target.files?.[0]; if (file) prepareProfileAsset(file, "server-banner"); event.currentTarget.value = ""; }} /></label>
-                </div>
-              </div>
-              <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Nome<TextInput value={serverDraft.name} minLength={2} maxLength={60} onChange={(event) => setServerDraft((current) => current ? { ...current, name: event.target.value } : current)} required /></label>
-              <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Descrição<TextArea value={serverDraft.description} maxLength={280} rows={3} onChange={(event) => setServerDraft((current) => current ? { ...current, description: event.target.value } : current)} /></label>
-              <label className="flex items-center justify-between text-xs font-semibold text-stone-600 dark:text-stone-300">Cor do servidor<input type="color" className="h-8 w-14 rounded border border-stone-300 dark:border-stone-700" value={serverDraft.accentColor} onChange={(event) => setServerDraft((current) => current ? { ...current, accentColor: event.target.value } : current)} /></label>
-            </fieldset>
-            <FormError>{error}</FormError>
-          </form>
-        </div>}
-      </Dialog>
+      {server && serverDraft && <ServerSettingsLayer open={serverSettingsOpen} suspended={Boolean(imageCrop)} server={server} draft={serverDraft} dirty={serverDraftDirty(serverDraft, server)} saving={settingsSaving} uploading={profileUploading === "server-icon" || profileUploading === "server-banner" ? profileUploading : null} error={error} memberCount={membersLoading || !members.length ? undefined : members.length} onDraftChange={(patch) => setServerDraft((current) => current ? { ...current, ...patch } : current)} onPickAsset={prepareProfileAsset} onSave={() => void saveServerProfile()} onReset={resetServerDraft} onDelete={server.ownerId === user.id ? requestServerDeletionFromSettings : undefined} onClose={closeServerSettingsModal} />}
       {imageCrop && imageCropKind && <ImageCropDialog file={imageCrop.file} kind={imageCropKind} onCancel={() => setImageCrop(null)} onConfirm={confirmProfileAsset} />}
       <Dialog open={peopleOpen} onClose={closePeopleModal} title="Adicionar amigo" description="Use o @nome permanente escolhido por ela no cadastro.">
         <div className="grid gap-5">
