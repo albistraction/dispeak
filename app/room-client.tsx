@@ -355,8 +355,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const voiceSettingsRef = useRef(voiceSettings);
   voiceSettingsRef.current = voiceSettings;
 
-  const [shareUrl, setShareUrl] = useState("");
-  const [lastUrl, setLastUrl] = useState("");
   const [shareAudio, setShareAudio] = useState(true);
   const [shareProfile, setShareProfile] = useState<ScreenQualityProfile>("clarity");
   const [browserCaptureFps, setBrowserCaptureFps] = useState<BrowserCaptureFps>(30);
@@ -511,7 +509,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const filmesJrSelectedTags = filmesJrSelected ? catalogTitleTags(filmesJrSelected) : [];
 
   useEffect(() => {
-    setLastUrl(localStorage.getItem("concord-ultima-url") ?? "");
     const savedVolume = Number(localStorage.getItem("concord-screen-volume"));
     if (Number.isFinite(savedVolume) && savedVolume >= 0 && savedVolume <= 1) {
       screenVolumeRef.current = savedVolume;
@@ -4608,29 +4605,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     onLocalVoiceActivity(0, true);
   }
 
-  // Só http(s): `javascript:` e `data:` numa window.open seriam execução de
-  // código na origem que abriu.
-  function normalizeShareUrl(raw: string): string | null {
-    const trimmed = raw.trim();
-    if (!trimmed) return null;
-    try {
-      const url = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
-      return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
-    } catch { return null; }
-  }
-
-  // Abre o site numa aba e já chama o seletor do navegador, para a pessoa não
-  // precisar sair do Concord, abrir a aba à mão e voltar.
-  async function openAndShare(raw: string) {
-    const url = normalizeShareUrl(raw);
-    if (!url) { setNotice("Endereço inválido. Use um link http:// ou https://."); return; }
-    window.open(url, "_blank", "noopener,noreferrer");
-    localStorage.setItem("concord-ultima-url", url);
-    setLastUrl(url);
-    setNotice("Aba aberta. Escolha-a no seletor do navegador para começar a transmitir.");
-    await shareScreen();
-  }
-
   function changeMessage(next: string) {
     setMessage(next);
     const match = next.match(/(?:^|\s)@([a-z0-9._-]*)$/i);
@@ -5172,7 +5146,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           <small className="text-sm text-stone-500 dark:text-stone-400">Sim: {vote.yes} &nbsp;|&nbsp; Não: {vote.no} &nbsp;|&nbsp; Participantes: {vote.total}</small>
         </div>}
       </Dialog>
-      <ScreenShareDialog open={shareModal} onClose={() => { setShareCaptureError(""); setShareModal(false); }} channelName={channel.name} error={shareCaptureError} desktop={isConcordDesktop() ? { sources: desktopFilteredSources, tab: desktopTab, onTabChange: (tab) => { setDesktopTab(tab); setDesktopSelectedKey(null); }, loading: desktopSourcesLoading, onRefresh: () => void refreshDesktopCaptureSources(), diagnostic: desktopDiagnostic, selectedKey: desktopSelectedKey, selectedSource: desktopSelectedSource, sourceKey: desktopSourceKey, onSelect: setDesktopSelectedKey, quality: desktopQuality, onQuality: setDesktopQuality, fps: desktopFps, onFps: setDesktopFps, captureState: desktopCaptureState, starting: desktopCaptureStarting, onStart: () => { if (desktopSelectedSource) void startDesktopGameCapture(desktopSelectedSource, desktopQuality, desktopFps); }, onStop: () => void stopCurrentScreen(true), onBrowserFallback: () => void shareScreen() } : null} web={{ profile: shareProfile, onProfile: (profile) => { setShareCaptureError(""); changeShareProfile(profile); }, fps: browserCaptureFps, onFps: setBrowserCaptureFps, audio: shareAudio, onAudio: (audio) => { setShareCaptureError(""); setShareAudio(audio); }, onShare: () => void shareScreen(), url: shareUrl, onUrl: setShareUrl, lastUrl, onOpenAndShare: (url) => void openAndShare(url) }} />
+      <ScreenShareDialog open={shareModal} onClose={() => { setShareCaptureError(""); setShareModal(false); }} channelName={channel.name} error={shareCaptureError} desktop={isConcordDesktop() ? { sources: desktopFilteredSources, tab: desktopTab, onTabChange: (tab) => { setDesktopTab(tab); setDesktopSelectedKey(null); }, loading: desktopSourcesLoading, onRefresh: () => void refreshDesktopCaptureSources(), diagnostic: desktopDiagnostic, selectedKey: desktopSelectedKey, selectedSource: desktopSelectedSource, sourceKey: desktopSourceKey, onSelect: setDesktopSelectedKey, quality: desktopQuality, onQuality: setDesktopQuality, fps: desktopFps, onFps: setDesktopFps, captureState: desktopCaptureState, starting: desktopCaptureStarting, onStart: () => { if (desktopSelectedSource) void startDesktopGameCapture(desktopSelectedSource, desktopQuality, desktopFps); }, onStop: () => void stopCurrentScreen(true), onBrowserFallback: () => void shareScreen() } : null} web={{ profile: shareProfile, onProfile: (profile) => { setShareCaptureError(""); changeShareProfile(profile); }, fps: browserCaptureFps, onFps: setBrowserCaptureFps, audio: shareAudio, onAudio: (audio) => { setShareCaptureError(""); setShareAudio(audio); }, onShare: () => void shareScreen() }} />
       {syncModal && typeof document !== "undefined" && createPortal(<Dialog open onClose={closeSyncModal} size="lg" labelledBy={filmesJrSelected ? "filmesjr-title" : undefined} title={syncSession && !syncSession.conductor ? "Recarregar player sincronizado" : filmesJrSelected ? catalogTitleName(filmesJrSelected) : "Escolher o que assistir"} description={syncSession && !syncSession.conductor ? <>O condutor compartilhou <b className="font-semibold text-stone-800 dark:text-stone-100">{syncSession.mediaTitle}</b>. {syncSession.kind === "youtube" ? "O Concord reabre o player oficial do YouTube e sincroniza posição, play e pausa." : "O Concord carrega esse endereço diretamente no seu navegador e sincroniza somente posição, play e pausa."}</> : filmesJrSelected ? undefined : "Escolha um filme, uma série, um vídeo do YouTube ou um link direto para assistir com a sala."} footer={syncSession && !syncSession.conductor ? <Button className="w-full" variant="primary" type="submit" form="sync-reload-form">Recarregar player</Button> : undefined}>
             {syncSession && !syncSession.conductor ? null : <>
               {!filmesJrSelected && <div className="mb-4 flex gap-1.5" role="tablist" aria-label="Fonte da sessão sincronizada">
