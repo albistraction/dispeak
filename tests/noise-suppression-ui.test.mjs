@@ -173,6 +173,12 @@ test("o teste de microfone deixa ouvir a própria voz processada com aviso de fo
   const roomTypes = await readFile(new URL("app/room-client/types.ts", root), "utf8");
 
   assert.match(roomTypes, /getMicMonitorStream\(\): MediaStream \| null;/);
+  // o retorno sai antes do mudo do microfone: dá para se ouvir mutado, como no Discord
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  assert.match(room, /limiter\.connect\(monitorDestination\);/);
+  assert.match(room, /getMicMonitorStream: \(\) => voiceSuppressorRef\.current\?\.monitorStream \?\? micStreamRef\.current \?\? null,/);
+  // o medidor do teste lê o estado por ref (o RoomClient guarda o callback antigo) e mostra o nível mesmo mutado
+  assert.match(workspace, /if \(micTestActiveRef\.current\) setLocalVoiceLevel\(rawLevel\);/);
   assert.match(workspace, /Ouvir minha voz processada/);
   assert.match(workspace, /Use fones de ouvido: ouvir pela caixa de som pode causar eco\./);
   // O efeito que liga a monitoração sempre limpa (pause + solta srcObject),
