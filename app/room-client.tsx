@@ -1295,7 +1295,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     getLivePreview,
     getSyncPreview,
     getConnectionStats,
-    getMicMonitorStream: () => voiceSuppressorRef.current?.outputStream ?? micStreamRef.current ?? null,
+    getMicMonitorStream: () => voiceSuppressorRef.current?.monitorStream ?? micStreamRef.current ?? null,
     leaveVoice,
     retryVoiceConnection: () => manualRetryRef.current?.(),
     showCallGrid: () => setCallGrid(true),
@@ -3025,6 +3025,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     let suppressor: (AudioWorkletNode & { destroy(): void }) | null = null;
     let compressor: DynamicsCompressorNode | null = null;
     let destination: MediaStreamAudioDestinationNode | null = null;
+    let monitorDestination: MediaStreamAudioDestinationNode | null = null;
     let micMuteGain: GainNode | null = null;
     let gate: GainNode | null = null;
     let gateAnalyser: AnalyserNode | null = null;
@@ -3119,6 +3120,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       compressor.release.value = 0.25;
 
       destination = context.createMediaStreamDestination();
+      // Retorno do teste do microfone: a mesma voz processada, mas antes do mudo,
+      // para "Ouvir minha voz" funcionar com o microfone mutado (como no Discord).
+      monitorDestination = context.createMediaStreamDestination();
       destination.channelCount = 1;
 
       // Mutar o microfone é um GainNode (não mais track.enabled no destino
@@ -3266,6 +3270,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           gate.gain.setTargetAtTime(gateOpen ? 1 : STRONG_GATE_FLOOR[settings.noiseGate], now, gateOpen ? 0.015 : 0.12);
         }, 40);
       } else compressor.connect(limiter).connect(micMuteGain).connect(destination);
+      limiter.connect(monitorDestination);
 
       if (levelerGain) {
         levelerAnalyser = context.createAnalyser();
@@ -3292,7 +3297,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
       if (!destination.stream.getAudioTracks()[0]) throw new Error("O processamento de voz não criou saída de áudio.");
       return {
-        rawStream, outputStream: destination.stream, context, source, inputGain, highPass, proximityCut, clickCut, clickCut2, presenceBoost, deEss, limiter, compressor, destination, micMuteGain,
+        rawStream, outputStream: destination.stream, monitorStream: monitorDestination.stream, monitorDestination, context, source, inputGain, highPass, proximityCut, clickCut, clickCut2, presenceBoost, deEss, limiter, compressor, destination, micMuteGain,
         ...(suppressor ? { suppressor } : {}),
         ...(gate ? { gate } : {}),
         ...(gateAnalyser ? { gateAnalyser } : {}),
@@ -3329,6 +3334,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       levelerAnalyser?.disconnect();
       micMuteGain?.disconnect();
       destination?.disconnect();
+      monitorDestination?.disconnect();
       void context.close();
       throw error;
     }
@@ -3367,7 +3373,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     handle.levelerAnalyser?.disconnect();
     handle.micMuteGain.disconnect();
     handle.destination.disconnect();
+    handle.monitorDestination.disconnect();
     handle.outputStream.getTracks().forEach((track) => track.stop());
+    handle.monitorStream.getTracks().forEach((track) => track.stop());
     handle.rawStream.getTracks().forEach((track) => track.stop());
     void handle.context.close();
     if (voiceSuppressorRef.current === handle) voiceSuppressorRef.current = null;

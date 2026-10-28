@@ -99,6 +99,9 @@ export type SyncPreview = { kind: SyncKind; mediaUrl: string; mediaTitle: string
 export type VoiceSuppressorHandle = {
   rawStream: MediaStream;
   outputStream: MediaStream;
+  /** Mesma voz processada antes do micMuteGain — só para o retorno local do teste do microfone. */
+  monitorStream: MediaStream;
+  monitorDestination: MediaStreamAudioDestinationNode;
   context: AudioContext;
   source: MediaStreamAudioSourceNode;
   compressor: DynamicsCompressorNode;
