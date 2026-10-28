@@ -26,7 +26,7 @@ Sala privada para assistir junto com amigos. A aplicação tem frontend React/Vi
 - configurações pessoais em camada própria, com barra lateral pesquisável (Perfil, Conta e segurança, Voz e vídeo, Aparência), e editor de perfil com prévia ao vivo do card que os outros veem (avatar, banner, cor, nome e “Sobre você” editáveis direto na prévia); alterações de perfil só valem ao clicar em “Salvar alterações” na barra de alterações não salvas, que treme se você tentar fechar sem salvar ou redefinir;
 - histórico persistente e independente em cada sala;
 - medidor de atividade do microfone, silenciar e reativar;
-- modal de configuração da transmissão e botão para encerrá-la;
+- compartilhar tela em dois passos — no app desktop, escolher o aplicativo ou a tela numa grade de miniaturas e depois ajustar resolução e quadros antes de entrar ao vivo; no navegador, perfil (nitidez ou jogo) e FPS antes do seletor nativo — e botão para encerrar a transmissão;
 - login próprio do Concord; a senha da Paramount+ continua somente no site oficial;
 - primeira conta criada vira administradora automaticamente;
 - novos cadastros ficam pendentes até o administrador aprovar pelo painel ou pelo link recebido por e-mail;

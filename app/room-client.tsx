@@ -2,13 +2,13 @@
 
 import { FormEvent, Suspense, forwardRef, lazy, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiWindowFill, RiArrowDownSFill, RiAttachmentFill, RiFullscreenExitFill, RiPencilFill, RiEmotionFill, RiFullscreenFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiPictureInPictureFill, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill, RiHistoryFill, RiArrowRightSFill, RiVideoOnFill, RiVideoOffFill, RiMovieFill, RiSoundModuleFill } from "@remixicon/react";
+import { RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiArrowDownSFill, RiAttachmentFill, RiFullscreenExitFill, RiPencilFill, RiEmotionFill, RiFullscreenFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiPictureInPictureFill, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill, RiVideoOnFill, RiVideoOffFill, RiMovieFill, RiSoundModuleFill } from "@remixicon/react";
 import type { EmojiClickData } from "emoji-picker-react";
 import { API_URL, api } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
 import { useEscapeClose } from "./overlay-utils";
 import { SCREEN_TUNE_INTERVAL_MS, WARMUP_MS, screenEncodingFor, warmupScaleFor, type ScreenQualityProfile } from "./screen-quality";
-import { Avatar, Button, DIALOG_OPTION_CLASS, Dialog, FormError, IconButton, InlineLabel, Select, TextInput, Toast } from "./ui";
+import { Avatar, Button, Dialog, FormError, IconButton, Select, TextInput, Toast } from "./ui";
 import { SYNC_HEARTBEAT_MS, catalogDurationSeconds, correctionFor, expectedPosition, extractYouTubeVideoId, formatPosition, normalizeCatalogPlaybacks, normalizeMediaUrl, sameCatalogPlayback, shouldReloadSyncMedia } from "./playback-sync";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
 import { captureFpsCeiling, displayAudioConstraints, displayVideoConstraints, ownCallAudioIsolationConfirmed, type BrowserCaptureFps } from "./screen-capture";
@@ -31,6 +31,7 @@ import { startsMessageGroup } from "./room-client/message-grouping";
 import { InviteMessageEmbed, extractInviteLink } from "./room-client/invite-message-embed";
 import { MediaTile } from "./room-client/media-tile";
 import { SourceTile } from "./room-client/source-tile";
+import { ScreenShareDialog } from "./room-client/screen-share-dialog";
 import { aggregateCallStatus, computeBackoffDelayMs, decideOfferCollision, decideSessionResumption, iceCandidateMatchesRemoteDescription, iceRouteIsStable, isPolitePeer, perPeerStatus, shouldForceRelay, shouldTeardownAfterSignalingLoss, type SignalingPhase } from "./room-client/connection-recovery";
 import { VoiceSignalConnection, type SignalConnectCallbacks, type SignalConnectDeps, type SignalSocketLike } from "./room-client/voice-signal-connection";
 import { VoiceEnhanceConnection, type EnhanceSocketLike, type VoiceEnhanceTicket } from "./room-client/voice-enhance-connection";
@@ -366,7 +367,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [desktopSourcesLoading, setDesktopSourcesLoading] = useState(false);
   const [desktopCaptureStarting, setDesktopCaptureStarting] = useState(false);
   const [desktopCaptureState, setDesktopCaptureState] = useState<CaptureState | null>(null);
-  const [desktopTab, setDesktopTab] = useState<"screen" | "window">("screen");
+  const [desktopTab, setDesktopTab] = useState<"screen" | "window">("window");
   const [desktopSelectedKey, setDesktopSelectedKey] = useState<string | null>(null);
   const [desktopQuality, setDesktopQuality] = useState<480 | 720 | 1080>(1080);
   const [desktopFps, setDesktopFps] = useState<15 | 30 | 60>(30);
@@ -5171,72 +5172,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           <small className="text-sm text-stone-500 dark:text-stone-400">Sim: {vote.yes} &nbsp;|&nbsp; Não: {vote.no} &nbsp;|&nbsp; Participantes: {vote.total}</small>
         </div>}
       </Dialog>
-      <Dialog open={shareModal} onClose={() => { setShareCaptureError(""); setShareModal(false); }} title={`Transmitir para ${channel.name}`} size="md" description={isConcordDesktop() ? "Compartilhe uma tela ou janela com as pessoas desta sala." : "Compartilhe uma tela, janela ou guia com as pessoas desta sala."} footer={<><Button onClick={() => { setShareCaptureError(""); setShareModal(false); }}>Cancelar</Button><Button variant="primary" onClick={() => void shareScreen()}><RiCastFill className="h-4 w-4" /> {isConcordDesktop() ? "Usar captura do navegador (alternativa)" : shareProfile === "game" ? "Escolher jogo ou tela" : "Escolher tela, janela ou guia"}</Button></>}>
-        <div className="grid gap-4">
-        {isConcordDesktop() && <section className="grid gap-3" aria-labelledby="desktop-capture-title">
-          <div className="flex items-center justify-between gap-2"><div><b className="text-sm" id="desktop-capture-title">Capturar janela ou app (recomendado)</b><small className="block text-xs text-stone-400">Sem o seletor do Windows, sem o aviso de &quot;compartilhando tela&quot;.</small></div>
-            <Button size="sm" onClick={() => void refreshDesktopCaptureSources()} disabled={desktopSourcesLoading}>{desktopSourcesLoading ? "Atualizando…" : "Atualizar lista"}</Button>
-          </div>
-          <div className="flex gap-1.5" role="tablist">
-            <button type="button" role="tab" aria-selected={desktopTab === "screen"} className={`flex-1 rounded-lg py-2 text-xs font-medium ${desktopTab === "screen" ? "bg-brand-500 text-white" : "bg-stone-100 dark:bg-white/5"}`} onClick={() => { setDesktopTab("screen"); setDesktopSelectedKey(null); }}>Tela inteira</button>
-            <button type="button" role="tab" aria-selected={desktopTab === "window"} className={`flex-1 rounded-lg py-2 text-xs font-medium ${desktopTab === "window" ? "bg-brand-500 text-white" : "bg-stone-100 dark:bg-white/5"}`} onClick={() => { setDesktopTab("window"); setDesktopSelectedKey(null); }}>Janela do aplicativo</button>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="grid gap-1 text-xs font-semibold text-stone-600 dark:text-stone-300"><span>Qualidade da transmissão</span><div className="flex gap-1">{([480, 720, 1080] as const).map((q) => <button key={q} type="button" className={`flex-1 rounded-lg py-1.5 text-xs font-medium ${desktopQuality === q ? "bg-brand-500 text-white" : "bg-stone-100 dark:bg-white/5"}`} onClick={() => setDesktopQuality(q)}>{q}p</button>)}</div></label>
-            <label className="grid gap-1 text-xs font-semibold text-stone-600 dark:text-stone-300"><span>Taxa de quadros</span><div className="flex gap-1">{([15, 30, 60] as const).map((f) => <button key={f} type="button" className={`flex-1 rounded-lg py-1.5 text-xs font-medium ${desktopFps === f ? "bg-brand-500 text-white" : "bg-stone-100 dark:bg-white/5"}`} onClick={() => setDesktopFps(f)}>{f}</button>)}</div></label>
-          </div>
-          {desktopCaptureState?.state === "Capturing" && <small className="text-xs text-stone-400">Capturando — nível de áudio: {Math.round(desktopCaptureState.audioLevel * 100)}%</small>}
-          {desktopCaptureState?.state === "Failed" && <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300" role="alert">{desktopCaptureState.reason}</p>}
-          {shareCaptureError && <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300" role="alert">{shareCaptureError}</p>}
-          <div className="grid h-32 place-items-center gap-1.5 rounded-lg bg-stone-100 text-xs text-stone-400 dark:bg-white/5">
-            {desktopSelectedSource ? <>
-              {desktopSelectedSource.thumbnailBase64
-                ? <img className="max-h-24 rounded" src={`data:image/jpeg;base64,${desktopSelectedSource.thumbnailBase64}`} alt="" />
-                : (desktopSelectedSource.kind === "screen" ? <RiCastFill className="h-6 w-6" /> : <RiWindowFill className="h-6 w-6" />)}
-              <span>{desktopSelectedSource.processName}</span>
-            </> : <>{desktopTab === "screen" ? <RiCastFill className="h-6 w-6" /> : <RiWindowFill className="h-6 w-6" />}<span>Escolha {desktopTab === "screen" ? "uma tela" : "uma janela"} abaixo</span></>}
-          </div>
-          <div className="grid gap-2">
-            {desktopFilteredSources.length === 0 && !desktopSourcesLoading && <small className="text-xs text-stone-400">Nenhuma {desktopTab === "screen" ? "tela" : "janela"} encontrada.{desktopTab === "window" && " Abra o app que quer transmitir e"} Clique em Atualizar lista.</small>}
-            {desktopFilteredSources.length === 0 && !desktopSourcesLoading && desktopDiagnostic && <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300" role="alert">Diagnóstico: {desktopDiagnostic}</p>}
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {desktopFilteredSources.map((source) => {
-                const key = desktopSourceKey(source);
-                return (
-                  <button key={key} type="button" className={`grid gap-1.5 rounded-lg border p-2 text-left ${key === desktopSelectedKey ? "border-brand-500 bg-brand-50 dark:bg-brand-900/20" : "border-stone-200 dark:border-stone-700"}`} onClick={() => setDesktopSelectedKey(key)}>
-                    <span className="grid aspect-video place-items-center overflow-hidden rounded bg-stone-200 dark:bg-stone-800">{source.thumbnailBase64 ? <img className="h-full w-full object-cover" src={`data:image/jpeg;base64,${source.thumbnailBase64}`} alt="" /> : (source.kind === "screen" ? <RiCastFill className="h-5 w-5 text-stone-400" /> : <RiWindowFill className="h-5 w-5 text-stone-400" />)}</span>
-                    <span className="flex items-center gap-1.5 text-[11px]">{source.iconBase64 && <img className="h-4 w-4" src={`data:image/png;base64,${source.iconBase64}`} alt="" />}<span className="min-w-0 flex-1"><b className="block truncate">{source.processName}</b><small className="block truncate text-stone-400">{source.windowTitle}</small></span></span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-          <div className="flex justify-end">
-            {desktopCaptureState?.state === "Capturing"
-              ? <Button variant="danger" onClick={() => void stopCurrentScreen(true)}>Parar captura</Button>
-              : <Button variant="primary" disabled={!desktopSelectedSource || desktopCaptureStarting} onClick={() => desktopSelectedSource && void startDesktopGameCapture(desktopSelectedSource, desktopQuality, desktopFps)}><RiCastFill className="h-4 w-4" /> {desktopCaptureStarting ? "Iniciando…" : "Compartilhar"}</Button>}
-          </div>
-        </section>}
-        {!isConcordDesktop() && <section className="grid gap-2.5" aria-labelledby="share-quality-title">
-          <div><b className="text-sm" id="share-quality-title">Qualidade e áudio</b><small className="block text-xs text-stone-400">Ajuste o perfil antes de abrir o seletor do navegador.</small></div>
-          <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Perfil de transmissão<Select value={shareProfile} onChange={(event) => { setShareCaptureError(""); changeShareProfile(event.target.value as ScreenQualityProfile); }}><option value="clarity">Máxima nitidez — até 8 Mbps</option><option value="game">Jogo do Windows — áudio isolado, até 4,5 Mbps</option></Select></label>
-          <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Quadros da transmissão<Select value={browserCaptureFps} onChange={(event) => setBrowserCaptureFps(Number(event.target.value) as BrowserCaptureFps)}><option value={30}>30 FPS — menor carga, recomendado para jogos pesados</option><option value={60}>60 FPS — exige mais do computador</option></Select></label>
-          <small className="text-xs text-stone-400">{shareProfile === "game" ? "Prioriza quadros estáveis e reduz a resolução antes de congelar quando a rede aperta." : "Mantém 1080p e mais detalhe; exige mais GPU e upload do transmissor."}</small>
-          <InlineLabel><input type="checkbox" className="accent-brand-500" checked={shareAudio} onChange={(event) => { setShareCaptureError(""); setShareAudio(event.target.checked); }} /><span><b className="block">Compartilhar áudio da fonte</b><small className="text-stone-400">O Concord tenta capturar somente o áudio da janela escolhida.</small></span></InlineLabel>
-          <small className="text-xs text-stone-400">O Concord solicita ao navegador que retire as vozes desta chamada. O isolamento depende do suporte do navegador.</small>
-          {shareProfile === "game" && <small className="rounded-lg bg-amber-50 p-2.5 text-xs text-amber-800 dark:bg-amber-950/20 dark:text-amber-200"><b>Jogo fora do navegador:</b> tente primeiro a <b>janela do jogo</b>; o Concord pedirá apenas o áudio dela. Se o navegador não oferecer essa faixa, <b>Tela inteira</b> é o fallback, mas inclui Discord e todos os sons do Windows.</small>}
-          {shareCaptureError && <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300" role="alert">{shareCaptureError}</p>}
-        </section>}
-        {!isConcordDesktop() && <section className="grid gap-2.5" aria-labelledby="share-link-title">
-          <div><b className="text-sm" id="share-link-title">Abrir um endereço antes</b><small className="block text-xs text-stone-400">Opcional — abre o site em outra guia e depois chama o seletor.</small></div>
-          <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); void openAndShare(shareUrl); }}>
-            <TextInput className="flex-1" id="share-url" name="url" type="text" inputMode="url" placeholder="youtube.com/watch?v=…" value={shareUrl} onChange={(event) => setShareUrl(event.target.value)} autoComplete="off" />
-            <Button variant="primary" type="submit">Abrir e transmitir</Button>
-          </form>
-          {lastUrl && <button type="button" className={DIALOG_OPTION_CLASS} onClick={() => void openAndShare(lastUrl)}><RiHistoryFill className="h-5 w-5 shrink-0 text-stone-500 dark:text-stone-400" /><span className="min-w-0 flex-1"><span className="block">Abrir novamente</span><small className="block truncate text-xs font-normal text-stone-500 dark:text-stone-400">{lastUrl.replace(/^https?:\/\//, "").slice(0, 58)}</small></span><RiArrowRightSFill className="h-5 w-5 shrink-0 text-stone-400" /></button>}
-        </section>}
-        </div>
-      </Dialog>
+      <ScreenShareDialog open={shareModal} onClose={() => { setShareCaptureError(""); setShareModal(false); }} channelName={channel.name} error={shareCaptureError} desktop={isConcordDesktop() ? { sources: desktopFilteredSources, tab: desktopTab, onTabChange: (tab) => { setDesktopTab(tab); setDesktopSelectedKey(null); }, loading: desktopSourcesLoading, onRefresh: () => void refreshDesktopCaptureSources(), diagnostic: desktopDiagnostic, selectedKey: desktopSelectedKey, selectedSource: desktopSelectedSource, sourceKey: desktopSourceKey, onSelect: setDesktopSelectedKey, quality: desktopQuality, onQuality: setDesktopQuality, fps: desktopFps, onFps: setDesktopFps, captureState: desktopCaptureState, starting: desktopCaptureStarting, onStart: () => { if (desktopSelectedSource) void startDesktopGameCapture(desktopSelectedSource, desktopQuality, desktopFps); }, onStop: () => void stopCurrentScreen(true), onBrowserFallback: () => void shareScreen() } : null} web={{ profile: shareProfile, onProfile: (profile) => { setShareCaptureError(""); changeShareProfile(profile); }, fps: browserCaptureFps, onFps: setBrowserCaptureFps, audio: shareAudio, onAudio: (audio) => { setShareCaptureError(""); setShareAudio(audio); }, onShare: () => void shareScreen(), url: shareUrl, onUrl: setShareUrl, lastUrl, onOpenAndShare: (url) => void openAndShare(url) }} />
       {syncModal && typeof document !== "undefined" && createPortal(<Dialog open onClose={closeSyncModal} size="lg" labelledBy={filmesJrSelected ? "filmesjr-title" : undefined} title={syncSession && !syncSession.conductor ? "Recarregar player sincronizado" : filmesJrSelected ? catalogTitleName(filmesJrSelected) : "Escolher o que assistir"} description={syncSession && !syncSession.conductor ? <>O condutor compartilhou <b className="font-semibold text-stone-800 dark:text-stone-100">{syncSession.mediaTitle}</b>. {syncSession.kind === "youtube" ? "O Concord reabre o player oficial do YouTube e sincroniza posição, play e pausa." : "O Concord carrega esse endereço diretamente no seu navegador e sincroniza somente posição, play e pausa."}</> : filmesJrSelected ? undefined : "Escolha um filme, uma série, um vídeo do YouTube ou um link direto para assistir com a sala."} footer={syncSession && !syncSession.conductor ? <Button className="w-full" variant="primary" type="submit" form="sync-reload-form">Recarregar player</Button> : undefined}>
             {syncSession && !syncSession.conductor ? null : <>
               {!filmesJrSelected && <div className="mb-4 flex gap-1.5" role="tablist" aria-label="Fonte da sessão sincronizada">

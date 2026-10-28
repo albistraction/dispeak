@@ -64,16 +64,18 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   const signaling = await readFile(new URL("backend/VoiceSignaling.cs", root), "utf8");
   const packageJson = await readFile(new URL("package.json", root), "utf8");
   assert.doesNotMatch(room, /paramountplus\.com\/br/);
-  assert.match(room, /title=\{`Transmitir para \$\{channel\.name\}`\} size="md"/);
+  const shareDialog = await readFile(new URL("app/room-client/screen-share-dialog.tsx", root), "utf8");
+  assert.match(room, /<ScreenShareDialog open=\{shareModal\}[^\n]*channelName=\{channel\.name\}/);
   assert.match(room, /getDisplayMedia/);
   assert.match(room, /audio: shareAudio \? displayAudioConstraints\(supportedAudioConstraints\) : false/);
   assert.match(room, /frameRate: \{ ideal: 30, max: 30 \}/);
   assert.match(room, /isConcordDesktop\(\)/);
-  assert.match(room, /grid grid-cols-2 gap-2 sm:grid-cols-3">\s*\{desktopFilteredSources\.map/);
+  assert.match(shareDialog, /grid grid-cols-2 gap-x-2 gap-y-3 sm:grid-cols-3">\s*\{desktop\.sources\.map/);
   assert.match(room, /source\.kind === desktopTab/);
-  assert.match(room, /role="tablist">\s*<button type="button" role="tab" aria-selected=\{desktopTab === "screen"\}/);
-  assert.match(room, /\(\[480, 720, 1080\] as const\)\.map\(\(q\) => <button key=\{q\}/);
-  assert.match(room, /grid h-32 place-items-center gap-1\.5 rounded-lg bg-stone-100/);
+  assert.match(room, /sources: desktopFilteredSources, tab: desktopTab/);
+  assert.match(shareDialog, /role="tablist" aria-label="Tipo de fonte"/);
+  assert.match(shareDialog, /\[\{ value: 480, label: "480p" \}, \{ value: 720, label: "720p" \}, \{ value: 1080, label: "1080p" \}\]/);
+  assert.match(shareDialog, /<SourceThumbnail source=\{selected\} className="w-full shrink-0 sm:w-64" \/>/);
   assert.match(room, /ensureConcordDesktopBridge/);
   assert.match(room, /startDesktopGameCapture/);
   assert.match(room, /stopGameCapture/);
@@ -438,8 +440,9 @@ test("limita o upload da malha e otimiza a tela para vídeo", async () => {
   assert.match(room, /contentHint = "music"/);
 
   // os dois perfis aparecem na interface e a escolha persiste neste navegador
-  assert.match(room, /Máxima nitidez — até 8 Mbps/);
-  assert.match(room, /Jogo do Windows — áudio isolado, até 4,5 Mbps/);
+  const shareDialog = await readFile(new URL("app/room-client/screen-share-dialog.tsx", root), "utf8");
+  assert.match(shareDialog, /Máxima nitidez — até 8 Mbps/);
+  assert.match(shareDialog, /Jogo do Windows — áudio isolado, até 4,5 Mbps/);
   assert.match(room, /concord-screen-profile/);
 
   // adaptação por par usando a perda relatada pelo receptor
@@ -825,8 +828,10 @@ test("abre o endereço e já chama o seletor, mantendo a escolha com o navegador
 
   // campo de endereço genérico: qualquer site, não só um serviço fixo
   assert.match(room, /openAndShare/);
-  assert.match(room, /id="share-url"/);
-  assert.match(room, /Abrir e transmitir/);
+  const shareDialog = await readFile(new URL("app/room-client/screen-share-dialog.tsx", root), "utf8");
+  assert.match(shareDialog, /id="share-url"/);
+  assert.match(shareDialog, /Abrir e transmitir/);
+  assert.match(room, /onOpenAndShare: \(url\) => void openAndShare\(url\)/);
 
   // window.open só aceita http(s): javascript:/data: executariam código na origem
   assert.match(room, /url\.protocol === "http:" \|\| url\.protocol === "https:"/);
@@ -851,8 +856,9 @@ test("orienta sobre áudio de jogos ao transmitir tela", async () => {
   // perfil Jogo inverte a orientação padrão: tela inteira é mais confiável
   // que guia/janela específica para trazer o áudio de jogos
   assert.match(screenCapture, /\.\.\.\(game \? \{ displaySurface: "window" \} : \{\}\)/);
-  assert.match(room, /shareProfile === "game" && <small className="rounded-lg bg-amber-50 p-2\.5 text-xs text-amber-800 dark:bg-amber-950\/20 dark:text-amber-200"><b>Jogo fora do navegador:<\/b>/);
-  assert.match(room, /Tela inteira<\/b> é o fallback, mas inclui Discord/);
+  const shareDialog = await readFile(new URL("app/room-client/screen-share-dialog.tsx", root), "utf8");
+  assert.match(shareDialog, /web\.profile === "game" && <small className="rounded-lg bg-amber-50 p-2\.5 text-xs text-amber-800 dark:bg-amber-950\/20 dark:text-amber-200"><b>Jogo fora do navegador:<\/b>/);
+  assert.match(shareDialog, /Tela inteira<\/b> é o fallback, mas inclui Discord/);
 
   // o aviso de falta de áudio fica específico quando a captura foi por
   // janela\/aplicativo, que é onde o Chrome mais falha em trazer o loopback
@@ -1934,7 +1940,8 @@ test("modais seguem a régua de geometria da referência sem herdar as cores del
   assert.match(dialog, /<footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 rounded-b-\[12px\] px-6 py-4">/);
   // item de lista clicável: 54 de altura, raio 8, borda 1, ícone a 17 e texto 16/20 a 53
   assert.match(dialog, /DIALOG_OPTION_CLASS = "flex h-\[54px\] w-full items-center gap-4 rounded-lg border border-stone-200 pl-4 pr-3 text-left text-base\/5 font-medium/);
-  assert.match(room, /className=\{DIALOG_OPTION_CLASS\} onClick=\{\(\) => void openAndShare\(lastUrl\)\}/);
+  const shareDialog = await readFile(new URL("app/room-client/screen-share-dialog.tsx", root), "utf8");
+  assert.match(shareDialog, /className=\{DIALOG_OPTION_CLASS\} onClick=\{\(\) => web\.onOpenAndShare\(web\.lastUrl\)\}/);
   // botão md 40 de altura, raio 8, texto 16/20 peso 500; sm 32 com texto 14
   assert.match(button, /inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg font-medium/);
   assert.match(button, /sm: "h-8 px-3 text-sm",\s*md: "h-10 px-4 text-base\/5",/);
@@ -2125,4 +2132,56 @@ test("tela cheia com voz ganha a barra de chamada centralizada embaixo, com popo
   assert.match(workspace, /\{soundboardOpen && dockPopover\(<div className="soundboard-popover/);
   assert.doesNotMatch(workspace, /createPortal\([^)]*document\.body/);
   assert.match(workspace, /onToggleAudioMenu=\{toggleQuickAudioMenu\} soundboardOpen=\{soundboardOpen\} onToggleSoundboard=\{toggleSoundboardPanel\} onFullscreenPopoverHost=\{setFullscreenPopoverHost\}/);
+});
+
+test("modal de transmissão segue o fluxo em dois passos: fonte e configurações", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const shareDialog = await readFile(new URL("app/room-client/screen-share-dialog.tsx", root), "utf8");
+  const dialog = await readFile(new URL("app/ui/dialog.tsx", root), "utf8");
+
+  // a lógica de captura fica em room-client; o modal só recebe estado e ações
+  assert.match(room, /import \{ ScreenShareDialog \} from "\.\/room-client\/screen-share-dialog"/);
+  assert.match(room, /onStart: \(\) => \{ if \(desktopSelectedSource\) void startDesktopGameCapture\(desktopSelectedSource, desktopQuality, desktopFps\); \}/);
+  assert.match(room, /onStop: \(\) => void stopCurrentScreen\(true\), onBrowserFallback: \(\) => void shareScreen\(\)/);
+  assert.match(room, /useState<"screen" \| "window">\("window"\)/, "abre em Aplicativos por padrão");
+  assert.doesNotMatch(room, /Transmitir para \$\{channel\.name\}/);
+
+  // montado só enquanto aberto: reabrir sempre volta ao passo 1
+  assert.match(shareDialog, /if \(!props\.open\) return null;/);
+  assert.match(shareDialog, /useState<"sources" \| "settings">\("sources"\)/);
+
+  // passo 1 (desktop): abas Aplicativos/Telas, atualizar e grade que avança ao clicar
+  assert.match(shareDialog, /title="Compartilhar tela"/);
+  assert.match(shareDialog, /\[\{ value: "window", label: "Aplicativos" \}, \{ value: "screen", label: "Telas" \}\]/);
+  assert.match(shareDialog, /role="tab" aria-selected=\{desktop\.tab === tab\.value\}/);
+  assert.match(shareDialog, /aria-label="Atualizar lista"/);
+  assert.match(shareDialog, /aria-label=\{`Transmitir \$\{source\.processName\}/);
+  assert.match(shareDialog, /onClick=\{\(\) => \{ desktop\.onSelect\(key\); setStep\("settings"\); \}\}/);
+  assert.match(shareDialog, />Usar captura do navegador<\/button>/);
+
+  // passo 2: voltar, fonte escolhida, canal, resolução/fps em chips e "Ao vivo"
+  assert.match(shareDialog, /title="Configurações da transmissão" headerStart=\{<IconButton size="sm" aria-label="Voltar para as fontes"/);
+  assert.match(shareDialog, />Transmitindo<\/h2>/);
+  assert.match(shareDialog, />Alterar<\/Button>/);
+  assert.match(shareDialog, />Canal de voz</);
+  assert.match(shareDialog, /<ChipGroup label="Resolução" options=\{QUALITY_OPTIONS\} value=\{desktop\.quality\}/);
+  assert.match(shareDialog, /<ChipGroup label="Taxa de quadros" options=\{DESKTOP_FPS_OPTIONS\} value=\{desktop\.fps\}/);
+  assert.match(shareDialog, /aria-pressed=\{option\.value === value\}/);
+  assert.match(shareDialog, /desktop\.starting \? "Iniciando…" : "Ao vivo"/);
+  assert.match(shareDialog, /Parar transmissão<\/Button>/);
+  assert.match(dialog, /\{headerStart && <div className="absolute left-4 top-3">\{headerStart\}<\/div>\}/);
+
+  // web: o seletor do navegador substitui o passo 1; perfil e fps viram chips
+  assert.match(shareDialog, /\{ value: "clarity", label: "Nitidez"/);
+  assert.match(shareDialog, /\{ value: "game", label: "Jogo"/);
+  assert.match(shareDialog, /<ChipGroup label="Perfil" options=\{PROFILE_OPTIONS\} value=\{web\.profile\}/);
+  assert.match(shareDialog, /\[\{ value: 30, label: "30 FPS" \}, \{ value: 60, label: "60 FPS" \}\]/);
+  assert.match(shareDialog, /Compartilhar áudio da fonte/);
+  assert.match(shareDialog, /onClick=\{web\.onShare\}><RiBroadcastFill className="h-4 w-4" \/> Ao vivo<\/Button>/);
+  assert.match(shareDialog, /<details className="group[^"]*">\s*<summary[^>]*>.*Abrir um site antes de transmitir/);
+  assert.doesNotMatch(shareDialog, /<Select/, "perfil e fps não usam mais select");
+
+  // toda superfície com par claro/escuro, sem hex fixo
+  assert.doesNotMatch(shareDialog, /#[0-9a-f]{3,6}\b/i);
+  assert.match(shareDialog, /bg-stone-100 [^"]*dark:bg-white\/5/);
 });
