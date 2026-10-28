@@ -4562,6 +4562,30 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   function closeBroadcastPanel() { setCallGrid(false); selectFallbackSource(); }
 
+  // Barra de controles da chamada (embaixo da grade/do player e na tela cheia): mesmas ações do
+  // painel do usuário no workspace, nunca um segundo estado de mute.
+  function renderCallControls() {
+    return <>
+      <span className="flex items-center gap-1 rounded-xl bg-stone-900/90 p-1">
+        <span className="flex gap-px">
+          <IconButton className={`${CALL_BAR_SPLIT_MAIN_CLASS} ${micMuted ? CALL_BAR_MUTED_CLASS : ""}`} disabled={outputMuted} aria-pressed={micMuted} aria-label={micMuted ? "Ativar microfone" : "Mutar microfone"} title={outputMuted ? "Ative o áudio antes de ativar o microfone" : (micMuted ? "Ativar microfone" : "Mutar microfone")} onClick={() => onToggleMic?.()}>{micMuted ? <RiMicOffFill className="h-6 w-6" /> : <RiMicFill className="h-6 w-6" />}</IconButton>
+          {onToggleAudioMenu && <IconButton className={CALL_BAR_SPLIT_CARET_CLASS} aria-haspopup="dialog" aria-expanded={audioMenu === "mic"} aria-label="Mais opções de microfone" title="Mais opções de microfone" onClick={() => onToggleAudioMenu("mic")}><RiArrowDownSFill className="h-4 w-4" /></IconButton>}
+        </span>
+        <span className="flex gap-px">
+          <IconButton className={`${CALL_BAR_SPLIT_MAIN_CLASS} ${outputMuted ? CALL_BAR_MUTED_CLASS : ""}`} aria-pressed={outputMuted} aria-label={outputMuted ? "Ativar som" : "Mutar som"} title={outputMuted ? "Ativar som" : "Mutar som e microfone"} onClick={() => onToggleOutput?.()}>{outputMuted ? <RiVolumeMuteFill className="h-6 w-6" /> : <RiHeadphoneFill className="h-6 w-6" />}</IconButton>
+          {onToggleAudioMenu && <IconButton className={CALL_BAR_SPLIT_CARET_CLASS} aria-haspopup="dialog" aria-expanded={audioMenu === "output"} aria-label="Mais opções de áudio" title="Mais opções de áudio" onClick={() => onToggleAudioMenu("output")}><RiArrowDownSFill className="h-4 w-4" /></IconButton>}
+        </span>
+        <IconButton className={callBarActionClass(cameraSharing)} disabled={cameraStarting} aria-pressed={cameraSharing} aria-label={cameraSharing ? "Desligar webcam" : "Ligar webcam"} title={cameraSharing ? "Desligar webcam" : "Ligar webcam"} onClick={requestCameraToggle}>{cameraSharing ? <RiVideoOnFill className="h-6 w-6" /> : <RiVideoOffFill className="h-6 w-6" />}</IconButton>
+      </span>
+      <span className="flex items-center gap-1 rounded-xl bg-stone-900/90 p-1">
+        <IconButton className={callBarActionClass(screenSharing)} aria-pressed={screenSharing} aria-label={screenSharing ? "Parar transmissão de tela" : "Transmitir tela"} title={screenSharing ? "Parar transmissão de tela" : (playerFullscreen ? "Transmitir tela (sai da tela cheia para escolher a fonte)" : "Transmitir tela")} onClick={() => { if (screenSharing) requestScreenShareToggle(); else void runOutsidePlayerFullscreen(requestScreenShareToggle); }}><RiCastFill className="h-6 w-6" /></IconButton>
+        <IconButton className={callBarActionClass(Boolean(syncSession))} disabled={!isCurrentVoiceChannel} aria-pressed={Boolean(syncSession)} aria-label={syncSession ? "Encerrar sessão de filme" : "Abrir sessão de filme"} title={isCurrentVoiceChannel ? (syncSession ? "Encerrar sessão sincronizada" : (playerFullscreen ? "Sessão sincronizada (sai da tela cheia para escolher o filme)" : "Sessão sincronizada")) : "Entre na sala exibida para abrir um filme"} onClick={() => { if (syncSessionRef.current) requestSyncSessionToggle(); else void runOutsidePlayerFullscreen(requestSyncSessionToggle); }}><RiMovieFill className="h-6 w-6" /></IconButton>
+        {onToggleSoundboard && <IconButton className={`soundboard-trigger ${callBarActionClass(soundboardOpen)}`} aria-haspopup="dialog" aria-expanded={soundboardOpen} aria-label="Sons do soundboard" title="Sons do soundboard" onClick={onToggleSoundboard}><RiSoundModuleFill className="h-6 w-6" /></IconButton>}
+      </span>
+      {onMobileVoiceHangup && <><IconButton className={CALL_BAR_HANGUP_CLASS} aria-label={mobileVoiceHangupTitle ?? "Desconectar"} title={mobileVoiceHangupTitle ?? "Desconectar"} onClick={onMobileVoiceHangup}><RiPhoneFill className="h-6 w-6 rotate-[135deg]" /></IconButton></>}
+    </>;
+  }
+
   function focusCallTile(focusId: string) {
     if (focusId === "sync") { selectSyncView(); return; }
     if (focusId === "local-screen" || focusId === "local-camera") {
@@ -5038,19 +5062,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             {fullscreenCallBar && <div className={`fullscreen-call-bar pointer-events-none absolute inset-x-0 bottom-0 z-[7] flex justify-center bg-gradient-to-t from-black/85 via-black/45 to-transparent px-4 pb-4 pt-16 transition-all ${playerControlsVisible ? "opacity-100" : "translate-y-3 opacity-0"}`}>
               <div className={`relative flex items-center gap-2 ${playerControlsVisible ? "pointer-events-auto" : "pointer-events-none"}`} role="toolbar" aria-label="Controles da chamada em tela cheia">
                 <div ref={bindFullscreenPopoverHost} className="fullscreen-popover-host absolute bottom-full left-1/2 mb-2 h-0 w-80 max-w-[calc(100vw-2rem)] -translate-x-1/2" />
-                <span className="flex gap-px">
-                  <IconButton className={`${CALL_BAR_SPLIT_MAIN_CLASS} ${micMuted ? CALL_BAR_MUTED_CLASS : ""}`} disabled={outputMuted} aria-pressed={micMuted} aria-label={micMuted ? "Ativar microfone" : "Mutar microfone"} title={outputMuted ? "Ative o áudio antes de ativar o microfone" : (micMuted ? "Ativar microfone" : "Mutar microfone")} onClick={() => onToggleMic?.()}>{micMuted ? <RiMicOffFill className="h-6 w-6" /> : <RiMicFill className="h-6 w-6" />}</IconButton>
-                  {onToggleAudioMenu && <IconButton className={CALL_BAR_SPLIT_CARET_CLASS} aria-haspopup="dialog" aria-expanded={audioMenu === "mic"} aria-label="Mais opções de microfone" title="Mais opções de microfone" onClick={() => onToggleAudioMenu("mic")}><RiArrowDownSFill className="h-4 w-4" /></IconButton>}
-                </span>
-                <span className="flex gap-px">
-                  <IconButton className={`${CALL_BAR_SPLIT_MAIN_CLASS} ${outputMuted ? CALL_BAR_MUTED_CLASS : ""}`} aria-pressed={outputMuted} aria-label={outputMuted ? "Ativar som" : "Mutar som"} title={outputMuted ? "Ativar som" : "Mutar som e microfone"} onClick={() => onToggleOutput?.()}>{outputMuted ? <RiVolumeMuteFill className="h-6 w-6" /> : <RiHeadphoneFill className="h-6 w-6" />}</IconButton>
-                  {onToggleAudioMenu && <IconButton className={CALL_BAR_SPLIT_CARET_CLASS} aria-haspopup="dialog" aria-expanded={audioMenu === "output"} aria-label="Mais opções de áudio" title="Mais opções de áudio" onClick={() => onToggleAudioMenu("output")}><RiArrowDownSFill className="h-4 w-4" /></IconButton>}
-                </span>
-                <IconButton className={callBarActionClass(cameraSharing)} disabled={cameraStarting} aria-pressed={cameraSharing} aria-label={cameraSharing ? "Desligar webcam" : "Ligar webcam"} title={cameraSharing ? "Desligar webcam" : "Ligar webcam"} onClick={requestCameraToggle}>{cameraSharing ? <RiVideoOnFill className="h-6 w-6" /> : <RiVideoOffFill className="h-6 w-6" />}</IconButton>
-                <IconButton className={callBarActionClass(screenSharing)} aria-pressed={screenSharing} aria-label={screenSharing ? "Parar transmissão de tela" : "Transmitir tela"} title={screenSharing ? "Parar transmissão de tela" : "Transmitir tela (sai da tela cheia para escolher a fonte)"} onClick={() => { if (screenSharing) requestScreenShareToggle(); else void runOutsidePlayerFullscreen(requestScreenShareToggle); }}><RiCastFill className="h-6 w-6" /></IconButton>
-                <IconButton className={callBarActionClass(Boolean(syncSession))} disabled={!isCurrentVoiceChannel} aria-pressed={Boolean(syncSession)} aria-label={syncSession ? "Encerrar sessão de filme" : "Abrir sessão de filme"} title={isCurrentVoiceChannel ? (syncSession ? "Encerrar sessão sincronizada" : "Sessão sincronizada (sai da tela cheia para escolher o filme)") : "Entre na sala exibida para abrir um filme"} onClick={() => { if (syncSessionRef.current) requestSyncSessionToggle(); else void runOutsidePlayerFullscreen(requestSyncSessionToggle); }}><RiMovieFill className="h-6 w-6" /></IconButton>
-                {onToggleSoundboard && <IconButton className={`soundboard-trigger ${callBarActionClass(soundboardOpen)}`} aria-haspopup="dialog" aria-expanded={soundboardOpen} aria-label="Sons do soundboard" title="Sons do soundboard" onClick={onToggleSoundboard}><RiSoundModuleFill className="h-6 w-6" /></IconButton>}
-                {onMobileVoiceHangup && <><i className="mx-1 h-8 w-px bg-white/20" aria-hidden="true" /><IconButton className={CALL_BAR_HANGUP_CLASS} aria-label={mobileVoiceHangupTitle ?? "Desconectar"} title={mobileVoiceHangupTitle ?? "Desconectar"} onClick={onMobileVoiceHangup}><RiPhoneFill className="h-6 w-6 rotate-[135deg]" /></IconButton></>}
+                {renderCallControls()}
               </div>
               <IconButton className={`${callBarActionClass(false)} absolute bottom-4 right-4 ${playerControlsVisible ? "pointer-events-auto" : "pointer-events-none"}`} onClick={() => void togglePlayerFullscreen()} aria-label="Sair da tela cheia" title="Sair da tela cheia"><RiFullscreenExitFill className="h-6 w-6" /></IconButton>
             </div>}
@@ -5104,6 +5116,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           </div>
           {callGridActive && <CallGrid tiles={callTiles} onSelect={focusCallTile} />}
           {!callGridActive && callStripTiles.length > 0 && <div className="thin-scroll flex shrink-0 gap-2 overflow-x-auto" aria-label="Outras fontes disponíveis">{callStripTiles.map((tile) => <CallTile key={tile.id} tile={tile} onSelect={focusCallTile} avatarSize="md" className="w-40 shrink-0" />)}</div>}
+          {isConnectedToVoice && !playerFullscreen && <div className="call-controls-bar flex shrink-0 flex-wrap items-center justify-center gap-2 pt-1" role="toolbar" aria-label="Controles da chamada">{renderCallControls()}</div>}
         </section>
         <section className={`chat-terminal primary-chat flex min-h-0 flex-1 flex-col ${broadcastActive && chatOpenDuringBroadcast ? "md:h-full md:min-h-0 md:border-l md:border-stone-800" : ""}`} hidden={broadcastActive && !chatOpenDuringBroadcast}>
           <div className={`thin-scroll min-h-0 flex-1 overflow-y-auto bg-white pt-1 dark:bg-stone-800 ${activeVoiceChannelId ? "pb-3" : "pb-6"}`} ref={chatLogRef}>{visibleMessages.length === 0 ? <div className="grid h-full place-content-center text-center text-xs text-stone-400">{messageSearch.trim() ? "Nenhuma mensagem encontrada nesta conversa." : <>Nenhuma mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}.<br />Comece a conversa desta sala.</>}</div> :

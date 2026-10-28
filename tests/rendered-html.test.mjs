@@ -2099,16 +2099,19 @@ test("tela cheia com voz ganha a barra de chamada centralizada embaixo, com popo
   assert.match(shell, /\{fullscreenCallBar && <div className=\{`fullscreen-call-bar pointer-events-none absolute inset-x-0 bottom-0 z-\[7\] flex justify-center bg-gradient-to-t from-black\/85/);
   const bar = shell.slice(shell.indexOf("{fullscreenCallBar && <div"));
   assert.match(bar, /role="toolbar" aria-label="Controles da chamada em tela cheia"/);
-  // mesmos controles do painel do usuário, chamando as mesmas ações
-  assert.match(bar, /aria-pressed=\{micMuted\}.*onClick=\{\(\) => onToggleMic\?\.\(\)\}/);
-  assert.match(bar, /aria-expanded=\{audioMenu === "mic"\} aria-label="Mais opções de microfone"/);
-  assert.match(bar, /aria-pressed=\{outputMuted\}.*onClick=\{\(\) => onToggleOutput\?\.\(\)\}/);
-  assert.match(bar, /aria-expanded=\{audioMenu === "output"\} aria-label="Mais opções de áudio"/);
-  assert.match(bar, /aria-pressed=\{cameraSharing\}.*onClick=\{requestCameraToggle\}/);
-  assert.match(bar, /aria-pressed=\{screenSharing\}.*void runOutsidePlayerFullscreen\(requestScreenShareToggle\)/);
-  assert.match(bar, /aria-pressed=\{Boolean\(syncSession\)\}.*void runOutsidePlayerFullscreen\(requestSyncSessionToggle\)/);
-  assert.match(bar, /soundboard-trigger.*aria-expanded=\{soundboardOpen\}.*onClick=\{onToggleSoundboard\}/);
-  assert.match(bar, /aria-label=\{mobileVoiceHangupTitle \?\? "Desconectar"\}.*onClick=\{onMobileVoiceHangup\}/);
+  // mesmos controles do painel do usuário, chamando as mesmas ações (renderCallControls também alimenta a barra da grade)
+  assert.ok(bar.includes("{renderCallControls()}"));
+  const controls = room.slice(room.indexOf("function renderCallControls() {"), room.indexOf("function focusCallTile("));
+  assert.match(room, /\{isConnectedToVoice && !playerFullscreen && <div className="call-controls-bar [^"]*" role="toolbar" aria-label="Controles da chamada">\{renderCallControls\(\)\}<\/div>\}/);
+  assert.match(controls, /aria-pressed=\{micMuted\}.*onClick=\{\(\) => onToggleMic\?\.\(\)\}/);
+  assert.match(controls, /aria-expanded=\{audioMenu === "mic"\} aria-label="Mais opções de microfone"/);
+  assert.match(controls, /aria-pressed=\{outputMuted\}.*onClick=\{\(\) => onToggleOutput\?\.\(\)\}/);
+  assert.match(controls, /aria-expanded=\{audioMenu === "output"\} aria-label="Mais opções de áudio"/);
+  assert.match(controls, /aria-pressed=\{cameraSharing\}.*onClick=\{requestCameraToggle\}/);
+  assert.match(controls, /aria-pressed=\{screenSharing\}.*void runOutsidePlayerFullscreen\(requestScreenShareToggle\)/);
+  assert.match(controls, /aria-pressed=\{Boolean\(syncSession\)\}.*void runOutsidePlayerFullscreen\(requestSyncSessionToggle\)/);
+  assert.match(controls, /soundboard-trigger.*aria-expanded=\{soundboardOpen\}.*onClick=\{onToggleSoundboard\}/);
+  assert.match(controls, /aria-label=\{mobileVoiceHangupTitle \?\? "Desconectar"\}.*onClick=\{onMobileVoiceHangup\}/);
   assert.match(bar, /aria-label="Sair da tela cheia"/);
   // régua: 48 de altura, raio 8, ícone 24; mutado = ícone vermelho
   assert.match(room, /const CALL_BAR_BUTTON_CLASS = "!h-12 !w-12 !rounded-lg/);
