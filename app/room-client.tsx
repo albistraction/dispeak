@@ -1288,6 +1288,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     leaveVoice,
     retryVoiceConnection: () => manualRetryRef.current?.(),
     showCallGrid: () => setCallGrid(true),
+    closeCallView: closeBroadcastPanel,
     playSoundboardSound,
   }));
 

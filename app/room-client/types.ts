@@ -170,6 +170,8 @@ export type RoomClientHandle = {
   retryVoiceConnection(): void;
   /** Abre a grade da chamada (ao clicar na sala de voz, como no Discord). */
   showCallGrid(): void;
+  /** Fecha a grade/o player e volta ao chat (ao clicar numa sala de texto). */
+  closeCallView(): void;
   /** Busca+decodifica (com cache por URL) e mistura um som do soundboard no
    * MESMO destino do supressor de ruído do microfone — sai pela track de voz
    * já em uso, não por um canal separado. `false` quando não há supressor
