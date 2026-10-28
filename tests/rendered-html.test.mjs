@@ -1063,18 +1063,58 @@ test("mantém ações de canais consistentes e mostra apenas conversas privadas 
   assert.match(profileAvatar, /<i className=\{`absolute -bottom-0\.5 -right-0\.5 h-2\.5 w-2\.5 rounded-full ring-2 ring-white dark:ring-stone-900/);
 });
 
-test("configurações pessoais viram camada própria e o servidor continua no Dialog largo", async () => {
+test("configurações pessoais e do servidor são camadas da mesma casca (SettingsShell)", async () => {
   // Desde 2026-10-26 as configurações pessoais saíram do Dialog de 680 com nav
   // de duas abas: são a SettingsLayer (barra lateral + conteúdo) e o perfil é
-  // editado no ProfileEditor (ver o teste da geometria logo abaixo). As
-  // configurações do servidor seguem no Dialog largo com nav + formulário.
+  // editado no ProfileEditor (ver o teste da geometria logo abaixo). Desde
+  // 2026-10-28 as configurações do servidor também deixaram o Dialog largo:
+  // ServerSettingsLayer usa a mesma SettingsShell, com "Perfil do servidor".
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const layer = await readFile(new URL("app/workspace-client/settings-layer.tsx", root), "utf8");
+  const serverLayer = await readFile(new URL("app/workspace-client/server-settings-layer.tsx", root), "utf8");
+  const editor = await readFile(new URL("app/workspace-client/profile-editor.tsx", root), "utf8");
 
   assert.match(workspace, /<SettingsLayer open=\{settingsOpen && Boolean\(settingsDraft\)\} user=\{profileUser\} section=\{settingsSection\} onSectionChange=\{setSettingsSection\} onEditProfile=\{openProfileEditor\} onClose=\{closeSettingsModal\}>/);
   assert.doesNotMatch(workspace, /title="Configurações pessoais" size="lg"/);
-  assert.match(workspace, /<Dialog open=\{serverSettingsOpen && Boolean\(serverDraft\) && Boolean\(server\)\} onClose=\{closeServerSettingsModal\} closeDisabled=\{settingsSaving\} title="Configurações do servidor" size="lg" body="flush" footer=/);
-  assert.match(workspace, /<div className="flex min-h-0 flex-1 flex-col sm:flex-row">/);
-  assert.match(workspace, /className="overflow-hidden rounded-xl border border-stone-200 dark:border-stone-800">\s*<div className="h-16 bg-cover bg-center"/);
+  // "Perfil" saiu do menu: o "Editar perfil" do cabeçalho já leva ao editor
+  assert.doesNotMatch(layer, /id: "profile"|label: "Perfil"/);
+  assert.match(layer, /export type SettingsSection = "account" \| "voice" \| "appearance";/);
+  assert.doesNotMatch(workspace, /settingsSection === "profile"|openSettings\("profile"\)/);
+  assert.match(layer, /export function SettingsShell<T extends string>\(/);
+  assert.match(layer, /return <SettingsShell open=\{open\} ariaLabel="Configurações pessoais" sidebarHeader=\{header\} groups=\{SETTINGS_GROUPS\}/);
+  // servidor: camada, não mais Dialog com rodapé "Salvar perfil"
+  assert.doesNotMatch(workspace, /title="Configurações do servidor" size="lg"|form="server-profile-form"|Salvar perfil/);
+  assert.match(workspace, /<ServerSettingsLayer open=\{serverSettingsOpen\} suspended=\{Boolean\(imageCrop\)\} server=\{server\} draft=\{serverDraft\} dirty=\{serverDraftDirty\(serverDraft, server\)\}/);
+  assert.match(serverLayer, /<SettingsShell open=\{open\} suspended=\{suspended\} ariaLabel="Configurações do servidor"[\s\S]*?title="Perfil do servidor" footer=\{footer\} onClose=\{requestClose\}>/);
+  assert.match(serverLayer, /label: server\.name, items: \[\{ id: "profile", label: "Perfil do servidor"/);
+  assert.match(serverLayer, /label: "Excluir servidor"[^}]*danger: true, action: onDelete/);
+  assert.match(workspace, /onDelete=\{server\.ownerId === user\.id \? requestServerDeletionFromSettings : undefined\}/);
+  assert.match(workspace, /setDeleteTarget\(\{ kind: "server", id: server\.id, name: server\.name \}\); \}/);
+  // campos e prévia em duas colunas a partir de lg; ícone/banner pelo mesmo recorte de imagem
+  assert.match(serverLayer, /grid gap-8 pb-16 lg:grid-cols-\[minmax\(0,1fr\)_300px\]/);
+  assert.match(serverLayer, /Recomendado: imagem quadrada de pelo menos 512x512\./);
+  assert.match(serverLayer, /"Enviando…" : "Alterar ícone"/);
+  assert.match(serverLayer, />Remover ícone<\/button>/);
+  assert.match(serverLayer, /"Enviando…" : "Alterar banner"/);
+  assert.match(serverLayer, />Remover banner<\/button>/);
+  assert.match(serverLayer, /<TextArea id="server-settings-description" value=\{draft\.description\} maxLength=\{280\} rows=\{3\}/);
+  assert.match(serverLayer, /\{draft\.description\.length\}\/280/);
+  assert.match(serverLayer, /server-settings-preview [^"]*lg:sticky lg:top-0/);
+  assert.match(serverLayer, /<h2 className=\{SETTINGS_FIELD_LABEL\}>Prévia<\/h2>/);
+  assert.match(serverLayer, /className="h-\[120px\] bg-cover bg-center" style=\{\{ backgroundColor: draft\.accentColor/);
+  assert.match(workspace, /onPickAsset=\{prepareProfileAsset\} onSave=\{\(\) => void saveServerProfile\(\)\}/);
+  // salvar sem botões de rodapé: barra de alterações não salvas presa à coluna de conteúdo; fechar com rascunho só treme
+  assert.match(serverLayer, /const footer = dirty \? <UnsavedChangesBar key=\{shakeKey\} shakeKey=\{shakeKey\}[^>]*contained/);
+  assert.match(editor, /Cuidado — você tem alterações não salvas!/);
+  assert.match(editor, /\$\{contained \? "absolute" : "fixed lg:absolute"\}/);
+  assert.match(serverLayer, /function requestClose\(\) \{ if \(dirty \|\| saving\) setShakeKey\(\(current\) => current \+ 1\); else onClose\(\); \}/);
+  assert.match(serverLayer, /useEscapeClose\(open && !suspended, requestClose\);/);
+  assert.doesNotMatch(workspace, /useEscapeClose\(serverSettingsOpen/);
+  // salvar mantém a camada aberta e refaz o rascunho a partir da resposta
+  assert.match(workspace, /async function saveServerProfile\(\) \{[\s\S]*?setServerDraft\(serverDraftFrom\(\{ \.\.\.server, \.\.\.result\.server \}\)\);\s*\}/);
+  assert.doesNotMatch(workspace, /setServerSettingsOpen\(false\); setServerDraft\(null\);\s*\} catch/);
+  // o recorte de imagem abre POR CIMA da camada (mesmo z-[1000], renderizado depois dela)
+  assert.ok(workspace.indexOf("<ServerSettingsLayer ") < workspace.indexOf("<ImageCropDialog "));
 });
 
 test("camada de configurações e editor de perfil seguem a régua medida (2026-10-26)", async () => {
@@ -1086,19 +1126,20 @@ test("camada de configurações e editor de perfil seguem a régua medida (2026-
   const css = await readFile(new URL("app/globals.css", root), "utf8");
 
   // camada: 1360x820 a 40 de cada borda, raio 12, borda 1, fundo escurecido; tela cheia no mobile
-  assert.match(layer, /className="fixed inset-0 z-\[1000\] bg-stone-950\/55 backdrop-blur-\[2px\]" role="dialog" aria-modal="true" aria-label="Configurações pessoais"/);
+  assert.match(layer, /className="fixed inset-0 z-\[1000\] bg-stone-950\/55 backdrop-blur-\[2px\]" role="dialog" aria-modal="true" aria-label=\{ariaLabel\}/);
   assert.match(layer, /settings-layer absolute inset-0 flex [^"]*sm:inset-10 sm:m-auto sm:max-h-\[820px\] sm:max-w-\[1360px\] sm:rounded-\[12px\] sm:border /);
   // barra lateral de 253 (padding 16 0 0 12), cabeçalho com avatar 48 + "Editar perfil", busca de 38 e grupos
   assert.match(layer, /settings-sidebar w-full shrink-0 flex-col bg-stone-100 pl-3 pt-4 sm:flex sm:w-\[253px\]/);
   assert.match(layer, /size="lg" \/><\/PresenceRing>[\s\S]*?text-base\/5 font-semibold[\s\S]*?onClick=\{onEditProfile\}>Editar perfil <RiPencilFill/);
   assert.match(layer, /relative mr-3 mt-4 h-\[38px\] shrink-0[\s\S]*?aria-label="Buscar nas configurações"/);
   assert.match(layer, /fold\(`\$\{item\.label\} \$\{item\.keywords\}`\)\.includes\(needle\)/);
-  assert.match(layer, /label: "Configurações de usuário", items: \[\r?\n\s*\{ id: "profile", label: "Perfil"[\s\S]*?\{ id: "account", label: "Conta e segurança"/);
+  assert.match(layer, /label: "Configurações de usuário", items: \[\r?\n\s*\{ id: "account", label: "Conta e segurança"/);
   assert.match(layer, /label: "Experiência", items: \[\r?\n\s*\{ id: "voice", label: "Voz e vídeo"[\s\S]*?\{ id: "appearance", label: "Aparência"/);
   assert.match(layer, /flex h-9 w-full items-center gap-2\.5 rounded-lg px-2\.5 text-left text-base\/5/);
   assert.match(layer, /text-sm\/\[18px\] font-medium text-stone-500 dark:text-stone-400">\{group\.label\}<\/h2>/);
   // conteúdo: título 16/20 peso 500 a 24 do topo, fechar 32x32 raio 8, corpo de até 700 com rolagem própria
-  assert.match(layer, /pl-4 pr-16 pt-6">[\s\S]*?<h1 className="truncate text-base\/5 font-medium">\{SETTINGS_LABELS\[section\]\}<\/h1>/);
+  assert.match(layer, /pl-4 pr-16 pt-6">[\s\S]*?<h1 className="truncate text-base\/5 font-medium">\{title\}<\/h1>/);
+  assert.match(layer, /title=\{SETTINGS_LABELS\[section\]\} onClose=\{onClose\}>/);
   assert.match(layer, /<IconButton size="sm" className="absolute right-4 top-4 z-10" onClick=\{onClose\} aria-label="Fechar configurações"/);
   assert.match(layer, /overflow-y-auto px-4 pb-10 pt-6">\s*<div className="mx-auto grid w-full max-w-\[700px\] gap-8">/);
   assert.match(layer, /export const SETTINGS_FIELD_LABEL = "text-base\/5 font-medium/);
@@ -1147,7 +1188,7 @@ test("camada de configurações e editor de perfil seguem a régua medida (2026-
 
   // acessibilidade: as duas camadas prendem o foco e tratam o Esc (o editor respeita o rascunho)
   assert.match(overlay, /export function useFocusTrap\(/);
-  assert.match(layer, /useFocusTrap\(layerRef, open, false, onClose\);/);
+  assert.match(layer, /useFocusTrap\(layerRef, open, suspended, onClose\);/);
   assert.match(editor, /useFocusTrap\(layerRef, open, suspended, requestClose\);/);
   assert.match(editor, /role="dialog" aria-modal="true" aria-labelledby="profile-editor-title"/);
 });
@@ -1343,8 +1384,10 @@ test("moderniza upload de avatar/banner e move membros para a barra do canal", a
   // no hover/focus — Tailwind puro (opacity-0 + hover:opacity-100), sem classe
   // dedicada nem regra ":hover"/": focus-within" solta em globals.css.
   // desde 2026-10-26 o avatar/banner pessoal muda nos blocos de 100x100 do editor de perfil; o ícone do servidor mantém o overlay de câmera no hover
-  assert.match(workspace, /<label className="relative cursor-pointer" data-tooltip=\{profileUploading === "server-icon" \? "Enviando ícone…" : "Alterar ícone do servidor"\}><ProfileAvatar[\s\S]*?<span className="absolute inset-0 grid place-items-center rounded-full bg-black\/0 text-white opacity-0 transition-opacity hover:bg-black\/40 hover:opacity-100" aria-hidden="true">/);
-  assert.match(workspace, /<label className="cursor-pointer text-stone-400 hover:text-stone-700 dark:hover:text-stone-200" data-tooltip=\{profileUploading === "server-banner" \? "Enviando banner…" : "Alterar banner"\}>/);
+  // desde 2026-10-28 ícone e banner do servidor mudam nas configurações do servidor (camada), por botões "Alterar ícone"/"Alterar banner" ligados ao mesmo recorte
+  const serverLayer = await readFile(new URL("app/workspace-client/server-settings-layer.tsx", root), "utf8");
+  assert.match(serverLayer, /<Button onClick=\{\(\) => iconInputRef\.current\?\.click\(\)\} disabled=\{Boolean\(uploading\)\}>/);
+  assert.match(serverLayer, /if \(file\) onPickAsset\(file, kind\); event\.currentTarget\.value = "";/);
   assert.match(workspace, /onPickAsset=\{prepareProfileAsset\}/);
   // o recorte de imagem (avatar/banner/ícone de servidor) passa pelo mesmo
   // <ImageCropDialog> de app/ui, não por um fluxo de upload cru por campo
@@ -1900,7 +1943,6 @@ test("modais seguem a régua de geometria da referência sem herdar as cores del
   assert.doesNotMatch(room, /role="dialog" aria-modal="true"/);
   // ações dos formulários vivem no rodapé, ligadas ao <form> pelo atributo form
   assert.match(workspace, /<Button className="w-full" variant="primary" type="submit" form="create-dialog-form">Criar<\/Button>/);
-  assert.match(workspace, /<Button type="submit" form="server-profile-form" variant="primary"/);
   assert.match(room, /<Button className="w-full" variant="primary" type="submit" form="sync-reload-form">Recarregar player<\/Button>/);
 });
 
@@ -1987,9 +2029,9 @@ test("régua do banner isolado: servidor 130/15, card de perfil 300/105/80@16,61
   assert.match(workspace, /profile-card-popover fixed z-\[600\] w-\[min\(300px,calc\(100vw-20px\)\)\] overflow-hidden rounded-lg [^"]*ring-1 /);
   assert.match(workspace, /const width = Math\.min\(300, window\.innerWidth - 20\);/);
   assert.doesNotMatch(`${workspace}\n${editor}`, /max-w-\[330px\]|min\(330px/);
-  // mini-card "No card de perfil" e a seção Perfil das configurações usam o mesmo ProfileCard popover de 300
+  // mini-card "No card de perfil" usa o mesmo ProfileCard popover de 300 (a seção "Perfil" das configurações saiu em 2026-10-28)
   assert.match(editor, /<div className="w-full max-w-\[300px\] overflow-hidden rounded-lg [^"]*"><ProfileCard profile=\{preview\} \/><\/div>/);
-  assert.match(workspace, /<div className="w-full max-w-\[300px\] overflow-hidden rounded-lg [^"]*"><ProfileCard profile=\{profileUser\} \/><\/div>/);
+  assert.doesNotMatch(workspace, /<ProfileCard profile=\{profileUser\} \/>/);
 
   // prévia: 400 de largura, banner 400x140 com raio 16 em cima, avatar 120 com anel de 9 (138) no canto 32,80, nome 24/32 logo abaixo
   assert.match(card, /preview: \{ banner: "h-\[140px\] rounded-t-2xl", avatarBox: "left-\[32px\] top-\[80px\]", avatar: "4xl", avatarRing: "ring-\[9px\]", dot: "[^"]*h-\[26px\] w-\[26px\][^"]*", body: "gap-4 px-4 pb-6 pt-\[76px\]", name: "text-2xl\/8 font-semibold"/);
