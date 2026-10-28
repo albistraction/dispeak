@@ -14,7 +14,7 @@
 | **messageScope** | Prop de `RoomClient` (`"channel"` \| `"direct"`) que decide se o chat renderizado é de uma sala de servidor ou de uma conversa direta — o componente e os endpoints chamados são os mesmos, só a rota muda. |
 | **Condutor / seguidor** | Papéis da sessão de player sincronizado. Condutor é quem iniciou (`sync_start`), tem controles reais e emite `sync_state`; seguidores só recebem e corrigem deriva, nunca viram fonte. |
 | **RNNoise** | Modelo de supressão de ruído baseado em rede neural, rodando via WebAssembly (`@sapphi-red/web-noise-suppressor`) dentro de um `AudioWorklet`, como parte do pipeline de processamento de microfone. |
-| **Perfil de supressão** | `light` \| `balanced` \| `strong` — controla se roda RNNoise, filtro nativo do navegador, e se tem um gate de ruído adicional (só `strong`). Definido em `app/voice-settings.ts`. |
+| **Perfil de supressão** | `light` \| `balanced` \| `strong` — controla o supressor neural no cliente (nenhum / RNNoise / GTCRN), o filtro nativo do navegador (só `light`) e o gate de voz em AudioWorklet (`balanced` e `strong`). Definido em `app/voice-settings.ts`. |
 | **TURN temporário** | Credenciais de relay TURN emitidas pela Cloudflare com validade curta (`CLOUDFLARE_TURN_TTL_SECONDS`), renovadas antes de expirar, usadas só quando STUN/P2P direto falha (NAT simétrico, CGNAT, firewall). |
 | **R2** | Cloudflare R2 — armazenamento de objetos S3-compatível usado para avatares, banners, anexos de chat e figurinhas. Nunca guarda mídia de chamada. |
 | **`PublicUser`** | Função que serializa um usuário para resposta de API, escondendo hash/salt/iterações de senha. É o único serializador de usuário usado no backend. |

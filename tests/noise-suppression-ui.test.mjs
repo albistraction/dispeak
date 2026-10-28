@@ -99,6 +99,49 @@ test("usa AudioWorklet (nunca ScriptProcessorNode, obsoleto/thread principal) pa
   assert.doesNotMatch(room, /ScriptProcessorNode/);
   assert.match(room, /context\.audioWorklet\.addModule/);
   assert.match(room, /RnnoiseWorkletNode/);
+  assert.match(room, /GtcrnWorkletNode/);
+});
+
+test("supressão neural roda no cliente, antes do Opus: GTCRN no Forte com queda pro RNNoise, assets da própria origem", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const nodeSource = room.slice(room.indexOf("async function createNeuralSuppressorNode"), room.indexOf("function disposeVoiceSuppressor"));
+  // Worklet + WASM via `?url` do Vite (servidos pela própria origem), nunca CDN.
+  assert.match(nodeSource, /import\("@sapphi-red\/web-noise-suppressor\/gtcrnWorklet\.js\?url"\)/);
+  assert.match(nodeSource, /import\("@sapphi-red\/web-noise-suppressor\/gtcrn\.wasm\?url"\)/);
+  assert.match(nodeSource, /import\("@sapphi-red\/web-noise-suppressor\/rnnoise_simd\.wasm\?url"\)/);
+  assert.doesNotMatch(nodeSource, /https?:\/\//, "o supressor não pode ser carregado de CDN");
+  // O processador do pacote emite silêncio pra sempre se o WASM falhar dentro
+  // do worklet — validar antes é o que garante a queda pro fallback.
+  assert.equal((nodeSource.match(/if \(!WebAssembly\.validate\(wasmBinary\)\) throw/g) ?? []).length, 2);
+
+  const suppressorSource = room.slice(room.indexOf("async function createVoiceSuppressor"), room.indexOf("function workletUrl"));
+  assert.match(suppressorSource, /const order: NeuralSuppressor\[\] = neural === "gtcrn" \? \["gtcrn", "rnnoise"\] : \["rnnoise"\];/);
+  assert.match(suppressorSource, /suppressor\.onprocessorerror = \(\) => \{/);
+  // Rebuild após travar mantém o MESMO microfone (não cai pro dispositivo padrão).
+  assert.match(suppressorSource, /void enableMic\(rawStream\.getAudioTracks\(\)\[0\]\?\.getSettings\(\)\.deviceId, voiceSettingsRef\.current, true\);/);
+
+  const enableMicSource = room.slice(room.indexOf("async function enableMic("), room.indexOf("function activePlayerElement"));
+  assert.match(enableMicSource, /Não foi possível carregar a supressão de ruído neste navegador\. Usando o filtro nativo\./);
+  assert.match(enableMicSource, /A supressão forte \(GTCRN\) não carregou neste navegador\. Usando o RNNoise\./);
+});
+
+test("o round-trip de aprimoramento no servidor fica desligado por padrão (o Forte é local)", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  assert.match(room, /const CLOUD_VOICE_ENHANCE_ENABLED = false;/);
+  // O código do round-trip continua lá, só atrás do flag.
+  assert.match(room, /if \(CLOUD_VOICE_ENHANCE_ENABLED && settings\.noiseSuppression === "strong"/);
+});
+
+test("o gate de voz roda em AudioWorklet depois do compressor e não derruba a cadeia se falhar", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const suppressorSource = room.slice(room.indexOf("async function createVoiceSuppressor"), room.indexOf("function workletUrl"));
+  assert.match(suppressorSource, /await loadVoiceGateWorkletModule\(context\);/);
+  assert.match(suppressorSource, /\} catch \{ gate = null; \}/);
+  assert.match(suppressorSource, /if \(gate\) compressor\.connect\(gate\)\.connect\(limiter\)\.connect\(micMuteGain\)\.connect\(destination\);/);
+  // O nivelador só ajusta o ganho enquanto o gate diz que há fala.
+  assert.match(suppressorSource, /gate\.port\.onmessage = \(event\) => \{ gateOpen = event\.data === true; \};/);
+  assert.match(suppressorSource, /\(gate && !gateOpen\)\) return;/);
+  assert.doesNotMatch(suppressorSource, /createAnalyser\(\);\s*gateAnalyser/);
 });
 
 test("o medidor visual não roda a cada frame de áudio nem trava a UI por RNNoise, e continua transmitindo presença com a aba em segundo plano", async () => {

@@ -34,13 +34,14 @@ Pipeline em `enableMic`/`microphoneConstraints`/`createVoiceSuppressor`
    `autoGainControl` configuráveis por `[SYMBOL:VoiceSettings]`
    (`app/voice-settings.ts`), `channelCount:1`, `sampleRate:{ideal:48000}`.
 2. Cadeia Web Audio, roda para **todos** os perfis de supressão:
-   `source → highPass (MIC_HIGHPASS_HZ/Q) → [RNNoise worklet OU round-trip de
-   aprimoramento no backend, só se usesRnnoise(profile)] → proximityCut →
-   presenceBoost → compressor → destination`. No perfil `"strong"` insere um
-   gate (analyser + GainNode) entre `compressor` e `destination` — usado
-   sempre que o round-trip de aprimoramento não está ativo (local puro ou
-   degradado).
-3. **Perfil `"strong"` tenta primeiro o aprimoramento no backend** (ver seção
+   `source → highPass (MIC_HIGHPASS_HZ/Q) → [supressor neural em AudioWorklet:
+   RNNoise no "balanced", GTCRN no "strong" (cai pro RNNoise) —
+   neuralSuppressorFor(profile)] → proximityCut → presenceBoost → compressor →
+   [gate de voz em AudioWorklet, voiceGateParams(profile, noiseGate)] →
+   limiter → micMuteGain → destination`. Com supressor neural, o
+   `noiseSuppression` nativo fica desligado (um supressor só). Ver
+   `.claude/docs/arquitetura.md#supressão-de-ruído-no-cliente-2026-10-28`.
+3. **Desligado por padrão desde 2026-10-28** (`CLOUD_VOICE_ENHANCE_ENABLED = false`). Quando ligado, o perfil `"strong"` tenta primeiro o aprimoramento no backend (ver seção
    dedicada abaixo) em vez da RNNoise local: abre `VoiceEnhanceConnection`
    (`app/room-client/voice-enhance-connection.ts`) + os worklets de
    captura/playback (`voice-enhance-capture-worklet.ts`/
@@ -53,10 +54,10 @@ Pipeline em `enableMic`/`microphoneConstraints`/`createVoiceSuppressor`
    ordem nativa em navegadores antigos). `[SYMBOL:tuneMicEncoding]` fixa
    `maxBitrate = MIC_MAX_BITRATE_BPS` (96000) no `RTCRtpSender` via
    `setParameters` — chamado ao criar cada par novo e após cada `replaceTrack`.
-   `[SYMBOL:enableOpusFecAndDtx]` (`app/voice-settings.ts`, pura, testada em
+   `[SYMBOL:enableOpusFec]` (`app/voice-settings.ts`, pura, testada em
    `tests/voice-settings.test.mjs`) ajusta a linha `a=fmtp` do Opus na
    descrição local (oferta/resposta da malha de voz) para garantir
-   `useinbandfec=1;usedtx=1` — não existe API JS própria para FEC/DTX do
+   `useinbandfec=1` (DTX saiu em 2026-10-28) — não existe API JS própria para FEC do
    Opus, só ajuste de SDP; a função nunca lança e devolve o SDP intacto se
    não encontrar Opus, então uma negociação nunca quebra por causa disso.
 5. Fallback: se a cadeia Web Audio falhar (ex.: `AudioWorklet`
@@ -410,7 +411,7 @@ vaza para a próxima sala. No fallback remove a track de cada peer
 (`RTCRtpSender.replaceTrack(null)`/`removeTrack`), para o ciclo de tuning
 de bitrate, para as tracks locais (`MediaStreamTrack.stop()`), avisa via
 `media_state`/`screen_state` (datachannel), renegocia. `disposeVoiceSuppressor`
-desconecta todos os nós Web Audio, para o timer do gate, para as tracks de
+desconecta todos os nós Web Audio, solta o worklet do gate, para as tracks de
 saída e da fonte, fecha o `AudioContext`.
 
 ## Sincronização de player (`[MODULE:PLAYBACK_SYNC]`)
