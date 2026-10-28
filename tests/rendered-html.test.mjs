@@ -1866,7 +1866,7 @@ test("painel do usuário segue a ordem e a geometria do Discord e a barra de ser
   const rail = await readFile(new URL("app/workspace-client/server-rail.tsx", root), "utf8");
   const avatar = await readFile(new URL("app/ui/avatar.tsx", root), "utf8");
   const profileAvatar = await readFile(new URL("app/workspace-client/profile-avatar.tsx", root), "utf8");
-  const dock = workspace.slice(workspace.indexOf("<section ref={userDockRef}"), workspace.indexOf("{connectionStatsOpen && <div className=\"connection-stats-popover"));
+  const dock = workspace.slice(workspace.indexOf("<section ref={userDockRef}"), workspace.indexOf("{connectionStatsOpen && <ConnectionStatsPopover"));
   const order = (labels) => labels.map((label) => { const index = dock.indexOf(label); assert.ok(index >= 0, `faltou ${label} no painel`); return index; });
   const isAscending = (indexes) => indexes.every((value, index) => index === 0 || indexes[index - 1] < value);
 
@@ -1985,7 +1985,7 @@ test("segunda passada da régua: cabeçalho de 49 com banner, categoria 14/18, b
   assert.doesNotMatch(composerBox, /h-4 w-4|h-10 w-10/);
   // o estado P2P e o perfil de supressão continuam visíveis, no popover de estatísticas
   assert.match(room, /suppression: micMuted \? `\$\{voiceSuppressionLabel\} · microfone mudo` : voiceSuppressionLabel,/);
-  assert.match(workspace, /<small className="block text-stone-400">Supressão de ruído<\/small><b>\{connectionStats\?\.suppression \?\? "—"\}<\/b>/);
+  assert.match(await readFile(new URL("app/workspace-client/connection-stats-popover.tsx", root), "utf8"), /Supressão de ruído<\/dt><dd className="truncate">\{stats\?\.suppression \?\? "—"\}<\/dd>/);
 
   // reportar bug: gatilho de 32 no cabeçalho, nada fixed por cima do composer; a animação parte do botão visível
   assert.doesNotMatch(bugReport, /fixed bottom-|h-14 w-14|animate-bug-pulse/);
@@ -2173,4 +2173,18 @@ test("modal de transmissão segue o fluxo em dois passos: fonte e configuraçõe
   // toda superfície com par claro/escuro, sem hex fixo
   assert.doesNotMatch(shareDialog, /#[0-9a-f]{3,6}\b/i);
   assert.match(shareDialog, /bg-stone-100 [^"]*dark:bg-white\/5/);
+});
+
+test("popover de conexão mostra o gráfico de ping como o Discord: histórico, ping médio, último ping e perda", async () => {
+  const popover = await readFile(new URL("app/workspace-client/connection-stats-popover.tsx", root), "utf8");
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  assert.match(popover, /PING_HISTORY_MS = 5 \* 60 \* 1000/);
+  assert.match(popover, /<polyline[^>]*className="stroke-brand-500 dark:stroke-brand-400"/);
+  assert.match(popover, /Ping médio/);
+  assert.match(popover, /Último ping/);
+  assert.match(popover, /Perda de pacotes/);
+  assert.doesNotMatch(popover, /#[0-9a-f]{3,6}\b/i, "cores só por token");
+  // amostra mesmo com o popover fechado, para o gráfico já abrir com histórico
+  assert.match(workspace, /window\.setInterval\(refresh, connectionStatsOpen \? 2000 : 5000\)/);
+  assert.match(workspace, /<ConnectionStatsPopover stats=\{connectionStats\}/);
 });
