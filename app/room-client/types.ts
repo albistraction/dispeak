@@ -3,6 +3,7 @@ import type { SfuTrackDescriptor } from "../cloudflare-sfu";
 import type { VoiceSettings } from "../voice-settings";
 import type { User, VoiceMember } from "../workspace-client";
 import type { VoiceEnhanceConnection } from "./voice-enhance-connection";
+import type { CallGridParticipant } from "./call-grid-layout";
 
 export type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
 export type MessageReaction = { kind: "emoji" | "sticker"; value: string; count: number; reactedByMe: boolean };
@@ -241,6 +242,8 @@ export type RoomClientProps = {
   channelTopic?: string;
   /** Avatar/cor por userId para o cabeçalho dos grupos de mensagens — ChatMessage não carrega avatar, então o workspace junta o que já conhece (membros, amigos, você). */
   authorDirectory?: ReadonlyMap<string, { avatarUrl?: string | null; accentColor?: string }>;
+  /** Quem está na chamada de voz ativa (fala/mudo/avatar), para a grade de quadradinhos do painel de mídia — o workspace já tem o roster; aqui só desenha. */
+  callParticipants?: CallGridParticipant[];
 };
 
 export type TurnConfiguration = {
