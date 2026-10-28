@@ -111,3 +111,25 @@ test("sem entrada conectada o processador continua vivo e emite silêncio", () =
   assert.equal(gate.process([[]], [[output]]), true);
   assert.ok(output.every((sample) => sample === 0));
 });
+
+// Fala contínua em nível baixo-normal depois do compressor (-35 dBFS RMS nas
+// sílabas), com envelope silábico de 4 Hz e pausas de 150 ms entre palavras:
+// depois de abrir, o gate não pode modular a voz em nenhum dos três níveis.
+test("fala contínua em nível de fala baixa passa intacta: o gate não modula a voz", () => {
+  for (const level of ["gentle", "medium", "aggressive"]) {
+    const params = voiceGateParams("strong", level);
+    const { gate } = loadGate(params);
+    const lookahead = Math.round((params.lookaheadMs * SAMPLE_RATE) / 1000);
+    const wordSamples = 0.6 * SAMPLE_RATE, pauseSamples = 0.15 * SAMPLE_RATE;
+    const speech = (index) => {
+      const inWord = index % (wordSamples + pauseSamples);
+      if (inWord >= wordSamples) return 0;
+      const syllable = 0.35 + 0.65 * Math.abs(Math.sin((Math.PI * 4 * index) / SAMPLE_RATE));
+      return Math.SQRT2 * dbToAmplitude(-35) * syllable * Math.sin((2 * Math.PI * 180 * index) / SAMPLE_RATE);
+    };
+    const { input, output } = run(gate, speech, blocksFor(3000));
+    assert.deepEqual(gate.port.messages, [true], `${level}: o gate fechou no meio da fala`);
+    const opened = blocksFor(30) * BLOCK;
+    for (let i = opened + lookahead; i < output.length; i++) assert.ok(Math.abs(output[i] - input[i - lookahead]) < 1e-6, `${level}: amostra ${i} atenuada`);
+  }
+});

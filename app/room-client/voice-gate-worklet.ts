@@ -1,5 +1,5 @@
 // Gate de voz em AudioWorklet (thread de áudio), depois do supressor neural
-// (RNNoise/GTCRN) — substitui o gate antigo de setInterval(40ms) +
+// (RNNoise + seco alinhado) — substitui o gate antigo de setInterval(40ms) +
 // AnalyserNode na thread principal, que media só 5 ms a cada 40 ms, fechava na
 // hora sem hold e exigia 70 ms contínuos para reabrir (comia começo de frase e
 // fim de palavra). Este decide a cada bloco de 128 amostras (2,7 ms a 48 kHz):
