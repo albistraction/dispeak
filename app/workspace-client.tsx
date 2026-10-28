@@ -24,6 +24,7 @@ import { ProfileEditor, profileDraftDirty, profileDraftFrom } from "./workspace-
 import { SETTINGS_FIELD_LABEL, SETTINGS_HINT, SettingsLayer, type SettingsSection } from "./workspace-client/settings-layer";
 import { ServerSettingsLayer, serverDraftDirty, serverDraftFrom, type ServerDraft } from "./workspace-client/server-settings-layer";
 import { CallTimer } from "./workspace-client/call-timer";
+import { ConnectionStatsPopover, PING_HISTORY_MS, type PingSample } from "./workspace-client/connection-stats-popover";
 import { callStartedAtByChannel, createRevisionTracker, createVoiceRosterStore, deriveVisibleMembers, hasAnyActiveSession, isStaleRevision, recordAppliedRevision, reconcileVoiceRosterSnapshot, removeVoiceSession, sessionKeyFor, upsertVoiceSession } from "./workspace-client/voice-roster";
 
 export type { InvitePreviewChannel, InvitePreviewServer, User, VoiceMember } from "./workspace-client/types";
@@ -193,6 +194,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [connectionStatsOpen, setConnectionStatsOpen] = useState(false);
   const [connectionStats, setConnectionStats] = useState<VoiceConnectionStats | null>(null);
   const [connectionStatsLoading, setConnectionStatsLoading] = useState(false);
+  // Por chamada: trocar de canal começa um histórico novo sem precisar de um efeito só para zerar.
+  const [pingHistory, setPingHistory] = useState<{ channelId: string; samples: PingSample[] }>({ channelId: "", samples: [] });
+  const pingSamples = pingHistory.channelId === activeVoiceChannelId ? pingHistory.samples : [];
   const [soundboardOpen, setSoundboardOpen] = useState(false);
   const [soundboardTab, setSoundboardTab] = useState<"search" | "trending">("trending");
   const [soundboardQuery, setSoundboardQuery] = useState("");
@@ -794,18 +798,25 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   // quando o usuário troca de aba. Os controles do rodapé (mutar, sair da
   // chamada etc.) sempre agem em quem estiver com a chamada de verdade.
   const activeRoomRef = activeVoicePrivate ? directRoomRef : roomRef;
+  // Histórico do ping da chamada (gráfico do popover): amostra a cada 5 s
+  // enquanto houver voz conectada, para o gráfico já abrir com os últimos
+  // minutos; com o popover aberto, a cada 2 s. Zera ao trocar de chamada.
   useEffect(() => {
-    if (!connectionStatsOpen || !activeVoiceChannelId) return;
+    if (!activeVoiceChannelId) return;
     let active = true;
     const refresh = async () => {
-      setConnectionStatsLoading((current) => current || !connectionStats);
+      if (connectionStatsOpen) setConnectionStatsLoading((current) => current || !connectionStats);
       const stats = await activeRoomRef.current?.getConnectionStats().catch(() => null);
       if (!active) return;
+      const at = Date.now();
+      const sample = { at, latencyMs: stats?.latencyMs ?? null, packetLossPercent: stats?.packetLossPercent ?? null };
+      setPingHistory((current) => ({ channelId: activeVoiceChannelId, samples: [...(current.channelId === activeVoiceChannelId ? current.samples.filter((item) => item.at > at - PING_HISTORY_MS) : []), sample] }));
+      if (!connectionStatsOpen) return;
       setConnectionStats(stats ?? null);
       setConnectionStatsLoading(false);
     };
     void refresh();
-    const interval = window.setInterval(refresh, 2000);
+    const interval = window.setInterval(refresh, connectionStatsOpen ? 2000 : 5000);
     return () => { active = false; window.clearInterval(interval); };
   }, [connectionStatsOpen, activeVoiceChannelId, activeVoicePrivate]);
   useEffect(() => {
@@ -1925,28 +1936,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                   <IconButton size="sm" className={DOCK_ICON_CLASS} aria-label="Configurações de voz" title="Configurações de voz" onClick={() => void openSettings()}><RiSettings3Fill className="h-5 w-5" /></IconButton>
                 </div>
               </div>
-            {connectionStatsOpen && <div className="connection-stats-popover absolute bottom-full left-2 z-[600] mb-2 w-72 max-w-[calc(100vw-5.5rem)] overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Estatísticas da conexão">
-              <header className="flex items-center justify-between border-b border-stone-200 px-3.5 py-2.5 text-sm font-semibold dark:border-stone-800"><span className="flex items-center gap-2"><RiSignalTowerFill className="h-4 w-4" /><b>Conexão de voz</b></span><button type="button" onClick={() => setConnectionStatsOpen(false)} aria-label="Fechar estatísticas" className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"><RiCloseFill className="h-4 w-4" /></button></header>
-              {connectionStatsLoading && !connectionStats ? <p className="p-3.5 text-xs text-stone-500">Medindo conexão…</p> : <div className="grid grid-cols-2 gap-2.5 p-3.5 text-xs">
-                <span><small className="block text-stone-400">Estado</small><b className={connectionStats?.status === "connected" ? "text-brand-600" : connectionStats?.status === "failed" ? "text-red-600" : "text-amber-600"}>{connectionStats?.status === "connected" ? "Conectada" : connectionStats?.status === "degraded" ? "Instável" : connectionStats?.status === "recovering" ? "Reconectando" : connectionStats?.status === "failed" ? "Falhou" : connectionStats?.status === "connecting" ? "Conectando" : connectionStats?.status === "offline" ? "Offline" : "Aguardando"}</b></span>
-                <span><small className="block text-stone-400">Participantes</small><b>{connectionStats?.peers ?? 0}</b></span>
-                <span><small className="block text-stone-400">Latência</small><b>{connectionStats?.latencyMs == null ? "—" : `${connectionStats.latencyMs} ms`}</b></span>
-                <span><small className="block text-stone-400">Perda</small><b>{connectionStats?.packetLossPercent == null ? "—" : `${connectionStats.packetLossPercent}%`}</b></span>
-                <span><small className="block text-stone-400">Jitter</small><b>{connectionStats?.jitterMs == null ? "—" : `${connectionStats.jitterMs} ms`}</b></span>
-                <span><small className="block text-stone-400">Rota</small><b>{connectionStats?.route === "relay" ? "TURN" : connectionStats?.route === "direct" ? "P2P direta" : connectionStats?.route === "mixed" ? "P2P + TURN" : "—"}{connectionStats?.protocol ? ` · ${connectionStats.protocol}` : ""}</b></span>
-                <span className="col-span-2"><small className="block text-stone-400">Supressão de ruído</small><b>{connectionStats?.suppression ?? "—"}</b></span>
-              </div>}
-              {Boolean(connectionStats?.perPeer.some((peer) => peer.status !== "connected")) && <div className="border-t border-stone-200 px-3.5 py-2.5 text-xs dark:border-stone-800">
-                <small className="mb-1.5 block text-stone-400">Participantes com problema</small>
-                <ul className="space-y-1">
-                  {connectionStats!.perPeer.filter((peer) => peer.status !== "connected").map((peer) => <li key={peer.userId} className="flex items-center justify-between gap-2"><span className="truncate">{peer.displayName}</span><b className={peer.status === "failed" ? "text-red-600" : "text-amber-600"}>{peer.status === "failed" ? "Falhou" : peer.status === "recovering" ? "Reconectando" : "Conectando"}</b></li>)}
-                </ul>
-              </div>}
-              {connectionStats?.status === "failed" && <div className="border-t border-stone-200 p-3.5 dark:border-stone-800">
-                <Button size="sm" className="w-full" onClick={() => activeRoomRef.current?.retryVoiceConnection()}>Tentar novamente</Button>
-              </div>}
-              <p className="border-t border-stone-200 px-3.5 py-2 text-[10px] text-stone-400 dark:border-stone-800">Atualiza automaticamente a cada 2 segundos.</p>
-            </div>}
+            {connectionStatsOpen && <ConnectionStatsPopover stats={connectionStats} loading={connectionStatsLoading} samples={pingSamples} now={pingSamples.at(-1)?.at ?? 0} onClose={() => setConnectionStatsOpen(false)} onRetry={() => activeRoomRef.current?.retryVoiceConnection()} />}
             {quickAudioMenu === "mic" && dockPopover(<div className="voice-quick-menu absolute bottom-full left-2 z-[600] mb-2 w-72 max-w-[calc(100vw-5.5rem)] overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Opções de microfone">
               <header className="flex items-center justify-between border-b border-stone-200 px-3.5 py-2.5 text-sm font-semibold dark:border-stone-800"><span className="flex items-center gap-2"><RiMicFill className="h-4 w-4" /><b>Microfone</b></span><button type="button" onClick={() => setQuickAudioMenu("")} aria-label="Fechar opções de microfone" className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"><RiCloseFill className="h-4 w-4" /></button></header>
               <div className="grid gap-2.5 p-3.5">
