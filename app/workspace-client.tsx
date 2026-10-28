@@ -1680,7 +1680,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
 
   async function toggleQuickNoiseSuppression() {
     if (!activeVoiceChannelId) return;
-    const next: VoiceSettings = { ...voiceSettings, noiseSuppression: voiceSettings.noiseSuppression !== "light" ? "light" : "strong", noiseGate: "aggressive" };
+    const next: VoiceSettings = { ...voiceSettings, noiseSuppression: voiceSettings.noiseSuppression !== "light" ? "light" : "balanced" };
     if (!await activeRoomRef.current?.applyVoiceSettings(next, selectedMicrophone || undefined)) {
       setError("Não foi possível alterar a supressão de ruído.");
       return;

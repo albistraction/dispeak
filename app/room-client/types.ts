@@ -111,16 +111,13 @@ export type VoiceSuppressorHandle = {
    * audível pros outros mesmo com o mic mutado. Ver setMicrophoneMuted. */
   micMuteGain: GainNode;
   highPass: BiquadFilterNode;
-  proximityCut: BiquadFilterNode;
-  clickCut: BiquadFilterNode;
-  clickCut2: BiquadFilterNode;
-  presenceBoost: BiquadFilterNode;
-  deEss: BiquadFilterNode;
   limiter: WaveShaperNode;
   inputGain: GainNode;
   suppressor?: AudioWorkletNode & { destroy(): void };
-  /** Supressor neural que de fato carregou (o "Forte" cai de GTCRN pra RNNoise se precisar). */
-  suppressorKind?: "rnnoise" | "gtcrn";
+  /** Supressor neural que de fato carregou. */
+  suppressorKind?: "rnnoise";
+  /** Limite de atenuação: mistura o seco alinhado à saída do supressor (app/room-client/voice-dry-mix-worklet.ts). */
+  dryMix?: AudioWorkletNode;
   /** Gate de voz em AudioWorklet (app/room-client/voice-gate-worklet.ts) — só nos perfis com supressor neural. */
   gate?: AudioWorkletNode;
   levelerGain?: GainNode;

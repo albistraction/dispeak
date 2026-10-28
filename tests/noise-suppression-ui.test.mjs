@@ -99,30 +99,44 @@ test("usa AudioWorklet (nunca ScriptProcessorNode, obsoleto/thread principal) pa
   assert.doesNotMatch(room, /ScriptProcessorNode/);
   assert.match(room, /context\.audioWorklet\.addModule/);
   assert.match(room, /RnnoiseWorkletNode/);
-  assert.match(room, /GtcrnWorkletNode/);
+  // GTCRN saiu (2026-10-28): roda a 16 kHz por dentro, voz abafada.
+  assert.doesNotMatch(room, /GtcrnWorkletNode|gtcrn/i);
 });
 
-test("supressão neural roda no cliente, antes do Opus: GTCRN no Forte com queda pro RNNoise, assets da própria origem", async () => {
+test("supressão neural roda no cliente, antes do Opus: RNNoise de banda cheia nos dois perfis, assets da própria origem", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const nodeSource = room.slice(room.indexOf("async function createNeuralSuppressorNode"), room.indexOf("function disposeVoiceSuppressor"));
   // Worklet + WASM via `?url` do Vite (servidos pela própria origem), nunca CDN.
-  assert.match(nodeSource, /import\("@sapphi-red\/web-noise-suppressor\/gtcrnWorklet\.js\?url"\)/);
-  assert.match(nodeSource, /import\("@sapphi-red\/web-noise-suppressor\/gtcrn\.wasm\?url"\)/);
+  assert.match(nodeSource, /import\("@sapphi-red\/web-noise-suppressor\/rnnoiseWorklet\.js\?url"\)/);
   assert.match(nodeSource, /import\("@sapphi-red\/web-noise-suppressor\/rnnoise_simd\.wasm\?url"\)/);
   assert.doesNotMatch(nodeSource, /https?:\/\//, "o supressor não pode ser carregado de CDN");
   // O processador do pacote emite silêncio pra sempre se o WASM falhar dentro
   // do worklet — validar antes é o que garante a queda pro fallback.
-  assert.equal((nodeSource.match(/if \(!WebAssembly\.validate\(wasmBinary\)\) throw/g) ?? []).length, 2);
+  assert.equal((nodeSource.match(/if \(!WebAssembly\.validate\(wasmBinary\)\) throw/g) ?? []).length, 1);
 
   const suppressorSource = room.slice(room.indexOf("async function createVoiceSuppressor"), room.indexOf("function workletUrl"));
-  assert.match(suppressorSource, /const order: NeuralSuppressor\[\] = neural === "gtcrn" \? \["gtcrn", "rnnoise"\] : \["rnnoise"\];/);
+  assert.match(suppressorSource, /if \(brokenNeuralSuppressorsRef\.current\.has\(neural\)\) throw/);
+  assert.match(suppressorSource, /suppressor = await createNeuralSuppressorNode\(context\);/);
   assert.match(suppressorSource, /suppressor\.onprocessorerror = \(\) => \{/);
   // Rebuild após travar mantém o MESMO microfone (não cai pro dispositivo padrão).
   assert.match(suppressorSource, /void enableMic\(rawStream\.getAudioTracks\(\)\[0\]\?\.getSettings\(\)\.deviceId, voiceSettingsRef\.current, true\);/);
 
   const enableMicSource = room.slice(room.indexOf("async function enableMic("), room.indexOf("function activePlayerElement"));
   assert.match(enableMicSource, /Não foi possível carregar a supressão de ruído neste navegador\. Usando o filtro nativo\./);
-  assert.match(enableMicSource, /A supressão forte \(GTCRN\) não carregou neste navegador\. Usando o RNNoise\./);
+  assert.doesNotMatch(enableMicSource, /GTCRN/);
+});
+
+test("limite de atenuação: o seco volta alinhado à saída do RNNoise, sem derrubar a cadeia se falhar", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const suppressorSource = room.slice(room.indexOf("async function createVoiceSuppressor"), room.indexOf("function workletUrl"));
+  assert.match(suppressorSource, /const dryGain = dryMixGain\(settings\.noiseSuppression\);/);
+  assert.match(suppressorSource, /dryMix = createVoiceDryMixNode\(context, \{ dryGain, delaySamples: RNNOISE_LATENCY_SAMPLES, dcFilter: RNNOISE_DC_FILTER \}\);/);
+  // Entrada 0 = molhado (saída do supressor), entrada 1 = seco (mesmo ponto que alimenta o supressor).
+  assert.match(suppressorSource, /suppressor\.connect\(dryMix, 0, 0\);\s*chainEnd\.connect\(dryMix, 0, 1\);/);
+  assert.match(suppressorSource, /\} catch \{ dryMix\?\.disconnect\(\); dryMix = null; \}/);
+  assert.match(suppressorSource, /chainEnd = dryMix \?\? suppressor;/);
+  const disposeSource = room.slice(room.indexOf("function disposeVoiceSuppressor"), room.indexOf("function startMicrophoneMeter"));
+  assert.match(disposeSource, /handle\.dryMix\?\.disconnect\(\);/);
 });
 
 test("o round-trip de aprimoramento no servidor fica desligado por padrão (o Forte é local)", async () => {

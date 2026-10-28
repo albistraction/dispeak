@@ -171,12 +171,12 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.doesNotMatch(shareScreenSource, /createVoiceSuppressor|microphoneConstraints/, "o áudio da tela não pode passar pelos filtros de voz");
   const suppressorSource = room.slice(room.indexOf("async function createVoiceSuppressor"), room.indexOf("function workletUrl"));
   assert.match(suppressorSource, /highPass\.frequency\.value = MIC_HIGHPASS_HZ/);
-  assert.match(suppressorSource, /proximityCut\.frequency\.value = MIC_PROXIMITY_CUT_HZ/);
-  assert.match(suppressorSource, /presenceBoost\.frequency\.value = MIC_PRESENCE_HZ/);
-  assert.ok(
-    suppressorSource.indexOf("source.connect(highPass)") < suppressorSource.indexOf('settings.noiseSuppression === "strong"'),
-    "o corte de rumble e proximidade precisa valer para todos os perfis, não só o forte",
-  );
+  // Cadeia transparente (2026-10-28): nada de EQ fixo cortando a faixa da voz.
+  assert.doesNotMatch(suppressorSource, /proximityCut|clickCut|presenceBoost|deEss/, "EQ fixo na cadeia do microfone deixava a voz abafada");
+  assert.match(suppressorSource, /limiter\.curve = softLimiterCurve\(\);/);
+  assert.match(room, /if \(answer\.sdp\) answer\.sdp = tuneOpusSdp\(answer\.sdp\);/);
+  assert.match(room, /sampleRate: \{ ideal: 48000 \},\s*sampleSize: \{ ideal: 16 \},/);
+  assert.match(suppressorSource, /const context = new AudioContext\(\{ sampleRate: 48000 \}\);/);
   assert.match(room, /async function tuneMicEncoding\(sender: RTCRtpSender\)/);
   assert.match(room, /parameters\.encodings\[0\]\.maxBitrate = MIC_MAX_BITRATE_BPS/);
   assert.match(room, /void tuneMicEncoding\(micSender\)/);
@@ -1627,15 +1627,16 @@ test("catálogo FilmesJr usa credenciais somente no backend e convive com URL di
   assert.match(dialog, /<section className=\{`relative flex max-h-full w-full flex-col/, "o cartão do Dialog ancora o fechar absoluto");
 });
 
-test("supressão de ruído forte por padrão, lista de amigos clicável, convite a servidor via amizade e prévia de convite", async () => {
+test("supressão de ruído Padrão por padrão, lista de amigos clicável, convite a servidor via amizade e prévia de convite", async () => {
   const voiceSettings = await readFile(new URL("app/voice-settings.ts", root), "utf8");
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
   const program = await readFile(new URL("backend/Program.cs", root), "utf8");
   const social = await readFile(new URL("backend/Database.Social.cs", root), "utf8");
   const models = await readFile(new URL("backend/Models.cs", root), "utf8");
 
-  // 1. supressão de ruído forte como padrão
-  assert.match(voiceSettings, /noiseSuppression: "strong",/);
+  // 1. supressão de ruído "Padrão" (RNNoise de banda cheia) como padrão desde a
+  // v2 das preferências (2026-10-28); o "Forte" antigo era o GTCRN abafado.
+  assert.match(voiceSettings, /noiseSuppression: "balanced",/);
 
   // 2. lista de amigos aparece e chama startDirect (antes era código morto, sem gatilho de UI)
   // — hoje é um <ul>/<li> Tailwind puro, sem classe "friends-hub-list" dedicada
@@ -1713,15 +1714,13 @@ test("tela de Amigos em largura cheia (abas, busca, ativo agora) e gate com hold
   assert.match(voiceSettings, /noiseGate: "aggressive",/);
   assert.doesNotMatch(room, /STRONG_GATE_HOLD_MS|gateAnalyser|gateTimer/, "o gate de setInterval/AnalyserNode na thread principal não pode voltar");
 
-  // 6. corte estreito na faixa de clique de teclado (~3kHz), antes do realce de presença
-  assert.match(voiceSettings, /export const MIC_CLICK_CUT_HZ = 3000;/);
-  assert.match(room, /clickCut\.frequency\.value = MIC_CLICK_CUT_HZ/);
-  assert.match(room, /chainEnd\.connect\(proximityCut\)\.connect\(clickCut\)[\s\S]*?\.connect\(presenceBoost\)[\s\S]*?\.connect\(compressor\);/);
-  // a descrição do modo "Forte" na UI não cita números técnicos do gate —
-  // texto simples em voice-settings.ts. Desde 2026-10-28 o Forte é supressão
-  // local (GTCRN); o round-trip pro servidor ficou desligado por padrão — ver
-  // tests/voice-settings.test.mjs para a asserção completa.
-  assert.match(voiceSettings, /strong: "Supressor neural GTCRN no seu dispositivo/);
+  // 6. os cortes fixos de "clique de teclado" (1,7/3 kHz) saíram em 2026-10-28:
+  // tiravam a faixa de inteligibilidade da voz. Clique é trabalho do supressor + gate.
+  assert.doesNotMatch(voiceSettings, /MIC_CLICK_CUT|MIC_DEESS|MIC_PRESENCE|MIC_PROXIMITY/);
+  assert.match(room, /chainEnd\.connect\(compressor\);/);
+  // a descrição do modo "Forte" na UI não cita números técnicos do gate nem
+  // promete voz abafada — ver tests/voice-settings.test.mjs.
+  assert.match(voiceSettings, /strong: "O mesmo supressor no seu dispositivo, com atenuação maior e gate mais firme/);
 });
 
 test("mobile ≤760px: hambúrguer vira drawer a sidebar de canais e uma barra compacta de voz gruda acima do composer", async () => {

@@ -20,7 +20,7 @@ import { SfuRecoveryController } from "./room-client/sfu-recovery-controller";
 import { AsyncSerialQueue } from "./room-client/async-message-queue";
 import { SignalIntentQueue, type SignalIntentKey } from "./room-client/signal-intent-queue";
 import { DEFAULT_SOUNDBOARD_PREFS, fetchAndDecodeSound, isSoundboardSoundUrl, playSoundboardBuffer, soundboardRingMs } from "./room-client/soundboard";
-import { MIC_CLICK_CUT_DB, MIC_CLICK_CUT_HZ, MIC_CLICK_CUT_Q, MIC_CLICK_CUT2_DB, MIC_CLICK_CUT2_HZ, MIC_CLICK_CUT2_Q, MIC_DEESS_DB, MIC_DEESS_HZ, MIC_DEESS_Q, MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_LEVELER_MAX_BOOST_DB, MIC_LEVELER_MAX_CUT_DB, MIC_LEVELER_POLL_MS, MIC_LEVELER_SMOOTHING, MIC_LEVELER_TARGET_DB, MIC_LEVELER_TIME_CONSTANT_S, MIC_LIMITER_DRIVE, MIC_MAX_BITRATE_BPS, MIC_PRESENCE_DB, MIC_PRESENCE_HZ, MIC_PRESENCE_Q, MIC_PROXIMITY_CUT_DB, MIC_PROXIMITY_CUT_HZ, MIC_PROXIMITY_CUT_Q, VOICE_GATE_OPEN_DB, enableOpusFec, neuralSuppressorFor, usesNativeNoiseSuppression, voiceGateParams, type NeuralSuppressor, type VoiceSettings } from "./voice-settings";
+import { MIC_COMPRESSOR, MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_LEVELER_MAX_BOOST_DB, MIC_LEVELER_MAX_CUT_DB, MIC_LEVELER_POLL_MS, MIC_LEVELER_SMOOTHING, MIC_LEVELER_TARGET_DB, MIC_LEVELER_TIME_CONSTANT_S, MIC_MAX_BITRATE_BPS, RNNOISE_DC_FILTER, RNNOISE_LATENCY_SAMPLES, VOICE_GATE_OPEN_DB, dryMixGain, neuralSuppressorFor, softLimiterCurve, tuneOpusSdp, usesNativeNoiseSuppression, voiceGateParams, type NeuralSuppressor, type VoiceSettings } from "./voice-settings";
 import type { VoiceMember } from "./workspace-client";
 import type { ChatMediaTab, ChatMessage, ConcordDisplayMediaOptions, FilmesJrPlayback, FilmesJrQueue, FilmesJrTitle, GifResult, MentionCandidate, MessageReaction, PeerInfo, RemoteBroadcast, RoomClientHandle, RoomClientProps, ScreenSenders, SignalMessage, SyncKind, SyncMedia, SyncPreview, SyncSession, SyncSourceTab, TurnConfiguration, UserSticker, VoiceConnectionStats, VoiceSuppressorHandle, VoteChoice, VoteState, WireMessage, YouTubeApi, YouTubePlayerInstance, YouTubePlayerState, YouTubeVideo } from "./room-client/types";
 import { ICE_RELAY_FALLBACK_ATTEMPTS, baseRtcConfig, publicStunServers, safeTurnServers } from "./room-client/rtc-config";
@@ -40,6 +40,7 @@ import { VoiceEnhanceConnection, type EnhanceSocketLike, type VoiceEnhanceTicket
 import { VOICE_ENHANCE_CAPTURE_WORKLET_NAME, loadVoiceEnhanceCaptureWorkletModule } from "./room-client/voice-enhance-capture-worklet";
 import { VOICE_ENHANCE_PLAYBACK_WORKLET_NAME, loadVoiceEnhancePlaybackWorkletModule } from "./room-client/voice-enhance-playback-worklet";
 import { createVoiceGateNode, loadVoiceGateWorkletModule } from "./room-client/voice-gate-worklet";
+import { createVoiceDryMixNode, loadVoiceDryMixWorkletModule } from "./room-client/voice-dry-mix-worklet";
 
 export type { RoomClientHandle, VoiceConnectionStats } from "./room-client/types";
 
@@ -132,7 +133,7 @@ const SIGNAL_STABILITY_WINDOW_MS = 5_000;
 // .claude/docs/arquitetura.md#aprimoramento-de-voz-no-backend-perfil-forte.
 // Desligado de novo em 2026-10-28, agora por decisão de arquitetura e não por
 // desempenho: numa chamada P2P a supressão tem que rodar no navegador, antes
-// do Opus (o "Forte" virou GTCRN local). O round-trip cortava a voz mesmo com
+// do Opus (o "Forte" virou supressão local). O round-trip cortava a voz mesmo com
 // o backend rápido — o worklet de playback não pré-enche o jitter buffer
 // (qualquer jitter de rede > 20 ms vira underrun, repetido com fade) e o VAD
 // do backend devolve o áudio CRU sempre que acha que não é fala (o ruído nos
@@ -1693,7 +1694,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         await peer.setRemoteDescription(data.description);
         await flushPendingIce(data.senderSessionId, peer);
         const answer = await peer.createAnswer();
-        if (answer.sdp) answer.sdp = enableOpusFec(answer.sdp);
+        if (answer.sdp) answer.sdp = tuneOpusSdp(answer.sdp);
         await peer.setLocalDescription(answer);
         sendSignal({ type: "answer", targetSessionId: data.senderSessionId, description: peer.localDescription });
         updatePeerStatus();
@@ -1740,7 +1741,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     makingOfferRef.current.set(targetSessionId, true);
     try {
       const offer = await peer.createOffer();
-      if (offer.sdp) offer.sdp = enableOpusFec(offer.sdp);
+      if (offer.sdp) offer.sdp = tuneOpusSdp(offer.sdp);
       await peer.setLocalDescription(offer);
       const sent = sendSignal({ type: "offer", targetSessionId, description: peer.localDescription });
       if (!sent) pendingRenegotiationRef.current.add(targetSessionId);
@@ -1773,7 +1774,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     makingOfferRef.current.set(targetSessionId, true);
     try {
       const offer = await peer.createOffer();
-      if (offer.sdp) offer.sdp = enableOpusFec(offer.sdp);
+      if (offer.sdp) offer.sdp = tuneOpusSdp(offer.sdp);
       await peer.setLocalDescription(offer);
       if (!sendSignal({ type: "offer", targetSessionId, description: peer.localDescription })) pendingRenegotiationRef.current.add(targetSessionId);
     } catch (error) {
@@ -1811,7 +1812,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     try {
       peer.restartIce();
       const offer = await peer.createOffer({ iceRestart: true });
-      if (offer.sdp) offer.sdp = enableOpusFec(offer.sdp);
+      if (offer.sdp) offer.sdp = tuneOpusSdp(offer.sdp);
       await peer.setLocalDescription(offer);
       if (!sendSignal({ type: "offer", targetSessionId, description: peer.localDescription })) {
         pendingRenegotiationRef.current.add(targetSessionId);
@@ -2979,8 +2980,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       startMicrophoneMeter(capturedStream, nextSuppressor?.context);
       const profileLabel = settings.noiseSuppression === "strong" ? "forte" : settings.noiseSuppression === "balanced" ? "equilibrada" : "leve";
       // Fallback nunca é silencioso: quem escolheu supressão neural precisa saber
-      // que está só com o filtro nativo (ou com o RNNoise no lugar do GTCRN).
-      setNotice(!nextSuppressor && settings.noiseSuppression !== "light" ? "Não foi possível carregar a supressão de ruído neste navegador. Usando o filtro nativo." : settings.noiseSuppression === "strong" && nextSuppressor?.suppressorKind === "rnnoise" ? "A supressão forte (GTCRN) não carregou neste navegador. Usando o RNNoise." : `Microfone pronto com supressão ${profileLabel}.`);
+      // que está só com o filtro nativo.
+      setNotice(!nextSuppressor && settings.noiseSuppression !== "light" ? "Não foi possível carregar a supressão de ruído neste navegador. Usando o filtro nativo." : `Microfone pronto com supressão ${profileLabel}.`);
       return true;
     } catch {
       if (nextSuppressor) disposeVoiceSuppressor(nextSuppressor);
@@ -3015,27 +3016,27 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       noiseSuppression: fallbackToNativeOnly || usesNativeNoiseSuppression(settings.noiseSuppression),
       autoGainControl: fallbackToNativeOnly ? settings.autoGainControl : false,
       channelCount: 1,
+      // Captura já a 48 kHz quando o dispositivo deixa (o AudioContext da
+      // cadeia é 48 kHz fixo; se o driver só der 44,1 kHz o navegador
+      // reamostra uma vez, na entrada — nada roda a 16 kHz no caminho).
       sampleRate: { ideal: 48000 },
+      sampleSize: { ideal: 16 },
     };
   }
 
-  // A cadeia roda para todo perfil de supressão, inclusive "light": o corte de
-  // rumble/proximidade e o realce de nitidez são o que aproxima o timbre do que
-  // Discord/Krisp entregam, e não dependem do supressor neural. Só o WASM do
-  // supressor (RNNoise no "Padrão", GTCRN no "Forte" — neuralSuppressorFor) e
-  // o gate de voz (voiceGateParams) ficam condicionados ao perfil.
+  // A cadeia roda para todo perfil de supressão, inclusive "light", e é
+  // transparente: passa-altas suave → [RNNoise + seco alinhado] → compressor
+  // suave → [gate] → limitador linear até −6 dBFS. Só o supressor (RNNoise
+  // nos dois perfis neurais — neuralSuppressorFor), o limite de atenuação
+  // (dryMixGain) e o gate de voz (voiceGateParams) dependem do perfil.
   async function createVoiceSuppressor(rawStream: MediaStream, settings: VoiceSettings): Promise<VoiceSuppressorHandle> {
     const context = new AudioContext({ sampleRate: 48000 });
     let source: MediaStreamAudioSourceNode | null = null;
     let inputGain: GainNode | null = null;
     let highPass: BiquadFilterNode | null = null;
-    let proximityCut: BiquadFilterNode | null = null;
-    let clickCut: BiquadFilterNode | null = null;
-    let clickCut2: BiquadFilterNode | null = null;
-    let presenceBoost: BiquadFilterNode | null = null;
-    let deEss: BiquadFilterNode | null = null;
     let limiter: WaveShaperNode | null = null;
     let suppressor: (AudioWorkletNode & { destroy(): void }) | null = null;
+    let dryMix: AudioWorkletNode | null = null;
     let compressor: DynamicsCompressorNode | null = null;
     let destination: MediaStreamAudioDestinationNode | null = null;
     let monitorDestination: MediaStreamAudioDestinationNode | null = null;
@@ -3062,9 +3063,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       inputGain.channelCount = 1;
       inputGain.channelCountMode = "explicit";
 
-      // Corte de rumble e do "boom" de proximidade (voz grave demais, colada no
-      // microfone — a sensação de "falando na nuca"), suave o bastante para não
-      // afinar a voz. Roda para todos os perfis, não só o forte.
+      // Cadeia TRANSPARENTE (2026-10-28): só um passa-altas Butterworth de 2ª
+      // ordem (12 dB/oitava) para rumble. Os cortes fixos de proximidade,
+      // "clique" (1,7/3 kHz), de-esser e o realce de presença saíram: tiravam
+      // a faixa de inteligibilidade e deixavam a voz abafada (ver
+      // voice-settings.ts, MIC_HIGHPASS_HZ).
       highPass = context.createBiquadFilter();
       highPass.type = "highpass";
       highPass.frequency.value = MIC_HIGHPASS_HZ;
@@ -3072,64 +3075,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       highPass.channelCount = 1;
       highPass.channelCountMode = "explicit";
 
-      proximityCut = context.createBiquadFilter();
-      proximityCut.type = "peaking";
-      proximityCut.frequency.value = MIC_PROXIMITY_CUT_HZ;
-      proximityCut.Q.value = MIC_PROXIMITY_CUT_Q;
-      proximityCut.gain.value = MIC_PROXIMITY_CUT_DB;
-      proximityCut.channelCount = 1;
-      proximityCut.channelCountMode = "explicit";
-
-      // Corte estreito na faixa típica de clique de teclado (~2-6kHz), antes
-      // do realce de presença logo abaixo — sem isso o boost de nitidez
-      // amplifica justo a banda onde o ruído de digitação vive.
-      clickCut = context.createBiquadFilter();
-      clickCut.type = "peaking";
-      clickCut.frequency.value = MIC_CLICK_CUT_HZ;
-      clickCut.Q.value = MIC_CLICK_CUT_Q;
-      clickCut.gain.value = MIC_CLICK_CUT_DB;
-      clickCut.channelCount = 1;
-      clickCut.channelCountMode = "explicit";
-
-      // Segunda banda, mais grave: switches táteis/membrana concentram o
-      // "thock" um pouco abaixo do clique agudo de switches lineares — uma
-      // banda só não cobria os dois tipos de teclado.
-      clickCut2 = context.createBiquadFilter();
-      clickCut2.type = "peaking";
-      clickCut2.frequency.value = MIC_CLICK_CUT2_HZ;
-      clickCut2.Q.value = MIC_CLICK_CUT2_Q;
-      clickCut2.gain.value = MIC_CLICK_CUT2_DB;
-      clickCut2.channelCount = 1;
-      clickCut2.channelCountMode = "explicit";
-
-      presenceBoost = context.createBiquadFilter();
-      presenceBoost.type = "peaking";
-      presenceBoost.frequency.value = MIC_PRESENCE_HZ;
-      presenceBoost.Q.value = MIC_PRESENCE_Q;
-      presenceBoost.gain.value = MIC_PRESENCE_DB;
-      presenceBoost.channelCount = 1;
-      presenceBoost.channelCountMode = "explicit";
-
-      // Depois do realce de presença de propósito: o boost em 4kHz também
-      // levanta um pouco da faixa de sibilância logo acima — cortar antes
-      // deixaria o de-ess "cego" pro que o próprio boost acabou de somar.
-      deEss = context.createBiquadFilter();
-      deEss.type = "peaking";
-      deEss.frequency.value = MIC_DEESS_HZ;
-      deEss.Q.value = MIC_DEESS_Q;
-      deEss.gain.value = MIC_DEESS_DB;
-      deEss.channelCount = 1;
-      deEss.channelCountMode = "explicit";
-
       compressor = context.createDynamicsCompressor();
       compressor.channelCount = 1;
       compressor.channelCountMode = "explicit";
       compressor.channelInterpretation = "speakers";
-      compressor.threshold.value = -24;
-      compressor.knee.value = 18;
-      compressor.ratio.value = 2.5;
-      compressor.attack.value = 0.006;
-      compressor.release.value = 0.25;
+      compressor.threshold.value = MIC_COMPRESSOR.thresholdDb;
+      compressor.knee.value = MIC_COMPRESSOR.kneeDb;
+      compressor.ratio.value = MIC_COMPRESSOR.ratio;
+      compressor.attack.value = MIC_COMPRESSOR.attackS;
+      compressor.release.value = MIC_COMPRESSOR.releaseS;
 
       destination = context.createMediaStreamDestination();
       // Retorno do teste do microfone: a mesma voz processada, mas antes do mudo,
@@ -3146,23 +3100,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       micMuteGain.channelCount = 1;
       micMuteGain.gain.value = micMutedRef.current ? 0 : 1;
 
-      // Soft-clip (tanh) em vez de limitador "duro": o realce de presença e o
-      // compressor às vezes empurram um pico acima de 0dBFS, e um clipping
-      // digital ali soa muito pior (estalo/distorção áspera) do que só deixar
-      // aquele pico ligeiramente mais suave. Roda pra todos os perfis, é só
-      // proteção — não muda o timbre em uso normal, dentro da faixa linear.
+      // Limitador: linear exato até −6 dBFS e curva tanh só acima (ver
+      // softLimiterCurve) — protege de clipping digital sem colorir a fala.
       limiter = context.createWaveShaper();
-      const limiterCurve = new Float32Array(1024);
-      for (let index = 0; index < limiterCurve.length; index++) {
-        const x = (index / (limiterCurve.length - 1)) * 2 - 1;
-        // tanh(x·k)/k, NÃO tanh(x·k)/tanh(k) — dividir pelo valor de tanh(k)
-        // normalizaria pra ganho unitário só na ponta (x=±1), mas multiplica
-        // tudo abaixo disso por k/tanh(k) (ganho extra, não limitador). Dividir
-        // por k mantém a inclinação em x=0 igual a 1 (fala normal passa quase
-        // sem toque) e só comprime suavemente perto do topo.
-        limiterCurve[index] = Math.tanh(x * MIC_LIMITER_DRIVE) / MIC_LIMITER_DRIVE;
-      }
-      limiter.curve = limiterCurve;
+      limiter.curve = softLimiterCurve();
       limiter.oversample = "2x";
       limiter.channelCount = 1;
       limiter.channelCountMode = "explicit";
@@ -3231,18 +3172,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           }
         }
         if (!cloudEnhanceActive) {
-          // Exatamente UM supressor neural, em AudioWorklet a 48 kHz, antes do
-          // Opus. "Forte" tenta o GTCRN e cai pro RNNoise se ele não carregar
-          // (sem SIMD, WebView antigo); se o RNNoise também falhar, a exceção
-          // sobe e enableMic cai pro filtro nativo do navegador. Um supressor
-          // que já travou nesta aba (processorerror) não é tentado de novo.
-          const order: NeuralSuppressor[] = neural === "gtcrn" ? ["gtcrn", "rnnoise"] : ["rnnoise"];
-          const candidates = order.filter((kind) => !brokenNeuralSuppressorsRef.current.has(kind));
-          for (const [index, kind] of candidates.entries()) {
-            try { suppressor = await createNeuralSuppressorNode(context, kind); suppressorKind = kind; break; }
-            catch (error) { if (index === candidates.length - 1) throw error; }
-          }
-          if (!suppressor || !suppressorKind) throw new Error("Nenhum supressor neural disponível neste navegador.");
+          // Exatamente UM supressor neural (RNNoise, banda cheia), em
+          // AudioWorklet a 48 kHz, antes do Opus. Se ele não carregar, a
+          // exceção sobe e enableMic cai pro filtro nativo do navegador. Um
+          // supressor que já travou nesta aba (processorerror) não é tentado
+          // de novo.
+          if (brokenNeuralSuppressorsRef.current.has(neural)) throw new Error("O supressor de ruído travou neste dispositivo.");
+          suppressor = await createNeuralSuppressorNode(context);
+          suppressorKind = neural;
           const runningKind = suppressorKind;
           // O processador do pacote não tem como avisar falha depois de
           // montado: se ele lançar na thread de áudio, o nó passa a emitir
@@ -3257,10 +3194,23 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           suppressor.channelCountMode = "explicit";
           suppressor.channelInterpretation = "speakers";
           chainEnd.connect(suppressor);
-          chainEnd = suppressor;
+          // Limite de atenuação (voice-dry-mix-worklet.ts): o seco volta a
+          // 10^(-lim/20), atrasado exatamente a latência do RNNoise e com o
+          // mesmo passa-altas de DC dele — sem filtro pente, sem "musical
+          // noise". Se o worklet não carregar, segue 100% molhado como antes.
+          const dryGain = dryMixGain(settings.noiseSuppression);
+          if (dryGain !== null) {
+            try {
+              await loadVoiceDryMixWorkletModule(context);
+              dryMix = createVoiceDryMixNode(context, { dryGain, delaySamples: RNNOISE_LATENCY_SAMPLES, dcFilter: RNNOISE_DC_FILTER });
+              suppressor.connect(dryMix, 0, 0);
+              chainEnd.connect(dryMix, 0, 1);
+            } catch { dryMix?.disconnect(); dryMix = null; }
+          }
+          chainEnd = dryMix ?? suppressor;
         }
       }
-      chainEnd.connect(proximityCut).connect(clickCut).connect(clickCut2).connect(presenceBoost).connect(deEss).connect(compressor);
+      chainEnd.connect(compressor);
 
       // Gate de voz na thread de áudio (ver voice-gate-worklet.ts): ataque de
       // 5 ms com lookahead, histerese, hold de 250 ms, release de 150 ms e
@@ -3307,8 +3257,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
       if (!destination.stream.getAudioTracks()[0]) throw new Error("O processamento de voz não criou saída de áudio.");
       return {
-        rawStream, outputStream: destination.stream, monitorStream: monitorDestination.stream, monitorDestination, context, source, inputGain, highPass, proximityCut, clickCut, clickCut2, presenceBoost, deEss, limiter, compressor, destination, micMuteGain,
+        rawStream, outputStream: destination.stream, monitorStream: monitorDestination.stream, monitorDestination, context, source, inputGain, highPass, limiter, compressor, destination, micMuteGain,
         ...(suppressor ? { suppressor } : {}),
+        ...(dryMix ? { dryMix } : {}),
         ...(gate ? { gate } : {}),
         ...(suppressorKind ? { suppressorKind } : {}),
         ...(levelerGain ? { levelerGain } : {}),
@@ -3327,14 +3278,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       source?.disconnect();
       inputGain?.disconnect();
       highPass?.disconnect();
-      proximityCut?.disconnect();
-      clickCut?.disconnect();
-      clickCut2?.disconnect();
-      presenceBoost?.disconnect();
-      deEss?.disconnect();
       limiter?.disconnect();
       suppressor?.destroy();
       suppressor?.disconnect();
+      dryMix?.disconnect();
       compressor?.disconnect();
       gate?.disconnect();
       levelerGain?.disconnect();
@@ -3353,21 +3300,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   // Worklet + WASM do pacote servidos pela própria origem (`?url` do Vite,
   // nunca CDN). WebAssembly.validate antes de criar o nó: o processador do
-  // pacote instancia o WASM depois, assíncrono, e se falhar lá (GTCRN sem
-  // SIMD, asset devolvido como HTML) o nó fica emitindo silêncio para
+  // pacote instancia o WASM depois, assíncrono, e se falhar lá (asset
+  // devolvido como HTML, WASM recusado) o nó fica emitindo silêncio para
   // sempre — microfone mudo sem erro nenhum.
-  async function createNeuralSuppressorNode(context: AudioContext, kind: NeuralSuppressor): Promise<AudioWorkletNode & { destroy(): void }> {
-    if (kind === "gtcrn") {
-      const [{ loadGtcrn, GtcrnWorkletNode }, workletModule, wasmModule] = await Promise.all([
-        import("@sapphi-red/web-noise-suppressor"),
-        import("@sapphi-red/web-noise-suppressor/gtcrnWorklet.js?url"),
-        import("@sapphi-red/web-noise-suppressor/gtcrn.wasm?url"),
-      ]);
-      const wasmBinary = await loadGtcrn({ url: workletUrl(wasmModule) });
-      if (!WebAssembly.validate(wasmBinary)) throw new Error("O GTCRN não é suportado neste navegador.");
-      await context.audioWorklet.addModule(workletUrl(workletModule));
-      return new GtcrnWorkletNode(context, { wasmBinary, maxChannels: 1 });
-    }
+  async function createNeuralSuppressorNode(context: AudioContext): Promise<AudioWorkletNode & { destroy(): void }> {
     const [{ loadRnnoise, RnnoiseWorkletNode }, workletModule, wasmModule, simdModule] = await Promise.all([
       import("@sapphi-red/web-noise-suppressor"),
       import("@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url"),
@@ -3386,14 +3322,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     handle.source.disconnect();
     handle.inputGain.disconnect();
     handle.highPass.disconnect();
-    handle.proximityCut.disconnect();
-    handle.clickCut.disconnect();
-    handle.clickCut2.disconnect();
-    handle.presenceBoost.disconnect();
-    handle.deEss.disconnect();
     handle.limiter.disconnect();
     handle.suppressor?.destroy();
     handle.suppressor?.disconnect();
+    handle.dryMix?.disconnect();
     // Fecha o round-trip de aprimoramento no servidor (se estava ativo) e
     // solta os dois worklet nodes — simétrico ao suppressor.destroy() acima,
     // nunca deixa o WebSocket binário aberto depois de sair da chamada,
