@@ -224,6 +224,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // som e fechado ao desmontar — fora do grafo do microfone, que é recriado a
   // cada troca de perfil/dispositivo.
   const soundboardPlaybackRef = useRef<AudioContext | null>(null);
+  // Volume geral dos efeitos: todo som passa por aqui, então mudar o volume ou
+  // silenciar vale na hora, inclusive para o som que já está tocando.
+  const soundboardMasterGainRef = useRef<GainNode | null>(null);
   // O datachannel guarda o handler da renderização em que abriu: volume/mudo
   // e o aviso ao workspace precisam vir de um ref, não do closure.
   const soundboardLastPlayRef = useRef(new Map<string, number>());
@@ -1303,8 +1306,22 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   function soundboardPlaybackContext() {
     const context = soundboardPlaybackRef.current ?? new AudioContext();
     soundboardPlaybackRef.current = context;
+    if (!soundboardMasterGainRef.current) {
+      soundboardMasterGainRef.current = context.createGain();
+      soundboardMasterGainRef.current.connect(context.destination);
+      applySoundboardMasterGain();
+    }
     if (context.state === "suspended") void context.resume().catch(() => undefined);
-    return context;
+    return { context, output: soundboardMasterGainRef.current };
+  }
+
+  function applySoundboardMasterGain() {
+    const master = soundboardMasterGainRef.current;
+    if (!master) return;
+    const { muted, volume } = soundboardMixRef.current;
+    const target = muted || outputMutedRef.current ? 0 : Math.min(1, Math.max(0, volume));
+    // rampa curta: mudar no meio do som não estala
+    master.gain.setTargetAtTime(target, master.context.currentTime, 0.015);
   }
 
   // Som do soundboard é EVENTO na malha, não áudio misturado no microfone:
@@ -1314,13 +1331,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   async function playSoundboardSound(mp3Url: string): Promise<number> {
     if (!isConnectedToVoice || !isSoundboardSoundUrl(mp3Url)) return 0;
     try {
-      const context = soundboardPlaybackContext();
+      const { context, output } = soundboardPlaybackContext();
       const buffer = await fetchAndDecodeSound(mp3Url, API_URL, context, soundboardCacheRef.current);
       const durationMs = Math.round(buffer.duration * 1000);
       broadcastWire({ type: "soundboard_play", mp3Url, durationMs });
       soundboardMixRef.current.onActivity?.(user.id, soundboardRingMs(durationMs));
       const mix = soundboardMixRef.current;
-      if (!mix.muted && !outputMutedRef.current) playSoundboardBuffer(buffer, context, mix.volume * Math.min(1, mix.masterVolume));
+      if (!mix.muted && !outputMutedRef.current) playSoundboardBuffer(buffer, context, Math.min(1, mix.masterVolume), output);
       return Math.max(1, durationMs);
     } catch {
       return 0; // busca/decodificação pode falhar por rede transitória — não vira toast, só não toca
@@ -1330,12 +1347,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   async function playRemoteSoundboardSound(mp3Url: string, userId: string) {
     if (soundboardMixRef.current.muted || outputMutedRef.current) return;
     try {
-      const context = soundboardPlaybackContext();
+      const { context, output } = soundboardPlaybackContext();
       const buffer = await fetchAndDecodeSound(mp3Url, API_URL, context, soundboardCacheRef.current);
       // relê as preferências depois do fetch: o mudo pode ter mudado no meio
       const mix = soundboardMixRef.current;
       if (mix.muted || outputMutedRef.current) return;
-      playSoundboardBuffer(buffer, context, mix.volume * Math.min(1, Math.max(0, mix.masterVolume * (mix.memberVolumes[userId] ?? 1))));
+      playSoundboardBuffer(buffer, context, Math.min(1, Math.max(0, mix.masterVolume * (mix.memberVolumes[userId] ?? 1))), output);
     } catch { /* som indisponível para este participante: o anel azul já acendeu, só não toca aqui */ }
   }
 
@@ -2010,6 +2027,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   useEffect(() => {
     soundboardMixRef.current = { volume: soundboardVolume, muted: soundboardMuted, masterVolume, memberVolumes, onActivity: onSoundboardActivity };
+    applySoundboardMasterGain();
   }, [soundboardVolume, soundboardMuted, masterVolume, memberVolumes, onSoundboardActivity]);
 
   useEffect(() => {
@@ -2017,6 +2035,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     return () => {
       const context = playback.current;
       playback.current = null;
+      soundboardMasterGainRef.current = null;
       if (context) void context.close().catch(() => undefined);
     };
   }, []);
@@ -2772,6 +2791,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   function setPlaybackOutputMuted(muted: boolean) {
     outputMutedRef.current = muted;
     setOutputMutedState(muted);
+    applySoundboardMasterGain();
     voiceMeshAudiosRef.current.forEach((audio) => {
       audio.muted = muted;
       if (!muted) void audio.play().catch(() => setAudioPlaybackBlocked(true));
@@ -3377,7 +3397,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const timestamp = performance.now();
       if (timestamp - lastActivitySentRef.current > 80) {
         const visibleLevel = micMutedRef.current ? 0 : level;
-        onLocalVoiceActivity(visibleLevel, micMutedRef.current);
+        onLocalVoiceActivity(visibleLevel, micMutedRef.current, level);
         broadcastVoiceActivity(visibleLevel, micMutedRef.current, outputMutedRef.current);
         lastActivitySentRef.current = timestamp;
       }

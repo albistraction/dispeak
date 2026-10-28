@@ -221,7 +221,8 @@ export type RoomClientProps = {
   onVoicePresenceUpsert(member: VoiceMember): void;
   /** sessionId (quando conhecido) permite ao chamador remover só ESSA sessão do usuário — ver app/workspace-client/voice-roster.ts. */
   onVoicePresenceRemove(userId: string, sessionId?: string): void;
-  onLocalVoiceActivity(level: number, muted: boolean): void;
+  /** `rawLevel` é o nível do microfone mesmo mutado (para o teste do microfone). */
+  onLocalVoiceActivity(level: number, muted: boolean, rawLevel?: number): void;
   onMediaStateChange?(state: { screen: boolean; camera: boolean; movie: boolean; movieConductor: boolean }): void;
   onVoiceChannelUnavailable(): void;
   /** Barra compacta de status de voz só ≤760px, grudada acima do composer —
