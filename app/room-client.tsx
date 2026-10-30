@@ -2543,15 +2543,20 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           // ficava uma transmissão fantasma travada na matriz) e migra a
           // própria transmissão ativa para o fallback em malha automaticamente,
           // sem pedir para o usuário parar e transmitir de novo.
-          sfuUnavailableRef.current = true;
+          // Não marca o SFU como indisponível: isso valia até recarregar a página, e depois de um soluço de rede
+          // (o mesmo que derruba a sinalização com 1006) ninguém conseguia voltar a assistir. A próxima
+          // assinatura cria uma sessão nova. A tela anunciada volta para a capa "Assistir transmissão" em vez
+          // de sumir da grade — quem transmite pelo SFU não reanuncia, então sem a capa não havia o que clicar.
           settleRecoveryPromise(null);
-          for (const [broadcastId] of broadcastsToResubscribe)
-            if (remoteBroadcastsRef.current.some((item) => item.id === broadcastId)) removeRemoteBroadcast(broadcastId);
+          for (const [broadcastId] of broadcastsToResubscribe) {
+            if (announcedScreensRef.current.has(broadcastId)) stopWatchingBroadcast(broadcastId);
+            else if (remoteBroadcastsRef.current.some((item) => item.id === broadcastId)) removeRemoteBroadcast(broadcastId);
+          }
           if (wasPublishingViaSfu && streamToRepublish && screenSharingRef.current && screenStreamRef.current === streamToRepublish) {
             setNotice("O SFU não respondeu; migrando a transmissão para conexão direta (P2P)…");
             void publishScreenToMesh(streamToRepublish).then(() => setNotice("Transmissão migrada para P2P."));
           } else {
-            setNotice("Não foi possível recuperar a transmissão pelo SFU.");
+            setNotice("A conexão com a transmissão caiu. Clique em Assistir transmissão para tentar de novo.");
           }
         },
       },
@@ -3869,7 +3874,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     // de pacote depois do primeiro quadro (só a malha P2P abaixo tinha).
     const sfuPublication = screenSfuPublicationRef.current;
     const sfuSender = sfuPublication ? sfuSessionRef.current?.videoSenderFor(sfuPublication) : null;
-    if (sfuSender) await applyScreenEncoding(sfuSender, 1, await packetLossOf(sfuSender));
+    // Sem a penalidade por perda aqui: o fractionLost é de um único relatório RTCP e oscila em volta do limiar, e cada
+    // troca de teto (−20%) virava um setParameters, que reconfigura o encoder e trava a imagem de todos os espectadores.
+    // O controle de congestionamento do próprio WebRTC já reduz a taxa quando o upload perde pacote.
+    if (sfuSender) await applyScreenEncoding(sfuSender, 1, 0);
 
     const peerCount = screenMeshSendersRef.current.size;
     if (peerCount === 0) return;

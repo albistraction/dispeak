@@ -9,6 +9,9 @@
 export const SCREEN_UPLOAD_BUDGET_KBPS = 32000;
 export const SCREEN_MIN_KBPS = 3000;
 export const SCREEN_MAX_KBPS = 8000;
+// A 60 fps cada quadro recebe metade dos bits de 30 fps; 8 Mbps deixava texto e movimento borrados. Com 1 ou 2
+// espectadores (ou pelo SFU, que é um fluxo só) a Nitidez a 60 fps sobe até 15 Mbps; com mais gente o orçamento divide.
+export const SCREEN_MAX_60FPS_KBPS = 15000;
 export const SCREEN_LOSS_THRESHOLD = 0.08;
 export const SCREEN_LOSS_PENALTY = 0.8;
 // Mais curto que antes (era 1500) pra reagir mais rápido tanto ao warm-up
@@ -54,7 +57,8 @@ export function screenEncodingFor(peerCount: number, fractionLost: number, profi
   const game = profile === "game";
   const budget = game ? GAME_UPLOAD_BUDGET_KBPS : SCREEN_UPLOAD_BUDGET_KBPS;
   const min = game ? GAME_MIN_KBPS : SCREEN_MIN_KBPS;
-  const max = game ? GAME_MAX_KBPS : SCREEN_MAX_KBPS;
+  const fps = Number.isFinite(targetFps) && targetFps > 0 ? Math.round(targetFps) : 30;
+  const max = game ? GAME_MAX_KBPS : fps > 30 ? SCREEN_MAX_60FPS_KBPS : SCREEN_MAX_KBPS;
   const lossThreshold = game ? GAME_LOSS_THRESHOLD : SCREEN_LOSS_THRESHOLD;
   const lossPenalty = game ? GAME_LOSS_PENALTY : SCREEN_LOSS_PENALTY;
   const share = Math.round(budget / peers);
@@ -64,7 +68,6 @@ export function screenEncodingFor(peerCount: number, fractionLost: number, profi
   // (e qualquer captura de origem com mais de 30fps) nunca tinha efeito
   // nenhum na transmissão de verdade: o encoder do WebRTC descartava tudo
   // acima de 30 aqui, mesmo recebendo quadros a 60fps de verdade da captura.
-  const fps = Number.isFinite(targetFps) && targetFps > 0 ? Math.round(targetFps) : 30;
   return {
     maxBitrate: kbps * 1000,
     maxFramerate: fps,
