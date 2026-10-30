@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  screenEncodingKey,
   GAME_LOSS_THRESHOLD,
   GAME_MAX_KBPS,
   GAME_MIN_KBPS,
@@ -148,4 +149,18 @@ test("sempre devolve números utilizáveis pela WebRTC", () => {
       assert.ok(maxBitrate >= SCREEN_MIN_KBPS * 1000 && maxBitrate <= SCREEN_MAX_KBPS * 1000);
     }
   }
+});
+
+// Cada setParameters reconfigura o encoder (medido no Edge 156: chamado a cada
+// 700 ms derrubava 1080p30 H.264 para 2–24 fps); o reajuste só aplica mudanças.
+test("o reajuste periódico da tela só chama setParameters quando a codificação muda", async () => {
+  const base = { maxBitrate: 8_000_000, maxFramerate: 30, scaleResolutionDownBy: 1, priority: "high", networkPriority: "high" };
+  assert.equal(screenEncodingKey({ ...base }, "maintain-resolution"), screenEncodingKey({ ...base }, "maintain-resolution"));
+  for (const change of [{ maxBitrate: 6_400_000 }, { maxFramerate: 60 }, { scaleResolutionDownBy: 1.5 }])
+    assert.notEqual(screenEncodingKey({ ...base, ...change }, "maintain-resolution"), screenEncodingKey(base, "maintain-resolution"));
+  assert.notEqual(screenEncodingKey(base, "maintain-framerate"), screenEncodingKey(base, "maintain-resolution"));
+  const { readFile } = await import("node:fs/promises");
+  const room = await readFile(new URL("../app/room-client.tsx", import.meta.url), "utf8");
+  assert.ok(room.includes("if (appliedScreenEncodingRef.current.get(sender) === appliedKey) return;"));
+  assert.ok(room.includes("appliedScreenEncodingRef.current.delete(sender);"), "falha no setParameters libera nova tentativa");
 });
