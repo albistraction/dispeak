@@ -16,7 +16,9 @@ export type PrivateCall = { id: string; conversationId: string; callerId: string
 // em payloads que não carregam identidade de sessão (ex.: linha fria só do
 // Postgres, sem sessão de socket viva conhecida).
 export type VoiceMember = { channelId: string; userId: string; sessionId?: string | null; displayName: string; avatarUrl?: string | null; accentColor?: string; level: number; muted: boolean; outputMuted: boolean; joinedAt: string; callStartedAt?: string | null; lastSeen: string; screenSharing?: boolean; syncSession?: boolean; syncSessionConductor?: boolean };
-export type ServerMember = { id: string; displayName: string; username: string; avatarUrl?: string | null; accentColor?: string; presenceStatus: PresenceStatus; isOwner: boolean; joinedAt: string };
+export type ServerMember = { id: string; displayName: string; username: string; avatarUrl?: string | null; accentColor?: string; presenceStatus: PresenceStatus; isOwner: boolean; joinedAt: string; roleIds?: string[] };
+/** Cargo do servidor (tag de membro): `position` maior = mais alto; `hoist` = grupo próprio na lista de membros. */
+export type ServerRole = { id: string; serverId: string; name: string; color?: string | null; position: number; hoist: boolean; createdAt: string; memberCount: number };
 export type MicrophoneOption = { deviceId: string; label: string };
 export type InvitePreviewChannel = { id: string; name: string; voiceMembers: string[] };
 export type InvitePreviewServer = { id: string; name: string; description?: string | null; iconUrl?: string | null; bannerUrl?: string | null; memberCount: number; channel?: InvitePreviewChannel | null };

@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { RiBugFill, RiNotificationFill, RiChat3Fill, RiCheckboxCircleFill, RiCastFill, RiHeadphoneFill, RiMicFill, RiMicOffFill, RiArrowDownSFill, RiArrowRightSFill, RiPhoneFill, RiPlayFill, RiSendPlaneFill, RiVolumeUpFill, RiVolumeMuteFill, RiDeleteBinFill } from "@remixicon/react";
-import { RiFileCopyFill, RiPencilFill, RiGroupFill, RiMoonFill, RiLogoutBoxRFill, RiMenuFill, RiMore2Fill, RiMovieFill, RiAddFill, RiSearchFill, RiSettings3Fill, RiVoiceprintFill, RiSunFill, RiSignalTowerFill, RiSoundModuleFill, RiUserAddFill, RiVideoOnFill, RiVideoOffFill, RiCloseFill, RiSidebarFoldFill, RiSidebarUnfoldFill, RiHashtag, RiArrowDownSLine, RiVipCrownFill } from "@remixicon/react";
+import { RiFileCopyFill, RiPencilFill, RiGroupFill, RiMoonFill, RiLogoutBoxRFill, RiMenuFill, RiMore2Fill, RiMovieFill, RiAddFill, RiSearchFill, RiSettings3Fill, RiVoiceprintFill, RiSunFill, RiSignalTowerFill, RiSoundModuleFill, RiUserAddFill, RiVideoOnFill, RiVideoOffFill, RiCloseFill, RiSidebarFoldFill, RiSidebarUnfoldFill, RiHashtag, RiArrowDownSLine, RiCheckFill, RiForbidFill } from "@remixicon/react";
 import { API_URL, api, prefetch } from "./api-client";
 import { BugReportWidget, type BugReportHandle } from "./bug-report";
 import { ensureConcordDesktopBridge } from "./concord-desktop";
@@ -16,7 +16,10 @@ import { configureUiSoundsOutput, playUiSound, primeUiSounds } from "./ui-sounds
 import { OUTPUT_DEVICE_STORAGE_KEY, applyOutputToElement, outputDeviceOptions, resolveOutputDevice, routedOutput, setOutputDeviceId, supportsOutputSelection, type OutputDeviceOption } from "./audio-output";
 import { Badge, Button, Dialog, FormError, IconButton, ImageCropDialog, InlineLabel, Select, TextInput, Toast, useNotice, type CropKind } from "./ui";
 import { DEFAULT_VOICE_SETTINGS, NOISE_SUPPRESSION_DESCRIPTIONS, NOISE_SUPPRESSION_LABELS, NOISE_SUPPRESSION_ORDER, normalizeVoiceSettings, type NoiseSuppressionProfile, type VoiceSettings } from "./voice-settings";
-import type { Channel, DeleteTarget, DirectConversation, FriendOverview, FriendSummary, InvitePreviewServer, MentionNotification, MicrophoneOption, PendingInvite, PresenceStatus, PrivateCall, Server, ServerMember, User, UserSearchResult, VoiceMember } from "./workspace-client/types";
+import type { Channel, DeleteTarget, DirectConversation, FriendOverview, FriendSummary, InvitePreviewServer, MentionNotification, MicrophoneOption, PendingInvite, PresenceStatus, PrivateCall, Server, ServerMember, ServerRole, User, UserSearchResult, VoiceMember } from "./workspace-client/types";
+import { MemberList } from "./workspace-client/member-list";
+import { MemberRolesSection } from "./workspace-client/member-roles";
+import { memberRoleColor } from "./workspace-client/server-roles";
 import { PRESENCE_DOT_CLASS, ProfileAvatar, PresenceRing } from "./workspace-client/profile-avatar";
 import { profileMediaUrl } from "./workspace-client/media-cdn";
 import { ServerRail } from "./workspace-client/server-rail";
@@ -63,6 +66,10 @@ const MEMBERS_OPEN_KEY = "concord-members-open";
 const COLLAPSED_CATEGORIES_KEY = "concord-collapsed-categories";
 const WIDE_LAYOUT_QUERY = "(min-width: 1024px)";
 const SERVER_MENU_ITEM = "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-stone-700 hover:bg-brand-500 hover:text-white dark:text-stone-200 dark:hover:bg-brand-500 dark:hover:text-white";
+/* tela de Amigos no estilo Discord: abas de 32 com raio 4; linhas de 62 com divisor em cima (some no hover dela e da de baixo); ações redondas de 36 */
+const FRIENDS_TAB_CLASS = (active: boolean) => `flex h-8 shrink-0 items-center gap-1.5 rounded-[4px] px-2 text-base font-medium transition-colors ${active ? "bg-stone-200 text-stone-900 dark:bg-white/10 dark:text-white" : "text-stone-500 hover:bg-stone-100 hover:text-stone-800 dark:text-stone-400 dark:hover:bg-white/5 dark:hover:text-stone-100"}`;
+const FRIEND_ROW_CLASS = "group mx-2.5 flex h-[62px] items-center gap-3 rounded-lg border-t border-stone-200 px-2.5 transition-colors hover:border-transparent hover:bg-stone-100 dark:border-white/10 dark:hover:bg-white/[0.06] [&:hover+li]:border-transparent";
+const FRIEND_ACTION_CLASS = "grid h-9 w-9 place-items-center rounded-full bg-stone-100 text-stone-500 transition-colors hover:text-stone-900 group-hover:bg-white focus-visible:outline-2 focus-visible:outline-brand-500 dark:bg-stone-900 dark:text-stone-400 dark:hover:text-white dark:group-hover:bg-stone-950";
 const channelRowClass = (active: boolean) => `group flex min-h-8 items-center gap-0.5 rounded-lg pr-2 transition-colors ${active ? "bg-stone-300/60 font-medium text-stone-900 dark:bg-white/10 dark:text-white" : "font-normal text-stone-500 hover:bg-stone-200/70 hover:text-stone-800 dark:text-stone-400 dark:hover:bg-white/5 dark:hover:text-stone-100"}`;
 /* link do canal: 32 de altura, padding 4 8, ícone 20 a 8 da esquerda, texto 16 */
 const CHANNEL_LINK_CLASS = "flex h-8 min-w-0 flex-1 items-center gap-1.5 px-2 py-1 text-left text-base leading-6"; // leading-6: com 20px o `truncate` cortava a perna do "g" de "geral"
@@ -137,6 +144,10 @@ function LiveActivityPreview({ activity }: { activity: LiveActivityPopover }) {
   </div>;
 }
 
+function FriendsEmptyState({ icon, title, text, action }: { icon: React.ReactNode; title: string; text: string; action?: React.ReactNode }) {
+  return <div className="grid min-h-0 flex-1 content-center justify-items-center gap-2 px-8 py-12 text-center"><span className="grid h-20 w-20 place-items-center rounded-full bg-stone-100 text-stone-400 dark:bg-white/5 dark:text-stone-500" aria-hidden="true">{icon}</span><b className="mt-2 text-base font-semibold leading-5 text-stone-700 dark:text-stone-200">{title}</b><p className="max-w-sm text-sm text-stone-500 dark:text-stone-400">{text}</p>{action}</div>;
+}
+
 /* Categoria recolhível da coluna de canais (salas de texto, salas de voz, chats privados). */
 function ChannelCategory({ label, collapsed, onToggle, onCreate, createLabel, children }: { label: string; collapsed: boolean; onToggle: () => void; onCreate?: () => void; createLabel?: string; children: React.ReactNode }) {
   return <li className="pt-4">
@@ -173,7 +184,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [friendSearchResult, setFriendSearchResult] = useState<UserSearchResult | null>(null);
   const [friendSearchStatus, setFriendSearchStatus] = useState<"idle" | "loading" | "found" | "missing">("idle");
   const [friendSearchError, setFriendSearchError] = useState("");
-  const [friendsTab, setFriendsTab] = useState<"online" | "all" | "pending">("online");
+  const [friendsTab, setFriendsTab] = useState<"online" | "all" | "pending" | "blocked" | "add">("online");
   const [friendsFilter, setFriendsFilter] = useState("");
   const [friendMenuFor, setFriendMenuFor] = useState("");
   const [memberVolumeMenu, setMemberVolumeMenu] = useState<{ userId: string; displayName: string; left: number; top: number } | null>(null);
@@ -184,6 +195,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [collapsedCategories, setCollapsedCategories] = useState<string[]>(() => { if (typeof window === "undefined") return []; try { const saved: unknown = JSON.parse(localStorage.getItem(COLLAPSED_CATEGORIES_KEY) ?? "[]"); return Array.isArray(saved) ? saved.filter((item): item is string => typeof item === "string") : []; } catch { return []; } });
   const [channelDrawerOpen, setChannelDrawerOpen] = useState(false); // sidebar de canais em drawer, só ≤760px — ver .channel-list.drawer-open no CSS
   const [members, setMembers] = useState<ServerMember[]>([]);
+  // Cargos do servidor aberto: chegam junto com a lista de membros (GET .../members) e se refazem com "roles_changed".
+  const [serverRoles, setServerRoles] = useState<ServerRole[]>([]);
+  const [roleAssignBusy, setRoleAssignBusy] = useState(false);
   const [membersLoading, setMembersLoading] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -567,11 +581,13 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     } catch { /* mantém a chamada atual durante uma falha transitória */ }
   }
   useEffect(() => { void refreshCall(); }, []);
-  async function refreshMembers() {
-    if (!membersOpen || !server) return;
+  /* `force`: mudança de cargo vale mesmo com a coluna fechada (a cor do nome também aparece no chat) */
+  async function refreshMembers(force = false) {
+    if ((!membersOpen && !force) || !server) return;
     try {
-      const result = await api<{ members: ServerMember[] }>(`/api/servers/${server.id}/members`, { cache: "no-store" });
+      const result = await api<{ members: ServerMember[]; roles?: ServerRole[] }>(`/api/servers/${server.id}/members`, { cache: "no-store" });
       setMembers(result.members);
+      setServerRoles(result.roles ?? []);
     } catch { /* mantém o último estado durante falhas transitórias */ }
   }
   async function refreshMentions() {
@@ -600,6 +616,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     if (type === "call_changed") void refreshCall();
     else if (type === "social_changed") refreshSocialSilently();
     else if (type === "members_changed") void refreshMembers();
+    else if (type === "roles_changed") { if ((payload as { serverId?: string } | null)?.serverId === server?.id) void refreshMembers(true); }
     else if (type === "mention_changed") void refreshMentions();
     else if (type === "voice_roster_changed") applyVoiceRosterChange(payload);
   };
@@ -967,26 +984,29 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   useEffect(() => {
     if (!serverKey) return;
     let active = true;
-    api<{ members: ServerMember[] }>(`/api/servers/${serverKey}/members`, { cache: "no-store" })
-      .then((result) => { if (active) setMembers(result.members); })
+    api<{ members: ServerMember[]; roles?: ServerRole[] }>(`/api/servers/${serverKey}/members`, { cache: "no-store" })
+      .then((result) => { if (active) { setMembers(result.members); setServerRoles(result.roles ?? []); } })
       .catch(() => undefined)
       .finally(() => { if (active) setMembersLoading(false); });
     return () => { active = false; };
   }, [serverKey]);
-  const memberGroups = useMemo(() => [
-    { label: "Dono", members: members.filter((member) => member.isOwner) },
-    { label: "Disponível", members: members.filter((member) => !member.isOwner && member.presenceStatus !== "invisible") },
-    { label: "Offline", members: members.filter((member) => !member.isOwner && member.presenceStatus === "invisible") },
-  ].filter((group) => group.members.length > 0), [members]);
-  const voiceUserIds = useMemo(() => { const channelIds = new Set(server?.channels.map((item) => item.id) ?? []); return new Set(voiceMembers.filter((member) => channelIds.has(member.channelId)).map((member) => member.userId)); }, [voiceMembers, server]);
+  // Linha de atividade da lista de membros (o Concord não tem status personalizado): sala de voz deste servidor, transmitindo ou não.
+  const memberVoiceActivity = useMemo(() => {
+    const channels = new Map(server?.channels.filter((item) => item.kind === "voice").map((item) => [item.id, item.name] as const) ?? []);
+    const activity = new Map<string, string>();
+    for (const member of voiceMembers) { const name = channels.get(member.channelId); if (name !== undefined) activity.set(member.userId, member.screenSharing ? `Transmitindo em ${name}` : `Em ${name}`); }
+    return activity;
+  }, [voiceMembers, server]);
   const authorDirectory = useMemo(() => {
-    const directory = new Map<string, { avatarUrl?: string | null; accentColor?: string }>();
-    for (const member of members) directory.set(member.id, { avatarUrl: member.avatarUrl, accentColor: member.accentColor });
+    const directory = new Map<string, { avatarUrl?: string | null; accentColor?: string; roleColor?: string | null }>();
     for (const friend of social.friends) directory.set(friend.id, { avatarUrl: friend.avatarUrl, accentColor: friend.accentColor });
-    for (const item of directConversations) directory.set(item.otherUserId, { avatarUrl: item.otherAvatarUrl, accentColor: item.accentColor });
-    directory.set(profileUser.id, { avatarUrl: profileUser.avatarUrl, accentColor: profileUser.accentColor });
+    for (const member of members) directory.set(member.id, { avatarUrl: member.avatarUrl, accentColor: member.accentColor, roleColor: memberRoleColor(member, serverRoles) });
+    for (const item of directConversations) if (!directory.has(item.otherUserId)) directory.set(item.otherUserId, { avatarUrl: item.otherAvatarUrl, accentColor: item.accentColor });
+    directory.set(profileUser.id, { avatarUrl: profileUser.avatarUrl, accentColor: profileUser.accentColor, roleColor: directory.get(profileUser.id)?.roleColor });
     return directory;
-  }, [members, social.friends, directConversations, profileUser]);
+  }, [members, serverRoles, social.friends, directConversations, profileUser]);
+  // A conversa privada não tem cargo: o mesmo diretório sem a cor do servidor aberto.
+  const directAuthorDirectory = useMemo(() => new Map([...authorDirectory].map(([id, entry]) => [id, { avatarUrl: entry.avatarUrl, accentColor: entry.accentColor }] as const)), [authorDirectory]);
   const friendsFilterNormalized = friendsFilter.trim().toLocaleLowerCase("pt-BR");
   const matchesFriendsFilter = (person: { displayName: string; username: string }) => !friendsFilterNormalized || person.displayName.toLocaleLowerCase("pt-BR").includes(friendsFilterNormalized) || person.username.toLocaleLowerCase("pt-BR").includes(friendsFilterNormalized);
   // "Disponível" reaproveita o rótulo já usado por PRESENCE_LABELS.online — o Concord não
@@ -1001,10 +1021,11 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const activeFriends = useMemo(() => social.friends.map((friend) => {
     const voice = voiceMembers.find((member) => member.userId === friend.id);
     const voiceRoom = voice ? voiceChannelLookup.get(voice.channelId) : undefined;
-    if (voiceRoom) return { friend, detail: `em uma sala de voz · ${voiceRoom.channel.name} (${voiceRoom.server.name})` };
-    if (privateCall && privateCall.status === "accepted" && (privateCall.callerId === friend.id || privateCall.calleeId === friend.id)) return { friend, detail: "em ligação com você" };
+    if (voiceRoom) return { friend, detail: `em uma sala de voz · ${voiceRoom.channel.name} (${voiceRoom.server.name})`, room: voiceRoom, streaming: Boolean(voice?.screenSharing) };
+    if (privateCall && privateCall.status === "accepted" && (privateCall.callerId === friend.id || privateCall.calleeId === friend.id)) return { friend, detail: "em ligação com você", room: null, streaming: false };
     return null;
-  }).filter((item) => item !== null) as { friend: FriendSummary; detail: string }[], [social.friends, voiceMembers, voiceChannelLookup, privateCall]);
+  }).filter((item) => item !== null) as { friend: FriendSummary; detail: string; room: { channel: Channel; server: Server } | null; streaming: boolean }[], [social.friends, voiceMembers, voiceChannelLookup, privateCall]);
+  const friendActivity = useMemo(() => new Map(activeFriends.map((item) => [item.friend.id, item.room ? `${item.streaming ? "Transmitindo em" : "Em"} ${item.room.channel.name}` : "Em ligação com você"] as const)), [activeFriends]);
 
   function openCreateServer() { setServerMenuOpen(false); setError(""); setNewServerDraft(emptyServerDraft()); setDialog("server"); }
 
@@ -1237,8 +1258,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     setMembersOpen(true);
     setMembersLoading(true);
     try {
-      const result = await api<{ members: ServerMember[] }>(`/api/servers/${server.id}/members`);
+      const result = await api<{ members: ServerMember[]; roles?: ServerRole[] }>(`/api/servers/${server.id}/members`);
       setMembers(result.members);
+      setServerRoles(result.roles ?? []);
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Não foi possível carregar os membros."); }
     finally { setMembersLoading(false); }
   }
@@ -1274,6 +1296,17 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     finally { setSettingsSaving(false); }
   }
 
+  /* atribuir/tirar cargo pelo cartão de perfil: otimista na lista local; o "roles_changed" do hub reconcilia com o backend */
+  async function changeMemberRole(memberId: string, roleId: string, assign: boolean) {
+    if (!server || roleAssignBusy) return;
+    const previous = members;
+    setRoleAssignBusy(true); setError("");
+    setMembers((current) => current.map((member) => member.id !== memberId ? member : { ...member, roleIds: assign ? [...new Set([...(member.roleIds ?? []), roleId])] : (member.roleIds ?? []).filter((id) => id !== roleId) }));
+    try { await api<void>(`/api/servers/${server.id}/members/${memberId}/roles/${roleId}`, { method: assign ? "PUT" : "DELETE" }); }
+    catch (caught) { setMembers(previous); setNotice({ kind: "error", title: caught instanceof Error ? caught.message : "Não foi possível alterar o cargo." }); }
+    finally { setRoleAssignBusy(false); }
+  }
+
   async function refreshSocial() {
     const [overview, conversations] = await Promise.all([api<FriendOverview>("/api/friends", { cache: "no-store" }), api<{ conversations: DirectConversation[] }>("/api/direct", { cache: "no-store" })]);
     applySocialOverview(overview); setDirectConversations(conversations.conversations);
@@ -1298,6 +1331,47 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       setFriendSearchStatus("missing");
       setFriendSearchError(caught instanceof Error ? caught.message : "Usuário não encontrado.");
     }
+  }
+
+  /* aba "Adicionar amigo": um passo só, como no Discord — busca o @nome e, se ainda não há relação, já manda o pedido */
+  async function submitAddFriend(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const name = friendSearch.trim();
+    setFriendSearchError(""); setFriendSearchResult(null);
+    if (name.replace(/^@/, "").length < 3) { setFriendSearchStatus("missing"); setFriendSearchError("Digite o @nome exato do usuário."); return; }
+    setFriendSearchStatus("loading");
+    try {
+      const result = await api<{ user: UserSearchResult }>(`/api/users/search?q=${encodeURIComponent(name)}`, { cache: "no-store" });
+      if (result.user.relationship === "none") { await api("/api/friends/requests", { method: "POST", body: JSON.stringify({ userId: result.user.id }) }); refreshSocialSilently(); }
+      setFriendSearchResult(result.user.relationship === "none" ? { ...result.user, relationship: "outgoing" } : result.user);
+      setFriendSearchStatus("found");
+    } catch (caught) { setFriendSearchStatus("missing"); setFriendSearchError(caught instanceof Error ? caught.message : "Usuário não encontrado."); }
+  }
+
+  /* "Iniciar chamada de voz" do menu de um amigo: abre (ou reaproveita) a conversa privada e liga */
+  async function callFriend(friend: FriendSummary) {
+    setFriendMenuFor("");
+    if (privateCall) { setNotice("Você já está em uma ligação privada."); return; }
+    try {
+      const result = await api<{ conversation: DirectConversation }>("/api/direct", { method: "POST", body: JSON.stringify({ userId: friend.id }) });
+      setDirectConversations((current) => [...current.filter((item) => item.id !== result.conversation.id), result.conversation]);
+      await startPrivateCall(result.conversation);
+    } catch (caught) { setError(caught instanceof Error ? caught.message : "Não foi possível iniciar a ligação."); }
+  }
+
+  /* "Entrar" de um cartão do "Ativo agora": vai para o servidor e entra na sala de voz do amigo (mesmo caminho do convite com sala) */
+  async function joinFriendRoom(room: { channel: Channel; server: Server }) {
+    if (activeVoiceChannelId === room.channel.id && !activeVoicePrivate) { focusActiveVoice(); return; }
+    if (activeVoiceChannelId) await leaveVoice();
+    setWorkspaceMode("servers"); setServerId(room.server.id); setChannelId(room.channel.id); setDirectId("");
+    setPendingVoiceJoin({ serverId: room.server.id, channelId: room.channel.id });
+  }
+
+  /* "⋯" de um quadradinho da grade da chamada: o mesmo menu de volume por pessoa do clique direito na sidebar */
+  function openParticipantMenu(userId: string, displayName: string, anchor: { left: number; right: number; top: number; bottom: number }) {
+    if (userId === user.id) return;
+    const width = 176, height = 64;
+    setMemberVolumeMenu({ userId, displayName, left: Math.max(8, Math.min(anchor.right - width, window.innerWidth - width - 8)), top: Math.max(8, Math.min(anchor.bottom + 4, window.innerHeight - height - 8)) });
   }
 
   async function openProfile(userId: string, anchor?: { left: number; right: number; top: number; bottom: number }) {
@@ -1547,7 +1621,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   function selectServer(target: Server) {
     const currentChannel = target.id === serverId && target.channels.some((item) => item.id === channelId) ? channelId : "";
     const nextChannel = currentChannel || target.channels.find((item) => item.kind === "text")?.id || target.channels[0]?.id || "";
-    if (target.id !== serverId) { setMembers([]); setMembersLoading(true); }
+    if (target.id !== serverId) { setMembers([]); setServerRoles([]); setMembersLoading(true); }
     setWorkspaceMode("servers");
     setServerId(target.id);
     setChannelId(nextChannel);
@@ -1867,6 +1941,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     <IconButton size="sm" className={`bug-report-trigger ${bugCelebrating ? "pointer-events-none opacity-0" : ""}`} onClick={(event) => bugReportRef.current?.open(event.currentTarget)} aria-label="Reportar um bug" title="Reportar um bug"><RiBugFill className="h-5 w-5" /></IconButton>
     <IconButton size="sm" className="notification-bell relative" active={notificationsOpen} onClick={(event) => { const header = event.currentTarget.closest("section, header"); setNotificationsTop(header ? Math.round(header.getBoundingClientRect().bottom) + 8 : 57); setServerMenuOpen(false); setNotificationsOpen((current) => !current); }} aria-expanded={notificationsOpen} aria-controls="notification-panel" aria-label={notificationCount ? `${notificationCount} notificações` : "Nenhuma notificação"} title="Notificações"><RiNotificationFill className="h-5 w-5" />{notificationCount > 0 && <span className="absolute -right-0.5 -top-0.5"><Badge tone="danger">{notificationCount > 99 ? "99+" : notificationCount}</Badge></span>}</IconButton>
     <IconButton size="sm" onClick={toggleTheme} aria-label={isDark ? "Usar tema claro" : "Usar tema escuro"} title={isDark ? "Tema claro" : "Tema escuro"}>{isDark ? <RiSunFill className="h-5 w-5" /> : <RiMoonFill className="h-5 w-5" />}</IconButton>
+    {/* sair fica colado à direita do tema, mesmo tamanho; direto como o "Sair" do popover do perfil (sem confirmação) */}
+    <IconButton size="sm" className="logout-trigger hover:!text-red-600 dark:hover:!text-red-400" onClick={onLogout} aria-label="Sair" title="Sair"><RiLogoutBoxRFill className="h-5 w-5" /></IconButton>
   </span>;
   const channelBanner = workspaceMode === "servers" && server?.bannerUrl ? server.bannerUrl : "";
   const bannerUnderHeader = Boolean(channelBanner) && !channelBannerScrolled;
@@ -1903,7 +1979,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               {workspaceMode === "servers" && server ? <button type="button" className={`server-menu-trigger flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left transition-colors ${bannerUnderHeader ? "text-white [text-shadow:0_1px_2px_rgba(0,0,0,.55)] hover:bg-white/15" : "text-stone-900 hover:bg-stone-200/70 dark:text-stone-50 dark:hover:bg-white/5"}`} aria-expanded={serverMenuOpen} aria-controls="server-menu-panel" aria-haspopup="menu" onClick={() => { setNotificationsOpen(false); setServerMenuOpen((current) => !current); }}><b className="min-w-0 flex-1 truncate text-base font-semibold leading-5">{server.name}</b>{serverMenuOpen ? <RiCloseFill className="h-5 w-5 shrink-0" /> : <RiArrowDownSLine className="h-5 w-5 shrink-0" />}</button> : <div className="flex h-8 items-center px-2"><b className="truncate text-base font-semibold leading-5">{workspaceMode === "friends" ? "Conversas" : "Nenhum servidor"}</b></div>}
               {serverMenuOpen && server && workspaceMode === "servers" && <div className="server-menu-panel absolute inset-x-2 top-full z-[600] mt-1.5 grid gap-0.5 rounded-xl border border-stone-200 bg-white p-1.5 shadow-2xl dark:border-stone-700 dark:bg-stone-900" id="server-menu-panel" role="menu" aria-label={`Ações de ${server.name}`}>
                 <button type="button" role="menuitem" className={SERVER_MENU_ITEM} onClick={() => { setServerMenuOpen(false); void copyInviteLink(); }}><RiUserAddFill className="h-4 w-4 shrink-0" /><span className="flex-1">Convidar pessoas</span></button>
-                {server.ownerId === user.id && <button type="button" role="menuitem" className={SERVER_MENU_ITEM} onClick={() => { setServerMenuOpen(false); openServerSettings(); }}><RiSettings3Fill className="h-4 w-4 shrink-0" /><span className="flex-1">Configurações do servidor</span></button>}
+                {canManageServer && <button type="button" role="menuitem" className={SERVER_MENU_ITEM} onClick={() => { setServerMenuOpen(false); openServerSettings(); }}><RiSettings3Fill className="h-4 w-4 shrink-0" /><span className="flex-1">Configurações do servidor</span></button>}
                 <button type="button" role="menuitem" className={SERVER_MENU_ITEM} onClick={() => { setServerMenuOpen(false); setDialog("text"); }}><RiHashtag className="h-4 w-4 shrink-0" /><span className="flex-1">Criar sala de texto</span></button>
                 <button type="button" role="menuitem" className={SERVER_MENU_ITEM} onClick={() => { setServerMenuOpen(false); setDialog("voice"); }}><RiVolumeUpFill className="h-4 w-4 shrink-0" /><span className="flex-1">Criar sala de voz</span></button>
                 {server.ownerId === user.id && <><span className="my-1 h-px bg-stone-200 dark:bg-stone-800" aria-hidden="true" /><button type="button" role="menuitem" className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-red-600 hover:bg-red-600 hover:text-white dark:text-red-400 dark:hover:bg-red-600 dark:hover:text-white" onClick={() => { setServerMenuOpen(false); setError(""); setDeleteTarget({ kind: "server", id: server.id, name: server.name }); }}><RiDeleteBinFill className="h-4 w-4 shrink-0" /><span className="flex-1">Remover servidor</span></button></>}
@@ -2094,62 +2170,90 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               </div>
               <Button variant="danger" className="mx-auto" onClick={() => void endPrivateCall()}><RiPhoneFill className="h-4 w-4 rotate-[135deg]" /> Encerrar</Button>
             </section>}
-            <div className="min-h-0 flex-1"><RoomClient ref={directRoomRef} user={profileUser} channel={directChannel} messageScope="direct" navigationSlot={navigationButton} headerActions={headerActions}authorDirectory={authorDirectory} directPeerName={direct.otherDisplayName} directPeerId={direct.otherUserId} masterVolume={masterVolume} memberVolumes={memberVolumes} micGain={micGain} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onStartPrivateCall={privateCall ? undefined : () => void startPrivateCall(direct)} callRoomId={directChannel.id} activeVoiceChannelId={activeVoicePrivate ? activeVoiceChannelId : ""} voiceSettings={voiceSettings} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void endPrivateCall(); void load(); }} onLocalVoiceActivity={handleLocalVoiceActivity} mobileVoiceLabel={activeVoiceLabel} mobileVoiceHangupTitle="Encerrar ligação" onMobileVoiceHangup={() => void endPrivateCall()} onToggleMic={toggleVoiceMute} onToggleOutput={toggleOutputMute} audioMenu={quickAudioMenu} onToggleAudioMenu={toggleQuickAudioMenu} soundboardOpen={soundboardOpen} onToggleSoundboard={toggleSoundboardPanel} onFullscreenPopoverHost={setFullscreenPopoverHost} onCallBarPopoverHost={setCallBarPopoverHost} soundboardVolume={soundboardPrefs.volume} soundboardMuted={soundboardPrefs.muted} onSoundboardActivity={markSoundboardActivity} callParticipants={callParticipants} /></div>
+            <div className="min-h-0 flex-1"><RoomClient ref={directRoomRef} user={profileUser} channel={directChannel} messageScope="direct" navigationSlot={navigationButton} headerActions={headerActions}authorDirectory={directAuthorDirectory} onOpenParticipantMenu={openParticipantMenu} directPeerName={direct.otherDisplayName} directPeerId={direct.otherUserId} masterVolume={masterVolume} memberVolumes={memberVolumes} micGain={micGain} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onStartPrivateCall={privateCall ? undefined : () => void startPrivateCall(direct)} callRoomId={directChannel.id} activeVoiceChannelId={activeVoicePrivate ? activeVoiceChannelId : ""} voiceSettings={voiceSettings} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void endPrivateCall(); void load(); }} onLocalVoiceActivity={handleLocalVoiceActivity} mobileVoiceLabel={activeVoiceLabel} mobileVoiceHangupTitle="Encerrar ligação" onMobileVoiceHangup={() => void endPrivateCall()} onToggleMic={toggleVoiceMute} onToggleOutput={toggleOutputMute} audioMenu={quickAudioMenu} onToggleAudioMenu={toggleQuickAudioMenu} soundboardOpen={soundboardOpen} onToggleSoundboard={toggleSoundboardPanel} onFullscreenPopoverHost={setFullscreenPopoverHost} onCallBarPopoverHost={setCallBarPopoverHost} soundboardVolume={soundboardPrefs.volume} soundboardMuted={soundboardPrefs.muted} onSoundboardActivity={markSoundboardActivity} callParticipants={callParticipants} /></div>
           </div>}
           {workspaceMode === "friends" && !directChannel && <div className="flex h-full min-h-0 flex-col">
-            <header className="flex h-[49px] shrink-0 items-center gap-2 border-b border-stone-200 py-2 pl-4 pr-2 leading-5 shadow-sm dark:border-stone-900">{navigationButton}<RiGroupFill className="h-5 w-5 text-stone-400 dark:text-stone-500" /><h1 className="text-base font-medium leading-5">Amigos</h1>{headerActions}</header>
-            <div className="flex min-h-0 flex-1 gap-4 overflow-hidden p-4">
-            <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-              <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Filtrar amigos">
-                <button type="button" role="tab" aria-selected={friendsTab === "online"} className={`rounded-full px-3 py-1.5 text-xs font-medium ${friendsTab === "online" ? "bg-brand-500 text-white" : "bg-stone-100 text-stone-600 hover:bg-stone-200 dark:bg-white/5 dark:text-stone-300"}`} onClick={() => setFriendsTab("online")}>Disponível</button>
-                <button type="button" role="tab" aria-selected={friendsTab === "all"} className={`rounded-full px-3 py-1.5 text-xs font-medium ${friendsTab === "all" ? "bg-brand-500 text-white" : "bg-stone-100 text-stone-600 hover:bg-stone-200 dark:bg-white/5 dark:text-stone-300"}`} onClick={() => setFriendsTab("all")}>Todos</button>
-                <button type="button" role="tab" aria-selected={friendsTab === "pending"} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium ${friendsTab === "pending" ? "bg-brand-500 text-white" : "bg-stone-100 text-stone-600 hover:bg-stone-200 dark:bg-white/5 dark:text-stone-300"}`} onClick={() => setFriendsTab("pending")}>Pendente{social.incoming.length > 0 && <Badge tone={friendsTab === "pending" ? "neutral" : "danger"}>{social.incoming.length}</Badge>}</button>
-                <Button variant="primary" size="sm" className="ml-auto" onClick={() => setPeopleOpen(true)}><RiUserAddFill className="h-3.5 w-3.5" /> Adicionar amigo</Button>
+            {/* barra de 49 no estilo Discord: ícone + "Amigos", divisor vertical, abas e o botão-aba de marca "Adicionar amigo" */}
+            <header className="friends-header flex h-[49px] shrink-0 items-center gap-2 border-b border-stone-200 py-2 pl-4 pr-2 leading-5 shadow-sm dark:border-stone-900">{navigationButton}<RiGroupFill className="h-5 w-5 shrink-0 text-stone-400 dark:text-stone-500" /><h1 className="shrink-0 text-base font-medium leading-5">Amigos</h1>
+              <span className="mx-2 h-6 w-px shrink-0 bg-stone-300 dark:bg-stone-600" aria-hidden="true" />
+              <div className="thin-scroll flex min-w-0 items-center gap-4 overflow-x-auto" role="tablist" aria-label="Filtrar amigos">
+                {([["online", "Disponível"], ["all", "Todos"], ["pending", "Pendente"], ["blocked", "Bloqueado"]] as const).map(([tab, label]) => <button type="button" role="tab" key={tab} aria-selected={friendsTab === tab} className={FRIENDS_TAB_CLASS(friendsTab === tab)} onClick={() => setFriendsTab(tab)}>{label}{tab === "pending" && social.incoming.length > 0 && <Badge tone="danger">{social.incoming.length}</Badge>}</button>)}
+                <button type="button" role="tab" aria-selected={friendsTab === "add"} className={`flex h-8 shrink-0 items-center rounded-[4px] px-2 text-base font-medium transition-colors ${friendsTab === "add" ? "bg-transparent text-brand-600 dark:text-brand-300" : "bg-brand-500 text-white hover:bg-brand-600"}`} onClick={() => { setFriendsTab("add"); resetFriendFinder(); }}>Adicionar amigo</button>
               </div>
-              <form className="relative" onSubmit={(event) => event.preventDefault()}>
-                <label htmlFor="friends-filter"><RiSearchFill className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" /><span className="visually-hidden">Buscar amigos</span></label>
+              {headerActions}</header>
+            <div className="flex min-h-0 flex-1">
+            <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Amigos">
+              {friendsTab === "add" ? <div className="thin-scroll min-h-0 flex-1 overflow-y-auto">
+                <section className="add-friend-panel border-b border-stone-200 px-[30px] py-5 dark:border-white/10">
+                  <h2 className="text-base font-semibold uppercase leading-5 text-stone-900 dark:text-stone-50">Adicionar amigo</h2>
+                  <p className="mt-2 text-sm text-stone-500 dark:text-stone-400">Você pode adicionar amigos com o @nome de usuário deles.</p>
+                  <form className={`mt-4 flex h-[52px] items-center gap-3 rounded-lg border bg-stone-100 pl-4 pr-3 transition-colors focus-within:border-brand-500 dark:bg-stone-950 ${friendSearchStatus === "missing" ? "border-red-500" : friendSearchStatus === "found" && friendSearchResult?.relationship === "outgoing" ? "border-emerald-500" : "border-stone-300 dark:border-stone-700"}`} onSubmit={(event) => void submitAddFriend(event)}>
+                    <label className="visually-hidden" htmlFor="add-friend-input">@nome de usuário</label>
+                    <input id="add-friend-input" className="min-w-0 flex-1 bg-transparent text-base text-stone-900 outline-none placeholder:text-stone-400 dark:text-stone-100 dark:placeholder:text-stone-500" value={friendSearch} onChange={(event) => { setFriendSearch(event.target.value); setFriendSearchStatus("idle"); setFriendSearchResult(null); setFriendSearchError(""); }} maxLength={33} placeholder="@nome de usuário" autoComplete="off" />
+                    <Button variant="primary" size="sm" type="submit" disabled={!friendSearch.trim() || friendSearchStatus === "loading"}>{friendSearchStatus === "loading" ? "Enviando…" : "Enviar pedido de amizade"}</Button>
+                  </form>
+                  {friendSearchStatus === "missing" && <p className="mt-2 text-sm text-red-600 dark:text-red-400" role="alert">{friendSearchError || "Hmm, não deu certo. Confira se o @nome está escrito certinho."}</p>}
+                  {friendSearchStatus === "found" && friendSearchResult && <p className={`mt-2 flex flex-wrap items-center gap-2 text-sm ${friendSearchResult.relationship === "outgoing" ? "text-emerald-700 dark:text-emerald-400" : "text-stone-600 dark:text-stone-300"}`} role="status">{friendSearchResult.relationship === "outgoing" ? <>Pronto! Seu pedido de amizade para <b>{friendSearchResult.displayName}</b> foi enviado.</> : friendSearchResult.relationship === "friend" ? <>Você e <b>{friendSearchResult.displayName}</b> já são amigos.<Button size="sm" onClick={() => void startDirect(friendSearchResult)}><RiChat3Fill className="h-3.5 w-3.5" /> Conversar</Button></> : <><b>{friendSearchResult.displayName}</b> já enviou um pedido para você.<Button size="sm" onClick={() => setFriendsTab("pending")}>Ver pendentes</Button></>}</p>}
+                </section>
+                <div className="grid justify-items-center gap-3 px-8 py-16 text-center"><span className="grid h-20 w-20 place-items-center rounded-full bg-stone-100 text-stone-400 dark:bg-white/5 dark:text-stone-500"><RiUserAddFill className="h-10 w-10" /></span><p className="max-w-sm text-sm text-stone-500 dark:text-stone-400">O pedido só chega para quem tem exatamente esse @nome. Ninguém aparece em lista pública.</p></div>
+              </div> : <>
+              <form className="relative mx-[30px] mt-4 shrink-0" onSubmit={(event) => event.preventDefault()}>
+                <label htmlFor="friends-filter"><RiSearchFill className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" /><span className="visually-hidden">Buscar amigos</span></label>
                 <TextInput id="friends-filter" className="pl-9" value={friendsFilter} onChange={(event) => setFriendsFilter(event.target.value)} placeholder="Buscar" autoComplete="off" />
               </form>
-              <div className="thin-scroll min-h-0 flex-1 overflow-y-auto">
-              {friendsTab === "pending" ? <div className="grid gap-4">
-                {friendsHubIncoming.length === 0 && friendsHubOutgoing.length === 0 && <p className="text-xs text-stone-500 dark:text-stone-400">Nenhuma solicitação pendente.</p>}
-                {friendsHubIncoming.length > 0 && <section><h2 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-stone-400">Solicitações recebidas — {friendsHubIncoming.length}</h2>{friendsHubIncoming.map((request) => <article className="flex items-center gap-2.5 rounded-lg px-1 py-1.5" key={request.id}><button onClick={() => void openProfile(request.userId)} aria-label={`Ver perfil de ${request.displayName}`}><ProfileAvatar name={request.displayName} url={request.avatarUrl} /></button><span className="min-w-0 flex-1"><b className="block truncate text-sm">{request.displayName}</b><small className="text-xs text-stone-500 dark:text-stone-400">@{request.username}</small></span><IconButton size="sm" className="text-brand-600" onClick={() => void respondFriendRequest(request.id, true)} aria-label={`Aceitar ${request.displayName}`}><RiCheckboxCircleFill className="h-3.5 w-3.5" /></IconButton><IconButton size="sm" className="text-red-600" onClick={() => void respondFriendRequest(request.id, false)} aria-label={`Recusar ${request.displayName}`}><RiCloseFill className="h-3.5 w-3.5" /></IconButton></article>)}</section>}
-                {friendsHubOutgoing.length > 0 && <section><h2 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-stone-400">Aguardando resposta — {friendsHubOutgoing.length}</h2>{friendsHubOutgoing.map((request) => <article className="flex items-center gap-2.5 rounded-lg px-1 py-1.5" key={request.id}><button onClick={() => void openProfile(request.userId)} aria-label={`Ver perfil de ${request.displayName}`}><ProfileAvatar name={request.displayName} url={request.avatarUrl} /></button><span><b className="block text-sm">{request.displayName}</b><small className="text-xs text-stone-500 dark:text-stone-400">@{request.username}</small></span></article>)}</section>}
-              </div> : <>
-                <h2 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-stone-400">{friendsTab === "online" ? "Disponível" : "Todos"} — {friendsHubList.length}</h2>
-                {friendsHubList.length === 0 ? <p className="text-xs text-stone-500 dark:text-stone-400">{social.friends.length === 0 ? "Você ainda não tem amigos. Que tal adicionar um?" : friendsTab === "online" ? "Ninguém disponível agora." : "Nenhum amigo encontrado para essa busca."}</p> : <ul className="grid gap-0.5">
-                  {friendsHubList.map((friend) => <li key={friend.id} className="group flex items-center gap-2.5 rounded-lg px-1 py-1.5 hover:bg-stone-100 dark:hover:bg-white/5">
-                    <button onClick={() => void openProfile(friend.id)} aria-label={`Ver perfil de ${friend.displayName}`}><PresenceRing status={friend.presenceStatus}><ProfileAvatar name={friend.displayName} url={friend.avatarUrl} accent={friend.accentColor} /></PresenceRing></button>
-                    <span className="min-w-0 flex-1"><b className="block truncate text-sm">{friend.displayName}</b><small className="text-xs text-stone-500 dark:text-stone-400">{PRESENCE_LABELS[friend.presenceStatus]}</small></span>
-                    <IconButton size="sm" onClick={() => void startDirect(friend)} aria-label={`Enviar mensagem para ${friend.displayName}`} title="Enviar mensagem"><RiChat3Fill className="h-4 w-4" /></IconButton>
-                    <span className="relative">
-                      <IconButton size="sm" aria-expanded={friendMenuFor === friend.id} aria-label={`Mais ações para ${friend.displayName}`} title="Mais ações" onClick={() => setFriendMenuFor((current) => current === friend.id ? "" : friend.id)}><RiMore2Fill className="h-4 w-4" /></IconButton>
-                      {friendMenuFor === friend.id && <div className="absolute right-0 top-full z-[600] mt-1 w-44 overflow-hidden rounded-lg border border-stone-200 bg-white py-1 shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="menu"><button type="button" role="menuitem" className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30" onClick={() => requestFriendRemoval(friend)}><RiCloseFill className="h-3.5 w-3.5" /> Remover amizade</button></div>}
+              {friendsTab === "blocked" ? <FriendsEmptyState icon={<RiForbidFill className="h-10 w-10" />} title="Ninguém bloqueado" text="O Concord ainda não tem bloqueio. Por enquanto, desfaça a amizade em Todos." /> : friendsTab === "pending" ? <>
+                <h2 className="shrink-0 px-[30px] pb-2 pt-6 text-xs font-semibold uppercase leading-4 tracking-[0.02em] text-stone-500 dark:text-stone-400">Pendente — {friendsHubIncoming.length + friendsHubOutgoing.length}</h2>
+                {friendsHubIncoming.length === 0 && friendsHubOutgoing.length === 0 ? <FriendsEmptyState icon={<RiUserAddFill className="h-10 w-10" />} title="Nenhum pedido pendente" text="Quando alguém pedir sua amizade, o pedido aparece aqui." /> : <ul className="thin-scroll min-h-0 flex-1 overflow-y-auto px-5 pb-4" aria-label="Pedidos pendentes">
+                  {friendsHubIncoming.map((request) => <li className={FRIEND_ROW_CLASS} key={request.id}>
+                    <button type="button" className="shrink-0 rounded-full" onClick={() => void openProfile(request.userId)} aria-label={`Ver perfil de ${request.displayName}`}><ProfileAvatar name={request.displayName} url={request.avatarUrl} size="sm" /></button>
+                    <span className="min-w-0 flex-1"><span className="flex min-w-0 items-baseline gap-1"><b className="truncate text-base font-semibold leading-5">{request.displayName}</b><small className="hidden truncate text-sm text-stone-500 group-hover:inline dark:text-stone-400">@{request.username}</small></span><small className="block truncate text-sm leading-4 text-stone-500 dark:text-stone-400">Pedido de amizade recebido</small></span>
+                    <span className="flex shrink-0 gap-2.5"><button type="button" className={`${FRIEND_ACTION_CLASS} hover:!text-emerald-600 dark:hover:!text-emerald-400`} onClick={() => void respondFriendRequest(request.id, true)} aria-label={`Aceitar ${request.displayName}`} data-tooltip="Aceitar"><RiCheckFill className="h-5 w-5" /></button><button type="button" className={`${FRIEND_ACTION_CLASS} hover:!text-red-600 dark:hover:!text-red-400`} onClick={() => void respondFriendRequest(request.id, false)} aria-label={`Recusar ${request.displayName}`} data-tooltip="Recusar"><RiCloseFill className="h-5 w-5" /></button></span>
+                  </li>)}
+                  {friendsHubOutgoing.map((request) => <li className={FRIEND_ROW_CLASS} key={request.id}>
+                    <button type="button" className="shrink-0 rounded-full" onClick={() => void openProfile(request.userId)} aria-label={`Ver perfil de ${request.displayName}`}><ProfileAvatar name={request.displayName} url={request.avatarUrl} size="sm" /></button>
+                    <span className="min-w-0 flex-1"><span className="flex min-w-0 items-baseline gap-1"><b className="truncate text-base font-semibold leading-5">{request.displayName}</b><small className="hidden truncate text-sm text-stone-500 group-hover:inline dark:text-stone-400">@{request.username}</small></span><small className="block truncate text-sm leading-4 text-stone-500 dark:text-stone-400">Pedido de amizade enviado</small></span>
+                  </li>)}
+                </ul>}
+              </> : <>
+                <h2 className="shrink-0 px-[30px] pb-2 pt-6 text-xs font-semibold uppercase leading-4 tracking-[0.02em] text-stone-500 dark:text-stone-400">{friendsTab === "online" ? "Disponível" : "Todos os amigos"} — {friendsHubList.length}</h2>
+                {friendsHubList.length === 0 ? <FriendsEmptyState icon={<RiGroupFill className="h-10 w-10" />} title={social.friends.length === 0 ? "Ainda não há amigos por aqui" : friendsTab === "online" ? "Ninguém disponível agora" : "Nenhum amigo encontrado"} text={social.friends.length === 0 ? "Que tal adicionar alguém pelo @nome?" : friendsTab === "online" ? "Quando seus amigos ficarem disponíveis, eles aparecem aqui." : "Confira a busca."} action={social.friends.length === 0 ? <Button variant="primary" size="sm" onClick={() => setFriendsTab("add")}><RiUserAddFill className="h-4 w-4" /> Adicionar amigo</Button> : undefined} /> : <ul className="thin-scroll min-h-0 flex-1 overflow-y-auto px-5 pb-4" aria-label="Amigos">
+                  {friendsHubList.map((friend) => <li key={friend.id} className={FRIEND_ROW_CLASS}>
+                    <button type="button" className="shrink-0 rounded-full" onClick={() => void openProfile(friend.id)} aria-label={`Ver perfil de ${friend.displayName}`}><PresenceRing status={friend.presenceStatus} dotClassName="!h-3 !w-3 !ring-[3px] !ring-white group-hover:!ring-stone-100 dark:!ring-stone-800 dark:group-hover:!ring-stone-700"><ProfileAvatar name={friend.displayName} url={friend.avatarUrl} accent={friend.accentColor} size="sm" /></PresenceRing></button>
+                    <button type="button" className="min-w-0 flex-1 self-stretch text-left" onClick={() => void startDirect(friend)} aria-label={`Abrir conversa com ${friend.displayName}`}><span className="flex min-w-0 items-baseline gap-1"><b className="truncate text-base font-semibold leading-5">{friend.displayName}</b><small className="hidden truncate text-sm text-stone-500 group-hover:inline dark:text-stone-400">@{friend.username}</small></span><small className="block truncate text-sm leading-4 text-stone-500 dark:text-stone-400">{friendActivity.get(friend.id) ?? PRESENCE_LABELS[friend.presenceStatus]}</small></button>
+                    <span className="relative flex shrink-0 gap-2.5">
+                      <button type="button" className={FRIEND_ACTION_CLASS} onClick={() => void startDirect(friend)} aria-label={`Enviar mensagem para ${friend.displayName}`} title="Enviar mensagem" data-tooltip="Mensagem"><RiChat3Fill className="h-5 w-5" /></button>
+                      <button type="button" className={`friend-more-trigger ${FRIEND_ACTION_CLASS}`} aria-haspopup="menu" aria-expanded={friendMenuFor === friend.id} aria-label={`Mais opções para ${friend.displayName}`} data-tooltip="Mais opções" onClick={() => setFriendMenuFor((current) => current === friend.id ? "" : friend.id)}><RiMore2Fill className="h-5 w-5" /></button>
+                      {friendMenuFor === friend.id && <div className="friend-more-menu absolute right-0 top-full z-[600] mt-1 grid w-52 gap-0.5 rounded-lg border border-stone-200 bg-white p-1.5 shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="menu">
+                        <button type="button" role="menuitem" className={`${SERVER_MENU_ITEM} disabled:pointer-events-none disabled:opacity-50`} disabled={Boolean(privateCall)} onClick={() => void callFriend(friend)}><RiPhoneFill className="h-4 w-4 shrink-0" /><span className="flex-1">Iniciar chamada de voz</span></button>
+                        <button type="button" role="menuitem" className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-red-600 hover:bg-red-600 hover:text-white dark:text-red-400 dark:hover:bg-red-600 dark:hover:text-white" onClick={() => requestFriendRemoval(friend)}><RiCloseFill className="h-4 w-4 shrink-0" /><span className="flex-1">Remover amizade</span></button>
+                      </div>}
                     </span>
                   </li>)}
                 </ul>}
               </>}
-              </div>
+              </>}
             </section>
-            <aside className="hidden w-64 shrink-0 flex-col gap-2 border-l border-stone-200 pl-4 lg:flex dark:border-stone-800">
-              <h2 className="text-[11px] font-semibold uppercase tracking-wide text-stone-400">Ativo agora</h2>
-              {activeFriends.length === 0 ? <p className="text-xs text-stone-500 dark:text-stone-400">Nenhum amigo em sala de voz ou ligação agora.</p> : <ul className="grid gap-2">{activeFriends.map(({ friend, detail }) => <li key={friend.id} className="flex items-center gap-2.5"><ProfileAvatar name={friend.displayName} url={friend.avatarUrl} accent={friend.accentColor} /><span className="min-w-0"><b className="block truncate text-xs">{friend.displayName}</b><small className="block truncate text-[11px] text-stone-500 dark:text-stone-400">{detail}</small></span></li>)}</ul>}
+            {/* "Ativo agora": coluna de 360 só a partir de 1200 de largura, como na referência */}
+            <aside className="active-now thin-scroll hidden w-[360px] shrink-0 flex-col gap-4 overflow-y-auto border-l border-stone-200 p-4 min-[1200px]:flex dark:border-white/10" aria-label="Ativo agora">
+              <h2 className="text-xl font-bold leading-6 text-stone-900 dark:text-stone-50">Ativo agora</h2>
+              {activeFriends.length === 0 ? <div className="grid justify-items-center gap-1 px-4 py-4 text-center"><b className="text-base font-semibold leading-5">Está tranquilo por enquanto…</b><p className="text-sm text-stone-500 dark:text-stone-400">Quando um amigo entrar numa sala de voz ou numa ligação, a atividade aparece aqui.</p></div> : <ul className="grid gap-4">{activeFriends.map(({ friend, room, streaming }) => <li key={friend.id}><article className="grid gap-3 rounded-lg border border-stone-200 bg-stone-50 p-4 dark:border-white/10 dark:bg-stone-900">
+                <button type="button" className="flex min-w-0 items-center gap-3 text-left" onClick={() => void openProfile(friend.id)} aria-label={`Ver perfil de ${friend.displayName}`}><PresenceRing status={friend.presenceStatus} dotClassName="!ring-stone-50 dark:!ring-stone-900"><ProfileAvatar name={friend.displayName} url={friend.avatarUrl} accent={friend.accentColor} size="sm" /></PresenceRing><span className="min-w-0 flex-1"><b className="block truncate text-base font-semibold leading-5">{friend.displayName}</b><small className="block truncate text-xs text-stone-500 dark:text-stone-400">{room ? (streaming ? "Transmitindo agora" : "Em uma sala de voz") : "Em ligação com você"}</small></span>{room?.server.iconUrl ? <ProfileAvatar name={room.server.name} url={room.server.iconUrl} size="sm" className="!rounded-lg" /> : null}</button>
+                {room ? <div className="flex items-center gap-2 rounded-lg bg-white p-2 dark:bg-stone-950"><RiVolumeUpFill className="h-5 w-5 shrink-0 text-stone-400" /><span className="min-w-0 flex-1"><b className="block truncate text-sm">{room.channel.name}</b><small className="block truncate text-xs text-stone-500 dark:text-stone-400">{room.server.name}</small></span><Button size="sm" variant={activeVoiceChannelId === room.channel.id ? "secondary" : "primary"} onClick={() => void joinFriendRoom(room)}>{activeVoiceChannelId === room.channel.id ? "Abrir" : "Entrar"}</Button></div> : <Button size="sm" className="w-full" onClick={focusActiveVoice}><RiPhoneFill className="h-4 w-4" /> Abrir ligação</Button>}
+              </article></li>)}</ul>}
             </aside>
             </div>
           </div>}
           <div style={{ display: workspaceMode === "servers" ? undefined : "none" }} className="h-full min-h-0 overflow-hidden">
-          {channel && server ? <RoomClient ref={roomRef} user={profileUser} channel={channel} callRoomId={channel.id} navigationSlot={navigationButton} headerActions={headerActions}channelTopic={channelTopic} authorDirectory={authorDirectory} activeVoiceChannelId={activeVoicePrivate ? "" : activeVoiceChannelId} masterVolume={masterVolume} memberVolumes={memberVolumes} micGain={micGain} voiceSettings={voiceSettings} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onOpenMembers={() => void openMembers()} membersPanelOpen={membersOpen} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void leaveVoice(); void load(); }} onLocalVoiceActivity={handleLocalVoiceActivity} mobileVoiceLabel={`${activeVoiceServerName} / ${activeVoiceLabel}`} mobileVoiceHangupTitle="Desconectar" onMobileVoiceHangup={() => void leaveVoice()} onToggleMic={toggleVoiceMute} onToggleOutput={toggleOutputMute} audioMenu={quickAudioMenu} onToggleAudioMenu={toggleQuickAudioMenu} soundboardOpen={soundboardOpen} onToggleSoundboard={toggleSoundboardPanel} onFullscreenPopoverHost={setFullscreenPopoverHost} onCallBarPopoverHost={setCallBarPopoverHost} soundboardVolume={soundboardPrefs.volume} soundboardMuted={soundboardPrefs.muted} onSoundboardActivity={markSoundboardActivity} callParticipants={callParticipants} /> : <div className="flex h-full min-h-0 flex-col"><header className="flex h-[49px] shrink-0 items-center gap-2 border-b border-stone-200 py-2 pl-4 pr-2 shadow-sm dark:border-stone-900">{navigationButton}<b className="text-base font-semibold md:hidden">Concord</b>{headerActions}</header><div className="grid flex-1 place-content-center p-6 text-center"><h1 className="font-display text-xl text-stone-500 dark:text-stone-400">Crie ou entre em um servidor</h1><p className="mt-1 text-sm text-stone-400">Servidores são privados e aparecem somente para membros. Use o botão + na barra à esquerda ou abra um convite.</p></div></div>}
+          {channel && server ? <RoomClient ref={roomRef} user={profileUser} channel={channel} callRoomId={channel.id} navigationSlot={navigationButton} headerActions={headerActions}channelTopic={channelTopic} authorDirectory={authorDirectory} onInviteToCall={channel.kind === "voice" && !activeVoicePrivate && channel.id === activeVoiceChannelId ? () => void copyInviteLink(channel.id) : undefined} onOpenParticipantMenu={openParticipantMenu}activeVoiceChannelId={activeVoicePrivate ? "" : activeVoiceChannelId} masterVolume={masterVolume} memberVolumes={memberVolumes} micGain={micGain} voiceSettings={voiceSettings} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onOpenMembers={() => void openMembers()} membersPanelOpen={membersOpen} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void leaveVoice(); void load(); }} onLocalVoiceActivity={handleLocalVoiceActivity} mobileVoiceLabel={`${activeVoiceServerName} / ${activeVoiceLabel}`} mobileVoiceHangupTitle="Desconectar" onMobileVoiceHangup={() => void leaveVoice()} onToggleMic={toggleVoiceMute} onToggleOutput={toggleOutputMute} audioMenu={quickAudioMenu} onToggleAudioMenu={toggleQuickAudioMenu} soundboardOpen={soundboardOpen} onToggleSoundboard={toggleSoundboardPanel} onFullscreenPopoverHost={setFullscreenPopoverHost} onCallBarPopoverHost={setCallBarPopoverHost} soundboardVolume={soundboardPrefs.volume} soundboardMuted={soundboardPrefs.muted} onSoundboardActivity={markSoundboardActivity} callParticipants={callParticipants} /> : <div className="flex h-full min-h-0 flex-col"><header className="flex h-[49px] shrink-0 items-center gap-2 border-b border-stone-200 py-2 pl-4 pr-2 shadow-sm dark:border-stone-900">{navigationButton}<b className="text-base font-semibold md:hidden">Concord</b>{headerActions}</header><div className="grid flex-1 place-content-center p-6 text-center"><h1 className="font-display text-xl text-stone-500 dark:text-stone-400">Crie ou entre em um servidor</h1><p className="mt-1 text-sm text-stone-400">Servidores são privados e aparecem somente para membros. Use o botão + na barra à esquerda ou abra um convite.</p></div></div>}
           </div>
         </section>
         {membersOpen && workspaceMode === "servers" && <button type="button" className="fixed inset-0 z-40 bg-stone-950/30 lg:hidden" aria-label="Fechar membros" onClick={closeMembersModal} />}
         <aside className={`fixed inset-y-0 right-0 z-50 flex w-72 max-w-[85vw] flex-col border-l border-stone-200 bg-stone-100 shadow-2xl transition-transform lg:static lg:z-auto lg:w-60 lg:max-w-none lg:shadow-none dark:border-stone-950/60 dark:bg-stone-900 ${membersOpen && workspaceMode === "servers" ? "translate-x-0" : "translate-x-full lg:hidden"}`} id="server-members-panel" aria-label="Membros" aria-hidden={!(membersOpen && workspaceMode === "servers")}>
           <header className="flex h-[49px] shrink-0 items-center justify-between gap-2 border-b border-stone-200 py-2 pl-4 pr-2 dark:border-stone-950/60"><span className="flex min-w-0 items-center gap-2 text-sm font-semibold"><RiGroupFill className="h-4 w-4 shrink-0 text-stone-400 dark:text-stone-500" /><span className="truncate">Membros</span>{members.length > 0 && <span className="font-normal text-stone-400">{members.length}</span>}</span><IconButton size="sm" className="lg:hidden" onClick={closeMembersModal} aria-label="Fechar membros" title="Fechar"><RiCloseFill className="h-4 w-4" /></IconButton></header>
-          <div className="thin-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-            {membersLoading || members.length === 0 ? <p className="px-2 pt-4 text-xs text-stone-400">Carregando…</p> : memberGroups.map((group) => <section className="pt-4" key={group.label}>
-              <h2 className="flex h-6 items-center px-2 text-[11px] font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">{group.label} — {group.members.length}</h2>
-              {group.members.map((member) => <button type="button" key={member.id} className={`my-px flex min-h-[42px] w-full items-center gap-2.5 rounded-lg px-2 text-left hover:bg-stone-200/70 dark:hover:bg-white/5 ${member.presenceStatus === "invisible" ? "opacity-50 hover:opacity-100" : ""}`} onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); void openProfile(member.id, { left: box.left - 340, right: box.left, top: box.top, bottom: box.bottom }); }} aria-label={`Ver perfil de ${member.displayName}`}><PresenceRing status={member.presenceStatus}><ProfileAvatar name={member.displayName} url={member.avatarUrl} accent={member.accentColor} size="sm" /></PresenceRing><span className="min-w-0 flex-1"><b className="flex items-center gap-1 text-sm font-medium text-stone-700 dark:text-stone-200"><span className="truncate">{member.displayName}</span>{member.isOwner && <RiVipCrownFill className="h-3.5 w-3.5 shrink-0 text-brand-600 dark:text-brand-300" aria-hidden="true" />}</b><small className="block truncate text-xs text-stone-500 dark:text-stone-400">{voiceUserIds.has(member.id) ? "Em uma sala de voz" : PRESENCE_LABELS[member.presenceStatus]}</small></span>{voiceUserIds.has(member.id) && <RiVolumeUpFill className="h-3.5 w-3.5 shrink-0 text-brand-600 dark:text-brand-300" aria-hidden="true" />}</button>)}
-            </section>)}
-            <div className="pt-4">{!membersLoading && social.friends.filter((friend) => !members.some((member) => member.id === friend.id)).length > 0 && <section><h2 className="mb-1 px-2 text-[11px] font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">Convidar amigos</h2>{social.friends.filter((friend) => !members.some((member) => member.id === friend.id)).map((friend) => <article key={friend.id} className="flex items-center gap-2.5 px-2 py-1.5"><button onClick={() => void openProfile(friend.id)} aria-label={`Ver perfil de ${friend.displayName}`}><ProfileAvatar name={friend.displayName} url={friend.avatarUrl} accent={friend.accentColor} /></button><span className="min-w-0 flex-1"><b className="block truncate text-sm">{friend.displayName}</b><small className="text-xs text-stone-500 dark:text-stone-400">@{friend.username}</small></span><IconButton size="sm" disabled={invitingFriendId === friend.id} onClick={() => void inviteFriendToServer(friend)} aria-label={`Convidar ${friend.displayName} para o servidor`} title={invitingFriendId === friend.id ? "Enviando…" : "Convidar"}><RiSendPlaneFill className="h-3.5 w-3.5" /></IconButton></article>)}</section>}</div>
+          {/* lista no estilo Discord: grupos por cargo separado → Disponível → Offline (ver member-list.tsx e server-roles.ts) */}
+          <div className="thin-scroll min-h-0 flex-1 overflow-y-auto pb-3">
+            {membersLoading || members.length === 0 ? <p className="px-4 pt-6 text-xs text-stone-400">Carregando…</p> : <MemberList members={members} roles={serverRoles} activityFor={(member) => memberVoiceActivity.get(member.id) ?? ""} onOpenProfile={(member, anchor) => void openProfile(member.id, anchor)} />}
+            <div className="px-2 pt-4">{!membersLoading && social.friends.filter((friend) => !members.some((member) => member.id === friend.id)).length > 0 && <section><h2 className="mb-1 px-2 text-[11px] font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">Convidar amigos</h2>{social.friends.filter((friend) => !members.some((member) => member.id === friend.id)).map((friend) => <article key={friend.id} className="flex items-center gap-2.5 px-2 py-1.5"><button onClick={() => void openProfile(friend.id)} aria-label={`Ver perfil de ${friend.displayName}`}><ProfileAvatar name={friend.displayName} url={friend.avatarUrl} accent={friend.accentColor} /></button><span className="min-w-0 flex-1"><b className="block truncate text-sm">{friend.displayName}</b><small className="text-xs text-stone-500 dark:text-stone-400">@{friend.username}</small></span><IconButton size="sm" disabled={invitingFriendId === friend.id} onClick={() => void inviteFriendToServer(friend)} aria-label={`Convidar ${friend.displayName} para o servidor`} title={invitingFriendId === friend.id ? "Enviando…" : "Convidar"}><RiSendPlaneFill className="h-3.5 w-3.5" /></IconButton></article>)}</section>}</div>
             <FormError>{error}</FormError>
           </div>
         </aside>
@@ -2209,7 +2313,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
         {!profileEditorOpen && <FormError>{error}</FormError>}
       </SettingsLayer>
       <ProfileEditor open={profileEditorOpen} suspended={Boolean(imageCrop)} user={profileUser} draft={profileDraft} dirty={profileDirty} saving={profileSaving} uploading={profileUploading === "avatar" || profileUploading === "banner" ? profileUploading : null} error={error} onDraftChange={(patch) => setProfileDraft((current) => ({ ...current, ...patch }))} onPickAsset={prepareProfileAsset} onRemoveAsset={(kind) => setProfileDraft((current) => ({ ...current, [kind === "avatar" ? "avatarUrl" : "bannerUrl"]: "" }))} onSave={() => void saveProfile()} onReset={resetProfileDraft} onClose={closeProfileEditor} />
-      {server && serverDraft && <ServerSettingsLayer open={serverSettingsOpen} suspended={Boolean(imageCrop)} server={server} draft={serverDraft} dirty={serverDraftDirty(serverDraft, server)} saving={settingsSaving} uploading={profileUploading === "server-icon" || profileUploading === "server-banner" ? profileUploading : null} error={error} memberCount={membersLoading || !members.length ? undefined : members.length} onDraftChange={(patch) => setServerDraft((current) => current ? { ...current, ...patch } : current)} onPickAsset={prepareProfileAsset} onSave={() => void saveServerProfile()} onReset={resetServerDraft} onDelete={server.ownerId === user.id ? requestServerDeletionFromSettings : undefined} onClose={closeServerSettingsModal} />}
+      {server && serverDraft && <ServerSettingsLayer open={serverSettingsOpen} suspended={Boolean(imageCrop)} server={server} draft={serverDraft} dirty={serverDraftDirty(serverDraft, server)} saving={settingsSaving} uploading={profileUploading === "server-icon" || profileUploading === "server-banner" ? profileUploading : null} error={error} memberCount={membersLoading || !members.length ? undefined : members.length} roles={serverRoles} onRolesChange={setServerRoles} onDraftChange={(patch) => setServerDraft((current) => current ? { ...current, ...patch } : current)} onPickAsset={prepareProfileAsset} onSave={() => void saveServerProfile()} onReset={resetServerDraft} onDelete={server.ownerId === user.id ? requestServerDeletionFromSettings : undefined} onClose={closeServerSettingsModal} />}
       {imageCrop && imageCropKind && <ImageCropDialog file={imageCrop.file} kind={imageCropKind} onCancel={() => setImageCrop(null)} onConfirm={confirmProfileAsset} />}
       <Dialog open={peopleOpen} onClose={closePeopleModal} title="Adicionar amigo" description="Use o @nome permanente escolhido por ela no cadastro.">
         <div className="grid gap-5">
@@ -2241,9 +2345,13 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           </div>}
         </div>}
       </Dialog>
-      {profileView && <aside className="profile-card-popover fixed z-[600] w-[min(300px,calc(100vw-20px))] overflow-hidden rounded-lg bg-white shadow-2xl ring-1 ring-stone-200 dark:bg-stone-900 dark:ring-stone-700" role="dialog" aria-label={`Perfil de ${profileView.displayName}`} style={profileAnchor ? { left: profileAnchor.left, top: profileAnchor.top } : undefined}>
+      {profileView && <aside className="profile-card-popover thin-scroll fixed z-[600] max-h-[calc(100vh-20px)] w-[min(300px,calc(100vw-20px))] overflow-y-auto overflow-x-hidden rounded-lg bg-white shadow-2xl ring-1 ring-stone-200 dark:bg-stone-900 dark:ring-stone-700" role="dialog" aria-label={`Perfil de ${profileView.displayName}`} style={profileAnchor ? { left: profileAnchor.left, top: profileAnchor.top } : undefined}>
         <button className="absolute right-2 top-2 z-10 rounded-full bg-black/30 p-1.5 text-white hover:bg-black/50" onClick={() => { setProfileView(null); setProfileAnchor(null); }} aria-label="Fechar perfil"><RiCloseFill className="h-3.5 w-3.5" /></button>
-        <ProfileCard profile={profileView} />
+        {(() => {
+          /* "Cargos" só no contexto de um servidor em que a pessoa é membro */
+          const serverMember = workspaceMode === "servers" ? members.find((member) => member.id === profileView.id) : undefined;
+          return <ProfileCard profile={profileView} extra={serverMember && <MemberRolesSection key={serverMember.id} member={serverMember} roles={serverRoles} canManage={canManageServer} busy={roleAssignBusy} onAssign={(roleId) => void changeMemberRole(serverMember.id, roleId, true)} onUnassign={(roleId) => void changeMemberRole(serverMember.id, roleId, false)} />} />;
+        })()}
       </aside>}
       <Dialog open={Boolean(deleteTarget)} onClose={closeDeleteModal} closeDisabled={deleting} title={deleteTarget ? (deleteTarget.kind === "server" ? "Remover servidor?" : deleteTarget.kind === "channel" ? "Remover sala?" : "Desfazer amizade?") : "Confirmar remoção"} description={deleteTarget && <><b className="font-semibold text-stone-800 dark:text-stone-100">{deleteTarget.name}</b>{deleteTarget.kind === "friend" ? " deixará de ser seu amigo." : " será removido permanentemente."}</>} footer={deleteTarget && <><Button disabled={deleting} onClick={closeDeleteModal}>Cancelar</Button><Button variant="danger" disabled={deleting} onClick={() => void confirmDeletion()}>{deleting ? "Removendo…" : deleteTarget.kind === "friend" ? "Desfazer amizade" : "Remover definitivamente"}</Button></>}>
         {deleteTarget && <div className="grid gap-3 text-center">

@@ -27,7 +27,7 @@ export function formatMemberSince(createdAt?: string) {
   return date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString("pt-BR", { day: "numeric", month: "short", year: "numeric" }) : "";
 }
 
-export function ProfileCard({ profile, size = "popover", editing, actions }: { profile: ProfileCardData; size?: keyof typeof PROFILE_CARD_SIZES; editing?: ProfileCardEditing; actions?: ReactNode }) {
+export function ProfileCard({ profile, size = "popover", editing, actions, extra }: { profile: ProfileCardData; size?: keyof typeof PROFILE_CARD_SIZES; editing?: ProfileCardEditing; actions?: ReactNode; /** seções a mais no fim do cartão (ex.: "Cargos" de um membro do servidor) */ extra?: ReactNode }) {
   const geometry = PROFILE_CARD_SIZES[size];
   const memberSince = formatMemberSince(profile.createdAt);
   return <article className="profile-card relative bg-white dark:bg-stone-900">
@@ -51,6 +51,7 @@ export function ProfileCard({ profile, size = "popover", editing, actions }: { p
           : <p className={`whitespace-pre-wrap break-words ${SECTION_VALUE}`}>{profile.bio || "Este usuário ainda não escreveu uma apresentação."}</p>}
       </section>
       {memberSince && <section className="grid gap-1"><h3 className={SECTION_LABEL}>Membro desde</h3><p className={SECTION_VALUE}>{memberSince}</p></section>}
+      {extra}
     </div>
   </article>;
 }
