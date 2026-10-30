@@ -7,6 +7,7 @@ import {
   GAME_MIN_KBPS,
   SCREEN_LOSS_PENALTY,
   SCREEN_LOSS_THRESHOLD,
+  SCREEN_MAX_60FPS_KBPS,
   SCREEN_MAX_KBPS,
   SCREEN_MIN_KBPS,
   SCREEN_UPLOAD_BUDGET_KBPS,
@@ -133,6 +134,15 @@ test("Nitidez segura a resolução em qualquer fps; Jogo e captura de jogo segur
   for (const fps of [30, 60]) assert.equal(screenEncodingFor(1, 0, "clarity", fps).scaleResolutionDownBy, 1, `Nitidez a ${fps} fps nunca reduz a resolução`);
 });
 
+test("Nitidez a 60 fps sobe o teto para 15 Mbps e o orçamento continua dividindo", () => {
+  assert.equal(SCREEN_MAX_60FPS_KBPS, 15000);
+  assert.equal(kbps(screenEncodingFor(1, 0, "clarity", 60)), 15000);
+  assert.equal(kbps(screenEncodingFor(2, 0, "clarity", 60)), 15000);
+  assert.equal(kbps(screenEncodingFor(4, 0, "clarity", 60)), SCREEN_UPLOAD_BUDGET_KBPS / 4);
+  assert.equal(kbps(screenEncodingFor(1, 0, "clarity", 30)), SCREEN_MAX_KBPS, "30 fps continua em 8 Mbps");
+  assert.equal(kbps(screenEncodingFor(1, 0, "game", 60)), GAME_MAX_KBPS, "Jogo mantém o próprio teto");
+});
+
 test("sempre devolve números utilizáveis pela WebRTC", () => {
   for (let peers = 1; peers <= 30; peers += 1) {
     for (const loss of [0, 0.02, 0.05, 0.3, 1]) {
@@ -156,4 +166,5 @@ test("o reajuste periódico da tela só chama setParameters quando a codificaç�
   const room = await readFile(new URL("../app/room-client.tsx", import.meta.url), "utf8");
   assert.ok(room.includes("if (appliedScreenEncodingRef.current.get(sender) === appliedKey) return;"));
   assert.ok(room.includes("appliedScreenEncodingRef.current.delete(sender);"), "falha no setParameters libera nova tentativa");
+  assert.ok(room.includes("if (sfuSender) await applyScreenEncoding(sfuSender, 1, 0);"), "perda oscilando não reconfigura o encoder da publicação no SFU");
 });

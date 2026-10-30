@@ -34,3 +34,12 @@ test("parar de assistir fecha a assinatura no SFU e sair da chamada para o áudi
   assert.match(sfu, /unsubscribe\(tracks: SfuTrackDescriptor\[\]\)[\s\S]*?location: "remote", mid, trackName: descriptor\.trackName, sessionId: descriptor\.sessionId[\s\S]*?force: true/);
   assert.match(workspace, /const viewingServerVoiceChannel = workspaceMode === "servers" && channel\?\.kind === "voice";\s*useEffect\(\(\) => \{\s*if \(!viewingServerVoiceChannel\) roomRef\.current\?\.closeCallView\(\);/);
 });
+
+// Depois de um soluço de rede a recuperação do SFU esgotava as tentativas, travava o SFU até recarregar a
+// página e apagava a tela da grade — não havia como voltar a assistir sem F5 (2026-10-30).
+test("recuperação esgotada do SFU não exige recarregar a página para voltar a assistir", async () => {
+  const room = await read("app/room-client.tsx");
+  const exhausted = room.slice(room.indexOf("onExhausted: () => {"), room.indexOf("function sameSfuTracks("));
+  assert.doesNotMatch(exhausted, /sfuUnavailableRef\.current = true/);
+  assert.match(exhausted, /if \(announcedScreensRef\.current\.has\(broadcastId\)\) stopWatchingBroadcast\(broadcastId\);/, "a capa Assistir transmissão continua na grade");
+});
