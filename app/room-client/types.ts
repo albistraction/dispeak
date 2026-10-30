@@ -249,9 +249,13 @@ export type RoomClientProps = {
   /** Linha secundária do cabeçalho do canal (o modelo de dados não tem tópico por canal — o workspace monta um resumo). */
   channelTopic?: string;
   /** Avatar/cor por userId para o cabeçalho dos grupos de mensagens — ChatMessage não carrega avatar, então o workspace junta o que já conhece (membros, amigos, você). */
-  authorDirectory?: ReadonlyMap<string, { avatarUrl?: string | null; accentColor?: string }>;
+  authorDirectory?: ReadonlyMap<string, { avatarUrl?: string | null; accentColor?: string; /** cor do cargo mais alto com cor (só em servidor) */ roleColor?: string | null }>;
   /** Quem está na chamada de voz ativa (fala/mudo/avatar), para a grade de quadradinhos do painel de mídia — o workspace já tem o roster; aqui só desenha. */
   callParticipants?: CallGridParticipant[];
+  /** Botão de convidar no cabeçalho da tela da chamada e na dica de quem está sozinho (copia o convite da sala de voz). */
+  onInviteToCall?(): void;
+  /** "⋯" de um quadradinho da chamada: o workspace abre o mesmo menu de volume por pessoa da sidebar, ancorado no botão. */
+  onOpenParticipantMenu?(userId: string, displayName: string, anchor: { left: number; right: number; top: number; bottom: number }): void;
 };
 
 export type TurnConfiguration = {

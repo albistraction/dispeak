@@ -75,3 +75,12 @@ test("buildCallTiles: sem sessão nem chamada sobram só as transmissões", () =
   const tiles = buildCallTiles([], [source("local-camera", "eu", "camera")], null);
   assert.deepEqual(tiles.map((tile) => [tile.kind, tile.focusId]), [["stream", "local-camera"]]);
 });
+
+test("tileBackgroundColor: cor de destaque escurecida e fallback da marca", async () => {
+  const { tileBackgroundColor, callStageAutoHides } = await import("../app/room-client/call-grid-layout.ts");
+  assert.equal(tileBackgroundColor("#ffffff"), "#a6a6a6");
+  assert.equal(tileBackgroundColor("#FFFFFF", 0), "#ffffff");
+  assert.equal(tileBackgroundColor("roxo"), tileBackgroundColor("#68806e"));
+  assert.equal(callStageAutoHides(0), false);
+  assert.equal(callStageAutoHides(1), true);
+});

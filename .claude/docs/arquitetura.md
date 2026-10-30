@@ -92,7 +92,14 @@ POST   /api/admin/approve        → 200 | 403 | 404
 GET    /api/admin/approve-token  → HTML
 GET    /api/servers              → 200 | 401
 POST   /api/servers              → 201 | 400 (body: name + description/iconUrl/bannerUrl/accentColor opcionais, gravados na mesma transação — ServerProfileRules, a mesma validação do PATCH)
-GET    /api/servers/{id}/members → 200 | 401 | 404 (lista quem já está no servidor)
+GET    /api/servers/{id}/members → 200 { members (com roleIds), roles } | 401 | 404 (lista quem já está no servidor)
+GET    /api/servers/{id}/roles   → 200 { roles } | 404 (membro ou admin)
+POST   /api/servers/{id}/roles   → 201 { role } | 400 | 403 | 404  (dono ou admin; ver "Cargos de servidor")
+PUT    /api/servers/{id}/roles/order → 200 { roles } | 400 | 403 | 409 (body { roleIds } do mais alto ao mais baixo)
+PATCH  /api/servers/{id}/roles/{roleId} → 200 { role } | 400 | 403 | 404
+DELETE /api/servers/{id}/roles/{roleId} → 204 | 403 | 404
+PUT    /api/servers/{id}/members/{userId}/roles/{roleId} → 204 | 403 | 404 (atribuir, idempotente)
+DELETE /api/servers/{id}/members/{userId}/roles/{roleId} → 204 | 403 | 404 (tirar, idempotente)
 POST   /api/servers/{id}/channels→ 201 | 400 | 404 | 409
 GET    /api/channels/{id}/messages
 POST   /api/channels/{id}/messages
@@ -284,6 +291,39 @@ deliberada para manter este primeiro corte simples; estender o hub para
 publicar/assinar pelo mesmo Redis do backplane de voz é o próximo passo
 natural caso vire necessário. Detalhe completo, incluindo o protocolo de
 eventos e os testes, em [`docs/agent-index/realtime.md`](../../docs/agent-index/realtime.md#hub-de-workspace-sessão-de-usuário).
+
+## Cargos de servidor (tags de membro, 2026-10-30)
+
+Estrutura dos cargos do Discord, implementação própria. Tabelas acrescentadas ao
+fim de `Database.InitializeAsync`: `server_roles` (`id`, `server_id` → cascade,
+`name` varchar(32), `color` `#rrggbb` ou nulo, `position` int — maior = mais
+alto, `hoist` bool, `created_at`) e `server_member_roles` (`server_id`,
+`user_id`, `role_id` → cascade; PK `(role_id, user_id)`; FK composta para
+`server_members`, então sair/ser removido do servidor apaga as atribuições).
+
+- **Regras puras** em `backend/ServerRoles.cs` (`ServerRoleRules`, testadas em
+  `tests/backend/ServerRoleRulesTests.cs`): nome 1–32 sem caractere de
+  controle, cor hex de 6 ou vazia (= sem cor), até 50 cargos por servidor, a
+  nova ordem precisa conter exatamente os cargos existentes, posições `n…1`.
+- **Autorização**: ler = membro (ou admin); gerenciar e atribuir = dono do
+  servidor ou `role === "admin"` (`CanManage`, mesmo critério do PATCH do
+  perfil do servidor), 403 com mensagem em pt-BR. SQL em `Database.Roles.cs`.
+- Cargo novo entra **embaixo** de todos (posição mínima − 1); o PUT de ordem
+  renumera tudo numa transação e devolve 409 se a lista ficou velha.
+- **Contrato**: `GET .../members` passa a devolver `{ members, roles }`, com
+  `roleIds` (do mais alto ao mais baixo) em cada membro — o mesmo GET que já
+  alimentava a coluna e os avatares do chat.
+- **Tempo real**: toda mudança empurra `roles_changed { serverId }` pelo hub
+  de workspace para os membros do servidor; o cliente refaz o GET de membros do
+  servidor aberto mesmo com a coluna fechada (`refreshMembers(true)`), porque a
+  cor do cargo também pinta o nome do autor no chat.
+- **Cliente**: lógica pura em `app/workspace-client/server-roles.ts`
+  (`groupMembersForList`, `memberRoleColor`, reordenação — testada em
+  `tests/server-roles.test.mjs`); lista em `member-list.tsx`, pílulas e busca
+  no cartão de perfil em `member-roles.tsx`, gestão em
+  `server-roles-settings.tsx` (seção "Cargos" das configurações do servidor).
+  A cor do nome é a do cargo mais alto **que tem cor**; o `authorDirectory`
+  do chat ganha `roleColor` (a conversa privada recebe o diretório sem ela).
 
 ## Cronômetro da chamada (`callStartedAt`)
 

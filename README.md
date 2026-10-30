@@ -25,6 +25,10 @@ Sala privada para assistir junto com amigos. A aplicação tem frontend React/Vi
 - avisos num padrão único: cartão no topo com ícone por tipo (informação, carregando, sucesso, aviso, erro), fechar e ação opcional, nos temas claro e escuro;
 - painel de depuração da transmissão só para administradores (taxa, quadros por segundo, resolução, codec, limitação de qualidade e RTT para quem transmite; perdas, jitter, quadros descartados e congelamentos para quem assiste), atualizado a cada segundo;
 - tela de Amigos em largura cheia com abas (Disponível, Todos, Pendente, Adicionar amigo), busca, lista completa com avatar/status/mensagem/remover amizade e coluna "Ativo agora" (sala de voz ou ligação privada);
+- tela de Amigos no estilo Discord (2026-10-30): abas Disponível, Todos, Pendente e Bloqueado na barra do topo, "Adicionar amigo" em um passo (digita o @nome e o pedido já sai), linhas com mensagem e menu (iniciar chamada de voz, remover amizade) e a coluna "Ativo agora" com botão para entrar na sala de voz do amigo;
+- cargos de servidor (tags de membro): o dono ou um administrador cria cargos com nome, cor e "mostrar separadamente na lista de membros", reordena arrastando e atribui pelo cartão de perfil; o nome do membro ganha a cor do cargo mais alto na lista de membros e no chat, e a lista agrupa por cargo, Disponível e Offline;
+- tela da chamada no estilo Discord: palco escuro com cabeçalho sobreposto (convidar, membros, chat como painel lateral), quadradinhos na cor de cada pessoa com "⋯" para o volume individual, dica "Convide amigos" quando se está sozinho, barra de controles que some após 3 s parado quando há transmissão e tela cheia da chamada inteira;
+- botão de sair ao lado do botão de tema em todos os cabeçalhos;
 - lista de amigos aceitos abre conversa privada com um clique, no modal de amigos e no seletor de chats privados;
 - convite de servidor restrito a amigos: escolher "Convidar" na lista de amigos gera o link e já o envia como mensagem na conversa privada;
 - convite por link mostra uma prévia do servidor (nome, ícone e quantidade de membros) antes de confirmar a entrada, em vez de entrar automaticamente;

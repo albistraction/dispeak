@@ -51,7 +51,10 @@ public sealed partial class AppDatabase
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
             members.Add(new ServerMember(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetString(4), reader.GetString(5), reader.GetGuid(0) == ownerId.Value, reader.GetFieldValue<DateTimeOffset>(6)));
-        return members;
+        await reader.CloseAsync();
+        // Cargos de cada membro (do mais alto para o mais baixo) — ver Database.Roles.cs.
+        var roleIds = await ListMemberRoleIdsAsync(connection, serverId, ct);
+        return members.Select(member => member with { RoleIds = roleIds.GetValueOrDefault(member.Id) ?? [] }).ToList();
     }
 
     public async Task<CommunityServer> CreateServerAsync(ServerProfileValues profile, Guid ownerId, CancellationToken ct)

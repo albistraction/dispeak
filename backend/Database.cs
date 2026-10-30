@@ -306,7 +306,30 @@ public sealed partial class AppDatabase : IAsyncDisposable
             )
             """,
             "CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_user ON password_reset_tokens(user_id, created_at DESC)",
-            "CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_expiry ON password_reset_tokens(expires_at)"
+            "CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_expiry ON password_reset_tokens(expires_at)",
+            """
+            CREATE TABLE IF NOT EXISTS server_roles (
+                id uuid PRIMARY KEY,
+                server_id uuid NOT NULL REFERENCES community_servers(id) ON DELETE CASCADE,
+                name varchar(32) NOT NULL,
+                color varchar(7) NULL,
+                position integer NOT NULL DEFAULT 0,
+                hoist boolean NOT NULL DEFAULT false,
+                created_at timestamptz NOT NULL DEFAULT now()
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS server_member_roles (
+                server_id uuid NOT NULL,
+                user_id uuid NOT NULL,
+                role_id uuid NOT NULL REFERENCES server_roles(id) ON DELETE CASCADE,
+                assigned_at timestamptz NOT NULL DEFAULT now(),
+                PRIMARY KEY (role_id, user_id),
+                FOREIGN KEY (server_id, user_id) REFERENCES server_members(server_id, user_id) ON DELETE CASCADE
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_server_roles_server ON server_roles(server_id, position DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_server_member_roles_member ON server_member_roles(server_id, user_id)"
         };
         foreach (var sql in statements)
         {

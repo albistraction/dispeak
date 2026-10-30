@@ -58,7 +58,12 @@ public sealed record MentionNotification(Guid Id, Guid SenderUserId, string Send
 public sealed record ServerInvite(string Token, Guid ServerId, DateTimeOffset ExpiresAt);
 public sealed record InvitePreviewServer(Guid Id, string Name, string? Description, string? IconUrl, string? BannerUrl, int MemberCount, InvitePreviewChannel? Channel = null);
 public sealed record InvitePreviewChannel(Guid Id, string Name, IReadOnlyList<string> VoiceMembers);
-public sealed record ServerMember(Guid Id, string DisplayName, string Username, string? AvatarUrl, string AccentColor, string PresenceStatus, bool IsOwner, DateTimeOffset JoinedAt);
+public sealed record ServerMember(Guid Id, string DisplayName, string Username, string? AvatarUrl, string AccentColor, string PresenceStatus, bool IsOwner, DateTimeOffset JoinedAt, IReadOnlyList<Guid>? RoleIds = null);
+// Cargo de servidor (tag de membro, como os cargos do Discord): posição maior = mais alto; Hoist = grupo próprio na lista de membros.
+public sealed record ServerRole(Guid Id, Guid ServerId, string Name, string? Color, int Position, bool Hoist, DateTimeOffset CreatedAt, int MemberCount = 0);
+public sealed record CreateServerRoleRequest(string Name, string? Color = null, bool Hoist = false);
+public sealed record UpdateServerRoleRequest(string Name, string? Color = null, bool Hoist = false);
+public sealed record ReorderServerRolesRequest(IReadOnlyList<Guid> RoleIds);
 public sealed record PrivateCall(Guid Id, Guid ConversationId, Guid CallerId, string CallerDisplayName, Guid CalleeId, string CalleeDisplayName, string Status, DateTimeOffset CreatedAt, DateTimeOffset? AnsweredAt, DateTimeOffset? EndedAt);
 public sealed record DirectMessage(Guid Id, Guid ConversationId, Guid UserId, string DisplayName, string Body, DateTimeOffset CreatedAt, string? MediaUrl, string? MediaKind, IReadOnlyList<MessageReaction>? Reactions = null, DateTimeOffset? EditedAt = null, MessageReply? ReplyTo = null);
 public sealed record CreateStickerRequest(string Name, string Url);

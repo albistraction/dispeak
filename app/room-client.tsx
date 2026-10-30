@@ -2,7 +2,7 @@
 
 import { FormEvent, Suspense, forwardRef, lazy, useCallback, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiArrowDownSFill, RiAttachmentFill, RiFullscreenExitFill, RiPencilFill, RiEmotionFill, RiFullscreenFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiPictureInPictureFill, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill, RiVideoOnFill, RiVideoOffFill, RiMovieFill, RiSoundModuleFill, RiLayoutGridFill, RiErrorWarningFill, RiLoader4Fill, RiRefreshFill, RiPulseFill } from "@remixicon/react";
+import { RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiArrowDownSFill, RiAttachmentFill, RiFullscreenExitFill, RiPencilFill, RiEmotionFill, RiFullscreenFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiPictureInPictureFill, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill, RiVideoOnFill, RiVideoOffFill, RiMovieFill, RiSoundModuleFill, RiLayoutGridFill, RiErrorWarningFill, RiLoader4Fill, RiRefreshFill, RiPulseFill, RiChat3Fill, RiUserAddFill } from "@remixicon/react";
 import type { EmojiClickData } from "emoji-picker-react";
 import { API_URL, api } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
@@ -32,7 +32,7 @@ import { InviteMessageEmbed, extractInviteLink } from "./room-client/invite-mess
 import { MediaTile } from "./room-client/media-tile";
 import { SourceTile } from "./room-client/source-tile";
 import { CallGrid, CallTile } from "./room-client/call-grid";
-import { buildCallTiles, type CallGridParticipant, type CallGridSource } from "./room-client/call-grid-layout";
+import { CALL_STAGE_IDLE_MS, buildCallTiles, callStageAutoHides, type CallGridParticipant, type CallGridSource } from "./room-client/call-grid-layout";
 import { ScreenShareDialog } from "./room-client/screen-share-dialog";
 import { aggregateCallStatus, computeBackoffDelayMs, decideOfferCollision, decideSessionResumption, iceCandidateMatchesRemoteDescription, iceRouteIsStable, isPolitePeer, perPeerStatus, shouldForceRelay, shouldTeardownAfterSignalingLoss, type SignalingPhase } from "./room-client/connection-recovery";
 import { VoiceSignalConnection, type SignalConnectCallbacks, type SignalConnectDeps, type SignalSocketLike } from "./room-client/voice-signal-connection";
@@ -162,7 +162,11 @@ const CALL_BAR_BUTTON_CLASS = "!h-12 !w-12 !rounded-lg focus-visible:!outline-br
 const CALL_BAR_SPLIT_MAIN_CLASS = `${CALL_BAR_BUTTON_CLASS} !rounded-r-none !bg-stone-800/90 !text-stone-100 hover:!bg-stone-700`;
 const CALL_BAR_SPLIT_CARET_CLASS = "voice-dock-shortcut-caret !h-12 !w-5 !rounded-l-none !rounded-r-lg !bg-stone-800/90 !text-stone-300 hover:!bg-stone-700 hover:!text-stone-100 focus-visible:!outline-brand-300";
 const CALL_BAR_MUTED_CLASS = "!text-red-400";
-const CALL_BAR_HANGUP_CLASS = `${CALL_BAR_BUTTON_CLASS} !w-14 !bg-red-600 !text-white hover:!bg-red-700`;
+const CALL_BAR_HANGUP_CLASS = `${CALL_BAR_BUTTON_CLASS} !w-14 !rounded-full !bg-red-600 !text-white hover:!bg-red-700`;
+/* grupos da barra (estrutura da chamada do Discord): pílulas de 56 (48 + 4 de respiro), raio 12 por fora dos botões de raio 8 */
+const CALL_BAR_GROUP_CLASS = "flex h-14 items-center gap-1 rounded-xl bg-stone-900/90 p-1 shadow-lg shadow-black/30";
+/* cabeçalho sobreposto ao palco da chamada: botões de 32 claros sobre o escuro, nos dois temas (o palco é sempre escuro) */
+const STAGE_HEADER_BUTTON_CLASS = "!text-stone-300 hover:!bg-white/10 hover:!text-white";
 const callBarActionClass = (active: boolean) => `${CALL_BAR_BUTTON_CLASS} ${active ? "!bg-brand-500 !text-white hover:!bg-brand-600" : "!bg-stone-800/90 !text-stone-100 hover:!bg-stone-700"}`;
 
 /* Os controles do player não somem com foco de teclado dentro dele nem com um menu
@@ -170,10 +174,15 @@ const callBarActionClass = (active: boolean) => `${CALL_BAR_BUTTON_CLASS} ${acti
 function playerControlsPinned(player: HTMLElement | null, popoverHost: HTMLElement | null) { const focused = document.activeElement; return Boolean(popoverHost?.childElementCount) || Boolean(player && focused && player.contains(focused) && focused.matches(":focus-visible")); }
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup, onToggleMic, onToggleOutput, audioMenu = "", onToggleAudioMenu, soundboardOpen = false, onToggleSoundboard, onFullscreenPopoverHost, onCallBarPopoverHost, soundboardVolume = DEFAULT_SOUNDBOARD_PREFS.volume, soundboardMuted = false, onSoundboardActivity, navigationSlot, headerActions, channelTopic, authorDirectory, callParticipants = EMPTY_CALL_PARTICIPANTS },
+  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup, onToggleMic, onToggleOutput, audioMenu = "", onToggleAudioMenu, soundboardOpen = false, onToggleSoundboard, onFullscreenPopoverHost, onCallBarPopoverHost, soundboardVolume = DEFAULT_SOUNDBOARD_PREFS.volume, soundboardMuted = false, onSoundboardActivity, navigationSlot, headerActions, channelTopic, authorDirectory, callParticipants = EMPTY_CALL_PARTICIPANTS, onInviteToCall, onOpenParticipantMenu },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  // Palco da chamada (painel de mídia): entra em tela cheia inteiro na grade; a barra some sozinha com transmissões na tela.
+  const stageRef = useRef<HTMLElement>(null);
+  const stageIdleTimerRef = useRef<number | null>(null);
+  const [stageFullscreen, setStageFullscreen] = useState(false);
+  const [stageIdle, setStageIdle] = useState(false);
   const streamVideoRef = useRef<HTMLVideoElement>(null);
   const playerShellRef = useRef<HTMLDivElement>(null);
   const fullscreenPopoverHostRef = useRef<HTMLDivElement | null>(null);
@@ -499,6 +508,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const liveWatchName = liveWatch.phase === "idle" ? "" : callParticipants.find((item) => item.userId === liveWatch.request.userId)?.displayName ?? "";
   const callGridActive = callGridOpen && isConnectedToVoice && !focusedBroadcast && !liveWatchActive && callTiles.length > 0;
   const broadcastActive = focusedBroadcast || liveWatchActive || callGridActive;
+  // Sozinho na chamada: o próprio quadradinho e, ao lado, a dica "Convide amigos".
+  const aloneInCall = callGridActive && callTiles.length === 1 && callTiles[0].kind === "participant";
+  const callStageHidden = stageIdle && broadcastActive && callStageAutoHides(callSources.length);
   const callStripTiles = callTiles.filter((tile) => tile.focusId !== selectedBroadcastId);
   const focusedStreamTrack = focusedBroadcast && selectedBroadcastId !== "sync" ? callSources.find((source) => source.id === selectedBroadcastId)?.stream.getVideoTracks()[0] ?? null : null;
   const debugStreamTrack = isAdmin ? focusedStreamTrack : null;
@@ -829,7 +841,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const streamPlayer = streamVideoRef.current;
     setPictureInPictureSupported(Boolean(document.pictureInPictureEnabled && ((syncPlayer && typeof syncPlayer.requestPictureInPicture === "function") || (streamPlayer && typeof streamPlayer.requestPictureInPicture === "function"))));
     const fullscreenDocument = document as WebkitFullscreenDocument;
-    const updateFullscreen = () => setPlayerFullscreen(Boolean(document.fullscreenElement ?? fullscreenDocument.webkitFullscreenElement));
+    // Palco inteiro em tela cheia (grade) não é o player em tela cheia: a barra normal continua embaixo da grade.
+    const updateFullscreen = () => { const element = document.fullscreenElement ?? fullscreenDocument.webkitFullscreenElement ?? null; const stage = Boolean(element) && element === stageRef.current; setStageFullscreen(stage); setPlayerFullscreen(Boolean(element) && !stage); };
     const enterVideoFullscreen = () => setPlayerFullscreen(true);
     const leaveVideoFullscreen = () => setPlayerFullscreen(false);
     const enterPictureInPicture = () => setPictureInPicture(true);
@@ -857,6 +870,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       streamPlayer?.removeEventListener("webkitendfullscreen", leaveVideoFullscreen);
     };
   }, []);
+  useEffect(() => () => { if (stageIdleTimerRef.current !== null) window.clearTimeout(stageIdleTimerRef.current); }, []);
 
   // Robustez de dispositivo de áudio: o navegador dispara "devicechange" ao
   // plugar/desplugar qualquer dispositivo (não só o ativo), então reconfirma
@@ -2864,6 +2878,33 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     playerControlsTimerRef.current = window.setTimeout(() => { if (!playerControlsPinned(playerShellRef.current, fullscreenPopoverHostRef.current)) setPlayerControlsVisible(false); }, 2800);
   }
 
+  /* Palco da chamada (como no Discord): mexer o mouse ou focar mostra cabeçalho e barra; 3 s parado esconde, mas só com
+     transmissão/webcam na tela e nunca com foco de teclado dentro dele ou um menu aberto no host da barra. */
+  function revealCallStage() {
+    if (stageIdleTimerRef.current !== null) window.clearTimeout(stageIdleTimerRef.current);
+    stageIdleTimerRef.current = null;
+    setStageIdle(false);
+    if (!callStageAutoHides(callSources.length)) return;
+    stageIdleTimerRef.current = window.setTimeout(() => {
+      stageIdleTimerRef.current = null;
+      const stage = stageRef.current;
+      if (!playerControlsPinned(stage, stage?.querySelector<HTMLElement>(".call-bar-popover-host") ?? null)) setStageIdle(true);
+    }, CALL_STAGE_IDLE_MS);
+  }
+
+  /* Tela cheia da ponta direita da barra: com uma fonte ampliada é a do player de sempre (com a barra de tela cheia);
+     na grade, o palco inteiro entra em tela cheia e a barra normal continua embaixo dela. */
+  async function toggleCallStageFullscreen() {
+    const fullscreenDocument = document as WebkitFullscreenDocument;
+    if (focusedBroadcast || liveWatchActive || document.fullscreenElement || fullscreenDocument.webkitFullscreenElement) { await togglePlayerFullscreen(); return; }
+    const stage = stageRef.current as WebkitFullscreenElement | null;
+    try {
+      if (typeof stage?.requestFullscreen === "function") await stage.requestFullscreen();
+      else if (typeof stage?.webkitRequestFullscreen === "function") await stage.webkitRequestFullscreen();
+      else setNotice("Este navegador não permite abrir a chamada em tela cheia.");
+    } catch { setNotice({ kind: "error", title: "Não foi possível abrir a chamada em tela cheia." }); }
+  }
+
   function changeShareProfile(profile: ScreenQualityProfile) {
     screenProfileRef.current = profile;
     setShareProfile(profile);
@@ -4465,7 +4506,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // painel do usuário no workspace, nunca um segundo estado de mute.
   function renderCallControls() {
     return <>
-      <span className="flex items-center gap-1 rounded-xl bg-stone-900/90 p-1">
+      <span className={CALL_BAR_GROUP_CLASS}>
         <span className="flex gap-px">
           <IconButton className={`${CALL_BAR_SPLIT_MAIN_CLASS} ${micMuted ? CALL_BAR_MUTED_CLASS : ""}`} disabled={outputMuted} aria-pressed={micMuted} aria-label={micMuted ? "Ativar microfone" : "Mutar microfone"} title={outputMuted ? "Ative o áudio antes de ativar o microfone" : (micMuted ? "Ativar microfone" : "Mutar microfone")} onClick={() => onToggleMic?.()}>{micMuted ? <RiMicOffFill className="h-6 w-6" /> : <RiMicFill className="h-6 w-6" />}</IconButton>
           {onToggleAudioMenu && <IconButton className={CALL_BAR_SPLIT_CARET_CLASS} aria-haspopup="dialog" aria-expanded={audioMenu === "mic"} aria-label="Mais opções de microfone" title="Mais opções de microfone" onClick={() => onToggleAudioMenu("mic", "call")}><RiArrowDownSFill className="h-4 w-4" /></IconButton>}
@@ -4476,7 +4517,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         </span>
         <IconButton className={callBarActionClass(cameraSharing)} disabled={cameraStarting} aria-pressed={cameraSharing} aria-label={cameraSharing ? "Desligar webcam" : "Ligar webcam"} title={cameraSharing ? "Desligar webcam" : "Ligar webcam"} onClick={requestCameraToggle}>{cameraSharing ? <RiVideoOnFill className="h-6 w-6" /> : <RiVideoOffFill className="h-6 w-6" />}</IconButton>
       </span>
-      <span className="flex items-center gap-1 rounded-xl bg-stone-900/90 p-1">
+      <span className={CALL_BAR_GROUP_CLASS}>
         <IconButton className={callBarActionClass(screenSharing)} aria-pressed={screenSharing} aria-label={screenSharing ? "Parar transmissão de tela" : "Transmitir tela"} title={screenSharing ? "Parar transmissão de tela" : (playerFullscreen ? "Transmitir tela (sai da tela cheia para escolher a fonte)" : "Transmitir tela")} onClick={() => { if (screenSharing) requestScreenShareToggle(); else void runOutsidePlayerFullscreen(requestScreenShareToggle); }}><RiCastFill className="h-6 w-6" /></IconButton>
         <IconButton className={callBarActionClass(Boolean(syncSession))} disabled={!isCurrentVoiceChannel} aria-pressed={Boolean(syncSession)} aria-label={syncSession ? "Encerrar sessão de filme" : "Abrir sessão de filme"} title={isCurrentVoiceChannel ? (syncSession ? "Encerrar sessão sincronizada" : (playerFullscreen ? "Sessão sincronizada (sai da tela cheia para escolher o filme)" : "Sessão sincronizada")) : "Entre na sala exibida para abrir um filme"} onClick={() => { if (syncSessionRef.current) requestSyncSessionToggle(); else void runOutsidePlayerFullscreen(requestSyncSessionToggle); }}><RiMovieFill className="h-6 w-6" /></IconButton>
         {onToggleSoundboard && <IconButton className={`soundboard-trigger ${callBarActionClass(soundboardOpen)}`} aria-haspopup="dialog" aria-expanded={soundboardOpen} aria-label="Sons do soundboard" title="Sons do soundboard" onClick={() => onToggleSoundboard("call")}><RiSoundModuleFill className="h-6 w-6" /></IconButton>}
@@ -4870,7 +4911,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   return (
     <div className="chat-first-shell relative flex h-full min-h-0 flex-col overflow-hidden">
       {/* cabeçalho em 49px (48 + borda), padding 8 8 8 16 — mesma régua do cabeçalho da coluna de canais */}
-      {messageScope === "direct" ? <section className="flex h-[49px] shrink-0 items-center gap-3 border-b border-stone-200 bg-white py-2 pl-4 pr-2 leading-5 shadow-sm dark:border-stone-900 dark:bg-stone-800" aria-label={`Cabeçalho da conversa com ${directPeerName ?? channel.name}`}>
+      {messageScope === "direct" ? <section className="flex h-[49px] shrink-0 items-center gap-3 border-b border-stone-200 bg-white py-2 pl-4 pr-2 leading-5 shadow-sm dark:border-stone-900 dark:bg-stone-800" aria-label={`Cabeçalho da conversa com ${directPeerName ?? channel.name}`} hidden={broadcastActive}>
         {navigationSlot}
         <div className="flex min-w-0 flex-1 items-center gap-2"><i className="h-2.5 w-2.5 shrink-0 rounded-full bg-brand-500" /><span className="min-w-0"><b className="block truncate text-sm leading-4">{directPeerName ?? channel.name}</b><small className="block text-xs leading-4 text-stone-400">Conversa privada</small></span></div>
         <nav className="flex shrink-0 items-center gap-2" aria-label={`Ações da conversa com ${directPeerName ?? channel.name}`}>
@@ -4881,7 +4922,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         </nav>
         <label className="relative hidden sm:block"><span className="visually-hidden">Buscar nesta conversa</span><RiSearchFill className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" /><input className="w-40 rounded-lg border border-stone-300 bg-white py-1.5 pl-8 pr-2.5 text-xs focus-visible:border-brand-500 dark:border-stone-700 dark:bg-stone-900" value={messageSearch} onChange={(event) => setMessageSearch(event.target.value)} placeholder={`Buscar ${directPeerName ?? channel.name}`} /></label>
         {headerActions}
-      </section> : <section className="flex h-[49px] shrink-0 items-center gap-3 border-b border-stone-200 bg-white py-2 pl-4 pr-2 leading-5 shadow-sm dark:border-stone-900 dark:bg-stone-800" aria-label={`Cabeçalho de ${channel.kind === "text" ? "#" : ""}${channel.name}`}>
+      </section> : <section className="flex h-[49px] shrink-0 items-center gap-3 border-b border-stone-200 bg-white py-2 pl-4 pr-2 leading-5 shadow-sm dark:border-stone-900 dark:bg-stone-800" aria-label={`Cabeçalho de ${channel.kind === "text" ? "#" : ""}${channel.name}`} hidden={broadcastActive}>
         {navigationSlot}
         <div className="flex min-w-0 flex-1 items-center gap-2"><span aria-hidden="true" className="shrink-0 text-stone-400 dark:text-stone-500">{channel.kind === "text" ? <RiHashtag className="h-5 w-5" /> : <RiVolumeUpFill className="h-5 w-5" />}</span><h1 className="truncate text-base font-medium leading-5 text-stone-900 dark:text-stone-50">{channel.name}</h1>{channelTopic && <><span className="hidden h-5 w-px shrink-0 bg-stone-300 md:block dark:bg-stone-600" aria-hidden="true" /><p className="hidden min-w-0 truncate text-xs text-stone-500 md:block dark:text-stone-400" data-tooltip={channelTopic}>{channelTopic}</p></>}</div>
         <div className="flex shrink-0 items-center gap-2">
@@ -4911,17 +4952,27 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       </aside>}
       <audio ref={screenAudioRef} autoPlay muted={selectedBroadcastId === "sync" || screenVolume === 0} aria-label="Áudio remoto da transmissão"><track kind="captions" label="Sem legendas disponíveis" /></audio>
       <main className={`chat-first-content flex min-h-0 flex-1 flex-col overflow-hidden ${broadcastActive ? "has-broadcast" : ""} ${broadcastActive && chatOpenDuringBroadcast ? "md:grid md:grid-cols-[minmax(0,1fr)_360px] md:grid-rows-1" : ""}`} id="top" aria-label={messageScope === "direct" ? `Conversa com ${directPeerName ?? channel.name}` : `Sala ${channel.name}`}>
-        <section className={`broadcast-panel flex min-h-0 flex-col gap-2 bg-stone-950 p-2 ${broadcastActive && chatOpenDuringBroadcast ? "flex-none md:h-full md:min-h-0" : "flex-1"}`} hidden={!broadcastActive}>
-          <div className="flex items-center justify-between gap-2 text-xs text-stone-300">
-            <span className="truncate font-medium">{callGridActive ? `Chamada em grade · ${callParticipants.length} ${callParticipants.length === 1 ? "pessoa" : "pessoas"}` : viewingSyncSession ? `Sessão sincronizada de ${channel.name}` : selectedRemoteBroadcast ? `${selectedRemoteBroadcast.displayName} — ${selectedRemoteBroadcast.kind === "screen" ? "tela" : "webcam"}` : `Transmissões de ${channel.name}`}</span>
-            <div className="flex shrink-0 items-center gap-2">
-              <button type="button" className="rounded-full bg-white/10 px-2.5 py-1 hover:bg-white/20" aria-expanded={chatOpenDuringBroadcast} onClick={() => setChatOpenDuringBroadcast((open) => !open)}>{chatOpenDuringBroadcast ? "Ocultar chat" : "Abrir chat"}</button>
-              <span className="hidden text-brand-400 sm:inline">{callGridActive ? "● CHAMADA — P2P" : viewingSyncSession ? (syncSession?.conductor ? "◆ CONDUZINDO" : "◆ SINCRONIZADO") : "● AO VIVO — P2P"}</span>
-              {isAdmin && (focusedStreamTrack !== null) && <IconButton size="sm" active={streamDebug} className="text-stone-200 hover:bg-white/10 hover:text-white" onClick={toggleStreamDebug} aria-pressed={streamDebug} aria-label={streamDebug ? "Ocultar depuração da transmissão" : "Mostrar depuração da transmissão"} title="Depuração (só administradores)"><RiPulseFill className="h-3.5 w-3.5" /></IconButton>}
-              {focusedBroadcast && callTiles.length > 1 && <IconButton size="sm" className="text-stone-200 hover:bg-white/10 hover:text-white" onClick={showCallGrid} aria-label="Ver em grade" title="Ver em grade (Esc)"><RiLayoutGridFill className="h-3.5 w-3.5" /></IconButton>}
-              <IconButton size="sm" className="text-stone-200 hover:bg-white/10 hover:text-white" onClick={closeBroadcastPanel} aria-label={callGridActive ? "Fechar grade da chamada" : "Fechar player ao vivo"} title={callGridActive ? "Fechar grade e voltar ao chat" : "Fechar player e voltar ao chat"}><RiCloseFill className="h-3.5 w-3.5" /></IconButton>
+        {/* Palco da chamada no estilo Discord: escuro nos dois temas (é superfície de vídeo), cabeçalho sobreposto no topo
+            (ícone + nome da sala; à direita convidar, membros, chat como painel lateral de 360 e fechar), grade centralizada
+            e a barra de controles embaixo. Com transmissão/webcam na tela, cabeçalho e barra somem após 3 s sem mexer o mouse. */}
+        <section ref={stageRef} className={`broadcast-panel call-stage relative flex min-h-0 flex-col gap-2 bg-stone-950 px-2 pb-2 pt-14 ${broadcastActive && chatOpenDuringBroadcast ? "flex-none md:h-full md:min-h-0" : "flex-1"}`} hidden={!broadcastActive} onPointerMove={revealCallStage} onPointerDown={revealCallStage} onFocusCapture={revealCallStage} aria-label={messageScope === "direct" ? `Chamada com ${directPeerName ?? channel.name}` : `Chamada em ${channel.name}`}>
+          <header className={`call-stage-header absolute inset-x-0 top-0 z-[8] flex h-12 items-center gap-2 bg-gradient-to-b from-black/75 via-black/40 to-transparent pl-4 pr-2 text-stone-100 transition-opacity ${callStageHidden ? "pointer-events-none opacity-0" : "opacity-100"}`}>
+            <span className={`flex shrink-0 items-center [&_button]:!text-stone-300 [&_button:hover]:!bg-white/10 [&_button:hover]:!text-white`}>{navigationSlot}</span>
+            <span aria-hidden="true" className="shrink-0 text-stone-400">{messageScope === "direct" ? <RiPhoneFill className="h-5 w-5" /> : channel.kind === "text" ? <RiHashtag className="h-5 w-5" /> : <RiVolumeUpFill className="h-5 w-5" />}</span>
+            <h2 className="min-w-0 truncate text-base font-semibold leading-5 text-white">{messageScope === "direct" ? directPeerName ?? channel.name : channel.name}</h2>
+            <span className="hidden h-5 w-px shrink-0 bg-white/20 md:block" aria-hidden="true" />
+            <p className="hidden min-w-0 truncate text-sm text-stone-400 md:block">{callGridActive ? `${callParticipants.length} ${callParticipants.length === 1 ? "pessoa" : "pessoas"} na chamada` : viewingSyncSession ? (syncSession?.conductor ? "Sessão sincronizada · você conduz" : "Sessão sincronizada") : selectedRemoteBroadcast ? `${selectedRemoteBroadcast.displayName} — ${selectedRemoteBroadcast.kind === "screen" ? "tela" : "webcam"}` : "Transmissão ao vivo"}</p>
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              {audioPlaybackBlocked && <Button size="sm" variant="primary" onClick={() => void playRemoteAudio()}>Ativar áudio</Button>}
+              {isAdmin && (focusedStreamTrack !== null) && <IconButton size="sm" active={streamDebug} className={STAGE_HEADER_BUTTON_CLASS} onClick={toggleStreamDebug} aria-pressed={streamDebug} aria-label={streamDebug ? "Ocultar depuração da transmissão" : "Mostrar depuração da transmissão"} title="Depuração (só administradores)"><RiPulseFill className="h-5 w-5" /></IconButton>}
+              {focusedBroadcast && callTiles.length > 1 && <IconButton size="sm" className={STAGE_HEADER_BUTTON_CLASS} onClick={showCallGrid} aria-label="Ver em grade" title="Ver em grade (Esc)"><RiLayoutGridFill className="h-5 w-5" /></IconButton>}
+              {onInviteToCall && <IconButton size="sm" className={STAGE_HEADER_BUTTON_CLASS} onClick={onInviteToCall} aria-label="Convidar para a sala de voz" title="Convidar para a sala de voz"><RiUserAddFill className="h-5 w-5" /></IconButton>}
+              {onOpenMembers && <IconButton size="sm" active={membersPanelOpen} className={STAGE_HEADER_BUTTON_CLASS} onClick={onOpenMembers} aria-expanded={membersPanelOpen} aria-controls="server-members-panel" aria-label="Ver membros do servidor" title="Membros do servidor"><RiGroupFill className="h-5 w-5" /></IconButton>}
+              <IconButton size="sm" active={chatOpenDuringBroadcast} className={STAGE_HEADER_BUTTON_CLASS} aria-pressed={chatOpenDuringBroadcast} onClick={() => setChatOpenDuringBroadcast((open) => !open)} aria-label={chatOpenDuringBroadcast ? "Ocultar chat" : "Abrir chat"} title={chatOpenDuringBroadcast ? "Ocultar chat" : "Abrir chat"}><RiChat3Fill className="h-5 w-5" /></IconButton>
+              <IconButton size="sm" className={STAGE_HEADER_BUTTON_CLASS} onClick={closeBroadcastPanel} aria-label={callGridActive ? "Fechar grade da chamada" : "Fechar player ao vivo"} title={callGridActive ? "Fechar grade e voltar ao chat" : "Fechar player e voltar ao chat"}><RiCloseFill className="h-5 w-5" /></IconButton>
+              <span className="stage-header-actions hidden items-center gap-2 border-l border-white/15 pl-2 sm:flex [&_button]:!text-stone-300 [&_button:hover]:!bg-white/10 [&_button:hover]:!text-white">{headerActions}</span>
             </div>
-          </div>
+          </header>
           <div ref={playerShellRef} className="player-shell relative min-h-[340px] flex-1 overflow-hidden rounded-xl bg-black" hidden={callGridActive} onPointerMove={revealPlayerControls} onPointerDown={revealPlayerControls} onFocusCapture={revealPlayerControls} onBlurCapture={revealPlayerControls}>
             <video
               ref={videoRef}
@@ -5023,11 +5074,16 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           <div className="flex min-h-[30px] items-center justify-between gap-3.5 rounded-lg bg-stone-900 px-3 py-1.5 text-[10px] text-stone-400" hidden={callGridActive}>
             <div className="truncate font-mono">{viewingSyncSession && syncSession ? <>{syncSession.kind === "youtube" ? "Player oficial do YouTube" : "URL direta"} • mídia não passa pelo Concord{syncSession.conductor && ` • ${Object.keys(syncReady).length} conectado(s)`}</> : selectedBroadcastId === "local-screen" ? <>Transmissão local • até Full HD/{screenTargetFpsRef.current} fps • áudio {screenHasAudio ? "ligado" : "indisponível/desligado"}</> : "Transmissão selecionada"}</div>
           </div>
-          {callGridActive && <CallGrid tiles={callTiles} onSelect={focusCallTile} />}
+          {callGridActive && <CallGrid tiles={callTiles} onSelect={focusCallTile} localUserId={user.id} onParticipantMenu={onOpenParticipantMenu ? (participant, anchor) => onOpenParticipantMenu(participant.userId, participant.displayName, anchor) : undefined} trailing={aloneInCall ? <div className="call-invite-tile grid h-full w-full place-content-center justify-items-center gap-2 rounded-lg border border-dashed border-white/15 bg-white/[0.03] p-4 text-center">
+            <span className="grid h-12 w-12 place-items-center rounded-full bg-white/10 text-stone-100"><RiUserAddFill className="h-6 w-6" /></span>
+            <b className="text-sm font-semibold text-stone-100">Convide amigos</b>
+            <p className="max-w-[16rem] text-xs text-stone-400">Ninguém mais está aqui ainda. Mande o convite desta sala para alguém entrar direto nela.</p>
+            {onInviteToCall && <Button size="sm" variant="primary" onClick={onInviteToCall}><RiUserAddFill className="h-4 w-4" /> Convidar</Button>}
+          </div> : undefined} />}
           {!callGridActive && callStripTiles.length > 0 && <div className="thin-scroll flex shrink-0 gap-2 overflow-x-auto" aria-label="Outras fontes disponíveis">{callStripTiles.map((tile) => <CallTile key={tile.id} tile={tile} onSelect={focusCallTile} avatarSize="md" className="w-40 shrink-0" />)}</div>}
           {/* Host centralizado acima da barra: menus de mic/fone e soundboard abertos POR ESTA barra
               entram aqui por portal (workspace-client.tsx, origin "call"), não no painel da sidebar. */}
-          {isConnectedToVoice && !playerFullscreen && <div className="relative shrink-0"><div ref={onCallBarPopoverHost} className="call-bar-popover-host absolute bottom-full left-1/2 z-[600] h-0 w-0" /><div className="call-controls-bar flex flex-wrap items-center justify-center gap-2 pt-1" role="toolbar" aria-label="Controles da chamada">{renderCallControls()}</div></div>}
+          {isConnectedToVoice && !playerFullscreen && <div className={`call-controls-wrap relative shrink-0 transition-[opacity,transform] ${callStageHidden ? "pointer-events-none translate-y-3 opacity-0" : ""}`}><div ref={onCallBarPopoverHost} className="call-bar-popover-host absolute bottom-full left-1/2 z-[600] h-0 w-0" /><div className="call-controls-bar flex flex-wrap items-center justify-center gap-2 pt-1" role="toolbar" aria-label="Controles da chamada">{renderCallControls()}</div><IconButton className={`${callBarActionClass(stageFullscreen)} absolute bottom-1 right-2 max-sm:!hidden`} aria-pressed={stageFullscreen} onClick={() => void toggleCallStageFullscreen()} aria-label={stageFullscreen ? "Sair da tela cheia" : "Abrir chamada em tela cheia"} title={stageFullscreen ? "Sair da tela cheia" : "Tela cheia"}>{stageFullscreen ? <RiFullscreenExitFill className="h-6 w-6" /> : <RiFullscreenFill className="h-6 w-6" />}</IconButton></div>}
         </section>
         <section className={`chat-terminal primary-chat flex min-h-0 flex-1 flex-col ${broadcastActive && chatOpenDuringBroadcast ? "md:h-full md:min-h-0 md:border-l md:border-stone-800" : ""}`} hidden={broadcastActive && !chatOpenDuringBroadcast}>
           <div className={`thin-scroll min-h-0 flex-1 overflow-y-auto bg-white pt-1 dark:bg-stone-800 ${activeVoiceChannelId ? "pb-3" : "pb-6"}`} ref={chatLogRef}>{visibleMessages.length === 0 ? <div className="grid h-full place-content-center text-center text-xs text-stone-400">{messageSearch.trim() ? "Nenhuma mensagem encontrada nesta conversa." : <>Nenhuma mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}.<br />Comece a conversa desta sala.</>}</div> :
@@ -5051,7 +5107,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               <div className="min-w-0">
               {item.replyTo && <button type="button" className="relative mb-1 ml-1 flex max-w-[calc(100%-0.25rem)] items-center gap-1.5 overflow-hidden py-0.5 pl-6 text-left text-xs text-stone-500 before:absolute before:left-0 before:top-1/2 before:h-[calc(100%+0.35rem)] before:w-4 before:rounded-tl-md before:border-l-2 before:border-t-2 before:border-stone-300 hover:text-stone-700 hover:before:border-brand-500 dark:text-stone-400 dark:before:border-stone-600 dark:hover:text-stone-200" onClick={() => focusReferencedMessage(item.replyTo!.id)}><b className="shrink-0 font-semibold text-stone-700 dark:text-stone-200">{item.replyTo.displayName}</b><span className="truncate">{item.replyTo.body || (item.replyTo.mediaKind === "sticker" ? "Figurinha" : "Mídia")}</span></button>}
               {newGroup && <header className="flex items-baseline gap-2">
-                <button type="button" className="chat-message-author text-base font-semibold leading-[22px] hover:underline" onClick={(event) => openAuthor(event.currentTarget)}>{item.displayName}</button>
+                <button type="button" className="chat-message-author text-base font-semibold leading-[22px] hover:underline" style={author?.roleColor ? { color: author.roleColor } : undefined} onClick={(event) => openAuthor(event.currentTarget)}>{item.displayName}</button>
                 <span className="flex items-center gap-1.5 text-xs text-stone-400 dark:text-stone-500"><time dateTime={item.createdAt} data-tooltip={new Date(item.createdAt).toLocaleString("pt-BR")}>{new Date(item.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time>{item.editedAt && <small data-tooltip={new Date(item.editedAt).toLocaleString("pt-BR")}>(editada)</small>}</span>
               </header>}
               {editingMessage?.id === item.id ? <form className="flex items-center gap-2" onSubmit={saveEditedMessage}><TextInput className="flex-1" value={editBody} onChange={(event) => setEditBody(event.target.value)} maxLength={1000} onKeyDown={(event) => { if (event.key === "Escape") cancelEditing(); }} aria-label="Editar mensagem" /><span className="flex shrink-0 items-center gap-1.5 text-[10px] text-stone-400"><button type="button" onClick={cancelEditing}>Cancelar</button><Button size="sm" variant="primary" type="submit" disabled={!editBody.trim()}>Salvar</Button></span></form> : item.body && <p className="whitespace-pre-wrap break-words text-base leading-[22px] text-stone-800 dark:text-stone-100">{renderMessageBody(item.body, user.username)}{!newGroup && item.editedAt && <small className="ml-1 text-[11px] text-stone-400" data-tooltip={new Date(item.editedAt).toLocaleString("pt-BR")}>(editada)</small>}</p>}

@@ -224,7 +224,8 @@ test("toca eventos da sala, separa a tarja e controla o volume da tela", async (
   assert.match(rtcConfig, /stun:stun\.cloudflare\.com:3478/);
   assert.doesNotMatch(room, /username:\s*"xxxx"|credential:\s*"yyyy"/);
 
-  assert.match(room, /<\/div>\s*<div ref=\{playerShellRef\} className="player-shell/);
+  // o palco da chamada tem cabeçalho sobreposto: o player-shell vem logo depois dele
+  assert.match(room, /<\/header>\s*<div ref=\{playerShellRef\} className="player-shell/);
   assert.doesNotMatch(styles, /\.stream-spec\s*\{[^}]*position:\s*absolute/);
   assert.match(room, /aria-label=\{syncSession \? "Volume local do player sincronizado"/);
   assert.match(room, /screenAudioRef\.current\.volume = next/);
@@ -388,9 +389,11 @@ test("reportar bug, notificações e tema ficam na ponta direita de todo cabeça
   assert.match(workspace, /const headerActions = <span className="header-actions ml-auto[^"]*">\s*<IconButton size="sm" className=\{`bug-report-trigger [\s\S]*?aria-label="Reportar um bug" title="Reportar um bug"><RiBugFill className="h-5 w-5" \/><\/IconButton>\s*<IconButton size="sm" className="notification-bell relative"[\s\S]*?aria-expanded=\{notificationsOpen\}[\s\S]*?title="Notificações"[\s\S]*?<IconButton size="sm" onClick=\{toggleTheme\}/);
   // canal e conversa privada (RoomClient) + Amigos + estado vazio sem servidor
   assert.equal((workspace.match(/headerActions=\{headerActions\}/g) ?? []).length, 2);
-  assert.match(workspace, /<h1 className="text-base font-medium leading-5">Amigos<\/h1>\{headerActions\}<\/header>/);
+  // a barra de Amigos ganhou abas (estilo Discord), mas as ações continuam na ponta direita dela
+  assert.match(workspace, /<h1 className="shrink-0 text-base font-medium leading-5">Amigos<\/h1>[\s\S]*?Adicionar amigo<\/button>\s*<\/div>\s*\{headerActions\}<\/header>/);
   assert.match(workspace, /<b className="text-base font-semibold md:hidden">Concord<\/b>\{headerActions\}<\/header>/);
-  assert.equal((room.match(/\{headerActions\}/g) ?? []).length, 2);
+  // canal, conversa privada e o cabeçalho sobreposto ao palco da chamada (que esconde o normal)
+  assert.equal((room.match(/\{headerActions\}/g) ?? []).length, 3);
   // o rodapé da ServerRail só guarda os controles de voz da sidebar recolhida
   const railFooter = workspace.match(/<ServerRail [\s\S]*?: undefined\} \/>/)?.[0] ?? "";
   assert.ok(railFooter.includes("Controles de voz"));
@@ -928,7 +931,8 @@ test("presença geral usa atividade real por sessão e expira sem heartbeat", as
   // A lista de membros aberta não faz mais poll a cada 4s: refreshMembers é
   // guardada por membersOpen e é chamada quando o hub de workspace empurra
   // "members_changed" (ex.: alguém mudou de status), não por um timer.
-  assert.match(workspace, /async function refreshMembers\(\) \{\s*if \(!membersOpen \|\| !server\) return;/);
+  // "roles_changed" força o refetch mesmo com a coluna fechada (a cor do cargo também pinta o chat)
+  assert.match(workspace, /async function refreshMembers\(force = false\) \{\s*if \(\(!membersOpen && !force\) \|\| !server\) return;/);
   assert.doesNotMatch(workspace, /window\.setInterval\(refresh, 4000\)/);
   assert.match(program, /await realtime\.PushToUsersAsync\(await db\.ListFellowServerMemberIdsAsync\(user\.Id, ct\), "members_changed"\)/);
   assert.match(social, /JOIN effective_user_presence p ON p\.user_id=u\.id/);
@@ -1101,7 +1105,7 @@ test("configurações pessoais e do servidor são camadas da mesma casca (Settin
   // servidor: camada, não mais Dialog com rodapé "Salvar perfil"
   assert.doesNotMatch(workspace, /title="Configurações do servidor" size="lg"|form="server-profile-form"|Salvar perfil/);
   assert.match(workspace, /<ServerSettingsLayer open=\{serverSettingsOpen\} suspended=\{Boolean\(imageCrop\)\} server=\{server\} draft=\{serverDraft\} dirty=\{serverDraftDirty\(serverDraft, server\)\}/);
-  assert.match(serverLayer, /<SettingsShell open=\{open\} suspended=\{suspended\} ariaLabel="Configurações do servidor"[\s\S]*?title="Perfil do servidor" footer=\{footer\} onClose=\{requestClose\}>/);
+  assert.match(serverLayer, /<SettingsShell open=\{open\} suspended=\{suspended\} ariaLabel="Configurações do servidor"[\s\S]*?title=\{section === "roles" \? "Cargos" : "Perfil do servidor"\} footer=\{footer\} onClose=\{requestClose\}>/);
   assert.match(serverLayer, /label: server\.name, items: \[\{ id: "profile", label: "Perfil do servidor"/);
   assert.match(serverLayer, /label: "Excluir servidor"[^}]*danger: true, action: onDelete/);
   assert.match(workspace, /onDelete=\{server\.ownerId === user\.id \? requestServerDeletionFromSettings : undefined\}/);
@@ -1183,7 +1187,8 @@ test("camada de configurações e editor de perfil seguem a régua medida (2026-
   assert.match(editor, /lg:pb-0 lg:pl-12 lg:pr-8 lg:pt-12/);
   assert.match(editor, /w-full max-w-\[400px\] [^"]*rounded-t-2xl [^"]*lg:w-\[400px\]/);
   assert.match(editor, /<ProfileCard profile=\{preview\} size="preview" editing=\{/);
-  assert.match(workspace, /profile-card-popover fixed [^>]*>[\s\S]*?<ProfileCard profile=\{profileView\} \/>/);
+  // o cartão ganha a seção "Cargos" quando a pessoa é membro do servidor aberto
+  assert.match(workspace, /profile-card-popover [^>]*>[\s\S]*?<ProfileCard profile=\{profileView\} extra=\{serverMember && <MemberRolesSection /);
   assert.match(card, /preview: \{ banner: "h-\[140px\] rounded-t-2xl", avatarBox: "left-\[32px\] top-\[80px\]", avatar: "4xl", avatarRing: "ring-\[9px\]"[^}]*name: "text-2xl\/8 font-semibold", handle: "text-sm\/\[18px\]" \}/);
   assert.match(card, /aria-label="Nome de exibição \(editar na prévia\)"/);
   assert.match(card, /aria-label="Sobre você \(editar na prévia\)"/);
@@ -1385,7 +1390,7 @@ test("força o contraste do campo de busca de emoji direto no elemento e lista m
   assert.match(database, /ListServerMembersAsync/);
   assert.match(models, /record ServerMember\(/);
   assert.match(workspace, /async function openMembers\(\)/);
-  assert.match(workspace, /api<\{ members: ServerMember\[\] \}>\(`\/api\/servers\/\$\{server\.id\}\/members`\)/);
+  assert.match(workspace, /api<\{ members: ServerMember\[\]; roles\?: ServerRole\[\] \}>\(`\/api\/servers\/\$\{server\.id\}\/members`\)/);
   // lista de membros é o painel sobreposto descrito em design-system.md
   // ("Identidade visual"): aside fixo que desliza por cima do conteúdo,
   // nunca uma coluna permanente — não tem mais a classe "members-sidebar".
@@ -1657,7 +1662,7 @@ test("supressão de ruído Padrão por padrão, lista de amigos clicável, convi
 
   // 2. lista de amigos aparece e chama startDirect (antes era código morto, sem gatilho de UI)
   // — hoje é um <ul>/<li> Tailwind puro, sem classe "friends-hub-list" dedicada
-  assert.match(workspace, /<ul className="grid gap-0\.5">\s*\{friendsHubList\.map\(\(friend\) => <li key=\{friend\.id\}[\s\S]*?onClick=\{\(\) => void startDirect\(friend\)\}/);
+  assert.match(workspace, /<ul className="thin-scroll min-h-0 flex-1 overflow-y-auto px-5 pb-4" aria-label="Amigos">\s*\{friendsHubList\.map\(\(friend\) => <li key=\{friend\.id\}[\s\S]*?onClick=\{\(\) => void startDirect\(friend\)\}/);
   assert.match(workspace, /onClick=\{\(\) => void startDirect\(friendSearchResult\)\}/);
 
   // 3. convidar amigos para o servidor a partir do modal de membros, restrito a quem já é amigo
@@ -1688,14 +1693,21 @@ test("tela de Amigos em largura cheia (abas, busca, ativo agora) e gate com hold
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   const voiceSettings = await readFile(new URL("app/voice-settings.ts", root), "utf8");
 
-  // 1. abas da tela de Amigos: Disponível / Todos / Pendente / Adicionar amigo
-  assert.match(workspace, /const \[friendsTab, setFriendsTab\] = useState<"online" \| "all" \| "pending">\("online"\)/);
-  // abas não têm mais classe dedicada — é o mesmo padrão role="tablist"/role="tab" do sync-source-tabs
-  assert.match(workspace, /className="flex flex-wrap items-center gap-1\.5" role="tablist" aria-label="Filtrar amigos"/);
-  assert.match(workspace, />Disponível<\/button>/);
-  assert.match(workspace, />Todos<\/button>/);
-  assert.match(workspace, /onClick=\{\(\) => setFriendsTab\("pending"\)\}>Pendente/);
-  assert.match(workspace, /<Button variant="primary" size="sm" className="ml-auto" onClick=\{\(\) => setPeopleOpen\(true\)\}>/);
+  // 1. abas da tela de Amigos (estilo Discord, 2026-10-30): Disponível / Todos / Pendente / Bloqueado + "Adicionar amigo" como aba de marca
+  assert.match(workspace, /const \[friendsTab, setFriendsTab\] = useState<"online" \| "all" \| "pending" \| "blocked" \| "add">\("online"\)/);
+  assert.match(workspace, /role="tablist" aria-label="Filtrar amigos"/);
+  assert.match(workspace, /\[\["online", "Disponível"\], \["all", "Todos"\], \["pending", "Pendente"\], \["blocked", "Bloqueado"\]\] as const\)\.map/);
+  assert.match(workspace, /tab === "pending" && social\.incoming\.length > 0 && <Badge tone="danger">/);
+  assert.match(workspace, /role="tab" aria-selected=\{friendsTab === "add"\}[^>]*"bg-brand-500 text-white hover:bg-brand-600"[^>]*>/);
+  assert.match(workspace, />Adicionar amigo<\/button>/);
+  // painel de adicionar: um passo só (busca o @nome e já manda o pedido), botão dentro do campo
+  assert.match(workspace, /async function submitAddFriend\(event: FormEvent<HTMLFormElement>\)/);
+  assert.match(workspace, /Enviar pedido de amizade/);
+  // linhas de 62 com divisor e ações redondas de 36; pendentes com aceitar/recusar; "Iniciar chamada de voz" no menu
+  assert.match(workspace, /const FRIEND_ROW_CLASS = "group mx-2\.5 flex h-\[62px\][^"]*border-t/);
+  assert.match(workspace, /const FRIEND_ACTION_CLASS = "grid h-9 w-9 place-items-center rounded-full/);
+  assert.match(workspace, /aria-label=\{.Aceitar \$\{request\.displayName\}.\}/);
+  assert.match(workspace, /onClick=\{\(\) => void callFriend\(friend\)\}><RiPhoneFill[^>]*\/><span className="flex-1">Iniciar chamada de voz/);
   // "Disponível" reaproveita presenceStatus === "online", já que o Concord não tem conceito de offline real
   assert.match(workspace, /social\.friends\.filter\(\(friend\) => friend\.presenceStatus === "online"\)/);
 
@@ -1716,8 +1728,9 @@ test("tela de Amigos em largura cheia (abas, busca, ativo agora) e gate com hold
   assert.match(workspaceTypes, /\| \{ kind: "friend"; id: string; name: string \}/);
   assert.match(workspace, /await api<void>\(`\/api\/friends\/\$\{deleteTarget\.id\}`, \{ method: "DELETE" \}\)/);
 
-  // 4. coluna "Ativo agora" cruza voiceMembers (sala de voz) e privateCall (ligação privada); some em telas estreitas (lg:flex)
-  assert.match(workspace, /<aside className="hidden w-64 shrink-0 flex-col gap-2 border-l border-stone-200 pl-4 lg:flex/);
+  // 4. coluna "Ativo agora" (360) cruza voiceMembers (sala de voz) e privateCall (ligação privada); some abaixo de 1200
+  assert.match(workspace, /<aside className="active-now thin-scroll hidden w-\[360px\] shrink-0 flex-col[^"]*min-\[1200px\]:flex/);
+  assert.match(workspace, /Está tranquilo por enquanto…/);
   assert.match(workspace, /Ativo agora<\/h2>/);
   assert.match(workspace, /const activeFriends = useMemo\(\(\) => social\.friends\.map/);
   assert.match(workspace, /privateCall\.status === "accepted" && \(privateCall\.callerId === friend\.id \|\| privateCall\.calleeId === friend\.id\)/);
@@ -2097,7 +2110,8 @@ test("régua do banner isolado: servidor 130/15, card de perfil 300/105/80@16,61
   // popover: 300 de largura, raio 8; banner 300x105 com raio 8 em cima; avatar 80 com anel de 6 (92) no canto 16,61; conteúdo 16 abaixo do avatar
   assert.match(card, /popover: \{ banner: "h-\[105px\] rounded-t-lg", avatarBox: "left-\[16px\] top-\[61px\]", avatar: "3xl", avatarRing: "ring-\[6px\]", dot: "bottom-0\.5 right-0\.5 h-\[18px\] w-\[18px\] [^"]*", body: "gap-3 px-4 pb-4 pt-\[52px\]"/);
   assert.match(avatar, /"3xl": "h-20 w-20 /);
-  assert.match(workspace, /profile-card-popover fixed z-\[600\] w-\[min\(300px,calc\(100vw-20px\)\)\] overflow-hidden rounded-lg [^"]*ring-1 /);
+  // rola por dentro (a linha de cargos pode passar da altura da tela), mas a largura medida continua 300
+  assert.match(workspace, /profile-card-popover thin-scroll fixed z-\[600\] max-h-\[calc\(100vh-20px\)\] w-\[min\(300px,calc\(100vw-20px\)\)\] overflow-y-auto overflow-x-hidden rounded-lg [^"]*ring-1 /);
   assert.match(workspace, /const width = Math\.min\(300, window\.innerWidth - 20\);/);
   assert.doesNotMatch(`${workspace}\n${editor}`, /max-w-\[330px\]|min\(330px/);
   // mini-card "No card de perfil" usa o mesmo ProfileCard popover de 300 (a seção "Perfil" das configurações saiu em 2026-10-28)
@@ -2172,7 +2186,12 @@ test("tela cheia com voz ganha a barra de chamada centralizada embaixo, com popo
   assert.ok(bar.includes("{renderCallControls()}"));
   const controls = room.slice(room.indexOf("function renderCallControls() {"), room.indexOf("function focusCallTile("));
   // barra embaixo da grade/do player: host de popover próprio, centralizado acima dela, irmão do toolbar
-  assert.match(room, /\{isConnectedToVoice && !playerFullscreen && <div className="relative shrink-0"><div ref=\{onCallBarPopoverHost\} className="call-bar-popover-host absolute bottom-full left-1\/2 z-\[600\] h-0 w-0" \/><div className="call-controls-bar [^"]*" role="toolbar" aria-label="Controles da chamada">\{renderCallControls\(\)\}<\/div><\/div>\}/);
+  // (2026-10-30) o invólucro some junto com o cabeçalho do palco quando ele fica ocioso com transmissão na tela, e ganha a tela cheia na ponta direita
+  assert.match(room, /callStageHidden \? "pointer-events-none translate-y-3 opacity-0" : ""/);
+  assert.match(room, /onClick=\{\(\) => void toggleCallStageFullscreen\(\)\} aria-label=\{stageFullscreen \? "Sair da tela cheia" : "Abrir chamada em tela cheia"\}/);
+  assert.match(room, /const CALL_BAR_GROUP_CLASS = "flex h-14 items-center gap-1 rounded-xl/);
+  assert.match(room, /const CALL_BAR_HANGUP_CLASS = `\$\{CALL_BAR_BUTTON_CLASS\} !w-14 !rounded-full !bg-red-600/);
+  assert.match(room, /\{isConnectedToVoice && !playerFullscreen && <div className=\{`call-controls-wrap relative shrink-0 [^`]*`\}><div ref=\{onCallBarPopoverHost\} className="call-bar-popover-host absolute bottom-full left-1\/2 z-\[600\] h-0 w-0" \/><div className="call-controls-bar [^"]*" role="toolbar" aria-label="Controles da chamada">\{renderCallControls\(\)\}<\/div><IconButton /);
   assert.match(controls, /aria-pressed=\{micMuted\}.*onClick=\{\(\) => onToggleMic\?\.\(\)\}/);
   // as setas e o soundboard da barra avisam de onde veio o clique ("call"), para o menu abrir acima da barra e não na sidebar
   assert.match(controls, /aria-expanded=\{audioMenu === "mic"\} aria-label="Mais opções de microfone".*onClick=\{\(\) => onToggleAudioMenu\("mic", "call"\)\}/);
@@ -2320,7 +2339,17 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   assert.match(workspace, /function selectText\(target: Channel\) \{[^}]*roomRef\.current\?\.closeCallView\(\);/);
   assert.match(room, /const broadcastActive = focusedBroadcast \|\| liveWatchActive \|\| callGridActive;/);
   assert.match(room, /className="player-shell relative min-h-\[340px\] flex-1 overflow-hidden rounded-xl bg-black" hidden=\{callGridActive\}/);
-  assert.match(room, /\{callGridActive && <CallGrid tiles=\{callTiles\} onSelect=\{focusCallTile\} \/>\}/);
+  // (2026-10-30) "⋯" por participante abre o menu de volume do workspace; sozinho na chamada, a dica "Convide amigos" ocupa uma vaga
+  assert.match(room, /\{callGridActive && <CallGrid tiles=\{callTiles\} onSelect=\{focusCallTile\} localUserId=\{user\.id\} onParticipantMenu=\{onOpenParticipantMenu \?/);
+  assert.match(room, /const aloneInCall = callGridActive && callTiles\.length === 1 && callTiles\[0\]\.kind === "participant";/);
+  assert.match(room, /<b className="text-sm font-semibold text-stone-100">Convide amigos<\/b>/);
+  assert.match(grid, /className="call-tile-menu absolute right-2 top-2 /);
+  assert.match(grid, /style=\{avatarOnly && tile\.kind === "participant" \? \{ backgroundColor: tileBackgroundColor\(tile\.participant\.accentColor\) \}/);
+  assert.match(workspace, /onOpenParticipantMenu=\{openParticipantMenu\}/);
+  // palco: cabeçalho sobreposto com convidar e o chat como painel lateral; o cabeçalho normal some
+  assert.match(room, /<header className=\{`call-stage-header absolute inset-x-0 top-0 z-\[8\] flex h-12/);
+  assert.match(room, /aria-label="Convidar para a sala de voz"/);
+  assert.match(room, /hidden=\{broadcastActive\}>/);
   assert.match(room, /<CallTile key=\{tile\.id\} tile=\{tile\} onSelect=\{focusCallTile\} avatarSize="md" className="w-40 shrink-0" \/>/);
   // voltar para a grade: botão no cabeçalho e Esc (fora da tela cheia e de campos de texto)
   assert.match(room, /aria-label="Ver em grade" title="Ver em grade \(Esc\)"><RiLayoutGridFill/);
@@ -2337,4 +2366,40 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   assert.match(workspace, /speaking: localSpeaking && !voiceMuted, muted: voiceMuted, deafened: outputMuted/);
   assert.equal((workspace.match(/callParticipants=\{callParticipants\}/g) ?? []).length, 2);
   assert.match(design, /Grade da chamada/);
+});
+
+test("cargos de servidor, lista de membros no estilo Discord e sair ao lado do tema (2026-10-30)", async () => {
+  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const memberList = await readFile(new URL("app/workspace-client/member-list.tsx", root), "utf8");
+  const memberRoles = await readFile(new URL("app/workspace-client/member-roles.tsx", root), "utf8");
+  const settings = await readFile(new URL("app/workspace-client/server-roles-settings.tsx", root), "utf8");
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const program = await readFile(new URL("backend/Program.cs", root), "utf8");
+  const database = await readFile(new URL("backend/Database.cs", root), "utf8");
+  // sair: mesmo IconButton de 32 dos headerActions, logo depois do tema, chamando o logout existente
+  assert.match(workspace, /<RiMoonFill className="h-5 w-5" \/>\}<\/IconButton>\s*\{\/\*[^*]*\*\/\}\s*<IconButton size="sm" className="logout-trigger [^"]*" onClick=\{onLogout\} aria-label="Sair" title="Sair"><RiLogoutBoxRFill className="h-5 w-5" \/><\/IconButton>/);
+  // lista: título 12 caixa alta com padding 24 8 4 16, linha de 42 com raio 4, offline a 35% sem ponto, nome na cor do cargo
+  assert.match(memberList, /pb-1 pl-4 pr-2 pt-6 text-xs font-semibold uppercase leading-4 tracking-\[0\.02em\]/);
+  assert.match(memberList, /flex h-\[42px\] w-full items-center gap-3 rounded-\[4px\]/);
+  assert.match(memberList, /online \? "" : "opacity-35/);
+  assert.match(memberList, /\{online && <i className=\{`absolute -bottom-0\.5 -right-0\.5 h-3\.5 w-3\.5 rounded-full ring-\[3px\] ring-stone-100/);
+  assert.match(memberList, /style=\{color \? \{ color \} : undefined\}/);
+  assert.match(workspace, /<MemberList members=\{members\} roles=\{serverRoles\}/);
+  // cartão de perfil: pílulas com × e "+" só para quem gerencia
+  assert.match(memberRoles, /canManage\s*\? <button type="button"[^\n]*onClick=\{\(\) => onUnassign\(role\.id\)\} aria-label=\{`Remover o cargo \$\{role\.name\}`\}/);
+  assert.match(memberRoles, /aria-label="Adicionar cargo"/);
+  assert.match(workspace, /canManage=\{canManageServer\}/);
+  // configurações: criar/editar/reordenar/excluir com confirmação, interruptor de separar na lista
+  assert.match(settings, /Mostrar separadamente na lista de membros/);
+  assert.match(settings, /role="switch" aria-checked=\{draft\.hoist\}/);
+  assert.match(settings, /\/api\/servers\/\$\{serverId\}\/roles\/order/);
+  assert.match(settings, /Excluir o cargo <b/);
+  // chat: nome do autor na cor do cargo mais alto
+  assert.match(room, /className="chat-message-author [^"]*" style=\{author\?\.roleColor \? \{ color: author\.roleColor \} : undefined\}/);
+  // backend: tabelas acrescentadas no fim, rotas protegidas por dono/admin e aviso pelo hub
+  assert.match(database, /CREATE TABLE IF NOT EXISTS server_roles \(/);
+  assert.match(database, /CREATE TABLE IF NOT EXISTS server_member_roles \(/);
+  assert.match(program, /ServerRoleRules\.CanManage\(ownerId\.Value, user\.Id, user\.Role == "admin"\)/);
+  assert.match(program, /"roles_changed", new \{ serverId \}/);
+  assert.match(workspace, /type === "roles_changed"/);
 });
