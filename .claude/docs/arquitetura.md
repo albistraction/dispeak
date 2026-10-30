@@ -475,6 +475,66 @@ descartados, congelamentos) — e calcula taxa/fps entre duas leituras.
 painel só existem com `user.role === "admin"` (papel do objeto de usuário
 que veio do servidor); nada é enviado a lugar nenhum.
 
+## Saúde da transmissão com jogo pesado (2026-10-30)
+
+Medição (Edge 156, SFU, CS2, i5-7400 de 4 núcleos, GTX 1650, NVENC): CPU em
+100%, encoder folgado (9–16 ms por quadro, `qualityLimitationReason =
+none`), mas a **captura** entregava 1–35 quadros/s com 60 pedidos (1–14 em
+tela cheia exclusiva com resolução diferente da área de trabalho). O WebRTC
+não aponta isso — o encoder não é o limite. Tudo no cliente, sem servidor.
+
+`room-client/stream-health.ts` (puro, `tests/stream-health.test.mjs`):
+
+- **Leituras**: `tuneScreenSenders` (a cada `SCREEN_TUNE_INTERVAL_MS`) lê o
+  `getStats()` do sender de vídeo da tela — o do SFU ou, na malha, o
+  primeiro par (a captura é a mesma para todos; o mesmo relatório dá o
+  `fractionLost` daquele par) — e guarda ~4 s de leituras
+  (`pushScreenSample`). `readVideoStats` passou a expor `sourceFrames`
+  (`media-source.frames`), `totalEncodeTime` e `targetBitrate`.
+- **Adaptação da captura** (`stepCaptureAdaptation`): pedido acima de 30 fps
+  e captura (Δ`media-source.frames`/Δt na janela) abaixo de 60% do pedido
+  por 5 s seguidos → `applyConstraints` na faixa com as restrições atuais e
+  `frameRate` 30, `screenTargetFpsRef = 30` (o `maxFramerate` muda e o
+  reajuste chama `setParameters` uma vez, porque a chave muda) e aviso. Uma
+  vez só; **não sobe sozinho** (transmitir de novo volta a 60). Fora da
+  captura de jogo do Concord Desktop (`desktopGameCaptureActiveRef`).
+- **Gargalo** (`diagnoseScreenBottleneck`, nessa ordem): *captura* — a
+  fonte entrega menos de 60% do pedido (só julgada quando se espera
+  movimento: perfil Jogo, captura do Desktop ou mais de 30 fps; tela parada
+  em Nitidez/30 não gera quadro e não é gargalo); *codificação* —
+  (Δ`totalEncodeTime`/Δ`framesEncoded`) × fps pedido ≥ 1; *rede* —
+  `targetBitrate` < 85% do `maxBitrate` pedido, envio > 65% do alvo e menos
+  de 3 leituras com `qualityLimitationReason = cpu`. Critério inspirado no
+  Fluxer (AGPL-3.0, nenhum código copiado).
+- **Aviso** (`stepBottleneckNotice`): o diagnóstico só muda depois de 4 s
+  igual; o toast (`warning`, título + o que fazer) sai quando muda para um
+  gargalo não avisado no último minuto. O gargalo estável fica em estado
+  React (`screenBottleneck`, muda raramente): bolinha âmbar no botão da
+  transmissão da barra da chamada (frase no título), "gargalo: …" no rodapé
+  do player na própria tela e linha "Gargalo" no painel de depuração.
+- **Quem assiste** (`room-client/stream-stall.tsx`): `requestVideoFrameCallback`
+  no vídeo da tela remota (tile da grade e tela em foco); sem quadro novo
+  por mais de 700 ms → carregando por cima da imagem; mais de 4 s → "A
+  transmissão travou — aguardando imagem de {nome}". Some no quadro
+  seguinte. Só mede com a transmissão sendo assistida, aba visível e vídeo
+  tocando; o estado fica no próprio indicador (a sala não re-renderiza).
+  Giro só com `motion-safe`; com movimento reduzido aparece "Carregando…".
+  Superfície de vídeo: escura nos dois temas, como o palco.
+- **Custo do Concord na chamada**: o nível cru do medidor (a cada 80 ms)
+  era `useState` e re-renderizava o `RoomClient` inteiro ~12×/s sem ninguém
+  desenhá-lo — virou ref (`micLevelRef`). A função anônima `port.onmessage`
+  do profiler é o handler do gate em `voice-chain.ts` (relatórios ~15/s
+  que só gravam um ref); agora o gate nasce com `reportLevels: false` e
+  `readVoiceGateLevel` liga os relatórios enquanto o medidor da
+  sensibilidade lê (1 s sem leitura desliga). O workspace só chama
+  `setVoiceMuted` quando o mudo muda. Os analisadores de fala (50 ms) já só
+  avisavam nas transições — nada mudou neles nem na lógica de áudio.
+
+Limites assumidos: a captura "baixa" numa cena parada de jogo (menu
+estático) por 5 s também baixa para 30; o diagnóstico de rede na malha olha
+só o primeiro par; a faixa pausada pela votação manda quadro preto devagar e
+o tile da grade de quem assiste pode mostrar "carregando" durante a pausa.
+
 ## Controle de qualidade da malha (`room-client.tsx`)
 
 A malha multiplica o upload de quem transmite pelo número de pares. Quatro
@@ -629,7 +689,7 @@ só com `rms < 0,7 × limiar` e fecha com 180 ms; entre 0,7× e 1× o contador
 zera. Lookahead de 10 ms; ataque linear de 5 ms; release exponencial de 20 ms
 até mudo. Amostra não finita vira 0 e é avisada. Relata `{ rms, floorRms,
 thresholdRms }` ~15×/s (medidor da sensibilidade nas configurações, via
-`RoomClientHandle.getVoiceGateLevel`). As funções puras do piso
+`RoomClientHandle.getVoiceGateLevel`) — na chamada, só enquanto o medidor lê (`{ type: "report", enabled }`; ver "Saúde da transmissão"). As funções puras do piso
 (`histogramBin`, `noiseFloorFromHistogram`, `autoGateThreshold`) são
 embutidas na string do worklet pelo `toString()` — a mesma função testada; o
 processador inteiro é executado em `tests/voice-gate-worklet.test.mjs`.

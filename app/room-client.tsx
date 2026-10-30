@@ -41,7 +41,10 @@ import { VoiceSignalConnection, type SignalConnectCallbacks, type SignalConnectD
 import { buildVoiceChain, type PackageWorklet, type SuppressorWasm, type VoiceChain } from "./room-client/voice-chain";
 import { StreamDebugOverlay } from "./room-client/stream-debug-overlay";
 import { applyOutputToElement, onOutputDeviceChange, routedOutput } from "./audio-output";
-import { STREAM_DEBUG_STORAGE_KEY, readVideoStats } from "./room-client/stream-stats";
+import { STREAM_DEBUG_STORAGE_KEY, readVideoStats, type StreamStatsSnapshot } from "./room-client/stream-stats";
+import { BOTTLENECK_NOTICE_IDLE, CAPTURE_ADAPTATION_IDLE, CAPTURE_FALLBACK_FPS, SCREEN_BOTTLENECK_LABELS, SCREEN_BOTTLENECK_NOTICES, captureFpsBetween, diagnoseScreenBottleneck, markBottleneckAnnounced, pushScreenSample, stepBottleneckNotice, stepCaptureAdaptation, type ScreenBottleneck } from "./room-client/stream-health";
+import { StreamStallIndicator } from "./room-client/stream-stall";
+import type { VoiceGateNode } from "./room-client/voice-gate-worklet";
 import { LIVE_WATCH_ATTEMPT_MS, LIVE_WATCH_IDLE, liveWatchDescription, liveWatchTimedOut, liveWatchTitle, matchLiveWatch, retryLiveWatch, startLiveWatch, type LiveWatchState } from "./room-client/live-watch";
 
 export type { RoomClientHandle, VoiceConnectionStats } from "./room-client/types";
@@ -250,6 +253,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const appliedVoiceSettingsRef = useRef<VoiceSettings | null>(null);
   // Último relatório do gate (medidor da sensibilidade nas configurações).
   const voiceGateLevelRef = useRef<VoiceGateLevel | null>(null);
+  // Gate que está mandando relatórios agora e o prazo para desligá-los (ver readVoiceGateLevel).
+  const gateReportingRef = useRef<VoiceGateNode | null>(null);
+  const gateReportTimerRef = useRef<number | null>(null);
   // Anel de quem fala (app/voice-activity.ts): calculado AQUI a partir do áudio — um AnalyserNode no que sai do
   // meu microfone ("local") e um no que chega de cada sessão —, lido a cada 50 ms num contexto só de análise.
   const speakingContextRef = useRef<AudioContext | null>(null);
@@ -373,6 +379,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const screenTargetFpsRef = useRef(30);
   // Última codificação aplicada por sender da tela (ver applyScreenEncoding).
   const appliedScreenEncodingRef = useRef(new WeakMap<RTCRtpSender, string>());
+  // Saúde da transmissão (room-client/stream-health.ts): leituras recentes do sender de vídeo, a decisão de baixar
+  // a captura para 30 fps e o gargalo já avisado. Reiniciados a cada startScreenTuning.
+  const screenHealthSamplesRef = useRef<StreamStatsSnapshot[]>([]);
+  const captureAdaptationRef = useRef(CAPTURE_ADAPTATION_IDLE);
+  const bottleneckNoticeRef = useRef(BOTTLENECK_NOTICE_IDLE);
   const syncMediaRef = useRef<SyncMedia | null>(null);
   const syncSessionRef = useRef<SyncSession | null>(null);
   // Epoch do anúncio de sessão sincronizada pelo WebSocket (plano de controle
@@ -416,6 +427,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const desktopFilteredSources = desktopSources.filter((source) => source.kind === desktopTab);
   const desktopSelectedSource = desktopFilteredSources.find((source) => desktopSourceKey(source) === desktopSelectedKey) ?? null;
   const [screenSharing, setScreenSharing] = useState(false);
+  // Gargalo estável de quem transmite (muda raramente): bolinha no botão da transmissão, rodapé do player e depuração.
+  const [screenBottleneck, setScreenBottleneck] = useState<ScreenBottleneck | null>(null);
   const [cameraSharing, setCameraSharing] = useState(false);
   const [cameraStarting, setCameraStarting] = useState(false);
   const [, setReceivingScreen] = useState(false);
@@ -431,7 +444,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [pictureInPicture, setPictureInPicture] = useState(false);
   const [pictureInPictureSupported, setPictureInPictureSupported] = useState(false);
   const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
-  const [micLevel, setMicLevel] = useState(0);
+  // Nível cru do medidor (0–100, a cada 80 ms): ref, não estado — nada o desenha aqui, e como estado ele re-renderizava a sala inteira 12×/s.
+  const micLevelRef = useRef(0);
   const [peerStatus, setPeerStatus] = useState<"offline" | "waiting" | "connecting" | "recovering" | "connected" | "degraded" | "failed">("offline");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [message, setMessage] = useState("");
@@ -1318,6 +1332,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   useEffect(() => () => {
     if (liveWatchTimerRef.current !== null) window.clearTimeout(liveWatchTimerRef.current);
+    if (gateReportTimerRef.current !== null) window.clearTimeout(gateReportTimerRef.current);
     stopScreenTuning();
     stopSyncHeartbeat();
     destroyYoutubePlayer();
@@ -1339,7 +1354,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     prepareMicrophone: (deviceId) => enableMic(deviceId, voiceSettings),
     changeMicrophone: (deviceId) => enableMic(deviceId, voiceSettings, true),
     applyVoiceSettings: (settings, deviceId) => applyVoiceSettings(settings, deviceId),
-    getVoiceGateLevel: () => voiceSuppressorRef.current ? voiceGateLevelRef.current : null,
+    getVoiceGateLevel: readVoiceGateLevel,
     setMuted: setMicrophoneMuted,
     setOutputMuted: setPlaybackOutputMuted,
     updatePresence: (level, muted, outputMuted) => { broadcastVoiceActivity(level, muted, outputMuted); },
@@ -2898,7 +2913,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       audio.muted = muted;
       if (!muted) void audio.play().catch(() => setAudioPlaybackBlocked(true));
     });
-    broadcastVoiceActivity(micMutedRef.current ? 0 : micLevel, micMutedRef.current, muted);
+    broadcastVoiceActivity(micMutedRef.current ? 0 : micLevelRef.current, micMutedRef.current, muted);
   }
 
   function changeScreenVolume(value: number) {
@@ -3215,6 +3230,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           setNotice(`A supressão ${NOISE_SUPPRESSOR_LABELS[kind]} falhou neste dispositivo. Usando o filtro do navegador.`);
         },
         onGateLevel: (level) => { voiceGateLevelRef.current = level; },
+        reportGateLevels: false,
       });
       chain.output.connect(micMuteGain).connect(destination);
       chain.output.connect(monitorDestination);
@@ -3261,6 +3277,17 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     await context.audioWorklet.addModule(workletUrl(worklet));
   }
 
+  // O gate só manda relatórios de nível (~15/s pela porta do worklet) enquanto o medidor da sensibilidade lê
+  // (o workspace chama getVoiceGateLevel a cada 66 ms com ele visível); 1 s sem leitura e ele para de mandar.
+  function readVoiceGateLevel(): VoiceGateLevel | null {
+    const gate = voiceSuppressorRef.current?.chain.gate;
+    if (!gate) return null;
+    if (gateReportingRef.current !== gate) { gateReportingRef.current?.setLevelReporting(false); gate.setLevelReporting(true); gateReportingRef.current = gate; voiceGateLevelRef.current = null; }
+    if (gateReportTimerRef.current !== null) window.clearTimeout(gateReportTimerRef.current);
+    gateReportTimerRef.current = window.setTimeout(() => { gateReportTimerRef.current = null; gateReportingRef.current?.setLevelReporting(false); gateReportingRef.current = null; voiceGateLevelRef.current = null; }, 1000);
+    return voiceGateLevelRef.current;
+  }
+
   function disposeVoiceSuppressor(handle = voiceSuppressorRef.current) {
     if (!handle) return;
     handle.source.disconnect();
@@ -3295,7 +3322,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const decibels = rms > 0 ? 20 * Math.log10(rms) : -100;
       // Converte aproximadamente -58…-18 dBFS para 0…100 (medidor do teste do microfone, sinal cru).
       const level = Math.min(100, Math.max(0, Math.round((decibels + 58) * 2.5)));
-      setMicLevel(level);
+      micLevelRef.current = level;
       const timestamp = performance.now();
       if (timestamp - lastActivitySentRef.current > 80) {
         // Quem está fora da chamada vê o anel pelo nível que eu mando (> 8 = falando):
@@ -3410,8 +3437,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       micStreamRef.current?.getAudioTracks().forEach((track) => { track.enabled = !muted; });
     }
     setMicMuted(muted);
-    onLocalVoiceActivity(muted ? 0 : micLevel, muted);
-    broadcastVoiceActivity(muted ? 0 : micLevel, muted, outputMutedRef.current);
+    onLocalVoiceActivity(muted ? 0 : micLevelRef.current, muted);
+    broadcastVoiceActivity(muted ? 0 : micLevelRef.current, muted, outputMutedRef.current);
   }
 
   // ————— sessão sincronizada por URL de mídia —————
@@ -4001,12 +4028,49 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }
   }
 
-  async function packetLossOf(sender: RTCRtpSender) {
-    try {
-      for (const entry of (await sender.getStats()).values())
-        if (entry.type === "remote-inbound-rtp" && typeof entry.fractionLost === "number") return entry.fractionLost;
-    } catch { /* estatística indisponível enquanto a conexão sobe */ }
+  async function senderStats(sender: RTCRtpSender) {
+    try { return await sender.getStats(); } catch { return null; /* estatística indisponível enquanto a conexão sobe */ }
+  }
+
+  function packetLossIn(report: RTCStatsReport | null) {
+    for (const entry of report?.values() ?? [])
+      if (entry.type === "remote-inbound-rtp" && typeof entry.fractionLost === "number") return entry.fractionLost;
     return 0;
+  }
+
+  // Saúde da transmissão (room-client/stream-health.ts), na mesma leitura do reajuste: a captura que não entrega
+  // o fps pedido baixa para 30 (não na captura de jogo do Concord Desktop, que tem o próprio caminho) e o gargalo
+  // estável (captura → codificação → rede) vira aviso para quem transmite, só quando muda e persiste.
+  function checkScreenHealth(sender: RTCRtpSender, report: RTCStatsReport | null) {
+    const snapshot = report ? readVideoStats(report.values()) : null;
+    const track = sender.track;
+    if (!snapshot || snapshot.direction !== "outbound" || !track || !screenSharingRef.current) return;
+    // pausada pela votação: a faixa desligada manda quadro preto devagar, não é gargalo
+    if (!track.enabled) { screenHealthSamplesRef.current = []; captureAdaptationRef.current = CAPTURE_ADAPTATION_IDLE; return; }
+    const samples = screenHealthSamplesRef.current = pushScreenSample(screenHealthSamplesRef.current, snapshot);
+    const requestedFps = screenTargetFpsRef.current;
+    if (!desktopGameCaptureActiveRef.current && samples.length > 1) {
+      const step = stepCaptureAdaptation(captureAdaptationRef.current, snapshot.timestamp, captureFpsBetween(samples[0], snapshot), requestedFps);
+      captureAdaptationRef.current = step.state;
+      if (step.lower) { lowerScreenCaptureFps(track, requestedFps, snapshot.timestamp); return; }
+    }
+    const expectMotion = desktopGameCaptureActiveRef.current || screenProfileRef.current === "game" || requestedFps > CAPTURE_FALLBACK_FPS;
+    const diagnosis = diagnoseScreenBottleneck(samples, requestedFps, sender.getParameters().encodings?.[0]?.maxBitrate ?? null, expectMotion);
+    const step = stepBottleneckNotice(bottleneckNoticeRef.current, diagnosis, snapshot.timestamp);
+    bottleneckNoticeRef.current = step.state;
+    if (step.changed) setScreenBottleneck(step.state.stable);
+    if (step.announce) setNotice({ kind: "warning", ...SCREEN_BOTTLENECK_NOTICES[step.announce] });
+  }
+
+  // Uma vez só e sem voltar sozinho (evita ficar trocando): a captura passa a 30 fps e o maxFramerate do
+  // encoder acompanha no próximo reajuste (screenEncodingKey muda, então setParameters roda uma vez).
+  function lowerScreenCaptureFps(track: MediaStreamTrack, previousFps: number, at: number) {
+    screenTargetFpsRef.current = CAPTURE_FALLBACK_FPS;
+    screenHealthSamplesRef.current = [];
+    // applyConstraints troca TODAS as restrições: mantém largura/altura pedidas e muda só a cadência
+    void track.applyConstraints({ ...track.getConstraints(), frameRate: { ideal: CAPTURE_FALLBACK_FPS, max: CAPTURE_FALLBACK_FPS } }).catch(() => undefined);
+    bottleneckNoticeRef.current = markBottleneckAnnounced(bottleneckNoticeRef.current, "capture", at);
+    setNotice({ kind: "warning", title: `A transmissão passou para ${CAPTURE_FALLBACK_FPS} fps para não travar.`, description: `Seu computador não estava conseguindo capturar o jogo a ${previousFps} fps. Limite o fps do jogo (ex.: fps_max 120) ou use janela em tela cheia em vez de tela cheia exclusiva e transmita de novo para voltar a ${previousFps}.` });
   }
 
   async function tuneScreenSenders() {
@@ -4021,17 +4085,25 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     // troca de teto (−20%) virava um setParameters, que reconfigura o encoder e trava a imagem de todos os espectadores.
     // O controle de congestionamento do próprio WebRTC já reduz a taxa quando o upload perde pacote.
     if (sfuSender) await applyScreenEncoding(sfuSender, 1, 0);
+    if (sfuSender) checkScreenHealth(sfuSender, await senderStats(sfuSender));
 
     const peerCount = screenMeshSendersRef.current.size;
     if (peerCount === 0) return;
+    // Na malha a captura é a mesma para todos os pares: a saúde é lida no primeiro sender (sem SFU).
+    let healthChecked = Boolean(sfuSender);
     for (const senders of screenMeshSendersRef.current.values()) {
       if (!senders.video) continue;
-      await applyScreenEncoding(senders.video, peerCount, await packetLossOf(senders.video));
+      const report = await senderStats(senders.video);
+      await applyScreenEncoding(senders.video, peerCount, packetLossIn(report));
+      if (!healthChecked) { healthChecked = true; checkScreenHealth(senders.video, report); }
     }
   }
 
   function startScreenTuning() {
     stopScreenTuning();
+    screenHealthSamplesRef.current = [];
+    captureAdaptationRef.current = CAPTURE_ADAPTATION_IDLE;
+    bottleneckNoticeRef.current = BOTTLENECK_NOTICE_IDLE;
     void tuneScreenSenders();
     screenTuneTimerRef.current = window.setInterval(() => void tuneScreenSenders(), SCREEN_TUNE_INTERVAL_MS);
   }
@@ -4039,6 +4111,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   function stopScreenTuning() {
     if (screenTuneTimerRef.current !== null) window.clearInterval(screenTuneTimerRef.current);
     screenTuneTimerRef.current = null;
+    setScreenBottleneck(null);
   }
 
   async function publishScreenTransport(stream: MediaStream): Promise<"sfu" | "mesh"> {
@@ -4728,7 +4801,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         <IconButton className={callBarActionClass(cameraSharing)} disabled={cameraStarting} aria-pressed={cameraSharing} aria-label={cameraSharing ? "Desligar webcam" : "Ligar webcam"} title={cameraSharing ? "Desligar webcam" : "Ligar webcam"} onClick={requestCameraToggle}>{cameraSharing ? <RiVideoOnFill className="h-6 w-6" /> : <RiVideoOffFill className="h-6 w-6" />}</IconButton>
       </span>
       <span className={CALL_BAR_GROUP_CLASS}>
-        <IconButton className={callBarActionClass(screenSharing)} aria-pressed={screenSharing} aria-label={screenSharing ? "Parar transmissão de tela" : "Transmitir tela"} title={screenSharing ? "Parar transmissão de tela" : (playerFullscreen ? "Transmitir tela (sai da tela cheia para escolher a fonte)" : "Transmitir tela")} onClick={() => { if (screenSharing) requestScreenShareToggle(); else void runOutsidePlayerFullscreen(requestScreenShareToggle); }}><RiCastFill className="h-6 w-6" /></IconButton>
+        {/* gargalo estável de quem transmite: bolinha âmbar no próprio botão, a frase no título (o aviso já saiu no toast) */}
+        <span className="relative flex">
+          <IconButton className={callBarActionClass(screenSharing)} aria-pressed={screenSharing} aria-label={screenSharing ? `Parar transmissão de tela${screenBottleneck ? ` (${SCREEN_BOTTLENECK_NOTICES[screenBottleneck].title})` : ""}` : "Transmitir tela"} title={screenSharing ? (screenBottleneck ? `Parar transmissão de tela — ${SCREEN_BOTTLENECK_NOTICES[screenBottleneck].title}` : "Parar transmissão de tela") : (playerFullscreen ? "Transmitir tela (sai da tela cheia para escolher a fonte)" : "Transmitir tela")} onClick={() => { if (screenSharing) requestScreenShareToggle(); else void runOutsidePlayerFullscreen(requestScreenShareToggle); }}><RiCastFill className="h-6 w-6" /></IconButton>
+          {screenSharing && screenBottleneck && <span className="screen-bottleneck-dot pointer-events-none absolute right-1.5 top-1.5 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-stone-900" aria-hidden="true" />}
+        </span>
         <IconButton className={callBarActionClass(Boolean(syncSession))} disabled={!isCurrentVoiceChannel} aria-pressed={Boolean(syncSession)} aria-label={syncSession ? "Encerrar sessão de filme" : "Abrir sessão de filme"} title={isCurrentVoiceChannel ? (syncSession ? "Encerrar sessão sincronizada" : (playerFullscreen ? "Sessão sincronizada (sai da tela cheia para escolher o filme)" : "Sessão sincronizada")) : "Entre na sala exibida para abrir um filme"} onClick={() => { if (syncSessionRef.current) requestSyncSessionToggle(); else void runOutsidePlayerFullscreen(requestSyncSessionToggle); }}><RiMovieFill className="h-6 w-6" /></IconButton>
         {/* Parar de assistir: sai só da transmissão e continua na chamada (como no Discord). Fica no grupo de mídia, longe do
             Desconectar — no Discord os dois vizinhos e parecidos são uma reclamação recorrente de quem desliga sem querer. */}
@@ -4833,7 +4910,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setMicMuted(false);
     micMutedRef.current = false;
     setVoiceSuppressionMode("off");
-    setMicLevel(0);
+    micLevelRef.current = 0;
     onLocalVoiceActivity(0, true);
   }
 
@@ -5217,6 +5294,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               <track kind="captions" label="Sem legendas disponíveis" />
             </video>
             <video ref={streamVideoRef} autoPlay playsInline muted controls={false} className={`absolute inset-0 h-full w-full object-contain opacity-0 transition-opacity ${selectedBroadcastId && selectedBroadcastId !== "sync" ? "opacity-100" : ""}`}><track kind="captions" label="Sem legendas disponíveis" /></video>
+            {selectedRemoteBroadcast?.kind === "screen" && <StreamStallIndicator videoRef={streamVideoRef} stream={callGridActive ? null : selectedRemoteBroadcast.stream} displayName={selectedRemoteBroadcast.displayName} />}
             <div ref={youtubeContainerRef} className={`absolute inset-0 h-full w-full opacity-0 transition-opacity ${viewingSyncSession && syncSession?.kind === "youtube" ? "pointer-events-auto opacity-100" : "pointer-events-none"}`} aria-label={syncSession?.kind === "youtube" ? `Player do YouTube — ${syncSession.mediaTitle}` : undefined} />
             {viewingSyncSession && syncSession && !syncMedia && <div className="absolute inset-0 grid place-items-center gap-2 p-5 text-center text-stone-300"><span className="text-3xl">▶</span><h1 className="text-base font-semibold text-stone-100">Player indisponível</h1><p className="text-xs">Não foi possível carregar <b>{syncSession.mediaTitle}</b>.</p><Button variant="primary" onClick={() => { setSyncUrl(syncSession.mediaUrl); setSyncModal(true); }}>Tentar novamente</Button></div>}
             {!selectedBroadcastId && !liveWatchActive && <div className="absolute inset-0 grid place-items-center gap-2 p-5 text-center text-stone-400"><span className="text-3xl">▶</span><h1 className="text-base font-semibold text-stone-200">Escolha o que assistir</h1><p className="text-xs">A sessão e as transmissões continuam disponíveis abaixo.</p></div>}
@@ -5228,7 +5306,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 {liveWatch.phase === "failed" && <div className="flex gap-2"><Button size="sm" variant="primary" onClick={retryLiveWatchNow}><RiRefreshFill className="h-4 w-4" /> Tentar de novo</Button><Button size="sm" className="bg-white/10 text-white hover:bg-white/20" onClick={closeBroadcastPanel}>Fechar</Button></div>}
               </div>
             </div>}
-            {isAdmin && streamDebug && debugStreamTrack && <StreamDebugOverlay track={debugStreamTrack} getReport={getStreamTrackStats} />}
+            {isAdmin && streamDebug && debugStreamTrack && <StreamDebugOverlay track={debugStreamTrack} getReport={getStreamTrackStats} bottleneck={selectedBroadcastId === "local-screen" ? screenBottleneck : undefined} />}
             {broadcastActive && <img className="pointer-events-none absolute bottom-16 right-4 z-[3] h-8 w-9 object-contain opacity-25" src="/concord-mark.png" alt="" aria-hidden="true" />}
             {broadcastActive && selectedBroadcastId && <div className={`pointer-events-none absolute inset-x-0 top-0 z-[4] grid gap-0.5 bg-gradient-to-b from-black/70 to-transparent p-4 text-stone-100 transition-all ${playerControlsAutoHide ? (playerControlsVisible ? "opacity-100" : "-translate-y-1 opacity-0") : ""}`}>
               <small className="text-[10px] font-bold uppercase tracking-wide text-brand-300">{viewingSyncSession ? "Sessão sincronizada" : selectedRemoteBroadcast?.kind === "camera" ? "Webcam ao vivo" : "Transmissão ao vivo"}</small>
@@ -5293,7 +5371,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             </div>}
           </div>
           <div className="flex min-h-[30px] items-center justify-between gap-3.5 rounded-lg bg-stone-900 px-3 py-1.5 text-[10px] text-stone-400" hidden={callGridActive}>
-            <div className="truncate font-mono">{viewingSyncSession && syncSession ? <>{syncSession.kind === "youtube" ? "Player oficial do YouTube" : "URL direta"} • mídia não passa pelo Concord{syncSession.conductor && ` • ${Object.keys(syncReady).length} conectado(s)`}</> : selectedBroadcastId === "local-screen" ? <>Transmissão local • até Full HD/{screenTargetFpsRef.current} fps • áudio {screenHasAudio ? "ligado" : "indisponível/desligado"}</> : "Transmissão selecionada"}</div>
+            <div className="truncate font-mono">{viewingSyncSession && syncSession ? <>{syncSession.kind === "youtube" ? "Player oficial do YouTube" : "URL direta"} • mídia não passa pelo Concord{syncSession.conductor && ` • ${Object.keys(syncReady).length} conectado(s)`}</> : selectedBroadcastId === "local-screen" ? <>Transmissão local • até Full HD/{screenTargetFpsRef.current} fps • áudio {screenHasAudio ? "ligado" : "indisponível/desligado"}{screenBottleneck && <span className="text-amber-300"> • gargalo: {SCREEN_BOTTLENECK_LABELS[screenBottleneck]}</span>}</> : "Transmissão selecionada"}</div>
           </div>
           {callGridActive && <CallGrid tiles={callTiles} onSelect={focusCallTile} onStopWatching={stopWatchingBroadcast} localUserId={user.id} onParticipantMenu={onOpenParticipantMenu ? (participant, anchor) => onOpenParticipantMenu(participant.userId, participant.displayName, anchor) : undefined} trailing={aloneInCall ? <div className="call-invite-tile grid h-full w-full place-content-center justify-items-center gap-2 rounded-lg border border-dashed border-white/15 bg-white/[0.03] p-4 text-center">
             <span className="grid h-12 w-12 place-items-center rounded-full bg-white/10 text-stone-100"><RiUserAddFill className="h-6 w-6" /></span>

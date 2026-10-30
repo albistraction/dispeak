@@ -21,6 +21,12 @@ export type StreamStatsSnapshot = {
   jitterMs: number | null;
   framesDropped: number | null;
   freezeCount: number | null;
+  /** Contador de quadros entregues pela captura (media-source.frames) — só no envio. */
+  sourceFrames: number | null;
+  /** Segundos gastos codificando desde o início (outbound-rtp.totalEncodeTime) — só no envio. */
+  totalEncodeTime: number | null;
+  /** Alvo atual do controle de banda do WebRTC, em bps (outbound-rtp.targetBitrate) — só no envio. */
+  targetBitrate: number | null;
 };
 
 export type StreamStatsView = StreamStatsSnapshot & { bitrateKbps: number | null; fps: number | null };
@@ -58,6 +64,9 @@ export function readVideoStats(report: Iterable<RawStats>): StreamStatsSnapshot 
     jitterMs: outbound ? null : (num(rtp.jitter) === null ? null : (num(rtp.jitter) as number) * 1000),
     framesDropped: outbound ? null : num(rtp.framesDropped),
     freezeCount: outbound ? null : num(rtp.freezeCount),
+    sourceFrames: outbound ? num(source?.frames) : null,
+    totalEncodeTime: outbound ? num(rtp.totalEncodeTime) : null,
+    targetBitrate: outbound ? num(rtp.targetBitrate) : null,
   };
 }
 
