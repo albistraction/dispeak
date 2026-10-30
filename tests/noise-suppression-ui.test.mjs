@@ -15,7 +15,7 @@ test("expõe os três modos de supressão (Desligado/Padrão/Forte) no menu ráp
 
   assert.match(voiceSettings, /NOISE_SUPPRESSION_ORDER: NoiseSuppressionProfile\[\] = \["light", "balanced", "strong"\]/);
   assert.match(voiceSettings, /light: "Desligado"/);
-  assert.match(voiceSettings, /balanced: "Padrão"/);
+  assert.match(voiceSettings, /balanced: "Moderado"/);
   assert.match(voiceSettings, /strong: "Forte"/);
 
   // As duas superfícies (menu rápido do dock e aba "Voz e vídeo" das

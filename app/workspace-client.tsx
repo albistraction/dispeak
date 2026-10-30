@@ -762,13 +762,13 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       setVoiceSettings(normalizeVoiceSettings(JSON.parse(localStorage.getItem("concord-voice-settings") ?? "null")));
     } catch { setVoiceSettings({ ...DEFAULT_VOICE_SETTINGS }); }
     if (savedOutputMuted) localStorage.setItem("concord-join-mic-muted", "1");
-    const savedMasterVolume = Number(localStorage.getItem("concord-master-volume"));
+    const savedMasterVolume = Number(localStorage.getItem("concord-master-volume") ?? Number.NaN);
     if (Number.isFinite(savedMasterVolume) && savedMasterVolume > 0) setMasterVolume(Math.min(1, savedMasterVolume));
     try {
       const savedMemberVolumes = JSON.parse(localStorage.getItem("concord-member-volumes") ?? "{}");
       if (savedMemberVolumes && typeof savedMemberVolumes === "object") setMemberVolumes(savedMemberVolumes);
     } catch { /* mantém o padrão vazio */ }
-    const savedMicGain = Number(localStorage.getItem("concord-mic-gain"));
+    const savedMicGain = Number(localStorage.getItem("concord-mic-gain") ?? Number.NaN);
     if (Number.isFinite(savedMicGain) && savedMicGain >= 0) setMicGain(Math.min(2, savedMicGain));
   }, []);
   // Seed inicial (mount) e resync depois de uma reconexão do hub — dali em
