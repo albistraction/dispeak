@@ -362,6 +362,26 @@ export class CloudflareSfuSession {
     });
   }
 
+  /** Para de receber as tracks no próprio SFU, não só localmente: sem isso o PoP continua mandando o vídeo para quem nem está assistindo.
+   *  `force: true` fecha sem renegociar — o Cloudflare recusa o fechamento sem uma oferta nova quando ele é falso (medido em 2026-10-30). */
+  unsubscribe(tracks: SfuTrackDescriptor[]): Promise<void> {
+    return this.enqueue(async () => {
+      const closing = tracks.map((descriptor) => {
+        const track = this.subscribed.get(sfuTrackKey(descriptor));
+        const mid = track ? this.peer.getTransceivers().find((transceiver) => transceiver.receiver.track === track)?.mid ?? null : null;
+        return { descriptor, mid };
+      });
+      this.forgetSubscription(tracks);
+      const open = closing.filter((item): item is { descriptor: SfuTrackDescriptor; mid: string } => item.mid !== null);
+      if (open.length === 0 || this.closed) return;
+      const response = await this.request<CloudflareNegotiationResponse>("tracks/close", "PUT", {
+        tracks: open.map(({ descriptor, mid }) => ({ location: "remote", mid, trackName: descriptor.trackName, sessionId: descriptor.sessionId })),
+        force: true,
+      });
+      this.throwIfSfuError(response);
+    });
+  }
+
   forgetSubscription(tracks: SfuTrackDescriptor[]) {
     for (const descriptor of tracks) {
       const key = sfuTrackKey(descriptor);

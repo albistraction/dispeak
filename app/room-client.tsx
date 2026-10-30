@@ -47,6 +47,7 @@ export type { RoomClientHandle, VoiceConnectionStats } from "./room-client/types
 const QUICK_REACTIONS = ["❤️", "😂", "👍"] as const;
 const EMPTY_MEMBER_VOLUMES: Record<string, number> = {};
 const EMPTY_CALL_PARTICIPANTS: CallGridParticipant[] = [];
+type AnnouncedScreen = { id: string; sessionId: string; userId: string; streamId: string; displayName: string; tracks: SfuTrackDescriptor[] };
 const GIF_DISCOVERY_TERMS = ["GIFs em alta", "hello", "lol", "love", "happy birthday"];
 const GIF_FAVORITES_KEY = "concord-gif-favorites";
 const CompleteEmojiPicker = lazy(() => import("./complete-emoji-picker"));
@@ -274,6 +275,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const sfuPendingBroadcastsRef = useRef(new Set<string>());
   const cameraMeshSendersRef = useRef(new Map<string, RTCRtpSender>());
   const mediaAnnouncementsRef = useRef(new Map<string, { kind: "screen" | "camera"; displayName: string }>());
+  // Telas anunciadas pelo SFU com as faixas para assinar. Como no Discord, entrar na sala não
+  // baixa a transmissão de ninguém: a assinatura só acontece quando a pessoa clica em Assistir.
+  const announcedScreensRef = useRef(new Map<string, AnnouncedScreen>());
+  const [announcedScreens, setAnnouncedScreens] = useState<AnnouncedScreen[]>([]);
   const pendingIceRef = useRef(new Map<string, RTCIceCandidateInit[]>());
   const iceRestartTimersRef = useRef(new Map<string, number>());
   const iceRestartAttemptsRef = useRef(new Map<string, number>());
@@ -500,6 +505,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   if (screenStreamRef.current) callSources.push({ id: "local-screen", userId: user.id, displayName: user.displayName, kind: "screen", stream: screenStreamRef.current, local: true });
   if (cameraStreamRef.current) callSources.push({ id: "local-camera", userId: user.id, displayName: user.displayName, kind: "camera", stream: cameraStreamRef.current, local: true });
   for (const item of remoteBroadcasts) callSources.push({ id: item.id, userId: item.userId, displayName: item.displayName, kind: item.kind, stream: item.stream, local: false });
+  // Só o que está tocando conta para esconder cabeçalho e barra; a tela ainda não assistida é uma capa parada.
+  const liveCallSourceCount = callSources.length;
+  const unwatchedScreens = announcedScreens.filter((item) => !remoteBroadcasts.some((broadcast) => broadcast.id === item.id));
+  for (const item of unwatchedScreens) callSources.push({ id: item.id, userId: item.userId, displayName: item.displayName, kind: "screen", stream: null, local: false });
   const callTiles = buildCallTiles(isConnectedToVoice ? callParticipants : EMPTY_CALL_PARTICIPANTS, callSources, syncSession ? syncSession.mediaTitle : null);
   // Painel aberto sem nada ampliado = grade; ampliar um quadradinho mostra o player de sempre e
   // os demais descem para a faixa de baixo (sem segundo <video> para a fonte ampliada).
@@ -512,9 +521,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const broadcastActive = focusedBroadcast || liveWatchActive || callGridActive;
   // Sozinho na chamada: o próprio quadradinho e, ao lado, a dica "Convide amigos".
   const aloneInCall = callGridActive && callTiles.length === 1 && callTiles[0].kind === "participant";
-  const callStageHidden = stageIdle && broadcastActive && callStageAutoHides(callSources.length);
+  const callStageHidden = stageIdle && broadcastActive && callStageAutoHides(liveCallSourceCount);
   const callStripTiles = callTiles.filter((tile) => tile.focusId !== selectedBroadcastId);
-  const focusedStreamTrack = focusedBroadcast && selectedBroadcastId !== "sync" ? callSources.find((source) => source.id === selectedBroadcastId)?.stream.getVideoTracks()[0] ?? null : null;
+  const focusedStreamTrack = focusedBroadcast && selectedBroadcastId !== "sync" ? callSources.find((source) => source.id === selectedBroadcastId)?.stream?.getVideoTracks()[0] ?? null : null;
   const debugStreamTrack = isAdmin ? focusedStreamTrack : null;
   const conductingSyncSession = Boolean(syncSession?.conductor);
   const selectedRemoteBroadcast = remoteBroadcasts.find((item) => item.id === selectedBroadcastId) ?? null;
@@ -526,7 +535,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   /* em tela cheia com voz tudo some com o mouse parado, inclusive para quem conduz a sessão ou vê a própria tela */
   const playerControlsAutoHide = (showViewerControls && !(viewingSyncSession && conductingSyncSession)) || fullscreenCallBar;
   const voiceSuppressionLabel = voiceSuppressionMode === "strong" ? "Supressão forte" : voiceSuppressionMode === "rnnoise" ? "RNNoise" : voiceSuppressionMode === "shaped" ? "Realce" : voiceSuppressionMode === "browser" ? "Filtro nativo" : voiceSuppressionMode === "loading" ? "Carregando…" : "Desligada";
-  const availableRemoteLiveCount = Number(Boolean(syncSession)) + remoteBroadcasts.length;
+  const availableRemoteLiveCount = Number(Boolean(syncSession)) + remoteBroadcasts.length + unwatchedScreens.length;
   const liveSourceTrigger = !broadcastActive && availableRemoteLiveCount > 0 && <button type="button" className="live-source-trigger inline-flex h-8 items-center gap-1.5 rounded-lg bg-red-600 px-2 text-[10px] font-bold uppercase tracking-wide text-white shadow-sm hover:bg-red-700" aria-expanded={liveSourcePickerOpen} onClick={() => setLiveSourcePickerOpen((open) => !open)}><i className="h-1.5 w-1.5 rounded-full bg-white/90 ring-1 ring-white/35" />Ao vivo{availableRemoteLiveCount > 1 ? ` · ${availableRemoteLiveCount}` : ""}</button>;
   const callGridTrigger = !broadcastActive && isConnectedToVoice && callTiles.length > 0 && <IconButton size="sm" onClick={() => setCallGrid(true)} aria-label="Ver chamada em grade" title="Ver chamada em grade"><RiLayoutGridFill className="h-5 w-5" /></IconButton>;
   const visibleMessages = messageScope === "direct" && messageSearch.trim()
@@ -2257,6 +2266,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     // a faixa remota some da malha mas fica sem stop() explícito, e a matriz
     // pode reter o último quadro enquanto o navegador não libera a track.
     for (const item of remoteBroadcastsRef.current) if (item.sessionId === sessionId) discardRemoteBroadcastResources(item);
+    forgetAnnouncedScreens((item) => item.sessionId === sessionId);
     const remainingBroadcasts = remoteBroadcastsRef.current.filter((item) => item.sessionId !== sessionId);
     commitRemoteBroadcasts(remainingBroadcasts);
     pendingIceRef.current.delete(sessionId);
@@ -2294,6 +2304,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     voiceMeshChannelsRef.current.clear();
     voicePeerInfoBySessionRef.current.clear();
     mediaAnnouncementsRef.current.clear();
+    forgetAnnouncedScreens(() => true);
     stoppedBroadcastsRef.current.clear();
     const sfu = sfuSessionRef.current;
     const publication = screenSfuPublicationRef.current;
@@ -2589,6 +2600,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const previousTracks = sfuRemoteTracksRef.current.get(broadcastId);
       sfuRemoteTracksRef.current.set(broadcastId, tracks);
       for (const track of stream.getTracks()) track.addEventListener("ended", () => {
+        // Parar de assistir solta a faixa de propósito: isso não é o fim da transmissão.
+        if (!remoteBroadcastsRef.current.some((item) => item.id === broadcastId && item.stream.getTracks().includes(track))) return;
         if (track.kind === "video") removeRemoteBroadcast(broadcastId);
         else if (selectedViewRef.current === broadcastId) bindRemoteScreenAudio(stream);
       }, { once: true });
@@ -2752,6 +2765,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             if (previousKey !== key && announcement.kind === data.kind && (previousUserId === senderUserId || previousKey.startsWith(`${senderSessionId}:`))) {
               if (selectedViewRef.current === previousKey) replacesSelected = true;
               mediaAnnouncementsRef.current.delete(previousKey);
+              forgetAnnouncedScreens((item) => item.id === previousKey);
               stoppedBroadcastsRef.current.add(previousKey);
             }
           }
@@ -2768,7 +2782,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               (track.kind === "audio" || track.kind === "video") &&
               track.trackName.length > 0,
             );
-            if (safeTracks.length) void subscribeSfuBroadcast(senderSessionId, senderUserId, data.streamId, data.kind, data.displayName, safeTracks);
+            if (!safeTracks.length) return;
+            if (data.kind === "screen") {
+              announcedScreensRef.current.set(key, { id: key, sessionId: senderSessionId, userId: senderUserId, streamId: data.streamId, displayName: data.displayName, tracks: safeTracks });
+              commitAnnouncedScreens();
+              // Assina sozinho só quem já assistia essa pessoa (republicação ou nova tela dela) ou pediu para assistir.
+              const keepsWatching = superseded.length > 0 || replacesSelected || remoteBroadcastsRef.current.some((item) => item.id === key);
+              if (!keepsWatching && !liveWatchWaitsFor(senderUserId)) return;
+            }
+            void subscribeSfuBroadcast(senderSessionId, senderUserId, data.streamId, data.kind, data.displayName, safeTracks);
             return;
           }
           const received = remoteBroadcastsRef.current.find((item) => item.id === key);
@@ -2886,7 +2908,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (stageIdleTimerRef.current !== null) window.clearTimeout(stageIdleTimerRef.current);
     stageIdleTimerRef.current = null;
     setStageIdle(false);
-    if (!callStageAutoHides(callSources.length)) return;
+    if (!callStageAutoHides(liveCallSourceCount)) return;
     stageIdleTimerRef.current = window.setTimeout(() => {
       stageIdleTimerRef.current = null;
       const stage = stageRef.current;
@@ -4281,6 +4303,46 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   function cancelLiveWatch() { if (liveWatchRef.current.phase !== "idle") setLiveWatch(LIVE_WATCH_IDLE); }
 
+  function commitAnnouncedScreens() { setAnnouncedScreens([...announcedScreensRef.current.values()]); }
+
+  function forgetAnnouncedScreens(matches: (item: AnnouncedScreen) => boolean) {
+    let changed = false;
+    for (const [id, item] of announcedScreensRef.current) if (matches(item)) { announcedScreensRef.current.delete(id); changed = true; }
+    if (changed) commitAnnouncedScreens();
+  }
+
+  function liveWatchWaitsFor(userId: string) {
+    const state = liveWatchRef.current;
+    return state.phase !== "idle" && state.request.kind === "screen" && state.request.userId === userId;
+  }
+
+  // Clicou em Assistir: só agora assina no SFU a tela anunciada dessa pessoa.
+  function subscribeAnnouncedScreen(userId: string) {
+    for (const item of announcedScreensRef.current.values())
+      if (item.userId === userId && !remoteBroadcastsRef.current.some((broadcast) => broadcast.id === item.id))
+        void subscribeSfuBroadcast(item.sessionId, item.userId, item.streamId, "screen", item.displayName, item.tracks);
+  }
+
+  // Parar de assistir: fecha a assinatura no SFU (para de baixar o vídeo e o áudio) e a tela volta
+  // a ser só uma capa com Assistir. Transmissão que chegou direto por P2P só perde o foco.
+  function stopWatchingBroadcast(broadcastId: string) {
+    if (selectedViewRef.current === broadcastId) selectFallbackSource();
+    const item = remoteBroadcastsRef.current.find((broadcast) => broadcast.id === broadcastId);
+    const tracks = sfuRemoteTracksRef.current.get(broadcastId);
+    if (!item || !tracks || !announcedScreensRef.current.has(broadcastId)) return;
+    sfuRemoteTracksRef.current.delete(broadcastId);
+    commitRemoteBroadcasts(remoteBroadcastsRef.current.filter((broadcast) => broadcast.id !== broadcastId));
+    item.stream.getTracks().forEach((track) => track.stop());
+    const timer = pendingRemoteAudioTimersRef.current.get(broadcastId);
+    if (timer !== undefined) window.clearTimeout(timer);
+    pendingRemoteAudioTimersRef.current.delete(broadcastId);
+    void sfuSessionRef.current?.unsubscribe(tracks).catch((error) => console.warn("Concord: falha ao cancelar a assinatura da transmissão", broadcastId, error));
+  }
+
+  function stopWatchingAllScreens() {
+    for (const item of [...remoteBroadcastsRef.current]) if (announcedScreensRef.current.has(item.id)) stopWatchingBroadcast(item.id);
+  }
+
   // Abre a fonte pedida assim que ela existir (chamado no pedido, a cada
   // transmissão recebida e na sessão sincronizada). Um pedido que já deu erro
   // ainda abre se a mídia chegar atrasada.
@@ -4313,6 +4375,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // (o mesmo fallback de quando a assinatura no SFU falha).
   function requestLiveWatchMedia(state: LiveWatchState) {
     if (state.phase !== "connecting" || state.request.kind !== "screen") return;
+    subscribeAnnouncedScreen(state.request.userId);
     for (const [sessionId, info] of voicePeerInfoBySessionRef.current) {
       if (info.userId !== state.request.userId) continue;
       for (const [key, announcement] of mediaAnnouncementsRef.current)
@@ -4323,7 +4386,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   function requestLiveWatch(userId: string, kind: "screen" | "camera" | "sync") {
     setLiveSourcePickerOpen(false);
     setLiveWatch(startLiveWatch({ userId, kind }, Date.now()));
-    fulfillPendingLiveWatch();
+    if (!fulfillPendingLiveWatch() && kind === "screen") subscribeAnnouncedScreen(userId);
   }
 
   function retryLiveWatchNow() {
@@ -4448,6 +4511,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
     for (const item of remoteBroadcastsRef.current)
       if (removedIds.has(item.id)) discardRemoteBroadcastResources(item);
+    forgetAnnouncedScreens((item) => removedIds.has(item.id));
     for (const id of removedIds) {
       stoppedBroadcastsRef.current.add(id);
       mediaAnnouncementsRef.current.delete(id);
@@ -4467,6 +4531,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   function discardRemoteBroadcastResources(item: RemoteBroadcast) {
     stoppedBroadcastsRef.current.add(item.id);
     mediaAnnouncementsRef.current.delete(item.id);
+    forgetAnnouncedScreens((announced) => announced.id === item.id);
     remoteTrackStreamsRef.current.delete(item.id);
     remoteScreenStreamIdsRef.current.delete(item.stream.id);
     const sfuTracks = sfuRemoteTracksRef.current.get(item.id);
@@ -4513,7 +4578,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // só solta o foco); sem ela, volta ao chat como sempre.
   function showCallGrid() { cancelLiveWatch(); selectFallbackSource(); setCallGrid(true); }
 
-  function closeBroadcastPanel() { cancelLiveWatch(); setCallGrid(false); selectFallbackSource(); }
+  function closeBroadcastPanel() { cancelLiveWatch(); setCallGrid(false); selectFallbackSource(); stopWatchingAllScreens(); }
 
   // Barra de controles da chamada (embaixo da grade/do player e na tela cheia): mesmas ações do
   // painel do usuário no workspace, nunca um segundo estado de mute.
@@ -4547,7 +4612,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       return;
     }
     const remote = remoteBroadcastsRef.current.find((item) => item.id === focusId);
-    if (remote) selectBroadcast(remote);
+    if (remote) { selectBroadcast(remote); return; }
+    const announced = announcedScreensRef.current.get(focusId);
+    if (announced) requestLiveWatch(announced.userId, "screen");
   }
 
   async function applyPlaybackState(paused: boolean, broadcast = true) {
@@ -4960,6 +5027,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             <MediaTile className="w-full" stream={item.stream} label={item.displayName} kind={item.kind} selected={false} onSelect={() => { selectBroadcast(item); setLiveSourcePickerOpen(false); }} />
             <div className="flex min-w-0 items-center gap-2.5"><span className="min-w-0 flex-1"><b className="block truncate text-xs">{item.displayName}</b><small className="mt-0.5 block text-[10px] text-stone-500 dark:text-stone-400">{item.kind === "screen" ? "Transmissão de tela" : "Webcam ao vivo"}</small></span><Button className="shrink-0" size="sm" variant="primary" onClick={() => { selectBroadcast(item); setLiveSourcePickerOpen(false); }}><RiPlayFill className="h-3.5 w-3.5" /> Assistir</Button></div>
           </section>)}
+          {unwatchedScreens.map((item) => <section className="grid min-w-0 gap-2.5 rounded-xl border border-stone-200 p-2.5 dark:border-stone-700 dark:bg-white/[0.03]" key={item.id}>
+            <button type="button" className="relative grid aspect-video w-full place-content-center justify-items-center gap-1.5 overflow-hidden rounded-lg bg-stone-900 text-stone-300 hover:text-white" aria-label={`Assistir a tela de ${item.displayName}`} onClick={() => { requestLiveWatch(item.userId, "screen"); setLiveSourcePickerOpen(false); }}><RiCastFill className="h-6 w-6" /><span className="text-xs font-medium">Clique para assistir</span><span className="absolute left-2 top-2 rounded-md bg-red-600 px-1.5 py-0.5 text-[10px] font-bold uppercase leading-4 tracking-wide text-white">Ao vivo</span></button>
+            <div className="flex min-w-0 items-center gap-2.5"><span className="min-w-0 flex-1"><b className="block truncate text-xs">{item.displayName}</b><small className="mt-0.5 block text-[10px] text-stone-500 dark:text-stone-400">Transmissão de tela</small></span><Button className="shrink-0" size="sm" variant="primary" onClick={() => { requestLiveWatch(item.userId, "screen"); setLiveSourcePickerOpen(false); }}><RiPlayFill className="h-3.5 w-3.5" /> Assistir</Button></div>
+          </section>)}
           {isConnectedToVoice && callTiles.length > 0 && <Button size="sm" variant="secondary" className="w-full" onClick={() => { setCallGrid(true); setLiveSourcePickerOpen(false); }}><RiLayoutGridFill className="h-3.5 w-3.5" /> Ver tudo em grade</Button>}
         </div>
       </aside>}
@@ -4978,6 +5049,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             <div className="ml-auto flex shrink-0 items-center gap-2">
               {audioPlaybackBlocked && <Button size="sm" variant="primary" onClick={() => void playRemoteAudio()}>Ativar áudio</Button>}
               {isAdmin && (focusedStreamTrack !== null) && <IconButton size="sm" active={streamDebug} className={STAGE_HEADER_BUTTON_CLASS} onClick={toggleStreamDebug} aria-pressed={streamDebug} aria-label={streamDebug ? "Ocultar depuração da transmissão" : "Mostrar depuração da transmissão"} title="Depuração (só administradores)"><RiPulseFill className="h-5 w-5" /></IconButton>}
+              {selectedRemoteBroadcast?.kind === "screen" && <Button size="sm" className="bg-white/10 text-white hover:bg-red-600" onClick={() => stopWatchingBroadcast(selectedRemoteBroadcast.id)}><RiStopFill className="h-4 w-4" /> Parar de assistir</Button>}
               {focusedBroadcast && callTiles.length > 1 && <IconButton size="sm" className={STAGE_HEADER_BUTTON_CLASS} onClick={showCallGrid} aria-label="Ver em grade" title="Ver em grade (Esc)"><RiLayoutGridFill className="h-5 w-5" /></IconButton>}
               {onInviteToCall && <IconButton size="sm" className={STAGE_HEADER_BUTTON_CLASS} onClick={onInviteToCall} aria-label="Convidar para a sala de voz" title="Convidar para a sala de voz"><RiUserAddFill className="h-5 w-5" /></IconButton>}
               {onOpenMembers && <IconButton size="sm" active={membersPanelOpen} className={STAGE_HEADER_BUTTON_CLASS} onClick={onOpenMembers} aria-expanded={membersPanelOpen} aria-controls="server-members-panel" aria-label="Ver membros do servidor" title="Membros do servidor"><RiGroupFill className="h-5 w-5" /></IconButton>}
@@ -5087,7 +5159,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           <div className="flex min-h-[30px] items-center justify-between gap-3.5 rounded-lg bg-stone-900 px-3 py-1.5 text-[10px] text-stone-400" hidden={callGridActive}>
             <div className="truncate font-mono">{viewingSyncSession && syncSession ? <>{syncSession.kind === "youtube" ? "Player oficial do YouTube" : "URL direta"} • mídia não passa pelo Concord{syncSession.conductor && ` • ${Object.keys(syncReady).length} conectado(s)`}</> : selectedBroadcastId === "local-screen" ? <>Transmissão local • até Full HD/{screenTargetFpsRef.current} fps • áudio {screenHasAudio ? "ligado" : "indisponível/desligado"}</> : "Transmissão selecionada"}</div>
           </div>
-          {callGridActive && <CallGrid tiles={callTiles} onSelect={focusCallTile} localUserId={user.id} onParticipantMenu={onOpenParticipantMenu ? (participant, anchor) => onOpenParticipantMenu(participant.userId, participant.displayName, anchor) : undefined} trailing={aloneInCall ? <div className="call-invite-tile grid h-full w-full place-content-center justify-items-center gap-2 rounded-lg border border-dashed border-white/15 bg-white/[0.03] p-4 text-center">
+          {callGridActive && <CallGrid tiles={callTiles} onSelect={focusCallTile} onStopWatching={stopWatchingBroadcast} localUserId={user.id} onParticipantMenu={onOpenParticipantMenu ? (participant, anchor) => onOpenParticipantMenu(participant.userId, participant.displayName, anchor) : undefined} trailing={aloneInCall ? <div className="call-invite-tile grid h-full w-full place-content-center justify-items-center gap-2 rounded-lg border border-dashed border-white/15 bg-white/[0.03] p-4 text-center">
             <span className="grid h-12 w-12 place-items-center rounded-full bg-white/10 text-stone-100"><RiUserAddFill className="h-6 w-6" /></span>
             <b className="text-sm font-semibold text-stone-100">Convide amigos</b>
             <p className="max-w-[16rem] text-xs text-stone-400">Ninguém mais está aqui ainda. Mande o convite desta sala para alguém entrar direto nela.</p>
