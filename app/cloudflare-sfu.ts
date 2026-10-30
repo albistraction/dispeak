@@ -1,5 +1,6 @@
 import { api } from "./api-client";
 import { classifyTransportState, evaluateFreezeSample, stillDownAfterGracePeriod, type FreezeSample } from "./room-client/sfu-recovery";
+import { withSfuVideoTuning } from "./room-client/sfu-sdp";
 
 export type SfuTrackDescriptor = {
   sessionId: string;
@@ -267,7 +268,7 @@ export class CloudflareSfuSession {
         });
         this.throwIfSfuError(response);
         if (!response.sessionDescription) throw new Error("O SFU não devolveu a resposta da publicação.");
-        await this.peer.setRemoteDescription(response.sessionDescription);
+        await this.peer.setRemoteDescription(withSfuVideoTuning(response.sessionDescription));
 
         for (const { track, transceiver } of additions) {
           const descriptor: SfuTrackDescriptor = { sessionId: this.sessionId, trackName: track.id, kind: track.kind as "audio" | "video" };
@@ -325,7 +326,7 @@ export class CloudflareSfuSession {
         return waiter;
       });
 
-      await this.peer.setRemoteDescription(response.sessionDescription);
+      await this.peer.setRemoteDescription(withSfuVideoTuning(response.sessionDescription));
       const answer = await this.peer.createAnswer();
       await this.peer.setLocalDescription(answer);
       const renegotiated = await this.request<CloudflareNegotiationResponse>("renegotiate", "PUT", {
@@ -390,7 +391,7 @@ export class CloudflareSfuSession {
 
   private async answerServerOffer(response: CloudflareNegotiationResponse) {
     if (!response.requiresImmediateRenegotiation || !response.sessionDescription) return;
-    await this.peer.setRemoteDescription(response.sessionDescription);
+    await this.peer.setRemoteDescription(withSfuVideoTuning(response.sessionDescription));
     const answer = await this.peer.createAnswer();
     await this.peer.setLocalDescription(answer);
     const result = await this.request<CloudflareNegotiationResponse>("renegotiate", "PUT", {
