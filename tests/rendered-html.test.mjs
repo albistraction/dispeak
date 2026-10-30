@@ -2350,7 +2350,7 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   assert.match(room, /<header className=\{`call-stage-header absolute inset-x-0 top-0 z-\[8\] flex h-12/);
   assert.match(room, /aria-label="Convidar para a sala de voz"/);
   assert.match(room, /hidden=\{broadcastActive\}>/);
-  assert.match(room, /<CallTile key=\{tile\.id\} tile=\{tile\} onSelect=\{focusCallTile\} avatarSize="md" className="w-40 shrink-0" \/>/);
+  assert.match(room, /<CallTile key=\{tile\.id\} tile=\{tile\} onSelect=\{focusCallTile\} onStopWatching=\{stopWatchingBroadcast\} avatarSize="md" className="w-40 shrink-0" \/>/);
   // voltar para a grade: botão no cabeçalho e Esc (fora da tela cheia e de campos de texto)
   assert.match(room, /aria-label="Ver em grade" title="Ver em grade \(Esc\)"><RiLayoutGridFill/);
   assert.match(room, /function showCallGrid\(\) \{ cancelLiveWatch\(\); selectFallbackSource\(\); setCallGrid\(true\); \}/);

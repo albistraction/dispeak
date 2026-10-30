@@ -21,7 +21,14 @@ test("parar de assistir fecha a assinatura no SFU e sair da chamada para o áudi
   const sfu = await read("app/cloudflare-sfu.ts");
   const workspace = await read("app/workspace-client.tsx");
   assert.match(room, /function stopWatchingBroadcast\(broadcastId: string\) \{\s*if \(selectedViewRef\.current === broadcastId\) selectFallbackSource\(\);[\s\S]*?sfuSessionRef\.current\?\.unsubscribe\(tracks\)/);
-  assert.match(room, /Parar de assistir<\/Button>/);
+  // Como no Discord: na barra de controles (só sai da transmissão, continua na chamada) e no menu
+  // "Opções" do quadradinho ("⋯" no canto inferior direito ou botão direito).
+  assert.match(room, /selectedRemoteBroadcast\?\.kind === "screen" && <IconButton className=\{`call-stop-watching [^`]*`\} aria-label=\{`Parar de assistir [^`]*`\} title="Parar de assistir" onClick=\{\(\) => stopWatchingBroadcast\(selectedRemoteBroadcast\.id\)\}>/);
+  assert.doesNotMatch(room, /Parar de assistir<\/Button>/, "sem botão de texto no cabeçalho");
+  const grid = await read("app/room-client/call-grid.tsx");
+  assert.match(grid, /className="call-tile-options absolute bottom-2 right-2[^"]*" aria-haspopup="menu"/);
+  assert.match(grid, /onContextMenu=\{stoppable \? \(event\) => \{ event\.preventDefault\(\); setOptionsMenu\(/);
+  assert.match(grid, /role="menuitem"[^>]*onClick=\{\(\) => \{ onClose\(\); onStopWatching\(\); \}\}><RiEyeOffFill[^>]*\/>Parar de assistir<\/button>/);
   assert.match(room, /function closeBroadcastPanel\(\) \{ cancelLiveWatch\(\); setCallGrid\(false\); selectFallbackSource\(\); stopWatchingAllScreens\(\); \}/);
   assert.match(room, /if \(!remoteBroadcastsRef\.current\.some\(\(item\) => item\.id === broadcastId && item\.stream\.getTracks\(\)\.includes\(track\)\)\) return;/, "soltar a faixa de propósito não encerra a transmissão");
   assert.match(sfu, /unsubscribe\(tracks: SfuTrackDescriptor\[\]\)[\s\S]*?location: "remote", mid, trackName: descriptor\.trackName, sessionId: descriptor\.sessionId[\s\S]*?force: true/);
