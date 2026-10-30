@@ -556,7 +556,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const filmesJrSelectedTags = filmesJrSelected ? catalogTitleTags(filmesJrSelected) : [];
 
   useEffect(() => {
-    const savedVolume = Number(localStorage.getItem("concord-screen-volume"));
+    const savedVolume = Number(localStorage.getItem("concord-screen-volume") ?? Number.NaN);
     if (Number.isFinite(savedVolume) && savedVolume >= 0 && savedVolume <= 1) {
       screenVolumeRef.current = savedVolume;
       if (savedVolume > 0) previousScreenVolumeRef.current = savedVolume;

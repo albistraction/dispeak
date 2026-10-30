@@ -39,16 +39,17 @@ test("normaliza preferências de voz incompletas ou inválidas", () => {
   assert.deepEqual(normalizeVoiceSettings({ noiseSuppression: "impossível", noiseGate: "máximo" }), DEFAULT_VOICE_SETTINGS);
 });
 
-// v2 (2026-10-28): o padrão virou "Padrão" e o "Forte" salvo sem versão (o
-// padrão antigo, GTCRN abafado) migra uma vez; "Forte" salvo já na v2 fica.
-test("padrão de fábrica é o Padrão e a migração v1 → v2 só mexe no Forte herdado", () => {
-  assert.equal(DEFAULT_VOICE_SETTINGS.noiseSuppression, "balanced");
+// v3 (2026-10-30): o padrão de fábrica é o "Forte" e o "Moderado" salvo antes
+// da v3 (o padrão herdado) migra uma vez; "Moderado" salvo já na v3 fica.
+test("padrão de fábrica é o Forte e a migração → v3 só mexe no Moderado herdado", () => {
+  assert.equal(DEFAULT_VOICE_SETTINGS.noiseSuppression, "strong");
   assert.equal(DEFAULT_VOICE_SETTINGS.version, VOICE_SETTINGS_VERSION);
-  assert.equal(normalizeVoiceSettings({ noiseSuppression: "strong", noiseGate: "aggressive" }).noiseSuppression, "balanced");
-  assert.equal(normalizeVoiceSettings({ noiseSuppression: "strong", version: 1 }).noiseSuppression, "balanced");
-  assert.equal(normalizeVoiceSettings({ noiseSuppression: "strong", version: VOICE_SETTINGS_VERSION }).noiseSuppression, "strong");
+  assert.equal(normalizeVoiceSettings({ noiseSuppression: "balanced" }).noiseSuppression, "strong");
+  assert.equal(normalizeVoiceSettings({ noiseSuppression: "balanced", version: 2 }).noiseSuppression, "strong");
+  assert.equal(normalizeVoiceSettings({ noiseSuppression: "balanced", version: VOICE_SETTINGS_VERSION }).noiseSuppression, "balanced");
+  assert.equal(normalizeVoiceSettings({ noiseSuppression: "strong", version: 1 }).noiseSuppression, "strong");
   assert.equal(normalizeVoiceSettings({ noiseSuppression: "light" }).noiseSuppression, "light");
-  assert.equal(normalizeVoiceSettings({ noiseSuppression: "light" }).version, VOICE_SETTINGS_VERSION, "o que volta a ser salvo já sai na v2");
+  assert.equal(normalizeVoiceSettings({ noiseSuppression: "light" }).version, VOICE_SETTINGS_VERSION, "o que volta a ser salvo já sai na versão atual");
   const migrated = normalizeVoiceSettings({ noiseSuppression: "strong", echoCancellation: false, autoGainControl: false, noiseGate: "medium" });
   assert.deepEqual(normalizeVoiceSettings(JSON.parse(JSON.stringify(migrated))), migrated, "a migração é idempotente");
 });
@@ -81,7 +82,7 @@ test("os três modos de supressão têm rótulo e descrição em pt-BR, sem dupl
   }
   const labels = NOISE_SUPPRESSION_ORDER.map((profile) => NOISE_SUPPRESSION_LABELS[profile]);
   assert.equal(new Set(labels).size, labels.length, "rótulos não podem se repetir entre os modos");
-  assert.deepEqual(labels, ["Desligado", "Padrão", "Forte"]);
+  assert.deepEqual(labels, ["Desligado", "Moderado", "Forte"]);
 });
 
 // O "Forte" roda no navegador (o round-trip pro servidor com DeepFilterNet
@@ -227,4 +228,15 @@ test("tuneOpusSdp nunca deixa o Opus limitado a banda larga, com DTX ou abaixo d
   // Toda seção de áudio com Opus é ajustada, não só a primeira.
   assert.ok(patched.includes(`a=fmtp:109 useinbandfec=1;maxaveragebitrate=${MIC_OPUS_AVERAGE_BITRATE_BPS};stereo=0;sprop-stereo=0\r\n`));
   assert.ok(MIC_OPUS_AVERAGE_BITRATE_BPS >= 48000 && MIC_OPUS_AVERAGE_BITRATE_BPS <= MIC_MAX_BITRATE_BPS);
+});
+
+// Number(null) é 0: sem a chave salva, o ganho do microfone (e os volumes)
+// nasciam zerados para todo mundo que nunca mexeu no controle.
+test("volumes e ganho sem valor salvo não viram zero", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const workspace = await readFile(new URL("../app/workspace-client.tsx", import.meta.url), "utf8");
+  const room = await readFile(new URL("../app/room-client.tsx", import.meta.url), "utf8");
+  for (const key of ["concord-mic-gain", "concord-master-volume"]) assert.ok(workspace.includes(`Number(localStorage.getItem("${key}") ?? Number.NaN)`), key);
+  assert.ok(room.includes('Number(localStorage.getItem("concord-screen-volume") ?? Number.NaN)'));
+  assert.ok(!Number.isFinite(Number(null ?? Number.NaN)));
 });

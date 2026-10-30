@@ -15,10 +15,13 @@ export type VoiceSettings = {
 // v2 (2026-10-28): o padrão de fábrica passou de "Forte" para "Padrão". Quem
 // tem a preferência salva SEM versão quase sempre só herdou o "Forte" antigo
 // (GTCRN, voz abafada) — normalizeVoiceSettings migra esse caso uma vez.
-export const VOICE_SETTINGS_VERSION = 2;
+// v3 (2026-10-30): com o "Forte" sendo o mesmo RNNoise de banda cheia (sem
+// GTCRN nem DeepFilter), ele volta a ser o padrão de fábrica. Quem está no
+// "Moderado" (o antigo padrão, quase sempre herdado) migra uma vez para o Forte.
+export const VOICE_SETTINGS_VERSION = 3;
 
 export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
-  noiseSuppression: "balanced",
+  noiseSuppression: "strong",
   echoCancellation: true,
   autoGainControl: true,
   noiseGate: "aggressive",
@@ -177,10 +180,10 @@ export function normalizeVoiceSettings(value: unknown): VoiceSettings {
   const stored = raw.noiseSuppression === "light" || raw.noiseSuppression === "balanced" || raw.noiseSuppression === "strong"
     ? raw.noiseSuppression
     : DEFAULT_VOICE_SETTINGS.noiseSuppression;
-  // Migração única v1 → v2: "Forte" salvo sem versão era o padrão antigo
-  // (GTCRN) e vira "Padrão". Depois de salvo com version 2, um "Forte"
-  // escolhido de propósito é respeitado.
-  const noiseSuppression = stored === "strong" && raw.version !== VOICE_SETTINGS_VERSION ? "balanced" : stored;
+  // Migração única → v3: o "Moderado" salvo antes da v3 era o padrão herdado
+  // e vira "Forte". Depois de salvo com version 3, um "Moderado" escolhido de
+  // propósito é respeitado; "Desligado" nunca é mexido.
+  const noiseSuppression = stored === "balanced" && raw.version !== VOICE_SETTINGS_VERSION ? "strong" : stored;
   const noiseGate = raw.noiseGate === "gentle" || raw.noiseGate === "medium" || raw.noiseGate === "aggressive"
     ? raw.noiseGate
     : DEFAULT_VOICE_SETTINGS.noiseGate;
@@ -195,15 +198,15 @@ export function normalizeVoiceSettings(value: unknown): VoiceSettings {
 
 // Rótulos e ordem dos três modos expostos na UI (menu rápido + configurações).
 // "light" = Desligado (só o filtro nativo do navegador — ver nativeMicProcessing),
-// "balanced" = Padrão (RNNoise com limite de 18 dB + gate por VAD raso — o padrão),
-// "strong" = Forte (RNNoise com limite de 50 dB + gate por VAD na
+// "balanced" = Moderado (RNNoise com limite de 18 dB + gate por VAD raso),
+// "strong" = Forte — o padrão (RNNoise com limite de 50 dB + gate por VAD na
 // sensibilidade guardada). Exatamente UM supressor por vez: com o neural ligado o
 // noiseSuppression nativo fica desligado (dois supressores em série deixam a
 // voz robótica e picotada).
 export const NOISE_SUPPRESSION_ORDER: NoiseSuppressionProfile[] = ["light", "balanced", "strong"];
 export const NOISE_SUPPRESSION_LABELS: Record<NoiseSuppressionProfile, string> = {
   light: "Desligado",
-  balanced: "Padrão",
+  balanced: "Moderado",
   strong: "Forte",
 };
 // O "Forte" roda inteiro no navegador — nenhum áudio vai para o servidor.
@@ -211,8 +214,8 @@ export const NOISE_SUPPRESSION_LABELS: Record<NoiseSuppressionProfile, string> =
 // RNNoise de banda cheia, com mais atenuação e gate mais firme.
 export const NOISE_SUPPRESSION_DESCRIPTIONS: Record<NoiseSuppressionProfile, string> = {
   light: "Só o filtro de ruído nativo do navegador. Sua voz não passa pelo supressor neural.",
-  balanced: "Supressor neural RNNoise no seu dispositivo, com a voz em banda cheia e natural. Recomendado.",
-  strong: "O mesmo supressor no seu dispositivo, com atenuação maior e gate mais firme: tira mais ventilador, teclado e ruído de rua sem tirar a banda da voz. Nada sai do seu computador antes de ir para a chamada.",
+  balanced: "Supressor neural RNNoise no seu dispositivo, com a voz em banda cheia e natural, atenuando menos o ruído.",
+  strong: "O mesmo supressor no seu dispositivo, com atenuação maior e gate mais firme: tira mais ventilador, teclado e ruído de rua sem tirar a banda da voz. Nada sai do seu computador antes de ir para a chamada. Recomendado.",
 };
 
 // Supressor neural de cada perfil ("light" não usa nenhum). O GTCRN saiu na

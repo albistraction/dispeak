@@ -1656,9 +1656,9 @@ test("supressão de ruído Padrão por padrão, lista de amigos clicável, convi
   const social = await readFile(new URL("backend/Database.Social.cs", root), "utf8");
   const models = await readFile(new URL("backend/Models.cs", root), "utf8");
 
-  // 1. supressão de ruído "Padrão" (RNNoise de banda cheia) como padrão desde a
-  // v2 das preferências (2026-10-28); o "Forte" antigo era o GTCRN abafado.
-  assert.match(voiceSettings, /noiseSuppression: "balanced",/);
+  // 1. supressão de ruído "Forte" (RNNoise de banda cheia) como padrão desde a
+  // v3 das preferências (2026-10-30).
+  assert.match(voiceSettings, /noiseSuppression: "strong",/);
 
   // 2. lista de amigos aparece e chama startDirect (antes era código morto, sem gatilho de UI)
   // — hoje é um <ul>/<li> Tailwind puro, sem classe "friends-hub-list" dedicada
