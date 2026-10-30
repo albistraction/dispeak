@@ -41,3 +41,25 @@ test("o piso é aplicado em toda descrição remota que o SFU entrega", async ()
   const sfu = await readFile(new URL("../app/cloudflare-sfu.ts", import.meta.url), "utf8");
   assert.equal(sfu.match(/setRemoteDescription\(/g).length, sfu.match(/setRemoteDescription\(withSfuVideoTuning\(/g).length, "publicar, assinar e renegociar passam pelo ajuste");
 });
+
+test("o vídeo que enviamos pelo SFU usa o perfil H.264 que a placa de vídeo codifica", async () => {
+  const { offersBaselineH264, withHardwareH264 } = await import("../app/room-client/sfu-sdp.ts");
+  const sdp = [
+    "v=0",
+    "m=video 9 UDP/TLS/RTP/SAVPF 125",
+    "a=sendonly",
+    "a=fmtp:125 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+    "m=video 9 UDP/TLS/RTP/SAVPF 125",
+    "a=recvonly",
+    "a=fmtp:125 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+    "",
+  ].join("\r\n");
+  const [, received, sent] = withHardwareH264(sdp).split("\r\nm=");
+  assert.ok(received.includes("profile-level-id=42e01f"), "o que chega dos outros fica como veio");
+  assert.ok(sent.includes("profile-level-id=42001f"), "o que o SFU recebe de nós vira Baseline");
+  assert.equal(withHardwareH264(withHardwareH264(sdp)), withHardwareH264(sdp));
+  assert.equal(offersBaselineH264([{ mimeType: "video/H264", sdpFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f" }]), true, "Chromium");
+  assert.equal(offersBaselineH264([{ mimeType: "video/H264", sdpFmtpLine: "profile-level-id=42e01f;level-asymmetry-allowed=1;packetization-mode=1" }]), false, "Firefox/Safari: sem troca");
+  assert.ok(withSfuVideoTuning({ type: "answer", sdp }, true).sdp.includes("42001f"));
+  assert.ok(!withSfuVideoTuning({ type: "answer", sdp }).sdp.includes("42001f"), "sem Baseline no navegador, nada muda");
+});

@@ -43,7 +43,35 @@ export function withVideoBitrateFloor(sdp: string, minKbps = SFU_VIDEO_MIN_BITRA
   return output.join(eol);
 }
 
-/** A mesma descrição com o piso de banda do vídeo aplicado. */
-export function withSfuVideoTuning(description: RTCSessionDescriptionInit): RTCSessionDescriptionInit {
-  return description.sdp ? { ...description, sdp: withVideoBitrateFloor(description.sdp) } : description;
+// O SFU da Cloudflare só aceita H.264 Constrained Baseline (42e01f), e o Chromium no Windows
+// só usa o codificador da placa de vídeo para Baseline (42001f) ou High: com 42e01f cai no
+// OpenH264, por software. Medido no Edge 156 com NVIDIA (2026-10-30), 1080p60 pelo SFU real:
+// OpenH264 29 fps e 13 quadros-chave em 10 s, limitado por CPU (derrubava para 720p);
+// com o perfil trocado só do nosso lado, NVIDIA 46 fps e 1 quadro-chave, e quem assiste
+// (negociado em 42e01f) decodifica normalmente. Só nas seções que o SFU recebe (o que nós
+// enviamos) — o que chega dos outros continua como veio.
+const CONSTRAINED_BASELINE = "profile-level-id=42e01f";
+const BASELINE = "profile-level-id=42001f";
+
+/** Troca 42e01f por 42001f nas seções de vídeo `recvonly` do SFU (a mídia que este navegador envia). */
+export function withHardwareH264(sdp: string): string {
+  const eol = sdp.includes("\r\n") ? "\r\n" : "\n";
+  const sections = sdp.split(`${eol}m=`);
+  return sections.map((section, index) => {
+    const isVideo = index > 0 && section.startsWith("video ");
+    const sfuReceives = section.split(eol).includes("a=recvonly");
+    return isVideo && sfuReceives ? section.replaceAll(CONSTRAINED_BASELINE, BASELINE) : section;
+  }).join(`${eol}m=`);
+}
+
+/** Este navegador oferece H.264 Baseline (Chromium oferece; Firefox e Safari, não) — sem ele a troca de perfil não casaria com a oferta. */
+export function offersBaselineH264(codecs: readonly { mimeType: string; sdpFmtpLine?: string }[] | undefined): boolean {
+  return Boolean(codecs?.some((codec) => /^video\/h264$/i.test(codec.mimeType) && codec.sdpFmtpLine?.includes(BASELINE)));
+}
+
+/** A mesma descrição com o piso de banda do vídeo aplicado e, quando o navegador oferece Baseline, o perfil que usa a placa de vídeo. */
+export function withSfuVideoTuning(description: RTCSessionDescriptionInit, hardwareH264 = false): RTCSessionDescriptionInit {
+  if (!description.sdp) return description;
+  const floored = withVideoBitrateFloor(description.sdp);
+  return { ...description, sdp: hardwareH264 ? withHardwareH264(floored) : floored };
 }
