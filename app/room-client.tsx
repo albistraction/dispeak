@@ -7,7 +7,7 @@ import type { EmojiClickData } from "emoji-picker-react";
 import { API_URL, api } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
 import { useEscapeClose } from "./overlay-utils";
-import { SCREEN_TUNE_INTERVAL_MS, WARMUP_MS, screenEncodingFor, warmupScaleFor, type ScreenQualityProfile } from "./screen-quality";
+import { SCREEN_TUNE_INTERVAL_MS, WARMUP_MS, screenEncodingFor, screenEncodingKey, warmupScaleFor, type ScreenQualityProfile } from "./screen-quality";
 import { Avatar, Button, Dialog, FormError, IconButton, Select, TextInput, Toast, useNotice } from "./ui";
 import { SYNC_HEARTBEAT_MS, catalogDurationSeconds, correctionFor, expectedPosition, extractYouTubeVideoId, formatPosition, normalizeCatalogPlaybacks, normalizeMediaUrl, sameCatalogPlayback, shouldReloadSyncMedia } from "./playback-sync";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
@@ -351,6 +351,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const screenTuneTimerRef = useRef<number | null>(null);
   const screenProfileRef = useRef<ScreenQualityProfile>("clarity");
   const screenTargetFpsRef = useRef(30);
+  // Última codificação aplicada por sender da tela (ver applyScreenEncoding).
+  const appliedScreenEncodingRef = useRef(new WeakMap<RTCRtpSender, string>());
   const screenStartedAtRef = useRef(0);
   const syncMediaRef = useRef<SyncMedia | null>(null);
   const syncSessionRef = useRef<SyncSession | null>(null);
@@ -3822,6 +3824,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         || screenTargetFpsRef.current > 30
         ? "maintain-framerate"
         : encoding.degradationPreference;
+      // Só chama setParameters quando algo mudou. Medido no Edge 156
+      // (H.264, 1080p30): cada setParameters reconfigura o encoder, mesmo com
+      // valores idênticos, e repetido a cada 700 ms derrubava a transmissão
+      // para 2–24 fps e 1–4 Mbps; aplicando só as mudanças, 30 fps e ~8 Mbps.
+      const appliedKey = screenEncodingKey(outgoing, parameters.degradationPreference);
+      if (appliedScreenEncodingRef.current.get(sender) === appliedKey) return;
+      appliedScreenEncodingRef.current.set(sender, appliedKey);
       try {
         await sender.setParameters(parameters);
       } catch (err) {
@@ -3832,7 +3841,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         delete outgoing.networkPriority;
         await sender.setParameters(parameters);
       }
-    } catch { /* tuning é otimização; a transmissão continua com os padrões do navegador */ }
+    } catch {
+      // tuning é otimização; a transmissão continua com os padrões do navegador
+      // e a próxima rodada tenta de novo
+      appliedScreenEncodingRef.current.delete(sender);
+    }
   }
 
   async function packetLossOf(sender: RTCRtpSender) {

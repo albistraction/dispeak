@@ -44,6 +44,11 @@ export function warmupScaleFor(elapsedMs: number): number {
   return 1; // depois disso, resolução plena — o teto de bitrate já teve tempo de valer
 }
 
+/** Identidade da codificação pedida a um sender — o reajuste periódico só chama setParameters quando ela muda. */
+export function screenEncodingKey(encoding: RTCRtpEncodingParameters & { priority?: string; networkPriority?: string }, degradationPreference?: string): string {
+  return [encoding.maxBitrate, encoding.maxFramerate, encoding.scaleResolutionDownBy, encoding.priority, encoding.networkPriority, degradationPreference].join("|");
+}
+
 export type ScreenQualityProfile = "clarity" | "game";
 export type ScreenEncoding = {
   maxBitrate: number;
