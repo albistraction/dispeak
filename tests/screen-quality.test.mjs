@@ -10,9 +10,8 @@ import {
   SCREEN_MAX_KBPS,
   SCREEN_MIN_KBPS,
   SCREEN_UPLOAD_BUDGET_KBPS,
-  WARMUP_MS,
+  screenDegradationPreference,
   screenEncodingFor,
-  warmupScaleFor,
 } from "../app/screen-quality.ts";
 
 const kbps = (encoding) => encoding.maxBitrate / 1000;
@@ -125,19 +124,13 @@ test("maxFramerate respeita o fps pedido em vez de ficar fixo em 30", () => {
   assert.equal(screenEncodingFor(1, 0, "clarity", NaN).maxFramerate, 30, "fps inválido cai no padrão");
 });
 
-test("warmupScaleFor reduz resolução nos primeiros segundos e relaxa depois", () => {
-  assert.equal(warmupScaleFor(0), 2.25, "no instante zero, resolução bem reduzida");
-  assert.equal(warmupScaleFor(WARMUP_MS * 0.4 - 1), 2.25);
-  assert.equal(warmupScaleFor(WARMUP_MS * 0.4), 1.5, "no meio do aquecimento, reduz menos");
-  assert.equal(warmupScaleFor(WARMUP_MS - 1), 1.5);
-  assert.equal(warmupScaleFor(WARMUP_MS), 1, "depois do aquecimento, resolução plena");
-  assert.equal(warmupScaleFor(WARMUP_MS * 10), 1);
-});
-
-test("warmupScaleFor trata entradas inválidas como resolução plena", () => {
-  for (const invalido of [-1, NaN, -Infinity, undefined, null]) {
-    assert.equal(warmupScaleFor(invalido), 1, `elapsedMs inválido: ${invalido}`);
-  }
+// "Nitidez" segura o Full HD mesmo a 60 fps (antes 60 fps forçava
+// maintain-framerate e a imagem encolhia); "Jogo" segura a cadência.
+test("Nitidez segura a resolução em qualquer fps; Jogo e captura de jogo seguram a cadência", () => {
+  assert.equal(screenDegradationPreference("clarity"), "maintain-resolution");
+  assert.equal(screenDegradationPreference("game"), "maintain-framerate");
+  assert.equal(screenDegradationPreference("clarity", true), "maintain-framerate", "captura de jogo do Concord Desktop");
+  for (const fps of [30, 60]) assert.equal(screenEncodingFor(1, 0, "clarity", fps).scaleResolutionDownBy, 1, `Nitidez a ${fps} fps nunca reduz a resolução`);
 });
 
 test("sempre devolve números utilizáveis pela WebRTC", () => {

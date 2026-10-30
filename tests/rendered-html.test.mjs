@@ -433,9 +433,9 @@ test("limita o upload da malha e otimiza a tela para vídeo", async () => {
   assert.match(room, /from "\.\/screen-quality"/);
   assert.match(room, /screenEncodingFor\(peerCount, fractionLost, screenProfileRef\.current, screenTargetFpsRef\.current\)/);
   assert.match(room, /outgoing\.maxBitrate = encoding\.maxBitrate/);
-  assert.match(room, /outgoing\.scaleResolutionDownBy = Math\.max\(encoding\.scaleResolutionDownBy, warmupScaleFor\(warmupElapsed\)\)/);
+  assert.match(room, /outgoing\.scaleResolutionDownBy = encoding\.scaleResolutionDownBy;/);
   assert.match(room, /outgoing\.networkPriority = "high"/);
-  assert.match(room, /parameters\.degradationPreference = warmupElapsed < WARMUP_MS \|\| desktopGameCaptureActiveRef\.current/);
+  assert.match(room, /parameters\.degradationPreference = screenDegradationPreference\(screenProfileRef\.current, desktopGameCaptureActiveRef\.current\);/);
   assert.match(room, /maxFramerate = encoding\.maxFramerate/);
   assert.match(quality, /game \? "maintain-framerate" : "maintain-resolution"/);
 

@@ -7,7 +7,7 @@ import type { EmojiClickData } from "emoji-picker-react";
 import { API_URL, api } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
 import { useEscapeClose } from "./overlay-utils";
-import { SCREEN_TUNE_INTERVAL_MS, WARMUP_MS, screenEncodingFor, screenEncodingKey, warmupScaleFor, type ScreenQualityProfile } from "./screen-quality";
+import { SCREEN_TUNE_INTERVAL_MS, screenDegradationPreference, screenEncodingFor, screenEncodingKey, type ScreenQualityProfile } from "./screen-quality";
 import { Avatar, Button, Dialog, FormError, IconButton, Select, TextInput, Toast, useNotice } from "./ui";
 import { SYNC_HEARTBEAT_MS, catalogDurationSeconds, correctionFor, expectedPosition, extractYouTubeVideoId, formatPosition, normalizeCatalogPlaybacks, normalizeMediaUrl, sameCatalogPlayback, shouldReloadSyncMedia } from "./playback-sync";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
@@ -358,7 +358,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const screenTargetFpsRef = useRef(30);
   // Última codificação aplicada por sender da tela (ver applyScreenEncoding).
   const appliedScreenEncodingRef = useRef(new WeakMap<RTCRtpSender, string>());
-  const screenStartedAtRef = useRef(0);
   const syncMediaRef = useRef<SyncMedia | null>(null);
   const syncSessionRef = useRef<SyncSession | null>(null);
   // Epoch do anúncio de sessão sincronizada pelo WebSocket (plano de controle
@@ -2507,7 +2506,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             const republished = await session.publish(streamToRepublish, {
               maxBitrate: encoding.maxBitrate,
               maxFramerate: encoding.maxFramerate,
-              degradationPreference: encoding.maxFramerate > 30 ? "maintain-framerate" : encoding.degradationPreference,
+              degradationPreference: screenDegradationPreference(screenProfileRef.current, desktopGameCaptureActiveRef.current),
             });
             screenSfuPublicationRef.current = republished;
             // Mesmo streamId (é o mesmo MediaStream de antes — captura local
@@ -3822,30 +3821,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         networkPriority?: "very-low" | "low" | "medium" | "high";
       };
       outgoing.maxBitrate = encoding.maxBitrate;
-      // Primeiros segundos de transmissão: reduz resolução ADEMAIS do que o
-      // perfil pede. O controle de congestionamento do WebRTC começa com uma
-      // estimativa de banda baixa de propósito e sobe aos poucos (todo app
-      // WebRTC tem essa curva) — sem isto, o encoder tenta a resolução plena
-      // desde o primeiro quadro e comprime pesado pra caber no bitrate ainda
-      // baixo, resultando numa imagem quadriculada/borrada logo de cara. Uma
-      // imagem menor e nítida imediatamente é uma primeira impressão muito
-      // melhor que uma do tamanho certo mas horrível.
-      const warmupElapsed = screenStartedAtRef.current > 0 ? Date.now() - screenStartedAtRef.current : Infinity;
-      outgoing.scaleResolutionDownBy = Math.max(encoding.scaleResolutionDownBy, warmupScaleFor(warmupElapsed));
+      // Sem "aquecimento" em resolução reduzida: com a banda de partida de 3 Mbps
+      // (room-client/sfu-sdp.ts) e o encoder da placa de vídeo, ele só segurava
+      // 720p nos primeiros 6 s (medido no SFU real: sem ele, 1080p60 já no 2º segundo).
+      outgoing.scaleResolutionDownBy = encoding.scaleResolutionDownBy;
       outgoing.maxFramerate = encoding.maxFramerate;
       outgoing.priority = "high";
       outgoing.networkPriority = "high";
-      // "clarity" pede maintain-resolution (nunca abrir mão do tamanho da
-      // imagem) — é exatamente isso que produz a imagem quadriculada quando a
-      // banda real ainda não chegou lá: o encoder mantém 1080p à força e
-      // comprime pesado pra caber. Durante o aquecimento, força
-      // maintain-framerate (prioriza cair de resolução, não virar
-      // quadriculado) independente do perfil; só depois do aquecimento o
-      // perfil escolhido pelo usuário volta a valer.
-      parameters.degradationPreference = warmupElapsed < WARMUP_MS || desktopGameCaptureActiveRef.current
-        || screenTargetFpsRef.current > 30
-        ? "maintain-framerate"
-        : encoding.degradationPreference;
+      parameters.degradationPreference = screenDegradationPreference(screenProfileRef.current, desktopGameCaptureActiveRef.current);
       // Só chama setParameters quando algo mudou. Medido no Edge 156
       // (H.264, 1080p30): cada setParameters reconfigura o encoder, mesmo com
       // valores idênticos, e repetido a cada 700 ms derrubava a transmissão
@@ -3882,7 +3865,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     // Via SFU só existe UM upload (o Cloudflare Realtime faz o fan-out pros
     // espectadores do lado dele), então o orçamento nunca é dividido por
     // par — sempre peerCount 1, igual ao publish() inicial. Sem isto aqui,
-    // a publicação via SFU nunca recebia o warmup nem o reajuste por perda
+    // a publicação via SFU nunca recebia o reajuste por perda
     // de pacote depois do primeiro quadro (só a malha P2P abaixo tinha).
     const sfuPublication = screenSfuPublicationRef.current;
     const sfuSender = sfuPublication ? sfuSessionRef.current?.videoSenderFor(sfuPublication) : null;
@@ -3916,7 +3899,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         const publication = await sfu.publish(stream, {
           maxBitrate: encoding.maxBitrate,
           maxFramerate: encoding.maxFramerate,
-          degradationPreference: encoding.maxFramerate > 30 ? "maintain-framerate" : encoding.degradationPreference,
+          degradationPreference: screenDegradationPreference(screenProfileRef.current, desktopGameCaptureActiveRef.current),
         });
         screenSfuPublicationRef.current = publication;
         sendSfuMediaState(true, stream.id, publication);
@@ -4176,7 +4159,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     applyScreenContentHints(stream);
     broadcastWire({ type: "screen_state", active: true });
     const transport = await publishScreenTransport(stream);
-    screenStartedAtRef.current = Date.now();
 
     if (!selectedViewRef.current && !callGridOpenRef.current) selectLocalBroadcast(stream, "local-screen");
     setPlaybackPaused(false);
@@ -4192,7 +4174,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     cancelSfuRecovery();
     const streamId = screenStreamRef.current?.id ?? "";
     stopScreenTuning();
-    screenStartedAtRef.current = 0;
     if (desktopGameCaptureActiveRef.current) {
       desktopGameCaptureActiveRef.current = false;
       void ensureConcordDesktopBridge()?.stopGameCapture();
