@@ -25,7 +25,7 @@ test("quem transmite: taxa, fps, resolução da camada maior, codec, limitação
   assert.equal(view.qualityLimitationReason, "bandwidth");
   assert.equal(Math.round(view.rttMs), 42);
   const rows = Object.fromEntries(formatStreamStats(view).map((row) => [row.label, row.value]));
-  assert.deepEqual(rows, { "Taxa": "2.00 Mbps", "Quadros/s": "30", "Resolução": "1920×1080", "Codec": "VP9", "Limitação": "banda", "RTT": "42 ms" });
+  assert.deepEqual(rows, { "Taxa": "2.00 Mbps", "Quadros/s": "30", "Resolução": "1920×1080", "Codec": "VP9", "Captura": "—", "Limitação": "banda", "RTT": "42 ms" });
 });
 
 test("quem assiste: perdas, jitter, quadros descartados, congelamentos e o fps informado pelo navegador", () => {
@@ -67,4 +67,15 @@ test("o painel de depuração só existe para administradores, a partir do papel
   assert.match(overlay, /window\.setInterval\(tick, STREAM_DEBUG_POLL_MS\)/);
   assert.match(overlay, /let active = true;/);
   assert.match(overlay, /return \(\) => \{ active = false; window\.clearInterval\(interval\); \};/);
+});
+
+// 60 fps pedidos e 30 entregues pela captura: o painel precisa mostrar que o
+// teto está na captura (tela/navegador), não no encoder do WebRTC.
+test("quem transmite: fps entregue pela captura e o teto pedido", () => {
+  const withSource = (timestamp, bytesSent, framesEncoded) => [...outbound(timestamp, bytesSent, framesEncoded), { id: "MS", type: "media-source", kind: "video", framesPerSecond: 30 }];
+  const view = computeStreamRates(readVideoStats(withSource(0, 0, 0)), readVideoStats(withSource(1000, 1000, 30)));
+  assert.equal(view.captureFps, 30);
+  const rows = Object.fromEntries(formatStreamStats(view, 60).map((row) => [row.label, row.value]));
+  assert.equal(rows["Captura"], "30");
+  assert.equal(rows["Pedido"], "60 fps");
 });
