@@ -40,6 +40,10 @@ const DISCONNECT_GRACE_MS = 4_000;
 const FREEZE_POLL_MS = 3_000;
 const FREEZE_STALL_MS = 15_000;
 const FREEZE_MIN_CONSECUTIVE_STALLS = 2;
+// Como numa live da Twitch, quem assiste segura um pouco de imagem antes de exibir: com o buffer padrão do WebRTC
+// (dezenas de ms, feito para videochamada) qualquer variação da rede ou retransmissão atrasada virava congelamento.
+// 1 s absorve isso e dá tempo da retransmissão chegar; a voz da chamada vai pela malha P2P e não é atrasada.
+export const SFU_SCREEN_JITTER_BUFFER_MS = 1_000;
 
 type CloudflareTrack = {
   mid?: string;
@@ -339,6 +343,9 @@ export class CloudflareSfuSession {
       for (const { descriptor, track } of await Promise.all(pending)) {
         this.subscribed.set(sfuTrackKey(descriptor), track);
         stream.addTrack(track);
+        // Vídeo e áudio da tela com o mesmo atraso para continuarem sincronizados.
+        const receiver = this.peer.getTransceivers().find((transceiver) => transceiver.receiver.track === track)?.receiver;
+        if (receiver && "jitterBufferTarget" in receiver) receiver.jitterBufferTarget = SFU_SCREEN_JITTER_BUFFER_MS;
       }
       return stream;
     });

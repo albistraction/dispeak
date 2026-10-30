@@ -30,7 +30,7 @@ pode passar pelo SFU da Cloudflare, nunca pelo backend). A antiga exceção
 do perfil "Forte" (round-trip do áudio do microfone por DeepFilterNet3 no
 backend, 2026-10-14) foi **removida por inteiro em 2026-10-29**: a
 supressão de ruído roda só no navegador (ver
-[Supressão de ruído no cliente](#supressão-de-ruído-no-cliente-2026-10-28)).
+[Microfone, gate de voz e anel de fala](#microfone-gate-de-voz-e-anel-de-fala-v4-2026-10-30)).
 Qualquer proposta de mover mídia para o backend exige uma decisão explícita,
 documentada em `CLAUDE.md`.
 
@@ -562,7 +562,138 @@ chegar (só quando alguém reabria a chamada do zero) carregava uma posição be
 mais adiantada que a do último estado conhecido, aparecendo como o vídeo
 "pulando" segundos.
 
-## Timbre e bitrate da voz (`voice-chain.ts` + `voice-settings.ts`)
+## Microfone, gate de voz e anel de fala (v4, 2026-10-30)
+
+Motivo: voz "cortando/picotando" e anel de fala que não batia com o que se
+ouvia. O comportamento do microfone e do anel foi reimplementado a partir da
+especificação do Fluxer (AGPL-3.0 — **nenhum código copiado**, só constantes
+e comportamento). Tudo continua no navegador: **nenhum áudio vai ao backend**.
+As seções seguintes ("Timbre e bitrate", "Supressão de ruído no cliente",
+"Forte") descrevem a cadeia v3 e ficam como histórico das medições; o que
+vale hoje está aqui.
+
+### Preferências (`app/voice-settings.ts`, `VOICE_SETTINGS_VERSION = 4`)
+
+| Campo | Padrão | Notas |
+|---|---|---|
+| `processingMode` | `"voice"` | Voz: eco sempre ligado, AGC = `autoGainControl`, `contentHint = "speech"`. Estúdio: eco, AGC, supressor do navegador, worklet e gate desligados, `contentHint = "music"`. Personalizado: o usuário escolhe eco e AGC. |
+| `suppressor` | `"rnnoise"` | `off`, `browser` (Padrão do navegador), `gate` (portão do pacote: abre −41,6 dB, fecha −47,6 dB, hold 180 ms), `speex`, `rnnoise` (processador nosso, limite de 50 dB, sem gate interno), `gtcrn` (16 kHz por dentro). A UI só mostra os suportados (`supportedSuppressors`: worklet exige AudioWorklet, GTCRN exige WASM SIMD, RNNoise exige 48 kHz). |
+| `echoCancellation`/`autoGainControl` | `true`/`true` | Preservados na migração. |
+| `autoSensitivity`/`sensitivity` | `true`/`50` | Sensibilidade automática do gate ou o controle 0–100. |
+
+`micProcessing(settings, nativeFallback)` decide as restrições do
+`getUserMedia` e a cadeia. **Um supressor por vez**: `noiseSuppression` nativo
+só com o "Padrão do navegador" (ou quando o worklet escolhido falhou).
+Migração v3 → v4 (`normalizeVoiceSettings`): "Desligado" → `off`;
+"Moderado"/"Forte" → `rnnoise`; eco/AGC preservados (eco desligado → modo
+Personalizado, porque o modo Voz força eco ligado). O volume de entrada
+continua em `localStorage["concord-mic-gain"]` (0–2 = 0–200%), sem renomear.
+
+### Cadeia (`buildVoiceChain`, `app/room-client/voice-chain.ts`)
+
+- Voz/Personalizado: `source → supressor (slot) → gate de atividade de voz →
+  volume de entrada → soft clip (WaveShaper)`.
+- Estúdio: `source → volume de entrada → soft clip`.
+- **Sem compressor, sem nivelador, sem passa-altas**: o compressor + makeup e
+  o nivelador eram suspeitos do "bombeamento" e dos cortes.
+- Volume de entrada: `setTargetAtTime(valor, agora, 0.01)`.
+- **Troca de supressor ao vivo**: cada supressor vive num slot com um
+  `GainNode` de crossfade; trocar monta o slot novo ao lado e cruza os dois
+  linearmente em 20 ms (`SUPPRESSOR_CROSSFADE_MS`), manda `reset` ao gate e
+  solta o antigo. Sem `getUserMedia` novo, sem `replaceTrack`, sem
+  renegociar. `applyVoiceSettings` (`room-client.tsx`) usa esse caminho
+  quando `sameCaptureProcessing` (mesmo modo/eco/AGC/dispositivo);
+  senão reabre o microfone (`enableMic`, `replaceTrack` nos remetentes).
+- **Falha de worklet** (montar, `onprocessorerror` ou `{ error }` do RNNoise):
+  a cadeia cruza para o slot "Padrão do navegador", `room-client` liga
+  `noiseSuppression` no track cru com `applyConstraints` e o supressor entra
+  em `brokenNeuralSuppressorsRef` (não é tentado de novo na aba). Sem
+  AudioWorklet nenhum (o gate não monta), a chamada segue com o track cru e o
+  filtro do navegador, com aviso.
+- Worklets e WASM do `@sapphi-red/web-noise-suppressor` (0.4.1, MIT) vêm da
+  **própria origem** por `?url` do Vite (`loadSuppressorWasm`,
+  `loadPackageWorklet`); os nomes dos processadores do pacote
+  (`PACKAGE_WORKLET_NAMES`) são conferidos contra o `dist` em
+  `tests/noise-suppression-ui.test.mjs`. CSP: nada novo
+  (`script-src 'self' 'wasm-unsafe-eval' blob:`).
+
+### Gate de atividade de voz (`app/room-client/voice-gate-worklet.ts`)
+
+AudioWorklet próprio, blocos de 128 amostras: energia do bloco (média de x²);
+`rms` = raiz da média das 4 últimas energias; piso de ruído = percentil 10 ×
+1,5 de um histograma de 240 bins de 0,5 dB (−120 a 0 dB) numa janela móvel
+de 2 s, limitado a [mínimo/3, máximo]; limiar automático = clamp(piso × 3,
+0,000003, 0,04) ou o manual. Semente de 0,3 s aberta (e depois de `reset`).
+Abre quando a raiz da energia do bloco atual passa do limiar; conta silêncio
+só com `rms < 0,7 × limiar` e fecha com 180 ms; entre 0,7× e 1× o contador
+zera. Lookahead de 10 ms; ataque linear de 5 ms; release exponencial de 20 ms
+até mudo. Amostra não finita vira 0 e é avisada. Relata `{ rms, floorRms,
+thresholdRms }` ~15×/s (medidor da sensibilidade nas configurações, via
+`RoomClientHandle.getVoiceGateLevel`). As funções puras do piso
+(`histogramBin`, `noiseFloorFromHistogram`, `autoGateThreshold`) são
+embutidas na string do worklet pelo `toString()` — a mesma função testada; o
+processador inteiro é executado em `tests/voice-gate-worklet.test.mjs`.
+
+Sensibilidade manual (`app/voice-activity.ts`): controle `v` → limiar do gate
+= `0,0003 × (0,008/0,0003)^(v/50)` até 50 e linear de 0,008 a 0,04 acima.
+
+### Anel de quem está falando (dentro da chamada)
+
+Calculado **em cada cliente, a partir do áudio** — não pelo nível que o
+remetente manda:
+
+- local: `AnalyserNode` no track que **sai** (saída da cadeia, depois do
+  gate, antes do mudo): o anel acende exatamente quando a voz está sendo
+  transmitida;
+- remoto: `AnalyserNode` no track de voz recebido de cada sessão
+  (`attachSpeakingProbe` em `attachRemoteTrack`).
+
+`fftSize` 512, suavização 0,2, leitura a cada 50 ms (`setInterval`, com o
+tempo real decorrido para a histerese não andar errado em aba de fundo), RMS
+no domínio do tempo (contexto suspenso = 0). Limiar do anel = o mesmo
+controle de sensibilidade (automático = posição 50): linear 0,002 → 0,006
+até 50 e 0,006 → 0,035 acima. Histerese: acende com 30 ms seguidos acima e
+apaga com 220 ms abaixo. Mutado/ensurdecido nunca acende. O `RoomClient`
+avisa o workspace só nas transições (`onSpeakingChange`), que guarda
+`speakingUserIds` e desenha o anel na grade da chamada e na lista de voz da
+sidebar (anel de 3 px na cor de "disponível", `brand-500`/`brand-400`, com
+`data-speaking` e transição de 0,2 s). **Fora** da minha chamada a sidebar
+continua usando o `level` da presença (> 8): o nível que mando agora segue o
+detector local (`≥ 9` falando, `≤ 8` calado), então quem está fora vê o
+mesmo anel.
+
+### Reforço de quem fala baixo (lado de quem ouve)
+
+Por pessoa remota, com o mesmo RMS do anel (`stepPlaybackBoost`): só durante
+fala (falando, rms ≥ 0,0025 e ≥ limiar do anel) o alvo é clamp(0,09/rms, 1,
+3), aproximado com coeficiente 0,08 subindo e 0,35 descendo, aplicado só com
+mudança relativa > 3%; depois de 3 s de silêncio solta com fator 0,99 por
+leitura até encaixar em 1. Multiplica o volume por pessoa e o geral.
+
+**Decisão (limitação assumida)**: a voz recebida continua tocando num
+`<audio>` (não pelo Web Audio). No Chrome, o cancelamento de eco só usa como
+referência o áudio WebRTC tocado por elemento de mídia; tocar a voz por um
+`AudioContext` (que é o que deixaria o ganho passar de 100%) faria quem usa
+caixa de som ouvir eco. Como `HTMLMediaElement.volume` vai só até 1, o
+reforço só aparece quando o volume geral × o da pessoa está abaixo de 100%.
+Ligar o reforço acima de 100% exige mover a reprodução para o Web Audio e
+aceitar (ou contornar com loopback de `RTCPeerConnection`) o risco de eco —
+decisão em aberto.
+
+### Transporte do Opus
+
+- **RED** (`audio/red`, RFC 2198) antes do Opus no transceiver do microfone
+  (`preferOpusAudioCodec` → `orderVoiceCodecs`) quando o navegador oferece
+  (Chrome/Edge): cada pacote leva o quadro anterior de carona, então uma
+  perda isolada não vira buraco na voz. Só é usado se os dois lados
+  negociarem (é a primeira opção do SDP de ambos na malha); navegador sem RED
+  fica no Opus puro. Custo: ~o dobro de banda de áudio por par.
+- `tuneOpusSdp` mexe só nas linhas `fmtp` do Opus (a do RED, `111/111`, fica
+  intacta); DTX continua desligado; 96 kbps de teto, alvo de 64 kbps, mono.
+- `tuneMicEncoding`: `priority`/`networkPriority` `"high"` no remetente do
+  microfone.
+
+## Timbre e bitrate da voz (cadeia v3, histórico — ver "Microfone, gate de voz e anel de fala")
 
 A cadeia Web Audio do microfone é montada por `buildVoiceChain`
 (`app/room-client/voice-chain.ts`), uma função pura que recebe o contexto e o
@@ -612,7 +743,7 @@ transparente para fala), `stereo=0;sprop-stereo=0` se ausentes,
 `maxplaybackrate`/`sprop-maxcapturerate` abaixo de 48000 viram 48000 e
 `usedtx=1` vira `usedtx=0`.
 
-## Supressão de ruído no cliente (2026-10-28)
+## Supressão de ruído no cliente (2026-10-28, cadeia v3 — histórico)
 
 Decisão: para chamada navegador↔navegador (malha P2P), a supressão roda **no
 cliente, num AudioWorklet, sobre o áudio cru e antes do encoder Opus** — nunca

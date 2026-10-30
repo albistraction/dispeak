@@ -2,104 +2,148 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   DEFAULT_VOICE_SETTINGS,
-  MIC_COMPRESSOR,
-  MIC_HIGHPASS_HZ,
-  MIC_HIGHPASS_Q,
-  MIC_COMPRESSOR_MAKEUP_DB,
-  MIC_LEVELER_MAX_BOOST_DB,
   MIC_LIMITER_THRESHOLD,
   MIC_MAX_BITRATE_BPS,
   MIC_OPUS_AVERAGE_BITRATE_BPS,
-  NOISE_SUPPRESSION_DESCRIPTIONS,
-  NOISE_SUPPRESSION_LABELS,
-  NOISE_SUPPRESSION_ORDER,
+  NOISE_GATE_SUPPRESSOR,
+  NOISE_SUPPRESSOR_DESCRIPTIONS,
+  NOISE_SUPPRESSOR_LABELS,
+  NOISE_SUPPRESSOR_ORDER,
+  NOISE_SUPPRESSOR_SHORT_LABELS,
   NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB,
+  SUPPRESSOR_CROSSFADE_MS,
+  INPUT_VOLUME_TIME_CONSTANT_S,
   VOICE_ACTIVITY,
+  VOICE_PROCESSING_MODE_DESCRIPTIONS,
+  VOICE_PROCESSING_MODE_LABELS,
+  VOICE_PROCESSING_MODE_ORDER,
   VOICE_SETTINGS_VERSION,
   VOICE_VAD_FLOOR_DB,
   VOICE_VAD_LOOKAHEAD_FRAMES,
+  chainRnnoiseParams,
   dryMixGain,
-  neuralSuppressorFor,
-  voiceRnnoiseParams,
+  isWorkletSuppressor,
+  micProcessing,
   normalizeVoiceSettings,
+  orderVoiceCodecs,
+  sameCaptureProcessing,
   softLimiterCurve,
-  nativeMicProcessing,
+  supportedSuppressors,
   tuneOpusSdp,
-  usesRnnoise,
   voiceVadGateParams,
 } from "../app/voice-settings.ts";
 
-test("normaliza preferências de voz incompletas ou inválidas", () => {
+test("padrões de fábrica: Voz, RNNoise, eco e AGC ligados, sensibilidade automática em 50", () => {
+  assert.deepEqual(DEFAULT_VOICE_SETTINGS, { processingMode: "voice", suppressor: "rnnoise", echoCancellation: true, autoGainControl: true, autoSensitivity: true, sensitivity: 50, version: VOICE_SETTINGS_VERSION });
+  assert.equal(VOICE_SETTINGS_VERSION, 4);
   assert.deepEqual(normalizeVoiceSettings(null), DEFAULT_VOICE_SETTINGS);
-  assert.deepEqual(normalizeVoiceSettings({ noiseSuppression: "strong", echoCancellation: false, version: VOICE_SETTINGS_VERSION }), {
-    ...DEFAULT_VOICE_SETTINGS,
-    noiseSuppression: "strong",
-    echoCancellation: false,
-  });
-  assert.deepEqual(normalizeVoiceSettings({ noiseSuppression: "impossível", noiseGate: "máximo" }), DEFAULT_VOICE_SETTINGS);
+  assert.deepEqual(normalizeVoiceSettings("lixo"), DEFAULT_VOICE_SETTINGS);
 });
 
-// v3 (2026-10-30): o padrão de fábrica é o "Forte" e o "Moderado" salvo antes
-// da v3 (o padrão herdado) migra uma vez; "Moderado" salvo já na v3 fica.
-test("padrão de fábrica é o Forte e a migração → v3 só mexe no Moderado herdado", () => {
-  assert.equal(DEFAULT_VOICE_SETTINGS.noiseSuppression, "strong");
-  assert.equal(DEFAULT_VOICE_SETTINGS.version, VOICE_SETTINGS_VERSION);
-  assert.equal(normalizeVoiceSettings({ noiseSuppression: "balanced" }).noiseSuppression, "strong");
-  assert.equal(normalizeVoiceSettings({ noiseSuppression: "balanced", version: 2 }).noiseSuppression, "strong");
-  assert.equal(normalizeVoiceSettings({ noiseSuppression: "balanced", version: VOICE_SETTINGS_VERSION }).noiseSuppression, "balanced");
-  assert.equal(normalizeVoiceSettings({ noiseSuppression: "strong", version: 1 }).noiseSuppression, "strong");
-  assert.equal(normalizeVoiceSettings({ noiseSuppression: "light" }).noiseSuppression, "light");
-  assert.equal(normalizeVoiceSettings({ noiseSuppression: "light" }).version, VOICE_SETTINGS_VERSION, "o que volta a ser salvo já sai na versão atual");
-  const migrated = normalizeVoiceSettings({ noiseSuppression: "strong", echoCancellation: false, autoGainControl: false, noiseGate: "medium" });
-  assert.deepEqual(normalizeVoiceSettings(JSON.parse(JSON.stringify(migrated))), migrated, "a migração é idempotente");
+test("normaliza preferências v4 incompletas ou inválidas", () => {
+  const saved = { processingMode: "custom", suppressor: "speex", echoCancellation: false, autoGainControl: false, autoSensitivity: false, sensitivity: 72.4, version: 4 };
+  assert.deepEqual(normalizeVoiceSettings(saved), { ...saved, sensitivity: 72 });
+  assert.deepEqual(normalizeVoiceSettings({ processingMode: "karaokê", suppressor: "dfn3", sensitivity: 900, version: 4 }), { ...DEFAULT_VOICE_SETTINGS, sensitivity: 100 });
+  assert.deepEqual(normalizeVoiceSettings(JSON.parse(JSON.stringify(normalizeVoiceSettings(saved)))), normalizeVoiceSettings(saved), "idempotente");
 });
 
-test("cada perfil ativa somente o processamento esperado", () => {
-  assert.equal(usesRnnoise("light"), false);
-  assert.equal(usesRnnoise("balanced"), true);
-  assert.equal(usesRnnoise("strong"), true);
-  // "Desligado" = só o filtro nativo do navegador; o AGC nativo segue a
-  // escolha do usuário (a cadeia própria do "Desligado" não tem nivelador).
-  assert.deepEqual(nativeMicProcessing({ noiseSuppression: "light", autoGainControl: true }), { noiseSuppression: true, autoGainControl: true });
-  assert.deepEqual(nativeMicProcessing({ noiseSuppression: "light", autoGainControl: false }), { noiseSuppression: true, autoGainControl: false });
-  // Nunca dois supressores em série (o artigo de referência e o bug de voz
-  // robótica/picotada): com supressor neural, o nativo (e o AGC nativo) ficam desligados.
-  for (const profile of ["balanced", "strong"]) assert.deepEqual(nativeMicProcessing({ noiseSuppression: profile, autoGainControl: true }), { noiseSuppression: false, autoGainControl: false });
-  // Cadeia própria falhou: o nativo entra no lugar do RNNoise.
-  assert.deepEqual(nativeMicProcessing({ noiseSuppression: "strong", autoGainControl: true }, true), { noiseSuppression: true, autoGainControl: true });
-  assert.deepEqual(nativeMicProcessing({ noiseSuppression: "light", autoGainControl: false }, true), { noiseSuppression: true, autoGainControl: false });
-  assert.equal(neuralSuppressorFor("light"), null);
-  assert.equal(neuralSuppressorFor("balanced"), "rnnoise");
-  // GTCRN saiu: roda a 16 kHz por dentro e cortava a voz acima de 8 kHz.
-  assert.equal(neuralSuppressorFor("strong"), "rnnoise");
-});
-
-test("os três modos de supressão têm rótulo e descrição em pt-BR, sem duplicidade", () => {
-  assert.deepEqual(NOISE_SUPPRESSION_ORDER, ["light", "balanced", "strong"]);
-  for (const profile of NOISE_SUPPRESSION_ORDER) {
-    assert.ok(NOISE_SUPPRESSION_LABELS[profile], `falta rótulo para o perfil ${profile}`);
-    assert.ok(NOISE_SUPPRESSION_DESCRIPTIONS[profile], `falta descrição para o perfil ${profile}`);
+// v4 (2026-10-30): perfis Desligado/Moderado/Forte viram supressor escolhido;
+// eco e AGC salvos são preservados.
+test("migração → v4: Desligado → Desligado; Moderado/Forte → RNNoise; eco e AGC preservados", () => {
+  for (const version of [undefined, 1, 2, 3]) {
+    assert.equal(normalizeVoiceSettings({ noiseSuppression: "light", version }).suppressor, "off");
+    assert.equal(normalizeVoiceSettings({ noiseSuppression: "balanced", version }).suppressor, "rnnoise");
+    assert.equal(normalizeVoiceSettings({ noiseSuppression: "strong", noiseGate: "aggressive", version }).suppressor, "rnnoise");
   }
-  const labels = NOISE_SUPPRESSION_ORDER.map((profile) => NOISE_SUPPRESSION_LABELS[profile]);
-  assert.equal(new Set(labels).size, labels.length, "rótulos não podem se repetir entre os modos");
-  assert.deepEqual(labels, ["Desligado", "Moderado", "Forte"]);
+  const kept = normalizeVoiceSettings({ noiseSuppression: "strong", echoCancellation: true, autoGainControl: false, version: 3 });
+  assert.equal(kept.processingMode, "voice");
+  assert.equal(kept.autoGainControl, false);
+  // eco desligado só existe no Personalizado: a migração leva para lá em vez de religar o eco
+  const noEcho = normalizeVoiceSettings({ noiseSuppression: "balanced", echoCancellation: false, autoGainControl: true, version: 3 });
+  assert.equal(noEcho.processingMode, "custom");
+  assert.equal(noEcho.echoCancellation, false);
+  assert.equal(micProcessing(noEcho).echoCancellation, false);
+  assert.equal(kept.version, VOICE_SETTINGS_VERSION);
+  assert.deepEqual(normalizeVoiceSettings(JSON.parse(JSON.stringify(kept))), kept, "a migração roda uma vez só");
 });
 
-// O "Forte" roda no navegador (o round-trip pro servidor com DeepFilterNet
-// saiu por inteiro). Desde a v2 ele não é mais o GTCRN e a descrição não
-// pode prometer voz abafada nem servidor.
-test("a descrição do perfil Forte fala do supressor local, não de servidor nem de voz abafada", () => {
-  const description = NOISE_SUPPRESSION_DESCRIPTIONS.strong;
-  assert.doesNotMatch(description, /GTCRN|abafad/i);
-  assert.match(description, /no seu dispositivo/);
-  assert.doesNotMatch(description, /servidor/i);
-  assert.match(NOISE_SUPPRESSION_DESCRIPTIONS.balanced, /RNNoise/);
-  assert.equal(NOISE_SUPPRESSION_LABELS.strong, "Forte");
+test("modos de processamento: Voz, Estúdio e Personalizado", () => {
+  const base = { ...DEFAULT_VOICE_SETTINGS, echoCancellation: false, autoGainControl: false };
+  // Voz: eco sempre ligado, AGC pela configuração, "speech", gate e supressor escolhido
+  assert.deepEqual(micProcessing({ ...base, processingMode: "voice" }), { echoCancellation: true, autoGainControl: false, noiseSuppression: false, contentHint: "speech", suppressor: "rnnoise", gate: true });
+  // Estúdio: tudo desligado e "music"
+  assert.deepEqual(micProcessing({ ...DEFAULT_VOICE_SETTINGS, processingMode: "studio" }), { echoCancellation: false, autoGainControl: false, noiseSuppression: false, contentHint: "music", suppressor: "off", gate: false });
+  // Personalizado: o usuário escolhe eco e AGC
+  assert.equal(micProcessing({ ...base, processingMode: "custom" }).echoCancellation, false);
+  assert.equal(micProcessing({ ...base, processingMode: "custom", echoCancellation: true, autoGainControl: true }).autoGainControl, true);
+  assert.deepEqual(VOICE_PROCESSING_MODE_ORDER, ["voice", "studio", "custom"]);
+  assert.deepEqual(VOICE_PROCESSING_MODE_ORDER.map((mode) => VOICE_PROCESSING_MODE_LABELS[mode]), ["Voz", "Estúdio", "Personalizado"]);
+  for (const mode of VOICE_PROCESSING_MODE_ORDER) assert.ok(VOICE_PROCESSING_MODE_DESCRIPTIONS[mode]);
 });
 
-// Rodada 3 (2026-10-28, medida em scripts/voice-bench.mjs): o gate de
-// energia depois do RNNoise saiu; o que fecha entre as falas é o VAD do
-// próprio RNNoise, dentro do worklet do supressor.
+test("nunca dois supressores em série: o noiseSuppression nativo só com o Padrão do navegador ou no fallback", () => {
+  for (const suppressor of NOISE_SUPPRESSOR_ORDER) {
+    const processing = micProcessing({ ...DEFAULT_VOICE_SETTINGS, suppressor });
+    assert.equal(processing.noiseSuppression, suppressor === "browser", suppressor);
+    assert.equal(processing.suppressor, suppressor);
+  }
+  // o worklet escolhido falhou: o filtro do navegador entra no lugar
+  for (const suppressor of ["gate", "speex", "rnnoise", "gtcrn"]) {
+    const fallback = micProcessing({ ...DEFAULT_VOICE_SETTINGS, suppressor }, true);
+    assert.equal(fallback.noiseSuppression, true);
+    assert.equal(fallback.suppressor, "browser");
+  }
+  assert.equal(micProcessing({ ...DEFAULT_VOICE_SETTINGS, suppressor: "off" }, true).noiseSuppression, false, "Desligado continua desligado");
+  assert.equal(micProcessing({ ...DEFAULT_VOICE_SETTINGS, processingMode: "studio" }, true).noiseSuppression, false, "Estúdio nunca liga nada");
+});
+
+test("troca ao vivo só quando as restrições de captura são as mesmas", () => {
+  assert.equal(sameCaptureProcessing(DEFAULT_VOICE_SETTINGS, { ...DEFAULT_VOICE_SETTINGS, suppressor: "speex", autoSensitivity: false, sensitivity: 80 }), true);
+  assert.equal(sameCaptureProcessing(DEFAULT_VOICE_SETTINGS, { ...DEFAULT_VOICE_SETTINGS, processingMode: "studio" }), false);
+  assert.equal(sameCaptureProcessing(DEFAULT_VOICE_SETTINGS, { ...DEFAULT_VOICE_SETTINGS, autoGainControl: false }), false);
+  // eco salvo como falso não muda nada no modo Voz (lá o eco é sempre ligado)
+  assert.equal(sameCaptureProcessing(DEFAULT_VOICE_SETTINGS, { ...DEFAULT_VOICE_SETTINGS, echoCancellation: false }), true);
+  assert.equal(sameCaptureProcessing({ ...DEFAULT_VOICE_SETTINGS, processingMode: "custom" }, { ...DEFAULT_VOICE_SETTINGS, processingMode: "custom", echoCancellation: false }), false);
+});
+
+test("seis supressores com rótulo e descrição em pt-BR; só os suportados aparecem", () => {
+  assert.deepEqual(NOISE_SUPPRESSOR_ORDER, ["off", "browser", "gate", "speex", "rnnoise", "gtcrn"]);
+  assert.deepEqual(NOISE_SUPPRESSOR_ORDER.map((kind) => NOISE_SUPPRESSOR_LABELS[kind]), ["Desligado", "Padrão do navegador", "Gate", "Speex", "RNNoise", "GTCRN"]);
+  for (const kind of NOISE_SUPPRESSOR_ORDER) { assert.ok(NOISE_SUPPRESSOR_DESCRIPTIONS[kind]); assert.ok(NOISE_SUPPRESSOR_SHORT_LABELS[kind].length <= 10); }
+  assert.match(NOISE_SUPPRESSOR_DESCRIPTIONS.rnnoise, /no seu dispositivo/);
+  for (const description of Object.values(NOISE_SUPPRESSOR_DESCRIPTIONS)) assert.doesNotMatch(description, /servidor/i, "nada de áudio no servidor");
+  assert.deepEqual(NOISE_SUPPRESSOR_ORDER.filter(isWorkletSuppressor), ["gate", "speex", "rnnoise", "gtcrn"]);
+  assert.deepEqual(supportedSuppressors({ audioWorklet: true, wasmSimd: true, sampleRate48k: true }), NOISE_SUPPRESSOR_ORDER);
+  assert.deepEqual(supportedSuppressors({ audioWorklet: true, wasmSimd: false, sampleRate48k: true }), ["off", "browser", "gate", "speex", "rnnoise"], "GTCRN exige WASM SIMD");
+  assert.deepEqual(supportedSuppressors({ audioWorklet: true, wasmSimd: true, sampleRate48k: false }), ["off", "browser", "gate", "speex", "gtcrn"], "RNNoise exige 48 kHz");
+  assert.deepEqual(supportedSuppressors({ audioWorklet: false, wasmSimd: true, sampleRate48k: true }), ["off", "browser"], "worklet exige AudioWorklet");
+});
+
+test("Gate do pacote, crossfade de 20 ms e volume com setTargetAtTime de 10 ms", () => {
+  assert.deepEqual({ ...NOISE_GATE_SUPPRESSOR }, { openThresholdDb: -41.6, closeThresholdDb: -47.6, holdMs: 180 });
+  assert.equal(SUPPRESSOR_CROSSFADE_MS, 20);
+  assert.equal(INPUT_VOLUME_TIME_CONSTANT_S, 0.01);
+});
+
+test("RNNoise na cadeia v4: limite de 50 dB, sem gate interno nem lookahead (o gate de voz faz isso)", () => {
+  const params = chainRnnoiseParams();
+  assert.equal(params.gate, null);
+  assert.equal(params.lookaheadFrames, 0);
+  assert.equal(params.dryGain, dryMixGain("strong"));
+  assert.equal(params.vad, VOICE_ACTIVITY);
+});
+
+test("RED antes do Opus quando existe; sem RED, o Opus primeiro e o resto na mesma ordem", () => {
+  const codec = (mimeType) => ({ mimeType });
+  const names = (list) => list.map((item) => item.mimeType);
+  assert.deepEqual(names(orderVoiceCodecs([codec("audio/PCMU"), codec("audio/opus"), codec("audio/red"), codec("audio/G722")])), ["audio/red", "audio/opus", "audio/PCMU", "audio/G722"]);
+  assert.deepEqual(names(orderVoiceCodecs([codec("audio/PCMU"), codec("audio/opus"), codec("audio/CN")])), ["audio/opus", "audio/PCMU", "audio/CN"]);
+  // sem Opus não mexe (RED sem Opus não serve)
+  assert.deepEqual(names(orderVoiceCodecs([codec("audio/red"), codec("audio/PCMU")])), ["audio/red", "audio/PCMU"]);
+});
+
+// O processador do RNNoise mantém os presets medidos na bancada (testados em
+// tests/voice-rnnoise-worklet.test.mjs); a cadeia v4 usa o "strong" sem gate.
 test("gate por VAD: sem gate no Desligado, raso no Padrão, pela sensibilidade no Forte, nunca mudo", () => {
   assert.equal(voiceVadGateParams("light", "aggressive"), null);
   const floorDb = (gate) => 20 * Math.log10(gate.floor);
@@ -131,34 +175,6 @@ test("limite de atenuação: 18 dB no Padrão, mais fundo no Forte, nenhum no De
   assert.ok(NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB.strong > NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB.balanced);
 });
 
-test("parâmetros do processador por perfil: o Forte só muda o limite de atenuação e o piso do gate", () => {
-  const balanced = voiceRnnoiseParams({ noiseSuppression: "balanced", noiseGate: "aggressive" });
-  const strong = voiceRnnoiseParams({ noiseSuppression: "strong", noiseGate: "aggressive" });
-  assert.equal(balanced.dryGain, dryMixGain("balanced"));
-  assert.ok(Math.abs(20 * Math.log10(strong.dryGain) + NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB.strong) < 1e-9);
-  assert.ok(strong.gate.floor < balanced.gate.floor);
-  assert.equal(strong.vad, VOICE_ACTIVITY);
-  assert.equal(strong.lookaheadFrames, VOICE_VAD_LOOKAHEAD_FRAMES);
-  assert.equal(voiceRnnoiseParams({ noiseSuppression: "light", noiseGate: "aggressive" }).gate, null);
-});
-
-test("a cadeia do microfone é transparente: só um passa-altas suave de rumble", () => {
-  assert.ok(MIC_HIGHPASS_HZ >= 70 && MIC_HIGHPASS_HZ <= 80, "passa-altas acima de 80 Hz afina voz grave");
-  assert.ok(Math.abs(MIC_HIGHPASS_Q - Math.SQRT1_2) < 1e-9, "Butterworth (12 dB/oitava), sem pico de ressonância");
-});
-
-test("compressor suave, makeup automático compensado e nivelador com reforço limitado", () => {
-  assert.ok(MIC_COMPRESSOR.thresholdDb <= -20 && MIC_COMPRESSOR.thresholdDb >= -28);
-  assert.ok(MIC_COMPRESSOR.ratio >= 2.5 && MIC_COMPRESSOR.ratio <= 3);
-  assert.ok(MIC_COMPRESSOR.kneeDb >= 10 && MIC_COMPRESSOR.kneeDb <= 20);
-  assert.ok(MIC_COMPRESSOR.attackS >= 0.005 && MIC_COMPRESSOR.attackS <= 0.01);
-  assert.ok(MIC_COMPRESSOR.releaseS >= 0.15 && MIC_COMPRESSOR.releaseS <= 0.25);
-  // Makeup medido no Chromium pela bancada (npm run voice-bench imprime o valor).
-  assert.ok(MIC_COMPRESSOR_MAKEUP_DB > 4 && MIC_COMPRESSOR_MAKEUP_DB < 6);
-  // O nivelador fica ANTES do RNNoise e só mede com voz: o ruído que ele
-  // sobe é suprimido depois. Ainda assim, limitado.
-  assert.ok(MIC_LEVELER_MAX_BOOST_DB <= 12);
-});
 
 test("limitador é linear exato até -6 dBFS e nunca passa de 0 dBFS", () => {
   const curve = softLimiterCurve();

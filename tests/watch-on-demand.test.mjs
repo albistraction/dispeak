@@ -43,3 +43,10 @@ test("recuperação esgotada do SFU não exige recarregar a página para voltar 
   assert.doesNotMatch(exhausted, /sfuUnavailableRef\.current = true/);
   assert.match(exhausted, /if \(announcedScreensRef\.current\.has\(broadcastId\)\) stopWatchingBroadcast\(broadcastId\);/, "a capa Assistir transmissão continua na grade");
 });
+
+// Como numa live: o buffer padrão do WebRTC é de videochamada e cada variação da rede virava congelamento.
+test("quem assiste pelo SFU segura 1 s de buffer no vídeo e no áudio da tela", async () => {
+  const sfu = await read("app/cloudflare-sfu.ts");
+  assert.match(sfu, /export const SFU_SCREEN_JITTER_BUFFER_MS = 1_000;/);
+  assert.match(sfu, /stream\.addTrack\(track\);[\s\S]{0,300}receiver\.jitterBufferTarget = SFU_SCREEN_JITTER_BUFFER_MS;/);
+});

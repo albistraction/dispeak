@@ -15,7 +15,8 @@ import RoomClient, { type RoomClientHandle, type VoiceConnectionStats } from "./
 import { configureUiSoundsOutput, playUiSound, primeUiSounds } from "./ui-sounds";
 import { OUTPUT_DEVICE_STORAGE_KEY, applyOutputToElement, outputDeviceOptions, resolveOutputDevice, routedOutput, setOutputDeviceId, supportsOutputSelection, type OutputDeviceOption } from "./audio-output";
 import { Badge, Button, Dialog, FormError, IconButton, ImageCropDialog, InlineLabel, Select, TextInput, Toast, useNotice, type CropKind } from "./ui";
-import { DEFAULT_VOICE_SETTINGS, NOISE_SUPPRESSION_DESCRIPTIONS, NOISE_SUPPRESSION_LABELS, NOISE_SUPPRESSION_ORDER, normalizeVoiceSettings, type NoiseSuppressionProfile, type VoiceSettings } from "./voice-settings";
+import { DEFAULT_VOICE_SETTINGS, NOISE_SUPPRESSOR_DESCRIPTIONS, NOISE_SUPPRESSOR_LABELS, NOISE_SUPPRESSOR_ORDER, NOISE_SUPPRESSOR_SHORT_LABELS, VOICE_PROCESSING_MODE_DESCRIPTIONS, VOICE_PROCESSING_MODE_LABELS, VOICE_PROCESSING_MODE_ORDER, detectSuppressorSupport, normalizeVoiceSettings, supportedSuppressors, type NoiseSuppressor, type VoiceSettings } from "./voice-settings";
+import { gateThresholdToSensitivity, sensitivityToGateThreshold } from "./voice-activity";
 import type { Channel, DeleteTarget, DirectConversation, FriendOverview, FriendSummary, InvitePreviewServer, MentionNotification, MicrophoneOption, PendingInvite, PresenceStatus, PrivateCall, Server, ServerMember, ServerRole, User, UserSearchResult, VoiceMember } from "./workspace-client/types";
 import { MemberList } from "./workspace-client/member-list";
 import { MemberRolesSection } from "./workspace-client/member-roles";
@@ -243,7 +244,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [micListenEnabled, setMicListenEnabled] = useState(false);
   const micMonitorAudioRef = useRef<HTMLAudioElement | null>(null);
   const [localVoiceLevel, setLocalVoiceLevel] = useState(0);
-  const [localSpeaking, setLocalSpeaking] = useState(false);
+  // Quem está falando DENTRO da minha chamada (eu inclusive), pelo áudio — vem do RoomClient (onSpeakingChange), só nas transições.
+  const [speakingUserIds, setSpeakingUserIds] = useState<string[]>([]);
   const [microphones, setMicrophones] = useState<MicrophoneOption[]>([]);
   const [selectedMicrophone, setSelectedMicrophone] = useState("");
   // Saída de áudio (alto-falante/fone), como o microfone: lista do enumerateDevices, escolha salva em localStorage e
@@ -251,6 +253,10 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [outputDevices, setOutputDevices] = useState<OutputDeviceOption[]>([]);
   const [selectedOutput, setSelectedOutput] = useState(() => { try { return localStorage.getItem(OUTPUT_DEVICE_STORAGE_KEY) ?? ""; } catch { return ""; } });
   const [outputSelectable] = useState(() => typeof window === "undefined" || supportsOutputSelection());
+  // Supressores que este navegador roda (worklet exige AudioWorklet; GTCRN exige WASM SIMD) — os outros nem aparecem.
+  const [suppressorOptions] = useState<NoiseSuppressor[]>(() => typeof window === "undefined" ? NOISE_SUPPRESSOR_ORDER : supportedSuppressors(detectSuppressorSupport()));
+  // Medidor da sensibilidade manual (relatórios do gate, ~15/s) — só enquanto as configurações de voz estão abertas.
+  const [gateMeter, setGateMeter] = useState<{ level: number } | null>(null);
   const [voiceMuted, setVoiceMuted] = useState(false);
   const [outputMuted, setOutputMuted] = useState(false);
   const [joinMicMuted, setJoinMicMuted] = useState(false);
@@ -919,7 +925,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     audio.srcObject = stream;
     if (stream) void audio.play().catch(() => undefined);
     return () => { audio.pause(); audio.srcObject = null; };
-  }, [micTestActive, micListenEnabled, activeVoiceChannelId, voiceSettings.noiseSuppression, voiceSettings.noiseGate, activeRoomRef]);
+  }, [micTestActive, micListenEnabled, activeVoiceChannelId, voiceSettings.processingMode, voiceSettings.suppressor, activeRoomRef]);
   // A escolha de saída vale para todo o app: vozes, transmissão, sessão, soundboard e sons da interface
   // (cada dono reaplica em onOutputDeviceChange) e o retorno do teste do microfone daqui.
   useEffect(() => {
@@ -1160,6 +1166,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     await refreshMicrophones().catch(() => undefined);
   }
 
+  function patchVoiceDraft(patch: Partial<VoiceSettings>) { settingsDirtyRef.current = true; setSettingsDraft((current) => current ? { ...current, ...patch } : current); }
+
   /* o editor de perfil é uma camada própria: abre sozinho (popover do perfil) ou por cima das configurações; só fecha sem rascunho pendente */
   function openProfileEditor() { setError(""); setProfileDraft(profileDraftFrom(profileUser)); setProfileEditorOpen(true); }
   function closeProfileEditor() { setProfileEditorOpen(false); setError(""); }
@@ -1233,6 +1241,19 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     settingsApplyTimeoutRef.current = window.setTimeout(() => { void applySettings(); }, 600);
     return () => { if (settingsApplyTimeoutRef.current) window.clearTimeout(settingsApplyTimeoutRef.current); };
   }, [settingsOpen, settingsDraft, selectedMicrophone]);
+  // Medidor da sensibilidade manual: o último relatório do gate (~15/s), no mesmo eixo do controle.
+  // Só com as configurações de voz abertas, sensibilidade manual e microfone aberto numa chamada.
+  const gateMeterActive = settingsOpen && settingsSection === "voice" && Boolean(activeVoiceChannelId) && settingsDraft?.autoSensitivity === false && settingsDraft.processingMode !== "studio";
+  useEffect(() => {
+    if (!gateMeterActive) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      if (!active) return;
+      const level = activeRoomRef.current?.getVoiceGateLevel() ?? null;
+      setGateMeter(level ? { level: gateThresholdToSensitivity(level.rms) } : null);
+    }, 66);
+    return () => { active = false; window.clearInterval(timer); setGateMeter(null); };
+  }, [gateMeterActive, activeRoomRef]);
 
   async function copyInviteLink(channelId?: string) {
     if (!server) return;
@@ -1760,10 +1781,13 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   function handleLocalVoiceActivity(level: number, muted: boolean, rawLevel = level) {
     localVoiceRef.current = { ...localVoiceRef.current, level, muted };
     setVoiceMuted(muted);
-    const speaking = level > 8 && !muted;
-    setLocalSpeaking((current) => current === speaking ? current : speaking);
     // o teste mostra o microfone mesmo mutado, como no Discord
     if (micTestActiveRef.current) setLocalVoiceLevel(rawLevel);
+  }
+
+  // Anel de fala dentro da chamada: o RoomClient detecta pelo áudio (o meu que sai e o de cada pessoa que chega).
+  function handleSpeakingChange(userId: string, speaking: boolean) {
+    setSpeakingUserIds((current) => speaking ? (current.includes(userId) ? current : [...current, userId]) : current.includes(userId) ? current.filter((id) => id !== userId) : current);
   }
 
   function toggleMicrophoneControl() {
@@ -1812,7 +1836,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
 
   async function toggleQuickNoiseSuppression() {
     if (!activeVoiceChannelId) return;
-    const next: VoiceSettings = { ...voiceSettings, noiseSuppression: voiceSettings.noiseSuppression !== "light" ? "light" : "balanced" };
+    const next: VoiceSettings = { ...voiceSettings, suppressor: voiceSettings.suppressor !== "off" ? "off" : DEFAULT_VOICE_SETTINGS.suppressor };
     if (!await activeRoomRef.current?.applyVoiceSettings(next, selectedMicrophone || undefined)) {
       setError("Não foi possível alterar a supressão de ruído.");
       return;
@@ -1821,14 +1845,12 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     localStorage.setItem("concord-voice-settings", JSON.stringify(next));
   }
 
-  // Seletor explícito de 3 modos (Desligado/Padrão/Forte) — o botão rápido do
-  // dock (toggleQuickNoiseSuppression acima) continua um atalho binário
-  // ligar/desligar; este é o controle granular do menu de áudio e das
-  // configurações. Troca de modo nunca derruba a chamada: applyVoiceSettings
-  // já faz replaceTrack nos senders existentes (ver room-client.tsx).
-  async function setNoiseSuppressionMode(mode: NoiseSuppressionProfile) {
+  // Escolha do supressor no menu rápido do microfone (o botão do dock acima é
+  // só o atalho ligar/desligar). Troca ao vivo, com crossfade de 20 ms, sem
+  // reabrir o microfone nem renegociar (applyVoiceSettings em room-client.tsx).
+  async function setNoiseSuppressor(kind: NoiseSuppressor) {
     if (!activeVoiceChannelId) return;
-    const next: VoiceSettings = { ...voiceSettings, noiseSuppression: mode, noiseGate: mode === "strong" ? "aggressive" : voiceSettings.noiseGate };
+    const next: VoiceSettings = { ...voiceSettings, suppressor: kind };
     if (!await activeRoomRef.current?.applyVoiceSettings(next, selectedMicrophone || undefined)) {
       setError("Não foi possível alterar a supressão de ruído.");
       return;
@@ -1862,11 +1884,12 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       ? directConversations.find((item) => item.id === activeVoiceChannelId)?.otherDisplayName ?? "Chamada privada"
       : servers.flatMap((item) => item.channels).find((item) => item.id === activeVoiceChannelId)?.name ?? "Sala de voz"
     : "";
-  // Quadradinhos da grade da chamada (RoomClient só desenha): o próprio usuário usa o estado local de fala/mudo, não o eco da malha.
+  // Quadradinhos da grade da chamada (RoomClient só desenha): fala pela detecção local do áudio (speakingUserIds), mudo pelo estado local/da malha.
   const activeCallMembers = activeVoiceChannelId ? voiceMembers.filter((member) => member.channelId === activeVoiceChannelId) : [];
+  const localSpeaking = speakingUserIds.includes(profileUser.id);
   const localCallParticipant: CallGridParticipant = { userId: profileUser.id, displayName: profileUser.displayName, avatarUrl: profileUser.avatarUrl, accentColor: profileUser.accentColor, speaking: localSpeaking && !voiceMuted, muted: voiceMuted, deafened: outputMuted, playingSound: soundboardPlayingIds.includes(profileUser.id) };
   const callParticipants: CallGridParticipant[] = !activeVoiceChannelId ? [] : [
-    ...activeCallMembers.map((member) => member.userId === profileUser.id ? localCallParticipant : { userId: member.userId, displayName: member.displayName, avatarUrl: member.avatarUrl, accentColor: member.accentColor, speaking: member.level > 8 && !member.muted, muted: member.muted, deafened: member.outputMuted, playingSound: soundboardPlayingIds.includes(member.userId) }),
+    ...activeCallMembers.map((member) => member.userId === profileUser.id ? localCallParticipant : { userId: member.userId, displayName: member.displayName, avatarUrl: member.avatarUrl, accentColor: member.accentColor, speaking: speakingUserIds.includes(member.userId) && !member.muted && !member.outputMuted, muted: member.muted, deafened: member.outputMuted, playingSound: soundboardPlayingIds.includes(member.userId) }),
     ...(activeCallMembers.some((member) => member.userId === profileUser.id) ? [] : [localCallParticipant]),
   ];
   const activeVoiceServerName = activeVoiceChannelId && !activeVoicePrivate
@@ -2011,8 +2034,11 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                     .map((member) => {
                       const isLocal = member.userId === user.id;
                       const level = isLocal ? localVoiceRef.current.level : member.level;
+                      // Na MINHA chamada o anel vem da detecção local do áudio; nas outras salas, do nível que a pessoa manda (> 8).
+                      const inMyCall = item.id === activeVoiceChannelId;
                       const memberMuted = isLocal ? localVoiceRef.current.muted : member.muted;
                       const memberOutputMuted = isLocal ? localVoiceRef.current.outputMuted : member.outputMuted;
+                      const memberSpeaking = !memberMuted && !memberOutputMuted && (inMyCall ? speakingUserIds.includes(member.userId) : level > 8);
                       // só se sabe de quem está NA MINHA chamada (o evento vem pela malha P2P)
                       const memberPlayingSound = item.id === activeVoiceChannelId && soundboardPlayingIds.includes(member.userId);
                       const memberScreenSharing = isLocal ? mediaState.screen : Boolean(member.screenSharing);
@@ -2032,7 +2058,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                         const height = 64;
                         setMemberVolumeMenu({ userId: member.userId, displayName: member.displayName, left: Math.max(8, Math.min(event.clientX, window.innerWidth - width - 8)), top: Math.max(8, Math.min(event.clientY, window.innerHeight - height - 8)) });
                       }}>
-                        <button className={`profile-open-button inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full p-0 leading-none transition-shadow ${memberPlayingSound ? "ring-2 ring-sky-400 ring-offset-2 ring-offset-stone-100 dark:ring-offset-stone-900" : level > 8 && !memberMuted ? "ring-2 ring-brand-400 ring-offset-2 ring-offset-stone-100 dark:ring-offset-stone-900" : ""}`} onClick={() => void openProfile(member.userId)} aria-label={`Ver perfil de ${member.displayName}${memberPlayingSound ? " (tocando som)" : ""}`}><ProfileAvatar name={member.displayName} url={avatar} accent={accent} size="xs" /></button>
+                        <button className={`profile-open-button inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full p-0 leading-none transition-shadow duration-200 ${memberPlayingSound ? "ring-2 ring-sky-400 ring-offset-2 ring-offset-stone-100 dark:ring-offset-stone-900" : memberSpeaking ? "ring-[3px] ring-brand-500 ring-offset-1 ring-offset-stone-100 dark:ring-brand-400 dark:ring-offset-stone-900" : ""}`} data-speaking={memberSpeaking || undefined} onClick={() => void openProfile(member.userId)} aria-label={`Ver perfil de ${member.displayName}${memberPlayingSound ? " (tocando som)" : ""}`}><ProfileAvatar name={member.displayName} url={avatar} accent={accent} size="xs" /></button>
                         <span className="min-w-0 flex-1 truncate text-stone-600 dark:text-stone-300">{member.displayName}</span>
                         {showLiveTrigger && <button
                           type="button"
@@ -2092,7 +2118,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               {/* Como no Discord: o rótulo também abre o popover, e no hover vira "Detalhes da chamada" sublinhado. */}
               <span className="min-w-0 flex-1 pr-1"><button type="button" className={`voice-network-trigger group/status block max-w-full truncate text-left text-sm font-semibold leading-[18px] hover:underline focus-visible:underline ${CONNECTION_QUALITY_TEXT[voiceQuality]}`} aria-expanded={connectionStatsOpen} onClick={toggleConnectionStats}><span className="group-hover/status:hidden group-focus-visible/status:hidden">Voz conectada</span><span className="hidden group-hover/status:inline group-focus-visible/status:inline">Detalhes da chamada</span></button><small className="flex min-w-0 items-center gap-1.5 text-xs leading-4 text-stone-500 dark:text-stone-400"><span className="truncate">{activeVoicePrivate ? activeVoiceLabel : `${activeVoiceServerName} / ${activeVoiceLabel}`}</span>{activeVoicePrivate && callStartsByChannel.has(activeVoiceChannelId) && <CallTimer startedAt={callStartsByChannel.get(activeVoiceChannelId)!} />}</small></span>
               <span className="flex shrink-0 items-center gap-1">
-                <IconButton size="sm" className={`${DOCK_ICON_CLASS} ${voiceSettings.noiseSuppression !== "light" ? "!text-brand-600 dark:!text-brand-300" : ""}`} aria-pressed={voiceSettings.noiseSuppression !== "light"} aria-label={voiceSettings.noiseSuppression !== "light" ? "Desligar supressão de ruído" : "Ligar supressão de ruído"} title={voiceSettings.noiseSuppression !== "light" ? "Desligar supressão de ruído" : "Ligar supressão de ruído"} onClick={() => void toggleQuickNoiseSuppression()}><RiVoiceprintFill className="h-5 w-5" /></IconButton>
+                <IconButton size="sm" className={`${DOCK_ICON_CLASS} ${voiceSettings.suppressor !== "off" ? "!text-brand-600 dark:!text-brand-300" : ""}`} aria-pressed={voiceSettings.suppressor !== "off"} aria-label={voiceSettings.suppressor !== "off" ? "Desligar supressão de ruído" : "Ligar supressão de ruído"} title={voiceSettings.suppressor !== "off" ? "Desligar supressão de ruído" : "Ligar supressão de ruído"} onClick={() => void toggleQuickNoiseSuppression()}><RiVoiceprintFill className="h-5 w-5" /></IconButton>
                 <IconButton size="sm" className={`${DOCK_ICON_CLASS} ${DOCK_DANGER_ICON_CLASS} hover:bg-red-100 dark:hover:bg-red-950/40`} aria-label={activeVoicePrivate ? "Encerrar ligação privada" : "Desconectar da sala de voz"} title={activeVoicePrivate ? "Encerrar ligação" : "Desconectar"} onClick={() => void (activeVoicePrivate ? endPrivateCall() : leaveVoice())}><RiPhoneFill className="h-5 w-5 rotate-[135deg]" /></IconButton>
               </span>
             </div>
@@ -2125,9 +2151,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                 <label className="grid gap-1 text-xs"><span className="flex items-center justify-between text-stone-500"><small>Dispositivo de entrada</small></span><Select value={selectedMicrophone} onChange={(event) => { if (activeVoiceChannelId) void changeMicrophone(event.target.value); else setSelectedMicrophone(event.target.value); }} aria-label="Dispositivo de entrada">{microphones.length ? microphones.map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>) : <option value="">Padrão do sistema</option>}</Select></label>
                 <section className="grid gap-2.5 rounded-lg bg-stone-100 p-2.5 dark:bg-white/5">
                   <div className="grid gap-1.5">
-                    <span className="text-xs"><b className="block">Supressão de ruído</b><small className="text-stone-500 dark:text-stone-400">{NOISE_SUPPRESSION_DESCRIPTIONS[voiceSettings.noiseSuppression]}</small></span>
-                    <div className="flex gap-1" role="radiogroup" aria-label="Nível de supressão de ruído">
-                      {NOISE_SUPPRESSION_ORDER.map((mode) => <button type="button" role="radio" aria-checked={voiceSettings.noiseSuppression === mode} disabled={!activeVoiceChannelId} key={mode} data-mode={mode} className={`flex-1 rounded-full px-2 py-1 text-[11px] font-medium disabled:opacity-50 ${voiceSettings.noiseSuppression === mode ? "bg-brand-500 text-white" : "bg-stone-200 text-stone-600 hover:bg-stone-300 dark:bg-white/10 dark:text-stone-300 dark:hover:bg-white/20"}`} onClick={(event) => void setNoiseSuppressionMode(event.currentTarget.dataset.mode as NoiseSuppressionProfile)}>{NOISE_SUPPRESSION_LABELS[mode]}</button>)}
+                    <span className="text-xs"><b className="block">Supressão de ruído</b><small className="text-stone-500 dark:text-stone-400">{voiceSettings.processingMode === "studio" ? "No modo Estúdio o som vai sem processamento nenhum." : NOISE_SUPPRESSOR_DESCRIPTIONS[voiceSettings.suppressor]}</small></span>
+                    <div className="grid grid-cols-3 gap-1" role="radiogroup" aria-label="Supressor de ruído">
+                      {suppressorOptions.map((kind) => <button type="button" role="radio" aria-checked={voiceSettings.suppressor === kind} disabled={!activeVoiceChannelId || voiceSettings.processingMode === "studio"} key={kind} data-mode={kind} title={NOISE_SUPPRESSOR_LABELS[kind]} className={`truncate rounded-md px-1.5 py-1 text-[11px] font-medium disabled:opacity-50 ${voiceSettings.suppressor === kind ? "bg-brand-500 text-white" : "bg-stone-200 text-stone-600 hover:bg-stone-300 dark:bg-white/10 dark:text-stone-300 dark:hover:bg-white/20"}`} onClick={(event) => void setNoiseSuppressor(event.currentTarget.dataset.mode as NoiseSuppressor)}>{NOISE_SUPPRESSOR_SHORT_LABELS[kind]}</button>)}
                     </div>
                   </div>
                   <div className="grid gap-1.5 border-t border-stone-200 pt-2.5 dark:border-stone-800">
@@ -2139,7 +2165,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                   </div>
                   <footer className="flex items-center justify-between border-t border-stone-200 pt-2.5 text-[10px] text-stone-400 dark:border-stone-800"><span>Processado localmente pelo Concord</span><button type="button" className="font-medium text-brand-600 hover:underline dark:text-brand-300" onClick={() => { setQuickAudioMenu(""); void openSettings(); }}>Ajustes avançados</button></footer>
                 </section>
-                <div className="grid gap-1"><span className="flex items-center justify-between text-xs text-stone-500"><small>Ganho de entrada</small><b>{Math.round(micGain * 100)}%</b></span><input className="range-slider w-full text-brand-500" type="range" min={0} max={200} value={Math.round(micGain * 100)} onChange={(event) => changeMicGain(Number(event.target.value) / 100)} aria-label="Volume de entrada" /></div>
+                <div className="grid gap-1"><span className="flex items-center justify-between text-xs text-stone-500"><small>Volume de entrada</small><b>{Math.round(micGain * 100)}%</b></span><input className="range-slider w-full text-brand-500" type="range" min={0} max={200} value={Math.round(micGain * 100)} onChange={(event) => changeMicGain(Number(event.target.value) / 100)} aria-label="Volume de entrada" /></div>
                 <button type="button" className="flex items-center gap-2 border-t border-stone-200 pt-2.5 text-left text-xs font-medium text-stone-600 dark:border-stone-800 dark:text-stone-300" onClick={() => { setQuickAudioMenu(""); void openSettings(); }}><RiSettings3Fill className="h-3.5 w-3.5" /><span>Configurações de voz</span></button>
               </div>
             </div>)}
@@ -2176,7 +2202,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               </div>
               <Button variant="danger" className="mx-auto" onClick={() => void endPrivateCall()}><RiPhoneFill className="h-4 w-4 rotate-[135deg]" /> Encerrar</Button>
             </section>}
-            <div className="min-h-0 flex-1"><RoomClient ref={directRoomRef} user={profileUser} channel={directChannel} messageScope="direct" navigationSlot={navigationButton} headerActions={headerActions}authorDirectory={directAuthorDirectory} onOpenParticipantMenu={openParticipantMenu} directPeerName={direct.otherDisplayName} directPeerId={direct.otherUserId} masterVolume={masterVolume} memberVolumes={memberVolumes} micGain={micGain} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onStartPrivateCall={privateCall ? undefined : () => void startPrivateCall(direct)} callRoomId={directChannel.id} activeVoiceChannelId={activeVoicePrivate ? activeVoiceChannelId : ""} voiceSettings={voiceSettings} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void endPrivateCall(); void load(); }} onLocalVoiceActivity={handleLocalVoiceActivity} mobileVoiceLabel={activeVoiceLabel} mobileVoiceHangupTitle="Encerrar ligação" onMobileVoiceHangup={() => void endPrivateCall()} onToggleMic={toggleVoiceMute} onToggleOutput={toggleOutputMute} audioMenu={quickAudioMenu} onToggleAudioMenu={toggleQuickAudioMenu} soundboardOpen={soundboardOpen} onToggleSoundboard={toggleSoundboardPanel} onFullscreenPopoverHost={setFullscreenPopoverHost} onCallBarPopoverHost={setCallBarPopoverHost} soundboardVolume={soundboardPrefs.volume} soundboardMuted={soundboardPrefs.muted} onSoundboardActivity={markSoundboardActivity} callParticipants={callParticipants} /></div>
+            <div className="min-h-0 flex-1"><RoomClient ref={directRoomRef} user={profileUser} channel={directChannel} messageScope="direct" navigationSlot={navigationButton} headerActions={headerActions}authorDirectory={directAuthorDirectory} onOpenParticipantMenu={openParticipantMenu} directPeerName={direct.otherDisplayName} directPeerId={direct.otherUserId} masterVolume={masterVolume} memberVolumes={memberVolumes} micGain={micGain} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onStartPrivateCall={privateCall ? undefined : () => void startPrivateCall(direct)} callRoomId={directChannel.id} activeVoiceChannelId={activeVoicePrivate ? activeVoiceChannelId : ""} voiceSettings={voiceSettings} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void endPrivateCall(); void load(); }} onLocalVoiceActivity={handleLocalVoiceActivity} onSpeakingChange={handleSpeakingChange} mobileVoiceLabel={activeVoiceLabel} mobileVoiceHangupTitle="Encerrar ligação" onMobileVoiceHangup={() => void endPrivateCall()} onToggleMic={toggleVoiceMute} onToggleOutput={toggleOutputMute} audioMenu={quickAudioMenu} onToggleAudioMenu={toggleQuickAudioMenu} soundboardOpen={soundboardOpen} onToggleSoundboard={toggleSoundboardPanel} onFullscreenPopoverHost={setFullscreenPopoverHost} onCallBarPopoverHost={setCallBarPopoverHost} soundboardVolume={soundboardPrefs.volume} soundboardMuted={soundboardPrefs.muted} onSoundboardActivity={markSoundboardActivity} callParticipants={callParticipants} /></div>
           </div>}
           {workspaceMode === "friends" && !directChannel && <div className="flex h-full min-h-0 flex-col">
             {/* barra de 49 no estilo Discord: ícone + "Amigos", divisor vertical, abas e o botão-aba de marca "Adicionar amigo" */}
@@ -2250,7 +2276,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             </div>
           </div>}
           <div style={{ display: workspaceMode === "servers" ? undefined : "none" }} className="h-full min-h-0 overflow-hidden">
-          {channel && server ? <RoomClient ref={roomRef} user={profileUser} channel={channel} callRoomId={channel.id} navigationSlot={navigationButton} headerActions={headerActions}channelTopic={channelTopic} authorDirectory={authorDirectory} onInviteToCall={channel.kind === "voice" && !activeVoicePrivate && channel.id === activeVoiceChannelId ? () => void copyInviteLink(channel.id) : undefined} onOpenParticipantMenu={openParticipantMenu}activeVoiceChannelId={activeVoicePrivate ? "" : activeVoiceChannelId} masterVolume={masterVolume} memberVolumes={memberVolumes} micGain={micGain} voiceSettings={voiceSettings} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onOpenMembers={() => void openMembers()} membersPanelOpen={membersOpen} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void leaveVoice(); void load(); }} onLocalVoiceActivity={handleLocalVoiceActivity} mobileVoiceLabel={`${activeVoiceServerName} / ${activeVoiceLabel}`} mobileVoiceHangupTitle="Desconectar" onMobileVoiceHangup={() => void leaveVoice()} onToggleMic={toggleVoiceMute} onToggleOutput={toggleOutputMute} audioMenu={quickAudioMenu} onToggleAudioMenu={toggleQuickAudioMenu} soundboardOpen={soundboardOpen} onToggleSoundboard={toggleSoundboardPanel} onFullscreenPopoverHost={setFullscreenPopoverHost} onCallBarPopoverHost={setCallBarPopoverHost} soundboardVolume={soundboardPrefs.volume} soundboardMuted={soundboardPrefs.muted} onSoundboardActivity={markSoundboardActivity} callParticipants={callParticipants} /> : <div className="flex h-full min-h-0 flex-col"><header className="flex h-[49px] shrink-0 items-center gap-2 border-b border-stone-200 py-2 pl-4 pr-2 shadow-sm dark:border-stone-900">{navigationButton}<b className="text-base font-semibold md:hidden">Concord</b>{headerActions}</header><div className="grid flex-1 place-content-center p-6 text-center"><h1 className="font-display text-xl text-stone-500 dark:text-stone-400">Crie ou entre em um servidor</h1><p className="mt-1 text-sm text-stone-400">Servidores são privados e aparecem somente para membros. Use o botão + na barra à esquerda ou abra um convite.</p></div></div>}
+          {channel && server ? <RoomClient ref={roomRef} user={profileUser} channel={channel} callRoomId={channel.id} navigationSlot={navigationButton} headerActions={headerActions}channelTopic={channelTopic} authorDirectory={authorDirectory} onInviteToCall={channel.kind === "voice" && !activeVoicePrivate && channel.id === activeVoiceChannelId ? () => void copyInviteLink(channel.id) : undefined} onOpenParticipantMenu={openParticipantMenu}activeVoiceChannelId={activeVoicePrivate ? "" : activeVoiceChannelId} masterVolume={masterVolume} memberVolumes={memberVolumes} micGain={micGain} voiceSettings={voiceSettings} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onOpenMembers={() => void openMembers()} membersPanelOpen={membersOpen} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void leaveVoice(); void load(); }} onLocalVoiceActivity={handleLocalVoiceActivity} onSpeakingChange={handleSpeakingChange} mobileVoiceLabel={`${activeVoiceServerName} / ${activeVoiceLabel}`} mobileVoiceHangupTitle="Desconectar" onMobileVoiceHangup={() => void leaveVoice()} onToggleMic={toggleVoiceMute} onToggleOutput={toggleOutputMute} audioMenu={quickAudioMenu} onToggleAudioMenu={toggleQuickAudioMenu} soundboardOpen={soundboardOpen} onToggleSoundboard={toggleSoundboardPanel} onFullscreenPopoverHost={setFullscreenPopoverHost} onCallBarPopoverHost={setCallBarPopoverHost} soundboardVolume={soundboardPrefs.volume} soundboardMuted={soundboardPrefs.muted} onSoundboardActivity={markSoundboardActivity} callParticipants={callParticipants} /> : <div className="flex h-full min-h-0 flex-col"><header className="flex h-[49px] shrink-0 items-center gap-2 border-b border-stone-200 py-2 pl-4 pr-2 shadow-sm dark:border-stone-900">{navigationButton}<b className="text-base font-semibold md:hidden">Concord</b>{headerActions}</header><div className="grid flex-1 place-content-center p-6 text-center"><h1 className="font-display text-xl text-stone-500 dark:text-stone-400">Crie ou entre em um servidor</h1><p className="mt-1 text-sm text-stone-400">Servidores são privados e aparecem somente para membros. Use o botão + na barra à esquerda ou abra um convite.</p></div></div>}
           </div>
         </section>
         {membersOpen && workspaceMode === "servers" && <button type="button" className="fixed inset-0 z-40 bg-stone-950/30 lg:hidden" aria-label="Fechar membros" onClick={closeMembersModal} />}
@@ -2303,14 +2329,37 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           {outputSelectable ? <label className={`grid gap-2 ${SETTINGS_FIELD_LABEL}`}>Saída de áudio<Select value={selectedOutput} onChange={(event) => { settingsDirtyRef.current = true; changeOutputDevice(event.target.value); }}><option value="">Padrão do sistema</option>{outputDevices.filter((item) => item.deviceId !== "default").map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>)}</Select><small className="text-sm font-normal text-stone-400">Vozes, transmissões, sessão, soundboard e sons do Concord tocam aqui.</small></label>
             : <p className={SETTINGS_HINT}>Seu navegador não permite escolher a saída de áudio.</p>}
           {activeVoiceChannelId && <label className={`grid gap-2 ${SETTINGS_FIELD_LABEL}`}><span className="flex items-center gap-2">{masterVolume === 0 ? <RiVolumeMuteFill className="h-5 w-5" /> : <RiVolumeUpFill className="h-5 w-5" />}Volume da chamada</span><input className="range-slider text-brand-500" type="range" min={0} max={100} value={Math.round(masterVolume * 100)} onChange={(event) => changeMasterVolume(Number(event.target.value) / 100)} aria-label="Volume da chamada" /><small className="text-sm font-normal text-stone-400">{Math.round(masterVolume * 100)}%</small></label>}
+          <label className={`grid gap-2 ${SETTINGS_FIELD_LABEL}`}>Volume de entrada<input className="range-slider text-brand-500" type="range" min={0} max={200} value={Math.round(micGain * 100)} onChange={(event) => changeMicGain(Number(event.target.value) / 100)} aria-label="Volume de entrada" /><small className="text-sm font-normal text-stone-400">{Math.round(micGain * 100)}%</small></label>
+          <div className="grid gap-2">
+            <span className={SETTINGS_FIELD_LABEL}>Modo de processamento</span>
+            <div className="grid grid-cols-3 gap-1" role="radiogroup" aria-label="Modo de processamento da voz">
+              {VOICE_PROCESSING_MODE_ORDER.map((mode) => <button type="button" role="radio" aria-checked={settingsDraft.processingMode === mode} key={mode} className={`h-8 rounded-lg px-2.5 text-sm font-medium ${settingsDraft.processingMode === mode ? "bg-brand-500 text-white" : "bg-stone-100 text-stone-600 hover:bg-stone-200 dark:bg-white/5 dark:text-stone-300 dark:hover:bg-white/10"}`} onClick={() => patchVoiceDraft({ processingMode: mode })}>{VOICE_PROCESSING_MODE_LABELS[mode]}</button>)}
+            </div>
+            <p className={SETTINGS_HINT}>{VOICE_PROCESSING_MODE_DESCRIPTIONS[settingsDraft.processingMode]}</p>
+          </div>
           <div className="grid gap-2">
             <span className={SETTINGS_FIELD_LABEL}>Supressão de ruído</span>
-            <div className="flex gap-1" role="radiogroup" aria-label="Nível de supressão de ruído">
-              {NOISE_SUPPRESSION_ORDER.map((mode) => <button type="button" role="radio" aria-checked={settingsDraft.noiseSuppression === mode} key={mode} className={`h-8 flex-1 rounded-lg px-2.5 text-sm font-medium ${settingsDraft.noiseSuppression === mode ? "bg-brand-500 text-white" : "bg-stone-100 text-stone-600 hover:bg-stone-200 dark:bg-white/5 dark:text-stone-300 dark:hover:bg-white/10"}`} onClick={() => { settingsDirtyRef.current = true; setSettingsDraft((current) => current ? { ...current, noiseSuppression: mode, noiseGate: mode === "strong" ? "aggressive" : current.noiseGate } : current); }}>{NOISE_SUPPRESSION_LABELS[mode]}</button>)}
+            <div className="grid grid-cols-3 gap-1" role="radiogroup" aria-label="Supressor de ruído">
+              {suppressorOptions.map((kind) => <button type="button" role="radio" aria-checked={settingsDraft.suppressor === kind} disabled={settingsDraft.processingMode === "studio"} key={kind} className={`h-8 truncate rounded-lg px-2.5 text-sm font-medium disabled:opacity-50 ${settingsDraft.suppressor === kind ? "bg-brand-500 text-white" : "bg-stone-100 text-stone-600 hover:bg-stone-200 dark:bg-white/5 dark:text-stone-300 dark:hover:bg-white/10"}`} onClick={() => patchVoiceDraft({ suppressor: kind })}>{NOISE_SUPPRESSOR_LABELS[kind]}</button>)}
             </div>
-            <p className={SETTINGS_HINT}>{NOISE_SUPPRESSION_DESCRIPTIONS[settingsDraft.noiseSuppression]}</p>
+            <p className={SETTINGS_HINT}>{settingsDraft.processingMode === "studio" ? "No modo Estúdio o som vai sem processamento nenhum." : NOISE_SUPPRESSOR_DESCRIPTIONS[settingsDraft.suppressor]}</p>
           </div>
-          <div className="grid gap-2"><InlineLabel className="!text-sm"><input type="checkbox" className="accent-brand-500" checked={settingsDraft.echoCancellation} onChange={(event) => { settingsDirtyRef.current = true; setSettingsDraft((current) => current ? { ...current, echoCancellation: event.target.checked } : current); }} /> Cancelamento de eco</InlineLabel><InlineLabel className="!text-sm"><input type="checkbox" className="accent-brand-500" checked={settingsDraft.autoGainControl} onChange={(event) => { settingsDirtyRef.current = true; setSettingsDraft((current) => current ? { ...current, autoGainControl: event.target.checked } : current); }} /> Ganho automático do microfone</InlineLabel></div>
+          <div className="grid gap-2"><InlineLabel className="!text-sm"><input type="checkbox" className="accent-brand-500 disabled:opacity-50" checked={settingsDraft.processingMode === "studio" ? false : settingsDraft.processingMode === "voice" ? true : settingsDraft.echoCancellation} disabled={settingsDraft.processingMode !== "custom"} title={settingsDraft.processingMode === "custom" ? undefined : "Escolha o modo Personalizado para mudar"} onChange={(event) => patchVoiceDraft({ echoCancellation: event.target.checked })} /> Cancelamento de eco</InlineLabel><InlineLabel className="!text-sm"><input type="checkbox" className="accent-brand-500 disabled:opacity-50" checked={settingsDraft.processingMode !== "studio" && settingsDraft.autoGainControl} disabled={settingsDraft.processingMode === "studio"} title={settingsDraft.processingMode === "studio" ? "No modo Estúdio não há processamento" : undefined} onChange={(event) => patchVoiceDraft({ autoGainControl: event.target.checked })} /> Ganho automático do microfone</InlineLabel></div>
+          {settingsDraft.processingMode !== "studio" && <div className="grid gap-3">
+            <div className="flex items-center justify-between gap-4">
+              <span className="grid gap-1"><span id="voice-auto-sensitivity-label" className={SETTINGS_FIELD_LABEL}>Determinar sensibilidade automaticamente</span><small className={SETTINGS_HINT}>O Concord mede o ruído do ambiente e só abre o microfone quando você fala acima dele.</small></span>
+              <button type="button" role="switch" aria-checked={settingsDraft.autoSensitivity} aria-labelledby="voice-auto-sensitivity-label" className={`relative h-6 w-10 shrink-0 rounded-full transition-colors ${settingsDraft.autoSensitivity ? "bg-brand-500" : "bg-stone-300 dark:bg-stone-600"}`} onClick={() => patchVoiceDraft({ autoSensitivity: !settingsDraft.autoSensitivity })}><i className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-[left] ${settingsDraft.autoSensitivity ? "left-[18px]" : "left-0.5"}`} aria-hidden="true" /></button>
+            </div>
+            {!settingsDraft.autoSensitivity && <div className="grid gap-2">
+              <label className={`grid gap-2 ${SETTINGS_FIELD_LABEL}`}>Sensibilidade de entrada<input className="range-slider text-brand-500" type="range" min={0} max={100} value={settingsDraft.sensitivity} onChange={(event) => patchVoiceDraft({ sensitivity: Number(event.target.value) })} aria-label="Sensibilidade de entrada" aria-valuetext={`${settingsDraft.sensitivity} (limiar ${(20 * Math.log10(sensitivityToGateThreshold(settingsDraft.sensitivity))).toFixed(0)} dBFS)`} /></label>
+              {/* medidor ao vivo (relatórios do gate) com o marcador do limiar: o que passa do marcador abre o microfone */}
+              <div className="relative h-2 overflow-visible rounded-full bg-stone-200 dark:bg-stone-700" role="meter" aria-label="Nível do microfone em relação à sensibilidade" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(gateMeter?.level ?? 0)}>
+                <span className={`absolute inset-y-0 left-0 rounded-full transition-[width] duration-75 ${gateMeter && gateMeter.level >= settingsDraft.sensitivity ? "bg-brand-500 dark:bg-brand-400" : "bg-amber-500 dark:bg-amber-400"}`} style={{ width: `${Math.min(100, Math.max(0, gateMeter?.level ?? 0))}%` }} />
+                <span className="absolute -inset-y-1 w-0.5 rounded-full bg-stone-900 dark:bg-stone-50" style={{ left: `calc(${settingsDraft.sensitivity}% - 1px)` }} aria-hidden="true" />
+              </div>
+              <small className={SETTINGS_HINT}>{activeVoiceChannelId ? "Fale normalmente: a barra precisa passar do marcador quando você fala e ficar abaixo dele no silêncio." : "Entre numa sala de voz para ver o nível do seu microfone aqui."}</small>
+            </div>}
+          </div>}
         </fieldset>
         <fieldset className="grid gap-2 border-t border-stone-200 pt-6 dark:border-stone-700"><legend className="mb-3 text-base/5 font-medium">Ao entrar em uma chamada</legend>
           <InlineLabel className="!text-sm"><input type="checkbox" className="accent-brand-500" checked={joinMicMuted} disabled={joinOutputMuted} onChange={(event) => updateJoinMicMuted(event.target.checked)} /> Entrar com microfone mudo</InlineLabel>
