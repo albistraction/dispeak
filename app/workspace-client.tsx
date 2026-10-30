@@ -1779,8 +1779,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }
 
   function handleLocalVoiceActivity(level: number, muted: boolean, rawLevel = level) {
+    // chamado a cada 80 ms pelo medidor: só toca no estado quando o mudo muda de fato (ref e estado andam juntos)
+    if (localVoiceRef.current.muted !== muted) setVoiceMuted(muted);
     localVoiceRef.current = { ...localVoiceRef.current, level, muted };
-    setVoiceMuted(muted);
     // o teste mostra o microfone mesmo mutado, como no Discord
     if (micTestActiveRef.current) setLocalVoiceLevel(rawLevel);
   }

@@ -15,9 +15,11 @@
 // - o áudio sai 10 ms atrasado (lookahead): o gate abre antes da sílaba;
 // - ganho: ataque linear de 5 ms até 1; release exponencial (20 ms) até 0;
 // - amostra não finita vira 0 e é avisada;
-// - posta { type: "level", rms, floorRms, thresholdRms } ~15×/s (medidor).
+// - posta { type: "level", rms, floorRms, thresholdRms } ~15×/s (medidor),
+//   só com reportLevels ligado (padrão; a chamada liga só com o medidor aberto).
 // Mensagens: { type: "config", apply, auto, manualThresholdRms }, "reset"
-// (zera o piso e reinicia a semente — ao trocar fonte/supressor) e "dispose".
+// (zera o piso e reinicia a semente — ao trocar fonte/supressor), "dispose"
+// e { type: "report", enabled } (liga/desliga os relatórios de nível).
 // O processador é executado de verdade em tests/voice-gate-worklet.test.mjs.
 // Sem imports de propósito: o teste carrega este arquivo direto no Node.
 
@@ -67,7 +69,7 @@ export function noiseFloorFromHistogram(histogram: ArrayLike<number>, total: num
 
 export const VOICE_GATE_WORKLET_NAME = "concord-voice-gate";
 
-export type VoiceGateConfig = { apply: boolean; auto: boolean; manualThresholdRms: number };
+export type VoiceGateConfig = { apply: boolean; auto: boolean; manualThresholdRms: number; /** Relatórios de nível ~15×/s (padrão ligado). */ reportLevels?: boolean };
 export type VoiceGateLevel = { rms: number; floorRms: number; thresholdRms: number };
 
 export const VOICE_GATE_WORKLET_SOURCE = `
@@ -82,6 +84,7 @@ class ConcordVoiceGateProcessor extends AudioWorkletProcessor {
     this.apply = config.apply !== false;
     this.auto = config.auto !== false;
     this.manual = typeof config.manualThresholdRms === "number" ? config.manualThresholdRms : 0.008;
+    this.reportLevels = config.reportLevels !== false;
     this.blockS = G.blockSize / sampleRate;
     this.windowBlocks = Math.max(1, Math.round(G.floorWindowS / this.blockS));
     this.bins = new Float64Array(G.histogramBins);
@@ -99,6 +102,7 @@ class ConcordVoiceGateProcessor extends AudioWorkletProcessor {
       const data = event.data;
       if (data === "reset") this.reset();
       else if (data === "dispose") this.disposed = true;
+      else if (data && data.type === "report") this.reportLevels = data.enabled === true;
       else if (data && data.type === "config") {
         this.apply = data.apply !== false;
         this.auto = data.auto !== false;
@@ -179,7 +183,7 @@ class ConcordVoiceGateProcessor extends AudioWorkletProcessor {
     this.sinceReport += length;
     if (this.sinceReport >= this.reportEvery) {
       this.sinceReport = 0;
-      this.port.postMessage({ type: "level", rms: this.rms, floorRms: this.floor, thresholdRms: this.threshold });
+      if (this.reportLevels) this.port.postMessage({ type: "level", rms: this.rms, floorRms: this.floor, thresholdRms: this.threshold });
       if (this.nonFinite) { this.nonFinite = false; this.port.postMessage({ type: "non-finite" }); }
     }
     return true;
@@ -193,12 +197,13 @@ export async function loadVoiceGateWorkletModule(context: BaseAudioContext): Pro
   try { await context.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
 }
 
-export type VoiceGateNode = AudioWorkletNode & { configure(config: VoiceGateConfig): void; reset(): void; dispose(): void };
+export type VoiceGateNode = AudioWorkletNode & { configure(config: VoiceGateConfig): void; reset(): void; dispose(): void; setLevelReporting(enabled: boolean): void };
 
 export function createVoiceGateNode(context: BaseAudioContext, config: VoiceGateConfig): VoiceGateNode {
   const node = new AudioWorkletNode(context, VOICE_GATE_WORKLET_NAME, { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: "explicit", channelInterpretation: "speakers", processorOptions: config }) as VoiceGateNode;
   node.configure = (next) => node.port.postMessage({ type: "config", ...next });
   node.reset = () => node.port.postMessage("reset");
   node.dispose = () => node.port.postMessage("dispose");
+  node.setLevelReporting = (enabled) => node.port.postMessage({ type: "report", enabled });
   return node;
 }

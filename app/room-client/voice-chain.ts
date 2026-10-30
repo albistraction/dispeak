@@ -44,6 +44,8 @@ export type VoiceChainOptions = {
   onSuppressorError?: (kind: WorkletSuppressor) => void;
   /** Relatórios do gate (~15/s) para o medidor da sensibilidade. */
   onGateLevel?: (level: VoiceGateLevel) => void;
+  /** O gate já nasce mandando relatórios (padrão). A chamada passa false e liga só com o medidor aberto (gate.setLevelReporting). */
+  reportGateLevels?: boolean;
 };
 
 export type VoiceChain = {
@@ -104,7 +106,7 @@ export async function buildVoiceChain(context: BaseAudioContext, source: AudioNo
 
     // Se o worklet do gate não carregar, a exceção sobe e enableMic cai para a faixa crua.
     await loadVoiceGateWorkletModule(context);
-    const gateNode = gate = createVoiceGateNode(context, voiceGateConfig(settings));
+    const gateNode = gate = createVoiceGateNode(context, { ...voiceGateConfig(settings), reportLevels: options.reportGateLevels !== false });
     gateNode.port.onmessage = (event) => { if (event.data?.type === "level") options.onGateLevel?.(event.data as VoiceGateLevel); };
     gateNode.connect(inputGain);
 
