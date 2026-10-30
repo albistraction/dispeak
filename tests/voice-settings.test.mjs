@@ -238,5 +238,4 @@ test("volumes e ganho sem valor salvo não viram zero", async () => {
   const room = await readFile(new URL("../app/room-client.tsx", import.meta.url), "utf8");
   for (const key of ["concord-mic-gain", "concord-master-volume"]) assert.ok(workspace.includes(`Number(localStorage.getItem("${key}") ?? Number.NaN)`), key);
   assert.ok(room.includes('Number(localStorage.getItem("concord-screen-volume") ?? Number.NaN)'));
-  assert.ok(!Number.isFinite(Number(null ?? Number.NaN)));
 });
