@@ -18,7 +18,9 @@ import {
   VOICE_SETTINGS_VERSION,
   VOICE_VAD_FLOOR_DB,
   VOICE_VAD_LOOKAHEAD_FRAMES,
+  dryMixGain,
   neuralSuppressorFor,
+  voiceRnnoiseParams,
   normalizeVoiceSettings,
   softLimiterCurve,
   nativeMicProcessing,
@@ -82,9 +84,9 @@ test("os três modos de supressão têm rótulo e descrição em pt-BR, sem dupl
   assert.deepEqual(labels, ["Desligado", "Padrão", "Forte"]);
 });
 
-// O "Forte" roda no navegador; o round-trip pro servidor ficou desligado
-// (CLOUD_VOICE_ENHANCE_ENABLED=false em room-client.tsx). Desde a v2 ele não
-// é mais o GTCRN e a descrição não pode prometer voz abafada nem servidor.
+// O "Forte" roda no navegador (o round-trip pro servidor com DeepFilterNet
+// saiu por inteiro). Desde a v2 ele não é mais o GTCRN e a descrição não
+// pode prometer voz abafada nem servidor.
 test("a descrição do perfil Forte fala do supressor local, não de servidor nem de voz abafada", () => {
   const description = NOISE_SUPPRESSION_DESCRIPTIONS.strong;
   assert.doesNotMatch(description, /GTCRN|abafad/i);
@@ -126,6 +128,17 @@ test("limite de atenuação: 18 dB no Padrão, mais fundo no Forte, nenhum no De
   assert.equal(NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB.light, null);
   assert.equal(NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB.balanced, 18);
   assert.ok(NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB.strong > NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB.balanced);
+});
+
+test("parâmetros do processador por perfil: o Forte só muda o limite de atenuação e o piso do gate", () => {
+  const balanced = voiceRnnoiseParams({ noiseSuppression: "balanced", noiseGate: "aggressive" });
+  const strong = voiceRnnoiseParams({ noiseSuppression: "strong", noiseGate: "aggressive" });
+  assert.equal(balanced.dryGain, dryMixGain("balanced"));
+  assert.ok(Math.abs(20 * Math.log10(strong.dryGain) + NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB.strong) < 1e-9);
+  assert.ok(strong.gate.floor < balanced.gate.floor);
+  assert.equal(strong.vad, VOICE_ACTIVITY);
+  assert.equal(strong.lookaheadFrames, VOICE_VAD_LOOKAHEAD_FRAMES);
+  assert.equal(voiceRnnoiseParams({ noiseSuppression: "light", noiseGate: "aggressive" }).gate, null);
 });
 
 test("a cadeia do microfone é transparente: só um passa-altas suave de rumble", () => {

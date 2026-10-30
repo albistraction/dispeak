@@ -21,16 +21,18 @@ Três processos, dois deploys hoje (Railway) e três containers em `docker-compo
         └─────────┘
 ```
 
-Princípio central: **o backend nunca vê mídia de vídeo, tela ou webcam.** Ele
-guarda contas, servidores, salas e chat, e serve apenas como *signaling
-server* (troca de SDP/ICE via WebSocket, nada persistido). Vídeo de tela e
-mensagens de controle (votação, playback) trafegam por WebRTC direto entre
-navegadores. Exceção pontual e documentada: o perfil de supressão de ruído
-"Forte" podia passar o áudio do próprio microfone do usuário por um round-trip de
-aprimoramento no backend antes dele entrar na malha (desligado por padrão
-desde 2026-10-28; a supressão hoje roda no navegador) — ver
-[Aprimoramento de voz no backend (perfil "Forte")](#aprimoramento-de-voz-no-backend-perfil-forte).
-A malha continua 100% P2P para distribuir voz/webcam entre participantes.
+Princípio central: **o backend nunca vê nem persiste mídia nenhuma** — nem
+vídeo, tela ou webcam, nem áudio. Ele guarda contas, servidores, salas e
+chat, e serve apenas como *signaling server* (troca de SDP/ICE via
+WebSocket, nada persistido). Voz, vídeo de tela e mensagens de controle
+(votação, playback) trafegam por WebRTC direto entre navegadores (a tela
+pode passar pelo SFU da Cloudflare, nunca pelo backend). A antiga exceção
+do perfil "Forte" (round-trip do áudio do microfone por DeepFilterNet3 no
+backend, 2026-10-14) foi **removida por inteiro em 2026-10-29**: a
+supressão de ruído roda só no navegador (ver
+[Supressão de ruído no cliente](#supressão-de-ruído-no-cliente-2026-10-28)).
+Qualquer proposta de mover mídia para o backend exige uma decisão explícita,
+documentada em `CLAUDE.md`.
 
 ## Camadas e arquivos
 
@@ -44,7 +46,7 @@ A malha continua 100% P2P para distribuir voz/webcam entre participantes.
 | `app/room-client.tsx` | O núcleo. Sinalização WS, malha WebRTC de voz/webcam, SFU de tela com fallback, microfone + medidor, datachannel, chat, player e modais. **É o arquivo mais sensível do projeto.** |
 | `app/api-client.ts` | `API_URL` + `api<T>()`. Todo acesso HTTP ao backend passa por aqui. |
 | `app/globals.css` | Tokens Tailwind (`@theme`), variant de tema escuro e utilitários pontuais. O estilo em si é Tailwind no JSX — ver `design-system.md`. |
-| `app/ui/` | Primitivos Tailwind compartilhados (`Button`, `IconButton`, `Avatar`, `Badge`, `Dialog`, `TextInput`/`TextArea`/`Select`/`FormError`, `Toast`). |
+| `app/ui/` | Primitivos Tailwind compartilhados (`Button`, `IconButton`, `Avatar`, `Badge`, `Dialog`, `TextInput`/`TextArea`/`Select`/`FormError`, `Toast` + `useNotice` — o aviso único do app). |
 | `app/chatgpt-auth.ts` | Resíduo do template. Não usado pelo app. |
 
 ### Borda — `worker/index.ts`
@@ -89,7 +91,7 @@ GET    /api/admin/pending        → 200 | 403
 POST   /api/admin/approve        → 200 | 403 | 404
 GET    /api/admin/approve-token  → HTML
 GET    /api/servers              → 200 | 401
-POST   /api/servers              → 201 | 400
+POST   /api/servers              → 201 | 400 (body: name + description/iconUrl/bannerUrl/accentColor opcionais, gravados na mesma transação — ServerProfileRules, a mesma validação do PATCH)
 GET    /api/servers/{id}/members → 200 | 401 | 404 (lista quem já está no servidor)
 POST   /api/servers/{id}/channels→ 201 | 400 | 404 | 409
 GET    /api/channels/{id}/messages
@@ -375,6 +377,64 @@ Preferências locais em `localStorage["concord-soundboard"]`
 busca do MP3 ao proxy (cacheada por URL no cliente). Nenhum áudio da chamada
 passa pelo backend; o mute do microfone continua sendo o `micMuteGain`.
 
+## Abrir uma transmissão ("Ao vivo" → "Assistir", 2026-10-29)
+
+`app/room-client/live-watch.ts` (puro, testado em `tests/live-watch.test.mjs`)
+é a máquina do pedido: `idle → connecting (tentativa 1) → connecting
+(tentativa 2) → failed`, 12 s por tentativa. O player abre **na hora** em
+"Conectando…" (o painel conta `liveWatchActive` em `broadcastActive`) e
+abre a fonte assim que ela existir (`fulfillPendingLiveWatch`, chamado no
+pedido, em `upsertRemoteBroadcast` e no `sync_start`). Na segunda tentativa
+pede a tela de novo por P2P a quem anunciou (`request_mesh_fallback`, o
+mesmo fallback do SFU); no erro mostra "Tentar de novo"/"Fechar". Mídia que
+chega depois do erro ainda abre.
+
+Causas do "às vezes demora/às vezes não abre", corrigidas:
+
+1. `closeVoiceMesh` apagava o pedido pendente. O workspace só pedia depois de
+   `enterVoice` resolver; se o React aplicasse a troca de
+   `activeVoiceChannelId` depois disso, o desmonte da malha antiga (efeito
+   com `[activeVoiceChannelId]`) zerava o pedido — o player nunca abria. Hoje
+   o pedido só morre em `leaveVoice`, ao fechar o painel, ao escolher outra
+   fonte ou pelo próprio tempo.
+2. O pedido expirava em 15 s em silêncio (sem erro, sem nova tentativa).
+3. O pedido saía só depois de microfone + registro + sinalização; agora sai
+   antes de `enterVoice` (o workspace cancela com `cancelLiveWatch` se não
+   der para entrar na voz) e a sessão do SFU já é aberta enquanto a malha
+   negocia (`prewarmLiveWatchSfu`), em vez de só depois do anúncio pelo
+   DataChannel.
+4. `streamVideoRef.play()` rejeitado logo depois de trocar o `srcObject`
+   ficava em preto: `playStreamVideo` tenta de novo no `loadeddata`.
+
+## Saída de áudio escolhida (`app/audio-output.ts`, 2026-10-29)
+
+O workspace guarda a saída (`localStorage["concord-output-device"]`, "" =
+padrão) e publica com `setOutputDeviceId`; cada dono de som aplica
+`setSinkId`: os `<audio>` da malha (ao criar e ao trocar), o áudio da
+transmissão, os `<video>` do player, o retorno do teste do microfone, o
+soundboard e os sons da interface (`routedOutput`: `AudioContext.setSinkId`
+no Chrome 110+, senão `MediaStreamDestination` → `<audio>` com
+`setSinkId`). Módulo e não estado React porque quem aplica são elementos e
+contextos criados fora do React (mesmo desenho do contexto de
+`ui-sounds.ts`, que recebe a rota por `configureUiSoundsOutput`). Sem
+`HTMLMediaElement.setSinkId` o seletor some e aparece "Seu navegador não
+permite escolher a saída de áudio". `devicechange` atualiza a lista; saída
+que sumiu volta à padrão com aviso. O player do YouTube (iframe de outra
+origem) não deixa escolher a saída.
+
+## Depuração da transmissão (só administradores, 2026-10-29)
+
+`room-client/stream-stats.ts` (puro, `tests/stream-stats.test.mjs`) lê o
+`getStats()` da faixa de vídeo ampliada — `outbound-rtp` para quem
+transmite (taxa, fps, resolução da maior camada, codec,
+`qualityLimitationReason`, RTT do `remote-inbound-rtp`) e `inbound-rtp`
+para quem assiste (taxa, fps, resolução, codec, perdas, jitter, quadros
+descartados, congelamentos) — e calcula taxa/fps entre duas leituras.
+`getStreamTrackStats` acha a faixa na sessão do SFU
+(`CloudflareSfuSession.getTrackStats`) ou num par da malha. O botão e o
+painel só existem com `user.role === "admin"` (papel do objeto de usuário
+que veio do servidor); nada é enviado a lugar nenhum.
+
 ## Controle de qualidade da malha (`room-client.tsx`)
 
 A malha multiplica o upload de quem transmite pelo número de pares. Quatro
@@ -517,9 +577,9 @@ transparente para fala), `stereo=0;sprop-stereo=0` se ausentes,
 Decisão: para chamada navegador↔navegador (malha P2P), a supressão roda **no
 cliente, num AudioWorklet, sobre o áudio cru e antes do encoder Opus** — nunca
 num Encoded Transform e nunca num round-trip pelo servidor (referência:
-Fora Soft, "Real-time noise suppression: Krisp, RNNoise, DeepFilterNet
-integration"). Supressão no servidor é para SIP/agente de IA, onde o servidor
-já recebe o áudio de qualquer jeito.
+Fora Soft, artigo sobre supressão de ruído em tempo real). Supressão no
+servidor é para SIP/agente de IA, onde o servidor já recebe o áudio de
+qualquer jeito.
 
 **Um supressor só** (`nativeMicProcessing`). Com o RNNoise ligado,
 `getUserMedia` pede `noiseSuppression: false` e `autoGainControl: false` (o
@@ -532,7 +592,7 @@ Dois supressores em série deixam a voz robótica e picotada.
 |---|---|---|---|---|
 | Desligado (`light`) | nativo do navegador | — | nenhum | `noiseSuppression: true`, AGC do usuário |
 | Padrão (`balanced`, padrão) | RNNoise (WASM, SIMD se houver) | 18 dB | piso −10 dB | desligado |
-| Forte (`strong`) | RNNoise | 40 dB | piso pela sensibilidade guardada: −15/−20/−30 dB (`aggressive` por padrão) | desligado |
+| Forte (`strong`) | RNNoise | 50 dB (era 40 até 2026-10-29) | piso pela sensibilidade guardada: −15/−20/−30 dB (`aggressive` por padrão) | desligado |
 
 **Pacote**: `@sapphi-red/web-noise-suppressor` **0.4.1** (MIT, versão exata
 no `package.json`) — usado **só pelo WASM do RNNoise** (`rnnoise.wasm` 153 KB
@@ -567,7 +627,7 @@ nenhum ajuste de fora resolvia:
 
 Por quadro:
 
-- **Limite de atenuação** (o `atten_lim_db` do DeepFilterNet): saída =
+- **Limite de atenuação** (mistura do seco alinhado): saída =
   `molhado·(1 − g) + seco·g`, `g = 10^(−lim/20)` (`dryMixGain`,
   `NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB`). RNNoise 100% molhado zera bandas
   quadro a quadro e soa robótico (musical noise); com o seco por baixo,
@@ -637,6 +697,36 @@ Resultado (Edge 156, 2026-10-28; "antes" = cadeia do commit 663a4ba):
 | Desligado, ventilador −24: ruído de saída (só a cadeia própria) | 9 dB acima da entrada | igual à entrada |
 | Atraso da cadeia | 49,3 ms | 38,0 ms |
 
+### Forte: o melhor RNNoise (2026-10-29)
+
+Com o DeepFilterNet removido, o "Forte" é só RNNoise, e a bancada ganhou
+`--tune` (mescla JSON nos objetos exportados de `voice-settings.ts` sem editar
+o código) e `--summary` (cortes por nível de fala e redução média por ruído).
+Medido no "Forte agressivo" (12 cenários, Edge 156), contra a cadeia anterior
+(limite de 40 dB): cortes na fala normal (−12/−24) / total, redução relativa
+à fala (média dos 3 níveis) e LSD.
+
+| Variante | Cortes −12/−24 · total | Ventilador | Teclado | Limpo | LSD |
+|---|---|---|---|---|---|
+| Antes (limite 40 dB) | 4 · 17 (1020 ms) | 25,9 dB | 8,0 dB | 28,9 dB | 6,92 |
+| **Adotado: limite 50 dB** | **4 · 17 (1020 ms)** | **28,2 dB** | **8,0 dB** | **29,3 dB** | **7,13** |
+| 2 RNNoise em série (+10 ms) | 8 · 17 (1220 ms) | 28,8 dB | 8,4 dB | 32,7 dB | 7,40 |
+| Cauda do hold a −10 dB | 38 cortes no total | 30,8 dB | 15,2 dB | 38,9 dB | 7,16 |
+| Cauda −6 dB depois de 150 ms | 7 · 21 | 27,0 dB | 10,8 dB | 30,9 dB | 7,02 |
+| Hold 250 ms | 7 · 21 | 26,3 dB | 9,6 dB | 29,5 dB | 6,97 |
+| Release 100 / 60 ms | 7 · 21 | 26,1 / 26,3 dB | 8,8 / 9,3 dB | 29,1 / 29,3 dB | 6,96 / 7,00 |
+| Piso do gate −40 / −45 dB | 4 · 17 | 26,0 dB | 8,1 dB | 29,0 dB | 7,22 / 7,36 |
+| Limite menor só na fala (18/24/30 dB) | 4 · 17 | 16–22 dB | 8,0 dB | 23–28 dB | ~7,0 |
+| VAD: fecha em 0,1 / abre em 0,4 | 4 · 17 / 7 · 21 | 25,2 / 26,1 dB | 7,6 / 8,8 dB | 28,9 / 29,1 dB | 6,90 / 6,96 |
+
+Só o limite de 50 dB melhorou sem custo em cortes (o "Padrão" não mudou:
+13 cortes, ventilador 14,9 dB, teclado 5,8 dB, exatamente como antes). O que
+sobra de ruído no "Forte" vem quase todo da janela de hold (300 ms depois da
+última sílaba), onde o gate fica aberto de propósito; encurtar ou atenuar
+essa janela tira mais teclado, mas corta fala normal — trade-off que a
+bancada não sustenta. Nada disso muda a CPU (um RNNoise por microfone, como
+antes).
+
 Limites conhecidos, medidos: falatório/TV não é reduzido (o RNNoise
 classifica voz de fundo como voz); o "s" fraco no começo de palavra de quem
 fala muito baixo (−36 dBFS de pico) ainda perde parte (o próprio RNNoise o
@@ -692,101 +782,11 @@ rodada)**, causas encontradas no código:
    sem hold nem histerese**, e só reabria depois de **70 ms contínuos**
    acima. Rodando em `setInterval`, ainda sujeito a throttling de aba em
    segundo plano.
-2. Round-trip do Forte no servidor: o worklet de playback não pré-enche o
-   jitter buffer (começa a tocar com 1 quadro), então qualquer jitter de
-   rede acima de 20 ms vira underrun; e o VAD do backend devolve o hop
-   **cru** sempre que a probabilidade de fala é < 0,3
-   (`ProcessHopWithGate`) — o ruído nos silêncios nunca era suprimido.
+2. Round-trip do Forte no servidor (já removido): sem pré-enchimento do
+   jitter buffer, qualquer jitter de rede acima de 20 ms virava underrun, e
+   o áudio voltava cru quando o VAD do servidor dizia "não é fala".
 3. `noiseSuppression` nativo ligado junto do supressor neural no Forte.
 4. DTX ligado (ver acima).
-
-## Aprimoramento de voz no backend (perfil "Forte")
-
-> **Desligado por padrão desde 2026-10-28** (`CLOUD_VOICE_ENHANCE_ENABLED = false`
-> em `app/room-client.tsx`): o "Forte" passou a rodar no navegador (hoje RNNoise com limite de atenuação) — ver
-> [Supressão de ruído no cliente](#supressão-de-ruído-no-cliente-2026-10-28). O
-> código abaixo (cliente e `backend/VoiceEnhance*.cs`) continua intacto para
-> reavaliação; antes de religar, pré-encher o jitter buffer do playback e
-> parar de devolver o áudio cru quando o VAD diz "não é fala".
-
-Exceção explícita e deliberada (2026-10-14) ao princípio "o backend nunca vê
-mídia", registrada também em `CLAUDE.md`. O backend **não** se torna relay/SFU
-da chamada — a malha P2P continua carregando a voz entre participantes
-exatamente como nos outros perfis. O backend entra só como um serviço de
-aprimoramento em loop fechado: o cliente manda o áudio do PRÓPRIO microfone,
-o backend aplica DeepFilterNet3 (supressão de ruído neural) + Silero VAD
-(detecção de atividade de voz), devolve pro MESMO cliente, que usa esse áudio
-já aprimorado como a track real enviada à malha (`backend/VoiceEnhance.cs`,
-`backend/VoiceEnhanceOnnx.cs`, `backend/VoiceEnhanceDsp.cs`;
-`app/room-client/voice-enhance-connection.ts` + os dois worklets de
-captura/playback).
-
-**Fluxo**: `POST /api/calls/{roomId}/voice-enhance/ticket` (autenticado, exige
-`sessionId` de sinalização de voz já ativo naquela sala, reserva uma vaga em
-`VoiceEnhanceCapacityLimiter` — no teto, `503` e o cliente nem tenta) → ticket
-de uso único (TTL curto) → `GET /ws/calls/{roomId}/voice-enhance?ticket=...`
-(WebSocket **binário**, fora do backplane Redis — é um pipe privado 1:1 local
-à instância que aceitou o socket, sem necessidade de estado compartilhado
-entre réplicas). Cada mensagem é um frame de 20ms: cabeçalho de 8 bytes
-(`sequence`+`timestampMs`) + 1920 bytes PCM16LE mono 48kHz; o servidor separa
-em 2 hops de 10ms, roda o VAD (pula a inferência cara do DF3 em silêncio) e o
-DeepFilterNet3, devolve o áudio aprimorado com o mesmo cabeçalho ecoado (o
-cliente mede RTT com isso). `sequence = 0xFFFFFFFF` é o sinal de controle de
-drenagem graciosa do servidor.
-
-**Nunca logado, gravado ou persistido** — nem o payload de áudio, nem em
-`catch`/mensagens de erro, em nenhum ponto do pipeline.
-
-**Fallback automático**: se o ticket/WebSocket falhar ao conectar, o cliente
-cai de imediato pro processamento local (RNNoise + gate, o mesmo do perfil
-forte de antes dessa feature), sem retry. Se a conexão cair ou degradar
-(RTT alto, underruns) DURANTE a chamada, há até 1 tentativa de reconexão; se
-falhar de novo, degrada permanentemente pro resto daquela chamada (nunca
-oscila entre servidor/local) — `shouldDegradeToLocal` em
-`app/room-client/voice-enhance-connection.ts` é a decisão pura por trás disso.
-
-**Modelos**: `deepfilter.onnx` (DeepFilterNet3, checkpoint público
-`Rikorose/DeepFilterNet` v0.5.6) + `deepfilter-auxiliary.bin` (matrizes ERB e
-janela de análise/síntese, carregadas do arquivo, não re-derivadas) +
-`silero_vad.onnx`, todos em `backend/VoiceEnhanceModels/`. O grafo do DF3 só
-contém a rede (máscara ERB + coeficientes de deep filter); o STFT/ISTFT e a
-normalização de features são implementados em `VoiceEnhanceDsp.cs`/
-`VoiceEnhanceOnnx.cs` a partir dos parâmetros públicos do modelo — a
-normalização e o lookahead de 2 frames ainda não foram validados bit-a-bit
-contra o checkpoint PyTorch original (lacuna conhecida, não assumir
-equivalência perceptual perfeita sem medir).
-
-**Desempenho (corrigido em 2026-10-14, histórico de incidente)**: a primeira
-versão desta feature processava cada hop de 10ms em ~32ms (MathNet.Numerics
-não cacheia o setup do Bluestein pra FFT de tamanho não-potência-de-2 —
-recalculava do zero a cada chamada, e intercalado com a inferência ONNX real
-isso subia pra ~7ms só na FFT), caindo pra trás do tempo real durante fala e
-cortando a voz em produção — por isso o kill switch
-`CLOUD_VOICE_ENHANCE_ENABLED` existiu temporariamente. Corrigido substituindo
-a FFT por uma implementação própria com setup precomputado estaticamente
-(`backend/VoiceEnhanceFft.cs`, Bluestein, verificada contra DFT de força
-bruta em `tests/backend/VoiceEnhanceFftTests.cs`) e forçando `SessionOptions`
-de thread único nas duas `InferenceSession`s (`SingleThreadedSessionOptions`
-em `VoiceEnhanceOnnx.cs` — o paralelismo automático do ONNX Runtime piora a
-cauda de latência pra um modelo deste tamanho, medido empiricamente). Com as
-duas correções, `ProcessHop` completo mede p50≈2,1ms p99≈3,8ms numa única
-sessão (antes: p50≈5-12ms, max observado de até 121ms) — margem confortável
-contra o orçamento de ~10ms/hop.
-
-**Limite de capacidade**: `VOICE_ENHANCE_MAX_SESSIONS` (env var, padrão **4**,
-reduzido de 8 em 2026-10-14) limita sessões simultâneas — Railway hoje é vCPU
-compartilhada, sem GPU, e a inferência é CPU-bound. Medido empiricamente que 8
-sessões concorrentes numa máquina de 4 núcleos já degradam a cauda (p99≈11ms/
-hop, passando do orçamento de 20ms/frame) por oversubscription; sem saber o
-número real de vCPUs do container no Railway, o padrão foi reduzido por
-segurança — calibrar com os logs de p50/p95 reais (`VoiceEnhanceSession.
-RecordLatency`) antes de aumentar. Sob sobrecarga a saída é sempre degradar
-sessões pro processamento local, nunca deixar fila de frames crescer. Rodar
-no mesmo processo que a API (não um serviço separado) é uma decisão revisável
-se a telemetria mostrar o backend sufocando — ver "Limites conhecidos".
-
-**Fora de escopo**: remoção de outra voz ao fundo (o "Background Voice
-Removal"/BVC da Krisp) — não há modelo aberto maduro e leve equivalente hoje.
 
 ## Sessão sincronizada de arquivo local (`playback-sync.ts` + `room-client.tsx`)
 
@@ -916,11 +916,3 @@ modelagem de ameaça e riscos conhecidos: [`docs/agent-index/desktop.md`](../../
 - DRM de serviços de streaming pode gerar tela preta ou remover áudio. **O projeto
   não contorna DRM e não deve passar a contornar.**
 - P2P revela IP entre participantes.
-- Aprimoramento de voz no backend (perfil "Forte") roda hoje no mesmo
-  processo da API, limitado por `VOICE_ENHANCE_MAX_SESSIONS` — CPU
-  compartilhada do Railway, sem GPU, então cada sessão simultânea tem custo
-  real. Se a telemetria mostrar o backend sufocando sob carga, separar esse
-  serviço em um segundo deploy Railway é o próximo passo natural (decisão
-  revisável, não definitiva). Normalização de features e lookahead do
-  DeepFilterNet3 não foram validados bit-a-bit contra o checkpoint PyTorch
-  original — qualidade percebida pode divergir da referência.

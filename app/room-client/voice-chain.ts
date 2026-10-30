@@ -10,7 +10,7 @@
 // "Padrão"/"Forte": source → inputGain → [nivelador] → highPass → RNNoise
 //   (limite de atenuação + gate por VAD, voice-rnnoise-worklet.ts) →
 //   compressor → compensação do makeup → limiter.
-import { MIC_COMPRESSOR, MIC_COMPRESSOR_MAKEUP_DB, MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_LEVELER_MAX_BOOST_DB, MIC_LEVELER_MAX_CUT_DB, MIC_LEVELER_SILENCE_DB, MIC_LEVELER_SMOOTHING, MIC_LEVELER_TARGET_DB, MIC_LEVELER_TIME_CONSTANT_S, VOICE_ACTIVITY, VOICE_VAD_LOOKAHEAD_FRAMES, dryMixGain, neuralSuppressorFor, softLimiterCurve, voiceVadGateParams, type NeuralSuppressor, type VoiceSettings } from "../voice-settings";
+import { MIC_COMPRESSOR, MIC_COMPRESSOR_MAKEUP_DB, MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_LEVELER_MAX_BOOST_DB, MIC_LEVELER_MAX_CUT_DB, MIC_LEVELER_SILENCE_DB, MIC_LEVELER_SMOOTHING, MIC_LEVELER_TARGET_DB, MIC_LEVELER_TIME_CONSTANT_S, neuralSuppressorFor, softLimiterCurve, voiceRnnoiseParams, type NeuralSuppressor, type VoiceSettings } from "../voice-settings";
 import { createVoiceRnnoiseNode, loadVoiceRnnoiseWorkletModule, type VoiceRnnoiseNode } from "./voice-rnnoise-worklet";
 
 export type VoiceChainOptions = {
@@ -21,8 +21,6 @@ export type VoiceChainOptions = {
   /** Supressor que já travou nesta aba (processorerror) não é tentado de novo. */
   isSuppressorBroken?: (kind: NeuralSuppressor) => boolean;
   onSuppressorError?: (kind: NeuralSuppressor) => void;
-  /** Gancho do round-trip de aprimoramento no servidor (desligado): recebe o fim da cadeia e devolve o novo fim, ou null para seguir no RNNoise local. */
-  insertCloudEnhance?: (chainEnd: AudioNode) => Promise<AudioNode | null>;
 };
 
 export type VoiceChain = {
@@ -39,7 +37,6 @@ export type VoiceChain = {
   levelerTick?: () => void;
   /** Transições do VAD do RNNoise (true = voz). */
   onVoiceActivity: (listener: (speaking: boolean) => void) => void;
-  cloudEnhanceActive: boolean;
   /** Desconecta todos os nós da cadeia e solta o supressor (não fecha o contexto). */
   disconnect(): void;
 };
@@ -73,7 +70,7 @@ export async function buildVoiceChain(context: BaseAudioContext, source: AudioNo
     const neural = neuralSuppressorFor(settings.noiseSuppression);
     if (!neural) {
       inputGain.connect(limiter);
-      return { inputGain, limiter, output: limiter, cloudEnhanceActive: false, disconnect, onVoiceActivity: () => undefined };
+      return { inputGain, limiter, output: limiter, disconnect, onVoiceActivity: () => undefined };
     }
 
     // Passa-altas Butterworth de 2ª ordem (12 dB/oitava) só para rumble (ver
@@ -94,31 +91,23 @@ export async function buildVoiceChain(context: BaseAudioContext, source: AudioNo
       inputGain.connect(highPass);
     }
 
-    let chainEnd: AudioNode = highPass;
-    let suppressorKind: NeuralSuppressor | null = null;
-    let cloudEnhanceActive = false;
-    const enhanced = options.insertCloudEnhance ? await options.insertCloudEnhance(chainEnd) : null;
-    if (enhanced) { chainEnd = enhanced; cloudEnhanceActive = true; }
-    else {
-      // Exatamente UM supressor (RNNoise, banda cheia, 48 kHz), em
-      // AudioWorklet, antes do Opus — com o limite de atenuação e o gate por
-      // VAD dentro do mesmo processador. Se não carregar, a exceção sobe e
-      // enableMic cai pro filtro nativo do navegador.
-      if (options.isSuppressorBroken?.(neural)) throw new Error("O supressor de ruído travou neste dispositivo.");
-      const [wasmBinary] = await Promise.all([options.loadRnnoiseWasm(), loadVoiceRnnoiseWorkletModule(context)]);
-      suppressor = track(createVoiceRnnoiseNode(context, { wasmBinary, dryGain: dryMixGain(settings.noiseSuppression) ?? 0, vad: VOICE_ACTIVITY, gate: voiceVadGateParams(settings.noiseSuppression, settings.noiseGate), lookaheadFrames: VOICE_VAD_LOOKAHEAD_FRAMES }));
-      suppressorKind = neural;
-      const runningKind = neural;
-      // Se o processador lançar na thread de áudio (ou o WASM não instanciar
-      // lá dentro), o nó passa a emitir silêncio: avisa quem montou.
-      suppressor.onprocessorerror = () => options.onSuppressorError?.(runningKind);
-      suppressor.port.onmessage = (event) => {
-        if (typeof event.data === "boolean") listeners.forEach((listener) => listener(event.data));
-        else if (event.data && typeof event.data === "object" && "error" in event.data) options.onSuppressorError?.(runningKind);
-      };
-      chainEnd.connect(suppressor);
-      chainEnd = suppressor;
-    }
+    // Exatamente UM supressor (RNNoise, banda cheia, 48 kHz), em
+    // AudioWorklet, antes do Opus — com o limite de atenuação e o gate por
+    // VAD dentro do mesmo processador. Se não carregar, a exceção sobe e
+    // enableMic cai pro filtro nativo do navegador.
+    if (options.isSuppressorBroken?.(neural)) throw new Error("O supressor de ruído travou neste dispositivo.");
+    const [wasmBinary] = await Promise.all([options.loadRnnoiseWasm(), loadVoiceRnnoiseWorkletModule(context)]);
+    const rnnoise = suppressor = track(createVoiceRnnoiseNode(context, { wasmBinary, ...voiceRnnoiseParams(settings) }));
+    const suppressorKind: NeuralSuppressor = neural;
+    // Se o processador lançar na thread de áudio (ou o WASM não instanciar
+    // lá dentro), o nó passa a emitir silêncio: avisa quem montou.
+    rnnoise.onprocessorerror = () => options.onSuppressorError?.(suppressorKind);
+    rnnoise.port.onmessage = (event) => {
+      if (typeof event.data === "boolean") listeners.forEach((listener) => listener(event.data));
+      else if (event.data && typeof event.data === "object" && "error" in event.data) options.onSuppressorError?.(suppressorKind);
+    };
+    highPass.connect(rnnoise);
+    const chainEnd: AudioNode = rnnoise;
 
     const compressor = track(mono(context.createDynamicsCompressor()));
     compressor.channelInterpretation = "speakers";
@@ -142,8 +131,7 @@ export async function buildVoiceChain(context: BaseAudioContext, source: AudioNo
       const samples = new Float32Array(analyser.fftSize);
       let smoothedDb = MIC_LEVELER_TARGET_DB;
       let warm = false;
-      // Sem VAD (round-trip do servidor) o nivelador mede sempre, como antes.
-      let speaking = !suppressor;
+      let speaking = false;
       listeners.add((value) => { speaking = value; });
       levelerTick = () => {
         if (!speaking) return;
@@ -159,10 +147,8 @@ export async function buildVoiceChain(context: BaseAudioContext, source: AudioNo
     }
 
     return {
-      inputGain, limiter, output: limiter, highPass, compressor, cloudEnhanceActive, disconnect,
+      inputGain, limiter, output: limiter, highPass, compressor, disconnect, suppressor: rnnoise, suppressorKind,
       onVoiceActivity: (listener) => { listeners.add(listener); },
-      ...(suppressor ? { suppressor } : {}),
-      ...(suppressorKind ? { suppressorKind } : {}),
       ...(levelerGain ? { levelerGain } : {}),
       ...(levelerTick ? { levelerTick } : {}),
     };

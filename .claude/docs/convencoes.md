@@ -75,7 +75,7 @@ decorativa, sem comentário óbvio. Siga isso.
 ### Erros e avisos
 
 - Erro de formulário → estado `error` renderizado em `<p className="form-error">`.
-- Aviso efêmero → `setNotice("…")`, que some sozinho em 4,2 s no componente `Toast` (`app/ui/toast.tsx`).
+- Aviso efêmero → `setNotice("…")` de `useNotice()` (`app/ui/toast.tsx`), mostrado pelo `<Toast>` único (topo, ícone por tipo, fechar). O tipo sai do texto; em `catch` passe `{ kind: "error", title }`. Some sozinho (4,2 s informação/sucesso, 6 s aviso, 7 s erro; carregando fica até ser trocado). Ver `design-system.md` → "Aviso (toast)".
 - Falha de rede que pode ser transitória é engolida com comentário, não vira toast.
 
 ## 3. Backend (.NET)
@@ -114,10 +114,8 @@ decorativa, sem comentário óbvio. Siga isso.
 - `FRONTEND_URL` alimenta o CORS — múltiplas origens separadas por vírgula.
 - Segredo nunca no repositório; some a variável em `.env.example` (raiz e/ou
   `backend/.env.example`) e documente no `README.md`.
-- Áudio recebido por `/ws/calls/{roomId}/voice-enhance` (aprimoramento de voz
-  do perfil "Forte") nunca é logado (nem em `catch`/erro), nunca gravado em
-  disco, nunca persistido em tabela nenhuma — existe só em memória pela
-  duração do processamento de um frame.
+- O backend não recebe áudio nem vídeo de ninguém: não existe endpoint que
+  aceite mídia (o antigo `/ws/calls/{roomId}/voice-enhance` saiu em 2026-10-29).
 
 ## 5. Testes
 
@@ -145,10 +143,8 @@ todo `<select>` tem `<label htmlFor>`, `<audio>` tem `aria-label`, botões têm
   `app/globals.css`/`app/ui/`.
 - Não construir em cima de `db/`, `drizzle/` ou `examples/` (resíduo do template).
 - Não mover mídia para o backend sem decisão arquitetural explícita (o P2P é
-  o produto) — a única exceção hoje é o aprimoramento de voz do perfil
-  "Forte" (`backend/VoiceEnhance.cs`, ver `arquitetura.md`), decidida e
-  documentada em 2026-10-14; essa exceção não abre a porta para outras sem o
-  mesmo nível de decisão explícita.
+  o produto). Não há exceção hoje: o round-trip de áudio do perfil "Forte"
+  foi removido em 2026-10-29 e a supressão de ruído roda só no navegador.
 - Não introduzir analytics, telemetria ou terceiros — o rodapé promete "Sem analytics".
 - Não fazer nada que contorne DRM.
 

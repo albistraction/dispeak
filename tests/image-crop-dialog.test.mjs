@@ -15,7 +15,8 @@ test("enquadra avatares e capas localmente antes do upload", async () => {
   assert.match(crop, /context\.drawImage\(image, drawX, drawY, drawWidth, drawHeight\)/);
   assert.match(crop, /canvas\.toBlob/);
   // avatar e banner pessoais passam pelo editor de perfil e ícone/banner do servidor pelas configurações do servidor — os dois por onPickAsset → prepareProfileAsset
-  const serverLayer = await readFile(new URL("app/workspace-client/server-settings-layer.tsx", root), "utf8");
+  // os campos e a prévia moraram para server-profile-form.tsx (os mesmos da criação do servidor)
+  const serverLayer = await readFile(new URL("app/workspace-client/server-settings-layer.tsx", root), "utf8") + await readFile(new URL("app/workspace-client/server-profile-form.tsx", root), "utf8");
   assert.equal(workspace.match(/onPickAsset=\{prepareProfileAsset\}/g)?.length, 2);
   assert.match(serverLayer, /if \(file\) onPickAsset\(file, kind\);/);
   assert.match(serverLayer, /\{pickFile\("server-icon"\)\}[\s\S]*?\{pickFile\("server-banner"\)\}/);

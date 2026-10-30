@@ -9,16 +9,6 @@
     <PackageReference Include="AWSSDK.S3" Version="3.7.510.8" />
     <PackageReference Include="Npgsql" Version="10.0.3" />
     <PackageReference Include="StackExchange.Redis" Version="3.2.1" />
-    <!-- Aprimoramento de voz no servidor (perfil "Forte", ver
-         .claude/docs/arquitetura.md#aprimoramento-de-voz-no-backend-perfil-forte):
-         Microsoft.ML.OnnxRuntime roda DeepFilterNet3/Silero VAD. A FFT real de
-         960 pontos do STFT é implementada à mão em VoiceEnhanceFft.cs (Bluestein
-         com setup precomputado estaticamente) — MathNet.Numerics foi removida
-         (2026-10-14): não expõe nenhum "plano" reaproveitável pra tamanhos que
-         não são potência de 2, e intercalada com a inferência ONNX real isso
-         custava ~7ms/chamada (quase todo o orçamento de um hop de 10ms),
-         suficiente pra cortar a voz em produção. -->
-    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.31.0" />
     <!-- Soundboard (MyInstants, backend/MyInstantsService.cs): o site não tem
          API pública/JSON — o wrapper de terceiro que existia antes (github.com/
          abdipr/myinstants-api) ficou indisponível (DEPLOYMENT_PAUSED), então o
@@ -26,16 +16,5 @@
          aquele wrapper fazia internamente (PHP + simple_html_dom). HtmlAgilityPack
          é pura managed, padrão de fato pra parsing de HTML em .NET. -->
     <PackageReference Include="HtmlAgilityPack" Version="1.11.72" />
-  </ItemGroup>
-  <ItemGroup>
-    <!-- Modelos ONNX/config do aprimoramento de voz: não são código, então o
-         SDK não os inclui no publish por padrão (ver backend/Dockerfile — o
-         estágio runtime só recebe o que está em /app/publish). CopyToPublishDirectory
-         garante que entrem na imagem Docker junto do binário. -->
-    <!-- .json já entra como Content por padrão (glob implícito do SDK) — só
-         precisa de Update pra ganhar CopyToPublishDirectory. .onnx/.bin não
-         são reconhecidos pelo glob implícito, então precisam de Include. -->
-    <Content Update="VoiceEnhanceModels\**\*.json" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="VoiceEnhanceModels\**\*.onnx;VoiceEnhanceModels\**\*.bin" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

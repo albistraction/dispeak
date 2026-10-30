@@ -14,17 +14,13 @@ Para implementar features, use o agente [`dev-concord`](.claude/agents/dev-conco
 
 ## Não negociável
 
-- **O backend não vê mídia de vídeo, tela ou webcam, e nunca persiste áudio.**
-  Ele guarda contas/salas/chat e faz sinalização. Exceção explícita e
-  deliberada (2026-10-14): quando o perfil de supressão de ruído "Forte" está
-  ativo, o áudio cru do PRÓPRIO microfone do usuário passa em round-trip por
-  um serviço de aprimoramento no backend (DeepFilterNet3 + Silero VAD via
-  ONNX Runtime, `backend/VoiceEnhance*.cs`) antes de entrar na malha P2P —
-  nunca logado, gravado ou persistido, e nunca encaminhado a outro
-  participante pelo backend (a malha de voz continua 100% P2P entre
-  navegadores). Qualquer outra proposta de mover mídia para o backend fora
-  dessa exceção pontual exige uma decisão explícita igual a esta, documentada
-  aqui. Ver [arquitetura.md](.claude/docs/arquitetura.md#aprimoramento-de-voz-no-backend-perfil-forte).
+- **O backend nunca vê nem persiste mídia nenhuma** — nem vídeo, tela ou
+  webcam, nem áudio, sem exceções. Ele guarda contas/salas/chat e faz
+  sinalização; a supressão de ruído (inclusive o perfil "Forte") roda só no
+  navegador. A antiga exceção de 2026-10-14 (round-trip do microfone por um
+  serviço de aprimoramento no backend) foi removida por inteiro em
+  2026-10-29. Qualquer proposta de mover mídia para o backend exige uma
+  decisão explícita, documentada aqui antes de implementar.
 - **UI em pt-BR acentuado**, identificadores em inglês.
 - **Tailwind CSS no JSX** é o padrão de estilo do frontend (decisão de 2026-09-10,
   substitui o antigo sistema de classes semânticas retrô). Componentes de UI

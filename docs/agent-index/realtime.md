@@ -25,16 +25,6 @@ realmente usada pelo frontend, tanto para voz de canal quanto para chamada
 privada). Handler: `VoiceSignalingRegistry.RunAsync`
 ([`VoiceSignaling.cs`](../../backend/VoiceSignaling.cs):134).
 
-Terceira rota, de natureza bem diferente das duas acima:
-`[ENDPOINT:GET:/ws/calls/{roomId}/voice-enhance]` — carrega frames
-**binários** de PCM (aprimoramento de voz do perfil "Forte", ver
-[media-and-webrtc.md](media-and-webrtc.md#aprimoramento-de-voz-no-backend-perfil-forte)),
-nunca JSON de sinalização, e **não passa pelo backplane** (`IVoiceRealtimeBackplane`/
-Redis) — é um pipe privado 1:1 local à instância que aceitou o socket, sem
-necessidade de estado compartilhado entre réplicas, já que uma queda dele não
-afeta terceiros (o cliente simplesmente cai para processamento local). Handler:
-`VoiceEnhanceSession` (`backend/VoiceEnhance.cs`).
-
 ## Criação e encerramento
 
 1. Cliente pede `POST /api/calls/{roomId}/signal-ticket` (autenticado) →
@@ -199,12 +189,6 @@ chegar) e fecha os sockets com o código **4009** (`ServerDrainingCloseCode`,
 diferente de 4004). O cliente trata 4009 como queda transitória — reconecta
 quase na hora (jitter curto, sem esperar o backoff exponencial normal) contra
 a réplica nova.
-
-`VoiceEnhanceHostedService.StopAsync` espelha o mesmo desenho pras sessões de
-aprimoramento de voz: avisa cada conexão aberta com o frame de controle
-`sequence=0xFFFFFFFF` antes de fechar o socket (código **4012**, distinto dos
-códigos de sinalização acima) — sem "vaga adormecida"/linger, já que é um
-pipe privado 1:1 e uma queda não precisa de retomada coordenada com terceiros.
 
 ## Autenticação
 

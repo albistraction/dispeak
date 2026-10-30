@@ -19,6 +19,8 @@
 //   npm run voice-bench -- --profiles balanced,strong:aggressive --levels -24 --noises limpo,teclado --verbose
 //   npm run voice-bench -- --wav --out <pasta> # grava os WAVs de cada cenário para ouvir (padrão da pasta: %TEMP%/concord-voice-bench)
 //   npm run voice-bench -- --app-root <pasta> # mede a cadeia de outra cópia de app/ (ex.: git show de um commit antigo)
+//   npm run voice-bench -- --tune '{"VOICE_RNNOISE_TUNING":{"strong":{"passes":2}}}' # experimenta parâmetros sem editar o código
+//   npm run voice-bench -- --summary         # só a tabela-resumo por perfil (soma de cortes, média de redução)
 // As falas de teste são geradas uma vez com o TTS do Windows em
 // tests/fixtures/voice/ (ignoradas pelo git); ruídos são sintetizados aqui.
 import { spawn, spawnSync } from "node:child_process";
@@ -164,6 +166,7 @@ function micHiss(length) { const rand = random(9); const out = Float32Array.from
 const hiss = micHiss(length);
 const PROFILE_KEY = option("--profiles", "light,balanced,strong:gentle,strong:medium,strong:aggressive").split(",");
 
+const tune = option("--tune", null) ? JSON.parse(option("--tune", null)) : null;
 const quick = flag("--quick");
 const onlyLevels = option("--levels", null)?.split(",");
 const onlyNoises = option("--noises", null)?.split(",");
@@ -191,7 +194,11 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>voice-bench</title><sc
 import { buildVoiceChain } from "/app/room-client/voice-chain.ts";
 import { RnnoiseWorkletNode, loadRnnoise } from "/pkg/index.js";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-window.runScenario = async ({ id, settings, length }) => {
+// --tune: mescla um JSON nos objetos exportados de voice-settings.ts (ex.:
+// {"VOICE_RNNOISE_TUNING":{"strong":{"passes":2}}}) para experimentar sem editar o código.
+const merge = (target, patch) => { for (const [key, value] of Object.entries(patch)) { if (value && typeof value === "object" && target[key] && typeof target[key] === "object") merge(target[key], value); else target[key] = value; } };
+window.runScenario = async ({ id, settings, length, tune }) => {
+  if (tune) merge(await import("/app/voice-settings.ts"), tune);
   const input = new Float32Array(await (await fetch("/input/" + id)).arrayBuffer());
   const ctx = new OfflineAudioContext(1, length, 48000);
   const buffer = ctx.createBuffer(1, length, 48000);
@@ -360,7 +367,7 @@ if (flag("--compressor-only")) { await browser.close(); server.close(); process.
 const cleanFrames = new Map();
 for (const scenario of scenarios) {
   const settings = { noiseSuppression: scenario.profile, noiseGate: scenario.gate, echoCancellation: true, autoGainControl: true, version: 2 };
-  const result = await browser.evaluate(`window.runScenario(${JSON.stringify({ id: scenario.id, settings, length })})`);
+  const result = await browser.evaluate(`window.runScenario(${JSON.stringify({ id: scenario.id, settings, length, tune })})`);
   const raw = outputs.get(scenario.id);
   if (!raw) throw new Error(`Sem saída para ${scenario.id}`);
   const delay = estimateDelay(scenario.input, raw);
@@ -388,8 +395,21 @@ const table = rows.map(({ scenario, delay, drop, noise, distortion, gateTransiti
 const widths = header.map((title, column) => Math.max(title.length, ...table.map((row) => row[column].length)));
 const line = (cells) => "| " + cells.map((cell, column) => cell.padEnd(widths[column])).join(" | ") + " |";
 const report = [line(header), "|" + widths.map((w) => "-".repeat(w + 2)).join("|") + "|", ...table.map(line)].join("\n");
-console.log(report);
+if (!flag("--summary")) console.log(report);
 writeFileSync(join(outDir, "report.md"), report + "\n");
+// Resumo por perfil: soma de cortes e média da redução relativa à fala por ruído.
+const summary = new Map();
+for (const { scenario, drop, noise, distortion } of rows) {
+  const key = scenario.id.split("_")[0];
+  const entry = summary.get(key) ?? { cuts: 0, ms: 0, lsd: [], byNoise: {}, byLevel: {} };
+  entry.cuts += drop.count; entry.ms += drop.totalMs; entry.lsd.push(distortion.lsdDb);
+  entry.byLevel[scenario.levelName] = (entry.byLevel[scenario.levelName] ?? 0) + drop.count;
+  (entry.byNoise[scenario.noiseName] ??= []).push(noise.relativeDb);
+  summary.set(key, entry);
+}
+const mean = (values) => values.reduce((sum, value) => sum + value, 0) / values.length;
+console.log("\nResumo (redução rel. à fala = média dos níveis):");
+for (const [key, entry] of summary) console.log(`  ${key.padEnd(18)} cortes ${String(entry.cuts).padStart(3)} (${fmt(entry.ms, 0).padStart(4)} ms; por nível ${Object.entries(entry.byLevel).map(([level, count]) => `${level}:${count}`).join(" ")}) · ${Object.entries(entry.byNoise).map(([name, values]) => `${name} ${fmt(mean(values))} dB`).join(" · ")} · LSD ${fmt(mean(entry.lsd), 2)}`);
 writeFileSync(join(outDir, "report.json"), JSON.stringify(rows.map(({ scenario, delay, drop, noise, distortion, gateTransitions }) => ({ id: scenario.id, delay, drop, noise, distortion, gateTransitions })), null, 2));
 
 // Filtro nativo do navegador (o que o "Desligado" usa): o Chromium só

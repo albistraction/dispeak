@@ -54,18 +54,21 @@ public sealed partial class AppDatabase
         return members;
     }
 
-    public async Task<CommunityServer> CreateServerAsync(string name, Guid ownerId, CancellationToken ct)
+    public async Task<CommunityServer> CreateServerAsync(ServerProfileValues profile, Guid ownerId, CancellationToken ct)
     {
         var serverId = Guid.NewGuid();
         var createdAt = DateTimeOffset.UtcNow;
+        var name = profile.Name;
         var text = new CommunityChannel(Guid.NewGuid(), serverId, "geral", "text", ownerId, createdAt);
         var voice = new CommunityChannel(Guid.NewGuid(), serverId, "sala principal", "voice", ownerId, createdAt);
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
-        await using (var command = new NpgsqlCommand("INSERT INTO community_servers (id, name, owner_id, created_at) VALUES (@id,@name,@owner,@created)", connection, transaction))
+        await using (var command = new NpgsqlCommand("INSERT INTO community_servers (id, name, owner_id, created_at, description, icon_url, banner_url, accent_color) VALUES (@id,@name,@owner,@created,@description,@icon,@banner,@accent)", connection, transaction))
         {
             command.Parameters.AddWithValue("id", serverId); command.Parameters.AddWithValue("name", name);
             command.Parameters.AddWithValue("owner", ownerId); command.Parameters.AddWithValue("created", createdAt);
+            command.Parameters.AddWithValue("description", (object?)profile.Description ?? DBNull.Value); command.Parameters.AddWithValue("icon", (object?)profile.IconUrl ?? DBNull.Value);
+            command.Parameters.AddWithValue("banner", (object?)profile.BannerUrl ?? DBNull.Value); command.Parameters.AddWithValue("accent", profile.AccentColor);
             await command.ExecuteNonQueryAsync(ct);
         }
         foreach (var channel in new[] { text, voice }) await InsertChannelAsync(channel, connection, transaction, ct);
@@ -75,7 +78,7 @@ public sealed partial class AppDatabase
             await member.ExecuteNonQueryAsync(ct);
         }
         await transaction.CommitAsync(ct);
-        return new CommunityServer(serverId, name, ownerId, createdAt, [text, voice]);
+        return new CommunityServer(serverId, name, ownerId, createdAt, [text, voice], profile.Description, profile.IconUrl, profile.BannerUrl, profile.AccentColor);
     }
 
     public async Task<CommunityChannel?> CreateChannelAsync(Guid serverId, string name, string kind, Guid userId, CancellationToken ct)

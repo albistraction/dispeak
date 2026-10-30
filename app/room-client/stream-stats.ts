@@ -1,0 +1,94 @@
+// Estatísticas de vídeo da transmissão de tela para o painel de depuração
+// (só administradores): lê o relatório do getStats() de UMA faixa e calcula
+// taxa e quadros por segundo a partir de duas leituras seguidas. Puro — sem
+// DOM — para o teste executar (tests/stream-stats.test.mjs).
+type RawStats = { type?: string; kind?: string; mediaType?: string; id?: string; timestamp?: number; [key: string]: unknown };
+
+export type StreamStatsSnapshot = {
+  direction: "outbound" | "inbound";
+  timestamp: number;
+  bytes: number;
+  frames: number;
+  framesPerSecond: number | null;
+  width: number | null;
+  height: number | null;
+  codec: string | null;
+  qualityLimitationReason: string | null;
+  rttMs: number | null;
+  packetsLost: number | null;
+  jitterMs: number | null;
+  framesDropped: number | null;
+  freezeCount: number | null;
+};
+
+export type StreamStatsView = StreamStatsSnapshot & { bitrateKbps: number | null; fps: number | null };
+
+const num = (value: unknown): number | null => typeof value === "number" && Number.isFinite(value) ? value : null;
+const isVideo = (stat: RawStats) => stat.kind === "video" || stat.mediaType === "video";
+
+/** Primeiro outbound-rtp (quem transmite) ou inbound-rtp (quem assiste) de vídeo do relatório. Com várias camadas (simulcast), a de maior resolução. */
+export function readVideoStats(report: Iterable<RawStats>): StreamStatsSnapshot | null {
+  const stats = [...report];
+  const byId = new Map(stats.map((stat) => [stat.id, stat]));
+  const rtp = stats.filter((stat) => (stat.type === "outbound-rtp" || stat.type === "inbound-rtp") && isVideo(stat))
+    .sort((left, right) => (num(right.frameWidth) ?? 0) - (num(left.frameWidth) ?? 0))[0];
+  if (!rtp) return null;
+  const outbound = rtp.type === "outbound-rtp";
+  const codec = typeof rtp.codecId === "string" ? byId.get(rtp.codecId) : undefined;
+  const mime = typeof codec?.mimeType === "string" ? codec.mimeType.replace(/^video\//i, "") : null;
+  const remote = outbound && typeof rtp.remoteId === "string" ? byId.get(rtp.remoteId) : stats.find((stat) => stat.type === "remote-inbound-rtp" && isVideo(stat));
+  const pair = stats.find((stat) => stat.type === "candidate-pair" && (stat.nominated === true || stat.selected === true) && stat.state === "succeeded");
+  const rtt = num(remote?.roundTripTime) ?? num(pair?.currentRoundTripTime);
+  return {
+    direction: outbound ? "outbound" : "inbound",
+    timestamp: num(rtp.timestamp) ?? 0,
+    bytes: num(outbound ? rtp.bytesSent : rtp.bytesReceived) ?? 0,
+    frames: num(outbound ? rtp.framesEncoded : rtp.framesDecoded) ?? 0,
+    framesPerSecond: num(rtp.framesPerSecond),
+    width: num(rtp.frameWidth),
+    height: num(rtp.frameHeight),
+    codec: mime,
+    qualityLimitationReason: outbound && typeof rtp.qualityLimitationReason === "string" ? rtp.qualityLimitationReason : null,
+    rttMs: rtt === null ? null : rtt * 1000,
+    packetsLost: outbound ? null : num(rtp.packetsLost),
+    jitterMs: outbound ? null : (num(rtp.jitter) === null ? null : (num(rtp.jitter) as number) * 1000),
+    framesDropped: outbound ? null : num(rtp.framesDropped),
+    freezeCount: outbound ? null : num(rtp.freezeCount),
+  };
+}
+
+/** Taxa (kbps) e fps entre duas leituras. Sem leitura anterior, contador que voltou (faixa trocada) ou intervalo nulo, a taxa fica desconhecida. */
+export function computeStreamRates(previous: StreamStatsSnapshot | null, next: StreamStatsSnapshot): StreamStatsView {
+  const elapsedMs = previous && previous.direction === next.direction ? next.timestamp - previous.timestamp : 0;
+  const valid = previous !== null && elapsedMs > 0 && next.bytes >= previous.bytes && next.frames >= previous.frames;
+  const bitrateKbps = valid ? ((next.bytes - previous.bytes) * 8) / elapsedMs : null;
+  const measuredFps = valid ? ((next.frames - previous.frames) * 1000) / elapsedMs : null;
+  return { ...next, bitrateKbps, fps: next.framesPerSecond ?? measuredFps };
+}
+
+const QUALITY_LIMITATION_LABELS: Record<string, string> = { none: "nenhuma", cpu: "CPU", bandwidth: "banda", other: "outra" };
+
+/** Linhas do painel, rótulos em pt-BR (valores ausentes viram "—"). */
+export function formatStreamStats(view: StreamStatsView): { label: string; value: string }[] {
+  const dash = (value: number | null, format: (value: number) => string) => value === null ? "—" : format(value);
+  const rows = [
+    { label: "Taxa", value: dash(view.bitrateKbps, (value) => value >= 1000 ? `${(value / 1000).toFixed(2)} Mbps` : `${Math.round(value)} kbps`) },
+    { label: "Quadros/s", value: dash(view.fps, (value) => value.toFixed(value < 10 ? 1 : 0)) },
+    { label: "Resolução", value: view.width && view.height ? `${view.width}×${view.height}` : "—" },
+    { label: "Codec", value: view.codec ?? "—" },
+  ];
+  if (view.direction === "outbound") {
+    rows.push({ label: "Limitação", value: view.qualityLimitationReason ? QUALITY_LIMITATION_LABELS[view.qualityLimitationReason] ?? view.qualityLimitationReason : "—" });
+    rows.push({ label: "RTT", value: dash(view.rttMs, (value) => `${Math.round(value)} ms`) });
+  } else {
+    rows.push({ label: "Pacotes perdidos", value: dash(view.packetsLost, (value) => String(value)) });
+    rows.push({ label: "Jitter", value: dash(view.jitterMs, (value) => `${value.toFixed(1)} ms`) });
+    rows.push({ label: "Quadros descartados", value: dash(view.framesDropped, (value) => String(value)) });
+    rows.push({ label: "Congelamentos", value: dash(view.freezeCount, (value) => String(value)) });
+    if (view.rttMs !== null) rows.push({ label: "RTT", value: `${Math.round(view.rttMs)} ms` });
+  }
+  return rows;
+}
+
+export const STREAM_DEBUG_STORAGE_KEY = "concord-screen-debug";
+export const STREAM_DEBUG_POLL_MS = 1000;

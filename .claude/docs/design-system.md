@@ -52,6 +52,8 @@ escala do Tailwind não bate com essa régua, e as asserções em
 | Composer | `form` com padding 0 8 e margin-top −16 (sem sobreposição quando a barra de voz está acima); caixa de 56, raio 8; anexo 32x32 raio 8 a 12 da borda esquerda; texto 16/22 começando a 64 da borda da caixa; à direita GIFs/figurinhas e gravar voz em `IconButton size="sm"` (32, raio 8, ícone 20, gap 8), o último a 13 da borda direita. Nada flutua por cima: o "Reportar um bug" é um botão de 32 nos `headerActions` | — |
 | Barra de chamada em tela cheia | só com `playerFullscreen && isConnectedToVoice`, dentro do `.player-shell`: centralizada embaixo sobre gradiente `from-black/85` (sempre por cima de vídeo, por isso não segue o tema claro), padding 64 0 16; botões 48, raio 8, ícone 24, gap 8; mic e fone divididos (48 + 1 + seta 20); webcam, tela, sessão, soundboard; separador de 1x32; desconectar 56 vermelho; sair da tela cheia 48 a 16/16 do canto. Ativo = `brand-500`, mutado = ícone `red-400`. Some com o auto-hide do player (2,8 s), nunca com foco de teclado ou popover aberto. Popovers do painel (menus de mic/fone, soundboard) entram por portal no `fullscreen-popover-host` da barra — portal para `document.body` fica por baixo da tela cheia. Tela e sessão saem da tela cheia antes de abrir o modal de escolha | `fullscreenCallBar` |
 | Grade da chamada | painel de mídia (`bg-stone-950` nos dois temas, é superfície de vídeo) aberto sem nada ampliado: quadradinhos 16:9 iguais, `rounded-lg`, gap 8, centralizados nos dois eixos; o tamanho sai de `bestGridLayout` (testa 1..n colunas e fica com o maior que cabe, medido por `ResizeObserver`) e a faixa tem largura travada em colunas × quadradinho, então a última linha centraliza sozinha. Ordem: sessão sincronizada, telas, webcams sem dono na chamada, uma vaga por participante (a webcam de quem está na chamada ocupa o quadradinho da pessoa). Participante: fundo `bg-stone-800 dark:bg-stone-900` com véu de 25% da cor de destaque, avatar 80 (`lg`/`md` em quadradinhos menores), pílula de nome no canto inferior esquerdo (`bg-black/60`, texto branco 12, mic/fone em `red-400` quando mutado), quem fala ganha anel interno de 2 `brand-400`; quem toca um som do soundboard ganha anel interno de 3 `sky-400` pela duração do som (piso 1,2 s, teto 15 s, 2 s sem duração) — vence o de fala e entra no rótulo acessível ("tocando som"). Tela: vídeo `object-contain` em preto + selo "Ao vivo" `red-600` no canto superior esquerdo; webcam `object-cover`. Hover/foco: véu `black/40` com "Assistir". Clicar amplia no player de sempre (controles, tela cheia e sincronia intocados) e os demais descem para uma faixa de quadradinhos de 160 (`w-40`) sem a fonte ampliada; "Ver em grade" no cabeçalho do painel ou Esc voltam. Entrada pela grade: ícone de grade no cabeçalho do canal quando há voz e "Ver tudo em grade" no seletor "Ao vivo" | `room-client/call-grid.tsx`, `call-grid-layout.ts` |
+| Player abrindo ("Assistir") | ao clicar em Assistir o painel abre na hora com o player em "Conectando à transmissão…" (ou "…à webcam"/"…à sessão sincronizada"): centralizado sobre o preto do vídeo, círculo de 56 `bg-white/10` com `RiLoader4Fill` girando em `brand-300`, título 16 semibold `stone-100`, linha 14 `stone-400`; `role="status"`. Depois de 2 tentativas de 12 s vira erro: círculo `red-500/15` com `RiErrorWarningFill` `red-400`, `role="alert"`, "Tentar de novo" (primário, `RiRefreshFill`) e "Fechar" | `room-client/live-watch.ts` |
+| Depuração da transmissão (só admin) | `IconButton sm` com `RiPulseFill` no cabeçalho do painel, só para `user.role === "admin"` (papel vindo do servidor) e só com uma tela/webcam ampliada; `aria-pressed`, preferência em `localStorage["concord-screen-debug"]`. Painel `w-56` no canto superior direito do vídeo (`top-14 right-3`), `bg-black/75` com borda `white/10` e blur (superfície de vídeo, igual nos dois temas), `font-mono` 11/16 `tabular-nums`; título "Depuração · envio/recepção" em `brand-300`; atualiza a cada 1 s | `room-client/stream-debug-overlay.tsx`, `stream-stats.ts` |
 | Barra de controles da chamada | embaixo da grade/do player, fora da tela cheia: os mesmos controles da barra de tela cheia (`renderCallControls`). Tem host de popover próprio (`call-bar-popover-host`, `h-0 w-0` em `left-1/2` acima da barra): menus de mic/fone e soundboard abertos POR ELA (origem `"call"`) entram nele por portal, centralizados (`left-1/2 -translate-x-1/2`); abertos pelo painel do usuário (origem `"dock"`, padrão) continuam ancorados na sidebar (`left-2`). Tela cheia vence sempre | `call-controls-bar`, `dockPopover`/`dockPopoverPlacement` |
 | Soundboard | popover de 352 × 416 (`w-[22rem] h-[26rem]`, limitado pela viewport), mesma superfície do de estatísticas da conexão (raio 8, borda, `shadow-2xl`, `bg-white dark:bg-stone-900`); cabeçalho "Soundboard" 14 semibold + fechar 24; busca, abas "Em alta"/"Buscar" em pílula; grade de 4 colunas de botões "instantâneos": esfera de 56 com `bg-radial` na cor do som (paleta própria em `soundboard-tones.ts`, escolhida por hash estável do id — sem violeta/índigo), brilho no topo, `shadow-md` colorida e `inset-shadow`, afunda 2 px no clique e ganha anel `sky-400` com `animate-ping` enquanto toca; nome embaixo em 11, até 2 linhas. Rodapé: alto-falante (silenciar efeitos, vermelho quando mudo) + `range-slider` de volume + porcentagem, e a atribuição ao MyInstants. A esfera é um objeto colorido igual nos dois temas; o entorno segue o tema | `workspace-client/soundboard-popover.tsx` |
 | Lista de membros | não medida; cabeçalho 49, linhas de ≥ 42 com avatar 32, margem 8, raio 8 | — |
@@ -69,6 +71,7 @@ borda `stone-200`/`stone-800`, backdrop `stone-950/55` com blur leve).
 | Fechar | 32x32, ícone 24, absoluto a 12 do topo e 16 da direita, raio 4 | `Dialog` |
 | Voltar (modal em passos) | `headerStart`: `IconButton` `sm` (32) espelhando o fechar, absoluto a 12 do topo e 16 da esquerda; ícone `RiArrowLeftFill` 20 | `Dialog` |
 | Compartilhar tela | `size="lg"`, dois passos no app desktop: (1) "Compartilhar tela" — abas sublinhadas Aplicativos/Telas (`role=tablist`, ativa com borda inferior 2 `brand-500`) + atualizar (`IconButton` `sm`), grade 3 colunas (2 no estreito) de miniaturas 16:9 raio 8 com ícone 16 + nome truncado, anel 2 `brand-500` na escolhida/foco; clicar escolhe e avança; "Usar captura do navegador" como link discreto à esquerda do rodapé; (2) "Configurações da transmissão" com voltar — cartão Transmitindo (miniatura 256 + nome + Alterar), linha read-only de Canal de voz, chips de Resolução e Taxa de quadros (h 36, raio 8, `aria-pressed`, escolhido = `brand-500` com texto branco); rodapé Cancelar + "Ao vivo" (ou "Parar transmissão" em vermelho durante a captura). No navegador só existe o passo 2 (o seletor nativo é o passo 1), com chips de Perfil (Nitidez/Jogo) e FPS | `room-client/screen-share-dialog.tsx` |
+| Criar servidor | 880 de largura (`className="max-w-[880px]"`), título "Criar servidor" + descrição; corpo em duas colunas a partir de `md` — os MESMOS campos das configurações do servidor (`ServerProfileFields`: Nome, Ícone, Banner, Cor do servidor, Descrição) à esquerda e a mesma prévia de 300 (`ServerProfilePreview`, `md:sticky`) à direita; uma coluna abaixo de `md`. Só o nome é obrigatório; ícone/banner pelo mesmo recorte (`ImageCropDialog` por cima, Esc fecha só ele). Rodapé Cancelar + "Criar servidor" ("Criando…"), desabilitado sem nome ou com envio de imagem em andamento | `workspace-client/create-server-dialog.tsx`, `server-profile-form.tsx` |
 | Corpo | `body="list"` 8 8 8 24 (espaço para a barra de rolagem), `body="form"` 16 24 (padrão), `body="flush"` sem padding lateral (configurações com nav própria) | `DIALOG_BODIES` |
 | Rodapé | `footer`: padding 16 24, ações à direita com gap 8; ação única principal pode ocupar a largura toda (`className="w-full"`); submit fora do `<form>` usa o atributo `form="id"` | `Dialog` |
 | Item de lista clicável | 54 de altura, raio 8, borda 1, ícone 20 a 17 da esquerda, texto 16/20 a 53, seta 20 à direita | `DIALOG_OPTION_CLASS` |
@@ -162,12 +165,44 @@ Antes de escrever markup novo, procure aqui. Não crie um botão/input/modal
 | `badge.tsx` | `Badge` | Contador circular/pílula (`tone`: `brand`/`danger`/`neutral`) — menções, pendências, participantes. |
 | `dialog.tsx` | `Dialog`, `DIALOG_OPTION_CLASS` | Modal centralizado padrão: backdrop com blur, cartão de raio 12 com borda, cabeçalho centralizado (`title` + `description`), corpo (`body`), rodapé de ações (`footer`), fechar no canto, fecha ao clicar fora (`dismissOnBackdrop`) — ver "Régua de geometria dos modais". Combine com `useEscapeClose` (em `app/overlay-utils.ts`) no componente pai para Esc — `Dialog` não decide sozinho quando Esc é seguro (confirmações destrutivas e ligações recebidas não fecham por Esc, ver `convencoes.md`). |
 | `field.tsx` | `Field`, `TextInput`, `TextArea`, `Select`, `FormError`, `InlineLabel` | Controles de formulário com borda/foco consistentes. `TextInput` encaminha `ref` (necessário para o input de mensagem e de edição). `FormError` já decide não renderizar nada quando vazio. |
-| `toast.tsx` | `Toast` | Aviso efêmero fixo no rodapé (substitui o antigo `.retro-toast`) — mesmo padrão de 4,2 s controlado pelo componente pai (`setNotice`/`useEffect` com `setTimeout`). |
+| `toast.tsx` + `notice.ts` | `Toast`, `useNotice` | **O único aviso do app** (2026-10-29; substituiu a pílula branca do rodapé). `const [notice, setNotice, dismissNotice] = useNotice()` + `<Toast notice={notice} onDismiss={dismissNotice} />`. `setNotice("…")` continua aceitando só o texto (o tipo sai do texto: reticências no fim = carregando, "Não foi possível…"/"falhou" = erro, "caiu"/"bloqueou"/"indisponível" = aviso, "copiado"/"enviado"/"salvo" = sucesso, senão informação; texto com mais de uma frase vira título + descrição sem mudar palavra) ou `{ kind, title, description, action }` — erro de `catch` passa `kind: "error"` explícito. Ver "Aviso (toast)" abaixo. |
 
 `jsx-a11y` não enxerga automaticamente que `TextInput`/`TextArea`/`Select`
 envolvem controles nativos — o mapeamento vive em
 `eslint.config.mjs` → `settings["jsx-a11y"].components`. Se criar um novo
 primitivo de campo, adicione-o lá também.
+
+## Aviso (toast) — padrão único (2026-10-29)
+
+Todo aviso efêmero (informação, carregando, sucesso, aviso, erro) passa pelo
+mesmo `<Toast>` de `app/ui/toast.tsx`; nenhuma tela monta barra própria.
+
+- **Posição**: topo, centralizado (`fixed inset-x-0 top-3`), `z-[1200]`
+  (acima de modal e popover), largura `min(28rem, 100vw − 2rem)`. No topo
+  ele não briga com o composer, o painel do usuário nem a barra da chamada.
+- **Cartão**: `rounded-xl`, borda 1, `shadow-2xl`, `bg-white
+  dark:bg-stone-900` (texto `stone-900`/`stone-50`) — os dois temas com a
+  mesma hierarquia. Faixa de 4 px na borda esquerda na cor do tipo.
+- **Ícone por tipo** (Remix preenchido, 20, num círculo de 32 tingido):
+  informação `RiInformationFill` e carregando `RiLoader4Fill` girando (só
+  com `motion-safe`) em `brand`; sucesso `RiCheckboxCircleFill` em
+  `emerald`; aviso `RiAlertFill` em `amber`; erro `RiErrorWarningFill` em
+  `red` — tons `100`/`700` no claro e `900/50`/`300` no escuro.
+- **Texto**: título 14/20 semibold; descrição opcional 14/20 atenuada.
+- **Ações**: botão opcional (`Button sm secondary`, fecha o aviso depois de
+  agir) e fechar (`IconButton sm`, "Fechar aviso").
+- **Duração** (`NOTICE_DURATION_MS`): informação e sucesso 4,2 s, aviso 6 s,
+  erro 7 s; carregando fica até ser trocado ou fechado (teto de 20 s só para
+  não ficar preso).
+- **Acessibilidade**: a região é sempre montada com `role="status"`,
+  `aria-live` `polite` (`assertive` para erro) e `aria-atomic`.
+- **Entrada**: `animate-toast-in` (desce 8 px e aparece em 180 ms; nada com
+  `prefers-reduced-motion`).
+
+Estado de carregamento de uma superfície (ex.: player abrindo uma
+transmissão) não é toast: fica na própria superfície — ver o "Conectando à
+transmissão…" do player (`room-client/live-watch.ts`), centralizado sobre o
+vídeo com o mesmo ícone de carregamento e, no erro, "Tentar de novo"/"Fechar".
 
 ## Ícones — Remix Icon (preenchido)
 
@@ -230,6 +265,7 @@ Nunca desenhe SVG manualmente.
 - [ ] Nenhuma classe CSS solta foi adicionada fora de `app/globals.css`.
 - [ ] A superfície não empilha servidor+canais+chat+membros sempre visíveis
       ao mesmo tempo (ver "Identidade visual" acima).
+- [ ] Aviso efêmero usa `setNotice`/`<Toast>` (`useNotice`), nunca uma barra própria.
 - [ ] Modal usa `Dialog`; popover ancorado segue a ordem de `z-index`
       (`600` popover / `1000` modal / `1200` toast).
 - [ ] Validei tema claro e escuro, com e sem conteúdo, foco/hover/disabled.

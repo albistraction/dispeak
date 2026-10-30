@@ -1,3 +1,5 @@
+import type { VoiceRnnoiseParams } from "./room-client/voice-rnnoise-worklet";
+
 export type NoiseSuppressionProfile = "light" | "balanced" | "strong";
 export type NoiseGateLevel = "gentle" | "medium" | "aggressive";
 
@@ -70,21 +72,32 @@ export function voiceVadGateParams(profile: NoiseSuppressionProfile, level: Nois
   return { floor: Math.pow(10, floorDb / 20), attackMs: VOICE_VAD_ATTACK_MS, releaseMs: VOICE_VAD_RELEASE_MS };
 }
 
-// Limite de atenuação (o `atten_lim_db` do DeepFilterNet): o RNNoise a 100%
+// Limite de atenuação (mistura de seco alinhado): o RNNoise a 100%
 // "molhado" zera bandas inteiras quadro a quadro e isso soa robótico/metálico
 // ("musical noise"). Misturando de volta o sinal seco, alinhado no tempo, a
 // `10^(-lim/20)`, nenhuma banda cai mais que `lim` dB — o ruído ainda some, a
 // voz não perde corpo. Saída = molhado·(1 − g) + seco·g: com fala passando
 // inteira (molhado ≈ seco) o ganho é unitário. "light" não tem supressor.
+// Forte 40 → 50 dB (2026-10-29, bancada): +2,3 dB de redução no ventilador
+// com os MESMOS cortes; o resto testado (2 passadas do RNNoise em série,
+// cauda do hold atenuada, hold/release mais curtos, piso do gate mais fundo,
+// limite menor durante a fala, limiares do VAD) ou dobrava os cortes na fala
+// normal ou não mudava nada — ver arquitetura.md, "Forte: o melhor RNNoise".
 export const NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB: Record<NoiseSuppressionProfile, number | null> = {
   light: null,
   balanced: 18,
-  strong: 40,
+  strong: 50,
 };
 
 export function dryMixGain(profile: NoiseSuppressionProfile): number | null {
   const limitDb = NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB[profile];
   return limitDb === null ? null : Math.pow(10, -limitDb / 20);
+}
+
+// Parâmetros completos do processador do RNNoise para um perfil (a cadeia e a
+// bancada montam o nó com isto). "light" nunca chega aqui.
+export function voiceRnnoiseParams(settings: Pick<VoiceSettings, "noiseSuppression" | "noiseGate">): VoiceRnnoiseParams {
+  return { dryGain: dryMixGain(settings.noiseSuppression) ?? 0, vad: VOICE_ACTIVITY, gate: voiceVadGateParams(settings.noiseSuppression, settings.noiseGate), lookaheadFrames: VOICE_VAD_LOOKAHEAD_FRAMES };
 }
 
 // Cadeia do microfone TRANSPARENTE (2026-10-28): só um passa-altas suave para
@@ -183,7 +196,7 @@ export function normalizeVoiceSettings(value: unknown): VoiceSettings {
 // Rótulos e ordem dos três modos expostos na UI (menu rápido + configurações).
 // "light" = Desligado (só o filtro nativo do navegador — ver nativeMicProcessing),
 // "balanced" = Padrão (RNNoise com limite de 18 dB + gate por VAD raso — o padrão),
-// "strong" = Forte (RNNoise com limite de 40 dB + gate por VAD na
+// "strong" = Forte (RNNoise com limite de 50 dB + gate por VAD na
 // sensibilidade guardada). Exatamente UM supressor por vez: com o neural ligado o
 // noiseSuppression nativo fica desligado (dois supressores em série deixam a
 // voz robótica e picotada).
@@ -193,10 +206,8 @@ export const NOISE_SUPPRESSION_LABELS: Record<NoiseSuppressionProfile, string> =
   balanced: "Padrão",
   strong: "Forte",
 };
-// O "Forte" roda inteiro no navegador — o round-trip pro servidor
-// (DeepFilterNet3, exceção documentada em CLAUDE.md) continua no código, mas
-// desligado em room-client.tsx (CLOUD_VOICE_ENHANCE_ENABLED). Desde a v2 o
-// "Forte" não usa mais o GTCRN (16 kHz por dentro, voz abafada): é o mesmo
+// O "Forte" roda inteiro no navegador — nenhum áudio vai para o servidor.
+// Desde a v2 o "Forte" não usa mais o GTCRN (16 kHz por dentro, voz abafada): é o mesmo
 // RNNoise de banda cheia, com mais atenuação e gate mais firme.
 export const NOISE_SUPPRESSION_DESCRIPTIONS: Record<NoiseSuppressionProfile, string> = {
   light: "Só o filtro de ruído nativo do navegador. Sua voz não passa pelo supressor neural.",

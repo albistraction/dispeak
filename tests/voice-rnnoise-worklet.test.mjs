@@ -134,9 +134,9 @@ test("gate por VAD: começo da sílaba não é cortado e a pausa cai até o piso
   assert.deepEqual(messages, [true, false, true, false]);
 });
 
-test("limite de atenuação: Padrão 18 dB, Forte 40 dB; Desligado sem supressor", () => {
+test("limite de atenuação: Padrão 18 dB, Forte 50 dB (bancada de 2026-10-29); Desligado sem supressor", () => {
   assert.equal(NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB.balanced, 18);
-  assert.equal(NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB.strong, 40);
+  assert.equal(NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB.strong, 50);
   assert.equal(dryMixGain("light"), null);
   assert.equal(voiceVadGateParams("light", "aggressive"), null);
   assert.ok(Math.abs(db(dryMixGain("balanced")) + 18) < 1e-9);

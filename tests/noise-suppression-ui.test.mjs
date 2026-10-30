@@ -125,7 +125,7 @@ test("supressão neural roda no cliente, antes do Opus: RNNoise de banda cheia n
   const chain = await readFile(new URL("app/room-client/voice-chain.ts", root), "utf8");
   assert.match(suppressorSource, /isSuppressorBroken: \(kind\) => brokenNeuralSuppressorsRef\.current\.has\(kind\),/);
   assert.match(chain, /if \(options\.isSuppressorBroken\?\.\(neural\)\) throw/);
-  assert.match(chain, /suppressor\.onprocessorerror = \(\) => options\.onSuppressorError\?\.\(runningKind\);/);
+  assert.match(chain, /rnnoise\.onprocessorerror = \(\) => options\.onSuppressorError\?\.\(suppressorKind\);/);
   assert.match(suppressorSource, /onSuppressorError: \(kind\) => \{/);
   // Rebuild após travar mantém o MESMO microfone (não cai pro dispositivo padrão).
   assert.match(suppressorSource, /void enableMic\(rawStream\.getAudioTracks\(\)\[0\]\?\.getSettings\(\)\.deviceId, voiceSettingsRef\.current, true\);/);
@@ -137,7 +137,7 @@ test("supressão neural roda no cliente, antes do Opus: RNNoise de banda cheia n
 
 test("limite de atenuação e gate por VAD vivem no processador do RNNoise, com os parâmetros do perfil", async () => {
   const chain = await readFile(new URL("app/room-client/voice-chain.ts", root), "utf8");
-  assert.match(chain, /dryGain: dryMixGain\(settings\.noiseSuppression\) \?\? 0, vad: VOICE_ACTIVITY, gate: voiceVadGateParams\(settings\.noiseSuppression, settings\.noiseGate\), lookaheadFrames: VOICE_VAD_LOOKAHEAD_FRAMES/);
+  assert.match(chain, /createVoiceRnnoiseNode\(context, \{ wasmBinary, \.\.\.voiceRnnoiseParams\(settings\) \}\)/);
   // O gate de energia depois do compressor saiu (cortava a voz) e o dry-mix
   // num segundo worklet também (o alinhamento agora é por construção).
   assert.doesNotMatch(chain, /createVoiceGateNode|createVoiceDryMixNode|RNNOISE_LATENCY_SAMPLES/);
@@ -149,18 +149,24 @@ test("limite de atenuação e gate por VAD vivem no processador do RNNoise, com 
   assert.match(room.slice(room.indexOf("function disposeVoiceSuppressor"), room.indexOf("function startMicrophoneMeter")), /handle\.chain\.disconnect\(\);/);
 });
 
-test("o round-trip de aprimoramento no servidor fica desligado por padrão (o Forte é local)", async () => {
+test("nenhum áudio vai para o backend: o round-trip de aprimoramento (DeepFilterNet) saiu por inteiro", async () => {
+  const { readdir } = await import("node:fs/promises");
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  assert.match(room, /const CLOUD_VOICE_ENHANCE_ENABLED = false;/);
-  // O código do round-trip continua lá, só atrás do flag.
-  assert.match(room, /if \(!CLOUD_VOICE_ENHANCE_ENABLED \|\| settings\.noiseSuppression !== "strong"/);
+  const chain = await readFile(new URL("app/room-client/voice-chain.ts", root), "utf8");
+  const program = await readFile(new URL("backend/Program.cs", root), "utf8");
+  const csproj = await readFile(new URL("backend/Circulo.Api.csproj", root), "utf8");
+  for (const source of [room, chain]) assert.doesNotMatch(source, /voice-enhance|VoiceEnhance|CLOUD_VOICE_ENHANCE|insertCloudEnhance|cloudEnhance/);
+  assert.doesNotMatch(program, /voice-enhance|VoiceEnhance/);
+  assert.doesNotMatch(csproj, /OnnxRuntime|VoiceEnhanceModels/);
+  assert.equal((await readdir(new URL("backend/", root))).some((name) => /^VoiceEnhance/.test(name)), false);
+  assert.equal((await readdir(new URL("app/room-client/", root))).some((name) => /^voice-enhance/.test(name)), false);
 });
 
 test("Desligado é só o filtro nativo (cadeia própria mínima) e o nivelador só mede com voz (VAD do RNNoise)", async () => {
   const chain = await readFile(new URL("app/room-client/voice-chain.ts", root), "utf8");
   // "light": só ganho de entrada → limitador. Nada de passa-altas, compressor ou nivelador.
   assert.match(chain, /if \(!neural\) \{\s*inputGain\.connect\(limiter\);\s*return \{ inputGain, limiter, output: limiter,/);
-  assert.match(chain, /let speaking = !suppressor;\s*listeners\.add\(\(value\) => \{ speaking = value; \}\);/);
+  assert.match(chain, /let speaking = false;\s*listeners\.add\(\(value\) => \{ speaking = value; \}\);/);
   assert.match(chain, /levelerTick = \(\) => \{\s*if \(!speaking\) return;/);
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
   assert.match(room, /\.\.\.nativeMicProcessing\(settings, fallbackToNativeOnly\),/);
@@ -191,48 +197,6 @@ test("libera todos os nós de áudio, tracks, workletnode e o AudioContext ao tr
   assert.match(disposeSource, /void handle\.context\.close\(\)/);
 });
 
-test("o aprimoramento de voz no servidor só é tentado no perfil Forte, nunca em Padrão/Desligado", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const suppressorSource = room.slice(room.indexOf("async function createVoiceSuppressor"), room.indexOf("function workletUrl"));
-  // A tentativa de round-trip fica dentro do mesmo bloco condicionado a
-  // usesRnnoise(settings.noiseSuppression), mas com uma guarda adicional e
-  // explícita por settings.noiseSuppression === "strong" — nunca em
-  // "balanced"/"light".
-  // CLOUD_VOICE_ENHANCE_ENABLED (room-client.tsx) é um kill switch de
-  // emergência pro round-trip — ligado desde que o desempenho do backend
-  // foi corrigido em 2026-10-14 (FFT própria + ONNX single-threaded, ver
-  // arquitetura.md); a guarda abaixo continua existindo no código, só
-  // precedida por esse flag.
-  const cloudAttempt = suppressorSource.slice(suppressorSource.indexOf('|| settings.noiseSuppression !== "strong" || voiceEnhanceDegradedRef.current'), suppressorSource.indexOf("chain.output.connect(micMuteGain)"));
-  assert.match(cloudAttempt, /new VoiceEnhanceConnection\(/);
-  assert.match(cloudAttempt, /new AudioWorkletNode\(context, VOICE_ENHANCE_CAPTURE_WORKLET_NAME/);
-  assert.match(cloudAttempt, /new AudioWorkletNode\(context, VOICE_ENHANCE_PLAYBACK_WORKLET_NAME/);
-  // Falha na montagem do round-trip cai pro RNNoise local de sempre, sem
-  // deixar nenhum dos três objetos pendurado.
-  assert.match(cloudAttempt, /} catch \{\s*enhance\.connection\?\.close\(\);\s*enhance\.capture\?\.disconnect\(\);\s*enhance\.playback\?\.disconnect\(\);/);
-});
-
-test("degradar o round-trip de aprimoramento reconstrói a cadeia pelo caminho local, de forma permanente nesta chamada", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const suppressorSource = room.slice(room.indexOf("async function createVoiceSuppressor"), room.indexOf("function workletUrl"));
-  assert.match(suppressorSource, /connection\.onDegraded\(\(\) => \{/);
-  assert.match(suppressorSource, /voiceEnhanceDegradedRef\.current = true;/);
-  assert.match(suppressorSource, /void enableMic\(undefined, voiceSettingsRef\.current, true\);/);
-});
-
-test("fechar/trocar o supressor encerra o WebSocket de aprimoramento e os dois worklet nodes simetricamente ao RNNoise", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const disposeSource = room.slice(room.indexOf("function disposeVoiceSuppressor"), room.indexOf("function startMicrophoneMeter"));
-  assert.match(disposeSource, /handle\.enhanceConnection\?\.close\(\);/);
-  assert.match(disposeSource, /handle\.enhanceCaptureNode\?\.disconnect\(\);/);
-  assert.match(disposeSource, /handle\.enhancePlaybackNode\?\.disconnect\(\);/);
-});
-
-test("a saída da sala/troca de canal reseta a degradação permanente — a próxima chamada tem uma chance nova de usar o servidor", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  assert.match(room, /function leaveVoice\(\) \{\s*voiceEnhanceDegradedRef\.current = false;/);
-  assert.match(room, /localSessionIdRef\.current = "";\s*voiceEnhanceDegradedRef\.current = false;/);
-});
 
 test("o teste de microfone deixa ouvir a própria voz processada com aviso de fone e libera o áudio ao fechar", async () => {
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");

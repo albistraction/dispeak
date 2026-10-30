@@ -32,11 +32,22 @@ export const UI_SOUND_PROFILES: Record<UiSound, UiSoundProfile> = {
 };
 
 let sharedContext: AudioContext | null = null;
+// Saída escolhida pelo usuário (app/audio-output.ts, ligado por configureUiSoundsOutput no workspace — injetado, não
+// importado, para este módulo continuar executável sozinho no teste): os sons tocam no mesmo fone/alto-falante da chamada.
+type UiSoundsOutput = { node: AudioNode; dispose(): void };
+let routeOutput: ((context: AudioContext) => UiSoundsOutput) | null = null;
+let sharedOutput: UiSoundsOutput | null = null;
+
+export function configureUiSoundsOutput(route: (context: AudioContext) => UiSoundsOutput) {
+  routeOutput = route;
+  sharedOutput?.dispose();
+  sharedOutput = sharedContext && sharedContext.state !== "closed" ? route(sharedContext) : null;
+}
 
 export function primeUiSounds() {
   if (typeof window === "undefined") return null;
   try {
-    if (!sharedContext || sharedContext.state === "closed") sharedContext = new AudioContext();
+    if (!sharedContext || sharedContext.state === "closed") { sharedOutput?.dispose(); sharedContext = new AudioContext(); sharedOutput = routeOutput ? routeOutput(sharedContext) : null; }
     if (sharedContext.state === "suspended") void sharedContext.resume();
     return sharedContext;
   } catch {
@@ -62,7 +73,7 @@ export function playUiSound(sound: UiSound) {
     gain.gain.setValueAtTime(0.0001, toneStart);
     gain.gain.exponentialRampToValueAtTime(profile.volume, toneStart + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.0001, toneEnd);
-    oscillator.connect(gain).connect(context.destination);
+    oscillator.connect(gain).connect(sharedOutput?.node ?? context.destination);
     oscillator.start(toneStart);
     oscillator.stop(toneEnd + 0.01);
     oscillator.addEventListener("ended", () => { oscillator.disconnect(); gain.disconnect(); }, { once: true });
