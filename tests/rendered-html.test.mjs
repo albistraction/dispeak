@@ -100,9 +100,10 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(workspace, /Remover definitivamente/);
   assert.match(workspace, /server\.ownerId === user\.id \|\| user\.role === "admin"/);
   assert.match(workspace, /target\?\.serverId \?\? \(serverId \|\| result\.servers\[0\]\?\.id \|\| ""\)/);
-  assert.match(room, /echoCancellation: settings\.echoCancellation/);
-  assert.match(room, /usesNativeNoiseSuppression\(settings\.noiseSuppression\)/);
-  assert.match(room, /autoGainControl: fallbackToNativeOnly \? settings\.autoGainControl : false/);
+  // eco, AGC e noiseSuppression nativo saem do modo de processamento (micProcessing em voice-settings.ts)
+  assert.match(room, /echoCancellation: processing\.echoCancellation,/);
+  assert.match(room, /noiseSuppression: processing\.noiseSuppression,/);
+  assert.match(room, /autoGainControl: processing\.autoGainControl,/);
   assert.match(workspace, /api\/voice\/presence/);
   assert.match(workspace, /ml-7 grid py-px">\{voiceMembers/);
   assert.match(workspace, /voice-dock/);
@@ -164,17 +165,16 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   const voiceChain = await readFile(new URL("app/room-client/voice-chain.ts", root), "utf8");
   assert.match(room, /rnnoise_simd\.wasm\?url/);
   assert.match(room, /chain = await buildVoiceChain\(context, source, settings,/);
-  assert.match(voiceChain, /createDynamicsCompressor/);
+  assert.doesNotMatch(voiceChain, /createDynamicsCompressor/);
   assert.match(room, /destination\.channelCount = 1/);
-  assert.match(voiceChain, /gate: voiceVadGateParams\(settings\.noiseSuppression, settings\.noiseGate\)/);
+  assert.match(voiceChain, /createVoiceGateNode\(context, voiceGateConfig\(settings\)\)/);
   assert.match(room, /disposeVoiceSuppressor/);
   const shareScreenSource = room.slice(room.indexOf("async function shareScreen"), room.indexOf("async function stopSharing"));
   assert.doesNotMatch(shareScreenSource, /createVoiceSuppressor|microphoneConstraints/, "o áudio da tela não pode passar pelos filtros de voz");
   const suppressorSource = room.slice(room.indexOf("async function createVoiceSuppressor"), room.indexOf("function workletUrl"));
-  assert.match(voiceChain, /highPass\.frequency\.value = MIC_HIGHPASS_HZ/);
   // Cadeia transparente (2026-10-28): nada de EQ fixo cortando a faixa da voz.
   assert.doesNotMatch(suppressorSource + voiceChain, /proximityCut|clickCut|presenceBoost|deEss/, "EQ fixo na cadeia do microfone deixava a voz abafada");
-  assert.match(suppressorSource, /limiter\.curve = softLimiterCurve\(\);/);
+  assert.match(voiceChain, /softClip\.curve = softLimiterCurve\(\);/);
   assert.match(room, /if \(answer\.sdp\) answer\.sdp = tuneOpusSdp\(answer\.sdp\);/);
   assert.match(room, /sampleRate: \{ ideal: 48000 \},\s*sampleSize: \{ ideal: 16 \},/);
   assert.match(suppressorSource, /const context = new AudioContext\(\{ sampleRate: 48000 \}\);/);
@@ -1313,10 +1313,10 @@ test("unifica o fechamento de modais com um botão em x e moderniza o indicador 
   assert.match(emojiPicker, /MutationObserver/);
 
   // O indicador de fala não usa mais custom property nem pulso animado em
-  // keyframes — é um anel Tailwind condicional (ring-2 ring-brand-400) direto
-  // no botão do avatar, sem pseudo-elemento ::before dedicado.
+  // keyframes — é um anel Tailwind condicional de 3 px na cor de "disponível"
+  // (brand-500/brand-400) direto no botão do avatar, sem pseudo-elemento.
   assert.doesNotMatch(workspace, /--voice-level/);
-  assert.match(workspace, /level > 8 && !memberMuted \? "ring-2 ring-brand-400 ring-offset-2 ring-offset-stone-100 dark:ring-offset-stone-900" : ""/);
+  assert.match(workspace, /memberSpeaking \? "ring-\[3px\] ring-brand-500 ring-offset-1 ring-offset-stone-100 dark:ring-brand-400 dark:ring-offset-stone-900" : ""/);
 
   // botão destrutivo e o selo circular de "remoção" não são mais CSS solto —
   // viraram o variant="danger" do <Button> compartilhado e um badge Tailwind
@@ -1340,16 +1340,22 @@ test("atualiza a fala em tempo real e mantém o destaque somente ao redor do ava
   assert.match(room, /startMicrophoneMeter\(capturedStream, nextSuppressor\?\.context\)/);
   assert.match(room, /analyser\.getFloatTimeDomainData\(samples\)/);
   assert.match(room, /Math\.round\(\(decibels \+ 58\) \* 2\.5\)/);
+  // microfone: RED (redundância) antes do Opus quando o navegador oferece, prioridade alta
   assert.match(room, /preferOpusAudioCodec\(peer\.getTransceivers\(\)\.find\(\(transceiver\) => transceiver\.sender === micSender\)\)/);
-  assert.match(room, /codec\.mimeType\.toLowerCase\(\) === "audio\/opus"/);
+  assert.match(room, /transceiver\.setCodecPreferences\(orderVoiceCodecs\(capabilities\.codecs\)\);/);
+  assert.match(room, /encoding\.priority = "high";\s*encoding\.networkPriority = "high";/);
   assert.match(workspace, /previousTalking === nextTalking/);
+  // dentro da chamada o anel vem da detecção local do áudio (onSpeakingChange); fora dela, do nível (> 8)
+  assert.equal((workspace.match(/onSpeakingChange=\{handleSpeakingChange\}/g) ?? []).length, 2);
+  assert.match(workspace, /const memberSpeaking = !memberMuted && !memberOutputMuted && \(inMyCall \? speakingUserIds\.includes\(member\.userId\) : level > 8\);/);
   // a linha do membro na árvore de voz nunca ganha fundo/cor/peso de fonte
   // condicionais ao falar — é um className fixo, sem variante ".talking"; só
   // o botão do avatar (visto no teste de fechamento de modais) recebe o
   // anel Tailwind condicional, então o destaque fica contido ao avatar.
   assert.match(workspace, /<div className="flex h-8 items-center gap-2 rounded-lg px-2 text-sm" key=\{member\.userId\}/);
   assert.doesNotMatch(workspace, /\.talking/);
-  assert.match(workspace, /level > 8 && !memberMuted \? "ring-2 ring-brand-400 ring-offset-2 ring-offset-stone-100 dark:ring-offset-stone-900" : ""/);
+  assert.match(workspace, /transition-shadow duration-200 \$\{memberPlayingSound/);
+  assert.match(workspace, /data-speaking=\{memberSpeaking \|\| undefined\}/);
 });
 
 test("favorita GIFs de verdade numa aba pessoal, vazia até o usuário marcar algo", async () => {
@@ -1656,9 +1662,10 @@ test("supressão de ruído Padrão por padrão, lista de amigos clicável, convi
   const social = await readFile(new URL("backend/Database.Social.cs", root), "utf8");
   const models = await readFile(new URL("backend/Models.cs", root), "utf8");
 
-  // 1. supressão de ruído "Forte" (RNNoise de banda cheia) como padrão desde a
-  // v3 das preferências (2026-10-30).
-  assert.match(voiceSettings, /noiseSuppression: "strong",/);
+  // 1. supressor RNNoise (banda cheia, no navegador) como padrão; desde a v4
+  // das preferências (2026-10-30) o modo Voz é o de fábrica.
+  assert.match(voiceSettings, /suppressor: "rnnoise",/);
+  assert.match(voiceSettings, /processingMode: "voice",/);
 
   // 2. lista de amigos aparece e chama startDirect (antes era código morto, sem gatilho de UI)
   // — hoje é um <ul>/<li> Tailwind puro, sem classe "friends-hub-list" dedicada
@@ -1735,24 +1742,21 @@ test("tela de Amigos em largura cheia (abas, busca, ativo agora) e gate com hold
   assert.match(workspace, /const activeFriends = useMemo\(\(\) => social\.friends\.map/);
   assert.match(workspace, /privateCall\.status === "accepted" && \(privateCall\.callerId === friend\.id \|\| privateCall\.calleeId === friend\.id\)/);
 
-  // 5. gate de voz (terceira rodada, 2026-10-28, medida em scripts/voice-bench.mjs):
-  // guiado pelo VAD do RNNoise dentro do worklet do supressor, não por energia —
-  // hold longo pra pausa entre palavras não fechar e lookahead pra não comer o
-  // começo da sílaba. O comportamento é testado executando o processador real
-  // em tests/voice-rnnoise-worklet.test.mjs.
-  assert.match(voiceSettings, /holdMs: 300,/);
-  assert.match(voiceSettings, /export const VOICE_VAD_LOOKAHEAD_FRAMES = [1-9];/);
-  assert.match(voiceSettings, /noiseGate: "aggressive",/);
+  // 5. gate de atividade de voz (2026-10-30): AudioWorklet próprio depois do
+  // supressor, com hold de 180 ms abaixo de 0,7 × limiar e lookahead de 10 ms
+  // pra não comer o começo da sílaba. O comportamento é testado executando o
+  // processador real em tests/voice-gate-worklet.test.mjs.
+  const gateWorklet = await readFile(new URL("app/room-client/voice-gate-worklet.ts", root), "utf8");
+  assert.match(gateWorklet, /closeHoldMs: 180,/);
+  assert.match(gateWorklet, /lookaheadMs: 10,/);
   assert.doesNotMatch(room, /STRONG_GATE_HOLD_MS|gateAnalyser|gateTimer/, "o gate de setInterval/AnalyserNode na thread principal não pode voltar");
 
-  // 6. os cortes fixos de "clique de teclado" (1,7/3 kHz) saíram em 2026-10-28:
-  // tiravam a faixa de inteligibilidade da voz. Clique é trabalho do supressor + gate.
-  assert.doesNotMatch(voiceSettings, /MIC_CLICK_CUT|MIC_DEESS|MIC_PRESENCE|MIC_PROXIMITY/);
+  // 6. os cortes fixos de "clique de teclado" (1,7/3 kHz) saíram em 2026-10-28,
+  // e o compressor/nivelador em 2026-10-30 (suspeitos do bombeamento/cortes).
+  assert.doesNotMatch(voiceSettings, /MIC_CLICK_CUT|MIC_DEESS|MIC_PRESENCE|MIC_PROXIMITY|MIC_COMPRESSOR|MIC_LEVELER/);
   const voiceChain = await readFile(new URL("app/room-client/voice-chain.ts", root), "utf8");
-  assert.match(voiceChain, /chainEnd\.connect\(compressor\)/);
-  // a descrição do modo "Forte" na UI não cita números técnicos do gate nem
-  // promete voz abafada — ver tests/voice-settings.test.mjs.
-  assert.match(voiceSettings, /strong: "O mesmo supressor no seu dispositivo, com atenuação maior e gate mais firme/);
+  assert.doesNotMatch(voiceChain, /createDynamicsCompressor/);
+  assert.match(voiceSettings, /rnnoise: "Supressor neural no seu dispositivo, em banda cheia\./);
 });
 
 test("mobile ≤760px: hambúrguer vira drawer a sidebar de canais e uma barra compacta de voz gruda acima do composer", async () => {
@@ -1967,8 +1971,8 @@ test("painel do usuário segue a ordem e a geometria do Discord e a barra de ser
   assert.match(dock, /<div className="voice-dock-status flex h-\[101px\] flex-col gap-3 border-b border-stone-200 p-3 dark:border-white\/10">/);
   assert.match(dock, /<div className="grid grid-cols-4 gap-2" aria-label="Ações da chamada">/);
   // supressão ativa é só cor de ícone, não bloco cheio
-  assert.doesNotMatch(dock, /mediaDockActionClass\(voiceSettings\.noiseSuppression/);
-  assert.match(dock, /voiceSettings\.noiseSuppression !== "light" \? "!text-brand-600 dark:!text-brand-300" : ""/);
+  assert.doesNotMatch(dock, /mediaDockActionClass\(voiceSettings\.suppressor/);
+  assert.match(dock, /voiceSettings\.suppressor !== "off" \? "!text-brand-600 dark:!text-brand-300" : ""/);
   // linha do usuário: nome 16/18 e status 12/13; mic e fone divididos (32 + 1 + 16), mutado em vermelho em vez de bg-brand-100
   assert.match(dock, /<b className="block truncate text-base font-medium leading-\[18px\]">\{profileUser\.displayName\}<\/b><small className="block truncate text-xs leading-\[13px\]/);
   assert.match(workspace, /const DOCK_SPLIT_MAIN_CLASS = "!rounded-l-lg !rounded-r-none";/);
@@ -2313,13 +2317,16 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   // quadradinho: rounded-lg, avatar no centro, pílula de nome, anel de fala com token da marca (nunca verde do Discord), "Ao vivo" em tela
   assert.match(grid, /group relative block aspect-video overflow-hidden rounded-lg/);
   assert.match(grid, /bg-black\/60/);
-  assert.match(grid, /ring-2 ring-brand-400/);
+  // anel de fala de 3 px na cor de "disponível" no avatar e na borda do quadradinho (data-speaking), transição de 0,2 s
+  assert.match(grid, /className=\{`shadow-lg transition-shadow duration-200 \$\{speaking \? "ring-\[3px\] ring-brand-400" : ""\}`\}/);
+  assert.match(grid, /data-speaking=\{speaking \|\| undefined\}/);
   // tocando som do soundboard: anel azul, distinto do de fala e com prioridade sobre ele, e anunciado no rótulo
   assert.match(layout, /playingSound\?: boolean/);
-  assert.match(grid, /\$\{playingSound \? "ring-\[3px\] ring-sky-400" : speaking \? "ring-2 ring-brand-400"/);
+  assert.match(grid, /transition-shadow duration-200 \$\{playingSound \? "ring-\[3px\] ring-sky-400" : speaking \? "ring-\[3px\] ring-brand-400"/);
   assert.match(grid, /\$\{playingSound \? ", tocando som" : ""\}/);
   assert.match(workspace, /playingSound: soundboardPlayingIds\.includes\(member\.userId\)/);
-  assert.match(workspace, /memberPlayingSound \? "ring-2 ring-sky-400 ring-offset-2 ring-offset-stone-100 dark:ring-offset-stone-900" : level > 8/);
+  assert.match(workspace, /memberPlayingSound \? "ring-2 ring-sky-400 ring-offset-2 ring-offset-stone-100 dark:ring-offset-stone-900" : memberSpeaking/);
+  assert.match(workspace, /speaking: speakingUserIds\.includes\(member\.userId\) && !member\.muted && !member\.outputMuted/);
   assert.doesNotMatch(grid, /#(?:23a55a|3ba55c|5865f2)/i);
   assert.match(grid, />Ao vivo</);
   assert.match(grid, />Assistir</);

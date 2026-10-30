@@ -20,7 +20,9 @@ import { SfuRecoveryController } from "./room-client/sfu-recovery-controller";
 import { AsyncSerialQueue } from "./room-client/async-message-queue";
 import { SignalIntentQueue, type SignalIntentKey } from "./room-client/signal-intent-queue";
 import { DEFAULT_SOUNDBOARD_PREFS, fetchAndDecodeSound, isSoundboardSoundUrl, playSoundboardBuffer, soundboardRingMs } from "./room-client/soundboard";
-import { MIC_LEVELER_POLL_MS, MIC_MAX_BITRATE_BPS, nativeMicProcessing, tuneOpusSdp, type NeuralSuppressor, type VoiceSettings } from "./voice-settings";
+import { MIC_MAX_BITRATE_BPS, NOISE_SUPPRESSOR_LABELS, isWorkletSuppressor, micProcessing, orderVoiceCodecs, sameCaptureProcessing, tuneOpusSdp, type NoiseSuppressor, type VoiceSettings, type WorkletSuppressor } from "./voice-settings";
+import { PLAYBACK_BOOST_IDLE, SPEAKING_ANALYSER, SPEAKING_IDLE, speakingThresholdFor, stepPlaybackBoost, stepSpeaking, timeDomainRms, type PlaybackBoostState, type SpeakingState } from "./voice-activity";
+import type { VoiceGateLevel } from "./room-client/voice-gate-worklet";
 import type { VoiceMember } from "./workspace-client";
 import type { ChatMediaTab, ChatMessage, ConcordDisplayMediaOptions, FilmesJrPlayback, FilmesJrQueue, FilmesJrTitle, GifResult, MentionCandidate, MessageReaction, PeerInfo, RemoteBroadcast, RoomClientHandle, RoomClientProps, ScreenSenders, SignalMessage, SyncKind, SyncMedia, SyncPreview, SyncSession, SyncSourceTab, TurnConfiguration, UserSticker, VoiceConnectionStats, VoiceSuppressorHandle, VoteChoice, VoteState, WireMessage, YouTubeApi, YouTubePlayerInstance, YouTubePlayerState, YouTubeVideo } from "./room-client/types";
 import { ICE_RELAY_FALLBACK_ATTEMPTS, baseRtcConfig, publicStunServers, safeTurnServers } from "./room-client/rtc-config";
@@ -36,7 +38,7 @@ import { CALL_STAGE_IDLE_MS, buildCallTiles, callStageAutoHides, type CallGridPa
 import { ScreenShareDialog } from "./room-client/screen-share-dialog";
 import { aggregateCallStatus, computeBackoffDelayMs, decideOfferCollision, decideSessionResumption, iceCandidateMatchesRemoteDescription, iceRouteIsStable, isPolitePeer, perPeerStatus, shouldForceRelay, shouldTeardownAfterSignalingLoss, type SignalingPhase } from "./room-client/connection-recovery";
 import { VoiceSignalConnection, type SignalConnectCallbacks, type SignalConnectDeps, type SignalSocketLike } from "./room-client/voice-signal-connection";
-import { buildVoiceChain, type VoiceChain } from "./room-client/voice-chain";
+import { buildVoiceChain, type PackageWorklet, type SuppressorWasm, type VoiceChain } from "./room-client/voice-chain";
 import { StreamDebugOverlay } from "./room-client/stream-debug-overlay";
 import { applyOutputToElement, onOutputDeviceChange, routedOutput } from "./audio-output";
 import { STREAM_DEBUG_STORAGE_KEY, readVideoStats } from "./room-client/stream-stats";
@@ -48,6 +50,8 @@ const QUICK_REACTIONS = ["❤️", "😂", "👍"] as const;
 const EMPTY_MEMBER_VOLUMES: Record<string, number> = {};
 const EMPTY_CALL_PARTICIPANTS: CallGridParticipant[] = [];
 type AnnouncedScreen = { id: string; sessionId: string; userId: string; streamId: string; displayName: string; tracks: SfuTrackDescriptor[] };
+/** Leitura de fala de uma fonte de áudio ("local" = o que sai do meu microfone; senão, a sessão remota). */
+type SpeakingProbe = { stream: MediaStream; source: MediaStreamAudioSourceNode; analyser: AnalyserNode; samples: Float32Array<ArrayBuffer>; state: SpeakingState; boost: PlaybackBoostState; userId: string; reported: boolean };
 const GIF_DISCOVERY_TERMS = ["GIFs em alta", "hello", "lol", "love", "happy birthday"];
 const GIF_FAVORITES_KEY = "concord-gif-favorites";
 const CompleteEmojiPicker = lazy(() => import("./complete-emoji-picker"));
@@ -175,7 +179,7 @@ const callBarActionClass = (active: boolean) => `${CALL_BAR_BUTTON_CLASS} ${acti
 function playerControlsPinned(player: HTMLElement | null, popoverHost: HTMLElement | null) { const focused = document.activeElement; return Boolean(popoverHost?.childElementCount) || Boolean(player && focused && player.contains(focused) && focused.matches(":focus-visible")); }
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup, onToggleMic, onToggleOutput, audioMenu = "", onToggleAudioMenu, soundboardOpen = false, onToggleSoundboard, onFullscreenPopoverHost, onCallBarPopoverHost, soundboardVolume = DEFAULT_SOUNDBOARD_PREFS.volume, soundboardMuted = false, onSoundboardActivity, navigationSlot, headerActions, channelTopic, authorDirectory, callParticipants = EMPTY_CALL_PARTICIPANTS, onInviteToCall, onOpenParticipantMenu },
+  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup, onToggleMic, onToggleOutput, audioMenu = "", onToggleAudioMenu, soundboardOpen = false, onToggleSoundboard, onFullscreenPopoverHost, onCallBarPopoverHost, soundboardVolume = DEFAULT_SOUNDBOARD_PREFS.volume, soundboardMuted = false, onSoundboardActivity, navigationSlot, headerActions, channelTopic, authorDirectory, callParticipants = EMPTY_CALL_PARTICIPANTS, onInviteToCall, onOpenParticipantMenu, onSpeakingChange },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -237,15 +241,26 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // e o aviso ao workspace precisam vir de um ref, não do closure.
   const soundboardLastPlayRef = useRef(new Map<string, number>());
   const soundboardMixRef = useRef({ volume: soundboardVolume, muted: soundboardMuted, masterVolume, memberVolumes, onActivity: onSoundboardActivity });
-  // Degradação PERMANENTE do perfil "Forte" nesta chamada (round-trip de
-  // aprimoramento de voz caiu/ficou lento demais) — nunca volta a tentar o
-  // servidor até o usuário sair da voz e entrar de novo (ver leaveVoice e a
-  // limpeza do efeito de sinalização), pra nunca oscilar entre servidor e
-  // processamento local no meio da mesma chamada.
-  // Supressores neurais que já lançaram erro na thread de áudio nesta aba —
-  // não são tentados de novo (ver onprocessorerror em createVoiceSuppressor).
-  const brokenNeuralSuppressorsRef = useRef<Set<NeuralSuppressor>>(new Set());
+  // Supressores em worklet que já falharam (montar ou rodar) nesta aba — não
+  // são tentados de novo; a cadeia cai para o filtro do navegador (ver
+  // onSuppressorError em createVoiceSuppressor).
+  const brokenNeuralSuppressorsRef = useRef<Set<WorkletSuppressor>>(new Set());
   const micGainRef = useRef(1);
+  // Preferências com que a cadeia atual foi montada: decide se uma troca é ao vivo (supressor/sensibilidade) ou reabre o microfone.
+  const appliedVoiceSettingsRef = useRef<VoiceSettings | null>(null);
+  // Último relatório do gate (medidor da sensibilidade nas configurações).
+  const voiceGateLevelRef = useRef<VoiceGateLevel | null>(null);
+  // Anel de quem fala (app/voice-activity.ts): calculado AQUI a partir do áudio — um AnalyserNode no que sai do
+  // meu microfone ("local") e um no que chega de cada sessão —, lido a cada 50 ms num contexto só de análise.
+  const speakingContextRef = useRef<AudioContext | null>(null);
+  const speakingProbesRef = useRef(new Map<string, SpeakingProbe>());
+  const speakingTimerRef = useRef<number | null>(null);
+  const speakingLastTickRef = useRef(0);
+  const localSpeakingRef = useRef(false);
+  // Reforço automático de quem fala baixo, por sessão (multiplica o volume por pessoa).
+  const playbackBoostRef = useRef(new Map<string, number>());
+  const playbackMixRef = useRef({ masterVolume, memberVolumes });
+  const onSpeakingChangeRef = useRef(onSpeakingChange);
   const signalSocketRef = useRef<WebSocket | null>(null);
   const rtcConfigRef = useRef<RTCConfiguration>(baseRtcConfig);
   const voiceMeshPeersRef = useRef(new Map<string, RTCPeerConnection>());
@@ -479,7 +494,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [syncPosition, setSyncPosition] = useState(0);
   const [syncDuration, setSyncDuration] = useState(0);
   const [syncPlayerPaused, setSyncPlayerPaused] = useState(true);
-  const [voiceSuppressionMode, setVoiceSuppressionMode] = useState<"off" | "loading" | "rnnoise" | "strong" | "shaped" | "browser">("off");
+  // O que está de fato rodando no microfone (pode ser o filtro do navegador depois de uma falha) — popover de estatísticas.
+  const [voiceSuppressionMode, setVoiceSuppressionMode] = useState<"loading" | "studio" | NoiseSuppressor>("off");
   const [chatOpenDuringBroadcast, setChatOpenDuringBroadcast] = useState(false);
 
   const isCurrentVoiceChannel = Boolean(activeVoiceChannelId) && activeVoiceChannelId === callRoomId;
@@ -533,7 +549,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const fullscreenCallBar = playerFullscreen && isConnectedToVoice;
   /* em tela cheia com voz tudo some com o mouse parado, inclusive para quem conduz a sessão ou vê a própria tela */
   const playerControlsAutoHide = (showViewerControls && !(viewingSyncSession && conductingSyncSession)) || fullscreenCallBar;
-  const voiceSuppressionLabel = voiceSuppressionMode === "strong" ? "Supressão forte" : voiceSuppressionMode === "rnnoise" ? "RNNoise" : voiceSuppressionMode === "shaped" ? "Realce" : voiceSuppressionMode === "browser" ? "Filtro nativo" : voiceSuppressionMode === "loading" ? "Carregando…" : "Desligada";
+  const voiceSuppressionLabel = voiceSuppressionMode === "loading" ? "Carregando…" : voiceSuppressionMode === "studio" ? "Estúdio (sem processamento)" : NOISE_SUPPRESSOR_LABELS[voiceSuppressionMode];
   const availableRemoteLiveCount = Number(Boolean(syncSession)) + remoteBroadcasts.length + unwatchedScreens.length;
   const liveSourceTrigger = !broadcastActive && availableRemoteLiveCount > 0 && <button type="button" className="live-source-trigger inline-flex h-8 items-center gap-1.5 rounded-lg bg-red-600 px-2 text-[10px] font-bold uppercase tracking-wide text-white shadow-sm hover:bg-red-700" aria-expanded={liveSourcePickerOpen} onClick={() => setLiveSourcePickerOpen((open) => !open)}><i className="h-1.5 w-1.5 rounded-full bg-white/90 ring-1 ring-white/35" />Ao vivo{availableRemoteLiveCount > 1 ? ` · ${availableRemoteLiveCount}` : ""}</button>;
   const callGridTrigger = !broadcastActive && isConnectedToVoice && callTiles.length > 0 && <IconButton size="sm" onClick={() => setCallGrid(true)} aria-label="Ver chamada em grade" title="Ver chamada em grade"><RiLayoutGridFill className="h-5 w-5" /></IconButton>;
@@ -907,6 +923,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const suppressorContext = voiceSuppressorRef.current?.context;
       if (suppressorContext?.state === "suspended") void suppressorContext.resume().catch(() => undefined);
       if (audioContextRef.current?.state === "suspended") void audioContextRef.current.resume().catch(() => undefined);
+      if (speakingContextRef.current?.state === "suspended") void speakingContextRef.current.resume().catch(() => undefined);
     };
     navigator.mediaDevices.addEventListener("devicechange", handleDeviceChange);
     document.addEventListener("visibilitychange", resumeSuspendedAudio);
@@ -1311,12 +1328,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     closeVoiceMesh();
     stopCurrentScreen(false);
     void stopCamera(false);
+    detachAllSpeakingProbes();
+    const speakingContext = speakingContextRef.current;
+    speakingContextRef.current = null;
+    if (speakingContext) void speakingContext.close().catch(() => undefined);
   }, []);
+  useEffect(() => { onSpeakingChangeRef.current = onSpeakingChange; }, [onSpeakingChange]);
 
   useImperativeHandle(ref, () => ({
     prepareMicrophone: (deviceId) => enableMic(deviceId, voiceSettings),
     changeMicrophone: (deviceId) => enableMic(deviceId, voiceSettings, true),
-    applyVoiceSettings: (settings, deviceId) => enableMic(deviceId, settings, true),
+    applyVoiceSettings: (settings, deviceId) => applyVoiceSettings(settings, deviceId),
+    getVoiceGateLevel: () => voiceSuppressorRef.current ? voiceGateLevelRef.current : null,
     setMuted: setMicrophoneMuted,
     setOutputMuted: setPlaybackOutputMuted,
     updatePresence: (level, muted, outputMuted) => { broadcastVoiceActivity(level, muted, outputMuted); },
@@ -2048,16 +2071,24 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // Volume é só local (ajusta o que EU escuto, nunca o que os outros ouvem
   // de mim) — por isso mexe direto no <audio> de cada peer em vez de pedir
   // pro remetente mudar o ganho do microfone dele.
+  // O reforço automático de quem fala baixo (stepPlaybackBoost) multiplica o
+  // volume por pessoa. O <audio> não passa de 100%: o reforço só aparece
+  // quando o volume geral × o da pessoa está abaixo disso — tocar a voz pelo
+  // Web Audio (que passaria de 100%) tiraria a voz recebida do cancelamento
+  // de eco do Chrome (ver arquitetura.md, "Reforço de quem fala baixo").
   function effectiveVolume(userId: string) {
-    return Math.min(1, Math.max(0, masterVolume * (memberVolumes[userId] ?? 1)));
+    const { masterVolume: master, memberVolumes: members } = playbackMixRef.current;
+    return Math.min(1, Math.max(0, master * (members[userId] ?? 1)));
+  }
+
+  function voicePlaybackVolume(sessionId: string) {
+    return Math.min(1, effectiveVolume(voicePeerInfoBySessionRef.current.get(sessionId)?.userId ?? "") * (playbackBoostRef.current.get(sessionId) ?? 1));
   }
 
   useEffect(() => {
-    voiceMeshAudiosRef.current.forEach((audio, sessionId) => {
-      const userId = voicePeerInfoBySessionRef.current.get(sessionId)?.userId;
-      audio.volume = effectiveVolume(userId ?? "");
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- effectiveVolume é recriada por render, não é uma dependência estável
+    playbackMixRef.current = { masterVolume, memberVolumes };
+    voiceMeshAudiosRef.current.forEach((audio, sessionId) => { audio.volume = voicePlaybackVolume(sessionId); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- voicePlaybackVolume lê só refs
   }, [masterVolume, memberVolumes]);
 
   useEffect(() => {
@@ -2091,7 +2122,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   useEffect(() => {
     micGainRef.current = micGain;
-    if (voiceSuppressorRef.current) voiceSuppressorRef.current.chain.inputGain.gain.value = micGain;
+    voiceSuppressorRef.current?.chain.setInputVolume(micGain);
   }, [micGain]);
 
   function attachRemoteTrack(targetSessionId: string, event: RTCTrackEvent) {
@@ -2128,6 +2159,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         mistakenVoiceAudio.pause();
         mistakenVoiceAudio.srcObject = null;
         voiceMeshAudiosRef.current.delete(targetSessionId);
+        detachSpeakingProbe(targetSessionId);
       }
       event.track.addEventListener("ended", () => {
         stream.removeTrack(event.track);
@@ -2153,9 +2185,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       void applyOutputToElement(audio);
       audio.autoplay = true;
       audio.muted = outputMutedRef.current;
-      audio.volume = effectiveVolume(voicePeerInfoBySessionRef.current.get(targetSessionId)?.userId ?? "");
+      audio.volume = voicePlaybackVolume(targetSessionId);
       audio.srcObject = stream;
       if (!audio.muted) void audio.play().then(() => setAudioPlaybackBlocked(false)).catch(() => setAudioPlaybackBlocked(true));
+      // O anel desta pessoa sai do áudio que chega dela, não do nível que ela manda.
+      attachSpeakingProbe(targetSessionId, stream);
     }, 180);
     pendingRemoteAudioTimersRef.current.set(streamKey, timer);
   }
@@ -2249,6 +2283,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const audio = voiceMeshAudiosRef.current.get(sessionId);
     if (audio) { audio.pause(); audio.srcObject = null; }
     voiceMeshAudiosRef.current.delete(sessionId);
+    detachSpeakingProbe(sessionId);
     for (const key of remoteTrackStreamsRef.current.keys()) {
       if (!key.startsWith(`${sessionId}:`)) continue;
       remoteTrackStreamsRef.current.delete(key);
@@ -3012,6 +3047,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     try {
       const previousStream = micStreamRef.current;
       const previousSuppressor = voiceSuppressorRef.current;
+      const processing = micProcessing(settings);
       setVoiceSuppressionMode("loading");
       capturedStream = await navigator.mediaDevices.getUserMedia({
         audio: microphoneConstraints(deviceId, settings),
@@ -3022,20 +3058,22 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       try {
         nextSuppressor = await createVoiceSuppressor(capturedStream, settings);
         outgoingStream = nextSuppressor.outputStream;
-        setVoiceSuppressionMode(settings.noiseSuppression === "strong" ? "strong" : settings.noiseSuppression === "balanced" ? "rnnoise" : "shaped");
+        setVoiceSuppressionMode(settings.processingMode === "studio" ? "studio" : nextSuppressor.chain.activeSuppressor());
       } catch {
+        // Sem AudioWorklet (ou o gate não montou): a faixa crua, com o filtro do navegador no lugar do worklet escolhido.
         capturedStream.getTracks().forEach((track) => track.stop());
         capturedStream = await navigator.mediaDevices.getUserMedia({
           audio: microphoneConstraints(deviceId, settings, true),
           video: false,
         });
         outgoingStream = capturedStream;
-        setVoiceSuppressionMode("browser");
+        setVoiceSuppressionMode(micProcessing(settings, true).noiseSuppression ? "browser" : processing.suppressor);
       }
 
       const newTrack = outgoingStream.getAudioTracks()[0];
       if (!newTrack) throw new Error("O microfone não criou uma faixa de áudio.");
-      newTrack.contentHint = "speech";
+      // Voz = "speech"; Estúdio = "music" (o encoder não trata como fala).
+      newTrack.contentHint = processing.contentHint;
       // Disparado pelo navegador quando o dispositivo físico some de verdade
       // (desconectar o headset, driver caindo) — nunca por um stop() nosso
       // (replaceTrack/dispose não disparam "ended"). Sem isso a chamada ficava
@@ -3050,20 +3088,21 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       else previousStream?.getTracks().forEach((track) => track.stop());
       voiceSuppressorRef.current = nextSuppressor;
       micStreamRef.current = outgoingStream;
+      appliedVoiceSettingsRef.current = settings;
       // Com grafo Web Audio, a track fica sempre "enabled": o mute já foi
       // aplicado via micMuteGain na criação do suppressor (ver
       // createVoiceSuppressor), com rampa curta e sem renegociar a track.
-      // (O soundboard não passa mais por aqui: virou evento na malha, ver
-      // app/room-client/soundboard.ts.) Sem suppressor (fallback nativo), não
-      // existe gain pra mutar — track.enabled é a única forma, como antes.
+      // Sem suppressor (fallback nativo), não existe gain pra mutar —
+      // track.enabled é a única forma, como antes.
       newTrack.enabled = nextSuppressor ? true : !micMutedRef.current;
-      // A presença visual mede o microfone antes do gate/RNNoise. Assim uma voz
-      // baixa não desaparece da sidebar só porque a supressão fechou o gate.
+      // O medidor do teste mede o microfone cru; o anel mede o que SAI (depois
+      // do gate): acende exatamente quando a voz está sendo transmitida.
       startMicrophoneMeter(capturedStream, nextSuppressor?.context);
-      const profileLabel = settings.noiseSuppression === "strong" ? "forte" : settings.noiseSuppression === "balanced" ? "equilibrada" : "leve";
-      // Fallback nunca é silencioso: quem escolheu supressão neural precisa saber
-      // que está só com o filtro nativo.
-      setNotice(!nextSuppressor && settings.noiseSuppression !== "light" ? "Não foi possível carregar a supressão de ruído neste navegador. Usando o filtro nativo." : `Microfone pronto com supressão ${profileLabel}.`);
+      attachSpeakingProbe("local", nextSuppressor?.monitorStream ?? outgoingStream);
+      // Fallback nunca é silencioso: quem escolheu um supressor em worklet precisa saber
+      // que está só com o filtro nativo (sem cadeia própria ou com o worklet que falhou).
+      const active = nextSuppressor ? nextSuppressor.chain.activeSuppressor() : micProcessing(settings, true).suppressor;
+      setNotice(isWorkletSuppressor(processing.suppressor) && active !== processing.suppressor ? "Não foi possível carregar a supressão de ruído neste navegador. Usando o filtro nativo." : settings.processingMode === "studio" ? "Microfone pronto no modo Estúdio, sem processamento." : active === "off" ? "Microfone pronto, sem supressão de ruído." : `Microfone pronto com supressão ${NOISE_SUPPRESSOR_LABELS[active]}.`);
       return true;
     } catch {
       if (nextSuppressor) disposeVoiceSuppressor(nextSuppressor);
@@ -3072,6 +3111,33 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       setNotice("Permissão do microfone negada ou dispositivo indisponível.");
       return false;
     }
+  }
+
+  // Troca de preferências durante a chamada. Supressor e sensibilidade mudam
+  // AO VIVO na cadeia que já está tocando (crossfade de 20 ms, sem reabrir o
+  // microfone nem renegociar); modo, eco, AGC ou outro dispositivo reabrem o
+  // microfone (as restrições do getUserMedia mudam).
+  async function applyVoiceSettings(settings: VoiceSettings, deviceId?: string): Promise<boolean> {
+    const handle = voiceSuppressorRef.current;
+    const applied = appliedVoiceSettingsRef.current;
+    const rawTrack = handle?.rawStream.getAudioTracks()[0];
+    const sameDevice = !deviceId || deviceId === rawTrack?.getSettings().deviceId;
+    if (!handle || !applied || !rawTrack || !sameDevice || !sameCaptureProcessing(applied, settings)) return enableMic(deviceId, settings, true);
+    handle.chain.configureGate(settings);
+    const active = await handle.chain.setSuppressor(micProcessing(settings).suppressor);
+    await setNativeNoiseSuppression(handle.rawStream, active === "browser");
+    if (voiceSuppressorRef.current !== handle) return true;
+    appliedVoiceSettingsRef.current = settings;
+    setVoiceSuppressionMode(settings.processingMode === "studio" ? "studio" : active);
+    return true;
+  }
+
+  // Só o "Padrão do navegador" (ou o fallback de um worklet que falhou) liga o
+  // noiseSuppression nativo — nunca dois supressores em série.
+  async function setNativeNoiseSuppression(stream: MediaStream, enabled: boolean) {
+    const track = stream.getAudioTracks()[0];
+    if (!track || track.readyState !== "live" || track.getSettings().noiseSuppression === enabled) return;
+    try { await track.applyConstraints({ ...track.getConstraints(), noiseSuppression: enabled }); } catch { /* o dispositivo pode não aceitar trocar ao vivo — segue com o que tem */ }
   }
 
   function activePlayerElement() {
@@ -3085,17 +3151,16 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     return lastSyncRef.current?.paused === false;
   }
 
-  // fallbackToNativeOnly = true só quando a cadeia própria (Web Audio) falhou
-  // e não existe processamento nenhum além do que o navegador faz sozinho —
-  // aí sim o autoGainControl nativo entra, na falta de algo melhor. Com a
-  // cadeia própria ativa, o nivelador abaixo faz esse trabalho com mais
-  // previsibilidade do que o AGC nativo (que varia muito entre navegador/SO
-  // e reage rápido demais), então o nativo fica sempre desligado nesse caso.
-  function microphoneConstraints(deviceId: string | undefined, settings: VoiceSettings, fallbackToNativeOnly = false): MediaTrackConstraints {
+  // nativeFallback = true quando a cadeia própria (Web Audio) não montou:
+  // o worklet escolhido é trocado pelo filtro de ruído do navegador. Eco, AGC
+  // e o noiseSuppression nativo seguem o modo (micProcessing em voice-settings.ts).
+  function microphoneConstraints(deviceId: string | undefined, settings: VoiceSettings, nativeFallback = false): MediaTrackConstraints {
+    const processing = micProcessing(settings, nativeFallback);
     return {
       deviceId: deviceId ? { exact: deviceId } : undefined,
-      echoCancellation: settings.echoCancellation,
-      ...nativeMicProcessing(settings, fallbackToNativeOnly),
+      echoCancellation: processing.echoCancellation,
+      autoGainControl: processing.autoGainControl,
+      noiseSuppression: processing.noiseSuppression,
       channelCount: 1,
       // Captura já a 48 kHz quando o dispositivo deixa (o AudioContext da
       // cadeia é 48 kHz fixo; se o driver só der 44,1 kHz o navegador
@@ -3105,12 +3170,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     };
   }
 
-  // A cadeia em si (inputGain → [nivelador → highPass → RNNoise com limite
-  // de atenuação e gate por VAD → compressor] → limitador) é montada por
-  // buildVoiceChain (app/room-client/voice-chain.ts), a MESMA função que o
-  // scripts/voice-bench.mjs mede num OfflineAudioContext. Aqui só entram o
-  // contexto ao vivo, o mudo, o monitor
-  // do teste do microfone e o timer do nivelador.
+  // A cadeia em si (supressor → gate de atividade de voz → volume → soft
+  // clip) é montada por buildVoiceChain (app/room-client/voice-chain.ts), a
+  // MESMA função que o scripts/voice-bench.mjs mede num OfflineAudioContext.
+  // Aqui só entram o contexto ao vivo, o mudo e o monitor do teste do microfone.
   async function createVoiceSuppressor(rawStream: MediaStream, settings: VoiceSettings): Promise<VoiceSuppressorHandle> {
     const context = new AudioContext({ sampleRate: 48000 });
     let source: MediaStreamAudioSourceNode | null = null;
@@ -3118,7 +3181,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     let destination: MediaStreamAudioDestinationNode | null = null;
     let monitorDestination: MediaStreamAudioDestinationNode | null = null;
     let micMuteGain: GainNode | null = null;
-    let levelerTimer: number | undefined;
     try {
       await context.resume();
       source = context.createMediaStreamSource(rawStream);
@@ -3130,42 +3192,37 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       destination.channelCount = 1;
 
       // Mutar o microfone é um GainNode (não mais track.enabled no destino
-      // final): a rampa de 10 ms não estala e a track não muda de estado. O
-      // soundboard não entra neste grafo (é evento na malha, tocado por cada
-      // participante — ver app/room-client/soundboard.ts). A track em si
-      // nunca é desabilitada enquanto este grafo existir; ver setMicrophoneMuted.
+      // final): a rampa de 10 ms não estala e a track não muda de estado. A
+      // track em si nunca é desabilitada enquanto este grafo existir; ver setMicrophoneMuted.
       micMuteGain = context.createGain();
       micMuteGain.channelCount = 1;
       micMuteGain.gain.value = micMutedRef.current ? 0 : 1;
 
+      voiceGateLevelRef.current = null;
       chain = await buildVoiceChain(context, source, settings, {
         inputGain: micGainRef.current,
-        loadRnnoiseWasm,
+        loadSuppressorWasm,
+        loadPackageWorklet,
         isSuppressorBroken: (kind) => brokenNeuralSuppressorsRef.current.has(kind),
-        // Se o processador do RNNoise lançar na thread de áudio (ou o WASM
-        // não instanciar lá dentro), o nó passa a emitir silêncio.
-        // Reconstrói a cadeia no mesmo microfone sem esse supressor.
+        // Worklet que falhou ao montar ou travou na thread de áudio: a cadeia
+        // já trocou para o "Padrão do navegador" no MESMO microfone; aqui só
+        // liga o filtro nativo e não tenta mais aquele supressor nesta aba.
         onSuppressorError: (kind) => {
           if (brokenNeuralSuppressorsRef.current.has(kind)) return;
           brokenNeuralSuppressorsRef.current.add(kind);
-          setNotice("O supressor de ruído travou neste dispositivo. Reconfigurando o microfone…");
-          void enableMic(rawStream.getAudioTracks()[0]?.getSettings().deviceId, voiceSettingsRef.current, true);
+          void setNativeNoiseSuppression(rawStream, true);
+          setVoiceSuppressionMode("browser");
+          setNotice(`A supressão ${NOISE_SUPPRESSOR_LABELS[kind]} falhou neste dispositivo. Usando o filtro do navegador.`);
         },
+        onGateLevel: (level) => { voiceGateLevelRef.current = level; },
       });
       chain.output.connect(micMuteGain).connect(destination);
       chain.output.connect(monitorDestination);
-      if (chain.levelerTick) {
-        const tick = chain.levelerTick;
-        levelerTimer = window.setInterval(() => { if (context.state !== "closed") tick(); }, MIC_LEVELER_POLL_MS);
-      }
+      if (chain.activeSuppressor() === "browser") void setNativeNoiseSuppression(rawStream, true);
 
       if (!destination.stream.getAudioTracks()[0]) throw new Error("O processamento de voz não criou saída de áudio.");
-      return {
-        rawStream, outputStream: destination.stream, monitorStream: monitorDestination.stream, monitorDestination, context, source, destination, micMuteGain, chain,
-        ...(levelerTimer !== undefined ? { levelerTimer } : {}),
-      };
+      return { rawStream, outputStream: destination.stream, monitorStream: monitorDestination.stream, monitorDestination, context, source, destination, micMuteGain, chain };
     } catch (error) {
-      if (levelerTimer !== undefined) window.clearInterval(levelerTimer);
       source?.disconnect();
       chain?.disconnect();
       micMuteGain?.disconnect();
@@ -3180,27 +3237,34 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     return typeof module === "string" ? module : module.default ?? "";
   }
 
-  // WASM do RNNoise do pacote servido pela própria origem (`?url` do Vite,
-  // nunca CDN; SIMD quando o navegador suporta). O processador é nosso
-  // (voice-rnnoise-worklet.ts). WebAssembly.validate antes de criar o nó:
-  // asset devolvido como HTML ou WASM recusado vira exceção aqui, e
-  // enableMic cai para o filtro nativo, em vez de microfone mudo sem erro.
-  async function loadRnnoiseWasm(): Promise<ArrayBuffer> {
-    const [{ loadRnnoise }, wasmModule, simdModule] = await Promise.all([
-      import("@sapphi-red/web-noise-suppressor"),
-      import("@sapphi-red/web-noise-suppressor/rnnoise.wasm?url"),
-      import("@sapphi-red/web-noise-suppressor/rnnoise_simd.wasm?url"),
-    ]);
-    const wasmBinary = await loadRnnoise({ url: workletUrl(wasmModule), simdUrl: workletUrl(simdModule) });
-    if (!WebAssembly.validate(wasmBinary)) throw new Error("O RNNoise não é suportado neste navegador.");
+  // WASM dos supressores do pacote servido pela própria origem (`?url` do
+  // Vite, nunca CDN; RNNoise com SIMD quando o navegador suporta). O
+  // processador do RNNoise é nosso (voice-rnnoise-worklet.ts). WebAssembly.validate
+  // antes de criar o nó: asset devolvido como HTML ou WASM recusado vira
+  // exceção aqui e aquele supressor cai para o filtro do navegador, em vez de
+  // microfone mudo sem erro.
+  async function loadSuppressorWasm(kind: SuppressorWasm): Promise<ArrayBuffer> {
+    const suppressors = await import("@sapphi-red/web-noise-suppressor");
+    let wasmBinary: ArrayBuffer;
+    if (kind === "rnnoise") {
+      const [wasmModule, simdModule] = await Promise.all([import("@sapphi-red/web-noise-suppressor/rnnoise.wasm?url"), import("@sapphi-red/web-noise-suppressor/rnnoise_simd.wasm?url")]);
+      wasmBinary = await suppressors.loadRnnoise({ url: workletUrl(wasmModule), simdUrl: workletUrl(simdModule) });
+    } else if (kind === "speex") wasmBinary = await suppressors.loadSpeex({ url: workletUrl(await import("@sapphi-red/web-noise-suppressor/speex.wasm?url")) });
+    else wasmBinary = await suppressors.loadGtcrn({ url: workletUrl(await import("@sapphi-red/web-noise-suppressor/gtcrn.wasm?url")) });
+    if (!WebAssembly.validate(wasmBinary)) throw new Error("O supressor de ruído não é suportado neste navegador.");
     return wasmBinary;
+  }
+
+  // Processadores do próprio pacote (Gate/Speex/GTCRN), também da própria origem.
+  async function loadPackageWorklet(kind: PackageWorklet, context: BaseAudioContext): Promise<void> {
+    const worklet = kind === "gate" ? await import("@sapphi-red/web-noise-suppressor/noiseGateWorklet.js?url") : kind === "speex" ? await import("@sapphi-red/web-noise-suppressor/speexWorklet.js?url") : await import("@sapphi-red/web-noise-suppressor/gtcrnWorklet.js?url");
+    await context.audioWorklet.addModule(workletUrl(worklet));
   }
 
   function disposeVoiceSuppressor(handle = voiceSuppressorRef.current) {
     if (!handle) return;
-    if (handle.levelerTimer !== undefined) window.clearInterval(handle.levelerTimer);
     handle.source.disconnect();
-    // Solta todos os nós da cadeia e o estado do RNNoise (destroy no worklet).
+    // Solta todos os nós da cadeia e o estado dos supressores (destroy no worklet).
     handle.chain.disconnect();
     handle.micMuteGain.disconnect();
     handle.destination.disconnect();
@@ -3229,13 +3293,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       analyser.getFloatTimeDomainData(samples);
       const rms = Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length);
       const decibels = rms > 0 ? 20 * Math.log10(rms) : -100;
-      // Converte aproximadamente -58…-18 dBFS para 0…100. O threshold visual
-      // atual (8) passa a detectar fala baixa sem transformar ruído de fundo em voz.
+      // Converte aproximadamente -58…-18 dBFS para 0…100 (medidor do teste do microfone, sinal cru).
       const level = Math.min(100, Math.max(0, Math.round((decibels + 58) * 2.5)));
       setMicLevel(level);
       const timestamp = performance.now();
       if (timestamp - lastActivitySentRef.current > 80) {
-        const visibleLevel = micMutedRef.current ? 0 : level;
+        // Quem está fora da chamada vê o anel pelo nível que eu mando (> 8 = falando):
+        // ele segue o MESMO detector do anel daqui (o que sai depois do gate).
+        const visibleLevel = micMutedRef.current ? 0 : localSpeakingRef.current ? Math.max(9, level) : Math.min(8, level);
         onLocalVoiceActivity(visibleLevel, micMutedRef.current, level);
         broadcastVoiceActivity(visibleLevel, micMutedRef.current, outputMutedRef.current);
         lastActivitySentRef.current = timestamp;
@@ -3255,6 +3320,80 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (meterOwnsAudioContextRef.current) void audioContextRef.current?.close();
     meterOwnsAudioContextRef.current = false;
     audioContextRef.current = null;
+  }
+
+  // ————— anel de quem está falando (app/voice-activity.ts) —————
+  // AnalyserNode (fftSize 512, suavização 0,2) lido a cada 50 ms; RMS no
+  // domínio do tempo (contexto suspenso = 0); histerese de 30 ms para acender
+  // e 220 ms para apagar. Mutado nunca acende. Para as pessoas remotas, o
+  // mesmo RMS alimenta o reforço automático de quem fala baixo.
+  function speakingAudioContext() {
+    let context = speakingContextRef.current;
+    if (!context || context.state === "closed") { context = new AudioContext(); speakingContextRef.current = context; }
+    if (context.state === "suspended") void context.resume().catch(() => undefined);
+    return context;
+  }
+
+  function attachSpeakingProbe(key: string, stream: MediaStream) {
+    const track = stream.getAudioTracks()[0];
+    const existing = speakingProbesRef.current.get(key);
+    if (existing && existing.stream.getAudioTracks()[0] === track) return;
+    detachSpeakingProbe(key);
+    if (!track) return;
+    try {
+      const context = speakingAudioContext();
+      const source = context.createMediaStreamSource(new MediaStream([track]));
+      const analyser = context.createAnalyser();
+      analyser.fftSize = SPEAKING_ANALYSER.fftSize;
+      analyser.smoothingTimeConstant = SPEAKING_ANALYSER.smoothingTimeConstant;
+      source.connect(analyser);
+      const userId = key === "local" ? user.id : voicePeerInfoBySessionRef.current.get(key)?.userId ?? "";
+      speakingProbesRef.current.set(key, { stream, source, analyser, samples: new Float32Array(analyser.fftSize), state: SPEAKING_IDLE, boost: PLAYBACK_BOOST_IDLE, userId, reported: false });
+    } catch { return; /* sem Web Audio: o anel desta fonte fica apagado */ }
+    if (speakingTimerRef.current === null) {
+      speakingLastTickRef.current = performance.now();
+      speakingTimerRef.current = window.setInterval(tickSpeaking, SPEAKING_ANALYSER.pollMs);
+    }
+  }
+
+  function detachSpeakingProbe(key: string) {
+    const probe = speakingProbesRef.current.get(key);
+    if (!probe) return;
+    probe.source.disconnect();
+    probe.analyser.disconnect();
+    speakingProbesRef.current.delete(key);
+    if (key === "local") localSpeakingRef.current = false;
+    if (probe.reported && probe.userId) onSpeakingChangeRef.current?.(probe.userId, false);
+    if (playbackBoostRef.current.delete(key)) { const audio = voiceMeshAudiosRef.current.get(key); if (audio) audio.volume = voicePlaybackVolume(key); }
+    if (speakingProbesRef.current.size === 0 && speakingTimerRef.current !== null) { window.clearInterval(speakingTimerRef.current); speakingTimerRef.current = null; }
+  }
+
+  function detachAllSpeakingProbes() { for (const key of [...speakingProbesRef.current.keys()]) detachSpeakingProbe(key); }
+
+  function tickSpeaking() {
+    const now = performance.now();
+    // Aba em segundo plano: o navegador espaça o timer; o tempo real decorrido mantém a histerese certa.
+    const elapsedMs = Math.min(1000, Math.max(1, now - speakingLastTickRef.current));
+    speakingLastTickRef.current = now;
+    const threshold = speakingThresholdFor(voiceSettingsRef.current);
+    for (const [key, probe] of speakingProbesRef.current) {
+      const local = key === "local";
+      if (!probe.userId && !local) probe.userId = voicePeerInfoBySessionRef.current.get(key)?.userId ?? "";
+      let rms = 0;
+      if (probe.analyser.context.state === "running") { probe.analyser.getFloatTimeDomainData(probe.samples); rms = timeDomainRms(probe.samples); }
+      probe.state = stepSpeaking(probe.state, rms, threshold, elapsedMs);
+      const peer = local ? null : voicePeerInfoBySessionRef.current.get(key);
+      const speaking = probe.state.speaking && !(local ? micMutedRef.current : peer?.muted || peer?.outputMuted);
+      if (local) localSpeakingRef.current = speaking;
+      if (speaking !== probe.reported && probe.userId) { probe.reported = speaking; onSpeakingChangeRef.current?.(probe.userId, speaking); }
+      if (local) continue;
+      const step = stepPlaybackBoost(probe.boost, { speaking, rms, threshold, elapsedMs });
+      probe.boost = step.state;
+      if (step.apply === null) continue;
+      playbackBoostRef.current.set(key, step.apply);
+      const audio = voiceMeshAudiosRef.current.get(key);
+      if (audio) audio.volume = voicePlaybackVolume(key);
+    }
   }
 
   function setMicrophoneMuted(muted: boolean) {
@@ -3778,15 +3917,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // encoder de hardware quando disponível, sem abrir mão de resolução/fps.
   // Precisa ser chamado logo após addTrack, antes da negociação seguinte —
   // só tem efeito na PRÓXIMA oferta/resposta SDP, não retroativamente.
+  // Microfone na malha: RED (`audio/red`, redundância do quadro anterior em
+  // cada pacote) antes do Opus quando o navegador oferece (Chrome/Edge) — é o
+  // principal contra voz picotada com perda de pacote. Ordem em orderVoiceCodecs.
   function preferOpusAudioCodec(transceiver: RTCRtpTransceiver | undefined) {
     if (!transceiver || typeof RTCRtpSender.getCapabilities !== "function") return;
     try {
       const capabilities = RTCRtpSender.getCapabilities("audio");
-      if (!capabilities) return;
-      const opus = capabilities.codecs.filter((codec) => codec.mimeType.toLowerCase() === "audio/opus");
-      if (opus.length === 0) return;
-      const rest = capabilities.codecs.filter((codec) => codec.mimeType.toLowerCase() !== "audio/opus");
-      transceiver.setCodecPreferences([...opus, ...rest]);
+      if (!capabilities || !capabilities.codecs.some((codec) => codec.mimeType.toLowerCase() === "audio/opus")) return;
+      transceiver.setCodecPreferences(orderVoiceCodecs(capabilities.codecs));
     } catch { /* navegadores antigos seguem com a ordem padrão do SDP */ }
   }
 
@@ -3805,11 +3944,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // O padrão do navegador para Opus de voz mono fica bem abaixo disso e soa fino
   // e comprimido perto do que o Discord entrega. Roda para cada par novo da malha
   // (chamado logo após addTrack), não só uma vez no início da chamada.
+  // Prioridade alta: com tela/webcam na mesma conexão, a voz passa na frente.
   async function tuneMicEncoding(sender: RTCRtpSender) {
     try {
       const parameters = sender.getParameters();
       if (!parameters.encodings?.length) parameters.encodings = [{}];
       parameters.encodings[0].maxBitrate = MIC_MAX_BITRATE_BPS;
+      const encoding = parameters.encodings[0] as RTCRtpEncodingParameters & { priority?: RTCPriorityType; networkPriority?: RTCPriorityType };
+      encoding.priority = "high";
+      encoding.networkPriority = "high";
       await sender.setParameters(parameters);
     } catch { /* alguns navegadores só aceitam setParameters depois da primeira negociação */ }
   }
@@ -4683,7 +4826,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (voiceSuppressorRef.current) disposeVoiceSuppressor();
     else micStreamRef.current?.getTracks().forEach((track) => track.stop());
     micStreamRef.current = null;
+    appliedVoiceSettingsRef.current = null;
     stopMicrophoneMeter();
+    detachAllSpeakingProbes();
     clearRemoteScreen();
     setMicMuted(false);
     micMutedRef.current = false;

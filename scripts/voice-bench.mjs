@@ -5,7 +5,8 @@
 // OfflineAudioContext do Chromium de verdade (Edge/Chrome do sistema via
 // DevTools Protocol pelo WebSocket global do Node, sem dependência), com o WASM real
 // do RNNoise do @sapphi-red/web-noise-suppressor e o nosso worklet do
-// supressor (voice-rnnoise-worklet.ts). Mede, por perfil × sensibilidade × nível de entrada ×
+// supressor (voice-rnnoise-worklet.ts) + gate de atividade de voz (voice-gate-worklet.ts).
+// Mede, por supressor (Desligado/Gate/Speex/RNNoise/GTCRN, ou ":studio") × nível de entrada ×
 // tipo de ruído:
 //   - cortes: quadros de fala em que a saída cai > 10 dB abaixo da
 //     referência limpa alinhada, por ≥ 30 ms (contagem e ms totais);
@@ -16,7 +17,7 @@
 //   npm run voice-bench                      # tabela completa
 //   npm run voice-bench -- --quick           # só ventilador, entrada baixa
 //   npm run voice-bench -- --native          # + mede o filtro nativo do navegador (getUserMedia)
-//   npm run voice-bench -- --profiles balanced,strong:aggressive --levels -24 --noises limpo,teclado --verbose
+//   npm run voice-bench -- --profiles off,rnnoise,rnnoise:studio --levels -24 --noises limpo,teclado --verbose
 //   npm run voice-bench -- --wav --out <pasta> # grava os WAVs de cada cenário para ouvir (padrão da pasta: %TEMP%/concord-voice-bench)
 //   npm run voice-bench -- --app-root <pasta> # mede a cadeia de outra cópia de app/ (ex.: git show de um commit antigo)
 //   npm run voice-bench -- --tune '{"VOICE_RNNOISE_TUNING":{"strong":{"passes":2}}}' # experimenta parâmetros sem editar o código
@@ -164,7 +165,8 @@ const LEVELS = { "-12": -12, "-24": -24, "-36": -36 };
 const MIC_HISS_DB = -75;
 function micHiss(length) { const rand = random(9); const out = Float32Array.from({ length }, () => rand() * 2 - 1); return scaleTo(out, dbToLinear(MIC_HISS_DB) / rmsOf(out)); }
 const hiss = micHiss(length);
-const PROFILE_KEY = option("--profiles", "light,balanced,strong:gentle,strong:medium,strong:aggressive").split(",");
+// Chaves "supressor[:modo]" (modo voice por padrão; "studio" = sem processamento).
+const PROFILE_KEY = option("--profiles", "off,gate,speex,rnnoise,gtcrn").split(",");
 
 const tune = option("--tune", null) ? JSON.parse(option("--tune", null)) : null;
 const quick = flag("--quick");
@@ -181,7 +183,7 @@ for (const [levelName, peakDb] of Object.entries(LEVELS)) {
     const input = new Float32Array(clean);
     for (let i = 0; i < length; i++) input[i] += noiseOnly[i];
     for (const key of PROFILE_KEY) {
-      const [profile, gate = "aggressive"] = key.split(":");
+      const [profile, gate = "voice"] = key.split(":");
       scenarios.push({ id: `${profile}${key.includes(":") ? "-" + gate : ""}_${noiseName}_${levelName}dB`, profile, gate, levelName, noiseName, clean, input, noise: noiseOnly });
     }
   }
@@ -207,6 +209,14 @@ window.runScenario = async ({ id, settings, length, tune }) => {
   source.buffer = buffer;
   const chain = await buildVoiceChain(ctx, source, settings, {
     inputGain: 1,
+    loadSuppressorWasm: async (kind) => {
+      const wasmBinary = kind === "rnnoise" ? await loadRnnoise({ url: "/pkg/rnnoise.wasm", simdUrl: "/pkg/rnnoise_simd.wasm" }) : await (await fetch("/pkg/" + kind + ".wasm")).arrayBuffer();
+      if (!WebAssembly.validate(wasmBinary)) throw new Error("wasm inválido");
+      return wasmBinary;
+    },
+    loadPackageWorklet: (kind, c) => c.audioWorklet.addModule("/pkg/" + (kind === "gate" ? "noiseGate" : kind) + "/workletProcessor.js"),
+    onSuppressorError: (kind) => console.warn("supressor falhou na bancada:", kind),
+    // Só para a cadeia antiga (--app-root com código de antes da v4).
     loadRnnoiseWasm: async () => {
       const wasmBinary = await loadRnnoise({ url: "/pkg/rnnoise.wasm", simdUrl: "/pkg/rnnoise_simd.wasm" });
       if (!WebAssembly.validate(wasmBinary)) throw new Error("wasm inválido");
@@ -223,7 +233,14 @@ window.runScenario = async ({ id, settings, length, tune }) => {
   chain.output.connect(ctx.destination);
   let gateTransitions = 0;
   chain.onVoiceActivity?.(() => { gateTransitions++; });
-  chain.gate?.port.addEventListener("message", () => { gateTransitions++; });
+  // Gate de atividade de voz (v4): conta as vezes que o nível cruza o limiar nos relatórios (~15/s).
+  let aboveThreshold = null;
+  chain.gate?.port.addEventListener("message", (event) => {
+    if (event.data?.type !== "level") { if (typeof event.data === "boolean") gateTransitions++; return; }
+    const above = event.data.rms >= event.data.thresholdRms;
+    if (aboveThreshold !== null && above !== aboveThreshold) gateTransitions++;
+    aboveThreshold = above;
+  });
   // O processador do RNNoise instancia o WASM de forma assíncrona: segura o
   // primeiro quantum até ele ficar pronto (ao vivo isso leva poucos ms).
   ctx.suspend(256 / 48000).then(async () => { await sleep(400); await ctx.resume(); });
@@ -252,20 +269,6 @@ window.captureNative = async ({ id, noiseSuppression, autoGainControl, seconds }
   chunks.forEach((c, i) => out.set(c, i * 128));
   await fetch("/output/" + id, { method: "POST", body: out });
   return { samples: out.length, settings: stream.getAudioTracks()[0]?.getSettings?.() ?? null };
-};
-// Ganho de "makeup" automático do DynamicsCompressorNode com MIC_COMPRESSOR:
-// tom de 1 kHz bem abaixo do limiar, saída ÷ entrada.
-window.measureCompressorMakeupDb = async () => {
-  const { MIC_COMPRESSOR } = await import("/app/voice-settings.ts");
-  const ctx = new OfflineAudioContext(1, 48000, 48000);
-  const osc = ctx.createOscillator(); osc.frequency.value = 1000;
-  const level = ctx.createGain(); level.gain.value = 0.001;
-  const c = ctx.createDynamicsCompressor();
-  c.threshold.value = MIC_COMPRESSOR.thresholdDb; c.knee.value = MIC_COMPRESSOR.kneeDb; c.ratio.value = MIC_COMPRESSOR.ratio; c.attack.value = MIC_COMPRESSOR.attackS; c.release.value = MIC_COMPRESSOR.releaseS;
-  osc.connect(level).connect(c).connect(ctx.destination); osc.start();
-  const out = (await ctx.startRendering()).getChannelData(0).subarray(24000);
-  const rms = Math.sqrt(out.reduce((s, v) => s + v * v, 0) / out.length);
-  return 20 * Math.log10(rms / (0.001 / Math.SQRT2));
 };
 window.benchReady = true;
 </script>`;
@@ -362,11 +365,9 @@ const fmt = (value, digits = 1) => Number.isFinite(value) ? value.toFixed(digits
 const rows = [];
 const browser = await launch();
 console.log(`Navegador: ${browser.version} · ${scenarios.length} cenários · WAVs em ${outDir}`);
-console.log(`Makeup automático do DynamicsCompressor (MIC_COMPRESSOR): ${fmt(await browser.evaluate("window.measureCompressorMakeupDb()"), 2)} dB`);
-if (flag("--compressor-only")) { await browser.close(); server.close(); process.exit(0); }
 const cleanFrames = new Map();
 for (const scenario of scenarios) {
-  const settings = { noiseSuppression: scenario.profile, noiseGate: scenario.gate, echoCancellation: true, autoGainControl: true, version: 2 };
+  const settings = { processingMode: scenario.gate, suppressor: scenario.profile, echoCancellation: true, autoGainControl: true, autoSensitivity: true, sensitivity: 50, version: 4 };
   const result = await browser.evaluate(`window.runScenario(${JSON.stringify({ id: scenario.id, settings, length, tune })})`);
   const raw = outputs.get(scenario.id);
   if (!raw) throw new Error(`Sem saída para ${scenario.id}`);
@@ -390,7 +391,7 @@ console.log("\n");
 
 const header = ["cenário", "atraso ms", "cortes", "ms cortados", "ganho dB", "ruído in", "ruído out", "redução abs", "redução rel. à fala", "LSD dB", ">4 kHz dB", "gate ±"];
 const table = rows.map(({ scenario, delay, drop, noise, distortion, gateTransitions }) => [
-  scenario.id, fmt((delay * 1000) / SAMPLE_RATE), String(drop.count), fmt(drop.totalMs, 0), fmt(drop.gainDb), fmt(noise.noiseInDb), fmt(noise.noiseOutDb), fmt(noise.absoluteDb), fmt(noise.relativeDb), fmt(distortion.lsdDb, 2), fmt(distortion.highBandDb), scenario.profile === "light" ? "—" : String(gateTransitions),
+  scenario.id, fmt((delay * 1000) / SAMPLE_RATE), String(drop.count), fmt(drop.totalMs, 0), fmt(drop.gainDb), fmt(noise.noiseInDb), fmt(noise.noiseOutDb), fmt(noise.absoluteDb), fmt(noise.relativeDb), fmt(distortion.lsdDb, 2), fmt(distortion.highBandDb), scenario.profile === "off" && scenario.gate === "studio" ? "—" : String(gateTransitions),
 ]);
 const widths = header.map((title, column) => Math.max(title.length, ...table.map((row) => row[column].length)));
 const line = (cells) => "| " + cells.map((cell, column) => cell.padEnd(widths[column])).join(" | ") + " |";

@@ -3,6 +3,7 @@ import type { SfuTrackDescriptor } from "../cloudflare-sfu";
 import type { VoiceSettings } from "../voice-settings";
 import type { User, VoiceMember } from "../workspace-client";
 import type { VoiceChain } from "./voice-chain";
+import type { VoiceGateLevel } from "./voice-gate-worklet";
 import type { CallGridParticipant } from "./call-grid-layout";
 
 export type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
@@ -109,9 +110,8 @@ export type VoiceSuppressorHandle = {
    * conecta direto em `destination`, por fora deste gain, e continua
    * audível pros outros mesmo com o mic mutado. Ver setMicrophoneMuted. */
   micMuteGain: GainNode;
-  /** Cadeia do microfone montada por buildVoiceChain (app/room-client/voice-chain.ts): ganho de entrada, supressor, compressor, limitador. */
+  /** Cadeia do microfone montada por buildVoiceChain (app/room-client/voice-chain.ts): supressor, gate de atividade de voz, volume, soft clip. */
   chain: VoiceChain;
-  levelerTimer?: number;
 };
 
 export type ScreenSenders = { video?: RTCRtpSender; audio?: RTCRtpSender };
@@ -155,6 +155,8 @@ export type RoomClientHandle = {
    * ouvir. Nunca cria captura nova — só expõe o que já está em uso na
    * chamada, então nunca gera um segundo pipeline concorrente. */
   getMicMonitorStream(): MediaStream | null;
+  /** Último relatório do gate de atividade de voz (nível, piso e limiar em RMS) para o medidor da sensibilidade; null sem cadeia própria. */
+  getVoiceGateLevel(): VoiceGateLevel | null;
   leaveVoice(): void;
   /** Só tem efeito quando a recuperação automática da sinalização já desistiu
    * (`VoiceConnectionStats.status === "failed"`) — ver room-client.tsx. */
@@ -256,6 +258,8 @@ export type RoomClientProps = {
   onInviteToCall?(): void;
   /** "⋯" de um quadradinho da chamada: o workspace abre o mesmo menu de volume por pessoa da sidebar, ancorado no botão. */
   onOpenParticipantMenu?(userId: string, displayName: string, anchor: { left: number; right: number; top: number; bottom: number }): void;
+  /** Anel de quem fala DENTRO da chamada: calculado aqui a partir do áudio (o meu que sai e o de cada pessoa que chega), só nas transições. */
+  onSpeakingChange?(userId: string, speaking: boolean): void;
 };
 
 export type TurnConfiguration = {

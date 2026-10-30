@@ -1,45 +1,70 @@
-// Cadeia Web Audio do microfone, como função pura: recebe o contexto (real ou
-// OfflineAudioContext) e o nó de origem e monta exatamente os mesmos nós que
-// a chamada usa. room-client.tsx (createVoiceSuppressor) liga a saída no
-// micMuteGain/destino/monitor; scripts/voice-bench.mjs roda a MESMA função num
-// OfflineAudioContext do Chromium para medir cortes, redução de ruído e
-// distorção de cada perfil — nada de afinar às cegas.
+// Cadeia Web Audio do microfone (v4, 2026-10-30), como função pura: recebe o
+// contexto (real ou OfflineAudioContext) e o nó de origem e monta exatamente
+// os mesmos nós que a chamada usa. room-client.tsx (createVoiceSuppressor)
+// liga a saída no micMuteGain/destino/monitor; scripts/voice-bench.mjs roda a
+// MESMA função num OfflineAudioContext para medir.
 //
-// "Desligado" (light): source → inputGain → limiter. Nada mais — nem
-//   passa-altas, nem compressor, nem nivelador (o AGC, se ligado, é o nativo).
-// "Padrão"/"Forte": source → inputGain → [nivelador] → highPass → RNNoise
-//   (limite de atenuação + gate por VAD, voice-rnnoise-worklet.ts) →
-//   compressor → compensação do makeup → limiter.
-import { MIC_COMPRESSOR, MIC_COMPRESSOR_MAKEUP_DB, MIC_HIGHPASS_HZ, MIC_HIGHPASS_Q, MIC_LEVELER_MAX_BOOST_DB, MIC_LEVELER_MAX_CUT_DB, MIC_LEVELER_SILENCE_DB, MIC_LEVELER_SMOOTHING, MIC_LEVELER_TARGET_DB, MIC_LEVELER_TIME_CONSTANT_S, neuralSuppressorFor, softLimiterCurve, voiceRnnoiseParams, type NeuralSuppressor, type VoiceSettings } from "../voice-settings";
-import { createVoiceRnnoiseNode, loadVoiceRnnoiseWorkletModule, type VoiceRnnoiseNode } from "./voice-rnnoise-worklet";
+// Voz/Personalizado: source → supressor (slot) → gate de atividade de voz →
+//   volume de entrada → soft clip (WaveShaper).
+// Estúdio: source → volume de entrada → soft clip. Nada mais.
+//
+// Sem compressor e sem nivelador (eram suspeitos do "bombeamento" e dos
+// cortes). O supressor fica num "slot" com um GainNode de crossfade: trocar de
+// supressor monta o novo slot ao lado e cruza os dois em 20 ms
+// (SUPPRESSOR_CROSSFADE_MS), sem reabrir o microfone nem cortar a voz. Se um
+// worklet falha ao montar ou rodar, a cadeia cai para o "Padrão do navegador"
+// (slot sem processamento + noiseSuppression nativo, ligado por quem montou)
+// e avisa (onSuppressorError) para aquele supressor não ser tentado de novo.
+import { INPUT_VOLUME_TIME_CONSTANT_S, NOISE_GATE_SUPPRESSOR, SUPPRESSOR_CROSSFADE_MS, chainRnnoiseParams, isWorkletSuppressor, micProcessing, softLimiterCurve, type NoiseSuppressor, type VoiceSettings, type WorkletSuppressor } from "../voice-settings";
+import { sensitivityToGateThreshold } from "../voice-activity";
+import { createVoiceRnnoiseNode, loadVoiceRnnoiseWorkletModule } from "./voice-rnnoise-worklet";
+import { createVoiceGateNode, loadVoiceGateWorkletModule, type VoiceGateConfig, type VoiceGateLevel, type VoiceGateNode } from "./voice-gate-worklet";
+
+// Nomes com que os processadores do @sapphi-red/web-noise-suppressor (0.4.1,
+// versão exata) se registram — conferidos contra o dist do pacote em
+// tests/voice-chain.test.mjs. O RNNoise usa o processador NOSSO.
+export const PACKAGE_WORKLET_NAMES = {
+  gate: "@sapphi-red/web-noise-suppressor/noise-gate",
+  speex: "@sapphi-red/web-noise-suppressor/speex",
+  gtcrn: "@sapphi-red/web-noise-suppressor/gtcrn",
+} as const;
+export type PackageWorklet = keyof typeof PACKAGE_WORKLET_NAMES;
+export type SuppressorWasm = "rnnoise" | "speex" | "gtcrn";
 
 export type VoiceChainOptions = {
-  /** Ganho de entrada (sensibilidade do microfone), antes de tudo. */
+  /** Volume de entrada (1 = 100%), aplicado depois do gate. */
   inputGain: number;
-  /** Baixa o WASM do RNNoise (bytes já validados). Lança se não carregar — a exceção sobe e quem chamou cai para o filtro nativo. */
-  loadRnnoiseWasm: () => Promise<ArrayBuffer>;
-  /** Supressor que já travou nesta aba (processorerror) não é tentado de novo. */
-  isSuppressorBroken?: (kind: NeuralSuppressor) => boolean;
-  onSuppressorError?: (kind: NeuralSuppressor) => void;
+  /** Bytes do WASM do supressor, já validados. Lança se não carregar — aquele supressor cai para o filtro do navegador. */
+  loadSuppressorWasm: (kind: SuppressorWasm) => Promise<ArrayBuffer>;
+  /** Registra no contexto o processador do pacote (Gate/Speex/GTCRN). */
+  loadPackageWorklet: (kind: PackageWorklet, context: BaseAudioContext) => Promise<void>;
+  /** Supressor que já falhou nesta aba não é tentado de novo. */
+  isSuppressorBroken?: (kind: WorkletSuppressor) => boolean;
+  /** Um worklet falhou ao montar ou rodar; a cadeia já está no "Padrão do navegador". */
+  onSuppressorError?: (kind: WorkletSuppressor) => void;
+  /** Relatórios do gate (~15/s) para o medidor da sensibilidade. */
+  onGateLevel?: (level: VoiceGateLevel) => void;
 };
 
 export type VoiceChain = {
+  /** Volume de entrada (GainNode depois do gate). */
   inputGain: GainNode;
-  limiter: WaveShaperNode;
+  softClip: WaveShaperNode;
   /** Último nó da cadeia (antes do mudo): ligar no micMuteGain e no monitor. */
   output: AudioNode;
-  highPass?: BiquadFilterNode;
-  compressor?: DynamicsCompressorNode;
-  suppressor?: VoiceRnnoiseNode;
-  suppressorKind?: NeuralSuppressor;
-  levelerGain?: GainNode;
-  /** Um passo do nivelador (MIC_LEVELER_POLL_MS): o app chama por setInterval, o bench por OfflineAudioContext.suspend. */
-  levelerTick?: () => void;
-  /** Transições do VAD do RNNoise (true = voz). */
-  onVoiceActivity: (listener: (speaking: boolean) => void) => void;
-  /** Desconecta todos os nós da cadeia e solta o supressor (não fecha o contexto). */
+  gate?: VoiceGateNode;
+  /** Supressor que está de fato rodando (pode ser "browser" depois de uma falha). */
+  activeSuppressor(): NoiseSuppressor;
+  /** Troca o supressor ao vivo, com crossfade. Resolve com o supressor efetivo. */
+  setSuppressor(kind: NoiseSuppressor): Promise<NoiseSuppressor>;
+  /** Sensibilidade automática/manual do gate (sem reabrir o microfone). */
+  configureGate(settings: VoiceSettings): void;
+  setInputVolume(value: number): void;
+  /** Desconecta todos os nós e solta os supressores (não fecha o contexto). */
   disconnect(): void;
 };
+
+type Slot = { kind: NoiseSuppressor; fade: GainNode; release(): void };
 
 function mono<T extends AudioNode>(node: T): T {
   node.channelCount = 1;
@@ -47,110 +72,116 @@ function mono<T extends AudioNode>(node: T): T {
   return node;
 }
 
+/** Gate de atividade de voz para as preferências: aplicado fora do Estúdio; limiar automático ou o do controle de sensibilidade. */
+export function voiceGateConfig(settings: VoiceSettings): VoiceGateConfig {
+  return { apply: micProcessing(settings).gate, auto: settings.autoSensitivity, manualThresholdRms: sensitivityToGateThreshold(settings.sensitivity) };
+}
+
 export async function buildVoiceChain(context: BaseAudioContext, source: AudioNode, settings: VoiceSettings, options: VoiceChainOptions): Promise<VoiceChain> {
+  const processing = micProcessing(settings);
   const nodes: AudioNode[] = [];
   const track = <T extends AudioNode>(node: T): T => { nodes.push(node); return node; };
-  let suppressor: VoiceRnnoiseNode | null = null;
-  const listeners = new Set<(speaking: boolean) => void>();
-  const disconnect = () => { suppressor?.destroy(); nodes.forEach((node) => node.disconnect()); listeners.clear(); };
+  const loadedModules = new Set<string>();
+  let gate: VoiceGateNode | undefined;
+  let current: Slot | null = null;
+  let switchToken = 0;
+  let disposed = false;
+  const disconnect = () => { disposed = true; current?.release(); current = null; gate?.dispose(); nodes.forEach((node) => node.disconnect()); };
   try {
-    // Ganho de entrada controlado pelo usuário (sensibilidade do microfone) —
-    // aplicado antes de qualquer processamento, igual um fader de pré-amp.
     const inputGain = track(mono(context.createGain()));
     inputGain.gain.value = options.inputGain;
-    source.connect(inputGain);
+    const softClip = track(mono(context.createWaveShaper()));
+    softClip.curve = softLimiterCurve();
+    softClip.oversample = "2x";
+    inputGain.connect(softClip);
+    const setInputVolume = (value: number) => inputGain.gain.setTargetAtTime(value, context.currentTime, INPUT_VOLUME_TIME_CONSTANT_S);
 
-    // Limitador: linear exato até −6 dBFS e curva tanh só acima (ver
-    // softLimiterCurve) — não toca na fala normal, só evita clipping quando
-    // a sensibilidade do microfone passa de 100%.
-    const limiter = track(mono(context.createWaveShaper()));
-    limiter.curve = softLimiterCurve();
-    limiter.oversample = "2x";
-
-    const neural = neuralSuppressorFor(settings.noiseSuppression);
-    if (!neural) {
-      inputGain.connect(limiter);
-      return { inputGain, limiter, output: limiter, disconnect, onVoiceActivity: () => undefined };
+    if (!processing.gate) {
+      // Estúdio: o som vai como sai do microfone (só volume e soft clip).
+      source.connect(inputGain);
+      return { inputGain, softClip, output: softClip, disconnect, setInputVolume, activeSuppressor: () => "off", setSuppressor: async () => "off", configureGate: () => undefined };
     }
 
-    // Passa-altas Butterworth de 2ª ordem (12 dB/oitava) só para rumble (ver
-    // voice-settings.ts, MIC_HIGHPASS_HZ). Sem EQ fixo.
-    const highPass = track(mono(context.createBiquadFilter()));
-    highPass.type = "highpass";
-    highPass.frequency.value = MIC_HIGHPASS_HZ;
-    highPass.Q.value = MIC_HIGHPASS_Q;
+    // Se o worklet do gate não carregar, a exceção sobe e enableMic cai para a faixa crua.
+    await loadVoiceGateWorkletModule(context);
+    const gateNode = gate = createVoiceGateNode(context, voiceGateConfig(settings));
+    gateNode.port.onmessage = (event) => { if (event.data?.type === "level") options.onGateLevel?.(event.data as VoiceGateLevel); };
+    gateNode.connect(inputGain);
 
-    let levelerGain: GainNode | null = null;
-    if (settings.autoGainControl) {
-      // Nivelador: ajusta bem devagar (segundos, não sílabas) e só com voz —
-      // substitui o autoGainControl nativo do navegador.
-      levelerGain = track(mono(context.createGain()));
-      levelerGain.gain.value = 1;
-      inputGain.connect(levelerGain).connect(highPass);
-    } else {
-      inputGain.connect(highPass);
-    }
-
-    // Exatamente UM supressor (RNNoise, banda cheia, 48 kHz), em
-    // AudioWorklet, antes do Opus — com o limite de atenuação e o gate por
-    // VAD dentro do mesmo processador. Se não carregar, a exceção sobe e
-    // enableMic cai pro filtro nativo do navegador.
-    if (options.isSuppressorBroken?.(neural)) throw new Error("O supressor de ruído travou neste dispositivo.");
-    const [wasmBinary] = await Promise.all([options.loadRnnoiseWasm(), loadVoiceRnnoiseWorkletModule(context)]);
-    const rnnoise = suppressor = track(createVoiceRnnoiseNode(context, { wasmBinary, ...voiceRnnoiseParams(settings) }));
-    const suppressorKind: NeuralSuppressor = neural;
-    // Se o processador lançar na thread de áudio (ou o WASM não instanciar
-    // lá dentro), o nó passa a emitir silêncio: avisa quem montou.
-    rnnoise.onprocessorerror = () => options.onSuppressorError?.(suppressorKind);
-    rnnoise.port.onmessage = (event) => {
-      if (typeof event.data === "boolean") listeners.forEach((listener) => listener(event.data));
-      else if (event.data && typeof event.data === "object" && "error" in event.data) options.onSuppressorError?.(suppressorKind);
+    const loadOnce = async (key: string, load: () => Promise<void>) => { if (loadedModules.has(key)) return; await load(); loadedModules.add(key); };
+    const fail = (kind: WorkletSuppressor) => {
+      if (disposed) return;
+      options.onSuppressorError?.(kind);
+      if (current?.kind === kind) void setSuppressor("browser");
     };
-    highPass.connect(rnnoise);
-    const chainEnd: AudioNode = rnnoise;
 
-    const compressor = track(mono(context.createDynamicsCompressor()));
-    compressor.channelInterpretation = "speakers";
-    compressor.threshold.value = MIC_COMPRESSOR.thresholdDb;
-    compressor.knee.value = MIC_COMPRESSOR.kneeDb;
-    compressor.ratio.value = MIC_COMPRESSOR.ratio;
-    compressor.attack.value = MIC_COMPRESSOR.attackS;
-    compressor.release.value = MIC_COMPRESSOR.releaseS;
-    // Desfaz o makeup automático do compressor (ver MIC_COMPRESSOR_MAKEUP_DB):
-    // sem isso o ruído que sobrou subia ~5 dB junto com a voz.
-    const makeup = track(mono(context.createGain()));
-    makeup.gain.value = Math.pow(10, -MIC_COMPRESSOR_MAKEUP_DB / 20);
-    chainEnd.connect(compressor).connect(makeup).connect(limiter);
-
-    let levelerTick: (() => void) | null = null;
-    if (levelerGain) {
-      const analyser = track(context.createAnalyser());
-      analyser.fftSize = 1024;
-      makeup.connect(analyser);
-      const gain = levelerGain;
-      const samples = new Float32Array(analyser.fftSize);
-      let smoothedDb = MIC_LEVELER_TARGET_DB;
-      let warm = false;
-      let speaking = false;
-      listeners.add((value) => { speaking = value; });
-      levelerTick = () => {
-        if (!speaking) return;
-        analyser.getFloatTimeDomainData(samples);
-        const rms = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length);
-        const levelDb = 20 * Math.log10(Math.max(rms, 0.00001));
-        if (levelDb < MIC_LEVELER_SILENCE_DB) return;
-        smoothedDb = warm ? smoothedDb + (levelDb - smoothedDb) * MIC_LEVELER_SMOOTHING : levelDb;
-        warm = true;
-        const correctionDb = Math.max(-MIC_LEVELER_MAX_CUT_DB, Math.min(MIC_LEVELER_MAX_BOOST_DB, MIC_LEVELER_TARGET_DB - smoothedDb));
-        gain.gain.setTargetAtTime(Math.pow(10, correctionDb / 20), context.currentTime, MIC_LEVELER_TIME_CONSTANT_S);
-      };
+    async function createSlot(kind: NoiseSuppressor): Promise<Slot> {
+      const fade = mono(context.createGain());
+      fade.gain.value = 0;
+      if (!isWorkletSuppressor(kind)) {
+        source.connect(fade).connect(gateNode);
+        return { kind, fade, release: () => { try { source.disconnect(fade); } catch { /* já solto */ } fade.disconnect(); } };
+      }
+      if (options.isSuppressorBroken?.(kind)) throw new Error("Este supressor de ruído já falhou neste dispositivo.");
+      let node: AudioWorkletNode;
+      let destroy = () => undefined as void;
+      if (kind === "rnnoise") {
+        const [wasmBinary] = await Promise.all([options.loadSuppressorWasm("rnnoise"), loadOnce("rnnoise", () => loadVoiceRnnoiseWorkletModule(context))]);
+        const rnnoise = createVoiceRnnoiseNode(context, { wasmBinary, ...chainRnnoiseParams() });
+        node = rnnoise;
+        destroy = () => rnnoise.destroy();
+        // O WASM pode falhar só dentro do worklet: o processador avisa por mensagem.
+        rnnoise.port.onmessage = (event) => { if (event.data && typeof event.data === "object" && "error" in event.data) fail(kind); };
+      } else {
+        const [wasmBinary] = await Promise.all([kind === "gate" ? Promise.resolve(null) : options.loadSuppressorWasm(kind), loadOnce(kind, () => options.loadPackageWorklet(kind, context))]);
+        const processorOptions = kind === "gate"
+          ? { openThreshold: NOISE_GATE_SUPPRESSOR.openThresholdDb, closeThreshold: NOISE_GATE_SUPPRESSOR.closeThresholdDb, holdMs: NOISE_GATE_SUPPRESSOR.holdMs, maxChannels: 1 }
+          : { maxChannels: 1, wasmBinary };
+        node = new AudioWorkletNode(context, PACKAGE_WORKLET_NAMES[kind], { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: "explicit", processorOptions });
+        if (kind !== "gate") destroy = () => node.port.postMessage("destroy");
+      }
+      node.onprocessorerror = () => fail(kind);
+      source.connect(node).connect(fade).connect(gateNode);
+      return { kind, fade, release: () => { destroy(); try { source.disconnect(node); } catch { /* já solto */ } node.disconnect(); fade.disconnect(); } };
     }
+
+    async function mountSlot(kind: NoiseSuppressor): Promise<Slot> {
+      try { return await createSlot(kind); }
+      catch (error) {
+        if (!isWorkletSuppressor(kind)) throw error;
+        options.onSuppressorError?.(kind);
+        return createSlot("browser");
+      }
+    }
+
+    async function setSuppressor(kind: NoiseSuppressor): Promise<NoiseSuppressor> {
+      if (disposed || !current) return current?.kind ?? kind;
+      if (kind === current.kind) return kind;
+      const token = ++switchToken;
+      const next = await mountSlot(kind);
+      if (disposed || token !== switchToken || !current) { next.release(); return current?.kind ?? next.kind; }
+      // Crossfade linear: o slot antigo desce e o novo sobe juntos, sem buraco.
+      const previous = current;
+      const now = context.currentTime, end = now + SUPPRESSOR_CROSSFADE_MS / 1000;
+      previous.fade.gain.cancelScheduledValues(now);
+      previous.fade.gain.setValueAtTime(previous.fade.gain.value, now);
+      previous.fade.gain.linearRampToValueAtTime(0, end);
+      next.fade.gain.setValueAtTime(0, now);
+      next.fade.gain.linearRampToValueAtTime(1, end);
+      current = next;
+      gateNode.reset();
+      setTimeout(() => previous.release(), SUPPRESSOR_CROSSFADE_MS + 40);
+      return next.kind;
+    }
+
+    const first = await mountSlot(processing.suppressor);
+    first.fade.gain.value = 1;
+    current = first;
 
     return {
-      inputGain, limiter, output: limiter, highPass, compressor, disconnect, suppressor: rnnoise, suppressorKind,
-      onVoiceActivity: (listener) => { listeners.add(listener); },
-      ...(levelerGain ? { levelerGain } : {}),
-      ...(levelerTick ? { levelerTick } : {}),
+      inputGain, softClip, output: softClip, gate: gateNode, disconnect, setInputVolume, setSuppressor,
+      activeSuppressor: () => current?.kind ?? "off",
+      configureGate: (next) => gateNode.configure(voiceGateConfig(next)),
     };
   } catch (error) {
     disconnect();
