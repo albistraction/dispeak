@@ -2,13 +2,13 @@
 
 import { FormEvent, Suspense, forwardRef, lazy, useCallback, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiArrowDownSFill, RiAttachmentFill, RiFullscreenExitFill, RiPencilFill, RiEmotionFill, RiFullscreenFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiPictureInPictureFill, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill, RiVideoOnFill, RiVideoOffFill, RiMovieFill, RiSoundModuleFill, RiLayoutGridFill } from "@remixicon/react";
+import { RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiArrowDownSFill, RiAttachmentFill, RiFullscreenExitFill, RiPencilFill, RiEmotionFill, RiFullscreenFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiPictureInPictureFill, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill, RiVideoOnFill, RiVideoOffFill, RiMovieFill, RiSoundModuleFill, RiLayoutGridFill, RiErrorWarningFill, RiLoader4Fill, RiRefreshFill, RiPulseFill } from "@remixicon/react";
 import type { EmojiClickData } from "emoji-picker-react";
 import { API_URL, api } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
 import { useEscapeClose } from "./overlay-utils";
 import { SCREEN_TUNE_INTERVAL_MS, WARMUP_MS, screenEncodingFor, warmupScaleFor, type ScreenQualityProfile } from "./screen-quality";
-import { Avatar, Button, Dialog, FormError, IconButton, Select, TextInput, Toast } from "./ui";
+import { Avatar, Button, Dialog, FormError, IconButton, Select, TextInput, Toast, useNotice } from "./ui";
 import { SYNC_HEARTBEAT_MS, catalogDurationSeconds, correctionFor, expectedPosition, extractYouTubeVideoId, formatPosition, normalizeCatalogPlaybacks, normalizeMediaUrl, sameCatalogPlayback, shouldReloadSyncMedia } from "./playback-sync";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
 import { captureFpsCeiling, displayAudioConstraints, displayVideoConstraints, ownCallAudioIsolationConfirmed, type BrowserCaptureFps } from "./screen-capture";
@@ -36,10 +36,11 @@ import { buildCallTiles, type CallGridParticipant, type CallGridSource } from ".
 import { ScreenShareDialog } from "./room-client/screen-share-dialog";
 import { aggregateCallStatus, computeBackoffDelayMs, decideOfferCollision, decideSessionResumption, iceCandidateMatchesRemoteDescription, iceRouteIsStable, isPolitePeer, perPeerStatus, shouldForceRelay, shouldTeardownAfterSignalingLoss, type SignalingPhase } from "./room-client/connection-recovery";
 import { VoiceSignalConnection, type SignalConnectCallbacks, type SignalConnectDeps, type SignalSocketLike } from "./room-client/voice-signal-connection";
-import { VoiceEnhanceConnection, type EnhanceSocketLike, type VoiceEnhanceTicket } from "./room-client/voice-enhance-connection";
-import { VOICE_ENHANCE_CAPTURE_WORKLET_NAME, loadVoiceEnhanceCaptureWorkletModule } from "./room-client/voice-enhance-capture-worklet";
-import { VOICE_ENHANCE_PLAYBACK_WORKLET_NAME, loadVoiceEnhancePlaybackWorkletModule } from "./room-client/voice-enhance-playback-worklet";
 import { buildVoiceChain, type VoiceChain } from "./room-client/voice-chain";
+import { StreamDebugOverlay } from "./room-client/stream-debug-overlay";
+import { applyOutputToElement, onOutputDeviceChange, routedOutput } from "./audio-output";
+import { STREAM_DEBUG_STORAGE_KEY, readVideoStats } from "./room-client/stream-stats";
+import { LIVE_WATCH_ATTEMPT_MS, LIVE_WATCH_IDLE, liveWatchDescription, liveWatchTimedOut, liveWatchTitle, matchLiveWatch, retryLiveWatch, startLiveWatch, type LiveWatchState } from "./room-client/live-watch";
 
 export type { RoomClientHandle, VoiceConnectionStats } from "./room-client/types";
 
@@ -119,25 +120,6 @@ const ICE_RESTART_CONNECTIVITY_WATCHDOG_MS = 10_000;
 // recria o peer repetidamente sem jamais poder ter sucesso, só gerando churn.
 // Ver armConnectivityWatchdog: usa o mesmo iceRouteIsStable de ICE_STABILITY_WINDOW_MS.
 const SIGNAL_STABILITY_WINDOW_MS = 5_000;
-// Religado em 2026-10-14 depois de corrigir a causa raiz do corte de voz:
-// o backend recalculava o setup da FFT (Bluestein via MathNet.Numerics) do
-// zero a cada chamada — intercalado com a inferência ONNX real, isso media
-// ~7ms só na FFT (quase todo o orçamento de 10ms de um hop). Substituído por
-// uma FFT própria com setup precomputado estaticamente
-// (backend/VoiceEnhanceFft.cs, verificada contra DFT de força bruta) +
-// SessionOptions de thread único nas duas InferenceSession (o paralelismo
-// automático do ONNX Runtime piorava a cauda de latência pra um modelo
-// deste tamanho). Medido depois da correção: ProcessHop completo p50≈2,1ms
-// p99≈3,8ms numa sessão (era p50≈5-12ms, max observado de até 121ms) — ver
-// .claude/docs/arquitetura.md#aprimoramento-de-voz-no-backend-perfil-forte.
-// Desligado de novo em 2026-10-28, agora por decisão de arquitetura e não por
-// desempenho: numa chamada P2P a supressão tem que rodar no navegador, antes
-// do Opus (o "Forte" virou supressão local). O round-trip cortava a voz mesmo com
-// o backend rápido — o worklet de playback não pré-enche o jitter buffer
-// (qualquer jitter de rede > 20 ms vira underrun, repetido com fade) e o VAD
-// do backend devolve o áudio CRU sempre que acha que não é fala (o ruído nos
-// silêncios nunca era suprimido). Código mantido intacto para reavaliação.
-const CLOUD_VOICE_ENHANCE_ENABLED = false;
 // `RTCPeerConnection.connectionState` passa por "disconnected" com frequência
 // só por uma oscilação momentânea de rede que se autorresolve sozinha (o
 // próprio handleIceConnectionState só decide de fato reiniciar o ICE depois de
@@ -211,7 +193,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const selectedViewRef = useRef("");
   // Espelho de callGridOpen para os caminhos assíncronos (publicar tela/webcam) não roubarem a grade com auto-seleção.
   const callGridOpenRef = useRef(false);
-  const pendingLiveWatchRef = useRef<{ userId: string; kind: "screen" | "camera" | "sync"; expiresAt: number } | null>(null);
+  // Pedido de "Assistir" em andamento (room-client/live-watch.ts). Sobrevive a
+  // closeVoiceMesh de propósito: o pedido costuma chegar ANTES da malha da
+  // sala nova existir, e o desmonte da malha antiga (efeito de
+  // activeVoiceChannelId) apagava o pedido — o player nunca abria.
+  const liveWatchRef = useRef<LiveWatchState>(LIVE_WATCH_IDLE);
+  const liveWatchTimerRef = useRef<number | null>(null);
   const remoteTrackStreamsRef = useRef(new Map<string, MediaStream>());
   const pendingRemoteAudioTimersRef = useRef(new Map<string, number>());
   const persistedMediaUrlsRef = useRef(new Set<string>());
@@ -235,6 +222,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // Volume geral dos efeitos: todo som passa por aqui, então mudar o volume ou
   // silenciar vale na hora, inclusive para o som que já está tocando.
   const soundboardMasterGainRef = useRef<GainNode | null>(null);
+  const soundboardOutputRef = useRef<{ node: AudioNode; dispose(): void } | null>(null);
   // O datachannel guarda o handler da renderização em que abriu: volume/mudo
   // e o aviso ao workspace precisam vir de um ref, não do closure.
   const soundboardLastPlayRef = useRef(new Map<string, number>());
@@ -244,7 +232,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // servidor até o usuário sair da voz e entrar de novo (ver leaveVoice e a
   // limpeza do efeito de sinalização), pra nunca oscilar entre servidor e
   // processamento local no meio da mesma chamada.
-  const voiceEnhanceDegradedRef = useRef(false);
   // Supressores neurais que já lançaram erro na thread de áudio nesta aba —
   // não são tentados de novo (ver onprocessorerror em createVoiceSuppressor).
   const brokenNeuralSuppressorsRef = useRef<Set<NeuralSuppressor>>(new Set());
@@ -423,6 +410,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [messageSearch, setMessageSearch] = useState("");
   const [chatToolsOpen, setChatToolsOpen] = useState(false);
   const [liveSourcePickerOpen, setLiveSourcePickerOpen] = useState(false);
+  const [liveWatch, setLiveWatchState] = useState<LiveWatchState>(LIVE_WATCH_IDLE);
+  // Depuração da transmissão (taxa, fps, resolução…): só para administradores,
+  // pelo papel que veio do servidor no objeto do usuário. A preferência é local.
+  const isAdmin = user.role === "admin";
+  const [streamDebug, setStreamDebug] = useState(() => { try { return localStorage.getItem(STREAM_DEBUG_STORAGE_KEY) === "1"; } catch { return false; } });
   const [chatMediaTab, setChatMediaTab] = useState<ChatMediaTab>("gifs");
   const [reactionPicker, setReactionPicker] = useState<{ messageId: string; left: number; top: number } | null>(null);
   const [reactionTab, setReactionTab] = useState<"emoji" | "sticker">("emoji");
@@ -447,7 +439,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [recordingAudio, setRecordingAudio] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [typingUsers, setTypingUsers] = useState<{ userId: string; displayName: string }[]>([]);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice, dismissNotice] = useNotice();
   const [vote, setVote] = useState<VoteState | null>(null);
   const [, setPlaybackPaused] = useState(false);
   const [syncSession, setSyncSession] = useState<SyncSession | null>(null);
@@ -472,7 +464,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [syncPosition, setSyncPosition] = useState(0);
   const [syncDuration, setSyncDuration] = useState(0);
   const [syncPlayerPaused, setSyncPlayerPaused] = useState(true);
-  const [voiceSuppressionMode, setVoiceSuppressionMode] = useState<"off" | "loading" | "rnnoise" | "strong" | "cloud-enhanced" | "shaped" | "browser">("off");
+  const [voiceSuppressionMode, setVoiceSuppressionMode] = useState<"off" | "loading" | "rnnoise" | "strong" | "shaped" | "browser">("off");
   const [chatOpenDuringBroadcast, setChatOpenDuringBroadcast] = useState(false);
 
   const isCurrentVoiceChannel = Boolean(activeVoiceChannelId) && activeVoiceChannelId === callRoomId;
@@ -502,9 +494,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // os demais descem para a faixa de baixo (sem segundo <video> para a fonte ampliada).
   // A grade só existe com voz conectada: fora da chamada o pedido de grade fica guardado e
   // volta sozinho na próxima entrada (como no Discord, que abre a chamada ao clicar na sala).
-  const callGridActive = callGridOpen && isConnectedToVoice && !focusedBroadcast && callTiles.length > 0;
-  const broadcastActive = focusedBroadcast || callGridActive;
+  // Pedido de "Assistir" em andamento abre o player na hora (em "Conectando…"), antes da mídia chegar.
+  const liveWatchActive = liveWatch.phase !== "idle" && !focusedBroadcast;
+  const liveWatchName = liveWatch.phase === "idle" ? "" : callParticipants.find((item) => item.userId === liveWatch.request.userId)?.displayName ?? "";
+  const callGridActive = callGridOpen && isConnectedToVoice && !focusedBroadcast && !liveWatchActive && callTiles.length > 0;
+  const broadcastActive = focusedBroadcast || liveWatchActive || callGridActive;
   const callStripTiles = callTiles.filter((tile) => tile.focusId !== selectedBroadcastId);
+  const focusedStreamTrack = focusedBroadcast && selectedBroadcastId !== "sync" ? callSources.find((source) => source.id === selectedBroadcastId)?.stream.getVideoTracks()[0] ?? null : null;
+  const debugStreamTrack = isAdmin ? focusedStreamTrack : null;
   const conductingSyncSession = Boolean(syncSession?.conductor);
   const selectedRemoteBroadcast = remoteBroadcasts.find((item) => item.id === selectedBroadcastId) ?? null;
   const viewingSyncSession = Boolean(syncSession && selectedBroadcastId === "sync");
@@ -514,7 +511,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const fullscreenCallBar = playerFullscreen && isConnectedToVoice;
   /* em tela cheia com voz tudo some com o mouse parado, inclusive para quem conduz a sessão ou vê a própria tela */
   const playerControlsAutoHide = (showViewerControls && !(viewingSyncSession && conductingSyncSession)) || fullscreenCallBar;
-  const voiceSuppressionLabel = voiceSuppressionMode === "cloud-enhanced" ? "Forte (servidor)" : voiceSuppressionMode === "strong" ? "Supressão forte" : voiceSuppressionMode === "rnnoise" ? "RNNoise" : voiceSuppressionMode === "shaped" ? "Realce" : voiceSuppressionMode === "browser" ? "Filtro nativo" : voiceSuppressionMode === "loading" ? "Carregando…" : "Desligada";
+  const voiceSuppressionLabel = voiceSuppressionMode === "strong" ? "Supressão forte" : voiceSuppressionMode === "rnnoise" ? "RNNoise" : voiceSuppressionMode === "shaped" ? "Realce" : voiceSuppressionMode === "browser" ? "Filtro nativo" : voiceSuppressionMode === "loading" ? "Carregando…" : "Desligada";
   const availableRemoteLiveCount = Number(Boolean(syncSession)) + remoteBroadcasts.length;
   const liveSourceTrigger = !broadcastActive && availableRemoteLiveCount > 0 && <button type="button" className="live-source-trigger inline-flex h-8 items-center gap-1.5 rounded-lg bg-red-600 px-2 text-[10px] font-bold uppercase tracking-wide text-white shadow-sm hover:bg-red-700" aria-expanded={liveSourcePickerOpen} onClick={() => setLiveSourcePickerOpen((open) => !open)}><i className="h-1.5 w-1.5 rounded-full bg-white/90 ring-1 ring-white/35" />Ao vivo{availableRemoteLiveCount > 1 ? ` · ${availableRemoteLiveCount}` : ""}</button>;
   const callGridTrigger = !broadcastActive && isConnectedToVoice && callTiles.length > 0 && <IconButton size="sm" onClick={() => setCallGrid(true)} aria-label="Ver chamada em grade" title="Ver chamada em grade"><RiLayoutGridFill className="h-5 w-5" /></IconButton>;
@@ -566,10 +563,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const unsubscribeState = bridge.onCaptureState((state) => setDesktopCaptureState(state));
     const unsubscribeError = bridge.onCaptureError((error: CaptureErrorInfo) => {
       setShareCaptureError(error.message);
-      setNotice(error.message);
+      setNotice({ kind: "error", title: error.message });
     });
     return () => { unsubscribeState(); unsubscribeError(); };
-  }, []);
+  }, [setNotice]);
 
   useEffect(() => {
     if (shareModal && isConcordDesktop()) void refreshDesktopCaptureSources();
@@ -800,6 +797,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   useEffect(() => { localStorage.setItem(GIF_FAVORITES_KEY, JSON.stringify(gifFavorites)); }, [gifFavorites]);
 
   useEffect(() => { remoteBroadcastsRef.current = remoteBroadcasts; }, [remoteBroadcasts]);
+  // Quem pediu para assistir uma tela já abre a sessão no SFU enquanto a malha
+  // ainda negocia — antes ela só começava depois do anúncio pelo DataChannel,
+  // somando a criação da sessão ao atraso de abrir a transmissão.
+  const prewarmLiveWatchSfu = useEffectEvent(() => { void ensureSfuSession(); });
+  useEffect(() => { if (liveWatch.phase === "connecting" && liveWatch.request.kind === "screen" && activeVoiceChannelId) prewarmLiveWatchSfu(); }, [liveWatch, activeVoiceChannelId]);
 
   useEffect(() => {
     const interval = window.setInterval(() => {
@@ -809,11 +811,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     return () => window.clearInterval(interval);
   }, []);
 
-  useEffect(() => {
-    if (!notice) return;
-    const timeout = window.setTimeout(() => setNotice(""), 4200);
-    return () => window.clearTimeout(timeout);
-  }, [notice]);
 
   useEffect(() => {
     if (playerControlsTimerRef.current !== null) window.clearTimeout(playerControlsTimerRef.current);
@@ -1272,7 +1269,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (voiceSignalConnectionRef.current === connection) voiceSignalConnectionRef.current = null;
       signalSocketRef.current = null;
       localSessionIdRef.current = "";
-      voiceEnhanceDegradedRef.current = false; // saindo da sala/troca de canal — não é mais a mesma "chamada" pro round-trip de aprimoramento
       closeVoiceMesh();
       stopCurrentScreen(false);
       void stopCamera(false);
@@ -1280,6 +1276,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }, [activeVoiceChannelId]);
 
   useEffect(() => () => {
+    if (liveWatchTimerRef.current !== null) window.clearTimeout(liveWatchTimerRef.current);
     stopScreenTuning();
     stopSyncHeartbeat();
     destroyYoutubePlayer();
@@ -1303,6 +1300,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     toggleCamera: () => requestCameraToggle(),
     toggleSyncSession: () => requestSyncSessionToggle(),
     watchLive: requestLiveWatch,
+    cancelLiveWatch,
     getLivePreview,
     getSyncPreview,
     getConnectionStats,
@@ -1319,7 +1317,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     soundboardPlaybackRef.current = context;
     if (!soundboardMasterGainRef.current) {
       soundboardMasterGainRef.current = context.createGain();
-      soundboardMasterGainRef.current.connect(context.destination);
+      // Saída escolhida (app/audio-output.ts): o soundboard toca no mesmo fone/alto-falante das vozes.
+      soundboardOutputRef.current ??= routedOutput(context);
+      soundboardMasterGainRef.current.connect(soundboardOutputRef.current.node);
       applySoundboardMasterGain();
     }
     if (context.state === "suspended") void context.resume().catch(() => undefined);
@@ -2041,12 +2041,26 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     applySoundboardMasterGain();
   }, [soundboardVolume, soundboardMuted, masterVolume, memberVolumes, onSoundboardActivity]);
 
+  // Saída de áudio escolhida no workspace (app/audio-output.ts): vale para as vozes (cada <audio> da malha
+  // também recebe ao ser criado), o áudio da transmissão e o player da sessão. O YouTube toca dentro de um
+  // iframe de outra origem — ali o navegador não deixa escolher a saída.
+  useEffect(() => {
+    const apply = (deviceId?: string) => {
+      for (const audio of voiceMeshAudiosRef.current.values()) void applyOutputToElement(audio, deviceId);
+      for (const element of [screenAudioRef.current, videoRef.current, streamVideoRef.current]) void applyOutputToElement(element, deviceId);
+    };
+    apply();
+    return onOutputDeviceChange(apply);
+  }, []);
+
   useEffect(() => {
     const playback = soundboardPlaybackRef;
     return () => {
       const context = playback.current;
       playback.current = null;
       soundboardMasterGainRef.current = null;
+      soundboardOutputRef.current?.dispose();
+      soundboardOutputRef.current = null;
       if (context) void context.close().catch(() => undefined);
     };
   }, []);
@@ -2112,6 +2126,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       }
       const audio = voiceMeshAudiosRef.current.get(targetSessionId) ?? new Audio();
       voiceMeshAudiosRef.current.set(targetSessionId, audio);
+      void applyOutputToElement(audio);
       audio.autoplay = true;
       audio.muted = outputMutedRef.current;
       audio.volume = effectiveVolume(voicePeerInfoBySessionRef.current.get(targetSessionId)?.userId ?? "");
@@ -2278,7 +2293,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     remoteBroadcastsRef.current = [];
     setRemoteBroadcasts([]);
     setReceivingScreen(false);
-    pendingLiveWatchRef.current = null;
     selectedViewRef.current = "";
     setSelectedBroadcastId("");
     clearRemoteScreen();
@@ -2939,7 +2953,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       try {
         nextSuppressor = await createVoiceSuppressor(capturedStream, settings);
         outgoingStream = nextSuppressor.outputStream;
-        setVoiceSuppressionMode(nextSuppressor.cloudEnhanceActive ? "cloud-enhanced" : settings.noiseSuppression === "strong" ? "strong" : settings.noiseSuppression === "balanced" ? "rnnoise" : "shaped");
+        setVoiceSuppressionMode(settings.noiseSuppression === "strong" ? "strong" : settings.noiseSuppression === "balanced" ? "rnnoise" : "shaped");
       } catch {
         capturedStream.getTracks().forEach((track) => track.stop());
         capturedStream = await navigator.mediaDevices.getUserMedia({
@@ -3026,7 +3040,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // de atenuação e gate por VAD → compressor] → limitador) é montada por
   // buildVoiceChain (app/room-client/voice-chain.ts), a MESMA função que o
   // scripts/voice-bench.mjs mede num OfflineAudioContext. Aqui só entram o
-  // contexto ao vivo, o round-trip do servidor (desligado), o mudo, o monitor
+  // contexto ao vivo, o mudo, o monitor
   // do teste do microfone e o timer do nivelador.
   async function createVoiceSuppressor(rawStream: MediaStream, settings: VoiceSettings): Promise<VoiceSuppressorHandle> {
     const context = new AudioContext({ sampleRate: 48000 });
@@ -3036,8 +3050,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     let monitorDestination: MediaStreamAudioDestinationNode | null = null;
     let micMuteGain: GainNode | null = null;
     let levelerTimer: number | undefined;
-    // Preenchido dentro do gancho insertCloudEnhance (objeto, não let: o TS não acompanha atribuição dentro de closure).
-    const enhance: { connection: VoiceEnhanceConnection | null; capture: AudioWorkletNode | null; playback: AudioWorkletNode | null } = { connection: null, capture: null, playback: null };
     try {
       await context.resume();
       source = context.createMediaStreamSource(rawStream);
@@ -3070,45 +3082,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           setNotice("O supressor de ruído travou neste dispositivo. Reconfigurando o microfone…");
           void enableMic(rawStream.getAudioTracks()[0]?.getSettings().deviceId, voiceSettingsRef.current, true);
         },
-        // Perfil "Forte" tentaria primeiro o aprimoramento de voz no SERVIDOR
-        // (DeepFilterNet3 + Silero VAD, round-trip 1:1 — exceção documentada
-        // ao "o backend nunca vê mídia", ver .claude/docs/arquitetura.md
-        // "Aprimoramento de voz no backend"). Desligado: CLOUD_VOICE_ENHANCE_ENABLED.
-        insertCloudEnhance: async (chainEnd) => {
-          if (!CLOUD_VOICE_ENHANCE_ENABLED || settings.noiseSuppression !== "strong" || voiceEnhanceDegradedRef.current || !localSessionIdRef.current) return null;
-          try {
-            await Promise.all([loadVoiceEnhanceCaptureWorkletModule(context), loadVoiceEnhancePlaybackWorkletModule(context)]);
-            const captureNode = enhance.capture = new AudioWorkletNode(context, VOICE_ENHANCE_CAPTURE_WORKLET_NAME, { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
-            const playbackNode = enhance.playback = new AudioWorkletNode(context, VOICE_ENHANCE_PLAYBACK_WORKLET_NAME, { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] });
-            const connection = enhance.connection = new VoiceEnhanceConnection({
-              fetchTicket: () => api<VoiceEnhanceTicket>(`/api/calls/${activeVoiceChannelId}/voice-enhance/ticket`, { method: "POST", body: JSON.stringify({ sessionId: localSessionIdRef.current }) }),
-              createSocket: (ticket) => {
-                const webSocketBase = API_URL.replace(/^http:/, "ws:").replace(/^https:/, "wss:");
-                return new WebSocket(`${webSocketBase}/ws/calls/${activeVoiceChannelId}/voice-enhance?ticket=${encodeURIComponent(ticket.ticket)}`) as unknown as EnhanceSocketLike;
-              },
-            });
-            connection.onEnhancedFrame((frame) => playbackNode.port.postMessage(frame, [frame]));
-            playbackNode.port.onmessage = (event) => connection.reportUnderrun(event.data as number);
-            captureNode.port.onmessage = (event) => connection.sendFrame(event.data as ArrayBuffer);
-            // Degradação PERMANENTE pro resto da chamada (nunca oscila): com
-            // voiceEnhanceDegradedRef já true, a reconstrução cai no RNNoise local.
-            connection.onDegraded(() => {
-              if (voiceEnhanceDegradedRef.current) return;
-              voiceEnhanceDegradedRef.current = true;
-              setNotice("O aprimoramento de voz pelo servidor ficou indisponível. Usando o processamento local pelo resto da chamada.");
-              void enableMic(undefined, voiceSettingsRef.current, true);
-            });
-            connection.connect();
-            chainEnd.connect(captureNode);
-            return playbackNode;
-          } catch {
-            enhance.connection?.close();
-            enhance.capture?.disconnect();
-            enhance.playback?.disconnect();
-            Object.assign(enhance, { connection: null, capture: null, playback: null });
-            return null;
-          }
-        },
       });
       chain.output.connect(micMuteGain).connect(destination);
       chain.output.connect(monitorDestination);
@@ -3121,16 +3094,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       return {
         rawStream, outputStream: destination.stream, monitorStream: monitorDestination.stream, monitorDestination, context, source, destination, micMuteGain, chain,
         ...(levelerTimer !== undefined ? { levelerTimer } : {}),
-        ...(enhance.connection ? { enhanceConnection: enhance.connection } : {}),
-        ...(enhance.capture ? { enhanceCaptureNode: enhance.capture } : {}),
-        ...(enhance.playback ? { enhancePlaybackNode: enhance.playback } : {}),
-        ...(chain.cloudEnhanceActive ? { cloudEnhanceActive: true } : {}),
       };
     } catch (error) {
       if (levelerTimer !== undefined) window.clearInterval(levelerTimer);
-      enhance.connection?.close();
-      enhance.capture?.disconnect();
-      enhance.playback?.disconnect();
       source?.disconnect();
       chain?.disconnect();
       micMuteGain?.disconnect();
@@ -3167,13 +3133,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     handle.source.disconnect();
     // Solta todos os nós da cadeia e o estado do RNNoise (destroy no worklet).
     handle.chain.disconnect();
-    // Fecha o round-trip de aprimoramento no servidor (se estava ativo) e
-    // solta os dois worklet nodes — simétrico ao chain.disconnect() acima,
-    // nunca deixa o WebSocket binário aberto depois de sair da chamada,
-    // mudar de perfil ou mutar permanentemente.
-    handle.enhanceConnection?.close();
-    handle.enhanceCaptureNode?.disconnect();
-    handle.enhancePlaybackNode?.disconnect();
     handle.micMuteGain.disconnect();
     handle.destination.disconnect();
     handle.monitorDestination.disconnect();
@@ -4123,7 +4082,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         void desktopAudioContextRef.current?.close();
         desktopAudioContextRef.current = null;
         setShareCaptureError("Não foi possível iniciar a captura nativa.");
-        setNotice(caught instanceof Error ? caught.message : "Falha ao iniciar a captura nativa.");
+        setNotice({ kind: "error", title: caught instanceof Error ? caught.message : "Falha ao iniciar a captura nativa." });
       }
     } finally {
       setDesktopCaptureStarting(false);
@@ -4259,36 +4218,88 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (renegotiate) await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
   }
 
+  function setLiveWatch(next: LiveWatchState) {
+    liveWatchRef.current = next;
+    setLiveWatchState(next);
+    if (liveWatchTimerRef.current !== null) window.clearTimeout(liveWatchTimerRef.current);
+    liveWatchTimerRef.current = next.phase === "connecting" ? window.setTimeout(handleLiveWatchTimeout, LIVE_WATCH_ATTEMPT_MS) : null;
+  }
+
+  function cancelLiveWatch() { if (liveWatchRef.current.phase !== "idle") setLiveWatch(LIVE_WATCH_IDLE); }
+
+  // Abre a fonte pedida assim que ela existir (chamado no pedido, a cada
+  // transmissão recebida e na sessão sincronizada). Um pedido que já deu erro
+  // ainda abre se a mídia chegar atrasada.
   function fulfillPendingLiveWatch() {
-    const request = pendingLiveWatchRef.current;
-    if (!request) return false;
-    if (request.expiresAt <= Date.now()) {
-      pendingLiveWatchRef.current = null;
-      return false;
+    const state = liveWatchRef.current;
+    if (state.phase === "idle") return false;
+    const match = matchLiveWatch(state.request, { localUserId: user.id, remote: remoteBroadcastsRef.current, localScreen: Boolean(screenStreamRef.current), localCamera: Boolean(cameraStreamRef.current), sync: Boolean(syncSessionRef.current) });
+    if (!match) return false;
+    if (match.type === "sync") selectSyncView();
+    else if (match.type === "local") {
+      const stream = match.kind === "screen" ? screenStreamRef.current : cameraStreamRef.current;
+      if (stream) selectLocalBroadcast(stream, match.kind === "screen" ? "local-screen" : "local-camera");
+    } else {
+      const remote = remoteBroadcastsRef.current.find((item) => item.id === match.id);
+      if (remote) selectBroadcast(remote);
     }
-    if (request.kind === "sync") {
-      if (!syncSessionRef.current) return false;
-      selectSyncView();
-      pendingLiveWatchRef.current = null;
-      return true;
-    }
-    if (request.userId === user.id) {
-      const localStream = request.kind === "screen" ? screenStreamRef.current : cameraStreamRef.current;
-      if (!localStream) return false;
-      selectLocalBroadcast(localStream, request.kind === "screen" ? "local-screen" : "local-camera");
-      pendingLiveWatchRef.current = null;
-      return true;
-    }
-    const remote = remoteBroadcastsRef.current.find((item) => item.userId === request.userId && item.kind === request.kind);
-    if (!remote) return false;
-    selectBroadcast(remote);
-    pendingLiveWatchRef.current = null;
+    cancelLiveWatch();
     return true;
   }
 
+  function handleLiveWatchTimeout() {
+    liveWatchTimerRef.current = null;
+    if (fulfillPendingLiveWatch()) return;
+    const { next, action } = liveWatchTimedOut(liveWatchRef.current, Date.now());
+    setLiveWatch(next);
+    if (action === "retry") requestLiveWatchMedia(next);
+  }
+
+  // Segunda tentativa: pede a tela de novo direto por P2P a quem a anunciou
+  // (o mesmo fallback de quando a assinatura no SFU falha).
+  function requestLiveWatchMedia(state: LiveWatchState) {
+    if (state.phase !== "connecting" || state.request.kind !== "screen") return;
+    for (const [sessionId, info] of voicePeerInfoBySessionRef.current) {
+      if (info.userId !== state.request.userId) continue;
+      for (const [key, announcement] of mediaAnnouncementsRef.current)
+        if (key.startsWith(`${sessionId}:`) && announcement.kind === "screen") requestScreenMeshFallback(sessionId, key.slice(sessionId.length + 1));
+    }
+  }
+
   function requestLiveWatch(userId: string, kind: "screen" | "camera" | "sync") {
-    pendingLiveWatchRef.current = { userId, kind, expiresAt: Date.now() + 15_000 };
-    if (!fulfillPendingLiveWatch()) setNotice("Conectando à transmissão…");
+    setLiveSourcePickerOpen(false);
+    setLiveWatch(startLiveWatch({ userId, kind }, Date.now()));
+    fulfillPendingLiveWatch();
+  }
+
+  function retryLiveWatchNow() {
+    setLiveWatch(retryLiveWatch(liveWatchRef.current, Date.now()));
+    if (!fulfillPendingLiveWatch()) requestLiveWatchMedia(liveWatchRef.current);
+  }
+
+  // O <video> remoto às vezes recusa o play() logo depois de trocar o
+  // srcObject (AbortError: a faixa ainda não tem quadro). Tenta de novo quando
+  // o primeiro quadro chegar, em vez de ficar parado em preto.
+  function toggleStreamDebug() {
+    const next = !streamDebug;
+    setStreamDebug(next);
+    try { localStorage.setItem(STREAM_DEBUG_STORAGE_KEY, next ? "1" : "0"); } catch { /* armazenamento bloqueado: vale só nesta aba */ }
+  }
+
+  // getStats() da faixa de vídeo focada, onde quer que ela trafegue: sessão
+  // do SFU (tela) ou um dos pares da malha (webcam, fallback P2P da tela).
+  async function getStreamTrackStats(track: MediaStreamTrack): Promise<RTCStatsReport | null> {
+    const fromSfu = await sfuSessionRef.current?.getTrackStats(track);
+    if (fromSfu && readVideoStats(fromSfu.values())) return fromSfu;
+    for (const peer of voiceMeshPeersRef.current.values()) {
+      try { const report = await peer.getStats(track); if (readVideoStats(report.values())) return report; }
+      catch { /* a faixa não passa por este par */ }
+    }
+    return null;
+  }
+
+  function playStreamVideo(video: HTMLVideoElement) {
+    void video.play().catch(() => { video.addEventListener("loadeddata", () => { if (video.srcObject) void video.play().catch(() => undefined); }, { once: true }); });
   }
 
   function getLivePreview(userId: string, kind: "screen" | "camera") {
@@ -4303,6 +4314,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   function selectSyncView() {
     if (!syncSessionRef.current) return;
+    cancelLiveWatch();
     selectedViewRef.current = "sync";
     setSelectedBroadcastId("sync");
     remoteScreenStreamRef.current = null;
@@ -4318,6 +4330,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   function selectLocalBroadcast(stream: MediaStream, sourceId: "local-screen" | "local-camera") {
+    cancelLiveWatch();
     selectedViewRef.current = sourceId;
     setSelectedBroadcastId(sourceId);
     remoteScreenStreamRef.current = null;
@@ -4325,13 +4338,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (streamVideoRef.current) {
       streamVideoRef.current.srcObject = stream;
       streamVideoRef.current.muted = true;
-      void streamVideoRef.current.play().catch(() => undefined);
+      playStreamVideo(streamVideoRef.current);
     }
     if (screenAudioRef.current) { screenAudioRef.current.pause(); screenAudioRef.current.srcObject = null; }
     setScreenHasAudio(stream.getAudioTracks().length > 0);
   }
 
   function selectBroadcast(item: RemoteBroadcast) {
+    cancelLiveWatch();
     selectedViewRef.current = item.id;
     setSelectedBroadcastId(item.id);
     remoteScreenStreamRef.current = item.stream;
@@ -4339,7 +4353,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (streamVideoRef.current) {
       streamVideoRef.current.srcObject = item.stream;
       streamVideoRef.current.muted = true;
-      void streamVideoRef.current.play().catch(() => undefined);
+      playStreamVideo(streamVideoRef.current);
     }
     bindRemoteScreenAudio(item.stream);
   }
@@ -4443,9 +4457,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   // Com a grade aberta, encerrar a fonte ampliada cai de volta na grade (selectFallbackSource
   // só solta o foco); sem ela, volta ao chat como sempre.
-  function showCallGrid() { selectFallbackSource(); setCallGrid(true); }
+  function showCallGrid() { cancelLiveWatch(); selectFallbackSource(); setCallGrid(true); }
 
-  function closeBroadcastPanel() { setCallGrid(false); selectFallbackSource(); }
+  function closeBroadcastPanel() { cancelLiveWatch(); setCallGrid(false); selectFallbackSource(); }
 
   // Barra de controles da chamada (embaixo da grade/do player e na tela cheia): mesmas ações do
   // painel do usuário no workspace, nunca um segundo estado de mute.
@@ -4547,7 +4561,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   function leaveVoice() {
-    voiceEnhanceDegradedRef.current = false; // chamada terminou — a próxima entrada na voz tem uma chance nova de usar o servidor
+    cancelLiveWatch();
     signalSocketRef.current?.close(1000, "saindo da sala");
     signalSocketRef.current = null;
     closeVoiceMesh();
@@ -4635,7 +4649,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       setMessages((current) => current.map((item) => item.id === messageId ? { ...item, reactions: result.reactions } : item));
       if (closeAfter) closeReactionPicker();
     } catch (caught) {
-      setNotice(caught instanceof Error ? caught.message : "Não foi possível registrar a reação.");
+      setNotice({ kind: "error", title: caught instanceof Error ? caught.message : "Não foi possível registrar a reação." });
     }
   }
 
@@ -4666,7 +4680,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       setMessages((current) => current.map((item) => item.id === editingMessage.id ? { ...result.message, reactions: item.reactions ?? [] } : item));
       cancelEditing();
     } catch (caught) {
-      setNotice(caught instanceof Error ? caught.message : "Não foi possível editar a mensagem.");
+      setNotice({ kind: "error", title: caught instanceof Error ? caught.message : "Não foi possível editar a mensagem." });
     }
   }
 
@@ -4725,7 +4739,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       setReplyingTo(null);
       setNotice(`Áudio enviado (${Math.max(1, Math.round(uploaded.media.size / 1024))} KB).`);
     } catch (caught) {
-      setNotice(caught instanceof Error ? caught.message : "Não foi possível enviar o áudio.");
+      setNotice({ kind: "error", title: caught instanceof Error ? caught.message : "Não foi possível enviar o áudio." });
     } finally { setMediaUploading(false); }
   }
 
@@ -4798,7 +4812,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       setReplyingTo(null);
       closeMediaPicker();
     } catch (caught) {
-      setNotice(caught instanceof Error ? caught.message : "Não foi possível enviar o GIF.");
+      setNotice({ kind: "error", title: caught instanceof Error ? caught.message : "Não foi possível enviar o GIF." });
     } finally { setMediaUploading(false); }
   }
 
@@ -4842,7 +4856,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       else setMediaUrl(result.media.url);
       setNotice("Arquivo salvo no armazenamento CDN do Concord.");
     } catch (caught) {
-      setNotice(caught instanceof Error ? caught.message : "Não foi possível enviar o arquivo.");
+      setNotice({ kind: "error", title: caught instanceof Error ? caught.message : "Não foi possível enviar o arquivo." });
     } finally { setMediaUploading(false); }
   }
 
@@ -4903,6 +4917,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             <div className="flex shrink-0 items-center gap-2">
               <button type="button" className="rounded-full bg-white/10 px-2.5 py-1 hover:bg-white/20" aria-expanded={chatOpenDuringBroadcast} onClick={() => setChatOpenDuringBroadcast((open) => !open)}>{chatOpenDuringBroadcast ? "Ocultar chat" : "Abrir chat"}</button>
               <span className="hidden text-brand-400 sm:inline">{callGridActive ? "● CHAMADA — P2P" : viewingSyncSession ? (syncSession?.conductor ? "◆ CONDUZINDO" : "◆ SINCRONIZADO") : "● AO VIVO — P2P"}</span>
+              {isAdmin && (focusedStreamTrack !== null) && <IconButton size="sm" active={streamDebug} className="text-stone-200 hover:bg-white/10 hover:text-white" onClick={toggleStreamDebug} aria-pressed={streamDebug} aria-label={streamDebug ? "Ocultar depuração da transmissão" : "Mostrar depuração da transmissão"} title="Depuração (só administradores)"><RiPulseFill className="h-3.5 w-3.5" /></IconButton>}
               {focusedBroadcast && callTiles.length > 1 && <IconButton size="sm" className="text-stone-200 hover:bg-white/10 hover:text-white" onClick={showCallGrid} aria-label="Ver em grade" title="Ver em grade (Esc)"><RiLayoutGridFill className="h-3.5 w-3.5" /></IconButton>}
               <IconButton size="sm" className="text-stone-200 hover:bg-white/10 hover:text-white" onClick={closeBroadcastPanel} aria-label={callGridActive ? "Fechar grade da chamada" : "Fechar player ao vivo"} title={callGridActive ? "Fechar grade e voltar ao chat" : "Fechar player e voltar ao chat"}><RiCloseFill className="h-3.5 w-3.5" /></IconButton>
             </div>
@@ -4932,7 +4947,16 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             <video ref={streamVideoRef} autoPlay playsInline muted controls={false} className={`absolute inset-0 h-full w-full object-contain opacity-0 transition-opacity ${selectedBroadcastId && selectedBroadcastId !== "sync" ? "opacity-100" : ""}`}><track kind="captions" label="Sem legendas disponíveis" /></video>
             <div ref={youtubeContainerRef} className={`absolute inset-0 h-full w-full opacity-0 transition-opacity ${viewingSyncSession && syncSession?.kind === "youtube" ? "pointer-events-auto opacity-100" : "pointer-events-none"}`} aria-label={syncSession?.kind === "youtube" ? `Player do YouTube — ${syncSession.mediaTitle}` : undefined} />
             {viewingSyncSession && syncSession && !syncMedia && <div className="absolute inset-0 grid place-items-center gap-2 p-5 text-center text-stone-300"><span className="text-3xl">▶</span><h1 className="text-base font-semibold text-stone-100">Player indisponível</h1><p className="text-xs">Não foi possível carregar <b>{syncSession.mediaTitle}</b>.</p><Button variant="primary" onClick={() => { setSyncUrl(syncSession.mediaUrl); setSyncModal(true); }}>Tentar novamente</Button></div>}
-            {!selectedBroadcastId && <div className="absolute inset-0 grid place-items-center gap-2 p-5 text-center text-stone-400"><span className="text-3xl">▶</span><h1 className="text-base font-semibold text-stone-200">Escolha o que assistir</h1><p className="text-xs">A sessão e as transmissões continuam disponíveis abaixo.</p></div>}
+            {!selectedBroadcastId && !liveWatchActive && <div className="absolute inset-0 grid place-items-center gap-2 p-5 text-center text-stone-400"><span className="text-3xl">▶</span><h1 className="text-base font-semibold text-stone-200">Escolha o que assistir</h1><p className="text-xs">A sessão e as transmissões continuam disponíveis abaixo.</p></div>}
+            {liveWatchActive && <div className="live-watch-status absolute inset-0 z-[5] grid place-items-center p-5" role={liveWatch.phase === "failed" ? "alert" : "status"} aria-live="polite">
+              <div className="grid max-w-sm justify-items-center gap-3 text-center">
+                <span className={`grid h-14 w-14 place-items-center rounded-full ${liveWatch.phase === "failed" ? "bg-red-500/15 text-red-400" : "bg-white/10 text-brand-300"}`}>{liveWatch.phase === "failed" ? <RiErrorWarningFill className="h-7 w-7" /> : <RiLoader4Fill className="h-7 w-7 animate-spin" />}</span>
+                <h2 className="text-base font-semibold text-stone-100">{liveWatchTitle(liveWatch)}</h2>
+                <p className="text-sm text-stone-400">{liveWatchDescription(liveWatch, liveWatchName)}</p>
+                {liveWatch.phase === "failed" && <div className="flex gap-2"><Button size="sm" variant="primary" onClick={retryLiveWatchNow}><RiRefreshFill className="h-4 w-4" /> Tentar de novo</Button><Button size="sm" className="bg-white/10 text-white hover:bg-white/20" onClick={closeBroadcastPanel}>Fechar</Button></div>}
+              </div>
+            </div>}
+            {isAdmin && streamDebug && debugStreamTrack && <StreamDebugOverlay track={debugStreamTrack} getReport={getStreamTrackStats} />}
             {broadcastActive && <img className="pointer-events-none absolute bottom-16 right-4 z-[3] h-8 w-9 object-contain opacity-25" src="/concord-mark.png" alt="" aria-hidden="true" />}
             {broadcastActive && selectedBroadcastId && <div className={`pointer-events-none absolute inset-x-0 top-0 z-[4] grid gap-0.5 bg-gradient-to-b from-black/70 to-transparent p-4 text-stone-100 transition-all ${playerControlsAutoHide ? (playerControlsVisible ? "opacity-100" : "-translate-y-1 opacity-0") : ""}`}>
               <small className="text-[10px] font-bold uppercase tracking-wide text-brand-300">{viewingSyncSession ? "Sessão sincronizada" : selectedRemoteBroadcast?.kind === "camera" ? "Webcam ao vivo" : "Transmissão ao vivo"}</small>
@@ -5184,7 +5208,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               </label>
             </form>}
       </Dialog>, document.body)}
-      <Toast>{notice}</Toast>
+      <Toast notice={notice} onDismiss={dismissNotice} />
     </div>
   );
 });

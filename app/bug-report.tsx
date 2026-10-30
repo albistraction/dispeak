@@ -6,7 +6,7 @@ import { RiBugFill } from "@remixicon/react";
 import { ApiError, api } from "./api-client";
 import { useEscapeClose } from "./overlay-utils";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
-import { Button, Dialog, FormError, TextArea, TextInput, Toast } from "./ui";
+import { Button, Dialog, FormError, TextArea, TextInput, Toast, useNotice } from "./ui";
 
 const RUN_IN_MS = 650;
 const SQUASH_MS = 220;
@@ -57,7 +57,7 @@ export const BugReportWidget = forwardRef<BugReportHandle, { onCelebratingChange
   const [description, setDescription] = useState("");
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice, dismissNotice] = useNotice();
   const [phase, setPhase] = useState<AnimPhase | null>(null);
   const [bugPos, setBugPos] = useState<Point>({ x: 0, y: 0 });
   const [smudgeVisible, setSmudgeVisible] = useState(false);
@@ -75,11 +75,6 @@ export const BugReportWidget = forwardRef<BugReportHandle, { onCelebratingChange
   useEscapeClose(open, closeModal);
   useImperativeHandle(ref, () => ({ open: (anchor) => { anchorRef.current = anchor; primeUiSounds(); setOpen(true); } }), []);
 
-  useEffect(() => {
-    if (!notice) return;
-    const timeout = window.setTimeout(() => setNotice(""), 4200);
-    return () => window.clearTimeout(timeout);
-  }, [notice]);
 
   // Desmontagem real do componente (não a cada fase) — cancela qualquer
   // timer/rAF pendente da corrida e impede setState depois de desmontado.
@@ -182,7 +177,7 @@ export const BugReportWidget = forwardRef<BugReportHandle, { onCelebratingChange
           <RiBugFill className={`h-7 w-7 text-brand-500 drop-shadow-lg dark:text-brand-300 ${phase === "run-in" || phase === "run-out" ? "animate-bug-scurry" : ""} ${phase === "squash" ? "animate-bug-squash" : ""} ${phase === "unsquash" ? "animate-bug-unsquash" : ""} ${squashedNow && phase !== "squash" ? "scale-x-[1.85] scale-y-[.16]" : ""}`} />
         </div>
       </>, document.body)}
-      <Toast>{notice}</Toast>
+      <Toast notice={notice} onDismiss={dismissNotice} />
     </>
   );
 });

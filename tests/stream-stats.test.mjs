@@ -1,0 +1,70 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { computeStreamRates, formatStreamStats, readVideoStats } from "../app/room-client/stream-stats.ts";
+
+const root = new URL("../", import.meta.url);
+
+const outbound = (timestamp, bytesSent, framesEncoded, extra = {}) => [
+  { id: "OT1", type: "outbound-rtp", kind: "video", timestamp, bytesSent, framesEncoded, frameWidth: 1920, frameHeight: 1080, codecId: "C1", remoteId: "RI1", qualityLimitationReason: "bandwidth", ...extra },
+  { id: "OT0", type: "outbound-rtp", kind: "video", timestamp, bytesSent: 10, framesEncoded: 1, frameWidth: 480, frameHeight: 270 },
+  { id: "OA", type: "outbound-rtp", kind: "audio", timestamp, bytesSent: 999999 },
+  { id: "C1", type: "codec", mimeType: "video/VP9" },
+  { id: "RI1", type: "remote-inbound-rtp", kind: "video", roundTripTime: 0.042 },
+];
+
+test("quem transmite: taxa, fps, resolução da camada maior, codec, limitação e RTT", () => {
+  const first = readVideoStats(outbound(1000, 100_000, 30));
+  const second = readVideoStats(outbound(2000, 350_000, 60));
+  assert.equal(first.direction, "outbound");
+  assert.equal(second.width, 1920, "com simulcast vale a camada de maior resolução");
+  const view = computeStreamRates(first, second);
+  assert.equal(view.bitrateKbps, 2000, "250 000 bytes em 1 s = 2 000 kbps");
+  assert.equal(view.fps, 30);
+  assert.equal(view.codec, "VP9");
+  assert.equal(view.qualityLimitationReason, "bandwidth");
+  assert.equal(Math.round(view.rttMs), 42);
+  const rows = Object.fromEntries(formatStreamStats(view).map((row) => [row.label, row.value]));
+  assert.deepEqual(rows, { "Taxa": "2.00 Mbps", "Quadros/s": "30", "Resolução": "1920×1080", "Codec": "VP9", "Limitação": "banda", "RTT": "42 ms" });
+});
+
+test("quem assiste: perdas, jitter, quadros descartados, congelamentos e o fps informado pelo navegador", () => {
+  const inbound = (timestamp, bytesReceived, framesDecoded) => [
+    { id: "IT", type: "inbound-rtp", kind: "video", timestamp, bytesReceived, framesDecoded, framesPerSecond: 24, frameWidth: 1280, frameHeight: 720, codecId: "C", packetsLost: 7, jitter: 0.0125, framesDropped: 3, freezeCount: 1 },
+    { id: "C", type: "codec", mimeType: "video/H264" },
+    { id: "P", type: "candidate-pair", state: "succeeded", nominated: true, currentRoundTripTime: 0.08 },
+  ];
+  const view = computeStreamRates(readVideoStats(inbound(0, 0, 0)), readVideoStats(inbound(500, 62_500, 15)));
+  assert.equal(view.direction, "inbound");
+  assert.equal(view.bitrateKbps, 1000);
+  assert.equal(view.fps, 24, "framesPerSecond do navegador vence a conta");
+  const rows = Object.fromEntries(formatStreamStats(view).map((row) => [row.label, row.value]));
+  assert.equal(rows["Taxa"], "1.00 Mbps");
+  assert.equal(rows["Pacotes perdidos"], "7");
+  assert.equal(rows["Jitter"], "12.5 ms");
+  assert.equal(rows["Quadros descartados"], "3");
+  assert.equal(rows["Congelamentos"], "1");
+  assert.equal(rows["RTT"], "80 ms");
+  assert.equal(rows["Limitação"], undefined, "limitação de qualidade é só de quem transmite");
+});
+
+test("sem leitura anterior, contador que voltou ou relatório sem vídeo: nada inventado", () => {
+  const snapshot = readVideoStats(outbound(1000, 500, 10));
+  assert.equal(computeStreamRates(null, snapshot).bitrateKbps, null);
+  assert.equal(computeStreamRates(readVideoStats(outbound(500, 9_000, 50)), snapshot).bitrateKbps, null, "faixa trocada zera os contadores");
+  assert.equal(computeStreamRates(snapshot, snapshot).bitrateKbps, null, "intervalo nulo");
+  assert.equal(readVideoStats([{ id: "A", type: "inbound-rtp", kind: "audio" }]), null);
+  assert.equal(formatStreamStats(computeStreamRates(null, snapshot))[0].value, "—");
+});
+
+test("o painel de depuração só existe para administradores, a partir do papel vindo do servidor", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  assert.match(room, /const isAdmin = user\.role === "admin";/);
+  assert.match(room, /isAdmin && streamDebug && debugStreamTrack && <StreamDebugOverlay/);
+  assert.match(room, /\{isAdmin && \(focusedStreamTrack/);
+  assert.match(room, /aria-label=\{streamDebug \? "Ocultar depuração da transmissão" : "Mostrar depuração da transmissão"\}/);
+  const overlay = await readFile(new URL("app/room-client/stream-debug-overlay.tsx", root), "utf8");
+  assert.match(overlay, /window\.setInterval\(tick, STREAM_DEBUG_POLL_MS\)/);
+  assert.match(overlay, /let active = true;/);
+  assert.match(overlay, /return \(\) => \{ active = false; window\.clearInterval\(interval\); \};/);
+});

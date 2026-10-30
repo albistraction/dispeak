@@ -118,6 +118,11 @@ export class CloudflareSfuSession {
     return this.phase;
   }
 
+  /** getStats() de uma faixa publicada ou assinada por esta sessão (painel de depuração de admin); null se a faixa não é daqui. */
+  async getTrackStats(track: MediaStreamTrack): Promise<RTCStatsReport | null> {
+    try { return await this.peer.getStats(track); } catch { return null; }
+  }
+
   private setPhase(next: SfuConnectionPhase) {
     if (this.phase === next) return;
     this.phase = next;

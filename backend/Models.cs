@@ -34,7 +34,7 @@ public sealed record PasswordResetDelivery(string Email, string DisplayName, str
 public sealed record UpdateProfileRequest(string DisplayName, string? Bio, string? AvatarUrl, string? BannerUrl, string? AccentColor);
 public sealed record UpdatePresenceStatusRequest(string Status);
 public sealed record PresenceHeartbeatRequest(Guid SessionId, DateTimeOffset LastActivityAt);
-public sealed record CreateServerRequest(string Name);
+public sealed record CreateServerRequest(string Name, string? Description = null, string? IconUrl = null, string? BannerUrl = null, string? AccentColor = null);
 public sealed record UpdateServerProfileRequest(string Name, string? Description, string? IconUrl, string? BannerUrl, string? AccentColor);
 public sealed record CreateChannelRequest(string Name, string Kind);
 public sealed record PostMessageRequest(string Body, string? MediaUrl = null, string? MediaKind = null, Guid? ReplyToMessageId = null);
@@ -83,16 +83,6 @@ public sealed record VoicePresence(Guid ChannelId, Guid UserId, string DisplayNa
 // valor é tratado como "web" por VoiceSignalingRegistry.CreateTicketAsync,
 // para compatibilidade com clientes antigos que ainda não enviam corpo.
 public sealed record SignalTicketRequest(string? Platform = null);
-
-// Aprimoramento de voz no servidor (perfil "Forte" — exceção explícita a "o
-// backend não vê mídia", ver .claude/docs/arquitetura.md#aprimoramento-de-
-// voz-no-backend-perfil-forte): SessionId é o sessionId da sinalização de voz
-// (VoiceSignalingRegistry) desta mesma conexão de chamada, validado contra o
-// roster ativo da sala antes de qualquer ticket ser emitido (ver
-// VoiceEnhanceRegistry.CreateTicketAsync) — nunca aceita um sessionId
-// arbitrário ou de outro usuário/sala.
-public sealed record VoiceEnhanceTicketRequest(Guid SessionId);
-public sealed record VoiceEnhanceTicketResponse(string Ticket, int ExpiresInMs);
 
 public sealed record FrontendVersionInfo(string Version, string? Commit, DateTimeOffset? BuiltAt);
 public sealed record DesktopUpdateManifest(string Version, string MinimumVersion, string DownloadUrl, string Sha256, bool Mandatory, DateTimeOffset PublishedAt, string? FeedUrl = null);

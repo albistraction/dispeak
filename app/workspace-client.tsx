@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { RiBugFill, RiNotificationFill, RiChat3Fill, RiCheckboxCircleFill, RiCastFill, RiHeadphoneFill, RiMicFill, RiMicOffFill, RiArrowDownSFill, RiArrowRightSFill, RiPhoneFill, RiPlayFill, RiSendPlaneFill, RiVolumeUpFill, RiVolumeMuteFill, RiDeleteBinFill } from "@remixicon/react";
 import { RiFileCopyFill, RiPencilFill, RiGroupFill, RiMoonFill, RiLogoutBoxRFill, RiMenuFill, RiMore2Fill, RiMovieFill, RiAddFill, RiSearchFill, RiSettings3Fill, RiVoiceprintFill, RiSunFill, RiSignalTowerFill, RiSoundModuleFill, RiUserAddFill, RiVideoOnFill, RiVideoOffFill, RiCloseFill, RiSidebarFoldFill, RiSidebarUnfoldFill, RiHashtag, RiArrowDownSLine, RiVipCrownFill } from "@remixicon/react";
@@ -12,8 +12,9 @@ import { useEscapeClose } from "./overlay-utils";
 import { extractYouTubeVideoId } from "./playback-sync";
 import { computeBackoffDelayMs } from "./room-client/connection-recovery";
 import RoomClient, { type RoomClientHandle, type VoiceConnectionStats } from "./room-client";
-import { playUiSound, primeUiSounds } from "./ui-sounds";
-import { Badge, Button, Dialog, FormError, IconButton, ImageCropDialog, InlineLabel, Select, TextInput, Toast, type CropKind } from "./ui";
+import { configureUiSoundsOutput, playUiSound, primeUiSounds } from "./ui-sounds";
+import { OUTPUT_DEVICE_STORAGE_KEY, applyOutputToElement, outputDeviceOptions, resolveOutputDevice, routedOutput, setOutputDeviceId, supportsOutputSelection, type OutputDeviceOption } from "./audio-output";
+import { Badge, Button, Dialog, FormError, IconButton, ImageCropDialog, InlineLabel, Select, TextInput, Toast, useNotice, type CropKind } from "./ui";
 import { DEFAULT_VOICE_SETTINGS, NOISE_SUPPRESSION_DESCRIPTIONS, NOISE_SUPPRESSION_LABELS, NOISE_SUPPRESSION_ORDER, normalizeVoiceSettings, type NoiseSuppressionProfile, type VoiceSettings } from "./voice-settings";
 import type { Channel, DeleteTarget, DirectConversation, FriendOverview, FriendSummary, InvitePreviewServer, MentionNotification, MicrophoneOption, PendingInvite, PresenceStatus, PrivateCall, Server, ServerMember, User, UserSearchResult, VoiceMember } from "./workspace-client/types";
 import { PRESENCE_DOT_CLASS, ProfileAvatar, PresenceRing } from "./workspace-client/profile-avatar";
@@ -23,6 +24,8 @@ import { PRESENCE_LABELS, ProfileCard, formatMemberSince } from "./workspace-cli
 import { ProfileEditor, profileDraftDirty, profileDraftFrom } from "./workspace-client/profile-editor";
 import { SETTINGS_FIELD_LABEL, SETTINGS_HINT, SettingsLayer, type SettingsSection } from "./workspace-client/settings-layer";
 import { ServerSettingsLayer, serverDraftDirty, serverDraftFrom, type ServerDraft } from "./workspace-client/server-settings-layer";
+import { emptyServerDraft } from "./workspace-client/server-profile-form";
+import { CreateServerDialog } from "./workspace-client/create-server-dialog";
 import { CallTimer } from "./workspace-client/call-timer";
 import type { CallGridParticipant } from "./room-client/call-grid-layout";
 import { CONNECTION_QUALITY_ICON, CONNECTION_QUALITY_TEXT, ConnectionStatsPopover, PING_HISTORY_MS, connectionQuality, type PingSample } from "./workspace-client/connection-stats-popover";
@@ -30,6 +33,9 @@ import { SoundboardPopover, type SoundboardSound } from "./workspace-client/soun
 import { readSoundboardPrefs, writeSoundboardPrefs, type SoundboardPrefs } from "./room-client/soundboard";
 import type { PopoverOrigin } from "./room-client/types";
 import { callStartedAtByChannel, createRevisionTracker, createVoiceRosterStore, deriveVisibleMembers, hasAnyActiveSession, isStaleRevision, recordAppliedRevision, reconcileVoiceRosterSnapshot, removeVoiceSession, sessionKeyFor, upsertVoiceSession } from "./workspace-client/voice-roster";
+
+// Os sons da interface tocam na saída de áudio escolhida (app/audio-output.ts).
+configureUiSoundsOutput(routedOutput);
 
 export type { InvitePreviewChannel, InvitePreviewServer, User, VoiceMember } from "./workspace-client/types";
 
@@ -75,7 +81,7 @@ const mediaDockActionClass = (active: boolean) => `${MEDIA_DOCK_ACTION_BASE} ${a
   : "!bg-stone-100 !text-stone-600 hover:!bg-stone-200 dark:!bg-white/5 dark:!text-stone-300 dark:hover:!bg-white/10"}`;
 
 type LiveWatchKind = "screen" | "camera" | "sync";
-type ProfileAssetTarget = "avatar" | "banner" | "server-icon" | "server-banner";
+type ProfileAssetTarget = "avatar" | "banner" | "server-icon" | "server-banner" | "new-server-icon" | "new-server-banner";
 type LiveActivityPopover = {
   userId: string;
   displayName: string;
@@ -182,7 +188,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice, dismissNotice] = useNotice();
   const [invitingFriendId, setInvitingFriendId] = useState("");
   const [pendingInvite, setPendingInvite] = useState<PendingInvite | null>(null);
   const [pendingVoiceJoin, setPendingVoiceJoin] = useState<{ serverId: string; channelId: string; watch?: { userId: string; kind: LiveWatchKind } } | null>(null);
@@ -226,6 +232,11 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [localSpeaking, setLocalSpeaking] = useState(false);
   const [microphones, setMicrophones] = useState<MicrophoneOption[]>([]);
   const [selectedMicrophone, setSelectedMicrophone] = useState("");
+  // Saída de áudio (alto-falante/fone), como o microfone: lista do enumerateDevices, escolha salva em localStorage e
+  // aplicada com setSinkId em tudo que toca som (app/audio-output.ts). Sem setSinkId (Firefox/Safari) o seletor some.
+  const [outputDevices, setOutputDevices] = useState<OutputDeviceOption[]>([]);
+  const [selectedOutput, setSelectedOutput] = useState(() => { try { return localStorage.getItem(OUTPUT_DEVICE_STORAGE_KEY) ?? ""; } catch { return ""; } });
+  const [outputSelectable] = useState(() => typeof window === "undefined" || supportsOutputSelection());
   const [voiceMuted, setVoiceMuted] = useState(false);
   const [outputMuted, setOutputMuted] = useState(false);
   const [joinMicMuted, setJoinMicMuted] = useState(false);
@@ -256,6 +267,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [profileDraft, setProfileDraft] = useState(() => profileDraftFrom(user));
   const profileDirty = profileDraftDirty(profileDraft, profileUser);
   const [serverDraft, setServerDraft] = useState<ServerDraft | null>(null);
+  const [newServerDraft, setNewServerDraft] = useState<ServerDraft>(emptyServerDraft);
+  const [creatingServer, setCreatingServer] = useState(false);
   const [serverSettingsOpen, setServerSettingsOpen] = useState(false);
   const [profileUploading, setProfileUploading] = useState<ProfileAssetTarget | null>(null);
   const [imageCrop, setImageCrop] = useState<{ file: File; target: ProfileAssetTarget } | null>(null);
@@ -432,11 +445,6 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     return () => { active = false; observer.disconnect(); };
   }, []);
   useEffect(() => {
-    if (!notice) return;
-    const timeout = window.setTimeout(() => setNotice(""), 4200);
-    return () => window.clearTimeout(timeout);
-  }, [notice]);
-  useEffect(() => {
     if (!serverMenuOpen && !notificationsOpen && !ownProfileOpen && !profileView && !activityPopover && !friendMenuFor && !memberVolumeMenu && !quickAudioMenu && !connectionStatsOpen && !soundboardOpen && !channelDrawerOpen) return;
     const closeAllFloatingPanels = () => {
       setServerMenuOpen(false);
@@ -484,7 +492,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     return () => { timers.forEach((timer) => window.clearTimeout(timer)); timers.clear(); };
   }, []);
   /* Esc fecha modais não-destrutivos; confirmação de exclusão e ligação recebida ficam de fora de propósito. */
-  useEscapeClose(dialog !== null, () => { setDialog(null); setError(""); });
+  useEscapeClose(dialog !== null && !imageCrop, () => { setDialog(null); setError(""); });
   useEscapeClose(Boolean(imageCrop), () => setImageCrop(null));
   useEscapeClose(peopleOpen, closePeopleModal);
   useEscapeClose(membersOpen && !wideLayout, closeMembersModal);
@@ -884,17 +892,37 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     if (!audio) return;
     if (!micTestActive || !micListenEnabled || !activeVoiceChannelId) { audio.pause(); audio.srcObject = null; return; }
     const stream = activeRoomRef.current?.getMicMonitorStream() ?? null;
+    void applyOutputToElement(audio);
     audio.srcObject = stream;
     if (stream) void audio.play().catch(() => undefined);
     return () => { audio.pause(); audio.srcObject = null; };
   }, [micTestActive, micListenEnabled, activeVoiceChannelId, voiceSettings.noiseSuppression, voiceSettings.noiseGate, activeRoomRef]);
+  // A escolha de saída vale para todo o app: vozes, transmissão, sessão, soundboard e sons da interface
+  // (cada dono reaplica em onOutputDeviceChange) e o retorno do teste do microfone daqui.
+  useEffect(() => {
+    setOutputDeviceId(selectedOutput);
+    void applyOutputToElement(micMonitorAudioRef.current, selectedOutput);
+  }, [selectedOutput, quickAudioMenu]);
+  // Plugar/desplugar fone: a lista de saídas acompanha, e uma saída escolhida que sumiu volta para a padrão com aviso.
+  const handleOutputDevicesChanged = useEffectEvent(() => { void refreshOutputDevices().catch(() => undefined); });
+  useEffect(() => {
+    const devices = typeof navigator === "undefined" ? undefined : navigator.mediaDevices;
+    if (!devices?.addEventListener) return;
+    let active = true;
+    const onChange = () => { if (active) handleOutputDevicesChanged(); };
+    devices.addEventListener("devicechange", onChange);
+    return () => { active = false; devices.removeEventListener("devicechange", onChange); };
+  }, []);
+  useEffect(() => { if (quickAudioMenu === "output") handleOutputDevicesChanged(); }, [quickAudioMenu]);
   useEffect(() => {
     if (!pendingVoiceJoin || !channel || channel.id !== pendingVoiceJoin.channelId || channel.kind !== "voice") return;
     const pending = pendingVoiceJoin;
     setPendingVoiceJoin(null);
-    void enterVoice(channel).then(() => {
-      if (pending.watch) roomRef.current?.watchLive(pending.watch.userId, pending.watch.kind);
-    });
+    // O player abre já em "Conectando…" ANTES de entrar na voz (antes o pedido
+    // só saía depois do microfone, do registro e da sinalização — e se o
+    // desmonte da malha antiga rodasse depois dele, sumia sem abrir nada).
+    if (pending.watch) roomRef.current?.watchLive(pending.watch.userId, pending.watch.kind);
+    void enterVoice(channel).then((joined) => { if (!joined && pending.watch) roomRef.current?.cancelLiveWatch(); });
   }, [pendingVoiceJoin, channel]);
   useEffect(() => {
     const bridge = ensureConcordDesktopBridge();
@@ -978,13 +1006,17 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     return null;
   }).filter((item) => item !== null) as { friend: FriendSummary; detail: string }[], [social.friends, voiceMembers, voiceChannelLookup, privateCall]);
 
-  async function createServer(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setError("");
-    const name = String(new FormData(event.currentTarget).get("name") ?? "");
+  function openCreateServer() { setServerMenuOpen(false); setError(""); setNewServerDraft(emptyServerDraft()); setDialog("server"); }
+
+  // O perfil inteiro vai junto na criação (o backend grava na mesma transação).
+  async function createServer() {
+    if (creatingServer) return;
+    setError(""); setCreatingServer(true);
     try {
-      const result = await api<{ server: Server }>("/api/servers", { method: "POST", body: JSON.stringify({ name }) });
+      const result = await api<{ server: Server }>("/api/servers", { method: "POST", body: JSON.stringify(newServerDraft) });
       setServers((current) => [...current, result.server]); setServerId(result.server.id); setChannelId(result.server.channels[0]?.id ?? ""); setDialog(null);
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Falha ao criar servidor."); }
+    finally { setCreatingServer(false); }
   }
 
   async function createChannel(event: FormEvent<HTMLFormElement>) {
@@ -1065,11 +1097,27 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Falha ao entrar na sala de voz."); return false; }
   }
 
+  async function refreshOutputDevices() {
+    if (!outputSelectable || !navigator.mediaDevices?.enumerateDevices) return;
+    const options = outputDeviceOptions(await navigator.mediaDevices.enumerateDevices());
+    setOutputDevices(options);
+    const { missing } = resolveOutputDevice(selectedOutput, options);
+    if (!missing) return;
+    changeOutputDevice("");
+    setNotice({ kind: "warning", title: "O dispositivo de saída escolhido não está mais disponível.", description: "Usando a saída padrão do sistema." });
+  }
+
+  function changeOutputDevice(deviceId: string) {
+    setSelectedOutput(deviceId);
+    try { localStorage.setItem(OUTPUT_DEVICE_STORAGE_KEY, deviceId); } catch { /* armazenamento bloqueado: vale só nesta aba */ }
+  }
+
   async function refreshMicrophones() {
     const devices = (await navigator.mediaDevices.enumerateDevices())
       .filter((device) => device.kind === "audioinput")
       .map((device, index) => ({ deviceId: device.deviceId, label: device.label || `Microfone ${index + 1}` }));
     setMicrophones(devices);
+    void refreshOutputDevices().catch(() => undefined);
     const preferred = devices.some((device) => device.deviceId === selectedMicrophone) ? selectedMicrophone : devices[0]?.deviceId ?? "";
     setSelectedMicrophone(preferred);
     if (preferred) localStorage.setItem("concord-microphone-device", preferred);
@@ -1131,7 +1179,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       if (target === "avatar") setProfileDraft((current) => ({ ...current, avatarUrl: result.media.url }));
       else if (target === "banner") setProfileDraft((current) => ({ ...current, bannerUrl: result.media.url }));
       else if (target === "server-icon") setServerDraft((current) => current ? { ...current, iconUrl: result.media.url } : current);
-      else setServerDraft((current) => current ? { ...current, bannerUrl: result.media.url } : current);
+      else if (target === "server-banner") setServerDraft((current) => current ? { ...current, bannerUrl: result.media.url } : current);
+      else if (target === "new-server-icon") setNewServerDraft((current) => ({ ...current, iconUrl: result.media.url }));
+      else setNewServerDraft((current) => ({ ...current, bannerUrl: result.media.url }));
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Não foi possível enviar a imagem."); }
     finally { setProfileUploading(null); }
   }
@@ -1319,8 +1369,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     setChannelId(target.id);
     setDirectId("");
     setChannelDrawerOpen(false);
+    // Sem aviso aqui: o próprio player abre em "Conectando…" (room-client/live-watch.ts).
     setPendingVoiceJoin({ serverId: targetServer.id, channelId: target.id, watch: { userId: activity.userId, kind } });
-    setNotice(kind === "sync" ? "Abrindo a sessão sincronizada…" : kind === "camera" ? "Abrindo a webcam…" : "Abrindo a transmissão…");
   }
 
   async function sendFriendRequest(person: FriendSummary) {
@@ -1356,15 +1406,15 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     await api(`/api/notifications/${notification.id}/read`, { method: "POST" }).catch(() => undefined);
   }
 
-  async function enterVoice(target: Channel) {
+  async function enterVoice(target: Channel): Promise<boolean> {
     if (!activeVoicePrivate && activeVoiceChannelId === target.id) {
       selectVoiceChat(target);
       roomRef.current?.showCallGrid();
-      return;
+      return true;
     }
     primeUiSounds();
     const preferredMicrophone = await refreshMicrophones().catch(() => selectedMicrophone);
-    if (!await roomRef.current?.prepareMicrophone(preferredMicrophone || undefined)) return;
+    if (!await roomRef.current?.prepareMicrophone(preferredMicrophone || undefined)) return false;
     const startsMicMuted = joinMicMuted || joinOutputMuted;
     roomRef.current?.setMuted(startsMicMuted);
     roomRef.current?.setOutputMuted(joinOutputMuted);
@@ -1378,8 +1428,10 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       setChannelDrawerOpen(false);
       roomRef.current?.showCallGrid();
       playUiSound("voice-enter");
+      return true;
     }
-    else roomRef.current?.leaveVoice();
+    roomRef.current?.leaveVoice();
+    return false;
   }
 
   async function connectPrivateVoice(target: DirectConversation) {
@@ -1819,7 +1871,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const channelBanner = workspaceMode === "servers" && server?.bannerUrl ? server.bannerUrl : "";
   const bannerUnderHeader = Boolean(channelBanner) && !channelBannerScrolled;
   const imageCropKind: CropKind | null = imageCrop
-    ? imageCrop.target === "avatar" || imageCrop.target === "server-icon"
+    ? imageCrop.target === "avatar" || imageCrop.target === "server-icon" || imageCrop.target === "new-server-icon"
       ? "avatar"
       : imageCrop.target === "banner" ? "profile-banner" : "server-banner"
     : null;
@@ -1838,7 +1890,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       <div className="relative flex min-h-0 flex-1">
         {channelDrawerOpen && <button type="button" className="fixed inset-0 z-30 bg-stone-950/40 md:hidden" aria-label="Fechar painel lateral" onClick={() => { setChannelDrawerOpen(false); setMembersOpen(false); }} />}
         <div className={`channel-list peer fixed inset-y-0 left-0 z-40 flex max-w-[calc(100vw-3rem)] shadow-2xl transition-transform md:static md:max-w-none md:translate-x-0 md:shadow-none ${channelDrawerOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"}`} id="channel-list-drawer">
-          <ServerRail items={serverInboxItems} activeServerId={workspaceMode === "servers" ? serverId : ""} homeActive={workspaceMode === "friends"} homeBadge={social.incoming.length + (privateCall?.status === "ringing" && privateCall.calleeId === user.id ? 1 : 0)} onHome={openFriendsHome} onSelect={selectServer} onCreate={() => { setServerMenuOpen(false); setDialog("server"); }} bottomInset={sidebarCollapsed && wideLayout ? 0 : userDockInset} footer={sidebarCollapsed ? <span className="flex flex-col items-center gap-1.5" aria-label="Controles de voz">
+          <ServerRail items={serverInboxItems} activeServerId={workspaceMode === "servers" ? serverId : ""} homeActive={workspaceMode === "friends"} homeBadge={social.incoming.length + (privateCall?.status === "ringing" && privateCall.calleeId === user.id ? 1 : 0)} onHome={openFriendsHome} onSelect={selectServer} onCreate={openCreateServer} bottomInset={sidebarCollapsed && wideLayout ? 0 : userDockInset} footer={sidebarCollapsed ? <span className="flex flex-col items-center gap-1.5" aria-label="Controles de voz">
               <IconButton active={micControlMuted} disabled={outputControlMuted} aria-pressed={micControlMuted} aria-label={micControlMuted ? "Ativar microfone" : "Mutar microfone"} title={micControlMuted ? "Ativar microfone" : "Mutar microfone"} onClick={toggleMicrophoneControl}>{micControlMuted ? <RiMicOffFill className="h-4 w-4" /> : <RiMicFill className="h-4 w-4" />}</IconButton>
               <IconButton active={outputControlMuted} aria-pressed={outputControlMuted} aria-label={outputControlMuted ? "Ativar som" : "Mutar som"} title={outputControlMuted ? "Ativar som" : "Mutar som"} onClick={toggleOutputControl}>{outputControlMuted ? <RiVolumeMuteFill className="h-4 w-4" /> : <RiHeadphoneFill className="h-4 w-4" />}</IconButton>
               {activeVoiceChannelId && <IconButton className="text-red-600 hover:bg-red-100 dark:hover:bg-red-950/40" aria-label={activeVoicePrivate ? "Encerrar ligação privada" : "Desconectar da sala de voz"} title={activeVoicePrivate ? "Encerrar ligação" : "Desconectar"} onClick={() => void (activeVoicePrivate ? endPrivateCall() : leaveVoice())}><RiPhoneFill className="h-4 w-4 rotate-[135deg]" /></IconButton>}
@@ -1858,7 +1910,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               </div>}
             </header>
             <ul className="thin-scroll min-h-0 flex-1 overflow-y-auto pb-3" aria-label={workspaceMode === "friends" ? "Conversas" : server ? `Salas de ${server.name}` : "Salas"} onScroll={(event) => setChannelBannerScrolled(event.currentTarget.scrollTop > CHANNEL_BANNER_SCROLL_OFFSET)}>
-              {workspaceMode === "servers" ? <>{servers.length === 0 ? <li className="grid justify-items-center gap-2.5 p-6 text-center"><p className="text-xs text-stone-500 dark:text-stone-400">Você ainda não tem um servidor.</p><Button variant="primary" onClick={() => setDialog("server")}>Criar o primeiro</Button></li> : <>
+              {workspaceMode === "servers" ? <>{servers.length === 0 ? <li className="grid justify-items-center gap-2.5 p-6 text-center"><p className="text-xs text-stone-500 dark:text-stone-400">Você ainda não tem um servidor.</p><Button variant="primary" onClick={openCreateServer}>Criar o primeiro</Button></li> : <>
                 {channelBanner && <li aria-hidden="true" className="channel-banner h-[130px] bg-stone-300 [&+li]:pt-[15px] bg-cover bg-center dark:bg-stone-950" style={{ backgroundImage: `linear-gradient(180deg,rgba(24,25,22,.72),rgba(24,25,22,.3) 36%,rgba(24,25,22,0) 72%),url(${profileMediaUrl(channelBanner)})` }} />}
                 <ChannelCategory label="Salas de texto" collapsed={collapsedCategories.includes("text")} onToggle={() => toggleCategory("text")} createLabel="Criar sala de texto" onCreate={() => setDialog("text")}>
                   {grouped.text.filter((item) => !collapsedCategories.includes("text") || item.id === channel?.id).map((item) => <li className="py-px" key={item.id}><div className={channelRowClass(item.id === channel?.id)}><button type="button" className={CHANNEL_LINK_CLASS} aria-current={item.id === channel?.id ? "page" : undefined} onClick={() => selectText(item)}><RiHashtag className="h-5 w-5 shrink-0 opacity-70" /><span className="truncate">{item.name}</span></button>{(canManageServer || item.createdBy === user.id) && <button type="button" className={CHANNEL_DELETE_ACTION_CLASS} onClick={() => requestChannelDeletion(item)} aria-label={`Remover sala de texto ${item.name}`} data-tooltip="Remover sala"><RiDeleteBinFill className="h-4 w-4" /></button>}</div></li>)}
@@ -2012,6 +2064,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             {quickAudioMenu === "output" && dockPopover(<div className={`voice-quick-menu absolute bottom-full ${dockPopoverPlacement} z-[600] mb-2 w-72 max-w-[calc(100vw-5.5rem)] overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900`} role="dialog" aria-label="Opções de áudio">
               <header className="flex items-center justify-between border-b border-stone-200 px-3.5 py-2.5 text-sm font-semibold dark:border-stone-800"><span className="flex items-center gap-2"><RiHeadphoneFill className="h-4 w-4" /><b>Áudio da chamada</b></span><button type="button" onClick={() => setQuickAudioMenu("")} aria-label="Fechar opções de áudio" className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"><RiCloseFill className="h-4 w-4" /></button></header>
               <div className="grid gap-3 p-3.5">
+                {outputSelectable ? <label className="grid gap-1 text-xs"><span className="flex items-center justify-between text-stone-500"><small>Dispositivo de saída</small></span><Select value={selectedOutput} onChange={(event) => changeOutputDevice(event.target.value)} aria-label="Dispositivo de saída"><option value="">Padrão do sistema</option>{outputDevices.filter((item) => item.deviceId !== "default").map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>)}</Select></label> : <p className="text-[11px] text-stone-500 dark:text-stone-400">Seu navegador não permite escolher a saída de áudio.</p>}
                 <div className="grid gap-1"><span className="flex items-center justify-between text-xs text-stone-500"><small>Volume das vozes</small><b>{Math.round(masterVolume * 100)}%</b></span><input className="range-slider w-full text-brand-500" type="range" min={0} max={100} value={Math.round(masterVolume * 100)} onChange={(event) => changeMasterVolume(Number(event.target.value) / 100)} aria-label="Volume geral da chamada" /><p className="text-[10px] text-stone-400">Não altera filmes nem transmissões.</p></div>
                 <button type="button" className="flex items-center gap-2 border-t border-stone-200 pt-2.5 text-left text-xs font-medium text-stone-600 dark:border-stone-800 dark:text-stone-300" onClick={() => { setQuickAudioMenu(""); void openSettings(); }}><RiSettings3Fill className="h-3.5 w-3.5" /><span>Configurações de voz</span></button>
               </div>
@@ -2108,12 +2161,13 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           <p className="text-sm text-stone-500 dark:text-stone-400">está ligando para você…</p>
         </div>
       </Dialog>}
-      <Dialog open={Boolean(dialog)} onClose={() => { setDialog(null); setError(""); }} title={dialog === "server" ? "Criar servidor" : `Criar sala de ${dialog === "text" ? "texto" : "voz"}`} description={dialog === "server" ? "Dê um nome ao servidor. Dá para mudar depois nas configurações." : `A sala aparece na lista de ${dialog === "text" ? "texto" : "voz"} do servidor.`} footer={<Button className="w-full" variant="primary" type="submit" form="create-dialog-form">Criar</Button>}>
-        <form id="create-dialog-form" className="grid gap-3.5" onSubmit={dialog === "server" ? createServer : createChannel}>
-          <label className="grid gap-2 text-sm/[18px] font-medium text-stone-600 dark:text-stone-300">{dialog === "server" ? "Nome do servidor" : "Nome da sala"}<TextInput name="name" minLength={2} maxLength={60} required /></label>
+      <Dialog open={dialog === "text" || dialog === "voice"} onClose={() => { setDialog(null); setError(""); }} title={`Criar sala de ${dialog === "text" ? "texto" : "voz"}`} description={`A sala aparece na lista de ${dialog === "text" ? "texto" : "voz"} do servidor.`} footer={<Button className="w-full" variant="primary" type="submit" form="create-dialog-form">Criar</Button>}>
+        <form id="create-dialog-form" className="grid gap-3.5" onSubmit={createChannel}>
+          <label className="grid gap-2 text-sm/[18px] font-medium text-stone-600 dark:text-stone-300">Nome da sala<TextInput name="name" minLength={2} maxLength={60} required /></label>
           <FormError>{error}</FormError>
         </form>
       </Dialog>
+      <CreateServerDialog open={dialog === "server"} draft={newServerDraft} uploading={profileUploading === "new-server-icon" ? "server-icon" : profileUploading === "new-server-banner" ? "server-banner" : null} creating={creatingServer} error={error} onDraftChange={(patch) => setNewServerDraft((current) => ({ ...current, ...patch }))} onPickAsset={(file, kind) => prepareProfileAsset(file, kind === "server-icon" ? "new-server-icon" : "new-server-banner")} onSubmit={() => void createServer()} onClose={() => { setDialog(null); setError(""); }} />
       <SettingsLayer open={settingsOpen && Boolean(settingsDraft)} user={profileUser} section={settingsSection} onSectionChange={setSettingsSection} onEditProfile={openProfileEditor} onClose={closeSettingsModal}>
         {settingsSection === "account" && <>
           <section className="grid gap-4 rounded-lg border border-stone-200 p-4 dark:border-stone-700">
@@ -2136,6 +2190,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
         </section>}
         {settingsSection === "voice" && settingsDraft && <><fieldset className="grid gap-5"><legend className="mb-3 text-sm/[18px] font-medium text-stone-500 dark:text-stone-400">Entrada de áudio</legend>
           <label className={`grid gap-2 ${SETTINGS_FIELD_LABEL}`}>Microfone<Select value={selectedMicrophone} onChange={(event) => { settingsDirtyRef.current = true; if (activeVoiceChannelId) void changeMicrophone(event.target.value); else setSelectedMicrophone(event.target.value); }}>{microphones.length ? microphones.map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>) : <option value="">padrão do sistema</option>}</Select></label>
+          {outputSelectable ? <label className={`grid gap-2 ${SETTINGS_FIELD_LABEL}`}>Saída de áudio<Select value={selectedOutput} onChange={(event) => { settingsDirtyRef.current = true; changeOutputDevice(event.target.value); }}><option value="">Padrão do sistema</option>{outputDevices.filter((item) => item.deviceId !== "default").map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>)}</Select><small className="text-sm font-normal text-stone-400">Vozes, transmissões, sessão, soundboard e sons do Concord tocam aqui.</small></label>
+            : <p className={SETTINGS_HINT}>Seu navegador não permite escolher a saída de áudio.</p>}
           {activeVoiceChannelId && <label className={`grid gap-2 ${SETTINGS_FIELD_LABEL}`}><span className="flex items-center gap-2">{masterVolume === 0 ? <RiVolumeMuteFill className="h-5 w-5" /> : <RiVolumeUpFill className="h-5 w-5" />}Volume da chamada</span><input className="range-slider text-brand-500" type="range" min={0} max={100} value={Math.round(masterVolume * 100)} onChange={(event) => changeMasterVolume(Number(event.target.value) / 100)} aria-label="Volume da chamada" /><small className="text-sm font-normal text-stone-400">{Math.round(masterVolume * 100)}%</small></label>}
           <div className="grid gap-2">
             <span className={SETTINGS_FIELD_LABEL}>Supressão de ruído</span>
@@ -2231,7 +2287,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           <small className="w-8 shrink-0 text-right text-[10px] text-stone-400">{Math.round((memberVolumes[memberVolumeMenu.userId] ?? 1) * 100)}%</small>
         </div>
       </div>}
-      <Toast>{notice}</Toast>
+      <Toast notice={notice} onDismiss={dismissNotice} />
       <BugReportWidget ref={bugReportRef} onCelebratingChange={setBugCelebrating} />
     </div>
   );

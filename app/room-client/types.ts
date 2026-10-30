@@ -3,7 +3,6 @@ import type { SfuTrackDescriptor } from "../cloudflare-sfu";
 import type { VoiceSettings } from "../voice-settings";
 import type { User, VoiceMember } from "../workspace-client";
 import type { VoiceChain } from "./voice-chain";
-import type { VoiceEnhanceConnection } from "./voice-enhance-connection";
 import type { CallGridParticipant } from "./call-grid-layout";
 
 export type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
@@ -113,11 +112,6 @@ export type VoiceSuppressorHandle = {
   /** Cadeia do microfone montada por buildVoiceChain (app/room-client/voice-chain.ts): ganho de entrada, supressor, compressor, limitador. */
   chain: VoiceChain;
   levelerTimer?: number;
-  /** Perfil "Forte" com aprimoramento no servidor (round-trip DeepFilterNet3/Silero VAD) — ver app/room-client/voice-enhance-connection.ts. Presentes só enquanto o round-trip estiver ativo (nunca no perfil local/degradado). */
-  enhanceConnection?: VoiceEnhanceConnection;
-  enhanceCaptureNode?: AudioWorkletNode;
-  enhancePlaybackNode?: AudioWorkletNode;
-  cloudEnhanceActive?: boolean;
 };
 
 export type ScreenSenders = { video?: RTCRtpSender; audio?: RTCRtpSender };
@@ -146,6 +140,8 @@ export type RoomClientHandle = {
    * espectador. Se a mídia ainda estiver negociando, mantém a intenção por
    * alguns segundos e a aplica assim que a faixa chegar. */
   watchLive(userId: string, kind: "screen" | "camera" | "sync"): void;
+  /** Desiste do pedido de "Assistir" em andamento (ex.: não deu para entrar na voz). */
+  cancelLiveWatch(): void;
   /** Retorna somente uma faixa já negociada para a prévia do popover. Não
    * conecta na chamada, não seleciona o player e nunca inicia áudio. */
   getLivePreview(userId: string, kind: "screen" | "camera"): MediaStream | null;

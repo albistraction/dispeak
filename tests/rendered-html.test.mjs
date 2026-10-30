@@ -312,7 +312,7 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   // Esta garantia checava o auto-select antigo ("se nada estiver selecionado,
   // escolhe a primeira transmissão sozinho"). Esse comportamento foi removido
   // de propósito pelo fluxo de clique explícito em "Assistir" — ver
-  // pendingLiveWatchRef/requestLiveWatch e a cobertura em "mantém as fontes
+  // liveWatchRef/requestLiveWatch e a cobertura em "mantém as fontes
   // independentes..." e "só abre transmissão remota depois do clique
   // explícito em Assistir", que já travam a ausência dessa condição.
   assert.doesNotMatch(room, /!selectedViewRef\.current && !syncSessionRef\.current/);
@@ -654,7 +654,7 @@ test("mantém as fontes independentes, elimina transmissões fantasmas e organiz
   assert.match(room, /for \(const item of remoteBroadcasts\) callSources\.push\(\{ id: item\.id/);
   assert.match(room, /if \(selectedViewRef\.current === incoming\.id \|\| replacesSelected\) selectBroadcast/);
   assert.doesNotMatch(room, /if \(\(!selectedViewRef\.current && !syncSessionRef\.current\) \|\| selectedViewRef\.current === incoming\.id/);
-  assert.match(room, /pendingLiveWatchRef/);
+  assert.match(room, /liveWatchRef/);
   assert.match(room, /watchLive: requestLiveWatch/);
   assert.match(workspace, /Entrar na voz sozinho não inicia nenhum player/);
   assert.match(room, /function selectFallbackSource\(\) \{[\s\S]*setSelectedBroadcastId\(""\)/);
@@ -726,9 +726,20 @@ test("só abre transmissão remota depois do clique explícito em Assistir", asy
 
   assert.match(roomTypes, /watchLive\(userId: string, kind: "screen" \| "camera" \| "sync"\): void/);
   assert.match(roomTypes, /getLivePreview\(userId: string, kind: "screen" \| "camera"\): MediaStream \| null/);
-  assert.match(room, /const pendingLiveWatchRef/);
+  assert.match(room, /const liveWatchRef = useRef<LiveWatchState>\(LIVE_WATCH_IDLE\)/);
   assert.match(room, /watchLive: requestLiveWatch/);
   assert.match(room, /getLivePreview/);
+  // "Assistir" abre o player NA HORA em "Conectando…" e o pedido sobrevive ao
+  // desmonte da malha antiga (closeVoiceMesh não apaga mais o pedido).
+  const closeMesh = room.slice(room.indexOf("function closeVoiceMesh()"), room.indexOf("function broadcastWire("));
+  assert.doesNotMatch(closeMesh, /liveWatch/);
+  assert.match(room, /const broadcastActive = focusedBroadcast \|\| liveWatchActive \|\| callGridActive;/);
+  assert.match(room, /role=\{liveWatch\.phase === "failed" \? "alert" : "status"\}/);
+  assert.match(room, /Tentar de novo/);
+  assert.match(room, /function leaveVoice\(\) \{\s*cancelLiveWatch\(\);/);
+  assert.match(room, /function playStreamVideo\(video: HTMLVideoElement\)/);
+  assert.match(workspace, /if \(pending\.watch\) roomRef\.current\?\.watchLive\(pending\.watch\.userId, pending\.watch\.kind\);\s*void enterVoice\(channel\)/);
+  assert.doesNotMatch(workspace, /"Abrindo a transmissão…"/);
   assert.match(room, /if \(selectedViewRef\.current === incoming\.id \|\| replacesSelected\) selectBroadcast/);
   assert.doesNotMatch(room, /if \(\(!selectedViewRef\.current && !syncSessionRef\.current\) \|\| selectedViewRef\.current === incoming\.id/);
   assert.match(room, /function selectFallbackSource\(\) \{[\s\S]*setSelectedBroadcastId\(""\)/);
@@ -1020,7 +1031,7 @@ test("separa entrada na voz da abertura do chat da sala", async () => {
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
   const enterVoice = workspace.slice(workspace.indexOf("async function enterVoice"), workspace.indexOf("async function connectPrivateVoice"));
 
-  assert.match(enterVoice, /activeVoiceChannelId === target\.id[\s\S]*?selectVoiceChat\(target\);[\s\S]*?return;[\s\S]*?primeUiSounds\(\)/);
+  assert.match(enterVoice, /activeVoiceChannelId === target\.id[\s\S]*?selectVoiceChat\(target\);[\s\S]*?return true;[\s\S]*?primeUiSounds\(\)/);
   // O botão de abrir o chat da sala de voz é uma ação neutra escondida até o
   // hover do item (CHANNEL_ACTION_CLASS, group-hover:grid) — não há mais uma classe
   // ".channel-chat" dedicada nem um seletor CSS próprio em globals.css.
@@ -1075,7 +1086,8 @@ test("configurações pessoais e do servidor são camadas da mesma casca (Settin
   // ServerSettingsLayer usa a mesma SettingsShell, com "Perfil do servidor".
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
   const layer = await readFile(new URL("app/workspace-client/settings-layer.tsx", root), "utf8");
-  const serverLayer = await readFile(new URL("app/workspace-client/server-settings-layer.tsx", root), "utf8");
+  // os campos e a prévia moraram para server-profile-form.tsx (os mesmos da criação do servidor)
+  const serverLayer = await readFile(new URL("app/workspace-client/server-settings-layer.tsx", root), "utf8") + await readFile(new URL("app/workspace-client/server-profile-form.tsx", root), "utf8");
   const editor = await readFile(new URL("app/workspace-client/profile-editor.tsx", root), "utf8");
 
   assert.match(workspace, /<SettingsLayer open=\{settingsOpen && Boolean\(settingsDraft\)\} user=\{profileUser\} section=\{settingsSection\} onSectionChange=\{setSettingsSection\} onEditProfile=\{openProfileEditor\} onClose=\{closeSettingsModal\}>/);
@@ -1097,11 +1109,12 @@ test("configurações pessoais e do servidor são camadas da mesma casca (Settin
   // campos e prévia em duas colunas a partir de lg; ícone/banner pelo mesmo recorte de imagem
   assert.match(serverLayer, /grid gap-8 pb-16 lg:grid-cols-\[minmax\(0,1fr\)_300px\]/);
   assert.match(serverLayer, /Recomendado: imagem quadrada de pelo menos 512x512\./);
-  assert.match(serverLayer, /"Enviando…" : "Alterar ícone"/);
+  assert.match(serverLayer, /"Enviando…" : draft\.iconUrl \? "Alterar ícone" : "Escolher ícone"/);
   assert.match(serverLayer, />Remover ícone<\/button>/);
-  assert.match(serverLayer, /"Enviando…" : "Alterar banner"/);
+  assert.match(serverLayer, /"Enviando…" : draft\.bannerUrl \? "Alterar banner" : "Escolher banner"/);
   assert.match(serverLayer, />Remover banner<\/button>/);
-  assert.match(serverLayer, /<TextArea id="server-settings-description" value=\{draft\.description\} maxLength=\{280\} rows=\{3\}/);
+  assert.match(serverLayer, /<TextArea id=\{`\$\{idPrefix\}-description`\} value=\{draft\.description\} maxLength=\{280\} rows=\{3\}/);
+  assert.match(serverLayer, /<ServerProfileFields idPrefix="server-settings"/);
   assert.match(serverLayer, /\{draft\.description\.length\}\/280/);
   assert.match(serverLayer, /server-settings-preview [^"]*lg:sticky lg:top-0/);
   assert.match(serverLayer, /<h2 className=\{SETTINGS_FIELD_LABEL\}>Prévia<\/h2>/);
@@ -1389,7 +1402,8 @@ test("moderniza upload de avatar/banner e move membros para a barra do canal", a
   // dedicada nem regra ":hover"/": focus-within" solta em globals.css.
   // desde 2026-10-26 o avatar/banner pessoal muda nos blocos de 100x100 do editor de perfil; o ícone do servidor mantém o overlay de câmera no hover
   // desde 2026-10-28 ícone e banner do servidor mudam nas configurações do servidor (camada), por botões "Alterar ícone"/"Alterar banner" ligados ao mesmo recorte
-  const serverLayer = await readFile(new URL("app/workspace-client/server-settings-layer.tsx", root), "utf8");
+  // os campos e a prévia moraram para server-profile-form.tsx (os mesmos da criação do servidor)
+  const serverLayer = await readFile(new URL("app/workspace-client/server-settings-layer.tsx", root), "utf8") + await readFile(new URL("app/workspace-client/server-profile-form.tsx", root), "utf8");
   assert.match(serverLayer, /<Button onClick=\{\(\) => iconInputRef\.current\?\.click\(\)\} disabled=\{Boolean\(uploading\)\}>/);
   assert.match(serverLayer, /if \(file\) onPickAsset\(file, kind\); event\.currentTarget\.value = "";/);
   assert.match(workspace, /onPickAsset=\{prepareProfileAsset\}/);
@@ -1410,7 +1424,9 @@ test("moderniza upload de avatar/banner e move membros para a barra do canal", a
   assert.match(room, /Pausar a sessão sincronizada\?/);
 
   // criar e remover servidor ficam agrupados no painel "Servidores" (caixa de entrada; remover só pro dono)
-  assert.match(workspace, /setServerMenuOpen\(false\); setDialog\("server"\); \}\}/);
+  // criar servidor abre o modal com o perfil completo (create-server-dialog.tsx) por openCreateServer
+  assert.match(workspace, /function openCreateServer\(\) \{ setServerMenuOpen\(false\); setError\(""\); setNewServerDraft\(emptyServerDraft\(\)\); setDialog\("server"\); \}/);
+  assert.match(workspace, /onCreate=\{openCreateServer\}/);
   assert.match(workspace, /\{item\.server\.ownerId === user\.id && <button type="button" className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-full text-stone-400 hover:bg-red-100 hover:text-red-600 group-hover:inline-flex dark:hover:bg-red-950\/40"/);
 
   assert.match(workspace, /server\?\.ownerId === user\.id \? openServerSettings : undefined/);
@@ -1826,7 +1842,8 @@ test("soundboard: o botão só existe durante chamada ativa e o som é evento na
   assert.match(soundboard, /destination: AudioNode = context\.destination/);
   assert.match(soundboard, /gain\.connect\(destination\);/);
   // volume/mudo dos efeitos num ganho geral: mexer vale na hora, até para o som que já está tocando
-  assert.match(room, /soundboardMasterGainRef\.current\.connect\(context\.destination\);/);
+  // o soundboard toca na saída de áudio escolhida (app/audio-output.ts), não direto no destination
+  assert.match(room, /soundboardMasterGainRef\.current\.connect\(soundboardOutputRef\.current\.node\);/);
   assert.match(room, /const target = muted \|\| outputMutedRef\.current \? 0 : Math\.min\(1, Math\.max\(0, volume\)\);/);
   assert.match(room, /setOutputMutedState\(muted\);\s*applySoundboardMasterGain\(\);/);
   // quem clica avisa a malha pelo datachannel e acende o próprio anel; nada de backend no caminho do evento
@@ -2293,20 +2310,21 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   assert.match(grid, /video\.srcObject = stream;/);
   assert.doesNotMatch(grid, /RTCPeerConnection|api\(|fetch\(/);
   // painel: grade quando aberto sem foco, player intacto (só escondido) quando ampliado, faixa sem a fonte ampliada
-  assert.match(room, /const callGridActive = callGridOpen && isConnectedToVoice && !focusedBroadcast && callTiles\.length > 0;/);
+  // pedido de "Assistir" em andamento abre o player em "Conectando…", não a grade
+  assert.match(room, /const callGridActive = callGridOpen && isConnectedToVoice && !focusedBroadcast && !liveWatchActive && callTiles\.length > 0;/);
   // clicar na sala de voz abre a grade, como no Discord (entrando ou já conectado)
   assert.match(room, /showCallGrid: \(\) => setCallGrid\(true\),/);
   assert.equal(workspace.match(/roomRef\.current\?\.showCallGrid\(\);/g)?.length, 2);
   // e clicar numa sala de texto mostra a sala de texto
   assert.match(room, /closeCallView: closeBroadcastPanel,/);
   assert.match(workspace, /function selectText\(target: Channel\) \{[^}]*roomRef\.current\?\.closeCallView\(\);/);
-  assert.match(room, /const broadcastActive = focusedBroadcast \|\| callGridActive;/);
+  assert.match(room, /const broadcastActive = focusedBroadcast \|\| liveWatchActive \|\| callGridActive;/);
   assert.match(room, /className="player-shell relative min-h-\[340px\] flex-1 overflow-hidden rounded-xl bg-black" hidden=\{callGridActive\}/);
   assert.match(room, /\{callGridActive && <CallGrid tiles=\{callTiles\} onSelect=\{focusCallTile\} \/>\}/);
   assert.match(room, /<CallTile key=\{tile\.id\} tile=\{tile\} onSelect=\{focusCallTile\} avatarSize="md" className="w-40 shrink-0" \/>/);
   // voltar para a grade: botão no cabeçalho e Esc (fora da tela cheia e de campos de texto)
   assert.match(room, /aria-label="Ver em grade" title="Ver em grade \(Esc\)"><RiLayoutGridFill/);
-  assert.match(room, /function showCallGrid\(\) \{ selectFallbackSource\(\); setCallGrid\(true\); \}/);
+  assert.match(room, /function showCallGrid\(\) \{ cancelLiveWatch\(\); selectFallbackSource\(\); setCallGrid\(true\); \}/);
   assert.match(room, /const onEscapeToGrid = useEffectEvent\(\(\) => showCallGrid\(\)\);/);
   assert.match(room, /event\.key !== "Escape" \|\| event\.defaultPrevented \|\| document\.fullscreenElement/);
   assert.match(room, /aria-label="Ver chamada em grade"/);

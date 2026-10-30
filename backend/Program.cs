@@ -20,21 +20,6 @@ if (string.IsNullOrWhiteSpace(redisUrl))
 else
     builder.Services.AddSingleton<IVoiceRealtimeBackplane>(sp => new RedisVoiceRealtimeBackplane(redisUrl, sp.GetRequiredService<ILoggerFactory>().CreateLogger<RedisVoiceRealtimeBackplane>(), redisRequired));
 builder.Services.AddSingleton<VoiceSignalingRegistry>();
-// Aprimoramento de voz no servidor (perfil "Forte" — exceção explícita a "o
-// backend não vê mídia", ver .claude/docs/arquitetura.md#aprimoramento-de-
-// voz-no-backend-perfil-forte): round-trip de supressão de ruído neural
-// (DeepFilterNet3 + Silero VAD). VOICE_ENHANCE_MAX_SESSIONS limita sessões
-// simultâneas (CPU-bound); ausente = padrão conservador de 4 — medido
-// empiricamente (benchmark isolado, 2026-10-14) que 8 sessões concorrentes
-// numa máquina de 4 núcleos já degradam a cauda de latência (p99≈11ms/hop,
-// passando do orçamento de 20ms/frame); sem saber o número real de vCPUs do
-// container no Railway, começar mais conservador e calibrar com os logs de
-// p50/p95 reais (VoiceEnhanceSession.RecordLatency) é mais seguro que
-// assumir que 8 cabe.
-var voiceEnhanceMaxSessions = int.TryParse(builder.Configuration["VOICE_ENHANCE_MAX_SESSIONS"], out var parsedMaxSessions) && parsedMaxSessions > 0 ? parsedMaxSessions : 4;
-builder.Services.AddSingleton(new VoiceEnhanceCapacityLimiter(voiceEnhanceMaxSessions));
-builder.Services.AddSingleton<VoiceEnhanceRegistry>();
-builder.Services.AddHostedService<VoiceEnhanceHostedService>();
 builder.Services.AddSingleton<SfuSessionRegistry>();
 builder.Services.AddSingleton<ChatTypingRegistry>();
 // Hub de sessão de usuário (não por sala) — substitui o polling REST de
@@ -126,9 +111,6 @@ builder.Services.AddRateLimiter(options =>
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 240, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     options.AddPolicy("workspace-ticket", context => RateLimitPartition.GetFixedWindowLimiter(
-        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
-    options.AddPolicy("voice-enhance", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
@@ -430,33 +412,6 @@ app.MapGet("/ws/calls/{roomId:guid}", async (Guid roomId, VoiceSignalingRegistry
 {
     if (!context.WebSockets.IsWebSocketRequest) { context.Response.StatusCode = StatusCodes.Status400BadRequest; return; }
     await signaling.AcceptAsync(roomId, context.Request.Query["ticket"].ToString(), context);
-});
-
-// Aprimoramento de voz no servidor (perfil "Forte"): round-trip de
-// supressão de ruído neural — o cliente manda o áudio do PRÓPRIO microfone,
-// recebe de volta já aprimorado e usa isso como a track real da malha P2P.
-// A malha em si NUNCA passa pelo backend; só este pipe privado 1:1 por
-// conexão processa áudio de verdade (ver .claude/docs/arquitetura.md).
-app.MapPost("/api/calls/{roomId:guid}/voice-enhance/ticket", async (Guid roomId, VoiceEnhanceTicketRequest? body, AppDatabase db, VoiceEnhanceRegistry enhance, HttpContext context, CancellationToken ct) =>
-{
-    var user = await CurrentUser(context, db, ct);
-    if (user is null) return Results.Unauthorized();
-    if (!await db.CanAccessCallAsync(roomId, user.Id, ct)) return Results.NotFound(new { message = "Chamada não encontrada." });
-    if (body is null || body.SessionId == Guid.Empty) return Results.BadRequest(new { message = "Sessão de voz inválida." });
-
-    var result = await enhance.CreateTicketAsync(roomId, body.SessionId, user.Id, ct);
-    return result.Outcome switch
-    {
-        VoiceEnhanceRegistry.TicketOutcome.SessionNaoAtiva => Results.BadRequest(new { message = "Sua sessão de voz não está ativa nesta sala." }),
-        VoiceEnhanceRegistry.TicketOutcome.CapacidadeEsgotada => Results.Json(new { message = "Aprimoramento de voz no servidor está no limite agora." }, statusCode: StatusCodes.Status503ServiceUnavailable),
-        _ => Results.Ok(new VoiceEnhanceTicketResponse(result.Token!, result.ExpiresInMs)),
-    };
-}).RequireRateLimiting("voice-enhance");
-
-app.MapGet("/ws/calls/{roomId:guid}/voice-enhance", async (Guid roomId, VoiceEnhanceRegistry enhance, HttpContext context) =>
-{
-    if (!context.WebSockets.IsWebSocketRequest) { context.Response.StatusCode = StatusCodes.Status400BadRequest; return; }
-    await enhance.AcceptAsync(roomId, context.Request.Query["ticket"].ToString(), context);
 });
 
 // Hub de tempo real da sessão de usuário (não por sala) — mesmo padrão de
@@ -877,21 +832,19 @@ app.MapPost("/api/servers", async (CreateServerRequest input, AppDatabase db, Ht
     if (user is null) return Results.Unauthorized();
     var name = input.Name?.Trim() ?? "";
     if (name.Length is < 2 or > 60) return Results.BadRequest(new { message = "O nome do servidor deve ter entre 2 e 60 caracteres." });
-    return Results.Created("/api/servers", new { server = await db.CreateServerAsync(name, user.Id, ct) });
+    // O perfil inteiro (ícone, banner, cor, descrição) entra na mesma transação da criação — nada de criar e depois corrigir.
+    var profile = ServerProfileRules.Normalize(name, input.Description, input.IconUrl, input.BannerUrl, input.AccentColor);
+    if (profile is null) return Results.BadRequest(new { message = "Os dados do servidor são inválidos." });
+    return Results.Created("/api/servers", new { server = await db.CreateServerAsync(profile, user.Id, ct) });
 });
 
 app.MapPatch("/api/servers/{serverId:guid}", async (Guid serverId, UpdateServerProfileRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
-    var name = input.Name?.Trim() ?? "";
-    var description = CleanOptional(input.Description);
-    var icon = CleanOptional(input.IconUrl);
-    var banner = CleanOptional(input.BannerUrl);
-    var accent = ValidAccent(input.AccentColor) ? input.AccentColor!.ToLowerInvariant() : "#68806e";
-    if (name.Length is < 2 or > 60 || (description?.Length ?? 0) > 280 || !ValidOptionalMediaUrl(icon) || !ValidOptionalMediaUrl(banner))
-        return Results.BadRequest(new { message = "Os dados do servidor são inválidos." });
-    var updated = await db.UpdateServerProfileAsync(serverId, user.Id, user.Role == "admin", name, description, icon, banner, accent, ct);
+    var profile = ServerProfileRules.Normalize(input.Name, input.Description, input.IconUrl, input.BannerUrl, input.AccentColor);
+    if (profile is null) return Results.BadRequest(new { message = "Os dados do servidor são inválidos." });
+    var updated = await db.UpdateServerProfileAsync(serverId, user.Id, user.Role == "admin", profile.Name, profile.Description, profile.IconUrl, profile.BannerUrl, profile.AccentColor, ct);
     return updated is null ? Results.Forbid() : Results.Ok(new { server = updated });
 });
 
@@ -1156,11 +1109,10 @@ static (string Kind, string Value, string? Error) ValidateReaction(ToggleMessage
     return (kind, value, null);
 }
 
-static bool ValidMediaUrl(string? raw) => Uri.TryCreate(raw, UriKind.Absolute, out var uri)
-    && uri.Scheme == Uri.UriSchemeHttps && raw!.Length <= 2048;
+static bool ValidMediaUrl(string? raw) => ServerProfileRules.ValidMediaUrl(raw);
 
 static bool ValidOptionalMediaUrl(string? raw) => raw is null || ValidMediaUrl(raw);
-static bool ValidAccent(string? raw) => raw is not null && System.Text.RegularExpressions.Regex.IsMatch(raw, "^#[0-9a-fA-F]{6}$");
+static bool ValidAccent(string? raw) => ServerProfileRules.ValidAccent(raw);
 static string? CleanOptional(string? raw) => string.IsNullOrWhiteSpace(raw) ? null : raw.Trim();
 
 static void SetSessionCookie(HttpContext context, string token, DateTimeOffset expires) =>
