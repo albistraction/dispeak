@@ -10,6 +10,8 @@ export type StreamStatsSnapshot = {
   bytes: number;
   frames: number;
   framesPerSecond: number | null;
+  /** Quadros/s que a captura (media-source) entrega ao encoder — só no envio. Abaixo do pedido = o limite está na captura, não no WebRTC. */
+  captureFps: number | null;
   width: number | null;
   height: number | null;
   codec: string | null;
@@ -30,6 +32,7 @@ const isVideo = (stat: RawStats) => stat.kind === "video" || stat.mediaType === 
 export function readVideoStats(report: Iterable<RawStats>): StreamStatsSnapshot | null {
   const stats = [...report];
   const byId = new Map(stats.map((stat) => [stat.id, stat]));
+  const source = stats.find((stat) => stat.type === "media-source" && isVideo(stat));
   const rtp = stats.filter((stat) => (stat.type === "outbound-rtp" || stat.type === "inbound-rtp") && isVideo(stat))
     .sort((left, right) => (num(right.frameWidth) ?? 0) - (num(left.frameWidth) ?? 0))[0];
   if (!rtp) return null;
@@ -45,6 +48,7 @@ export function readVideoStats(report: Iterable<RawStats>): StreamStatsSnapshot 
     bytes: num(outbound ? rtp.bytesSent : rtp.bytesReceived) ?? 0,
     frames: num(outbound ? rtp.framesEncoded : rtp.framesDecoded) ?? 0,
     framesPerSecond: num(rtp.framesPerSecond),
+    captureFps: outbound ? num(source?.framesPerSecond) : null,
     width: num(rtp.frameWidth),
     height: num(rtp.frameHeight),
     codec: mime,
@@ -69,7 +73,7 @@ export function computeStreamRates(previous: StreamStatsSnapshot | null, next: S
 const QUALITY_LIMITATION_LABELS: Record<string, string> = { none: "nenhuma", cpu: "CPU", bandwidth: "banda", other: "outra" };
 
 /** Linhas do painel, rótulos em pt-BR (valores ausentes viram "—"). */
-export function formatStreamStats(view: StreamStatsView): { label: string; value: string }[] {
+export function formatStreamStats(view: StreamStatsView, requestedFps: number | null = null): { label: string; value: string }[] {
   const dash = (value: number | null, format: (value: number) => string) => value === null ? "—" : format(value);
   const rows = [
     { label: "Taxa", value: dash(view.bitrateKbps, (value) => value >= 1000 ? `${(value / 1000).toFixed(2)} Mbps` : `${Math.round(value)} kbps`) },
@@ -78,6 +82,8 @@ export function formatStreamStats(view: StreamStatsView): { label: string; value
     { label: "Codec", value: view.codec ?? "—" },
   ];
   if (view.direction === "outbound") {
+    rows.push({ label: "Captura", value: dash(view.captureFps, (value) => value.toFixed(value < 10 ? 1 : 0)) });
+    if (requestedFps !== null) rows.push({ label: "Pedido", value: `${Math.round(requestedFps)} fps` });
     rows.push({ label: "Limitação", value: view.qualityLimitationReason ? QUALITY_LIMITATION_LABELS[view.qualityLimitationReason] ?? view.qualityLimitationReason : "—" });
     rows.push({ label: "RTT", value: dash(view.rttMs, (value) => `${Math.round(value)} ms`) });
   } else {

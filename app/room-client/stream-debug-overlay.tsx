@@ -24,7 +24,10 @@ export function StreamDebugOverlay({ track, getReport }: { track: MediaStreamTra
     const interval = window.setInterval(tick, STREAM_DEBUG_POLL_MS);
     return () => { active = false; window.clearInterval(interval); };
   }, [track]);
-  const rows = view ? formatStreamStats(view) : [];
+  // O frameRate das configurações da faixa é o teto negociado com a captura
+  // (o que o navegador aceitou do pedido de 30/60), não o ritmo real.
+  const requestedFps = track.getSettings().frameRate ?? null;
+  const rows = view ? formatStreamStats(view, requestedFps) : [];
   return (
     <aside className="stream-debug-overlay pointer-events-none absolute right-3 top-14 z-[6] w-56 rounded-lg border border-white/10 bg-black/75 px-3 py-2 font-mono text-[11px] leading-4 text-stone-100 shadow-lg backdrop-blur" aria-label="Depuração da transmissão">
       <p className="mb-1 font-sans text-[10px] font-bold uppercase tracking-wide text-brand-300">Depuração · {view?.direction === "outbound" ? "envio" : view ? "recepção" : "…"}</p>
