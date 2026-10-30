@@ -2340,7 +2340,7 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   assert.match(room, /const broadcastActive = focusedBroadcast \|\| liveWatchActive \|\| callGridActive;/);
   assert.match(room, /className="player-shell relative min-h-\[340px\] flex-1 overflow-hidden rounded-xl bg-black" hidden=\{callGridActive\}/);
   // (2026-10-30) "⋯" por participante abre o menu de volume do workspace; sozinho na chamada, a dica "Convide amigos" ocupa uma vaga
-  assert.match(room, /\{callGridActive && <CallGrid tiles=\{callTiles\} onSelect=\{focusCallTile\} localUserId=\{user\.id\} onParticipantMenu=\{onOpenParticipantMenu \?/);
+  assert.match(room, /\{callGridActive && <CallGrid tiles=\{callTiles\} onSelect=\{focusCallTile\} onStopWatching=\{stopWatchingBroadcast\} localUserId=\{user\.id\} onParticipantMenu=\{onOpenParticipantMenu \?/);
   assert.match(room, /const aloneInCall = callGridActive && callTiles\.length === 1 && callTiles\[0\]\.kind === "participant";/);
   assert.match(room, /<b className="text-sm font-semibold text-stone-100">Convide amigos<\/b>/);
   assert.match(grid, /className="call-tile-menu absolute right-2 top-2 /);

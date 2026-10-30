@@ -834,6 +834,12 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const channel = server?.channels.find((item) => item.id === channelId) ?? server?.channels[0] ?? null;
   const direct = directConversations.find((item) => item.id === directId) ?? null;
   const directChannel: Channel | null = direct ? { id: direct.id, serverId: "direct", name: direct.otherDisplayName, kind: "text", createdBy: user.id, createdAt: direct.createdAt } : null;
+  // O RoomClient do servidor continua montado (escondido) fora da sala de voz para a chamada não
+  // cair. Sem isto, a transmissão assistida seguia tocando o áudio em Amigos, DMs e salas de texto.
+  const viewingServerVoiceChannel = workspaceMode === "servers" && channel?.kind === "voice";
+  useEffect(() => {
+    if (!viewingServerVoiceChannel) roomRef.current?.closeCallView();
+  }, [viewingServerVoiceChannel]);
   // Chamada de servidor e ligação privada nunca coexistem (mesmo mecanismo
   // de activeVoiceChannelId pros dois), mas cada uma vive num RoomClient
   // fisicamente diferente — servidor e "amigos" ficam montados ao mesmo
