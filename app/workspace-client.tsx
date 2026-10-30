@@ -59,7 +59,7 @@ const WIDE_LAYOUT_QUERY = "(min-width: 1024px)";
 const SERVER_MENU_ITEM = "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-stone-700 hover:bg-brand-500 hover:text-white dark:text-stone-200 dark:hover:bg-brand-500 dark:hover:text-white";
 const channelRowClass = (active: boolean) => `group flex min-h-8 items-center gap-0.5 rounded-lg pr-2 transition-colors ${active ? "bg-stone-300/60 font-medium text-stone-900 dark:bg-white/10 dark:text-white" : "font-normal text-stone-500 hover:bg-stone-200/70 hover:text-stone-800 dark:text-stone-400 dark:hover:bg-white/5 dark:hover:text-stone-100"}`;
 /* link do canal: 32 de altura, padding 4 8, ícone 20 a 8 da esquerda, texto 16 */
-const CHANNEL_LINK_CLASS = "flex h-8 min-w-0 flex-1 items-center gap-1.5 px-2 py-1 text-left text-base leading-5";
+const CHANNEL_LINK_CLASS = "flex h-8 min-w-0 flex-1 items-center gap-1.5 px-2 py-1 text-left text-base leading-6"; // leading-6: com 20px o `truncate` cortava a perna do "g" de "geral"
 const CHANNEL_ACTION_BASE = "hidden h-6 w-6 shrink-0 place-items-center rounded-md text-stone-500 transition-colors group-hover:grid group-focus-within:grid dark:text-stone-400";
 const CHANNEL_ACTION_CLASS = `${CHANNEL_ACTION_BASE} hover:text-stone-800 dark:hover:text-stone-100`;
 const CHANNEL_DELETE_ACTION_CLASS = `${CHANNEL_ACTION_BASE} hover:text-red-600 dark:hover:text-red-400`;

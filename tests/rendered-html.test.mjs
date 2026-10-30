@@ -1951,7 +1951,7 @@ test("painel do usuário segue a ordem e a geometria do Discord e a barra de ser
   assert.match(workspace, /const USER_DOCK_OVERLAP = 8;/);
 
   // canal: link de 32 com padding 4 8, ícone 20 e texto 16; ativo usa o texto forte, nunca a cor de marca
-  assert.match(workspace, /const CHANNEL_LINK_CLASS = "flex h-8 min-w-0 flex-1 items-center gap-1\.5 px-2 py-1 text-left text-base leading-5";/);
+  assert.match(workspace, /const CHANNEL_LINK_CLASS = "flex h-8 min-w-0 flex-1 items-center gap-1\.5 px-2 py-1 text-left text-base leading-6";/);
   assert.doesNotMatch(workspace, /item\.id === activeVoiceChannelId \? "text-brand-700/);
   // conectados em voz: linhas de 32, sem opacidade nem anel padrão no avatar
   assert.match(workspace, /return <div className="flex h-8 items-center gap-2 rounded-lg px-2 text-sm" key=\{member\.userId\}/);
