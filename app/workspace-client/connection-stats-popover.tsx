@@ -1,25 +1,26 @@
 "use client";
 
-import { RiCloseFill } from "@remixicon/react";
+import { useEffect, useState } from "react";
+import { RiAlertFill, RiCloseFill, RiSpeedUpFill } from "@remixicon/react";
 import type { VoiceConnectionStats } from "../room-client";
+import { QUALITY_LIMITATION_TEXT, ROUTE_TYPE_LABELS, connectionTestAdvice, formatKbps, linkQuality, pingSpreadMessage, sortPeersByQuality, summarizeVoiceRtt, type ConnectionTestResult, type LinkQuality } from "../room-client/network-diagnostics";
+import { CEILING_REASON_LABELS } from "../room-client/voice-priority";
 import { Button } from "../ui";
 
 /** Uma amostra do ping da chamada (`latencyMs` nulo = sem medida naquele instante). */
 export type PingSample = { at: number; latencyMs: number | null; packetLossPercent: number | null; status?: VoiceConnectionStats["status"] | null };
 
-export type ConnectionQuality = "good" | "fair" | "poor";
+export type ConnectionQuality = LinkQuality;
 
 /** Qualidade da voz como o Discord sinaliza no ícone: ping até 250 ms (e perda
     baixa) é bom, até 500 ms é instável (amarelo), acima disso ou com a
-    conexão falhando/reconectando é ruim (vermelho). */
+    conexão falhando/reconectando é ruim (vermelho). A régua é a mesma da
+    lista por pessoa (linkQuality em room-client/network-diagnostics.ts). */
 export function connectionQuality(sample: PingSample | undefined): ConnectionQuality {
   if (!sample) return "good";
   if (sample.status === "failed" || sample.status === "offline") return "poor";
   if (sample.status === "recovering" || sample.status === "connecting" || sample.status === "degraded") return "fair";
-  const latency = sample.latencyMs ?? 0, loss = sample.packetLossPercent ?? 0;
-  if (latency > 500 || loss >= 10) return "poor";
-  if (latency > 250 || loss >= 3) return "fair";
-  return "good";
+  return linkQuality(sample.latencyMs, sample.packetLossPercent);
 }
 
 /** Cor do ícone de sinal e do rótulo "Voz conectada" por qualidade (tokens do Concord). */
@@ -41,6 +42,9 @@ export const PING_HISTORY_MS = 5 * 60 * 1000;
 
 const STATUS_LABELS: Record<VoiceConnectionStats["status"], string> = { connected: "Conectada", degraded: "Instável", recovering: "Reconectando", failed: "Falhou", connecting: "Conectando", offline: "Offline", waiting: "Aguardando" };
 const ROUTE_LABELS: Record<VoiceConnectionStats["route"], string> = { relay: "TURN", direct: "P2P direta", mixed: "P2P + TURN", unknown: "—" };
+const PEER_STATUS_LABELS = { connecting: "Conectando", recovering: "Reconectando", failed: "Falhou" } as const;
+/** Duração aproximada do teste (room-client: pings + sessão SFU + 7 s de envio), só para a barra de progresso. */
+const CONNECTION_TEST_ESTIMATE_MS = 10_000;
 
 /** Teto do eixo em degraus redondos (50, 100, 150…) com folga acima do maior ping. */
 export function pingAxisMax(samples: PingSample[]): number {
@@ -81,36 +85,119 @@ function PingChart({ samples, now }: { samples: PingSample[]; now: number }) {
   );
 }
 
+const ms = (value: number | null | undefined) => value == null ? "—" : `${Math.round(value)} ms`;
+const SECTION_CLASS = "border-t border-stone-200 px-4 py-2.5 text-xs/4 dark:border-stone-800";
+const SECTION_TITLE_CLASS = "mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400";
+const ROW_CLASS = "flex justify-between gap-3";
+const LABEL_CLASS = "shrink-0 text-stone-500 dark:text-stone-400";
+
 /* Popover "Conexão de voz" no estilo do Discord: gráfico do ping no topo,
-   ping médio / último ping / perda de pacotes logo abaixo, e os detalhes
-   próprios do Concord (estado, rota, jitter, supressão) numa lista compacta. */
-export function ConnectionStatsPopover({ stats, loading, samples, now, onClose, onRetry }: { stats: VoiceConnectionStats | null; loading: boolean; samples: PingSample[]; now: number; onClose(): void; onRetry(): void }) {
+   ping médio / último ping / perda de pacotes logo abaixo; depois, de onde
+   vem a latência (voz P2P, SFU, servidor), cada pessoa da malha com o seu
+   ping e rota (pior primeiro), a transmissão própria quando houver e o
+   "Testar conexão". */
+export function ConnectionStatsPopover({ stats, loading, samples, now, onClose, onRetry, onRunTest }: { stats: VoiceConnectionStats | null; loading: boolean; samples: PingSample[]; now: number; onClose(): void; onRetry(): void; onRunTest(): Promise<ConnectionTestResult> | undefined }) {
   const average = averagePing(samples);
   const statusTone = stats?.status === "connected" ? "text-brand-700 dark:text-brand-300" : stats?.status === "failed" ? "text-red-600 dark:text-red-400" : "text-amber-700 dark:text-amber-300";
-  const peersWithIssues = stats?.perPeer.filter((peer) => peer.status !== "connected") ?? [];
+  const peers = sortPeersByQuality(stats?.perPeer ?? []);
+  const voice = summarizeVoiceRtt(peers);
+  const spread = pingSpreadMessage(peers);
+  const transmission = stats?.transmission ?? null;
   return (
-    <div className="connection-stats-popover absolute bottom-full left-2 z-[600] mb-2 w-[288px] max-w-[calc(100vw-5.5rem)] overflow-hidden rounded-lg border border-stone-200 bg-white text-stone-900 shadow-2xl dark:border-stone-700 dark:bg-stone-900 dark:text-stone-100" role="dialog" aria-label="Estatísticas da conexão">
+    <div className="connection-stats-popover absolute bottom-full left-2 z-[600] mb-2 max-h-[calc(100dvh-7rem)] w-80 max-w-[calc(100vw-5.5rem)] overflow-y-auto overscroll-contain rounded-lg border border-stone-200 bg-white text-stone-900 shadow-2xl dark:border-stone-700 dark:bg-stone-900 dark:text-stone-100" role="dialog" aria-label="Estatísticas da conexão">
       <header className="flex items-center justify-between px-4 pb-1 pt-3">
         <b className={`text-sm font-semibold ${statusTone}`}>{loading && !stats ? "Medindo conexão…" : `Voz ${STATUS_LABELS[stats?.status ?? "waiting"].toLowerCase()}`}</b>
         <button type="button" onClick={onClose} aria-label="Fechar estatísticas" className="grid h-6 w-6 place-items-center rounded text-stone-400 hover:bg-stone-100 hover:text-stone-700 dark:hover:bg-white/5 dark:hover:text-stone-200"><RiCloseFill className="h-4 w-4" /></button>
       </header>
       <div className="px-3 pt-1"><PingChart samples={samples} now={now} /></div>
       <dl className="grid gap-1 px-4 pb-3 pt-2 text-sm/5">
-        <div className="flex justify-between gap-3"><dt className="text-stone-500 dark:text-stone-400">Ping médio</dt><dd className="font-semibold tabular-nums">{average == null ? "—" : `${average} ms`}</dd></div>
-        <div className="flex justify-between gap-3"><dt className="text-stone-500 dark:text-stone-400">Último ping</dt><dd className="font-semibold tabular-nums">{stats?.latencyMs == null ? "—" : `${stats.latencyMs} ms`}</dd></div>
-        <div className="flex justify-between gap-3"><dt className="text-stone-500 dark:text-stone-400">Perda de pacotes</dt><dd className="font-semibold tabular-nums">{stats?.packetLossPercent == null ? "—" : `${stats.packetLossPercent.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} %`}</dd></div>
+        <div className={ROW_CLASS}><dt className={LABEL_CLASS}>Ping médio</dt><dd className="font-semibold tabular-nums">{average == null ? "—" : `${average} ms`}</dd></div>
+        <div className={ROW_CLASS}><dt className={LABEL_CLASS}>Último ping</dt><dd className="font-semibold tabular-nums">{ms(stats?.latencyMs)}</dd></div>
+        <div className={ROW_CLASS}><dt className={LABEL_CLASS}>Perda de pacotes</dt><dd className="font-semibold tabular-nums">{stats?.packetLossPercent == null ? "—" : `${stats.packetLossPercent.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} %`}</dd></div>
       </dl>
-      <dl className="grid gap-1 border-t border-stone-200 px-4 py-2.5 text-xs/4 dark:border-stone-800">
-        <div className="flex justify-between gap-3"><dt className="text-stone-500 dark:text-stone-400">Participantes</dt><dd className="tabular-nums">{stats?.peers ?? 0}</dd></div>
-        <div className="flex justify-between gap-3"><dt className="text-stone-500 dark:text-stone-400">Jitter</dt><dd className="tabular-nums">{stats?.jitterMs == null ? "—" : `${stats.jitterMs} ms`}</dd></div>
-        <div className="flex justify-between gap-3"><dt className="text-stone-500 dark:text-stone-400">Rota</dt><dd className="truncate">{ROUTE_LABELS[stats?.route ?? "unknown"]}{stats?.protocol ? ` · ${stats.protocol}` : ""}</dd></div>
-        <div className="flex justify-between gap-3"><dt className="text-stone-500 dark:text-stone-400">Supressão de ruído</dt><dd className="truncate">{stats?.suppression ?? "—"}</dd></div>
-      </dl>
-      {peersWithIssues.length > 0 && <div className="border-t border-stone-200 px-4 py-2.5 text-xs dark:border-stone-800">
-        <small className="mb-1.5 block text-stone-500 dark:text-stone-400">Participantes com problema</small>
-        <ul className="space-y-1">{peersWithIssues.map((peer) => <li key={peer.userId} className="flex items-center justify-between gap-2"><span className="truncate">{peer.displayName}</span><b className={peer.status === "failed" ? "text-red-600 dark:text-red-400" : "text-amber-700 dark:text-amber-300"}>{peer.status === "failed" ? "Falhou" : peer.status === "recovering" ? "Reconectando" : "Conectando"}</b></li>)}</ul>
+      {spread && <p className={`-mt-1 px-4 pb-3 text-xs/4 ${CONNECTION_QUALITY_TEXT[linkQuality(voice.worst?.rttMs ?? null, voice.worst?.lossPercent ?? null)]}`} role="status">{spread}</p>}
+      <div className={SECTION_CLASS}>
+        <small className={SECTION_TITLE_CLASS}>Latência</small>
+        <dl className="grid gap-1">
+          <div className={ROW_CLASS}><dt className={LABEL_CLASS}>Voz (P2P)</dt><dd className="truncate tabular-nums">{voice.averageMs == null ? "—" : <>média {voice.averageMs} ms{peers.length > 1 && voice.worst && <> · pior <span className={`font-semibold ${CONNECTION_QUALITY_TEXT[linkQuality(voice.worst.rttMs, voice.worst.lossPercent)]}`}>{voice.worst.rttMs} ms</span></>}</>}</dd></div>
+          <div className={ROW_CLASS}><dt className={LABEL_CLASS}>Transmissão (SFU)</dt><dd className="truncate tabular-nums">{stats?.sfu ? `${ms(stats.sfu.rttMs)} · ${[stats.sfu.publishing && "enviando", stats.sfu.watching && "assistindo"].filter(Boolean).join(" e ")}` : <span className="text-stone-400 dark:text-stone-500">sem uso agora</span>}</dd></div>
+          <div className={ROW_CLASS}><dt className={LABEL_CLASS}>Servidor</dt><dd className="tabular-nums">{ms(stats?.serverRttMs)}</dd></div>
+        </dl>
+      </div>
+      {peers.length > 0 && <div className={SECTION_CLASS}>
+        <small className={SECTION_TITLE_CLASS}>Por pessoa</small>
+        <ul className="space-y-1.5">{peers.map((peer) => {
+          const quality = peer.status === "connected" ? linkQuality(peer.rttMs, peer.lossPercent) : peer.status === "failed" ? "poor" : "fair";
+          return <li key={peer.userId} className="flex items-start justify-between gap-3">
+            <span className="min-w-0"><span className="block truncate text-sm/5 text-stone-800 dark:text-stone-100">{peer.displayName}</span><span className="block truncate text-stone-500 dark:text-stone-400">{peer.route ? ROUTE_TYPE_LABELS[peer.route] : "Rota desconhecida"}</span></span>
+            <span className="shrink-0 text-right"><b className={`block text-sm/5 font-semibold tabular-nums ${CONNECTION_QUALITY_TEXT[quality]}`}>{peer.status === "connected" ? ms(peer.rttMs) : PEER_STATUS_LABELS[peer.status]}</b><span className="block tabular-nums text-stone-500 dark:text-stone-400">perda {peer.lossPercent == null ? "—" : `${peer.lossPercent.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} %`} · jitter {ms(peer.jitterMs)}</span></span>
+          </li>;
+        })}</ul>
       </div>}
+      {transmission && <div className={SECTION_CLASS}>
+        <small className={SECTION_TITLE_CLASS}>Sua transmissão</small>
+        {transmission.saturating && <p className="mb-2 flex gap-2 rounded-md bg-amber-50 p-2 text-amber-800 dark:bg-amber-950/30 dark:text-amber-200" role="alert"><RiAlertFill className="mt-px h-4 w-4 shrink-0" /><span><b className="block font-semibold">Sua transmissão pode estar saturando seu upload.</b>O ping da voz subiu enquanto você transmite. O Concord está baixando a taxa da tela para a voz passar na frente.</span></p>}
+        <dl className="grid gap-1">
+          <div className={ROW_CLASS}><dt className={LABEL_CLASS}>Envio{transmission.viaSfu ? "" : " (por pessoa)"}</dt><dd className="tabular-nums">{transmission.sendKbps == null ? "—" : formatKbps(transmission.sendKbps)}</dd></div>
+          <div className={ROW_CLASS}><dt className={LABEL_CLASS}>Limitação</dt><dd className="truncate">{transmission.limitation ? QUALITY_LIMITATION_TEXT[transmission.limitation] ?? transmission.limitation : "—"}</dd></div>
+          {transmission.availableKbps != null && <div className={ROW_CLASS}><dt className={LABEL_CLASS}>Upload estimado</dt><dd className="tabular-nums">{formatKbps(transmission.availableKbps)}</dd></div>}
+          <div className={ROW_CLASS}><dt className={LABEL_CLASS}>Teto automático</dt><dd className="truncate tabular-nums">{transmission.ceilingKbps == null ? "Livre" : `${formatKbps(transmission.ceilingKbps)}${transmission.ceilingReason ? ` · ${CEILING_REASON_LABELS[transmission.ceilingReason]}` : ""}`}</dd></div>
+        </dl>
+      </div>}
+      <dl className={`grid gap-1 ${SECTION_CLASS}`}>
+        <div className={ROW_CLASS}><dt className={LABEL_CLASS}>Jitter</dt><dd className="tabular-nums">{ms(stats?.jitterMs)}</dd></div>
+        <div className={ROW_CLASS}><dt className={LABEL_CLASS}>Rota</dt><dd className="truncate">{ROUTE_LABELS[stats?.route ?? "unknown"]}{stats?.protocol ? ` · ${stats.protocol}` : ""}</dd></div>
+        <div className={ROW_CLASS}><dt className={LABEL_CLASS}>Supressão de ruído</dt><dd className="truncate">{stats?.suppression ?? "—"}</dd></div>
+      </dl>
+      <ConnectionTestPanel onRunTest={onRunTest} />
       {stats?.status === "failed" && <div className="border-t border-stone-200 px-4 py-3 dark:border-stone-800"><Button size="sm" className="w-full" onClick={onRetry}>Tentar novamente</Button></div>}
+    </div>
+  );
+}
+
+/* "Testar conexão": roda no RoomClient (~10 s) e mostra o resultado com uma recomendação em linguagem simples. O
+   estado fica aqui: fechar o popover no meio descarta só a exibição (o teste termina e limpa a sessão sozinho). */
+function ConnectionTestPanel({ onRunTest }: { onRunTest(): Promise<ConnectionTestResult> | undefined }) {
+  const [startedAt, setStartedAt] = useState<number | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+  const [result, setResult] = useState<ConnectionTestResult | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (startedAt === null) return;
+    let active = true;
+    const interval = window.setInterval(() => { if (active) setElapsed(Date.now() - startedAt); }, 250);
+    return () => { active = false; window.clearInterval(interval); };
+  }, [startedAt]);
+  async function run() {
+    const pending = onRunTest();
+    if (!pending) { setFailed(true); return; }
+    setFailed(false);
+    setResult(null);
+    setElapsed(0);
+    setStartedAt(Date.now());
+    try { setResult(await pending); } catch { setFailed(true); }
+    finally { setStartedAt(null); }
+  }
+  const running = startedAt !== null;
+  const advice = result ? connectionTestAdvice(result) : null;
+  const progress = Math.min(95, Math.round((elapsed / CONNECTION_TEST_ESTIMATE_MS) * 100));
+  return (
+    <div className={SECTION_CLASS}>
+      <Button size="sm" className="w-full" disabled={running} onClick={() => void run()}><RiSpeedUpFill className="h-4 w-4" />{running ? `Testando… ${Math.max(1, Math.ceil((CONNECTION_TEST_ESTIMATE_MS - elapsed) / 1000))} s` : result ? "Testar de novo" : "Testar conexão"}</Button>
+      {running && <div className="mt-2 h-1 overflow-hidden rounded-full bg-stone-200 dark:bg-stone-800" role="progressbar" aria-label="Progresso do teste de conexão" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}><div className="h-full rounded-full bg-brand-500 transition-[width] duration-200 dark:bg-brand-400" style={{ width: `${progress}%` }} /></div>}
+      {!running && !result && !failed && <p className="mt-1.5 text-stone-500 dark:text-stone-400">Mede ping, upload e rota em uns 10 s. Bom antes de transmitir; durante o teste a sua voz pode atrasar um pouco.</p>}
+      {failed && <p className="mt-1.5 text-red-600 dark:text-red-400" role="alert">Não deu para testar agora. Confira se a voz está conectada e tente de novo.</p>}
+      {result && advice && <div className="mt-2" aria-live="polite">
+        <b className={`block text-sm/5 font-semibold ${CONNECTION_QUALITY_TEXT[advice.tone]}`}>{advice.headline}</b>
+        <dl className="mt-1.5 grid gap-1">
+          <div className={ROW_CLASS}><dt className={LABEL_CLASS}>Servidor</dt><dd className="tabular-nums">{ms(result.serverRttMs)}</dd></div>
+          <div className={ROW_CLASS}><dt className={LABEL_CLASS}>SFU (transmissão)</dt><dd className="tabular-nums">{ms(result.sfuRttMs)}</dd></div>
+          <div className={ROW_CLASS}><dt className={LABEL_CLASS}>Upload{result.uploadSource === "transmission" ? " (pela transmissão)" : ""}</dt><dd className="tabular-nums">{result.uploadKbps == null ? "—" : `${result.uploadAtLeast ? "pelo menos " : ""}${formatKbps(result.uploadKbps)}`}</dd></div>
+          {result.bloatMs != null && <div className={ROW_CLASS}><dt className={LABEL_CLASS}>Ping com upload cheio</dt><dd className="tabular-nums">+{Math.round(result.bloatMs)} ms</dd></div>}
+          <div className={ROW_CLASS}><dt className={LABEL_CLASS}>Rota da voz</dt><dd className="truncate">{result.route ? ROUTE_TYPE_LABELS[result.route] : "—"}</dd></div>
+        </dl>
+        {advice.tips.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-4 text-stone-600 dark:text-stone-300">{advice.tips.map((tip) => <li key={tip}>{tip}</li>)}</ul>}
+      </div>}
     </div>
   );
 }

@@ -5,6 +5,8 @@ import type { User, VoiceMember } from "../workspace-client";
 import type { VoiceChain } from "./voice-chain";
 import type { VoiceGateLevel } from "./voice-gate-worklet";
 import type { CallGridParticipant } from "./call-grid-layout";
+import type { ConnectionTestResult, RouteType } from "./network-diagnostics";
+import type { CeilingReason } from "./voice-priority";
 
 export type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
 export type MessageReaction = { kind: "emoji" | "sticker"; value: string; count: number; reactedByMe: boolean };
@@ -43,7 +45,9 @@ export type SignalMessage =
   // deploy/graceful shutdown fechar o socket (ver VoiceSignalingRegistry).
   // Não é uma sala removida (4004): o cliente deve reconectar imediatamente,
   // sem esperar o backoff normal, assim que o socket fechar de fato.
-  | { type: "server_draining" };
+  | { type: "server_draining" }
+  // Eco do ping de RTT ao servidor (popover "Conexão de voz") — tratado antes da fila serializada.
+  | { type: "pong"; id: string };
 
 export type VoteChoice = "yes" | "no";
 export type VoteState = { id: string; yes: number; no: number; choice: VoteChoice | null; total: number };
@@ -150,6 +154,9 @@ export type RoomClientHandle = {
    * existe: sessão sincronizada nunca passa vídeo pelo WebRTC do Concord. */
   getSyncPreview(): SyncPreview | null;
   getConnectionStats(): Promise<VoiceConnectionStats>;
+  /** "Testar conexão" (~10 s): ping ao servidor, ping ao SFU, upload estimado por um envio de teste ao SFU (WebRTC —
+   * nunca ao backend) e rota da malha. Com a tela já indo pelo SFU, lê a própria transmissão em vez de enviar outra coisa. */
+  runConnectionTest(): Promise<ConnectionTestResult>;
   /** Faixa de áudio já processada (saída do supressor de ruído, ou a faixa
    * crua se a cadeia própria não estiver ativa) para o teste de microfone se
    * ouvir. Nunca cria captura nova — só expõe o que já está em uso na
@@ -185,7 +192,13 @@ export type VoiceConnectionStats = {
   suppression: string;
   /** Estado individual por participante — nunca escondido atrás do status
    * agregado acima (ver app/room-client/connection-recovery.ts, perPeerStatus). */
-  perPeer: { userId: string; displayName: string; status: "connecting" | "connected" | "recovering" | "failed" }[];
+  perPeer: { userId: string; displayName: string; status: "connecting" | "connected" | "recovering" | "failed"; rttMs: number | null; lossPercent: number | null; jitterMs: number | null; route: RouteType | null }[];
+  /** Ping ao servidor do Concord pela sinalização (eco ping/pong); null sem socket ou sem resposta a tempo. */
+  serverRttMs: number | null;
+  /** Conexão com o SFU da Cloudflare, quando há transmissão indo ou chegando por ele. */
+  sfu: { rttMs: number | null; publishing: boolean; watching: boolean } | null;
+  /** Minha transmissão de tela, quando estou transmitindo. */
+  transmission: { viaSfu: boolean; sendKbps: number | null; limitation: string | null; availableKbps: number | null; ceilingKbps: number | null; ceilingReason: CeilingReason | null; saturating: boolean } | null;
 };
 
 /** De onde veio o clique que abriu um popover do painel de voz: o painel do usuário na sidebar ou a barra de controles da chamada. */

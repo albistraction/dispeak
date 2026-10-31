@@ -129,7 +129,8 @@ GET    /ws/workspace?ticket=…            → WebSocket
 
 Servidor → cliente: `signal_ready { sessionId, peers[] }`, `peer_joined`, `peer_left`,
 `heartbeat_ack` (resposta ao `heartbeat` do cliente — ver liveness abaixo),
-`server_draining` (aviso de graceful shutdown, ver abaixo).
+`server_draining` (aviso de graceful shutdown, ver abaixo), `pong { id }` (eco do
+`ping { id }` do cliente — RTT ao servidor, ver "Diagnóstico de rede e prioridade da voz").
 Cliente → servidor → par alvo: `offer` / `answer` (`description`), `ice_candidate`
 (`candidate`), sempre com `targetSessionId`. Payload máximo 256 KB; qualquer
 outro `type` é descartado silenciosamente.
@@ -592,6 +593,102 @@ estático) por 5 s também baixa para 30; o diagnóstico de rede na malha olha
 só o primeiro par; a faixa pausada pela votação manda quadro preto devagar e
 o tile da grade de quem assiste pode mostrar "carregando" durante a pausa.
 
+## Diagnóstico de rede e prioridade da voz (2026-10-31)
+
+Origem: numa chamada real o popover mostrou 469 ms de ping "para geral" e
+ninguém sabia de onde vinha — o número era a média do RTT da malha de voz,
+sem detalhe por pessoa e sem separar voz, SFU e servidor. Hipóteses: a
+transmissão de tela enchendo o upload de quem transmitia (bufferbloat), CPU a
+100% ou relay TURN. Tudo no cliente; o backend ganhou só um eco.
+
+**Medidas** (`room-client/network-diagnostics.ts`, puro,
+`tests/network-diagnostics.test.mjs`):
+
+- **Por pessoa** (`getConnectionStats` → `perPeer`): RTT do par de candidatos
+  selecionado (`transport.selectedCandidatePairId`, senão o nominado;
+  `currentRoundTripTime`), perda da voz que chega dela **no intervalo** desde a
+  leitura anterior (`audioCountersDelta` — a acumulada escondia o agora; o
+  agregado do topo passou a usar o mesmo intervalo), jitter e rota
+  (`classifyRoute`: relay > srflx/prflx > host → "Via relay (TURN)" / "Via
+  NAT" / "Direta"). O popover ordena pior primeiro (`sortPeersByQuality`, a
+  mesma régua 250/500 ms e 3/10 % do ícone, `linkQuality`) e
+  `pingSpreadMessage` diz se o ping alto é com uma pessoa só ("provavelmente é
+  do lado dessa pessoa") ou com todo mundo ("provavelmente é a sua conexão").
+- **Voz (P2P) / Transmissão (SFU) / Servidor**: média e pior da malha; RTT do
+  `RTCPeerConnection` do SFU (`CloudflareSfuSession.getConnectionReport`, só
+  quando a sessão publica ou assina algo — `activity`); e RTT da sinalização:
+  o cliente manda `{ type: "ping", id }` pelo WebSocket da chamada e o
+  `VoiceSignalingRegistry` responde `{ type: "pong", id }` **antes** do
+  `RenewSessionAsync` (o Redis não entra na medida; nada é repassado nem
+  persistido; id de 1–64 caracteres, mensagem ≤ 160). No cliente o `pong` é
+  tratado em `onMessage`, antes da fila serializada (uma oferta em
+  processamento não infla o ping). Um ping por leitura do popover (5 s
+  fechado, 2 s aberto), timeout de 1,5 s.
+- **Sua transmissão**: envio (Δbytes da janela de saúde da tela), limitação
+  do encoder (`qualityLimitationReason` traduzido), upload estimado, teto
+  automático e o aviso "Sua transmissão pode estar saturando seu upload"
+  (`uploadSaturationSuspected`: o controle abaixo está vendo o ping subir ou
+  já baixou o teto).
+
+**Testar conexão** (`runConnectionTest`, um de cada vez, ~10 s): mediana de 5
+pings ao servidor; pior rota da malha; e o upload **por WebRTC, nunca pelo
+backend** — uma sessão SFU descartável publica um vídeo de ruído 640×360 a 30
+fps (o encoder não comprime ruído) com teto de 20 Mbps, ninguém assina, e por
+7 s o cliente lê o par de candidatos a cada 500 ms (`summarizeUploadTest`):
+upload = mediana do último terço de `availableOutgoingBitrate` (estimativa do
+GoogCC; "pelo menos" se ainda subia ou encostou no teto do teste), ping ao SFU =
+o menor, ping com upload cheio = mediana do último terço (e o mesmo para o
+servidor, pingado no meio do envio) — a diferença é o bufferbloat. Depois,
+`unpublish` (até 2 s) e `close`. Transmitindo pelo SFU, não envia nada a
+mais: lê a própria publicação (upload vira "pelo menos", porque a estimativa
+fica limitada a ~1,5× o que está indo); transmitindo pela malha, não mede o
+upload. `connectionTestAdvice` vira a recomendação: `recommendScreenQuality`
+(75 % do upload para a tela; 1080p60 ≥ 9 Mbps utilizáveis, 1080p30 ≥ 4,5,
+720p30 ≥ 2,5, 480p30 ≥ 1,2), aviso de relay, de ping que sobe com o upload
+cheio (≥ 100 ms instável, ≥ 250 ms ruim) e de servidor longe (> 250 ms — só
+atrasa entrar/sair, a voz vai direto). Custo: a sessão de teste é criada pelo
+mesmo `POST /api/calls/{roomId}/sfu/sessions` (rate limit "sfu"); sem
+assinante, não há tráfego de saída do Cloudflare. Durante os 7 s o upload de
+quem testa fica cheio de propósito (o texto do botão avisa).
+
+**Prioridade da voz** (`room-client/voice-priority.ts`, puro,
+`tests/voice-priority.test.mjs`), dentro do `tuneScreenSenders` com uma
+leitura por segundo (`stepScreenPriority`):
+
+- `stepVoicePriority`: sinais = o **menor** RTT entre os pares conectados da
+  malha (só sobe junto quando o gargalo é a ponta em comum: o meu upload), o
+  RTT do `remote-inbound-rtp` do envio ao SFU e o `fractionLost` dele. Linha
+  de base = menor RTT dos últimos 3 min (mínimo deslizante). Congestionado =
+  RTT > base + 150 ms ou perda > 5 % **por 4 s seguidos** → teto ×0,7 (piso
+  1,5 Mbps, nunca acima do pedido), com pelo menos 5 s entre mudanças e outros
+  4 s de congestionamento antes do degrau seguinte. Calmo = < base + 60 ms e
+  perda < 2 % por 10 s → ×1,1 a cada 10 s até soltar. Entre os dois, o teto
+  fica onde está (histerese).
+- `stepUploadCeiling` (só SFU): o GoogCC não sobe a estimativa muito acima do
+  que está sendo confirmado, então ela só vale como teto quando o envio encosta
+  nela (≥ 80 %) ou o encoder diz `bandwidth` → teto = 75 % da estimativa (piso
+  1,5 Mbps), 10 % abaixo do atual e ≥ 5 s depois da última mudança; com folga
+  clara (envio < 80 % da estimativa), sobe ×1,1 a cada 10 s até soltar. Teto
+  abaixo de 60 % do pedido → aviso único por transmissão
+  (`lowUploadNotice`: "A internet está aguentando cerca de X de envio agora.
+  Transmita em {qualidade que cabe}…").
+- `effectiveScreenKbps`: o menor dos dois vence, em degraus de 50 kbps, e
+  entra só em `outgoing.maxBitrate` em `applyScreenEncoding` — **nunca**
+  resolução nem fps. Como o `screenEncodingKey` já deduplica, um teto parado não
+  gera `setParameters`; ele só muda nos degraus (≥ 5 s), respeitando o que o
+  4dc4c32 aprendeu (reconfiguração frequente congelava a imagem). Na malha só a
+  prioridade da voz vale (o upload de cada par é estimado por conexões
+  separadas); o piso é por fluxo.
+- O teto em vigor e o motivo ficam em estado React (`screenCeiling`, muda no
+  máximo a cada 5 s): linha "Teto auto" no painel de depuração e "Teto
+  automático" no popover. Tudo reinicia a cada `startScreenTuning`.
+
+Limites assumidos: a linha de base sobe depois de 3 min de congestionamento
+contínuo (o teto já está no piso a essa altura); com uma pessoa só na malha,
+o "menor RTT" é o dela, então o lado ruim dela também baixa a tela (o que
+alivia o download dela); fechar o popover no meio do teste descarta só o
+resultado na tela (a sessão de teste termina e fecha sozinha).
+
 ## Controle de qualidade da malha (`room-client.tsx`)
 
 A malha multiplica o upload de quem transmite pelo número de pares. Quatro
@@ -694,7 +791,7 @@ vale hoje está aqui.
 | Campo | Padrão | Notas |
 |---|---|---|
 | `processingMode` | `"voice"` | Voz: eco sempre ligado, AGC = `autoGainControl`, `contentHint = "speech"`. Estúdio: eco, AGC, supressor do navegador, worklet e gate desligados, `contentHint = "music"`. Personalizado: o usuário escolhe eco e AGC. |
-| `suppressor` | `"rnnoise"` | `off`, `browser` (Padrão do navegador), `gate` (portão do pacote: abre −41,6 dB, fecha −47,6 dB, hold 180 ms), `speex`, `rnnoise` (processador nosso, limite de 50 dB, sem gate interno), `gtcrn` (16 kHz por dentro). A UI só mostra os suportados (`supportedSuppressors`: worklet exige AudioWorklet, GTCRN exige WASM SIMD, RNNoise exige 48 kHz). |
+| `suppressor` | `"gtcrn"` (desde a v5, 2026-10-31; a v4 com RNNoise migra para GTCRN) | `off`, `browser` (Padrão do navegador), `gate` (portão do pacote: abre −41,6 dB, fecha −47,6 dB, hold 180 ms), `speex`, `rnnoise` (processador nosso, limite de 50 dB, sem gate interno), `gtcrn` (16 kHz por dentro). A UI só mostra os suportados (`supportedSuppressors`: worklet exige AudioWorklet, GTCRN exige WASM SIMD, RNNoise exige 48 kHz). |
 | `echoCancellation`/`autoGainControl` | `true`/`true` | Preservados na migração. |
 | `autoSensitivity`/`sensitivity` | `true`/`50` | Sensibilidade automática do gate ou o controle 0–100. |
 

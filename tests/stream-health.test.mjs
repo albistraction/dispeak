@@ -115,7 +115,8 @@ test("quem assiste: sem quadro novo > 700 ms = carregando; > 4 s = travou, com o
 
 test("room-client: a saúde da transmissão roda no reajuste, baixa a captura uma vez e não mexe na captura do Concord Desktop", async () => {
   const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  assert.match(room, /checkScreenHealth\(sfuSender, await senderStats\(sfuSender\)\)/);
+  assert.match(room, /const sfuReport = sfuSender \? await senderStats\(sfuSender\) : null;/);
+  assert.match(room, /checkScreenHealth\(sfuSender, sfuReport\)/);
   assert.match(room, /if \(!healthChecked\) \{ healthChecked = true; checkScreenHealth\(senders\.video, report\); \}/);
   assert.match(room, /if \(!desktopGameCaptureActiveRef\.current && samples\.length > 1\) \{/);
   assert.match(room, /track\.applyConstraints\(\{ \.\.\.track\.getConstraints\(\), frameRate: \{ ideal: CAPTURE_FALLBACK_FPS, max: CAPTURE_FALLBACK_FPS \} \}\)/);

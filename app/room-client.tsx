@@ -45,6 +45,8 @@ import { applyOutputToElement, onOutputDeviceChange, routedOutput } from "./audi
 import { STREAM_DEBUG_STORAGE_KEY, readVideoStats, type StreamStatsSnapshot } from "./room-client/stream-stats";
 import { BOTTLENECK_NOTICE_IDLE, CAPTURE_ADAPTATION_IDLE, CAPTURE_FALLBACK_FPS, SCREEN_BOTTLENECK_LABELS, SCREEN_BOTTLENECK_NOTICES, captureFpsBetween, diagnoseScreenBottleneck, markBottleneckAnnounced, pushScreenSample, stepBottleneckNotice, stepCaptureAdaptation, type ScreenBottleneck } from "./room-client/stream-health";
 import { StreamStallIndicator } from "./room-client/stream-stall";
+import { audioCountersDelta, lossPercentBetween, lowUploadNotice, median, readInboundAudio, readSelectedPair, summarizeUploadTest, worstRoute, type AudioCounters, type ConnectionTestResult } from "./room-client/network-diagnostics";
+import { PRIORITY_SAMPLE_MS, UPLOAD_CEILING_IDLE, UPLOAD_LOW_RATIO, VOICE_PRIORITY_IDLE, effectiveScreenKbps, screenCeilingReason, stepUploadCeiling, stepVoicePriority, uploadSaturationSuspected, type CeilingReason } from "./room-client/voice-priority";
 import type { VoiceGateNode } from "./room-client/voice-gate-worklet";
 import { LIVE_WATCH_ATTEMPT_MS, LIVE_WATCH_IDLE, liveWatchDescription, liveWatchTimedOut, liveWatchTitle, matchLiveWatch, retryLiveWatch, startLiveWatch, type LiveWatchState } from "./room-client/live-watch";
 
@@ -97,6 +99,10 @@ const SIGNAL_READY_TIMEOUT_MS = 8_000;
 // Envia um frame imediatamente e mantém tráfego de aplicação a cada 5s;
 // isso também renova o lease distribuído com folga sobre seu TTL de 30s.
 const SIGNAL_HEARTBEAT_MS = 5_000;
+// "Testar conexão": ~7 s de envio de teste ao SFU (com a criação da sessão e os pings, ~10 s no total), até 20 Mbps
+// — o teto que CloudflareSfuSession.publish aceita. Acima disso o resultado vira "pelo menos 20 Mbps".
+const CONNECTION_TEST_LOAD_MS = 7_000;
+const CONNECTION_TEST_MAX_BPS = 20_000_000;
 // Depois de "ready", se nenhuma mensagem (heartbeat_ack, presence_state,
 // qualquer coisa) chegar por este prazo, o socket é considerado meio-aberto
 // (proxy engoliu o FIN mas não entrega mais nada) e é fechado para forçar uma
@@ -385,6 +391,17 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const screenHealthSamplesRef = useRef<StreamStatsSnapshot[]>([]);
   const captureAdaptationRef = useRef(CAPTURE_ADAPTATION_IDLE);
   const bottleneckNoticeRef = useRef(BOTTLENECK_NOTICE_IDLE);
+  // Prioridade da voz e teto pelo upload (room-client/voice-priority.ts): estado dos dois controles, a última leitura
+  // (throttle de PRIORITY_SAMPLE_MS) e o aviso de upload baixo, uma vez por transmissão. Reiniciados a cada startScreenTuning.
+  const voicePriorityRef = useRef(VOICE_PRIORITY_IDLE);
+  const uploadCeilingRef = useRef(UPLOAD_CEILING_IDLE);
+  const prioritySampledAtRef = useRef(0);
+  const lowUploadNoticeShownRef = useRef(false);
+  // Ping ao servidor (eco "ping"/"pong" pela sinalização): quem espera cada id.
+  const signalPingsRef = useRef(new Map<string, () => void>());
+  // Contadores da voz de cada par na leitura anterior do popover: a perda mostrada é a do intervalo.
+  const voiceAudioCountersRef = useRef(new Map<string, AudioCounters>());
+  const connectionTestRef = useRef<Promise<ConnectionTestResult> | null>(null);
   const syncMediaRef = useRef<SyncMedia | null>(null);
   const syncSessionRef = useRef<SyncSession | null>(null);
   // Epoch do anúncio de sessão sincronizada pelo WebSocket (plano de controle
@@ -430,6 +447,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [screenSharing, setScreenSharing] = useState(false);
   // Gargalo estável de quem transmite (muda raramente): bolinha no botão da transmissão, rodapé do player e depuração.
   const [screenBottleneck, setScreenBottleneck] = useState<ScreenBottleneck | null>(null);
+  // Teto automático da tela em vigor (prioridade da voz / upload) — muda no máximo a cada 5 s, para o painel de depuração.
+  const [screenCeiling, setScreenCeiling] = useState<{ kbps: number; reason: CeilingReason } | null>(null);
   const [cameraSharing, setCameraSharing] = useState(false);
   const [cameraStarting, setCameraStarting] = useState(false);
   const [, setReceivingScreen] = useState(false);
@@ -1231,6 +1250,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         let parsed: SignalMessage;
         try { parsed = JSON.parse(String(raw)) as SignalMessage; }
         catch { if (active) setNotice("A chamada recebeu uma mensagem de sinalização inválida."); return; }
+        // fora da fila serializada: uma oferta sendo processada não pode inflar o ping ao servidor
+        if (parsed.type === "pong") { signalPingsRef.current.get(parsed.id)?.(); return; }
         inboundSignalQueue.push({ message: parsed, epoch });
       },
       onSocketError: () => { if (active) updatePeerStatus(); },
@@ -1376,6 +1397,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     getLivePreview,
     getSyncPreview,
     getConnectionStats,
+    runConnectionTest,
     getMicMonitorStream: () => voiceSuppressorRef.current?.monitorStream ?? micStreamRef.current ?? null,
     leaveVoice,
     retryVoiceConnection: () => manualRetryRef.current?.(),
@@ -1439,59 +1461,65 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     } catch { /* som indisponível para este participante: o anel azul já acendeu, só não toca aqui */ }
   }
 
-  async function getConnectionStats(): Promise<VoiceConnectionStats> {
-    type CandidatePairStats = RTCStats & { currentRoundTripTime?: number; localCandidateId?: string; remoteCandidateId?: string };
-    type CandidateStats = RTCStats & { candidateType?: string; protocol?: string };
-    const peerEntries = [...voiceMeshPeersRef.current.entries()];
-    const peers = peerEntries.map(([, peer]) => peer);
-    // Estado por participante — nunca escondido atrás do agregado (ver
-    // aggregateCallStatus/perPeerStatus em connection-recovery.ts).
-    const perPeer = peerEntries.map(([sessionId, peer]) => {
-      const info = voicePeerInfoBySessionRef.current.get(sessionId);
-      return { userId: info?.userId ?? sessionId, displayName: info?.displayName ?? "Participante", status: perPeerStatus({ connection: peer.connectionState, ice: peer.iceConnectionState }) };
+  // Ping ao servidor do Concord: eco leve pela sinalização (o backend responde "pong" na hora, sem tocar o backplane).
+  function measureSignalRtt(timeoutMs = 1500): Promise<number | null> {
+    const socket = signalSocketRef.current;
+    if (socket?.readyState !== WebSocket.OPEN) return Promise.resolve(null);
+    const id = crypto.randomUUID();
+    return new Promise((resolve) => {
+      const startedAt = performance.now();
+      const finish = (rtt: number | null) => { window.clearTimeout(timer); signalPingsRef.current.delete(id); resolve(rtt); };
+      const timer = window.setTimeout(() => finish(null), timeoutMs);
+      signalPingsRef.current.set(id, () => finish(Math.round(performance.now() - startedAt)));
+      try { socket.send(JSON.stringify({ type: "ping", id })); } catch { finish(null); }
     });
-    const latencies: number[] = [];
+  }
+
+  async function getConnectionStats(): Promise<VoiceConnectionStats> {
+    const peerEntries = [...voiceMeshPeersRef.current.entries()];
+    const counters = voiceAudioCountersRef.current;
+    for (const sessionId of [...counters.keys()]) if (!voiceMeshPeersRef.current.has(sessionId)) counters.delete(sessionId);
+    let packetsReceived = 0, packetsLost = 0, directRoutes = 0, relayRoutes = 0;
     const jitters: number[] = [];
-    let packetsReceived = 0;
-    let packetsLost = 0;
-    let directRoutes = 0;
-    let relayRoutes = 0;
     const protocols = new Set<string>();
-
-    await Promise.all(peers.map(async (peer) => {
+    const serverRtt = measureSignalRtt();
+    // Estado por participante — nunca escondido atrás do agregado (ver aggregateCallStatus/perPeerStatus em
+    // connection-recovery.ts) —, com o ping, a perda do intervalo, o jitter e a rota de cada um (network-diagnostics.ts).
+    const perPeer = await Promise.all(peerEntries.map(async ([sessionId, peer]) => {
+      const info = voicePeerInfoBySessionRef.current.get(sessionId);
+      const row: VoiceConnectionStats["perPeer"][number] = { userId: info?.userId ?? sessionId, displayName: info?.displayName ?? "Participante", status: perPeerStatus({ connection: peer.connectionState, ice: peer.iceConnectionState }), rttMs: null, lossPercent: null, jitterMs: null, route: null };
       try {
-        const report = await peer.getStats();
-        let selectedPair: CandidatePairStats | undefined;
-        for (const stat of report.values()) {
-          if (stat.type === "transport" && stat.selectedCandidatePairId) selectedPair = report.get(stat.selectedCandidatePairId) as CandidatePairStats | undefined;
-          if (stat.type === "inbound-rtp" && stat.kind === "audio") {
-            packetsReceived += Number(stat.packetsReceived ?? 0);
-            packetsLost += Math.max(0, Number(stat.packetsLost ?? 0));
-            if (Number.isFinite(stat.jitter)) jitters.push(Number(stat.jitter) * 1000);
-          }
+        const stats = [...(await peer.getStats()).values()];
+        const audio = readInboundAudio(stats);
+        if (audio) {
+          const previous = counters.get(sessionId), delta = audioCountersDelta(previous, audio);
+          counters.set(sessionId, audio);
+          packetsReceived += delta.received;
+          packetsLost += delta.lost;
+          row.lossPercent = lossPercentBetween(previous, audio);
+          row.jitterMs = audio.jitterMs;
+          if (audio.jitterMs !== null) jitters.push(audio.jitterMs);
         }
-        if (!selectedPair) {
-          for (const stat of report.values()) {
-            if (stat.type === "candidate-pair" && stat.state === "succeeded" && stat.nominated) { selectedPair = stat as CandidatePairStats; break; }
-          }
+        const pair = readSelectedPair(stats);
+        if (pair) {
+          row.rttMs = pair.rttMs;
+          row.route = pair.route;
+          if (pair.route === "relay") relayRoutes += 1;
+          else directRoutes += 1;
+          if (pair.protocol) protocols.add(pair.protocol);
         }
-        if (!selectedPair) return;
-        if (typeof selectedPair.currentRoundTripTime === "number" && Number.isFinite(selectedPair.currentRoundTripTime)) latencies.push(selectedPair.currentRoundTripTime * 1000);
-        const localCandidate = selectedPair.localCandidateId ? report.get(selectedPair.localCandidateId) as CandidateStats | undefined : undefined;
-        const remoteCandidate = selectedPair.remoteCandidateId ? report.get(selectedPair.remoteCandidateId) as CandidateStats | undefined : undefined;
-        const relay = localCandidate?.candidateType === "relay" || remoteCandidate?.candidateType === "relay";
-        if (relay) relayRoutes += 1;
-        else directRoutes += 1;
-        const protocol = remoteCandidate?.protocol ?? localCandidate?.protocol;
-        if (protocol) protocols.add(String(protocol).toUpperCase());
       } catch { /* estatísticas podem ficar indisponíveis enquanto o ICE renegocia */ }
+      return row;
     }));
-
+    const latencies = perPeer.map((peer) => peer.rttMs).filter((value): value is number => value !== null);
+    const sfu = sfuSessionRef.current, sfuActivity = sfu?.activity;
+    const sfuInUse = Boolean(sfu && sfuActivity && (sfuActivity.publishing || sfuActivity.watching));
+    const sfuReport = sfuInUse ? await sfu!.getConnectionReport() : null;
     const route = relayRoutes && directRoutes ? "mixed" : relayRoutes ? "relay" : directRoutes ? "direct" : "unknown";
     const packetTotal = packetsReceived + packetsLost;
     return {
       status: peerStatus,
-      peers: peers.length,
+      peers: peerEntries.length,
       latencyMs: latencies.length ? Math.round(latencies.reduce((sum, value) => sum + value, 0) / latencies.length) : null,
       jitterMs: jitters.length ? Math.round(jitters.reduce((sum, value) => sum + value, 0) / jitters.length) : null,
       packetLossPercent: packetTotal ? Math.round(packetsLost / packetTotal * 1000) / 10 : null,
@@ -1499,7 +1527,105 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       protocol: protocols.size ? [...protocols].join(" / ") : null,
       suppression: micMuted ? `${voiceSuppressionLabel} · microfone mudo` : voiceSuppressionLabel,
       perPeer,
+      serverRttMs: await serverRtt,
+      sfu: sfuInUse && sfuActivity ? { rttMs: sfuReport ? readSelectedPair(sfuReport.values())?.rttMs ?? null : null, ...sfuActivity } : null,
+      transmission: screenSharingRef.current ? describeTransmission() : null,
     };
+  }
+
+  function describeTransmission(): NonNullable<VoiceConnectionStats["transmission"]> {
+    const samples = screenHealthSamplesRef.current, first = samples[0], last = samples.at(-1);
+    const elapsedMs = first && last ? last.timestamp - first.timestamp : 0;
+    return {
+      viaSfu: Boolean(screenSfuPublicationRef.current),
+      sendKbps: first && last && elapsedMs > 0 ? Math.round(((last.bytes - first.bytes) * 8) / elapsedMs) : null,
+      limitation: last?.qualityLimitationReason ?? null,
+      availableKbps: uploadCeilingRef.current.availableKbps,
+      ceilingKbps: screenCeiling?.kbps ?? null,
+      ceilingReason: screenCeiling?.reason ?? null,
+      saturating: uploadSaturationSuspected(voicePriorityRef.current),
+    };
+  }
+
+  async function medianSignalRtt(count: number) {
+    const values: number[] = [];
+    for (let index = 0; index < count; index++) { const rtt = await measureSignalRtt(1500); if (rtt !== null) values.push(rtt); }
+    return median(values);
+  }
+
+  // Lê o par de candidatos de uma sessão SFU a cada 500 ms por `durationMs` (ping e upload estimado), pingando o
+  // servidor de vez em quando no meio — com o upload cheio, os dois pings mostram quanto a fila do roteador cresce.
+  async function sampleSfuPair(session: CloudflareSfuSession, durationMs: number) {
+    const samples: { rttMs: number | null; availableKbps: number | null }[] = [];
+    const serverRtts: number[] = [];
+    const deadline = performance.now() + durationMs;
+    while (performance.now() < deadline) {
+      await new Promise((resolve) => window.setTimeout(resolve, 500));
+      const [report, serverRtt] = await Promise.all([session.getConnectionReport(), samples.length % 2 ? measureSignalRtt(900) : Promise.resolve(null)]);
+      const pair = report ? readSelectedPair(report.values()) : null;
+      if (pair) samples.push({ rttMs: pair.rttMs, availableKbps: pair.availableOutgoingKbps });
+      if (serverRtt !== null) serverRtts.push(serverRtt);
+    }
+    return { samples, serverLoadedRttMs: median(serverRtts) };
+  }
+
+  // Upload medido por WebRTC, nunca pelo backend (ele só cria a sessão SFU): um vídeo de ruído — que o encoder não
+  // consegue comprimir — publicado numa sessão descartável do SFU da Cloudflare. Ninguém assina essa faixa; a
+  // estimativa do controle de congestionamento (availableOutgoingBitrate) sobe até onde o upload deixa.
+  async function measureSfuUpload() {
+    if (!activeVoiceChannelId || sfuUnavailableRef.current) return null;
+    const session = await CloudflareSfuSession.create(activeVoiceChannelId).catch(() => null);
+    if (!session) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = 640;
+    canvas.height = 360;
+    const context = canvas.getContext("2d");
+    const image = context?.createImageData(canvas.width, canvas.height);
+    const pixels = image ? new Uint32Array(image.data.buffer) : null;
+    let seed = 0x2545f491;
+    const paint = () => {
+      if (!context || !image || !pixels) return;
+      for (let index = 0; index < pixels.length; index++) { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; pixels[index] = seed | 0xff000000; }
+      context.putImageData(image, 0, 0);
+    };
+    paint();
+    const stream = canvas.captureStream(30);
+    const painter = window.setInterval(paint, 33);
+    let publication: SfuPublication | null = null;
+    try {
+      publication = await session.publish(stream, { maxBitrate: CONNECTION_TEST_MAX_BPS, maxFramerate: 30 });
+      const { samples, serverLoadedRttMs } = await sampleSfuPair(session, CONNECTION_TEST_LOAD_MS);
+      return { ...summarizeUploadTest(samples, CONNECTION_TEST_MAX_BPS / 1000), serverLoadedRttMs };
+    } catch { return null; /* SFU recusou a sessão de teste: o resultado sai sem upload */ }
+    finally {
+      window.clearInterval(painter);
+      for (const track of stream.getTracks()) track.stop();
+      if (publication) await Promise.race([session.unpublish(publication).catch(() => undefined), new Promise((resolve) => window.setTimeout(resolve, 2000))]);
+      session.close();
+    }
+  }
+
+  // "Testar conexão" do popover (~10 s, um de cada vez). Transmitindo, não envia nada a mais: pelo SFU lê a própria
+  // transmissão (a estimativa fica limitada ao que está indo, então é um piso); na malha, não mede o upload.
+  function runConnectionTest(): Promise<ConnectionTestResult> {
+    connectionTestRef.current ??= performConnectionTest().finally(() => { connectionTestRef.current = null; });
+    return connectionTestRef.current;
+  }
+
+  async function performConnectionTest(): Promise<ConnectionTestResult> {
+    const serverRttMs = await medianSignalRtt(5);
+    const route = worstRoute(await Promise.all([...voiceMeshPeersRef.current.values()].map(async (peer) => { try { return readSelectedPair((await peer.getStats()).values())?.route ?? null; } catch { return null; } })));
+    const empty: ConnectionTestResult = { serverRttMs, route, sfuRttMs: null, bloatMs: null, uploadKbps: null, uploadAtLeast: false, uploadSource: null, uploadUnavailableReason: null };
+    if (screenSharingRef.current) {
+      const sfu = sfuSessionRef.current;
+      if (!sfu || !screenSfuPublicationRef.current) return { ...empty, uploadUnavailableReason: "Pare a transmissão para medir o upload: ela está indo direto para as pessoas e o teste competiria com ela." };
+      const reading = summarizeUploadTest((await sampleSfuPair(sfu, CONNECTION_TEST_LOAD_MS)).samples, CONNECTION_TEST_MAX_BPS / 1000);
+      return { ...empty, sfuRttMs: reading.idleRttMs, uploadKbps: reading.uploadKbps, uploadAtLeast: reading.uploadKbps !== null, uploadSource: reading.uploadKbps === null ? null : "transmission" };
+    }
+    const upload = await measureSfuUpload();
+    if (!upload || upload.uploadKbps === null) return { ...empty, sfuRttMs: upload?.idleRttMs ?? null, uploadUnavailableReason: "Não deu para medir o upload: o SFU da Cloudflare não respondeu ao envio de teste." };
+    const bloats = [upload.loadedRttMs !== null && upload.idleRttMs !== null ? upload.loadedRttMs - upload.idleRttMs : null, upload.serverLoadedRttMs !== null && serverRttMs !== null ? upload.serverLoadedRttMs - serverRttMs : null].filter((value): value is number => value !== null);
+    return { ...empty, sfuRttMs: upload.idleRttMs, bloatMs: bloats.length ? Math.max(0, ...bloats) : null, uploadKbps: upload.uploadKbps, uploadAtLeast: upload.atLeast, uploadSource: "sfu-test" };
   }
 
   // `intentKey`/`rebuild` só existem para anúncios de ESTADO (ver comentário
@@ -1550,6 +1676,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   async function handleSignalMessage(data: SignalMessage, epoch: number) {
+    if (data.type === "pong") return; // respondido antes da fila, em onMessage
     if (data.type === "signal_ready") {
       // Confirma esta tentativa como "pronta" primeiro — se a época já não
       // for a vigente (mensagem processada tardiamente pela fila serializada,
@@ -3996,7 +4123,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   // Divide o orçamento de upload entre os pares e penaliza só quem está perdendo
   // pacote, para que uma conexão ruim não arraste a qualidade dos demais.
-  async function applyScreenEncoding(sender: RTCRtpSender, peerCount: number, fractionLost: number) {
+  async function applyScreenEncoding(sender: RTCRtpSender, peerCount: number, fractionLost: number, viaSfu: boolean) {
     try {
       const parameters = sender.getParameters();
       if (!parameters.encodings?.length) return;
@@ -4005,7 +4132,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         priority?: "very-low" | "low" | "medium" | "high";
         networkPriority?: "very-low" | "low" | "medium" | "high";
       };
-      outgoing.maxBitrate = encoding.maxBitrate;
+      // Teto automático (stepScreenPriority): prioridade da voz e, no SFU, o upload estimado. Só o bitrate — resolução e
+      // fps ficam como a qualidade escolhida pediu — e ele só muda em degraus espaçados, então o setParameters abaixo é raro.
+      outgoing.maxBitrate = effectiveScreenKbps(encoding.maxBitrate / 1000, voicePriorityRef.current.factor, viaSfu ? uploadCeilingRef.current.ceilingKbps : null) * 1000;
       // Sem "aquecimento" em resolução reduzida: com a banda de partida de 3 Mbps
       // (room-client/sfu-sdp.ts) e o encoder da placa de vídeo, ele só segurava
       // 720p nos primeiros 6 s (medido no SFU real: sem ele, 1080p60 já no 2º segundo).
@@ -4083,6 +4212,48 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setNotice({ kind: "warning", title: `A transmissão passou para ${CAPTURE_FALLBACK_FPS} fps para não travar.`, description: `Seu computador não estava conseguindo capturar o jogo a ${previousFps} fps. Limite o fps do jogo (ex.: fps_max 120) ou use janela em tela cheia em vez de tela cheia exclusiva e transmita de novo para voltar a ${previousFps}.` });
   }
 
+  function nominalScreenKbps(peerCount: number) { return screenEncodingFor(peerCount, 0, screenProfileRef.current, screenTargetFpsRef.current).maxBitrate / 1000; }
+
+  // Menor ping entre os pares conectados da malha: só sobe junto quando o gargalo é a ponta em comum — o meu upload.
+  async function lowestVoiceRtt(): Promise<number | null> {
+    const rtts = await Promise.all([...voiceMeshPeersRef.current.values()].filter((peer) => peer.connectionState === "connected").map(async (peer) => { try { return readSelectedPair((await peer.getStats()).values())?.rttMs ?? null; } catch { return null; } }));
+    const measured = rtts.filter((rtt): rtt is number => rtt !== null);
+    return measured.length ? Math.min(...measured) : null;
+  }
+
+  // Prioridade da voz (room-client/voice-priority.ts), uma leitura por segundo: ping da voz (ou do envio ao SFU) acima
+  // da linha de base por 4 s, ou perda no envio, baixa o teto da tela em degraus; estável, sobe devagar. No SFU, o
+  // upload estimado pelo WebRTC define outro teto com folga para a voz; o menor vence em applyScreenEncoding.
+  async function stepScreenPriority(sfuSender: RTCRtpSender | null, sfuReport: RTCStatsReport | null) {
+    const at = performance.now();
+    const track = sfuSender?.track ?? screenStreamRef.current?.getVideoTracks()[0];
+    // pausada pela votação, a faixa manda quadro preto devagar: nem o envio nem o ping dizem nada sobre o upload
+    if (at - prioritySampledAtRef.current < PRIORITY_SAMPLE_MS || !screenSharingRef.current || !track?.enabled) return;
+    prioritySampledAtRef.current = at;
+    const viaSfu = Boolean(sfuSender);
+    const nominal = nominalScreenKbps(viaSfu ? 1 : screenMeshSendersRef.current.size);
+    const stats = sfuReport ? [...sfuReport.values()] : [];
+    const snapshot = sfuReport ? readVideoStats(stats) : null;
+    const priority = stepVoicePriority(voicePriorityRef.current, { at, voiceRttMs: await lowestVoiceRtt(), sendRttMs: snapshot?.rttMs ?? null, lossFraction: viaSfu ? packetLossIn(sfuReport) : null }, nominal);
+    voicePriorityRef.current = priority.state;
+    let changed = priority.changed;
+    if (viaSfu) {
+      const samples = screenHealthSamplesRef.current, first = samples[0], last = samples.at(-1);
+      const elapsedMs = first && last ? last.timestamp - first.timestamp : 0;
+      const ceiling = stepUploadCeiling(uploadCeilingRef.current, { at, availableKbps: readSelectedPair(stats)?.availableOutgoingKbps ?? null, sentKbps: first && last && elapsedMs > 0 ? ((last.bytes - first.bytes) * 8) / elapsedMs : null, limitation: snapshot?.qualityLimitationReason ?? null }, nominal);
+      uploadCeilingRef.current = ceiling.state;
+      changed ||= ceiling.changed;
+      const { ceilingKbps, availableKbps } = ceiling.state;
+      if (ceiling.changed && ceilingKbps !== null && availableKbps !== null && ceilingKbps < nominal * UPLOAD_LOW_RATIO && !lowUploadNoticeShownRef.current) {
+        lowUploadNoticeShownRef.current = true;
+        setNotice({ kind: "warning", ...lowUploadNotice(availableKbps) });
+      }
+    }
+    if (!changed) return;
+    const reason = screenCeilingReason(nominal, voicePriorityRef.current, uploadCeilingRef.current);
+    setScreenCeiling(reason ? { kbps: effectiveScreenKbps(nominal, voicePriorityRef.current.factor, viaSfu ? uploadCeilingRef.current.ceilingKbps : null), reason } : null);
+  }
+
   async function tuneScreenSenders() {
     // Via SFU só existe UM upload (o Cloudflare Realtime faz o fan-out pros
     // espectadores do lado dele), então o orçamento nunca é dividido por
@@ -4094,8 +4265,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     // Sem a penalidade por perda aqui: o fractionLost é de um único relatório RTCP e oscila em volta do limiar, e cada
     // troca de teto (−20%) virava um setParameters, que reconfigura o encoder e trava a imagem de todos os espectadores.
     // O controle de congestionamento do próprio WebRTC já reduz a taxa quando o upload perde pacote.
-    if (sfuSender) await applyScreenEncoding(sfuSender, 1, 0);
-    if (sfuSender) checkScreenHealth(sfuSender, await senderStats(sfuSender));
+    const sfuReport = sfuSender ? await senderStats(sfuSender) : null;
+    await stepScreenPriority(sfuSender ?? null, sfuReport);
+    if (sfuSender) await applyScreenEncoding(sfuSender, 1, 0, true);
+    if (sfuSender) checkScreenHealth(sfuSender, sfuReport);
 
     const peerCount = screenMeshSendersRef.current.size;
     if (peerCount === 0) return;
@@ -4104,7 +4277,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     for (const senders of screenMeshSendersRef.current.values()) {
       if (!senders.video) continue;
       const report = await senderStats(senders.video);
-      await applyScreenEncoding(senders.video, peerCount, packetLossIn(report));
+      await applyScreenEncoding(senders.video, peerCount, packetLossIn(report), false);
       if (!healthChecked) { healthChecked = true; checkScreenHealth(senders.video, report); }
     }
   }
@@ -4114,6 +4287,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     screenHealthSamplesRef.current = [];
     captureAdaptationRef.current = CAPTURE_ADAPTATION_IDLE;
     bottleneckNoticeRef.current = BOTTLENECK_NOTICE_IDLE;
+    voicePriorityRef.current = VOICE_PRIORITY_IDLE;
+    uploadCeilingRef.current = UPLOAD_CEILING_IDLE;
+    prioritySampledAtRef.current = 0;
+    lowUploadNoticeShownRef.current = false;
     void tuneScreenSenders();
     screenTuneTimerRef.current = window.setInterval(() => void tuneScreenSenders(), SCREEN_TUNE_INTERVAL_MS);
   }
@@ -4122,6 +4299,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (screenTuneTimerRef.current !== null) window.clearInterval(screenTuneTimerRef.current);
     screenTuneTimerRef.current = null;
     setScreenBottleneck(null);
+    setScreenCeiling(null);
   }
 
   async function publishScreenTransport(stream: MediaStream): Promise<"sfu" | "mesh"> {
@@ -5344,7 +5522,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 {liveWatch.phase === "failed" && <div className="flex gap-2"><Button size="sm" variant="primary" onClick={retryLiveWatchNow}><RiRefreshFill className="h-4 w-4" /> Tentar de novo</Button><Button size="sm" className="bg-white/10 text-white hover:bg-white/20" onClick={closeBroadcastPanel}>Fechar</Button></div>}
               </div>
             </div>}
-            {isAdmin && streamDebug && debugStreamTrack && <StreamDebugOverlay track={debugStreamTrack} getReport={getStreamTrackStats} bottleneck={selectedBroadcastId === "local-screen" ? screenBottleneck : undefined} />}
+            {isAdmin && streamDebug && debugStreamTrack && <StreamDebugOverlay track={debugStreamTrack} getReport={getStreamTrackStats} bottleneck={selectedBroadcastId === "local-screen" ? screenBottleneck : undefined} ceiling={selectedBroadcastId === "local-screen" ? screenCeiling : undefined} />}
             {broadcastActive && <img className="pointer-events-none absolute bottom-16 right-4 z-[3] h-8 w-9 object-contain opacity-25" src="/concord-mark.png" alt="" aria-hidden="true" />}
             {broadcastActive && selectedBroadcastId && <div className={`pointer-events-none absolute inset-x-0 top-0 z-[4] grid gap-0.5 bg-gradient-to-b from-black/70 to-transparent p-4 text-stone-100 transition-all ${playerControlsAutoHide ? (playerControlsVisible ? "opacity-100" : "-translate-y-1 opacity-0") : ""}`}>
               <small className="text-[10px] font-bold uppercase tracking-wide text-brand-300">{viewingSyncSession ? "Sessão sincronizada" : selectedRemoteBroadcast?.kind === "camera" ? "Webcam ao vivo" : "Transmissão ao vivo"}</small>

@@ -33,27 +33,27 @@ import {
   voiceVadGateParams,
 } from "../app/voice-settings.ts";
 
-test("padrões de fábrica: Voz, RNNoise, eco e AGC ligados, sensibilidade automática em 50", () => {
-  assert.deepEqual(DEFAULT_VOICE_SETTINGS, { processingMode: "voice", suppressor: "rnnoise", echoCancellation: true, autoGainControl: true, autoSensitivity: true, sensitivity: 50, version: VOICE_SETTINGS_VERSION });
-  assert.equal(VOICE_SETTINGS_VERSION, 4);
+test("padrões de fábrica: Voz, GTCRN, eco e AGC ligados, sensibilidade automática em 50", () => {
+  assert.deepEqual(DEFAULT_VOICE_SETTINGS, { processingMode: "voice", suppressor: "gtcrn", echoCancellation: true, autoGainControl: true, autoSensitivity: true, sensitivity: 50, version: VOICE_SETTINGS_VERSION });
+  assert.equal(VOICE_SETTINGS_VERSION, 5);
   assert.deepEqual(normalizeVoiceSettings(null), DEFAULT_VOICE_SETTINGS);
   assert.deepEqual(normalizeVoiceSettings("lixo"), DEFAULT_VOICE_SETTINGS);
 });
 
-test("normaliza preferências v4 incompletas ou inválidas", () => {
-  const saved = { processingMode: "custom", suppressor: "speex", echoCancellation: false, autoGainControl: false, autoSensitivity: false, sensitivity: 72.4, version: 4 };
+test("normaliza preferências v5 incompletas ou inválidas", () => {
+  const saved = { processingMode: "custom", suppressor: "speex", echoCancellation: false, autoGainControl: false, autoSensitivity: false, sensitivity: 72.4, version: 5 };
   assert.deepEqual(normalizeVoiceSettings(saved), { ...saved, sensitivity: 72 });
-  assert.deepEqual(normalizeVoiceSettings({ processingMode: "karaokê", suppressor: "dfn3", sensitivity: 900, version: 4 }), { ...DEFAULT_VOICE_SETTINGS, sensitivity: 100 });
+  assert.deepEqual(normalizeVoiceSettings({ processingMode: "karaokê", suppressor: "dfn3", sensitivity: 900, version: 5 }), { ...DEFAULT_VOICE_SETTINGS, sensitivity: 100 });
   assert.deepEqual(normalizeVoiceSettings(JSON.parse(JSON.stringify(normalizeVoiceSettings(saved)))), normalizeVoiceSettings(saved), "idempotente");
 });
 
 // v4 (2026-10-30): perfis Desligado/Moderado/Forte viram supressor escolhido;
 // eco e AGC salvos são preservados.
-test("migração → v4: Desligado → Desligado; Moderado/Forte → RNNoise; eco e AGC preservados", () => {
+test("migração dos perfis: Desligado → Desligado; Moderado/Forte → GTCRN; eco e AGC preservados", () => {
   for (const version of [undefined, 1, 2, 3]) {
     assert.equal(normalizeVoiceSettings({ noiseSuppression: "light", version }).suppressor, "off");
-    assert.equal(normalizeVoiceSettings({ noiseSuppression: "balanced", version }).suppressor, "rnnoise");
-    assert.equal(normalizeVoiceSettings({ noiseSuppression: "strong", noiseGate: "aggressive", version }).suppressor, "rnnoise");
+    assert.equal(normalizeVoiceSettings({ noiseSuppression: "balanced", version }).suppressor, "gtcrn");
+    assert.equal(normalizeVoiceSettings({ noiseSuppression: "strong", noiseGate: "aggressive", version }).suppressor, "gtcrn");
   }
   const kept = normalizeVoiceSettings({ noiseSuppression: "strong", echoCancellation: true, autoGainControl: false, version: 3 });
   assert.equal(kept.processingMode, "voice");
@@ -67,10 +67,18 @@ test("migração → v4: Desligado → Desligado; Moderado/Forte → RNNoise; ec
   assert.deepEqual(normalizeVoiceSettings(JSON.parse(JSON.stringify(kept))), kept, "a migração roda uma vez só");
 });
 
+// v5 (2026-10-31): o padrão passou de RNNoise para GTCRN.
+test("migração v4 → v5: RNNoise (o padrão antigo) vira GTCRN; outras escolhas ficam", () => {
+  const v4 = { processingMode: "voice", suppressor: "rnnoise", echoCancellation: true, autoGainControl: true, autoSensitivity: false, sensitivity: 63, version: 4 };
+  assert.deepEqual(normalizeVoiceSettings(v4), { ...v4, suppressor: "gtcrn", version: 5 });
+  assert.equal(normalizeVoiceSettings({ ...v4, suppressor: "speex" }).suppressor, "speex");
+  assert.equal(normalizeVoiceSettings({ ...v4, suppressor: "rnnoise", version: 5 }).suppressor, "rnnoise", "quem escolhe RNNoise na v5 continua nele");
+});
+
 test("modos de processamento: Voz, Estúdio e Personalizado", () => {
   const base = { ...DEFAULT_VOICE_SETTINGS, echoCancellation: false, autoGainControl: false };
   // Voz: eco sempre ligado, AGC pela configuração, "speech", gate e supressor escolhido
-  assert.deepEqual(micProcessing({ ...base, processingMode: "voice" }), { echoCancellation: true, autoGainControl: false, noiseSuppression: false, contentHint: "speech", suppressor: "rnnoise", gate: true });
+  assert.deepEqual(micProcessing({ ...base, processingMode: "voice" }), { echoCancellation: true, autoGainControl: false, noiseSuppression: false, contentHint: "speech", suppressor: "gtcrn", gate: true });
   // Estúdio: tudo desligado e "music"
   assert.deepEqual(micProcessing({ ...DEFAULT_VOICE_SETTINGS, processingMode: "studio" }), { echoCancellation: false, autoGainControl: false, noiseSuppression: false, contentHint: "music", suppressor: "off", gate: false });
   // Personalizado: o usuário escolhe eco e AGC

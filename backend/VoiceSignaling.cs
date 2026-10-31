@@ -705,6 +705,15 @@ public sealed class VoiceSignalingRegistry
 
                 if (result.MessageType != WebSocketMessageType.Text || payloadStream.Length > 256_000) continue;
                 var rawMessage = Encoding.UTF8.GetString(payloadStream.ToArray());
+                // Eco do ping do popover "Conexão de voz" (RTT ao servidor):
+                // responde na hora, antes do lease no backplane, para a medida
+                // não incluir o Redis. Não repassa nem persiste nada.
+                if (TryReadPing(rawMessage, out var pingId))
+                {
+                    current.Touch();
+                    await TrySendAsync(current, new { type = "pong", id = pingId }, cancellationToken);
+                    continue;
+                }
                 try
                 {
                     // Redis/backplane é o plano de controle compartilhado,
@@ -772,6 +781,21 @@ public sealed class VoiceSignalingRegistry
                 await BeginLingerOrRemoveAsync(channelId, room, current);
             }
         }
+    }
+
+    private static bool TryReadPing(string raw, out string pingId)
+    {
+        pingId = "";
+        if (raw.Length > 160 || !raw.Contains("\"ping\"", StringComparison.Ordinal)) return false;
+        try
+        {
+            using var document = JsonDocument.Parse(raw);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String || type.GetString() != "ping") return false;
+            pingId = root.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String ? id.GetString() ?? "" : "";
+            return pingId.Length is > 0 and <= 64;
+        }
+        catch (JsonException) { return false; }
     }
 
     private static bool IsHeartbeat(string raw)

@@ -166,5 +166,5 @@ test("o reajuste periódico da tela só chama setParameters quando a codificaç�
   const room = await readFile(new URL("../app/room-client.tsx", import.meta.url), "utf8");
   assert.ok(room.includes("if (appliedScreenEncodingRef.current.get(sender) === appliedKey) return;"));
   assert.ok(room.includes("appliedScreenEncodingRef.current.delete(sender);"), "falha no setParameters libera nova tentativa");
-  assert.ok(room.includes("if (sfuSender) await applyScreenEncoding(sfuSender, 1, 0);"), "perda oscilando não reconfigura o encoder da publicação no SFU");
+  assert.ok(room.includes("if (sfuSender) await applyScreenEncoding(sfuSender, 1, 0, true);"), "perda oscilando não reconfigura o encoder da publicação no SFU");
 });
