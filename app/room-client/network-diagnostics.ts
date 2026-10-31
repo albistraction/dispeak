@@ -198,14 +198,34 @@ export function median(values: number[]): number | null {
 /** Leituras do par de candidatos durante o envio de teste (ou a transmissão em curso): o menor ping é a referência
  *  sem carga, a mediana do último terço é o ping com o upload cheio, e a mediana do último terço da estimativa é o
  *  upload. Ainda subindo no fim, ou encostada no teto do teste, a estimativa é só um piso ("pelo menos"). */
-export function summarizeUploadTest(samples: { rttMs: number | null; availableKbps: number | null }[], testMaxKbps: number): { idleRttMs: number | null; loadedRttMs: number | null; uploadKbps: number | null; atLeast: boolean } {
+// Sem `availableOutgoingBitrate` no par (o navegador nem sempre expõe a estimativa — visto no Edge com o SFU da
+// Cloudflare), o upload sai da taxa que o teste de fato enviou (`sentKbps`, bytesSent do outbound-rtp entre
+// leituras): nunca passa do upload real, então vira sempre "pelo menos".
+export function summarizeUploadTest(samples: { rttMs: number | null; availableKbps: number | null; sentKbps?: number | null }[], testMaxKbps: number): { idleRttMs: number | null; loadedRttMs: number | null; uploadKbps: number | null; atLeast: boolean } {
   const tail = samples.slice(Math.floor((samples.length * 2) / 3));
   const rtts = samples.map((sample) => sample.rttMs).filter((value): value is number => value !== null);
   const tailRtts = tail.map((sample) => sample.rttMs).filter((value): value is number => value !== null);
+  const idleRttMs = rtts.length ? Math.min(...rtts) : null, loadedRttMs = median(tailRtts);
   const tailUpload = tail.map((sample) => sample.availableKbps).filter((value): value is number => value !== null);
   const uploadKbps = median(tailUpload);
+  if (uploadKbps === null) {
+    const tailSent = tail.map((sample) => sample.sentKbps ?? null).filter((value): value is number => value !== null && value > 0);
+    const sentKbps = median(tailSent);
+    return { idleRttMs, loadedRttMs, uploadKbps: sentKbps === null ? null : Math.round(sentKbps), atLeast: sentKbps !== null };
+  }
   const rising = tailUpload.length >= 2 && (tailUpload.at(-1) as number) > tailUpload[0] * 1.1;
-  return { idleRttMs: rtts.length ? Math.min(...rtts) : null, loadedRttMs: median(tailRtts), uploadKbps, atLeast: uploadKbps !== null && (rising || uploadKbps >= testMaxKbps * 0.9) };
+  return { idleRttMs, loadedRttMs, uploadKbps, atLeast: rising || uploadKbps >= testMaxKbps * 0.9 };
+}
+
+/** Bytes de vídeo enviados até agora numa leitura de getStats (soma dos outbound-rtp de vídeo). */
+export function readOutboundVideoBytes(report: Iterable<RawStats>): number | null {
+  let found = false, bytes = 0;
+  for (const stat of report) {
+    if (stat.type !== "outbound-rtp" || (stat.kind ?? stat.mediaType) !== "video") continue;
+    found = true;
+    bytes += num(stat.bytesSent) ?? 0;
+  }
+  return found ? bytes : null;
 }
 
 /** `qualityLimitationReason` do encoder, para quem transmite. */
