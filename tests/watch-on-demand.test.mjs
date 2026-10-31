@@ -13,6 +13,8 @@ test("tela anunciada pelo SFU só é assinada por quem pediu para assistir", asy
   assert.match(room, /if \(data\.kind === "screen"\) \{\s*announcedScreensRef\.current\.set\(key,[\s\S]*?if \(!keepsWatching && !liveWatchWaitsFor\(senderUserId\)\) return;\s*\}\s*void subscribeSfuBroadcast\(/);
   assert.match(room, /if \(!fulfillPendingLiveWatch\(\) && kind === "screen"\) subscribeAnnouncedScreen\(userId\);/, "Assistir assina a tela anunciada");
   assert.match(room, /const announced = announcedScreensRef\.current\.get\(focusId\);\s*if \(announced\) requestLiveWatch\(announced\.userId, "screen"\);/, "clicar na capa da grade pede para assistir");
+  // o Foco sem nada fixado pode escolher uma tela não assistida, mas só como capa: nada é assinado até clicar
+  assert.match(room, /if \(tile\.kind === "stream" && !tile\.source\.stream\) \{ setCallGrid\(true\); setPinnedTileId\(tile\.id\); return; \}/);
   assert.match(room, /for \(const item of unwatchedScreens\) callSources\.push\(\{[^}]*stream: null/, "a grade mostra a capa sem baixar nada");
 });
 

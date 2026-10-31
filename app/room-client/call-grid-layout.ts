@@ -21,6 +21,35 @@ export function bestGridLayout(count: number, width: number, height: number, gap
   return { columns: best.columns, rows: best.rows, tileWidth, tileHeight: Math.floor(tileWidth / aspect) };
 }
 
+/* Grade no comportamento do Fluxer (reimplementado, nada copiado): espaço e margem encolhem com a quantidade e com a área,
+   quadradinho nunca abaixo de 220 de largura — o que não cabe sai da grade e vira o contador "+K" na última vaga. */
+export const CALL_TILE_MIN_WIDTH = 220;
+
+/** Espaço entre quadradinhos pela quantidade: ≥40 → 4, ≥24 → 6, ≥12 → 8, ≥6 → 10, senão 12. */
+export function callGridGap(count: number) { return count >= 40 ? 4 : count >= 24 ? 6 : count >= 12 ? 8 : count >= 6 ? 10 : 12; }
+
+/** Margem da grade: lateral 12 (8 até 759 de largura, 6 até 419); vertical 14 (10 até 519 de altura, 8 até 359). */
+export function callGridPadding(width: number, height: number) { return { x: width <= 419 ? 6 : width <= 759 ? 8 : 12, y: height <= 359 ? 8 : height <= 519 ? 10 : 14 }; }
+
+/** `slots` vagas desenhadas; com transbordo a última vaga é o contador e `visibleCount` = slots − 1 quadradinhos de verdade. */
+export type CallGridFit = CallGridLayout & { gap: number; paddingX: number; paddingY: number; slots: number; visibleCount: number; hiddenCount: number };
+
+/** Maior grade 16:9 que cabe em `width`×`height` (já descontada a margem) com quadradinhos de pelo menos `minWidth`: tenta N, N−1, N−2… vagas.
+ *  Nem duas cabem no mínimo: desenha até duas do tamanho que der (um quadradinho + "+K"), para nunca sumir com tudo. */
+export function fitCallGrid(count: number, width: number, height: number, minWidth = CALL_TILE_MIN_WIDTH): CallGridFit {
+  const padding = callGridPadding(width, height);
+  const innerWidth = width - padding.x * 2, innerHeight = height - padding.y * 2;
+  const empty: CallGridFit = { columns: 0, rows: 0, tileWidth: 0, tileHeight: 0, gap: callGridGap(count), paddingX: padding.x, paddingY: padding.y, slots: 0, visibleCount: 0, hiddenCount: 0 };
+  if (count <= 0 || innerWidth <= 0 || innerHeight <= 0) return empty;
+  let slots = count;
+  while (slots > 0 && bestGridLayout(slots, innerWidth, innerHeight, callGridGap(slots)).tileWidth < minWidth) slots--;
+  if (slots < 2) slots = Math.min(count, 2);
+  const gap = callGridGap(slots);
+  const layout = bestGridLayout(slots, innerWidth, innerHeight, gap);
+  const visibleCount = slots === count ? count : slots - 1;
+  return { ...layout, gap, paddingX: padding.x, paddingY: padding.y, slots, visibleCount, hiddenCount: count - visibleCount };
+}
+
 /** Fundo sólido do quadradinho de quem aparece só com avatar: a cor de destaque da pessoa escurecida (35% por padrão),
  *  para o avatar e a pílula de nome contrastarem — como o fundo na cor do perfil do Discord. Cor inválida cai na da marca. */
 export function tileBackgroundColor(accent?: string | null, darken = 0.35): string {
@@ -53,4 +82,85 @@ export function buildCallTiles(participants: CallGridParticipant[], sources: Cal
     tiles.push({ kind: "participant", id: `participant:${participant.userId}`, focusId: camera?.id ?? null, participant, camera });
   }
   return tiles;
+}
+
+/** Priorizar quem está falando: quem parou de falar há menos de 4,5 s ainda tem prioridade 1. */
+export const SPEAKER_RECENT_MS = 4500;
+
+/** Prioridade de fala de um participante: 3 = transmitindo tela, 2 = falando agora, 1 = falou nos últimos 4,5 s, 0 = resto. */
+export function speakerPriority(state: { streaming: boolean; speaking: boolean; lastSpokeAt?: number }, now: number): 0 | 1 | 2 | 3 {
+  if (state.streaming) return 3;
+  if (state.speaking) return 2;
+  return state.lastSpokeAt !== undefined && now - state.lastSpokeAt < SPEAKER_RECENT_MS ? 1 : 0;
+}
+
+/** `promotions`: ordem em que cada participante com prioridade > 0 foi promovido (estável enquanto ele não volta a 0 — a grade não fica pulando). */
+export type SpeakerRanks = { priorities: ReadonlyMap<string, 1 | 2 | 3>; promotions: ReadonlyMap<string, number>; nextSeq: number };
+export const EMPTY_SPEAKER_RANKS: SpeakerRanks = { priorities: new Map(), promotions: new Map(), nextSeq: 0 };
+
+/** Recalcula as prioridades em `now`. Quem continua promovido mantém o número; quem volta a 0 perde; quem entra pega o próximo.
+ *  Sem mudança devolve o mesmo objeto (o setState não re-renderiza a sala). */
+export function rankSpeakers(previous: SpeakerRanks, userIds: readonly string[], state: { speaking: ReadonlySet<string>; streaming: ReadonlySet<string>; lastSpokeAt: ReadonlyMap<string, number> }, now: number): SpeakerRanks {
+  const priorities = new Map<string, 1 | 2 | 3>(), promotions = new Map<string, number>();
+  let nextSeq = previous.nextSeq;
+  for (const userId of userIds) {
+    const priority = speakerPriority({ streaming: state.streaming.has(userId), speaking: state.speaking.has(userId), lastSpokeAt: state.lastSpokeAt.get(userId) }, now);
+    if (priority === 0) continue;
+    priorities.set(userId, priority);
+    promotions.set(userId, previous.promotions.get(userId) ?? nextSeq++);
+  }
+  const same = priorities.size === previous.priorities.size && [...priorities].every(([userId, priority]) => previous.priorities.get(userId) === priority && previous.promotions.get(userId) === promotions.get(userId));
+  return same ? previous : { priorities, promotions, nextSeq };
+}
+
+/** Menor espera até alguém sair da prioridade 1 (falou há menos de 4,5 s e parou); null = ninguém para expirar. */
+export function nextSpeakerExpiry(speaking: ReadonlySet<string>, lastSpokeAt: ReadonlyMap<string, number>, now: number): number | null {
+  let wait: number | null = null;
+  for (const [userId, at] of lastSpokeAt) {
+    const left = at + SPEAKER_RECENT_MS - now;
+    if (!speaking.has(userId) && left > 0 && (wait === null || left < wait)) wait = left;
+  }
+  return wait;
+}
+
+/** Ordem da grade e da fileira de membros: telas (e sessão/webcams sem dono) primeiro, depois participantes, sempre estável dentro do grupo.
+ *  `showNonVideo` falso tira quem está sem webcam. Com `ranks` (Priorizar quem está falando), participantes com prioridade > 0 sobem na ordem
+ *  em que foram promovidos; empate e prioridade 0 ficam na ordem normal. */
+export function arrangeCallTiles(tiles: CallGridTile[], options: { showNonVideo?: boolean; ranks?: SpeakerRanks | null } = {}): CallGridTile[] {
+  const visible = options.showNonVideo === false ? tiles.filter((tile) => tile.kind !== "participant" || tile.camera !== null) : tiles;
+  const media = visible.filter((tile) => tile.kind !== "participant");
+  const people = visible.filter((tile) => tile.kind === "participant");
+  const ranks = options.ranks;
+  if (ranks) {
+    const order = (tile: CallGridTile) => tile.kind === "participant" ? ranks.promotions.get(tile.participant.userId) ?? Number.MAX_SAFE_INTEGER : Number.MAX_SAFE_INTEGER;
+    people.sort((left, right) => order(left) - order(right));
+  }
+  return [...media, ...people];
+}
+
+/** Destaque ao entrar no Foco sem nada fixado: a primeira tela transmitida; senão quem falou por último; senão o primeiro participante. */
+export function pickDefaultFocusTile(tiles: readonly CallGridTile[], lastSpeakerId: string | null): CallGridTile | null {
+  return tiles.find((tile) => tile.kind === "stream" && tile.source.kind === "screen")
+    ?? (lastSpeakerId ? tiles.find((tile) => tile.kind === "participant" && tile.participant.userId === lastSpeakerId) : undefined)
+    ?? tiles.find((tile) => tile.kind === "participant")
+    ?? tiles[0] ?? null;
+}
+
+/* Fileira de membros do Foco: altura padrão clamp(86, 13% da área, 112); o divisor ajusta entre 64 e 40% da área (setas: 16, Shift: 64). */
+export const MEMBERS_ROW_MIN_HEIGHT = 64;
+export const MEMBERS_ROW_MAX_RATIO = 0.4;
+export const MEMBERS_ROW_KEY_STEP = 16;
+export const MEMBERS_ROW_KEY_BIG_STEP = 64;
+export function defaultMembersRowHeight(areaHeight: number) { return Math.round(Math.min(112, Math.max(86, areaHeight * 0.13))); }
+export function membersRowBounds(areaHeight: number) { return { min: MEMBERS_ROW_MIN_HEIGHT, max: Math.max(MEMBERS_ROW_MIN_HEIGHT, Math.floor(areaHeight * MEMBERS_ROW_MAX_RATIO)) }; }
+export function clampMembersRowHeight(height: number, areaHeight: number) { const { min, max } = membersRowBounds(areaHeight); return Math.round(Math.min(max, Math.max(min, height))); }
+/** Teclado no divisor (fica acima da fileira): ↑ aumenta a fileira, ↓ diminui, Home/End vão ao mínimo/máximo. Outra tecla = null. */
+export function membersRowKeyHeight(key: string, shift: boolean, height: number, areaHeight: number): number | null {
+  const step = shift ? MEMBERS_ROW_KEY_BIG_STEP : MEMBERS_ROW_KEY_STEP;
+  const { min, max } = membersRowBounds(areaHeight);
+  if (key === "ArrowUp") return clampMembersRowHeight(height + step, areaHeight);
+  if (key === "ArrowDown") return clampMembersRowHeight(height - step, areaHeight);
+  if (key === "Home") return min;
+  if (key === "End") return max;
+  return null;
 }

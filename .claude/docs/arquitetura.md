@@ -446,6 +446,63 @@ Causas do "às vezes demora/às vezes não abre", corrigidas:
 4. `streamVideoRef.play()` rejeitado logo depois de trocar o `srcObject`
    ficava em preto: `playStreamVideo` tenta de novo no `loadeddata`.
 
+## Grade da chamada: Grade e Foco (2026-10-30)
+
+Comportamento da grade do Fluxer (AGPL-3.0) **reimplementado** no Concord —
+nenhum código ou CSS copiado. Lógica pura em
+`app/room-client/call-grid-layout.ts` (testada em
+`tests/call-grid-layout.test.mjs`), desenho em `room-client/call-grid.tsx`,
+coordenação em `room-client.tsx`. Nenhuma mídia nova: os quadradinhos só
+reaproveitam os `MediaStream` que já chegam pela malha/SFU.
+
+- **Modos.** Grade (padrão, `callGridActive`) e Foco. O Foco tem dois
+  destaques: fonte com player (`selectedBroadcastId`: tela, webcam, sessão
+  — o player, controles, tela cheia, PiP, depuração e "travou" de sempre) e
+  destaque sem player (`pinnedTileId`: participante sem webcam, ou tela não
+  assistida entrando como capa). `selectCallTile` decide: clicar num
+  quadradinho fixa; clicar de novo no destaque (o próprio quadradinho, ou
+  a fonte no player, exceto no toque) solta e volta à grade; Enter/Espaço
+  valem porque o quadradinho inteiro é um `<button>`. A capa "Assistir
+  transmissão" começa a assistir (`requestLiveWatch`) e já fica no Foco.
+  `setCallGrid` sempre zera `pinnedTileId`; o destaque sem player é
+  derivado (`pinnedTile`), então se a pessoa sai ou a tela termina ele some e
+  a grade volta sozinha. Fonte com player que termina cai em
+  `selectFallbackSource` → grade (quando a visão da chamada estava aberta).
+- **Foco sem nada fixado** (botão "Modo foco" no cabeçalho e o "+K"):
+  `pickDefaultFocusTile` — primeira tela; senão quem falou por último
+  (`lastSpeakerRef` do `useCallSpeakerRanks`); senão o primeiro
+  participante. Tela não assistida entra só como capa: nada é assinado no SFU
+  até o clique em Assistir.
+- **Ordem** (`arrangeCallTiles`): sessão/telas/webcams sem dono primeiro,
+  depois participantes, estável. Configurações → Voz e vídeo → "Grade da
+  chamada": "Priorizar quem está falando" (desligado,
+  `concord-call-prioritize-speakers`) e "Mostrar participantes sem vídeo"
+  (ligado, `concord-call-show-non-video`), passados ao `RoomClient` como
+  `prioritizeSpeakers`/`showNonVideoParticipants`. Prioridade:
+  3 transmitindo tela, 2 falando, 1 falou há menos de 4,5 s, 0 o resto
+  (`speakerPriority`); quem tem prioridade > 0 sobe na ordem em que foi
+  promovido (`rankSpeakers`, número estável até voltar a 0 — não fica
+  pulando). As telas mantêm a ordem normal. O hook lê a fala de
+  `callParticipants` (já sem quem está mudo); desligado não faz setState,
+  ligado só re-renderiza quando a ordem muda ou alguém sai da janela de 4,5 s
+  (`nextSpeakerExpiry`).
+- **Tamanho** (`fitCallGrid`, ResizeObserver): 16:9, espaço pela quantidade
+  (≥40 → 4, ≥24 → 6, ≥12 → 8, ≥6 → 10, senão 12), margem lateral 12/8/6
+  (≤759, ≤419) e vertical 14/10/8 (≤519, ≤359); testa 1..N colunas e fica
+  com a maior área (`bestGridLayout`). Quadradinho nunca abaixo de 220 de
+  largura: tenta N−1, N−2… vagas; com transbordo a última vaga vira "+K"
+  (`visibleCount = slots − 1`), que abre o Foco com a fileira mostrando
+  todos. Área minúscula: no mínimo duas vagas do tamanho que der.
+- **Fileira de membros** (`CallMembersRow`): todos menos o destaque, na
+  mesma ordem, rolando na horizontal. Altura padrão clamp(86, 13% do palco,
+  112); divisor `role="separator"` (arrastar com pointer capture, setas 16,
+  Shift 64, Home/End) entre 64 e 40% do palco; altura e "Esconder/Mostrar
+  membros" lembrados (`concord-call-members-row-height`,
+  `concord-call-members-row-hidden`, sempre com try/catch).
+- **Fora de escopo**: participante com webcam fixado continua indo
+  para o player (como antes), e o vídeo da webcam continua `cover` nos
+  quadradinhos.
+
 ## Saída de áudio escolhida (`app/audio-output.ts`, 2026-10-29)
 
 O workspace guarda a saída (`localStorage["concord-output-device"]`, "" =

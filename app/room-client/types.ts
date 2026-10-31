@@ -260,6 +260,10 @@ export type RoomClientProps = {
   onOpenParticipantMenu?(userId: string, displayName: string, anchor: { left: number; right: number; top: number; bottom: number }): void;
   /** Anel de quem fala DENTRO da chamada: calculado aqui a partir do áudio (o meu que sai e o de cada pessoa que chega), só nas transições. */
   onSpeakingChange?(userId: string, speaking: boolean): void;
+  /** Configurações → Voz e vídeo → "Priorizar quem está falando" (desligado por padrão): quem transmite/fala sobe na grade e na fileira. */
+  prioritizeSpeakers?: boolean;
+  /** Configurações → Voz e vídeo → "Mostrar participantes sem vídeo" (ligado por padrão): desligado, a grade só mostra telas e webcams. */
+  showNonVideoParticipants?: boolean;
 };
 
 export type TurnConfiguration = {
