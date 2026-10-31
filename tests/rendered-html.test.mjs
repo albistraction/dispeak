@@ -573,7 +573,8 @@ test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async 
   // padrão de object-contain, sem override de object-position dedicado.
   assert.match(room, /playerControlsAutoHide \? \(playerControlsVisible \? "opacity-100" : "translate-y-3 opacity-0"\) : ""/);
   assert.match(room, /chat-first-content flex min-h-0 flex-1 flex-col overflow-hidden/);
-  assert.match(room, /flex shrink-0 gap-2 overflow-x-auto" aria-label="Outras fontes disponíveis"/);
+  // a fileira de membros do Foco (CallMembersRow) mora em call-grid.tsx desde 2026-10-30
+  assert.match(await readFile(new URL("app/room-client/call-grid.tsx", root), "utf8"), /flex shrink-0 gap-2 overflow-x-auto" hidden=\{hidden\} aria-label="Outras fontes disponíveis"/);
   assert.match(room, /ref=\{streamVideoRef\} autoPlay playsInline muted controls=\{false\} className=\{`absolute inset-0 h-full w-full object-contain/);
   assert.match(room, /else if \(lastSyncRef\.current && !lastSyncRef\.current\.paused\)/);
 
@@ -653,7 +654,7 @@ test("mantém as fontes independentes, elimina transmissões fantasmas e organiz
   assert.match(room, /event\.track\.addEventListener\("ended"/);
   assert.match(room, /event\.track\.kind === "video"\) \{\s*removeRemoteBroadcast\(broadcastId\)/);
   // a faixa de baixo nunca repete a fonte ampliada (sem segundo <video> para o mesmo stream)
-  assert.match(room, /const callStripTiles = callTiles\.filter\(\(tile\) => tile\.focusId !== selectedBroadcastId\)/);
+  assert.match(room, /const callStripTiles = displayTiles\.filter\(\(tile\) => tile\.focusId !== selectedBroadcastId && tile\.id !== pinnedTile\?\.id\)/);
   assert.match(room, /for \(const item of remoteBroadcasts\) callSources\.push\(\{ id: item\.id/);
   assert.match(room, /if \(selectedViewRef\.current === incoming\.id \|\| replacesSelected\) selectBroadcast/);
   assert.doesNotMatch(room, /if \(\(!selectedViewRef\.current && !syncSessionRef\.current\) \|\| selectedViewRef\.current === incoming\.id/);
@@ -698,7 +699,7 @@ test("oferece múltiplas telas, webcam, conversas privadas e mídia no chat", as
   assert.match(room, /toggleCamera: \(\) =>/);
   assert.match(workspace, /aria-label=\{mediaState\.camera \? "Desligar webcam" : "Ligar webcam"\}/);
   // várias telas/webcams ao mesmo tempo: cada uma vira um quadradinho, e a ampliada sai da faixa
-  assert.match(room, /!callGridActive && callStripTiles\.length > 0 && <div className="thin-scroll flex shrink-0 gap-2 overflow-x-auto" aria-label="Outras fontes disponíveis">/);
+  assert.match(room, /!callGridActive && callStripTiles\.length > 0 && <CallMembersRow tiles=\{callStripTiles\} onSelect=\{selectCallTile\}/);
   assert.match(room, /if \(screenStreamRef\.current\) callSources\.push\(\{ id: "local-screen"/);
   assert.match(room, /if \(cameraStreamRef\.current\) callSources\.push\(\{ id: "local-camera"/);
   assert.match(mediaTile, /function MediaTile/);
@@ -736,7 +737,7 @@ test("só abre transmissão remota depois do clique explícito em Assistir", asy
   // desmonte da malha antiga (closeVoiceMesh não apaga mais o pedido).
   const closeMesh = room.slice(room.indexOf("function closeVoiceMesh()"), room.indexOf("function broadcastWire("));
   assert.doesNotMatch(closeMesh, /liveWatch/);
-  assert.match(room, /const broadcastActive = focusedBroadcast \|\| liveWatchActive \|\| callGridActive;/);
+  assert.match(room, /const broadcastActive = focusedBroadcast \|\| liveWatchActive \|\| callGridActive \|\| Boolean\(pinnedTile\);/);
   assert.match(room, /role=\{liveWatch\.phase === "failed" \? "alert" : "status"\}/);
   assert.match(room, /Tentar de novo/);
   assert.match(room, /function leaveVoice\(\) \{\s*cancelLiveWatch\(\);/);
@@ -2313,7 +2314,8 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   assert.match(layout, /export function bestGridLayout\(count: number, width: number, height: number, gap = CALL_GRID_GAP/);
   assert.match(grid, /new ResizeObserver\(/);
   assert.match(grid, /observer\.disconnect\(\)/);
-  assert.match(grid, /className="flex flex-wrap content-center justify-center gap-2" style=\{\{ width: layout\.columns \* layout\.tileWidth \+ \(layout\.columns - 1\) \* CALL_GRID_GAP \}\}/);
+  assert.match(layout, /export function fitCallGrid\(count: number, width: number, height: number, minWidth = CALL_TILE_MIN_WIDTH\)/);
+  assert.match(grid, /className="flex flex-wrap content-center justify-center" style=\{\{ gap: fit\.gap, width: fit\.columns \* fit\.tileWidth \+ \(fit\.columns - 1\) \* fit\.gap \}\}/);
   // quadradinho: rounded-lg, avatar no centro, pílula de nome, anel de fala com token da marca (nunca verde do Discord), "Ao vivo" em tela
   assert.match(grid, /group relative block aspect-video overflow-hidden rounded-lg/);
   assert.match(grid, /bg-black\/60/);
@@ -2329,7 +2331,8 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   assert.match(workspace, /speaking: speakingUserIds\.includes\(member\.userId\) && !member\.muted && !member\.outputMuted/);
   assert.doesNotMatch(grid, /#(?:23a55a|3ba55c|5865f2)/i);
   assert.match(grid, />Ao vivo</);
-  assert.match(grid, />Assistir</);
+  // véu do hover: "Assistir" (fonte), "Destacar" (participante sem webcam) ou "Soltar" (o destaque)
+  assert.match(grid, /\{selected \? <><RiUnpinFill className="h-4 w-4" \/>Soltar<\/> : avatarOnly \? <><RiPushpinFill className="h-4 w-4" \/>Destacar<\/> : "Assistir"\}/);
   assert.match(grid, /<RiMicOffFill/);
   assert.match(grid, /bg-stone-800 dark:bg-stone-900/);
   // mídia só por srcObject, nada de stream novo nem backend
@@ -2337,17 +2340,17 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   assert.doesNotMatch(grid, /RTCPeerConnection|api\(|fetch\(/);
   // painel: grade quando aberto sem foco, player intacto (só escondido) quando ampliado, faixa sem a fonte ampliada
   // pedido de "Assistir" em andamento abre o player em "Conectando…", não a grade
-  assert.match(room, /const callGridActive = callGridOpen && isConnectedToVoice && !focusedBroadcast && !liveWatchActive && callTiles\.length > 0;/);
+  assert.match(room, /const callGridActive = callGridOpen && isConnectedToVoice && !focusedBroadcast && !liveWatchActive && !pinnedTile && callTiles\.length > 0;/);
   // clicar na sala de voz abre a grade, como no Discord (entrando ou já conectado)
   assert.match(room, /showCallGrid: \(\) => setCallGrid\(true\),/);
   assert.equal(workspace.match(/roomRef\.current\?\.showCallGrid\(\);/g)?.length, 2);
   // e clicar numa sala de texto mostra a sala de texto
   assert.match(room, /closeCallView: closeBroadcastPanel,/);
   assert.match(workspace, /function selectText\(target: Channel\) \{[^}]*roomRef\.current\?\.closeCallView\(\);/);
-  assert.match(room, /const broadcastActive = focusedBroadcast \|\| liveWatchActive \|\| callGridActive;/);
+  assert.match(room, /const broadcastActive = focusedBroadcast \|\| liveWatchActive \|\| callGridActive \|\| Boolean\(pinnedTile\);/);
   assert.match(room, /className="player-shell relative min-h-\[340px\] flex-1 overflow-hidden rounded-xl bg-black" hidden=\{callGridActive\}/);
   // (2026-10-30) "⋯" por participante abre o menu de volume do workspace; sozinho na chamada, a dica "Convide amigos" ocupa uma vaga
-  assert.match(room, /\{callGridActive && <CallGrid tiles=\{callTiles\} onSelect=\{focusCallTile\} onStopWatching=\{stopWatchingBroadcast\} localUserId=\{user\.id\} onParticipantMenu=\{onOpenParticipantMenu \?/);
+  assert.match(room, /\{callGridActive && <CallGrid tiles=\{displayTiles\} onSelect=\{selectCallTile\} onStopWatching=\{stopWatchingBroadcast\} onShowOverflow=\{enterCallFocus\} localUserId=\{user\.id\} onParticipantMenu=\{onOpenParticipantMenu \?/);
   assert.match(room, /const aloneInCall = callGridActive && callTiles\.length === 1 && callTiles\[0\]\.kind === "participant";/);
   assert.match(room, /<b className="text-sm font-semibold text-stone-100">Convide amigos<\/b>/);
   assert.match(grid, /className="call-tile-menu absolute right-2 top-2 /);
@@ -2357,10 +2360,11 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   assert.match(room, /<header className=\{`call-stage-header absolute inset-x-0 top-0 z-\[8\] flex h-12/);
   assert.match(room, /aria-label="Convidar para a sala de voz"/);
   assert.match(room, /hidden=\{broadcastActive\}>/);
-  assert.match(room, /<CallTile key=\{tile\.id\} tile=\{tile\} onSelect=\{focusCallTile\} onStopWatching=\{stopWatchingBroadcast\} avatarSize="md" className="w-40 shrink-0" \/>/);
+  assert.match(grid, /<li key=\{tile\.id\} className="shrink-0" style=\{\{ width: tileWidth, height \}\}><CallTile tile=\{tile\} onSelect=\{onSelect\} onStopWatching=\{onStopWatching\} avatarSize="md"/);
   // voltar para a grade: botão no cabeçalho e Esc (fora da tela cheia e de campos de texto)
   assert.match(room, /aria-label="Ver em grade" title="Ver em grade \(Esc\)"><RiLayoutGridFill/);
   assert.match(room, /function showCallGrid\(\) \{ cancelLiveWatch\(\); selectFallbackSource\(\); setCallGrid\(true\); \}/);
+  assert.match(room, /function setCallGrid\(open: boolean\) \{ callGridOpenRef\.current = open; setCallGridOpen\(open\); setPinnedTileId\(""\); \}/);
   assert.match(room, /const onEscapeToGrid = useEffectEvent\(\(\) => showCallGrid\(\)\);/);
   assert.match(room, /event\.key !== "Escape" \|\| event\.defaultPrevented \|\| document\.fullscreenElement/);
   assert.match(room, /aria-label="Ver chamada em grade"/);
