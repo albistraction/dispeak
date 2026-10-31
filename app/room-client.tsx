@@ -45,7 +45,7 @@ import { applyOutputToElement, onOutputDeviceChange, routedOutput } from "./audi
 import { STREAM_DEBUG_STORAGE_KEY, readVideoStats, type StreamStatsSnapshot } from "./room-client/stream-stats";
 import { BOTTLENECK_NOTICE_IDLE, CAPTURE_ADAPTATION_IDLE, CAPTURE_FALLBACK_FPS, SCREEN_BOTTLENECK_LABELS, SCREEN_BOTTLENECK_NOTICES, captureFpsBetween, diagnoseScreenBottleneck, markBottleneckAnnounced, pushScreenSample, stepBottleneckNotice, stepCaptureAdaptation, type ScreenBottleneck } from "./room-client/stream-health";
 import { StreamStallIndicator } from "./room-client/stream-stall";
-import { audioCountersDelta, lossPercentBetween, lowUploadNotice, median, readInboundAudio, readSelectedPair, summarizeUploadTest, worstRoute, type AudioCounters, type ConnectionTestResult } from "./room-client/network-diagnostics";
+import { audioCountersDelta, lossPercentBetween, lowUploadNotice, median, readInboundAudio, readOutboundVideoBytes, readSelectedPair, summarizeUploadTest, worstRoute, type AudioCounters, type ConnectionTestResult } from "./room-client/network-diagnostics";
 import { PRIORITY_SAMPLE_MS, UPLOAD_CEILING_IDLE, UPLOAD_LOW_RATIO, VOICE_PRIORITY_IDLE, effectiveScreenKbps, screenCeilingReason, stepUploadCeiling, stepVoicePriority, uploadSaturationSuspected, type CeilingReason } from "./room-client/voice-priority";
 import type { VoiceGateNode } from "./room-client/voice-gate-worklet";
 import { LIVE_WATCH_ATTEMPT_MS, LIVE_WATCH_IDLE, liveWatchDescription, liveWatchTimedOut, liveWatchTitle, matchLiveWatch, retryLiveWatch, startLiveWatch, type LiveWatchState } from "./room-client/live-watch";
@@ -1556,14 +1556,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // Lê o par de candidatos de uma sessão SFU a cada 500 ms por `durationMs` (ping e upload estimado), pingando o
   // servidor de vez em quando no meio — com o upload cheio, os dois pings mostram quanto a fila do roteador cresce.
   async function sampleSfuPair(session: CloudflareSfuSession, durationMs: number) {
-    const samples: { rttMs: number | null; availableKbps: number | null }[] = [];
+    const samples: { rttMs: number | null; availableKbps: number | null; sentKbps: number | null }[] = [];
     const serverRtts: number[] = [];
     const deadline = performance.now() + durationMs;
+    let previousSent: { bytes: number; at: number } | null = null;
     while (performance.now() < deadline) {
       await new Promise((resolve) => window.setTimeout(resolve, 500));
       const [report, serverRtt] = await Promise.all([session.getConnectionReport(), samples.length % 2 ? measureSignalRtt(900) : Promise.resolve(null)]);
       const pair = report ? readSelectedPair(report.values()) : null;
-      if (pair) samples.push({ rttMs: pair.rttMs, availableKbps: pair.availableOutgoingKbps });
+      const sentBytes = report ? readOutboundVideoBytes(report.values()) : null, at = performance.now();
+      const sentKbps = sentBytes !== null && previousSent && at > previousSent.at ? ((sentBytes - previousSent.bytes) * 8) / (at - previousSent.at) : null;
+      if (sentBytes !== null) previousSent = { bytes: sentBytes, at };
+      if (pair) samples.push({ rttMs: pair.rttMs, availableKbps: pair.availableOutgoingKbps, sentKbps });
       if (serverRtt !== null) serverRtts.push(serverRtt);
     }
     return { samples, serverLoadedRttMs: median(serverRtts) };

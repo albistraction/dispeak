@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { ROUTE_TYPE_LABELS, classifyRoute, connectionTestAdvice, formatKbps, linkQuality, lossPercentBetween, lowUploadNotice, pingSpreadMessage, readInboundAudio, readSelectedPair, recommendScreenQuality, sortPeersByQuality, summarizeVoiceRtt, worstRoute } from "../app/room-client/network-diagnostics.ts";
+import { ROUTE_TYPE_LABELS, classifyRoute, connectionTestAdvice, formatKbps, linkQuality, lossPercentBetween, lowUploadNotice, pingSpreadMessage, readInboundAudio, readOutboundVideoBytes, readSelectedPair, recommendScreenQuality, summarizeUploadTest, sortPeersByQuality, summarizeVoiceRtt, worstRoute } from "../app/room-client/network-diagnostics.ts";
 
 const root = new URL("../", import.meta.url);
 
@@ -139,4 +139,17 @@ test("popover separa voz, SFU e servidor, lista cada pessoa e tem o Testar conex
   for (const match of popover.matchAll(/"(text-(?:stone|amber|red|brand)-\d{3})[^"]*"/g)) assert.match(match[0], /dark:text-/, match[0]);
   assert.match(workspace, /onRunTest=\{\(\) => activeRoomRef\.current\?\.runConnectionTest\(\)\}/);
   assert.match(overlay, /label: "Teto auto"/);
+});
+
+test("teste de upload: estimativa do par quando existe; sem ela, a taxa enviada vira \"pelo menos\"", () => {
+  const withEstimate = Array.from({ length: 12 }, (_, index) => ({ rttMs: 14 + index, availableKbps: 8000, sentKbps: 5000 }));
+  assert.deepEqual(summarizeUploadTest(withEstimate, 20_000), { idleRttMs: 14, loadedRttMs: 24, uploadKbps: 8000, atLeast: false });
+  // Edge + SFU da Cloudflare: availableOutgoingBitrate ausente em todas as leituras (o "não respondeu" de antes).
+  const sentOnly = Array.from({ length: 12 }, (_, index) => ({ rttMs: 14, availableKbps: null, sentKbps: index === 0 ? null : 3000 + index * 100 }));
+  const reading = summarizeUploadTest(sentOnly, 20_000);
+  assert.equal(reading.uploadKbps, 3950); // mediana do último terço (3800…4100)
+  assert.equal(reading.atLeast, true);
+  assert.equal(summarizeUploadTest([{ rttMs: 14, availableKbps: null, sentKbps: null }], 20_000).uploadKbps, null);
+  assert.equal(readOutboundVideoBytes([{ type: "outbound-rtp", kind: "video", bytesSent: 1000 }, { type: "outbound-rtp", kind: "audio", bytesSent: 50 }, { type: "outbound-rtp", kind: "video", bytesSent: 500 }]), 1500);
+  assert.equal(readOutboundVideoBytes([{ type: "inbound-rtp", kind: "video", bytesReceived: 1 }]), null);
 });
