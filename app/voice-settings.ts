@@ -6,7 +6,7 @@ import type { VoiceRnnoiseParams } from "./room-client/voice-rnnoise-worklet";
 // - modo de processamento: Voz (padrão), Estúdio (nada de processamento,
 //   para música) ou Personalizado (o usuário escolhe eco e AGC);
 // - um supressor por vez: Desligado, Padrão do navegador, Gate, Speex,
-//   RNNoise (padrão) ou GTCRN — os worklets rodam no navegador, nenhum áudio
+//   RNNoise ou GTCRN (padrão) — os worklets rodam no navegador, nenhum áudio
 //   vai ao servidor;
 // - gate de atividade de voz próprio depois do supressor
 //   (room-client/voice-gate-worklet.ts), com sensibilidade automática ou manual.
@@ -34,12 +34,13 @@ export type VoiceSettings = {
 // modo de processamento + supressor escolhido. "Desligado" → Desligado;
 // "Moderado"/"Forte" → RNNoise; eco e AGC salvos são preservados (eco
 // desligado só existe no Personalizado, então quem tinha eco desligado vai
-// para o Personalizado).
-export const VOICE_SETTINGS_VERSION = 4;
+// para o Personalizado). v5 (2026-10-31): padrão RNNoise → GTCRN; quem
+// estava no RNNoise (o padrão até aqui) migra para o GTCRN.
+export const VOICE_SETTINGS_VERSION = 5;
 
 export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   processingMode: "voice",
-  suppressor: "rnnoise",
+  suppressor: "gtcrn",
   echoCancellation: true,
   autoGainControl: true,
   autoSensitivity: true,
@@ -64,8 +65,8 @@ export const NOISE_SUPPRESSOR_DESCRIPTIONS: Record<NoiseSuppressor, string> = {
   browser: "O filtro de ruído do próprio navegador.",
   gate: "Só um portão de volume: corta o que fica abaixo de um nível fixo, sem mexer na voz.",
   speex: "Supressor clássico e leve, bom para ruído constante como ventilador.",
-  rnnoise: "Supressor neural no seu dispositivo, em banda cheia. Tira ventilador, teclado e ruído de rua. Recomendado.",
-  gtcrn: "Supressor neural mais pesado; trabalha a 16 kHz, então a voz perde um pouco do brilho.",
+  rnnoise: "Supressor neural no seu dispositivo, em banda cheia. Tira ventilador, teclado e ruído de rua.",
+  gtcrn: "Supressor neural mais forte e mais pesado; trabalha a 16 kHz, então a voz perde um pouco do brilho. Recomendado.",
 };
 
 export function isWorkletSuppressor(kind: NoiseSuppressor): kind is WorkletSuppressor {
@@ -148,14 +149,15 @@ export function normalizeVoiceSettings(value: unknown): VoiceSettings {
   const autoGainControl = typeof raw.autoGainControl === "boolean" ? raw.autoGainControl : DEFAULT_VOICE_SETTINGS.autoGainControl;
   const sensitivity = typeof raw.sensitivity === "number" && Number.isFinite(raw.sensitivity) ? Math.min(100, Math.max(0, Math.round(raw.sensitivity))) : DEFAULT_VOICE_SETTINGS.sensitivity;
   const autoSensitivity = typeof raw.autoSensitivity === "boolean" ? raw.autoSensitivity : DEFAULT_VOICE_SETTINGS.autoSensitivity;
-  // Migração única → v4 (perfis Desligado/Moderado/Forte).
-  if (typeof raw.version !== "number" || raw.version < VOICE_SETTINGS_VERSION) {
-    const suppressor: NoiseSuppressor = raw.noiseSuppression === "light" ? "off" : "rnnoise";
+  // Migração única dos perfis Desligado/Moderado/Forte (antes da v4).
+  if (typeof raw.version !== "number" || raw.version < 4) {
+    const suppressor: NoiseSuppressor = raw.noiseSuppression === "light" ? "off" : "gtcrn";
     return { processingMode: echoCancellation ? "voice" : "custom", suppressor, echoCancellation, autoGainControl, autoSensitivity, sensitivity, version: VOICE_SETTINGS_VERSION };
   }
   return {
     processingMode: typeof raw.processingMode === "string" && PROCESSING_MODES.has(raw.processingMode) ? raw.processingMode : DEFAULT_VOICE_SETTINGS.processingMode,
-    suppressor: typeof raw.suppressor === "string" && NOISE_SUPPRESSORS.has(raw.suppressor) ? raw.suppressor : DEFAULT_VOICE_SETTINGS.suppressor,
+    // v4 → v5: o RNNoise era o padrão e vira GTCRN.
+    suppressor: raw.version < 5 && raw.suppressor === "rnnoise" ? "gtcrn" : typeof raw.suppressor === "string" && NOISE_SUPPRESSORS.has(raw.suppressor) ? raw.suppressor : DEFAULT_VOICE_SETTINGS.suppressor,
     echoCancellation, autoGainControl, autoSensitivity, sensitivity,
     version: VOICE_SETTINGS_VERSION,
   };

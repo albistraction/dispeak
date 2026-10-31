@@ -432,7 +432,8 @@ test("limita o upload da malha e otimiza a tela para vídeo", async () => {
   // screen-quality.test.mjs; aqui só se garante que o componente está ligado nela
   assert.match(room, /from "\.\/screen-quality"/);
   assert.match(room, /screenEncodingFor\(peerCount, fractionLost, screenProfileRef\.current, screenTargetFpsRef\.current\)/);
-  assert.match(room, /outgoing\.maxBitrate = encoding\.maxBitrate/);
+  // o teto automático (prioridade da voz / upload, room-client/voice-priority.ts) parte do mesmo encoding.maxBitrate
+  assert.match(room, /outgoing\.maxBitrate = effectiveScreenKbps\(encoding\.maxBitrate \/ 1000, /);
   assert.match(room, /outgoing\.scaleResolutionDownBy = encoding\.scaleResolutionDownBy;/);
   assert.match(room, /outgoing\.networkPriority = "high"/);
   assert.match(room, /parameters\.degradationPreference = screenDegradationPreference\(screenProfileRef\.current, desktopGameCaptureActiveRef\.current\);/);
@@ -1663,9 +1664,9 @@ test("supressão de ruído Padrão por padrão, lista de amigos clicável, convi
   const social = await readFile(new URL("backend/Database.Social.cs", root), "utf8");
   const models = await readFile(new URL("backend/Models.cs", root), "utf8");
 
-  // 1. supressor RNNoise (banda cheia, no navegador) como padrão; desde a v4
-  // das preferências (2026-10-30) o modo Voz é o de fábrica.
-  assert.match(voiceSettings, /suppressor: "rnnoise",/);
+  // 1. supressor GTCRN (no navegador) como padrão desde a v5 (2026-10-31);
+  // desde a v4 das preferências (2026-10-30) o modo Voz é o de fábrica.
+  assert.match(voiceSettings, /suppressor: "gtcrn",/);
   assert.match(voiceSettings, /processingMode: "voice",/);
 
   // 2. lista de amigos aparece e chama startDirect (antes era código morto, sem gatilho de UI)

@@ -130,6 +130,17 @@ export class CloudflareSfuSession {
     try { return await this.peer.getStats(track); } catch { return null; }
   }
 
+  /** getStats() da conexão inteira (par de candidatos: RTT ao SFU e upload estimado) para o popover "Conexão de voz" e o teste de conexão. */
+  async getConnectionReport(): Promise<RTCStatsReport | null> {
+    if (this.closed) return null;
+    try { return await this.peer.getStats(); } catch { return null; }
+  }
+
+  /** Se esta sessão está publicando (transmitindo) e/ou assinando (assistindo) alguma faixa. */
+  get activity(): { publishing: boolean; watching: boolean } {
+    return { publishing: this.published.size > 0, watching: this.subscribed.size > 0 };
+  }
+
   private setPhase(next: SfuConnectionPhase) {
     if (this.phase === next) return;
     this.phase = next;
