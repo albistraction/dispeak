@@ -27,6 +27,10 @@ export type StreamStatsSnapshot = {
   totalEncodeTime: number | null;
   /** Alvo atual do controle de banda do WebRTC, em bps (outbound-rtp.targetBitrate) — só no envio. */
   targetBitrate: number | null;
+  /** Quem codifica (outbound-rtp.encoderImplementation): "OpenH264"/"libvpx" = software na CPU; MediaFoundation/External = placa de vídeo. Só no envio. */
+  encoderImplementation: string | null;
+  /** outbound-rtp.powerEfficientEncoder: verdadeiro quando o encoder é de hardware. Só no envio. */
+  powerEfficientEncoder: boolean | null;
 };
 
 export type StreamStatsView = StreamStatsSnapshot & { bitrateKbps: number | null; fps: number | null };
@@ -67,6 +71,8 @@ export function readVideoStats(report: Iterable<RawStats>): StreamStatsSnapshot 
     sourceFrames: outbound ? num(source?.frames) : null,
     totalEncodeTime: outbound ? num(rtp.totalEncodeTime) : null,
     targetBitrate: outbound ? num(rtp.targetBitrate) : null,
+    encoderImplementation: outbound && typeof rtp.encoderImplementation === "string" ? rtp.encoderImplementation : null,
+    powerEfficientEncoder: outbound && typeof rtp.powerEfficientEncoder === "boolean" ? rtp.powerEfficientEncoder : null,
   };
 }
 
@@ -81,6 +87,13 @@ export function computeStreamRates(previous: StreamStatsSnapshot | null, next: S
 
 const QUALITY_LIMITATION_LABELS: Record<string, string> = { none: "nenhuma", cpu: "CPU", bandwidth: "banda", other: "outra" };
 
+/** "OpenH264 · software" / "MediaFoundationVideoEncodeAccelerator · hardware". O navegador só expõe isto a quem está capturando. */
+export function formatEncoder(implementation: string | null, powerEfficient: boolean | null): string {
+  if (!implementation && powerEfficient === null) return "—";
+  const kind = powerEfficient === null ? null : powerEfficient ? "hardware" : "software";
+  return [implementation, kind].filter(Boolean).join(" · ");
+}
+
 /** Linhas do painel, rótulos em pt-BR (valores ausentes viram "—"). */
 export function formatStreamStats(view: StreamStatsView, requestedFps: number | null = null): { label: string; value: string }[] {
   const dash = (value: number | null, format: (value: number) => string) => value === null ? "—" : format(value);
@@ -93,6 +106,7 @@ export function formatStreamStats(view: StreamStatsView, requestedFps: number | 
   if (view.direction === "outbound") {
     rows.push({ label: "Captura", value: dash(view.captureFps, (value) => value.toFixed(value < 10 ? 1 : 0)) });
     if (requestedFps !== null) rows.push({ label: "Pedido", value: `${Math.round(requestedFps)} fps` });
+    rows.push({ label: "Encoder", value: formatEncoder(view.encoderImplementation, view.powerEfficientEncoder) });
     rows.push({ label: "Limitação", value: view.qualityLimitationReason ? QUALITY_LIMITATION_LABELS[view.qualityLimitationReason] ?? view.qualityLimitationReason : "—" });
     rows.push({ label: "RTT", value: dash(view.rttMs, (value) => `${Math.round(value)} ms`) });
   } else {

@@ -25,7 +25,7 @@ test("quem transmite: taxa, fps, resolução da camada maior, codec, limitação
   assert.equal(view.qualityLimitationReason, "bandwidth");
   assert.equal(Math.round(view.rttMs), 42);
   const rows = Object.fromEntries(formatStreamStats(view).map((row) => [row.label, row.value]));
-  assert.deepEqual(rows, { "Taxa": "2.00 Mbps", "Quadros/s": "30", "Resolução": "1920×1080", "Codec": "VP9", "Captura": "—", "Limitação": "banda", "RTT": "42 ms" });
+  assert.deepEqual(rows, { "Taxa": "2.00 Mbps", "Quadros/s": "30", "Resolução": "1920×1080", "Codec": "VP9", "Captura": "—", "Encoder": "—", "Limitação": "banda", "RTT": "42 ms" });
 });
 
 test("quem assiste: perdas, jitter, quadros descartados, congelamentos e o fps informado pelo navegador", () => {
@@ -78,4 +78,15 @@ test("quem transmite: fps entregue pela captura e o teto pedido", () => {
   const rows = Object.fromEntries(formatStreamStats(view, 60).map((row) => [row.label, row.value]));
   assert.equal(rows["Captura"], "30");
   assert.equal(rows["Pedido"], "60 fps");
+});
+
+test("encoder: mostra se a transmissão é codificada na CPU (software) ou na placa de vídeo", async () => {
+  const { readVideoStats, formatEncoder } = await import("../app/room-client/stream-stats.ts");
+  const snapshot = readVideoStats([
+    { id: "O", type: "outbound-rtp", kind: "video", timestamp: 1, bytesSent: 1, framesEncoded: 1, encoderImplementation: "OpenH264", powerEfficientEncoder: false },
+  ]);
+  assert.equal(snapshot.encoderImplementation, "OpenH264");
+  assert.equal(formatEncoder(snapshot.encoderImplementation, snapshot.powerEfficientEncoder), "OpenH264 · software");
+  assert.equal(formatEncoder("MediaFoundationVideoEncodeAccelerator", true), "MediaFoundationVideoEncodeAccelerator · hardware");
+  assert.equal(formatEncoder(null, null), "—");
 });
