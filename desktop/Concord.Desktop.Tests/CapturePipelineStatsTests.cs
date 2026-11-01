@@ -32,4 +32,15 @@ public class CapturePipelineStatsTests
         Assert.Contains("0.0 quadros/s publicados (0 do DXGI", next);
         Assert.Contains("anel cheio 0x", next);
     }
+
+    [Fact]
+    public void PresentTimeNotAdvancing_IsCountedPerWindow()
+    {
+        var stats = new CapturePipelineStats(TicksPerSecond);
+        Assert.Null(stats.TryCloseWindow(0));
+        stats.PresentTimeNotAdvancing();
+        stats.PresentTimeNotAdvancing();
+        Assert.Contains("horário de apresentação parado 2x", stats.TryCloseWindow(TicksPerSecond));
+        Assert.Contains("horário de apresentação parado 0x", stats.TryCloseWindow(2 * TicksPerSecond));
+    }
 }

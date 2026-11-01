@@ -129,3 +129,24 @@ test("room-client só mexe no bitrate (nunca em resolução/fps) e passa pelo co
   // o reajuste continua deduplicado: setParameters só quando a chave muda
   assert.match(source, /appliedScreenEncodingRef\.current\.get\(sender\) === appliedKey\) return;/);
 });
+
+test("teto pelo upload: segurando o envio no próprio teto, não se realimenta até o piso — sobe de volta", () => {
+  // Regressão de 2026-11-01: teto 3000, estimativa parada em 4000 porque o envio está contido
+  // no teto, e o WebRTC marcando "bandwidth" porque o teto o fez reduzir a resolução.
+  let state = { ceilingKbps: 3000, changedAt: 0, availableKbps: 4000 };
+  let lowest = state.ceilingKbps;
+  for (let at = 1000; at <= 120_000; at += 1000) {
+    const ceiling = state.ceilingKbps ?? 15000;
+    state = stepUploadCeiling(state, { at, availableKbps: 4000, sentKbps: ceiling * 0.98, limitation: "bandwidth" }, 15000).state;
+    lowest = Math.min(lowest, state.ceilingKbps ?? Infinity);
+  }
+  assert.equal(lowest, 3000, "nunca desce abaixo de onde estava");
+  assert.ok((state.ceilingKbps ?? Infinity) > 3000, "volta a subir");
+});
+
+test("teto pelo upload: link caiu de verdade abaixo do teto ainda baixa", () => {
+  // teto 6000, mas o link só aguenta 3000 e o envio encosta nele (bem abaixo do teto)
+  const step = stepUploadCeiling({ ceilingKbps: 6000, changedAt: 0, availableKbps: 8000 }, { at: PRIORITY_MIN_CHANGE_MS, availableKbps: 3000, sentKbps: 2900, limitation: "bandwidth" }, 15000);
+  assert.equal(step.changed, true);
+  assert.equal(step.state.ceilingKbps, 2250);
+});

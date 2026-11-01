@@ -23,7 +23,7 @@ internal sealed class CapturePipelineStats
     private readonly long _windowTicks;
     private readonly double _ticksPerMillisecond;
     private long _windowStartTicks = long.MinValue;
-    private int _acquired, _skippedByFps, _published, _ringFull;
+    private int _acquired, _skippedByFps, _published, _ringFull, _presentNotAdvancing;
     private double _gpuSumMs, _gpuMaxMs, _blockedSumMs, _blockedMaxMs, _publishSumMs, _publishMaxMs;
 
     public CapturePipelineStats(long ticksPerSecond)
@@ -34,6 +34,8 @@ internal sealed class CapturePipelineStats
 
     public void FrameAcquired() => _acquired++;
     public void FrameSkippedByFps() => _skippedByFps++;
+    /// <summary>O <c>LastPresentTime</c> do DXGI não avançou em relação ao quadro anterior.</summary>
+    public void PresentTimeNotAdvancing() => _presentNotAdvancing++;
 
     public void FramePublished(long gpuTicks, long publishTicks)
     {
@@ -56,13 +58,13 @@ internal sealed class CapturePipelineStats
         if (nowTicks - _windowStartTicks < _windowTicks) return null;
         var seconds = (nowTicks - _windowStartTicks) / (double)_windowTicks;
         var summary = string.Format(CultureInfo.InvariantCulture,
-            "captura: {0:0.0} quadros/s publicados ({1} do DXGI, {2} acima do fps pedido) · gpu média {3:0.0} ms / máx {4:0.0} ms · publicar média {5:0.0} ms / máx {6:0.0} ms · anel cheio {7}x (bloqueado média {8:0.0} ms / máx {9:0.0} ms)",
+            "captura: {0:0.0} quadros/s publicados ({1} do DXGI, {2} acima do fps pedido) · gpu média {3:0.0} ms / máx {4:0.0} ms · publicar média {5:0.0} ms / máx {6:0.0} ms · anel cheio {7}x (bloqueado média {8:0.0} ms / máx {9:0.0} ms) · horário de apresentação parado {10}x",
             _published / seconds, _acquired, _skippedByFps,
             Average(_gpuSumMs, _published), _gpuMaxMs,
             Average(_publishSumMs, _published), _publishMaxMs,
-            _ringFull, Average(_blockedSumMs, _ringFull), _blockedMaxMs);
+            _ringFull, Average(_blockedSumMs, _ringFull), _blockedMaxMs, _presentNotAdvancing);
         _windowStartTicks = nowTicks;
-        _acquired = _skippedByFps = _published = _ringFull = 0;
+        _acquired = _skippedByFps = _published = _ringFull = _presentNotAdvancing = 0;
         _gpuSumMs = _gpuMaxMs = _blockedSumMs = _blockedMaxMs = _publishSumMs = _publishMaxMs = 0;
         return summary;
     }

@@ -41,6 +41,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     private ID3D11Device? _device;
     private ID3D11DeviceContext? _context;
     private FramePacer _pacer = new(CaptureQualityOptions.Default.FrameIntervalMicros);
+    private long _lastPresentMicros = long.MinValue;
     private int _consecutiveBlankFrames;
     private volatile bool _isCapturing;
 
@@ -139,6 +140,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         _hwnd = cropWindowHandle;
         _captureMonitorHandle = hMonitor;
         _pacer = new FramePacer(_quality.FrameIntervalMicros);
+        _lastPresentMicros = long.MinValue;
         _consecutiveBlankFrames = 0;
         _nv12Unavailable = !Configuration.DesktopEnvironment.CaptureNv12Enabled;
         if (_nv12Unavailable) Diag("CONCORD_CAPTURE_NV12=0: quadros em BGRA, conversão para NV12 fica com o Chromium.");
@@ -231,7 +233,16 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
                         // LastPresentTime é QueryPerformanceCounter, não DateTime ticks.
                         // Tratar QPC como 100 ns só funciona por acaso em algumas máquinas
                         // e produz pacing irregular nas demais.
-                        var timestampMicros = QpcToMicroseconds(frameInfo.LastPresentTime);
+                        // Ritmo e carimbo pelo relógio monotônico NA AQUISIÇÃO, não pelo
+                        // LastPresentTime do DXGI: ele não avança a cada aquisição (outras
+                        // janelas atualizando, apresentação repetida). Com ele, o filtro de fps
+                        // ficava sem fichas e descartava tudo (trace da 1.0.7: 45 do DXGI → 12,5
+                        // publicados) e a página empilhava quadros com o mesmo horário, o que
+                        // trava a reprodução de quem assiste.
+                        var presentMicros = QpcToMicroseconds(frameInfo.LastPresentTime);
+                        if (presentMicros <= _lastPresentMicros) _stats.PresentTimeNotAdvancing();
+                        _lastPresentMicros = presentMicros;
+                        var timestampMicros = QpcToMicroseconds(Stopwatch.GetTimestamp());
                         if (!_pacer.ShouldPublish(timestampMicros))
                         {
                             _stats.FrameSkippedByFps();

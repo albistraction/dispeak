@@ -89,6 +89,15 @@ export function uploadSaturationSuspected(state: VoicePriorityState): boolean {
 export const UPLOAD_CEILING_SHARE = 0.75;
 /** Enviando pelo menos isto da estimativa, ela é um limite de verdade do link (e não só "1,5× o que está indo"). */
 export const UPLOAD_TRUST_SEND_RATIO = 0.8;
+/**
+ * Enviando pelo menos isto do teto em vigor, quem segura o envio é o próprio teto,
+ * não o link: a amostra não serve para baixar mais. Sem isto o teto se
+ * realimentava — o corte fazia o WebRTC reduzir a resolução e marcar
+ * qualityLimitationReason = "bandwidth", a estimativa parava de subir (não há o
+ * que mandar) e cada amostra "confiável" descia o teto mais um degrau até o piso.
+ * Medido em 2026-11-01: 1080p60 de CS2 preso em ~2,25 Mbps com ping estável e 0% de perda.
+ */
+export const UPLOAD_APP_LIMITED_RATIO = 0.85;
 /** Teto pelo upload abaixo desta fração do pedido = avisar quem transmite (uma vez). */
 export const UPLOAD_LOW_RATIO = 0.6;
 
@@ -106,7 +115,9 @@ export function stepUploadCeiling(state: UploadCeilingState, sample: UploadSampl
   const base = { ...state, availableKbps };
   const sinceChange = state.changedAt === null ? Infinity : at - state.changedAt;
   const current = Math.min(state.ceilingKbps ?? nominalKbps, nominalKbps);
-  const trusted = sample.limitation === "bandwidth" || sentKbps >= availableKbps * UPLOAD_TRUST_SEND_RATIO;
+  // "bandwidth" do WebRTC não prova nada aqui: o nosso próprio teto também o produz.
+  const limitedByOwnCeiling = state.ceilingKbps !== null && sentKbps >= state.ceilingKbps * UPLOAD_APP_LIMITED_RATIO;
+  const trusted = !limitedByOwnCeiling && sentKbps >= availableKbps * UPLOAD_TRUST_SEND_RATIO;
   const target = Math.max(Math.min(floorKbps, nominalKbps), roundDown50(availableKbps * UPLOAD_CEILING_SHARE));
   if (trusted && target < current * 0.9 && sinceChange >= PRIORITY_MIN_CHANGE_MS) return { state: { ...base, ceilingKbps: target, changedAt: at }, changed: true };
   if (!trusted && state.ceilingKbps !== null && sinceChange >= PRIORITY_RECOVER_MS) {
