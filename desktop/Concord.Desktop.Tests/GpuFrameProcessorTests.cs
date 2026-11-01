@@ -153,9 +153,20 @@ public class GpuFrameProcessorTests(ITestOutputHelper output)
         }
         using var dxgi = device!.QueryInterface<IDXGIDevice>();
         using var adapter = dxgi.GetAdapter();
+        if (IsMicrosoftRenderer(adapter.Description.VendorId))
+        {
+            // Runner do GitHub/VM: o adaptador padrão é o Basic Render Driver, que aceita
+            // VideoSupport mas não tem video processor de verdade.
+            output.WriteLine($"NÃO VERIFICADO: o adaptador padrão é {adapter.Description.Description} (sem GPU).");
+            device.Dispose();
+            return null;
+        }
         output.WriteLine($"Adaptador: {adapter.Description.Description}");
         return device;
     }
+
+    /// <summary>0x1414 = Microsoft (Basic Render Driver / WARP): não é GPU.</summary>
+    private static bool IsMicrosoftRenderer(uint vendorId) => vendorId == 0x1414;
 
     private IEnumerable<ID3D11Device> HardwareVideoDevices()
     {
@@ -164,7 +175,7 @@ public class GpuFrameProcessorTests(ITestOutputHelper output)
         {
             using (adapter)
             {
-                if ((adapter.Description1.Flags & AdapterFlags.Software) != 0) continue;
+                if ((adapter.Description1.Flags & AdapterFlags.Software) != 0 || IsMicrosoftRenderer(adapter.Description1.VendorId)) continue;
                 if (D3D11.D3D11CreateDevice(adapter, DriverType.Unknown, DeviceCreationFlags.BgraSupport | DeviceCreationFlags.VideoSupport, FeatureLevels, out ID3D11Device? device).Failure) continue;
                 output.WriteLine($"Adaptador: {adapter.Description1.Description}");
                 yield return device!;
