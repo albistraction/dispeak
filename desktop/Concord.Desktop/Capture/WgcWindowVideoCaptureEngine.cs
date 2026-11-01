@@ -40,7 +40,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
 
     private ID3D11Device? _device;
     private ID3D11DeviceContext? _context;
-    private long _lastEmittedTimestampMicros = long.MinValue;
+    private FramePacer _pacer = new(CaptureQualityOptions.Default.FrameIntervalMicros);
     private int _consecutiveBlankFrames;
     private volatile bool _isCapturing;
 
@@ -138,7 +138,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         _duplication = duplication;
         _hwnd = cropWindowHandle;
         _captureMonitorHandle = hMonitor;
-        _lastEmittedTimestampMicros = long.MinValue;
+        _pacer = new FramePacer(_quality.FrameIntervalMicros);
         _consecutiveBlankFrames = 0;
         _nv12Unavailable = !Configuration.DesktopEnvironment.CaptureNv12Enabled;
         if (_nv12Unavailable) Diag("CONCORD_CAPTURE_NV12=0: quadros em BGRA, conversão para NV12 fica com o Chromium.");
@@ -232,13 +232,12 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
                         // Tratar QPC como 100 ns só funciona por acaso em algumas máquinas
                         // e produz pacing irregular nas demais.
                         var timestampMicros = QpcToMicroseconds(frameInfo.LastPresentTime);
-                        if (_lastEmittedTimestampMicros != long.MinValue && timestampMicros - _lastEmittedTimestampMicros < _quality.FrameIntervalMicros)
+                        if (!_pacer.ShouldPublish(timestampMicros))
                         {
                             _stats.FrameSkippedByFps();
                         }
                         else
                         {
-                            _lastEmittedTimestampMicros = timestampMicros;
                             using var sourceTexture = desktopResource.QueryInterface<ID3D11Texture2D>();
                             SubmitCapturedTexture(sourceTexture, timestampMicros, frameIndex);
                         }

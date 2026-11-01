@@ -30,6 +30,7 @@ desktop resolve isso de verdade via WASAPI process loopback.
 | Captura de áudio WASAPI por processo | `desktop/Concord.Desktop/Capture/WasapiProcessLoopbackEngine.cs` |
 | Captura de vídeo por DXGI Desktop Duplication, recorte e escala D3D11 (nome `Wgc...` é legado) | `desktop/Concord.Desktop/Capture/WgcWindowVideoCaptureEngine.cs` |
 | Orquestra start/stop/lifecycle de uma captura | `desktop/Concord.Desktop/Capture/NativeCaptureCoordinator.cs` |
+| Limite de fps pedido por grade de horários (fonte acima do alvo publica o alvo, não metade da fonte; jitter não descarta quadro) | `desktop/Concord.Desktop/Capture/FramePacer.cs` |
 | Prioridade de CPU acima do normal para o renderer e o processo de GPU do WebView2 enquanto há captura (jogo pesado deixava o pipeline atrás dele) | `desktop/Concord.Desktop/WebViewHost/WebViewProcessPriority.cs`, ligado em `MainWindow.xaml.cs` |
 | Versão do frontend + manifesto/apply do executável (Velopack) | `desktop/Concord.Desktop/Updates/*.cs` |
 | Uma instância por sessão do Windows: a segunda execução acorda a primeira (inclusive da bandeja) e sai; depois de update do Velopack espera até 10 s a anterior encerrar | `desktop/Concord.Desktop/Shell/SingleInstance.cs`, ligado em `App.xaml.cs` |
