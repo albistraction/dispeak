@@ -4,24 +4,70 @@ import test from "node:test";
 
 const root = new URL("../", import.meta.url);
 
+// A CSP e a meta concord-config saem do process.env da REQUISIÇÃO (ADR 0002): o teste troca as variáveis entre
+// chamadas do mesmo worker buildado, o que só passa se nada ficou congelado no build.
+const RUNTIME_ENV_KEYS = ["API_URL", "MEDIA_CDN_URL", "NEXT_PUBLIC_API_URL", "NEXT_PUBLIC_MEDIA_CDN_URL"];
+async function renderWithEnv(env) {
+  const saved = Object.fromEntries(RUNTIME_ENV_KEYS.map((key) => [key, process.env[key]]));
+  for (const key of RUNTIME_ENV_KEYS) { if (key in env) process.env[key] = env[key]; else delete process.env[key]; }
+  try {
+    const workerUrl = new URL("../dist/server/index.js", import.meta.url);
+    workerUrl.searchParams.set("test", `${process.pid}`);
+    const { default: worker } = await import(workerUrl.href);
+    const response = await worker.fetch(
+      new Request("http://localhost/", { headers: { accept: "text/html" } }),
+      { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } },
+      { waitUntil() {}, passThroughOnException() {} },
+    );
+    return { response, html: await response.text(), csp: response.headers.get("content-security-policy") ?? "" };
+  } finally {
+    for (const key of RUNTIME_ENV_KEYS) { if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key]; }
+  }
+}
+const connectSrcOf = (csp) => csp.match(/connect-src ([^;]*)/)?.[1];
+const STATIC_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https://www.youtube.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https: http:; connect-src CONNECT; object-src 'none'; frame-src https://www.youtube.com https://www.youtube-nocookie.com; base-uri 'self'; form-action 'self'";
+
 test("renders the account gate", async () => {
-  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
-  workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}`);
-  const { default: worker } = await import(workerUrl.href);
-  const response = await worker.fetch(
-    new Request("http://localhost/", { headers: { accept: "text/html" } }),
-    { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } },
-    { waitUntil() {}, passThroughOnException() {} },
-  );
-  const html = await response.text();
+  const { response, html, csp } = await renderWithEnv({ API_URL: "https://backend-concord-chat-production.up.railway.app" });
   assert.equal(response.status, 200);
   assert.match(html, /Concord/);
   assert.match(html, /Consultando o servidor/);
-  assert.match(response.headers.get("content-security-policy") ?? "", /wss:\/\/backend-concord-chat-production\.up\.railway\.app/);
-  assert.match(response.headers.get("content-security-policy") ?? "", /wss:\/\/backend-concord-chat-homologacao\.up\.railway\.app/);
-  assert.match(response.headers.get("content-security-policy") ?? "", /wasm-unsafe-eval/);
-  assert.match(response.headers.get("content-security-policy") ?? "", /frame-src https:\/\/www\.youtube\.com https:\/\/www\.youtube-nocookie\.com/);
-  assert.match(response.headers.get("content-security-policy") ?? "", /script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https:\/\/www\.youtube\.com/);
+  assert.match(csp, /wss:\/\/backend-concord-chat-production\.up\.railway\.app/);
+  assert.match(csp, /wasm-unsafe-eval/);
+  assert.match(csp, /frame-src https:\/\/www\.youtube\.com https:\/\/www\.youtube-nocookie\.com/);
+  assert.match(csp, /script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https:\/\/www\.youtube\.com/);
+});
+
+test("CSP monta o wss: do connect-src a partir da API_URL de runtime, sem domínio fixo nem afrouxar o resto", async () => {
+  const production = await renderWithEnv({ API_URL: "https://backend-concord-chat-production.up.railway.app/" });
+  assert.equal(production.csp, STATIC_CSP.replace("CONNECT", "'self' https: wss://backend-concord-chat-production.up.railway.app http://localhost:* ws://localhost:*"));
+
+  // trocar a variável no mesmo build troca a origem: a homologação não vaza para a produção e vice-versa
+  const staging = await renderWithEnv({ API_URL: "https://backend-concord-chat-homologacao.up.railway.app" });
+  assert.equal(connectSrcOf(staging.csp), "'self' https: wss://backend-concord-chat-homologacao.up.railway.app http://localhost:* ws://localhost:*");
+  assert.doesNotMatch(staging.csp, /production/);
+
+  // transição: deploy antigo só com NEXT_PUBLIC_API_URL continua liberando o próprio backend
+  const legacy = await renderWithEnv({ NEXT_PUBLIC_API_URL: "https://backend-legado.up.railway.app" });
+  assert.equal(connectSrcOf(legacy.csp), "'self' https: wss://backend-legado.up.railway.app http://localhost:* ws://localhost:*");
+
+  // dev (padrão localhost) e API_URL malformada: só o que já era liberado, nenhum wss: externo
+  for (const env of [{}, { API_URL: "não é url" }, { API_URL: "ftp://backend.exemplo" }]) {
+    const { csp } = await renderWithEnv(env);
+    assert.equal(csp, STATIC_CSP.replace("CONNECT", "'self' https: http://localhost:* ws://localhost:*"), JSON.stringify(env));
+    assert.doesNotMatch(connectSrcOf(csp), /wss:/);
+  }
+
+  const worker = await readFile(new URL("worker/index.ts", root), "utf8");
+  assert.doesNotMatch(worker, /backend-concord-chat-(production|homologacao)/);
+});
+
+test("layout entrega a configuração de runtime numa meta, por requisição", async () => {
+  const { html } = await renderWithEnv({ API_URL: "https://api.exemplo.com", MEDIA_CDN_URL: "https://cdn.exemplo.com" });
+  assert.match(html, /<meta name="concord-config" content="\{&quot;apiUrl&quot;:&quot;https:\/\/api\.exemplo\.com&quot;,&quot;mediaCdnUrl&quot;:&quot;https:\/\/cdn\.exemplo\.com&quot;\}"\/>/);
+  const other = await renderWithEnv({ API_URL: "https://outra.exemplo.com" });
+  assert.match(other.html, /&quot;apiUrl&quot;:&quot;https:\/\/outra\.exemplo\.com&quot;/);
+  assert.doesNotMatch(other.html, /api\.exemplo\.com/);
 });
 
 test("recuperação de senha usa token opaco, resposta não enumerável e encerra sessões antigas", async () => {
@@ -86,11 +132,13 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(workspace, /addEventListener\("popstate"/);
   assert.match(room, /changeMicrophone/);
   assert.match(workspace, /api\/servers/);
-  assert.match(workspace, /server-inbox-trigger/);
+  // o antigo "inbox" de servidores virou a barra vertical (ServerRail) + o menu do servidor no topo da lista de canais
+  assert.match(workspace, /<ServerRail items=\{serverInboxItems\}/);
+  assert.match(workspace, /server-menu-trigger/);
   assert.match(workspace, /serverInboxItems/);
-  assert.match(workspace, /aria-controls="server-inbox-panel"/);
-  assert.match(workspace, /workspaceMode === "friends" && server.*setWorkspaceMode\("servers"\).*setDirectId\(""\)/s);
-  assert.match(workspace, /serverMenuOpen && !target\.closest\("\.server-inbox-panel, \.server-inbox-trigger"\)/);
+  assert.match(workspace, /aria-controls="server-menu-panel"/);
+  assert.match(workspace, /function selectServer\(target: Server\) \{[\s\S]*?setWorkspaceMode\("servers"\);[\s\S]*?setDirectId\(""\);/);
+  assert.match(workspace, /serverMenuOpen && !target\.closest\("\.server-menu-panel, \.server-menu-trigger"\)/);
   assert.match(workspace, /Criar sala/);
   assert.match(workspace, /Salas de texto/);
   assert.match(workspace, /Salas de voz/);
@@ -109,7 +157,7 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(workspace, /voice-dock/);
   assert.match(workspace, /Entrar com microfone mudo/);
   assert.match(workspace, /Entrar com som mudo/);
-  assert.match(workspace, /Configurações pessoais/);
+  assert.match(await readFile(new URL("app/workspace-client/settings-layer.tsx", root), "utf8"), /ariaLabel="Configurações pessoais"/);
   assert.match(workspace, /Desligado/);
   assert.match(workspace, /Padrão/);
   assert.match(workspace, /Forte/);
@@ -167,7 +215,7 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(room, /chain = await buildVoiceChain\(context, source, settings,/);
   assert.doesNotMatch(voiceChain, /createDynamicsCompressor/);
   assert.match(room, /destination\.channelCount = 1/);
-  assert.match(voiceChain, /createVoiceGateNode\(context, voiceGateConfig\(settings\)\)/);
+  assert.match(voiceChain, /createVoiceGateNode\(context, \{ \.\.\.voiceGateConfig\(settings\), reportLevels: /);
   assert.match(room, /disposeVoiceSuppressor/);
   const shareScreenSource = room.slice(room.indexOf("async function shareScreen"), room.indexOf("async function stopSharing"));
   assert.doesNotMatch(shareScreenSource, /createVoiceSuppressor|microphoneConstraints/, "o áudio da tela não pode passar pelos filtros de voz");
@@ -188,6 +236,7 @@ test("emite TURN temporário somente pelo backend autenticado", async () => {
   const rtcConfig = await readFile(new URL("app/room-client/rtc-config.ts", root), "utf8");
   const backend = await readFile(new URL("backend/Program.cs", root), "utf8");
   const turnService = await readFile(new URL("backend/CloudflareTurnService.cs", root), "utf8");
+  const sfu = await readFile(new URL("app/cloudflare-sfu.ts", root), "utf8");
   const frontendEnv = await readFile(new URL(".env.example", root), "utf8");
 
   assert.match(backend, /CloudflareTurnService/);
@@ -196,7 +245,12 @@ test("emite TURN temporário somente pelo backend autenticado", async () => {
   assert.match(room, /turnExpiresAt/);
   assert.match(room, /peer\.setConfiguration\(forcedRelay \? \{ \.\.\.nextConfig, iceTransportPolicy: "relay" \} : nextConfig\)/);
   assert.match(rtcConfig, /\{ urls: "stun:stun\.cloudflare\.com:3478" \}[\s\S]*\{ urls: "stun:stun\.l\.google\.com:19302" \}/);
-  assert.match(room, /iceServers: \[publicStunServers\[0\], \.\.\.turnServers, \.\.\.publicStunServers\.slice\(1\)\]/);
+  assert.match(room, /iceServers: meshIceServers\(safeStunServers\(configuration\.iceServers\), turnServers\)/);
+  assert.match(rtcConfig, /return \[stun\[0\], \.\.\.turnServers, \.\.\.stun\.slice\(1\)\];/);
+  // STUN vem do backend (ICE_STUN_URLS) junto com o TURN; o SFU usa o mesmo STUN da malha (ADR 0002)
+  assert.match(backend, /iceServers = stun\.With\(ice\.IceServers\)/);
+  assert.match(sfu, /static async create\(roomId: string, stunServers: RTCIceServer\[\] = \[\]\)/);
+  assert.doesNotMatch(sfu, /iceServers: \[\{ urls: "stun:/);
   assert.match(rtcConfig, /const urls = \[udp, secureTcp \?\? plainTcp\]/);
   assert.doesNotMatch(rtcConfig, /stun[1-4]\.l\.google\.com|stun01\.sipphone|stun\.ekiga|stunserver\.org/);
   assert.match(turnService, /CLOUDFLARE_TURN_KEY_ID/);
@@ -280,7 +334,7 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.match(signaling, /AddSeconds\(-15\)/);
   assert.match(signaling, /room\.TryRemove\(client\.SessionId, out _\)/);
   assert.match(room, /chat-first-shell relative flex h-full min-h-0 flex-col overflow-hidden/);
-  assert.match(room, /thin-scroll min-h-0 flex-1 overflow-y-auto bg-white p-3 dark:bg-stone-950" ref=\{chatLogRef\}/);
+  assert.match(room, /<div className=\{`thin-scroll min-h-0 flex-1 overflow-y-auto [^`]*`\} ref=\{chatLogRef\}>/);
   assert.match(workspace, /onClick=\{toggleMicrophoneControl\}/);
   assert.match(workspace, /onClick=\{toggleOutputControl\}/);
   assert.match(workspace, /void \(activeVoicePrivate \? endPrivateCall\(\) : leaveVoice\(\)\)/);
@@ -325,7 +379,7 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.match(signaling, /type = "presence_state"/);
   assert.match(signaling, /TrySendAsync/);
   assert.ok((signaling.match(/TrySendRawAsync\(client/g) ?? []).length >= 2, "entrada e saída não podem falhar por causa de outro socket encerrado");
-  assert.match(workspace, /concord-mark\.png/);
+  assert.match(await readFile(new URL("app/workspace-client/server-rail.tsx", root), "utf8"), /<img src="\/concord-mark\.png" alt=""/);
 });
 
 test("mantém servidores privados e libera chat somente depois da amizade", async () => {
@@ -807,16 +861,16 @@ test("persiste imagens, GIFs e figurinhas no Cloudflare R2 sem expor segredos", 
   assert.match(room, /persistMediaUrl\(sticker\.url\)/);
   assert.match(room, /Buscar no Giphy/);
   assert.match(roomTypes, /ChatMediaTab = "gifs" \| "stickers" \| "emoji"/);
-  assert.match(room, /<form className="relative shrink-0 border-t border-stone-200 bg-stone-100 p-2\.5 dark:border-stone-800 dark:bg-stone-900" onSubmit=\{sendMessage\}>/);
+  assert.match(room, /<form className=\{`relative shrink-0 px-2 pb-2 \$\{activeVoiceChannelId \? "bg-white pt-2 dark:bg-stone-800" : "-mt-4"\}`\} onSubmit=\{sendMessage\}>/);
   assert.match(room, /uploadMedia\(file, "message"\)/);
   assert.match(room, /Imagem pronta para enviar/);
   assert.match(room, /GIF_DISCOVERY_TERMS/);
   assert.match(room, /api\/gifs\/featured/);
-  assert.match(mediaCdn, /NEXT_PUBLIC_MEDIA_CDN_URL/);
-  assert.match(mediaCdn, /resolveDisplayedMediaUrl\(url, MEDIA_CDN_URL, API_URL\)/);
+  assert.match(mediaCdn, /getRuntimeConfig\(\)\.mediaCdnUrl/);
+  assert.match(mediaCdn, /resolveDisplayedMediaUrl\(url, mediaCdnUrl\(\), apiUrl\(\)\)/);
   assert.match(room, /\/api\/gifs\/search\?q=/);
   assert.match(room, /Powered by GIPHY/);
-  assert.match(room, /<nav className="flex shrink-0 items-center gap-1" aria-label=\{`Ações da conversa com/);
+  assert.match(room, /<nav className="flex shrink-0 items-center gap-2" aria-label=\{`Ações da conversa com/);
   assert.match(room, /Buscar nesta conversa/);
   assert.match(room, /onStartPrivateCall/);
   assert.match(program, /api\/gifs\/search/);
@@ -838,7 +892,7 @@ test("persiste imagens, GIFs e figurinhas no Cloudflare R2 sem expor segredos", 
   assert.match(storage, /Detect\(bytes\)/);
   assert.doesNotMatch(storage, /file\.ContentType/);
 
-  assert.match(frontendEnv, /NEXT_PUBLIC_MEDIA_CDN_URL=/);
+  assert.match(frontendEnv, /^MEDIA_CDN_URL=/m);
   assert.doesNotMatch(frontendEnv, /ACCESS_KEY|SECRET_ACCESS_KEY/);
   for (const variable of ["CLOUDFLARE_R2_ACCOUNT_ID", "CLOUDFLARE_R2_ACCESS_KEY_ID", "CLOUDFLARE_R2_SECRET_ACCESS_KEY", "CLOUDFLARE_R2_BUCKET", "CLOUDFLARE_R2_PUBLIC_URL", "GIPHY_API_KEY"]) {
     assert.match(backendEnv, new RegExp(variable));
@@ -897,8 +951,9 @@ test("mantém o compositor visível, organiza mídia no dock e oferece tema e da
   assert.match(roomTypes, /toggleScreenShare\(\): void/);
   assert.match(roomTypes, /toggleSyncSession\(\): void/);
   assert.match(workspace, /aria-label="Ações da chamada"/);
-  assert.match(workspace, /activeVoiceChannelId \? "bg-brand-50\/60 dark:bg-brand-950\/20" : ""/);
-  assert.match(workspace, /activeVoiceChannelId && !sidebarCollapsed && <><div className="flex items-center gap-2 px-3 py-2">/);
+  // a seção de voz da dock só existe com chamada ativa; com a lista de canais recolhida, os controles de voz vão para o rodapé da barra de servidores
+  assert.match(workspace, /\{activeVoiceChannelId && <div className="voice-dock-status flex h-\[101px\] flex-col gap-3 border-b border-stone-200 p-3 dark:border-white\/10">/);
+  assert.match(workspace, /footer=\{sidebarCollapsed \? <span className="flex flex-col items-center gap-1\.5" aria-label="Controles de voz">/);
   assert.match(workspace, /RiCastFill className="h-5 w-5" \/><\/IconButton>/);
   assert.match(workspace, /RiVideoOnFill className="h-5 w-5" \/> : <RiVideoOffFill className="h-5 w-5" \/>/);
   assert.match(workspace, /RiMovieFill className="h-5 w-5" \/>/);
@@ -907,8 +962,8 @@ test("mantém o compositor visível, organiza mídia no dock e oferece tema e da
   assert.match(sounds, /"message": \{ tones:/);
   assert.match(room, /chat-terminal primary-chat flex min-h-0 flex-1 flex-col[\s\S]*?ref=\{chatLogRef\}/);
   assert.match(css, /@custom-variant dark \(&:where\(\[data-theme="dark"\], \[data-theme="dark"\] \*\)\)/);
-  assert.match(workspace, /<div className="grid grid-cols-4 gap-2 px-3 pb-2" aria-label="Ações da chamada">/);
-  assert.match(room, /<form className="relative shrink-0 border-t border-stone-200 bg-stone-100 p-2\.5 dark:border-stone-800 dark:bg-stone-900" onSubmit=\{sendMessage\}>/);
+  assert.match(workspace, /<div className="grid grid-cols-4 gap-2" aria-label="Ações da chamada">/);
+  assert.match(room, /<form className=\{`relative shrink-0 px-2 pb-2 \$\{activeVoiceChannelId \? "bg-white pt-2 dark:bg-stone-800" : "-mt-4"\}`\} onSubmit=\{sendMessage\}>/);
 });
 
 test("presença geral usa atividade real por sessão e expira sem heartbeat", async () => {
@@ -929,7 +984,7 @@ test("presença geral usa atividade real por sessão e expira sem heartbeat", as
   assert.match(workspace, /const USER_PRESENCE_HEARTBEAT_MS = 20_000/);
   assert.match(workspace, /const USER_PRESENCE_IDLE_MS = 5 \* 60_000/);
   assert.match(workspace, /\["pointerdown", "pointermove", "keydown", "touchstart", "wheel"\]/);
-  assert.match(workspace, /navigator\.sendBeacon\(`\$\{API_URL\}\/api\/presence\/leave\?sessionId=/);
+  assert.match(workspace, /navigator\.sendBeacon\(`\$\{apiUrl\(\)\}\/api\/presence\/leave\?sessionId=/);
   // A lista de membros aberta não faz mais poll a cada 4s: refreshMembers é
   // guardada por membersOpen e é chamada quando o hub de workspace empurra
   // "members_changed" (ex.: alguém mudou de status), não por um timer.
@@ -1015,12 +1070,12 @@ test("mantém popups e modais acima do conteúdo sem cortar a sidebar", async ()
 
   assert.match(room, /media-picker absolute inset-x-2\.5 bottom-full z-\[400\]/);
   assert.match(room, /mention-suggestions absolute inset-x-2\.5 bottom-full z-\[400\]/);
-  assert.match(workspace, /server-inbox-panel absolute left-0 top-11 z-\[600\]/);
+  assert.match(workspace, /server-menu-panel absolute inset-x-2 top-full z-\[600\]/);
   assert.match(workspace, /own-profile-popover absolute bottom-full left-2 z-\[600\]/);
   assert.match(workspace, /notification-panel fixed inset-x-2 top-\[57px\] z-\[700\]/);
   assert.match(dialog, /fixed inset-0 z-\[1000\] flex items-center justify-center/);
   assert.match(workspace, /privateCall\?\.status === "ringing" && privateCall\.calleeId === user\.id && <Dialog open/);
-  assert.match(toast, /pointer-events-none fixed inset-x-0 bottom-6 z-\[1200\]/);
+  assert.match(toast, /pointer-events-none fixed inset-x-0 top-3 z-\[1200\]/);
 });
 
 test("usa um único cabeçalho de sala com ícone contextual", async () => {
@@ -1049,13 +1104,17 @@ test("permite redimensionar a lista de canais sem acender a remoção ao passar 
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
   const css = await readFile(new URL("app/globals.css", root), "utf8");
 
-  assert.match(workspace, /CHANNEL_LIST_MIN_WIDTH = 248/);
-  assert.match(workspace, /CHANNEL_LIST_MAX_WIDTH = 480/);
+  // geometria de referência do layout estilo Discord: 220–400, sempre por clamp ao restaurar e ao arrastar
+  assert.match(workspace, /CHANNEL_LIST_MIN_WIDTH = 220/);
+  assert.match(workspace, /CHANNEL_LIST_MAX_WIDTH = 400/);
+  // arrastar prende no próprio handler; a largura salva é presa por readChannelListWidth (tests/local-preferences.test.mjs)
+  assert.match(workspace, /const next = Math\.min\(CHANNEL_LIST_MAX_WIDTH, Math\.max\(CHANNEL_LIST_MIN_WIDTH, startWidth \+ /);
+  assert.match(workspace, /useState\(\(\) => readChannelListWidth\(CHANNEL_LIST_WIDTH_KEY, CHANNEL_LIST_MIN_WIDTH, CHANNEL_LIST_MAX_WIDTH, CHANNEL_LIST_DEFAULT_WIDTH\)\)/);
   // A largura virou estado React aplicado direto em style={{ width }} (sem
   // custom property CSS); a alça de arrastar é um elemento Tailwind
   // (cursor-col-resize) em vez de uma classe ".channel-list-resizer" própria.
   assert.match(workspace, /cursor-col-resize hover:bg-brand-200 md:block dark:hover:bg-brand-800" role="slider"/);
-  assert.match(workspace, /style=\{\{ width: sidebarCollapsed \? SIDEBAR_COLLAPSED_WIDTH : channelListWidth \}\}/);
+  assert.match(workspace, /style=\{\{ width: channelListWidth, paddingBottom: userDockInset \}\} aria-label="Canais"/);
   assert.match(workspace, /localStorage\.setItem\(CHANNEL_LIST_WIDTH_KEY/);
   assert.doesNotMatch(css, /\.channel-row:hover>\.channel-delete,/);
 });
@@ -1399,10 +1458,9 @@ test("força o contraste do campo de busca de emoji direto no elemento e lista m
   assert.match(models, /record ServerMember\(/);
   assert.match(workspace, /async function openMembers\(\)/);
   assert.match(workspace, /api<\{ members: ServerMember\[\]; roles\?: ServerRole\[\] \}>\(`\/api\/servers\/\$\{server\.id\}\/members`\)/);
-  // lista de membros é o painel sobreposto descrito em design-system.md
-  // ("Identidade visual"): aside fixo que desliza por cima do conteúdo,
-  // nunca uma coluna permanente — não tem mais a classe "members-sidebar".
-  assert.match(workspace, /<aside className=\{`fixed inset-y-14 right-0 z-50 flex w-80 max-w-\[85vw\] flex-col border-l border-stone-200 bg-white shadow-2xl transition-transform dark:border-stone-800 dark:bg-stone-900 \$\{membersOpen && workspaceMode === "servers" \? "translate-x-0" : "translate-x-full"\}`\} id="server-members-panel"/);
+  // abaixo de lg é o painel sobreposto que desliza por cima do conteúdo; a partir de lg vira a coluna de membros
+  // do layout estilo Discord (decisão de 2026-10-26). Nos dois casos só aparece com membersOpen em modo servidores.
+  assert.match(workspace, /<aside className=\{`fixed inset-y-0 right-0 z-50 flex w-72 max-w-\[85vw\] flex-col [^`]*lg:static [^`]*\$\{membersOpen && workspaceMode === "servers" \? "translate-x-0" : "translate-x-full lg:hidden"\}`\} id="server-members-panel"/);
   assert.doesNotMatch(workspace, /membersOpen && <div className="retro-modal social-modal"/);
 });
 
@@ -1436,13 +1494,16 @@ test("moderniza upload de avatar/banner e move membros para a barra do canal", a
   assert.match(room, /pauseSyncPlaybackFromVote/);
   assert.match(room, /Pausar a sessão sincronizada\?/);
 
-  // criar e remover servidor ficam agrupados no painel "Servidores" (caixa de entrada; remover só pro dono)
+  // criar servidor fica na barra de servidores (onCreate); remover, no menu do servidor e na camada de configurações, só pro dono
   // criar servidor abre o modal com o perfil completo (create-server-dialog.tsx) por openCreateServer
   assert.match(workspace, /function openCreateServer\(\) \{ setServerMenuOpen\(false\); setError\(""\); setNewServerDraft\(emptyServerDraft\(\)\); setDialog\("server"\); \}/);
   assert.match(workspace, /onCreate=\{openCreateServer\}/);
-  assert.match(workspace, /\{item\.server\.ownerId === user\.id && <button type="button" className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-full text-stone-400 hover:bg-red-100 hover:text-red-600 group-hover:inline-flex dark:hover:bg-red-950\/40"/);
+  assert.match(workspace, /\{server\.ownerId === user\.id && <><span className="my-1 h-px bg-stone-200 dark:bg-stone-800" aria-hidden="true" \/><button type="button" role="menuitem"[^>]*onClick=\{\(\) => \{ setServerMenuOpen\(false\); setError\(""\); setDeleteTarget\(\{ kind: "server", id: server\.id, name: server\.name \}\); \}\}>/);
+  assert.match(workspace, /onDelete=\{server\.ownerId === user\.id \? requestServerDeletionFromSettings : undefined\}/);
 
-  assert.match(workspace, /server\?\.ownerId === user\.id \? openServerSettings : undefined/);
+  // configurações do servidor só abrem para quem pode gerenciar (dono ou admin)
+  assert.match(workspace, /const canManageServer = Boolean\(server && \(server\.ownerId === user\.id \|\| user\.role === "admin"\)\);/);
+  assert.match(workspace, /\{canManageServer && <button type="button" role="menuitem" className=\{SERVER_MENU_ITEM\} onClick=\{\(\) => \{ setServerMenuOpen\(false\); openServerSettings\(\); \}\}>/);
 });
 
 test("mostra ações no hover e persiste edição e resposta", async () => {
@@ -1458,7 +1519,7 @@ test("mostra ações no hover e persiste edição e resposta", async () => {
   // padrão (hidden) que o Tailwind revela via group-hover:flex no <article>
   // "group" pai, trocando display em vez de animar opacidade.
   assert.match(room, /<nav className="absolute -top-3\.5 right-2 z-10 hidden items-center gap-0\.5 rounded-lg border border-stone-200 bg-white p-0\.5 shadow-md group-hover:flex dark:border-stone-700 dark:bg-stone-800" aria-label=\{`Ações da mensagem de \$\{item\.displayName\}`\}>/);
-  assert.match(room, /<article id=\{`message-\$\{item\.id\}`\} className=\{`group relative mb-1\.5 rounded-md border-l-2 px-2\.5 py-2 /);
+  assert.match(room, /<article id=\{`message-\$\{item\.id\}`\} className=\{`group relative /);
   assert.match(room, /startReply\(item\)/);
   assert.match(room, /startEditing\(item\)/);
   // marcador de edição e referência de resposta também perderam a classe
@@ -1494,10 +1555,8 @@ test("oferece emojis completos, digitação efêmera, áudio compacto e perfis a
   assert.match(workspace, /profile-card-popover/);
   // o toggle de tema não tem mais classe própria — é o IconButton compartilhado
   assert.match(workspace, /<IconButton size="sm" onClick=\{toggleTheme\} aria-label=\{isDark \? "Usar tema claro" : "Usar tema escuro"\}/);
-  // o título do servidor na sidebar continua clicável/editável só pro dono
-  // (abre configurações do servidor), mas sem a classe ".editable" — é
-  // cursor-pointer + role="button" + onClick/onKeyDown condicionais
-  assert.match(workspace, /\$\{workspaceMode === "servers" && server\?\.ownerId === user\.id \? "cursor-pointer hover:bg-stone-50 dark:hover:bg-white\/5" : ""\}`\} role=\{workspaceMode === "servers" && server\?\.ownerId === user\.id \? "button" : undefined\}/);
+  // o título do servidor virou o gatilho do menu do servidor; "Configurações do servidor" só aparece para quem gerencia
+  assert.match(workspace, /\{canManageServer && <button type="button" role="menuitem" className=\{SERVER_MENU_ITEM\} onClick=\{\(\) => \{ setServerMenuOpen\(false\); openServerSettings\(\); \}\}>/);
 });
 
 test("isola o seletor de emojis dos controles globais e evita popover cortado", async () => {
@@ -1540,17 +1599,18 @@ test("segunda passada de modernização dá profundidade, espaçamento e hierarq
   const button = await readFile(new URL("app/ui/button.tsx", root), "utf8");
 
   // camadas separadas por borda (sidebar/toolbar/composer), não mais sombra
-  assert.match(workspace, /<aside className=\{`channel-list thin-scroll fixed inset-y-14 left-0 z-40 flex flex-col overflow-hidden border-r border-stone-200 bg-stone-100/);
-  assert.match(room, /<form className="relative shrink-0 border-t border-stone-200 bg-stone-100 p-2\.5 dark:border-stone-800 dark:bg-stone-900" onSubmit=\{sendMessage\}>/);
+  // estilo Discord: lista de canais e caixa do compositor se separam por fundo (claro e escuro), sem sombra no desktop
+  assert.match(workspace, /<div className=\{`channel-list peer fixed inset-y-0 left-0 z-40 flex [^`]*md:shadow-none/);
+  assert.match(room, /<div className="flex min-h-14 items-center rounded-lg bg-stone-100 pr-\[13px\] dark:bg-stone-900\/70">/);
 
   // espaçamento segue a escala padrão do Tailwind (gap-2/px-2/py-1.x), tanto
   // nas salas quanto nos membros em voz — não valores de px arbitrários
-  assert.match(workspace, /className=\{`flex min-w-0 items-center gap-2 rounded-md text-left text-sm/);
+  assert.match(workspace, /const CHANNEL_LINK_CLASS = "flex h-8 min-w-0 flex-1 items-center gap-1\.5 px-2 py-1 text-left text-base leading-6";/);
   assert.match(workspace, /<div className="flex h-8 items-center gap-2 rounded-lg px-2 text-sm" key=\{member\.userId\}/);
 
   // hierarquia tipográfica: nome do autor em destaque (semibold), timestamp claramente secundário/menor
   assert.match(room, /className="chat-message-author text-base font-semibold leading-\[22px\] hover:underline"/);
-  assert.match(room, /<span className="flex items-center gap-1\.5 text-\[10px\] text-stone-400"><time dateTime=\{item\.createdAt\}/);
+  assert.match(room, /<span className="flex items-center gap-1\.5 text-xs text-stone-400 dark:text-stone-500"><time dateTime=\{item\.createdAt\}/);
 
   // estados interativos com transição e foco visível — agora centralizados:
   // um :focus-visible global em globals.css (base layer) e transition-colors
@@ -1563,7 +1623,7 @@ test("segunda passada de modernização dá profundidade, espaçamento e hierarq
   assert.match(workspace, /notification-panel fixed inset-x-2 top-\[57px\] z-\[700\] grid max-h-\[70vh\] gap-0 overflow-hidden rounded-xl[^"]*sm:left-auto sm:w-80/);
   assert.match(workspace, /own-profile-popover absolute bottom-full left-2 z-\[600\] mb-2 w-72 overflow-hidden rounded-xl/);
   // exceção medida: o card de perfil tem 300 e raio 8 (o banner 300x105 tem raio 8 só em cima)
-  assert.match(workspace, /profile-card-popover fixed z-\[600\] w-\[min\(300px,calc\(100vw-20px\)\)\] overflow-hidden rounded-lg /);
+  assert.match(workspace, /profile-card-popover thin-scroll fixed z-\[600\] max-h-\[calc\(100vh-20px\)\] w-\[min\(300px,calc\(100vw-20px\)\)\] overflow-y-auto overflow-x-hidden rounded-lg /);
   assert.match(room, /message-reaction-picker fixed z-\[600\] w-72 overflow-hidden rounded-xl/);
 });
 
@@ -1773,19 +1833,21 @@ test("mobile ≤760px: hambúrguer vira drawer a sidebar de canais e uma barra c
   // linha, com o hambúrguer e a navegação lado a lado (sem o antigo wrap de
   // 116px/order:3 — simplificação genuína da migração, não renomeação).
   assert.match(workspace, /const \[channelDrawerOpen, setChannelDrawerOpen\] = useState\(false\)/);
-  assert.match(workspace, /<header className="flex h-16 shrink-0 items-center gap-3 border-b border-stone-200 bg-stone-50 px-3 dark:border-stone-800 dark:bg-stone-950">/);
+  // desde o layout estilo Discord o hambúrguer (navigationButton) entra no cabeçalho de cada tela: amigos e sala (navigationSlot)
+  assert.match(workspace, /<header className="friends-header [^"]*">\{navigationButton\}/);
+  assert.match(workspace, /<RoomClient ref=\{roomRef\}[^\n]*navigationSlot=\{navigationButton\}/);
   // Bug real encontrado nesta rodada: a classe "channel-drawer-toggle" já
   // era usada pelo closest() do item 3 abaixo pra excluir o próprio botão do
   // "clique fora", mas nunca tinha sido colocada no botão de verdade — então
   // clicar nele pra FECHAR o drawer disparava os dois handlers na ordem
   // errada (o de "fora" fechava, o próprio onClick reabria por cima).
-  assert.match(workspace, /className="channel-drawer-toggle inline-flex h-9 items-center gap-2 rounded-lg px-2\.5 text-sm font-medium text-stone-600 hover:bg-stone-100 md:hidden dark:text-stone-300 dark:hover:bg-white\/10" aria-expanded=\{channelDrawerOpen\} aria-controls="channel-list-drawer" aria-label=\{channelDrawerOpen \? "Fechar lista de salas" : "Abrir lista de salas"\}/);
-  assert.match(workspace, /\{channelDrawerOpen \? <RiCloseFill className="h-4 w-4" \/> : <RiMenuFill className="h-4 w-4" \/>\}/);
+  assert.match(workspace, /const navigationButton = <button type="button" className="channel-drawer-toggle [^"]* md:hidden [^"]*" aria-expanded=\{channelDrawerOpen\} aria-controls="channel-list-drawer" aria-label=\{channelDrawerOpen \? "Fechar lista de salas" : "Abrir lista de salas"\}/);
+  assert.match(workspace, /\{channelDrawerOpen \? <RiCloseFill className="h-5 w-5" \/> : <RiMenuFill className="h-5 w-5" \/>\}/);
 
   // 2. drawer fechado por padrão — sidebar vira off-canvas via translate-x
   // (mesmo padrão Tailwind confirmado no teste de redimensionamento acima),
   // não mais visibility/transform dedicados em CSS
-  assert.match(workspace, /<aside className=\{`channel-list thin-scroll fixed inset-y-14 left-0 z-40 flex flex-col overflow-hidden border-r border-stone-200 bg-stone-100 transition-\[transform,width\] md:static md:inset-auto md:translate-x-0 dark:border-stone-800 dark:bg-stone-900 \$\{channelDrawerOpen \? "translate-x-0" : "-translate-x-full md:translate-x-0"\}`\} id="channel-list-drawer"/);
+  assert.match(workspace, /<div className=\{`channel-list peer fixed inset-y-0 left-0 z-40 flex [^`]*md:static [^`]*md:translate-x-0 [^`]*\$\{channelDrawerOpen \? "translate-x-0" : "-translate-x-full md:translate-x-0"\}`\} id="channel-list-drawer">/);
   assert.match(workspace, /<button type="button" className="fixed inset-0 z-30 bg-stone-950\/40 md:hidden" aria-label="Fechar painel lateral" onClick=\{\(\) => \{ setChannelDrawerOpen\(false\); setMembersOpen\(false\); \}\} \/>/);
 
   // 3. fecha ao selecionar sala de texto/voz ou conversa, ao clicar fora (mesmo efeito
@@ -1800,14 +1862,14 @@ test("mobile ≤760px: hambúrguer vira drawer a sidebar de canais e uma barra c
   // os tipos de prop foram extraídos para app/room-client/types.ts
   assert.match(roomTypes, /mobileVoiceLabel\?: string;/);
   assert.match(roomTypes, /onMobileVoiceHangup\?\(\): void;/);
-  assert.match(room, /\{activeVoiceChannelId && <div className="mobile-voice-status flex items-center gap-2 border-t border-stone-200 bg-brand-50 px-3 py-2 dark:border-stone-800 dark:bg-brand-950\/20">[\s\S]*?<\/div>}\s*<form className="relative shrink-0 border-t border-stone-200 bg-stone-100 p-2\.5 dark:border-stone-800 dark:bg-stone-900" onSubmit=\{sendMessage\}>/);
+  assert.match(room, /\{activeVoiceChannelId && <div className="mobile-voice-status flex items-center gap-2 border-t border-stone-200 bg-brand-50 px-3 py-2 dark:border-stone-800 dark:bg-brand-950\/20">[\s\S]*?<\/div>}\s*(?:\{\/\*[^*]*\*\/\}\s*)?<form className=\{`relative shrink-0 [^`]*`\} onSubmit=\{sendMessage\}>/);
 
   // 5. a escala tátil/legível específica do mobile (texto maior nas mensagens,
   // player em coluna, botões de 42px) não existe mais como CSS dedicado —
   // hoje o app usa um único tamanho Tailwind (text-sm, IconButton padrão) em
   // qualquer viewport, sem reforço extra para toque; verificado que o texto
   // da mensagem e o painel de episódios não têm mais essas regras à parte.
-  assert.match(room, /<p className="whitespace-pre-wrap break-words text-sm">\{renderMessageBody\(item\.body, user\.username\)\}<\/p>/);
+  assert.match(room, /<p className="whitespace-pre-wrap break-words text-base leading-\[22px\] text-stone-800 dark:text-stone-100">\{renderMessageBody\(item\.body, user\.username\)\}/);
   assert.doesNotMatch(room, /mobile-voice-status \{ display: none/);
 
   // 6. cada instância de RoomClient recebe o rótulo já resolvido (servidor/sala ou nome
@@ -1826,14 +1888,14 @@ test("chat desktop e mobile compartilham mensagens planas e uma única dock de c
 
   // mensagem "plana": sem moldura de bolha, full-width dentro do log, cor
   // de fundo só quando menciona o usuário (nunca diferenciando "mine"/"theirs")
-  assert.match(room, /<article id=\{`message-\$\{item\.id\}`\} className=\{`group relative mb-1\.5 rounded-md border-l-2 px-2\.5 py-2 \$\{messageMentionsUsername\(item\.body, user\.username\) \? "border-amber-500 bg-amber-50 dark:bg-amber-950\/20" : "border-transparent hover:bg-stone-100\/80 dark:hover:bg-white\/5"\}`\}>/);
+  assert.match(room, /<article id=\{`message-\$\{item\.id\}`\} className=\{`group relative border-l-2 py-0\.5 pl-\[70px\] pr-6 \$\{newGroup \? "mt-\[17px\]" : ""\} \$\{messageMentionsUsername\(item\.body, user\.username\) \? "border-amber-500 bg-amber-50 dark:bg-amber-950\/20" : "border-transparent hover:bg-stone-50 dark:hover:bg-stone-900\/40"\}`\}>/);
 
   // dock de composição única: um <form> de rodapé com borda/fundo
   // claro+escuro definidos no próprio form (não num filho ".composer-row"
   // reimplementado por viewport) e uma linha flex de controles
-  assert.match(room, /<form className="relative shrink-0 border-t border-stone-200 bg-stone-100 p-2\.5 dark:border-stone-800 dark:bg-stone-900" onSubmit=\{sendMessage\}>/);
-  assert.match(room, /<div className="flex items-center gap-1\.5"><label className="grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-md text-stone-400 hover:bg-stone-200 dark:hover:bg-white\/10" aria-label="Anexar imagem"/);
-  assert.match(room, /<TextInput className="flex-1" ref=\{messageInputRef\} id="chat-input"/);
+  assert.match(room, /<form className=\{`relative shrink-0 px-2 pb-2 \$\{activeVoiceChannelId \? "bg-white pt-2 dark:bg-stone-800" : "-mt-4"\}`\} onSubmit=\{sendMessage\}>/);
+  assert.match(room, /<div className="flex min-h-14 items-center rounded-lg bg-stone-100 pr-\[13px\] dark:bg-stone-900\/70"><label className="[^"]*cursor-pointer[^"]*" aria-label="Anexar imagem"/);
+  assert.match(room, /<TextInput className="min-w-0 flex-1 [^"]*" ref=\{messageInputRef\} id="chat-input"/);
   assert.match(room, /<IconButton active=\{recordingAudio\} className=\{recordingAudio \? "text-red-600" : ""\} disabled=\{mediaUploading\} onClick=\{\(\) => recordingAudio \? stopAudioRecording\(false\) : void startAudioRecording\(\)\}/);
 });
 
@@ -1848,7 +1910,7 @@ test("soundboard: o botão só existe durante chamada ativa e o som é evento na
   const voiceDock = workspace.slice(workspace.indexOf("{activeVoiceChannelId && <div className=\"voice-dock-status"), workspace.indexOf("{/* linha do usuário"));
   // o mesmo toggle serve o painel (origem "dock", padrão) e as barras de chamada (origem "call", room-client.tsx)
   assert.match(voiceDock, /<IconButton className=\{`soundboard-trigger \$\{mediaDockActionClass\(soundboardOpen\)\}`\}[\s\S]*?onClick=\{\(\) => toggleSoundboardPanel\(\)\}><RiSoundModuleFill/);
-  assert.match(workspace, /function toggleSoundboardPanel\(origin: PopoverOrigin = "dock"\) \{ setQuickAudioMenu\(""\); setConnectionStatsOpen\(false\); setSoundboardOpen\(!\(soundboardOpen && popoverOrigin === origin\)\); setPopoverOrigin\(origin\); \}/);
+  assert.match(workspace, /function toggleSoundboardPanel\(origin: PopoverOrigin = "dock"\) \{ setQuickAudioMenu\(""\); setConnectionStatsOpen\(false\); setSoundboardTrendingError\(""\); setSoundboardOpen\(!\(soundboardOpen && popoverOrigin === origin\)\); setPopoverOrigin\(origin\); \}/);
   // atribuição ao MyInstants, exigida pelo README do projeto não-oficial
   assert.match(popover, /Sons via MyInstants \(não oficial\)/);
 

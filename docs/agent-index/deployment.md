@@ -12,10 +12,9 @@ P2P. Railway só autentica/proxya a negociação, nunca recebe a mídia.
 ## Diretórios e arquivos
 
 - [`Dockerfile.frontend`](../../Dockerfile.frontend) — build multi-stage
-  `node:22-alpine`: `npm ci && npm run build` (recebe
-  `NEXT_PUBLIC_API_URL`/`NEXT_PUBLIC_MEDIA_CDN_URL` como build args, que
-  **entram no bundle em build-time, não runtime**) → runtime roda `vinext
-  start --host 0.0.0.0 --port ${PORT:-3000}`.
+  `node:22-alpine`: `npm ci && npm run build` (sem build args de URL) →
+  runtime roda `vinext start --host 0.0.0.0 --port ${PORT:-3000}`.
+  `API_URL`/`MEDIA_CDN_URL` são lidas **em runtime** (ADR 0002).
 - [`backend/Dockerfile`](../../backend/Dockerfile) — build .NET 10, expõe
   porta via `${PORT:-8080}`.
 - [`docker-compose.yml`](../../docker-compose.yml) — postgres (com
@@ -25,9 +24,15 @@ P2P. Railway só autentica/proxya a negociação, nunca recebe a mídia.
   [`backend/railway.toml`](../../backend/railway.toml) — `healthcheckPath`
   `/` e `/health` respectivamente, `restartPolicyType=ON_FAILURE`,
   `restartPolicyMaxRetries=3`.
-- [`worker/index.ts`](../../worker/index.ts) — entrada Cloudflare Worker:
-  rota `/_vinext/image` (otimização de imagem) + headers de segurança e CSP
-  injetados em toda resposta.
+- [`worker/index.ts`](../../worker/index.ts) — entrada do servidor (roda
+  dentro do `vinext start`, em Node, com o `process.env` do processo): rota
+  `/_vinext/image` (otimização de imagem) + headers de segurança e CSP
+  (`contentSecurityPolicy`) montados a cada resposta.
+- [`app/runtime-config.ts`](../../app/runtime-config.ts) — resolução pura da
+  configuração de conexão: o navegador lê `<meta name="concord-config">`
+  (entregue por `app/layout.tsx`, `dynamic = "force-dynamic"`), SSR e worker
+  leem `process.env`, padrão de dev `http://localhost:8080`. Teste:
+  `tests/runtime-config.test.mjs`.
 
 ## Pontos de entrada
 
@@ -47,7 +52,7 @@ Uma única `Content-Security-Policy`, montada por diretiva:
 | `style-src` | `'self' 'unsafe-inline'` |
 | `img-src` | `'self' data: https:` |
 | `media-src` | `'self' blob: https: http:` |
-| `connect-src` | `'self' https: wss://backend-concord-chat-production.up.railway.app wss://backend-concord-chat-homologacao.up.railway.app http://localhost:* ws://localhost:*` — **os domínios Railway de produção e homologação são hardcoded aqui, não vêm de env var** |
+| `connect-src` | `'self' https: <wss da API_URL> http://localhost:* ws://localhost:*` — a origem `wss:` é derivada a cada requisição de `API_URL` (`https:`→`wss:`); localhost, URL malformada ou esquema diferente de http/https não acrescentam nada. Nenhum domínio de backend fica fixo no código |
 | `object-src` | `'none'` |
 | `frame-src` | `https://www.youtube.com https://www.youtube-nocookie.com` |
 | `base-uri` | `'self'` |
@@ -75,6 +80,7 @@ essa diretiva específica — nem toda diretiva tem asserção própria, ver
 | `[ENV:RESEND_API_KEY]` / `[ENV:EMAIL_FROM]` | envio de e-mail de aprovação | e-mail não é enviado, admin aprova pelo painel |
 | `[ENV:CLOUDFLARE_TURN_KEY_ID]` / `[ENV:CLOUDFLARE_TURN_API_TOKEN]` | credenciais TURN | volta a STUN/P2P puro |
 | `[ENV:CLOUDFLARE_TURN_TTL_SECONDS]` | TTL das credenciais temporárias (default 3600, clamp 300-172800) | usa o default |
+| `[ENV:ICE_STUN_URLS]` | STUN devolvido junto com o TURN em `/signal-ticket` e `/ice-servers` (vírgula; só `stun:`/`stuns:`, inválidas ignoradas com aviso). `backend/IceStunServers.cs` | `stun:stun.cloudflare.com:3478,stun:stun.l.google.com:19302` |
 | `[ENV:CLOUDFLARE_SFU_APP_ID]` / `[ENV:CLOUDFLARE_SFU_APP_SECRET]` | sessão Cloudflare Realtime SFU para tela com envio único; segredo só no backend | tela volta automaticamente ao mesh P2P |
 | `[ENV:CLOUDFLARE_R2_ACCOUNT_ID]` / `_ACCESS_KEY_ID` / `_SECRET_ACCESS_KEY` / `_BUCKET` / `_PUBLIC_URL` | upload de mídia (S3-compatível) | endpoints de upload respondem 503 |
 | `[ENV:GIPHY_API_KEY]` | busca de GIF | busca responde 503 |
@@ -85,18 +91,22 @@ essa diretiva específica — nem toda diretiva tem asserção própria, ver
 | `[ENV:REDIS_URL]` | backplane entre réplicas (`redis://`/`rediss://` do provedor ou formato nativo): relay, roster/presença de voz, tickets, leases/retomada e snapshot; nunca trafega mídia | usa `InMemoryVoiceRealtimeBackplane` (padrão de uma réplica) |
 | `[ENV:REDIS_REQUIRED]` | `true` faz `/health/ready` responder `degraded` se o Redis estiver fora do ar, em vez de fingir saudável | `false` (padrão) — `/health/ready` nunca considera o backplane |
 
-## Variáveis de ambiente — frontend (build args, Railway serviço `/`)
+## Variáveis de ambiente — frontend (runtime, Railway serviço `/`)
 
-| Env var | Propósito |
-|---|---|
-| `NEXT_PUBLIC_API_URL` | domínio público HTTPS do backend — **bake-time**, mudar exige rebuild |
-| `NEXT_PUBLIC_MEDIA_CDN_URL` | mesmo valor de `CLOUDFLARE_R2_PUBLIC_URL`, endereço público do CDN (não é segredo) |
+| Env var | Propósito | Se ausente |
+|---|---|---|
+| `API_URL` | domínio público HTTPS do backend; sugestão no Railway: `https://${{backend.RAILWAY_PUBLIC_DOMAIN}}`. Mudar exige só restart | `NEXT_PUBLIC_API_URL` (transição) → `http://localhost:8080` |
+| `MEDIA_CDN_URL` | mesmo valor de `CLOUDFLARE_R2_PUBLIC_URL`, endereço público do CDN (não é segredo) | `NEXT_PUBLIC_MEDIA_CDN_URL` (transição) → vazio |
+
+`NEXT_PUBLIC_API_URL`/`NEXT_PUBLIC_MEDIA_CDN_URL` só são lidas como fallback
+de transição, **em runtime** (o Railway expõe as variáveis do serviço ao
+container). Não entram mais no bundle e o `Dockerfile.frontend` não as recebe.
 
 ## Preparar R2 (resumo — ver `README.md` para o passo a passo completo)
 
 Bucket Standard `concord-media`, token com Object Read & Write limitado ao
 bucket, acesso público via domínio próprio ou `r2.dev`, mesmo endereço em
-`CLOUDFLARE_R2_PUBLIC_URL` (backend) e `NEXT_PUBLIC_MEDIA_CDN_URL`
+`CLOUDFLARE_R2_PUBLIC_URL` (backend) e `MEDIA_CDN_URL`
 (frontend). Uploads aceitos: PNG/JPEG/GIF/WebP/AVIF até 8MB, assinatura real
 validada pelo backend (não a extensão).
 
@@ -112,8 +122,11 @@ navegador precisa carregá-la diretamente no `<video>` sincronizado.
 
 ## Testes relacionados a deploy
 
-`tests/rendered-html.test.mjs` — primeiro bloco é render real do worker
-compilado (`dist/server/index.js`) com asserção sobre HTML/headers; outros
+`tests/rendered-html.test.mjs` — os primeiros blocos renderizam o worker
+compilado (`dist/server/index.js`) trocando `API_URL` entre requisições: a
+CSP inteira é comparada por igualdade (produção, homologação, fallback
+`NEXT_PUBLIC_API_URL`, dev, URL malformada) e a meta `concord-config` precisa
+refletir o env da requisição; outros
 blocos verificam trechos específicos da CSP (ex.: `frame-src`/`script-src`
 para YouTube). Ver [testing.md](testing.md).
 
@@ -121,11 +134,12 @@ para YouTube). Ver [testing.md](testing.md).
 
 - Mudar a CSP quebra em produção **silenciosamente** até rodar `npm test` —
   nem toda diretiva tem asserção própria.
-- Os domínios dos backends de produção e homologação estão hardcoded em
-  `connect-src` — trocar ou adicionar um domínio exige editar
-  `worker/index.ts` e o teste correspondente juntos.
-- `NEXT_PUBLIC_*` mudam só com rebuild do frontend — não é uma env var de
-  runtime.
+- O `connect-src` libera só o `wss:` da `API_URL` do próprio serviço: um
+  frontend com `API_URL` errada não abre a sinalização (o `fetch` ainda passa
+  por `https:`). Conferir a variável é o primeiro passo se a voz não conecta
+  depois de um deploy.
+- Origem nova que **não** seja o backend (outro `wss:`, mídia, frame) continua
+  exigindo editar `contentSecurityPolicy` em `worker/index.ts` e o teste.
 - Cookie de sessão cross-domain exige HTTPS nos dois serviços e
   `FRONTEND_URL` idêntico à origem do navegador.
 - Segredo nunca no repositório — variável nova entra em `.env.example`

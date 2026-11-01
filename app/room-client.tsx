@@ -4,7 +4,7 @@ import { FormEvent, Suspense, forwardRef, lazy, useCallback, useEffect, useEffec
 import { createPortal } from "react-dom";
 import { RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiArrowDownSFill, RiAttachmentFill, RiFullscreenExitFill, RiPencilFill, RiEmotionFill, RiFullscreenFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiPictureInPictureFill, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill, RiVideoOnFill, RiVideoOffFill, RiMovieFill, RiSoundModuleFill, RiLayoutGridFill, RiErrorWarningFill, RiLoader4Fill, RiRefreshFill, RiPulseFill, RiChat3Fill, RiUserAddFill, RiEyeOffFill, RiLayoutTop2Fill } from "@remixicon/react";
 import type { EmojiClickData } from "emoji-picker-react";
-import { API_URL, api } from "./api-client";
+import { api, apiUrl } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
 import { useEscapeClose } from "./overlay-utils";
 import { SCREEN_TUNE_INTERVAL_MS, screenDegradationPreference, screenEncodingFor, screenEncodingKey, type ScreenQualityProfile } from "./screen-quality";
@@ -25,8 +25,8 @@ import { PLAYBACK_BOOST_IDLE, SPEAKING_ANALYSER, SPEAKING_IDLE, speakingThreshol
 import type { VoiceGateLevel } from "./room-client/voice-gate-worklet";
 import type { VoiceMember } from "./workspace-client";
 import type { ChatMediaTab, ChatMessage, ConcordDisplayMediaOptions, FilmesJrPlayback, FilmesJrQueue, FilmesJrTitle, GifResult, MentionCandidate, MessageReaction, PeerInfo, RemoteBroadcast, RoomClientHandle, RoomClientProps, ScreenSenders, SignalMessage, SyncKind, SyncMedia, SyncPreview, SyncSession, SyncSourceTab, TurnConfiguration, UserSticker, VoiceConnectionStats, VoiceSuppressorHandle, VoteChoice, VoteState, WireMessage, YouTubeApi, YouTubePlayerInstance, YouTubePlayerState, YouTubeVideo } from "./room-client/types";
-import { ICE_RELAY_FALLBACK_ATTEMPTS, baseRtcConfig, publicStunServers, safeTurnServers } from "./room-client/rtc-config";
-import { MEDIA_CDN_URL, displayedMediaUrl } from "./room-client/media-cdn";
+import { ICE_RELAY_FALLBACK_ATTEMPTS, baseRtcConfig, meshIceServers, safeStunServers, safeTurnServers, stunServersOf } from "./room-client/rtc-config";
+import { displayedMediaUrl, mediaCdnUrl } from "./room-client/media-cdn";
 import { CatalogArtwork, catalogEpisodeCode, catalogEpisodeName, catalogTitleName, catalogTitleTags, catalogTitleYear } from "./room-client/catalog";
 import { formatMessageDay, messageDayKey, messageMentionsUsername, renderMessageBody } from "./room-client/message-helpers";
 import { startsMessageGroup } from "./room-client/message-grouping";
@@ -670,11 +670,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         setMessages(result.messages);
       } catch { failures += 1; }
       finally {
-        if (!active) return;
-        const delay = failures === 0
-          ? MESSAGE_POLL_INTERVAL_MS
-          : computeBackoffDelayMs(failures, { baseMs: MESSAGE_POLL_INTERVAL_MS, capMs: MESSAGE_POLL_MAX_BACKOFF_MS });
-        timer = window.setTimeout(() => void loadMessages(), delay);
+        // reagenda só com o efeito vivo (if em vez de `return` dentro do finally — no-unsafe-finally)
+        if (active) {
+          const delay = failures === 0
+            ? MESSAGE_POLL_INTERVAL_MS
+            : computeBackoffDelayMs(failures, { baseMs: MESSAGE_POLL_INTERVAL_MS, capMs: MESSAGE_POLL_MAX_BACKOFF_MS });
+          timer = window.setTimeout(() => void loadMessages(), delay);
+        }
       }
     };
     void loadMessages();
@@ -691,11 +693,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         if (active) { failures = 0; setTypingUsers(result.users); }
       } catch { if (active) { failures += 1; setTypingUsers([]); } }
       finally {
-        if (!active) return;
-        const delay = failures === 0
-          ? TYPING_POLL_INTERVAL_MS
-          : computeBackoffDelayMs(failures, { baseMs: TYPING_POLL_INTERVAL_MS, capMs: TYPING_POLL_MAX_BACKOFF_MS });
-        timer = window.setTimeout(() => void refreshTyping(), delay);
+        if (active) {
+          const delay = failures === 0
+            ? TYPING_POLL_INTERVAL_MS
+            : computeBackoffDelayMs(failures, { baseMs: TYPING_POLL_INTERVAL_MS, capMs: TYPING_POLL_MAX_BACKOFF_MS });
+          timer = window.setTimeout(() => void refreshTyping(), delay);
+        }
       }
     };
     void refreshTyping();
@@ -1061,7 +1064,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (configuration.turnConfigured && turnServers.length === 0) return;
       const nextConfig: RTCConfiguration = {
         ...baseRtcConfig,
-        iceServers: [publicStunServers[0], ...turnServers, ...publicStunServers.slice(1)],
+        iceServers: meshIceServers(safeStunServers(configuration.iceServers), turnServers),
       };
       rtcConfigRef.current = nextConfig;
       for (const [sessionId, peer] of voiceMeshPeersRef.current) {
@@ -1177,7 +1180,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       },
       getTicketSessionId: (ticket) => ticket.sessionId,
       createSocket: (ticket) => {
-        const webSocketBase = API_URL.replace(/^http:/, "ws:").replace(/^https:/, "wss:");
+        const webSocketBase = apiUrl().replace(/^http:/, "ws:").replace(/^https:/, "wss:");
         // Cast único e localizado: WebSocket satisfaz SignalSocketLike em
         // runtime (readyState/send/close/onX), só a assinatura exata dos
         // handlers do DOM diverge do tipo estrutural mínimo do módulo.
@@ -1437,7 +1440,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (!isConnectedToVoice || !isSoundboardSoundUrl(mp3Url)) return 0;
     try {
       const { context, output } = soundboardPlaybackContext();
-      const buffer = await fetchAndDecodeSound(mp3Url, API_URL, context, soundboardCacheRef.current);
+      const buffer = await fetchAndDecodeSound(mp3Url, apiUrl(), context, soundboardCacheRef.current);
       const durationMs = Math.round(buffer.duration * 1000);
       broadcastWire({ type: "soundboard_play", mp3Url, durationMs });
       soundboardMixRef.current.onActivity?.(user.id, soundboardRingMs(durationMs));
@@ -1453,7 +1456,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (soundboardMixRef.current.muted || outputMutedRef.current) return;
     try {
       const { context, output } = soundboardPlaybackContext();
-      const buffer = await fetchAndDecodeSound(mp3Url, API_URL, context, soundboardCacheRef.current);
+      const buffer = await fetchAndDecodeSound(mp3Url, apiUrl(), context, soundboardCacheRef.current);
       // relê as preferências depois do fetch: o mudo pode ter mudado no meio
       const mix = soundboardMixRef.current;
       if (mix.muted || outputMutedRef.current) return;
@@ -1578,7 +1581,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // estimativa do controle de congestionamento (availableOutgoingBitrate) sobe até onde o upload deixa.
   async function measureSfuUpload() {
     if (!activeVoiceChannelId || sfuUnavailableRef.current) return null;
-    const session = await CloudflareSfuSession.create(activeVoiceChannelId).catch(() => null);
+    const session = await CloudflareSfuSession.create(activeVoiceChannelId, stunServersOf(rtcConfigRef.current)).catch(() => null);
     if (!session) return null;
     const canvas = document.createElement("canvas");
     canvas.width = 640;
@@ -2605,7 +2608,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (sfuSessionRef.current) return sfuSessionRef.current;
     if (sfuSessionPromiseRef.current) return sfuSessionPromiseRef.current;
     if (sfuUnavailableRef.current || !activeVoiceChannelId) return null;
-    const pending = CloudflareSfuSession.create(activeVoiceChannelId)
+    const pending = CloudflareSfuSession.create(activeVoiceChannelId, stunServersOf(rtcConfigRef.current))
       .then((session) => {
         if (!session) sfuUnavailableRef.current = true;
         else {
@@ -2680,7 +2683,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         createSession: async () => {
           if (sfuUnavailableRef.current || !activeVoiceChannelId) return null;
           try {
-            const fresh = await CloudflareSfuSession.create(activeVoiceChannelId);
+            const fresh = await CloudflareSfuSession.create(activeVoiceChannelId, stunServersOf(rtcConfigRef.current));
             // Vira a sessão ativa PROVISÓRIA assim que existe — antes de
             // republicar ou ressubscrever qualquer coisa — porque
             // ensureSfuSession() checa `sfuSessionRef.current` primeiro. Sem
@@ -4156,7 +4159,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       appliedScreenEncodingRef.current.set(sender, appliedKey);
       try {
         await sender.setParameters(parameters);
-      } catch (err) {
+      } catch {
         // Firefox e Chromium antigos podem rejeitar os hints de prioridade.
         // Repete com os parâmetros WebRTC universais em vez de perder toda a
         // adaptação de bitrate/resolução.
@@ -5412,7 +5415,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   async function persistMediaUrl(url: string) {
-    if (persistedMediaUrlsRef.current.has(url) || (MEDIA_CDN_URL && url.startsWith(`${MEDIA_CDN_URL}/`))) return url;
+    if (persistedMediaUrlsRef.current.has(url) || (mediaCdnUrl() && url.startsWith(`${mediaCdnUrl()}/`))) return url;
     const result = await api<{ media: { url: string; contentType: string; size: number } }>("/api/media/import", { method: "POST", body: JSON.stringify({ url }) });
     persistedMediaUrlsRef.current.add(result.media.url);
     return result.media.url;

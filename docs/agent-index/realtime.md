@@ -338,9 +338,12 @@ próxima tentativa.
 **Eventos** (`{type, payload?}`): o único evento cliente→servidor é
 `heartbeat`, respondido por `heartbeat_ack`. Entre os eventos de negócio, a
 maioria carrega só o `type` — `call_changed`, `social_changed`,
-`members_changed` (payload opcional `{serverId}`), `mention_changed` — e o
-cliente decide qual REST já existente refazer
-(`refreshCall`/`refreshSocial`/`refreshMembers`/`refreshMentions`). Só
+`members_changed` (payload opcional `{serverId}`), `roles_changed` (payload
+`{serverId}`, enviado a todo membro do servidor por `NotifyRolesChanged` em
+`backend/Program.cs:869` depois de qualquer mudança de cargo), `mention_changed`
+— e o cliente decide qual REST já existente refazer
+(`refreshCall`/`refreshSocial`/`refreshMembers`/`refreshMentions`; `roles_changed`
+só refaz os membros se for do servidor aberto, `app/workspace-client.tsx:630`). Só
 `voice_roster_changed` carrega o dado (`{kind: "joined"|"updated"|"left",
 revision: number, member: VoiceMember}`), porque a origem
 (`VoiceSignalingRegistry.RosterChanged`) já tem o snapshot em mãos e o

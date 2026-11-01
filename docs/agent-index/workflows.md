@@ -124,6 +124,21 @@ offline após 90 segundos sem heartbeat.
 2. Sem processamento de imagem, sem controle de qualidade adaptativo (ao
    contrário da tela compartilhada).
 
+## Votação de pausa `[MODULE:PLAYBACK_SYNC]`
+
+Tudo pelo datachannel da malha (`broadcastWire`), sem backend:
+
+1. `requestVote()` (`app/room-client.tsx:5091`) só funciona com sessão
+   sincronizada ativa. `total` = pares com datachannel aberto + eu. Sozinho na
+   chamada, pausa direto.
+2. Envia `[EVENT:vote_request]` `{id,total}`; quem pede já conta como "sim".
+3. Cada voto sai como `[EVENT:vote]` `{id,choice}`. Todo participante conta
+   localmente: maioria simples (`floor(total/2)+1`) de "sim" aprova; "não"
+   suficiente para impedir a maioria reprova.
+4. Quem fecha primeiro manda `[EVENT:vote_result]` `{id,approved}`;
+   `resolvedVotesRef` impede apuração dupla. Aprovado → `pauseSyncPlaybackFromVote()`
+   → `[EVENT:playback_state]` `{paused}` para todos.
+
 ## Sessão sincronizada `[MODULE:PLAYBACK_SYNC]`
 
 1. Quem cola a URL, escolhe um vídeo do YouTube ou seleciona filme/episódio

@@ -27,6 +27,7 @@ builder.Services.AddSingleton<ChatTypingRegistry>();
 // presença de voz global) por eventos empurrados. Ver WorkspaceRealtime.cs.
 builder.Services.AddSingleton<WorkspaceRealtimeRegistry>();
 builder.Services.AddSingleton<CloudflareR2Service>();
+builder.Services.AddSingleton<IceStunServers>();
 builder.Services.AddHttpClient<EmailSender>();
 builder.Services.AddHttpClient<MediaProxyService>(client => client.Timeout = TimeSpan.FromSeconds(8))
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
@@ -277,7 +278,7 @@ app.MapPost("/api/media/import", async (ImportMediaRequest input, AppDatabase db
         : Results.Ok(new { media = stored });
 }).RequireRateLimiting("media-upload");
 
-app.MapPost("/api/voice/{channelId:guid}/signal-ticket", async (Guid channelId, Guid? resumeSessionId, AppDatabase db, VoiceSignalingRegistry signaling, CloudflareTurnService turn, HttpContext context, CancellationToken ct) =>
+app.MapPost("/api/voice/{channelId:guid}/signal-ticket", async (Guid channelId, Guid? resumeSessionId, AppDatabase db, VoiceSignalingRegistry signaling, CloudflareTurnService turn, IceStunServers stun, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
@@ -294,18 +295,18 @@ app.MapPost("/api/voice/{channelId:guid}/signal-ticket", async (Guid channelId, 
         ticket = ticket.Token,
         sessionId = ticket.SessionId,
         turnConfigured = ice.Configured,
-        iceServers = ice.IceServers,
+        iceServers = stun.With(ice.IceServers),
         turnExpiresAt = ice.ExpiresAt
     });
 }).RequireRateLimiting("turn");
 
-app.MapGet("/api/voice/{channelId:guid}/ice-servers", async (Guid channelId, AppDatabase db, CloudflareTurnService turn, HttpContext context, CancellationToken ct) =>
+app.MapGet("/api/voice/{channelId:guid}/ice-servers", async (Guid channelId, AppDatabase db, CloudflareTurnService turn, IceStunServers stun, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
     if (!await db.VoiceChannelExistsAsync(channelId, user.Id, ct)) return Results.NotFound(new { message = "Sala de voz não encontrada." });
     var ice = await turn.GetConfigurationAsync(ct);
-    return Results.Ok(new { turnConfigured = ice.Configured, iceServers = ice.IceServers, turnExpiresAt = ice.ExpiresAt });
+    return Results.Ok(new { turnConfigured = ice.Configured, iceServers = stun.With(ice.IceServers), turnExpiresAt = ice.ExpiresAt });
 }).RequireRateLimiting("turn");
 
 app.MapGet("/ws/voice/{channelId:guid}", async (Guid channelId, VoiceSignalingRegistry signaling, HttpContext context) =>
@@ -314,7 +315,7 @@ app.MapGet("/ws/voice/{channelId:guid}", async (Guid channelId, VoiceSignalingRe
     await signaling.AcceptAsync(channelId, context.Request.Query["ticket"].ToString(), context);
 });
 
-app.MapPost("/api/calls/{roomId:guid}/signal-ticket", async (Guid roomId, Guid? resumeSessionId, SignalTicketRequest? body, AppDatabase db, VoiceSignalingRegistry signaling, CloudflareTurnService turn, HttpContext context, CancellationToken ct) =>
+app.MapPost("/api/calls/{roomId:guid}/signal-ticket", async (Guid roomId, Guid? resumeSessionId, SignalTicketRequest? body, AppDatabase db, VoiceSignalingRegistry signaling, CloudflareTurnService turn, IceStunServers stun, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
@@ -338,16 +339,16 @@ app.MapPost("/api/calls/{roomId:guid}/signal-ticket", async (Guid roomId, Guid? 
         return Results.Conflict(new { message = "A sessão anterior ainda está encerrando.", retryable = true, retryAfterMs = 1000 });
     }
     var ice = await turn.GetConfigurationAsync(ct);
-    return Results.Ok(new { ticket = ticket.Token, sessionId = ticket.SessionId, turnConfigured = ice.Configured, iceServers = ice.IceServers, turnExpiresAt = ice.ExpiresAt });
+    return Results.Ok(new { ticket = ticket.Token, sessionId = ticket.SessionId, turnConfigured = ice.Configured, iceServers = stun.With(ice.IceServers), turnExpiresAt = ice.ExpiresAt });
 }).RequireRateLimiting("turn");
 
-app.MapGet("/api/calls/{roomId:guid}/ice-servers", async (Guid roomId, AppDatabase db, CloudflareTurnService turn, HttpContext context, CancellationToken ct) =>
+app.MapGet("/api/calls/{roomId:guid}/ice-servers", async (Guid roomId, AppDatabase db, CloudflareTurnService turn, IceStunServers stun, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
     if (!await db.CanAccessCallAsync(roomId, user.Id, ct)) return Results.NotFound(new { message = "Chamada não encontrada." });
     var ice = await turn.GetConfigurationAsync(ct);
-    return Results.Ok(new { turnConfigured = ice.Configured, iceServers = ice.IceServers, turnExpiresAt = ice.ExpiresAt });
+    return Results.Ok(new { turnConfigured = ice.Configured, iceServers = stun.With(ice.IceServers), turnExpiresAt = ice.ExpiresAt });
 }).RequireRateLimiting("turn");
 
 // Cloudflare Realtime SFU: o navegador entrega somente SDP e identificadores
@@ -1091,14 +1092,14 @@ app.MapGet("/api/voice/presence", async (AppDatabase db, VoiceSignalingRegistry 
     // Postgres cobre reinícios e réplicas; a memória do WebSocket cobre a janela
     // entre a conexão abrir e o próximo heartbeat persistido.
     var accessibleChannels = await db.ListAccessibleVoiceChannelIdsAsync(user.Id, ct);
+    // No agrupamento por usuário, o roster em memória (ListPresence) sempre tem
+    // LastSeen mais recente que a linha fria do Postgres para a MESMA sessão
+    // viva (heartbeat toca LastSeen local a cada 10s; a linha do Postgres só é
+    // escrita uma vez, ao entrar) — "mais recente vence" já favorece
+    // naturalmente a fonte quente sem precisar de uma regra de precedência por fonte.
     var members = (await db.ListVoicePresenceAsync(user.Id, ct))
         .Concat(signaling.ListPresence().Where(member => accessibleChannels.Contains(member.ChannelId)))
         .GroupBy(member => member.UserId)
-        // O roster em memória (ListPresence) sempre tem LastSeen mais recente
-        // que a linha fria do Postgres para a MESMA sessão viva (heartbeat
-        // toca LastSeen local a cada 10s; a linha do Postgres só é escrita uma
-        // vez, ao entrar) — "mais recente vence" já favorece naturalmente a
-        // fonte quente sem precisar de uma regra de precedência por fonte.
         .Select(group => group.OrderByDescending(member => member.LastSeen).First())
         .OrderBy(member => member.JoinedAt);
     // callStartedAt é por CANAL (tempo da chamada, igual para todos), não por membro.
