@@ -1,7 +1,7 @@
 namespace Concord.Desktop.Capture;
 
 /// <summary>Quadro já copiado para uma textura de staging, esperando a GPU terminar a cópia.</summary>
-internal readonly record struct StagedFrame(int Width, int Height, long TimestampMicros, long SubmittedAtTicks);
+internal readonly record struct StagedFrame(int Width, int Height, long TimestampMicros, long SubmittedAtTicks, CapturedPixelFormat Format = CapturedPixelFormat.Bgra);
 
 /// <summary>
 /// Fila circular (FIFO) das texturas de staging da captura. Antes, cada quadro

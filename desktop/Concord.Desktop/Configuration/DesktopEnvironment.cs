@@ -33,6 +33,11 @@ public static class DesktopEnvironment
     /// <c>CONCORD_CAPTURE_TRACE=1</c> explícito.</summary>
     public static bool CaptureTraceEnabled => Environment.GetEnvironmentVariable("CONCORD_CAPTURE_TRACE") == "1";
 
+    /// <summary>Comparação A/B da conversão para NV12 na GPU: com
+    /// <c>CONCORD_CAPTURE_NV12=0</c> os quadros seguem em BGRA (o Chromium
+    /// converte na CPU, como até a 1.0.4). Ligado por padrão.</summary>
+    public static bool CaptureNv12Enabled => Environment.GetEnvironmentVariable("CONCORD_CAPTURE_NV12") != "0";
+
     public static string CaptureTraceFile => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Concord", "capture-trace.log");
 

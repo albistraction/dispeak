@@ -5,16 +5,19 @@
  * disponível no Chromium que alimenta o WebView2, para virar uma
  * `MediaStreamTrack` de verdade sem `<canvas>` nem `captureStream()`.
  *
- * Dois layouts, porque a página é publicada separada do app nativo (o desktop
- * carrega a web ao vivo) e precisa funcionar com as duas versões instaladas:
- * - versão 2 (atual): três slots com seq-lock por slot. O nativo escreve o
- *   próximo quadro num slot diferente do que o JS está copiando (sem tearing)
- *   e o JS lê todos os quadros não lidos de uma vez (um tick do timer atrasado
- *   pela thread principal não perde mais quadro).
+ * Três layouts, porque a página é publicada separada do app nativo (o desktop
+ * carrega a web ao vivo) e precisa funcionar com todas as versões instaladas:
+ * - versão 3 (atual): a 2 com o formato por quadro no metadado do slot
+ *   ([20..24): 0 = BGRA, 1 = NV12). O app converte para NV12 na GPU, e o
+ *   Chromium deixa de converter BGRA→NV12 na CPU antes do encoder.
+ * - versão 2 (app 1.0.4 e anteriores): três slots com seq-lock por slot, só
+ *   BGRA. O nativo escreve o próximo quadro num slot diferente do que o JS
+ *   está copiando (sem tearing) e o JS lê todos os quadros não lidos de uma
+ *   vez (um tick do timer atrasado pela thread principal não perde quadro).
  * - versão 1 (app antigo): buffer único, "último quadro vence".
  */
 export interface DesktopVideoFrameLayout { headerBytes: number; capacityBytes: number }
-export interface SlottedVideoFrameLayout { version: 2; headerBytes: number; slotCount: number; slotBytes: number; totalBytes: number }
+export interface SlottedVideoFrameLayout { version: 2 | 3; headerBytes: number; slotCount: number; slotBytes: number; totalBytes: number }
 
 /**
  * `additionalData` de `PostSharedBufferToScript` chega no evento
@@ -28,10 +31,10 @@ export interface SlottedVideoFrameLayout { version: 2; headerBytes: number; slot
  */
 export function parseVideoLayout(additionalData: unknown): DesktopVideoFrameLayout | SlottedVideoFrameLayout {
   const parsed = additionalData as Partial<DesktopVideoFrameLayout & SlottedVideoFrameLayout>;
-  if (parsed?.version === 2) {
-    const { headerBytes, slotCount, slotBytes, totalBytes } = parsed;
+  if (parsed?.version === 2 || parsed?.version === 3) {
+    const { version, headerBytes, slotCount, slotBytes, totalBytes } = parsed;
     if (!headerBytes || !slotCount || slotCount < 2 || !slotBytes || !totalBytes || headerBytes + slotCount * slotBytes > totalBytes) throw new Error("Layout do buffer de vídeo nativo veio incompleto.");
-    return { version: 2, headerBytes, slotCount, slotBytes, totalBytes };
+    return { version, headerBytes, slotCount, slotBytes, totalBytes };
   }
   if (parsed?.headerBytes === undefined || !parsed.capacityBytes) throw new Error("Layout do buffer de vídeo nativo veio incompleto.");
   return parsed as DesktopVideoFrameLayout;
@@ -44,7 +47,8 @@ export function isVideoLayoutData(additionalData: unknown): boolean {
 }
 
 export function isSlottedLayout(layout: DesktopVideoFrameLayout | SlottedVideoFrameLayout): layout is SlottedVideoFrameLayout {
-  return (layout as SlottedVideoFrameLayout).version === 2;
+  const { version } = layout as SlottedVideoFrameLayout;
+  return version === 2 || version === 3;
 }
 
 export interface LatestFrameHeader { frameCounter: number; width: number; height: number; timestampMicros: bigint }
@@ -80,7 +84,21 @@ export function framesToRead(latestFrame: number, lastReadFrame: number, slotCou
   return frames;
 }
 
-export interface SlotFrame { frame: number; width: number; height: number; stride: number; timestampMicros: bigint; pixelOffset: number }
+export type NativePixelFormat = "BGRA" | "NV12";
+export interface SlotFrame { frame: number; width: number; height: number; stride: number; timestampMicros: bigint; pixelOffset: number; format: NativePixelFormat; byteLength: number }
+
+/**
+ * Tamanho em bytes de um quadro com linhas de `stride` bytes. NV12: plano Y
+ * (`height` linhas) e, logo depois em `stride·height`, o plano UV intercalado
+ * (`height/2` linhas, mesmo stride). Null quando as dimensões não servem para
+ * o formato (NV12 é 4:2:0: lados pares; a linha cabe a largura útil).
+ */
+export function nativeFrameBytes(format: NativePixelFormat, width: number, height: number, stride: number): number | null {
+  if (width <= 0 || height <= 0) return null;
+  if (format === "BGRA") return stride >= width * 4 ? stride * height : null;
+  if (width % 2 !== 0 || height % 2 !== 0 || stride < width) return null;
+  return stride * height * 3 / 2;
+}
 
 /** Metadados do quadro `frame` se o slot dele terminou de ser escrito com ESTE quadro; null se já é outro. */
 export function readSlotFrame(view: DataView, layout: SlottedVideoFrameLayout, frame: number): SlotFrame | null {
@@ -90,8 +108,32 @@ export function readSlotFrame(view: DataView, layout: SlottedVideoFrameLayout, f
   const width = view.getInt32(meta + 8, true);
   const height = view.getInt32(meta + 12, true);
   const stride = view.getInt32(meta + 16, true);
-  if (width <= 0 || height <= 0 || stride < width * 4 || stride * height > layout.slotBytes) return null;
-  return { frame, width, height, stride, timestampMicros: view.getBigInt64(meta + 24, true), pixelOffset: layout.headerBytes + slot * layout.slotBytes };
+  // A versão 2 só tem BGRA (o campo é sempre 0); código desconhecido = app mais novo: ignora o quadro.
+  const code = layout.version === 3 ? view.getInt32(meta + 20, true) : 0;
+  const format: NativePixelFormat | null = code === 0 ? "BGRA" : code === 1 ? "NV12" : null;
+  if (!format) return null;
+  const byteLength = nativeFrameBytes(format, width, height, stride);
+  if (byteLength === null || byteLength > layout.slotBytes) return null;
+  return { frame, width, height, stride, timestampMicros: view.getBigInt64(meta + 24, true), pixelOffset: layout.headerBytes + slot * layout.slotBytes, format, byteLength };
+}
+
+/**
+ * `VideoFrameInit` de um quadro nativo. NV12 vai com os dois planos em
+ * `layout` e espaço de cor BT.709 de faixa limitada (o que o video processor
+ * do app gera), sem `alpha`. BGRA mantém `alpha: "discard"`: a textura do DXGI
+ * Desktop Duplication normalmente vem com o byte de alfa zerado (conteúdo de
+ * desktop é opaco, o driver não preenche esse canal) e, sem "discard" (o padrão
+ * é "keep"), isso é lido como transparência total e o quadro sai 100% preto.
+ */
+export function nativeVideoFrameInit(format: NativePixelFormat, width: number, height: number, stride: number, timestamp: number) {
+  if (format === "NV12") {
+    return {
+      format, codedWidth: width, codedHeight: height, timestamp,
+      layout: [{ offset: 0, stride }, { offset: stride * height, stride }],
+      colorSpace: { primaries: "bt709", transfer: "bt709", matrix: "bt709", fullRange: false },
+    } as const;
+  }
+  return { format, codedWidth: width, codedHeight: height, timestamp, layout: [{ offset: 0, stride }], alpha: "discard" } as const;
 }
 
 /**
@@ -148,12 +190,10 @@ export async function createDesktopGameVideoTrack(): Promise<MediaStreamTrack> {
     lastTimestampMicros = Math.max(lastTimestampMicros + 1, Number(timestampMicros - firstTimestampMicros));
     return lastTimestampMicros;
   };
-  // alpha: "discard" é essencial — a textura do DXGI Desktop Duplication
-  // normalmente vem com o byte de alfa zerado (conteúdo de desktop é opaco, o
-  // driver não preenche esse canal). Sem "discard" (o padrão é "keep"), isso é
-  // lido como transparência total e o quadro sai 100% preto.
-  const makeFrame = (data: Uint8Array, width: number, height: number, stride: number, timestampMicros: bigint) =>
-    new VideoFrameCtor(data, { format: "BGRA", codedWidth: width, codedHeight: height, layout: [{ offset: 0, stride }], timestamp: nextTimestamp(timestampMicros), alpha: "discard" }) as VideoFrame;
+  // O VideoFrame copia os bytes no construtor; em NV12 a cópia é de 1,5 B/px
+  // e não há conversão de cor na CPU (ver nativeVideoFrameInit).
+  const makeFrame = (data: Uint8Array, format: NativePixelFormat, width: number, height: number, stride: number, timestampMicros: bigint) =>
+    new VideoFrameCtor(data, nativeVideoFrameInit(format, width, height, stride, nextTimestamp(timestampMicros))) as VideoFrame;
 
   const collectSlotted = (buffer: ArrayBuffer, current: SlottedVideoFrameLayout): VideoFrame[] => {
     const view = new DataView(buffer, 0, current.headerBytes);
@@ -162,7 +202,7 @@ export async function createDesktopGameVideoTrack(): Promise<MediaStreamTrack> {
     for (const number of framesToRead(latest, lastFrame, current.slotCount)) {
       const slot = readSlotFrame(view, current, number);
       if (!slot) continue;
-      const frame = makeFrame(new Uint8Array(buffer, slot.pixelOffset, slot.stride * slot.height), slot.width, slot.height, slot.stride, slot.timestampMicros);
+      const frame = makeFrame(new Uint8Array(buffer, slot.pixelOffset, slot.byteLength), slot.format, slot.width, slot.height, slot.stride, slot.timestampMicros);
       if (slotStillHolds(view, current, number)) frames.push(frame);
       else frame.close(); // sobrescrito durante a cópia: sairia rasgado
     }
@@ -174,7 +214,7 @@ export async function createDesktopGameVideoTrack(): Promise<MediaStreamTrack> {
     const { frameCounter, width, height, timestampMicros } = readFrameHeader(new DataView(buffer, 0, current.headerBytes));
     if (frameCounter === lastFrame || width <= 0 || height <= 0) return [];
     lastFrame = frameCounter;
-    return [makeFrame(new Uint8Array(buffer, current.headerBytes, width * height * 4), width, height, width * 4, timestampMicros)];
+    return [makeFrame(new Uint8Array(buffer, current.headerBytes, width * height * 4), "BGRA", width, height, width * 4, timestampMicros)];
   };
 
   let writeInFlight = false;

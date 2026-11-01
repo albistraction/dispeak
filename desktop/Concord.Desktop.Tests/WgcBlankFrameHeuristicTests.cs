@@ -32,6 +32,29 @@ public class WgcBlankFrameHeuristicTests
     }
 
     [Fact]
+    public void IsLikelyBlankLuma_TrueForSolidBlackNv12_IgnoringUvAndPadding()
+    {
+        // Quadro protegido convertido na GPU: Y todo 16 (preto de faixa limitada).
+        // O plano UV (128) e o preenchimento do pitch não podem contar como conteúdo.
+        const int width = 10, height = 10, stride = 16;
+        var frame = new byte[stride * height * 3 / 2];
+        frame.AsSpan(0, stride * height).Fill(16);
+        for (var row = 0; row < height; row++) frame.AsSpan(row * stride + width, stride - width).Fill(0x7F);
+        frame.AsSpan(stride * height).Fill(128);
+        Assert.True(WgcWindowVideoCaptureEngine.IsLikelyBlankLuma(frame, width, height, stride));
+    }
+
+    [Fact]
+    public void IsLikelyBlankLuma_DetectsRealContent()
+    {
+        const int width = 10, height = 10, stride = 16;
+        var frame = new byte[stride * height * 3 / 2];
+        frame.AsSpan(0, stride * height).Fill(16);
+        frame[5 * stride + 3] = 200;
+        Assert.False(WgcWindowVideoCaptureEngine.IsLikelyBlankLuma(frame, width, height, stride));
+    }
+
+    [Fact]
     public void IsLikelyBlankFrame_WithPitch_DetectsRealContent()
     {
         const int width = 10, height = 10, stride = 64;

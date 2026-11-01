@@ -145,10 +145,12 @@ O limite é só da captura/transmissão; não altera o FPS do jogo.
 `applyScreenContentHints`: vídeo com `contentHint` `"motion"` (perfil jogo)
 ou `"detail"` (perfil nitidez); áudio sempre `"music"`.
 
-No Concord Desktop, a origem nativa usa DXGI Desktop Duplication, recorte e
-redução D3D11 antes da leitura GPU→CPU. A leitura usa um anel de staging com
+No Concord Desktop, a origem nativa usa DXGI Desktop Duplication, recorte,
+redução e conversão BGRA→NV12 (BT.709 limitado) no video processor D3D11 antes
+da leitura GPU→CPU, para o Chromium não converter na CPU antes do encoder de
+hardware (fallback BGRA quando o driver não aceita). A leitura usa um anel de staging com
 `Map` sem espera numa thread MMCSS de prioridade de GPU alta, para não
-engasgar com um jogo saturando GPU e CPU. Shared buffers entregam BGRA/PCM ao
+engasgar com um jogo saturando GPU e CPU. Shared buffers entregam NV12 (ou BGRA)/PCM ao
 WebView2 sem base64, e o vídeo vai em 3 slots com seq-lock. A faixa nativa usa `contentHint="motion"` e
 `degradationPreference="maintain-framerate"`, inclusive no perfil de
 nitidez, para o jogo não virar uma sequência de quadros estáticos. Detalhes e

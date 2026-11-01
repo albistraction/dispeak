@@ -9,13 +9,26 @@ public enum WindowCaptureStopReason
     Error,
 }
 
-/// <summary>Um quadro capturado. <see cref="Bgra"/> traz <see cref="Height"/>
-/// linhas de mesmo tamanho — o pitch da textura de staging mapeada, que pode
-/// ser maior que <c>Width·4</c> (o stride é <c>Bgra.Length / Height</c>) — e
-/// aponta direto para a memória mapeada da GPU: só é válido DURANTE o evento
+/// <summary>Formato dos bytes de um <see cref="VideoFrameCaptured"/>. O valor
+/// numérico é o código gravado no metadado do slot do shared buffer
+/// (<c>VideoSharedBufferLayout</c>, versão 3).</summary>
+public enum CapturedPixelFormat
+{
+    /// <summary>Uma linha de <c>Width·4</c> bytes úteis por linha do quadro (compatibilidade).</summary>
+    Bgra = 0,
+    /// <summary>Plano Y (<c>Height</c> linhas) seguido do plano UV intercalado
+    /// (<c>Height/2</c> linhas), os dois com o mesmo pitch. Convertido na GPU.</summary>
+    Nv12 = 1,
+}
+
+/// <summary>Um quadro capturado. <see cref="Pixels"/> traz linhas de mesmo
+/// tamanho — o pitch da textura de staging mapeada, que pode ser maior que a
+/// largura útil: <c>Height</c> linhas em BGRA, <c>Height·3/2</c> em NV12 (ver
+/// <see cref="CapturedPixelFormat"/>) — e aponta direto para a memória mapeada
+/// da GPU: só é válido DURANTE o evento
 /// <see cref="IWindowVideoCaptureEngine.FrameCaptured"/>. Quem precisar guardar
 /// o quadro copia antes de retornar (é o que <c>NativeVideoBridge.PublishFrame</c> faz).</summary>
-public sealed record VideoFrameCaptured(int Width, int Height, ReadOnlyMemory<byte> Bgra, long TimestampMicros);
+public sealed record VideoFrameCaptured(int Width, int Height, ReadOnlyMemory<byte> Pixels, long TimestampMicros, CapturedPixelFormat Format);
 
 /// <summary>Captura de uma única janela ou de um monitor inteiro via DXGI Desktop Duplication —
 /// nunca "a área de trabalho" de forma implícita: o alvo é sempre explícito e veio de

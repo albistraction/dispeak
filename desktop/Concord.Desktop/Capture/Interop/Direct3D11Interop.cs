@@ -65,7 +65,11 @@ internal static class Direct3D11Interop
         {
             diagnostic?.Invoke($"CreateDesktopDuplication: adaptador/output achados ({adapter.Description1.Description}), criando device D3D11");
             var featureLevels = new[] { FeatureLevel.Level_11_1, FeatureLevel.Level_11_0 };
-            D3D11.D3D11CreateDevice(adapter, DriverType.Unknown, DeviceCreationFlags.BgraSupport, featureLevels, out ID3D11Device? device);
+            // VideoSupport: o video processor (recorte, redução e BGRA→NV12 na
+            // GPU, ver GpuFrameProcessor) só tem garantia de funcionar num device
+            // criado com ele. Driver que recusa: device sem, e a captura cai em BGRA.
+            if (D3D11.D3D11CreateDevice(adapter, DriverType.Unknown, DeviceCreationFlags.BgraSupport | DeviceCreationFlags.VideoSupport, featureLevels, out ID3D11Device? device).Failure)
+                D3D11.D3D11CreateDevice(adapter, DriverType.Unknown, DeviceCreationFlags.BgraSupport, featureLevels, out device).CheckError();
             diagnostic?.Invoke("CreateDesktopDuplication: device criado, pedindo IDXGIOutput1");
             using var output1 = output.QueryInterface<IDXGIOutput1>();
             // DIAGNÓSTICO TEMPORÁRIO: DuplicateOutput é o único passo aqui que

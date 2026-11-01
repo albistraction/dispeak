@@ -100,14 +100,28 @@ Discord/loopback global) é usado — em `NativeCaptureCoordinatorTests`, com
 fakes de WASAPI/DXGI (nada de COM real roda em teste). Também cobre o anel de
 staging (`StagingRingTests`), o layout do shared buffer de vídeo
 (`VideoSharedBufferLayoutTests`) e o resumo de diagnóstico da captura
-(`CapturePipelineStatsTests`). 114 testes, todos passando, ~250ms.
+(`CapturePipelineStatsTests`). A conversão BGRA→NV12 do video processor
+(`GpuFrameProcessorTests`) roda de verdade no adaptador de hardware da máquina
+e confere a cor (BT.709, faixa limitada); o WARP não tem video processor, então
+numa máquina sem GPU esse teste só registra "NÃO VERIFICADO" na saída. 159
+testes, todos passando.
 
 ## Pipeline de mídia e desempenho
 
 - A captura usa DXGI Desktop Duplication tanto para monitor quanto para
   janela; no segundo caso recorta apenas a área da janela no monitor.
-- Recorte e redução até o limite solicitado (normalmente 1080p) acontecem no
-  video processor D3D11. Só a imagem final cruza GPU→CPU.
+- Recorte, redução até o limite solicitado (normalmente 1080p) e conversão
+  BGRA→NV12 (BT.709, faixa limitada) acontecem no video processor D3D11
+  (`Capture/GpuFrameProcessor.cs`). Só a imagem final cruza GPU→CPU, em NV12
+  (1,5 B/px em vez de 4), e o Chromium entrega o NV12 direto ao encoder sem
+  converter na CPU. Medido antes (app 1.0.4, i5-7400 + GTX 1650, CS2): NVENC
+  a 1–2% de uso e CPU em 100%, com o renderer do WebView2 em ~15% fazendo
+  essa conversão; o WebRTC cortava a resolução por CPU.
+- Fallback para BGRA, decidido uma vez por captura: driver sem saída NV12 no
+  video processor (`CheckVideoProcessorFormat`/`CheckFormatSupport`/
+  `CheckVideoProcessorFormatConversion`), device sem `ID3D11VideoDevice` ou
+  qualquer falha no caminho NV12 → o resto da captura segue em BGRA, como até
+  a 1.0.4 (aviso no trace). `CONCORD_CAPTURE_NV12=0` força BGRA, para comparar.
 - A leitura GPU→CPU nunca bloqueia a captura: um anel de 3 texturas de
   staging (`StagingRing`) recebe a cópia do quadro N, o quadro do DXGI é
   devolvido na hora, e os slots são mapeados com `DoNotWait` só quando a GPU
@@ -121,7 +135,8 @@ staging (`StagingRingTests`), o layout do shared buffer de vídeo
 - O pacing de 30 fps usa a frequência real do QPC informada pelo sistema.
   `LastPresentTime` do DXGI não é `TimeSpan.Ticks`.
 - O bridge usa shared buffers do WebView2 sem base64. O de vídeo (layout
-  versão 2, `VideoSharedBufferLayout`) tem 3 slots com seq-lock por slot: o
+  versão 3, `VideoSharedBufferLayout`: a 2 com o formato BGRA/NV12 por quadro
+  no metadado do slot) tem 3 slots com seq-lock por slot: o
   JS nunca lê um quadro rasgado e um tick atrasado do timer lê os quadros que
   ficaram em vez de perdê-los. O JS remove listeners e chama
   `chrome.webview.releaseBuffer` ao trocar/parar uma captura, mantendo
@@ -130,13 +145,16 @@ staging (`StagingRingTests`), o layout do shared buffer de vídeo
   por segundo, em `%LocalAppData%\Concord\capture-trace.log`, os quadros
   publicados, o tempo de GPU de cada cópia, o tempo bloqueado com o anel
   cheio e o tempo de publicação. Desligado por padrão; nada sai da máquina.
+  O início da captura registra o video processor escolhido (por exemplo
+  `Video processor: 1920x1080 B8G8R8A8_UNorm → 1920x1080 NV12 (conversão na
+  GPU, BT.709 faixa limitada)`) ou o motivo do fallback para BGRA.
 - O áudio WASAPI é orientado a evento e já entra como float32 estéreo/48 kHz;
   o medidor de nível é limitado a 10 Hz e o envio de amostras continua em
   tempo real. Mensagens de estado são enfileiradas na UI, nunca bloqueiam a
   thread de mídia.
 
-O limite restante é local: cada quadro ainda faz uma leitura GPU→CPU e vira
-`VideoFrame` dentro do WebView2. A transmissão de tela agora usa Cloudflare
+O limite restante é local: cada quadro ainda faz uma leitura GPU→CPU (já em
+NV12) e uma cópia para `VideoFrame` dentro do WebView2. A transmissão de tela agora usa Cloudflare
 Realtime SFU quando configurado, portanto cada espectador **não** adiciona
 outro encode/upload no transmissor. Eliminar a cópia restante exige embutir
 libwebrtc nativo e entregar a textura D3D11 diretamente a um encoder de

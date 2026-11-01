@@ -21,9 +21,12 @@ public sealed class NativeVideoBridge : IDisposable
 
     public NativeVideoBridge(CoreWebView2 core) => _core = core;
 
-    /// <param name="bgra">O quadro como <paramref name="height"/> linhas de
-    /// mesmo tamanho (pitch ≥ largura·4) — ver <see cref="Capture.VideoFrameCaptured"/>.
-    /// Copiado num bloco só, sem reempacotar as linhas.</param>
+    /// <param name="pixels">O quadro como linhas de mesmo tamanho (o pitch da
+    /// textura): <paramref name="height"/> linhas em BGRA, <c>height·3/2</c> em
+    /// NV12 — ver <see cref="Capture.VideoFrameCaptured"/>. Copiado num bloco
+    /// só, sem reempacotar as linhas.</param>
+    /// <param name="format">Vai no metadado do slot; o JS monta o
+    /// <c>VideoFrame</c> no formato certo quadro a quadro.</param>
     /// <param name="timestampMicros">Instante real de captura do quadro (de
     /// <see cref="Capture.VideoFrameCaptured.TimestampMicros"/>, derivado do timestamp
     /// de apresentação do DXGI) — NÃO o instante em que o JS leu o buffer.
@@ -33,26 +36,28 @@ public sealed class NativeVideoBridge : IDisposable
     /// <c>VideoFrame</c> gerava espaçamento artificial e errático entre
     /// quadros, que o pacer/jitter buffer do WebRTC de quem assiste lia como
     /// "trava e depois pula".</param>
-    public unsafe void PublishFrame(int width, int height, ReadOnlySpan<byte> bgra, long timestampMicros)
+    public unsafe void PublishFrame(int width, int height, ReadOnlySpan<byte> pixels, long timestampMicros, Capture.CapturedPixelFormat format)
     {
         try
         {
-            if (VideoSharedBufferLayout.StrideOf(width, height, bgra.Length) is not { } stride) return;
-            if (_sharedBuffer is null || bgra.Length > _slotBytes)
+            if (VideoSharedBufferLayout.StrideOf(width, height, pixels.Length, format) is not { } stride) return;
+            // Também cobre a troca NV12→BGRA no meio da captura (fallback):
+            // o quadro BGRA é ~2,7× maior e ganha um buffer novo.
+            if (_sharedBuffer is null || pixels.Length > _slotBytes)
             {
                 // PublishFrame é chamado da thread de captura, não da UI — mas
                 // CreateSharedBuffer/PostSharedBufferToScript são APIs do
                 // CoreWebView2 e exigem rodar na thread que é dona do WebView2.
                 // Isso só acontece na primeira publicação e quando o tamanho
                 // capturado cresce além da folga (raro), nunca por quadro.
-                var frameBytes = bgra.Length;
+                var frameBytes = pixels.Length;
                 var dispatcher = System.Windows.Application.Current?.Dispatcher;
                 if (dispatcher is not null && !dispatcher.CheckAccess()) dispatcher.Invoke(() => Allocate(frameBytes));
                 else Allocate(frameBytes);
             }
 
             var buffer = new Span<byte>((void*)_bufferPointer, _totalBytes);
-            VideoSharedBufferLayout.WriteFrame(buffer, _slotBytes, ++_frameNumber, width, height, stride, timestampMicros, bgra);
+            VideoSharedBufferLayout.WriteFrame(buffer, _slotBytes, ++_frameNumber, width, height, stride, timestampMicros, pixels, format);
         }
         catch (Exception)
         {

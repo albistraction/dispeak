@@ -23,12 +23,14 @@ desktop resolve isso de verdade via WASAPI process loopback.
 | Protocolo de mensagens JSON tipadas + validação + rate limit | `desktop/Concord.Desktop/Bridge/NativeMessage*.cs` |
 | Roteamento das mensagens (único ponto de entrada/saída) | `desktop/Concord.Desktop/Bridge/WebViewMessageBridge.cs` |
 | Transporte de áudio/vídeo nativo→JS (shared buffer, sem base64) | `desktop/Concord.Desktop/Bridge/Native{Audio,Video}Bridge.cs` |
-| Layout do shared buffer de vídeo (3 slots, seq-lock) | `desktop/Concord.Desktop/Bridge/VideoSharedBufferLayout.cs` |
+| Layout do shared buffer de vídeo (3 slots, seq-lock, formato BGRA/NV12 por quadro) | `desktop/Concord.Desktop/Bridge/VideoSharedBufferLayout.cs` |
+| Video processor D3D11 (recorte, redução, BGRA→NV12 BT.709 limitado) | `desktop/Concord.Desktop/Capture/GpuFrameProcessor.cs` |
 | Anel de staging, prioridade de CPU/GPU e diagnóstico da captura | `desktop/Concord.Desktop/Capture/StagingRing.cs`, `Capture/Interop/CapturePriority.cs`, `Capture/CapturePipelineStats.cs` |
 | Lista de janelas capturáveis (só sessão do usuário atual) | `desktop/Concord.Desktop/Capture/ProcessEnumerator.cs` |
 | Captura de áudio WASAPI por processo | `desktop/Concord.Desktop/Capture/WasapiProcessLoopbackEngine.cs` |
 | Captura de vídeo por DXGI Desktop Duplication, recorte e escala D3D11 (nome `Wgc...` é legado) | `desktop/Concord.Desktop/Capture/WgcWindowVideoCaptureEngine.cs` |
 | Orquestra start/stop/lifecycle de uma captura | `desktop/Concord.Desktop/Capture/NativeCaptureCoordinator.cs` |
+| Prioridade de CPU acima do normal para o renderer e o processo de GPU do WebView2 enquanto há captura (jogo pesado deixava o pipeline atrás dele) | `desktop/Concord.Desktop/WebViewHost/WebViewProcessPriority.cs`, ligado em `MainWindow.xaml.cs` |
 | Versão do frontend + manifesto/apply do executável (Velopack) | `desktop/Concord.Desktop/Updates/*.cs` |
 | Uma instância por sessão do Windows: a segunda execução acorda a primeira (inclusive da bandeja) e sai; depois de update do Velopack espera até 10 s a anterior encerrar | `desktop/Concord.Desktop/Shell/SingleInstance.cs`, ligado em `App.xaml.cs` |
 | Tela cheia cobre o monitor inteiro (por cima da barra de tarefas); maximizada, a margem compensa o transbordo da janela sem borda, que cortava o rodapé | `desktop/Concord.Desktop/Shell/WindowGeometry.cs`, `MainWindow.xaml.cs` (`EnterFullscreen`, `FitMaximizedContent`) |
@@ -74,22 +76,38 @@ PCM e frames de vídeo nunca viram JSON nem base64. Um
 na mesma memória (evento `sharedbufferreceived` em `chrome.webview`). Áudio
 usa um ring buffer real (produtor único/consumidor único, protocolo
 "escreve dado, depois publica contador" — nunca lê quadro parcial mesmo sem
-lock); vídeo usa três slots com seq-lock por slot (layout versão 2,
+lock); vídeo usa três slots com seq-lock por slot (layout versão 3: a 2 com
+o formato do quadro, 0 = BGRA e 1 = NV12, em `[20..24)` do metadado do slot;
 `Bridge/VideoSharedBufferLayout.cs` ↔ `app/desktop-capture-video.ts`): o
 nativo escreve o próximo quadro num slot diferente do que o JS está copiando
 (sem tearing), e o JS lê todos os quadros não lidos ainda intactos a cada
 tick (um tick atrasado pela thread principal da página não perde quadro). O
-JS ainda aceita o layout versão 1 ("último quadro vence") de um app antigo;
-uma página antiga ignora o buffer da versão 2 (sem `capacityBytes`), então
-**publique o frontend antes do app desktop**. Do lado JS, o áudio alimenta um `AudioWorklet` →
+JS aceita as versões 1 ("último quadro vence"), 2 (só BGRA, app 1.0.4 e
+anteriores) e 3; uma página que só lê a 1 ignora o buffer novo (sem
+`capacityBytes`) e uma que só lê a 2 ignora a 3 (em vez de pintar NV12 como
+BGRA), então **publique o frontend antes do app desktop**. Do lado JS, o áudio alimenta um `AudioWorklet` →
 `MediaStreamAudioDestinationNode` → `MediaStreamTrack`; o vídeo alimenta um
 `MediaStreamTrackGenerator` (Breakout Box) com `VideoFrame`s construídos a
-partir dos bytes BGRA. As duas faixas resultantes entram no transporte de
+partir dos bytes NV12 (dois planos em `layout`, `colorSpace` BT.709 limitado)
+ou BGRA (`alpha: "discard"`), conforme o formato do slot (`nativeVideoFrameInit`).
+As duas faixas resultantes entram no transporte de
 tela do `RoomClient`: SFU quando configurado, mesh P2P como fallback.
 
 O caminho de vídeo limita os quadros pelo relógio QPC entregue pelo DXGI,
-recorta a janela e reduz para o tamanho solicitado no video processor D3D11
-**antes** da leitura GPU→CPU. A leitura não bloqueia a captura (correção do
+recorta a janela, reduz para o tamanho solicitado e converte BGRA→NV12 no
+video processor D3D11 (`Capture/GpuFrameProcessor.cs`) **antes** da leitura
+GPU→CPU. Sem a conversão na GPU, o Chromium convertia BGRA→NV12 na CPU antes
+do encoder de hardware: medido no app 1.0.4 (i5-7400 + GTX 1650, CS2), NVENC
+a 1–2% de uso, CPU em 100% e o renderer do WebView2 em ~15%, e o WebRTC
+(perfil de jogo, `maintain-framerate`) cortava a resolução. Cor: entrada RGB
+de faixa completa (`DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709`), saída
+`YCBCR_STUDIO_G22_LEFT_P709`; sem isso o driver NVIDIA entrega faixa completa
+(imagem estourada) e o padrão da API é BT.601. Fallback para BGRA, uma vez por
+captura: device sem `ID3D11VideoDevice` (o WARP, por exemplo), driver que não
+aceita NV12 na saída ou a conversão de espaço de cor, ou qualquer exceção no
+caminho NV12 (aviso no trace). `CONCORD_CAPTURE_NV12=0` força BGRA para
+comparar. O device de captura é criado com `VideoSupport` e, se o driver
+recusar a flag, sem ela. A leitura não bloqueia a captura (correção do
 engasgo com jogo pesado, quando GPU e CPU ficam perto de 100%):
 
 - **Anel de staging** (`Capture/StagingRing.cs`, 3 slots). O quadro N é
@@ -111,9 +129,11 @@ engasgo com jogo pesado, quando GPU e CPU ficam perto de 100%):
   captura segue na prioridade normal.
 - **Menos cópias**. O quadro vai da memória mapeada direto para o shared
   buffer (`Capture/MappedMemory.cs`, sem o `byte[]` intermediário), com o
-  pitch da textura. `VideoFrameCaptured.Bgra` só vale durante o evento, e o
-  stride é `Bgra.Length / Height`. O `VideoFrame` recebe o `stride` em
-  `layout`.
+  pitch da textura. `VideoFrameCaptured.Pixels` só vale durante o evento, e o
+  stride é `Pixels.Length / linhas` (`Height` em BGRA, `Height·3/2` em NV12:
+  plano Y e, em `stride·Height`, o plano UV com o mesmo pitch). O `VideoFrame`
+  recebe o `stride` em `layout`. A heurística de quadro protegido olha só o
+  plano Y no NV12 (`IsLikelyBlankLuma`).
 - **Diagnóstico**. `CONCORD_CAPTURE_TRACE=1` grava um resumo por segundo
   (`Capture/CapturePipelineStats.cs`) em
   `%LocalAppData%\Concord\capture-trace.log`. Desligado por padrão.
@@ -183,7 +203,8 @@ outro processo arbitrário, nem a uma origem diferente da confiável.
   recortada e reduzida na GPU para o limite pedido (normalmente 1080p) antes
   da leitura para CPU. O WebRTC ainda aplica seu orçamento de bitrate e pode
   reduzir resolução em rede congestionada.
-- Ainda há uma fronteira cara BGRA GPU→CPU→shared buffer→`VideoFrame`. O SFU
+- Ainda há uma fronteira GPU→CPU→shared buffer→`VideoFrame` (em NV12, 1,5
+  B/px, sem conversão de cor na CPU; em BGRA só no fallback). O SFU
   agora elimina encode/upload por espectador, mas não essa cópia local. Para
   eliminá-la e garantir encoder de hardware seria necessário embutir um
   sender libwebrtc nativo alimentado diretamente por textura D3D11; WebView2
@@ -193,11 +214,11 @@ outro processo arbitrário, nem a uma origem diferente da confiável.
   Windows App Runtime instalado na máquina do usuário). WPF builda com
   `dotnet build`/`dotnet publish` puro e é totalmente self-contained, sem
   runtime externo — ver "Por que WPF, não WinUI3" em `desktop/README.md`.
-- A conversão BGRA→NV12 ainda acontece no encoder do Chromium, não na GPU da
-  captura. Mandar NV12 (1,5 B/px em vez de 4) pelo video processor que já
-  existe é o próximo passo, se o rastreio mostrar a publicação ou o encoder
-  como gargalo. Ele muda o contrato da ponte dos dois lados.
-- O app inteiro compila limpo e os 114 testes passam com `dotnet
+- A cor do NV12 foi conferida contra BT.709 de faixa limitada no video
+  processor de uma GTX 1650 (`GpuFrameProcessorTests`, que roda em todo
+  adaptador de hardware da máquina). Outros drivers (Intel, AMD) só se provam
+  rodando esse teste neles ou transmitindo de verdade.
+- O app inteiro compila limpo e os 159 testes passam com `dotnet
   build`/`dotnet test` puro; a instalação real via `vpk`/Velopack foi testada
   e abre a janela sem nenhuma dependência de runtime pré-instalada. O que
   ainda não foi validado com hardware real: WASAPI process loopback contra um

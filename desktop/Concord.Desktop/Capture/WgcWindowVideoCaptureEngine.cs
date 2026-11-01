@@ -76,21 +76,13 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     private Format _stagingFormat;
     private byte[]? _managedFrameBuffer;
 
-    // O frame só cruza GPU→CPU depois de já estar no tamanho solicitado.
-    // Em monitor 4K isso reduz a leitura por quadro de ~32 MiB para ~8 MiB
-    // em 1080p e elimina o redimensionamento pixel a pixel em C#.
-    private ID3D11VideoDevice? _videoDevice;
-    private ID3D11VideoContext? _videoContext;
-    private ID3D11VideoProcessorEnumerator? _videoProcessorEnumerator;
-    private ID3D11VideoProcessor? _videoProcessor;
-    private ID3D11Texture2D? _processorOutputTexture;
-    private ID3D11VideoProcessorOutputView? _processorOutputView;
-    private int _processorInputWidth;
-    private int _processorInputHeight;
-    private int _processorOutputWidth;
-    private int _processorOutputHeight;
-    private Format _processorFormat;
+    // O frame só cruza GPU→CPU depois de já estar no tamanho solicitado e,
+    // quando o driver aceita, já em NV12 (1,5 B/px): em 1080p a leitura cai
+    // de ~8 MiB para ~3 MiB por quadro e o Chromium deixa de converter
+    // BGRA→NV12 na CPU antes do encoder de hardware. Ver GpuFrameProcessor.
+    private GpuFrameProcessor? _processor;
     private bool _gpuDownscaleUnavailable;
+    private bool _nv12Unavailable;
 
     public WgcWindowVideoCaptureEngine() => _tryReadReadySlot = (slot, frame) => TryReadSlot(slot, frame, wait: false);
 
@@ -148,6 +140,8 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         _captureMonitorHandle = hMonitor;
         _lastEmittedTimestampMicros = long.MinValue;
         _consecutiveBlankFrames = 0;
+        _nv12Unavailable = !Configuration.DesktopEnvironment.CaptureNv12Enabled;
+        if (_nv12Unavailable) Diag("CONCORD_CAPTURE_NV12=0: quadros em BGRA, conversão para NV12 fica com o Chromium.");
         _ring.Clear();
         _stats = new CapturePipelineStats(Stopwatch.Frequency);
 
@@ -378,14 +372,35 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
                     if (diagnosticIndex <= 8) Diag($"#{diagnosticIndex} recorte da janela {copyWidth}x{copyHeight} em ({copyLeft},{copyTop})");
                 }
 
+                if (!_nv12Unavailable && copyWidth >= 2 && copyHeight >= 2)
+                {
+                    // NV12 é 4:2:0: o retângulo precisa de lados pares. A janela
+                    // já vem par (ClampAndEvenRect); só um monitor de lado ímpar
+                    // perde a última coluna/linha, que o encoder cortaria igual.
+                    var (evenWidth, evenHeight) = (copyWidth & ~1, copyHeight & ~1);
+                    var (nv12Width, nv12Height) = OutputDimensions(evenWidth, evenHeight, _quality.MaxLongestDimension);
+                    try
+                    {
+                        ProcessOnGpu(sourceTexture, description, copyLeft, copyTop, evenWidth, evenHeight, nv12Width, nv12Height, Format.NV12);
+                        Commit(nv12Width, nv12Height, timestampMicros, CapturedPixelFormat.Nv12);
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        _nv12Unavailable = true;
+                        DisposeVideoProcessor();
+                        Diag($"Conversão para NV12 na GPU indisponível ({ex.GetType().Name}: {ex.Message}); quadros seguem em BGRA.");
+                    }
+                }
+
                 var (outputWidth, outputHeight) = OutputDimensions(copyWidth, copyHeight, _quality.MaxLongestDimension);
                 var needsDownscale = outputWidth != copyWidth || outputHeight != copyHeight;
                 if (needsDownscale && !_gpuDownscaleUnavailable)
                 {
                     try
                     {
-                        ScaleOnGpu(sourceTexture, description, copyLeft, copyTop, copyWidth, copyHeight, outputWidth, outputHeight);
-                        Commit(outputWidth, outputHeight, timestampMicros);
+                        ProcessOnGpu(sourceTexture, description, copyLeft, copyTop, copyWidth, copyHeight, outputWidth, outputHeight, description.Format);
+                        Commit(outputWidth, outputHeight, timestampMicros, CapturedPixelFormat.Bgra);
                         return;
                     }
                     catch (Exception ex)
@@ -397,9 +412,9 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
 
                 // Sem redução, ou redução por CPU (na leitura, ver Deliver): o
                 // slot recebe o recorte no tamanho original.
-                EnsureStagingTextures(description, copyWidth, copyHeight);
+                EnsureStagingTextures(description, description.Format, copyWidth, copyHeight);
                 CopyRegionToStaging(_stagingTextures[_ring.NextWriteSlot]!, sourceTexture, copyLeft, copyTop, copyWidth, copyHeight);
-                Commit(copyWidth, copyHeight, timestampMicros);
+                Commit(copyWidth, copyHeight, timestampMicros, CapturedPixelFormat.Bgra);
             }
         }
         catch (Exception ex)
@@ -408,13 +423,13 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         }
     }
 
-    private void Commit(int width, int height, long timestampMicros)
+    private void Commit(int width, int height, long timestampMicros, CapturedPixelFormat format)
     {
         // Sem Flush, a cópia ficaria no buffer de comandos do driver até a
         // próxima chamada que force a submissão — com o Map sem espera, isso
         // podia ser só no quadro seguinte.
         _context!.Flush();
-        _ring.Commit(new StagedFrame(width, height, timestampMicros, Stopwatch.GetTimestamp()));
+        _ring.Commit(new StagedFrame(width, height, timestampMicros, Stopwatch.GetTimestamp(), format));
     }
 
     /// <summary>Mapeia o slot e entrega o quadro. Com <paramref name="wait"/>
@@ -449,10 +464,28 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         ReadOnlyMemory<byte> pixels;
         int stride;
         var (outputWidth, outputHeight) = OutputDimensions(width, height, _quality.MaxLongestDimension);
-        if (outputWidth != width || outputHeight != height)
+        if (frame.Format == CapturedPixelFormat.Nv12)
+        {
+            // Já no tamanho de saída (o video processor reduziu). Subresource
+            // mapeado de NV12: plano Y com `rowPitch` por linha e, logo depois
+            // (em rowPitch·altura), o plano UV com metade das linhas e o mesmo
+            // pitch — contrato do Map de formato planar no D3D11. O DepthPitch
+            // não entra na conta: há driver que informa só o plano Y nele.
+            if (rowPitch >= width)
+            {
+                pixels = _mappedMemory.Wrap(mapped.DataPointer, checked(rowPitch * height * 3 / 2));
+                stride = rowPitch;
+            }
+            else
+            {
+                pixels = CopyTight(mapped, width, height * 3 / 2); // pitch menor que a largura: não acontece, mas não lê fora da linha
+                stride = width;
+            }
+        }
+        else if (outputWidth != width || outputHeight != height)
         {
             // Compatibilidade: driver sem video processor. Reduz na CPU.
-            var resized = DownscaleIfNeeded(width, height, CopyTight(mapped, width, height), _quality.MaxLongestDimension);
+            var resized = DownscaleIfNeeded(width, height, CopyTight(mapped, width * 4, height), _quality.MaxLongestDimension);
             (width, height, pixels, stride) = (resized.Width, resized.Height, resized.Bgra, resized.Width * 4);
         }
         else if (rowPitch >= width * 4 && (long)mapped.DepthPitch >= (long)rowPitch * height)
@@ -462,11 +495,12 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         }
         else
         {
-            pixels = CopyTight(mapped, width, height);
+            pixels = CopyTight(mapped, width * 4, height);
             stride = width * 4;
         }
 
-        if (IsLikelyBlankFrame(pixels.Span, width, height, stride)) { _consecutiveBlankFrames++; } else { _consecutiveBlankFrames = 0; }
+        var blank = frame.Format == CapturedPixelFormat.Nv12 ? IsLikelyBlankLuma(pixels.Span, width, height, stride) : IsLikelyBlankFrame(pixels.Span, width, height, stride);
+        if (blank) { _consecutiveBlankFrames++; } else { _consecutiveBlankFrames = 0; }
         if (_consecutiveBlankFrames == BlankFrameThresholdToFlagProtected)
         {
             StoppedUnexpectedly?.Invoke(this, WindowCaptureStopReason.ProtectedContent);
@@ -474,7 +508,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         }
 
         var publishStarted = Stopwatch.GetTimestamp();
-        FrameCaptured?.Invoke(this, new VideoFrameCaptured(width, height, pixels, frame.TimestampMicros));
+        FrameCaptured?.Invoke(this, new VideoFrameCaptured(width, height, pixels, frame.TimestampMicros, frame.Format));
         _stats.FramePublished(gpuTicks, Stopwatch.GetTimestamp() - publishStarted);
     }
 
@@ -526,16 +560,19 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         return (left, top, width, height);
     }
 
-    private void EnsureStagingTextures(Texture2DDescription sourceDescription, int width, int height)
+    private void EnsureStagingTextures(Texture2DDescription sourceDescription, Format format, int width, int height)
     {
-        if (_stagingTextures[0] is not null && _stagingWidth == width && _stagingHeight == height && _stagingFormat == sourceDescription.Format) return;
+        if (_stagingTextures[0] is not null && _stagingWidth == width && _stagingHeight == height && _stagingFormat == format) return;
 
-        // Mudou o tamanho (janela redimensionada): entrega o que ainda está na
-        // fila no tamanho antigo antes de trocar as texturas. É raro, então o
-        // Map síncrono aqui não pesa.
+        // Mudou o tamanho (janela redimensionada) ou o formato (NV12 caiu para
+        // BGRA): entrega o que ainda está na fila nas texturas antigas antes de
+        // trocá-las. É raro, então o Map síncrono aqui não pesa.
         CompleteAllPendingBlocking();
         DisposeStagingTextures();
         var description = sourceDescription;
+        description.Format = format;
+        description.MipLevels = 1;
+        description.ArraySize = 1;
         description.Width = (uint)width;
         description.Height = (uint)height;
         description.Usage = ResourceUsage.Staging;
@@ -545,7 +582,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         for (var slot = 0; slot < _stagingTextures.Length; slot++) _stagingTextures[slot] = _device!.CreateTexture2D(description);
         _stagingWidth = width;
         _stagingHeight = height;
-        _stagingFormat = sourceDescription.Format;
+        _stagingFormat = format;
     }
 
     private void DisposeStagingTextures()
@@ -570,15 +607,14 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
 
     /// <summary>Cópia compacta (sem o pitch) para o <c>byte[]</c> reutilizado —
     /// só no caminho de compatibilidade (redução por CPU ou pitch inesperado).</summary>
-    private unsafe byte[] CopyTight(MappedSubresource mapped, int width, int height)
+    private unsafe byte[] CopyTight(MappedSubresource mapped, int rowBytes, int rows)
     {
-        var needed = checked(width * height * 4);
+        var needed = checked(rowBytes * rows);
         if (_managedFrameBuffer is null || _managedFrameBuffer.Length != needed) _managedFrameBuffer = new byte[needed];
         fixed (byte* destination = _managedFrameBuffer)
         {
             var source = (byte*)mapped.DataPointer;
-            var rowBytes = width * 4;
-            for (var row = 0; row < height; row++)
+            for (var row = 0; row < rows; row++)
                 Buffer.MemoryCopy(source + row * mapped.RowPitch, destination + row * rowBytes, rowBytes, rowBytes);
         }
         return _managedFrameBuffer;
@@ -595,91 +631,24 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     internal static long QpcToMicroseconds(long counter) =>
         (long)(counter * (1_000_000d / Stopwatch.Frequency));
 
-    private void ScaleOnGpu(ID3D11Texture2D sourceTexture, Texture2DDescription sourceDescription, int left, int top, int width, int height, int outputWidth, int outputHeight)
+    /// <summary>Recorte + redução (e conversão para NV12, quando
+    /// <paramref name="outputFormat"/> pede) no video processor, direto para o
+    /// próximo slot de staging.</summary>
+    private void ProcessOnGpu(ID3D11Texture2D sourceTexture, Texture2DDescription sourceDescription, int left, int top, int width, int height, int outputWidth, int outputHeight, Format outputFormat)
     {
-        EnsureVideoProcessor(sourceDescription, outputWidth, outputHeight);
-        EnsureStagingTextures(sourceDescription, outputWidth, outputHeight);
-        var inputDescription = new VideoProcessorInputViewDescription
-        {
-            ViewDimension = VideoProcessorInputViewDimension.Texture2D,
-            Texture2D = new Texture2DVideoProcessorInputView { MipSlice = 0, ArraySlice = 0 },
-        };
-        using var inputView = _videoDevice!.CreateVideoProcessorInputView(sourceTexture, _videoProcessorEnumerator!, inputDescription);
-        _videoContext!.VideoProcessorSetStreamFrameFormat(_videoProcessor!, 0, VideoFrameFormat.Progressive);
-        _videoContext.VideoProcessorSetStreamAutoProcessingMode(_videoProcessor!, 0, false);
-        _videoContext.VideoProcessorSetStreamSourceRect(_videoProcessor!, 0, true, new Vortice.RawRect(left, top, left + width, top + height));
-        _videoContext.VideoProcessorSetStreamDestRect(_videoProcessor!, 0, true, new Vortice.RawRect(0, 0, outputWidth, outputHeight));
-        _videoContext.VideoProcessorSetOutputTargetRect(_videoProcessor!, true, new Vortice.RawRect(0, 0, outputWidth, outputHeight));
-        _videoContext.VideoProcessorBlt(_videoProcessor!, _processorOutputView!, 0, 1,
-            [new VideoProcessorStream { Enable = true, InputSurface = inputView }]);
-        _context!.CopyResource(_stagingTextures[_ring.NextWriteSlot]!, _processorOutputTexture!);
-    }
-
-    private void EnsureVideoProcessor(Texture2DDescription sourceDescription, int outputWidth, int outputHeight)
-    {
-        var inputWidth = (int)sourceDescription.Width;
-        var inputHeight = (int)sourceDescription.Height;
-        if (_videoProcessor is not null && _processorInputWidth == inputWidth && _processorInputHeight == inputHeight &&
-            _processorOutputWidth == outputWidth && _processorOutputHeight == outputHeight && _processorFormat == sourceDescription.Format)
-            return;
-
-        DisposeVideoProcessor();
-        _videoDevice = _device!.QueryInterface<ID3D11VideoDevice>();
-        _videoContext = _context!.QueryInterface<ID3D11VideoContext>();
-        var fps = (uint)Math.Clamp(_quality.TargetFps, 1, 60);
-        var content = new VideoProcessorContentDescription
-        {
-            InputFrameFormat = VideoFrameFormat.Progressive,
-            InputFrameRate = new Rational(fps, 1),
-            InputWidth = (uint)inputWidth,
-            InputHeight = (uint)inputHeight,
-            OutputFrameRate = new Rational(fps, 1),
-            OutputWidth = (uint)outputWidth,
-            OutputHeight = (uint)outputHeight,
-            // PlaybackNormal mantém o redimensionamento no video processor
-            // da GPU sem pedir o caminho de qualidade mínima do driver.
-            Usage = VideoUsage.PlaybackNormal,
-        };
-        _videoProcessorEnumerator = _videoDevice.CreateVideoProcessorEnumerator(content);
-        _videoProcessor = _videoDevice.CreateVideoProcessor(_videoProcessorEnumerator, 0);
-
-        var outputDescription = sourceDescription;
-        outputDescription.Width = (uint)outputWidth;
-        outputDescription.Height = (uint)outputHeight;
-        outputDescription.Usage = ResourceUsage.Default;
-        outputDescription.CPUAccessFlags = CpuAccessFlags.None;
-        outputDescription.BindFlags = BindFlags.RenderTarget;
-        outputDescription.MiscFlags = ResourceOptionFlags.None;
-        _processorOutputTexture = _device.CreateTexture2D(outputDescription);
-        _processorOutputView = _videoDevice.CreateVideoProcessorOutputView(_processorOutputTexture, _videoProcessorEnumerator,
-            new VideoProcessorOutputViewDescription
-            {
-                ViewDimension = VideoProcessorOutputViewDimension.Texture2D,
-                Texture2D = new Texture2DVideoProcessorOutputView { MipSlice = 0 },
-            });
-        EnsureStagingTextures(sourceDescription, outputWidth, outputHeight);
-        _processorInputWidth = inputWidth;
-        _processorInputHeight = inputHeight;
-        _processorOutputWidth = outputWidth;
-        _processorOutputHeight = outputHeight;
-        _processorFormat = sourceDescription.Format;
+        _processor ??= new GpuFrameProcessor(_device!, _context!);
+        if (_processor.Ensure(sourceDescription, outputWidth, outputHeight, outputFormat, _quality.TargetFps))
+            Diag($"Video processor: {sourceDescription.Width}x{sourceDescription.Height} {sourceDescription.Format} → {outputWidth}x{outputHeight} {outputFormat}" +
+                (outputFormat == Format.NV12 ? " (conversão na GPU, BT.709 faixa limitada)" : ""));
+        EnsureStagingTextures(sourceDescription, outputFormat, outputWidth, outputHeight);
+        _processor.Process(sourceTexture, left, top, width, height);
+        _context!.CopyResource(_stagingTextures[_ring.NextWriteSlot]!, _processor.OutputTexture!);
     }
 
     private void DisposeVideoProcessor()
     {
-        _processorOutputView?.Dispose();
-        _processorOutputTexture?.Dispose();
-        _videoProcessor?.Dispose();
-        _videoProcessorEnumerator?.Dispose();
-        _videoContext?.Dispose();
-        _videoDevice?.Dispose();
-        _processorOutputView = null;
-        _processorOutputTexture = null;
-        _videoProcessor = null;
-        _videoProcessorEnumerator = null;
-        _videoContext = null;
-        _videoDevice = null;
-        _processorInputWidth = _processorInputHeight = _processorOutputWidth = _processorOutputHeight = 0;
+        _processor?.Dispose();
+        _processor = null;
     }
 
     /// <summary>Reamostragem por vizinho mais próximo — barata de propósito (O(pixels de saída),
@@ -746,6 +715,20 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
             var i = (int)(pixel / width) * rowStride + (int)(pixel % width) * 4;
             if (bgra[i] != b || bgra[i + 1] != g || bgra[i + 2] != r) return false;
         }
+        return true;
+    }
+
+    /// <summary>Mesma heurística para NV12: olha só o plano Y (as primeiras
+    /// <paramref name="height"/> linhas de <paramref name="rowStride"/> bytes,
+    /// um byte por pixel). O quadro protegido sai preto ou branco sólido, então
+    /// o brilho uniforme basta; o plano UV fica de fora, como o preenchimento.</summary>
+    internal static bool IsLikelyBlankLuma(ReadOnlySpan<byte> nv12, int width, int height, int rowStride)
+    {
+        if (width <= 0 || height <= 0 || rowStride < width || nv12.Length < (long)rowStride * height) return true;
+        var y = nv12[0];
+        var step = Math.Max(1, width * height / 2000);
+        for (long pixel = step; pixel < (long)width * height; pixel += step)
+            if (nv12[(int)(pixel / width) * rowStride + (int)(pixel % width)] != y) return false;
         return true;
     }
 
