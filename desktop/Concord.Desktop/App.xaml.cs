@@ -1,3 +1,10 @@
+using System.Net.Http;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Interop;
+using Concord.Desktop.Configuration;
+using Concord.Desktop.Shell;
+using Concord.Desktop.Updates;
 using Velopack;
 
 namespace Concord.Desktop;
@@ -7,16 +14,103 @@ namespace Concord.Desktop;
 // entre System.Windows.Application e System.Windows.Forms.Application.
 public partial class App : System.Windows.Application
 {
+    private readonly SingleInstance _singleInstance;
+
     public App()
     {
         // Tem que ser a primeira coisa a rodar: se o processo foi invocado
         // pelo instalador/atualizador do Velopack com argumentos internos
         // (criar atalho, aplicar update, etc.), isto trata e encerra sem
         // nunca chegar a abrir a janela.
-        VelopackApp.Build().Run();
+        var restartedAfterUpdate = false;
+        VelopackApp.Build().WithRestarted(_ => restartedAfterUpdate = true).Run();
+
+        // Uma instância só por sessão: a segunda execução acorda a primeira e sai
+        // antes de criar janela, WebView2 ou captura.
+        _singleInstance = SingleInstance.Acquire(restartedAfterUpdate ? TimeSpan.FromSeconds(10) : TimeSpan.Zero);
+        if (!_singleInstance.IsPrimary)
+        {
+            _singleInstance.SignalPrimary();
+            _singleInstance.Dispose();
+            Environment.Exit(0);
+        }
+        _singleInstance.ListenForActivation(() => Dispatcher.BeginInvoke(() =>
+        {
+            if (MainWindow is MainWindow main) main.BringToFront();
+            else _splash?.Activate(); // ainda na tela de início
+        }));
+        Exit += (_, _) => _singleInstance.Dispose();
 
         InitializeComponent();
         DispatcherUnhandledException += OnDispatcherUnhandledException;
+    }
+
+    private SplashWindow? _splash;
+
+    /// <summary>Tempo máximo esperando o manifesto antes de abrir sem atualizar (rede lenta ou fora).</summary>
+    private static readonly TimeSpan UpdateCheckTimeout = TimeSpan.FromSeconds(6);
+    private static readonly TimeSpan UpdateDownloadTimeout = TimeSpan.FromMinutes(10);
+    /// <summary>Se a página não carregar até aqui, a janela principal aparece mesmo assim (com o próprio estado de erro).</summary>
+    private static readonly TimeSpan FirstPageTimeout = TimeSpan.FromSeconds(20);
+
+    /// <summary>
+    /// Tela de início → atualização (se houver, instala e reabre) → janela
+    /// principal, que fica escondida atrás da tela de início até a página carregar.
+    /// </summary>
+    protected override async void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        _splash = new SplashWindow(SplashTheme.Load());
+        _splash.Show();
+
+        var failed = false;
+        var report = new Progress<StartupStatus>(status =>
+        {
+            if (status.Stage == StartupStage.Failed) failed = true;
+            _splash?.ShowStatus(status);
+        });
+        try
+        {
+            using var http = new HttpClient { BaseAddress = new Uri(DesktopEnvironment.ApiBaseUrl) };
+            var installed = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0";
+            var restarting = await StartupUpdateFlow.RunAsync(
+                new UpdateHttpClient(http), new VelopackNativeUpdater(), installed, report, UpdateCheckTimeout, UpdateDownloadTimeout);
+            if (restarting) return; // o Velopack encerra este processo e abre a versão nova
+        }
+        catch (Exception ex)
+        {
+            // A atualização nunca impede o app de abrir.
+            System.Diagnostics.Debug.WriteLine($"Atualização na abertura falhou: {ex.GetType().Name}");
+        }
+        if (failed) await Task.Delay(1500); // deixa a mensagem de falha legível antes de seguir
+        _splash.ShowStatus(new StartupStatus(StartupStage.Starting));
+
+        var main = new MainWindow();
+        MainWindow = main;
+        ShutdownMode = ShutdownMode.OnMainWindowClose;
+        var revealed = false;
+        var hwnd = new WindowInteropHelper(main).EnsureHandle();
+        void Reveal()
+        {
+            if (revealed) return;
+            revealed = true;
+            WindowGeometry.SetCloaked(hwnd, false);
+            main.ShowInTaskbar = true;
+            main.Activate();
+            _splash?.FadeOutAndClose();
+            _splash = null;
+        }
+        main.FirstPageLoaded += (_, _) => Reveal();
+        // A janela principal é mostrada camuflada (invisível na tela, sem botão na
+        // barra de tarefas): o WebView2 só navega numa janela mostrada de verdade,
+        // e assim a página carrega atrás da tela de início. Sem camuflagem (DWM
+        // indisponível), aparece direto — a tela de início fecha quando a página carregar.
+        main.ShowInTaskbar = false;
+        main.ShowActivated = false;
+        if (!WindowGeometry.SetCloaked(hwnd, true)) main.ShowInTaskbar = true;
+        main.Show();
+        await Task.Delay(FirstPageTimeout);
+        Reveal();
     }
 
     private void OnDispatcherUnhandledException(object sender, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e)

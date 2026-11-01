@@ -48,6 +48,8 @@ public sealed class TrayIconService : IDisposable
 
     private void ShowWindow()
     {
+        // Volta ao estado de antes (maximizada continua maximizada), não sempre a Normal.
+        if (_window is MainWindow main) { main.BringToFront(); return; }
         _window.Show();
         _window.WindowState = WindowState.Normal;
         _window.Activate();

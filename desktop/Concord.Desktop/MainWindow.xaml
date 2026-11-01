@@ -62,7 +62,8 @@
         </Style>
     </Window.Resources>
 
-    <Grid>
+    <!-- RootGrid.Margin compensa o transbordo da janela maximizada (ver Shell/WindowGeometry.cs). -->
+    <Grid x:Name="RootGrid">
         <Grid.RowDefinitions>
             <RowDefinition x:Name="TitleBarRow" Height="36" />
             <RowDefinition Height="*" />

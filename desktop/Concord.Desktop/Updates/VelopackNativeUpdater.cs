@@ -14,17 +14,19 @@ namespace Concord.Desktop.Updates;
 /// — nada de repositório hardcoded no app. Qualquer pasta https estática serve:
 /// GitHub Releases (<c>…/releases/latest/download/</c>), R2 etc.
 /// </summary>
-public sealed class VelopackNativeUpdater : INativeUpdater
+public sealed class VelopackNativeUpdater : INativeUpdater, IStartupUpdater
 {
     private UpdateManager? _manager;
     private string? _managerFeedUrl;
     private VelopackAsset? _pendingUpdate;
 
-    public async Task<bool> DownloadAndVerifyAsync(UpdateManifest manifest, CancellationToken ct)
+    public Task<bool> DownloadAndVerifyAsync(UpdateManifest manifest, CancellationToken ct) =>
+        DownloadAndVerifyAsync(manifest, _ => { }, ct);
+
+    public async Task<bool> DownloadAndVerifyAsync(UpdateManifest manifest, Action<int> progress, CancellationToken ct)
     {
-        if (!manifest.HasValidFeedUrl()) return false; // backend sem DESKTOP_FEED_URL (ou não-https): só a atualização web roda
+        if (!CanUpdate(manifest)) return false;
         var manager = ManagerFor(manifest.FeedUrl!);
-        if (!manager.IsInstalled) return false; // build de desenvolvimento (dotnet run) não é gerenciada pelo Velopack
 
         var updateInfo = await manager.CheckForUpdatesAsync().ConfigureAwait(false);
         if (updateInfo is null) return false;
@@ -36,10 +38,33 @@ public sealed class VelopackNativeUpdater : INativeUpdater
         if (!string.Equals(updateInfo.TargetFullRelease.SHA256, manifest.Sha256, StringComparison.OrdinalIgnoreCase))
             return false;
 
-        await manager.DownloadUpdatesAsync(updateInfo, cancelToken: ct).ConfigureAwait(false);
+        await manager.DownloadUpdatesAsync(updateInfo, progress, cancelToken: ct).ConfigureAwait(false);
 
         _pendingUpdate = updateInfo.TargetFullRelease;
         return true;
+    }
+
+    /// <summary>Feed https válido e app instalado pelo Velopack (uma build de
+    /// desenvolvimento via <c>dotnet run</c> não é gerenciada por ele).</summary>
+    public bool CanUpdate(UpdateManifest manifest) =>
+        manifest.HasValidFeedUrl() && ManagerFor(manifest.FeedUrl!).IsInstalled;
+
+    /// <summary>Já baixado numa sessão anterior (e com o hash do manifesto): só falta instalar.</summary>
+    public bool HasDownloaded(UpdateManifest manifest)
+    {
+        if (!CanUpdate(manifest)) return false;
+        var pending = ManagerFor(manifest.FeedUrl!).UpdatePendingRestart;
+        if (pending is null || pending.Version?.ToString() != manifest.Version
+            || !string.Equals(pending.SHA256, manifest.Sha256, StringComparison.OrdinalIgnoreCase)) return false;
+        _pendingUpdate = pending;
+        return true;
+    }
+
+    /// <summary>Instala agora e reabre o app (usado na tela de início, quando não há chamada nem captura).</summary>
+    public void ApplyAndRestart()
+    {
+        if (_pendingUpdate is null || _manager is null) return;
+        _manager.ApplyUpdatesAndRestart(_pendingUpdate);
     }
 
     public Task ApplyOnNextRestartAsync(UpdateManifest manifest, CancellationToken ct)

@@ -52,13 +52,25 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     private IDXGIOutputDuplication? _duplication;
     private CancellationTokenSource? _duplicationCts;
     private Task? _duplicationLoopTask;
+    private int? _previousProcessGpuPriority;
 
-    // Textura de staging (GPU→CPU) reutilizada entre quadros. Recriar uma
-    // textura a cada quadro (30x/s) é o tipo de alocação que sobrecarrega o
-    // driver de GPU sem necessidade — só recria quando o tamanho do monitor
-    // capturado realmente muda.
+    // Anel de texturas de staging (GPU→CPU), ver StagingRing: copiar o quadro
+    // N enquanto o N-1 ainda está na fila da GPU, sem a thread de captura
+    // parar num Map síncrono a cada quadro. Três slots cobrem a latência de
+    // GPU de um jogo pesado (~2 quadros) sem acumular atraso. As texturas são
+    // reutilizadas entre quadros e só recriadas quando o tamanho capturado
+    // muda — recriar textura a cada quadro sobrecarrega o driver.
+    private const int StagingSlotCount = 3;
+    // Com cópia pendente na GPU, o AcquireNextFrame espera no máximo isto antes
+    // de voltar e conferir se algum slot já ficou legível.
+    private const uint PendingPollTimeoutMs = 1;
+    private const uint IdleAcquireTimeoutMs = 500;
     private readonly object _disposeLock = new();
-    private ID3D11Texture2D? _stagingTexture;
+    private readonly ID3D11Texture2D?[] _stagingTextures = new ID3D11Texture2D?[StagingSlotCount];
+    private readonly StagingRing _ring = new(StagingSlotCount);
+    private readonly MappedMemory _mappedMemory = new();
+    private readonly Func<int, StagedFrame, bool> _tryReadReadySlot;
+    private CapturePipelineStats _stats = new(Stopwatch.Frequency);
     private int _stagingWidth;
     private int _stagingHeight;
     private Format _stagingFormat;
@@ -80,7 +92,15 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     private Format _processorFormat;
     private bool _gpuDownscaleUnavailable;
 
+    public WgcWindowVideoCaptureEngine() => _tryReadReadySlot = (slot, frame) => TryReadSlot(slot, frame, wait: false);
+
     public bool IsCapturing => _isCapturing;
+
+    private void Diag(string message)
+    {
+        Diagnostic?.Invoke(this, message);
+        CaptureTrace.Write(message);
+    }
 
     // Desktop Duplication existe desde o Windows 8 e não depende de nenhuma
     // capacidade opcional — ao contrário do WGC, não há um "IsSupported()"
@@ -111,16 +131,16 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
             : NativeMethods.MonitorFromWindow(nativeHandle, NativeMethods.MONITOR_DEFAULTTONEAREST);
         var cropWindowHandle = kind == CaptureTargetKind.Window ? nativeHandle : IntPtr.Zero;
 
-        Diagnostic?.Invoke(this, $"StartAsync: kind={kind} hwnd={nativeHandle} targetMonitor={targetMonitor}, chamando StartDesktopDuplication");
+        Diag($"StartAsync: kind={kind} hwnd={nativeHandle} targetMonitor={targetMonitor}, chamando StartDesktopDuplication");
         StartDesktopDuplication(targetMonitor, cropWindowHandle);
-        Diagnostic?.Invoke(this, "StartAsync: StartDesktopDuplication retornou ok");
+        Diag("StartAsync: StartDesktopDuplication retornou ok");
         _isCapturing = true;
         return Task.CompletedTask;
     }
 
     private void StartDesktopDuplication(IntPtr hMonitor, IntPtr cropWindowHandle)
     {
-        var (device, duplication) = Direct3D11Interop.CreateDesktopDuplication(hMonitor, msg => Diagnostic?.Invoke(this, msg));
+        var (device, duplication) = Direct3D11Interop.CreateDesktopDuplication(hMonitor, Diag);
         _device = device;
         _context = device.ImmediateContext;
         _duplication = duplication;
@@ -128,20 +148,38 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         _captureMonitorHandle = hMonitor;
         _lastEmittedTimestampMicros = long.MinValue;
         _consecutiveBlankFrames = 0;
+        _ring.Clear();
+        _stats = new CapturePipelineStats(Stopwatch.Frequency);
+
+        // Com o jogo saturando a GPU, a cópia da tela entrava na fila do
+        // escalonador de GPU atrás do quadro inteiro do jogo. Ver CapturePriority.
+        CapturePriority.RaiseDeviceGpuThreadPriority(device, Diag);
+        _previousProcessGpuPriority = CapturePriority.RaiseProcessGpuPriority(Diag);
 
         _duplicationCts = new CancellationTokenSource();
         var token = _duplicationCts.Token;
-        _duplicationLoopTask = Task.Run(() =>
+        var loopExited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _duplicationLoopTask = loopExited.Task;
+        // Thread própria, não o pool: o loop é longo e bloqueante por natureza
+        // (AcquireNextFrame), e com a CPU perto de 100% uma thread de pool em
+        // prioridade normal era preterida pelas threads do jogo — o quadro
+        // ficava pronto e ninguém o buscava. A prioridade (MMCSS "Capture") é
+        // da thread, então precisa ser uma thread que é só nossa.
+        var thread = new Thread(() =>
         {
             try
             {
+                using var priority = CapturePriority.EnterCaptureThread(Diag);
                 DuplicationLoop(token);
             }
             catch (Exception ex)
             {
-                Diagnostic?.Invoke(this, $"A captura DXGI foi interrompida: {ex.GetType().Name} — {ex.Message}");
+                Diag($"A captura DXGI foi interrompida: {ex.GetType().Name} — {ex.Message}");
             }
-        }, CancellationToken.None);
+            finally { loopExited.TrySetResult(); }
+        })
+        { IsBackground = true, Name = "Concord: captura DXGI" };
+        thread.Start();
     }
 
     /// <summary>
@@ -170,41 +208,88 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
                 }
             }
 
+            // Anel cheio: a GPU está 3 quadros atrás. Espera o mais antigo AQUI,
+            // antes de pegar o próximo quadro do DXGI — nunca com um quadro
+            // adquirido na mão (segurá-lo atrasa a composição do DWM).
+            lock (_disposeLock)
+            {
+                if (_device is not null && _ring.IsFull) CompleteOldestBlocking();
+            }
+
             IDXGIResource? desktopResource = null;
+            var acquired = false;
             try
             {
-                var result = _duplication!.AcquireNextFrame(500, out var frameInfo, out desktopResource);
-                if (result == Vortice.DXGI.ResultCode.WaitTimeout) continue;
-                if (result.Failure)
+                var result = _duplication!.AcquireNextFrame(_ring.HasPending ? PendingPollTimeoutMs : IdleAcquireTimeoutMs, out var frameInfo, out desktopResource);
+                if (result != Vortice.DXGI.ResultCode.WaitTimeout)
                 {
-                    StoppedUnexpectedly?.Invoke(this, WindowCaptureStopReason.Error);
-                    return;
+                    if (result.Failure)
+                    {
+                        StoppedUnexpectedly?.Invoke(this, WindowCaptureStopReason.Error);
+                        return;
+                    }
+                    acquired = true;
+                    // LastPresentTime == 0: só o ponteiro mudou, sem quadro novo.
+                    if (frameInfo.LastPresentTime != 0)
+                    {
+                        frameIndex++;
+                        _stats.FrameAcquired();
+                        // LastPresentTime é QueryPerformanceCounter, não DateTime ticks.
+                        // Tratar QPC como 100 ns só funciona por acaso em algumas máquinas
+                        // e produz pacing irregular nas demais.
+                        var timestampMicros = QpcToMicroseconds(frameInfo.LastPresentTime);
+                        if (_lastEmittedTimestampMicros != long.MinValue && timestampMicros - _lastEmittedTimestampMicros < _quality.FrameIntervalMicros)
+                        {
+                            _stats.FrameSkippedByFps();
+                        }
+                        else
+                        {
+                            _lastEmittedTimestampMicros = timestampMicros;
+                            using var sourceTexture = desktopResource.QueryInterface<ID3D11Texture2D>();
+                            SubmitCapturedTexture(sourceTexture, timestampMicros, frameIndex);
+                        }
+                    }
                 }
-                if (frameInfo.LastPresentTime == 0) continue; // sem quadro novo desde o último acquire (finally já libera)
-
-                frameIndex++;
-                // LastPresentTime é QueryPerformanceCounter, não DateTime ticks.
-                // Tratar QPC como 100 ns só funciona por acaso em algumas máquinas
-                // e produz pacing irregular nas demais.
-                var timestampMicros = QpcToMicroseconds(frameInfo.LastPresentTime);
-                if (_lastEmittedTimestampMicros != long.MinValue && timestampMicros - _lastEmittedTimestampMicros < _quality.FrameIntervalMicros) continue;
-                _lastEmittedTimestampMicros = timestampMicros;
-
-                using var sourceTexture = desktopResource.QueryInterface<ID3D11Texture2D>();
-                ProcessCapturedTexture(sourceTexture, timestampMicros, frameIndex);
             }
             catch (Exception ex)
             {
-                Diagnostic?.Invoke(this, $"DuplicationLoop #{frameIndex} EXCEÇÃO: {ex.GetType().Name} - {ex.Message}");
+                Diag($"DuplicationLoop #{frameIndex} EXCEÇÃO: {ex.GetType().Name} - {ex.Message}");
                 StoppedUnexpectedly?.Invoke(this, WindowCaptureStopReason.Error);
                 return;
             }
             finally
             {
                 desktopResource?.Dispose();
-                try { _duplication?.ReleaseFrame(); } catch { }
+                // A cópia já foi enviada à GPU (e o Flush a submeteu): o quadro
+                // do DXGI volta para o DWM agora, sem esperar a cópia terminar
+                // — a ordem na fila da GPU garante que ela lê o quadro certo.
+                if (acquired) { try { _duplication?.ReleaseFrame(); } catch { } }
             }
+
+            // Só agora, com o quadro do DXGI já devolvido, lê o que a GPU já
+            // terminou de copiar — sem bloquear (DoNotWait).
+            lock (_disposeLock)
+            {
+                if (_device is not null && _ring.HasPending) _ring.Drain(_tryReadReadySlot);
+            }
+            if (CaptureTrace.Enabled && _stats.TryCloseWindow(Stopwatch.GetTimestamp()) is { } summary) CaptureTrace.Write(summary);
         }
+    }
+
+    /// <summary>Lê o slot mais antigo esperando a GPU (Map síncrono). Só usado
+    /// com o anel cheio — o caso normal é <see cref="TryReadSlot"/> sem espera.</summary>
+    private void CompleteOldestBlocking()
+    {
+        if (!_ring.TryPeekOldest(out var slot, out var frame)) return;
+        var started = Stopwatch.GetTimestamp();
+        TryReadSlot(slot, frame, wait: true);
+        _ring.CompleteOldest();
+        _stats.BlockedOnFullRing(Stopwatch.GetTimestamp() - started);
+    }
+
+    private void CompleteAllPendingBlocking()
+    {
+        while (_ring.HasPending) CompleteOldestBlocking();
     }
 
     public async Task StopAsync()
@@ -224,24 +309,24 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         // O await acima já garante que a DuplicationLoop não está mais
         // rodando antes de chegar aqui, mas o lock continua protegendo contra
         // um StopAsync concorrente (chamado de outro lugar) descartar
-        // _device/_stagingTexture no meio de um ProcessCapturedTexture ainda
+        // _device/as texturas de staging no meio de um SubmitCapturedTexture ainda
         // em andamento.
         lock (_disposeLock)
         {
             _duplication?.Dispose();
             DisposeVideoProcessor();
-            _stagingTexture?.Dispose();
+            DisposeStagingTextures();
+            _ring.Clear();
             _context?.Dispose();
             _device?.Dispose();
 
             _duplication = null;
             _context = null;
             _device = null;
-            _stagingTexture = null;
-            _stagingWidth = 0;
-            _stagingHeight = 0;
             _managedFrameBuffer = null;
         }
+        CapturePriority.RestoreProcessGpuPriority(_previousProcessGpuPriority);
+        _previousProcessGpuPriority = null;
         _hwnd = IntPtr.Zero;
     }
 
@@ -255,31 +340,30 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     /// parte depois. Copiar e mapear um monitor 1080p/4K inteiro a cada
     /// quadro só pra recortar uma janela pequena era o tipo de trabalho de
     /// GPU→CPU (bandwidth, não CPU) que sozinho já causava engasgo/instabilidade
-    /// pra quem assistia, ainda mais em taxas de quadro mais altas. Depois de
-    /// ler os bytes, reduz se necessário, checa quadro em branco e dispara
-    /// <see cref="FrameCaptured"/>. Não descarta <paramref name="sourceTexture"/>
-    /// — isso é responsabilidade de quem chamou.
+    /// pra quem assistia, ainda mais em taxas de quadro mais altas. Só ENVIA a
+    /// cópia (e a redução na GPU, quando precisa) para o próximo slot do anel e
+    /// a submete com <c>Flush</c> — a leitura acontece depois, em
+    /// <see cref="TryReadSlot"/>, quando a GPU já terminou. Não descarta
+    /// <paramref name="sourceTexture"/> — isso é responsabilidade de quem chamou.
     /// </summary>
-    private void ProcessCapturedTexture(ID3D11Texture2D sourceTexture, long timestampMicros, int diagnosticIndex)
+    private void SubmitCapturedTexture(ID3D11Texture2D sourceTexture, long timestampMicros, int diagnosticIndex)
     {
         try
         {
-            int width, height;
-            ReadOnlyMemory<byte> packed;
             // StopAsync (chamado da UI) pode disposar _device/_context/
-            // _stagingTexture bem no meio de um quadro em voo — o lock evita
-            // usar objeto COM já descartado.
+            // texturas bem no meio de um quadro em voo — o lock evita usar
+            // objeto COM já descartado.
             lock (_disposeLock)
             {
                 if (_device is null || _context is null || !_isCapturing)
                 {
-                    if (diagnosticIndex <= 8) Diagnostic?.Invoke(this, $"#{diagnosticIndex} saiu dentro do lock: device={_device is not null} context={_context is not null} isCapturing={_isCapturing}");
+                    if (diagnosticIndex <= 8) Diag($"#{diagnosticIndex} saiu dentro do lock: device={_device is not null} context={_context is not null} isCapturing={_isCapturing}");
                     return;
                 }
                 var description = sourceTexture.Description;
                 var monitorWidth = (int)description.Width;
                 var monitorHeight = (int)description.Height;
-                if (diagnosticIndex <= 8) Diagnostic?.Invoke(this, $"#{diagnosticIndex} textura obtida {monitorWidth}x{monitorHeight} formato={description.Format}");
+                if (diagnosticIndex <= 8) Diag($"#{diagnosticIndex} textura obtida {monitorWidth}x{monitorHeight} formato={description.Format}");
 
                 int copyLeft = 0, copyTop = 0, copyWidth = monitorWidth, copyHeight = monitorHeight;
                 if (_hwnd != IntPtr.Zero)
@@ -287,63 +371,111 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
                     var cropRect = TryGetWindowCropRect(monitorWidth, monitorHeight);
                     if (cropRect is null)
                     {
-                        if (diagnosticIndex <= 8) Diagnostic?.Invoke(this, $"#{diagnosticIndex} recorte da janela falhou, pulando quadro");
+                        if (diagnosticIndex <= 8) Diag($"#{diagnosticIndex} recorte da janela falhou, pulando quadro");
                         return;
                     }
                     (copyLeft, copyTop, copyWidth, copyHeight) = cropRect.Value;
-                    if (diagnosticIndex <= 8) Diagnostic?.Invoke(this, $"#{diagnosticIndex} recorte da janela {copyWidth}x{copyHeight} em ({copyLeft},{copyTop})");
+                    if (diagnosticIndex <= 8) Diag($"#{diagnosticIndex} recorte da janela {copyWidth}x{copyHeight} em ({copyLeft},{copyTop})");
                 }
 
                 var (outputWidth, outputHeight) = OutputDimensions(copyWidth, copyHeight, _quality.MaxLongestDimension);
-                if ((outputWidth != copyWidth || outputHeight != copyHeight) && !_gpuDownscaleUnavailable)
+                var needsDownscale = outputWidth != copyWidth || outputHeight != copyHeight;
+                if (needsDownscale && !_gpuDownscaleUnavailable)
                 {
                     try
                     {
                         ScaleOnGpu(sourceTexture, description, copyLeft, copyTop, copyWidth, copyHeight, outputWidth, outputHeight);
+                        Commit(outputWidth, outputHeight, timestampMicros);
+                        return;
                     }
                     catch (Exception ex)
                     {
                         _gpuDownscaleUnavailable = true;
-                        Diagnostic?.Invoke(this, $"Redução na GPU indisponível ({ex.GetType().Name}); usando compatibilidade por CPU.");
+                        Diag($"Redução na GPU indisponível ({ex.GetType().Name}); usando compatibilidade por CPU.");
                     }
                 }
 
-                if ((outputWidth != copyWidth || outputHeight != copyHeight) && _gpuDownscaleUnavailable)
-                {
-                    EnsureStagingTexture(description, copyWidth, copyHeight);
-                    CopyRegionToStaging(sourceTexture, copyLeft, copyTop, copyWidth, copyHeight);
-                    var original = ReadStagingTexture(copyWidth, copyHeight);
-                    var resized = DownscaleIfNeeded(copyWidth, copyHeight, original.ToArray(), _quality.MaxLongestDimension);
-                    width = resized.Width;
-                    height = resized.Height;
-                    packed = resized.Bgra;
-                }
-                else
-                {
-                    if (outputWidth == copyWidth && outputHeight == copyHeight)
-                    {
-                        EnsureStagingTexture(description, copyWidth, copyHeight);
-                        CopyRegionToStaging(sourceTexture, copyLeft, copyTop, copyWidth, copyHeight);
-                    }
-                    width = outputWidth;
-                    height = outputHeight;
-                    packed = ReadStagingTexture(width, height);
-                }
+                // Sem redução, ou redução por CPU (na leitura, ver Deliver): o
+                // slot recebe o recorte no tamanho original.
+                EnsureStagingTextures(description, copyWidth, copyHeight);
+                CopyRegionToStaging(_stagingTextures[_ring.NextWriteSlot]!, sourceTexture, copyLeft, copyTop, copyWidth, copyHeight);
+                Commit(copyWidth, copyHeight, timestampMicros);
             }
-
-            if (IsLikelyBlankFrame(packed.Span)) { _consecutiveBlankFrames++; } else { _consecutiveBlankFrames = 0; }
-            if (_consecutiveBlankFrames == BlankFrameThresholdToFlagProtected)
-            {
-                StoppedUnexpectedly?.Invoke(this, WindowCaptureStopReason.ProtectedContent);
-                return;
-            }
-
-            FrameCaptured?.Invoke(this, new VideoFrameCaptured(width, height, packed, timestampMicros));
         }
         catch (Exception ex)
         {
-            Diagnostic?.Invoke(this, $"#{diagnosticIndex} EXCEÇÃO: {ex.GetType().Name} - {ex.Message}");
+            Diag($"#{diagnosticIndex} EXCEÇÃO: {ex.GetType().Name} - {ex.Message}");
         }
+    }
+
+    private void Commit(int width, int height, long timestampMicros)
+    {
+        // Sem Flush, a cópia ficaria no buffer de comandos do driver até a
+        // próxima chamada que force a submissão — com o Map sem espera, isso
+        // podia ser só no quadro seguinte.
+        _context!.Flush();
+        _ring.Commit(new StagedFrame(width, height, timestampMicros, Stopwatch.GetTimestamp()));
+    }
+
+    /// <summary>Mapeia o slot e entrega o quadro. Com <paramref name="wait"/>
+    /// falso usa <c>DoNotWait</c>: se a GPU ainda não terminou a cópia, devolve
+    /// false na hora em vez de parar a thread de captura.</summary>
+    private bool TryReadSlot(int slot, StagedFrame frame, bool wait)
+    {
+        var texture = _stagingTextures[slot]!;
+        var result = _context!.Map(texture, 0, MapMode.Read, wait ? Vortice.Direct3D11.MapFlags.None : Vortice.Direct3D11.MapFlags.DoNotWait, out var mapped);
+        if (result == Vortice.DXGI.ResultCode.WasStillDrawing) return false;
+        if (result.Failure)
+        {
+            Diag($"Leitura do slot {slot} falhou (0x{result.Code:X8}); quadro descartado.");
+            return true; // descarta o quadro: tentar de novo o mesmo slot travaria o anel
+        }
+        var gpuTicks = Stopwatch.GetTimestamp() - frame.SubmittedAtTicks;
+        try { Deliver(mapped, frame, gpuTicks); }
+        catch (Exception ex) { Diag($"Entrega do quadro falhou: {ex.GetType().Name} - {ex.Message}"); }
+        finally { _context.Unmap(texture, 0); }
+        return true;
+    }
+
+    /// <summary>Entrega o quadro DIRETO da memória mapeada (sem o <c>byte[]</c>
+    /// intermediário de antes — eram ~8 MB copiados à toa por quadro em 1080p,
+    /// com a CPU já disputada pelo jogo). As linhas vão com o pitch da textura;
+    /// ver <see cref="VideoFrameCaptured"/>.</summary>
+    private void Deliver(MappedSubresource mapped, StagedFrame frame, long gpuTicks)
+    {
+        var width = frame.Width;
+        var height = frame.Height;
+        var rowPitch = (int)mapped.RowPitch;
+        ReadOnlyMemory<byte> pixels;
+        int stride;
+        var (outputWidth, outputHeight) = OutputDimensions(width, height, _quality.MaxLongestDimension);
+        if (outputWidth != width || outputHeight != height)
+        {
+            // Compatibilidade: driver sem video processor. Reduz na CPU.
+            var resized = DownscaleIfNeeded(width, height, CopyTight(mapped, width, height), _quality.MaxLongestDimension);
+            (width, height, pixels, stride) = (resized.Width, resized.Height, resized.Bgra, resized.Width * 4);
+        }
+        else if (rowPitch >= width * 4 && (long)mapped.DepthPitch >= (long)rowPitch * height)
+        {
+            pixels = _mappedMemory.Wrap(mapped.DataPointer, checked(rowPitch * height));
+            stride = rowPitch;
+        }
+        else
+        {
+            pixels = CopyTight(mapped, width, height);
+            stride = width * 4;
+        }
+
+        if (IsLikelyBlankFrame(pixels.Span, width, height, stride)) { _consecutiveBlankFrames++; } else { _consecutiveBlankFrames = 0; }
+        if (_consecutiveBlankFrames == BlankFrameThresholdToFlagProtected)
+        {
+            StoppedUnexpectedly?.Invoke(this, WindowCaptureStopReason.ProtectedContent);
+            return;
+        }
+
+        var publishStarted = Stopwatch.GetTimestamp();
+        FrameCaptured?.Invoke(this, new VideoFrameCaptured(width, height, pixels, frame.TimestampMicros));
+        _stats.FramePublished(gpuTicks, Stopwatch.GetTimestamp() - publishStarted);
     }
 
     /// <summary>Lê o retângulo real (sem a borda de redimensionamento
@@ -394,11 +526,15 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         return (left, top, width, height);
     }
 
-    private void EnsureStagingTexture(Texture2DDescription sourceDescription, int width, int height)
+    private void EnsureStagingTextures(Texture2DDescription sourceDescription, int width, int height)
     {
-        if (_stagingTexture is not null && _stagingWidth == width && _stagingHeight == height && _stagingFormat == sourceDescription.Format) return;
+        if (_stagingTextures[0] is not null && _stagingWidth == width && _stagingHeight == height && _stagingFormat == sourceDescription.Format) return;
 
-        _stagingTexture?.Dispose();
+        // Mudou o tamanho (janela redimensionada): entrega o que ainda está na
+        // fila no tamanho antigo antes de trocar as texturas. É raro, então o
+        // Map síncrono aqui não pesa.
+        CompleteAllPendingBlocking();
+        DisposeStagingTextures();
         var description = sourceDescription;
         description.Width = (uint)width;
         description.Height = (uint)height;
@@ -406,38 +542,45 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         description.CPUAccessFlags = CpuAccessFlags.Read;
         description.BindFlags = BindFlags.None;
         description.MiscFlags = ResourceOptionFlags.None;
-        _stagingTexture = _device!.CreateTexture2D(description);
+        for (var slot = 0; slot < _stagingTextures.Length; slot++) _stagingTextures[slot] = _device!.CreateTexture2D(description);
         _stagingWidth = width;
         _stagingHeight = height;
         _stagingFormat = sourceDescription.Format;
-        _managedFrameBuffer = new byte[checked(width * height * 4)];
     }
 
-    private void CopyRegionToStaging(ID3D11Texture2D sourceTexture, int left, int top, int width, int height)
+    private void DisposeStagingTextures()
+    {
+        for (var slot = 0; slot < _stagingTextures.Length; slot++)
+        {
+            _stagingTextures[slot]?.Dispose();
+            _stagingTextures[slot] = null;
+        }
+        _stagingWidth = 0;
+        _stagingHeight = 0;
+    }
+
+    private void CopyRegionToStaging(ID3D11Texture2D staging, ID3D11Texture2D sourceTexture, int left, int top, int width, int height)
     {
         if (left == 0 && top == 0 && width == (int)sourceTexture.Description.Width && height == (int)sourceTexture.Description.Height)
-            _context!.CopyResource(_stagingTexture!, sourceTexture);
+            _context!.CopyResource(staging, sourceTexture);
         else
-            _context!.CopySubresourceRegion(_stagingTexture!, 0, 0, 0, 0, sourceTexture, 0,
+            _context!.CopySubresourceRegion(staging, 0, 0, 0, 0, sourceTexture, 0,
                 new Vortice.Mathematics.Box(left, top, 0, left + width, top + height, 1));
     }
 
-    private unsafe ReadOnlyMemory<byte> ReadStagingTexture(int width, int height)
+    /// <summary>Cópia compacta (sem o pitch) para o <c>byte[]</c> reutilizado —
+    /// só no caminho de compatibilidade (redução por CPU ou pitch inesperado).</summary>
+    private unsafe byte[] CopyTight(MappedSubresource mapped, int width, int height)
     {
         var needed = checked(width * height * 4);
         if (_managedFrameBuffer is null || _managedFrameBuffer.Length != needed) _managedFrameBuffer = new byte[needed];
-        var mapped = _context!.Map(_stagingTexture!, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
-        try
+        fixed (byte* destination = _managedFrameBuffer)
         {
-            fixed (byte* destination = _managedFrameBuffer)
-            {
-                var source = (byte*)mapped.DataPointer;
-                var rowBytes = width * 4;
-                for (var row = 0; row < height; row++)
-                    Buffer.MemoryCopy(source + row * mapped.RowPitch, destination + row * rowBytes, rowBytes, rowBytes);
-            }
+            var source = (byte*)mapped.DataPointer;
+            var rowBytes = width * 4;
+            for (var row = 0; row < height; row++)
+                Buffer.MemoryCopy(source + row * mapped.RowPitch, destination + row * rowBytes, rowBytes, rowBytes);
         }
-        finally { _context.Unmap(_stagingTexture!, 0); }
         return _managedFrameBuffer;
     }
 
@@ -455,6 +598,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     private void ScaleOnGpu(ID3D11Texture2D sourceTexture, Texture2DDescription sourceDescription, int left, int top, int width, int height, int outputWidth, int outputHeight)
     {
         EnsureVideoProcessor(sourceDescription, outputWidth, outputHeight);
+        EnsureStagingTextures(sourceDescription, outputWidth, outputHeight);
         var inputDescription = new VideoProcessorInputViewDescription
         {
             ViewDimension = VideoProcessorInputViewDimension.Texture2D,
@@ -468,7 +612,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         _videoContext.VideoProcessorSetOutputTargetRect(_videoProcessor!, true, new Vortice.RawRect(0, 0, outputWidth, outputHeight));
         _videoContext.VideoProcessorBlt(_videoProcessor!, _processorOutputView!, 0, 1,
             [new VideoProcessorStream { Enable = true, InputSurface = inputView }]);
-        _context!.CopyResource(_stagingTexture!, _processorOutputTexture!);
+        _context!.CopyResource(_stagingTextures[_ring.NextWriteSlot]!, _processorOutputTexture!);
     }
 
     private void EnsureVideoProcessor(Texture2DDescription sourceDescription, int outputWidth, int outputHeight)
@@ -513,7 +657,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
                 ViewDimension = VideoProcessorOutputViewDimension.Texture2D,
                 Texture2D = new Texture2DVideoProcessorOutputView { MipSlice = 0 },
             });
-        EnsureStagingTexture(sourceDescription, outputWidth, outputHeight);
+        EnsureStagingTextures(sourceDescription, outputWidth, outputHeight);
         _processorInputWidth = inputWidth;
         _processorInputHeight = inputHeight;
         _processorOutputWidth = outputWidth;
@@ -585,6 +729,23 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         var stride = strideInPixels * 4;
         for (var i = stride; i < bgra.Length; i += stride)
             if (bgra[i] != b || bgra[i + 1] != g || bgra[i + 2] != r) return false;
+        return true;
+    }
+
+    /// <summary>Mesma heurística para um quadro com pitch (<paramref name="rowStride"/>
+    /// bytes por linha, ≥ largura·4): amostra só pixels de verdade, nunca o
+    /// preenchimento do fim da linha — o driver não garante o conteúdo dele.</summary>
+    internal static bool IsLikelyBlankFrame(ReadOnlySpan<byte> bgra, int width, int height, int rowStride)
+    {
+        if (width <= 0 || height <= 0 || bgra.Length < 4) return true;
+        if (rowStride == width * 4) return IsLikelyBlankFrame(bgra[..(width * height * 4)]);
+        byte b = bgra[0], g = bgra[1], r = bgra[2];
+        var step = Math.Max(1, width * height / 2000);
+        for (long pixel = step; pixel < (long)width * height; pixel += step)
+        {
+            var i = (int)(pixel / width) * rowStride + (int)(pixel % width) * 4;
+            if (bgra[i] != b || bgra[i + 1] != g || bgra[i + 2] != r) return false;
+        }
         return true;
     }
 

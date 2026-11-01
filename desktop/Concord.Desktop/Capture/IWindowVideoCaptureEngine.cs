@@ -9,6 +9,12 @@ public enum WindowCaptureStopReason
     Error,
 }
 
+/// <summary>Um quadro capturado. <see cref="Bgra"/> traz <see cref="Height"/>
+/// linhas de mesmo tamanho — o pitch da textura de staging mapeada, que pode
+/// ser maior que <c>Width·4</c> (o stride é <c>Bgra.Length / Height</c>) — e
+/// aponta direto para a memória mapeada da GPU: só é válido DURANTE o evento
+/// <see cref="IWindowVideoCaptureEngine.FrameCaptured"/>. Quem precisar guardar
+/// o quadro copia antes de retornar (é o que <c>NativeVideoBridge.PublishFrame</c> faz).</summary>
 public sealed record VideoFrameCaptured(int Width, int Height, ReadOnlyMemory<byte> Bgra, long TimestampMicros);
 
 /// <summary>Captura de uma única janela ou de um monitor inteiro via DXGI Desktop Duplication —
@@ -18,7 +24,7 @@ public interface IWindowVideoCaptureEngine : IAsyncDisposable
 {
     event EventHandler<VideoFrameCaptured>? FrameCaptured;
     event EventHandler<WindowCaptureStopReason>? StoppedUnexpectedly;
-    /// <summary>DIAGNÓSTICO TEMPORÁRIO — ver WgcWindowVideoCaptureEngine.ProcessCapturedTexture.</summary>
+    /// <summary>DIAGNÓSTICO TEMPORÁRIO — ver WgcWindowVideoCaptureEngine.Diag (também vai para o arquivo de CONCORD_CAPTURE_TRACE).</summary>
     event EventHandler<string>? Diagnostic;
 
     bool IsCapturing { get; }

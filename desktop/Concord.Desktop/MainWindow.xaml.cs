@@ -2,6 +2,8 @@ using System.ComponentModel;
 using System.Net.Http;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Concord.Desktop.Bridge;
@@ -28,6 +30,10 @@ public partial class MainWindow : Window
     private TrayIconService? _trayIcon;
     private bool _allowClose;
     private WindowState _preFullscreenWindowState = WindowState.Normal;
+    private ResizeMode _preFullscreenResizeMode = ResizeMode.CanResize;
+    private Rect? _preFullscreenBounds;
+    private bool _isFullscreen;
+    private WindowState _lastVisibleWindowState = WindowState.Normal;
     private DispatcherTimer? _updateBannerTimer;
 
     public MainWindow()
@@ -38,7 +44,15 @@ public partial class MainWindow : Window
         _trayIcon = new TrayIconService(this);
         _trayIcon.ExitRequested += (_, _) => { _allowClose = true; Close(); };
 
-        StateChanged += (_, _) => UpdateMaximizeButtonGlyph();
+        StateChanged += (_, _) =>
+        {
+            if (WindowState != WindowState.Minimized && !_isFullscreen) _lastVisibleWindowState = WindowState;
+            UpdateMaximizeButtonGlyph();
+            FitMaximizedContent();
+        };
+        // Maximizada e arrastada para outro monitor (ou com a escala trocada), o transbordo muda.
+        SizeChanged += (_, _) => FitMaximizedContent();
+        DpiChanged += (_, _) => FitMaximizedContent();
         Closing += OnClosingAttempt;
         Closed += OnClosed;
     }
@@ -50,6 +64,7 @@ public partial class MainWindow : Window
         await hostService.InitializeAsync(Browser);
 
         var core = Browser.CoreWebView2;
+        core.NavigationCompleted += OnNavigationCompleted;
         var appVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0";
         var windowsSessionId = System.Diagnostics.Process.GetCurrentProcess().SessionId;
 
@@ -145,19 +160,77 @@ public partial class MainWindow : Window
     private void OnContainsFullScreenElementChanged(object? sender, object e)
     {
         if (Browser.CoreWebView2 is null) return;
-        if (Browser.CoreWebView2.ContainsFullScreenElement)
-        {
-            _preFullscreenWindowState = WindowState;
-            TitleBarGrid.Visibility = Visibility.Collapsed;
-            TitleBarRow.Height = new GridLength(0);
-            if (WindowState != WindowState.Maximized) WindowState = WindowState.Maximized;
-        }
-        else
-        {
-            TitleBarGrid.Visibility = Visibility.Visible;
-            TitleBarRow.Height = new GridLength(36);
-            WindowState = _preFullscreenWindowState;
-        }
+        if (Browser.CoreWebView2.ContainsFullScreenElement) EnterFullscreen();
+        else ExitFullscreen();
+    }
+
+    /// <summary>
+    /// Tela cheia de verdade: cobre o MONITOR inteiro, por cima da barra de tarefas.
+    /// Antes isto só maximizava — a janela ficava na área de trabalho, com a barra de
+    /// tarefas por cima e o transbordo da janela sem borda, e a barra de controles da
+    /// chamada (colada no rodapé) saía cortada.
+    /// </summary>
+    private void EnterFullscreen()
+    {
+        if (_isFullscreen) return;
+        _isFullscreen = true;
+        _preFullscreenWindowState = WindowState;
+        _preFullscreenResizeMode = ResizeMode;
+        // Sai do Maximized primeiro: maximizada, o Windows reaplica a área de
+        // trabalho por cima de qualquer posição que a gente defina.
+        if (WindowState != WindowState.Normal) WindowState = WindowState.Normal;
+        _preFullscreenBounds = new Rect(Left, Top, Width, Height);
+
+        TitleBarGrid.Visibility = Visibility.Collapsed;
+        TitleBarRow.Height = new GridLength(0);
+        ResizeMode = ResizeMode.NoResize; // sem faixa de redimensionar nas bordas do monitor
+        RootGrid.Margin = new Thickness(0);
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (WindowGeometry.MonitorOf(hwnd) is { } screen) WindowGeometry.MoveTo(hwnd, screen.Monitor);
+        else WindowState = WindowState.Maximized; // sem informação do monitor: melhor que nada
+    }
+
+    private void ExitFullscreen()
+    {
+        if (!_isFullscreen) return;
+        _isFullscreen = false;
+        TitleBarGrid.Visibility = Visibility.Visible;
+        TitleBarRow.Height = new GridLength(36);
+        ResizeMode = _preFullscreenResizeMode;
+        WindowState = WindowState.Normal;
+        if (_preFullscreenBounds is { } bounds) { Left = bounds.Left; Top = bounds.Top; Width = bounds.Width; Height = bounds.Height; }
+        WindowState = _preFullscreenWindowState == WindowState.Minimized ? WindowState.Normal : _preFullscreenWindowState;
+        FitMaximizedContent();
+    }
+
+    /// <summary>
+    /// Maximizada, a janela sem borda transborda a área de trabalho pela espessura da
+    /// borda de redimensionamento; a margem devolve o conteúdo (inclusive o rodapé)
+    /// à área visível. Calculada do retângulo real, então vale em qualquer DPI.
+    /// </summary>
+    private void FitMaximizedContent()
+    {
+        if (_isFullscreen) return;
+        if (WindowState != WindowState.Maximized) { RootGrid.Margin = new Thickness(0); return; }
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (WindowGeometry.WindowRect(hwnd) is not { } window || WindowGeometry.MonitorOf(hwnd) is not { } screen) return;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        RootGrid.Margin = WindowGeometry.ToDips(WindowGeometry.Overhang(window, screen.WorkArea), dpi.DpiScaleX, dpi.DpiScaleY);
+    }
+
+    /// <summary>Chamado quando uma segunda execução do Concord pede para esta aparecer
+    /// (ver <see cref="SingleInstance"/>): volta da bandeja/minimizado e vem para a frente.</summary>
+    public void BringToFront()
+    {
+        if (!IsVisible) Show();
+        if (WindowState == WindowState.Minimized) WindowState = _isFullscreen ? WindowState.Normal : _lastVisibleWindowState;
+        Activate();
+        // Activate sozinho às vezes só pisca na barra de tarefas; alternar Topmost
+        // traz a janela para cima sem deixá-la "sempre no topo".
+        Topmost = true;
+        Topmost = false;
+        Focus();
     }
 
     private void OnMinimizeClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -174,9 +247,36 @@ public partial class MainWindow : Window
     /// menu da bandeja (<see cref="TrayIconService.ExitRequested"/>) encerra o processo de verdade.</summary>
     private void OnClosingAttempt(object? sender, CancelEventArgs e)
     {
+        RememberTheme();
         if (_allowClose) return;
         e.Cancel = true;
         Hide();
+    }
+
+    /// <summary>A página terminou de carregar pela primeira vez: o App troca a tela de início por esta janela.</summary>
+    public event EventHandler? FirstPageLoaded;
+    private bool _firstPageLoaded;
+
+    private void OnNavigationCompleted(object? sender, Microsoft.Web.WebView2.Core.CoreWebView2NavigationCompletedEventArgs e)
+    {
+        RememberTheme();
+        if (_firstPageLoaded) return;
+        _firstPageLoaded = true;
+        FirstPageLoaded?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Guarda o tema que a página usa para a tela de início da próxima abertura (ver <see cref="SplashTheme"/>).</summary>
+    private async void RememberTheme()
+    {
+        try
+        {
+            if (Browser.CoreWebView2 is not { } core) return;
+            SplashTheme.Save(await core.ExecuteScriptAsync("localStorage.getItem(\"concord-theme\")"));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            // WebView2 ainda não pronto ou já fechado: fica o tema salvo antes.
+        }
     }
 
     private void OnClosed(object? sender, EventArgs args)

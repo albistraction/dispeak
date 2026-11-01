@@ -23,11 +23,15 @@ desktop resolve isso de verdade via WASAPI process loopback.
 | Protocolo de mensagens JSON tipadas + validação + rate limit | `desktop/Concord.Desktop/Bridge/NativeMessage*.cs` |
 | Roteamento das mensagens (único ponto de entrada/saída) | `desktop/Concord.Desktop/Bridge/WebViewMessageBridge.cs` |
 | Transporte de áudio/vídeo nativo→JS (shared buffer, sem base64) | `desktop/Concord.Desktop/Bridge/Native{Audio,Video}Bridge.cs` |
+| Layout do shared buffer de vídeo (3 slots, seq-lock) | `desktop/Concord.Desktop/Bridge/VideoSharedBufferLayout.cs` |
+| Anel de staging, prioridade de CPU/GPU e diagnóstico da captura | `desktop/Concord.Desktop/Capture/StagingRing.cs`, `Capture/Interop/CapturePriority.cs`, `Capture/CapturePipelineStats.cs` |
 | Lista de janelas capturáveis (só sessão do usuário atual) | `desktop/Concord.Desktop/Capture/ProcessEnumerator.cs` |
 | Captura de áudio WASAPI por processo | `desktop/Concord.Desktop/Capture/WasapiProcessLoopbackEngine.cs` |
 | Captura de vídeo por DXGI Desktop Duplication, recorte e escala D3D11 (nome `Wgc...` é legado) | `desktop/Concord.Desktop/Capture/WgcWindowVideoCaptureEngine.cs` |
 | Orquestra start/stop/lifecycle de uma captura | `desktop/Concord.Desktop/Capture/NativeCaptureCoordinator.cs` |
 | Versão do frontend + manifesto/apply do executável (Velopack) | `desktop/Concord.Desktop/Updates/*.cs` |
+| Uma instância por sessão do Windows: a segunda execução acorda a primeira (inclusive da bandeja) e sai; depois de update do Velopack espera até 10 s a anterior encerrar | `desktop/Concord.Desktop/Shell/SingleInstance.cs`, ligado em `App.xaml.cs` |
+| Tela cheia cobre o monitor inteiro (por cima da barra de tarefas); maximizada, a margem compensa o transbordo da janela sem borda, que cortava o rodapé | `desktop/Concord.Desktop/Shell/WindowGeometry.cs`, `MainWindow.xaml.cs` (`EnterFullscreen`, `FitMaximizedContent`) |
 | Consumo do bridge no frontend (`window.concordDesktop`) | `app/concord-desktop.ts` |
 | Consumo do ring buffer de áudio → `MediaStreamTrack` | `app/desktop-capture-audio.ts` |
 | Consumo do buffer de vídeo → `MediaStreamTrack` | `app/desktop-capture-video.ts` |
@@ -68,8 +72,14 @@ PCM e frames de vídeo nunca viram JSON nem base64. Um
 na mesma memória (evento `sharedbufferreceived` em `chrome.webview`). Áudio
 usa um ring buffer real (produtor único/consumidor único, protocolo
 "escreve dado, depois publica contador" — nunca lê quadro parcial mesmo sem
-lock); vídeo usa "quadro mais recente vence" porque atraso é aceitável ali e
-não em áudio. Do lado JS, o áudio alimenta um `AudioWorklet` →
+lock); vídeo usa três slots com seq-lock por slot (layout versão 2,
+`Bridge/VideoSharedBufferLayout.cs` ↔ `app/desktop-capture-video.ts`): o
+nativo escreve o próximo quadro num slot diferente do que o JS está copiando
+(sem tearing), e o JS lê todos os quadros não lidos ainda intactos a cada
+tick (um tick atrasado pela thread principal da página não perde quadro). O
+JS ainda aceita o layout versão 1 ("último quadro vence") de um app antigo;
+uma página antiga ignora o buffer da versão 2 (sem `capacityBytes`), então
+**publique o frontend antes do app desktop**. Do lado JS, o áudio alimenta um `AudioWorklet` →
 `MediaStreamAudioDestinationNode` → `MediaStreamTrack`; o vídeo alimenta um
 `MediaStreamTrackGenerator` (Breakout Box) com `VideoFrame`s construídos a
 partir dos bytes BGRA. As duas faixas resultantes entram no transporte de
@@ -77,10 +87,37 @@ tela do `RoomClient`: SFU quando configurado, mesh P2P como fallback.
 
 O caminho de vídeo limita os quadros pelo relógio QPC entregue pelo DXGI,
 recorta a janela e reduz para o tamanho solicitado no video processor D3D11
-**antes** da leitura GPU→CPU. A textura de staging e o `byte[]` de destino são
-reutilizados. Ainda existe uma cópia final de BGRA da GPU para a memória
-compartilhada do WebView2; o consumidor JS mantém no máximo um `VideoFrame`
-pendente e libera cada `CoreWebView2SharedBuffer` ao trocar ou parar a faixa.
+**antes** da leitura GPU→CPU. A leitura não bloqueia a captura (correção do
+engasgo com jogo pesado, quando GPU e CPU ficam perto de 100%):
+
+- **Anel de staging** (`Capture/StagingRing.cs`, 3 slots). O quadro N é
+  copiado para um slot livre, a cópia é submetida com `Flush` e o quadro do
+  DXGI é devolvido (`ReleaseFrame`) na hora. Os slots pendentes são mapeados
+  com `MapFlags.DoNotWait`, do mais antigo para o mais novo, só quando a GPU
+  já terminou. Antes, cada quadro fazia um `Map` síncrono logo após a cópia:
+  a thread ficava parada atrás do quadro inteiro do jogo na fila da GPU,
+  segurando o quadro do DXGI, e captura, espera e cópias se somavam em série.
+  O `Map` bloqueante sobra só com o anel cheio (a GPU está 3 quadros atrás),
+  e mesmo assim antes do próximo `AcquireNextFrame`, nunca com um quadro
+  adquirido na mão.
+- **Prioridade** (`Capture/Interop/CapturePriority.cs`). A thread de captura
+  é dedicada (não é do pool) e fica registrada no MMCSS "Capture". O device
+  de captura usa `IDXGIDevice.SetGPUThreadPriority(7)`, e o processo sobe a
+  classe de escalonamento de GPU para HIGH durante a captura
+  (`D3DKMTSetProcessSchedulingPriorityClass`, restaurada no stop). REALTIME
+  exigiria administrador. Tudo é melhor esforço: se o Windows recusar, a
+  captura segue na prioridade normal.
+- **Menos cópias**. O quadro vai da memória mapeada direto para o shared
+  buffer (`Capture/MappedMemory.cs`, sem o `byte[]` intermediário), com o
+  pitch da textura. `VideoFrameCaptured.Bgra` só vale durante o evento, e o
+  stride é `Bgra.Length / Height`. O `VideoFrame` recebe o `stride` em
+  `layout`.
+- **Diagnóstico**. `CONCORD_CAPTURE_TRACE=1` grava um resumo por segundo
+  (`Capture/CapturePipelineStats.cs`) em
+  `%LocalAppData%\Concord\capture-trace.log`. Desligado por padrão.
+
+O consumidor JS mantém no máximo um lote de `VideoFrame`s pendente e libera
+cada `CoreWebView2SharedBuffer` ao trocar ou parar a faixa.
 
 O WASAPI opera em modo orientado a evento, já solicita float32 estéreo/48 kHz
 (formato do AudioWorklet/WebRTC) e reutiliza arrays do pool. O medidor visual
@@ -106,12 +143,18 @@ e `LoopbackActivationParams_OnlyEverBuildsProcessTreeMode_NeverGlobal`.
   detecta versão nova (`/api/app-version`) e emite `update.available`; o
   React, que já sabe se o usuário está numa chamada, decide a hora de
   `location.reload()`.
-- **App nativo**: `DesktopUpdateService` baixa e valida SHA-256 em segundo
-  plano e emite `update.ready`, mas só aplica automaticamente
-  (`ApplyOnNextRestartAsync`) quando o manifesto é `mandatory` **e**
-  `NativeCaptureCoordinator.IsCapturing` é falso. Fora isso, a troca some
-  para o próximo fechamento orgânico do app ou para o clique do usuário em
-  "reiniciar".
+- **App nativo, na abertura** (desde 2026-11-01): antes da janela principal, a
+  tela de início (`Shell/SplashWindow.xaml`, fluxo em `Updates/StartupUpdateFlow.cs`)
+  procura versão nova (até 6 s), baixa com progresso, valida o SHA-256 e instala
+  reabrindo o app — na abertura não há chamada nem captura. Sem rede, feed
+  inválido ou falha, abre a versão atual. A janela principal carrega a página
+  camuflada pelo DWM atrás da tela de início (o WebView2 não navega numa janela
+  escondida) e aparece quando a página termina de carregar (máx. 20 s). O tema da
+  tela de início é o último que a página usou (`Shell/SplashTheme.cs`).
+- **App nativo, com o app aberto**: `DesktopUpdateService` baixa e valida SHA-256 em segundo
+  plano a cada 30 min e emite `update.ready`; arma a troca para o próximo
+  fechamento (`ApplyOnNextRestartAsync`) se `NativeCaptureCoordinator.IsCapturing`
+  é falso. Se o usuário só fecha no X (bandeja), a troca acontece na próxima abertura.
 
 ## Ameaça modelada: página comprometida dentro do WebView2
 
@@ -142,7 +185,11 @@ outro processo arbitrário, nem a uma origem diferente da confiável.
   Windows App Runtime instalado na máquina do usuário). WPF builda com
   `dotnet build`/`dotnet publish` puro e é totalmente self-contained, sem
   runtime externo — ver "Por que WPF, não WinUI3" em `desktop/README.md`.
-- O app inteiro compila limpo e os 92 testes passam com `dotnet
+- A conversão BGRA→NV12 ainda acontece no encoder do Chromium, não na GPU da
+  captura. Mandar NV12 (1,5 B/px em vez de 4) pelo video processor que já
+  existe é o próximo passo, se o rastreio mostrar a publicação ou o encoder
+  como gargalo. Ele muda o contrato da ponte dos dois lados.
+- O app inteiro compila limpo e os 114 testes passam com `dotnet
   build`/`dotnet test` puro; a instalação real via `vpk`/Velopack foi testada
   e abre a janela sem nenhuma dependência de runtime pré-instalada. O que
   ainda não foi validado com hardware real: WASAPI process loopback contra um

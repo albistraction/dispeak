@@ -4,68 +4,55 @@ namespace Concord.Desktop.Bridge;
 
 /// <summary>
 /// Mesmo mecanismo de <see cref="NativeAudioBridge"/> (CoreWebView2SharedBuffer,
-/// sem base64/JSON grande), mas de "quadro mais recente vence" em vez de ring
-/// buffer: vídeo tolera perder um quadro atrasado, áudio não. Header: [0..4)
-/// frameCounter, [4..8) width, [8..12) height, [12..16) reservado, [16..24)
-/// timestampMicros (o instante real de captura do quadro, não de quando o JS
-/// checou o buffer — ver comentário em PublishFrame). O JS lê o contador, e se
-/// mudou desde a última leitura, copia os bytes BGRA e monta um
-/// <c>VideoFrame</c> para um <c>MediaStreamTrackGenerator</c> — ver
+/// sem base64/JSON grande). O layout — três slots com seq-lock por slot, para
+/// o JS nunca ler um quadro rasgado nem perder quadro por jitter do timer — está
+/// em <see cref="VideoSharedBufferLayout"/>. O JS lê os quadros novos e monta
+/// <c>VideoFrame</c>s para um <c>MediaStreamTrackGenerator</c> — ver
 /// <c>app/desktop-capture-video.ts</c>.
 /// </summary>
 public sealed class NativeVideoBridge : IDisposable
 {
-    private const int HeaderBytes = 24;
     private CoreWebView2SharedBuffer? _sharedBuffer;
     private IntPtr _bufferPointer;
-    private int _allocatedCapacityBytes;
-    private uint _frameCounter;
+    private int _totalBytes;
+    private int _slotBytes;
+    private uint _frameNumber;
     private readonly CoreWebView2 _core;
 
     public NativeVideoBridge(CoreWebView2 core) => _core = core;
 
+    /// <param name="bgra">O quadro como <paramref name="height"/> linhas de
+    /// mesmo tamanho (pitch ≥ largura·4) — ver <see cref="Capture.VideoFrameCaptured"/>.
+    /// Copiado num bloco só, sem reempacotar as linhas.</param>
     /// <param name="timestampMicros">Instante real de captura do quadro (de
-    /// <see cref="VideoFrameCaptured.TimestampMicros"/>, derivado do timestamp
+    /// <see cref="Capture.VideoFrameCaptured.TimestampMicros"/>, derivado do timestamp
     /// de apresentação do DXGI) — NÃO o instante em que o JS leu o buffer.
     /// O JS faz polling num timer fixo (16ms) mas quadros novos só chegam
     /// quando a tela realmente muda, em intervalos irregulares; usar
     /// <c>performance.now()</c> no momento da leitura como timestamp do
     /// <c>VideoFrame</c> gerava espaçamento artificial e errático entre
-    /// quadros (o polling é regular, a chegada de quadros novos não é),
-    /// confundindo o pacer/jitter buffer do WebRTC do lado de quem assiste —
-    /// via de fora, isso aparece como "trava e depois pula", exatamente o
-    /// sintoma relatado. Gravar o timestamp real de captura aqui deixa o
-    /// espaçamento entre quadros no <c>VideoFrame</c> refletir a cadência
-    /// real da captura, não a do polling.</param>
+    /// quadros, que o pacer/jitter buffer do WebRTC de quem assiste lia como
+    /// "trava e depois pula".</param>
     public unsafe void PublishFrame(int width, int height, ReadOnlySpan<byte> bgra, long timestampMicros)
     {
         try
         {
-            var neededBytes = HeaderBytes + bgra.Length;
-            if (_sharedBuffer is null || neededBytes > _allocatedCapacityBytes)
+            if (VideoSharedBufferLayout.StrideOf(width, height, bgra.Length) is not { } stride) return;
+            if (_sharedBuffer is null || bgra.Length > _slotBytes)
             {
-                // PublishFrame agora é chamado da worker thread free-threaded do
-                // DXGI (ver WgcWindowVideoCaptureEngine), não mais da UI — mas
+                // PublishFrame é chamado da thread de captura, não da UI — mas
                 // CreateSharedBuffer/PostSharedBufferToScript são APIs do
                 // CoreWebView2 e exigem rodar na thread que é dona do WebView2.
                 // Isso só acontece na primeira publicação e quando o tamanho
-                // capturado muda (raro), nunca por quadro.
+                // capturado cresce além da folga (raro), nunca por quadro.
+                var frameBytes = bgra.Length;
                 var dispatcher = System.Windows.Application.Current?.Dispatcher;
-                if (dispatcher is not null && !dispatcher.CheckAccess()) dispatcher.Invoke(() => Allocate(neededBytes));
-                else Allocate(neededBytes);
+                if (dispatcher is not null && !dispatcher.CheckAccess()) dispatcher.Invoke(() => Allocate(frameBytes));
+                else Allocate(frameBytes);
             }
 
-            var destination = new Span<byte>((void*)(_bufferPointer + HeaderBytes), bgra.Length);
-            bgra.CopyTo(destination);
-
-            *(int*)(_bufferPointer + 4) = width;
-            *(int*)(_bufferPointer + 8) = height;
-            *(long*)(_bufferPointer + 16) = timestampMicros;
-            _frameCounter++;
-            // O contador no próprio shared buffer é a barreira de publicação:
-            // dimensões/timestamp/pixels precisam estar visíveis antes de o JS
-            // observar que existe um quadro novo.
-            Volatile.Write(ref *(int*)_bufferPointer, unchecked((int)_frameCounter));
+            var buffer = new Span<byte>((void*)_bufferPointer, _totalBytes);
+            VideoSharedBufferLayout.WriteFrame(buffer, _slotBytes, ++_frameNumber, width, height, stride, timestampMicros, bgra);
         }
         catch (Exception)
         {
@@ -73,16 +60,18 @@ public sealed class NativeVideoBridge : IDisposable
         }
     }
 
-    private void Allocate(int minimumBytes)
+    private unsafe void Allocate(int frameBytes)
     {
-        // Realoca com folga (25%) para não recriar o shared buffer a cada
-        // pequena variação de resolução da janela capturada.
         _sharedBuffer?.Dispose();
-        _allocatedCapacityBytes = (int)(minimumBytes * 1.25);
-        _sharedBuffer = _core.Environment.CreateSharedBuffer((ulong)_allocatedCapacityBytes);
+        _slotBytes = VideoSharedBufferLayout.SlotBytesFor(frameBytes);
+        _totalBytes = VideoSharedBufferLayout.TotalBytesFor(_slotBytes);
+        _sharedBuffer = _core.Environment.CreateSharedBuffer((ulong)_totalBytes);
         _bufferPointer = _sharedBuffer.Buffer;
-        var additionalData = $$"""{"headerBytes":{{HeaderBytes}},"capacityBytes":{{_allocatedCapacityBytes}}}""";
-        _core.PostSharedBufferToScript(_sharedBuffer, CoreWebView2SharedBufferAccess.ReadOnly, additionalData);
+        // Buffer novo = numeração nova: o JS zera o "último lido" ao receber
+        // este buffer, então não há latestFrame herdado do anterior.
+        _frameNumber = 0;
+        VideoSharedBufferLayout.Initialize(new Span<byte>((void*)_bufferPointer, _totalBytes));
+        _core.PostSharedBufferToScript(_sharedBuffer, CoreWebView2SharedBufferAccess.ReadOnly, VideoSharedBufferLayout.AdditionalDataJson(_slotBytes));
     }
 
     /// <summary>
@@ -101,8 +90,9 @@ public sealed class NativeVideoBridge : IDisposable
         _sharedBuffer?.Dispose();
         _sharedBuffer = null;
         _bufferPointer = IntPtr.Zero;
-        _allocatedCapacityBytes = 0;
-        _frameCounter = 0;
+        _totalBytes = 0;
+        _slotBytes = 0;
+        _frameNumber = 0;
     }
 
     public void Dispose()

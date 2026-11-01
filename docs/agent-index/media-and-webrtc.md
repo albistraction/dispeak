@@ -146,8 +146,10 @@ O limite é só da captura/transmissão; não altera o FPS do jogo.
 ou `"detail"` (perfil nitidez); áudio sempre `"music"`.
 
 No Concord Desktop, a origem nativa usa DXGI Desktop Duplication, recorte e
-redução D3D11 antes da leitura GPU→CPU; shared buffers entregam BGRA/PCM ao
-WebView2 sem base64. A faixa nativa usa `contentHint="motion"` e
+redução D3D11 antes da leitura GPU→CPU. A leitura usa um anel de staging com
+`Map` sem espera numa thread MMCSS de prioridade de GPU alta, para não
+engasgar com um jogo saturando GPU e CPU. Shared buffers entregam BGRA/PCM ao
+WebView2 sem base64, e o vídeo vai em 3 slots com seq-lock. A faixa nativa usa `contentHint="motion"` e
 `degradationPreference="maintain-framerate"`, inclusive no perfil de
 nitidez, para o jogo não virar uma sequência de quadros estáticos. Detalhes e
 o limite residual GPU→CPU estão em [desktop.md](desktop.md).

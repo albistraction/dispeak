@@ -27,6 +27,15 @@ public static class DesktopEnvironment
         Environment.GetEnvironmentVariable("CONCORD_DESKTOP_DEVTOOLS") == "1";
 #endif
 
+    /// <summary>Diagnóstico de desempenho da captura nativa (tempo de GPU, de
+    /// bloqueio e de publicação por quadro, resumidos por segundo) em
+    /// <see cref="CaptureTraceFile"/>. Desligado por padrão: só liga com
+    /// <c>CONCORD_CAPTURE_TRACE=1</c> explícito.</summary>
+    public static bool CaptureTraceEnabled => Environment.GetEnvironmentVariable("CONCORD_CAPTURE_TRACE") == "1";
+
+    public static string CaptureTraceFile => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Concord", "capture-trace.log");
+
     public static string UserDataFolder => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Concord", "WebView2");
 

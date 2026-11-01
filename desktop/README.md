@@ -97,21 +97,39 @@ taxa (`NativeMessageValidatorTests`), comparação de versão/manifesto
 cleanup, duas capturas simultâneas, parada atrasada não derruba uma captura
 mais nova, e a garantia estrutural de que só o processo escolhido (nunca
 Discord/loopback global) é usado — em `NativeCaptureCoordinatorTests`, com
-fakes de WASAPI/DXGI (nada de COM real roda em teste). 92 testes, todos
-passando, ~250ms.
+fakes de WASAPI/DXGI (nada de COM real roda em teste). Também cobre o anel de
+staging (`StagingRingTests`), o layout do shared buffer de vídeo
+(`VideoSharedBufferLayoutTests`) e o resumo de diagnóstico da captura
+(`CapturePipelineStatsTests`). 114 testes, todos passando, ~250ms.
 
 ## Pipeline de mídia e desempenho
 
 - A captura usa DXGI Desktop Duplication tanto para monitor quanto para
   janela; no segundo caso recorta apenas a área da janela no monitor.
 - Recorte e redução até o limite solicitado (normalmente 1080p) acontecem no
-  video processor D3D11. Só a imagem final cruza GPU→CPU; texturas de staging
-  e memória gerenciada são reutilizadas entre quadros.
+  video processor D3D11. Só a imagem final cruza GPU→CPU.
+- A leitura GPU→CPU nunca bloqueia a captura: um anel de 3 texturas de
+  staging (`StagingRing`) recebe a cópia do quadro N, o quadro do DXGI é
+  devolvido na hora, e os slots são mapeados com `DoNotWait` só quando a GPU
+  já terminou. A thread de captura é dedicada, registrada no MMCSS
+  ("Capture"), e o device de captura e o processo sobem a prioridade de GPU
+  (`SetGPUThreadPriority(7)`, classe de escalonamento HIGH) durante a
+  captura. Sem isso, um jogo com GPU/CPU perto de 100% fazia cada quadro
+  esperar o quadro inteiro do jogo num `Map` síncrono.
+- O quadro vai da memória mapeada direto para o shared buffer (sem `byte[]`
+  intermediário), com o pitch da textura; o `VideoFrame` recebe o `stride`.
 - O pacing de 30 fps usa a frequência real do QPC informada pelo sistema.
   `LastPresentTime` do DXGI não é `TimeSpan.Ticks`.
-- O bridge usa shared buffers do WebView2 sem base64. O JS remove listeners e
-  chama `chrome.webview.releaseBuffer` ao trocar/parar uma captura, mantendo
+- O bridge usa shared buffers do WebView2 sem base64. O de vídeo (layout
+  versão 2, `VideoSharedBufferLayout`) tem 3 slots com seq-lock por slot: o
+  JS nunca lê um quadro rasgado e um tick atrasado do timer lê os quadros que
+  ficaram em vez de perdê-los. O JS remove listeners e chama
+  `chrome.webview.releaseBuffer` ao trocar/parar uma captura, mantendo
   somente um write de vídeo pendente para evitar fila e latência acumulada.
+- Diagnóstico de desempenho: com `CONCORD_CAPTURE_TRACE=1`, a captura grava
+  por segundo, em `%LocalAppData%\Concord\capture-trace.log`, os quadros
+  publicados, o tempo de GPU de cada cópia, o tempo bloqueado com o anel
+  cheio e o tempo de publicação. Desligado por padrão; nada sai da máquina.
 - O áudio WASAPI é orientado a evento e já entra como float32 estéreo/48 kHz;
   o medidor de nível é limitado a 10 Hz e o envio de amostras continua em
   tempo real. Mensagens de estado são enfileiradas na UI, nunca bloqueiam a
@@ -228,10 +246,11 @@ uma versão `1.0.1` repetindo os passos 1–3 e confirme que o app já instalado
 detecta, baixa e aplica a atualização sozinho (o `vpk pack` da segunda versão
 já gera automaticamente um pacote delta a partir da primeira).
 
-O app verifica `/api/desktop/manifest` a cada 30 minutos (e ao abrir), baixa
-em segundo plano, valida o SHA-256, e só troca o executável no próximo
-fechamento normal do app ou quando o usuário clica em "reiniciar" — nunca
-enquanto `NativeCaptureCoordinator.IsCapturing` é verdadeiro.
+Ao abrir, a tela de início procura versão nova, baixa com progresso, valida o
+SHA-256 e instala reabrindo o app (sem rede ou com falha, abre a versão atual).
+Com o app aberto, ele verifica `/api/desktop/manifest` a cada 30 minutos, baixa
+em segundo plano e troca o executável no próximo fechamento ou na próxima
+abertura — nunca enquanto `NativeCaptureCoordinator.IsCapturing` é verdadeiro.
 
 ## Publicar uma atualização web
 
