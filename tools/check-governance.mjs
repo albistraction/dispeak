@@ -55,6 +55,8 @@ export function runChecks(root = process.cwd(), { write = false } = {}) {
       const candidate = token.replace(/[:#].*$/, "").replace(/[,.;)]$/, "");
       if (!candidate.includes("/") || candidate.startsWith("/") || /^[a-z]+:/i.test(candidate)) continue;
       if (/[*<>{}]|NNNN|\.\.\./.test(candidate) || !/\.[A-Za-z]{1,6}$/.test(candidate)) continue;
+      // Saída de build não existe num checkout limpo (CI): citar o artefato gerado é legítimo.
+      if (/^(dist|\.vinext|node_modules|bin|obj)\/|\/(bin|obj)\//.test(candidate)) continue;
       if (!exists(candidate)) fail("doc-paths", `${doc}: caminho citado não existe → ${candidate}`);
     }
   }
