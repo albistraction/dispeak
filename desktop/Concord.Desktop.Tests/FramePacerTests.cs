@@ -50,12 +50,30 @@ public class FramePacerTests
     }
 
     [Fact]
-    public void AfterTheScreenStopsChanging_NoBurstToCatchUp()
+    public void IrregularGameBelowTarget_BurstyPairs_LosesNoFrames()
+    {
+        // Forma do CS2 no trace da 1.0.6: ~48 quadros/s em pares colados (3 ms) e um buraco.
+        // A grade de horários publicava ~35; o balde publica todos.
+        var pacer = new FramePacer(Sixty);
+        var published = 0;
+        var t = 0L;
+        for (var pair = 0; pair < 24 * 5; pair++)
+        {
+            if (pacer.ShouldPublish(t)) published++;
+            if (pacer.ShouldPublish(t + 3_000)) published++;
+            t += 1_000_000 / 24;
+        }
+        Assert.Equal(240, published);
+    }
+
+    [Fact]
+    public void AfterTheScreenStopsChanging_BurstIsAtMostTwoFrames()
     {
         var pacer = new FramePacer(Sixty);
         Assert.True(pacer.ShouldPublish(0));
         Assert.True(pacer.ShouldPublish(2_000_000)); // 2 s sem quadro novo
-        Assert.False(pacer.ShouldPublish(2_000_000 + 2_000)); // 2 ms depois: não é rajada
-        Assert.True(pacer.ShouldPublish(2_000_000 + Sixty));
+        Assert.True(pacer.ShouldPublish(2_000_000 + 1_000));
+        Assert.False(pacer.ShouldPublish(2_000_000 + 2_000)); // terceiro colado: não compensa o tempo parado
+        Assert.True(pacer.ShouldPublish(2_000_000 + 2_000 + Sixty));
     }
 }

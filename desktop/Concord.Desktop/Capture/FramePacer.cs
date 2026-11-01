@@ -1,42 +1,43 @@
 namespace Concord.Desktop.Capture;
 
 /// <summary>
-/// Decide quais quadros do DXGI publicar para respeitar o fps pedido.
-/// <para>
-/// Antes: descartava todo quadro que chegasse menos de um intervalo depois do
-/// último publicado. Isso não limita a N fps, limita a "metade da taxa da fonte"
-/// quando ela é maior que N: CS2 a 94 Hz (quadros a cada 10,6 ms) com 60 fps
-/// pedidos publicava um sim, um não — ~47 fps; e um jogo a 60 Hz com jitter de
-/// apresentação (16,4 ms, 16,9 ms…) perdia todo quadro adiantado. Medido no
-/// trace da 1.0.5: 94 do DXGI → 42,8 publicados.
-/// </para>
-/// <para>
-/// Agora: uma grade de horários (um a cada intervalo). Um quadro é publicado se
-/// chega até meio intervalo antes do próximo horário; o horário avança um
-/// intervalo por quadro publicado, então a média fica em N fps qualquer que seja
-/// a taxa da fonte, e o jitter não descarta quadro. Se a fonte parar (tela
-/// parada) e voltar, a grade recomeça do quadro novo em vez de "compensar"
-/// publicando uma rajada.
-/// </para>
+/// Decide quais quadros do DXGI publicar para respeitar o fps pedido: balde de
+/// fichas que enche no ritmo do alvo (uma ficha por intervalo) e guarda no máximo
+/// <see cref="BurstFrames"/>; cada quadro publicado gasta uma.
+/// <list type="bullet">
+/// <item>Fonte acima do alvo: a média fica no alvo (CS2 a 94 Hz → 60, não 47 como
+/// no filtro original da 1.0.5, que publicava um quadro sim, um não).</item>
+/// <item>Fonte abaixo do alvo, mesmo irregular: nada é descartado. O CS2 entrega em
+/// rajadas (dois quadros a poucos ms, depois um buraco); a grade de horários da
+/// 1.0.6 descartava o segundo de cada par — trace: 49 do DXGI → 34,5 publicados.
+/// As fichas acumuladas no buraco pagam a rajada.</item>
+/// <item>Tela parada e depois volta: no máximo <see cref="BurstFrames"/> quadros
+/// seguidos, nunca uma rajada para "compensar" o tempo parado.</item>
+/// </list>
 /// </summary>
 public sealed class FramePacer
 {
+    public const double BurstFrames = 2.0;
+
     private readonly long _intervalMicros;
-    private long _nextDueMicros = long.MinValue;
+    private double _tokens = BurstFrames;
+    private long _lastMicros = long.MinValue;
 
     public FramePacer(long intervalMicros) => _intervalMicros = Math.Max(1, intervalMicros);
 
     public bool ShouldPublish(long timestampMicros)
     {
-        if (_nextDueMicros == long.MinValue)
-        {
-            _nextDueMicros = timestampMicros + _intervalMicros;
-            return true;
-        }
-        if (timestampMicros < _nextDueMicros - _intervalMicros / 2) return false;
-        _nextDueMicros = Math.Max(_nextDueMicros + _intervalMicros, timestampMicros + _intervalMicros);
+        if (_lastMicros != long.MinValue && timestampMicros > _lastMicros)
+            _tokens = Math.Min(BurstFrames, _tokens + (double)(timestampMicros - _lastMicros) / _intervalMicros);
+        if (_lastMicros == long.MinValue || timestampMicros > _lastMicros) _lastMicros = timestampMicros;
+        if (_tokens < 1.0) return false;
+        _tokens -= 1.0;
         return true;
     }
 
-    public void Reset() => _nextDueMicros = long.MinValue;
+    public void Reset()
+    {
+        _tokens = BurstFrames;
+        _lastMicros = long.MinValue;
+    }
 }
