@@ -1,28 +1,35 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useState, useSyncExternalStore } from "react";
 import { api, ApiError, onSessionExpired, prefetch } from "./api-client";
 import { AdminPanel } from "./features/account/admin-panel";
 import { Button, FormError, TextInput } from "./ui";
 import WorkspaceClient, { User } from "./workspace-client";
+import { readTheme, subscribeTheme, type Theme } from "./workspace-client/local-preferences";
 
 type AccountMode = "login" | "register" | "forgot" | "reset";
 type AccountCompletion = "registration" | "recovery" | "reset" | "";
 
+/* Esta página é renderizada no servidor: tema e link de redefinição só existem no navegador, então entram por
+   useSyncExternalStore (o servidor e a hidratação veem o padrão; logo depois vale o valor real), não por setState
+   num efeito de montagem. */
+const serverTheme = (): Theme => "light";
+const subscribeHash = (onChange: () => void) => { window.addEventListener("hashchange", onChange); return () => window.removeEventListener("hashchange", onChange); };
+const readResetToken = () => new URLSearchParams(window.location.hash.slice(1)).get("reset-password")?.trim() ?? "";
+const serverResetToken = () => "";
+
 export default function Page() {
   const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [accountMode, setAccountMode] = useState<AccountMode>("login");
+  const [sessionChecked, setSessionChecked] = useState(false);
+  const [chosenMode, setChosenMode] = useState<AccountMode | null>(null);
   const [completion, setCompletion] = useState<AccountCompletion>("");
-  const [resetToken, setResetToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [theme, setTheme] = useState<"light" | "dark">("light");
-
-  useEffect(() => {
-    const saved = localStorage.getItem("concord-theme");
-    setTheme(saved === "dark" || saved === "light" ? saved : (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
-  }, []);
+  const theme = useSyncExternalStore(subscribeTheme, readTheme, serverTheme);
+  // O link #reset-password=… abre direto em "Criar nova senha", sem checar sessão; escolher outro modo (ou concluir) fixa o modo.
+  const resetToken = useSyncExternalStore(subscribeHash, readResetToken, serverResetToken);
+  const accountMode: AccountMode = chosenMode ?? (resetToken ? "reset" : "login");
+  const loading = !sessionChecked && !resetToken && chosenMode === null;
 
   useEffect(() => {
     /* app montou de verdade — o splash estático de app/layout.tsx (visível no primeiro
@@ -38,13 +45,7 @@ export default function Page() {
   }, [theme]);
 
   useEffect(() => {
-    const reset = new URLSearchParams(window.location.hash.slice(1)).get("reset-password")?.trim();
-    if (reset) {
-      setResetToken(reset);
-      setAccountMode("reset");
-      setLoading(false);
-      return;
-    }
+    if (readResetToken()) return;
     /* dispara em paralelo com a checagem de sessão — se o login for confirmado,
        workspace-client.tsx reaproveita essas mesmas requisições (ver prefetch() em
        api-client.ts) em vez de só começar a buscar depois que a sessão responder */
@@ -54,7 +55,7 @@ export default function Page() {
     api<{ user: User }>("/api/auth/me")
       .then((result) => setUser(result.user))
       .catch(() => undefined)
-      .finally(() => setLoading(false));
+      .finally(() => setSessionChecked(true));
   }, []);
 
   useEffect(() => {
@@ -79,8 +80,8 @@ export default function Page() {
       } else if (accountMode === "reset") {
         if (values.password !== values.confirmPassword) throw new Error("As senhas não coincidem.");
         await api("/api/auth/reset-password", { method: "POST", body: JSON.stringify({ token: resetToken, password: values.password }) });
+        setChosenMode("reset"); // o hash sai logo abaixo: o modo continua "reset" para mostrar a conclusão
         window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
-        setResetToken("");
         setCompletion("reset");
       } else if (accountMode === "register") {
         const result = await api<{ status: string; user?: User }>("/api/auth/register", { method: "POST", body: JSON.stringify(values) });
@@ -100,7 +101,7 @@ export default function Page() {
   }
 
   function showAccountMode(mode: AccountMode) {
-    setAccountMode(mode);
+    setChosenMode(mode);
     setCompletion("");
     setError("");
   }

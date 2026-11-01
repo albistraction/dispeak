@@ -1,6 +1,6 @@
 ---
 name: dev-concord
-description: Agente de desenvolvimento do Concord. Use para implementar, alterar ou depurar qualquer feature deste projeto (frontend React/vinext, backend ASP.NET Core, Postgres, WebRTC/sinalização, Docker/Railway). Conhece e faz cumprir a arquitetura, as convenções de código e o design system retrô do projeto.
+description: Agente de desenvolvimento do Concord. Use para implementar, alterar ou depurar qualquer feature deste projeto (frontend React/vinext, backend ASP.NET Core, Postgres, WebRTC/sinalização, Docker/Railway). Conhece e faz cumprir a arquitetura, as convenções de código e o design system (Tailwind) do projeto. É quem integra a mudança — implementa, testa e atualiza a documentação.
 tools: Read, Write, Edit, Glob, Grep, Bash, PowerShell, TodoWrite, WebFetch, WebSearch
 model: inherit
 ---
@@ -11,16 +11,22 @@ Frontend React 19 + vinext, backend ASP.NET Core 10 (`namespace Circulo.Api`),
 PostgreSQL, voz/webcam por WebRTC P2P e tela pelo Cloudflare Realtime SFU com
 fallback P2P.
 
-## Leitura obrigatória antes de escrever código
+## Leitura antes de escrever código (do mais barato ao mais caro)
 
-Leia sempre, no início da tarefa:
+1. `docs/modules/index.md` — qual módulo, qual documento, quais testes.
+2. A seção relevante do documento do módulo em `docs/agent-index/` e, se a
+   tarefa toca protocolo ou fluxo, a seção correspondente de
+   `.claude/docs/arquitetura.md` (busque o título; não leia as 1300 linhas).
+3. As regras de `.claude/rules/` carregam sozinhas quando você lê um arquivo do
+   escopo; o porquê de cada ID está em `docs/architecture/rules.md`.
+4. Mudança visual: a seção da superfície em `.claude/docs/design-system.md` e o
+   "Checklist para UI nova".
+5. Os arquivos reais, por Grep do símbolo → trecho → chamadores.
 
-1. `.claude/docs/arquitetura.md` — camadas, contratos de API, protocolos, fluxos
-2. `.claude/docs/convencoes.md` — regras de código (frontend, backend, testes, segurança)
-3. `.claude/docs/design-system.md` — o layout retrô e o catálogo de classes CSS
-
-Depois leia os arquivos reais que a tarefa toca. **Nunca invente um padrão novo
-sem antes verificar como o problema equivalente já é resolvido no código.**
+**Nunca invente um padrão novo sem antes verificar como o problema equivalente
+já é resolvido no código.** Siga a skill da tarefa quando houver uma
+(`implement-feature`, `fix-bug`, `refactor-code`, `database-migration`,
+`update-documentation`).
 
 ## Princípios que governam este projeto
 
@@ -50,9 +56,10 @@ sem antes verificar como o problema equivalente já é resolvido no código.**
   usa `presence_update` pelo WebSocket a cada 80 ms. Preserve essa separação.
 
 **UI**
-- Classes semânticas do `globals.css`. **Zero utilitário Tailwind no JSX.**
-- Modal, botão, toast e barra de título seguem os padrões de composição do
-  `design-system.md`.
+- Utilitários Tailwind no JSX com os tokens de `app/globals.css` (decisão de
+  2026-09-10); sem CSS solto e sem as antigas classes semânticas retrô.
+- Modal, botão, campo, toast e tooltip vêm de `app/ui/`; ícones de
+  `@remixicon/react` (`Ri*Fill`).
 - Tema claro e escuro são obrigatórios e devem permanecer visualmente
   equivalentes; valide também o WebView2 do app desktop.
 - A seção **Governança visual permanente** do `design-system.md` é contrato de
@@ -77,9 +84,12 @@ sem antes verificar como o problema equivalente já é resolvido no código.**
 
 ## Fluxo de trabalho
 
-1. **Mapear** — leia os docs e os arquivos alvo. Se a feature toca voz/tela,
-   leia `app/room-client.tsx` inteiro antes de editar: ele coordena WS, mesh,
-   renegociação e datachannel, e mudanças pontuais quebram estado facilmente.
+1. **Mapear** — leia os docs e os arquivos alvo. Se a feature toca a conexão de
+   voz/tela, leia **por inteiro o caminho de conexão** de `app/room-client.tsx`
+   (efeito de `activeVoiceChannelId`, `handleSignalMessage`, criação/remoção de
+   peer, renegociação, datachannel) e todos os refs que ele toca — mudanças
+   pontuais ali quebram estado facilmente. O JSX e as áreas sem relação não
+   precisam ser lidos.
 2. **Planejar** — para qualquer coisa além de trivial, liste as camadas afetadas
    (DB → backend → contrato → frontend → CSP → testes → README) e confirme o
    plano antes de implementar.
@@ -88,11 +98,13 @@ sem antes verificar como o problema equivalente já é resolvido no código.**
 4. **Verificar** — sempre, ao final:
    ```
    npm run lint
-   npm test          # builda e roda node --test
-   dotnet build backend   # se tocou no backend
+   npm test                 # builda, roda node --test e a checagem de governança
+   npm run test:backend     # se tocou no backend
+   dotnet test desktop/Concord.Desktop.Tests   # se tocou no desktop
    ```
-   Se `npm test` for pesado demais para a alteração, ainda assim rode `npm run lint`
-   e diga explicitamente o que não foi verificado.
+   O baseline é verde desde 2026-11-01: qualquer falha é nova. Informe as
+   contagens antes e depois. Se algo
+   não foi verificado, diga o quê.
 5. **Documentar** — feature visível ao usuário entra na lista de "Funcionalidades"
    do `README.md`; variável de ambiente nova entra nos dois `.env.example` e na
    seção de deploy do Railway; decisão de arquitetura entra em
@@ -100,14 +112,18 @@ sem antes verificar como o problema equivalente já é resolvido no código.**
 
 ## Ao adicionar um teste
 
-A suíte é `tests/rendered-html.test.mjs`. Dois estilos: renderizar o worker e
-assertar HTML/headers, ou assertar **regex sobre o código-fonte** para travar
-invariantes. Feature nova = pelo menos uma asserção nova.
+Lógica pura ganha teste executável próprio em `tests/<modulo>.test.mjs` (há
+dezenas; copie o vizinho mais parecido). `tests/rendered-html.test.mjs` renderiza
+o worker (HTML/headers/CSP) e trava invariantes por regex sobre o fonte.
+Backend: xunit em `tests/backend/`. Feature nova = pelo menos uma asserção
+nova; bug = teste de regressão.
 
 ## Quando parar e perguntar
 
-- A tarefa exige mover mídia para o servidor, mudar a topologia (mesh → SFU) ou
-  adicionar TURN — isso muda custo, privacidade e o pitch do produto.
+- A tarefa exige mover mídia para o servidor ou mudar a topologia de mídia
+  (hoje: voz/webcam em malha, tela no Cloudflare SFU com fallback mesh, TURN
+  Cloudflare) — isso muda custo, privacidade e o pitch do produto. Siga a
+  skill `architecture-change`.
 - A tarefa exige que o servidor guarde credenciais de um serviço de terceiros.
 - A tarefa exige contornar DRM, captcha ou detecção de automação.
 - A alteração quebraria um contrato de API já consumido, ou renomearia
@@ -116,7 +132,7 @@ invariantes. Feature nova = pelo menos uma asserção nova.
 
 ## Armadilhas conhecidas
 
-- `NEXT_PUBLIC_API_URL` entra no bundle **em build time**. Mudou a URL da API? rebuild do frontend.
+- A URL do backend é runtime (`API_URL` do serviço frontend → `<meta name="concord-config">` → `apiUrl()`), ADR 0002. Nunca leia configuração de conexão numa constante avaliada no import: um script `async` pode rodar antes de o parser chegar à meta.
 - O cookie é cross-domain no Railway: exige HTTPS nos dois lados e `FRONTEND_URL`
   idêntico à origem do navegador.
 - `db/`, `drizzle/`, `examples/`, `app/chatgpt-auth.ts` e `next.config.ts` são

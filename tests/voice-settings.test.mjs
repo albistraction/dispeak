@@ -258,8 +258,9 @@ test("tuneOpusSdp nunca deixa o Opus limitado a banda larga, com DTX ou abaixo d
 // nasciam zerados para todo mundo que nunca mexeu no controle.
 test("volumes e ganho sem valor salvo não viram zero", async () => {
   const { readFile } = await import("node:fs/promises");
-  const workspace = await readFile(new URL("../app/workspace-client.tsx", import.meta.url), "utf8");
+  // a leitura saiu do efeito de montagem para app/workspace-client/local-preferences.ts (comportamento em tests/local-preferences.test.mjs)
+  const preferences = await readFile(new URL("../app/workspace-client/local-preferences.ts", import.meta.url), "utf8");
   const room = await readFile(new URL("../app/room-client.tsx", import.meta.url), "utf8");
-  for (const key of ["concord-mic-gain", "concord-master-volume"]) assert.ok(workspace.includes(`Number(localStorage.getItem("${key}") ?? Number.NaN)`), key);
+  for (const key of ["MIC_GAIN_KEY", "MASTER_VOLUME_KEY"]) assert.ok(preferences.includes(`Number(read(storage, ${key}) ?? Number.NaN)`), key);
   assert.ok(room.includes('Number(localStorage.getItem("concord-screen-volume") ?? Number.NaN)'));
 });

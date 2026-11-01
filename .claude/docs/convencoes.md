@@ -119,8 +119,10 @@ decorativa, sem comentário óbvio. Siga isso.
 
 ## 5. Testes
 
-- Suíte única: `tests/rendered-html.test.mjs`, rodada por `npm test`
-  (que **builda antes** — `npm run build && node --test`).
+- Suítes: `tests/*.test.mjs` (dezenas de arquivos, um por módulo puro, mais
+  `tests/rendered-html.test.mjs`), rodadas por `npm test` (que **builda antes** —
+  `npm run build && node --test`); xunit em `tests/backend/` e
+  `desktop/Concord.Desktop.Tests/`. Mapa completo em `docs/agent-index/testing.md`.
 - Dois estilos usados: (a) render real do worker e asserção sobre o HTML/headers;
   (b) asserção por **regex sobre o código-fonte**, garantindo que invariantes não
   sumam (ex.: `assert.match(room, /getDisplayMedia/)`).
@@ -148,7 +150,7 @@ todo `<select>` tem `<label htmlFor>`, `<audio>` tem `aria-label`, botões têm
 - Não introduzir analytics, telemetria ou terceiros — o rodapé promete "Sem analytics".
 - Não fazer nada que contorne DRM.
 
-## 5.1 Onde cada tipo de teste mora (atualizado 2026-08-23)
+## 5.1 Onde cada tipo de teste mora (histórico de 2026-08-23 — a tabela abaixo mostra só as três suítes originais; a lista atual está em `docs/agent-index/testing.md`)
 
 | Suíte | Comando | O que cobre |
 |---|---|---|

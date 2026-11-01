@@ -1,26 +1,27 @@
 # Concord
 
 Sala privada para um grupo pequeno assistir algo junto, com voz, chat e votação
-de pausa. Frontend React 19 + vinext, backend ASP.NET Core 10 (`Circulo.Api`),
-PostgreSQL, mídia por WebRTC P2P em malha.
+de pausa. Frontend React 19 + vinext (Vite + RSC) + Tailwind 4 publicado como
+Cloudflare Worker; backend ASP.NET Core 10 minimal API (`Circulo.Api`, Npgsql
+cru); PostgreSQL 17; voz/webcam em malha WebRTC P2P, tela pelo Cloudflare
+Realtime SFU com fallback mesh; cliente Windows em WPF + WebView2 (`desktop/`).
 
-## Antes de escrever código, leia
-
-- [.claude/docs/arquitetura.md](.claude/docs/arquitetura.md) — camadas, contratos, protocolos, fluxos
-- [.claude/docs/convencoes.md](.claude/docs/convencoes.md) — regras de código obrigatórias
-- [.claude/docs/design-system.md](.claude/docs/design-system.md) — a identidade visual e os padrões Tailwind
-
-Para implementar features, use o agente [`dev-concord`](.claude/agents/dev-concord.md).
+Este arquivo é um **índice**. O detalhe está nos documentos linkados: abra só o
+que a tarefa pede.
 
 ## Não negociável
 
-- **O backend nunca vê nem persiste mídia nenhuma** — nem vídeo, tela ou
-  webcam, nem áudio, sem exceções. Ele guarda contas/salas/chat e faz
-  sinalização; a supressão de ruído (inclusive o perfil "Forte") roda só no
-  navegador. A antiga exceção de 2026-10-14 (round-trip do microfone por um
-  serviço de aprimoramento no backend) foi removida por inteiro em
-  2026-10-29. Qualquer proposta de mover mídia para o backend exige uma
-  decisão explícita, documentada aqui antes de implementar.
+- **O backend nunca vê nem persiste a mídia da chamada** — nem microfone,
+  webcam, tela ou áudio da tela em tempo real, sem exceções. Ele guarda
+  contas/salas/chat e faz sinalização; a supressão de ruído (inclusive o
+  perfil "Forte") roda só no navegador. A antiga exceção de 2026-10-14
+  (round-trip do microfone por um serviço de aprimoramento no backend) foi
+  removida por inteiro em 2026-10-29. Anexos publicados no chat (imagem, GIF,
+  figurinha, nota de voz gravada) e clipes do soundboard podem passar pelo
+  backend para o R2 ou pelo proxy (decisão de 2026-11-01,
+  [ADR 0001](docs/adr/0001-audio-fora-da-chamada.md)). Qualquer proposta de
+  levar mídia ao vivo ao backend exige uma decisão explícita, documentada aqui
+  antes de implementar.
 - **UI em pt-BR acentuado**, identificadores em inglês.
 - **Tailwind CSS no JSX** é o padrão de estilo do frontend (decisão de 2026-09-10,
   substitui o antigo sistema de classes semânticas retrô). Componentes de UI
@@ -28,7 +29,13 @@ Para implementar features, use o agente [`dev-concord`](.claude/agents/dev-conco
 - **Nenhum parâmetro de conexão (URL de sinalização, ICE/STUN/TURN, tickets)
   fica hardcoded ou em env do frontend** — sempre resolvido em runtime a partir
   do backend, como já é o caso de `/api/calls/{roomId}/ice-servers`.
+  Desde 2026-11-01 ([ADR 0002](docs/adr/0002-configuracao-de-conexao-em-runtime.md)):
+  a URL do backend é a variável de **runtime** `API_URL` do serviço frontend,
+  entregue ao navegador pela `<meta name="concord-config">` e lida com
+  `apiUrl()` no momento do uso; o STUN vem do backend (`ICE_STUN_URLS`). Não
+  crie `NEXT_PUBLIC_*` nem constante de conexão avaliada no import.
 - **Origem nova (API, `wss:`, mídia) precisa entrar na CSP em `worker/index.ts`.**
+  O `wss:` do backend já sai da `API_URL`; origem de terceiro ainda é manual.
 - Sem analytics, sem dependência supérflua, **sem contornar DRM**.
 - **Layout no estilo Discord é permitido** (decisão de 2026-10-26, substitui a
   antiga proibição): barra vertical de servidores + lista de canais + chat +
@@ -36,17 +43,71 @@ Para implementar features, use o agente [`dev-concord`](.claude/agents/dev-conco
   intelectual: **nunca** extrair/copiar código, CSS, ícones, logo, sons, a
   fonte gg sans ou a cor de marca "blurple" do Discord — a estrutura é
   inspirada, a implementação e os assets são do Concord (tokens próprios,
-  `lucide-react`, tema claro/escuro).
+  ícones Remix Icon `@remixicon/react`, tema claro/escuro).
+- Desempenho ruim se corrige na causa (encoder por hardware, codec, bug);
+  nunca reduzindo resolução, fps ou bitrate.
+
+## Onde está cada coisa
+
+| Preciso de… | Abra |
+|---|---|
+| Achar o módulo/arquivo de uma funcionalidade | [`docs/modules/index.md`](docs/modules/index.md) → [`docs/agent-index/index.json`](docs/agent-index/index.json) |
+| Regras com ID, justificativa e validação | [`docs/architecture/rules.md`](docs/architecture/rules.md) |
+| Estado real, problemas e conflitos conhecidos | [`docs/architecture/current-state.md`](docs/architecture/current-state.md) |
+| Diagramas (contexto, containers, componentes, fluxo) | [`docs/diagrams/`](docs/diagrams/README.md) |
+| Decisões de arquitetura | [`docs/adr/`](docs/adr/README.md) |
+| Protocolos, contratos e fluxos em profundidade | [`.claude/docs/arquitetura.md`](.claude/docs/arquitetura.md) (1300 linhas: busque a seção) |
+| Estilo de código com exemplos | [`.claude/docs/convencoes.md`](.claude/docs/convencoes.md) |
+| Tokens, componentes e checklist visual | [`.claude/docs/design-system.md`](.claude/docs/design-system.md) |
+
+As regras por diretório estão em `.claude/rules/` e carregam sozinhas quando um
+arquivo do escopo é lido. Conflito entre documentos: siga a política de
+precedência em `docs/architecture/rules.md`. Em fato sobre o código, o código vence.
+
+## Como descobrir contexto (barato → caro)
+
+1. Identifique o módulo pela tabela de [`docs/modules/index.md`](docs/modules/index.md).
+2. Leia só a seção do documento do módulo em `docs/agent-index/`.
+3. Busque o símbolo com Grep; leia o trecho e os chamadores, não o arquivo.
+   `app/room-client.tsx` (5,8 mil linhas) e `app/workspace-client.tsx` (2,5 mil)
+   não se leem inteiros. Exceção: mudança na conexão de voz/tela exige ler o
+   caminho de conexão completo (ver o agente `dev-concord`, passo "Mapear").
+4. Não abra `node_modules/`, `dist/`, `.vinext/`, `bin/`, `obj/`,
+   `.claude/worktrees/` nem o resíduo do template.
+
+## Skills e agentes
+
+| Intenção | Use |
+|---|---|
+| Correção pequena e localizada, pergunta, leitura | agente principal, sem delegar |
+| Funcionalidade nova ou mudança em várias camadas | skill `implement-feature`; se for grande, delegue ao agente `dev-concord` |
+| Bug | skill `fix-bug` |
+| Refatoração sem mudar comportamento | skill `refactor-code` |
+| Tabela, coluna ou índice novo | skill `database-migration` |
+| Mudança de fronteira, topologia de mídia, nova dependência estrutural | skill `architecture-change` (ADR antes do código) |
+| Diagnóstico de voz/tela/webcam/reconexão/SFU | agente `midia-webrtc` (só diagnostica; quem implementa é `dev-concord` ou o principal) |
+| Revisar um diff antes de commit/PR, inclusive segurança | skill `review-change` ou agente `revisor-concord` para revisão independente |
+| Rota, tabela, evento, módulo ou env nova | skill `update-documentation` |
+
+Quem abriu a tarefa integra o resultado: re-roda as validações e confere o diff
+do subagente antes de dar por concluído.
 
 ## Comandos
 
 ```bash
-npm run dev              # frontend em :3000
-dotnet run --project backend   # backend em :8080
-docker compose up --build      # stack completa
-npm run lint
-npm test                 # builda e roda node --test
+npm run dev                         # frontend em :3000
+dotnet run --project backend        # backend em :8080
+docker compose up --build           # stack completa (postgres + backend + frontend)
+npm run lint                        # eslint flat (react-hooks, jsx-a11y, next)
+npm test                            # builda e roda node --test (inclui governança)
+npm run test:backend                # xunit de tests/backend
+dotnet test desktop/Concord.Desktop.Tests   # desktop, só Windows
+npm run check:governance            # links, catálogo, regras automáticas
+npm run format:check                # dotnet format do backend e dos testes (desktop: format:check:desktop)
 ```
+
+Node ≥ 22.18, .NET 10. O baseline é **verde** desde 2026-11-01 (0 erros de lint,
+todos os testes passando): qualquer falha é nova e é sua.
 
 ## Resíduo do template (não usar)
 

@@ -26,6 +26,8 @@ real do arquivo).
 | `[TABLE:server_invites]` | `Database.Communities.cs` | token_hash (PK), server_id, created_by, expires_at | 7 dias; **sem campo de uso único** — reutilizável até expirar (ver [unresolved.md](unresolved.md)) |
 | `[TABLE:community_channels]` | `Database.Communities.cs` | id, server_id, name, kind (text\|voice), created_by | `idx_channels_server`, `UNIQUE(server_id, name, kind)` |
 | `[TABLE:channel_messages]` | `Database.Communities.cs` | id, channel_id, user_id, body (≤1000), media_url, media_kind, edited_at, reply_to_message_id | `idx_messages_channel`, `idx_messages_reply` |
+| `[TABLE:server_roles]` | `Database.cs` (schema), `Database.Roles.cs` (consultas) | id, server_id, name (≤32), color (`#rrggbb` ou nulo), position, hoist, created_at | `ON DELETE CASCADE` com o servidor; `idx_server_roles_server (server_id, position DESC)` |
+| `[TABLE:server_member_roles]` | `Database.cs` (schema), `Database.Roles.cs` (consultas) | role_id + user_id (PK), server_id, assigned_at | FK `(server_id, user_id)` → `server_members` com `ON DELETE CASCADE` (sair do servidor tira os cargos); `idx_server_member_roles_member` |
 | `[TABLE:direct_conversations]` | `Database.Direct.cs` | id | sempre 2 participantes — ver `direct_participants` |
 | `[TABLE:friend_requests]` | `Database.Social.cs` | id, sender_id, receiver_id, status (pending\|accepted\|rejected) | `CHECK sender≠receiver`; `idx_friend_pair` (único, par não-ordenado, só pending/accepted) — **fonte de verdade da amizade**; `idx_friend_requests_receiver` |
 | `[TABLE:direct_participants]` | `Database.Direct.cs` | conversation_id + user_id (PK composta) | `idx_direct_participant_user`; migração faz backfill a partir de conversas antigas de 2 participantes |

@@ -1,4 +1,7 @@
-export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080").replace(/\/$/, "");
+import { getRuntimeConfig } from "./runtime-config";
+
+/* resolvida em runtime (meta concord-config no navegador, process.env no SSR) — ver app/runtime-config.ts */
+export const apiUrl = () => getRuntimeConfig().apiUrl;
 
 /* rotas do próprio fluxo de login/cadastro tratam seu 401 com mensagem específica; não devem disparar o bounce de sessão expirada */
 const SESSION_EXEMPT_PATHS = new Set(["/api/auth/login", "/api/auth/register", "/api/auth/forgot-password", "/api/auth/reset-password", "/api/auth/logout"]);
@@ -29,7 +32,7 @@ export function prefetch<T>(path: string): Promise<T> {
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const isFormData = init?.body instanceof FormData;
-  const response = await fetch(`${API_URL}${path}`, {
+  const response = await fetch(`${apiUrl()}${path}`, {
     ...init,
     credentials: "include",
     headers: { ...(!isFormData ? { "Content-Type": "application/json" } : {}), ...init?.headers },

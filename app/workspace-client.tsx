@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useEffectEvent, useMemo, useRef, useState } from 
 import { createPortal } from "react-dom";
 import { RiBugFill, RiNotificationFill, RiChat3Fill, RiCheckboxCircleFill, RiCastFill, RiHeadphoneFill, RiMicFill, RiMicOffFill, RiArrowDownSFill, RiArrowRightSFill, RiPhoneFill, RiPlayFill, RiSendPlaneFill, RiVolumeUpFill, RiVolumeMuteFill, RiDeleteBinFill } from "@remixicon/react";
 import { RiFileCopyFill, RiPencilFill, RiGroupFill, RiMoonFill, RiLogoutBoxRFill, RiMenuFill, RiMore2Fill, RiMovieFill, RiAddFill, RiSearchFill, RiSettings3Fill, RiVoiceprintFill, RiSunFill, RiSignalTowerFill, RiSoundModuleFill, RiUserAddFill, RiVideoOnFill, RiVideoOffFill, RiCloseFill, RiSidebarFoldFill, RiSidebarUnfoldFill, RiHashtag, RiArrowDownSLine, RiCheckFill, RiForbidFill } from "@remixicon/react";
-import { API_URL, api, prefetch } from "./api-client";
+import { api, apiUrl, prefetch } from "./api-client";
 import { BugReportWidget, type BugReportHandle } from "./bug-report";
 import { ensureConcordDesktopBridge } from "./concord-desktop";
 import { DesktopUpdateBanner } from "./workspace-client/desktop-update-banner";
@@ -15,7 +15,7 @@ import RoomClient, { type RoomClientHandle, type VoiceConnectionStats } from "./
 import { configureUiSoundsOutput, playUiSound, primeUiSounds } from "./ui-sounds";
 import { OUTPUT_DEVICE_STORAGE_KEY, applyOutputToElement, outputDeviceOptions, resolveOutputDevice, routedOutput, setOutputDeviceId, supportsOutputSelection, type OutputDeviceOption } from "./audio-output";
 import { Badge, Button, Dialog, FormError, IconButton, ImageCropDialog, InlineLabel, Select, TextInput, Toast, useNotice, type CropKind } from "./ui";
-import { DEFAULT_VOICE_SETTINGS, NOISE_SUPPRESSOR_DESCRIPTIONS, NOISE_SUPPRESSOR_LABELS, NOISE_SUPPRESSOR_ORDER, NOISE_SUPPRESSOR_SHORT_LABELS, VOICE_PROCESSING_MODE_DESCRIPTIONS, VOICE_PROCESSING_MODE_LABELS, VOICE_PROCESSING_MODE_ORDER, detectSuppressorSupport, normalizeVoiceSettings, supportedSuppressors, type NoiseSuppressor, type VoiceSettings } from "./voice-settings";
+import { DEFAULT_VOICE_SETTINGS, normalizeVoiceSettings, NOISE_SUPPRESSOR_DESCRIPTIONS, NOISE_SUPPRESSOR_LABELS, NOISE_SUPPRESSOR_ORDER, NOISE_SUPPRESSOR_SHORT_LABELS, VOICE_PROCESSING_MODE_DESCRIPTIONS, VOICE_PROCESSING_MODE_LABELS, VOICE_PROCESSING_MODE_ORDER, detectSuppressorSupport, supportedSuppressors, type NoiseSuppressor, type VoiceSettings } from "./voice-settings";
 import { gateThresholdToSensitivity, sensitivityToGateThreshold } from "./voice-activity";
 import type { Channel, DeleteTarget, DirectConversation, FriendOverview, FriendSummary, InvitePreviewServer, MentionNotification, MicrophoneOption, PendingInvite, PresenceStatus, PrivateCall, Server, ServerMember, ServerRole, User, UserSearchResult, VoiceMember } from "./workspace-client/types";
 import { MemberList } from "./workspace-client/member-list";
@@ -35,6 +35,7 @@ import type { CallGridParticipant } from "./room-client/call-grid-layout";
 import { CONNECTION_QUALITY_ICON, CONNECTION_QUALITY_TEXT, ConnectionStatsPopover, PING_HISTORY_MS, connectionQuality, type PingSample } from "./workspace-client/connection-stats-popover";
 import { SoundboardPopover, type SoundboardSound } from "./workspace-client/soundboard-popover";
 import { readSoundboardPrefs, writeSoundboardPrefs, type SoundboardPrefs } from "./room-client/soundboard";
+import { JOIN_MIC_MUTED_KEY, readChannelListWidth, readJoinMuted, readMasterVolume, readMemberVolumes, readMicGain, readMicrophoneDevice, readSidebarCollapsed, readTheme } from "./workspace-client/local-preferences";
 import type { PopoverOrigin } from "./room-client/types";
 import { callStartedAtByChannel, createRevisionTracker, createVoiceRosterStore, deriveVisibleMembers, hasAnyActiveSession, isStaleRevision, recordAppliedRevision, reconcileVoiceRosterSnapshot, removeVoiceSession, sessionKeyFor, upsertVoiceSession } from "./workspace-client/voice-roster";
 
@@ -212,9 +213,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [activeVoiceChannelId, setActiveVoiceChannelId] = useState("");
   const [activeVoicePrivate, setActiveVoicePrivate] = useState(false);
   const [voiceMembers, setVoiceMembers] = useState<VoiceMember[]>([]);
-  const [masterVolume, setMasterVolume] = useState(1);
-  const [memberVolumes, setMemberVolumes] = useState<Record<string, number>>({});
-  const [micGain, setMicGain] = useState(1);
+  const [masterVolume, setMasterVolume] = useState(readMasterVolume);
+  const [memberVolumes, setMemberVolumes] = useState<Record<string, number>>(readMemberVolumes);
+  const [micGain, setMicGain] = useState(readMicGain);
   const [quickAudioMenu, setQuickAudioMenu] = useState<"mic" | "output" | "">("");
   const [fullscreenPopoverHost, setFullscreenPopoverHost] = useState<HTMLElement | null>(null);
   // Barra de controles embaixo da grade/do player: os menus abertos POR ELA abrem centralizados acima dela.
@@ -231,9 +232,16 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [soundboardTab, setSoundboardTab] = useState<"search" | "trending">("trending");
   const [soundboardQuery, setSoundboardQuery] = useState("");
   const [soundboardResults, setSoundboardResults] = useState<SoundboardSound[]>([]);
-  const [soundboardTrending, setSoundboardTrending] = useState<SoundboardSound[]>([]);
-  const [soundboardLoading, setSoundboardLoading] = useState(false);
-  const [soundboardError, setSoundboardError] = useState("");
+  const [soundboardTrending, setSoundboardTrending] = useState<SoundboardSound[] | null>(null); // null = ainda não carregou
+  const [soundboardSearchLoading, setSoundboardSearchLoading] = useState(false);
+  const [soundboardSearchError, setSoundboardSearchError] = useState("");
+  const [soundboardTrendingError, setSoundboardTrendingError] = useState("");
+  // Busca (≥ 2 caracteres) e "em alta" têm carregamento e erro próprios; o popover mostra os da aba em uso, derivados
+  // aqui em vez de zerados por um efeito a cada troca de consulta.
+  const soundboardSearching = soundboardQuery.trim().length >= 2;
+  const soundboardWantsTrending = soundboardOpen && soundboardTab === "trending" && !soundboardSearching;
+  const soundboardLoading = soundboardSearching ? soundboardSearchLoading : soundboardWantsTrending && soundboardTrending === null && !soundboardTrendingError;
+  const soundboardError = soundboardSearching ? soundboardSearchError : soundboardTrendingError;
   const [soundboardJustPlayed, setSoundboardJustPlayed] = useState("");
   const [soundboardPrefs, setSoundboardPrefs] = useState<SoundboardPrefs>(readSoundboardPrefs);
   // Quem está tocando um som agora (anel azul na grade e na sidebar); cada id some sozinho no fim do som.
@@ -249,7 +257,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   // Quem está falando DENTRO da minha chamada (eu inclusive), pelo áudio — vem do RoomClient (onSpeakingChange), só nas transições.
   const [speakingUserIds, setSpeakingUserIds] = useState<string[]>([]);
   const [microphones, setMicrophones] = useState<MicrophoneOption[]>([]);
-  const [selectedMicrophone, setSelectedMicrophone] = useState("");
+  const [selectedMicrophone, setSelectedMicrophone] = useState(readMicrophoneDevice);
   // Saída de áudio (alto-falante/fone), como o microfone: lista do enumerateDevices, escolha salva em localStorage e
   // aplicada com setSinkId em tudo que toca som (app/audio-output.ts). Sem setSinkId (Firefox/Safari) o seletor some.
   const [outputDevices, setOutputDevices] = useState<OutputDeviceOption[]>([]);
@@ -264,9 +272,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [gateMeter, setGateMeter] = useState<{ level: number } | null>(null);
   const [voiceMuted, setVoiceMuted] = useState(false);
   const [outputMuted, setOutputMuted] = useState(false);
-  const [joinMicMuted, setJoinMicMuted] = useState(false);
-  const [joinOutputMuted, setJoinOutputMuted] = useState(false);
-  const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(DEFAULT_VOICE_SETTINGS);
+  const [joinMicMuted, setJoinMicMuted] = useState(() => readJoinMuted().micMuted);
+  const [joinOutputMuted, setJoinOutputMuted] = useState(() => readJoinMuted().outputMuted);
+  const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(() => { try { return normalizeVoiceSettings(JSON.parse(localStorage.getItem("concord-voice-settings") ?? "null")); } catch { return { ...DEFAULT_VOICE_SETTINGS }; } });
   const [settingsDraft, setSettingsDraft] = useState<VoiceSettings | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   // "Sair de todos os dispositivos" (ver docs/agent-index/unresolved.md item
@@ -298,12 +306,12 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [profileUploading, setProfileUploading] = useState<ProfileAssetTarget | null>(null);
   const [imageCrop, setImageCrop] = useState<{ file: File; target: ProfileAssetTarget } | null>(null);
   const [settingsSaving, setSettingsSaving] = useState(false);
-  const [theme, setTheme] = useState<"light" | "dark">("light");
-  const [channelListWidth, setChannelListWidth] = useState(CHANNEL_LIST_DEFAULT_WIDTH);
-  const channelListWidthRef = useRef(CHANNEL_LIST_DEFAULT_WIDTH);
+  const [theme, setTheme] = useState<"light" | "dark">(readTheme);
+  const [channelListWidth, setChannelListWidth] = useState(() => readChannelListWidth(CHANNEL_LIST_WIDTH_KEY, CHANNEL_LIST_MIN_WIDTH, CHANNEL_LIST_MAX_WIDTH, CHANNEL_LIST_DEFAULT_WIDTH));
+  const channelListWidthRef = useRef(channelListWidth);
   const userDockRef = useRef<HTMLElement>(null);
   const [userDockInset, setUserDockInset] = useState(USER_DOCK_MIN_INSET);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const [channelBannerScrolled, setChannelBannerScrolled] = useState(false);
   const [bugCelebrating, setBugCelebrating] = useState(false);
   const bugReportRef = useRef<BugReportHandle>(null);
@@ -421,18 +429,11 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
 
   useEffect(() => { void load(); }, []);
   useEffect(() => {
-    const saved = localStorage.getItem("concord-theme");
-    setTheme(saved === "dark" || saved === "light" ? saved : (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
-  }, []);
-  useEffect(() => {
     /* espelha no <html> para que conteúdo portalizado (createPortal para document.body,
        ex.: o modal de sessão sincronizada em room-client.tsx) também fique dentro do
        escopo [data-theme] usado pelas variantes dark: do Tailwind */
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
-  useEffect(() => {
-    setSidebarCollapsed(localStorage.getItem("concord-sidebar-collapsed") === "1");
-  }, []);
   useEffect(() => {
     const query = window.matchMedia(WIDE_LAYOUT_QUERY);
     const onChange = () => setWideLayout(query.matches);
@@ -453,13 +454,6 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       return next;
     });
   }
-  useEffect(() => {
-    const saved = Number(localStorage.getItem(CHANNEL_LIST_WIDTH_KEY));
-    if (!saved) return;
-    const clamped = Math.min(CHANNEL_LIST_MAX_WIDTH, Math.max(CHANNEL_LIST_MIN_WIDTH, saved));
-    channelListWidthRef.current = clamped;
-    setChannelListWidth(clamped);
-  }, []);
   // A dock flutuante cresce quando a voz conecta (status + ações da chamada): a faixa reservada acompanha a altura real.
   useEffect(() => {
     const dock = userDockRef.current;
@@ -553,7 +547,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     const refreshWhenVisible = () => { if (document.visibilityState === "visible") recordActivity(); void heartbeat(); };
     const leave = (event?: PageTransitionEvent) => {
       if (event?.persisted) return;
-      navigator.sendBeacon(`${API_URL}/api/presence/leave?sessionId=${encodeURIComponent(sessionId)}`);
+      navigator.sendBeacon(`${apiUrl()}/api/presence/leave?sessionId=${encodeURIComponent(sessionId)}`);
     };
     const activityEvents: (keyof DocumentEventMap)[] = ["pointerdown", "pointermove", "keydown", "touchstart", "wheel"];
     for (const eventName of activityEvents) document.addEventListener(eventName, recordActivity, { passive: true });
@@ -570,15 +564,16 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       document.removeEventListener("visibilitychange", refreshWhenVisible);
       window.removeEventListener("focus", recordActivity);
       window.removeEventListener("pagehide", leave);
-      void fetch(`${API_URL}/api/presence/leave?sessionId=${encodeURIComponent(sessionId)}`, { method: "POST", credentials: "include", keepalive: true, cache: "no-store" }).catch(() => undefined);
+      void fetch(`${apiUrl()}/api/presence/leave?sessionId=${encodeURIComponent(sessionId)}`, { method: "POST", credentials: "include", keepalive: true, cache: "no-store" }).catch(() => undefined);
     };
   }, []);
-  // async function (não const) de propósito: fica hoisted no escopo do componente,
+  // function (não const) de propósito: fica hoisted no escopo do componente,
   // então o hub de tempo real abaixo (workspaceEventHandlersRef) e o efeito de
   // resync de reconexão podem referenciá-la mesmo definida mais adiante no arquivo.
-  async function refreshCall() {
-    try {
-      const result = await api<{ call: PrivateCall | null }>("/api/private-calls/active", { cache: "no-store" });
+  // Cadeia de promise em vez de await no corpo: o estado só muda no callback da
+  // resposta, então o efeito de montagem não faz setState síncrono.
+  function refreshCall(): Promise<void> {
+    return api<{ call: PrivateCall | null }>("/api/private-calls/active", { cache: "no-store" }).then(async (result) => {
       const previous = privateCallRef.current;
       privateCallRef.current = result.call;
       setPrivateCall(result.call);
@@ -589,7 +584,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       } else if (previous && activeVoiceChannelRef.current === previous.conversationId) {
         await leaveVoice();
       }
-    } catch { /* mantém a chamada atual durante uma falha transitória */ }
+    }).catch(() => { /* mantém a chamada atual durante uma falha transitória */ });
   }
   useEffect(() => { void refreshCall(); }, []);
   /* `force`: mudança de cargo vale mesmo com a coluna fechada (a cor do nome também aparece no chat) */
@@ -601,11 +596,12 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       setServerRoles(result.roles ?? []);
     } catch { /* mantém o último estado durante falhas transitórias */ }
   }
-  async function refreshMentions() {
-    try {
-      const result = await api<{ notifications: MentionNotification[] }>("/api/notifications", { cache: "no-store" });
-      applyMentionNotifications(result.notifications);
-    } catch { /* mantém as notificações atuais durante falhas transitórias */ }
+  // Cadeia de promise (e não await + setState no corpo): o estado só muda no callback da resposta, então o efeito de
+  // montagem que dispara esta função não faz setState síncrono (react-hooks/set-state-in-effect).
+  function refreshMentions() {
+    return api<{ notifications: MentionNotification[] }>("/api/notifications", { cache: "no-store" })
+      .then((result) => applyMentionNotifications(result.notifications))
+      .catch(() => { /* mantém as notificações atuais durante falhas transitórias */ });
   }
   useEffect(() => { void refreshMentions(); }, []);
   // Substitui o polling REST periódico (chamada privada a cada 1s, amizades/DMs
@@ -678,7 +674,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       try {
         const result = await api<{ ticket: string }>("/api/workspace/signal-ticket", { method: "POST", cache: "no-store", signal: controller.signal });
         if (!active) return;
-        const webSocketBase = API_URL.replace(/^http:/, "ws:").replace(/^https:/, "wss:");
+        const webSocketBase = apiUrl().replace(/^http:/, "ws:").replace(/^https:/, "wss:");
         const nextSocket = new WebSocket(`${webSocketBase}/ws/workspace?ticket=${encodeURIComponent(result.ticket)}`);
         socket = nextSocket;
         socketOpenTimer = window.setTimeout(() => {
@@ -756,31 +752,17 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     // funcionando se a aba não tivesse sido "congelada" achando que era saída.
     const endOnPageHide = (event: PageTransitionEvent) => {
       if (event.persisted) return;
-      const endpoint = `${API_URL}/api/private-calls/${privateCall.id}/end`;
+      const endpoint = `${apiUrl()}/api/private-calls/${privateCall.id}/end`;
       if (!navigator.sendBeacon(endpoint, new Blob([], { type: "text/plain" })))
         void fetch(endpoint, { method: "POST", credentials: "include", keepalive: true, cache: "no-store" });
     };
     window.addEventListener("pagehide", endOnPageHide);
     return () => window.removeEventListener("pagehide", endOnPageHide);
   }, [privateCall?.id]);
+  // As preferências de voz já entram no useState (local-preferences.ts); aqui só fica a correção persistida da regra
+  // "som mudo implica microfone mudo" para quem salvou os dois flags antes dela existir.
   useEffect(() => {
-    const savedOutputMuted = localStorage.getItem("concord-join-output-muted") === "1";
-    const savedMicMuted = savedOutputMuted || localStorage.getItem("concord-join-mic-muted") === "1";
-    setJoinMicMuted(savedMicMuted);
-    setJoinOutputMuted(savedOutputMuted);
-    setSelectedMicrophone(localStorage.getItem("concord-microphone-device") ?? "");
-    try {
-      setVoiceSettings(normalizeVoiceSettings(JSON.parse(localStorage.getItem("concord-voice-settings") ?? "null")));
-    } catch { setVoiceSettings({ ...DEFAULT_VOICE_SETTINGS }); }
-    if (savedOutputMuted) localStorage.setItem("concord-join-mic-muted", "1");
-    const savedMasterVolume = Number(localStorage.getItem("concord-master-volume") ?? Number.NaN);
-    if (Number.isFinite(savedMasterVolume) && savedMasterVolume > 0) setMasterVolume(Math.min(1, savedMasterVolume));
-    try {
-      const savedMemberVolumes = JSON.parse(localStorage.getItem("concord-member-volumes") ?? "{}");
-      if (savedMemberVolumes && typeof savedMemberVolumes === "object") setMemberVolumes(savedMemberVolumes);
-    } catch { /* mantém o padrão vazio */ }
-    const savedMicGain = Number(localStorage.getItem("concord-mic-gain") ?? Number.NaN);
-    if (Number.isFinite(savedMicGain) && savedMicGain >= 0) setMicGain(Math.min(2, savedMicGain));
+    if (readJoinMuted().outputMuted) localStorage.setItem(JOIN_MIC_MUTED_KEY, "1");
   }, []);
   // Seed inicial (mount) e resync depois de uma reconexão do hub — dali em
   // diante, join/saída/mudo/surdo/tela/sessão sincronizada chegam por push
@@ -834,7 +816,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     // "sumiu da sidebar sem sair da call".
     const leaveOnPageHide = (event: PageTransitionEvent) => {
       if (event.persisted) return;
-      const endpoint = `${API_URL}/api/voice/presence/leave`;
+      const endpoint = `${apiUrl()}/api/voice/presence/leave`;
       if (!navigator.sendBeacon(endpoint, new Blob([], { type: "text/plain" })))
         void fetch(endpoint, { method: "POST", credentials: "include", keepalive: true, cache: "no-store" });
     };
@@ -881,39 +863,45 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }, [connectionStatsOpen, activeVoiceChannelId, activeVoicePrivate]);
   const toggleConnectionStats = () => { setQuickAudioMenu(""); setConnectionStatsOpen((current) => { const next = !current; if (next) { setConnectionStats(null); setConnectionStatsLoading(true); } return next; }); };
   useEffect(() => { micTestActiveRef.current = micTestActive; }, [micTestActive]);
-  useEffect(() => {
+  // Sair do menu do microfone encerra o teste. Ajuste de estado durante o render quando o menu muda (padrão "ajustar
+  // estado quando um valor muda" da documentação do React): sem efeito, sem o render extra de um setState pós-commit.
+  const [micTestMenu, setMicTestMenu] = useState(quickAudioMenu);
+  if (micTestMenu !== quickAudioMenu) {
+    setMicTestMenu(quickAudioMenu);
     if (quickAudioMenu !== "mic") { setMicTestActive(false); setMicListenEnabled(false); setLocalVoiceLevel(0); }
-  }, [quickAudioMenu]);
+  }
   // Mesmo padrão de debounce + AbortController do GIF search (app/room-client.tsx) — troca de endpoint pro soundboard MyInstants.
   useEffect(() => {
-    if (!soundboardOpen) return;
     const query = soundboardQuery.trim();
-    if (query.length < 2) { setSoundboardResults([]); setSoundboardError(""); return; }
+    if (!soundboardOpen || query.length < 2) return;
     const controller = new AbortController();
     const timeout = window.setTimeout(async () => {
-      setSoundboardLoading(true);
-      setSoundboardError("");
+      setSoundboardSearchLoading(true);
+      setSoundboardSearchError("");
       try {
         const result = await api<{ results: SoundboardSound[] }>(`/api/myinstants/search?q=${encodeURIComponent(query)}`, { signal: controller.signal });
         setSoundboardResults(result.results);
       } catch (caught) {
-        if (!(caught instanceof DOMException && caught.name === "AbortError")) setSoundboardError(caught instanceof Error ? caught.message : "Não foi possível buscar sons.");
+        if (!(caught instanceof DOMException && caught.name === "AbortError")) setSoundboardSearchError(caught instanceof Error ? caught.message : "Não foi possível buscar sons.");
       } finally {
-        if (!controller.signal.aborted) setSoundboardLoading(false);
+        if (!controller.signal.aborted) setSoundboardSearchLoading(false);
       }
     }, 350);
     return () => { window.clearTimeout(timeout); controller.abort(); };
   }, [soundboardOpen, soundboardQuery]);
   useEffect(() => {
-    if (!soundboardOpen || soundboardTab !== "trending" || soundboardQuery.trim().length >= 2 || soundboardTrending.length) return;
+    if (!soundboardWantsTrending || soundboardTrending !== null) return;
     const controller = new AbortController();
-    setSoundboardLoading(true);
     api<{ results: SoundboardSound[] }>("/api/myinstants/trending", { signal: controller.signal })
-      .then((result) => setSoundboardTrending(result.results))
-      .catch((caught) => { if (!(caught instanceof DOMException && caught.name === "AbortError")) setSoundboardError(caught instanceof Error ? caught.message : "Não foi possível carregar os sons em alta."); })
-      .finally(() => { if (!controller.signal.aborted) setSoundboardLoading(false); });
+      .then((result) => { setSoundboardTrending(result.results); setSoundboardTrendingError(""); })
+      .catch((caught) => { if (!(caught instanceof DOMException && caught.name === "AbortError")) setSoundboardTrendingError(caught instanceof Error ? caught.message : "Não foi possível carregar os sons em alta."); });
     return () => controller.abort();
-  }, [soundboardOpen, soundboardTab, soundboardQuery, soundboardTrending.length]);
+  }, [soundboardWantsTrending, soundboardTrending]);
+  // Consulta curta volta para "em alta": os resultados da busca anterior saem na hora (antes era um efeito).
+  function changeSoundboardQuery(next: string) {
+    setSoundboardQuery(next);
+    if (next.trim().length < 2) setSoundboardResults([]);
+  }
   // Monitoração do teste de microfone: liga a própria voz processada (saída
   // do supressor, já em uso pela chamada) num <audio> local só enquanto o
   // teste E "ouvir minha voz" estiverem ativos. Reexecuta ao trocar de modo
@@ -948,10 +936,13 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     return () => { active = false; devices.removeEventListener("devicechange", onChange); };
   }, []);
   useEffect(() => { if (quickAudioMenu === "output") handleOutputDevicesChanged(); }, [quickAudioMenu]);
+  // Cada pedido é um objeto novo (setPendingVoiceJoin({...})); a ref marca qual já foi atendido, então o mesmo pedido
+  // nunca entra duas vezes e o efeito não precisa zerar o estado (antes: setPendingVoiceJoin(null) aqui, um render a mais).
+  const consumedVoiceJoinRef = useRef<typeof pendingVoiceJoin>(null);
   useEffect(() => {
-    if (!pendingVoiceJoin || !channel || channel.id !== pendingVoiceJoin.channelId || channel.kind !== "voice") return;
+    if (!pendingVoiceJoin || consumedVoiceJoinRef.current === pendingVoiceJoin || !channel || channel.id !== pendingVoiceJoin.channelId || channel.kind !== "voice") return;
     const pending = pendingVoiceJoin;
-    setPendingVoiceJoin(null);
+    consumedVoiceJoinRef.current = pending;
     // O player abre já em "Conectando…" ANTES de entrar na voz (antes o pedido
     // só saía depois do microfone, do registro e da sinalização — e se o
     // desmonte da malha antiga rodasse depois dele, sumia sem abrir nada).
@@ -1818,7 +1809,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   // já toca, sem passo de confirmação. O feedback visual (opacidade) some sozinho.
   // Clicar no mesmo controle fecha; clicar no par do OUTRO lugar (sidebar x barra da chamada) só muda o menu de lugar.
   function toggleQuickAudioMenu(kind: "mic" | "output", origin: PopoverOrigin = "dock") { setSoundboardOpen(false); setQuickAudioMenu(quickAudioMenu === kind && popoverOrigin === origin ? "" : kind); setPopoverOrigin(origin); }
-  function toggleSoundboardPanel(origin: PopoverOrigin = "dock") { setQuickAudioMenu(""); setConnectionStatsOpen(false); setSoundboardOpen(!(soundboardOpen && popoverOrigin === origin)); setPopoverOrigin(origin); }
+  function toggleSoundboardPanel(origin: PopoverOrigin = "dock") { setQuickAudioMenu(""); setConnectionStatsOpen(false); setSoundboardTrendingError(""); setSoundboardOpen(!(soundboardOpen && popoverOrigin === origin)); setPopoverOrigin(origin); }
   /* Com a barra de chamada em tela cheia montada (room-client.tsx), os popovers do painel
      entram no host dela: fora do elemento em tela cheia eles não aparecem. Fora da tela cheia,
      o que foi aberto pela barra embaixo da grade entra no host dela (centralizado acima da
@@ -2169,7 +2160,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                   <div className="grid gap-1.5">
                     <span className="text-xs"><b className="block">Supressão de ruído</b><small className="text-stone-500 dark:text-stone-400">{voiceSettings.processingMode === "studio" ? "No modo Estúdio o som vai sem processamento nenhum." : NOISE_SUPPRESSOR_DESCRIPTIONS[voiceSettings.suppressor]}</small></span>
                     <div className="grid grid-cols-3 gap-1" role="radiogroup" aria-label="Supressor de ruído">
-                      {suppressorOptions.map((kind) => <button type="button" role="radio" aria-checked={voiceSettings.suppressor === kind} disabled={!activeVoiceChannelId || voiceSettings.processingMode === "studio"} key={kind} data-mode={kind} title={NOISE_SUPPRESSOR_LABELS[kind]} className={`truncate rounded-md px-1.5 py-1 text-[11px] font-medium disabled:opacity-50 ${voiceSettings.suppressor === kind ? "bg-brand-500 text-white" : "bg-stone-200 text-stone-600 hover:bg-stone-300 dark:bg-white/10 dark:text-stone-300 dark:hover:bg-white/20"}`} onClick={(event) => void setNoiseSuppressor(event.currentTarget.dataset.mode as NoiseSuppressor)}>{NOISE_SUPPRESSOR_SHORT_LABELS[kind]}</button>)}
+                      {suppressorOptions.map((kind) => <button type="button" role="radio" aria-checked={voiceSettings.suppressor === kind} disabled={!activeVoiceChannelId || voiceSettings.processingMode === "studio"} key={kind} data-mode={kind} data-tooltip={NOISE_SUPPRESSOR_LABELS[kind]} className={`truncate rounded-md px-1.5 py-1 text-[11px] font-medium disabled:opacity-50 ${voiceSettings.suppressor === kind ? "bg-brand-500 text-white" : "bg-stone-200 text-stone-600 hover:bg-stone-300 dark:bg-white/10 dark:text-stone-300 dark:hover:bg-white/20"}`} onClick={(event) => void setNoiseSuppressor(event.currentTarget.dataset.mode as NoiseSuppressor)}>{NOISE_SUPPRESSOR_SHORT_LABELS[kind]}</button>)}
                     </div>
                   </div>
                   <div className="grid gap-1.5 border-t border-stone-200 pt-2.5 dark:border-stone-800">
@@ -2193,7 +2184,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                 <button type="button" className="flex items-center gap-2 border-t border-stone-200 pt-2.5 text-left text-xs font-medium text-stone-600 dark:border-stone-800 dark:text-stone-300" onClick={() => { setQuickAudioMenu(""); void openSettings(); }}><RiSettings3Fill className="h-3.5 w-3.5" /><span>Configurações de voz</span></button>
               </div>
             </div>)}
-            {soundboardOpen && dockPopover(<SoundboardPopover className={dockPopoverPlacement} query={soundboardQuery} onQueryChange={setSoundboardQuery} tab={soundboardTab} onTabChange={setSoundboardTab} trending={soundboardTrending} results={soundboardResults} loading={soundboardLoading} error={soundboardError} playingId={soundboardJustPlayed} canPlay={Boolean(activeVoiceChannelId)} volume={soundboardPrefs.volume} muted={soundboardPrefs.muted} onVolumeChange={(volume) => changeSoundboardPrefs({ ...soundboardPrefs, volume })} onToggleMuted={() => changeSoundboardPrefs({ ...soundboardPrefs, muted: !soundboardPrefs.muted })} onPlay={(sound) => void triggerSoundboardSound(sound)} onClose={() => setSoundboardOpen(false)} />)}
+            {soundboardOpen && dockPopover(<SoundboardPopover className={dockPopoverPlacement} query={soundboardQuery} onQueryChange={changeSoundboardQuery} tab={soundboardTab} onTabChange={setSoundboardTab} trending={soundboardTrending ?? []} results={soundboardResults} loading={soundboardLoading} error={soundboardError} playingId={soundboardJustPlayed} canPlay={Boolean(activeVoiceChannelId)} volume={soundboardPrefs.volume} muted={soundboardPrefs.muted} onVolumeChange={(volume) => changeSoundboardPrefs({ ...soundboardPrefs, volume })} onToggleMuted={() => changeSoundboardPrefs({ ...soundboardPrefs, muted: !soundboardPrefs.muted })} onPlay={(sound) => void triggerSoundboardSound(sound)} onClose={() => setSoundboardOpen(false)} />)}
           </section>
         </div>
         <button
@@ -2360,7 +2351,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             </div>
             <p className={SETTINGS_HINT}>{settingsDraft.processingMode === "studio" ? "No modo Estúdio o som vai sem processamento nenhum." : NOISE_SUPPRESSOR_DESCRIPTIONS[settingsDraft.suppressor]}</p>
           </div>
-          <div className="grid gap-2"><InlineLabel className="!text-sm"><input type="checkbox" className="accent-brand-500 disabled:opacity-50" checked={settingsDraft.processingMode === "studio" ? false : settingsDraft.processingMode === "voice" ? true : settingsDraft.echoCancellation} disabled={settingsDraft.processingMode !== "custom"} title={settingsDraft.processingMode === "custom" ? undefined : "Escolha o modo Personalizado para mudar"} onChange={(event) => patchVoiceDraft({ echoCancellation: event.target.checked })} /> Cancelamento de eco</InlineLabel><InlineLabel className="!text-sm"><input type="checkbox" className="accent-brand-500 disabled:opacity-50" checked={settingsDraft.processingMode !== "studio" && settingsDraft.autoGainControl} disabled={settingsDraft.processingMode === "studio"} title={settingsDraft.processingMode === "studio" ? "No modo Estúdio não há processamento" : undefined} onChange={(event) => patchVoiceDraft({ autoGainControl: event.target.checked })} /> Ganho automático do microfone</InlineLabel></div>
+          <div className="grid gap-2"><InlineLabel className="!text-sm" data-tooltip={settingsDraft.processingMode === "custom" ? undefined : "Escolha o modo Personalizado para mudar"}><input type="checkbox" className="accent-brand-500 disabled:opacity-50" checked={settingsDraft.processingMode === "studio" ? false : settingsDraft.processingMode === "voice" ? true : settingsDraft.echoCancellation} disabled={settingsDraft.processingMode !== "custom"} onChange={(event) => patchVoiceDraft({ echoCancellation: event.target.checked })} /> Cancelamento de eco</InlineLabel><InlineLabel className="!text-sm" data-tooltip={settingsDraft.processingMode === "studio" ? "No modo Estúdio não há processamento" : undefined}><input type="checkbox" className="accent-brand-500 disabled:opacity-50" checked={settingsDraft.processingMode !== "studio" && settingsDraft.autoGainControl} disabled={settingsDraft.processingMode === "studio"} onChange={(event) => patchVoiceDraft({ autoGainControl: event.target.checked })} /> Ganho automático do microfone</InlineLabel></div>
           {settingsDraft.processingMode !== "studio" && <div className="grid gap-3">
             <div className="flex items-center justify-between gap-4">
               <span className="grid gap-1"><span id="voice-auto-sensitivity-label" className={SETTINGS_FIELD_LABEL}>Determinar sensibilidade automaticamente</span><small className={SETTINGS_HINT}>O Concord mede o ruído do ambiente e só abre o microfone quando você fala acima dele.</small></span>

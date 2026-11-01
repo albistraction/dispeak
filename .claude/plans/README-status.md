@@ -1,5 +1,11 @@
 # Status dos planos
 
+> **Obsoleto em parte (auditoria de 2026-11-01).** A decisão abaixo de ficar em
+> "P2P puro, sem SFU" foi superada: a tela hoje usa o Cloudflare Realtime SFU
+> com fallback mesh (`app/cloudflare-sfu.ts`, `backend/CloudflareSfuService.cs`).
+> A topologia vigente está em `docs/architecture/rules.md` (ARQ-02). Este
+> arquivo fica como histórico.
+
 | Plano | Status |
 |---|---|
 | **Otimização da malha** | ✅ **implementado** em 2026-08-23 — ver `arquitetura.md`, seção "Controle de qualidade da malha" |

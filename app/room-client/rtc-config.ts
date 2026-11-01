@@ -1,7 +1,33 @@
+// Último recurso, só até a primeira resposta do backend: o STUN de verdade vem
+// de ICE_STUN_URLS junto com o TURN em /signal-ticket e /ice-servers (ADR 0002).
 export const publicStunServers: RTCIceServer[] = [
   { urls: "stun:stun.cloudflare.com:3478" },
   { urls: "stun:stun.l.google.com:19302" },
 ];
+
+const isStunUrl = (url: unknown): url is string => typeof url === "string" && /^stuns?:[^\s/?#@]+$/i.test(url);
+
+/** Entradas STUN da resposta do backend (sem credencial; qualquer outra coisa é descartada — TURN passa por safeTurnServers). */
+export function safeStunServers(value: unknown): RTCIceServer[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((candidate) => {
+    if (!candidate || typeof candidate !== "object") return [];
+    const raw = candidate as { urls?: unknown };
+    const urls = (typeof raw.urls === "string" ? [raw.urls] : Array.isArray(raw.urls) ? raw.urls : []).filter(isStunUrl);
+    return urls.length ? [{ urls: urls.length === 1 ? urls[0] : urls } satisfies RTCIceServer] : [];
+  });
+}
+
+/** Ordem da malha: primeiro STUN, depois TURN, depois o resto do STUN. Sem STUN do backend, o último recurso local. */
+export function meshIceServers(stunServers: RTCIceServer[], turnServers: RTCIceServer[]): RTCIceServer[] {
+  const stun = stunServers.length ? stunServers : publicStunServers;
+  return [stun[0], ...turnServers, ...stun.slice(1)];
+}
+
+/** Só os servidores STUN de uma configuração em uso (o SFU usa o mesmo STUN da malha, nunca o TURN dela). */
+export function stunServersOf(config: RTCConfiguration): RTCIceServer[] {
+  return safeStunServers(config.iceServers);
+}
 
 export const baseRtcConfig: RTCConfiguration = {
   iceServers: publicStunServers,

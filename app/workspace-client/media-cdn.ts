@@ -1,5 +1,6 @@
-import { API_URL } from "../api-client";
+import { apiUrl } from "../api-client";
 import { displayedMediaUrl as resolveDisplayedMediaUrl } from "../media-url";
+import { getRuntimeConfig } from "../runtime-config";
 
-export const MEDIA_CDN_URL = (process.env.NEXT_PUBLIC_MEDIA_CDN_URL ?? "").replace(/\/$/, "");
-export const profileMediaUrl = (url?: string | null) => url ? resolveDisplayedMediaUrl(url, MEDIA_CDN_URL, API_URL) : "";
+export const mediaCdnUrl = () => getRuntimeConfig().mediaCdnUrl;
+export const profileMediaUrl = (url?: string | null) => url ? resolveDisplayedMediaUrl(url, mediaCdnUrl(), apiUrl()) : "";
