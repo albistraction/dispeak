@@ -69,17 +69,38 @@ public sealed class VelopackNativeUpdater : INativeUpdater, IStartupUpdater
 
     public Task ApplyOnNextRestartAsync(UpdateManifest manifest, CancellationToken ct)
     {
-        if (_pendingUpdate is null || _manager is null) return Task.CompletedTask;
-        _manager.WaitExitThenApplyUpdates(_pendingUpdate, silent: false, restart: true);
+        if (_pendingUpdate is null || _manager is null || _armed) return Task.CompletedTask;
+        // silent: a tela de início do próprio Concord mostra o progresso; sem a janela do Velopack.
+        _manager.WaitExitThenApplyUpdates(_pendingUpdate, silent: true, restart: true);
+        _armed = true;
         return Task.CompletedTask;
     }
 
     /// <summary>Chamado do <c>App.xaml.cs</c> ao fechar normalmente — só troca se já houver um download pronto e validado.</summary>
     public void ApplyOnExitIfReady()
     {
-        if (_pendingUpdate is null || _manager is null) return;
+        // Já armado com reinício: um segundo atualizador esperando a saída disputaria a mesma troca.
+        if (_pendingUpdate is null || _manager is null || _armed) return;
         _manager.WaitExitThenApplyUpdates(_pendingUpdate, silent: true, restart: false);
+        _armed = true;
     }
+
+    /// <summary>Há uma versão baixada e validada esperando para ser instalada.</summary>
+    public bool IsUpdateReady => _pendingUpdate is not null && _manager is not null;
+
+    /// <summary>
+    /// Instala agora e reabre. Se o atualizador já está armado esperando a saída
+    /// com reinício (<see cref="ApplyOnNextRestartAsync"/>), basta o app sair:
+    /// chama <paramref name="exitApp"/>. Senão, o Velopack encerra o processo sozinho.
+    /// </summary>
+    public void InstallNow(Action exitApp)
+    {
+        if (!IsUpdateReady) return;
+        if (_armed) { exitApp(); return; }
+        _manager!.ApplyUpdatesAndRestart(_pendingUpdate);
+    }
+
+    private bool _armed;
 
     /// <summary>Chamado no início do <c>App</c>: se a versão recém-instalada não conseguiu subir da última vez, volta.</summary>
     public bool RollbackToPreviousIfStartupFailed()

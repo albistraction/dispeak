@@ -55,6 +55,8 @@ interpolada):
 | `capture.error` | nativo → web | `{ code, message }` |
 | `update.available` | nativo → web | `{ version, mandatory }` |
 | `update.ready` | nativo → web | `{ version }` |
+| `shell.serverContext` | web → nativo | `{ name, avatarUrl }` (barra de título) |
+| `shell.callState` | web → nativo | `{ inCall }` — o app só reinicia para atualizar fora de chamada; versões anteriores à 1.0.3 descartam a mensagem |
 
 Toda mensagem passa, nessa ordem, por `TrustedOriginPolicy` (origem exata do
 frame remetente) → `NativeMessageValidator` (tamanho ≤ 8 KiB, JSON válido,
@@ -155,6 +157,12 @@ e `LoopbackActivationParams_OnlyEverBuildsProcessTreeMode_NeverGlobal`.
   plano a cada 30 min e emite `update.ready`; arma a troca para o próximo
   fechamento (`ApplyOnNextRestartAsync`) se `NativeCaptureCoordinator.IsCapturing`
   é falso. Se o usuário só fecha no X (bandeja), a troca acontece na próxima abertura.
+- **App nativo, ao trazer a janela de volta** (1.0.3+): abrir pela bandeja ou rodar o
+  Concord de novo com uma atualização já baixada mostra "Instalando atualização…" e
+  reabre atualizado (`MainWindow.TryInstallReadyUpdate`) — só se a página informou
+  `shell.callState` sem chamada e não há captura. Página antiga (sem `callState`): nunca.
+- **Faixa "Atualizar" da web** (`desktop-update-banner.tsx`): só para versões
+  anteriores à 1.0.3, que não se atualizam sozinhas.
 
 ## Ameaça modelada: página comprometida dentro do WebView2
 

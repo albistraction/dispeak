@@ -16,3 +16,12 @@ test("versão inválida nunca dispara o aviso de atualização", () => {
   assert.equal(isNewerVersion("v2", "1.0.0"), false);
   assert.equal(isNewerVersion("2.0.0", ""), false);
 });
+
+test("faixa do instalador só para quem não se atualiza sozinho (anteriores à 1.0.3)", async () => {
+  const { needsManualDesktopUpdate } = await import("../app/workspace-client/desktop-version.ts");
+  assert.equal(needsManualDesktopUpdate("1.0.0"), true); // 0.7.40
+  assert.equal(needsManualDesktopUpdate("1.0.1"), true);
+  assert.equal(needsManualDesktopUpdate("1.0.2"), true);
+  assert.equal(needsManualDesktopUpdate("1.0.3"), false);
+  assert.equal(needsManualDesktopUpdate("1.1.0"), false);
+});

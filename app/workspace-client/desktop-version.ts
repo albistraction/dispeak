@@ -1,3 +1,13 @@
+/**
+ * A partir desta versão o app desktop instala atualização sozinho (tela de início
+ * ao abrir); a faixa de "baixar o instalador" só vale para as anteriores.
+ */
+export const SELF_UPDATING_DESKTOP_VERSION = "1.0.3";
+
+export function needsManualDesktopUpdate(installed: string): boolean {
+  return isNewerVersion(SELF_UPDATING_DESKTOP_VERSION, installed);
+}
+
 /** "1.2.3" > "1.2.10"? Comparação numérica por parte; texto inválido nunca é "mais novo". */
 export function isNewerVersion(candidate: string, installed: string): boolean {
   const parse = (value: string) => value.split(/[-+]/)[0].split(".").map((part) => (/^\d+$/.test(part) ? Number(part) : Number.NaN));

@@ -956,6 +956,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     else if (direct) bridge.reportServerContext(direct.otherDisplayName, direct.otherAvatarUrl ? profileMediaUrl(direct.otherAvatarUrl) : null);
     else bridge.reportServerContext("Concord", null);
   }, [server, direct]);
+  // O app desktop só reinicia para instalar atualização quando sabe que não há chamada.
+  useEffect(() => { ensureConcordDesktopBridge()?.reportCallState?.(Boolean(activeVoiceChannelId)); }, [activeVoiceChannelId]);
   // Concord é uma SPA sem roteador: trocar de servidor/amigo/conversa nunca
   // empilhava histórico de navegador de verdade, então nem o botão Voltar do
   // navegador nem as setas do app desktop tinham o que fazer. Isto empilha um

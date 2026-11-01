@@ -20,6 +20,8 @@ interface ConcordDesktopBridge {
   onCaptureError(listener: (error: CaptureErrorInfo) => void): () => void;
   /** Nome + avatar do servidor/sala ativo, para a barra de título nativa. */
   reportServerContext(name: string, avatarUrl: string | null): void;
+  /** Se o usuário está numa chamada de voz: o app nativo só reinicia para atualizar fora de chamada. */
+  reportCallState(inCall: boolean): void;
 }
 
 declare global {
@@ -36,6 +38,7 @@ function createBridge(): ConcordDesktopBridge {
   const errorListeners = new Set<(error: CaptureErrorInfo) => void>();
   let pendingSourcesRequest: { resolve: (result: CaptureSourcesResult) => void; reject: (reason: Error) => void } | null = null;
   let lastServerContext = "";
+  let lastCallState: boolean | null = null;
 
   function post(type: string, payload: Record<string, unknown> = {}) {
     // window.chrome.webview.postMessage já serializa objetos sozinho — o
@@ -96,6 +99,11 @@ function createBridge(): ConcordDesktopBridge {
       if (key === lastServerContext) return;
       lastServerContext = key;
       post("shell.serverContext", { name, avatarUrl });
+    },
+    reportCallState(inCall) {
+      if (inCall === lastCallState) return;
+      lastCallState = inCall;
+      post("shell.callState", { inCall });
     },
   };
 }

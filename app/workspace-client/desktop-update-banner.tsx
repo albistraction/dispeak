@@ -4,7 +4,7 @@ import { RiCloseFill, RiDownloadFill } from "@remixicon/react";
 import { useEffect, useState } from "react";
 import { apiUrl } from "../api-client";
 import { ensureConcordDesktopBridge } from "../concord-desktop";
-import { isNewerVersion } from "./desktop-version";
+import { isNewerVersion, needsManualDesktopUpdate } from "./desktop-version";
 
 type DesktopManifest = { version: string; downloadUrl: string };
 
@@ -37,7 +37,8 @@ export function DesktopUpdateBanner() {
     const check = async () => {
       try {
         const installed = await waitForDesktopVersion();
-        if (!installed) return;
+        // 1.0.3+ se atualiza sozinho ao abrir: a faixa do instalador só confundiria.
+        if (!installed || !needsManualDesktopUpdate(installed)) return;
         const response = await fetch(`${apiUrl()}/api/desktop/manifest`, { cache: "no-store" });
         if (!response.ok) return;
         const manifest = (await response.json()) as DesktopManifest;

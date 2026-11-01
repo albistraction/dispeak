@@ -26,7 +26,9 @@ public partial class MainWindow : Window
     private NativeVideoBridge? _videoBridge;
     private NativeCaptureCoordinator? _coordinator;
     private DesktopUpdateService? _updateService;
-    private INativeUpdater? _nativeUpdater;
+    private VelopackNativeUpdater? _nativeUpdater;
+    /// <summary>Nulo até a página informar (página antiga não informa): sem saber, nunca reinicia sozinho.</summary>
+    private bool? _inVoiceCall;
     private TrayIconService? _trayIcon;
     private bool _allowClose;
     private WindowState _preFullscreenWindowState = WindowState.Normal;
@@ -96,6 +98,7 @@ public partial class MainWindow : Window
         _messageBridge = new WebViewMessageBridge(
             core, originPolicy, _coordinator, new ProcessEnumerator(), _updateService, windowsSessionId, appVersion);
         _messageBridge.ServerContextChanged += OnServerContextChanged;
+        _messageBridge.CallStateChanged += (_, state) => _inVoiceCall = state.InCall;
         // Aviso curto e não bloqueante — a troca de arquivos em si só ocorre
         // no próximo fechamento orgânico do app (ver DesktopUpdateService),
         // isto só avisa que já está pronta.
@@ -219,10 +222,29 @@ public partial class MainWindow : Window
         RootGrid.Margin = WindowGeometry.ToDips(WindowGeometry.Overhang(window, screen.WorkArea), dpi.DpiScaleX, dpi.DpiScaleY);
     }
 
+    /// <summary>
+    /// Como no Discord: abrir o app (pela bandeja ou rodando o Concord de novo) com uma
+    /// atualização já baixada mostra "Instalando atualização…" e reabre atualizado, em vez
+    /// de esperar o app ser fechado de verdade — quem só fecha no X nunca atualizaria.
+    /// Só com certeza de que não há chamada (a página informou) nem captura em andamento.
+    /// </summary>
+    private bool TryInstallReadyUpdate()
+    {
+        if (_nativeUpdater is not { IsUpdateReady: true } updater || _inVoiceCall != false || _coordinator?.IsCapturing == true) return false;
+        var splash = new SplashWindow(SplashTheme.Load());
+        splash.Show();
+        splash.ShowStatus(new StartupStatus(StartupStage.Installing));
+        // Deixa a tela de início desenhar antes de o processo sair.
+        Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => updater.InstallNow(() => { _allowClose = true; Close(); }));
+        return true;
+    }
+
     /// <summary>Chamado quando uma segunda execução do Concord pede para esta aparecer
     /// (ver <see cref="SingleInstance"/>): volta da bandeja/minimizado e vem para a frente.</summary>
     public void BringToFront()
     {
+        var wasAway = !IsVisible || WindowState == WindowState.Minimized;
+        if (wasAway && TryInstallReadyUpdate()) return;
         if (!IsVisible) Show();
         if (WindowState == WindowState.Minimized) WindowState = _isFullscreen ? WindowState.Normal : _lastVisibleWindowState;
         Activate();

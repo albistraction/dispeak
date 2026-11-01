@@ -36,6 +36,7 @@ public sealed class WebViewMessageBridge : IDisposable
 
     /// <summary>Nome + avatar do servidor/sala ativo, para a barra de título customizada.</summary>
     public event EventHandler<ShellServerContextRequest>? ServerContextChanged;
+    public event EventHandler<ShellCallStateRequest>? CallStateChanged;
 
     public WebViewMessageBridge(
         CoreWebView2 core,
@@ -110,6 +111,10 @@ public sealed class WebViewMessageBridge : IDisposable
 
                 case NativeMessageType.ShellServerContext:
                     ServerContextChanged?.Invoke(this, result.ShellServerContext!);
+                    break;
+
+                case NativeMessageType.ShellCallState:
+                    CallStateChanged?.Invoke(this, result.ShellCallState!);
                     break;
             }
         }

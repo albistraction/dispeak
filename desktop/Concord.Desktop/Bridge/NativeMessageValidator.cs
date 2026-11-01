@@ -22,11 +22,12 @@ public sealed class MessageValidationResult
     public NativeMessageEnvelope? Envelope { get; init; }
     public CaptureStartRequest? CaptureStart { get; init; }
     public ShellServerContextRequest? ShellServerContext { get; init; }
+    public ShellCallStateRequest? ShellCallState { get; init; }
 
     public static MessageValidationResult Ok(
         NativeMessageType type, NativeMessageEnvelope envelope,
-        CaptureStartRequest? captureStart = null, ShellServerContextRequest? shellServerContext = null) =>
-        new() { Type = type, Envelope = envelope, CaptureStart = captureStart, ShellServerContext = shellServerContext };
+        CaptureStartRequest? captureStart = null, ShellServerContextRequest? shellServerContext = null, ShellCallStateRequest? shellCallState = null) =>
+        new() { Type = type, Envelope = envelope, CaptureStart = captureStart, ShellServerContext = shellServerContext, ShellCallState = shellCallState };
 
     public static MessageValidationResult Reject(MessageRejectionReason reason) => new() { Rejection = reason };
 }
@@ -141,6 +142,16 @@ public static class NativeMessageValidator
             }
 
             return MessageValidationResult.Ok(type, envelope, shellServerContext: new ShellServerContextRequest(nameElement.GetString()!, avatarUrl));
+        }
+
+        if (type == NativeMessageType.ShellCallState)
+        {
+            if (envelope.Payload.ValueKind != JsonValueKind.Object)
+                return MessageValidationResult.Reject(MessageRejectionReason.MissingField);
+            if (!envelope.Payload.TryGetProperty("inCall", out var inCallElement) ||
+                inCallElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                return MessageValidationResult.Reject(MessageRejectionReason.InvalidField);
+            return MessageValidationResult.Ok(type, envelope, shellCallState: new ShellCallStateRequest(inCallElement.GetBoolean()));
         }
 
         return MessageValidationResult.Ok(type, envelope);

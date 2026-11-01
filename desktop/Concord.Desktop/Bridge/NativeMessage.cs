@@ -22,6 +22,9 @@ public enum NativeMessageType
     /// <summary>Web → nativo: nome/foto do servidor ativo, para a barra de título customizada
     /// (ver docs/agent-index/desktop.md — extensão do protocolo original de 9 tipos).</summary>
     ShellServerContext,
+    /// <summary>Web → nativo: se o usuário está numa chamada de voz. O app nativo só
+    /// reinicia para instalar atualização quando sabe que não há chamada.</summary>
+    ShellCallState,
 }
 
 public static class NativeMessageTypeNames
@@ -38,6 +41,7 @@ public static class NativeMessageTypeNames
         NativeMessageType.UpdateAvailable => "update.available",
         NativeMessageType.UpdateReady => "update.ready",
         NativeMessageType.ShellServerContext => "shell.serverContext",
+        NativeMessageType.ShellCallState => "shell.callState",
         _ => throw new ArgumentOutOfRangeException(nameof(type)),
     };
 
@@ -59,6 +63,7 @@ public static class NativeMessageTypeNames
         NativeMessageType.CaptureStart,
         NativeMessageType.CaptureStop,
         NativeMessageType.ShellServerContext,
+        NativeMessageType.ShellCallState,
     };
 }
 
@@ -95,3 +100,5 @@ public sealed record UpdateAvailableDto(string Version, bool Mandatory);
 public sealed record UpdateReadyDto(string Version);
 
 public sealed record ShellServerContextRequest(string Name, string? AvatarUrl);
+
+public sealed record ShellCallStateRequest(bool InCall);
