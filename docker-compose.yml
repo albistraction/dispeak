@@ -51,9 +51,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.frontend
-      args:
-        NEXT_PUBLIC_API_URL: http://localhost:8080
-        NEXT_PUBLIC_MEDIA_CDN_URL: "${NEXT_PUBLIC_MEDIA_CDN_URL:-}"
+    environment:
+      API_URL: http://localhost:8080
+      MEDIA_CDN_URL: "${MEDIA_CDN_URL:-}"
     depends_on:
       - backend
     ports:

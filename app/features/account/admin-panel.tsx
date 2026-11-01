@@ -10,14 +10,13 @@ export function AdminPanel() {
   const [message, setMessage] = useState("");
   const [open, setOpen] = useState(false);
 
-  async function load() {
-    try {
-      const result = await api<{ users: User[] }>("/api/admin/pending");
-      setUsers(result.users);
-    } catch (error) { setMessage(error instanceof Error ? error.message : "Falha ao carregar pedidos."); }
-  }
-
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    let active = true;
+    api<{ users: User[] }>("/api/admin/pending")
+      .then((result) => { if (active) setUsers(result.users); })
+      .catch((error) => { if (active) setMessage(error instanceof Error ? error.message : "Falha ao carregar pedidos."); });
+    return () => { active = false; };
+  }, []);
 
   async function approve(userId: string) {
     try {

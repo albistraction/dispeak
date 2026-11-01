@@ -11,6 +11,9 @@
     "start": "vinext start",
     "test": "npm run build && node --test \"tests/**/*.test.mjs\"",
     "test:backend": "dotnet test tests/backend",
+    "check:governance": "node tools/check-governance.mjs",
+    "format:check": "dotnet format backend/Circulo.Api.csproj --verify-no-changes && dotnet format tests/backend/Circulo.Api.Tests.csproj --verify-no-changes",
+    "format:check:desktop": "dotnet format desktop/Concord.Desktop/Concord.Desktop.csproj --verify-no-changes && dotnet format desktop/Concord.Desktop.Tests/Concord.Desktop.Tests.csproj --verify-no-changes",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
     "voice-bench": "node scripts/voice-bench.mjs",
     "db:generate": "drizzle-kit generate"

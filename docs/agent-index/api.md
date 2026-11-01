@@ -17,6 +17,9 @@ objeto nomeado (nunca array na raiz); erro sempre
 | Método | Rota | Auth | Rate limit | Request | Response | Arquivo | Consumidor no frontend |
 |---|---|---|---|---|---|---|---|
 | GET | `[ENDPOINT:GET:/health]` | não | — | — | `{status}` | Program.cs:75 | healthcheck de deploy (Railway/Docker), não chamado pelo app |
+| GET | `[ENDPOINT:GET:/health/ready]` | não | — | — | 200 `{status:"ready"}`; 503 `{status:"draining"}` durante o graceful shutdown; 503 `{status:"degraded",reason}` se `REDIS_REQUIRED=true` e o backplane caiu | Program.cs:147 | readiness do balanceador; separado do liveness para não receber tráfego novo enquanto drena o WS. Não chamado pelo app |
+| GET | `[ENDPOINT:GET:/api/app-version]` | não | — | — | `FrontendVersionInfo{version,commit,builtAt}` de `FRONTEND_VERSION`/`FRONTEND_COMMIT`/`FRONTEND_BUILT_AT` | Program.cs:161 | `desktop/Concord.Desktop/Updates/DesktopUpdateService.cs` (recarrega o WebView2 quando sai build novo do frontend) |
+| GET | `[ENDPOINT:GET:/api/desktop/manifest]` | não | — | — | manifesto Velopack montado de `DESKTOP_FEED_URL`; 404 `{message}` se nada foi publicado | Program.cs:169 | `app/workspace-client/desktop-update-banner.tsx` (fetch direto, sem cookie), `DesktopUpdateService.cs` |
 | GET | `[ENDPOINT:GET:/api/media/proxy]` | sim | — | query `url` | binário (imagem) | Program.cs:77 | `app/media-url.ts` (`displayedMediaUrl`), `app/chat-voice-note.tsx` |
 | GET | `[ENDPOINT:GET:/api/gifs/search]` | sim | `media-search` | query `q`, `pos` | `GiphyGifSearch{results,next}` | Program.cs:87 | `app/room-client.tsx` (busca de GIF no chat) |
 | GET | `[ENDPOINT:GET:/api/gifs/featured]` | sim | `media-search` | — | idem | Program.cs:98 | `app/room-client.tsx` |
@@ -39,6 +42,17 @@ objeto nomeado (nunca array na raiz); erro sempre
 | POST | `[ENDPOINT:POST:/api/calls/{roomId}/signal-ticket]` | sim | `turn` | query opcional `resumeSessionId` | idem; preserva o ID inclusive na corrida browser-1006/backend-FIN | Program.cs | `app/room-client.tsx` — **rota real usada tanto para voz de canal quanto para chamada privada** (confirmado por grep) |
 | GET | `[ENDPOINT:GET:/api/calls/{roomId}/ice-servers]` | sim | `turn` | — | idem | Program.cs:182 | `app/room-client.tsx`, confirmado |
 | GET | `[ENDPOINT:GET:/ws/calls/{roomId}]` | ticket na query | — | upgrade WS | — | Program.cs:191 | `app/room-client.tsx`, confirmado — ver [realtime.md](realtime.md) |
+
+`iceServers` nas quatro rotas acima (`signal-ticket` e `ice-servers`, de voz e
+de chamada) é `IceServerCredential[]` = `{urls: string[], username: string|null,
+credential: string|null}[]`, montado por `IceStunServers.With`: primeiro o STUN
+de `ICE_STUN_URLS` (um item por URL, `username`/`credential` nulos; padrão
+`stun:stun.cloudflare.com:3478` e `stun:stun.l.google.com:19302`), depois os
+servidores TURN da Cloudflare (com credencial temporária), sem repetir a URL
+STUN que a Cloudflare também devolve. O STUN vem **mesmo com
+`turnConfigured: false`**. No frontend, `safeStunServers`/`safeTurnServers`
+(`app/room-client/rtc-config.ts`) separam os dois; `publicStunServers` só vale
+até a primeira resposta.
 | POST | `[ENDPOINT:POST:/api/calls/{roomId}/sfu/sessions]` | sim | `sfu` | — | `{configured,sessionId?}` | Program.cs | `app/cloudflare-sfu.ts`; cria sessão sem expor App Secret |
 | POST | `[ENDPOINT:POST:/api/calls/{roomId}/sfu/sessions/{sessionId}/tracks]` | sim | `sfu` | SDP + tracks locais/remotas | resposta de negociação Cloudflare | Program.cs | `app/cloudflare-sfu.ts` |
 | PUT | `[ENDPOINT:PUT:/api/calls/{roomId}/sfu/sessions/{sessionId}/renegotiate]` | sim | `sfu` | SDP answer | resposta Cloudflare | Program.cs | `app/cloudflare-sfu.ts` |
@@ -70,6 +84,7 @@ objeto nomeado (nunca array na raiz); erro sempre
 | GET | `[ENDPOINT:GET:/api/profiles/{userId}]` | sim | — | `{user}` via `PublicProfile()` — mesmo shape de `PublicUser()` **sem `email`** (corrigido em 2026-10-15, vazava o email de qualquer usuário) | Program.cs:287 | `app/workspace-client.tsx` (`openProfile`) |
 | PATCH | `[ENDPOINT:PATCH:/api/profile]` | sim | `UpdateProfileRequest` | `{user}` | Program.cs:294 | `app/workspace-client.tsx` (`saveSettings`) |
 | PATCH | `[ENDPOINT:PATCH:/api/profile/status]` | sim | `{Status}` (online\|away\|busy\|do_not_disturb\|invisible) | `{user}` | Program.cs:309 | `app/workspace-client.tsx`; empurra `members_changed` (hub de workspace) a todo colega de servidor |
+| POST | `[ENDPOINT:POST:/api/bug-reports]` | sim | `BugReportRequest{Title,Description}` (título 3–120, descrição 10–4000) | 200 `{message}`; 503 se `RESEND_API_KEY`/`EMAIL_FROM`/`BUG_REPORT_EMAIL` faltam; 502 se o envio falhou | Program.cs:559 | `app/bug-report.tsx` (e-mail com usuário e user-agent para `BUG_REPORT_EMAIL`) |
 
 ## `[MODULE:FRIENDS]` Amizades
 
@@ -99,13 +114,20 @@ objeto nomeado (nunca array na raiz); erro sempre
 | Método | Rota | Auth | Request | Response | Consumidor |
 |---|---|---|---|---|---|
 | GET | `[ENDPOINT:GET:/api/servers]` | sim | — | `{servers[]}` | `app/workspace-client.tsx` |
-| POST | `[ENDPOINT:POST:/api/servers]` | sim | `{Name}` | 201 `{server}` | `app/workspace-client.tsx` |
+| POST | `[ENDPOINT:POST:/api/servers]` | sim | `{Name}` (2–60) + `Description`/`IconUrl`/`BannerUrl`/`AccentColor` opcionais, validados por `ServerProfileRules` (a mesma regra do PATCH) e gravados na mesma transação | 201 `{server}`; 400 | `app/workspace-client.tsx` |
 | PATCH | `[ENDPOINT:PATCH:/api/servers/{serverId}]` | dono/admin | `UpdateServerProfileRequest` | `{server}` | `app/workspace-client.tsx` (`saveServerProfile`) |
 | DELETE | `[ENDPOINT:DELETE:/api/servers/{serverId}]` | dono/admin | — | 204 | `app/workspace-client.tsx` |
-| GET | `[ENDPOINT:GET:/api/servers/{serverId}/members]` | membro | — | `{members[]}` | `app/workspace-client.tsx` (`openMembers`; e `refreshMembers`, chamado quando o painel está aberto e chega `members_changed` do hub de workspace — não é mais poll de 4000ms) |
+| GET | `[ENDPOINT:GET:/api/servers/{serverId}/members]` | membro | — | `{members[] (cada um com roleIds), roles[]}`; 404 | `app/workspace-client.tsx` (`openMembers`; e `refreshMembers`, chamado quando o painel está aberto e chega `members_changed` do hub de workspace — não é mais poll de 4000ms) |
 | POST | `[ENDPOINT:POST:/api/servers/{serverId}/invites]` | membro | — | `{invite}` | `app/workspace-client.tsx` |
+| GET | `[ENDPOINT:GET:/api/invites/{token}/preview]` | sim | query opcional `channel` | `{server}` com o canal de voz e os nomes de quem está nele (presença quente de `VoiceSignalingRegistry`); 400 token fora de 8–200 caracteres; 404 inválido/expirado | `app/room-client/invite-message-embed.tsx`, `app/workspace-client.tsx` |
+| GET | `[ENDPOINT:GET:/api/servers/{serverId}/roles]` | membro ou admin | — | `{roles[]}`; 404 para não membro | `app/workspace-client/server-roles-settings.tsx`, `app/workspace-client.tsx` |
+| POST | `[ENDPOINT:POST:/api/servers/{serverId}/roles]` | dono/admin (`RequireRoleManager`) | `CreateServerRoleRequest{Name,Color,Hoist}` (nome 1–32, cor `#rrggbb`) | 201 `{role}`; 400 acima de `ServerRoleRules.MaxRolesPerServer` | idem; empurra `roles_changed` |
+| PUT | `[ENDPOINT:PUT:/api/servers/{serverId}/roles/order]` | dono/admin | `ReorderServerRolesRequest{RoleIds}` | `{roles}`; 409 se os cargos mudaram durante a reordenação | idem; empurra `roles_changed` |
+| PATCH | `[ENDPOINT:PATCH:/api/servers/{serverId}/roles/{roleId}]` | dono/admin | `UpdateServerRoleRequest{Name,Color,Hoist}` | `{role}`; 404 | idem; empurra `roles_changed` |
+| DELETE | `[ENDPOINT:DELETE:/api/servers/{serverId}/roles/{roleId}]` | dono/admin | — | 204; 404 | idem; empurra `roles_changed` |
+| PUT/DELETE | `[ENDPOINT:PUT:/api/servers/{serverId}/members/{memberId}/roles/{roleId}]` | dono/admin | — | atribui (PUT) ou tira (DELETE) o cargo do membro; 204, idempotente; 404 se o cargo ou o membro não é deste servidor | `app/workspace-client.tsx` (cartão de perfil, otimista); empurra `roles_changed` |
 | POST | `[ENDPOINT:POST:/api/invites/{token}/accept]` | sim | — | `{serverId}` | `app/workspace-client.tsx` (via hash `#invite=`); empurra `members_changed` a todo membro do servidor |
-| POST | `[ENDPOINT:POST:/api/servers/{serverId}/channels]` | membro | `{Name,Kind}` | 201 `{channel}` | `app/workspace-client.tsx` |
+| POST | `[ENDPOINT:POST:/api/servers/{serverId}/channels]` | membro | `{Name,Kind}` | 201 `{channel}`; 409 se já existe sala com esse nome e tipo | `app/workspace-client.tsx` |
 | DELETE | `[ENDPOINT:DELETE:/api/channels/{channelId}]` | criador/dono/admin | — | 204 | `app/workspace-client.tsx` |
 | GET | `[ENDPOINT:GET:/api/channels/{channelId}/messages]` | membro | — | `{messages[]}` | `app/room-client.tsx` (`messageScope="channel"`) |
 | POST | `[ENDPOINT:POST:/api/channels/{channelId}/messages]` | sim | `PostMessageRequest` | 201 `{message}` | `app/room-client.tsx`; empurra `mention_changed` a quem foi @mencionado |
@@ -137,7 +159,8 @@ e [realtime.md](realtime.md#hub-de-workspace-sessão-de-usuário).
 | GET | `[ENDPOINT:GET:/ws/workspace]` | ticket na query | — | upgrade WS | `app/workspace-client.tsx` |
 
 Eventos servidor→cliente (`{type, payload?}`): `call_changed`, `social_changed`,
-`members_changed` (payload opcional `{serverId}`), `mention_changed`,
+`members_changed` (payload opcional `{serverId}`), `roles_changed` (payload
+`{serverId}`), `mention_changed`,
 `voice_roster_changed` (payload `{kind: "joined"\|"updated"\|"left", member: VoiceMember}`).
 Os quatro primeiros são só "algo mudou" — o cliente decide o refetch certo;
 `voice_roster_changed` já carrega o dado, reaproveitando `upsertRealtimePresence`/

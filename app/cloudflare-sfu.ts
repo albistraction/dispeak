@@ -1,6 +1,7 @@
 import { api } from "./api-client";
 import { classifyTransportState, evaluateFreezeSample, stillDownAfterGracePeriod, type FreezeSample } from "./room-client/sfu-recovery";
 import { offersBaselineH264, withSfuVideoTuning } from "./room-client/sfu-sdp";
+import { publicStunServers } from "./room-client/rtc-config";
 
 export type SfuTrackDescriptor = {
   sessionId: string;
@@ -91,11 +92,12 @@ export class CloudflareSfuSession {
   // Ver withHardwareH264 (room-client/sfu-sdp.ts): o perfil H.264 que usa a placa de vídeo.
   private readonly hardwareH264 = typeof RTCRtpSender !== "undefined" && typeof RTCRtpSender.getCapabilities === "function" && offersBaselineH264(RTCRtpSender.getCapabilities("video")?.codecs);
 
-  private constructor(roomId: string, sessionId: string) {
+  private constructor(roomId: string, sessionId: string, stunServers: RTCIceServer[]) {
     this.roomId = roomId;
     this.sessionId = sessionId;
     this.peer = new RTCPeerConnection({
-      iceServers: [{ urls: "stun:stun.cloudflare.com:3478" }],
+      // STUN do backend (ICE_STUN_URLS) quando já chegou; o local é só o último recurso (ADR 0002).
+      iceServers: stunServers.length ? stunServers : publicStunServers.slice(0, 1),
       bundlePolicy: "max-bundle",
     });
     this.peer.addEventListener("track", (event) => {
@@ -222,9 +224,9 @@ export class CloudflareSfuSession {
       if (!subscribedTracks.some((track) => track.id === trackId)) this.freezeState.delete(trackId);
   }
 
-  static async create(roomId: string): Promise<CloudflareSfuSession | null> {
+  static async create(roomId: string, stunServers: RTCIceServer[] = []): Promise<CloudflareSfuSession | null> {
     const result = await api<{ configured: boolean; sessionId?: string }>(`/api/calls/${roomId}/sfu/sessions`, { method: "POST" });
-    return result.configured && result.sessionId ? new CloudflareSfuSession(roomId, result.sessionId) : null;
+    return result.configured && result.sessionId ? new CloudflareSfuSession(roomId, result.sessionId, stunServers) : null;
   }
 
   publish(stream: MediaStream, options: SfuPublishOptions = {}): Promise<SfuPublication> {

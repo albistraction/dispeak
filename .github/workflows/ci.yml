@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  governance:
+    # Job próprio e rápido (sem build): falha de governança aparece sozinha,
+    # sem ficar escondida atrás de outra falha de teste.
+    name: Governança (links, catálogo, regras)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node tools/check-governance.mjs
+
+  frontend:
+    name: Frontend (lint + test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+
+  backend:
+    name: Backend (.NET format + build + test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - run: dotnet format backend/Circulo.Api.csproj --verify-no-changes
+      - run: dotnet format tests/backend/Circulo.Api.Tests.csproj --verify-no-changes
+      - run: dotnet build backend
+      - run: dotnet test tests/backend
+
+  desktop:
+    # WPF/WebView2 só compila no Windows.
+    name: Desktop (.NET format + test, Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          # O desktop mira net8.0-windows: o teste precisa do runtime 8.
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - run: dotnet format desktop/Concord.Desktop/Concord.Desktop.csproj --verify-no-changes
+      - run: dotnet format desktop/Concord.Desktop.Tests/Concord.Desktop.Tests.csproj --verify-no-changes
+      - run: dotnet test desktop/Concord.Desktop.Tests

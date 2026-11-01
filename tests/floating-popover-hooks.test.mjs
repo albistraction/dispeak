@@ -20,7 +20,8 @@ test("ancora o controle da sidebar na própria divisória no desktop", async () 
   const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
 
   assert.equal(workspace.match(/className="sidebar-edge-toggle /g)?.length, 1);
-  assert.match(workspace, /style=\{\{ left: sidebarCollapsed \? SIDEBAR_COLLAPSED_WIDTH : channelListWidth \}\}/);
+  // a divisória fica depois da barra de servidores (RAIL_WIDTH) e da lista de canais, ou só da barra quando a lista está recolhida
+  assert.match(workspace, /style=\{\{ left: RAIL_WIDTH \+ \(sidebarCollapsed \? 0 : channelListWidth\) \}\}/);
   assert.match(workspace, /aria-controls="channel-list-drawer"/);
   assert.doesNotMatch(workspace, /<header[^>]*>[\s\S]{0,500}<IconButton className="hidden md:inline-flex" onClick=\{toggleSidebarCollapsed\}/);
 });
@@ -43,8 +44,10 @@ test("substitui title nativo por hints globais do Concord", async () => {
   assert.equal(buttons.match(/data-tooltip=\{title\}/g)?.length, 1);
   assert.match(buttons, /data-tooltip=\{buttonProps\.disabled \? title : undefined\}/);
   assert.match(layout, /<TooltipProvider \/>/);
-  assert.match(workspace, /data-tooltip=\{item\.name\}>#<\/span>/);
-  assert.match(workspace, /data-tooltip=\{item\.name\}><RiVolumeUpFill/);
+  // a lista recolhida só de ícones (que precisava do nome em hint) saiu com o layout estilo Discord: recolher esconde a
+  // lista inteira e os canais sempre mostram o nome em texto, então o hint de nome deixou de existir de propósito
+  assert.match(workspace, /<RiHashtag className="h-5 w-5 shrink-0 opacity-70" \/><span className="truncate">\{item\.name\}<\/span>/);
+  assert.match(workspace, /<RiVolumeUpFill className="h-5 w-5 shrink-0 opacity-70" \/><span className="truncate">\{item\.name\}<\/span>/);
   assert.doesNotMatch(workspace, /data-tooltip="Amigos"/);
   for (const source of [workspace, room, dialog]) {
     assert.doesNotMatch(source, /<[a-z][\w-]*\b[^>]*\btitle=/s);

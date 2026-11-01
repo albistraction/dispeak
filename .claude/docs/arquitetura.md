@@ -36,94 +36,19 @@ documentada em `CLAUDE.md`.
 
 ## Camadas e arquivos
 
-### Frontend — `app/`
-
-| Arquivo | Papel |
-|---|---|
-| `app/layout.tsx` | Único **server component**. Metadata/OG dinâmico a partir dos headers. `lang="pt-BR"`. |
-| `app/page.tsx` | `"use client"`. Portão de conta: login, pedido de cadastro, estado pendente, `AdminPanel` de aprovação. Decide entre gate e `WorkspaceClient`. |
-| `app/workspace-client.tsx` | Casca da comunidade: lista de servidores, salas de texto/voz, hub WebSocket resiliente de workspace, presença e dock de microfone. Guarda o `RoomClientHandle` via ref. |
-| `app/room-client.tsx` | O núcleo. Sinalização WS, malha WebRTC de voz/webcam, SFU de tela com fallback, microfone + medidor, datachannel, chat, player e modais. **É o arquivo mais sensível do projeto.** |
-| `app/api-client.ts` | `API_URL` + `api<T>()`. Todo acesso HTTP ao backend passa por aqui. |
-| `app/globals.css` | Tokens Tailwind (`@theme`), variant de tema escuro e utilitários pontuais. O estilo em si é Tailwind no JSX — ver `design-system.md`. |
-| `app/ui/` | Primitivos Tailwind compartilhados (`Button`, `IconButton`, `Avatar`, `Badge`, `Dialog`, `TextInput`/`TextArea`/`Select`/`FormError`, `Toast` + `useNotice` — o aviso único do app). |
-| `app/chatgpt-auth.ts` | Resíduo do template. Não usado pelo app. |
-
-### Borda — `worker/index.ts`
-
-Entrada Cloudflare Worker. Otimização de imagem + **todos os headers de
-segurança**, incluindo a CSP. Qualquer origem nova (WebSocket, API, mídia)
-precisa entrar na CSP aqui, senão quebra em produção e o teste falha.
-
-### Backend — `backend/`
-
-| Arquivo | Papel |
-|---|---|
-| `Program.cs` | Todos os endpoints inline, CORS, rate limiter (`auth`: 12/min por IP), forwarded headers, exception handler com TraceId, helpers `CurrentUser` / `PublicUser` / `SetSessionCookie`. |
-| `Database.cs` | Conexão Npgsql, `InitializeAsync()` com a lista de `CREATE TABLE IF NOT EXISTS` (migração idempotente), usuários, sessões, tokens de aprovação. |
-| `Database.Communities.cs` | Servidores, salas, mensagens, presença de voz. |
-| `VoiceSignaling.cs` | `VoiceSignalingRegistry`: tickets de uso único (45 s), salas em memória (`ConcurrentDictionary`), roteamento de `offer`/`answer`/`ice_candidate` para o `targetSessionId`, eventos `signal_ready`/`peer_joined`/`peer_left`. Nada vai ao Postgres. |
-| `Models.cs` | Todos os `record` de request/response. |
-| `PasswordHasher.cs` | PBKDF2-SHA256. |
-| `EmailSender.cs` | Resend; desativado se `RESEND_API_KEY` vazio. |
-
-### Banco — Postgres
-
-Schema criado em código (`Database.InitializeAsync`), **não** por migrations em
-arquivo. Tabelas: `users`, `sessions`, `approval_tokens`, `community_servers`,
-`community_channels`, `channel_messages`, `voice_presence`.
-
-> `db/`, `drizzle/`, `drizzle.config.ts` e `examples/` são resíduo do template
-> vinext (Cloudflare D1). **Não são usados.** Não construir nada em cima deles.
+Mapa de arquivos por módulo: [`docs/modules/index.md`](../../docs/modules/index.md)
+e [`docs/agent-index/index.json`](../../docs/agent-index/index.json); árvore comentada em
+[`docs/agent-index/repository-map.md`](../../docs/agent-index/repository-map.md); componentes em
+[`docs/diagrams/components.md`](../../docs/diagrams/components.md). Schema completo em
+[`docs/agent-index/database.md`](../../docs/agent-index/database.md).
+(Seção consolidada em 2026-11-01: a versão anterior listava só parte dos arquivos e das tabelas.)
 
 ## Contratos de API (estado atual)
 
-Autenticação por cookie `circulo_session` (`HttpOnly`, `SameSite=None` em HTTPS).
-Erro sempre como `{ "message": "texto em pt-BR" }`.
-
-```
-GET    /health
-POST   /api/auth/register        → 201 (1º admin) | 202 pending | 409
-POST   /api/auth/login           → 200 | 401 | 403
-POST   /api/auth/logout          → 204
-GET    /api/auth/me              → 200 | 401
-GET    /api/admin/pending        → 200 | 403
-POST   /api/admin/approve        → 200 | 403 | 404
-GET    /api/admin/approve-token  → HTML
-GET    /api/servers              → 200 | 401
-POST   /api/servers              → 201 | 400 (body: name + description/iconUrl/bannerUrl/accentColor opcionais, gravados na mesma transação — ServerProfileRules, a mesma validação do PATCH)
-GET    /api/servers/{id}/members → 200 { members (com roleIds), roles } | 401 | 404 (lista quem já está no servidor)
-GET    /api/servers/{id}/roles   → 200 { roles } | 404 (membro ou admin)
-POST   /api/servers/{id}/roles   → 201 { role } | 400 | 403 | 404  (dono ou admin; ver "Cargos de servidor")
-PUT    /api/servers/{id}/roles/order → 200 { roles } | 400 | 403 | 409 (body { roleIds } do mais alto ao mais baixo)
-PATCH  /api/servers/{id}/roles/{roleId} → 200 { role } | 400 | 403 | 404
-DELETE /api/servers/{id}/roles/{roleId} → 204 | 403 | 404
-PUT    /api/servers/{id}/members/{userId}/roles/{roleId} → 204 | 403 | 404 (atribuir, idempotente)
-DELETE /api/servers/{id}/members/{userId}/roles/{roleId} → 204 | 403 | 404 (tirar, idempotente)
-POST   /api/servers/{id}/channels→ 201 | 400 | 404 | 409
-GET    /api/channels/{id}/messages
-POST   /api/channels/{id}/messages
-GET    /api/voice/presence
-POST   /api/voice/{channelId}/presence
-DELETE /api/voice/presence
-POST   /api/voice/presence/leave
-POST   /api/calls/{roomId}/signal-ticket → { ticket, sessionId, turnConfigured, iceServers, turnExpiresAt }
-GET    /api/calls/{roomId}/ice-servers
-GET    /ws/calls/{roomId}?ticket=…       → WebSocket
-POST   /api/workspace/signal-ticket      → { ticket }  (ver "Hub de tempo real de workspace" abaixo)
-GET    /ws/workspace?ticket=…            → WebSocket
-```
-
-> ⚠️ Correção (2026-09-04): a sinalização de voz e de chamada privada usa
-> `/api/calls/{roomId}/...` e `/ws/calls/{roomId}` — confirmado por leitura
-> direta de `app/room-client.tsx`. As rotas `/api/voice/{channelId}/signal-ticket`,
-> `/api/voice/{channelId}/ice-servers` e `/ws/voice/{channelId}` ainda existem
-> em `backend/Program.cs` mas não têm consumidor confirmado no frontend
-> atual — ver [`docs/agent-index/unresolved.md`](../../docs/agent-index/unresolved.md).
-> Muitas outras áreas do sistema (amizades, DMs, chamada privada,
-> notificações, reações, digitação, GIF/YouTube search, R2, TURN) não estão
-> documentadas neste arquivo — ver o índice completo em
-> [`docs/agent-index/README.md`](../../docs/agent-index/README.md).
+Inventário completo de endpoints (auth, rate limit, request, response,
+consumidor): [`docs/agent-index/api.md`](../../docs/agent-index/api.md). Erro sempre
+`{ "message": "texto em pt-BR" }`; autenticação pelo cookie `circulo_session`.
+(Seção consolidada em 2026-11-01: a lista daqui cobria só parte das rotas.)
 
 ## Protocolo de sinalização (WebSocket)
 
@@ -1253,16 +1178,9 @@ especificamente para isso.
 
 ## Fluxos-chave
 
-**Entrar na voz:** `enterVoice` → `prepareMicrophone` (getUserMedia) → `POST
-/presence` → efeito dispara `POST /signal-ticket` → abre WS → `signal_ready` →
-cria `RTCPeerConnection` para cada par → mesh formada.
-
-**Transmitir tela:** exige estar na sala de voz **e** WS aberto → `getDisplayMedia`
-(1080p/30) → `addTrack` em cada peer → `renegotiatePeer` em todos → `screen_state:true`
-pelo datachannel.
-
-**Pausar:** `requestVote` → maioria simples entre pares com datachannel aberto →
-`playback_state` → todos pausam.
+Passo a passo de cada fluxo (entrar na voz, transmitir tela, votação de pausa,
+chamada privada, sessão sincronizada…): [`docs/agent-index/workflows.md`](../../docs/agent-index/workflows.md);
+sequência de entrar na voz em [`docs/diagrams/request-flow.md`](../../docs/diagrams/request-flow.md).
 
 ## Concord Desktop (cliente Windows nativo)
 
@@ -1278,18 +1196,10 @@ modelagem de ameaça e riscos conhecidos: [`docs/agent-index/desktop.md`](../../
 
 ## Deploy
 
-- **Frontend:** Railway root `/`, `Dockerfile.frontend`, build arg `NEXT_PUBLIC_API_URL`
-  (entra no bundle — mudar a URL da API exige rebuild).
-- **Backend:** Railway root `/backend`, `backend/Dockerfile`, liveness em `/health`,
-  readiness em `/health/ready` (503 durante o graceful shutdown — ver abaixo).
-  `HostOptions.ShutdownTimeout` = 15s para dar tempo real ao encerramento gracioso.
-- **Encerramento gracioso do backend:** `VoiceSignalingHostedService` (hosted
-  service, `StopAsync`) avisa `server_draining` a todos os clientes de voz
-  conectados, espera ~3s e só então fecha os sockets (código 4009, diferente
-  de 4004) — o cliente reconecta quase na hora contra a réplica nova em vez
-  de simplesmente cair. Detalhe completo em
-  [`docs/agent-index/realtime.md`](../../docs/agent-index/realtime.md).
-- Cookie cross-domain exige **HTTPS nos dois** e `FRONTEND_URL` idêntico à origem.
+Serviços, variáveis e CSP: [`docs/agent-index/deployment.md`](../../docs/agent-index/deployment.md).
+Liveness/readiness e encerramento gracioso (`server_draining`, código 4009,
+`ShutdownTimeout`): [`docs/agent-index/realtime.md`](../../docs/agent-index/realtime.md), seção
+"Drenagem graciosa". Regras: OBS-01 em [`docs/architecture/rules.md`](../../docs/architecture/rules.md).
 
 ## Limites conhecidos (assumidos pelo projeto)
 

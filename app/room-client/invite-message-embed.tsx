@@ -1,3 +1,5 @@
+"use client";
+
 import { useEffect, useState } from "react";
 import { RiVolumeUpFill } from "@remixicon/react";
 import { api } from "../api-client";
@@ -14,18 +16,20 @@ export function extractInviteLink(body: string): { url: string; token: string; c
 }
 
 export function InviteMessageEmbed({ url, token, channelId }: { url: string; token: string; channelId: string | null }) {
-  const [preview, setPreview] = useState<InvitePreviewServer | null>(null);
-  const [failed, setFailed] = useState(false);
+  // O resultado guarda o convite a que pertence: trocou token/canal, o cartão volta a "Carregando" sem zerar estado num efeito.
+  const inviteKey = `${token}|${channelId ?? ""}`;
+  const [loaded, setLoaded] = useState<{ key: string; preview: InvitePreviewServer | null } | null>(null);
+  const current = loaded?.key === inviteKey ? loaded : null;
+  const preview = current?.preview ?? null;
+  const failed = Boolean(current && !current.preview);
   useEffect(() => {
     let cancelled = false;
-    setPreview(null);
-    setFailed(false);
     const query = channelId ? `?channel=${channelId}` : "";
     api<{ server: InvitePreviewServer }>(`/api/invites/${encodeURIComponent(token)}/preview${query}`, { cache: "no-store" })
-      .then((result) => { if (!cancelled) setPreview(result.server); })
-      .catch(() => { if (!cancelled) setFailed(true); });
+      .then((result) => { if (!cancelled) setLoaded({ key: inviteKey, preview: result.server }); })
+      .catch(() => { if (!cancelled) setLoaded({ key: inviteKey, preview: null }); });
     return () => { cancelled = true; };
-  }, [token, channelId]);
+  }, [token, channelId, inviteKey]);
 
   if (failed) return null;
   if (!preview) return <div className="my-1.5 rounded-lg border border-stone-200 p-3 text-xs text-stone-400 dark:border-stone-700">Carregando convite…</div>;

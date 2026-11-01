@@ -1,3 +1,5 @@
+"use client";
+
 import { useState } from "react";
 import { RiPlayFill } from "@remixicon/react";
 import { displayedMediaUrl } from "./media-cdn";

@@ -2,7 +2,7 @@
 
 import { RiCloseFill, RiDownloadFill } from "@remixicon/react";
 import { useEffect, useState } from "react";
-import { API_URL } from "../api-client";
+import { apiUrl } from "../api-client";
 import { ensureConcordDesktopBridge } from "../concord-desktop";
 import { isNewerVersion } from "./desktop-version";
 
@@ -38,7 +38,7 @@ export function DesktopUpdateBanner() {
       try {
         const installed = await waitForDesktopVersion();
         if (!installed) return;
-        const response = await fetch(`${API_URL}/api/desktop/manifest`, { cache: "no-store" });
+        const response = await fetch(`${apiUrl()}/api/desktop/manifest`, { cache: "no-store" });
         if (!response.ok) return;
         const manifest = (await response.json()) as DesktopManifest;
         if (active && manifest.downloadUrl?.startsWith("https://") && isNewerVersion(manifest.version, installed)) setUpdate(manifest);
