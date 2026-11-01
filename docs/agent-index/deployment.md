@@ -102,6 +102,17 @@ essa diretiva específica — nem toda diretiva tem asserção própria, ver
 de transição, **em runtime** (o Railway expõe as variáveis do serviço ao
 container). Não entram mais no bundle e o `Dockerfile.frontend` não as recebe.
 
+## Publicação automática do desktop (`.github/workflows/desktop-release.yml`)
+
+A cada push na `main` que mexe em `desktop/**`, o GitHub Actions (Windows):
+
+1. roda os testes do desktop;
+2. calcula a próxima versão (patch + 1 sobre a última release de `albistraction/dispeak-releases`);
+3. **espera o frontend do mesmo commit estar no ar** — lê `GET /__concord/version` (`worker/version.ts`, commit vindo de `RAILWAY_GIT_COMMIT_SHA`, que a Railway preenche sozinha) e só segue quando é este commit ou um anterior sem diferença em `app/`, `worker/` e `package*.json`; desiste em 30 min sem publicar. Página antiga com app novo deixou a transmissão nativa sem vídeo na 1.0.2;
+4. baixa a versão anterior (pacote delta), roda `desktop/publish.ps1` e `vpk upload github` com `--publish true`.
+
+Segredo: `DESKTOP_RELEASES_TOKEN` (token fine-grained só do repositório de releases, Contents: Read and write). Também roda manualmente (`workflow_dispatch`).
+
 ## Preparar R2 (resumo — ver `README.md` para o passo a passo completo)
 
 Bucket Standard `concord-media`, token com Object Read & Write limitado ao

@@ -2,6 +2,7 @@
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
 import { configFromEnv } from "../app/runtime-config";
+import { VERSION_PATH, versionResponse } from "./version";
 
 interface Env {
   ASSETS: Fetcher;
@@ -55,6 +56,8 @@ function contentSecurityPolicy(apiUrl: string | undefined): string {
 const worker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+
+    if (url.pathname === VERSION_PATH) return versionResponse(typeof process !== "undefined" && process.env ? process.env : {});
 
     if (url.pathname === "/_vinext/image") {
       const allowedWidths = [...DEFAULT_DEVICE_SIZES, ...DEFAULT_IMAGE_SIZES];

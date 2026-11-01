@@ -160,7 +160,7 @@
     {
       "id": "DEPLOY",
       "description": "Docker Compose local, deploy Railway (frontend + backend), CSP e headers de segurança do Cloudflare Worker.",
-      "files": ["worker/index.ts", "app/runtime-config.ts", "Dockerfile.frontend", "backend/Dockerfile", "docker-compose.yml", "railway.toml", "backend/railway.toml", "backend/VoiceSignaling.cs"],
+      "files": ["worker/index.ts", "worker/version.ts", "app/runtime-config.ts", "Dockerfile.frontend", "backend/Dockerfile", "docker-compose.yml", "railway.toml", "backend/railway.toml", "backend/VoiceSignaling.cs"],
       "symbols": ["VoiceSignalingHostedService", "contentSecurityPolicy", "resolveRuntimeConfig", "configFromEnv"],
       "endpoints": ["GET:/health", "GET:/health/ready"],
       "events": [],
@@ -270,6 +270,7 @@
     { "path": "app/chatgpt-auth.ts", "purpose": "Resíduo do template — confirmado sem import real, não usar", "module": "", "importantSymbols": [], "dependsOn": [], "usedBy": [] },
     { "path": "app/globals.css", "purpose": "Tokens Tailwind (@theme), variant de tema escuro e um punhado de utilitários (scrollbar fino, range slider) — estilo em si vive nas classes Tailwind do JSX, não aqui", "module": "", "importantSymbols": [], "dependsOn": [], "usedBy": ["todos os componentes .tsx"] },
     { "path": "worker/index.ts", "purpose": "Entrada do servidor (roda no vinext start): CSP com o wss: derivado da API_URL de runtime, headers de segurança, otimização de imagem", "module": "DEPLOY", "importantSymbols": ["contentSecurityPolicy"], "dependsOn": ["app/runtime-config.ts"], "usedBy": [] },
+    { "path": "worker/version.ts", "purpose": "GET /__concord/version: commit no ar (RAILWAY_GIT_COMMIT_SHA), usado pelo pipeline do desktop para publicar o app só depois da página do mesmo commit", "module": "DEPLOY", "importantSymbols": ["VERSION_PATH", "versionResponse"], "dependsOn": [], "usedBy": ["worker/index.ts", ".github/workflows/desktop-release.yml"] },
     { "path": "app/runtime-config.ts", "purpose": "Configuração de conexão em runtime (ADR 0002): navegador lê a meta concord-config, SSR/worker leem API_URL/MEDIA_CDN_URL do process.env, fallback de transição NEXT_PUBLIC_*, padrão de dev", "module": "DEPLOY", "importantSymbols": ["runtimeConfig", "resolveRuntimeConfig", "configFromEnv", "configFromMeta", "serializeRuntimeConfig", "RUNTIME_CONFIG_META"], "dependsOn": [], "usedBy": ["app/layout.tsx", "app/api-client.ts", "app/room-client/media-cdn.ts", "app/workspace-client/media-cdn.ts", "worker/index.ts"] },
     { "path": "app/workspace-client/local-preferences.ts", "purpose": "Leitores puros das preferências do localStorage (tema, lista de canais, mudo ao entrar, volumes, ganho, dispositivo) usados como valor inicial de useState, e assinatura do tema para useSyncExternalStore", "module": "WORKSPACE", "importantSymbols": ["readTheme", "resolveTheme", "subscribeTheme", "readChannelListWidth", "readJoinMuted", "readMasterVolume", "readMicGain"], "dependsOn": ["app/voice-settings.ts"], "usedBy": ["app/workspace-client.tsx", "app/page.tsx"] },
     { "path": "tests/local-preferences.test.mjs", "purpose": "Leitores de preferência: limites, padrões, JSON corrompido e armazenamento bloqueado", "module": "WORKSPACE", "importantSymbols": [], "dependsOn": ["app/workspace-client/local-preferences.ts"], "usedBy": [] },

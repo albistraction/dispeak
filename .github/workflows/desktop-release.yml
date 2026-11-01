@@ -1,0 +1,114 @@
+name: Desktop release
+
+# Publica uma versão nova do Concord Desktop no feed (albistraction/dispeak-releases)
+# a cada push na main que mexe no app nativo. O backend lê o feed (DESKTOP_FEED_URL)
+# e os apps instalados atualizam sozinhos na próxima abertura.
+#
+# Segredo necessário (Settings → Secrets and variables → Actions):
+#   DESKTOP_RELEASES_TOKEN — token fine-grained com acesso só ao dispeak-releases,
+#   permissão "Contents: Read and write". Nunca entra no app nem no Railway.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "desktop/**"
+      - ".github/workflows/desktop-release.yml"
+  workflow_dispatch:
+
+# Uma publicação por vez, na ordem dos pushes: duas ao mesmo tempo disputariam o número da versão.
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  RELEASES_REPO: albistraction/dispeak-releases
+  # Página que o app carrega (DesktopEnvironment.DefaultWebUrl).
+  FRONTEND_URL: https://concordbeta.lucasmoreira.cc
+  RELEASES_DIR: ${{ github.workspace }}\releases-out
+
+jobs:
+  release:
+    name: Testar, empacotar e publicar
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Conferir o token do feed
+        shell: pwsh
+        env:
+          RELEASES_TOKEN: ${{ secrets.DESKTOP_RELEASES_TOKEN }}
+        run: |
+          if (-not $env:RELEASES_TOKEN) { throw "Falta o segredo DESKTOP_RELEASES_TOKEN (token com Contents: Read and write no $env:RELEASES_REPO)." }
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # a espera pelo frontend compara commits
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - name: Testes do desktop
+        run: dotnet test desktop/Concord.Desktop.Tests -c Release
+
+      - name: Instalar o vpk (mesma versão que gerou as anteriores)
+        run: dotnet tool install -g vpk --version 1.2.0
+
+      - name: Calcular a próxima versão
+        id: version
+        shell: pwsh
+        env:
+          RELEASES_TOKEN: ${{ secrets.DESKTOP_RELEASES_TOKEN }}
+        run: |
+          $headers = @{ Authorization = "Bearer $env:RELEASES_TOKEN"; "X-GitHub-Api-Version" = "2022-11-28" }
+          $latest = Invoke-RestMethod "https://api.github.com/repos/$env:RELEASES_REPO/releases/latest" -Headers $headers
+          $current = [version]($latest.tag_name.TrimStart("v"))
+          $next = "{0}.{1}.{2}" -f $current.Major, $current.Minor, ($current.Build + 1)
+          "Última publicada: $($latest.tag_name) → próxima: v$next"
+          "version=$next" >> $env:GITHUB_OUTPUT
+
+      # Página antiga + app novo já deixou a transmissão nativa sem vídeo (1.0.2).
+      # Só segue quando o frontend no ar é este commit, ou um anterior sem diferença
+      # nas pastas que viram a página.
+      - name: Esperar o frontend deste commit estar no ar
+        shell: bash
+        run: |
+          deadline=$(( $(date +%s) + 30 * 60 ))
+          while :; do
+            live=$(curl -fsS "$FRONTEND_URL/__concord/version" 2>/dev/null | sed -n 's/.*"commit":"\([0-9a-fA-F]*\)".*/\1/p')
+            if [ -n "$live" ]; then
+              if [ "$live" = "$GITHUB_SHA" ]; then echo "Frontend no ar já é $GITHUB_SHA."; break; fi
+              if git merge-base --is-ancestor "$live" "$GITHUB_SHA" 2>/dev/null \
+                 && git diff --quiet "$live" "$GITHUB_SHA" -- app worker package.json package-lock.json; then
+                echo "Frontend no ar ($live) tem a mesma página deste commit."; break
+              fi
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::Frontend não chegou a $GITHUB_SHA em 30 min (no ar: ${live:-desconhecido}). Nada publicado."; exit 1
+            fi
+            echo "Aguardando o deploy do frontend (no ar: ${live:-desconhecido})…"; sleep 30
+          done
+
+      - name: Baixar a versão anterior (para o pacote delta)
+        shell: pwsh
+        env:
+          RELEASES_TOKEN: ${{ secrets.DESKTOP_RELEASES_TOKEN }}
+        run: vpk download github --repoUrl "https://github.com/$env:RELEASES_REPO" --token $env:RELEASES_TOKEN --outputDir $env:RELEASES_DIR
+
+      - name: Empacotar
+        shell: pwsh
+        run: ./desktop/publish.ps1 -Version ${{ steps.version.outputs.version }} -OutputDir $env:RELEASES_DIR
+
+      - name: Publicar no feed
+        shell: pwsh
+        env:
+          RELEASES_TOKEN: ${{ secrets.DESKTOP_RELEASES_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          vpk upload github --outputDir $env:RELEASES_DIR --repoUrl "https://github.com/$env:RELEASES_REPO" --token $env:RELEASES_TOKEN --tag "v$env:VERSION" --releaseName "Concord $env:VERSION" --publish true
+          "### Concord $env:VERSION publicado`n`nCommit: $env:GITHUB_SHA`n`nhttps://github.com/$env:RELEASES_REPO/releases/tag/v$env:VERSION" >> $env:GITHUB_STEP_SUMMARY
