@@ -73,7 +73,7 @@ precedência em `docs/architecture/rules.md`. Em fato sobre o código, o código
    não se leem inteiros. Exceção: mudança na conexão de voz/tela exige ler o
    caminho de conexão completo (ver o agente `dev-concord`, passo "Mapear").
 4. Não abra `node_modules/`, `dist/`, `.vinext/`, `bin/`, `obj/`,
-   `.claude/worktrees/` nem o resíduo do template.
+   `.claude/worktrees/`.
 
 ## Skills e agentes
 
@@ -109,7 +109,9 @@ npm run format:check                # dotnet format do backend e dos testes (des
 Node ≥ 22.18, .NET 10. O baseline é **verde** desde 2026-11-01 (0 erros de lint,
 todos os testes passando): qualquer falha é nova e é sua.
 
-## Resíduo do template (não usar)
+## Sem ORM nem template de terceiros
 
-`db/`, `drizzle/`, `drizzle.config.ts`, `examples/`, `app/chatgpt-auth.ts`,
-`next.config.ts`.
+O resíduo do template vinext/OpenAI (`db/`, `drizzle/`, `examples/`,
+`chatgpt-auth`, `.openai/`, `sites-vite-plugin`) foi removido em
+2026-11-02. Dados só pelo backend (Npgsql); não reintroduza ORM, D1 nem hospedagem
+da OpenAI (ARQ-05).

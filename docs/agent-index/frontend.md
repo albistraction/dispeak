@@ -203,7 +203,6 @@ se a rota selecionada é P2P direta, TURN ou mista; a leitura não sai do client
 | [`overlay-utils.ts`](../../app/overlay-utils.ts) | `dismissOnBackdrop()` — fecha modal só ao clicar fora do conteúdo | `room-client.tsx`, `workspace-client.tsx` |
 | [`chat-voice-note.tsx`](../../app/chat-voice-note.tsx) | componente que toca nota de voz (busca autenticada se a URL for `/api/media/proxy`) | `room-client.tsx` |
 | [`complete-emoji-picker.tsx`](../../app/complete-emoji-picker.tsx) | wrapper pt-BR do `emoji-picker-react`, tema sincronizado, `lazy()` (code-split) | `room-client.tsx` |
-| [`chatgpt-auth.ts`](../../app/chatgpt-auth.ts) | ⚠ resíduo do template, **confirmado morto** (nenhum import real) | ninguém |
 
 ## Dependências externas (frontend)
 

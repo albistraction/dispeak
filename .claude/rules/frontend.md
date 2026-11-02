@@ -21,7 +21,7 @@ Regras (detalhe em `docs/architecture/rules.md`):
 - **OBS-02** diagnóstico com `console.debug`/`console.warn` prefixado `Concord:`; nada de `console.log`.
 - **FE-08** lógica pura vai para `app/room-client/*.ts` ou `app/workspace-client/*.ts` com teste em `tests/`.
 - **ARQ-03** `app/ui/` não importa coordenadores; módulos puros só importam tipos deles.
-- **ARQ-05** nada de `db/`, `drizzle/`, `examples/`, `app/chatgpt-auth.ts`.
+- **ARQ-05** sem ORM nem resíduo de template (`db/`, `drizzle`, `chatgpt-auth`, `.openai/`): dados só pelo backend.
 - **ARQ-06** TURN, tickets e URLs de sinalização vêm do backend em runtime.
 
 Antes de editar `app/room-client.tsx` (5,8 mil linhas) ou `app/workspace-client.tsx`,

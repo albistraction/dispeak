@@ -84,9 +84,8 @@ Confirmados por busca no código (não só pela documentação):
   desktop); todo o resto passa por `api<T>()`.
 - Nenhum `console.log` em `app/` (há `console.debug` de diagnóstico).
 - Ícones: 22 imports de `@remixicon/react`, nenhum de `lucide-react`.
-- Nenhum import de `db/`, `drizzle/`, `examples/` ou `app/chatgpt-auth.ts`
-  fora do resíduo (o único consumidor de drizzle é `build/sites-vite-plugin.ts`,
-  também do template).
+- O resíduo do template (`db/`, `drizzle/`, `examples/`, `chatgpt-auth`, `.openai/`,
+  `sites-vite-plugin`) foi removido em 2026-11-02.
 - Strings de UI, mensagens de erro e logs em pt-BR; identificadores em inglês.
 - Schema só cresce por statements idempotentes acrescentados em
   `InitializeAsync`; não existem arquivos de migration.
@@ -112,8 +111,8 @@ Confirmados por busca no código (não só pela documentação):
 | P-09 | **Conflito de regra:** "nenhum ICE/STUN hardcoded no frontend", mas há STUN público fixo | `app/room-client/rtc-config.ts:2-3`, `app/cloudflare-sfu.ts:98` | resolvido em 2026-11-01 ([ADR 0002](../adr/0002-configuracao-de-conexao-em-runtime.md)) |
 | P-10 | A URL da API vem de `NEXT_PUBLIC_API_URL` (env de build do frontend) e a sinalização deriva dela, o que contradiz ao pé da letra "nenhuma URL de sinalização em env do frontend" | `app/api-client.ts:1` | resolvido em 2026-11-01 ([ADR 0002](../adr/0002-configuracao-de-conexao-em-runtime.md)) |
 | P-11 | Rotas legadas `/api/voice/{channelId}/signal-ticket` e `/ice-servers` continuam mapeadas, mas o frontend só usa `/api/calls/...` | `backend/Program.cs:280,302` | já registrado em `docs/agent-index/unresolved.md`; não removido |
-| P-12 | `drizzle-orm`/`drizzle-kit` continuam como dependência, só para o resíduo do template | `package.json`, `build/sites-vite-plugin.ts` | não removido (mudaria o build) |
-| P-13 | `tests/rendered-html.test.mjs.orig` (sobra de merge) está versionado | `git ls-files tests` | não removido |
+| P-12 | `drizzle-orm`/`drizzle-kit` continuam como dependência, só para o resíduo do template | `package.json`, `sites-vite-plugin` | **resolvido em 2026-11-02**: dependências, plugin e `.openai/` removidos, build conferido |
+| P-13 | a sobra `.orig` de `rendered-html.test.mjs` (sobra de merge) está versionado | `git ls-files tests` | **resolvido em 2026-11-02**: removido |
 | P-14 | `.github/workflows/ci.yml` não está versionado; o CI não roda até alguém fazer commit dele | `git status` | pendente do dono |
 | P-15 | Não há formatador automático; o estilo "denso" depende só de revisão | ausência de config Prettier/`dotnet format` | recomendação |
 | P-16 | `room-client.tsx` (5791 linhas) concentra chat, malha, SFU e player: o maior risco de regressão e o maior custo de contexto para agentes | `wc -l` | recomendação, sem refatoração nesta mudança |

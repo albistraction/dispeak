@@ -4,8 +4,7 @@
 
 ## Responsabilidade
 
-Login próprio do Concord (não é OAuth de terceiro — `app/chatgpt-auth.ts` é
-resíduo morto do template, não usado). Cadastro fica **pendente** até um
+Login próprio do Concord (não é OAuth de terceiro). Cadastro fica **pendente** até um
 administrador aprovar; a primeira conta criada no sistema vira admin
 automaticamente e entra direto. A recuperação de senha usa link enviado ao
 e-mail da conta, token opaco de uso único e revoga todas as sessões anteriores.

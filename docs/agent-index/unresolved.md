@@ -91,16 +91,10 @@ propagar a informação desatualizada.
 
 ## Módulos de apoio, build e testes
 
-13. **`app/chatgpt-auth.ts`**: confirmado morto — nenhum import real em
-    código ativo (só citado em documentação como resíduo). Seguro remover,
-    mas é decisão própria, fora do escopo desta tarefa de documentação.
-14. **`build/sites-vite-plugin.ts` e `.openai/hosting.json`**: existem e
-    são importados por `vite.config.ts`, mas não estão listados em nenhuma
-    documentação do projeto (nem como resíduo, nem como parte ativa
-    necessária). Não confirmado se são necessários para o build funcionar
-    ou se são resíduo do mesmo template que gerou `chatgpt-auth.ts`/`db/`/
-    `drizzle/`. **Precisa confirmação humana** antes de qualquer afirmação
-    categórica sobre eles.
+13. ~~`app/chatgpt-auth.ts`~~ — removido em 2026-11-02.
+14. ~~`build/sites-vite-plugin.ts` e `.openai/hosting.json`~~ — eram da hospedagem
+    "Sites" da OpenAI (só copiavam `hosting.json`/`drizzle/` para `dist`, D1/R2 nulos);
+    removidos em 2026-11-02 com o build conferido.
 15. **`tests/media-url.test.mjs`** usa uma técnica de import diferente de
     todos os outros testes (`esbuild.transform` + `data:` URL) em vez de
     importar o `.ts` direto como os demais fazem pós-`npm run build`. Motivo
@@ -117,13 +111,7 @@ propagar a informação desatualizada.
     possível confirmar 100% que não há alguma regra morta/nunca alcançada
     por especificidade CSS. Recomenda-se revisão humana antes de qualquer
     refactor extenso do CSS.
-17. O tipo `Env` em `worker/index.ts` ainda declara `DB: D1Database`
-    (binding do template `vinext-starter` original) mesmo o Postgres sendo
-    o único banco real, acessado só pelo backend .NET — coerente com
-    `db/`/`drizzle/` serem resíduo, mas o tipo em `worker/index.ts` não foi
-    limpo dessa referência. Confirmado que não é usado (`env.DB` não
-    aparece referenciado no handler), mas a limpeza em si é decisão à
-    parte.
+17. ~~`DB: D1Database` no `Env` de `worker/index.ts`~~ — removido em 2026-11-02.
 
 ## 36 falhas pré-existentes em `tests/rendered-html.test.mjs` (débito de modernização visual, fora do escopo de confiabilidade WebRTC)
 

@@ -77,12 +77,13 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
 - **Validação**: parcial — auto (`database-no-http`) para a primeira metade.
 - **Exceção**: registrar na regra.
 
-### ARQ-05 · M · Resíduo do template é intocável
+### ARQ-05 · M · Sem ORM nem resíduo de template
 - **Escopo**: `app/**`, `worker/**`, `backend/**`.
-- **Regra**: não importar nem construir sobre `db/`, `drizzle/`, `drizzle.config.ts`,
-  `examples/`, `app/chatgpt-auth.ts`, `next.config.ts`.
+- **Regra**: não reintroduzir `db/`, `drizzle/`, `drizzle-orm`, `examples/`,
+  login `chatgpt-auth` nem a hospedagem `.openai/`/`sites-vite-plugin` (removidos em
+  2026-11-02). Dados só pelo backend com Npgsql cru (BE-04).
 - **Validação**: auto (`no-template-residue`).
-- **Exceção**: remover o resíduo é permitido como mudança própria.
+- **Exceção**: nenhuma; trocar a camada de dados exige ADR.
 
 ### ARQ-06 · M · Parâmetros de conexão vêm do backend em runtime
 - **Escopo**: `app/**`, `worker/**`.

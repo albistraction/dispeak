@@ -1,4 +1,4 @@
-/** Cloudflare Worker entry point for the vinext-starter template. */
+/** Entrada do servidor do frontend (roda em `vinext start`): CSP, headers de segurança, versão no ar e otimização de imagem. */
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
 import { configFromEnv } from "../app/runtime-config";
@@ -6,7 +6,6 @@ import { VERSION_PATH, versionResponse } from "./version";
 
 interface Env {
   ASSETS: Fetcher;
-  DB: D1Database;
   IMAGES: {
     input(stream: ReadableStream): {
       transform(options: Record<string, unknown>): {

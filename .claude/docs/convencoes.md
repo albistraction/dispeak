@@ -143,7 +143,7 @@ todo `<select>` tem `<label htmlFor>`, `<audio>` tem `aria-label`, botões têm
 - Desde 2026-09-10 o padrão é o oposto do que valia antes: **use classes utilitárias
   do Tailwind no JSX** (ver `design-system.md`) e evite CSS solto fora de
   `app/globals.css`/`app/ui/`.
-- Não construir em cima de `db/`, `drizzle/` ou `examples/` (resíduo do template).
+- Sem ORM nem D1 no frontend: dados só pelo backend (o resíduo do template foi removido em 2026-11-02).
 - Não mover mídia para o backend sem decisão arquitetural explícita (o P2P é
   o produto). Não há exceção hoje: o round-trip de áudio do perfil "Forte"
   foi removido em 2026-10-29 e a supressão de ruído roda só no navegador.

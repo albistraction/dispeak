@@ -15,13 +15,11 @@
     "format:check": "dotnet format backend/Circulo.Api.csproj --verify-no-changes && dotnet format tests/backend/Circulo.Api.Tests.csproj --verify-no-changes",
     "format:check:desktop": "dotnet format desktop/Concord.Desktop/Concord.Desktop.csproj --verify-no-changes && dotnet format desktop/Concord.Desktop.Tests/Concord.Desktop.Tests.csproj --verify-no-changes",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
-    "voice-bench": "node scripts/voice-bench.mjs",
-    "db:generate": "drizzle-kit generate"
+    "voice-bench": "node scripts/voice-bench.mjs"
   },
   "dependencies": {
     "@remixicon/react": "^4.9.0",
     "@sapphi-red/web-noise-suppressor": "0.4.1",
-    "drizzle-orm": "0.45.2",
     "emoji-picker-react": "4.19.1",
     "react": "19.2.6",
     "react-dom": "19.2.6"
@@ -36,7 +34,6 @@
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "6.0.2",
     "@vitejs/plugin-rsc": "0.5.26",
-    "drizzle-kit": "0.31.10",
     "eslint": "9.39.4",
     "eslint-plugin-jsx-a11y": "6.10.2",
     "eslint-plugin-react": "7.37.5",

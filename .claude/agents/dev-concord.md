@@ -135,8 +135,8 @@ nova; bug = teste de regressão.
 - A URL do backend é runtime (`API_URL` do serviço frontend → `<meta name="concord-config">` → `apiUrl()`), ADR 0002. Nunca leia configuração de conexão numa constante avaliada no import: um script `async` pode rodar antes de o parser chegar à meta.
 - O cookie é cross-domain no Railway: exige HTTPS nos dois lados e `FRONTEND_URL`
   idêntico à origem do navegador.
-- `db/`, `drizzle/`, `examples/`, `app/chatgpt-auth.ts` e `next.config.ts` são
-  resíduo do template vinext. Não são usados — não construa em cima deles.
+- Sem ORM nem D1: dados só pelo backend (Npgsql). O resíduo do template
+  (`db/`, `drizzle/`, `chatgpt-auth`, `.openai/`) foi removido — não reintroduza.
 - Compartilhar tela exige **estar na sala de voz e com o WS aberto**; a ordem
   microfone-antes-de-tela é intencional (ver histórico de commits).
 - Ticket de sinalização vale 45 s e é de uso único.

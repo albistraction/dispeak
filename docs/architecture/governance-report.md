@@ -233,7 +233,7 @@ esse diretório. Não foi publicada no remoto. Nenhum commit foi feito.
 5. ~~P-19~~ — baseline zerado em 2026-11-01.
 6. ~~FE-02~~ — `"use client"` acrescentado; exceção removida do verificador.
 7. P-12/P-13 — remover `drizzle-orm`/`drizzle-kit`, o resíduo do template e
-   `tests/rendered-html.test.mjs.orig`.
+   `rendered-html.test.mjs (.orig)`.
 8. P-11 — remover as rotas legadas `/api/voice/{channelId}/signal-ticket` e
    `/ice-servers` se nenhum cliente antigo depender delas.
 9. P-16 — continuar extraindo lógica de `room-client.tsx` (skill `refactor-code`).

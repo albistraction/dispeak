@@ -12,7 +12,8 @@ import { fileURLToPath } from "node:url";
 const RULE_ID = /\b(ARQ|FE|UI|BE|DB|SEC|OBS|RT|TST|DOC|DSK)-\d{2}\b/g;
 const SOURCE_ROOTS = ["app/", "backend/", "worker/", "scripts/"];
 const SOURCE_EXT = /\.(ts|tsx|cs|mjs)$/;
-const TEMPLATE_RESIDUE = ["app/chatgpt-auth.ts"];
+// Resíduo do template removido em 2026-11-02; a regra ARQ-05 segue impedindo que volte.
+const TEMPLATE_RESIDUE = [];
 const KNOWN_AGENT_TOOLS = new Set(["Read", "Write", "Edit", "Glob", "Grep", "Bash", "PowerShell", "TodoWrite", "WebFetch", "WebSearch", "NotebookEdit", "Agent"]);
 // FE-01: exceções vigentes (ver rules.md). Arquivo novo com fetch direto falha.
 const RAW_FETCH_ALLOWED = new Set(["app/api-client.ts", "app/chat-voice-note.tsx", "app/workspace-client.tsx", "app/workspace-client/desktop-update-banner.tsx"]);

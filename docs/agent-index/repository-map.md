@@ -34,8 +34,7 @@ finneCall/
 │   ├── ui/
 │   │   ├── image-crop-dialog.tsx       # enquadramento local de avatar, ícone e capas antes do upload
 │   │   └── tooltip-provider.tsx        # hints globais customizados, fixos acima de overlays
-│   ├── globals.css                    # design system inteiro (classes semânticas, ~2983 linhas)
-│   └── chatgpt-auth.ts                # ⚠ resíduo do template — confirmado sem import real, não usar
+│   └── globals.css                    # design system inteiro (classes semânticas, ~2983 linhas)
 ├── backend/                          # ASP.NET Core 10 minimal API, namespace Circulo.Api
 │   ├── Program.cs                     # todos os endpoints HTTP/WS, CORS, rate limiting, exception handler
 │   ├── Database.cs                    # conexão Npgsql, InitializeAsync (schema), autenticação
@@ -88,21 +87,12 @@ finneCall/
     └── docs/agent-index/                # ESTE ÍNDICE
 ```
 
-## Resíduo do template (não construir em cima)
+## Resíduo do template
 
-Confirmado por `CLAUDE.md` e checado nesta auditoria — sem import real em
-código ativo: [`db/`](../../db), [`drizzle/`](../../drizzle),
-[`drizzle.config.ts`](../../drizzle.config.ts),
-[`examples/`](../../examples), [`app/chatgpt-auth.ts`](../../app/chatgpt-auth.ts),
-[`next.config.ts`](../../next.config.ts) (arquivo vazio, existe só porque
-`vinext` espera o nome).
-
-## Possível resíduo, não confirmado (ver [unresolved.md](unresolved.md))
-
-`build/sites-vite-plugin.ts` e `.openai/hosting.json` são referenciados por
-`vite.config.ts` mas não aparecem descritos em nenhuma documentação do
-projeto como ativos nem como resíduo — não foi possível confirmar se são
-necessários para o build funcionar.
+Removido em 2026-11-02: `db/`, `drizzle/`, `drizzle.config.ts`, `examples/`,
+`app/chatgpt-auth.ts`, `next.config.ts`, `.openai/hosting.json`,
+`build/sites-vite-plugin.ts`, `pnpm-lock.yaml` e imagens sem uso de `public/`.
+O `vite.config.ts` ficou só com vinext + plugin da Cloudflare (ASSETS/IMAGES).
 
 ## Ignorado nesta árvore (gerado, dependências, cache)
 
