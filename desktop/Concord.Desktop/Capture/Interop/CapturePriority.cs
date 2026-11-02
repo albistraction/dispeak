@@ -48,6 +48,12 @@ internal static class CapturePriority
         }
     }
 
+    /// <summary>Classe de prioridade de GPU de OUTRO processo (o de GPU do WebView2,
+    /// que entrega o vídeo ao encoder): HIGH durante a captura, NORMAL depois.
+    /// Devolve o NTSTATUS (0 = ok). Mesmo usuário, sem administrador.</summary>
+    public static int SetOtherProcessGpuPriority(Process process, bool high) =>
+        D3DKMTSetProcessSchedulingPriorityClass(process.Handle, high ? SchedulingPriorityClassHigh : SchedulingPriorityClassNormal);
+
     public static void RestoreProcessGpuPriority(int? previous)
     {
         if (previous is null) return;

@@ -146,10 +146,10 @@ public class VoiceSessionPersistenceTests
     {
         var store = new VoiceBackplaneStore();
         var backplane = new InMemoryVoiceRealtimeBackplane(store);
-        // TTL curto com renovação a cada TTL/3: 3× o TTL calado é bem mais que o necessário para
-        // expirar sem o servidor renovar; as margens (renovação a cada 200 ms contra um TTL de 600 ms)
-        // toleram uma máquina carregada.
-        var registry = new VoiceSignalingRegistry(NullLogger<VoiceSignalingRegistry>.Instance, backplane, "instance-a") { SessionLeaseTtlOverrideForTests = TimeSpan.FromMilliseconds(600) };
+        // Renovação a cada TTL/3; calado por 3× o TTL, sem o servidor renovar o lease já teria vencido.
+        // TTL de 1,5 s (renova a cada 0,5 s): a renovação teria de atrasar mais de 1 s para o teste
+        // falhar. Com 600 ms bastava um atraso de 400 ms, e o runner do GitHub falhou assim (da202fe).
+        var registry = new VoiceSignalingRegistry(NullLogger<VoiceSignalingRegistry>.Instance, backplane, "instance-a") { SessionLeaseTtlOverrideForTests = TimeSpan.FromMilliseconds(1500) };
         var roomId = Guid.NewGuid();
         var user = Usuario("Bandeja");
         using var cts = new CancellationTokenSource();
@@ -158,7 +158,7 @@ public class VoiceSessionPersistenceTests
         await WaitUntilAsync(() => socket.SessionId is not null);
         var sessionId = Guid.Parse(socket.SessionId!);
 
-        await Task.Delay(1800);
+        await Task.Delay(4500);
         var record = await backplane.GetSessionAsync(roomId, sessionId, CancellationToken.None);
         Assert.NotNull(record);
         Assert.Equal("active", record!.State);
