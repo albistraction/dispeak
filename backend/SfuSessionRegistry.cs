@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Text.Json;
 
 namespace Circulo.Api;
@@ -6,84 +5,94 @@ namespace Circulo.Api;
 /// <summary>
 /// Autoriza o proxy SFU. Sessões e tracks são opacas para o cliente, mas só o
 /// dono pode mutar sua sessão e só tracks publicados na mesma sala podem ser
-/// assinados. Estado quente segue a mesma limitação de processo único da
-/// sinalização WebSocket existente.
+/// assinados.
+///
+/// ARQ-08: o estado vive no <see cref="IVoiceRealtimeBackplane"/> com TTL, não
+/// num dicionário do processo. Antes, um restart/deploy esquecia todas as
+/// sessões enquanto a PeerConnection de quem transmitia seguia viva no PoP da
+/// Cloudflare: quem assistia recebia "Track remota indisponível" e quem
+/// transmitia, "Sessão SFU inválida", sem ninguém se recuperar. Com
+/// <c>REDIS_URL</c> o registro sobrevive ao restart e é visto por todas as
+/// réplicas; sem Redis, o backplane em memória mantém o comportamento de
+/// instância única (e o cliente se recupera pelos códigos de erro abaixo).
 /// </summary>
-public sealed class SfuSessionRegistry
+public sealed class SfuSessionRegistry(IVoiceRealtimeBackplane backplane)
 {
-    private sealed class Session(Guid roomId, Guid userId)
+    /// Mesma janela da poda antiga (6 h), mas renovada a cada uso: qualquer
+    /// operação do dono e qualquer assinatura de um espectador às tracks dele.
+    private static readonly TimeSpan DefaultTtl = TimeSpan.FromHours(6);
+    internal TimeSpan TtlOverrideForTests { private get; set; } = TimeSpan.Zero;
+    private TimeSpan Ttl => TtlOverrideForTests > TimeSpan.Zero ? TtlOverrideForTests : DefaultTtl;
+
+    /// Códigos estáveis no corpo do 400 (`{ message, code }`): o cliente
+    /// decide a recuperação por eles, não pelo texto pt-BR.
+    public const string SessionInvalidCode = "sfu_session_invalid";
+    public const string RemoteTrackUnavailableCode = "sfu_track_unavailable";
+    public const string InvalidRequestCode = "sfu_request_invalid";
+
+    public sealed record ValidationResult(bool Valid, string Error, string Code)
     {
-        public Guid RoomId { get; } = roomId;
-        public Guid UserId { get; } = userId;
-        public ConcurrentDictionary<string, byte> PublishedTracks { get; } = new(StringComparer.Ordinal);
-        public long LastSeen = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        public static readonly ValidationResult Ok = new(true, "", "");
     }
 
-    private readonly ConcurrentDictionary<string, Session> _sessions = new(StringComparer.Ordinal);
+    public Task RegisterAsync(string sessionId, Guid roomId, Guid userId, CancellationToken cancellationToken) =>
+        backplane.RegisterSfuSessionAsync(new SfuSessionRecord(sessionId, roomId, userId, []), Ttl, cancellationToken);
 
-    public void Register(string sessionId, Guid roomId, Guid userId)
+    public async Task<bool> OwnsAsync(string sessionId, Guid roomId, Guid userId, CancellationToken cancellationToken) =>
+        await backplane.TouchSfuSessionAsync(sessionId, roomId, Ttl, cancellationToken) is { } session && session.UserId == userId;
+
+    /// A sessão do Cloudflare foi fechada pelo dono (CloudflareSfuSession.close): apaga o registro
+    /// em vez de deixá-lo vivo até o TTL. Só o dono, na própria sala.
+    public async Task<bool> RemoveAsync(string sessionId, Guid roomId, Guid userId, CancellationToken cancellationToken)
     {
-        Prune();
-        _sessions[sessionId] = new Session(roomId, userId);
+        if (!await OwnsAsync(sessionId, roomId, userId, cancellationToken)) return false;
+        await backplane.RemoveSfuSessionAsync(sessionId, cancellationToken);
+        return true;
     }
 
-    public bool Owns(string sessionId, Guid roomId, Guid userId) =>
-        _sessions.TryGetValue(sessionId, out var session) &&
-        session.RoomId == roomId && session.UserId == userId && Touch(session);
-
-    public bool ValidateTrackRequest(string ownerSessionId, Guid roomId, Guid userId, JsonElement body, out string error)
+    public async Task<ValidationResult> ValidateTrackRequestAsync(string ownerSessionId, Guid roomId, Guid userId, JsonElement body, CancellationToken cancellationToken)
     {
-        error = "";
-        if (!Owns(ownerSessionId, roomId, userId)) { error = "Sessão SFU inválida."; return false; }
+        if (!await OwnsAsync(ownerSessionId, roomId, userId, cancellationToken)) return new(false, "Sessão SFU inválida.", SessionInvalidCode);
         if (!body.TryGetProperty("tracks", out var tracks) || tracks.ValueKind != JsonValueKind.Array || tracks.GetArrayLength() is < 1 or > 16)
-        { error = "Lista de tracks inválida."; return false; }
+            return new(false, "Lista de tracks inválida.", InvalidRequestCode);
 
+        var publishers = new Dictionary<string, SfuSessionRecord?>(StringComparer.Ordinal);
         foreach (var track in tracks.EnumerateArray())
         {
             var location = track.TryGetProperty("location", out var locationNode) ? locationNode.GetString() : null;
             var trackName = track.TryGetProperty("trackName", out var nameNode) ? nameNode.GetString() : null;
             if (trackName is null || trackName.Length is < 1 or > 160 || (location != "local" && location != "remote"))
-            { error = "Descrição de track inválida."; return false; }
-            if (location == "remote")
-            {
-                var remoteSessionId = track.TryGetProperty("sessionId", out var sessionNode) ? sessionNode.GetString() : null;
-                if (remoteSessionId is null || !_sessions.TryGetValue(remoteSessionId, out var publisher) ||
-                    publisher.RoomId != roomId || !publisher.PublishedTracks.ContainsKey(trackName))
-                { error = "Track remota indisponível nesta sala."; return false; }
-            }
+                return new(false, "Descrição de track inválida.", InvalidRequestCode);
+            if (location != "remote") continue;
+            var remoteSessionId = track.TryGetProperty("sessionId", out var sessionNode) ? sessionNode.GetString() : null;
+            if (remoteSessionId is null) return new(false, "Track remota indisponível nesta sala.", RemoteTrackUnavailableCode);
+            // Ler o registro de quem publica também o renova: um espectador
+            // assinando mantém viva a publicação, mesmo que quem transmite não
+            // fale com o backend por horas (o envio de mídia não passa aqui).
+            if (!publishers.TryGetValue(remoteSessionId, out var publisher))
+                publishers[remoteSessionId] = publisher = await backplane.TouchSfuSessionAsync(remoteSessionId, roomId, Ttl, cancellationToken);
+            if (publisher is null || !publisher.PublishedTracks.Contains(trackName, StringComparer.Ordinal))
+                return new(false, "Track remota indisponível nesta sala.", RemoteTrackUnavailableCode);
         }
-        return true;
+        return ValidationResult.Ok;
     }
 
-    public void RegisterPublishedTracks(string sessionId, JsonElement body)
+    public Task RegisterPublishedTracksAsync(string sessionId, JsonElement body, CancellationToken cancellationToken)
     {
-        if (!_sessions.TryGetValue(sessionId, out var session) || !body.TryGetProperty("tracks", out var tracks)) return;
-        foreach (var track in tracks.EnumerateArray())
-        {
-            if (track.TryGetProperty("location", out var location) && location.GetString() == "local" &&
-                track.TryGetProperty("trackName", out var name) && name.GetString() is { Length: > 0 } trackName)
-                session.PublishedTracks[trackName] = 0;
-        }
+        if (!body.TryGetProperty("tracks", out var tracks) || tracks.ValueKind != JsonValueKind.Array) return Task.CompletedTask;
+        var names = tracks.EnumerateArray()
+            .Where(track => track.TryGetProperty("location", out var location) && location.GetString() == "local")
+            .Select(track => track.TryGetProperty("trackName", out var name) ? name.GetString() : null)
+            .OfType<string>().Where(name => name.Length > 0).ToArray();
+        return backplane.AddSfuPublishedTracksAsync(sessionId, names, Ttl, cancellationToken);
     }
 
-    public void RemovePublishedTracks(string sessionId, JsonElement body)
+    public Task RemovePublishedTracksAsync(string sessionId, JsonElement body, CancellationToken cancellationToken)
     {
-        if (!_sessions.TryGetValue(sessionId, out var session) || !body.TryGetProperty("tracks", out var tracks)) return;
-        foreach (var track in tracks.EnumerateArray())
-            if (track.TryGetProperty("trackName", out var name) && name.GetString() is { Length: > 0 } trackName)
-                session.PublishedTracks.TryRemove(trackName, out _);
-    }
-
-    private static bool Touch(Session session)
-    {
-        Interlocked.Exchange(ref session.LastSeen, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-        return true;
-    }
-
-    private void Prune()
-    {
-        var cutoff = DateTimeOffset.UtcNow.AddHours(-6).ToUnixTimeMilliseconds();
-        foreach (var stale in _sessions.Where(entry => Interlocked.Read(ref entry.Value.LastSeen) < cutoff).Select(entry => entry.Key))
-            _sessions.TryRemove(stale, out _);
+        if (!body.TryGetProperty("tracks", out var tracks) || tracks.ValueKind != JsonValueKind.Array) return Task.CompletedTask;
+        var names = tracks.EnumerateArray()
+            .Select(track => track.TryGetProperty("trackName", out var name) ? name.GetString() : null)
+            .OfType<string>().Where(name => name.Length > 0).ToArray();
+        return backplane.RemoveSfuPublishedTracksAsync(sessionId, names, cancellationToken);
     }
 }

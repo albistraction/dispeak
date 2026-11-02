@@ -12,6 +12,7 @@ import { useEscapeClose } from "./overlay-utils";
 import { extractYouTubeVideoId } from "./playback-sync";
 import { computeBackoffDelayMs } from "./room-client/connection-recovery";
 import RoomClient, { type RoomClientHandle, type VoiceConnectionStats } from "./room-client";
+import { CALL_CONNECTION_IDLE, dockVoiceLabel, screenBadge, type CallConnectionState } from "./room-client/call-connection-state";
 import { configureUiSoundsOutput, playUiSound, primeUiSounds } from "./ui-sounds";
 import { OUTPUT_DEVICE_STORAGE_KEY, applyOutputToElement, outputDeviceOptions, resolveOutputDevice, routedOutput, setOutputDeviceId, supportsOutputSelection, type OutputDeviceOption } from "./audio-output";
 import { Badge, Button, Dialog, FormError, IconButton, ImageCropDialog, InlineLabel, Select, TextInput, Toast, useNotice, type CropKind } from "./ui";
@@ -37,7 +38,7 @@ import { SoundboardPopover, type SoundboardSound } from "./workspace-client/soun
 import { readSoundboardPrefs, writeSoundboardPrefs, type SoundboardPrefs } from "./room-client/soundboard";
 import { JOIN_MIC_MUTED_KEY, readChannelListWidth, readJoinMuted, readMasterVolume, readMemberVolumes, readMicGain, readMicrophoneDevice, readSidebarCollapsed, readTheme } from "./workspace-client/local-preferences";
 import type { PopoverOrigin } from "./room-client/types";
-import { callStartedAtByChannel, createRevisionTracker, createVoiceRosterStore, deriveVisibleMembers, hasAnyActiveSession, isStaleRevision, recordAppliedRevision, reconcileVoiceRosterSnapshot, removeVoiceSession, sessionKeyFor, upsertVoiceSession } from "./workspace-client/voice-roster";
+import { callStartedAtByChannel, createRevisionTracker, createVoiceRosterStore, deriveVisibleMembers, hasAnyActiveSession, isStaleRevision, recordAppliedRevision, reconcileVoiceRosterSnapshot, removeVoiceSession, resetRevisions, sessionKeyFor, upsertVoiceSession, voicePresenceLeavePath } from "./workspace-client/voice-roster";
 
 // Os sons da interface tocam na saída de áudio escolhida (app/audio-output.ts).
 configureUiSoundsOutput(routedOutput);
@@ -228,6 +229,15 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [pingHistory, setPingHistory] = useState<{ channelId: string; samples: PingSample[] }>({ channelId: "", samples: [] });
   const pingSamples = pingHistory.channelId === activeVoiceChannelId ? pingHistory.samples : [];
   const voiceQuality = connectionQuality(pingSamples.at(-1));
+  // Estado em camadas de cada RoomClient (servidor e ligação privada ficam montados ao mesmo tempo):
+  // o dock só diz "Voz conectada" com a voz conectada E a presença confirmada pelo servidor.
+  const [serverCallConnection, setServerCallConnection] = useState<CallConnectionState>(CALL_CONNECTION_IDLE);
+  const [directCallConnection, setDirectCallConnection] = useState<CallConnectionState>(CALL_CONNECTION_IDLE);
+  const callConnection = activeVoicePrivate ? directCallConnection : serverCallConnection;
+  const dockVoice = dockVoiceLabel(callConnection);
+  const dockStreamBadge = screenBadge(callConnection);
+  // Fora de "conectada", o tom do estado manda na cor; conectada, vale o ping (como antes).
+  const dockQuality = dockVoice.tone === "good" ? voiceQuality : dockVoice.tone === "warning" ? "fair" : "poor";
   const [soundboardOpen, setSoundboardOpen] = useState(false);
   const [soundboardTab, setSoundboardTab] = useState<"search" | "trending">("trending");
   const [soundboardQuery, setSoundboardQuery] = useState("");
@@ -628,6 +638,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     else if (type === "voice_roster_changed") applyVoiceRosterChange(payload);
   };
   workspaceEventHandlersRef.current.resyncAll = async () => {
+    // O snapshot REST abaixo é a nova base: revisões de antes da queda (talvez de
+    // outro processo do backend) não podem descartar os próximos eventos push.
+    resetRevisions(voiceRosterRevisionRef.current);
     await Promise.all([refreshCall(), refreshSocial().catch(() => undefined), refreshMembers(), refreshMentions(), refreshVoiceRoster()]);
   };
   useEffect(() => {
@@ -789,13 +802,15 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }
   useEffect(() => { void refreshVoiceRoster(); }, []);
   function applyVoiceRosterChange(payload: unknown) {
-    const data = payload as { kind?: string; member?: VoiceMember; revision?: number } | null;
+    const data = payload as { kind?: string; member?: VoiceMember; revision?: number; rosterEpoch?: string } | null;
     if (!data?.member) return;
     const channelId = data.member.channelId;
     // Segunda linha de defesa contra evento fora de ordem — a entrega em si
     // já é ordenada por um único consumidor no backend (VoiceRosterBridge).
-    if (isStaleRevision(voiceRosterRevisionRef.current, channelId, data.revision)) return;
-    recordAppliedRevision(voiceRosterRevisionRef.current, channelId, data.revision);
+    // A revisão só se compara dentro da mesma época (processo do backend): depois de um deploy a numeração recomeça.
+    const epoch = typeof data.rosterEpoch === "string" && data.rosterEpoch ? data.rosterEpoch : undefined;
+    if (isStaleRevision(voiceRosterRevisionRef.current, channelId, data.revision, epoch)) return;
+    recordAppliedRevision(voiceRosterRevisionRef.current, channelId, data.revision, epoch);
     if (data.kind === "left") removeRealtimePresence(data.member.userId, data.member.sessionId ?? undefined);
     else upsertRealtimePresence(data.member);
   }
@@ -816,7 +831,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     // "sumiu da sidebar sem sair da call".
     const leaveOnPageHide = (event: PageTransitionEvent) => {
       if (event.persisted) return;
-      const endpoint = `${apiUrl()}/api/voice/presence/leave`;
+      // RT-01: só a sessão de voz DESTA aba sai — outra aba/dispositivo na mesma conta continua.
+      const sessionId = roomRef.current?.getVoiceSessionId() ?? directRoomRef.current?.getVoiceSessionId();
+      const endpoint = `${apiUrl()}${voicePresenceLeavePath(sessionId, "/api/voice/presence/leave")}`;
       if (!navigator.sendBeacon(endpoint, new Blob([], { type: "text/plain" })))
         void fetch(endpoint, { method: "POST", credentials: "include", keepalive: true, cache: "no-store" });
     };
@@ -1107,7 +1124,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   async function registerVoice(channelId: string, isPrivate = false) {
     try {
       if (isPrivate && activeVoiceChannelRef.current && !activeVoicePrivate)
-        await api("/api/voice/presence", { method: "DELETE" }).catch(() => undefined);
+        await api(voicePresenceLeavePath(roomRef.current?.getVoiceSessionId() ?? null), { method: "DELETE" }).catch(() => undefined);
       if (!isPrivate) await api(`/api/voice/${channelId}/presence`, { method: "POST", body: JSON.stringify(localVoiceRef.current) });
       activeVoiceChannelRef.current = channelId;
       setActiveVoiceChannelId(channelId);
@@ -1612,6 +1629,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   async function leaveVoice() {
     primeUiSounds();
     if (activeVoiceChannelId) playUiSound("voice-leave");
+    // Lido antes de sair: a saída da presença remove só a sessão desta aba (RT-01).
+    const voiceSessionId = activeRoomRef.current?.getVoiceSessionId() ?? null;
     activeRoomRef.current?.leaveVoice();
     activeVoiceChannelRef.current = "";
     setActiveVoiceChannelId("");
@@ -1624,7 +1643,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     removeVoiceSession(voiceRosterStoreRef.current, user.id);
     departedPresenceRef.current.set(user.id, Date.now());
     setVoiceMembers((current) => current.filter((member) => member.userId !== user.id));
-    await api("/api/voice/presence", { method: "DELETE" }).catch(() => undefined);
+    await api(voicePresenceLeavePath(voiceSessionId), { method: "DELETE" }).catch(() => undefined);
   }
 
   function selectText(target: Channel) {
@@ -2123,9 +2142,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             {/* com voz: 1 + 101 (seção de voz, 100 + divisor de 1) + 56 + 1 = 159; sem voz: 1 + 56 + 1 = 58 */}
             {activeVoiceChannelId && <div className="voice-dock-status flex h-[101px] flex-col gap-3 border-b border-stone-200 p-3 dark:border-white/10">
               <div className="flex h-8 items-center">
-              <IconButton size="sm" className={`voice-network-trigger !w-10 ${DOCK_ICON_CLASS} ${CONNECTION_QUALITY_ICON[voiceQuality]}`} aria-expanded={connectionStatsOpen} aria-label="Ver estatísticas da conexão" title="Estatísticas da conexão" onClick={toggleConnectionStats}><RiSignalTowerFill className="h-5 w-5" /></IconButton>
+              <IconButton size="sm" className={`voice-network-trigger !w-10 ${DOCK_ICON_CLASS} ${CONNECTION_QUALITY_ICON[dockQuality]}`} aria-expanded={connectionStatsOpen} aria-label="Ver estatísticas da conexão" title="Estatísticas da conexão" onClick={toggleConnectionStats}><RiSignalTowerFill className="h-5 w-5" /></IconButton>
               {/* Como no Discord: o rótulo também abre o popover, e no hover vira "Detalhes da chamada" sublinhado. */}
-              <span className="min-w-0 flex-1 pr-1"><button type="button" className={`voice-network-trigger group/status block max-w-full truncate text-left text-sm font-semibold leading-[18px] hover:underline focus-visible:underline ${CONNECTION_QUALITY_TEXT[voiceQuality]}`} aria-expanded={connectionStatsOpen} onClick={toggleConnectionStats}><span className="group-hover/status:hidden group-focus-visible/status:hidden">Voz conectada</span><span className="hidden group-hover/status:inline group-focus-visible/status:inline">Detalhes da chamada</span></button><small className="flex min-w-0 items-center gap-1.5 text-xs leading-4 text-stone-500 dark:text-stone-400"><span className="truncate">{activeVoicePrivate ? activeVoiceLabel : `${activeVoiceServerName} / ${activeVoiceLabel}`}</span>{activeVoicePrivate && callStartsByChannel.has(activeVoiceChannelId) && <CallTimer startedAt={callStartsByChannel.get(activeVoiceChannelId)!} />}</small></span>
+              <span className="min-w-0 flex-1 pr-1"><button type="button" className={`voice-network-trigger group/status block max-w-full truncate text-left text-sm font-semibold leading-[18px] hover:underline focus-visible:underline ${CONNECTION_QUALITY_TEXT[dockQuality]}`} aria-expanded={connectionStatsOpen} aria-live="polite" onClick={toggleConnectionStats}><span className="group-hover/status:hidden group-focus-visible/status:hidden">{dockVoice.text}</span><span className="hidden group-hover/status:inline group-focus-visible/status:inline">Detalhes da chamada</span></button><small className="flex min-w-0 items-center gap-1.5 text-xs leading-4 text-stone-500 dark:text-stone-400">{dockStreamBadge && <span className="inline-flex shrink-0" data-tooltip={dockStreamBadge.title}><Badge tone={dockStreamBadge.tone === "live" ? "danger" : dockStreamBadge.tone === "warning" ? "warning" : "neutral"} className="uppercase tracking-wide">{dockStreamBadge.text}</Badge></span>}<span className="truncate">{activeVoicePrivate ? activeVoiceLabel : `${activeVoiceServerName} / ${activeVoiceLabel}`}</span>{activeVoicePrivate && callStartsByChannel.has(activeVoiceChannelId) && <CallTimer startedAt={callStartsByChannel.get(activeVoiceChannelId)!} />}</small></span>
               <span className="flex shrink-0 items-center gap-1">
                 <IconButton size="sm" className={`${DOCK_ICON_CLASS} ${voiceSettings.suppressor !== "off" ? "!text-brand-600 dark:!text-brand-300" : ""}`} aria-pressed={voiceSettings.suppressor !== "off"} aria-label={voiceSettings.suppressor !== "off" ? "Desligar supressão de ruído" : "Ligar supressão de ruído"} title={voiceSettings.suppressor !== "off" ? "Desligar supressão de ruído" : "Ligar supressão de ruído"} onClick={() => void toggleQuickNoiseSuppression()}><RiVoiceprintFill className="h-5 w-5" /></IconButton>
                 <IconButton size="sm" className={`${DOCK_ICON_CLASS} ${DOCK_DANGER_ICON_CLASS} hover:bg-red-100 dark:hover:bg-red-950/40`} aria-label={activeVoicePrivate ? "Encerrar ligação privada" : "Desconectar da sala de voz"} title={activeVoicePrivate ? "Encerrar ligação" : "Desconectar"} onClick={() => void (activeVoicePrivate ? endPrivateCall() : leaveVoice())}><RiPhoneFill className="h-5 w-5 rotate-[135deg]" /></IconButton>
@@ -2211,7 +2230,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               </div>
               <Button variant="danger" className="mx-auto" onClick={() => void endPrivateCall()}><RiPhoneFill className="h-4 w-4 rotate-[135deg]" /> Encerrar</Button>
             </section>}
-            <div className="min-h-0 flex-1"><RoomClient ref={directRoomRef} user={profileUser} channel={directChannel} messageScope="direct" navigationSlot={navigationButton} headerActions={headerActions}authorDirectory={directAuthorDirectory} onOpenParticipantMenu={openParticipantMenu} directPeerName={direct.otherDisplayName} directPeerId={direct.otherUserId} masterVolume={masterVolume} memberVolumes={memberVolumes} micGain={micGain} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onStartPrivateCall={privateCall ? undefined : () => void startPrivateCall(direct)} callRoomId={directChannel.id} activeVoiceChannelId={activeVoicePrivate ? activeVoiceChannelId : ""} voiceSettings={voiceSettings} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void endPrivateCall(); void load(); }} onLocalVoiceActivity={handleLocalVoiceActivity} onSpeakingChange={handleSpeakingChange} mobileVoiceLabel={activeVoiceLabel} mobileVoiceHangupTitle="Encerrar ligação" onMobileVoiceHangup={() => void endPrivateCall()} onToggleMic={toggleVoiceMute} onToggleOutput={toggleOutputMute} audioMenu={quickAudioMenu} onToggleAudioMenu={toggleQuickAudioMenu} soundboardOpen={soundboardOpen} onToggleSoundboard={toggleSoundboardPanel} onFullscreenPopoverHost={setFullscreenPopoverHost} onCallBarPopoverHost={setCallBarPopoverHost} soundboardVolume={soundboardPrefs.volume} soundboardMuted={soundboardPrefs.muted} onSoundboardActivity={markSoundboardActivity} callParticipants={callParticipants} prioritizeSpeakers={callPrioritizeSpeakers} showNonVideoParticipants={callShowNonVideo} /></div>
+            <div className="min-h-0 flex-1"><RoomClient ref={directRoomRef} user={profileUser} channel={directChannel} messageScope="direct" navigationSlot={navigationButton} headerActions={headerActions}authorDirectory={directAuthorDirectory} onOpenParticipantMenu={openParticipantMenu} directPeerName={direct.otherDisplayName} directPeerId={direct.otherUserId} masterVolume={masterVolume} memberVolumes={memberVolumes} micGain={micGain} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onStartPrivateCall={privateCall ? undefined : () => void startPrivateCall(direct)} callRoomId={directChannel.id} activeVoiceChannelId={activeVoicePrivate ? activeVoiceChannelId : ""} voiceSettings={voiceSettings} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void endPrivateCall(); void load(); }} onLocalVoiceActivity={handleLocalVoiceActivity} onSpeakingChange={handleSpeakingChange} onCallConnectionStateChange={setDirectCallConnection} mobileVoiceLabel={activeVoiceLabel} mobileVoiceHangupTitle="Encerrar ligação" onMobileVoiceHangup={() => void endPrivateCall()} onToggleMic={toggleVoiceMute} onToggleOutput={toggleOutputMute} audioMenu={quickAudioMenu} onToggleAudioMenu={toggleQuickAudioMenu} soundboardOpen={soundboardOpen} onToggleSoundboard={toggleSoundboardPanel} onFullscreenPopoverHost={setFullscreenPopoverHost} onCallBarPopoverHost={setCallBarPopoverHost} soundboardVolume={soundboardPrefs.volume} soundboardMuted={soundboardPrefs.muted} onSoundboardActivity={markSoundboardActivity} callParticipants={callParticipants} prioritizeSpeakers={callPrioritizeSpeakers} showNonVideoParticipants={callShowNonVideo} /></div>
           </div>}
           {workspaceMode === "friends" && !directChannel && <div className="flex h-full min-h-0 flex-col">
             {/* barra de 49 no estilo Discord: ícone + "Amigos", divisor vertical, abas e o botão-aba de marca "Adicionar amigo" */}
@@ -2285,7 +2304,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             </div>
           </div>}
           <div style={{ display: workspaceMode === "servers" ? undefined : "none" }} className="h-full min-h-0 overflow-hidden">
-          {channel && server ? <RoomClient ref={roomRef} user={profileUser} channel={channel} callRoomId={channel.id} navigationSlot={navigationButton} headerActions={headerActions}channelTopic={channelTopic} authorDirectory={authorDirectory} onInviteToCall={channel.kind === "voice" && !activeVoicePrivate && channel.id === activeVoiceChannelId ? () => void copyInviteLink(channel.id) : undefined} onOpenParticipantMenu={openParticipantMenu}activeVoiceChannelId={activeVoicePrivate ? "" : activeVoiceChannelId} masterVolume={masterVolume} memberVolumes={memberVolumes} micGain={micGain} voiceSettings={voiceSettings} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onOpenMembers={() => void openMembers()} membersPanelOpen={membersOpen} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void leaveVoice(); void load(); }} onLocalVoiceActivity={handleLocalVoiceActivity} onSpeakingChange={handleSpeakingChange} mobileVoiceLabel={`${activeVoiceServerName} / ${activeVoiceLabel}`} mobileVoiceHangupTitle="Desconectar" onMobileVoiceHangup={() => void leaveVoice()} onToggleMic={toggleVoiceMute} onToggleOutput={toggleOutputMute} audioMenu={quickAudioMenu} onToggleAudioMenu={toggleQuickAudioMenu} soundboardOpen={soundboardOpen} onToggleSoundboard={toggleSoundboardPanel} onFullscreenPopoverHost={setFullscreenPopoverHost} onCallBarPopoverHost={setCallBarPopoverHost} soundboardVolume={soundboardPrefs.volume} soundboardMuted={soundboardPrefs.muted} onSoundboardActivity={markSoundboardActivity} callParticipants={callParticipants} prioritizeSpeakers={callPrioritizeSpeakers} showNonVideoParticipants={callShowNonVideo} /> : <div className="flex h-full min-h-0 flex-col"><header className="flex h-[49px] shrink-0 items-center gap-2 border-b border-stone-200 py-2 pl-4 pr-2 shadow-sm dark:border-stone-900">{navigationButton}<b className="text-base font-semibold md:hidden">Concord</b>{headerActions}</header><div className="grid flex-1 place-content-center p-6 text-center"><h1 className="font-display text-xl text-stone-500 dark:text-stone-400">Crie ou entre em um servidor</h1><p className="mt-1 text-sm text-stone-400">Servidores são privados e aparecem somente para membros. Use o botão + na barra à esquerda ou abra um convite.</p></div></div>}
+          {channel && server ? <RoomClient ref={roomRef} user={profileUser} channel={channel} callRoomId={channel.id} navigationSlot={navigationButton} headerActions={headerActions}channelTopic={channelTopic} authorDirectory={authorDirectory} onInviteToCall={channel.kind === "voice" && !activeVoicePrivate && channel.id === activeVoiceChannelId ? () => void copyInviteLink(channel.id) : undefined} onOpenParticipantMenu={openParticipantMenu}activeVoiceChannelId={activeVoicePrivate ? "" : activeVoiceChannelId} masterVolume={masterVolume} memberVolumes={memberVolumes} micGain={micGain} voiceSettings={voiceSettings} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onOpenMembers={() => void openMembers()} membersPanelOpen={membersOpen} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void leaveVoice(); void load(); }} onLocalVoiceActivity={handleLocalVoiceActivity} onSpeakingChange={handleSpeakingChange} onCallConnectionStateChange={setServerCallConnection} mobileVoiceLabel={`${activeVoiceServerName} / ${activeVoiceLabel}`} mobileVoiceHangupTitle="Desconectar" onMobileVoiceHangup={() => void leaveVoice()} onToggleMic={toggleVoiceMute} onToggleOutput={toggleOutputMute} audioMenu={quickAudioMenu} onToggleAudioMenu={toggleQuickAudioMenu} soundboardOpen={soundboardOpen} onToggleSoundboard={toggleSoundboardPanel} onFullscreenPopoverHost={setFullscreenPopoverHost} onCallBarPopoverHost={setCallBarPopoverHost} soundboardVolume={soundboardPrefs.volume} soundboardMuted={soundboardPrefs.muted} onSoundboardActivity={markSoundboardActivity} callParticipants={callParticipants} prioritizeSpeakers={callPrioritizeSpeakers} showNonVideoParticipants={callShowNonVideo} /> : <div className="flex h-full min-h-0 flex-col"><header className="flex h-[49px] shrink-0 items-center gap-2 border-b border-stone-200 py-2 pl-4 pr-2 shadow-sm dark:border-stone-900">{navigationButton}<b className="text-base font-semibold md:hidden">Concord</b>{headerActions}</header><div className="grid flex-1 place-content-center p-6 text-center"><h1 className="font-display text-xl text-stone-500 dark:text-stone-400">Crie ou entre em um servidor</h1><p className="mt-1 text-sm text-stone-400">Servidores são privados e aparecem somente para membros. Use o botão + na barra à esquerda ou abra um convite.</p></div></div>}
           </div>
         </section>
         {membersOpen && workspaceMode === "servers" && <button type="button" className="fixed inset-0 z-40 bg-stone-950/30 lg:hidden" aria-label="Fechar membros" onClick={closeMembersModal} />}

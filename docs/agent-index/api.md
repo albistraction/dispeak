@@ -54,9 +54,10 @@ STUN que a Cloudflare também devolve. O STUN vem **mesmo com
 (`app/room-client/rtc-config.ts`) separam os dois; `publicStunServers` só vale
 até a primeira resposta.
 | POST | `[ENDPOINT:POST:/api/calls/{roomId}/sfu/sessions]` | sim | `sfu` | — | `{configured,sessionId?}` | Program.cs | `app/cloudflare-sfu.ts`; cria sessão sem expor App Secret |
-| POST | `[ENDPOINT:POST:/api/calls/{roomId}/sfu/sessions/{sessionId}/tracks]` | sim | `sfu` | SDP + tracks locais/remotas | resposta de negociação Cloudflare | Program.cs | `app/cloudflare-sfu.ts` |
-| PUT | `[ENDPOINT:PUT:/api/calls/{roomId}/sfu/sessions/{sessionId}/renegotiate]` | sim | `sfu` | SDP answer | resposta Cloudflare | Program.cs | `app/cloudflare-sfu.ts` |
-| PUT | `[ENDPOINT:PUT:/api/calls/{roomId}/sfu/sessions/{sessionId}/tracks/close]` | sim | `sfu` | tracks a fechar | resposta Cloudflare | Program.cs | `app/cloudflare-sfu.ts` |
+| POST | `[ENDPOINT:POST:/api/calls/{roomId}/sfu/sessions/{sessionId}/tracks]` | sim | `sfu` | SDP + tracks locais/remotas | resposta de negociação Cloudflare; 400 `{message, code}` com `code` = `sfu_session_invalid` (sessão do chamador desconhecida), `sfu_track_unavailable` (track remota sem registro na sala) ou `sfu_request_invalid` | Program.cs | `app/cloudflare-sfu.ts` (vira `SfuProxyError`) |
+| PUT | `[ENDPOINT:PUT:/api/calls/{roomId}/sfu/sessions/{sessionId}/renegotiate]` | sim | `sfu` | SDP answer | resposta Cloudflare; 400 `{message, code: "sfu_session_invalid"}` | Program.cs | `app/cloudflare-sfu.ts` |
+| PUT | `[ENDPOINT:PUT:/api/calls/{roomId}/sfu/sessions/{sessionId}/tracks/close]` | sim | `sfu` | tracks a fechar | resposta Cloudflare; 400 com o mesmo `code` de `tracks` | Program.cs | `app/cloudflare-sfu.ts` |
+| DELETE | `[ENDPOINT:DELETE:/api/calls/{roomId}/sfu/sessions/{sessionId}]` | sim | `sfu` | — | 204; 400 `{message, code: "sfu_session_invalid"}` se a sessão não for do usuário nesta sala | Program.cs | `app/cloudflare-sfu.ts` (`close()`, melhor esforço): apaga o registro de autorização no backplane em vez de esperar o TTL |
 | POST | `[ENDPOINT:POST:/api/direct/{conversationId}/calls]` | sim | — | — | 201 `{call}` | Program.cs:382 | `app/workspace-client.tsx` (`startPrivateCall`); empurra `call_changed` pelo hub de workspace (ver abaixo) e agenda expiração de chamada não atendida (61s) |
 | GET | `[ENDPOINT:GET:/api/private-calls/active]` | sim | — | — | `{call}` (no-store) | Program.cs:374 | `app/workspace-client.tsx`, chamado no mount e ao receber `call_changed` — não é mais poll de 1000ms |
 | POST | `[ENDPOINT:POST:/api/private-calls/{callId}/{action}]` | sim | — | action=accept\|reject\|end | `{call}` | Program.cs:390 | `app/workspace-client.tsx`; empurra `call_changed` |
@@ -174,8 +175,8 @@ Os quatro primeiros são só "algo mudou" — o cliente decide o refetch certo;
 | POST | `[ENDPOINT:POST:/api/presence/leave]` | sim | query `sessionId`; rate limit `presence` | 204 | `app/workspace-client.tsx` (`pagehide`/desmontagem) |
 | GET | `[ENDPOINT:GET:/api/voice/presence]` | sim | — | `{members[]}` (no-store) | `app/workspace-client.tsx`, chamado só no mount/resync — deltas chegam por `voice_roster_changed` (ver hub de workspace acima), não é mais poll de 3000ms |
 | POST | `[ENDPOINT:POST:/api/voice/{channelId}/presence]` | sim | `VoicePresenceRequest{Level,Muted,OutputMuted}` | `{joined:true}` | `app/workspace-client.tsx`, só a chamada única de registro ao entrar na sala (`registerVoice`) — o heartbeat periódico de 1500ms foi removido |
-| DELETE | `[ENDPOINT:DELETE:/api/voice/presence]` | sim | — | 204 | `app/workspace-client.tsx` |
-| POST | `[ENDPOINT:POST:/api/voice/presence/leave]` | sim | — | 204 | `app/workspace-client.tsx` (via `sendBeacon` no `pagehide`) |
+| DELETE | `[ENDPOINT:DELETE:/api/voice/presence]` | sim | query opcional `sessionId` (RT-01: só essa sessão; sem ela, todas as do usuário — compatibilidade) | 204 | `app/workspace-client.tsx` (`leaveVoice`, troca para ligação privada) |
+| POST | `[ENDPOINT:POST:/api/voice/presence/leave]` | sim | query opcional `sessionId` (idem) | 204 | `app/workspace-client.tsx` (via `sendBeacon` no `pagehide`, com a sessão de voz da aba) |
 
 ## Divergência confirmada: rotas `/api/voice/{channelId}/signal-ticket`, `/api/voice/{channelId}/ice-servers` e `/ws/voice/{channelId}`
 

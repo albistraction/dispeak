@@ -1,5 +1,5 @@
-import { api } from "./api-client";
-import { classifyTransportState, evaluateFreezeSample, stillDownAfterGracePeriod, type FreezeSample } from "./room-client/sfu-recovery";
+import { ApiError, api } from "./api-client";
+import { SfuProxyError, classifySfuProxyError, classifyTransportState, evaluateFreezeSample, stillDownAfterGracePeriod, type FreezeSample } from "./room-client/sfu-recovery";
 import { offersBaselineH264, withSfuVideoTuning } from "./room-client/sfu-sdp";
 import { publicStunServers } from "./room-client/rtc-config";
 
@@ -346,12 +346,20 @@ export class CloudflareSfuSession {
       });
 
       await this.peer.setRemoteDescription(withSfuVideoTuning(response.sessionDescription, this.hardwareH264));
-      const answer = await this.peer.createAnswer();
-      await this.peer.setLocalDescription(answer);
-      const renegotiated = await this.request<CloudflareNegotiationResponse>("renegotiate", "PUT", {
-        sessionDescription: { type: "answer", sdp: answer.sdp },
-      });
-      this.throwIfSfuError(renegotiated);
+      try {
+        const answer = await this.peer.createAnswer();
+        await this.peer.setLocalDescription(answer);
+        const renegotiated = await this.request<CloudflareNegotiationResponse>("renegotiate", "PUT", {
+          sessionDescription: { type: "answer", sdp: answer.sdp },
+        });
+        this.throwIfSfuError(renegotiated);
+      } catch (error) {
+        // Sem isto, uma resposta que falhou no meio deixava a PeerConnection em
+        // "have-remote-offer": toda operação seguinte desta sessão (inclusive
+        // as outras transmissões assistidas) falhava até recriar a sessão.
+        if (this.peer.signalingState === "have-remote-offer") await this.peer.setLocalDescription({ type: "rollback" }).catch(() => undefined);
+        throw error;
+      }
 
       for (const { descriptor, track } of await Promise.all(pending)) {
         this.subscribed.set(sfuTrackKey(descriptor), track);
@@ -425,6 +433,9 @@ export class CloudflareSfuSession {
     this.stateListeners.clear();
     this.freezeListeners.clear();
     this.peer.close();
+    // Melhor esforço: apaga o registro de autorização no backend (backplane) em vez de deixá-lo
+    // vivo até o TTL. Falhar aqui não importa — o TTL limpa de qualquer jeito.
+    void api<void>(`/api/calls/${this.roomId}/sfu/sessions/${encodeURIComponent(this.sessionId)}`, { method: "DELETE", keepalive: true }).catch(() => undefined);
     // Encerramento explícito nunca precisa de aviso: quem chamou close() já
     // sabe que está descartando esta sessão (por isso os listeners já foram
     // limpos acima, sem disparar "closed" para ninguém).
@@ -455,11 +466,20 @@ export class CloudflareSfuSession {
     });
   }
 
-  private request<T>(operation: "tracks" | "tracks/close" | "renegotiate", method: "POST" | "PUT", body: object) {
-    return api<T>(`/api/calls/${this.roomId}/sfu/sessions/${encodeURIComponent(this.sessionId)}/${operation}`, {
-      method,
-      body: JSON.stringify(body),
-    });
+  private async request<T>(operation: "tracks" | "tracks/close" | "renegotiate", method: "POST" | "PUT", body: object) {
+    try {
+      return await api<T>(`/api/calls/${this.roomId}/sfu/sessions/${encodeURIComponent(this.sessionId)}/${operation}`, {
+        method,
+        body: JSON.stringify(body),
+      });
+    } catch (error) {
+      // Registro do proxy perdido (restart do backend sem Redis, TTL) vira um
+      // sinal tipado: o RoomClient decide republicar ou pedir republicação,
+      // em vez de só mostrar um toast e deixar a transmissão "ao vivo" morta.
+      const failure = error instanceof ApiError ? classifySfuProxyError(error.status, error.code, error.message) : null;
+      if (failure) throw new SfuProxyError(error instanceof Error ? error.message : "Sessão SFU inválida.", failure);
+      throw error;
+    }
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {

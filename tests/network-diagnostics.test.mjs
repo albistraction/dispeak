@@ -116,7 +116,8 @@ test("ping ao servidor é um eco leve pela sinalização, sem tocar o backplane 
 });
 
 test("o teste de upload vai para o SFU (WebRTC), nunca para o backend", async () => {
-  const client = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  // Normaliza CRLF (checkout no Windows com core.autocrlf): o fim da função é procurado por um fecho com LF.
+  const client = (await readFile(new URL("app/room-client.tsx", root), "utf8")).replace(/\r\n/g, "\n");
   const start = client.indexOf("async function measureSfuUpload(");
   assert.ok(start > 0);
   const body = client.slice(start, client.indexOf("\n  }\n", start));

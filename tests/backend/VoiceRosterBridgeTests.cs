@@ -114,4 +114,24 @@ public class VoiceRosterBridgeTests
         await WaitUntilAsync(() => revisions.Count == 3, timeoutMs: 3000);
         Assert.Equal(new long[] { 1, 2, 3 }, revisions);
     }
+
+    // Sem a época, um cliente que já tinha visto a revisão 40 antes do deploy
+    // descartava os Joined/Left novos (revisão 1, 2…) do processo novo.
+    [Fact]
+    public async Task Payload_empurrado_ao_hub_carrega_a_epoca_do_roster()
+    {
+        var registry = new VoiceSignalingRegistry(NullLogger<VoiceSignalingRegistry>.Instance);
+        var channelId = Guid.NewGuid();
+        var user = Usuario();
+        var epochs = new List<string>();
+        using var bridge = new VoiceRosterBridge(
+            registry,
+            (id, ct) => Task.FromResult<IReadOnlyList<Guid>>(new[] { user.Id }),
+            (userIds, type, payload) => { lock (epochs) epochs.Add((string)payload!.GetType().GetProperty("rosterEpoch")!.GetValue(payload)!); return Task.CompletedTask; });
+
+        Assert.True(bridge.Test_Enqueue(new VoiceRosterChange(VoiceRosterChangeKind.Joined, Presenca(channelId, user.Id, Guid.NewGuid()), 1, registry.RosterEpoch)));
+
+        await WaitUntilAsync(() => epochs.Count == 1, timeoutMs: 3000);
+        Assert.Equal(registry.RosterEpoch, epochs.Single());
+    }
 }

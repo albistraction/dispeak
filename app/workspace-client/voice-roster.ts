@@ -121,20 +121,44 @@ export function reconcileVoiceRosterSnapshot(store: VoiceRosterStore, snapshotMe
 // no backend) — complementar à entrega ordenada por consumidor único
 // (VoiceRosterBridge): mesmo que algo reordene no transporte, uma revisão
 // menor ou igual à já aplicada PARA AQUELE CANAL nunca regride o estado.
-export type RevisionTracker = Map<string, number>;
+//
+// A revisão só é comparável dentro da MESMA época (`rosterEpoch`, um valor por
+// processo do backend). Bug real corrigido: a numeração recomeça em 1 depois de
+// um restart/deploy, e o cliente que já tinha visto a revisão 40 descartava
+// todo Joined/Left novo como "atrasado" — quem entrava não aparecia e quem
+// saía virava fantasma até recarregar a página. Época nova = numeração nova.
+// Uma entrada por (canal, época): duas origens intercaladas (réplicas diferentes, ou um evento
+// atrasado do processo antigo chegando depois do novo) nunca apagam a numeração uma da outra.
+export type RevisionTracker = Map<string, Map<string, number>>;
+const NO_EPOCH = ""; // backend antigo, sem rosterEpoch: uma única numeração por canal, como antes
 export function createRevisionTracker(): RevisionTracker {
   return new Map();
 }
-/** true = evento deve ser descartado (revisão já vista ou mais antiga). */
-export function isStaleRevision(tracker: RevisionTracker, channelId: string, revision: number | undefined): boolean {
+/** true = evento deve ser descartado (revisão já vista ou mais antiga, na mesma época). */
+export function isStaleRevision(tracker: RevisionTracker, channelId: string, revision: number | undefined, epoch?: string): boolean {
   if (revision === undefined) return false; // payload sem revisão (ex.: snapshot REST) — não se aplica
-  const last = tracker.get(channelId);
+  const last = tracker.get(channelId)?.get(epoch ?? NO_EPOCH);
   return last !== undefined && revision <= last;
 }
-export function recordAppliedRevision(tracker: RevisionTracker, channelId: string, revision: number | undefined): void {
+export function recordAppliedRevision(tracker: RevisionTracker, channelId: string, revision: number | undefined, epoch?: string): void {
   if (revision === undefined) return;
-  const last = tracker.get(channelId);
-  if (last === undefined || revision > last) tracker.set(channelId, revision);
+  let byEpoch = tracker.get(channelId);
+  if (!byEpoch) { byEpoch = new Map(); tracker.set(channelId, byEpoch); }
+  const key = epoch ?? NO_EPOCH;
+  const last = byEpoch.get(key);
+  if (last === undefined || revision > last) byEpoch.set(key, revision);
+  // Poucas épocas vivas por canal (uma por réplica/deploy): guarda só as 8 mais recentes inseridas.
+  while (byEpoch.size > 8) byEpoch.delete(byEpoch.keys().next().value as string);
+}
+/** Esquece as revisões (de um canal ou de todos): o resync autoritativo por REST recomeça a contagem — o próximo evento push nunca é descartado por uma revisão de antes da queda. */
+export function resetRevisions(tracker: RevisionTracker, channelId?: string): void {
+  if (channelId === undefined) tracker.clear();
+  else tracker.delete(channelId);
+}
+
+/** RT-01: a saída da presença de voz leva a sessão DESTA aba (`?sessionId=`), para o backend não derrubar outra aba/dispositivo da mesma conta. Sem sessão confirmada, cai no comportamento antigo (todas as sessões). */
+export function voicePresenceLeavePath(sessionId: string | null | undefined, base = "/api/voice/presence"): string {
+  return sessionId ? `${base}?sessionId=${encodeURIComponent(sessionId)}` : base;
 }
 
 // Cronômetro da CHAMADA (não de quem está conectado), como o da lista de

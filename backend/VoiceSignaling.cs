@@ -26,7 +26,13 @@ public enum VoiceRosterChangeKind { Joined, Updated, Left }
 // Channel<T>, mas Revision existe como segunda linha de defesa: se um cliente
 // já aplicou uma revisão maior (ex.: por um resync concorrente), ele descarta
 // uma revisão menor que chegue atrasada em vez de regredir o estado exibido.
-public sealed record VoiceRosterChange(VoiceRosterChangeKind Kind, VoicePresence Presence, long Revision);
+//
+// Epoch identifica a ORIGEM da numeração (um valor por processo, ver
+// VoiceSignalingRegistry.RosterEpoch). A revisão reinicia em 1 num restart ou
+// deploy; sem a época, o cliente que já tinha visto a revisão 40 descartava os
+// Joined/Left novos (1, 2, 3…) como "atrasados" e a sidebar congelava com
+// fantasmas. Época diferente = numeração nova, nunca comparada com a antiga.
+public sealed record VoiceRosterChange(VoiceRosterChangeKind Kind, VoicePresence Presence, long Revision, string Epoch = "");
 
 public sealed class VoiceSignalingRegistry
 {
@@ -70,7 +76,16 @@ public sealed class VoiceSignalingRegistry
     // TTL do arrendamento da sessão no roster global — precisa ser maior que
     // qualquer intervalo real de renovação; o cliente envia heartbeat a cada
     // 5s e mensagens de sinalização/presença também renovam o lease.
-    private static readonly TimeSpan SessionLeaseTtl = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan DefaultSessionLeaseTtl = TimeSpan.FromSeconds(30);
+    // Seam só para teste: encolhe o lease para provar a detecção de lease
+    // perdido (RenewSessionAsync == false) sem esperar 30s reais.
+    internal TimeSpan SessionLeaseTtlOverrideForTests { private get; set; } = TimeSpan.Zero;
+    private TimeSpan SessionLeaseTtl => SessionLeaseTtlOverrideForTests > TimeSpan.Zero ? SessionLeaseTtlOverrideForTests : DefaultSessionLeaseTtl;
+    // Fechamento com este código = o lease desta sessão expirou no roster
+    // global (o servidor já não a anuncia a ninguém). O cliente reconecta SEM
+    // resumeSessionId e entra de novo como sessão nova (peer_joined/Joined),
+    // em vez de seguir "conectado" e invisível para a sala.
+    public const int SessionLostCloseCode = 4012;
     private const int TicketTtlSeconds = 45;
     private static readonly TimeSpan MaxSyncSnapshotAge = TimeSpan.FromHours(12);
 
@@ -212,6 +227,11 @@ public sealed class VoiceSignalingRegistry
     // — ver VoiceRosterChange.Revision.
     private readonly ConcurrentDictionary<Guid, long> _rosterRevisions = new();
     private long NextRosterRevision(Guid channelId) => _rosterRevisions.AddOrUpdate(channelId, 1, (_, current) => current + 1);
+    // Origem da numeração acima: muda a cada processo (restart/deploy), então
+    // o cliente sabe quando a revisão recomeçou — ver VoiceRosterChange.Epoch.
+    private readonly string _rosterEpoch = Guid.NewGuid().ToString("N");
+    public string RosterEpoch => _rosterEpoch;
+    private VoiceRosterChange RosterChange(VoiceRosterChangeKind kind, VoicePresence presence, Guid channelId) => new(kind, presence, NextRosterRevision(channelId), _rosterEpoch);
     // Instante em que a CHAMADA de cada canal começou (a sala passou de 0 para
     // 1 participante no roster GLOBAL do backplane) — é o cronômetro mostrado
     // ao lado da sala na lista de canais: igual para todos, não zera quando
@@ -416,6 +436,21 @@ public sealed class VoiceSignalingRegistry
         return updated;
     }
 
+    /// RT-01: a saída de UMA aba/dispositivo (beacon de `pagehide`, `DELETE
+    /// /api/voice/presence?sessionId=`) marca só a própria sessão. Devolve se
+    /// o usuário ainda tem outra sessão viva neste processo — o chamador só
+    /// apaga a presença fria (Postgres, por usuário) quando não tem.
+    public bool MarkSessionLeft(Guid userId, Guid sessionId)
+    {
+        foreach (var client in _rooms.Values.SelectMany(room => room.Values).Where(client => client.UserId == userId && client.SessionId == sessionId))
+            client.MarkLeft();
+        return _rooms.Values.SelectMany(room => room.Values).Any(client => client.UserId == userId && client.SessionId != sessionId && client.LastSeen > 0 && client.Socket.State == WebSocketState.Open);
+    }
+
+    /// Compatibilidade com cliente antigo (sem `sessionId` no pedido de saída):
+    /// marca TODAS as sessões do usuário, o comportamento de antes de RT-01.
+    /// Fica só enquanto um bundle antigo puder estar aberto numa aba; nenhum
+    /// cliente atual chama a rota sem `sessionId` quando conhece a sessão.
     public void MarkUserLeft(Guid userId)
     {
         foreach (var client in _rooms.Values.SelectMany(room => room.Values).Where(client => client.UserId == userId))
@@ -596,6 +631,10 @@ public sealed class VoiceSignalingRegistry
             if (transferred is not null && previousOwner is not null)
             {
                 current.SetGeneration(transferred.Generation);
+                // O Client é novo nesta réplica: herda do roster global o que a
+                // sidebar mostra, para o Updated abaixo não anunciar "sem mudo"
+                // antes do primeiro presence_update chegar.
+                current.UpdatePresence(0, previousOwner.Muted, previousOwner.OutputMuted, previousOwner.ScreenSharing, previousOwner.SyncSession, previousOwner.SyncSessionConductor);
                 room[current.SessionId] = current;
                 var payload = JsonSerializer.SerializeToElement(new { oldInstanceId = previousOwner.InstanceId });
                 await _backplane.PublishEventAsync(BuildEnvelope("session_transfer_away", channelId, null, ticket.SessionId, payload), cancellationToken);
@@ -625,13 +664,23 @@ public sealed class VoiceSignalingRegistry
             // Joined sair com o callStartedAt certo: sala vazia = chamada nova.
             allSessions = await _backplane.GetRoomSessionsAsync(channelId, cancellationToken);
             TrackCallStart(channelId, current, allSessions);
-            RosterChanged?.Invoke(new(VoiceRosterChangeKind.Joined, SnapshotOf(current, channelId), NextRosterRevision(channelId)));
+            RosterChanged?.Invoke(RosterChange(VoiceRosterChangeKind.Joined, SnapshotOf(current, channelId), channelId));
         }
 
         // Roster GLOBAL (todas as instâncias) menos eu mesmo — é isto que
         // permite dois usuários em réplicas diferentes se descobrirem.
         allSessions ??= await _backplane.GetRoomSessionsAsync(channelId, cancellationToken);
-        if (isResume) EnsureCallStart(channelId, allSessions);
+        if (isResume)
+        {
+            EnsureCallStart(channelId, allSessions);
+            // Retomada válida também avisa o hub de workspace (Updated): um
+            // snapshot REST tirado durante o linger (ListPresence exige socket
+            // aberto) tirou esta sessão da sidebar dos outros, e nenhum Joined
+            // novo viria para devolvê-la. Fixa a baseline antes, para o
+            // primeiro presence_update não repetir o mesmo evento.
+            current.TryClaimGlobalBroadcast(GlobalSpeakingLevelThreshold);
+            RosterChanged?.Invoke(RosterChange(VoiceRosterChangeKind.Updated, SnapshotOf(current, channelId), channelId));
+        }
         var callStartedAt = CallStartedAtFor(channelId);
         var peers = allSessions.Where(session => session.SessionId != current.SessionId && session.State == "active").ToArray();
         var syncSnapshotRecord = await _backplane.GetSyncSnapshotAsync(channelId, cancellationToken);
@@ -680,6 +729,15 @@ public sealed class VoiceSignalingRegistry
 
         var buffer = new byte[16 * 1024];
         var closedCleanly = false;
+        var leaseWatch = new LeaseWatch();
+        // M1 (revisão de 2026-11-01): enquanto o socket está aberto, o lease é renovado
+        // pelo próprio servidor — atividade real do socket conta como vida, mesmo que o
+        // cliente fique calado (WebView2 na bandeja com timers estrangulados). Sem isto,
+        // cada heartbeat atrasado chegava com o lease vencido e virava 4012 → peer_left →
+        // reentrada, em laço. O KeepAliveTimeout do UseWebSockets (Program.cs) derruba o
+        // socket meio-aberto, então "aberto" aqui quer dizer que o navegador responde.
+        using var leaseKeeperCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var leaseKeeper = KeepLeaseWhileOpenAsync(channelId, current, socket, socketBinding, leaseWatch, leaseKeeperCts.Token);
         try
         {
             while (socket.State == WebSocketState.Open && current.IsCurrentBinding(socketBinding, socket) && !cancellationToken.IsCancellationRequested)
@@ -721,8 +779,21 @@ public sealed class VoiceSignalingRegistry
                     // dele não pode escapar deste loop e abortar o WebSocket
                     // com 1006 — isso derrubava a presença e iniciava uma
                     // reconstrução de malha mesmo com o áudio P2P saudável.
-                    await _backplane.RenewSessionAsync(channelId, current.SessionId, _instanceId, current.Generation, SessionLeaseTtl, cancellationToken);
-                    await RouteSignalAsync(channelId, room, current, rawMessage, cancellationToken);
+                    var renewed = await _backplane.RenewSessionAsync(channelId, current.SessionId, _instanceId, current.Generation, SessionLeaseTtl, cancellationToken);
+                    // `false` (não exceção) tem dois significados: o lease
+                    // EXPIROU (>30s sem mensagem — aba estrangulada na bandeja,
+                    // suspensão, Redis fora por mais que o TTL) e o roster
+                    // global já não tem esta sessão; ou outra conexão
+                    // reivindicou/transferiu a mesma sessionId (retomada em
+                    // voo), e este socket ficou obsoleto. Só o primeiro é
+                    // "sessão perdida": o cliente seguiria "conectado" e
+                    // invisível para quem entrasse depois.
+                    if (!renewed && await _backplane.GetSessionAsync(channelId, current.SessionId, cancellationToken) is null)
+                    {
+                        await CloseAsSessionLostAsync(channelId, current, socket, leaseWatch);
+                        return;
+                    }
+                    await RouteSignalAsync(channelId, room, current, rawMessage, renewed, cancellationToken);
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (WebSocketException) { throw; }
@@ -740,7 +811,10 @@ public sealed class VoiceSignalingRegistry
                     if (IsHeartbeat(rawMessage))
                     {
                         current.Touch();
-                        await SendAsync(current, new { type = "heartbeat_ack" }, cancellationToken);
+                        // rosterActive=false: o socket vive, mas o servidor não
+                        // conseguiu confirmar a presença no roster global agora
+                        // (o cliente mostra "Conexão instável", não "conectada").
+                        await SendAsync(current, new { type = "heartbeat_ack", rosterActive = false }, cancellationToken);
                     }
                 }
             }
@@ -753,6 +827,10 @@ public sealed class VoiceSignalingRegistry
         catch (JsonException error) { logger.LogInformation(error, "Sinalização WebRTC inválida de {UserId}", ticket.UserId); }
         finally
         {
+            leaseKeeperCts.Cancel();
+            try { await leaseKeeper; }
+            catch (OperationCanceledException) { }
+            var leaseLost = leaseWatch.Lost;
             if (!current.IsCurrentBinding(socketBinding, socket))
             {
                 // Binding físico substituído por uma retomada na mesma
@@ -771,6 +849,14 @@ public sealed class VoiceSignalingRegistry
                 // exclusividade cross-plataforma já fez a remoção definitiva e
                 // publicou peer_left; não repete nada aqui.
             }
+            else if (leaseLost)
+            {
+                // O roster global já não tem esta sessão (lease expirou). A
+                // remoção definitiva encontra o registro nulo e mesmo assim
+                // publica peer_left/Left: quem ainda guardava a sessão antiga
+                // a descarta antes de a mesma pessoa entrar de novo.
+                await RemoveDefinitivelyAsync(channelId, room, current, CancellationToken.None);
+            }
             else if (closedCleanly)
             {
                 logger.LogInformation("Sinalização: {UserId} saiu da sala {ChannelId} (sessão {SessionId})", current.UserId, channelId, current.SessionId);
@@ -781,6 +867,59 @@ public sealed class VoiceSignalingRegistry
                 await BeginLingerOrRemoveAsync(channelId, room, current);
             }
         }
+    }
+
+    private sealed class LeaseWatch
+    {
+        private int _lost;
+        public bool Lost => Volatile.Read(ref _lost) == 1;
+        /// true só para quem marcou primeiro — um único fechamento 4012 por socket.
+        public bool TryMarkLost() => Interlocked.Exchange(ref _lost, 1) == 0;
+    }
+
+    // Intervalo da renovação feita pelo servidor: um terço do TTL, com folga para duas falhas seguidas.
+    private TimeSpan LeaseRenewInterval => TimeSpan.FromTicks(SessionLeaseTtl.Ticks / 3);
+
+    /// Renova o lease enquanto o socket está aberto e este binding é o vigente. Só declara
+    /// a sessão perdida (4012) quando o registro SUMIU de verdade do roster global (Redis
+    /// reiniciado/limpo, queda do Redis maior que o TTL); renovação recusada com o registro
+    /// presente é posse que mudou (retomada em voo) e não é decisão deste laço. Exceção
+    /// transitória do backplane só é registrada — a próxima volta tenta de novo.
+    private async Task KeepLeaseWhileOpenAsync(Guid channelId, Client current, WebSocket socket, long socketBinding, LeaseWatch watch, CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try { await Task.Delay(LeaseRenewInterval, cancellationToken); }
+            catch (OperationCanceledException) { return; }
+            if (socket.State != WebSocketState.Open || !current.IsCurrentBinding(socketBinding, socket) || watch.Lost) return;
+            try
+            {
+                if (await _backplane.RenewSessionAsync(channelId, current.SessionId, _instanceId, current.Generation, SessionLeaseTtl, cancellationToken)) continue;
+                if (await _backplane.GetSessionAsync(channelId, current.SessionId, cancellationToken) is not null) continue;
+                await CloseAsSessionLostAsync(channelId, current, socket, watch);
+                return;
+            }
+            catch (OperationCanceledException) { return; }
+            catch (Exception error)
+            {
+                logger.LogWarning(error, "Falha transitória ao renovar o lease da sessão {SessionId} na sala {ChannelId}; tentando de novo", current.SessionId, channelId);
+            }
+        }
+    }
+
+    private async Task CloseAsSessionLostAsync(Guid channelId, Client current, WebSocket socket, LeaseWatch watch)
+    {
+        if (!watch.TryMarkLost()) return;
+        logger.LogInformation("Sinalização: o registro da sessão {SessionId} de {UserId} na sala {ChannelId} sumiu do roster global; fechando com {Code} para o cliente entrar de novo", current.SessionId, current.UserId, channelId, SessionLostCloseCode);
+        try
+        {
+            await current.SendLock.WaitAsync(CancellationToken.None);
+            try { if (socket.State == WebSocketState.Open) await socket.CloseOutputAsync((WebSocketCloseStatus)SessionLostCloseCode, "Sessão perdida", CancellationToken.None); }
+            finally { current.SendLock.Release(); }
+        }
+        catch (WebSocketException) { }
+        catch (ObjectDisposedException) { }
+        catch (InvalidOperationException) { }
     }
 
     private static bool TryReadPing(string raw, out string pingId)
@@ -863,7 +1002,7 @@ public sealed class VoiceSignalingRegistry
         if (removed || record is null)
         {
             await PublishPeerLeftAsync(channelId, client, cancellationToken);
-            RosterChanged?.Invoke(new(VoiceRosterChangeKind.Left, SnapshotOf(client, channelId), NextRosterRevision(channelId)));
+            RosterChanged?.Invoke(RosterChange(VoiceRosterChangeKind.Left, SnapshotOf(client, channelId), channelId));
         }
     }
 
@@ -945,6 +1084,15 @@ public sealed class VoiceSignalingRegistry
         {
             cts.Dispose();
             client.LingerCts = null;
+            // Sem registro nenhum (lease já expirado): a sessão sumiu do roster
+            // global sem ninguém ser avisado. Remove de vez, com peer_left/Left,
+            // em vez de só apagar o socket local em silêncio. Com registro de
+            // outra geração/instância, a posse mudou e a limpeza é só local.
+            if (await _backplane.GetSessionAsync(channelId, client.SessionId, CancellationToken.None) is null)
+            {
+                await RemoveDefinitivelyAsync(channelId, room, client, CancellationToken.None);
+                return;
+            }
             room.TryRemove(new KeyValuePair<Guid, Client>(client.SessionId, client));
             client.SendLock.Dispose();
             ForgetCallIfLocallyEmpty(channelId, room);
@@ -959,7 +1107,7 @@ public sealed class VoiceSignalingRegistry
         }, TaskScheduler.Default);
     }
 
-    private async Task RouteSignalAsync(Guid channelId, ConcurrentDictionary<Guid, Client> room, Client sender, string raw, CancellationToken cancellationToken)
+    private async Task RouteSignalAsync(Guid channelId, ConcurrentDictionary<Guid, Client> room, Client sender, string raw, bool rosterActive, CancellationToken cancellationToken)
     {
         using var document = JsonDocument.Parse(raw);
         var root = document.RootElement;
@@ -998,7 +1146,7 @@ public sealed class VoiceSignalingRegistry
             };
             await BroadcastToRoomAsync(channelId, sender.SessionId, update, cancellationToken);
             if (sender.TryClaimGlobalBroadcast(GlobalSpeakingLevelThreshold))
-                RosterChanged?.Invoke(new(VoiceRosterChangeKind.Updated, SnapshotOf(sender, channelId), NextRosterRevision(channelId)));
+                RosterChanged?.Invoke(RosterChange(VoiceRosterChangeKind.Updated, SnapshotOf(sender, channelId), channelId));
             return;
         }
         if (type == "heartbeat")
@@ -1010,7 +1158,9 @@ public sealed class VoiceSignalingRegistry
             // nada) sem depender só do timeout nativo do navegador — mesmo
             // padrão já usado por WorkspaceRealtimeRegistry.
             sender.Touch();
-            await SendAsync(sender, new { type = "heartbeat_ack" }, cancellationToken);
+            // rosterActive: o lease global foi renovado agora (presença confirmada
+            // pelo servidor). Cliente antigo ignora o campo.
+            await SendAsync(sender, new { type = "heartbeat_ack", rosterActive }, cancellationToken);
             return;
         }
         if (type == "media_stop")
@@ -1092,6 +1242,20 @@ public sealed class VoiceSignalingRegistry
 
             var relay = new { type = "sync_state", senderSessionId = sender.SessionId, active, payload = active ? root.Clone() : (JsonElement?)null };
             await BroadcastToRoomAsync(channelId, sender.SessionId, relay, cancellationToken);
+            return;
+        }
+        if (type == "sfu_republish_request")
+        {
+            // Espectador avisando quem transmite que a publicação SFU dele
+            // ficou inválida (o proxy respondeu "Track remota indisponível").
+            // Só sinalização 1:1: o servidor não sabe nada da mídia e só anexa
+            // a identidade do remetente.
+            if (!root.TryGetProperty("targetSessionId", out var republishTarget) || !republishTarget.TryGetGuid(out var republishTargetId) || republishTargetId == sender.SessionId) return;
+            var streamId = root.TryGetProperty("streamId", out var streamElement) && streamElement.ValueKind == JsonValueKind.String ? streamElement.GetString() : null;
+            var sfuSessionId = root.TryGetProperty("sfuSessionId", out var sessionElement) && sessionElement.ValueKind == JsonValueKind.String ? sessionElement.GetString() : null;
+            if (string.IsNullOrWhiteSpace(streamId) || streamId.Length > 180 || sfuSessionId is { Length: > 180 }) return;
+            var republish = JsonSerializer.SerializeToElement(new { type, senderSessionId = sender.SessionId, streamId, sfuSessionId });
+            await _backplane.PublishEventAsync(BuildEnvelope("signal", channelId, republishTargetId, sender.SessionId, republish), cancellationToken);
             return;
         }
         if (type is "offer" or "answer" or "ice_candidate")

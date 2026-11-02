@@ -41,6 +41,7 @@ export type SfuRecoveryCallbacks<TSession> = {
   onExhausted?(): void;
 };
 
+
 export type SfuRecoveryOptions = {
   maxAttempts?: number;
   baseDelayMs?: number;
@@ -86,19 +87,29 @@ export class SfuRecoveryController<TSession> {
     this.recovering = false;
   }
 
-  async begin(failedSession: TSession, deps: SfuRecoveryEpisodeDeps<TSession>, callbacks: SfuRecoveryCallbacks<TSession> = {}): Promise<void> {
+  /**
+   * `failedSession` nulo = não há sessão morta para fechar (ex.: a publicação
+   * inicial falhou numa sessão que continua servindo o que a pessoa assiste).
+   * O teto de tentativas é sempre curto (padrão 3): enquanto a recuperação
+   * corre, quem precisa de uma sessão (assinar a transmissão de outra pessoa)
+   * espera por ela. A republicação contínua da própria tela, que pode levar
+   * minutos, NÃO passa por aqui — ver scheduleScreenPublishRetry em room-client.tsx.
+   */
+  async begin(failedSession: TSession | null, deps: SfuRecoveryEpisodeDeps<TSession>, callbacks: SfuRecoveryCallbacks<TSession> = {}): Promise<void> {
     if (this.recovering) return; // uma única recuperação em voo
     this.recovering = true;
     const epoch = ++this.epoch;
     const maxAttempts = Math.max(1, this.options.maxAttempts ?? 3);
+    const baseDelayMs = this.options.baseDelayMs ?? 800;
+    const capDelayMs = this.options.capDelayMs ?? 6_000;
     const random = this.options.random ?? Math.random;
     const wait = this.options.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     try {
-      deps.closeSession(failedSession);
+      if (failedSession) deps.closeSession(failedSession);
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         if (this.epoch !== epoch) return; // cancelado ou superado por uma recuperação mais nova
         if (attempt > 1) {
-          const delay = backoffDelayMs(attempt - 1, this.options.baseDelayMs ?? 800, this.options.capDelayMs ?? 6_000, random);
+          const delay = backoffDelayMs(attempt - 1, baseDelayMs, capDelayMs, random);
           await wait(delay);
           if (this.epoch !== epoch) return;
         }

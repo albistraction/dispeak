@@ -213,29 +213,132 @@ simplesmente retorna. Isso corrige um bug real de uma versão anterior
 tentativa serem abortadas silenciosamente assim que a 1ª zerava a ref, e uma
 sessão parcialmente criada numa tentativa abortada nunca era fechada.
 
-Cada tentativa (até 3, com backoff+jitter) fecha a sessão anterior, cria uma
-nova (`ensureSfuSession`), republica a tela local se ainda estiver ativa
-(mesmo `MediaStream`/`streamId` — **nunca reabre o seletor de tela**) e
-ressubscreve todas as transmissões remotas que este cliente estava
-assistindo — se `restore` falhar (publish/subscribe lança), a sessão recém-
-criada é fechada antes de tentar de novo, nunca fica pendurada. A
-republicação bem-sucedida anuncia o novo `sfuSessionId`/`sfuTracks` pelo
-WebSocket (`sfu_media_state`) e pelo datachannel (`media_state`), com o
-mesmo `streamId` de antes. `subscribeSfuBroadcast` detecta esse caso (mesmo
-`broadcastId`, tracks diferentes) e faz uma **substituição no próprio objeto
-`MediaStream`** (`removeTrack`/`addTrack`) em vez de criar uma transmissão
-nova na matriz — o `<video>`/`<audio>` já vinculado continua tocando sem
-religar `srcObject` e sem duplicar. `sfuRecoveryControllerRef.current.cancel()`
-é chamado ao parar a transmissão (`stopCurrentScreen`) ou sair da chamada
-(`closeVoiceMesh`), impedindo uma recuperação em voo de reaparecer depois.
+Cada tentativa fecha a sessão anterior, cria uma nova e **republica** a tela
+local se ainda estiver ativa (mesmo `MediaStream`/`streamId` — **nunca reabre
+o seletor de tela**). A republicação é a unidade da recuperação: se ela falhar,
+a sessão recém-criada é fechada antes de tentar de novo. A **reassinatura**
+das transmissões alheias vem depois, em `onRecovered`, uma a uma
+(`subscribeSfuBroadcast`), e a falha de uma assinatura alheia nunca desfaz a
+republicação (antes as duas coisas eram uma unidade só, e uma transmissão
+alheia morta derrubava a minha). A republicação bem-sucedida anuncia o novo
+`sfuSessionId`/`sfuTracks` pelo WebSocket (`sfu_media_state`) e pelo
+datachannel (`media_state`), com o mesmo `streamId` de antes.
+`subscribeSfuBroadcast` detecta esse caso (mesmo `broadcastId`, tracks
+diferentes) e faz uma **substituição no próprio objeto `MediaStream`**
+(`removeTrack`/`addTrack`) em vez de criar uma transmissão nova na matriz.
+`sfuRecoveryControllerRef.current.cancel()` é chamado ao parar a transmissão
+(`stopCurrentScreen`) ou sair da chamada (`closeVoiceMesh`).
 
-Depois de esgotar as 3 tentativas de verdade, `onExhausted` remove qualquer
-card de espectador que nunca foi ressubscrito (sem transmissão fantasma) e,
-se a transmissão ativa era a própria (não de um espectador assistindo
-alguém), **migra automaticamente para o fallback em malha**
-(`publishScreenToMesh`, a mesma função usada quando o SFU nunca respondeu ao
-começar a transmitir) — o usuário não precisa parar e transmitir de novo. A
-captura local (tela) nunca é interrompida durante toda essa recuperação.
+### Persistência da transmissão (2026-11-01)
+
+Sintoma corrigido: a UI dizia "ao vivo", o SFU dava erro e o cliente nunca
+republicava — quem assistia ficava sem imagem e quem transmitia não sabia.
+
+- **Recuperação da SESSÃO** (`beginSfuRecovery` → `SfuRecoveryController`)
+  tem sempre teto curto: 3 tentativas (800 ms → 6 s). Enquanto ela corre,
+  `sfuSessionPromiseRef` segura quem precisa de uma sessão (assinar a
+  transmissão de outra pessoa) — por isso a espera é limitada. Quem só assiste:
+  esgotou, as telas assistidas voltam para a capa "Assistir transmissão".
+- **Quem transmite**: cada tentativa da recuperação republica a tela. Depois de
+  `SCREEN_MESH_BRIDGE_AFTER_ATTEMPTS` (2) tentativas sem SFU abre uma **ponte
+  P2P** (`startScreenMeshBridge`); esgotadas as 3, a vez passa para a
+  **republicação contínua** (`scheduleScreenPublishRetry`, backoff de 1 s a
+  30 s com jitter, `SCREEN_RECOVERY_BACKOFF` em
+  `app/room-client/call-connection-state.ts`), que tenta por minutos sobre uma
+  sessão já resolvida, **sem segurar a sessão de ninguém** (`screenRepublishStep`
+  espera se uma recuperação de sessão estiver em voo, em vez de publicar em
+  paralelo). Quando o SFU volta, `retireScreenMeshBridge` mantém a ponte por
+  `SCREEN_BRIDGE_HANDOFF_MS` (6 s, para quem assiste trocar de faixa sem ficar
+  sem imagem; timer em `screenBridgeRetireTimerRef`, limpo por
+  `stopCurrentScreen`/`closeVoiceMesh`) e só então desfaz os senders marcados
+  como ponte (`screenMeshBridgeSessionsRef`) do MESMO stream — o fallback pedido
+  por um espectador (`request_mesh_fallback`) e uma transmissão nova não são
+  desfeitos. Sem SFU configurado no deploy, a malha deixa de ser ponte e vira o
+  transporte (`settleScreenOnMesh`).
+- **Época de publicação** (`screenPublishEpochRef`, `screenPublishStillCurrent`):
+  toda tentativa de publicar a tela (inicial, nova tentativa, recuperação,
+  republicação depois de sessão nova) e toda parada/fechamento da malha
+  invalidam as anteriores; depois de cada `await` a tentativa confere se ainda é
+  a vigente e, se não, desfaz o que publicou (`unpublish`) em vez de produzir uma
+  segunda publicação. `republishScreenForNewSession` também confere a sessão de
+  voz que a disparou.
+- **Desistência explícita** (`failScreen`): sem SFU e sem ponte entregando por
+  `SCREEN_RECOVERY_GIVE_UP_MS` (3 min), ou a chamada ficou sem sinalização por
+  mais de 60 s — `stopCurrentScreen(true)` + toast de erro + selo "Falhou" no
+  dock por 30 s. Nunca "ao vivo" mentindo; nunca o antigo "Transmissão migrada
+  para P2P" com zero pares. Sem SFU no deploy e sem pares (ou sozinho na DM
+  antes de o par conectar) o selo é "Ao vivo" com a dica "ninguém está
+  recebendo ainda", não "Recuperando".
+- **Vigia do envio** (`evaluateOutboundStall`/`readOutboundProbe` em
+  `stream-health.ts`, chamado por `checkOutboundStall` dentro de
+  `tuneScreenSenders`): o watchdog de congelamento da sessão só olha o que ela
+  RECEBE. Para quem só transmite, o único sinal inequívoco é **pacotes de vídeo
+  saindo** (`outbound-rtp.packetsSent` andando) **sem o SFU confirmar nada**
+  (`remote-inbound-rtp.roundTripTimeMeasurements` parado) por 10 s, com a faixa
+  viva, ligada e não mutada. Envio parado não é falha (PDF estático com
+  `contentHint` "detail" — o Chrome entra em "zero-hertz" e para de emitir —,
+  captura nativa pausada ou minimizada); os dois parados ficam com o transporte
+  (`connectionstatechange`). Entre episódios há um freio
+  (`stepOutboundRecoveryGate`): no máximo uma recuperação por janela, que começa
+  em 60 s e dobra até 16 min. Revisão de 2026-11-01: a versão anterior disparava
+  com só os pacotes parados e virava um laço que fechava a sessão compartilhada
+  a cada 10–15 s.
+- **Publicação inicial que falha** não fecha a sessão SFU compartilhada que a
+  pessoa está assistindo. Sessão morta (`code` `sfu_session_invalid` ou
+  transporte `failed`) que ainda servia transmissões assistidas vira
+  `beginSfuRecovery` (recria e reassina); morta sem nada assistido é fechada;
+  viva, fica. A tela vai pela ponte P2P e a republicação contínua tenta de novo.
+- **Fechamento da sessão**: `CloudflareSfuSession.close()` chama
+  `DELETE /api/calls/{roomId}/sfu/sessions/{sessionId}` (melhor esforço), que
+  apaga o registro no backplane em vez de deixá-lo até o TTL.
+- **Registro do proxy perdido** (restart do backend sem Redis, TTL — ver
+  `SfuSessionRegistry` abaixo): `CloudflareSfuSession.request` transforma o 400
+  com `code` em `SfuProxyError` (`classifySfuProxyError` em `sfu-recovery.ts`,
+  com o texto pt-BR como rede de segurança para backend antigo). Em quem
+  **transmite**, `session-invalid` chama `beginSfuRecovery`. Em quem
+  **assiste**, `remote-track-unavailable` manda `[EVENT:sfu_republish_request]`
+  (1:1 pelo WebSocket, ver [realtime.md](realtime.md)) a quem transmite, no
+  máximo uma vez a cada `SFU_REPUBLISH_REQUEST_COOLDOWN_MS` (8 s) por
+  transmissão; quem transmite reanuncia a publicação atual se o pedido citar
+  outra `sfuSessionId` (o espectador tinha faixas velhas) ou recupera a sessão
+  e republica. `session-invalid` na sessão do espectador recria a sessão dele.
+  Erros tipados não são repetidos por `subscribeSfuTracksWithRetry`.
+- `classifyTransportState` avalia `failed` antes de `connected` (DTLS falhou
+  com o ICE ainda conectado era tratado como saudável).
+- `subscribe()` faz rollback de SDP (`have-remote-offer`) quando a resposta
+  falha no meio — antes, a sessão ficava inutilizável até ser recriada.
+- `signal_ready` **sem retomada** (sessionId nova): a sessão SFU antiga morre
+  com a malha (`closeVoiceMesh({ keepSignalIntents: true })`), o anúncio de
+  tela pendente é descartado, `screenSignalStateRef` é limpo, as demais
+  intenções saem DEPOIS da decisão de retomada e a tela é **republicada de
+  propósito** (`republishScreenForNewSession`, disparado antes de ofertar aos
+  pares para `createVoiceMeshPeer` não pendurar a tela na malha em silêncio).
+- O `catch` de `startDesktopGameCapture` chama `stopCurrentScreen(true)` e
+  `bridge.stopGameCapture()` (antes deixava a captura nativa rodando e a UI
+  "transmitindo" depois de uma falha de publicação).
+- Rate limit `sfu` (180/min por IP): uma tentativa de recuperação custa ~2
+  requisições (sessão + publicação) mais 2 por transmissão reassinada; com o
+  backoff até 30 s e os cooldowns de 8 s, uma sala pequena fica bem abaixo do
+  teto. A corrida com `ensureSfuSession` continua resolvida pela promise
+  compartilhada (`sfuSessionPromiseRef`).
+
+**`SfuSessionRegistry` no backplane (ARQ-08).** O registro que autoriza o
+proxy (dono, sala e tracks publicadas de cada sessão do Cloudflare) saiu do
+`ConcurrentDictionary` do processo para o `IVoiceRealtimeBackplane`
+(`RegisterSfuSessionAsync`/`TouchSfuSessionAsync`/`AddSfuPublishedTracksAsync`/
+`RemoveSfuPublishedTracksAsync`; chaves `concord:sfu:session:v1:*` e
+`concord:sfu:tracks:v1:*` no Redis), com TTL de 6 h renovado a cada uso (renovação atômica que confere a sala antes — script Lua no Redis) — toda
+operação do dono e toda assinatura de um espectador às tracks dele (quem
+transmite não fala com o backend enquanto a mídia flui). Com `REDIS_URL` o
+registro sobrevive a restart/deploy e vale em todas as réplicas; sem Redis, o
+backplane em memória mantém o comportamento de instância única e a
+recuperação acima (códigos `sfu_session_invalid`/`sfu_track_unavailable`)
+cobre o restart. Só identificadores opacos — nunca SDP nem mídia.
+
+A máquina de estados da chamada (`app/room-client/call-connection-state.ts`)
+expõe a camada da tela (`idle|starting|live|recovering|mesh-fallback|stopped`)
+e o dock mostra o selo ("Ao vivo", "Recuperando", "Ao vivo · P2P", "Falhou") —
+ver [realtime.md](realtime.md#reconexão).
 
 ### Falha ao assinar UMA transmissão (`subscribeSfuBroadcast`)
 

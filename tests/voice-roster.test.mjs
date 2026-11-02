@@ -11,8 +11,10 @@ import {
   recordAppliedRevision,
   reconcileVoiceRosterSnapshot,
   removeVoiceSession,
+  resetRevisions,
   sessionKeyFor,
   upsertVoiceSession,
+  voicePresenceLeavePath,
 } from "../app/workspace-client/voice-roster.ts";
 
 function member(overrides = {}) {
@@ -68,6 +70,27 @@ test("evento com revisão antiga é ignorado", () => {
   assert.equal(isStaleRevision(tracker, "channel-1", 3), true, "revisão menor é descartada");
   assert.equal(isStaleRevision(tracker, "channel-1", 6), false, "revisão maior é aceita");
   assert.equal(isStaleRevision(tracker, "channel-2", 1), false, "canal diferente não é afetado");
+});
+
+test("revisão de uma época nova (backend reiniciado) nunca é descartada como atrasada", () => {
+  const tracker = createRevisionTracker();
+  recordAppliedRevision(tracker, "channel-1", 40, "processo-antigo");
+  assert.equal(isStaleRevision(tracker, "channel-1", 1, "processo-antigo"), true, "mesma época: revisão menor continua atrasada");
+  assert.equal(isStaleRevision(tracker, "channel-1", 1, "processo-novo"), false, "época nova recomeça a numeração");
+  recordAppliedRevision(tracker, "channel-1", 1, "processo-novo");
+  assert.equal(isStaleRevision(tracker, "channel-1", 1, "processo-novo"), true, "a numeração nova passa a valer");
+  assert.equal(isStaleRevision(tracker, "channel-1", 2, "processo-novo"), false);
+});
+
+test("resync autoritativo zera as revisões: o próximo push nunca é descartado", () => {
+  const tracker = createRevisionTracker();
+  recordAppliedRevision(tracker, "channel-1", 40);
+  recordAppliedRevision(tracker, "channel-2", 7);
+  resetRevisions(tracker, "channel-1");
+  assert.equal(isStaleRevision(tracker, "channel-1", 1), false);
+  assert.equal(isStaleRevision(tracker, "channel-2", 7), true, "outro canal preservado");
+  resetRevisions(tracker);
+  assert.equal(isStaleRevision(tracker, "channel-2", 1), false, "sem canal zera todos");
 });
 
 test("eventos são entregues/aplicados na ordem produzida (revisão crescente nunca regride)", () => {
@@ -189,4 +212,23 @@ test("formatCallElapsed usa m:ss abaixo de 1 hora e h:mm:ss a partir dela, nunca
   assert.equal(formatCallElapsed(3_600_000), "1:00:00");
   assert.equal(formatCallElapsed(3 * 3_600_000 + 7 * 60_000 + 9_000), "3:07:09");
   assert.equal(formatCallElapsed(-5_000), "0:00");
+});
+
+// RT-01: a saída da presença de voz de UMA aba leva a sessão dela; sem sessão confirmada, o caminho antigo (compatibilidade).
+test("saída da presença de voz leva só a sessão desta aba", () => {
+  assert.equal(voicePresenceLeavePath("a b/c"), "/api/voice/presence?sessionId=a%20b%2Fc");
+  assert.equal(voicePresenceLeavePath("s-1", "/api/voice/presence/leave"), "/api/voice/presence/leave?sessionId=s-1");
+  assert.equal(voicePresenceLeavePath(null), "/api/voice/presence");
+});
+
+// S2: a última revisão é guardada por (canal, época). Duas origens intercaladas (réplicas, ou um
+// evento atrasado do processo antigo depois do novo) não apagam a numeração uma da outra.
+test("revisões de épocas intercaladas não se apagam", () => {
+  const tracker = createRevisionTracker();
+  recordAppliedRevision(tracker, "channel-1", 40, "A");
+  recordAppliedRevision(tracker, "channel-1", 1, "B");
+  assert.equal(isStaleRevision(tracker, "channel-1", 39, "A"), true, "um evento atrasado de A continua descartado depois de B");
+  assert.equal(isStaleRevision(tracker, "channel-1", 1, "B"), true);
+  assert.equal(isStaleRevision(tracker, "channel-1", 41, "A"), false);
+  assert.equal(isStaleRevision(tracker, "channel-1", 2, "B"), false);
 });

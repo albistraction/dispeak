@@ -15,7 +15,9 @@ import { captureFpsCeiling, displayAudioConstraints, displayVideoConstraints, ow
 import { ensureConcordDesktopBridge, isConcordDesktop, type CaptureErrorInfo, type CaptureSource, type CaptureState } from "./concord-desktop";
 import { createDesktopGameAudioTrack } from "./desktop-capture-audio";
 import { createDesktopGameVideoTrack } from "./desktop-capture-video";
-import { CloudflareSfuSession, type SfuPublication, type SfuTrackDescriptor } from "./cloudflare-sfu";
+import { CloudflareSfuSession, type SfuConnectionPhase, type SfuPublication, type SfuTrackDescriptor } from "./cloudflare-sfu";
+import { sfuProxyFailureOf } from "./room-client/sfu-recovery";
+import { CALL_CONNECTION_IDLE, SCREEN_MESH_BRIDGE_AFTER_ATTEMPTS, SCREEN_RECOVERY_BACKOFF, SCREEN_RECOVERY_GIVE_UP_MS, VOICE_RECONNECT_BACKOFF, SESSION_LOST_REPEAT_WINDOW_MS, deriveCallConnectionState, sameCallConnectionState, screenPublishStillCurrent, screenRepublishStep, sessionLostRetry, type CallConnectionState } from "./room-client/call-connection-state";
 import { SfuRecoveryController } from "./room-client/sfu-recovery-controller";
 import { AsyncSerialQueue } from "./room-client/async-message-queue";
 import { SignalIntentQueue, type SignalIntentKey } from "./room-client/signal-intent-queue";
@@ -43,7 +45,7 @@ import { buildVoiceChain, type PackageWorklet, type SuppressorWasm, type VoiceCh
 import { StreamDebugOverlay } from "./room-client/stream-debug-overlay";
 import { applyOutputToElement, onOutputDeviceChange, routedOutput } from "./audio-output";
 import { STREAM_DEBUG_STORAGE_KEY, readVideoStats, type StreamStatsSnapshot } from "./room-client/stream-stats";
-import { BOTTLENECK_NOTICE_IDLE, CAPTURE_ADAPTATION_IDLE, CAPTURE_FALLBACK_FPS, SCREEN_BOTTLENECK_LABELS, SCREEN_BOTTLENECK_NOTICES, captureFpsBetween, diagnoseScreenBottleneck, markBottleneckAnnounced, pushScreenSample, stepBottleneckNotice, stepCaptureAdaptation, type ScreenBottleneck } from "./room-client/stream-health";
+import { BOTTLENECK_NOTICE_IDLE, CAPTURE_ADAPTATION_IDLE, CAPTURE_FALLBACK_FPS, SCREEN_BOTTLENECK_LABELS, SCREEN_BOTTLENECK_NOTICES, captureFpsBetween, diagnoseScreenBottleneck, markBottleneckAnnounced, pushScreenSample, stepBottleneckNotice, stepCaptureAdaptation, type ScreenBottleneck, OUTBOUND_RECOVERY_GATE_IDLE, evaluateOutboundStall, readOutboundProbe, stepOutboundRecoveryGate, type OutboundStallState } from "./room-client/stream-health";
 import { StreamStallIndicator } from "./room-client/stream-stall";
 import { audioCountersDelta, lossPercentBetween, lowUploadNotice, median, readInboundAudio, readOutboundVideoBytes, readSelectedPair, summarizeUploadTest, worstRoute, type AudioCounters, type ConnectionTestResult } from "./room-client/network-diagnostics";
 import { PRIORITY_SAMPLE_MS, UPLOAD_CEILING_IDLE, UPLOAD_LOW_RATIO, VOICE_PRIORITY_IDLE, effectiveScreenKbps, screenCeilingReason, stepUploadCeiling, stepVoicePriority, uploadSaturationSuspected, type CeilingReason } from "./room-client/voice-priority";
@@ -119,6 +121,20 @@ const SERVER_DRAINING_CLOSE_CODE = 4009;
 // reconectar aqui criaria um cabo de guerra. Sai da chamada como num
 // hangup normal, igual a 4004.
 const EVICTED_BY_OTHER_PLATFORM_CLOSE_CODE = 4011;
+// VoiceSignalingRegistry.SessionLostCloseCode: o lease desta sessão expirou no
+// roster global (>30 s sem mensagem — aba estrangulada, suspensão). O servidor
+// já avisou a sala com peer_left; retomar a mesma sessionId não é possível, então
+// a próxima tentativa vai SEM resumeSessionId e entra de novo (peer_joined).
+const SESSION_LOST_CLOSE_CODE = 4012;
+// Quem assiste e recebe "Track remota indisponível" pede a republicação a quem
+// transmite no máximo uma vez por esta janela (por transmissão); quem transmite
+// também ignora pedidos repetidos dentro dela — o rate limit "sfu" é 180/min por IP.
+const SFU_REPUBLISH_REQUEST_COOLDOWN_MS = 8_000;
+// Depois que a tela volta ao SFU, a ponte P2P continua por este tempo para quem
+// assiste trocar para as faixas novas sem ficar sem imagem no meio.
+const SCREEN_BRIDGE_HANDOFF_MS = 6_000;
+// Por quanto tempo o selo "Falhou" fica no dock depois de uma desistência final.
+const SCREEN_ERROR_BADGE_MS = 30_000;
 // Só considera uma rota ICE "recuperada" (pode zerar o contador de tentativas
 // de restart) depois de ficar estável por essa janela — ver connection-recovery.ts.
 const ICE_STABILITY_WINDOW_MS = 30_000;
@@ -189,7 +205,7 @@ const callBarActionClass = (active: boolean) => `${CALL_BAR_BUTTON_CLASS} ${acti
 function playerControlsPinned(player: HTMLElement | null, popoverHost: HTMLElement | null) { const focused = document.activeElement; return Boolean(popoverHost?.childElementCount) || Boolean(player && focused && player.contains(focused) && focused.matches(":focus-visible")); }
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup, onToggleMic, onToggleOutput, audioMenu = "", onToggleAudioMenu, soundboardOpen = false, onToggleSoundboard, onFullscreenPopoverHost, onCallBarPopoverHost, soundboardVolume = DEFAULT_SOUNDBOARD_PREFS.volume, soundboardMuted = false, onSoundboardActivity, navigationSlot, headerActions, channelTopic, authorDirectory, callParticipants = EMPTY_CALL_PARTICIPANTS, onInviteToCall, onOpenParticipantMenu, onSpeakingChange, prioritizeSpeakers = false, showNonVideoParticipants = true },
+  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup, onToggleMic, onToggleOutput, audioMenu = "", onToggleAudioMenu, soundboardOpen = false, onToggleSoundboard, onFullscreenPopoverHost, onCallBarPopoverHost, soundboardVolume = DEFAULT_SOUNDBOARD_PREFS.volume, soundboardMuted = false, onSoundboardActivity, navigationSlot, headerActions, channelTopic, authorDirectory, callParticipants = EMPTY_CALL_PARTICIPANTS, onInviteToCall, onOpenParticipantMenu, onSpeakingChange, onCallConnectionStateChange, prioritizeSpeakers = false, showNonVideoParticipants = true },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -299,6 +315,40 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const sfuRecoverySettleRef = useRef<((session: CloudflareSfuSession | null) => void) | null>(null);
   const screenSfuPublicationRef = useRef<SfuPublication | null>(null);
   const screenTransportStartingRef = useRef(false);
+  // Persistência da chamada/transmissão (2026-11-01) — ver room-client/call-connection-state.ts.
+  // Fase da sessão SFU vigente (onStateChange), recuperação da MINHA tela em andamento, ponte
+  // P2P aberta enquanto o SFU não volta, motivo da desistência final e o vigia do envio.
+  const sfuPhaseRef = useRef<SfuConnectionPhase | null>(null);
+  const screenRecoveringRef = useRef(false);
+  const screenRecoveryStartedAtRef = useRef<number | null>(null);
+  const screenMeshBridgeRef = useRef(false);
+  const screenPublishRetryTimerRef = useRef<number | null>(null);
+  const screenErrorRef = useRef<string | null>(null);
+  const screenErrorTimerRef = useRef<number | null>(null);
+  const outboundStallRef = useRef<OutboundStallState | null>(null);
+  // Freio entre recuperações disparadas pelo vigia do envio (60 s, dobrando) — ver stepOutboundRecoveryGate.
+  const outboundRecoveryGateRef = useRef(OUTBOUND_RECOVERY_GATE_IDLE);
+  // Época das tentativas de publicar a minha tela (A3/M4) e a ponte P2P: quais pares receberam
+  // a tela COMO ponte (só esses são desfeitos na retirada), de qual stream, e o timer da retirada.
+  const screenPublishEpochRef = useRef(0);
+  const screenMeshBridgeSessionsRef = useRef(new Set<string>());
+  const screenMeshBridgeStreamIdRef = useRef<string | null>(null);
+  const screenBridgeRetireTimerRef = useRef<number | null>(null);
+  // Último 4012 (lease perdido): um segundo em menos de 5 min não vira laço de reentrada.
+  const sessionLostAtRef = useRef<number | null>(null);
+  const sessionFlappingUntilRef = useRef<number | null>(null);
+  const republishRequestedAtRef = useRef(new Map<string, number>());
+  const republishHandledAtRef = useRef(0);
+  // Camadas de voz/presença: confirmada pelo servidor (signal_ready, heartbeat_ack.rosterActive),
+  // alguma sessão já confirmada neste episódio, sinalização fora além dos 60 s (a malha caiu, mas
+  // segue tentando), próxima tentativa agendada e "a próxima entrada é uma sessão nova" (4012).
+  const presenceConfirmedRef = useRef(false);
+  const everConfirmedRef = useRef(false);
+  const offlineRetryingRef = useRef(false);
+  const nextReconnectAtRef = useRef<number | null>(null);
+  const forceFreshSessionRef = useRef(false);
+  const callConnectionRef = useRef<CallConnectionState>(CALL_CONNECTION_IDLE);
+  const onCallConnectionStateChangeRef = useRef(onCallConnectionStateChange);
   const sfuRemoteTracksRef = useRef(new Map<string, SfuTrackDescriptor[]>());
   const sfuPendingBroadcastsRef = useRef(new Set<string>());
   const cameraMeshSendersRef = useRef(new Map<string, RTCRtpSender>());
@@ -990,6 +1040,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       updatePeerStatus();
       return;
     }
+    offlineRetryingRef.current = false;
+    everConfirmedRef.current = false;
+    presenceConfirmedRef.current = false;
+    forceFreshSessionRef.current = false;
+    nextReconnectAtRef.current = null;
     sfuUnavailableRef.current = false;
 
     let active = true;
@@ -1035,15 +1090,23 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     // janela de tolerância (ou a sala foi removida/o usuário saiu). É o único
     // lugar (fora do desmonte do efeito) que ainda derruba peers/mídia local
     // por causa da sinalização — uma queda curta nunca chega aqui.
+    // Não é desistência: a malha velha não serve mais (os outros já receberam
+    // peer_left depois do linger de 75 s), mas a pessoa continua na chamada e a
+    // reconexão segue sem limite (backoff 1–8 s). O dock mostra "Sem conexão —
+    // tentando de novo" em vez de "Voz conectada" ou de tirar a pessoa da sala.
     const teardownAfterSignalingLoss = (reason: string) => {
       clearMeshTeardownTimer();
       signalingDisconnectedAtRef.current = null;
       signalingPhaseRef.current = "failed";
+      offlineRetryingRef.current = true;
+      presenceConfirmedRef.current = false;
       localSessionIdRef.current = "";
       closeVoiceMesh();
-      stopCurrentScreen(false);
+      const wasSharing = screenSharingRef.current;
+      if (wasSharing) failScreen("A transmissão parou porque a chamada ficou sem conexão.", false);
       void stopCamera(false);
-      setNotice(reason);
+      setNotice({ kind: "warning", title: reason, description: wasSharing ? "Sua transmissão parou; a chamada continua tentando voltar sozinha." : "A chamada continua tentando voltar sozinha." });
+      updatePeerStatus();
     };
 
     const armMeshTeardownTimer = () => {
@@ -1053,7 +1116,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         const disconnectedAt = signalingDisconnectedAtRef.current;
         if (disconnectedAt === null || !active) return;
         if (!shouldTeardownAfterSignalingLoss(disconnectedAt, Date.now(), SIGNALING_RECONNECT_GRACE_MS)) return;
-        teardownAfterSignalingLoss("Não foi possível reconectar a chamada a tempo. Tente novamente.");
+        teardownAfterSignalingLoss("Sem conexão com a chamada há mais de um minuto.");
       }, SIGNALING_RECONNECT_GRACE_MS);
     };
 
@@ -1105,11 +1168,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // fastRetryMs (fechamento de drenagem do servidor): pula o backoff normal,
       // só um jitter curto para não bater todo mundo no mesmo instante contra a
       // réplica nova.
-      const delay = fastRetryMs ?? computeBackoffDelayMs(reconnectAttempt, { baseMs: 1000, capMs: 8000 });
+      // Sem teto de tentativas: a voz só para de tentar quando a pessoa sai.
+      const delay = fastRetryMs ?? computeBackoffDelayMs(reconnectAttempt, VOICE_RECONNECT_BACKOFF);
       reconnectAttempt += 1;
+      nextReconnectAtRef.current = Date.now() + delay;
       updatePeerStatus(); // aggregateCallStatus já preserva "recovering" sozinho quando é o caso
       reconnectTimer = window.setTimeout(() => {
         reconnectTimer = null;
+        nextReconnectAtRef.current = null;
         connection.connect(connectionDeps, connectionCallbacks);
       }, delay);
     };
@@ -1124,6 +1190,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const nudgeReconnect = () => {
       if (!active) return;
       if (reconnectTimer !== null) { window.clearTimeout(reconnectTimer); reconnectTimer = null; }
+      nextReconnectAtRef.current = null;
       connection.connect(connectionDeps, connectionCallbacks);
     };
     const handleOnline = () => nudgeReconnect();
@@ -1156,7 +1223,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // tocado — só o socket de sinalização é trocado por baixo. Lê sempre a
       // última sessão CONFIRMADA (localSessionIdRef só é gravada por
       // handleSignalMessage, nunca por aqui — ver decideSessionResumption).
-      getResumeSessionId: () => signalingPhaseRef.current === "recovering" ? localSessionIdRef.current : "",
+      // Depois de um 4012 (lease perdido) a sessão antiga já saiu do roster:
+      // a próxima entrada é uma sessão NOVA, sem resumeSessionId.
+      getResumeSessionId: () => signalingPhaseRef.current === "recovering" && !forceFreshSessionRef.current ? localSessionIdRef.current : "",
       fetchTicket: async (resumeSessionId, signal) => {
         const query = resumeSessionId ? `?resumeSessionId=${encodeURIComponent(resumeSessionId)}` : "";
         // Timeout próprio (independente do timeout de abertura do socket):
@@ -1208,6 +1277,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           signalingDisconnectedAtRef.current = null;
           signalingPhaseRef.current = "connected";
           signalReadySinceRef.current = Date.now();
+          offlineRetryingRef.current = false;
+          nextReconnectAtRef.current = null;
         } else {
           // Qualquer fase que não seja "ready" quebra a sequência estável
           // atual — uma nova tentativa (mesmo que rapidíssima) não herda a
@@ -1234,7 +1305,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       onTicketFailed: (error, epoch) => {
         if (!active) return;
         console.debug(`Concord: sinalização época=${epoch} falhou ao buscar ticket`, error);
-        if (!localSessionIdRef.current) setNotice(error instanceof Error ? `${error.message} Tentando novamente…` : "Não foi possível abrir a sinalização. Tentando novamente…");
+        // Fora da janela de 60 s o dock já diz "Sem conexão — tentando de novo": sem toast a cada tentativa.
+        if (!localSessionIdRef.current) { if (!offlineRetryingRef.current) setNotice(error instanceof Error ? `${error.message} Tentando novamente…` : "Não foi possível abrir a sinalização. Tentando novamente…"); }
         else {
           if (signalingDisconnectedAtRef.current === null) signalingDisconnectedAtRef.current = Date.now();
           signalingPhaseRef.current = "recovering";
@@ -1269,6 +1341,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         console.debug(`Concord: sinalização época=${epoch} fechou código=${info.code} prontaNestaTentativa=${everReadyThisAttempt}`);
         stopSignalHeartbeat();
         signalSocketRef.current = null;
+        presenceConfirmedRef.current = false;
 
         if (info.code === 4004) {
           // Sala removida pelo backend: definitivo, nunca reconecta.
@@ -1300,7 +1373,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         // Reconexão imediata (com um pouco de jitter) quando é o próprio
         // servidor avisando que está saindo de propósito — não há motivo
         // para esperar o backoff normal contra uma queda conhecida.
-        const fastRetryMs = info.code === SERVER_DRAINING_CLOSE_CODE ? 300 + Math.round(Math.random() * 900) : undefined;
+        // 4012: jitter largo (1–6 s) para uma queda do Redis que derruba todos ao mesmo tempo não
+        // virar avalanche; um segundo 4012 em menos de 5 min espera ~1 min (sessionLostRetry, M1).
+        const sessionLost = info.code === SESSION_LOST_CLOSE_CODE ? sessionLostRetry(sessionLostAtRef.current, Date.now()) : null;
+        if (sessionLost) {
+          sessionLostAtRef.current = Date.now();
+          if (sessionLost.repeated) sessionFlappingUntilRef.current = Date.now() + SESSION_LOST_REPEAT_WINDOW_MS;
+        }
+        const fastRetryMs = info.code === SERVER_DRAINING_CLOSE_CODE ? 300 + Math.round(Math.random() * 900) : sessionLost?.delayMs;
+        // Lease perdido: o servidor já tirou esta sessão do roster e avisou a
+        // sala. A próxima tentativa entra como sessão nova (sem resumeSessionId);
+        // signal_ready com sessionId novo reconstrói a malha e republica a tela.
+        if (info.code === SESSION_LOST_CLOSE_CODE) forceFreshSessionRef.current = true;
 
         // localSessionIdRef só é preenchida por um signal_ready CONFIRMADO
         // (handleSignalMessage) — vazia aqui significa que esta montagem
@@ -1308,7 +1392,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         // "recuperação" de nada, é só uma tentativa inicial falhando (sem
         // peers/mídia para preservar, porque nunca existiram).
         if (!localSessionIdRef.current) {
-          setNotice(info.code === SERVER_DRAINING_CLOSE_CODE ? "O servidor está sendo atualizado. Tentando novamente…" : "A sinalização caiu. Tentando reconectar a chamada…");
+          if (!offlineRetryingRef.current) setNotice(info.code === SERVER_DRAINING_CLOSE_CODE ? "O servidor está sendo atualizado. Tentando novamente…" : "A sinalização caiu. Tentando reconectar a chamada…");
           scheduleReconnect(fastRetryMs);
           return;
         }
@@ -1320,17 +1404,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         armMeshTeardownTimer();
         // Só avisa uma vez por episódio de queda — tentativas de reconexão
         // que falham de novo não devem reempilhar a mesma notificação.
-        if (firstDropOfEpisode) setNotice(info.code === SERVER_DRAINING_CLOSE_CODE ? "O servidor foi atualizado. Reconectando a chamada…" : "A sinalização caiu. Reconectando a chamada (o áudio continua)…");
+        if (sessionLost?.repeated) setNotice({ kind: "warning", title: "Sua conexão com a sala está caindo seguido.", description: "Vamos tentar de novo em cerca de um minuto, sem sair da chamada. Se o Concord estiver minimizado na bandeja, abra a janela.", action: { label: "Tentar agora", onClick: () => manualRetryRef.current?.() } });
+        else if (firstDropOfEpisode || sessionLost) setNotice(info.code === SERVER_DRAINING_CLOSE_CODE ? "O servidor foi atualizado. Reconectando a chamada…" : sessionLost ? "Sua conexão com a sala expirou. Entrando de novo…" : "A sinalização caiu. Reconectando a chamada (o áudio continua)…");
         scheduleReconnect(fastRetryMs);
       },
     };
 
+    // "Tentar novamente" do popover: antecipa a próxima tentativa (a reconexão
+    // automática nunca desiste, então isto só pula a espera do backoff).
     manualRetryRef.current = () => {
-      if (!active || signalingPhaseRef.current !== "failed") return;
-      signalingDisconnectedAtRef.current = null;
-      signalingPhaseRef.current = "idle";
+      if (!active || signalingPhaseRef.current === "connected") return;
       reconnectAttempt = 0;
-      connection.connect(connectionDeps, connectionCallbacks);
+      nudgeReconnect();
     };
     connection.connect(connectionDeps, connectionCallbacks);
 
@@ -1358,15 +1443,25 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (voiceSignalConnectionRef.current === connection) voiceSignalConnectionRef.current = null;
       signalSocketRef.current = null;
       localSessionIdRef.current = "";
+      offlineRetryingRef.current = false;
+      everConfirmedRef.current = false;
+      presenceConfirmedRef.current = false;
+      forceFreshSessionRef.current = false;
+      nextReconnectAtRef.current = null;
       closeVoiceMesh();
       stopCurrentScreen(false);
       void stopCamera(false);
+      screenErrorRef.current = null;
+      publishCallConnectionState();
     };
   }, [activeVoiceChannelId]);
 
   useEffect(() => () => {
     if (liveWatchTimerRef.current !== null) window.clearTimeout(liveWatchTimerRef.current);
     if (gateReportTimerRef.current !== null) window.clearTimeout(gateReportTimerRef.current);
+    if (screenErrorTimerRef.current !== null) window.clearTimeout(screenErrorTimerRef.current);
+    clearScreenPublishRetry();
+    clearScreenBridgeRetire();
     stopScreenTuning();
     stopSyncHeartbeat();
     destroyYoutubePlayer();
@@ -1383,6 +1478,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (speakingContext) void speakingContext.close().catch(() => undefined);
   }, []);
   useEffect(() => { onSpeakingChangeRef.current = onSpeakingChange; }, [onSpeakingChange]);
+  useEffect(() => { onCallConnectionStateChangeRef.current = onCallConnectionStateChange; onCallConnectionStateChange?.(callConnectionRef.current); }, [onCallConnectionStateChange]);
 
   useImperativeHandle(ref, () => ({
     prepareMicrophone: (deviceId) => enableMic(deviceId, voiceSettings),
@@ -1404,6 +1500,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     getMicMonitorStream: () => voiceSuppressorRef.current?.monitorStream ?? micStreamRef.current ?? null,
     leaveVoice,
     retryVoiceConnection: () => manualRetryRef.current?.(),
+    getCallConnectionState: () => callConnectionRef.current,
+    getVoiceSessionId: () => localSessionIdRef.current || null,
     showCallGrid: () => setCallGrid(true),
     closeCallView: closeBroadcastPanel,
     playSoundboardSound,
@@ -1691,17 +1789,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // tocar em qualquer estado de sessão/malha. Único lugar do app que marca
       // a chamada como conectada (ver VoiceSignalConnection.confirmReady).
       if (!voiceSignalConnectionRef.current?.confirmReady(epoch)) return;
-      // A sinalização voltou de verdade — reconcilia qualquer intenção de
-      // estado (presence/tela via SFU/sessão sincronizada) que ficou
-      // pendente enquanto o socket estava fechado, sempre a partir do
-      // estado ATUAL, nunca de um payload congelado (ver flushPendingSignalIntents).
-      flushPendingSignalIntents();
       // Compara sempre contra o último ID CONFIRMADO por um signal_ready
       // ANTERIOR — nunca contra o candidato do ticket desta própria tentativa
       // (ver decideSessionResumption). localSessionIdRef só é escrita aqui,
       // depois da decisão, nunca no momento em que o ticket é aceito.
       const previousConfirmedSessionId = localSessionIdRef.current;
       const isResume = decideSessionResumption(previousConfirmedSessionId, data.sessionId);
+      forceFreshSessionRef.current = false;
+      presenceConfirmedRef.current = true;
+      everConfirmedRef.current = true;
       const freshRosterIds = new Set(data.peers.map((peer) => peer.sessionId));
       // Reconcilia com quem já tínhamos: uma retomada de sinalização (mesma
       // sessão, backend não avisou ninguém — ver VoiceSignalingRegistry) não
@@ -1712,16 +1808,36 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (isResume) {
         for (const staleSessionId of [...voiceMeshPeersRef.current.keys()])
           if (!freshRosterIds.has(staleSessionId)) removeVoicePeer(staleSessionId);
-      } else if (voiceMeshPeersRef.current.size > 0) {
+      } else if (voiceMeshPeersRef.current.size > 0 || previousConfirmedSessionId) {
         // sessionId mudou (o backend não conseguiu segurar a vaga a tempo):
         // a malha antiga toda ficou órfã, ninguém no roster novo a reconhece
         // por essa identidade — os pares do outro lado já fecharam o
         // RTCPeerConnection que tinham conosco assim que receberam peer_left.
-        closeVoiceMesh();
+        // A publicação SFU antiga também morre com ela (estava anunciada sob a
+        // identidade velha); as demais intenções pendentes (presença, sessão
+        // sincronizada) continuam valendo e saem logo abaixo.
+        closeVoiceMesh({ keepSignalIntents: true });
+      }
+      if (!isResume) {
+        // O anúncio de tela pendente apontava para a publicação/identidade
+        // antiga: nunca reenviá-lo com a sessionId nova.
+        pendingSignalIntentsRef.current.resolve("screen_media");
+        screenSignalStateRef.current = null;
       }
       // Só grava a sessão como CONFIRMADA depois de decidir isResume acima —
       // nunca antes (ver cabeçalho de decideSessionResumption).
       localSessionIdRef.current = data.sessionId;
+      // Só DEPOIS da decisão de retomada: reconcilia as intenções de estado
+      // (presença, tela, sessão sincronizada) que ficaram pendentes com o
+      // socket fechado, sempre reconstruídas do estado ATUAL. Antes isto rodava
+      // antes da decisão e podia reanunciar tracks SFU mortas com a sessionId nova.
+      flushPendingSignalIntents();
+      // Sem retomada, a tela que continua capturada é republicada de propósito
+      // (nunca migra em silêncio para a malha). Disparado ANTES de ofertar aos
+      // pares: publishScreenTransport marca screenTransportStartingRef na hora,
+      // e createVoiceMeshPeer não pendura a tela na malha enquanto o SFU tenta.
+      const screenToRepublish = !isResume && previousConfirmedSessionId && screenSharingRef.current ? screenStreamRef.current : null;
+      if (screenToRepublish) void republishScreenForNewSession(screenToRepublish, data.sessionId);
       voicePeerInfoBySessionRef.current.clear();
       for (const peer of data.peers) {
         voicePeerInfoBySessionRef.current.set(peer.sessionId, peer);
@@ -1788,6 +1904,20 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // WebSocket (que virá logo em seguida com o código 4009) é quem decide
       // a reconexão rápida; aqui só evita mostrar uma mensagem de erro genérica
       // caso algo mais dispare setNotice antes disso.
+      return;
+    }
+    if (data.type === "heartbeat_ack") {
+      // Servidor antigo não manda rosterActive: não muda nada. false = o socket
+      // vive, mas o roster global não confirmou a sessão (Redis oscilando) —
+      // "Conexão instável" no dock até a próxima confirmação.
+      if (typeof data.rosterActive === "boolean" && presenceConfirmedRef.current !== data.rosterActive) {
+        presenceConfirmedRef.current = data.rosterActive;
+        publishCallConnectionState();
+      }
+      return;
+    }
+    if (data.type === "sfu_republish_request") {
+      if (voicePeerInfoBySessionRef.current.has(data.senderSessionId)) handleSfuRepublishRequest(data.streamId, data.sfuSessionId ?? null);
       return;
     }
     if (data.type === "presence_state") {
@@ -2138,7 +2268,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }
 
     const screen = screenStreamRef.current;
-    if (screen && !screenSfuPublicationRef.current && !screenTransportStartingRef.current) addScreenTracksToMeshPeer(targetSessionId, peer, screen);
+    if (screen && !screenSfuPublicationRef.current && !screenTransportStartingRef.current) {
+      addScreenTracksToMeshPeer(targetSessionId, peer, screen);
+      if (screenMeshBridgeRef.current) screenMeshBridgeSessionsRef.current.add(targetSessionId); // par novo durante a ponte: sender de ponte
+    }
     const camera = cameraStreamRef.current;
     const cameraTrack = camera?.getVideoTracks()[0];
     if (camera && cameraTrack) cameraMeshSendersRef.current.set(targetSessionId, peer.addTrack(cameraTrack, camera));
@@ -2322,8 +2455,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       }
       event.track.addEventListener("ended", () => {
         stream.removeTrack(event.track);
+        // A ponte P2P da tela sendo desfeita depois que a transmissão voltou ao
+        // SFU: as faixas novas já estão neste mesmo MediaStream — não é o fim.
         if (event.track.kind === "video") {
-          removeRemoteBroadcast(broadcastId);
+          if (!stream.getVideoTracks().some((track) => track.readyState === "live")) removeRemoteBroadcast(broadcastId);
         }
         else if (remoteScreenStreamRef.current?.id === stream.id && selectedViewRef.current === broadcastId) bindRemoteScreenAudio(stream);
         if (stream.getTracks().length === 0) remoteTrackStreamsRef.current.delete(streamKey);
@@ -2391,7 +2526,39 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // perPeerStatus/getConnectionStats (indicador por linha, não escondido).
   function updatePeerStatus() {
     const peers = [...voiceMeshPeersRef.current.values()].map((peer) => ({ connection: peer.connectionState, ice: peer.iceConnectionState }));
-    setPeerStatus(aggregateCallStatus(peers, signalingPhaseRef.current));
+    const status = aggregateCallStatus(peers, signalingPhaseRef.current);
+    setPeerStatus(status);
+    publishCallConnectionState(status);
+  }
+
+  // Estado em camadas (voz, presença confirmada, SFU, tela) derivado dos refs vivos — ver
+  // room-client/call-connection-state.ts. Só avisa o workspace quando algo que a UI mostra mudou.
+  function publishCallConnectionState(status = aggregateCallStatus([...voiceMeshPeersRef.current.values()].map((peer) => ({ connection: peer.connectionState, ice: peer.iceConnectionState })), signalingPhaseRef.current)) {
+    const next = deriveCallConnectionState({
+      inVoice: Boolean(voiceSignalConnectionRef.current),
+      signaling: signalingPhaseRef.current,
+      callStatus: status,
+      offlineRetrying: offlineRetryingRef.current,
+      everConfirmed: everConfirmedRef.current,
+      nextRetryAt: nextReconnectAtRef.current,
+      sessionFlapping: sessionFlappingUntilRef.current !== null && Date.now() < sessionFlappingUntilRef.current,
+      presenceConfirmed: presenceConfirmedRef.current,
+      sfu: { phase: sfuSessionRef.current ? sfuPhaseRef.current : null, recovering: sfuRecoveryControllerRef.current.isRecovering },
+      screen: {
+        sharing: screenSharingRef.current,
+        sfuAvailable: !sfuUnavailableRef.current,
+        peers: voiceMeshPeersRef.current.size,
+        starting: screenTransportStartingRef.current,
+        viaSfu: Boolean(screenSfuPublicationRef.current),
+        viaMesh: [...screenMeshSendersRef.current.values()].some((senders) => Boolean(senders.video)),
+        meshIsBridge: screenMeshBridgeRef.current,
+        recovering: screenRecoveringRef.current,
+        error: screenErrorRef.current,
+      },
+    });
+    if (sameCallConnectionState(callConnectionRef.current, next)) return;
+    callConnectionRef.current = next;
+    onCallConnectionStateChangeRef.current?.(next);
   }
 
   function clearPeerStatusSettleTimer(targetSessionId: string) {
@@ -2452,6 +2619,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }
     voiceMeshMicSendersRef.current.delete(sessionId);
     screenMeshSendersRef.current.delete(sessionId);
+    screenMeshBridgeSessionsRef.current.delete(sessionId);
     cameraMeshSendersRef.current.delete(sessionId);
     for (const key of mediaAnnouncementsRef.current.keys()) if (key.startsWith(`${sessionId}:`)) mediaAnnouncementsRef.current.delete(key);
     const removedSelection = selectedViewRef.current.startsWith(`${sessionId}:`);
@@ -2478,17 +2646,31 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     sfuRecoverySettleRef.current = null;
   }
 
-  function closeVoiceMesh() {
+  function closeVoiceMesh(options?: { keepSignalIntents?: boolean }) {
     // Cancela qualquer autorrecuperação de SFU em andamento antes de mexer em
     // sfuSessionRef — sem isso, uma tentativa que estava no meio de criar uma
     // sessão nova poderia terminar depois e reatribuir sfuSessionRef mesmo
     // já tendo saído da sala de voz.
     cancelSfuRecovery();
+    clearScreenPublishRetry();
     // Isolamento por sessão/epoch de conexão: uma intenção enfileirada para a
     // sala/sessão anterior nunca pode vazar e ser reenviada depois que a
-    // malha foi derrubada (troca de sala, saída, sessionId trocou porque o
-    // backend não segurou a vaga a tempo).
-    clearPendingSignalIntents();
+    // malha foi derrubada (troca de sala, saída). Numa troca de sessionId
+    // DENTRO da mesma sala (signal_ready sem retomada) quem chama mantém a fila
+    // e descarta só o anúncio de tela, que apontava para a publicação morta.
+    if (!options?.keepSignalIntents) clearPendingSignalIntents();
+    // A publicação SFU anunciada morre junto com a sessão SFU fechada abaixo.
+    screenSignalStateRef.current = null;
+    screenMeshBridgeRef.current = false;
+    screenMeshBridgeSessionsRef.current.clear();
+    clearScreenBridgeRetire();
+    // A sessão SFU fecha abaixo: qualquer publicação da tela em voo ficou obsoleta.
+    bumpScreenPublishEpoch();
+    screenTransportStartingRef.current = false;
+    screenRecoveringRef.current = false;
+    screenRecoveryStartedAtRef.current = null;
+    outboundStallRef.current = null;
+    republishRequestedAtRef.current.clear();
     for (const sessionId of [...voiceMeshPeersRef.current.keys()]) removeVoicePeer(sessionId);
     iceRestartTimersRef.current.forEach((timer) => window.clearTimeout(timer));
     iceRestartTimersRef.current.clear();
@@ -2504,6 +2686,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     sfuSessionRef.current = null;
     sfuSessionPromiseRef.current = null;
     screenSfuPublicationRef.current = null;
+    sfuPhaseRef.current = null;
     if (sfu) {
       if (publication) void sfu.unpublish(publication).finally(() => sfu.close());
       else sfu.close();
@@ -2613,6 +2796,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         if (!session) sfuUnavailableRef.current = true;
         else {
           sfuSessionRef.current = session;
+          sfuPhaseRef.current = session.connectionPhase;
           wireSfuRecovery(session);
         }
         return session;
@@ -2632,40 +2816,278 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // aberta). A captura local (tela) nunca é interrompida durante a recuperação.
   function wireSfuRecovery(session: CloudflareSfuSession) {
     session.onStateChange((phase) => {
-      if (phase !== "failed" || sfuSessionRef.current !== session) return;
-      beginSfuRecovery(session);
+      if (sfuSessionRef.current !== session) return;
+      sfuPhaseRef.current = phase;
+      publishCallConnectionState();
+      if (phase === "failed") beginSfuRecovery(session, "transporte do SFU falhou");
     });
     session.onFreeze((event) => {
       if (sfuSessionRef.current !== session) return;
       console.warn("Concord: track de vídeo do SFU parece congelada", event);
-      beginSfuRecovery(session);
+      beginSfuRecovery(session, "imagem recebida congelou");
     });
   }
 
-  function beginSfuRecovery(failedSession: CloudflareSfuSession) {
+  // A MINHA tela quer o SFU: está ligada, a captura é esta, e o SFU existe neste deploy.
+  function screenWantsSfu(stream: MediaStream | null): stream is MediaStream {
+    return Boolean(stream) && screenSharingRef.current && screenStreamRef.current === stream && !sfuUnavailableRef.current;
+  }
+
+  // Uma ponte P2P só conta como "entregando" se ao menos um par conectado recebe o vídeo da tela.
+  function screenMeshDelivering() {
+    return [...screenMeshSendersRef.current.entries()].some(([sessionId, senders]) => Boolean(senders.video) && voiceMeshPeersRef.current.get(sessionId)?.connectionState === "connected");
+  }
+
+  function clearScreenPublishRetry() {
+    if (screenPublishRetryTimerRef.current !== null) window.clearTimeout(screenPublishRetryTimerRef.current);
+    screenPublishRetryTimerRef.current = null;
+  }
+
+  function clearScreenBridgeRetire() {
+    if (screenBridgeRetireTimerRef.current !== null) window.clearTimeout(screenBridgeRetireTimerRef.current);
+    screenBridgeRetireTimerRef.current = null;
+  }
+
+  // Época das tentativas de publicar a MINHA tela (A3/M4): toda tentativa nova — publicação
+  // inicial, nova tentativa, recuperação de sessão, republicação depois de sessão nova — e
+  // toda parada invalidam as anteriores. Quem ficou obsoleto no meio de um await desiste e
+  // desfaz o que publicou, em vez de produzir uma segunda publicação concorrente.
+  function bumpScreenPublishEpoch() {
+    screenPublishEpochRef.current += 1;
+    return screenPublishEpochRef.current;
+  }
+
+  function screenPublishCurrent(epoch: number, stream: MediaStream, sfu: CloudflareSfuSession, ownedByRecovery = false) {
+    return screenPublishStillCurrent({
+      attemptEpoch: epoch,
+      currentEpoch: screenPublishEpochRef.current,
+      sameStream: screenSharingRef.current && screenStreamRef.current === stream,
+      sessionStillCurrent: sfuSessionRef.current === sfu,
+      sessionRecovering: sfuRecoveryControllerRef.current.isRecovering,
+      ownedByRecovery,
+    });
+  }
+
+  function screenPublishOptions() {
+    const encoding = screenEncodingFor(1, 0, screenProfileRef.current, screenTargetFpsRef.current);
+    return { maxBitrate: encoding.maxBitrate, maxFramerate: encoding.maxFramerate, degradationPreference: screenDegradationPreference(screenProfileRef.current, desktopGameCaptureActiveRef.current) };
+  }
+
+  // Desistência final explícita: para a tela de verdade e avisa. Nunca deixa a UI dizendo
+  // "ao vivo" com ninguém recebendo nada. O selo "Falhou" fica no dock por SCREEN_ERROR_BADGE_MS.
+  function failScreen(reason: string, notify = true) {
+    screenErrorRef.current = reason;
+    if (screenErrorTimerRef.current !== null) window.clearTimeout(screenErrorTimerRef.current);
+    screenErrorTimerRef.current = window.setTimeout(() => { screenErrorTimerRef.current = null; screenErrorRef.current = null; publishCallConnectionState(); }, SCREEN_ERROR_BADGE_MS);
+    void stopCurrentScreen(true).catch(() => undefined).finally(() => publishCallConnectionState());
+    if (notify) setNotice({ kind: "error", title: "Sua transmissão caiu e não voltou.", description: `${reason} Transmita de novo quando a conexão melhorar.` });
+  }
+
+  // Sem SFU respondendo e sem ponte P2P entregando por SCREEN_RECOVERY_GIVE_UP_MS: desiste.
+  function screenRecoveryExpired() {
+    const startedAt = screenRecoveryStartedAtRef.current;
+    return startedAt !== null && Date.now() - startedAt >= SCREEN_RECOVERY_GIVE_UP_MS && !screenMeshDelivering();
+  }
+
+  // A tela chegou de volta ao SFU (publicação inicial, nova tentativa ou recuperação de sessão).
+  function onScreenSfuPublished(stream: MediaStream, publication: SfuPublication) {
+    screenSfuPublicationRef.current = publication;
+    outboundStallRef.current = null;
+    // Mesmo streamId (é o mesmo MediaStream de antes — captura local nunca
+    // parou): quem assiste troca de sfuSessionId/sfuTracks sem duplicar nem
+    // reabrir o seletor de tela. sfu_media_state (WebSocket) garante que isso
+    // chega mesmo que o datachannel P2P também esteja se recompondo.
+    sendSfuMediaState(true, stream.id, publication);
+    broadcastWire({ type: "media_state", kind: "screen", active: true, streamId: stream.id, displayName: user.displayName, transport: "sfu", sfuSessionId: publication.sessionId, sfuTracks: publication.tracks });
+    const wasRecovering = screenRecoveringRef.current;
+    screenRecoveringRef.current = false;
+    screenRecoveryStartedAtRef.current = null;
+    clearScreenPublishRetry();
+    retireScreenMeshBridge(stream);
+    if (screenTuneTimerRef.current === null) startScreenTuning();
+    if (wasRecovering) setNotice("Transmissão de tela recuperada.");
+    publishCallConnectionState();
+  }
+
+  // Sem SFU neste deploy: a malha deixa de ser ponte e vira o transporte da tela.
+  function settleScreenOnMesh(stream: MediaStream) {
+    clearScreenPublishRetry();
+    clearScreenBridgeRetire();
+    screenRecoveringRef.current = false;
+    screenRecoveryStartedAtRef.current = null;
+    screenMeshBridgeRef.current = false;
+    screenMeshBridgeSessionsRef.current.clear(); // os senders da ponte passam a ser o transporte normal
+    if (screenSharingRef.current && screenStreamRef.current === stream) void publishScreenToMesh(stream).catch(() => undefined).finally(() => publishCallConnectionState());
+  }
+
+  // Ponte P2P: enquanto o SFU não volta, a tela vai direto para cada par da malha. Não
+  // é o destino — a republicação continua no SFU e retireScreenMeshBridge desfaz a ponte.
+  // Só os senders criados AQUI são marcados como ponte: o fallback por espectador
+  // (request_mesh_fallback) e os de uma transmissão nova não são desfeitos na retirada.
+  function startScreenMeshBridge(stream: MediaStream) {
+    if (!screenWantsSfu(stream) || voiceMeshPeersRef.current.size === 0) return;
+    clearScreenBridgeRetire(); // a ponte voltou antes da retirada: cancela a retirada pendente
+    const opening = !screenMeshBridgeRef.current;
+    screenMeshBridgeRef.current = true;
+    screenMeshBridgeStreamIdRef.current = stream.id;
+    if (opening) setNotice("A transmissão vai direto por P2P enquanto o servidor de transmissão não volta…");
+    void publishScreenToMesh(stream, { bridge: true }).catch((error) => console.warn("Concord: falha ao abrir a ponte P2P da tela", error)).finally(() => publishCallConnectionState());
+  }
+
+  // De volta ao SFU: mantém a ponte por SCREEN_BRIDGE_HANDOFF_MS (quem assiste troca para as
+  // faixas novas sem ficar sem imagem) e só então tira a tela dos pares da ponte — amarrado ao
+  // MESMO stream e só aos senders marcados como ponte. O timer vive em ref (FE-03) e é limpo
+  // por stopCurrentScreen/closeVoiceMesh.
+  function retireScreenMeshBridge(stream: MediaStream) {
+    if (!screenMeshBridgeRef.current) return;
+    screenMeshBridgeRef.current = false;
+    clearScreenBridgeRetire();
+    const streamId = stream.id;
+    screenBridgeRetireTimerRef.current = window.setTimeout(() => {
+      screenBridgeRetireTimerRef.current = null;
+      if (!screenSfuPublicationRef.current || screenMeshBridgeRef.current || screenStreamRef.current?.id !== streamId || screenMeshBridgeStreamIdRef.current !== streamId) return;
+      const bridged = [...screenMeshBridgeSessionsRef.current];
+      screenMeshBridgeSessionsRef.current.clear();
+      for (const sessionId of bridged) {
+        const senders = screenMeshSendersRef.current.get(sessionId);
+        const peer = voiceMeshPeersRef.current.get(sessionId);
+        if (senders && peer) {
+          if (senders.video) peer.removeTrack(senders.video);
+          if (senders.audio) peer.removeTrack(senders.audio);
+        }
+        screenMeshSendersRef.current.delete(sessionId);
+      }
+      void Promise.all(bridged.map((sessionId) => renegotiatePeer(sessionId)));
+      publishCallConnectionState();
+    }, SCREEN_BRIDGE_HANDOFF_MS);
+  }
+
+  // Republicação contínua da MINHA tela (A2): tentativas espaçadas (1 s → 30 s, com jitter)
+  // sobre uma sessão já resolvida, enquanto a tela estiver ligada, com a ponte P2P aberta.
+  // Nunca segura sfuSessionPromiseRef: assinar a transmissão de outra pessoa continua
+  // funcionando no meio disso. Sessão realmente morta vira beginSfuRecovery (teto curto).
+  function scheduleScreenPublishRetry(stream: MediaStream, attempt: number) {
+    clearScreenPublishRetry();
+    if (!screenWantsSfu(stream)) return;
+    screenRecoveringRef.current = true;
+    screenRecoveryStartedAtRef.current ??= Date.now();
+    publishCallConnectionState();
+    const delay = computeBackoffDelayMs(attempt, SCREEN_RECOVERY_BACKOFF);
+    screenPublishRetryTimerRef.current = window.setTimeout(async () => {
+      screenPublishRetryTimerRef.current = null;
+      const step = screenRepublishStep({ wantsSfu: screenWantsSfu(stream), published: Boolean(screenSfuPublicationRef.current), sessionRecovering: sfuRecoveryControllerRef.current.isRecovering, expired: screenRecoveryExpired() });
+      if (step === "stop") return;
+      if (step === "fail") { failScreen("O servidor de transmissão não respondeu por minutos."); return; }
+      if (step === "wait") { scheduleScreenPublishRetry(stream, attempt); return; }
+      startScreenMeshBridge(stream);
+      const epoch = bumpScreenPublishEpoch();
+      screenTransportStartingRef.current = false;
+      const retryLater = () => { if (epoch === screenPublishEpochRef.current && screenWantsSfu(stream) && !screenSfuPublicationRef.current && !sfuRecoveryControllerRef.current.isRecovering) scheduleScreenPublishRetry(stream, attempt + 1); };
+      const sfu = await ensureSfuSession();
+      if (!sfu) {
+        if (epoch !== screenPublishEpochRef.current) return;
+        if (sfuUnavailableRef.current) settleScreenOnMesh(stream);
+        else retryLater();
+        return;
+      }
+      if (!screenPublishCurrent(epoch, stream, sfu) || screenSfuPublicationRef.current) { retryLater(); return; }
+      try {
+        const publication = await sfu.publish(stream, screenPublishOptions());
+        if (!screenPublishCurrent(epoch, stream, sfu) || screenSfuPublicationRef.current) { void sfu.unpublish(publication).catch(() => undefined); retryLater(); return; }
+        onScreenSfuPublished(stream, publication);
+      } catch (error) {
+        if (epoch !== screenPublishEpochRef.current) return;
+        console.warn("Concord: nova tentativa de publicar a tela no SFU falhou", attempt + 1, error);
+        if ((sfuProxyFailureOf(error) === "session-invalid" || sfu.connectionPhase === "failed") && sfuSessionRef.current === sfu) beginSfuRecovery(sfu, "sessão SFU inválida");
+        else retryLater();
+      }
+    }, delay);
+  }
+
+  // Quem assiste avisou que a minha publicação SFU sumiu do proxy (restart do backend sem
+  // Redis, TTL). Se o pedido for sobre outra publicação (a pessoa ainda tinha as faixas
+  // antigas), só reanuncia a atual; se for sobre a vigente, recria a sessão e republica.
+  function handleSfuRepublishRequest(streamId: string, sfuSessionId: string | null) {
+    const stream = screenStreamRef.current;
+    if (!stream || !screenSharingRef.current || stream.id !== streamId) return;
+    const publication = screenSfuPublicationRef.current;
+    if (publication && sfuSessionId && publication.sessionId !== sfuSessionId) { sendSfuMediaState(true, stream.id, publication); return; }
+    const now = Date.now();
+    if (now - republishHandledAtRef.current < SFU_REPUBLISH_REQUEST_COOLDOWN_MS) return;
+    republishHandledAtRef.current = now;
+    const sfu = sfuSessionRef.current;
+    if (sfu) beginSfuRecovery(sfu, "quem assiste não encontrou a transmissão no SFU");
+    else if (!sfuRecoveryControllerRef.current.isRecovering && !screenPublishRetryTimerRef.current) scheduleScreenPublishRetry(stream, 0);
+  }
+
+  // Quem assiste: "Track remota indisponível" = a publicação de quem transmite sumiu do
+  // proxy. Pede a republicação a ele (sfu_republish_request, 1:1 pelo WebSocket), no máximo
+  // uma vez por SFU_REPUBLISH_REQUEST_COOLDOWN_MS por transmissão.
+  function requestSfuRepublish(senderSessionId: string, streamId: string, sfuSessionId: string | null) {
+    const key = `${senderSessionId}:${streamId}`;
+    const now = Date.now();
+    if (now - (republishRequestedAtRef.current.get(key) ?? -Infinity) < SFU_REPUBLISH_REQUEST_COOLDOWN_MS) return;
+    republishRequestedAtRef.current.set(key, now);
+    sendSignal({ type: "sfu_republish_request", targetSessionId: senderSessionId, streamId, sfuSessionId });
+  }
+
+  // signal_ready sem retomada (sessionId nova): a sessão SFU antiga foi fechada junto com a
+  // malha. A tela que continua capturada é republicada de propósito, nunca migra em silêncio.
+  // M4: amarrada à sessão de voz que a disparou — um segundo signal_ready sem retomada logo
+  // depois deixa esta obsoleta (a época de publicação também invalida a publicação dela).
+  async function republishScreenForNewSession(stream: MediaStream, voiceSessionId: string) {
+    if (!screenSharingRef.current || screenStreamRef.current !== stream) return;
+    try {
+      const transport = await publishScreenTransport(stream);
+      if (localSessionIdRef.current !== voiceSessionId) return;
+      if (transport === "sfu") setNotice("A sessão da chamada mudou; sua transmissão foi republicada.");
+    } catch (error) {
+      if (localSessionIdRef.current !== voiceSessionId) return;
+      console.warn("Concord: falha ao republicar a tela depois de uma sessão nova", error);
+      if (screenSharingRef.current && screenStreamRef.current === stream) failScreen("Não foi possível republicar a transmissão depois da reconexão.");
+    }
+  }
+
+  // Recuperação da SESSÃO SFU — teto curto (3 tentativas do SfuRecoveryController), porque
+  // enquanto ela corre sfuSessionPromiseRef segura quem precisa de uma sessão (assinar a
+  // transmissão de outra pessoa). Para quem TRANSMITE, cada tentativa republica a tela; se
+  // as 3 falharem, abre a ponte P2P e passa a vez para a republicação contínua
+  // (scheduleScreenPublishRetry), que tenta por minutos sem segurar a sessão de ninguém.
+  // Republicar é a unidade da tentativa; reassinar as transmissões dos outros vem DEPOIS,
+  // uma a uma, e a falha de uma assinatura alheia nunca desfaz a republicação.
+  function beginSfuRecovery(failedSession: CloudflareSfuSession | null, reason: string) {
     const controller = sfuRecoveryControllerRef.current;
-    if (controller.isRecovering || sfuSessionRef.current !== failedSession) return;
+    if (controller.isRecovering || (failedSession && sfuSessionRef.current !== failedSession)) return;
+    console.warn("Concord: recuperando a sessão SFU", reason);
+    clearScreenPublishRetry();
+    // Invalida qualquer tentativa de publicação em voo (A3): daqui em diante só esta recuperação publica.
+    const epoch = bumpScreenPublishEpoch();
+    screenTransportStartingRef.current = false;
 
     // Snapshot capturado uma única vez para o episódio inteiro — cada
     // tentativa dentro de `restore` reusa os mesmos valores, nunca relê refs
     // que a tentativa anterior já teria zerado.
-    const publicationToRestore = screenSfuPublicationRef.current;
-    const streamToRepublish = screenStreamRef.current;
-    const wasPublishingViaSfu = screenSharingRef.current && Boolean(publicationToRestore) && Boolean(streamToRepublish);
+    const streamToRepublish = screenSharingRef.current ? screenStreamRef.current : null;
+    const publishing = screenWantsSfu(streamToRepublish);
     const broadcastsToResubscribe = [...sfuRemoteTracksRef.current.entries()];
-    sfuSessionRef.current = null;
+    if (failedSession) {
+      sfuSessionRef.current = null;
+      sfuPhaseRef.current = null;
+    }
     screenSfuPublicationRef.current = null;
+    outboundStallRef.current = null;
+    if (publishing) {
+      screenRecoveringRef.current = true;
+      screenRecoveryStartedAtRef.current ??= Date.now();
+    }
     setNotice("Recuperando a transmissão de tela…");
+    publishCallConnectionState();
 
     // Coordena com ensureSfuSession(): enquanto a recuperação está em
     // andamento, QUALQUER chamador concorrente (ex.: subscribeSfuBroadcast
     // reagindo a um peer_joined que chegou bem no meio da queda) precisa
     // convergir para a MESMA sessão sendo criada aqui, nunca abrir uma
-    // segunda. `sfuSessionPromiseRef` é o mesmo mecanismo que ensureSfuSession
-    // já usa para colapsar chamadas concorrentes — reaproveitado aqui em vez
-    // de deixar createSession() chamar CloudflareSfuSession.create() por
-    // fora dele, que era exatamente o buraco por onde uma segunda sessão
-    // conseguia nascer.
+    // segunda. Como a recuperação tem teto curto, essa espera é limitada.
     let resolveRecoveryPromise: (session: CloudflareSfuSession | null) => void = () => undefined;
     const recoveryPromise = new Promise<CloudflareSfuSession | null>((resolve) => { resolveRecoveryPromise = resolve; });
     sfuSessionPromiseRef.current = recoveryPromise;
@@ -2675,42 +3097,56 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       resolveRecoveryPromise(session);
     };
     sfuRecoverySettleRef.current = settleRecoveryPromise;
+    const stillPublishing = () => publishing && screenWantsSfu(streamToRepublish) && screenPublishEpochRef.current === epoch;
 
     void controller.begin(
       failedSession,
       {
-        closeSession: (session) => { session.close(); if (sfuSessionRef.current === session) sfuSessionRef.current = null; },
+        closeSession: (session) => { session.close(); if (sfuSessionRef.current === session) { sfuSessionRef.current = null; sfuPhaseRef.current = null; } },
         createSession: async () => {
           if (sfuUnavailableRef.current || !activeVoiceChannelId) return null;
           try {
             const fresh = await CloudflareSfuSession.create(activeVoiceChannelId, stunServersOf(rtcConfigRef.current));
             // Vira a sessão ativa PROVISÓRIA assim que existe — antes de
-            // republicar ou ressubscrever qualquer coisa — porque
-            // ensureSfuSession() checa `sfuSessionRef.current` primeiro. Sem
-            // isso, uma chamada concorrente via subscribeSfuBroadcast via
-            // ensureSfuSession() não tinha como saber que uma recuperação já
-            // estava criando uma sessão e criava a dela própria.
-            if (fresh) sfuSessionRef.current = fresh;
+            // republicar — porque ensureSfuSession() checa
+            // `sfuSessionRef.current` primeiro.
+            if (fresh) { sfuSessionRef.current = fresh; sfuPhaseRef.current = fresh.connectionPhase; }
+            else sfuUnavailableRef.current = true; // o deploy não tem SFU configurado: não adianta insistir
             return fresh;
           } catch { return null; }
         },
         restore: async (session) => {
-          if (wasPublishingViaSfu && streamToRepublish && screenSharingRef.current) {
-            const encoding = screenEncodingFor(1, 0, screenProfileRef.current, screenTargetFpsRef.current);
-            const republished = await session.publish(streamToRepublish, {
-              maxBitrate: encoding.maxBitrate,
-              maxFramerate: encoding.maxFramerate,
-              degradationPreference: screenDegradationPreference(screenProfileRef.current, desktopGameCaptureActiveRef.current),
-            });
-            screenSfuPublicationRef.current = republished;
-            // Mesmo streamId (é o mesmo MediaStream de antes — captura local
-            // nunca parou): quem assiste troca de sfuSessionId/sfuTracks sem
-            // duplicar nem reabrir o seletor de tela. sfu_media_state
-            // (WebSocket) garante que isso chega mesmo que o datachannel P2P
-            // também esteja se recompondo nesse instante.
-            sendSfuMediaState(true, streamToRepublish.id, republished);
-            broadcastWire({ type: "media_state", kind: "screen", active: true, streamId: streamToRepublish.id, displayName: user.displayName, transport: "sfu", sfuSessionId: republished.sessionId, sfuTracks: republished.tracks });
+          if (!stillPublishing() || !streamToRepublish) return;
+          const republished = await session.publish(streamToRepublish, screenPublishOptions());
+          // Obsoleta no meio do await (parou, outra tentativa assumiu): desfaz em vez de duplicar.
+          if (!stillPublishing()) { void session.unpublish(republished).catch(() => undefined); return; }
+          screenSfuPublicationRef.current = republished;
+        },
+      },
+      {
+        onAttemptFailed: (attempt, error) => {
+          console.warn(`Concord: tentativa ${attempt} de recuperação do SFU falhou`, error);
+          if (!stillPublishing() || !streamToRepublish) return;
+          if (sfuUnavailableRef.current) {
+            controller.cancel();
+            settleRecoveryPromise(null);
+            settleScreenOnMesh(streamToRepublish);
+            return;
           }
+          if (attempt >= SCREEN_MESH_BRIDGE_AFTER_ATTEMPTS) startScreenMeshBridge(streamToRepublish);
+          publishCallConnectionState();
+        },
+        onRecovered: (session) => {
+          sfuSessionRef.current = session;
+          sfuPhaseRef.current = session.connectionPhase;
+          wireSfuRecovery(session);
+          settleRecoveryPromise(session);
+          const republished = screenSfuPublicationRef.current;
+          if (stillPublishing() && streamToRepublish && republished) onScreenSfuPublished(streamToRepublish, republished);
+          else if (!publishing) setNotice("Transmissão de tela recuperada.");
+          // Reassinatura das transmissões alheias, uma a uma e fora da unidade da
+          // recuperação: uma falha aqui é tratada por subscribeSfuBroadcast (pedido
+          // de republicação, fallback P2P), nunca desfaz a minha republicação.
           for (const [broadcastId, tracks] of broadcastsToResubscribe) {
             const separatorIndex = broadcastId.indexOf(":");
             const senderSessionId = broadcastId.slice(0, separatorIndex);
@@ -2718,40 +3154,26 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             const peerInfo = voicePeerInfoBySessionRef.current.get(senderSessionId);
             const existing = remoteBroadcastsRef.current.find((item) => item.id === broadcastId);
             if (!existing || stoppedBroadcastsRef.current.has(broadcastId)) continue;
-            await subscribeSfuBroadcast(senderSessionId, existing.userId, streamId, existing.kind, peerInfo?.displayName ?? existing.displayName, tracks);
+            sfuRemoteTracksRef.current.delete(broadcastId); // força a assinatura nova (as faixas antigas morreram com a sessão)
+            void subscribeSfuBroadcast(senderSessionId, existing.userId, streamId, existing.kind, peerInfo?.displayName ?? existing.displayName, tracks);
           }
-        },
-      },
-      {
-        onAttemptFailed: (attempt, error) => console.warn(`Concord: tentativa ${attempt} de recuperação do SFU falhou`, error),
-        onRecovered: (session) => {
-          sfuSessionRef.current = session;
-          wireSfuRecovery(session);
-          settleRecoveryPromise(session);
-          setNotice("Transmissão de tela recuperada.");
+          publishCallConnectionState();
         },
         onExhausted: () => {
-          // Esgotou as tentativas de verdade (3, com fechamento de cada
-          // sessão intermediária que falhou — ver o controller). Remove
-          // cards de espectador que nunca foram ressubscritos (sem isso
-          // ficava uma transmissão fantasma travada na matriz) e migra a
-          // própria transmissão ativa para o fallback em malha automaticamente,
-          // sem pedir para o usuário parar e transmitir de novo.
-          // Não marca o SFU como indisponível: isso valia até recarregar a página, e depois de um soluço de rede
-          // (o mesmo que derruba a sinalização com 1006) ninguém conseguia voltar a assistir. A próxima
-          // assinatura cria uma sessão nova. A tela anunciada volta para a capa "Assistir transmissão" em vez
-          // de sumir da grade — quem transmite pelo SFU não reanuncia, então sem a capa não havia o que clicar.
+          // As 3 tentativas da SESSÃO acabaram: libera quem esperava uma sessão (a próxima
+          // assinatura cria outra) e remove cards de espectador que nunca foram reassinados
+          // (a tela anunciada volta para a capa "Assistir transmissão").
           settleRecoveryPromise(null);
           for (const [broadcastId] of broadcastsToResubscribe) {
             if (announcedScreensRef.current.has(broadcastId)) stopWatchingBroadcast(broadcastId);
             else if (remoteBroadcastsRef.current.some((item) => item.id === broadcastId)) removeRemoteBroadcast(broadcastId);
           }
-          if (wasPublishingViaSfu && streamToRepublish && screenSharingRef.current && screenStreamRef.current === streamToRepublish) {
-            setNotice("O SFU não respondeu; migrando a transmissão para conexão direta (P2P)…");
-            void publishScreenToMesh(streamToRepublish).then(() => setNotice("Transmissão migrada para P2P."));
-          } else {
-            setNotice("A conexão com a transmissão caiu. Clique em Assistir transmissão para tentar de novo.");
-          }
+          if (stillPublishing() && streamToRepublish) {
+            // A MINHA tela não desiste aqui: ponte P2P + republicação contínua, sem segurar a sessão de ninguém.
+            startScreenMeshBridge(streamToRepublish);
+            scheduleScreenPublishRetry(streamToRepublish, 0);
+          } else setNotice("A conexão com a transmissão caiu. Clique em Assistir transmissão para tentar de novo.");
+          publishCallConnectionState();
         },
       },
     );
@@ -2834,7 +3256,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // O fallback por P2P já foi pedido logo na primeira falha (ver
       // onFirstFailure em subscribeSfuTracksWithRetry) — não espera as
       // tentativas restantes esgotarem para o espectador ter imagem.
-      if (sfuSessionRef.current === sfu && sfu.connectionPhase === "failed") beginSfuRecovery(sfu);
+      // Registro do proxy perdido (restart sem Redis): "track remota
+      // indisponível" é a publicação de QUEM TRANSMITE que sumiu — pede a ele
+      // para republicar; "sessão inválida" é a MINHA sessão — recria e reassina.
+      const failure = sfuProxyFailureOf(error);
+      if (failure === "remote-track-unavailable") {
+        requestSfuRepublish(senderSessionId, streamId, tracks[0]?.sessionId ?? null);
+        setNotice(`A transmissão de ${displayName} sumiu do servidor de transmissão — pedindo para ela ser republicada.`);
+      } else if (sfuSessionRef.current === sfu && (failure === "session-invalid" || sfu.connectionPhase === "failed")) beginSfuRecovery(sfu, failure === "session-invalid" ? "sessão SFU inválida" : "transporte do SFU falhou");
       else setNotice(`O SFU falhou ao assinar a transmissão de ${displayName} — pedindo direto por P2P.`);
     } finally {
       sfuPendingBroadcastsRef.current.delete(broadcastId);
@@ -2862,6 +3291,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       } catch (error) {
         if (attempt === 0) onFirstFailure();
         if (attempt >= SFU_SUBSCRIBE_MAX_ATTEMPTS - 1) throw error;
+        // Registro do proxy perdido não melhora repetindo a mesma assinatura: decide já (ver subscribeSfuBroadcast).
+        if (sfuProxyFailureOf(error)) throw error;
         console.warn("Concord: tentativa de assinar tracks do SFU falhou, tentando de novo", attempt + 1, error);
         const delay = computeBackoffDelayMs(attempt, { baseMs: SFU_SUBSCRIBE_RETRY_BASE_MS, capMs: SFU_SUBSCRIBE_RETRY_CAP_MS });
         await new Promise<void>((resolve) => window.setTimeout(resolve, delay));
@@ -2901,6 +3332,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         const peer = voiceMeshPeersRef.current.get(senderSessionId);
         if (screen?.id === data.streamId && peer) {
           addScreenTracksToMeshPeer(senderSessionId, peer, screen);
+          // Pedido explícito deste espectador: não é ponte, a retirada da ponte não o desfaz.
+          screenMeshBridgeSessionsRef.current.delete(senderSessionId);
           void renegotiatePeer(senderSessionId);
           startScreenTuning();
         }
@@ -4276,6 +4709,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     await stepScreenPriority(sfuSender ?? null, sfuReport);
     if (sfuSender) await applyScreenEncoding(sfuSender, 1, 0, true);
     if (sfuSender) checkScreenHealth(sfuSender, sfuReport);
+    if (sfuSender && sfuReport && sfuPublication) checkOutboundStall(sfuSender, sfuReport, sfuPublication);
 
     const peerCount = screenMeshSendersRef.current.size;
     if (peerCount === 0) return;
@@ -4289,8 +4723,27 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }
   }
 
+  // Vigia do envio (stream-health.ts, evaluateOutboundStall): a minha publicação parou de
+  // chegar ao SFU (pacotes não saem, ou saem sem o SFU confirmar nada por 10 s). Antes, quem
+  // só transmitia nunca era avisado — a UI seguia "ao vivo" sem ninguém ver a imagem.
+  function checkOutboundStall(sender: RTCRtpSender, report: RTCStatsReport, publication: SfuPublication) {
+    const track = sender.track;
+    const sending = Boolean(track && track.readyState === "live" && track.enabled && !track.muted) && screenSharingRef.current;
+    const step = evaluateOutboundStall(outboundStallRef.current, readOutboundProbe(report.values(), Date.now(), sending));
+    outboundStallRef.current = step.state;
+    const sfu = sfuSessionRef.current;
+    if (!step.stalled || !sfu || screenSfuPublicationRef.current !== publication) return;
+    // Mesmo um sinal certo não pode virar laço: no máximo uma recuperação por janela (60 s, dobrando).
+    const gate = stepOutboundRecoveryGate(outboundRecoveryGateRef.current, Date.now());
+    outboundRecoveryGateRef.current = gate.gate;
+    if (!gate.allowed) { console.warn("Concord: o SFU não confirma a transmissão, mas a última recuperação foi há pouco; aguardando a janela", publication.sessionId); return; }
+    console.warn("Concord: a transmissão não está chegando ao SFU; republicando", publication.sessionId);
+    beginSfuRecovery(sfu, "o SFU parou de confirmar o envio da tela");
+  }
+
   function startScreenTuning() {
     stopScreenTuning();
+    outboundStallRef.current = null;
     screenHealthSamplesRef.current = [];
     captureAdaptationRef.current = CAPTURE_ADAPTATION_IDLE;
     bottleneckNoticeRef.current = BOTTLENECK_NOTICE_IDLE;
@@ -4309,42 +4762,57 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setScreenCeiling(null);
   }
 
-  async function publishScreenTransport(stream: MediaStream): Promise<"sfu" | "mesh"> {
+  // "superseded": outra tentativa (ou a parada da tela) assumiu no meio de um await —
+  // quem chamou não mexe em mais nada (A3/M4).
+  async function publishScreenTransport(stream: MediaStream): Promise<"sfu" | "mesh" | "superseded"> {
+    const epoch = bumpScreenPublishEpoch();
     screenTransportStartingRef.current = true;
+    screenErrorRef.current = null;
+    publishCallConnectionState();
     const sfu = await ensureSfuSession();
+    if (epoch !== screenPublishEpochRef.current || !screenSharingRef.current || screenStreamRef.current !== stream) return "superseded";
+    // Sem sessão e com SFU configurado (falha transitória ao criar) também é falha a tentar de novo.
+    let sfuFailed = !sfu && !sfuUnavailableRef.current;
+    let recoverSession: CloudflareSfuSession | null = null;
     if (sfu) {
       try {
-        const encoding = screenEncodingFor(1, 0, screenProfileRef.current, screenTargetFpsRef.current);
-        const publication = await sfu.publish(stream, {
-          maxBitrate: encoding.maxBitrate,
-          maxFramerate: encoding.maxFramerate,
-          degradationPreference: screenDegradationPreference(screenProfileRef.current, desktopGameCaptureActiveRef.current),
-        });
-        screenSfuPublicationRef.current = publication;
-        sendSfuMediaState(true, stream.id, publication);
-        broadcastWire({
-          type: "media_state",
-          kind: "screen",
-          active: true,
-          streamId: stream.id,
-          displayName: user.displayName,
-          transport: "sfu",
-          sfuSessionId: publication.sessionId,
-          sfuTracks: publication.tracks,
-        });
-        startScreenTuning();
+        const publication = await sfu.publish(stream, screenPublishOptions());
+        if (!screenPublishCurrent(epoch, stream, sfu)) { void sfu.unpublish(publication).catch(() => undefined); return "superseded"; }
         screenTransportStartingRef.current = false;
+        onScreenSfuPublished(stream, publication);
         return "sfu";
-      } catch {
-        sfu.close();
-        if (sfuSessionRef.current === sfu) sfuSessionRef.current = null;
+      } catch (error) {
+        if (epoch !== screenPublishEpochRef.current || !screenSharingRef.current || screenStreamRef.current !== stream) return "superseded";
+        sfuFailed = true;
         screenSfuPublicationRef.current = null;
-        setNotice("O SFU não respondeu; esta transmissão usará P2P como fallback.");
+        // A sessão SFU é COMPARTILHADA com o que esta pessoa assiste. Uma
+        // publicação que falhou só derruba a sessão se ela estiver morta de
+        // verdade (registro perdido no proxy, transporte "failed"); se ela
+        // ainda servia transmissões assistidas, recupera (recria e reassina)
+        // em vez de só fechar e deixar a pessoa sem imagem.
+        const sessionDead = sfuProxyFailureOf(error) === "session-invalid" || sfu.connectionPhase === "failed";
+        if (sessionDead && sfu.activity.watching && sfuSessionRef.current === sfu) recoverSession = sfu;
+        else if (sessionDead || !sfu.activity.watching) {
+          sfu.close();
+          if (sfuSessionRef.current === sfu) { sfuSessionRef.current = null; sfuPhaseRef.current = null; }
+        }
+        console.warn("Concord: a publicação da tela no SFU falhou; ponte P2P enquanto tenta de novo", error);
+        setNotice("O SFU não respondeu; a transmissão vai direto por P2P enquanto tentamos de novo.");
       }
     }
 
     screenTransportStartingRef.current = false;
-    await publishScreenToMesh(stream);
+    // SFU configurado mas falhando: a malha é só ponte e a publicação no SFU
+    // continua sendo tentada (1 s → 30 s). Sem SFU no deploy: a malha é o transporte.
+    const bridge = sfuFailed && !sfuUnavailableRef.current;
+    if (bridge) {
+      screenMeshBridgeRef.current = true;
+      screenMeshBridgeStreamIdRef.current = stream.id;
+      if (recoverSession) beginSfuRecovery(recoverSession, "sessão SFU inválida ao publicar");
+      else scheduleScreenPublishRetry(stream, 0);
+    }
+    await publishScreenToMesh(stream, { bridge });
+    publishCallConnectionState();
     return "mesh";
   }
 
@@ -4372,9 +4840,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     screenMeshSendersRef.current.set(targetSessionId, senders);
   }
 
-  async function publishScreenToMesh(stream: MediaStream) {
+  // `bridge`: os senders criados agora são da ponte P2P (desfeitos quando a tela volta ao SFU).
+  async function publishScreenToMesh(stream: MediaStream, options?: { bridge?: boolean }) {
     broadcastWire({ type: "media_state", kind: "screen", active: true, streamId: stream.id, displayName: user.displayName, transport: "mesh" });
-    for (const [sessionId, peer] of voiceMeshPeersRef.current) addScreenTracksToMeshPeer(sessionId, peer, stream);
+    for (const [sessionId, peer] of voiceMeshPeersRef.current) {
+      const already = screenMeshSendersRef.current.has(sessionId);
+      addScreenTracksToMeshPeer(sessionId, peer, stream);
+      if (options?.bridge && !already) screenMeshBridgeSessionsRef.current.add(sessionId);
+    }
     await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
     startScreenTuning();
   }
@@ -4460,6 +4933,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       applyScreenContentHints(stream);
       broadcastWire({ type: "screen_state", active: true });
       const transport = await publishScreenTransport(stream);
+      // Parada no meio da publicação: nada de UI de "tela ativa" para uma captura já encerrada.
+      if (transport === "superseded" && screenStreamRef.current !== stream) return;
 
       if (!selectedViewRef.current && !callGridOpenRef.current) selectLocalBroadcast(stream, "local-screen");
       setPlaybackPaused(false);
@@ -4476,7 +4951,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const noAudioReason = !shareAudio ? "." : displaySurface === "window" || displaySurface === "application"
         ? " — janelas específicas costumam não trazer som de jogos no seu navegador. Tente transmitir novamente escolhendo \"Tela inteira\"."
         : " — essa fonte/navegador não forneceu áudio.";
-      const transportLabel = transport === "sfu" ? "SFU" : "P2P";
+      const transportLabel = transport === "sfu" || (transport === "superseded" && screenSfuPublicationRef.current) ? "SFU" : "P2P";
       setNotice(hasAudio
         ? callAudioIsolationConfirmed
           ? `Tela ${transportLabel} ativa em até Full HD/${screenTargetFpsRef.current} fps, ${profileLabel}, com áudio e voz da call isolada.`
@@ -4541,8 +5016,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         return;
       }
 
+      const tracks: MediaStreamTrack[] = [];
+      let nativeCaptureStarted = false;
       try {
-        const tracks: MediaStreamTrack[] = [await createDesktopGameVideoTrack()];
+        tracks.push(await createDesktopGameVideoTrack());
         // Tela inteira não tem processo dono — sem faixa de áudio nativa (ver
         // NativeCaptureCoordinator, que nem sobe o WASAPI nesse caso).
         if (source.kind === "window") {
@@ -4550,12 +5027,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           desktopAudioContextRef.current = audioContext;
           tracks.push(await createDesktopGameAudioTrack(audioContext));
         }
+        nativeCaptureStarted = true;
         await bridge.startGameCapture(source, quality, fps);
         desktopGameCaptureActiveRef.current = true;
         const stream = new MediaStream(tracks);
         const audioNote = source.kind === "screen" ? " — sem áudio (tela inteira não tem um processo dono só)." : " — só o áudio deste processo é transmitido.";
         await publishCapturedScreenStream(stream, `Captura nativa de ${source.processName} ativa (${quality}p/${fps}fps)${audioNote}`);
       } catch (caught) {
+        // Uma falha no meio (publicação inclusive) não pode deixar a captura
+        // nativa rodando nem a UI "transmitindo": desfaz tudo, como em shareScreen.
+        await stopCurrentScreen(true).catch(() => undefined);
+        if (nativeCaptureStarted) void bridge.stopGameCapture().catch(() => undefined);
+        for (const track of tracks) track.stop();
         desktopGameCaptureActiveRef.current = false;
         void desktopAudioContextRef.current?.close();
         desktopAudioContextRef.current = null;
@@ -4578,6 +5061,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     applyScreenContentHints(stream);
     broadcastWire({ type: "screen_state", active: true });
     const transport = await publishScreenTransport(stream);
+    if (transport === "superseded" && screenStreamRef.current !== stream) return;
 
     if (!selectedViewRef.current && !callGridOpenRef.current) selectLocalBroadcast(stream, "local-screen");
     setPlaybackPaused(false);
@@ -4591,6 +5075,17 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     // O usuário decidiu encerrar a transmissão — nenhuma recuperação de SFU
     // em andamento deve republicar essa tela depois que ela já foi parada.
     cancelSfuRecovery();
+    clearScreenPublishRetry();
+    clearScreenBridgeRetire();
+    bumpScreenPublishEpoch(); // nenhuma tentativa em voo publica depois da parada
+    screenRecoveringRef.current = false;
+    screenRecoveryStartedAtRef.current = null;
+    screenMeshBridgeRef.current = false;
+    screenMeshBridgeSessionsRef.current.clear();
+    screenMeshBridgeStreamIdRef.current = null;
+    screenTransportStartingRef.current = false;
+    outboundStallRef.current = null;
+    outboundRecoveryGateRef.current = OUTBOUND_RECOVERY_GATE_IDLE;
     const streamId = screenStreamRef.current?.id ?? "";
     stopScreenTuning();
     if (desktopGameCaptureActiveRef.current) {
@@ -4602,6 +5097,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const sfuPublication = screenSfuPublicationRef.current;
     screenSfuPublicationRef.current = null;
     if (sfuPublication) await sfuSessionRef.current?.unpublish(sfuPublication).catch(() => undefined);
+    const hadMeshSenders = screenMeshSendersRef.current.size > 0; // ponte P2P ou fallback por espectador, mesmo com o SFU publicado
     for (const [sessionId, senders] of screenMeshSendersRef.current) {
       const peer = voiceMeshPeersRef.current.get(sessionId);
       if (!peer) continue;
@@ -4620,9 +5116,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     // da sala, localSessionId ja foi limpo: peer_left/room_closed faz a
     // limpeza remota e nao devemos carregar um media_stop para a proxima sala.
     if (streamId && localSessionIdRef.current) sendSfuMediaState(false, streamId);
-    if (renegotiate && !sfuPublication) await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
+    else screenSignalStateRef.current = null; // saída definitiva: nada de anúncio de tela pendurado para a próxima sala
+    if (renegotiate && (!sfuPublication || hadMeshSenders)) await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
     if (selectedViewRef.current === "local-screen") selectFallbackSource();
     if (!syncSessionRef.current) setPlaybackPaused(false);
+    publishCallConnectionState();
   }
 
   async function toggleCamera() {

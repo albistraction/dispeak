@@ -102,6 +102,75 @@ export function streamStallPhase(sinceLastFrameMs: number): StreamStallPhase {
   return sinceLastFrameMs > STREAM_STALL_FROZEN_MS ? "stalled" : sinceLastFrameMs > STREAM_STALL_LOADING_MS ? "loading" : "playing";
 }
 
+// Vigia do ENVIO (quem transmite pelo SFU). O watchdog de congelamento da
+// CloudflareSfuSession só olha o que a sessão RECEBE; quem só transmite nunca
+// era avisado de que a própria publicação parou de chegar ao SFU (PoP perdeu a
+// sessão, caminho de volta morto) — a UI seguia "ao vivo" sem ninguém ver nada.
+//
+// O único sinal inequívoco é: os pacotes de vídeo CONTINUAM saindo
+// (outbound-rtp.packetsSent andando) e o SFU NÃO confirma nada do que recebeu
+// (remote-inbound-rtp.roundTripTimeMeasurements parado) por OUTBOUND_STALL_MS.
+// Envio parado NÃO é falha: tela estática com contentHint "detail" (o Chrome em
+// "zero-hertz" para de emitir pacotes), captura nativa pausada ou janela
+// minimizada param os pacotes de propósito — e, sem pacote, o SFU também não
+// tem o que relatar. Os dois parados é ambíguo e fica com o transporte
+// (connectionstatechange → "failed"), nunca com este vigia. Revisão de
+// 2026-11-01: a versão anterior disparava com só os pacotes parados e virava um
+// laço de recuperação a cada 10–15 s com um PDF aberto.
+export const OUTBOUND_STALL_MS = 10_000;
+export const OUTBOUND_STALL_MIN_READINGS = 3;
+
+export type OutboundProbe = { at: number; packetsSent: number | null; remoteReports: number | null; sending: boolean };
+export type OutboundStallState = { packetsSent: number; remoteReports: number; reportsAdvancedAt: number; packetsAtReportsAdvance: number; flowingReadings: number; notified: boolean };
+
+/** Uma leitura por ciclo do afinador. `stalled` só fica verdadeiro UMA vez por episódio (até o SFU voltar a confirmar). */
+export function evaluateOutboundStall(previous: OutboundStallState | null, probe: OutboundProbe, thresholdMs = OUTBOUND_STALL_MS, minReadings = OUTBOUND_STALL_MIN_READINGS): { state: OutboundStallState | null; stalled: boolean } {
+  // Faixa pausada/mutada/encerrada ou navegador sem um dos contadores: não há como julgar.
+  if (!probe.sending || probe.packetsSent === null || probe.remoteReports === null) return { state: null, stalled: false };
+  const fresh = (): OutboundStallState => ({ packetsSent: probe.packetsSent!, remoteReports: probe.remoteReports!, reportsAdvancedAt: probe.at, packetsAtReportsAdvance: probe.packetsSent!, flowingReadings: 0, notified: false });
+  // Contador que voltou (sender/faixa trocados) é um começo novo, não um travamento.
+  if (!previous || probe.packetsSent < previous.packetsSent || probe.remoteReports < previous.remoteReports) return { state: fresh(), stalled: false };
+  if (probe.remoteReports !== previous.remoteReports) return { state: fresh(), stalled: false }; // o SFU confirmou: tudo certo
+  const packetsFlowingNow = probe.packetsSent > previous.packetsSent;
+  const flowingReadings = packetsFlowingNow ? previous.flowingReadings + 1 : previous.flowingReadings;
+  const isStalled = probe.at - previous.reportsAdvancedAt >= thresholdMs && flowingReadings >= minReadings && probe.packetsSent > previous.packetsAtReportsAdvance;
+  return {
+    state: { packetsSent: probe.packetsSent, remoteReports: probe.remoteReports, reportsAdvancedAt: previous.reportsAdvancedAt, packetsAtReportsAdvance: previous.packetsAtReportsAdvance, flowingReadings, notified: previous.notified || isStalled },
+    stalled: isStalled && !previous.notified,
+  };
+}
+
+// Freio ENTRE episódios disparados pelo vigia: mesmo um sinal certo não pode
+// virar um laço que fecha a sessão SFU compartilhada (e a imagem de quem
+// assiste) a cada poucos segundos. No máximo uma recuperação por janela, que
+// começa em 60 s e dobra a cada disparo até 16 min.
+export const OUTBOUND_RECOVERY_MIN_GAP_MS = 60_000;
+export const OUTBOUND_RECOVERY_MAX_GAP_MS = 16 * 60_000;
+export type OutboundRecoveryGate = { nextAllowedAt: number; gapMs: number };
+export const OUTBOUND_RECOVERY_GATE_IDLE: OutboundRecoveryGate = { nextAllowedAt: 0, gapMs: OUTBOUND_RECOVERY_MIN_GAP_MS };
+
+/** O vigia disparou em `now`: recupera agora (`allowed`) e empurra a próxima janela, ou ignora este disparo. */
+export function stepOutboundRecoveryGate(gate: OutboundRecoveryGate, now: number): { gate: OutboundRecoveryGate; allowed: boolean } {
+  if (now < gate.nextAllowedAt) return { gate, allowed: false };
+  return { gate: { nextAllowedAt: now + gate.gapMs, gapMs: Math.min(gate.gapMs * 2, OUTBOUND_RECOVERY_MAX_GAP_MS) }, allowed: true };
+}
+
+type RawOutboundStat = { type?: string; kind?: string; mediaType?: string; [key: string]: unknown };
+const finiteOrNull = (value: unknown): number | null => typeof value === "number" && Number.isFinite(value) ? value : null;
+
+/** Os dois contadores do vigia, lidos do relatório do sender de vídeo. Sem o campo no navegador = null (o sinal é ignorado, nunca dispara sozinho). */
+export function readOutboundProbe(report: Iterable<RawOutboundStat>, at: number, sending: boolean): OutboundProbe {
+  const stats = [...report];
+  const isVideoStat = (stat: RawOutboundStat) => stat.kind === "video" || stat.mediaType === "video";
+  const outbound = stats.filter((stat) => stat.type === "outbound-rtp" && isVideoStat(stat));
+  const remote = stats.filter((stat) => stat.type === "remote-inbound-rtp" && isVideoStat(stat));
+  const sum = (items: RawOutboundStat[], key: string) => {
+    const values = items.map((item) => finiteOrNull(item[key])).filter((value): value is number => value !== null);
+    return values.length ? values.reduce((total, value) => total + value, 0) : null;
+  };
+  return { at, packetsSent: sum(outbound, "packetsSent"), remoteReports: sum(remote, "roundTripTimeMeasurements"), sending };
+}
+
 export function streamStallMessage(displayName: string): string {
   return displayName.trim() ? `A transmissão travou — aguardando imagem de ${displayName.trim()}` : "A transmissão travou — aguardando imagem";
 }

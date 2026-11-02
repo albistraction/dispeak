@@ -7,6 +7,7 @@ import type { VoiceGateLevel } from "./voice-gate-worklet";
 import type { CallGridParticipant } from "./call-grid-layout";
 import type { ConnectionTestResult, RouteType } from "./network-diagnostics";
 import type { CeilingReason } from "./voice-priority";
+import type { CallConnectionState } from "./call-connection-state";
 
 export type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
 export type MessageReaction = { kind: "emoji" | "sticker"; value: string; count: number; reactedByMe: boolean };
@@ -47,7 +48,12 @@ export type SignalMessage =
   // sem esperar o backoff normal, assim que o socket fechar de fato.
   | { type: "server_draining" }
   // Eco do ping de RTT ao servidor (popover "Conexão de voz") — tratado antes da fila serializada.
-  | { type: "pong"; id: string };
+  | { type: "pong"; id: string }
+  // Resposta ao heartbeat. `rosterActive` (servidor novo): o lease global foi renovado agora — a
+  // presença está confirmada; false = o socket vive, mas o servidor não confirmou a sessão no roster.
+  | { type: "heartbeat_ack"; rosterActive?: boolean }
+  // Espectador avisando que a publicação SFU desta tela ficou inválida no proxy (1:1, via servidor).
+  | { type: "sfu_republish_request"; senderSessionId: string; streamId: string; sfuSessionId?: string | null };
 
 export type VoteChoice = "yes" | "no";
 export type VoteState = { id: string; yes: number; no: number; choice: VoteChoice | null; total: number };
@@ -165,9 +171,12 @@ export type RoomClientHandle = {
   /** Último relatório do gate de atividade de voz (nível, piso e limiar em RMS) para o medidor da sensibilidade; null sem cadeia própria. */
   getVoiceGateLevel(): VoiceGateLevel | null;
   leaveVoice(): void;
-  /** Só tem efeito quando a recuperação automática da sinalização já desistiu
-   * (`VoiceConnectionStats.status === "failed"`) — ver room-client.tsx. */
+  /** Antecipa a próxima tentativa de reconexão (a automática nunca desiste; isto só pula a espera do backoff). Sem efeito com a voz conectada. */
   retryVoiceConnection(): void;
+  /** Estado em camadas da chamada (voz, presença confirmada, SFU, tela) — ver room-client/call-connection-state.ts. */
+  getCallConnectionState(): CallConnectionState;
+  /** sessionId de voz CONFIRMADO desta aba (o do último signal_ready), para a saída da presença remover só ela (RT-01). */
+  getVoiceSessionId(): string | null;
   /** Abre a grade da chamada (ao clicar na sala de voz, como no Discord). */
   showCallGrid(): void;
   /** Fecha a grade/o player e volta ao chat (ao clicar numa sala de texto). */
@@ -273,6 +282,8 @@ export type RoomClientProps = {
   onOpenParticipantMenu?(userId: string, displayName: string, anchor: { left: number; right: number; top: number; bottom: number }): void;
   /** Anel de quem fala DENTRO da chamada: calculado aqui a partir do áudio (o meu que sai e o de cada pessoa que chega), só nas transições. */
   onSpeakingChange?(userId: string, speaking: boolean): void;
+  /** Mudou o que a UI mostra do estado em camadas da chamada (dock "Voz conectada"/"Reconectando…", selo da transmissão). */
+  onCallConnectionStateChange?(state: CallConnectionState): void;
   /** Configurações → Voz e vídeo → "Priorizar quem está falando" (desligado por padrão): quem transmite/fala sobe na grade e na fileira. */
   prioritizeSpeakers?: boolean;
   /** Configurações → Voz e vídeo → "Mostrar participantes sem vídeo" (ligado por padrão): desligado, a grade só mostra telas e webcams. */

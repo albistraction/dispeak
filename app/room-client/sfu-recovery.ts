@@ -20,8 +20,11 @@ export type SfuTransportPhase = "connected" | "failed" | "disconnected" | "conne
  * (ex.: connectionState "closed" depois que a própria sessão já fechou).
  */
 export function classifyTransportState(connectionState: string, iceConnectionState: string): SfuTransportPhase {
-  if (connectionState === "connected" || iceConnectionState === "connected" || iceConnectionState === "completed") return "connected";
+  // "failed" primeiro: o DTLS pode falhar (connectionState "failed") com o ICE
+  // ainda "connected". Com "connected" avaliado antes, por OR, essa sessão
+  // morta era tratada como saudável e nunca entrava em recuperação.
   if (connectionState === "failed" || iceConnectionState === "failed") return "failed";
+  if (connectionState === "connected" || iceConnectionState === "connected" || iceConnectionState === "completed") return "connected";
   if (connectionState === "disconnected" || iceConnectionState === "disconnected") return "disconnected";
   if (connectionState === "connecting" || connectionState === "new") return "connecting";
   return null;
@@ -86,4 +89,34 @@ export function evaluateFreezeSample(
     sample: { lastFrames: previous.lastFrames, lastBytes: probe.bytesReceived, lastAdvanceAt: previous.lastAdvanceAt, consecutiveStalls, notified: previous.notified || shouldNotify },
     shouldNotify,
   };
+}
+
+// O proxy SFU do backend (SfuSessionRegistry) responde 400 com um `code`
+// estável quando o REGISTRO que autoriza a sessão sumiu — o caso típico é um
+// restart/deploy sem Redis, com a PeerConnection ainda viva no PoP da
+// Cloudflare. Isso não é um erro "desta track": quem publica precisa
+// republicar numa sessão nova, e quem assiste precisa pedir a republicação.
+// O texto em pt-BR é a rede de segurança para um backend antigo sem `code`.
+export type SfuProxyFailure = "session-invalid" | "remote-track-unavailable";
+export const SFU_SESSION_INVALID_CODE = "sfu_session_invalid";
+export const SFU_TRACK_UNAVAILABLE_CODE = "sfu_track_unavailable";
+
+export function classifySfuProxyError(status: number | undefined, code: string | undefined, message: string | undefined): SfuProxyFailure | null {
+  if (status !== 400) return null;
+  if (code === SFU_SESSION_INVALID_CODE) return "session-invalid";
+  if (code === SFU_TRACK_UNAVAILABLE_CODE) return "remote-track-unavailable";
+  if (code) return null;
+  if (message === "Sessão SFU inválida.") return "session-invalid";
+  if (message === "Track remota indisponível nesta sala.") return "remote-track-unavailable";
+  return null;
+}
+
+/** Erro tipado que CloudflareSfuSession lança no lugar do ApiError cru quando o registro do proxy sumiu (ver classifySfuProxyError). */
+export class SfuProxyError extends Error {
+  readonly failure: SfuProxyFailure;
+  constructor(message: string, failure: SfuProxyFailure) { super(message); this.name = "SfuProxyError"; this.failure = failure; }
+}
+
+export function sfuProxyFailureOf(error: unknown): SfuProxyFailure | null {
+  return error instanceof SfuProxyError ? error.failure : null;
 }

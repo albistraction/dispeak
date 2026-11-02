@@ -53,7 +53,7 @@ public sealed class VoiceRosterBridge : IDisposable
             {
                 var memberIds = await _resolveMemberIds(change.Presence.ChannelId, CancellationToken.None);
                 var kind = change.Kind switch { VoiceRosterChangeKind.Left => "left", VoiceRosterChangeKind.Joined => "joined", _ => "updated" };
-                await _push(memberIds, "voice_roster_changed", new { kind, revision = change.Revision, member = BuildVoiceMemberPayload(change.Presence) });
+                await _push(memberIds, "voice_roster_changed", new { kind, revision = change.Revision, rosterEpoch = change.Epoch, member = BuildVoiceMemberPayload(change.Presence) });
             }
             catch (Exception error)
             {

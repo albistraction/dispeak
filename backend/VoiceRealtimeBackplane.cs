@@ -98,6 +98,13 @@ public sealed record SyncSnapshotRecord(Guid ConductorSessionId, string Epoch, l
 public sealed record SyncStateWrite(Guid SenderSessionId, string Epoch, long Revision, bool Active, string? PayloadJson);
 public sealed record SyncStateApplyOutcome(bool Accepted, SyncSnapshotRecord? Snapshot);
 
+/// Registro de autorização de uma sessão do Cloudflare Realtime SFU (ver
+/// SfuSessionRegistry): de quem é, em que sala, e quais tracks ela publicou.
+/// Só identificadores opacos — nunca SDP nem mídia. Vive no backplane com TTL
+/// para sobreviver a restart/deploy (com Redis) e ser visto por todas as
+/// réplicas (ARQ-08), em vez de num dicionário por processo.
+public sealed record SfuSessionRecord(string SessionId, Guid RoomId, Guid UserId, IReadOnlyList<string> PublishedTracks);
+
 public interface IVoiceRealtimeBackplane
 {
     bool IsHealthy { get; }
@@ -158,6 +165,16 @@ public interface IVoiceRealtimeBackplane
     Task<long> CurrentRoomGenerationAsync(Guid roomId, CancellationToken cancellationToken);
 
     Task AnnounceInstanceEventAsync(string instanceId, string eventKind, CancellationToken cancellationToken);
+
+    // ---- Autorização do proxy SFU (ver SfuSessionRegistry) ----
+    Task RegisterSfuSessionAsync(SfuSessionRecord record, TimeSpan ttl, CancellationToken cancellationToken);
+    /// Lê o registro e, só se existir E for da sala `roomId`, renova o TTL de forma atômica
+    /// (uso = sessão viva). Sessão de outra sala não é renovada nem devolvida.
+    Task<SfuSessionRecord?> TouchSfuSessionAsync(string sessionId, Guid roomId, TimeSpan ttl, CancellationToken cancellationToken);
+    Task AddSfuPublishedTracksAsync(string sessionId, IReadOnlyCollection<string> trackNames, TimeSpan ttl, CancellationToken cancellationToken);
+    Task RemoveSfuPublishedTracksAsync(string sessionId, IReadOnlyCollection<string> trackNames, CancellationToken cancellationToken);
+    /// A sessão do Cloudflare foi encerrada pelo dono: apaga o registro e as tracks.
+    Task RemoveSfuSessionAsync(string sessionId, CancellationToken cancellationToken);
 }
 
 /// Deduplicação por `eventId` com expiração — cada instância mantém a sua
@@ -191,9 +208,11 @@ public sealed class EventDeduplicator(TimeSpan ttl, int maxTracked = 4096)
 /// epochs aposentados, não só o último), geração da sala e o barramento de
 /// pub/sub — o mesmo conjunto de responsabilidades que `RedisVoiceRealtimeBackplane`
 /// implementa contra um Redis de verdade.
-public sealed class VoiceBackplaneStore
+public sealed class VoiceBackplaneStore(TimeProvider? time = null)
 {
     private sealed record Entry<T>(T Value, DateTimeOffset ExpiresAt);
+    // Relógio injetável, usado só pelo registro SFU (testes de TTL determinísticos, sem Task.Delay).
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
 
     // Uma reivindicação de vaga adormecida (TryClaimLingeringSession) perto do
     // fim da janela original de linger sobrava quase zero tempo real de vida
@@ -428,6 +447,42 @@ public sealed class VoiceBackplaneStore
     public long NextRoomGeneration(Guid roomId) => _roomGeneration.AddOrUpdate(roomId, 1, (_, value) => value + 1);
     public long CurrentRoomGeneration(Guid roomId) => _roomGeneration.GetValueOrDefault(roomId);
 
+    // Mesmo contrato das chaves concord:sfu:* do Redis: registro com TTL,
+    // renovado a cada uso, e o conjunto de tracks publicadas junto.
+    private readonly ConcurrentDictionary<string, Entry<SfuSessionRecord>> _sfuSessions = new(StringComparer.Ordinal);
+
+    public void RegisterSfuSession(SfuSessionRecord record, TimeSpan ttl)
+    {
+        var now = _time.GetUtcNow();
+        foreach (var stale in _sfuSessions.Where(entry => entry.Value.ExpiresAt <= now).Select(entry => entry.Key).ToArray())
+            _sfuSessions.TryRemove(stale, out _);
+        _sfuSessions[record.SessionId] = new Entry<SfuSessionRecord>(record, now.Add(ttl));
+    }
+
+    public SfuSessionRecord? TouchSfuSession(string sessionId, Guid roomId, TimeSpan ttl)
+    {
+        lock (_sfuSessions)
+        {
+            if (!_sfuSessions.TryGetValue(sessionId, out var entry)) return null;
+            if (entry.ExpiresAt <= _time.GetUtcNow()) { _sfuSessions.TryRemove(sessionId, out _); return null; }
+            if (entry.Value.RoomId != roomId) return null; // outra sala: não renova nem revela
+            _sfuSessions[sessionId] = entry with { ExpiresAt = _time.GetUtcNow().Add(ttl) };
+            return entry.Value;
+        }
+    }
+
+    public void UpdateSfuTracks(string sessionId, Func<IReadOnlyList<string>, IReadOnlyList<string>> mutate, TimeSpan? ttl)
+    {
+        lock (_sfuSessions)
+        {
+            if (!_sfuSessions.TryGetValue(sessionId, out var entry) || entry.ExpiresAt <= _time.GetUtcNow()) return;
+            var updated = entry.Value with { PublishedTracks = mutate(entry.Value.PublishedTracks) };
+            _sfuSessions[sessionId] = new Entry<SfuSessionRecord>(updated, ttl is { } extended ? _time.GetUtcNow().Add(extended) : entry.ExpiresAt);
+        }
+    }
+
+    public void RemoveSfuSession(string sessionId) => _sfuSessions.TryRemove(sessionId, out _);
+
     private sealed class Unsubscriber(Action dispose) : IDisposable
     {
         public void Dispose() => dispose();
@@ -488,6 +543,20 @@ public sealed class InMemoryVoiceRealtimeBackplane(VoiceBackplaneStore? store = 
     public Task<long> NextRoomGenerationAsync(Guid roomId, CancellationToken cancellationToken) => Task.FromResult(_store.NextRoomGeneration(roomId));
     public Task<long> CurrentRoomGenerationAsync(Guid roomId, CancellationToken cancellationToken) => Task.FromResult(_store.CurrentRoomGeneration(roomId));
     public Task AnnounceInstanceEventAsync(string instanceId, string eventKind, CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task RegisterSfuSessionAsync(SfuSessionRecord record, TimeSpan ttl, CancellationToken cancellationToken) { _store.RegisterSfuSession(record, ttl); return Task.CompletedTask; }
+    public Task<SfuSessionRecord?> TouchSfuSessionAsync(string sessionId, Guid roomId, TimeSpan ttl, CancellationToken cancellationToken) => Task.FromResult(_store.TouchSfuSession(sessionId, roomId, ttl));
+    public Task RemoveSfuSessionAsync(string sessionId, CancellationToken cancellationToken) { _store.RemoveSfuSession(sessionId); return Task.CompletedTask; }
+    public Task AddSfuPublishedTracksAsync(string sessionId, IReadOnlyCollection<string> trackNames, TimeSpan ttl, CancellationToken cancellationToken)
+    {
+        _store.UpdateSfuTracks(sessionId, current => current.Union(trackNames, StringComparer.Ordinal).ToArray(), ttl);
+        return Task.CompletedTask;
+    }
+    public Task RemoveSfuPublishedTracksAsync(string sessionId, IReadOnlyCollection<string> trackNames, CancellationToken cancellationToken)
+    {
+        _store.UpdateSfuTracks(sessionId, current => current.Except(trackNames, StringComparer.Ordinal).ToArray(), null);
+        return Task.CompletedTask;
+    }
 }
 
 /// Implementação de produção multi-instância (`REDIS_URL`). Pub/Sub para o
@@ -965,6 +1034,68 @@ public sealed class RedisVoiceRealtimeBackplane : IVoiceRealtimeBackplane, IDisp
     {
         var subscriber = _connection.GetSubscriber();
         await subscriber.PublishAsync(RedisChannel.Literal(InstanceEventsChannel), $"{instanceId}|{eventKind}");
+    }
+
+    // Autorização do proxy SFU: o dono/sala fica numa chave com TTL e as tracks
+    // publicadas num SET irmão com o mesmo TTL. Cada uso renova as duas.
+    private const string SfuSessionKeyPrefix = "concord:sfu:session:v1:"; // + sessionId do Cloudflare
+    private const string SfuTracksKeyPrefix = "concord:sfu:tracks:v1:"; // + sessionId do Cloudflare (SET de trackNames)
+    private sealed record SfuOwnerWire(string SessionId, Guid RoomId, Guid UserId);
+
+    public async Task RegisterSfuSessionAsync(SfuSessionRecord record, TimeSpan ttl, CancellationToken cancellationToken)
+    {
+        var db = _connection.GetDatabase();
+        await db.StringSetAsync(SfuSessionKeyPrefix + record.SessionId, JsonSerializer.Serialize(new SfuOwnerWire(record.SessionId, record.RoomId, record.UserId), WireOptions), ttl);
+        await db.KeyDeleteAsync(SfuTracksKeyPrefix + record.SessionId);
+        if (record.PublishedTracks.Count > 0) await AddSfuPublishedTracksAsync(record.SessionId, record.PublishedTracks.ToArray(), ttl, cancellationToken);
+    }
+
+    // Lua: confere a sala ANTES de renovar e renova as duas chaves no mesmo passo atômico.
+    // Devolve { owner JSON, trackName… } ou false (ausente/outra sala).
+    private const string TouchSfuSessionScript = """
+        local raw = redis.call('GET', KEYS[1])
+        if not raw then return false end
+        local rec = cjson.decode(raw)
+        if rec.RoomId ~= ARGV[1] then return false end
+        redis.call('PEXPIRE', KEYS[1], ARGV[2])
+        if redis.call('EXISTS', KEYS[2]) == 1 then redis.call('PEXPIRE', KEYS[2], ARGV[2]) end
+        local result = { raw }
+        for _, name in ipairs(redis.call('SMEMBERS', KEYS[2])) do table.insert(result, name) end
+        return result
+        """;
+
+    public async Task<SfuSessionRecord?> TouchSfuSessionAsync(string sessionId, Guid roomId, TimeSpan ttl, CancellationToken cancellationToken)
+    {
+        var db = _connection.GetDatabase();
+        var result = await db.ScriptEvaluateAsync(TouchSfuSessionScript, [SfuSessionKeyPrefix + sessionId, SfuTracksKeyPrefix + sessionId], [roomId.ToString(), Math.Max(1L, (long)ttl.TotalMilliseconds)]);
+        if (result.IsNull || result.Resp2Type != ResultType.Array) return null;
+        var parts = (RedisResult[])result!;
+        if (parts.Length == 0) return null;
+        var owner = DeserializeOrNull<SfuOwnerWire>((string?)parts[0]);
+        return owner is null ? null : new SfuSessionRecord(owner.SessionId, owner.RoomId, owner.UserId, parts.Skip(1).Select(part => (string?)part ?? "").Where(name => name.Length > 0).ToArray());
+    }
+
+    public async Task RemoveSfuSessionAsync(string sessionId, CancellationToken cancellationToken)
+    {
+        var db = _connection.GetDatabase();
+        await db.KeyDeleteAsync([SfuSessionKeyPrefix + sessionId, SfuTracksKeyPrefix + sessionId]);
+    }
+
+    public async Task AddSfuPublishedTracksAsync(string sessionId, IReadOnlyCollection<string> trackNames, TimeSpan ttl, CancellationToken cancellationToken)
+    {
+        if (trackNames.Count == 0) return;
+        var db = _connection.GetDatabase();
+        if (!await db.KeyExistsAsync(SfuSessionKeyPrefix + sessionId)) return;
+        await db.SetAddAsync(SfuTracksKeyPrefix + sessionId, trackNames.Select(name => (RedisValue)name).ToArray());
+        await db.KeyExpireAsync(SfuTracksKeyPrefix + sessionId, ttl);
+        await db.KeyExpireAsync(SfuSessionKeyPrefix + sessionId, ttl);
+    }
+
+    public async Task RemoveSfuPublishedTracksAsync(string sessionId, IReadOnlyCollection<string> trackNames, CancellationToken cancellationToken)
+    {
+        if (trackNames.Count == 0) return;
+        var db = _connection.GetDatabase();
+        await db.SetRemoveAsync(SfuTracksKeyPrefix + sessionId, trackNames.Select(name => (RedisValue)name).ToArray());
     }
 
     private static T? DeserializeOrNull<T>(RedisValue value) where T : class

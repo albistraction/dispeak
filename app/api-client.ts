@@ -9,7 +9,8 @@ let sessionExpiredHandler: (() => void) | null = null;
 export function onSessionExpired(handler: (() => void) | null) { sessionExpiredHandler = handler; }
 
 export class ApiError extends Error {
-  constructor(message: string, public status: number) { super(message); }
+  /* `code`: identificador estável que o backend manda junto da mensagem pt-BR quando o cliente precisa decidir algo por ele (ex.: sfu_session_invalid) */
+  constructor(message: string, public status: number, public code?: string) { super(message); }
 }
 
 /* Coalesce de GETs em voo: page.tsx dispara essas rotas assim que monta (em paralelo
@@ -41,7 +42,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     const body = await response.json().catch(() => ({}));
     const isMutation = (init?.method ?? "GET").toUpperCase() !== "GET";
     if (response.status === 401 && isMutation && !SESSION_EXEMPT_PATHS.has(path)) sessionExpiredHandler?.();
-    throw new ApiError(body.message ?? (response.status === 401 ? "Sessão expirada. Entre novamente." : "Não foi possível concluir a operação."), response.status);
+    throw new ApiError(body.message ?? (response.status === 401 ? "Sessão expirada. Entre novamente." : "Não foi possível concluir a operação."), response.status, typeof body.code === "string" ? body.code : undefined);
   }
   return response.status === 204 ? (undefined as T) : response.json();
 }

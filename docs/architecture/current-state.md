@@ -39,7 +39,8 @@ visão geral, o que foi efetivamente observado e os problemas encontrados.
   `YouTubeSearchService`, `FilmesJrCatalogService`, `MyInstantsService`,
   `EmailSender`, `MediaProxyService`, `DesktopFeedService`) e para estado em
   memória (`VoiceSignalingRegistry`, `WorkspaceRealtimeRegistry`,
-  `SfuSessionRegistry`, `ChatTypingRegistry`).
+  `ChatTypingRegistry`; `SfuSessionRegistry` guarda o estado no
+  `IVoiceRealtimeBackplane` desde 2026-11-01).
 - **Frontend com dois componentes coordenadores grandes**: `app/room-client.tsx`
   (5791 linhas — chat, malha WebRTC, SFU, datachannel, player) e
   `app/workspace-client.tsx` (2482 linhas — shell, servidores, hub de
@@ -119,6 +120,7 @@ Confirmados por busca no código (não só pela documentação):
 | P-17 | Estado de sinalização e presença "quente" em memória do processo; escala horizontal depende do backplane Redis | `backend/VoiceSignaling.cs`, `backend/VoiceRealtimeBackplane.cs` | limitação conhecida, já documentada |
 | P-18 | O backend lê `DESKTOP_FEED_URL`, mas ela não estava em `backend/.env.example`; o exemplo listava `DESKTOP_APP_VERSION`, `DESKTOP_MIN_VERSION`, `DESKTOP_DOWNLOAD_URL`, `DESKTOP_SHA256` e `DESKTOP_PUBLISHED_AT`, que nenhum código lê | `backend/DesktopFeedService.cs:37` | `DESKTOP_FEED_URL` acrescentada; as obsoletas foram marcadas, não removidas; checagem automática criada |
 | P-19 | **O baseline não está verde:** `npm run lint` tem 19 erros (15 de `react-hooks/set-state-in-effect`, 2 de `no-unsafe-finally` em `app/room-client.tsx:673,694`, 2 de variável sem uso) e `npm test` falha em 15 de 383 testes, quase todos regex sobre JSX que o layout estilo Discord mudou. Backend: 102 aprovados, 1 ignorado (Redis real) | execução em 2026-11-01 sobre `9d7dac1` | resolvido em 2026-11-01: 0 erros de lint, 402/402 testes, backend 118 aprovados |
+| P-20 | Uma queda do Redis mais longa que o TTL do lease de voz (30 s) — ou um Redis reiniciado/limpo — apaga o registro de todas as sessões: cada socket aberto descobre isso na próxima renovação e fecha com **4012**, e todo mundo reentra como sessão nova (malha reconstruída, tela republicada). Queda curta (< 30 s) é tolerada sem fechar nada; o 4012 em massa é mitigado com jitter de reconexão de 1–6 s e backoff de ~1 min para um segundo 4012 em menos de 5 min | `backend/VoiceSignaling.cs` (`KeepLeaseWhileOpenAsync`, `SessionLostCloseCode`), `app/room-client/call-connection-state.ts` (`sessionLostRetry`) | limitação conhecida (2026-11-01); com instância única sem Redis não acontece |
 
 ## 4. Recomendações ainda não implementadas
 

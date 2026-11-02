@@ -134,6 +134,8 @@ O que passa pelo backplane hoje:
 | Retomada entre réplicas | A vaga passa por `active` → `lingering` → `claimed` → `active`; claim e transferência são atômicos, incrementam `Generation` e não estendem os 75s originais de tolerância |
 | Snapshot da sessão sincronizada | `TryApplySyncStateAsync` é a fonte única de verdade; `signal_ready` lê o snapshot compartilhado mesmo se o condutor está em outra réplica |
 | Fechamento e transferência | `room_closed` e `session_transfer_away` removem sockets/estado da réplica antiga sem apagar uma geração mais nova |
+| Lease perdido (2026-11-01) | `RenewSessionAsync == false` com o registro já expirado fecha o socket com 4012 e publica `peer_left`; o cliente entra de novo como sessão nova. Exceção transitória do backplane segue tolerada (`heartbeat_ack.rosterActive=false`) |
+| Registro do proxy SFU (2026-11-01, ARQ-08) | `SfuSessionRegistry` guarda dono/sala/tracks de cada sessão do Cloudflare no backplane com TTL de 6 h renovado a cada uso (inclusive pela assinatura de um espectador); antes era um dicionário do processo e um restart deixava a transmissão "ao vivo" sem ninguém conseguir assistir |
 
 **Nunca trafega mídia.** Áudio, vídeo, webcam e tela continuam exclusivamente
 WebRTC P2P/TURN ou Cloudflare Realtime SFU — o backplane só move o mesmo tipo

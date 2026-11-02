@@ -183,8 +183,9 @@ test("assinatura da tela pelo SFU falhando pede fallback por P2P já na primeira
   // pelo fallback de publicação inteira (publishScreenToMesh) e por este
   // fallback por espectador, sem reinventar a lógica em cada lugar.
   assert.match(room, /function addScreenTracksToMeshPeer\(targetSessionId: string, peer: RTCPeerConnection, stream: MediaStream\)/);
-  assert.match(room, /if \(screen && !screenSfuPublicationRef\.current && !screenTransportStartingRef\.current\) addScreenTracksToMeshPeer\(targetSessionId, peer, screen\);/);
-  assert.match(room, /for \(const \[sessionId, peer\] of voiceMeshPeersRef\.current\) addScreenTracksToMeshPeer\(sessionId, peer, stream\);/);
+  // (o par novo durante a ponte P2P é marcado como sender de ponte — ver retireScreenMeshBridge)
+  assert.match(room, /if \(screen && !screenSfuPublicationRef\.current && !screenTransportStartingRef\.current\) \{\s*addScreenTracksToMeshPeer\(targetSessionId, peer, screen\);/);
+  assert.match(room, /for \(const \[sessionId, peer\] of voiceMeshPeersRef\.current\) \{[^}]*addScreenTracksToMeshPeer\(sessionId, peer, stream\);/);
 
   // Caminho "SFU nunca abriu": instantâneo, sem retry possível mesmo.
   assert.match(room, /if \(!sfu\) \{[\s\S]{0,200}requestScreenMeshFallback\(senderSessionId, streamId\)/);
@@ -236,4 +237,118 @@ test("exclusividade de voz cross-plataforma: platform viaja no ticket e só expu
   assert.match(room, /const EVICTED_BY_OTHER_PLATFORM_CLOSE_CODE = 4011;/);
   assert.match(room, /if \(info\.code === EVICTED_BY_OTHER_PLATFORM_CLOSE_CODE\) \{[\s\S]{0,900}onVoiceChannelUnavailable\(\);\s*return;\s*\}/);
   assert.doesNotMatch(room, /if \(info\.code === EVICTED_BY_OTHER_PLATFORM_CLOSE_CODE\) \{[\s\S]{0,900}scheduleReconnect/);
+});
+
+// Persistência da chamada e da transmissão (2026-11-01). O comportamento está
+// coberto pelos módulos puros (call-connection-state, stream-recovery,
+// voice-roster) e pelo xunit (VoiceSessionPersistenceTests, SfuSessionRegistryTests);
+// aqui ficam só os invariantes de ligação no room-client/workspace/backend.
+test("lease perdido (4012) fecha o socket no backend e o cliente entra de novo sem retomada", async () => {
+  const [room, backend] = await Promise.all([
+    readFile(new URL("app/room-client.tsx", root), "utf8"),
+    readFile(new URL("backend/VoiceSignaling.cs", root), "utf8"),
+  ]);
+  assert.match(backend, /public const int SessionLostCloseCode = 4012;/);
+  assert.match(backend, /var renewed = await _backplane\.RenewSessionAsync\(/);
+  assert.match(backend, /if \(!renewed && await _backplane\.GetSessionAsync\(/);
+  assert.match(backend, /type = "heartbeat_ack", rosterActive/);
+  assert.match(room, /const SESSION_LOST_CLOSE_CODE = 4012;/);
+  assert.match(room, /if \(info\.code === SESSION_LOST_CLOSE_CODE\) forceFreshSessionRef\.current = true;/);
+  assert.match(room, /getResumeSessionId: \(\) => signalingPhaseRef\.current === "recovering" && !forceFreshSessionRef\.current \? localSessionIdRef\.current : ""/);
+});
+
+test("signal_ready decide a retomada ANTES de reenviar intenções e republica a tela numa sessão nova", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const start = room.indexOf('if (data.type === "signal_ready") {');
+  const block = room.slice(start, room.indexOf('if (data.type === "peer_joined") {', start));
+  assert.ok(block.indexOf("decideSessionResumption(") < block.indexOf("flushPendingSignalIntents()"), "flush depois da decisão de retomada");
+  assert.match(block, /pendingSignalIntentsRef\.current\.resolve\("screen_media"\)/);
+  assert.match(block, /screenSignalStateRef\.current = null/);
+  assert.match(block, /republishScreenForNewSession\(/);
+  assert.ok(block.indexOf("republishScreenForNewSession(") < block.indexOf("await offerToPeer("), "republica antes de ofertar aos pares");
+});
+
+test("saída da presença de voz leva a sessão da aba (RT-01) e o roster usa a época", async () => {
+  const [workspace, program] = await Promise.all([
+    readFile(new URL("app/workspace-client.tsx", root), "utf8"),
+    readFile(new URL("backend/Program.cs", root), "utf8"),
+  ]);
+  assert.match(workspace, /voicePresenceLeavePath\(sessionId, "\/api\/voice\/presence\/leave"\)/);
+  assert.match(workspace, /api\(voicePresenceLeavePath\(voiceSessionId\), \{ method: "DELETE" \}\)/);
+  assert.match(workspace, /resetRevisions\(voiceRosterRevisionRef\.current\);/);
+  assert.match(workspace, /isStaleRevision\(voiceRosterRevisionRef\.current, channelId, data\.revision, epoch\)/);
+  assert.match(program, /signaling\.MarkSessionLeft\(user\.Id, sessionId\)/);
+  assert.match(program, /app\.MapPost\("\/api\/voice\/presence\/leave", async \(string\? sessionId,/);
+});
+
+test("registro SFU no backplane (ARQ-08) e 400 tipado no proxy", async () => {
+  const [registry, program, sfu] = await Promise.all([
+    readFile(new URL("backend/SfuSessionRegistry.cs", root), "utf8"),
+    readFile(new URL("backend/Program.cs", root), "utf8"),
+    readFile(new URL("app/cloudflare-sfu.ts", root), "utf8"),
+  ]);
+  assert.doesNotMatch(registry, /ConcurrentDictionary/, "estado do SFU não pode ficar num dicionário do processo");
+  assert.match(registry, /IVoiceRealtimeBackplane backplane/);
+  assert.match(program, /code = validation\.Code/);
+  assert.match(program, /code = SfuSessionRegistry\.SessionInvalidCode/);
+  assert.match(sfu, /throw new SfuProxyError\(/);
+});
+
+test("recuperação da tela: vigia do envio no afinador, ponte P2P e desistência explícita", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  assert.match(room, /checkOutboundStall\(sfuSender, sfuReport, sfuPublication\)/);
+  assert.match(room, /evaluateOutboundStall\(outboundStallRef\.current, readOutboundProbe\(/);
+  // A2: a recuperação da SESSÃO não tem mais "keepTrying" (teto curto); a minha tela segue no retry contínuo.
+  assert.doesNotMatch(room, /keepTrying/);
+  assert.match(room, /screenRepublishStep\(\{ wantsSfu: screenWantsSfu\(stream\)/);
+  assert.match(room, /onExhausted: \(\) => \{[^]*?startScreenMeshBridge\(streamToRepublish\);\s*scheduleScreenPublishRetry\(streamToRepublish, 0\);/);
+  assert.match(room, /function failScreen\(reason: string, notify = true\) \{[\s\S]{0,600}stopCurrentScreen\(true\)[\s\S]{0,300}kind: "error"/);
+  assert.match(room, /if \(sessionDead \|\| !sfu\.activity\.watching\) \{/, "publicação que falhou não fecha a sessão que a pessoa assiste");
+  assert.doesNotMatch(room, /Transmissão migrada para P2P\./, "não anuncia migração sem pares");
+  const desktop = room.slice(room.indexOf("async function startDesktopGameCapture("), room.indexOf("async function publishCapturedScreenStream("));
+  assert.match(desktop, /catch \(caught\) \{[\s\S]{0,300}await stopCurrentScreen\(true\)[\s\S]{0,120}bridge\.stopGameCapture\(\)/);
+});
+
+// Revisão independente de 2026-11-01 (A3, M3, M4, S1, S5, M1): invariantes de ligação. O
+// comportamento das decisões está em tests/call-connection-state.test.mjs e
+// tests/stream-recovery.test.mjs.
+test("publicação da tela: época conferida depois de cada await, ponte com timer em ref e só senders de ponte", async () => {
+  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const retry = room.slice(room.indexOf("function scheduleScreenPublishRetry("), room.indexOf("function handleSfuRepublishRequest("));
+  assert.match(retry, /const epoch = bumpScreenPublishEpoch\(\);/);
+  assert.match(retry, /await ensureSfuSession\(\);\s*if \(!sfu\) \{\s*if \(epoch !== screenPublishEpochRef\.current\) return;/, "A3: recheca a época depois de ensureSfuSession");
+  assert.match(retry, /if \(!screenPublishCurrent\(epoch, stream, sfu\) \|\| screenSfuPublicationRef\.current\) \{ retryLater\(\); return; \}/);
+  assert.match(retry, /await sfu\.publish\(stream, screenPublishOptions\(\)\);\s*if \(!screenPublishCurrent\(epoch, stream, sfu\) \|\| screenSfuPublicationRef\.current\) \{ void sfu\.unpublish\(publication\)/, "A3: publicação obsoleta é desfeita");
+  const transport = room.slice(room.indexOf("async function publishScreenTransport("), room.indexOf("function addScreenTracksToMeshPeer("));
+  assert.match(transport, /const epoch = bumpScreenPublishEpoch\(\);/);
+  assert.match(transport, /if \(!screenPublishCurrent\(epoch, stream, sfu\)\) \{ void sfu\.unpublish\(publication\)\.catch\(\(\) => undefined\); return "superseded"; \}/);
+  assert.match(transport, /if \(sessionDead && sfu\.activity\.watching && sfuSessionRef\.current === sfu\) recoverSession = sfu;/, "S5: sessão morta que servia transmissões assistidas é recuperada");
+  assert.match(room, /function beginSfuRecovery\([^]*?const epoch = bumpScreenPublishEpoch\(\);/, "a recuperação invalida tentativas em voo");
+  assert.match(room, /async function republishScreenForNewSession\(stream: MediaStream, voiceSessionId: string\) \{[^]*?if \(localSessionIdRef\.current !== voiceSessionId\) return;/, "M4: republicação amarrada à sessão de voz que a disparou");
+  assert.match(room, /republishScreenForNewSession\(screenToRepublish, data\.sessionId\)/);
+  const retire = room.slice(room.indexOf("function retireScreenMeshBridge("), room.indexOf("function scheduleScreenPublishRetry("));
+  assert.match(retire, /screenBridgeRetireTimerRef\.current = window\.setTimeout\(/, "M3: timer em ref");
+  assert.match(retire, /screenStreamRef\.current\?\.id !== streamId/, "M3: amarrado ao stream");
+  assert.match(retire, /const bridged = \[\.\.\.screenMeshBridgeSessionsRef\.current\];/, "M3: só os senders marcados como ponte");
+  assert.doesNotMatch(retire, /screenMeshSendersRef\.current\.clear\(\)/);
+  assert.match(room, /screenMeshBridgeSessionsRef\.current\.delete\(senderSessionId\);/, "fallback pedido por espectador não é ponte");
+  for (const fn of ["function closeVoiceMesh(", "async function stopCurrentScreen("]) {
+    const body = room.slice(room.indexOf(fn), room.indexOf(fn) + 2500);
+    assert.match(body, /clearScreenBridgeRetire\(\);/, `${fn} limpa a retirada pendente da ponte`);
+    assert.match(body, /bumpScreenPublishEpoch\(\);/, `${fn} invalida publicações em voo`);
+  }
+  assert.match(room, /if \(screenErrorTimerRef\.current !== null\) window\.clearTimeout\(screenErrorTimerRef\.current\);\s*clearScreenPublishRetry\(\);\s*clearScreenBridgeRetire\(\);/, "S1: timers limpos no desmonte");
+});
+
+test("4012 repetido não vira laço e o servidor renova o lease com o socket aberto (M1)", async () => {
+  const [room, backend, program] = await Promise.all([
+    readFile(new URL("app/room-client.tsx", root), "utf8"),
+    readFile(new URL("backend/VoiceSignaling.cs", root), "utf8"),
+    readFile(new URL("backend/Program.cs", root), "utf8"),
+  ]);
+  assert.match(room, /sessionLostRetry\(sessionLostAtRef\.current, Date\.now\(\)\)/);
+  assert.match(room, /if \(sessionLost\?\.repeated\) setNotice\(\{ kind: "warning"/);
+  assert.match(backend, /var leaseKeeper = KeepLeaseWhileOpenAsync\(/);
+  assert.match(backend, /private async Task KeepLeaseWhileOpenAsync\(/);
+  assert.match(program, /KeepAliveTimeout = TimeSpan\.FromSeconds\(20\)/, "socket meio-aberto é derrubado: 'aberto' quer dizer vivo");
 });

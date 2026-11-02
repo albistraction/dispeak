@@ -58,6 +58,30 @@ privada). Handler: `VoiceSignalingRegistry.RunAsync`
    - **Qualquer outro motivo** (queda de rede, exceção, aba fechada sem clean
    close): a vaga "adorme" por `LingerGraceSeconds` (75s) em vez de ser
      removida — ver próxima seção.
+   - **Lease perdido** (2026-11-01): `RenewSessionAsync` devolvendo `false`
+     (não exceção) com o registro já sumido do roster global (>30 s sem
+     mensagem — aba estrangulada na bandeja, suspensão, Redis fora por mais
+     que o TTL) fecha o socket com **4012** (`SessionLostCloseCode`, "Sessão
+     perdida") e remove a sessão de vez, publicando `peer_left` +
+     `RosterChanged(Left)`. Antes o retorno era ignorado: o cliente seguia
+     recebendo `heartbeat_ack`, "Voz conectada", e invisível para quem
+     entrasse depois. `false` com o registro presente (outra conexão
+     reivindicou/transferiu a mesma sessionId) continua sem fechar nada. Uma
+     **exceção** transitória do backplane continua tolerada (ver
+     "Reconexão"). O TTL do lease tem um seam de teste
+     (`SessionLeaseTtlOverrideForTests`). Também: `MarkSessionLingeringAsync`
+     sem registro nenhum (lease já expirado) agora remove com `peer_left` em
+     vez de só apagar o socket local em silêncio.
+   - **O servidor renova o lease enquanto o socket está aberto** (revisão de
+     2026-11-01, `KeepLeaseWhileOpenAsync`, a cada TTL/3): atividade real do
+     socket conta como vida, mesmo com o cliente calado (WebView2 na bandeja
+     com timers estrangulados). Sem isso, cada heartbeat atrasado chegava com o
+     lease vencido e virava 4012 → `peer_left` → reentrada, em laço. O
+     `KeepAliveTimeout` de 20 s do `UseWebSockets` (Ping com resposta
+     obrigatória, que o navegador dá sozinho) derruba o socket meio-aberto,
+     então "aberto" quer dizer vivo. Na prática o 4012 só acontece quando o
+     registro SUMIU de verdade (Redis reiniciado/limpo, queda do Redis maior
+     que o TTL de 30 s — ver [current-state.md](../architecture/current-state.md)).
 6. `CloseRoomAsync` (chamado ao deletar servidor/canal em `Program.cs`)
    remove tickets pendentes **e vagas adormecidas** da sala e fecha à força
    todos os sockets abertos com código **4004** — o cliente trata esse código
@@ -104,7 +128,12 @@ Fluxo:
    assume a mesma `sessionId`, abre um `Client` local e
    publica `session_transfer_away` para o dono antigo encerrar o socket velho.
    A geração impede qualquer cleanup atrasado de apagar a posse nova.
-5. Nenhum `peer_left`/`peer_joined` é emitido numa retomada válida. Se claim,
+5. Nenhum `peer_left`/`peer_joined` é emitido numa retomada válida, mas ela
+   emite `RosterChanged(Updated)` para o hub de workspace (2026-11-01): um
+   snapshot REST tirado durante o linger (`ListPresence` exige socket aberto)
+   tirava a sessão da sidebar dos outros e nenhum `Joined` vinha devolvê-la.
+   Na retomada vinda de outra réplica, o `Client` novo herda mudo/surdo/tela
+   do registro global antes do evento. Se claim,
    ticket ou transferência expirar/perder a corrida de verdade, o socket é
    recusado e a vaga é removida definitivamente.
 6. **Bug real corrigido (relatado em produção como "chamada desconectando
@@ -216,7 +245,8 @@ Cliente↔servidor, JSON, campo `type` discrimina (ver
 | cliente→servidor→sala | `[EVENT:sfu_media_state]` | `active,streamId,sfuSessionId,sfuTracks[]` | anuncia/encerra tela SFU; servidor anexa identidade do remetente |
 | cliente→servidor→sala | `[EVENT:sync_state]` | `active,version,id?,mediaUrl?,mediaTitle?,kind?,positionSeconds?,paused?` | início/fim (não heartbeat) da sessão sincronizada; servidor cacheia por sala e replica em `signal_ready`; `version` deduplica mensagem atrasada |
 | cliente→servidor | `[EVENT:heartbeat]` | — | renova o lease de 30s da sessão **e** o `LastSeen` local (`Client.Touch()`) usado por `ListPresence()`; não é retransmitido para a sala |
-| servidor→cliente | `[EVENT:heartbeat_ack]` | — | resposta direta ao heartbeat acima — o cliente usa isto (mais qualquer outra mensagem) como sinal de vida para o watchdog de liveness pós-`ready` (ver "Reconexão") |
+| servidor→cliente | `[EVENT:heartbeat_ack]` | `rosterActive` (bool, desde 2026-11-01) | resposta direta ao heartbeat acima — o cliente usa isto (mais qualquer outra mensagem) como sinal de vida para o watchdog de liveness pós-`ready` (ver "Reconexão"); `rosterActive: true` = o lease global foi renovado agora (presença confirmada pelo servidor), `false` = o socket vive mas o roster não confirmou (falha transitória do backplane) e o dock mostra "Conexão instável". Cliente antigo ignora o campo |
+| cliente→servidor→par | `[EVENT:sfu_republish_request]` | `targetSessionId, streamId, sfuSessionId?` | 1:1 como `offer`; o servidor anexa `senderSessionId`. Quem assiste recebeu "Track remota indisponível" (o registro SFU de quem transmite sumiu do proxy) e pede a republicação; quem transmite reanuncia a publicação atual (pedido sobre outra `sfuSessionId`) ou recupera a sessão SFU e republica. Cooldown de 8 s nos dois lados — ver [media-and-webrtc.md](media-and-webrtc.md#persistência-da-transmissão-2026-11-01) |
 | servidor→cliente | `[EVENT:server_draining]` | — | broadcast para toda a sala pouco antes de um graceful shutdown fechar o socket com o código 4009 |
 
 ## Eventos (datachannel `"concord-control"`, sobre a malha WebRTC — não sobre o WS de sinalização)
@@ -303,7 +333,27 @@ mais no snapshot (nunca deixa fantasma) sem apagar uma sessão que chegou por
 push depois do snapshot ter começado a ser buscado (comparação por
 `receivedAt >= fetchStartedAt`). `voice_roster_changed` carrega `revision`
 monotônica por canal (ver abaixo) como segunda linha de defesa contra um
-evento entregue fora de ordem. Para não renderizar todo o workspace a cada
+evento entregue fora de ordem, **e `rosterEpoch`** (2026-11-01, um valor por
+processo do backend — `VoiceSignalingRegistry.RosterEpoch`): a numeração
+recomeça em 1 num restart/deploy, e o cliente que já tinha visto a revisão 40
+descartava todo `joined`/`left` novo como "atrasado" (quem entrava não
+aparecia, quem saía virava fantasma). Agora a revisão só se compara dentro da
+mesma época (`isStaleRevision(..., epoch)`; a última revisão é guardada por
+(canal, época), então duas origens intercaladas não apagam a numeração uma da
+outra), e o `resyncAll` do hub zera as
+revisões (`resetRevisions`) antes do snapshot REST.
+
+**Saída de uma aba (RT-01, 2026-11-01).** `POST /api/voice/presence/leave`
+(beacon de `pagehide`) e `DELETE /api/voice/presence` aceitam
+`?sessionId=` (a sessão de voz confirmada da aba, `RoomClientHandle.getVoiceSessionId`)
+e marcam só essa sessão (`VoiceSignalingRegistry.MarkSessionLeft`); a
+presença fria por usuário (Postgres) só é apagada se não sobrou outra sessão
+viva. Antes `MarkUserLeft(userId)` zerava o `LastSeen` de TODAS as sessões do
+usuário: fechar uma aba tirava da sidebar a outra que continuava na chamada.
+**Compatibilidade:** sem `sessionId` (bundle antigo ainda aberto numa aba, ou
+nenhuma sessão confirmada) a rota mantém o comportamento antigo (todas as
+sessões) — remover esse caminho só quando nenhum cliente antigo puder estar
+aberto. Para não renderizar todo o workspace a cada
 amostra, a lista React só troca de referência quando o que a UI mostra para o
 usuário realmente muda (mesma otimização de antes, agora ciente de sessão).
 
@@ -345,7 +395,7 @@ maioria carrega só o `type` — `call_changed`, `social_changed`,
 (`refreshCall`/`refreshSocial`/`refreshMembers`/`refreshMentions`; `roles_changed`
 só refaz os membros se for do servidor aberto, `app/workspace-client.tsx:630`). Só
 `voice_roster_changed` carrega o dado (`{kind: "joined"|"updated"|"left",
-revision: number, member: VoiceMember}`), porque a origem
+revision: number, rosterEpoch: string, member: VoiceMember}`), porque a origem
 (`VoiceSignalingRegistry.RosterChanged`) já tem o snapshot em mãos e o
 cliente já tinha `upsertRealtimePresence`/`removeRealtimePresence` prontos
 para aplicá-lo incrementalmente (o mesmo caminho usado pela presença P2P da
@@ -506,9 +556,38 @@ volta sozinha", "participante piscando na sidebar"):
   se isso produz uma tentativa nova ou vira no-op.
 - Código de fechamento `4004` (sala removida pelo backend) continua definitivo
   — não reconecta, dispara `onVoiceChannelUnavailable`.
-- Botão manual "Tentar novamente" (`RoomClientHandle.retryVoiceConnection`) só
-  tem efeito depois que a recuperação automática desiste (`peerStatus ===
-  "failed"`).
+- Código **4012** (lease perdido, ver "Criação e encerramento"):
+  `forceFreshSessionRef` faz a próxima tentativa ir **sem**
+  `resumeSessionId` (jitter largo de 1–6 s, para uma queda do Redis que
+  derruba todos de uma vez não virar avalanche; um **segundo 4012 em menos de
+  5 min** espera ~1 min, mostra um aviso com "Tentar agora" e deixa o dock em
+  "Conexão instável"/"Sem conexão — tentando de novo" pela janela inteira —
+  `sessionLostRetry` em `call-connection-state.ts`); o `signal_ready` vem
+  com sessionId nova, a malha é reconstruída (os outros já receberam
+  `peer_left` da sessão antiga e recebem `peer_joined` da nova) e a tela é
+  republicada de propósito.
+- **A voz nunca desiste sozinha** (2026-11-01): backoff de 1 a 8 s
+  (`VOICE_RECONNECT_BACKOFF`), sem limite de tentativas. Depois do teardown de
+  60 s (`teardownAfterSignalingLoss`) a chamada fica em `offline-retrying` —
+  a malha velha é desmontada e a tela para com aviso, mas a pessoa continua na
+  sala e o dock mostra "Sem conexão — tentando de novo", sem toast a cada
+  tentativa. O botão "Tentar novamente" (`RoomClientHandle.retryVoiceConnection`)
+  só antecipa a próxima tentativa.
+- **Estado em camadas** (`app/room-client/call-connection-state.ts`,
+  `RoomClientHandle.getCallConnectionState` + prop
+  `onCallConnectionStateChange`): voz (`idle|connecting|connected|degraded|
+  recovering|offline-retrying`, com `nextRetryAt`), presença
+  (`confirmed|unconfirmed` — `signal_ready` e `heartbeat_ack.rosterActive`),
+  SFU (`idle|connecting|connected|recovering|failed`) e tela
+  (`idle|starting|live|recovering|mesh-fallback|stopped` + motivo). O dock do
+  workspace mostra "Voz conectada" só com voz conectada **e** presença
+  confirmada; senão "Conectando…", "Reconectando…", "Conexão instável" ou "Sem
+  conexão — tentando de novo", sempre com o botão de desconectar — ninguém sai
+  da chamada em silêncio. Antes "conectado" era só a intenção local
+  (`isConnectedToVoice = Boolean(activeVoiceChannelId)`).
+- `signal_ready` decide retomada-vs-nova **antes** de reenviar as intenções
+  pendentes (`flushPendingSignalIntents`); numa sessão nova o anúncio de tela
+  pendente é descartado (apontava para a publicação SFU morta).
 
 **ICE restart** (na malha WebRTC, não no WS de sinalização):
 `handleIceConnectionState` agenda `restartIcePeer` com delay assimétrico —
@@ -632,10 +711,16 @@ ou apagar a geração atual. Detalhe completo em
    datachannels com `readyState==="open"` no momento da chamada — se um par
    estiver no meio de uma reconexão ICE, o total pode ficar defasado entre
    quem inicia o pedido de voto e quem responde.
-4. **Reinício/deploy**: com Redis, tickets, roster e snapshot sobrevivem ao
-   processo pelo próprio TTL, e o cliente retoma a mesma sessão em outra
-   réplica. Sem Redis, esse estado é local e um restart força sessão nova.
-   Digitação sempre some no restart, por ser efêmera e local.
+4. **Reinício/deploy**: com Redis, tickets, roster, snapshot e o registro do
+   proxy SFU sobrevivem ao processo pelo próprio TTL, e o cliente retoma a
+   mesma sessão em outra réplica. Sem Redis, esse estado é local e um restart
+   força sessão nova; a revisão do roster recomeça numa `rosterEpoch` nova (o
+   cliente não a descarta) e os 400 tipados do proxy SFU levam quem transmite
+   a republicar. Digitação sempre some no restart, por ser efêmera e local.
+5. **Pedido de republicação SFU** (`sfu_republish_request`) chega a quem
+   transmite enquanto ele já está recuperando: ignorado (uma recuperação por
+   vez; cooldown de 8 s). Vários espectadores pedindo ao mesmo tempo viram uma
+   única recuperação.
 
 ## Testes
 
@@ -660,6 +745,13 @@ pulado explicitamente (não finge sucesso). `ListPresence` (heartbeat renova
 `LastSeen`/responde `heartbeat_ack`, `Snapshot()` sempre carrega `SessionId`)
 ganhou cobertura nova em `VoiceSignalingConcurrencyTests.cs` nesta rodada;
 `ChatTypingRegistry` continua sem teste dedicado.
+`tests/backend/VoiceSessionPersistenceTests.cs` (2026-11-01) cobre o lease
+expirado fechando com 4012 e publicando `peer_left`, a exceção transitória do
+backplane mantendo o socket (`heartbeat_ack` com `rosterActive=false`), a
+retomada emitindo `Updated`, a `rosterEpoch` por processo, a saída de uma aba
+marcando só a própria sessão (RT-01) e o roteamento 1:1 de
+`sfu_republish_request`. `tests/call-connection-state.test.mjs` cobre a
+máquina de estados em camadas e os rótulos do dock.
 `tests/backend/VoiceRosterBridgeTests.cs` cobre a entrega ORDENADA de
 `RosterChanged` ao hub de workspace mesmo com latências artificiais variáveis
 por evento, isolamento de falha e `revision`/`sessionId` no payload.

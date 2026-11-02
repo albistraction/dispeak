@@ -124,7 +124,11 @@ app.UseForwardedHeaders(forwardedHeaders);
 // Mantém tráfego de controle abaixo da janela de ociosidade observada no edge
 // do Railway (~7s). O heartbeat JSON do cliente também roda a cada 5s, mas o
 // keepalive do servidor protege inclusive abas com timers JS estrangulados.
-app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(5) });
+// KeepAliveTimeout troca o Pong unilateral por Ping com resposta obrigatória: o
+// navegador responde o Ping sozinho (sem depender de timer JS), e um socket
+// meio-aberto é derrubado em 20 s. É isso que permite ao servidor renovar o
+// lease da sessão só por o socket estar aberto (VoiceSignalingRegistry.KeepLeaseWhileOpenAsync).
+app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(5), KeepAliveTimeout = TimeSpan.FromSeconds(20) });
 app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
 {
     var exception = context.Features.Get<IExceptionHandlerFeature>()?.Error;
@@ -368,7 +372,7 @@ app.MapPost("/api/calls/{roomId:guid}/sfu/sessions", async (Guid roomId, AppData
         using var document = JsonDocument.Parse(response.Body);
         var sessionId = document.RootElement.GetProperty("sessionId").GetString();
         if (string.IsNullOrWhiteSpace(sessionId)) return Results.Json(new { message = "O SFU respondeu sem uma sessão." }, statusCode: StatusCodes.Status502BadGateway);
-        sessions.Register(sessionId, roomId, user.Id);
+        await sessions.RegisterAsync(sessionId, roomId, user.Id, ct);
         return Results.Ok(new { configured = true, sessionId });
     }
     catch (JsonException)
@@ -382,9 +386,10 @@ app.MapPost("/api/calls/{roomId:guid}/sfu/sessions/{sessionId}/tracks", async (G
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
     if (!await db.CanAccessCallAsync(roomId, user.Id, ct)) return Results.NotFound(new { message = "Chamada não encontrada." });
-    if (!sessions.ValidateTrackRequest(sessionId, roomId, user.Id, input, out var error)) return Results.BadRequest(new { message = error });
+    var validation = await sessions.ValidateTrackRequestAsync(sessionId, roomId, user.Id, input, ct);
+    if (!validation.Valid) return Results.BadRequest(new { message = validation.Error, code = validation.Code });
     var response = await sfu.AddTracksAsync(sessionId, input, ct);
-    if (response.Success) sessions.RegisterPublishedTracks(sessionId, input);
+    if (response.Success) await sessions.RegisterPublishedTracksAsync(sessionId, input, ct);
     return Results.Content(response.Body, "application/json", statusCode: response.StatusCode);
 }).RequireRateLimiting("sfu");
 
@@ -393,7 +398,7 @@ app.MapPut("/api/calls/{roomId:guid}/sfu/sessions/{sessionId}/renegotiate", asyn
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
     if (!await db.CanAccessCallAsync(roomId, user.Id, ct)) return Results.NotFound(new { message = "Chamada não encontrada." });
-    if (!sessions.Owns(sessionId, roomId, user.Id)) return Results.BadRequest(new { message = "Sessão SFU inválida." });
+    if (!await sessions.OwnsAsync(sessionId, roomId, user.Id, ct)) return Results.BadRequest(new { message = "Sessão SFU inválida.", code = SfuSessionRegistry.SessionInvalidCode });
     var response = await sfu.RenegotiateAsync(sessionId, input, ct);
     return Results.Content(response.Body, "application/json", statusCode: response.StatusCode);
 }).RequireRateLimiting("sfu");
@@ -403,10 +408,21 @@ app.MapPut("/api/calls/{roomId:guid}/sfu/sessions/{sessionId}/tracks/close", asy
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
     if (!await db.CanAccessCallAsync(roomId, user.Id, ct)) return Results.NotFound(new { message = "Chamada não encontrada." });
-    if (!sessions.ValidateTrackRequest(sessionId, roomId, user.Id, input, out var error)) return Results.BadRequest(new { message = error });
+    var validation = await sessions.ValidateTrackRequestAsync(sessionId, roomId, user.Id, input, ct);
+    if (!validation.Valid) return Results.BadRequest(new { message = validation.Error, code = validation.Code });
     var response = await sfu.CloseTracksAsync(sessionId, input, ct);
-    if (response.Success) sessions.RemovePublishedTracks(sessionId, input);
+    if (response.Success) await sessions.RemovePublishedTracksAsync(sessionId, input, ct);
     return Results.Content(response.Body, "application/json", statusCode: response.StatusCode);
+}).RequireRateLimiting("sfu");
+
+// O cliente fechou a sessão do Cloudflare (CloudflareSfuSession.close, melhor esforço):
+// apaga o registro no backplane em vez de deixá-lo vivo até o TTL de 6 h. Só identificadores.
+app.MapDelete("/api/calls/{roomId:guid}/sfu/sessions/{sessionId}", async (Guid roomId, string sessionId, AppDatabase db, SfuSessionRegistry sessions, HttpContext context, CancellationToken ct) =>
+{
+    var user = await CurrentUser(context, db, ct);
+    if (user is null) return Results.Unauthorized();
+    if (!await db.CanAccessCallAsync(roomId, user.Id, ct)) return Results.NotFound(new { message = "Chamada não encontrada." });
+    return await sessions.RemoveAsync(sessionId, roomId, user.Id, ct) ? Results.NoContent() : Results.BadRequest(new { message = "Sessão SFU inválida.", code = SfuSessionRegistry.SessionInvalidCode });
 }).RequireRateLimiting("sfu");
 
 app.MapGet("/ws/calls/{roomId:guid}", async (Guid roomId, VoiceSignalingRegistry signaling, HttpContext context) =>
@@ -1117,21 +1133,34 @@ app.MapPost("/api/voice/{channelId:guid}/presence", async (Guid channelId, Voice
     return Results.Ok(new { joined = true });
 });
 
-app.MapDelete("/api/voice/presence", async (AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>
+// RT-01: `?sessionId=` (a sessão de voz da aba que saiu) marca só ela; a
+// presença fria por usuário só é apagada se não sobrou outra sessão viva.
+// Sem `sessionId` (bundle antigo ainda aberto numa aba) mantém o
+// comportamento anterior — todas as sessões do usuário — por compatibilidade.
+static async Task LeaveVoicePresenceAsync(AppUser user, string? sessionIdText, AppDatabase db, VoiceSignalingRegistry signaling, CancellationToken ct)
+{
+    if (Guid.TryParse(sessionIdText, out var sessionId))
+    {
+        if (!signaling.MarkSessionLeft(user.Id, sessionId)) await db.LeaveVoiceAsync(user.Id, ct);
+        return;
+    }
+    signaling.MarkUserLeft(user.Id);
+    await db.LeaveVoiceAsync(user.Id, ct);
+}
+
+app.MapDelete("/api/voice/presence", async (string? sessionId, AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
-    signaling.MarkUserLeft(user.Id);
-    await db.LeaveVoiceAsync(user.Id, ct);
+    await LeaveVoicePresenceAsync(user, sessionId, db, signaling, ct);
     return Results.NoContent();
 });
 
-app.MapPost("/api/voice/presence/leave", async (AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>
+app.MapPost("/api/voice/presence/leave", async (string? sessionId, AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>
 {
     var user = await CurrentUser(context, db, ct);
     if (user is null) return Results.Unauthorized();
-    signaling.MarkUserLeft(user.Id);
-    await db.LeaveVoiceAsync(user.Id, ct);
+    await LeaveVoicePresenceAsync(user, sessionId, db, signaling, ct);
     return Results.NoContent();
 });
 
