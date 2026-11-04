@@ -7,8 +7,10 @@ public sealed class CaptureStartResult
     public bool Success { get; init; }
     public string? ErrorCode { get; init; }
     public string? ErrorMessage { get; init; }
+    public bool AudioAvailable { get; init; }
+    public string? Warning { get; init; }
 
-    public static CaptureStartResult Ok() => new() { Success = true };
+    public static CaptureStartResult Ok(bool audioAvailable, string? warning = null) => new() { Success = true, AudioAvailable = audioAvailable, Warning = warning };
     public static CaptureStartResult Fail(string code, string message) => new() { Success = false, ErrorCode = code, ErrorMessage = message };
 }
 
@@ -34,6 +36,7 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
     private IProcessLoopbackAudioEngine? _audioEngine;
     private IWindowVideoCaptureEngine? _videoEngine;
     private int? _activeProcessId;
+    private bool _audioAvailable;
     // IsCapturing vira false ANTES do DisposeAsync() de verdade terminar de
     // soltar o device/duplication DXGI (StopAsync e o catch de falha do
     // próprio StartAsync fazem isso, de propósito, pra liberar quem está
@@ -46,7 +49,6 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
     private long _lastAudioLevelPublishedAt;
 
     public event EventHandler<CaptureStateSnapshot>? StateChanged;
-    public event EventHandler<(string Code, string Message)>? CaptureError;
     public event EventHandler<ReadOnlyMemory<float>>? SamplesCaptured;
     public event EventHandler<VideoFrameCaptured>? FrameCaptured;
 
@@ -87,22 +89,23 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
             _activeGeneration = myGeneration;
             IsCapturing = true;
             _activeProcessId = target.ProcessId;
+            _audioAvailable = false;
             _lastAudioLevelPublishedAt = 0;
         }
 
         Emit(CaptureLifecycleState.Starting, target.ProcessId, 0, null);
 
-        // Tela inteira não tem um "processo dono" único para isolar áudio via
-        // WASAPI — essas capturas são só vídeo, de propósito, em vez de cair
-        // de volta para loopback global (que vazaria Discord/Windows).
-        var captureAudio = target.Kind == CaptureTargetKind.Window;
-        IProcessLoopbackAudioEngine? audio = captureAudio ? _audioEngineFactory() : null;
+        // Janela: inclui somente a árvore do aplicativo. Tela inteira: inclui
+        // o sistema, mas EXCLUI a árvore do Concord (WebView2 e áudio da call).
+        IProcessLoopbackAudioEngine? audio = _audioEngineFactory();
         var video = _videoEngineFactory();
+        string? audioWarning = null;
         try
         {
             if (audio is not null)
             {
-                audio.TargetProcessExited += (_, _) => _ = HandleUnexpectedStopAsync(myGeneration, "processo do jogo foi encerrado");
+                if (target.Kind == CaptureTargetKind.Window)
+                    audio.TargetProcessExited += (_, _) => _ = HandleUnexpectedStopAsync(myGeneration, "processo do jogo foi encerrado");
                 audio.AudioLevelChanged += (_, level) =>
                 {
                     if (!IsActiveGeneration(myGeneration)) return;
@@ -110,7 +113,7 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
                     var previous = Interlocked.Read(ref _lastAudioLevelPublishedAt);
                     if (previous != 0 && Stopwatch.GetElapsedTime(previous, now) < TimeSpan.FromMilliseconds(100)) return;
                     Interlocked.Exchange(ref _lastAudioLevelPublishedAt, now);
-                    Emit(CaptureLifecycleState.Capturing, target.ProcessId, level, null);
+                    Emit(CaptureLifecycleState.Capturing, target.ProcessId, level, null, audioAvailable: true);
                 };
                 audio.SamplesCaptured += (_, samples) => { if (IsActiveGeneration(myGeneration)) SamplesCaptured?.Invoke(this, samples); };
             }
@@ -120,7 +123,6 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
                 _ = HandleUnexpectedStopAsync(myGeneration, DescribeStopReason(reason));
             };
 
-            if (audio is not null) await audio.StartAsync(target.ProcessId, cancellationToken).ConfigureAwait(false);
             try
             {
                 await video.StartAsync(target.WindowHandle, target.Kind, quality, cancellationToken).ConfigureAwait(false);
@@ -129,6 +131,27 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
             {
                 if (audio is not null) await audio.StopAsync().ConfigureAwait(false);
                 throw new CaptureUnsupportedException(ex.Message, ex);
+            }
+
+            if (audio is not null)
+            {
+                try
+                {
+                    var activation = target.Kind == CaptureTargetKind.Window
+                        ? LoopbackActivationParams.ForProcessTree(target.ProcessId)
+                        : LoopbackActivationParams.ExcludingProcessTree(Environment.ProcessId);
+                    await audio.StartAsync(activation, cancellationToken).ConfigureAwait(false);
+                    _audioAvailable = true;
+                }
+                catch (Exception ex)
+                {
+                    audioWarning = ex is PlatformNotSupportedException
+                        ? "O áudio desta transmissão não é compatível com esta versão do Windows; o vídeo continua normalmente."
+                        : "O Windows não liberou o áudio desta fonte; o vídeo continua normalmente.";
+                    await audio.DisposeAsync().ConfigureAwait(false);
+                    audio = null;
+                    _audioAvailable = false;
+                }
             }
 
             var superseded = false;
@@ -153,14 +176,14 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
                 return CaptureStartResult.Fail("superseded", "A captura foi interrompida antes de terminar de iniciar.");
             }
 
-            Emit(CaptureLifecycleState.Capturing, target.ProcessId, 0, null);
-            return CaptureStartResult.Ok();
+            Emit(CaptureLifecycleState.Capturing, target.ProcessId, 0, audioWarning, _audioAvailable);
+            return CaptureStartResult.Ok(_audioAvailable, audioWarning);
         }
         catch (Exception ex)
         {
             lock (_lock)
             {
-                if (_activeGeneration == myGeneration) { IsCapturing = false; _activeGeneration = -1; _activeProcessId = null; }
+                if (_activeGeneration == myGeneration) { IsCapturing = false; _activeGeneration = -1; _activeProcessId = null; _audioAvailable = false; }
             }
             var teardown = DisposeEnginesAsync(audio, video);
             _pendingTeardown = teardown;
@@ -169,13 +192,12 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
             var message = ex is CaptureUnsupportedException
                 ? ex.Message
                 : "Não foi possível iniciar a captura deste jogo. Ele pode estar usando tela cheia exclusiva, anti-cheat ou proteção de conteúdo.";
-            CaptureError?.Invoke(this, (code, message));
             Emit(CaptureLifecycleState.Failed, target.ProcessId, 0, message);
             return CaptureStartResult.Fail(code, message);
         }
     }
 
-    public async Task StopAsync(long? expectedGeneration = null)
+    public async Task StopAsync(long? expectedGeneration = null, string? reason = null)
     {
         IProcessLoopbackAudioEngine? audio;
         IWindowVideoCaptureEngine? video;
@@ -191,6 +213,7 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
             IsCapturing = false;
             _activeGeneration = -1;
             _activeProcessId = null;
+            _audioAvailable = false;
             _audioEngine = null;
             _videoEngine = null;
         }
@@ -198,7 +221,7 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
         var teardown = DisposeEnginesAsync(audio, video);
         _pendingTeardown = teardown;
         await teardown.ConfigureAwait(false);
-        Emit(CaptureLifecycleState.Idle, processId, 0, null);
+        Emit(CaptureLifecycleState.Idle, processId, 0, reason, audioAvailable: false);
     }
 
     private static async Task DisposeEnginesAsync(IProcessLoopbackAudioEngine? audio, IWindowVideoCaptureEngine? video)
@@ -214,8 +237,7 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
     private async Task HandleUnexpectedStopAsync(long generation, string reason)
     {
         if (!IsActiveGeneration(generation)) return;
-        await StopAsync(generation).ConfigureAwait(false);
-        Emit(CaptureLifecycleState.Idle, null, 0, reason);
+        await StopAsync(generation, reason).ConfigureAwait(false);
     }
 
     private static string DescribeStopReason(WindowCaptureStopReason reason) => reason switch
@@ -227,8 +249,8 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
         _ => "captura interrompida",
     };
 
-    private void Emit(CaptureLifecycleState state, int? processId, double level, string? reason) =>
-        StateChanged?.Invoke(this, new CaptureStateSnapshot(state, processId, level, reason));
+    private void Emit(CaptureLifecycleState state, int? processId, double level, string? reason, bool? audioAvailable = null) =>
+        StateChanged?.Invoke(this, new CaptureStateSnapshot(state, processId, level, reason, audioAvailable ?? _audioAvailable));
 
     public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
 }

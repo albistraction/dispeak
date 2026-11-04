@@ -37,14 +37,14 @@ public sealed class WasapiProcessLoopbackEngine : IProcessLoopbackAudioEngine
         Environment.OSVersion.Platform == PlatformID.Win32NT && Environment.OSVersion.Version.Build >= MinimumBuildNumber;
 
     [SupportedOSPlatform("windows10.0.20348")]
-    public async Task StartAsync(int processId, CancellationToken cancellationToken)
+    public async Task StartAsync(LoopbackActivationParams activationParams, CancellationToken cancellationToken)
     {
         if (!IsSupportedByOs())
             throw new PlatformNotSupportedException("Captura de áudio por processo exige Windows 10 build 20348 ou superior.");
         if (_isCapturing) throw new InvalidOperationException("Esta instância já está capturando.");
 
-        Diagnostic?.Invoke(this, $"audio.StartAsync: ativando process loopback pid={processId}");
-        var activationParams = LoopbackActivationParams.ForProcessTree(processId);
+        var processId = activationParams.TargetProcessId;
+        Diagnostic?.Invoke(this, $"audio.StartAsync: ativando process loopback pid={processId} mode={activationParams.Mode}");
         var audioClientObject = await ActivateProcessLoopbackAsync(activationParams, msg => Diagnostic?.Invoke(this, msg)).ConfigureAwait(false);
         _audioClient = audioClientObject;
         Diagnostic?.Invoke(this, "audio.StartAsync: activation concluída, chamando Initialize");

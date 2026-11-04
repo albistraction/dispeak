@@ -4,15 +4,16 @@
  * nada disto, `chrome.webview` nunca existe num navegador normal.
  */
 export type CaptureSource = { kind: "window" | "screen"; processId: number; windowHandle: number; processName: string; windowTitle: string; iconBase64: string | null; thumbnailBase64: string | null };
-export type CaptureState = { state: "Idle" | "Starting" | "Capturing" | "Stopping" | "Failed"; processId: number | null; audioLevel: number; reason: string | null };
+export type CaptureState = { state: "Idle" | "Starting" | "Capturing" | "Stopping" | "Failed"; processId: number | null; audioLevel: number; reason: string | null; audioAvailable: boolean };
 export type CaptureErrorInfo = { code: string; message: string };
+export type CaptureStartOutcome = { audioAvailable: boolean; warning: string | null };
 type Capabilities = { appVersion: string; osBuild: string; processLoopbackSupported: boolean; windowCaptureSupported: boolean; devToolsEnabled: boolean };
 
 export type CaptureSourcesResult = { sources: CaptureSource[]; diagnostic: string | null };
 
 interface ConcordDesktopBridge {
   listCaptureSources(): Promise<CaptureSourcesResult>;
-  startGameCapture(source: CaptureSource, quality: 480 | 720 | 1080, fps: 15 | 30 | 60): Promise<void>;
+  startGameCapture(source: CaptureSource, quality: 480 | 720 | 1080, fps: 15 | 30 | 60): Promise<CaptureStartOutcome>;
   stopGameCapture(): Promise<void>;
   getVersion(): string;
   getCapabilities(): Capabilities | null;
@@ -23,6 +24,9 @@ interface ConcordDesktopBridge {
   /** Se o usuário está numa chamada de voz: o app nativo só reinicia para atualizar fora de chamada. */
   reportCallState(inCall: boolean): void;
 }
+
+const CAPTURE_START_TIMEOUT_MS = 20_000;
+const CAPTURE_STOP_TIMEOUT_MS = 10_000;
 
 declare global {
   interface Window {
@@ -36,6 +40,10 @@ function createBridge(): ConcordDesktopBridge {
   let capabilities: Capabilities | null = null;
   const stateListeners = new Set<(state: CaptureState) => void>();
   const errorListeners = new Set<(error: CaptureErrorInfo) => void>();
+  let pendingStart: { resolve: (outcome: CaptureStartOutcome) => void; reject: (reason: Error) => void; timer: number; sourceKind: CaptureSource["kind"] } | null = null;
+  let pendingStop: { resolve: () => void; reject: (reason: Error) => void; timer: number } | null = null;
+  let pendingStopPromise: Promise<void> | null = null;
+  let lastCaptureState: CaptureState["state"] = "Idle";
   let pendingSourcesRequest: { resolve: (result: CaptureSourcesResult) => void; reject: (reason: Error) => void } | null = null;
   let lastServerContext = "";
   let lastCallState: boolean | null = null;
@@ -65,8 +73,35 @@ function createBridge(): ConcordDesktopBridge {
       pendingSourcesRequest?.resolve({ sources: payload?.sources ?? [], diagnostic: payload?.diagnostic ?? null });
       pendingSourcesRequest = null;
     }
-    else if (envelope.type === "capture.state") stateListeners.forEach((listener) => listener(envelope.payload as CaptureState));
-    else if (envelope.type === "capture.error") errorListeners.forEach((listener) => listener(envelope.payload as CaptureErrorInfo));
+    else if (envelope.type === "capture.state") {
+      const state = envelope.payload as CaptureState;
+      lastCaptureState = state.state;
+      stateListeners.forEach((listener) => listener(state));
+      if (state.state === "Capturing" && pendingStart) {
+        window.clearTimeout(pendingStart.timer);
+        pendingStart.resolve({ audioAvailable: state.audioAvailable ?? pendingStart.sourceKind === "window", warning: state.reason });
+        pendingStart = null;
+      } else if ((state.state === "Failed" || state.state === "Idle") && pendingStart) {
+        window.clearTimeout(pendingStart.timer);
+        pendingStart.reject(new Error(state.reason ?? "A captura nativa terminou antes de iniciar."));
+        pendingStart = null;
+      }
+      if (state.state === "Idle" && pendingStop) {
+        window.clearTimeout(pendingStop.timer);
+        pendingStop.resolve();
+        pendingStop = null;
+        pendingStopPromise = null;
+      }
+    }
+    else if (envelope.type === "capture.error") {
+      const error = envelope.payload as CaptureErrorInfo;
+      errorListeners.forEach((listener) => listener(error));
+      if (pendingStart) {
+        window.clearTimeout(pendingStart.timer);
+        pendingStart.reject(new Error(error.message));
+        pendingStart = null;
+      }
+    }
   });
 
   post("native.ready");
@@ -81,11 +116,32 @@ function createBridge(): ConcordDesktopBridge {
         }, 5000);
       });
     },
-    async startGameCapture(source, quality, fps) {
-      post("capture.start", { kind: source.kind, processId: source.processId, windowHandle: source.windowHandle, quality, fps });
+    startGameCapture(source, quality, fps) {
+      if (pendingStart) return Promise.reject(new Error("A captura nativa já está iniciando."));
+      return new Promise<CaptureStartOutcome>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          if (!pendingStart || pendingStart.resolve !== resolve) return;
+          pendingStart = null;
+          reject(new Error("O Windows não confirmou o início da captura a tempo."));
+        }, CAPTURE_START_TIMEOUT_MS);
+        pendingStart = { resolve, reject, timer, sourceKind: source.kind };
+        post("capture.start", { kind: source.kind, processId: source.processId, windowHandle: source.windowHandle, quality, fps });
+      });
     },
-    async stopGameCapture() {
-      post("capture.stop");
+    stopGameCapture() {
+      if (lastCaptureState === "Idle" || lastCaptureState === "Failed") return Promise.resolve();
+      if (pendingStopPromise) return pendingStopPromise;
+      pendingStopPromise = new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          if (!pendingStop || pendingStop.resolve !== resolve) return;
+          pendingStop = null;
+          pendingStopPromise = null;
+          reject(new Error("O Windows não confirmou o encerramento da captura a tempo."));
+        }, CAPTURE_STOP_TIMEOUT_MS);
+        pendingStop = { resolve, reject, timer };
+        post("capture.stop");
+      });
+      return pendingStopPromise;
     },
     getVersion() { return capabilities?.appVersion ?? ""; },
     getCapabilities() { return capabilities; },

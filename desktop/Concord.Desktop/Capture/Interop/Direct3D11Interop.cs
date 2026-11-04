@@ -1,6 +1,9 @@
+using System.Runtime.InteropServices;
+using WinRT;
 using Vortice.Direct3D;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
+using Windows.Graphics.DirectX.Direct3D11;
 
 namespace Concord.Desktop.Capture.Interop;
 
@@ -16,6 +19,49 @@ namespace Concord.Desktop.Capture.Interop;
 /// </summary>
 internal static class Direct3D11Interop
 {
+    private static readonly Guid IID_ID3D11Texture2D = new("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
+
+    [DllImport("d3d11.dll")]
+    private static extern int CreateDirect3D11DeviceFromDXGIDevice(IntPtr dxgiDevice, out IntPtr graphicsDevice);
+
+    public static (ID3D11Device Device, IDirect3DDevice WinRtDevice) CreateCaptureDevice(IntPtr targetMonitor)
+    {
+        var found = FindAdapterAndOutputForMonitor(targetMonitor)
+            ?? throw new NotSupportedException("Não foi possível localizar o adaptador de vídeo desta janela.");
+        var (adapter, output) = found;
+        try
+        {
+            var levels = new[] { FeatureLevel.Level_11_1, FeatureLevel.Level_11_0 };
+            if (D3D11.D3D11CreateDevice(adapter, DriverType.Unknown, DeviceCreationFlags.BgraSupport | DeviceCreationFlags.VideoSupport, levels, out ID3D11Device? device).Failure)
+                D3D11.D3D11CreateDevice(adapter, DriverType.Unknown, DeviceCreationFlags.BgraSupport, levels, out device).CheckError();
+            using var dxgiDevice = device!.QueryInterface<IDXGIDevice>();
+            Marshal.ThrowExceptionForHR(CreateDirect3D11DeviceFromDXGIDevice(dxgiDevice.NativePointer, out var winrtDevicePointer));
+            try
+            {
+                return (device, MarshalInterface<IDirect3DDevice>.FromAbi(winrtDevicePointer));
+            }
+            finally { Marshal.Release(winrtDevicePointer); }
+        }
+        finally
+        {
+            output.Dispose();
+            adapter.Dispose();
+        }
+    }
+
+    public static ID3D11Texture2D GetTextureFromSurface(IDirect3DSurface surface)
+    {
+        var access = surface.As<IDirect3DDxgiInterfaceAccess>();
+        access.GetInterface(IID_ID3D11Texture2D, out var texturePointer);
+        return new ID3D11Texture2D(texturePointer);
+    }
+
+    [ComImport, Guid("A9B3D012-3DF2-4EE3-B8D1-8695F457D3C1")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IDirect3DDxgiInterfaceAccess
+    {
+        void GetInterface([In] Guid iid, out IntPtr @interface);
+    }
     private static (IDXGIAdapter1 Adapter, IDXGIOutput Output)? FindAdapterAndOutputForMonitor(IntPtr hMonitor)
     {
         try
@@ -87,4 +133,57 @@ internal static class Direct3D11Interop
             adapter.Dispose();
         }
     }
+}
+
+internal static class GraphicsCaptureItemInterop
+{
+    private const string RuntimeClassName = "Windows.Graphics.Capture.GraphicsCaptureItem";
+    private static readonly Guid IID_IGraphicsCaptureItem = new("79C3F95B-31F7-4EC2-A464-632EF5D30760");
+
+    public static Windows.Graphics.Capture.GraphicsCaptureItem CreateForWindow(IntPtr hwnd)
+    {
+        var hstring = WindowsRuntimeInterop.CreateHString(RuntimeClassName);
+        try
+        {
+            var factoryIid = typeof(IGraphicsCaptureItemInterop).GUID;
+            WindowsRuntimeInterop.RoGetActivationFactory(hstring, ref factoryIid, out var factoryPointer);
+            try
+            {
+                var interop = (IGraphicsCaptureItemInterop)Marshal.GetObjectForIUnknown(factoryPointer);
+                var itemIid = IID_IGraphicsCaptureItem;
+                var itemPointer = interop.CreateForWindow(hwnd, ref itemIid);
+                return MarshalInterface<Windows.Graphics.Capture.GraphicsCaptureItem>.FromAbi(itemPointer);
+            }
+            finally { Marshal.Release(factoryPointer); }
+        }
+        finally { WindowsRuntimeInterop.DeleteHString(hstring); }
+    }
+
+    [ComImport, Guid("3628E81B-3CAC-4C60-B7F4-23CE0E0C3356")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IGraphicsCaptureItemInterop
+    {
+        IntPtr CreateForWindow(IntPtr window, ref Guid iid);
+        IntPtr CreateForMonitor(IntPtr monitor, ref Guid iid);
+    }
+}
+
+internal static class WindowsRuntimeInterop
+{
+    [DllImport("combase.dll", PreserveSig = false)]
+    public static extern void RoGetActivationFactory(IntPtr activatableClassId, ref Guid iid, out IntPtr factory);
+
+    [DllImport("combase.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+    private static extern void WindowsCreateString(string sourceString, int length, out IntPtr hstring);
+
+    [DllImport("combase.dll")]
+    private static extern int WindowsDeleteString(IntPtr hstring);
+
+    public static IntPtr CreateHString(string value)
+    {
+        WindowsCreateString(value, value.Length, out var hstring);
+        return hstring;
+    }
+
+    public static void DeleteHString(IntPtr hstring) => WindowsDeleteString(hstring);
 }

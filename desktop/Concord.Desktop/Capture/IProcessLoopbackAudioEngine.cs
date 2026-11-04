@@ -1,10 +1,9 @@
 namespace Concord.Desktop.Capture;
 
 /// <summary>
-/// Sempre PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE contra um único
-/// <paramref name="processId"/> — não existe, de propósito, nenhum overload ou
-/// parâmetro que peça loopback global do dispositivo. Ver
-/// <see cref="LoopbackActivationParams"/>.
+/// Captura o áudio virtual do Windows por árvore de processo. Em janela inclui
+/// somente o aplicativo escolhido; em tela inteira exclui a árvore do próprio
+/// Concord, evitando retransmitir a chamada.
 /// </summary>
 public interface IProcessLoopbackAudioEngine : IAsyncDisposable
 {
@@ -24,13 +23,13 @@ public interface IProcessLoopbackAudioEngine : IAsyncDisposable
 
     bool IsCapturing { get; }
 
-    Task StartAsync(int processId, CancellationToken cancellationToken);
+    Task StartAsync(LoopbackActivationParams activation, CancellationToken cancellationToken);
 
     Task StopAsync();
 }
 
 /// <summary>Modo de loopback por processo — reflexo de <c>AUDIOCLIENT_PROCESS_LOOPBACK_MODE</c> do Windows.
-/// Não tem, e nunca deve ganhar, um valor que signifique "todo o dispositivo".</summary>
+/// O modo de exclusão permite o áudio da tela inteira sem incluir o Concord.</summary>
 public enum ProcessLoopbackMode
 {
     IncludeTargetProcessTree = 0,
@@ -43,5 +42,11 @@ public readonly record struct LoopbackActivationParams(int TargetProcessId, Proc
     {
         if (targetProcessId <= 0) throw new ArgumentOutOfRangeException(nameof(targetProcessId));
         return new LoopbackActivationParams(targetProcessId, ProcessLoopbackMode.IncludeTargetProcessTree);
+    }
+
+    public static LoopbackActivationParams ExcludingProcessTree(int targetProcessId)
+    {
+        if (targetProcessId <= 0) throw new ArgumentOutOfRangeException(nameof(targetProcessId));
+        return new LoopbackActivationParams(targetProcessId, ProcessLoopbackMode.ExcludeTargetProcessTree);
     }
 }

@@ -27,8 +27,8 @@ desktop resolve isso de verdade via WASAPI process loopback.
 | Video processor D3D11 (recorte, redução, BGRA→NV12 BT.709 limitado) | `desktop/Concord.Desktop/Capture/GpuFrameProcessor.cs` |
 | Anel de staging, prioridade de CPU/GPU e diagnóstico da captura | `desktop/Concord.Desktop/Capture/StagingRing.cs`, `Capture/Interop/CapturePriority.cs`, `Capture/CapturePipelineStats.cs` |
 | Lista de janelas capturáveis (só sessão do usuário atual) | `desktop/Concord.Desktop/Capture/ProcessEnumerator.cs` |
-| Captura de áudio WASAPI por processo | `desktop/Concord.Desktop/Capture/WasapiProcessLoopbackEngine.cs` |
-| Captura de vídeo por DXGI Desktop Duplication, recorte e escala D3D11 (nome `Wgc...` é legado) | `desktop/Concord.Desktop/Capture/WgcWindowVideoCaptureEngine.cs` |
+| Captura de áudio WASAPI por árvore: inclui a janela; na tela exclui a árvore do Concord | `desktop/Concord.Desktop/Capture/WasapiProcessLoopbackEngine.cs` |
+| Vídeo: WGC isolado para janela; DXGI Desktop Duplication para monitor; escala/conversão D3D11 comum | `desktop/Concord.Desktop/Capture/WgcWindowVideoCaptureEngine.cs` |
 | Orquestra start/stop/lifecycle de uma captura | `desktop/Concord.Desktop/Capture/NativeCaptureCoordinator.cs` |
 | Limite de fps pedido por balde de fichas (fonte acima do alvo publica o alvo, não metade da fonte; fonte abaixo do alvo, mesmo em rajadas irregulares, não perde quadro) | `desktop/Concord.Desktop/Capture/FramePacer.cs` |
 | Durante a captura: CPU acima do normal para os processos principal, renderer, GPU e utilitários (rede/áudio) do WebView2 e GPU alta (D3DKMT) para o processo de GPU — jogo pesado deixava o processo de rede na fila e o ping disparava; registrado no trace | `desktop/Concord.Desktop/WebViewHost/WebViewProcessPriority.cs`, ligado em `MainWindow.xaml.cs` |
@@ -54,7 +54,7 @@ interpolada):
 | `capture.listProcesses` | web → nativo (pedido) e nativo → web (resposta, mesmo tipo) | resposta: `{ sources: CaptureSourceDto[] }` |
 | `capture.start` | web → nativo | `{ processId, windowHandle? }` |
 | `capture.stop` | web → nativo | `{}` |
-| `capture.state` | nativo → web | `{ state, processId, audioLevel, reason }` |
+| `capture.state` | nativo → web | `{ state, processId, audioLevel, reason, audioAvailable }`; o `startGameCapture` só resolve em `Capturing` |
 | `capture.error` | nativo → web | `{ code, message }` |
 | `update.available` | nativo → web | `{ version, mandatory }` |
 | `update.ready` | nativo → web | `{ version }` |
@@ -94,8 +94,8 @@ ou BGRA (`alpha: "discard"`), conforme o formato do slot (`nativeVideoFrameInit`
 As duas faixas resultantes entram no transporte de
 tela do `RoomClient`: SFU quando configurado, mesh P2P como fallback.
 
-O caminho de vídeo limita os quadros pelo relógio QPC entregue pelo DXGI,
-recorta a janela, reduz para o tamanho solicitado e converte BGRA→NV12 no
+O caminho de vídeo limita os quadros pelo relógio da fonte (QPC no DXGI e
+`SystemRelativeTime` no WGC), reduz para o tamanho solicitado e converte BGRA→NV12 no
 video processor D3D11 (`Capture/GpuFrameProcessor.cs`) **antes** da leitura
 GPU→CPU. Sem a conversão na GPU, o Chromium convertia BGRA→NV12 na CPU antes
 do encoder de hardware: medido no app 1.0.4 (i5-7400 + GTX 1650, CS2), NVENC
@@ -148,17 +148,18 @@ O WASAPI opera em modo orientado a evento, já solicita float32 estéreo/48 kHz
 essa limitação. Mensagens nativas para o WebView2 são enfileiradas no
 dispatcher, nunca bloqueiam a thread de captura esperando a UI.
 
-## Isolamento do áudio do jogo — como é garantido estruturalmente
+## Isolamento do áudio — como é garantido estruturalmente
 
-`WasapiProcessLoopbackEngine` só sabe ativar
-`AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK` com
-`PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE` contra um `processId`
-específico — **não existe, no código, nenhuma forma de pedir loopback global
-do dispositivo**. `NativeCaptureCoordinator` também nunca aceita um
+`WasapiProcessLoopbackEngine` só ativa
+`AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`. Para janela usa
+`PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE` contra o PID validado; para
+tela inteira usa `EXCLUDE_TARGET_PROCESS_TREE` contra o processo do Concord,
+capturando o sistema sem devolver a chamada/WebView2 para a transmissão.
+`NativeCaptureCoordinator` nunca aceita um
 `processId` que não veio da última enumeração de janelas da sessão atual
 (`ProcessEnumerator`), então o JS não pode "adivinhar" um PID de outro
-usuário ou sessão. Ver `NativeCaptureCoordinatorTests.StartAsync_NeverTargetsAnotherProcessLikeDiscord`
-e `LoopbackActivationParams_OnlyEverBuildsProcessTreeMode_NeverGlobal`.
+usuário ou sessão. Falha/Windows antigo degrada para vídeo sem áudio e não
+derruba a transmissão. Ver `NativeCaptureCoordinatorTests`.
 
 ## Atualização — quem decide "agora é seguro"
 

@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+const bridge = await readFile(new URL("../app/concord-desktop.ts", import.meta.url), "utf8");
+const room = await readFile(new URL("../app/room-client.tsx", import.meta.url), "utf8");
+const coordinator = await readFile(new URL("../desktop/Concord.Desktop/Capture/NativeCaptureCoordinator.cs", import.meta.url), "utf8");
+const capture = await readFile(new URL("../desktop/Concord.Desktop/Capture/WgcWindowVideoCaptureEngine.cs", import.meta.url), "utf8");
+
+test("captura Desktop só resolve o start depois do estado Capturing", () => {
+  assert.match(bridge, /state\.state === "Capturing" && pendingStart/);
+  assert.match(bridge, /pendingStart\.resolve\(\{ audioAvailable: state\.audioAvailable/);
+  assert.match(bridge, /state\.state === "Failed" \|\| state\.state === "Idle"/);
+});
+
+test("duplo clique é travado por ref síncrona antes do primeiro await", () => {
+  const guard = room.indexOf("if (desktopCaptureStartingRef.current) return;");
+  const lock = room.indexOf("desktopCaptureStartingRef.current = true;", guard);
+  const firstAwait = room.indexOf("await", guard);
+  assert.ok(guard >= 0 && lock > guard && firstAwait > lock);
+});
+
+test("Idle ou Failed nativo retira a publicação fantasma uma única vez", () => {
+  assert.match(room, /state\.state === "Idle" \|\| state\.state === "Failed"/);
+  assert.match(room, /desktopNativeEndHandlingRef\.current/);
+  assert.match(room, /stopCurrentScreenRef\.current\(true\)/);
+});
+
+test("tela inteira exclui a árvore do Concord e falha de áudio não derruba vídeo", () => {
+  assert.match(coordinator, /LoopbackActivationParams\.ExcludingProcessTree\(Environment\.ProcessId\)/);
+  assert.match(coordinator, /O Windows não liberou o áudio desta fonte; o vídeo continua normalmente/);
+  assert.match(coordinator, /CaptureStartResult\.Ok\(_audioAvailable, audioWarning\)/);
+});
+
+test("janela usa WGC isolado e minimizar só drena quadros", () => {
+  assert.match(capture, /GraphicsCaptureItemInterop\.CreateForWindow\(windowHandle\)/);
+  assert.match(capture, /if \(NativeMethods\.IsIconic\(_targetWindow\)\) return;/);
+  assert.match(capture, /Ao restaurar a janela, os próximos quadros voltam/);
+});

@@ -91,7 +91,7 @@ public sealed record NativeCapabilitiesDto(
     bool WindowCaptureSupported,
     bool DevToolsEnabled);
 
-public sealed record CaptureStateDto(string State, int? ProcessId, double AudioLevel, string? Reason);
+public sealed record CaptureStateDto(string State, int? ProcessId, double AudioLevel, string? Reason, bool AudioAvailable);
 
 public sealed record CaptureErrorDto(string Code, string Message);
 

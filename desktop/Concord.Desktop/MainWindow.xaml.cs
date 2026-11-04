@@ -35,16 +35,16 @@ public partial class MainWindow : Window
     private ResizeMode _preFullscreenResizeMode = ResizeMode.CanResize;
     private Rect? _preFullscreenBounds;
     private bool _isFullscreen;
+    private bool? _capturePriorityActive;
     private WindowState _lastVisibleWindowState = WindowState.Normal;
     private DispatcherTimer? _updateBannerTimer;
 
     public MainWindow()
     {
         InitializeComponent();
-        _ = InitializeAsync();
-
         _trayIcon = new TrayIconService(this);
         _trayIcon.ExitRequested += (_, _) => { _allowClose = true; Close(); };
+        _ = InitializeAsync();
 
         StateChanged += (_, _) =>
         {
@@ -87,7 +87,15 @@ public partial class MainWindow : Window
             if (snapshot.State == CaptureLifecycleState.Capturing) _audioBridge.EnsureReady();
             // O evento pode vir da thread da captura; as APIs do WebView2 exigem a da UI.
             var capturing = snapshot.State is CaptureLifecycleState.Starting or CaptureLifecycleState.Capturing;
-            Dispatcher.BeginInvoke(() => WebViewProcessPriority.Apply(core.Environment, capturing));
+            if (_capturePriorityActive != capturing)
+            {
+                _capturePriorityActive = capturing;
+                Dispatcher.BeginInvoke(() =>
+                {
+                    WebViewProcessPriority.Apply(core.Environment, capturing);
+                    _trayIcon?.SetCaptureState(capturing);
+                });
+            }
         };
         _coordinator.SamplesCaptured += (_, samples) => _audioBridge.PublishSamples(samples.Span);
         _coordinator.FrameCaptured += (_, frame) => _videoBridge.PublishFrame(frame.Width, frame.Height, frame.Pixels.Span, frame.TimestampMicros, frame.Format);

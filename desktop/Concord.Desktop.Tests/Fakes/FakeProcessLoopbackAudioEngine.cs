@@ -6,6 +6,7 @@ namespace Concord.Desktop.Tests.Fakes;
 public sealed class FakeProcessLoopbackAudioEngine : IProcessLoopbackAudioEngine
 {
     public int? StartedForProcessId { get; private set; }
+    public LoopbackActivationParams? StartedWith { get; private set; }
     public bool StartThrows { get; set; }
     public bool Disposed { get; private set; }
 
@@ -16,10 +17,11 @@ public sealed class FakeProcessLoopbackAudioEngine : IProcessLoopbackAudioEngine
 
     public bool IsCapturing { get; private set; }
 
-    public Task StartAsync(int processId, CancellationToken cancellationToken)
+    public Task StartAsync(LoopbackActivationParams activation, CancellationToken cancellationToken)
     {
         if (StartThrows) throw new InvalidOperationException("falha simulada de ativação WASAPI");
-        StartedForProcessId = processId;
+        StartedForProcessId = activation.TargetProcessId;
+        StartedWith = activation;
         IsCapturing = true;
         return Task.CompletedTask;
     }

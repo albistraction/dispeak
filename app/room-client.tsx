@@ -487,6 +487,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [desktopDiagnostic, setDesktopDiagnostic] = useState<string | null>(null);
   const [desktopSourcesLoading, setDesktopSourcesLoading] = useState(false);
   const [desktopCaptureStarting, setDesktopCaptureStarting] = useState(false);
+  const desktopCaptureStartingRef = useRef(false);
+  const desktopNativeEndHandlingRef = useRef(false);
+  const stopCurrentScreenRef = useRef<(renegotiate: boolean) => Promise<void>>(async () => undefined);
   const [desktopCaptureState, setDesktopCaptureState] = useState<CaptureState | null>(null);
   const [desktopTab, setDesktopTab] = useState<"screen" | "window">("window");
   const [desktopSelectedKey, setDesktopSelectedKey] = useState<string | null>(null);
@@ -691,17 +694,30 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   useEffect(() => {
     const bridge = ensureConcordDesktopBridge();
     if (!bridge) return;
-    const unsubscribeState = bridge.onCaptureState((state) => setDesktopCaptureState(state));
+    const unsubscribeState = bridge.onCaptureState((state) => {
+      setDesktopCaptureState(state);
+      if ((state.state === "Idle" || state.state === "Failed") && desktopGameCaptureActiveRef.current && !desktopNativeEndHandlingRef.current) {
+        desktopNativeEndHandlingRef.current = true;
+        // O nativo já encerrou; evita mandar um segundo stop e esperar por um
+        // Idle que corretamente não será emitido de novo.
+        desktopGameCaptureActiveRef.current = false;
+        void desktopAudioContextRef.current?.close();
+        desktopAudioContextRef.current = null;
+        void stopCurrentScreenRef.current(true).finally(() => {
+          desktopNativeEndHandlingRef.current = false;
+          if (state.reason) setNotice({ kind: "warning", title: "A transmissão nativa foi encerrada", description: state.reason });
+        });
+      }
+    });
     const unsubscribeError = bridge.onCaptureError((error: CaptureErrorInfo) => {
       setShareCaptureError(error.message);
-      setNotice({ kind: "error", title: error.message });
+      if (!desktopCaptureStartingRef.current) setNotice({ kind: "error", title: error.message });
     });
     return () => { unsubscribeState(); unsubscribeError(); };
   }, [setNotice]);
 
   useEffect(() => {
     if (shareModal && isConcordDesktop()) void refreshDesktopCaptureSources();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- refreshDesktopCaptureSources é estável (definida no corpo do componente, sem dependências externas que mudem)
   }, [shareModal]);
 
   useEffect(() => {
@@ -4996,7 +5012,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     // primeiro como "superseded" assim que o segundo assume, mas só DEPOIS que a
     // Desktop Duplication do primeiro já tinha pegado quadros de verdade — a captura
     // ficava presa nesse engine descartado, sem vídeo e sem nenhum erro visível.
-    if (desktopCaptureStarting) return;
+    if (desktopCaptureStartingRef.current) return;
+    desktopCaptureStartingRef.current = true;
     setDesktopCaptureStarting(true);
     try {
       primeUiSounds();
@@ -5017,27 +5034,38 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       }
 
       const tracks: MediaStreamTrack[] = [];
-      let nativeCaptureStarted = false;
+      let nativeCaptureRequested = false;
       try {
         tracks.push(await createDesktopGameVideoTrack());
-        // Tela inteira não tem processo dono — sem faixa de áudio nativa (ver
-        // NativeCaptureCoordinator, que nem sobe o WASAPI nesse caso).
-        if (source.kind === "window") {
+        // A tela inteira usa loopback do sistema excluindo a árvore do Concord;
+        // janela usa apenas a árvore do aplicativo selecionado.
+        if (bridge.getCapabilities()?.processLoopbackSupported !== false) {
           const audioContext = new AudioContext({ sampleRate: 48000 });
           desktopAudioContextRef.current = audioContext;
           tracks.push(await createDesktopGameAudioTrack(audioContext));
         }
-        nativeCaptureStarted = true;
-        await bridge.startGameCapture(source, quality, fps);
+        nativeCaptureRequested = true;
+        const outcome = await bridge.startGameCapture(source, quality, fps);
+        if (!outcome.audioAvailable) {
+          for (let index = tracks.length - 1; index >= 0; index--) {
+            if (tracks[index].kind !== "audio") continue;
+            tracks[index].stop();
+            tracks.splice(index, 1);
+          }
+          void desktopAudioContextRef.current?.close();
+          desktopAudioContextRef.current = null;
+        }
         desktopGameCaptureActiveRef.current = true;
         const stream = new MediaStream(tracks);
-        const audioNote = source.kind === "screen" ? " — sem áudio (tela inteira não tem um processo dono só)." : " — só o áudio deste processo é transmitido.";
+        const audioNote = outcome.audioAvailable
+          ? source.kind === "screen" ? " — áudio do sistema ativo, sem retransmitir o Concord." : " — só o áudio deste aplicativo é transmitido."
+          : ` — ${outcome.warning ?? "áudio indisponível neste computador"}`;
         await publishCapturedScreenStream(stream, `Captura nativa de ${source.processName} ativa (${quality}p/${fps}fps)${audioNote}`);
       } catch (caught) {
         // Uma falha no meio (publicação inclusive) não pode deixar a captura
         // nativa rodando nem a UI "transmitindo": desfaz tudo, como em shareScreen.
         await stopCurrentScreen(true).catch(() => undefined);
-        if (nativeCaptureStarted) void bridge.stopGameCapture().catch(() => undefined);
+        if (nativeCaptureRequested) await bridge.stopGameCapture().catch(() => undefined);
         for (const track of tracks) track.stop();
         desktopGameCaptureActiveRef.current = false;
         void desktopAudioContextRef.current?.close();
@@ -5046,6 +5074,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         setNotice({ kind: "error", title: caught instanceof Error ? caught.message : "Falha ao iniciar a captura nativa." });
       }
     } finally {
+      desktopCaptureStartingRef.current = false;
       setDesktopCaptureStarting(false);
     }
   }
@@ -5090,7 +5119,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     stopScreenTuning();
     if (desktopGameCaptureActiveRef.current) {
       desktopGameCaptureActiveRef.current = false;
-      void ensureConcordDesktopBridge()?.stopGameCapture();
+      await ensureConcordDesktopBridge()?.stopGameCapture().catch(() => undefined);
       void desktopAudioContextRef.current?.close();
       desktopAudioContextRef.current = null;
     }
@@ -5122,6 +5151,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (!syncSessionRef.current) setPlaybackPaused(false);
     publishCallConnectionState();
   }
+
+  stopCurrentScreenRef.current = stopCurrentScreen;
 
   async function toggleCamera() {
     if (cameraStreamRef.current) { await stopCamera(true); return; }

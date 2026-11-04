@@ -57,7 +57,6 @@ public sealed class WebViewMessageBridge : IDisposable
 
         _core.WebMessageReceived += OnWebMessageReceived;
         _coordinator.StateChanged += OnCaptureStateChanged;
-        _coordinator.CaptureError += OnCaptureError;
         _updateService.FrontendUpdateAvailable += (_, _) => Send(NativeMessageType.UpdateAvailable, new UpdateAvailableDto(_updateService.LatestFrontendVersion ?? "", false));
         _updateService.NativeUpdateAvailable += (_, manifest) => Send(NativeMessageType.UpdateAvailable, new UpdateAvailableDto(manifest.Version, manifest.Mandatory));
         _updateService.NativeUpdateReady += (_, manifest) => Send(NativeMessageType.UpdateReady, new UpdateReadyDto(manifest.Version));
@@ -149,7 +148,9 @@ public sealed class WebViewMessageBridge : IDisposable
         }
 
         var quality = CaptureQualityOptions.Clamp(QualityLabelToLongestDimension(request.Quality), request.Fps);
-        await _coordinator.StartAsync(target, _sessionId, quality, CancellationToken.None).ConfigureAwait(false);
+        var start = await _coordinator.StartAsync(target, _sessionId, quality, CancellationToken.None).ConfigureAwait(false);
+        if (!start.Success)
+            Send(NativeMessageType.CaptureError, new CaptureErrorDto(start.ErrorCode ?? "capture-start-failed", start.ErrorMessage ?? "Não foi possível iniciar a captura."));
     }
 
     private static int QualityLabelToLongestDimension(int qualityLabel) => qualityLabel switch
@@ -160,10 +161,7 @@ public sealed class WebViewMessageBridge : IDisposable
     };
 
     private void OnCaptureStateChanged(object? sender, CaptureStateSnapshot snapshot) =>
-        Send(NativeMessageType.CaptureState, new CaptureStateDto(snapshot.State.ToString(), snapshot.ProcessId, snapshot.AudioLevel, snapshot.Reason));
-
-    private void OnCaptureError(object? sender, (string Code, string Message) error) =>
-        Send(NativeMessageType.CaptureError, new CaptureErrorDto(error.Code, error.Message));
+        Send(NativeMessageType.CaptureState, new CaptureStateDto(snapshot.State.ToString(), snapshot.ProcessId, snapshot.AudioLevel, snapshot.Reason, snapshot.AudioAvailable));
 
     private void Send<T>(NativeMessageType type, T payload) => SendRaw(type, JsonSerializer.SerializeToElement(payload, JsonOptions));
 
@@ -196,6 +194,5 @@ public sealed class WebViewMessageBridge : IDisposable
     {
         _core.WebMessageReceived -= OnWebMessageReceived;
         _coordinator.StateChanged -= OnCaptureStateChanged;
-        _coordinator.CaptureError -= OnCaptureError;
     }
 }

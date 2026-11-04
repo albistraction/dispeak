@@ -95,8 +95,8 @@ taxa (`NativeMessageValidatorTests`), comparação de versão/manifesto
 (`DesktopUpdateServiceTests`), conversão de formato de áudio
 (`AudioFormatConverterTests`) e o ciclo de vida da captura — start/stop/
 cleanup, duas capturas simultâneas, parada atrasada não derruba uma captura
-mais nova, e a garantia estrutural de que só o processo escolhido (nunca
-Discord/loopback global) é usado — em `NativeCaptureCoordinatorTests`, com
+mais nova, e a garantia estrutural de que janela inclui só o processo escolhido
+e tela inteira exclui a árvore do Concord — em `NativeCaptureCoordinatorTests`, com
 fakes de WASAPI/DXGI (nada de COM real roda em teste). Também cobre o anel de
 staging (`StagingRingTests`), o layout do shared buffer de vídeo
 (`VideoSharedBufferLayoutTests`) e o resumo de diagnóstico da captura
@@ -108,8 +108,9 @@ testes, todos passando.
 
 ## Pipeline de mídia e desempenho
 
-- A captura usa DXGI Desktop Duplication tanto para monitor quanto para
-  janela; no segundo caso recorta apenas a área da janela no monitor.
+- A janela usa Windows Graphics Capture (WGC), que entrega somente o conteúdo
+  do aplicativo mesmo quando outro programa está por cima. O monitor inteiro
+  usa DXGI Desktop Duplication, preservando o caminho de maior desempenho.
 - Recorte, redução até o limite solicitado (normalmente 1080p) e conversão
   BGRA→NV12 (BT.709, faixa limitada) acontecem no video processor D3D11
   (`Capture/GpuFrameProcessor.cs`). Só a imagem final cruza GPU→CPU, em NV12
@@ -148,7 +149,10 @@ testes, todos passando.
   O início da captura registra o video processor escolhido (por exemplo
   `Video processor: 1920x1080 B8G8R8A8_UNorm → 1920x1080 NV12 (conversão na
   GPU, BT.709 faixa limitada)`) ou o motivo do fallback para BGRA.
-- O áudio WASAPI é orientado a evento e já entra como float32 estéreo/48 kHz;
+- O áudio WASAPI é orientado a evento e já entra como float32 estéreo/48 kHz.
+  Janela inclui a árvore do aplicativo; tela inteira exclui a árvore do Concord.
+  Se o Windows não oferecer process loopback, o vídeo inicia sem áudio em vez
+  de falhar por inteiro;
   o medidor de nível é limitado a 10 Hz e o envio de amostras continua em
   tempo real. Mensagens de estado são enfileiradas na UI, nunca bloqueiam a
   thread de mídia.
@@ -302,10 +306,9 @@ etc.) — a lista completa está no histórico do repositório.
    de layout não dá erro de compilação, dá `HRESULT` de falha ou pior, dado
    incorreto silencioso).
 2. **`Capture/WgcWindowVideoCaptureEngine.cs` + `Capture/Interop/Direct3D11Interop.cs`** —
-   compila limpo, mas o caminho DXGI/D3D11 só se prova capturando uma janela
+   compila limpo, mas os caminhos WGC/DXGI/D3D11 só se provam capturando uma janela
    real em GPUs/drivers diferentes, incluindo jogo com exclusão de captura
-   ativada (heurística de quadro em branco). O nome `Wgc...` permaneceu apenas
-   por compatibilidade interna; a implementação atual não usa WGC.
+   ativada (heurística de quadro em branco), janela coberta e monitor real.
 3. ~~O fluxo completo de captura de jogo...~~ **Testado ponta a ponta nesta
    sessão** (tela inteira e janela, com espectador real). Encontrou e corrigiu
    3 bugs reais que só apareciam em runtime: (a) `capture.listProcesses`/

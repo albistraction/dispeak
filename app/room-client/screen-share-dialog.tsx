@@ -70,7 +70,8 @@ function DesktopShareDialog({ onClose, channelName, error, desktop }: ScreenShar
     document.getElementById(tabId(next))?.focus();
   }
   const status = <>
-    {capturing && <small className="text-xs text-stone-500 dark:text-stone-400">Transmitindo — nível de áudio: {Math.round((desktop.captureState?.audioLevel ?? 0) * 100)}%</small>}
+    {capturing && desktop.captureState?.audioAvailable !== false && <small className="text-xs text-stone-500 dark:text-stone-400">Transmitindo — nível de áudio: {Math.round((desktop.captureState?.audioLevel ?? 0) * 100)}%</small>}
+    {capturing && desktop.captureState?.audioAvailable === false && desktop.captureState.reason && <p className="rounded-lg bg-amber-50 p-2.5 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-200" role="status">{desktop.captureState.reason}</p>}
     {desktop.captureState?.state === "Failed" && <p className={ALERT_CLASS} role="alert">{desktop.captureState.reason}</p>}
     {error && <p className={ALERT_CLASS} role="alert">{error}</p>}
   </>;

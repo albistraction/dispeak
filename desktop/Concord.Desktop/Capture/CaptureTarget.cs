@@ -30,4 +30,4 @@ public enum CaptureLifecycleState
     Failed,
 }
 
-public sealed record CaptureStateSnapshot(CaptureLifecycleState State, int? ProcessId, double AudioLevel, string? Reason);
+public sealed record CaptureStateSnapshot(CaptureLifecycleState State, int? ProcessId, double AudioLevel, string? Reason, bool AudioAvailable = false);

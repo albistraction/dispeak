@@ -26,16 +26,18 @@ public class NativeCaptureCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_ForScreenTarget_NeverStartsAudioEngine()
+    public async Task StartAsync_ForScreenTarget_CapturesSystemAudioExcludingConcordTree()
     {
-        var audioFactoryCalls = 0;
+        var audio = new FakeProcessLoopbackAudioEngine();
         var video = new FakeWindowVideoCaptureEngine();
-        var coordinator = new NativeCaptureCoordinator(() => { audioFactoryCalls++; return new FakeProcessLoopbackAudioEngine(); }, () => video, SessionId);
+        var coordinator = new NativeCaptureCoordinator(() => audio, () => video, SessionId);
 
         var result = await coordinator.StartAsync(MakeTarget(kind: CaptureTargetKind.Screen), SessionId, CancellationToken.None);
 
         Assert.True(result.Success);
-        Assert.Equal(0, audioFactoryCalls); // tela inteira não tem processo dono — nunca cria o engine de áudio
+        Assert.True(result.AudioAvailable);
+        Assert.Equal(ProcessLoopbackMode.ExcludeTargetProcessTree, audio.StartedWith?.Mode);
+        Assert.Equal(Environment.ProcessId, audio.StartedWith?.TargetProcessId);
         Assert.Equal(CaptureTargetKind.Screen, video.StartedForKind);
     }
 
@@ -55,14 +57,50 @@ public class NativeCaptureCoordinatorTests
     }
 
     [Fact]
-    public void LoopbackActivationParams_OnlyEverBuildsProcessTreeMode_NeverGlobal()
+    public void LoopbackActivationParams_BuildsIncludeAndSafeSystemExclusionModes()
     {
         var parameters = LoopbackActivationParams.ForProcessTree(4242);
         Assert.Equal(ProcessLoopbackMode.IncludeTargetProcessTree, parameters.Mode);
         Assert.Equal(4242, parameters.TargetProcessId);
-        // Não existe, de propósito, nenhuma forma de pedir loopback global do
-        // dispositivo — só o construtor acima, que sempre exige um PID > 0.
+        var exclusion = LoopbackActivationParams.ExcludingProcessTree(123);
+        Assert.Equal(ProcessLoopbackMode.ExcludeTargetProcessTree, exclusion.Mode);
+        Assert.Equal(123, exclusion.TargetProcessId);
         Assert.Throws<ArgumentOutOfRangeException>(() => LoopbackActivationParams.ForProcessTree(0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => LoopbackActivationParams.ExcludingProcessTree(0));
+    }
+
+    [Fact]
+    public async Task StartAsync_WhenAudioFails_KeepsVideoCapturingAndReportsNoAudio()
+    {
+        var audio = new FakeProcessLoopbackAudioEngine { StartThrows = true };
+        var video = new FakeWindowVideoCaptureEngine();
+        var coordinator = new NativeCaptureCoordinator(() => audio, () => video, SessionId);
+
+        var result = await coordinator.StartAsync(MakeTarget(), SessionId, CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.False(result.AudioAvailable);
+        Assert.NotNull(result.Warning);
+        Assert.True(coordinator.IsCapturing);
+        Assert.True(video.IsCapturing);
+        Assert.True(audio.Disposed);
+    }
+
+    [Fact]
+    public async Task UnexpectedStop_EmitsOneIdleWithReason()
+    {
+        var audio = new FakeProcessLoopbackAudioEngine();
+        var video = new FakeWindowVideoCaptureEngine();
+        var coordinator = new NativeCaptureCoordinator(() => audio, () => video, SessionId);
+        var terminal = new List<CaptureStateSnapshot>();
+        coordinator.StateChanged += (_, state) => { if (state.State == CaptureLifecycleState.Idle) terminal.Add(state); };
+        await coordinator.StartAsync(MakeTarget(), SessionId, CancellationToken.None);
+
+        video.SimulateStop(WindowCaptureStopReason.WindowClosed);
+        await Task.Delay(50);
+
+        var idle = Assert.Single(terminal);
+        Assert.Contains("fechada", idle.Reason);
     }
 
     [Fact]
@@ -125,15 +163,11 @@ public class NativeCaptureCoordinatorTests
         var audio = new FakeProcessLoopbackAudioEngine();
         var video = new FakeWindowVideoCaptureEngine { StartThrowsUnsupported = true };
         var coordinator = new NativeCaptureCoordinator(() => audio, () => video, SessionId);
-        (string Code, string Message)? capturedError = null;
-        coordinator.CaptureError += (_, error) => capturedError = error;
-
         var result = await coordinator.StartAsync(MakeTarget(), SessionId, CancellationToken.None);
 
         Assert.False(result.Success);
         Assert.Equal("unsupported", result.ErrorCode);
         Assert.True(audio.Disposed);
-        Assert.NotNull(capturedError);
         Assert.False(coordinator.IsCapturing);
     }
 
