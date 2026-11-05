@@ -191,7 +191,7 @@
     {
       "id": "UI",
       "description": "Componentes compartilhados de interface (botão, diálogo, campo, avatar, badge, toast, tooltip, botão da barra de servidores).",
-      "files": ["app/ui/index.ts", "app/ui/avatar.tsx", "app/ui/badge.tsx", "app/ui/button.tsx", "app/ui/dialog.tsx", "app/ui/field.tsx", "app/ui/image-crop-dialog.tsx", "app/ui/notice.ts", "app/ui/rail-button.tsx", "app/ui/toast.tsx", "app/ui/tooltip-provider.tsx", "app/globals.css"],
+      "files": ["app/ui/index.ts", "app/ui/avatar.tsx", "app/ui/badge.tsx", "app/ui/button.tsx", "app/ui/dialog.tsx", "app/ui/field.tsx", "app/ui/image-crop-dialog.tsx", "app/ui/notice.ts", "app/ui/rail-button.tsx", "app/ui/brand-mark.tsx", "app/ui/toast.tsx", "app/ui/tooltip-provider.tsx", "app/globals.css"],
       "symbols": ["useNotice", "Toast", "Dialog", "Button", "IconButton", "RailButton"],
       "endpoints": [],
       "events": [],
@@ -366,6 +366,7 @@
     { "path": "app/ui/index.ts", "purpose": "Componentes compartilhados de interface (botão, diálogo, campo, avatar, badge, toast, tooltip, botão da barra de servidores).", "module": "UI", "importantSymbols": [], "dependsOn": [], "usedBy": [] },
     { "path": "app/ui/notice.ts", "purpose": "Componentes compartilhados de interface (botão, diálogo, campo, avatar, badge, toast, tooltip, botão da barra de servidores).", "module": "UI", "importantSymbols": [], "dependsOn": [], "usedBy": [] },
     { "path": "app/ui/rail-button.tsx", "purpose": "Componentes compartilhados de interface (botão, diálogo, campo, avatar, badge, toast, tooltip, botão da barra de servidores).", "module": "UI", "importantSymbols": [], "dependsOn": [], "usedBy": [] },
+    { "path": "app/ui/brand-mark.tsx", "purpose": "Logo do Concord com variante para fundo escuro (perninha de baixo em tinta clara), por tema ou forçada.", "module": "UI", "importantSymbols": ["BrandMark"], "dependsOn": [], "usedBy": ["app/page.tsx", "app/workspace-client/server-rail.tsx"] },
     { "path": "app/bug-report.tsx", "purpose": "Relato de bug pelo app: modal com animação e envio por e-mail ao responsável (BUG_REPORT_EMAIL).", "module": "BUG_REPORT", "importantSymbols": [], "dependsOn": [], "usedBy": [] },
     { "path": "scripts/voice-bench.mjs", "purpose": "Bancada de supressão de ruído (npm run voice-bench)", "module": "VOICE", "importantSymbols": [], "dependsOn": [], "usedBy": [] },
     { "path": "app/room-client/voice-chain.ts", "purpose": "Cadeia de processamento do microfone (buildVoiceChain)", "module": "VOICE", "importantSymbols": [], "dependsOn": [], "usedBy": [] },

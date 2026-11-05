@@ -23,7 +23,12 @@ P2P. Railway só autentica/proxya a negociação, nunca recebe a mídia.
 - [`railway.toml`](../../railway.toml) (frontend) e
   [`backend/railway.toml`](../../backend/railway.toml) — `healthcheckPath`
   `/` e `/health` respectivamente, `restartPolicyType=ON_FAILURE`,
-  `restartPolicyMaxRetries=3`.
+  `restartPolicyMaxRetries=3`. `watchPatterns` (a partir da raiz do repo)
+  limita o que dispara deploy: o frontend só redeploya com `app/`, `worker/`,
+  `public/` e os arquivos de build da raiz; o backend só com `backend/`.
+  Commit só de `desktop/`, `docs/` ou `tests/` não gera deploy. Arquivo novo
+  que o build do frontend passe a ler precisa entrar na lista
+  (`tests/brand-assets.test.mjs` trava os padrões).
 - [`worker/index.ts`](../../worker/index.ts) — entrada do servidor (roda
   dentro do `vinext start`, em Node, com o `process.env` do processo): rota
   `/_vinext/image` (otimização de imagem) + headers de segurança e CSP

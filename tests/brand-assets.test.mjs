@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+const root = new URL("../", import.meta.url);
+const read = (path) => readFile(new URL(path, root));
+const PNG_SIGNATURE = "89504e470d0a1a0a";
+
+function pngSize(bytes) {
+  assert.equal(bytes.subarray(0, 8).toString("hex"), PNG_SIGNATURE, "não é PNG");
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+}
+
+test("favicon.ico é quadrado em 16/32/48 com entradas PNG válidas", async () => {
+  const ico = await read("public/favicon.ico");
+  assert.equal(ico.readUInt16LE(0), 0);
+  assert.equal(ico.readUInt16LE(2), 1, "tipo ícone");
+  const count = ico.readUInt16LE(4);
+  const sizes = [];
+  for (let i = 0; i < count; i++) {
+    const entry = 6 + 16 * i;
+    const declared = ico[entry] || 256;
+    const length = ico.readUInt32LE(entry + 8);
+    const offset = ico.readUInt32LE(entry + 12);
+    const image = pngSize(ico.subarray(offset, offset + length));
+    assert.deepEqual(image, { width: declared, height: declared });
+    sizes.push(declared);
+  }
+  assert.deepEqual(sizes, [16, 32, 48]);
+});
+
+test("ícones da aba e da tela inicial existem e são quadrados", async () => {
+  assert.deepEqual(pngSize(await read("public/apple-touch-icon.png")), { width: 180, height: 180 });
+  const svg = (await read("public/icon.svg")).toString("utf8");
+  assert.match(svg, /viewBox="0 0 64 64"/);
+  assert.match(svg, /@media \(prefers-color-scheme: dark\)/);
+  assert.equal((svg.match(/href="data:image\/png;base64,/g) ?? []).length, 2, "variante clara e escura embutidas");
+  const layout = (await read("app/layout.tsx")).toString("utf8");
+  for (const path of ["/favicon.ico", "/icon.svg", "/apple-touch-icon.png"]) assert.ok(layout.includes(`"${path}"`), `${path} declarado no layout`);
+});
+
+test("variante escura do logo tem o mesmo tamanho e entra onde o fundo é escuro", async () => {
+  assert.deepEqual(pngSize(await read("public/concord-mark-dark.png")), pngSize(await read("public/concord-mark.png")));
+  const mark = (await read("app/ui/brand-mark.tsx")).toString("utf8");
+  assert.match(mark, /src="\/concord-mark\.png"[^>]*dark:hidden/);
+  assert.match(mark, /src="\/concord-mark-dark\.png"[^>]*hidden object-contain dark:block/);
+  const layout = (await read("app/layout.tsx")).toString("utf8");
+  assert.match(layout, /<source srcSet="\/concord-mark-dark\.png" media="\(prefers-color-scheme: dark\)" \/>/);
+});
+
+test("commit só de desktop não redeploya os serviços do Railway", async () => {
+  const frontend = (await read("railway.toml")).toString("utf8");
+  const backend = (await read("backend/railway.toml")).toString("utf8");
+  const patterns = (toml) => [...(toml.match(/watchPatterns = \[([\s\S]*?)\]/)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+  const front = patterns(frontend);
+  assert.ok(front.includes("/app/**") && front.includes("/worker/**") && front.includes("/public/**") && front.includes("/package-lock.json"));
+  assert.deepEqual(patterns(backend), ["/backend/**"]);
+  for (const pattern of [...front, ...patterns(backend)]) assert.ok(!/desktop|docs|tests|^\/\*\*$/.test(pattern), `${pattern} dispararia deploy à toa`);
+});

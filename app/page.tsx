@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useState, useSyncExternalStore } from "react";
 import { api, ApiError, onSessionExpired, prefetch } from "./api-client";
 import { AdminPanel } from "./features/account/admin-panel";
-import { Button, FormError, TextInput } from "./ui";
+import { BrandMark, Button, FormError, TextInput } from "./ui";
 import WorkspaceClient, { User } from "./workspace-client";
 import { readTheme, subscribeTheme, type Theme } from "./workspace-client/local-preferences";
 
@@ -111,7 +111,7 @@ export default function Page() {
 
   if (loading) return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-stone-100 dark:bg-stone-950" data-theme={theme}>
-      <img src="/concord-mark.png" alt="" className="h-14 w-14 animate-brand-breathe object-contain" />
+      <BrandMark className="h-14 w-14 animate-brand-breathe" />
       <p className="text-sm text-stone-500 dark:text-stone-400">Consultando o servidor…</p>
     </main>
   );
@@ -120,7 +120,7 @@ export default function Page() {
     <main className="grid min-h-screen place-items-center bg-gradient-to-br from-brand-50 via-stone-100 to-brand-100 px-4 py-10 dark:from-stone-950 dark:via-stone-950 dark:to-brand-950" data-theme={theme}>
       <div className="grid w-full max-w-4xl gap-0 overflow-hidden rounded-3xl bg-white shadow-2xl md:grid-cols-2 dark:bg-stone-900">
         <section className="hidden flex-col justify-between bg-brand-700 p-10 text-brand-50 md:flex">
-          <span className="flex items-center gap-2.5 text-lg font-semibold"><img src="/concord-mark.png" alt="" className="h-9 w-9 object-contain" />Concord</span>
+          <span className="flex items-center gap-2.5 text-lg font-semibold"><BrandMark surface="dark" className="h-9 w-9" />Concord</span>
           <div className="grid gap-3">
             <h1 className="text-3xl font-semibold leading-tight text-white">Uma sala privada para assistir junto.</h1>
             <p className="text-sm text-brand-100/90">Voz, chat e votação de pausa entre amigos — sem servidor de mídia, sem analytics, sem terceiros.</p>
@@ -128,7 +128,7 @@ export default function Page() {
           <p className="text-xs text-brand-200/70">Convite apenas. Sem anúncios.</p>
         </section>
         <section className="flex flex-col justify-center gap-6 p-8 sm:p-10">
-          <span className="flex items-center gap-2 text-sm font-semibold text-stone-800 md:hidden dark:text-stone-100"><img src="/concord-mark.png" alt="" className="h-7 w-7 object-contain" />Concord</span>
+          <span className="flex items-center gap-2 text-sm font-semibold text-stone-800 md:hidden dark:text-stone-100"><BrandMark className="h-7 w-7" />Concord</span>
           {completion === "registration" ? <CompletionPanel title="Pedido enviado" body="O administrador recebeu seu cadastro. Depois que ele aprovar, volte aqui e entre com seu e-mail e senha." action={() => showAccountMode("login")} actionLabel="Voltar ao login" />
           : completion === "recovery" ? <CompletionPanel title="Confira seu e-mail" body="Se existir uma conta aprovada com esse endereço, você receberá um link válido por 30 minutos." action={() => showAccountMode("login")} actionLabel="Voltar ao login" />
           : completion === "reset" ? <CompletionPanel title="Senha redefinida" body="Sua nova senha já está ativa. Por segurança, as sessões anteriores foram encerradas." action={() => showAccountMode("login")} actionLabel="Entrar novamente" />

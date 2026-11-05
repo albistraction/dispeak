@@ -1,6 +1,10 @@
 [build]
 builder = "DOCKERFILE"
 dockerfilePath = "Dockerfile"
+# Só mudança no backend dispara deploy deste serviço (root /backend). Os
+# padrões do Railway valem a partir da raiz do repositório, mesmo com root
+# directory configurado.
+watchPatterns = ["/backend/**"]
 
 [deploy]
 healthcheckPath = "/health"

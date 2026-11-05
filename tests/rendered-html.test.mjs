@@ -379,7 +379,7 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.match(signaling, /type = "presence_state"/);
   assert.match(signaling, /TrySendAsync/);
   assert.ok((signaling.match(/TrySendRawAsync\(client/g) ?? []).length >= 2, "entrada e saída não podem falhar por causa de outro socket encerrado");
-  assert.match(await readFile(new URL("app/workspace-client/server-rail.tsx", root), "utf8"), /<img src="\/concord-mark\.png" alt=""/);
+  assert.match(await readFile(new URL("app/workspace-client/server-rail.tsx", root), "utf8"), /<BrandMark className="h-8 w-8" \/>/);
 });
 
 test("mantém servidores privados e libera chat somente depois da amizade", async () => {

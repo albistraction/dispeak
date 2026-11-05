@@ -6,4 +6,5 @@ export { ImageCropDialog, type CropKind } from "./image-crop-dialog";
 export { Field, TextInput, TextArea, Select, FormError, InlineLabel } from "./field";
 export { Toast, useNotice, type Notice, type NoticeInput, type NoticeKind } from "./toast";
 export { RailButton } from "./rail-button";
+export { BrandMark } from "./brand-mark";
 export { TooltipProvider } from "./tooltip-provider";
