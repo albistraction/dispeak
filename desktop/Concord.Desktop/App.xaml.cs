@@ -108,6 +108,7 @@ public partial class App : System.Windows.Application
             revealed = true;
             WindowGeometry.SetCloaked(hwnd, false);
             main.ShowInTaskbar = true;
+            main.ShowActivated = true; // só a primeira exibição (camuflada) é sem ativar
             main.Activate();
             _splash?.FadeOutAndClose();
             _splash = null;

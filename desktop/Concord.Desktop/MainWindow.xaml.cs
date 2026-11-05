@@ -257,13 +257,22 @@ public partial class MainWindow : Window
         return true;
     }
 
+    /// <summary>Mostra a janela escondida na bandeja. Na partida ela é mostrada camuflada com
+    /// <c>ShowActivated = false</c> (ver App.xaml.cs); se ficasse assim, <c>Show()</c> numa janela
+    /// maximizada lança InvalidOperationException (o WPF não mostra maximizada sem ativar).</summary>
+    internal static void ShowFromTray(Window window)
+    {
+        window.ShowActivated = true;
+        window.Show();
+    }
+
     /// <summary>Chamado quando uma segunda execução do Concord pede para esta aparecer
     /// (ver <see cref="SingleInstance"/>): volta da bandeja/minimizado e vem para a frente.</summary>
     public void BringToFront()
     {
         var wasAway = !IsVisible || WindowState == WindowState.Minimized;
         if (wasAway && TryInstallReadyUpdate()) return;
-        if (!IsVisible) Show();
+        if (!IsVisible) ShowFromTray(this);
         if (WindowState == WindowState.Minimized) WindowState = _isFullscreen ? WindowState.Normal : _lastVisibleWindowState;
         Activate();
         // Activate sozinho às vezes só pisca na barra de tarefas; alternar Topmost
