@@ -287,6 +287,12 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
 
     /// <summary>Taxa da fonte e da publicação a cada ~1 s (e o resumo do trace, se ligado),
     /// nos dois caminhos — fora da thread de captura, então nunca a atrasa.</summary>
+    private bool TargetWindowMinimized()
+    {
+        var window = _targetWindow != IntPtr.Zero ? _targetWindow : _hwnd;
+        return window != IntPtr.Zero && NativeMethods.IsIconic(window);
+    }
+
     private void StartRateTimer()
     {
         _rateTimer?.Dispose();
@@ -294,7 +300,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         {
             if (!_isCapturing || _stats.TryCloseWindow(Stopwatch.GetTimestamp(), out var rate) is not { } summary) return;
             if (CaptureTrace.Enabled) CaptureTrace.Write(summary);
-            RateMeasured?.Invoke(this, rate);
+            RateMeasured?.Invoke(this, rate with { SourceMinimized = TargetWindowMinimized() });
         }, null, TimeSpan.FromMilliseconds(250), TimeSpan.FromMilliseconds(250));
     }
 

@@ -254,7 +254,10 @@ Cliente↔servidor, JSON, campo `type` discrimina (ver
 Definidos em `WireMessage` (`app/room-client.tsx`):
 `vote_request`, `vote`, `vote_result`, `playback_state`, `screen_state`
 (legado), `media_state` (substitui `screen_state` para anunciar
-tela/webcam), `sync_start`, `sync_state`, `sync_ready`, `sync_stop`. Detalhe
+tela/webcam), `screen_source_state` (`minimized`: quem transmite pelo app desktop
+minimizou a janela; quem assiste troca o "Carregando…" por um aviso — vem do
+`sourceMinimized` do `capture.stats` nativo e é reenviado na abertura do canal),
+`sync_start`, `sync_state`, `sync_ready`, `sync_stop`. Detalhe
 completo em [media-and-webrtc.md](media-and-webrtc.md).
 
 O anúncio de tela SFU usa o WebSocket (`sfu_media_state`) e não depende de

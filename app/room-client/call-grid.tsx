@@ -8,8 +8,9 @@ import { displayedMediaUrl } from "./media-cdn";
 import { StreamStallIndicator } from "./stream-stall";
 import { CALL_GRID_ASPECT, clampMembersRowHeight, defaultMembersRowHeight, fitCallGrid, membersRowBounds, membersRowKeyHeight, tileBackgroundColor, type CallGridParticipant, type CallGridTile } from "./call-grid-layout";
 
-/** `stallName` (tela de outra pessoa sendo assistida): mostra o carregando/"travou" quando os quadros param de chegar. */
-export function CallStreamVideo({ stream, fit, stallName }: { stream: MediaStream; fit: "contain" | "cover"; stallName?: string }) {
+/** `stallName` (tela de outra pessoa sendo assistida): mostra o carregando/"travou" quando os quadros param de chegar,
+ *  ou o aviso de janela minimizada com `sourceMinimized`. */
+export function CallStreamVideo({ stream, fit, stallName, sourceMinimized = false }: { stream: MediaStream; fit: "contain" | "cover"; stallName?: string; sourceMinimized?: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const video = videoRef.current;
@@ -20,7 +21,7 @@ export function CallStreamVideo({ stream, fit, stallName }: { stream: MediaStrea
   }, [stream]);
   return <>
     <video className={`absolute inset-0 h-full w-full bg-black ${fit === "cover" ? "object-cover" : "object-contain"}`} ref={videoRef} autoPlay playsInline muted><track kind="captions" label="Sem legendas disponíveis" /></video>
-    {stallName !== undefined && <StreamStallIndicator videoRef={videoRef} stream={stream} displayName={stallName} compact />}
+    {stallName !== undefined && <StreamStallIndicator videoRef={videoRef} stream={stream} displayName={stallName} sourceMinimized={sourceMinimized} compact />}
   </>;
 }
 
@@ -66,7 +67,7 @@ export function CallTile({ tile, onSelect, selected = false, avatarSize = "xl", 
   const [optionsMenu, setOptionsMenu] = useState<MenuPoint | null>(null);
   const body = <>
     {tile.kind === "participant" && (tile.camera?.stream ? <CallStreamVideo stream={tile.camera.stream} fit="cover" /> : <span className="absolute inset-0 grid place-items-center"><Avatar name={tile.participant.displayName} url={tile.participant.avatarUrl ? displayedMediaUrl(tile.participant.avatarUrl) : null} accent={tile.participant.accentColor} size={avatarSize} className={`shadow-lg transition-shadow duration-200 ${speaking ? "ring-[3px] ring-brand-400" : ""}`} /></span>)}
-    {tile.kind === "stream" && (tile.source.stream ? <CallStreamVideo stream={tile.source.stream} fit={tile.source.kind === "screen" ? "contain" : "cover"} stallName={tile.source.kind === "screen" && !tile.source.local ? tile.source.displayName : undefined} /> : <span className="absolute inset-0 grid place-content-center justify-items-center gap-2 px-4 text-center text-stone-300"><RiCastFill className="h-7 w-7" /><span className="rounded-full bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-lg group-hover:bg-brand-500">Assistir transmissão</span></span>)}
+    {tile.kind === "stream" && (tile.source.stream ? <CallStreamVideo stream={tile.source.stream} fit={tile.source.kind === "screen" ? "contain" : "cover"} stallName={tile.source.kind === "screen" && !tile.source.local ? tile.source.displayName : undefined} sourceMinimized={tile.source.sourceMinimized} /> : <span className="absolute inset-0 grid place-content-center justify-items-center gap-2 px-4 text-center text-stone-300"><RiCastFill className="h-7 w-7" /><span className="rounded-full bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-lg group-hover:bg-brand-500">Assistir transmissão</span></span>)}
     {tile.kind === "sync" && <span className="absolute inset-0 grid place-content-center justify-items-center gap-2 px-4 text-center text-stone-100"><span className="grid h-10 w-10 place-items-center rounded-full border border-white/20 bg-black/40"><RiPlayFill className="h-5 w-5" /></span><b className="line-clamp-2 max-w-full text-sm font-semibold">{tile.title}</b></span>}
     {tile.kind === "stream" && tile.source.kind === "screen" && <span className="pointer-events-none absolute left-2 top-2 rounded-md bg-red-600 px-1.5 py-0.5 text-[10px] font-bold uppercase leading-4 tracking-wide text-white">Ao vivo</span>}
     <span className={NAME_PILL}>

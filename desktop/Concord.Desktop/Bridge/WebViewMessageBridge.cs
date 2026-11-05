@@ -176,7 +176,7 @@ public sealed class WebViewMessageBridge : IDisposable
         Send(NativeMessageType.CaptureState, new CaptureStateDto(snapshot.State.ToString(), snapshot.ProcessId, snapshot.AudioLevel, snapshot.Reason, snapshot.AudioAvailable));
 
     private void OnCaptureRateMeasured(object? sender, CaptureRate rate) =>
-        Send(NativeMessageType.CaptureStats, new CaptureStatsDto(Math.Round(rate.SourceFps, 1), Math.Round(rate.PublishedFps, 1)));
+        Send(NativeMessageType.CaptureStats, new CaptureStatsDto(Math.Round(rate.SourceFps, 1), Math.Round(rate.PublishedFps, 1), rate.SourceMinimized));
 
     private void Send<T>(NativeMessageType type, T payload) => SendRaw(type, JsonSerializer.SerializeToElement(payload, JsonOptions));
 

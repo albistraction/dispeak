@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
-import { BOTTLENECK_NOTICE_IDLE, BOTTLENECK_PERSIST_MS, BOTTLENECK_REPEAT_MS, CAPTURE_ADAPTATION_IDLE, CAPTURE_ADAPT_AFTER_MS, SCREEN_BOTTLENECK_NOTICES, captureFpsBetween, diagnoseScreenBottleneck, markBottleneckAnnounced, pushScreenSample, stepBottleneckNotice, stepCaptureAdaptation, streamStallMessage, streamStallPhase, nativeSourceExpectsMotion, NATIVE_CAPTURE_STATS_STALE_MS } from "../app/room-client/stream-health.ts";
+import { streamMinimizedMessage, withSourceMinimized, BOTTLENECK_NOTICE_IDLE, BOTTLENECK_PERSIST_MS, BOTTLENECK_REPEAT_MS, CAPTURE_ADAPTATION_IDLE, CAPTURE_ADAPT_AFTER_MS, SCREEN_BOTTLENECK_NOTICES, captureFpsBetween, diagnoseScreenBottleneck, markBottleneckAnnounced, pushScreenSample, stepBottleneckNotice, stepCaptureAdaptation, streamStallMessage, streamStallPhase, nativeSourceExpectsMotion, NATIVE_CAPTURE_STATS_STALE_MS } from "../app/room-client/stream-health.ts";
 import { readVideoStats } from "../app/room-client/stream-stats.ts";
 import { VOICE_GATE_WORKLET_SOURCE } from "../app/room-client/voice-gate-worklet.ts";
 
@@ -173,4 +173,19 @@ test("captura nativa: jogo em segundo plano (fonte entregando pouco) não vira a
 test("captura nativa sem leitura recente (app antigo) mantém o critério anterior", () => {
   assert.equal(nativeSourceExpectsMotion(null, 1000, 60), true);
   assert.equal(nativeSourceExpectsMotion({ at: 0, sourceFps: 5 }, NATIVE_CAPTURE_STATS_STALE_MS + 1, 60), true);
+});
+
+test("janela minimizada no desktop: aviso com o nome em vez de carregando", () => {
+  assert.equal(streamMinimizedMessage(" Ana "), "Ana minimizou a janela transmitida");
+  assert.equal(streamMinimizedMessage(""), "A janela transmitida foi minimizada");
+});
+
+test("janela minimizada: o conjunto por sessão só muda quando o estado muda", () => {
+  const empty = new Set();
+  const minimized = withSourceMinimized(empty, "s1", true);
+  assert.deepEqual([...minimized], ["s1"]);
+  assert.equal(withSourceMinimized(minimized, "s1", true), minimized, "repetido: mesmo Set, sem re-render");
+  assert.equal(withSourceMinimized(empty, "s1", false), empty);
+  assert.deepEqual([...withSourceMinimized(minimized, "s1", false)], []);
+  assert.deepEqual([...minimized], ["s1"], "não muta o anterior");
 });

@@ -63,6 +63,9 @@ export type WireMessage =
   | { type: "vote_result"; id: string; approved: boolean }
   | { type: "playback_state"; paused: boolean }
   | { type: "screen_state"; active: boolean }
+  // Quem transmite pelo app desktop minimizou (ou restaurou) a janela transmitida: o Windows
+  // para de entregar quadro dela, e quem assiste troca o "Carregando…" por um aviso.
+  | { type: "screen_source_state"; minimized: boolean }
   | { type: "media_state"; kind: "screen" | "camera"; active: boolean; streamId: string; displayName: string; transport?: "mesh" | "sfu"; sfuSessionId?: string; sfuTracks?: SfuTrackDescriptor[] }
   | { type: "sync_start"; id: string; mediaUrl: string; mediaTitle: string; positionSeconds: number; paused: boolean; kind?: SyncKind }
   | { type: "sync_state"; id: string; positionSeconds: number; paused: boolean }

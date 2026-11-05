@@ -122,7 +122,7 @@ public sealed record ShellAudioStateRequest(bool MicMuted, bool OutputMuted, boo
 
 public sealed record ShellAudioCommandDto(string Action);
 
-public sealed record CaptureStatsDto(double SourceFps, double PublishedFps);
+public sealed record CaptureStatsDto(double SourceFps, double PublishedFps, bool SourceMinimized = false);
 
 /// <summary>O que o menu da bandeja pode pedir à página.</summary>
 public enum TrayAudioAction { ToggleMic, ToggleOutput }

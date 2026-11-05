@@ -5,8 +5,9 @@ namespace Concord.Desktop.Capture;
 /// <summary>Quadros/s de uma janela de 1 s: quantos o Windows entregou (<see cref="SourceFps"/>,
 /// antes do limite de fps) e quantos saíram para a página (<see cref="PublishedFps"/>). A
 /// página usa a diferença para separar "a fonte está parada" (jogo em segundo plano, tela
-/// sem mudança) de "a captura não está dando conta".</summary>
-public readonly record struct CaptureRate(double SourceFps, double PublishedFps);
+/// sem mudança) de "a captura não está dando conta". <see cref="SourceMinimized"/>: a janela
+/// transmitida está minimizada — o Windows não entrega quadro dela, e quem assiste é avisado.</summary>
+public readonly record struct CaptureRate(double SourceFps, double PublishedFps, bool SourceMinimized = false);
 
 /// <summary>
 /// Contadores da captura nativa, resumidos em janelas de 1 s. A taxa

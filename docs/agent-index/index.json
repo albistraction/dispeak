@@ -53,7 +53,7 @@
       "files": ["app/room-client.tsx", "app/cloudflare-sfu.ts", "app/screen-capture.ts", "app/screen-quality.ts", "backend/CloudflareSfuService.cs", "backend/SfuSessionRegistry.cs", "app/room-client/live-watch.ts", "app/room-client/screen-share-dialog.tsx", "app/room-client/sfu-sdp.ts", "app/room-client/stream-health.ts", "app/room-client/stream-stall.tsx", "app/room-client/stream-stats.ts", "app/room-client/stream-debug-overlay.tsx", "app/room-client/media-tile.tsx"],
       "symbols": ["shareScreen", "publishScreenTransport", "stopCurrentScreen", "requestLiveWatch", "CloudflareSfuSession", "applyScreenContentHints", "applyScreenEncoding", "tuneScreenSenders", "screenEncodingFor", "toggleCamera", "beginSfuRecovery", "scheduleScreenPublishRetry", "startScreenMeshBridge", "retireScreenMeshBridge", "failScreen", "checkOutboundStall", "evaluateOutboundStall", "stepOutboundRecoveryGate", "screenPublishStillCurrent", "screenRepublishStep", "settleScreenOnMesh", "classifySfuProxyError", "SfuProxyError", "SfuSessionRecord"],
       "endpoints": ["POST:/api/calls/{roomId}/sfu/sessions", "POST:/api/calls/{roomId}/sfu/sessions/{sessionId}/tracks", "PUT:/api/calls/{roomId}/sfu/sessions/{sessionId}/renegotiate", "PUT:/api/calls/{roomId}/sfu/sessions/{sessionId}/tracks/close", "DELETE:/api/calls/{roomId}/sfu/sessions/{sessionId}"],
-      "events": ["media_state", "screen_state", "sfu_media_state", "sfu_republish_request", "request_mesh_fallback"],
+      "events": ["media_state", "screen_state", "screen_source_state", "sfu_media_state", "sfu_republish_request", "request_mesh_fallback"],
       "dependencies": ["VOICE"],
       "documentation": "docs/agent-index/media-and-webrtc.md"
     },

@@ -37,11 +37,17 @@ test("menu da bandeja: só as duas ações conhecidas chegam a quem escuta", () 
   assert.deepEqual(received, ["toggleMic", "toggleOutput"]);
 });
 
-test("captura nativa: capture.stats chega a quem escuta só com os dois números", () => {
+test("captura nativa: capture.stats chega a quem escuta com os números e a janela minimizada", () => {
   const received = [];
   const stop = bridge.onCaptureStats((stats) => received.push(stats));
   deliver({ data: { type: "capture.stats", payload: { sourceFps: 12.5, publishedFps: 12 } } });
   deliver({ data: { type: "capture.stats", payload: { sourceFps: "60" } } });
+  deliver({ data: { type: "capture.stats", payload: { sourceFps: 0, publishedFps: 0, sourceMinimized: true } } });
+  deliver({ data: { type: "capture.stats", payload: { sourceFps: 0, publishedFps: 0, sourceMinimized: "sim" } } });
   stop();
-  assert.deepEqual(received, [{ sourceFps: 12.5, publishedFps: 12 }]);
+  assert.deepEqual(received, [
+    { sourceFps: 12.5, publishedFps: 12, sourceMinimized: false }, // app nativo antigo: sem o campo
+    { sourceFps: 0, publishedFps: 0, sourceMinimized: true },
+    { sourceFps: 0, publishedFps: 0, sourceMinimized: false },
+  ]);
 });

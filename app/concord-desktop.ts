@@ -7,7 +7,8 @@ export type CaptureSource = { kind: "window" | "screen"; processId: number; wind
 export type CaptureState = { state: "Idle" | "Starting" | "Capturing" | "Stopping" | "Failed"; processId: number | null; audioLevel: number; reason: string | null; audioAvailable: boolean };
 export type CaptureErrorInfo = { code: string; message: string };
 /** ~1×/s durante a captura nativa: quadros/s que o Windows entregou (fonte) e que foram publicados. */
-export type CaptureStats = { sourceFps: number; publishedFps: number };
+/** `sourceMinimized`: a janela transmitida está minimizada (app nativo 1.0.16+; ausente = false). */
+export type CaptureStats = { sourceFps: number; publishedFps: number; sourceMinimized: boolean };
 export type CaptureStartOutcome = { audioAvailable: boolean; warning: string | null };
 type Capabilities = { appVersion: string; osBuild: string; processLoopbackSupported: boolean; windowCaptureSupported: boolean; devToolsEnabled: boolean };
 
@@ -108,7 +109,7 @@ function createBridge(): ConcordDesktopBridge {
     }
     else if (envelope.type === "capture.stats") {
       const stats = envelope.payload as Partial<CaptureStats> | undefined;
-      if (typeof stats?.sourceFps === "number" && typeof stats.publishedFps === "number") statsListeners.forEach((listener) => listener({ sourceFps: stats.sourceFps!, publishedFps: stats.publishedFps! }));
+      if (typeof stats?.sourceFps === "number" && typeof stats.publishedFps === "number") statsListeners.forEach((listener) => listener({ sourceFps: stats.sourceFps!, publishedFps: stats.publishedFps!, sourceMinimized: stats.sourceMinimized === true }));
     }
     else if (envelope.type === "shell.audioCommand") {
       // Só as duas ações conhecidas; qualquer outra coisa é descartada.

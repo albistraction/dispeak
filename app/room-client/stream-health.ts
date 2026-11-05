@@ -184,6 +184,21 @@ export function readOutboundProbe(report: Iterable<RawOutboundStat>, at: number,
   return { at, packetsSent: sum(outbound, "packetsSent"), remoteReports: sum(remote, "roundTripTimeMeasurements"), sending };
 }
 
+/** Quem transmite pelo app desktop minimizou a janela: o Windows não entrega quadro dela,
+ *  então quem assiste vê este aviso em vez do "Carregando…" sem fim. */
+export function streamMinimizedMessage(displayName: string): string {
+  return displayName.trim() ? `${displayName.trim()} minimizou a janela transmitida` : "A janela transmitida foi minimizada";
+}
+
+/** Sessões cuja janela transmitida está minimizada; devolve o mesmo Set quando nada muda (sem re-render). */
+export function withSourceMinimized(current: ReadonlySet<string>, sessionId: string, minimized: boolean): ReadonlySet<string> {
+  if (current.has(sessionId) === minimized) return current;
+  const next = new Set(current);
+  if (minimized) next.add(sessionId);
+  else next.delete(sessionId);
+  return next;
+}
+
 export function streamStallMessage(displayName: string): string {
   return displayName.trim() ? `A transmissão travou — aguardando imagem de ${displayName.trim()}` : "A transmissão travou — aguardando imagem";
 }

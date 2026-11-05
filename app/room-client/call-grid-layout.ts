@@ -64,7 +64,8 @@ export const callStageAutoHides = (sourceCount: number) => sourceCount > 0;
 
 export type CallGridParticipant ={ userId: string; displayName: string; avatarUrl?: string | null; accentColor?: string; speaking: boolean; muted: boolean; deafened: boolean; /** tocando um som do soundboard agora (anel azul, vence o de fala) */ playingSound?: boolean };
 /** `stream` nulo = tela anunciada que esta pessoa ainda não está assistindo (capa com "Assistir", nada baixado). */
-export type CallGridSource = { id: string; userId: string; displayName: string; kind: "screen" | "camera"; stream: MediaStream | null; local: boolean };
+/** `sourceMinimized`: tela remota de alguém que minimizou a janela transmitida no app desktop. */
+export type CallGridSource = { id: string; userId: string; displayName: string; kind: "screen" | "camera"; stream: MediaStream | null; local: boolean; sourceMinimized?: boolean };
 /** `focusId` é o mesmo id que o player usa (`selectedBroadcastId`); `null` = quadradinho só de presença, sem nada para ampliar. */
 export type CallGridTile =
   | { kind: "participant"; id: string; focusId: string | null; participant: CallGridParticipant; camera: CallGridSource | null }

@@ -45,7 +45,7 @@ import { buildVoiceChain, type PackageWorklet, type SuppressorWasm, type VoiceCh
 import { StreamDebugOverlay } from "./room-client/stream-debug-overlay";
 import { applyOutputToElement, onOutputDeviceChange, routedOutput } from "./audio-output";
 import { STREAM_DEBUG_STORAGE_KEY, readVideoStats, type StreamStatsSnapshot } from "./room-client/stream-stats";
-import { BOTTLENECK_NOTICE_IDLE, CAPTURE_ADAPTATION_IDLE, CAPTURE_FALLBACK_FPS, SCREEN_BOTTLENECK_LABELS, SCREEN_BOTTLENECK_NOTICES, captureFpsBetween, diagnoseScreenBottleneck, markBottleneckAnnounced, pushScreenSample, stepBottleneckNotice, stepCaptureAdaptation, type ScreenBottleneck, OUTBOUND_RECOVERY_GATE_IDLE, evaluateOutboundStall, readOutboundProbe, stepOutboundRecoveryGate, type OutboundStallState, nativeSourceExpectsMotion, type NativeCaptureReading } from "./room-client/stream-health";
+import { BOTTLENECK_NOTICE_IDLE, CAPTURE_ADAPTATION_IDLE, CAPTURE_FALLBACK_FPS, SCREEN_BOTTLENECK_LABELS, SCREEN_BOTTLENECK_NOTICES, captureFpsBetween, diagnoseScreenBottleneck, markBottleneckAnnounced, pushScreenSample, stepBottleneckNotice, stepCaptureAdaptation, type ScreenBottleneck, OUTBOUND_RECOVERY_GATE_IDLE, evaluateOutboundStall, readOutboundProbe, stepOutboundRecoveryGate, type OutboundStallState, nativeSourceExpectsMotion, type NativeCaptureReading, withSourceMinimized } from "./room-client/stream-health";
 import { StreamStallIndicator } from "./room-client/stream-stall";
 import { audioCountersDelta, lossPercentBetween, lowUploadNotice, median, readInboundAudio, readOutboundVideoBytes, readSelectedPair, summarizeUploadTest, worstRoute, type AudioCounters, type ConnectionTestResult } from "./room-client/network-diagnostics";
 import { PRIORITY_SAMPLE_MS, UPLOAD_CEILING_IDLE, UPLOAD_LOW_RATIO, VOICE_PRIORITY_IDLE, effectiveScreenKbps, screenCeilingReason, stepUploadCeiling, stepVoicePriority, uploadSaturationSuspected, type CeilingReason } from "./room-client/voice-priority";
@@ -492,6 +492,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const desktopCaptureStartingRef = useRef(false);
   const desktopNativeEndHandlingRef = useRef(false);
   const stopCurrentScreenRef = useRef<(renegotiate: boolean) => Promise<void>>(async () => undefined);
+  // A minha janela transmitida pelo app desktop está minimizada (capture.stats do nativo).
+  const nativeSourceMinimizedRef = useRef(false);
+  const announceSourceMinimizedRef = useRef<(minimized: boolean) => void>(() => undefined);
   const [desktopCaptureState, setDesktopCaptureState] = useState<CaptureState | null>(null);
   const [desktopTab, setDesktopTab] = useState<"screen" | "window">("window");
   const [desktopSelectedKey, setDesktopSelectedKey] = useState<string | null>(null);
@@ -508,6 +511,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [cameraStarting, setCameraStarting] = useState(false);
   const [, setReceivingScreen] = useState(false);
   const [remoteBroadcasts, setRemoteBroadcasts] = useState<RemoteBroadcast[]>([]);
+  // Sessões cuja janela transmitida pelo app desktop está minimizada (screen_source_state).
+  const [minimizedScreenSessions, setMinimizedScreenSessions] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedBroadcastId, setSelectedBroadcastId] = useState("");
   const [callGridOpen, setCallGridOpen] = useState(false);
   // Foco sem player: id do quadradinho em destaque (participante sem webcam ou tela ainda não assistida). Fonte com player usa selectedBroadcastId.
@@ -610,7 +615,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const callSources: CallGridSource[] = [];
   if (screenStreamRef.current) callSources.push({ id: "local-screen", userId: user.id, displayName: user.displayName, kind: "screen", stream: screenStreamRef.current, local: true });
   if (cameraStreamRef.current) callSources.push({ id: "local-camera", userId: user.id, displayName: user.displayName, kind: "camera", stream: cameraStreamRef.current, local: true });
-  for (const item of remoteBroadcasts) callSources.push({ id: item.id, userId: item.userId, displayName: item.displayName, kind: item.kind, stream: item.stream, local: false });
+  for (const item of remoteBroadcasts) callSources.push({ id: item.id, userId: item.userId, displayName: item.displayName, kind: item.kind, stream: item.stream, local: false, sourceMinimized: item.kind === "screen" && minimizedScreenSessions.has(item.sessionId) });
   // Só o que está tocando conta para esconder cabeçalho e barra; a tela ainda não assistida é uma capa parada.
   const liveCallSourceCount = callSources.length;
   const unwatchedScreens = announcedScreens.filter((item) => !remoteBroadcasts.some((broadcast) => broadcast.id === item.id));
@@ -715,7 +720,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       setShareCaptureError(error.message);
       if (!desktopCaptureStartingRef.current) setNotice({ kind: "error", title: error.message });
     });
-    const unsubscribeStats = bridge.onCaptureStats?.((stats) => { nativeCaptureReadingRef.current = { at: Date.now(), sourceFps: stats.sourceFps }; }) ?? (() => undefined);
+    const unsubscribeStats = bridge.onCaptureStats?.((stats) => {
+      nativeCaptureReadingRef.current = { at: Date.now(), sourceFps: stats.sourceFps };
+      if (desktopGameCaptureActiveRef.current && stats.sourceMinimized !== nativeSourceMinimizedRef.current) announceSourceMinimizedRef.current(stats.sourceMinimized);
+    }) ?? (() => undefined);
     return () => { unsubscribeState(); unsubscribeError(); unsubscribeStats(); };
   }, [setNotice]);
 
@@ -2339,6 +2347,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // não pode ser mascarado por este canal em particular ter aberto bem.
       updatePeerStatus();
       dataChannel.send(JSON.stringify({ type: "screen_state", active: screenSharingRef.current } satisfies WireMessage));
+      if (screenSharingRef.current && nativeSourceMinimizedRef.current) dataChannel.send(JSON.stringify({ type: "screen_source_state", minimized: true } satisfies WireMessage));
       if (screenStreamRef.current) {
         const publication = screenSfuPublicationRef.current;
         dataChannel.send(JSON.stringify({
@@ -2601,6 +2610,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   function removeVoicePeer(sessionId: string, options?: { preserveIceRestartState?: boolean }) {
+    setMinimizedScreenSessions((current) => withSourceMinimized(current, sessionId, false));
     const restartTimer = iceRestartTimersRef.current.get(sessionId);
     if (restartTimer !== undefined) window.clearTimeout(restartTimer);
     iceRestartTimersRef.current.delete(sessionId);
@@ -3330,8 +3340,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         onVoicePresenceUpsert(voiceMemberFromPeer(updated));
         return;
       }
+      if (data.type === "screen_source_state") {
+        setMinimizedScreenSessions((current) => withSourceMinimized(current, senderSessionId, data.minimized === true));
+        return;
+      }
       if (data.type === "screen_state") {
         if (!data.active) {
+          setMinimizedScreenSessions((current) => withSourceMinimized(current, senderSessionId, false));
           // Fallback legado para clientes que ainda não enviam media_state: só
           // remove telas desse remetente, nunca a sessão ou telas de terceiros.
           removeRemoteBroadcastsByOwner(senderSessionId, "screen");
@@ -5145,6 +5160,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setScreenSharing(false);
     screenSharingRef.current = false;
     broadcastWire({ type: "screen_state", active: false });
+    if (nativeSourceMinimizedRef.current) {
+      nativeSourceMinimizedRef.current = false;
+      broadcastWire({ type: "screen_source_state", minimized: false });
+    }
     if (streamId) broadcastWire({ type: "media_state", kind: "screen", active: false, streamId, displayName: user.displayName });
     // Em uma queda temporaria do WebSocket, conserva a intencao de parada
     // para reconciliar quando a sinalizacao voltar. Em uma saida definitiva
@@ -5159,6 +5178,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   stopCurrentScreenRef.current = stopCurrentScreen;
+
+  // Janela transmitida pelo app desktop minimizada/restaurada: avisa quem assiste (o Windows não
+  // entrega quadro de janela minimizada) e, ao minimizar, quem transmite também.
+  function announceSourceMinimized(minimized: boolean) {
+    nativeSourceMinimizedRef.current = minimized;
+    broadcastWire({ type: "screen_source_state", minimized });
+    if (minimized) setNotice({ kind: "warning", title: "A janela transmitida está minimizada", description: "Quem assiste vê um aviso até você restaurá-la." });
+  }
+  announceSourceMinimizedRef.current = announceSourceMinimized;
 
   async function toggleCamera() {
     if (cameraStreamRef.current) { await stopCamera(true); return; }
@@ -6051,7 +6079,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             <video ref={streamVideoRef} autoPlay playsInline muted controls={false} className={`absolute inset-0 h-full w-full object-contain opacity-0 transition-opacity ${selectedBroadcastId && selectedBroadcastId !== "sync" ? "opacity-100" : ""}`}><track kind="captions" label="Sem legendas disponíveis" /></video>
             {/* clicar na fonte em destaque solta e volta à grade (Foco do Fluxer); no toque não, o toque só mostra os controles */}
             {focusedBroadcast && selectedBroadcastId !== "sync" && callGridOpen && isConnectedToVoice && callTiles.length > 1 && <button type="button" className="call-focus-release absolute inset-0 cursor-default rounded-xl focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-400" aria-label={`Soltar ${selectedRemoteBroadcast?.displayName ?? user.displayName} e voltar à grade`} onClick={(event) => { if ((event.nativeEvent as PointerEvent).pointerType !== "touch") showCallGrid(); }} />}
-            {selectedRemoteBroadcast?.kind === "screen" && <StreamStallIndicator videoRef={streamVideoRef} stream={callGridActive ? null : selectedRemoteBroadcast.stream} displayName={selectedRemoteBroadcast.displayName} />}
+            {selectedRemoteBroadcast?.kind === "screen" && <StreamStallIndicator videoRef={streamVideoRef} stream={callGridActive ? null : selectedRemoteBroadcast.stream} displayName={selectedRemoteBroadcast.displayName} sourceMinimized={minimizedScreenSessions.has(selectedRemoteBroadcast.sessionId)} />}
             <div ref={youtubeContainerRef} className={`absolute inset-0 h-full w-full opacity-0 transition-opacity ${viewingSyncSession && syncSession?.kind === "youtube" ? "pointer-events-auto opacity-100" : "pointer-events-none"}`} aria-label={syncSession?.kind === "youtube" ? `Player do YouTube — ${syncSession.mediaTitle}` : undefined} />
             {viewingSyncSession && syncSession && !syncMedia && <div className="absolute inset-0 grid place-items-center gap-2 p-5 text-center text-stone-300"><span className="text-3xl">▶</span><h1 className="text-base font-semibold text-stone-100">Player indisponível</h1><p className="text-xs">Não foi possível carregar <b>{syncSession.mediaTitle}</b>.</p><Button variant="primary" onClick={() => { setSyncUrl(syncSession.mediaUrl); setSyncModal(true); }}>Tentar novamente</Button></div>}
             {pinnedTile && <div className="call-spotlight absolute inset-0 z-[5] grid place-items-center bg-black p-2 [container-type:size]"><CallTile tile={pinnedTile} selected={pinnedTile.kind === "participant"} onSelect={selectCallTile} onStopWatching={stopWatchingBroadcast} avatarSize="xl" className="w-[min(100cqw,calc(100cqh*16/9))]" onParticipantMenu={pinnedTile.kind === "participant" && pinnedTile.participant.userId !== user.id && onOpenParticipantMenu ? (participant, anchor) => onOpenParticipantMenu(participant.userId, participant.displayName, anchor) : undefined} /></div>}
