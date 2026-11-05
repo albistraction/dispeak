@@ -34,6 +34,7 @@ desktop resolve isso de verdade via WASAPI process loopback.
 | Durante a captura: CPU acima do normal para os processos principal, renderer, GPU e utilitários (rede/áudio) do WebView2 e GPU alta (D3DKMT) para o processo de GPU — jogo pesado deixava o processo de rede na fila e o ping disparava; registrado no trace | `desktop/Concord.Desktop/WebViewHost/WebViewProcessPriority.cs`, ligado em `MainWindow.xaml.cs` |
 | Versão do frontend + manifesto/apply do executável (Velopack) | `desktop/Concord.Desktop/Updates/*.cs` |
 | Uma instância por sessão do Windows: a segunda execução acorda a primeira (inclusive da bandeja) e sai; depois de update do Velopack espera até 10 s a anterior encerrar | `desktop/Concord.Desktop/Shell/SingleInstance.cs`, ligado em `App.xaml.cs` |
+| Menu da bandeja fica aberto como menu de verdade: fecha com clique fora (gancho de mouse de baixo nível), Esc, item que fecha ou indo para outro app — nunca só por tirar o mouse (o painel de ícones ocultos do Windows 11 rouba o primeiro plano) | `desktop/Concord.Desktop/Shell/TrayMenuDismissal.cs`, ligado em `Shell/TrayMenuWindow.xaml.cs` |
 | Tela cheia cobre o monitor inteiro (por cima da barra de tarefas); maximizada, a margem compensa o transbordo da janela sem borda, que cortava o rodapé | `desktop/Concord.Desktop/Shell/WindowGeometry.cs`, `MainWindow.xaml.cs` (`EnterFullscreen`, `FitMaximizedContent`) |
 | Consumo do bridge no frontend (`window.concordDesktop`) | `app/concord-desktop.ts` |
 | Consumo do ring buffer de áudio → `MediaStreamTrack` | `app/desktop-capture-audio.ts` |

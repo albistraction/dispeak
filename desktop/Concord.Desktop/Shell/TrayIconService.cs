@@ -115,7 +115,7 @@ public sealed class TrayIconService : IDisposable
         _menu = menu;
         menu.Show();
         // O clique na bandeja dá ao processo o direito de ficar em primeiro plano;
-        // sem ativar, o menu não receberia Deactivated e ficaria aberto ao clicar fora.
+        // ativo, o menu recebe o teclado (setas, Esc). Clique fora fecha pelo gancho do próprio menu.
         menu.Activate();
     }
 

@@ -12,13 +12,18 @@ namespace Concord.Desktop.Shell;
 /// Menu do clique direito no ícone da bandeja. Janela WPF própria em vez do
 /// <c>ContextMenuStrip</c> do WinForms: cantos arredondados, sombra, ícones,
 /// cabeçalho com logo/estado/versão e tema claro/escuro igual ao da página.
-/// Fecha ao perder o foco, com Esc ou ao escolher um item.
+/// Fica aberto como um menu de verdade: fecha com clique fora, Esc, um item que fecha ou
+/// indo para outro app — nunca só por tirar o mouse de cima (ver <see cref="TrayMenuDismissal"/>).
 /// </summary>
 public partial class TrayMenuWindow : Window
 {
     private readonly bool _animate = SystemParameters.ClientAreaAnimation;
     private readonly System.Drawing.Point _cursor;
     private bool _closing;
+    private IntPtr _mouseHook;
+    private LowLevelMouseProc? _mouseHookProc; // referência viva enquanto o gancho existir
+    private int _shadowPxX;
+    private int _shadowPxY;
 
     public event EventHandler? OpenRequested;
     public event EventHandler? ExitRequested;
@@ -38,7 +43,10 @@ public partial class TrayMenuWindow : Window
 
         Loaded += (_, _) => { PlaceNearCursor(); Appear(); OpenButton.Focus(); };
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(PlaceNearCursor, System.Windows.Threading.DispatcherPriority.Loaded);
-        Deactivated += (_, _) => Dismiss();
+        Loaded += (_, _) => InstallOutsideClickHook();
+        Closed += (_, _) => RemoveOutsideClickHook();
+        // A checagem espera o Windows terminar de trocar o primeiro plano.
+        Deactivated += (_, _) => Dispatcher.BeginInvoke(DismissIfUserLeft, System.Windows.Threading.DispatcherPriority.Background);
         PreviewKeyDown += OnPreviewKeyDown;
     }
 
@@ -48,6 +56,56 @@ public partial class TrayMenuWindow : Window
         if (_closing) return;
         _closing = true;
         Close();
+    }
+
+    private void DismissIfUserLeft()
+    {
+        if (_closing || IsActive) return;
+        var foreground = GetForegroundWindow();
+        string? foregroundClass = null;
+        var ownProcess = false;
+        if (foreground != IntPtr.Zero)
+        {
+            GetWindowThreadProcessId(foreground, out var processId);
+            ownProcess = processId == (uint)Environment.ProcessId;
+            var name = new System.Text.StringBuilder(256);
+            if (GetClassName(foreground, name, name.Capacity) > 0) foregroundClass = name.ToString();
+        }
+        if (TrayMenuDismissal.ShouldDismissOnDeactivate(ownProcess, foregroundClass)) Dismiss();
+    }
+
+    private void InstallOutsideClickHook()
+    {
+        if (_mouseHook != IntPtr.Zero || _closing) return;
+        _mouseHookProc = OnLowLevelMouse;
+        _mouseHook = SetWindowsHookEx(WhMouseLl, _mouseHookProc, GetModuleHandle(null), 0);
+    }
+
+    private void RemoveOutsideClickHook()
+    {
+        if (_mouseHook == IntPtr.Zero) return;
+        UnhookWindowsHookEx(_mouseHook);
+        _mouseHook = IntPtr.Zero;
+        _mouseHookProc = null;
+    }
+
+    /// <summary>Roda na thread da UI (que instalou o gancho) a cada evento de mouse do sistema:
+    /// só compara e agenda o fechamento, nunca bloqueia.</summary>
+    private IntPtr OnLowLevelMouse(int code, IntPtr message, IntPtr data)
+    {
+        if (code >= 0 && !_closing)
+        {
+            var info = Marshal.PtrToStructure<MouseLowLevelInfo>(data);
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero && GetWindowRect(hwnd, out var rect))
+            {
+                // A margem transparente da sombra não é menu: clicar nela é clicar fora.
+                var menu = new TrayMenuDismissal.Rect(rect.Left + _shadowPxX, rect.Top + _shadowPxY, rect.Right - _shadowPxX, rect.Bottom - _shadowPxY);
+                if (TrayMenuDismissal.IsOutsideClick((int)message, info.X, info.Y, menu))
+                    Dispatcher.BeginInvoke(Dismiss);
+            }
+        }
+        return CallNextHookEx(_mouseHook, code, message, data);
     }
 
     private void OnOpenClick(object sender, RoutedEventArgs e)
@@ -118,6 +176,8 @@ public partial class TrayMenuWindow : Window
         // A margem transparente da sombra não conta para encostar no cursor.
         var shadowX = (int)Math.Round(14 * dpi.DpiScaleX);
         var shadowY = (int)Math.Round(14 * dpi.DpiScaleY);
+        _shadowPxX = shadowX;
+        _shadowPxY = shadowY;
         var area = System.Windows.Forms.Screen.FromPoint(_cursor).WorkingArea;
         var (left, top) = TrayMenuPlacement.Compute(
             _cursor.X, _cursor.Y, width - 2 * shadowX, height - 2 * shadowY,
@@ -176,6 +236,56 @@ public partial class TrayMenuWindow : Window
     private const uint SwpNoSize = 0x0001;
     private const uint SwpNoZOrder = 0x0004;
     private const uint SwpNoActivate = 0x0010;
+
+    private const int WhMouseLl = 14;
+
+    private delegate IntPtr LowLevelMouseProc(int code, IntPtr message, IntPtr data);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MouseLowLevelInfo
+    {
+        public int X;
+        public int Y;
+        public uint MouseData;
+        public uint Flags;
+        public uint Time;
+        public IntPtr ExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SetWindowsHookEx(int hookId, LowLevelMouseProc proc, IntPtr module, uint threadId);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnhookWindowsHookEx(IntPtr hook);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, IntPtr data);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr GetModuleHandle(string? moduleName);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(IntPtr hWnd, out NativeRect rect);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder name, int capacity);
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
