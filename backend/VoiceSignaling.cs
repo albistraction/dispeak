@@ -147,6 +147,18 @@ public sealed class VoiceSignalingRegistry
         /// já fez a remoção definitiva).
         public bool Evicted => Volatile.Read(ref _evicted) == 1;
         public CancellationTokenSource? LingerCts { get; set; }
+        private int _leftExplicitly;
+        private LingerEpisode? _linger;
+        /// A aba avisou que saiu (beacon de `pagehide`/DELETE com `sessionId`):
+        /// o fechamento do socket que vem depois (1001 ao fechar a aba) não é
+        /// queda de rede e não pode lingar 75s — a sala via um fantasma até o
+        /// fim da janela, e só um F5 (snapshot REST) o tirava da sidebar.
+        public bool LeftExplicitly => Volatile.Read(ref _leftExplicitly) == 1;
+        /// Interlocked = barreira completa: com `BeginLingering` (que publica a
+        /// vaga e DEPOIS lê esta marca), ao menos um dos dois vê o outro.
+        public void MarkLeftExplicitly() => Interlocked.Exchange(ref _leftExplicitly, 1);
+        public LingerEpisode? Linger => Volatile.Read(ref _linger);
+        public void BeginLingering(LingerEpisode episode) => Interlocked.Exchange(ref _linger, episode);
 
         public void MarkTransferredAway() => Volatile.Write(ref _transferredAway, 1);
         public void MarkEvicted() => Volatile.Write(ref _evicted, 1);
@@ -440,10 +452,13 @@ public sealed class VoiceSignalingRegistry
     /// /api/voice/presence?sessionId=`) marca só a própria sessão. Devolve se
     /// o usuário ainda tem outra sessão viva neste processo — o chamador só
     /// apaga a presença fria (Postgres, por usuário) quando não tem.
-    public bool MarkSessionLeft(Guid userId, Guid sessionId)
+    /// Além de tirar a sessão do REST, a marca como saída explícita: o socket
+    /// que fecha em seguida (1001 ao fechar a aba) remove de vez em vez de
+    /// lingar, e uma vaga que já estava lingando é encerrada aqui, com
+    /// `peer_left`/Left para a sala e a sidebar na hora.
+    public async Task<bool> MarkSessionLeftAsync(Guid userId, Guid sessionId)
     {
-        foreach (var client in _rooms.Values.SelectMany(room => room.Values).Where(client => client.UserId == userId && client.SessionId == sessionId))
-            client.MarkLeft();
+        await LeaveSessionsAsync(userId, client => client.SessionId == sessionId);
         return _rooms.Values.SelectMany(room => room.Values).Any(client => client.UserId == userId && client.SessionId != sessionId && client.LastSeen > 0 && client.Socket.State == WebSocketState.Open);
     }
 
@@ -451,10 +466,29 @@ public sealed class VoiceSignalingRegistry
     /// marca TODAS as sessões do usuário, o comportamento de antes de RT-01.
     /// Fica só enquanto um bundle antigo puder estar aberto numa aba; nenhum
     /// cliente atual chama a rota sem `sessionId` quando conhece a sessão.
-    public void MarkUserLeft(Guid userId)
+    public Task MarkUserLeftAsync(Guid userId) => LeaveSessionsAsync(userId, _ => true);
+
+    /// LIMITAÇÃO: como o resto desta rota REST, só alcança sessões desta
+    /// instância; numa sessão hospedada em outra réplica, o linger segue o
+    /// prazo normal (mesma lacuna de ListPresence, ver unresolved.md).
+    private async Task LeaveSessionsAsync(Guid userId, Func<Client, bool> matches)
     {
-        foreach (var client in _rooms.Values.SelectMany(room => room.Values).Where(client => client.UserId == userId))
+        var leaving = _rooms
+            .SelectMany(room => room.Value.Values.Select(client => (ChannelId: room.Key, Room: room.Value, Client: client)))
+            .Where(entry => entry.Client.UserId == userId && matches(entry.Client))
+            .ToArray();
+        foreach (var (channelId, room, client) in leaving)
+        {
             client.MarkLeft();
+            client.MarkLeftExplicitly();
+            // Vaga lingando (socket já caiu): encerra agora. Cancelada = retomada
+            // ou transferida, a sessão está viva e não é desta saída.
+            var episode = client.Linger;
+            if (episode is null || episode.Cts.IsCancellationRequested || !episode.TryEnd()) continue;
+            try { episode.Cts.Cancel(); } catch (ObjectDisposedException) { }
+            logger.LogInformation("Sinalização: {UserId} saiu da sala {ChannelId} (sessão {SessionId}) — saída avisada pela aba", client.UserId, channelId, client.SessionId);
+            await RemoveDefinitivelyAsync(channelId, room, client, CancellationToken.None, episode.Generation);
+        }
     }
 
     public async Task CloseRoomAsync(Guid channelId)
@@ -857,7 +891,7 @@ public sealed class VoiceSignalingRegistry
                 // a descarta antes de a mesma pessoa entrar de novo.
                 await RemoveDefinitivelyAsync(channelId, room, current, CancellationToken.None);
             }
-            else if (closedCleanly)
+            else if (closedCleanly || current.LeftExplicitly)
             {
                 logger.LogInformation("Sinalização: {UserId} saiu da sala {ChannelId} (sessão {SessionId})", current.UserId, channelId, current.SessionId);
                 await RemoveDefinitivelyAsync(channelId, room, current, cancellationToken);
@@ -867,6 +901,16 @@ public sealed class VoiceSignalingRegistry
                 await BeginLingerOrRemoveAsync(channelId, room, current);
             }
         }
+    }
+
+    /// Uma janela de linger já registrada no backplane. Quem encerrar primeiro
+    /// (o timer da janela ou a saída explícita da aba) é o único que remove.
+    private sealed class LingerEpisode(CancellationTokenSource cts, long generation)
+    {
+        private int _ended;
+        public CancellationTokenSource Cts { get; } = cts;
+        public long Generation { get; } = generation;
+        public bool TryEnd() => Interlocked.Exchange(ref _ended, 1) == 0;
     }
 
     private sealed class LeaseWatch
@@ -1098,10 +1142,20 @@ public sealed class VoiceSignalingRegistry
             ForgetCallIfLocallyEmpty(channelId, room);
             return;
         }
+        var episode = new LingerEpisode(cts, lingering.Generation);
+        client.BeginLingering(episode);
+        // A aba avisou a saída enquanto o socket fechava (beacon chegou antes
+        // de a vaga existir): encerra já, sem esperar a janela.
+        if (client.LeftExplicitly && episode.TryEnd())
+        {
+            logger.LogInformation("Sinalização: {UserId} saiu da sala {ChannelId} (sessão {SessionId}) — saída avisada pela aba", client.UserId, channelId, client.SessionId);
+            await RemoveDefinitivelyAsync(channelId, room, client, CancellationToken.None, lingering.Generation);
+            return;
+        }
         _ = Task.Delay(grace, cts.Token).ContinueWith(async task =>
         {
-            cts.Dispose();
             if (task.IsCanceled) return; // retomado (mesma instância) ou transferido (outra instância) dentro da janela
+            if (!episode.TryEnd()) return; // a saída explícita da aba já removeu
             if (client.TransferredAway) return;
             await RemoveDefinitivelyAsync(channelId, room, client, CancellationToken.None, lingering.Generation);
         }, TaskScheduler.Default);

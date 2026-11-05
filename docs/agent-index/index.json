@@ -61,7 +61,7 @@
       "id": "PRESENCE",
       "description": "Presença geral agregada por sessão/atividade (online, ausente e offline), presença 'quente' de voz enviada pelo medidor a cada 80ms e fallback frio de voz no Postgres; indicador de digitação.",
       "files": ["backend/VoiceSignaling.cs", "backend/VoiceRosterBridge.cs", "backend/ChatTypingRegistry.cs", "backend/Database.cs", "app/workspace-client.tsx", "app/workspace-client/voice-roster.ts", "app/room-client.tsx"],
-      "symbols": ["AppDatabase.TouchPresenceSessionAsync", "AppDatabase.LeavePresenceSessionAsync", "VoiceSignalingRegistry.ListPresence", "VoiceSignalingRegistry.RosterChanged", "VoiceSignalingRegistry.MarkSessionLeft", "VoiceSignalingRegistry.RosterEpoch", "VoiceRosterBridge", "reconcileVoiceRosterSnapshot", "resetRevisions", "voicePresenceLeavePath", "ChatTypingRegistry"],
+      "symbols": ["AppDatabase.TouchPresenceSessionAsync", "AppDatabase.LeavePresenceSessionAsync", "VoiceSignalingRegistry.ListPresence", "VoiceSignalingRegistry.RosterChanged", "VoiceSignalingRegistry.MarkSessionLeftAsync", "VoiceSignalingRegistry.RosterEpoch", "VoiceRosterBridge", "reconcileVoiceRosterSnapshot", "resetRevisions", "voicePresenceLeavePath", "ChatTypingRegistry"],
       "endpoints": ["POST:/api/presence/heartbeat", "POST:/api/presence/leave", "GET:/api/voice/presence", "POST:/api/voice/{channelId}/presence", "DELETE:/api/voice/presence", "POST:/api/voice/presence/leave", "GET:/api/channels/{channelId}/typing", "GET:/api/direct/{conversationId}/typing"],
       "events": ["presence_update", "presence_state"],
       "dependencies": ["AUTH", "VOICE", "WORKSPACE"],

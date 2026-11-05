@@ -1141,10 +1141,10 @@ static async Task LeaveVoicePresenceAsync(AppUser user, string? sessionIdText, A
 {
     if (Guid.TryParse(sessionIdText, out var sessionId))
     {
-        if (!signaling.MarkSessionLeft(user.Id, sessionId)) await db.LeaveVoiceAsync(user.Id, ct);
+        if (!await signaling.MarkSessionLeftAsync(user.Id, sessionId)) await db.LeaveVoiceAsync(user.Id, ct);
         return;
     }
-    signaling.MarkUserLeft(user.Id);
+    await signaling.MarkUserLeftAsync(user.Id);
     await db.LeaveVoiceAsync(user.Id, ct);
 }
 

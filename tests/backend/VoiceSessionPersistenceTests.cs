@@ -263,13 +263,13 @@ public class VoiceSessionPersistenceTests
         var runB = registry.Test_RunSessionAsync(roomId, user.Id, user.DisplayName, tabB, cts.Token);
         await WaitUntilAsync(() => tabA.SessionId is not null && tabB.SessionId is not null);
 
-        var stillHasAnother = registry.MarkSessionLeft(user.Id, Guid.Parse(tabA.SessionId!));
+        var stillHasAnother = await registry.MarkSessionLeftAsync(user.Id, Guid.Parse(tabA.SessionId!));
 
         Assert.True(stillHasAnother);
         var remaining = Assert.Single(registry.ListPresence());
         Assert.Equal(Guid.Parse(tabB.SessionId!), remaining.SessionId);
 
-        Assert.False(registry.MarkSessionLeft(user.Id, Guid.Parse(tabB.SessionId!)));
+        Assert.False(await registry.MarkSessionLeftAsync(user.Id, Guid.Parse(tabB.SessionId!)));
         Assert.Empty(registry.ListPresence());
 
         cts.Cancel();

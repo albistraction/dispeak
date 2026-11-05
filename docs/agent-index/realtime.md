@@ -346,9 +346,17 @@ revisões (`resetRevisions`) antes do snapshot REST.
 **Saída de uma aba (RT-01, 2026-11-01).** `POST /api/voice/presence/leave`
 (beacon de `pagehide`) e `DELETE /api/voice/presence` aceitam
 `?sessionId=` (a sessão de voz confirmada da aba, `RoomClientHandle.getVoiceSessionId`)
-e marcam só essa sessão (`VoiceSignalingRegistry.MarkSessionLeft`); a
+e marcam só essa sessão (`VoiceSignalingRegistry.MarkSessionLeftAsync`); a
 presença fria por usuário (Postgres) só é apagada se não sobrou outra sessão
-viva. Antes `MarkUserLeft(userId)` zerava o `LastSeen` de TODAS as sessões do
+viva. **Saída explícita não linga (2026-11-05):** a marca também vale para a
+sinalização. Fechar a aba fecha o WebSocket com 1001, que antes caía no
+linger de 75s sem `peer_left`: a sala e a sidebar mostravam um fantasma (às
+vezes ainda "transmitindo") que só um F5 tirava, porque o snapshot REST já
+o descartava. Agora o `finally` de `RunAsync` remove de vez uma sessão marcada
+(`Client.LeftExplicitly`), e um beacon que chega com a vaga já lingando
+encerra a janela na hora (`LingerEpisode`: timer e saída disputam um
+`TryEnd`, só um remove). Uma queda de rede de verdade, sem aviso da aba,
+continua com os 75s para retomar. Só alcança sessões desta instância. Antes `MarkUserLeft(userId)` zerava o `LastSeen` de TODAS as sessões do
 usuário: fechar uma aba tirava da sidebar a outra que continuava na chamada.
 **Compatibilidade:** sem `sessionId` (bundle antigo ainda aberto numa aba, ou
 nenhuma sessão confirmada) a rota mantém o comportamento antigo (todas as

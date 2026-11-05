@@ -292,6 +292,73 @@ public class VoiceSignalingConcurrencyTests
         await Task.WhenAny(observerRun, Task.Delay(1000));
     }
 
+    // Regressão do fantasma relatado: a aba fecha (o socket cai sem 1000) e o
+    // beacon de saída chega com a vaga já lingando. Antes, o beacon só zerava
+    // o LastSeen; a sala só recebia peer_left ao fim dos 75s do linger.
+    [Fact]
+    public async Task Saida_avisada_pela_aba_encerra_o_linger_na_hora()
+    {
+        var registry = new VoiceSignalingRegistry(NullLogger<VoiceSignalingRegistry>.Instance, new InMemoryVoiceRealtimeBackplane(new VoiceBackplaneStore()), "instance-a")
+        {
+            LingerGraceOverrideForTests = TimeSpan.FromMinutes(5),
+        };
+        var roomId = Guid.NewGuid();
+        var user = Usuario();
+        var observer = Usuario("Observadora");
+        using var observerCts = new CancellationTokenSource();
+        var observerSocket = new ControllableWebSocket();
+        var observerRun = registry.Test_RunSessionAsync(roomId, observer.Id, observer.DisplayName, observerSocket, observerCts.Token);
+        await Task.Delay(30);
+        var left = new List<VoiceRosterChangeKind>();
+        registry.RosterChanged += change => { lock (left) if (change.Kind == VoiceRosterChangeKind.Left) left.Add(change.Kind); };
+
+        var sessionId = await SeedLingeringAsync(registry, roomId, user);
+        lock (observerSocket.SentMessages) Assert.DoesNotContain(observerSocket.SentMessages, message => message.Contains("peer_left", StringComparison.Ordinal));
+
+        Assert.False(await registry.MarkSessionLeftAsync(user.Id, sessionId));
+
+        await WaitUntilAsync(() => { lock (observerSocket.SentMessages) return observerSocket.SentMessages.Any(message => message.Contains("peer_left", StringComparison.Ordinal)); });
+        await Task.Delay(50); // nenhum segundo peer_left (timer e saída disputando a remoção)
+        lock (observerSocket.SentMessages) Assert.Single(observerSocket.SentMessages, message => message.Contains("peer_left", StringComparison.Ordinal));
+        lock (left) Assert.Single(left);
+        observerCts.Cancel();
+        await Task.WhenAny(observerRun, Task.Delay(1000));
+    }
+
+    // Ordem inversa: o beacon chega com o socket ainda aberto e o fechamento
+    // anormal vem depois. O finally remove de vez em vez de lingar.
+    [Fact]
+    public async Task Saida_avisada_antes_do_socket_cair_nao_linga()
+    {
+        var backplane = new InMemoryVoiceRealtimeBackplane(new VoiceBackplaneStore());
+        var registry = new VoiceSignalingRegistry(NullLogger<VoiceSignalingRegistry>.Instance, backplane, "instance-a")
+        {
+            LingerGraceOverrideForTests = TimeSpan.FromMinutes(5),
+        };
+        var roomId = Guid.NewGuid();
+        var user = Usuario();
+        var observer = Usuario("Observadora");
+        using var observerCts = new CancellationTokenSource();
+        var observerSocket = new ControllableWebSocket();
+        var observerRun = registry.Test_RunSessionAsync(roomId, observer.Id, observer.DisplayName, observerSocket, observerCts.Token);
+        await Task.Delay(30);
+        var socket = new ControllableWebSocket();
+        var run = registry.Test_RunSessionAsync(roomId, user.Id, user.DisplayName, socket, CancellationToken.None);
+        await WaitUntilAsync(() => registry.ListPresence().Any(member => member.UserId == user.Id));
+        var sessionId = registry.ListPresence().Single(member => member.UserId == user.Id).SessionId;
+
+        Assert.False(await registry.MarkSessionLeftAsync(user.Id, sessionId));
+        socket.Drop();
+        await Task.WhenAny(run, Task.Delay(1000));
+
+        Assert.Null(await backplane.GetSessionAsync(roomId, sessionId, CancellationToken.None));
+        await WaitUntilAsync(() => { lock (observerSocket.SentMessages) return observerSocket.SentMessages.Any(message => message.Contains("peer_left", StringComparison.Ordinal)); });
+        await Task.Delay(50); // nenhum segundo peer_left (timer e saída disputando a remoção)
+        lock (observerSocket.SentMessages) Assert.Single(observerSocket.SentMessages, message => message.Contains("peer_left", StringComparison.Ordinal));
+        observerCts.Cancel();
+        await Task.WhenAny(observerRun, Task.Delay(1000));
+    }
+
     // Regressão do gap descrito em docs/agent-index/realtime.md: antes desta
     // correção, a mensagem "heartbeat" só renovava o lease global (30s) —
     // Client.LastSeen (usado por ListPresence, exposto em

@@ -277,7 +277,7 @@ test("saída da presença de voz leva a sessão da aba (RT-01) e o roster usa a 
   assert.match(workspace, /api\(voicePresenceLeavePath\(voiceSessionId\), \{ method: "DELETE" \}\)/);
   assert.match(workspace, /resetRevisions\(voiceRosterRevisionRef\.current\);/);
   assert.match(workspace, /isStaleRevision\(voiceRosterRevisionRef\.current, channelId, data\.revision, epoch\)/);
-  assert.match(program, /signaling\.MarkSessionLeft\(user\.Id, sessionId\)/);
+  assert.match(program, /signaling\.MarkSessionLeftAsync\(user\.Id, sessionId\)/);
   assert.match(program, /app\.MapPost\("\/api\/voice\/presence\/leave", async \(string\? sessionId,/);
 });
 
