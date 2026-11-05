@@ -36,6 +36,7 @@
 
   <ItemGroup>
     <Resource Include="Assets\concord.ico" />
+    <Resource Include="Assets\concord-dark.ico" />
   </ItemGroup>
 
   <ItemGroup>

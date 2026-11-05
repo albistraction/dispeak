@@ -5,7 +5,6 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Imaging;
 
 namespace Concord.Desktop.Shell;
 
@@ -32,7 +31,7 @@ public partial class TrayMenuWindow : Window
         ToolTipService.SetShowOnDisabled(MicToggle, true);
         SetAudioState(audio);
         ApplyTheme(theme);
-        Logo.Source = LoadIconFrame(48);
+        Logo.Source = BrandIcon.LoadFrame(dark: theme != "light", 48);
         VersionText.Text = $"v{version}";
         StatusText.Text = capturing ? "Transmitindo agora" : "Em execução";
         if (capturing) Loaded += (_, _) => StartLivePulse();
@@ -172,18 +171,6 @@ public partial class TrayMenuWindow : Window
         var brush = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex));
         brush.Freeze();
         return brush;
-    }
-
-    /// <summary>O menor quadro do .ico com pelo menos <paramref name="minSize"/> px (nítido em 150–200%).</summary>
-    private static BitmapSource? LoadIconFrame(int minSize)
-    {
-        try
-        {
-            var decoder = BitmapDecoder.Create(new Uri("pack://application:,,,/Assets/concord.ico"), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
-            return decoder.Frames.Where(frame => frame.PixelWidth >= minSize).OrderBy(frame => frame.PixelWidth).FirstOrDefault()
-                ?? decoder.Frames.OrderByDescending(frame => frame.PixelWidth).FirstOrDefault();
-        }
-        catch (Exception ex) when (ex is NotSupportedException or System.IO.IOException) { return null; }
     }
 
     private const uint SwpNoSize = 0x0001;

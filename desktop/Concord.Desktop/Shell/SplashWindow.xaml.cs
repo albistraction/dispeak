@@ -2,7 +2,6 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Imaging;
 using Concord.Desktop.Updates;
 
 namespace Concord.Desktop.Shell;
@@ -19,12 +18,16 @@ public partial class SplashWindow : Window
     private static readonly Duration FadeDuration = TimeSpan.FromMilliseconds(180);
     private readonly bool _animate = SystemParameters.ClientAreaAnimation; // "Mostrar animações no Windows" desligado → sem movimento
     private bool _indeterminate;
+    private readonly string? _updatedTo;
 
-    public SplashWindow(string theme)
+    /// <param name="updatedTo">Versão recém-instalada, quando o app acabou de reabrir depois de atualizar.</param>
+    public SplashWindow(string theme, string? updatedTo = null)
     {
+        _updatedTo = updatedTo;
         InitializeComponent();
         ApplyTheme(theme);
-        Logo.Source = LoadLargestIconFrame();
+        Logo.Source = BrandIcon.LoadFrame(dark: theme != "light", int.MaxValue);
+        if (BrandIcon.WindowIcon() is { } icon) Icon = icon;
         TipText.Text = SplashCopy.Tips[Random.Shared.Next(SplashCopy.Tips.Count)];
         Loaded += (_, _) => { StartBreathing(); SetIndeterminate(true); };
     }
@@ -32,7 +35,7 @@ public partial class SplashWindow : Window
     /// <summary>Atualiza a tela com a etapa atual (chamar na thread da UI).</summary>
     public void ShowStatus(StartupStatus status)
     {
-        var (title, detail) = SplashCopy.For(status);
+        var (title, detail) = SplashCopy.For(status, _updatedTo);
         StatusText.Text = title;
         DetailText.Text = detail;
         if (status.Stage == StartupStage.Downloading && status.Percent is { } percent) SetProgress(percent);
@@ -65,16 +68,6 @@ public partial class SplashWindow : Window
         var brush = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex));
         brush.Freeze();
         return brush;
-    }
-
-    private static BitmapSource? LoadLargestIconFrame()
-    {
-        try
-        {
-            var decoder = BitmapDecoder.Create(new Uri("pack://application:,,,/Assets/concord.ico"), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
-            return decoder.Frames.OrderByDescending(frame => frame.PixelWidth).FirstOrDefault();
-        }
-        catch (Exception ex) when (ex is NotSupportedException or System.IO.IOException) { return null; /* sem logo, o resto da tela funciona */ }
     }
 
     private void StartBreathing()
@@ -121,14 +114,16 @@ public partial class SplashWindow : Window
 /// <summary>Textos da tela de início (pt-BR), separados para teste.</summary>
 public static class SplashCopy
 {
-    public static (string Title, string Detail) For(StartupStatus status) => status.Stage switch
+    public static (string Title, string Detail) For(StartupStatus status, string? updatedTo = null) => status.Stage switch
     {
-        StartupStage.Checking => ("Procurando atualizações…", ""),
+        StartupStage.Checking => ("Procurando atualizações…", Updated(updatedTo)),
         StartupStage.Downloading => ("Baixando atualização…", status.Percent is { } p ? $"Versão {status.Version} · {p}%" : $"Versão {status.Version}"),
         StartupStage.Installing => ("Instalando atualização…", "O Concord reabre sozinho em instantes"),
         StartupStage.Failed => ("Não deu para atualizar agora", "Abrindo a versão atual"),
-        _ => ("Iniciando…", ""),
+        _ => ("Iniciando…", Updated(updatedTo)),
     };
+
+    private static string Updated(string? version) => version is null ? "" : $"Atualizado para a versão {version}";
 
     /// <summary>Só fatos verdadeiros sobre o Concord.</summary>
     public static readonly IReadOnlyList<string> Tips =

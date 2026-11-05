@@ -178,6 +178,16 @@ derruba a transmissão. Ver `NativeCaptureCoordinatorTests`.
   camuflada pelo DWM atrás da tela de início (o WebView2 não navega numa janela
   escondida) e aparece quando a página termina de carregar (máx. 20 s). O tema da
   tela de início é o último que a página usou (`Shell/SplashTheme.cs`).
+  **A troca é sempre silenciosa** (desde 2026-11-05): `WaitExitThenApplyUpdates(silent: true,
+  restart: true)` e o app encerra depois de mostrar "Instalando atualização…"; antes,
+  `ApplyUpdatesAndRestart` abria a janela de progresso do Velopack por cima. A versão
+  reaberta mostra "Atualizado para a versão X" (`WithRestarted` → `SplashCopy.For`).
+  Entre o app sair e reabrir, a troca dos arquivos roda sem janela (segundos).
+- **Logo por tema** (`Shell/BrandIcon.cs`): no escuro entra `Assets/concord-dark.ico`
+  (mesma escala de verde-oliva de `public/concord-mark-dark.png`; a perninha de baixo
+  do original some em fundo escuro). Tela de início e menu da bandeja seguem o tema da
+  página; ícone da bandeja e da janela seguem o tema da barra de tarefas e trocam com
+  ela. O ícone do .exe/atalho é fixo no original.
 - **App nativo, com o app aberto**: `DesktopUpdateService` baixa e valida SHA-256 em segundo
   plano a cada 30 min e emite `update.ready`; arma a troca para o próximo
   fechamento (`ApplyOnNextRestartAsync`) se `NativeCaptureCoordinator.IsCapturing`

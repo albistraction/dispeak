@@ -8,7 +8,7 @@ import { api, apiUrl } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
 import { useEscapeClose } from "./overlay-utils";
 import { SCREEN_TUNE_INTERVAL_MS, screenDegradationPreference, screenEncodingFor, screenEncodingKey, type ScreenQualityProfile } from "./screen-quality";
-import { Avatar, Button, Dialog, FormError, IconButton, Select, TextInput, Toast, useNotice } from "./ui";
+import { Avatar, BrandMark, Button, Dialog, FormError, IconButton, Select, TextInput, Toast, useNotice } from "./ui";
 import { SYNC_HEARTBEAT_MS, catalogDurationSeconds, correctionFor, expectedPosition, extractYouTubeVideoId, formatPosition, normalizeCatalogPlaybacks, normalizeMediaUrl, sameCatalogPlayback, shouldReloadSyncMedia } from "./playback-sync";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
 import { captureFpsCeiling, displayAudioConstraints, displayVideoConstraints, ownCallAudioIsolationConfirmed, type BrowserCaptureFps } from "./screen-capture";
@@ -6065,7 +6065,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               </div>
             </div>}
             {isAdmin && streamDebug && debugStreamTrack && <StreamDebugOverlay track={debugStreamTrack} getReport={getStreamTrackStats} bottleneck={selectedBroadcastId === "local-screen" ? screenBottleneck : undefined} ceiling={selectedBroadcastId === "local-screen" ? screenCeiling : undefined} />}
-            {broadcastActive && <img className="pointer-events-none absolute bottom-16 right-4 z-[3] h-8 w-9 object-contain opacity-25" src="/concord-mark.png" alt="" aria-hidden="true" />}
+            {broadcastActive && <BrandMark className="pointer-events-none absolute bottom-16 right-4 z-[3] h-8 w-9 opacity-25" />}
             {broadcastActive && selectedBroadcastId && <div className={`pointer-events-none absolute inset-x-0 top-0 z-[4] grid gap-0.5 bg-gradient-to-b from-black/70 to-transparent p-4 text-stone-100 transition-all ${playerControlsAutoHide ? (playerControlsVisible ? "opacity-100" : "-translate-y-1 opacity-0") : ""}`}>
               <small className="text-[10px] font-bold uppercase tracking-wide text-brand-300">{viewingSyncSession ? "Sessão sincronizada" : selectedRemoteBroadcast?.kind === "camera" ? "Webcam ao vivo" : "Transmissão ao vivo"}</small>
               <strong className="truncate text-base font-semibold">{viewingSyncSession && syncSession ? syncSession.mediaTitle : selectedRemoteBroadcast?.displayName ?? user.displayName}</strong>

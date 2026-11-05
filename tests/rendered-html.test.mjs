@@ -296,7 +296,7 @@ test("toca eventos da sala, separa a tarja e controla o volume da tela", async (
     "o receptor deve saber da tela antes de receber a nova faixa de áudio",
   );
   assert.match(room, /toggleMediaAudio/);
-  assert.match(room, /src="\/concord-mark\.png" alt="" aria-hidden="true"/);
+  assert.match(room, /broadcastActive && <BrandMark className="pointer-events-none absolute bottom-16 right-4 z-\[3\] h-8 w-9 opacity-25" \/>/);
 });
 
 test("republica a tela após reconexão e remove presença abandonada", async () => {

@@ -48,6 +48,18 @@ test("variante escura do logo tem o mesmo tamanho e entra onde o fundo é escuro
   assert.match(layout, /<source srcSet="\/concord-mark-dark\.png" media="\(prefers-color-scheme: dark\)" \/>/);
 });
 
+test("todo logo da web passa pelo BrandMark (mesma variante por tema em todo lugar)", async () => {
+  const { readdir } = await import("node:fs/promises");
+  const files = (await readdir(new URL("app/", root), { recursive: true })).filter((file) => /\.(tsx|ts)$/.test(file));
+  const offenders = [];
+  for (const file of files) {
+    const path = `app/${file.replaceAll("\\", "/")}`;
+    if (path === "app/ui/brand-mark.tsx" || path === "app/layout.tsx") continue; // o próprio componente e o splash estático (<picture>)
+    if ((await read(path)).toString("utf8").includes("concord-mark")) offenders.push(path);
+  }
+  assert.deepEqual(offenders, [], "logo direto por <img> fica sem a variante do tema escuro");
+});
+
 test("commit só de desktop não redeploya os serviços do Railway", async () => {
   const frontend = (await read("railway.toml")).toString("utf8");
   const backend = (await read("backend/railway.toml")).toString("utf8");

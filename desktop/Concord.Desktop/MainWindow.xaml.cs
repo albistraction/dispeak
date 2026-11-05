@@ -42,6 +42,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        ApplyWindowIcon();
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         _trayIcon = new TrayIconService(this);
         _trayIcon.ExitRequested += (_, _) => { _allowClose = true; Close(); };
         _ = InitializeAsync();
@@ -336,8 +338,20 @@ public partial class MainWindow : Window
         return SplashTheme.Load();
     }
 
+    /// <summary>Botão da barra de tarefas e Alt+Tab com o logo no tema da barra (ver <see cref="BrandIcon"/>).</summary>
+    private void ApplyWindowIcon()
+    {
+        if (BrandIcon.WindowIcon() is { } icon) Icon = icon;
+    }
+
+    private void OnUserPreferenceChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category == Microsoft.Win32.UserPreferenceCategory.General) Dispatcher.BeginInvoke(ApplyWindowIcon);
+    }
+
     private void OnClosed(object? sender, EventArgs args)
     {
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         _updateBannerTimer?.Stop();
         _trayIcon?.Dispose();
         _ = _coordinator?.DisposeAsync();

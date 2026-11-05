@@ -154,6 +154,14 @@ public class SplashCopyAndThemeTests
     }
 
     [Fact]
+    public void AfterUpdateRestart_SplashSaysWhichVersionWasInstalled()
+    {
+        Assert.Equal("Atualizado para a versão 1.0.14", SplashCopy.For(new StartupStatus(StartupStage.Checking), "1.0.14").Detail);
+        Assert.Equal("Atualizado para a versão 1.0.14", SplashCopy.For(new StartupStatus(StartupStage.Starting), "1.0.14").Detail);
+        Assert.Equal("", SplashCopy.For(new StartupStatus(StartupStage.Starting)).Detail);
+    }
+
+    [Fact]
     public void EveryStage_HasPortugueseText()
     {
         foreach (var stage in Enum.GetValues<StartupStage>())

@@ -20,7 +20,8 @@ public interface IStartupUpdater
 
     Task<bool> DownloadAndVerifyAsync(UpdateManifest manifest, Action<int> progress, CancellationToken ct);
 
-    /// <summary>Troca os arquivos e reabre o app. Não volta: o processo atual sai.</summary>
+    /// <summary>Arma a troca dos arquivos com reinício, em silêncio (o progresso é o da tela de início).
+    /// Quem chama encerra o processo: a troca só começa depois que ele sai.</summary>
     void ApplyAndRestart();
 }
 

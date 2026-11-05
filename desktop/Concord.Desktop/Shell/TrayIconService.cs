@@ -20,7 +20,8 @@ public sealed class TrayIconService : IDisposable
     private bool _capturing;
     private Bridge.ShellAudioStateRequest? _audioState;
     private bool _inCall;
-    private readonly TrayIconRenderer _renderer;
+    private TrayIconRenderer _renderer;
+    private System.Drawing.Icon _baseIcon;
     private TrayIconBadge _badge = TrayIconBadge.None;
 
     public event EventHandler? ExitRequested;
@@ -31,7 +32,8 @@ public sealed class TrayIconService : IDisposable
     {
         _window = window;
         _version = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0";
-        _renderer = new TrayIconRenderer(LoadEmbeddedIcon());
+        _baseIcon = LoadEmbeddedIcon(dark: !BrandIcon.TaskbarIsLight());
+        _renderer = new TrayIconRenderer(_baseIcon);
         _notifyIcon = new Forms.NotifyIcon
         {
             Icon = _renderer.Get(TrayIconBadge.None),
@@ -46,7 +48,7 @@ public sealed class TrayIconService : IDisposable
         {
             if (e.Button == Forms.MouseButtons.Right) _ = ShowMenuAsync(Forms.Cursor.Position);
         };
-        // Barra de tarefas trocou de tema: o selo é redesenhado nas cores novas.
+        // Barra de tarefas trocou de tema: logo e selo são redesenhados nas cores novas.
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
     }
 
@@ -78,10 +80,14 @@ public sealed class TrayIconService : IDisposable
         if (e.Category != Microsoft.Win32.UserPreferenceCategory.General) return;
         Application.Current?.Dispatcher.BeginInvoke(() =>
         {
-            // Volta ao ícone base antes de soltar as variantes antigas (a bandeja pode estar usando uma).
-            _notifyIcon.Icon = _renderer.Get(TrayIconBadge.None);
-            _renderer.Invalidate();
+            // Logo na variante do tema novo (a perninha de baixo some na barra escura com o original).
+            // O ícone novo entra ANTES de soltar o antigo: a bandeja pode estar usando um deles.
+            var (oldRenderer, oldBase) = (_renderer, _baseIcon);
+            _baseIcon = LoadEmbeddedIcon(dark: !BrandIcon.TaskbarIsLight());
+            _renderer = new TrayIconRenderer(_baseIcon);
             _notifyIcon.Icon = _renderer.Get(_badge);
+            oldRenderer.Dispose();
+            oldBase.Dispose();
         });
     }
 
@@ -113,9 +119,9 @@ public sealed class TrayIconService : IDisposable
         menu.Activate();
     }
 
-    private static System.Drawing.Icon LoadEmbeddedIcon()
+    private static System.Drawing.Icon LoadEmbeddedIcon(bool dark)
     {
-        var streamInfo = Application.GetResourceStream(new Uri("Assets/concord.ico", UriKind.Relative));
+        var streamInfo = Application.GetResourceStream(BrandIcon.IcoUri(dark));
         using var stream = streamInfo!.Stream;
         // Pede explicitamente o tamanho "pequeno" do sistema (bandeja) em vez
         // de deixar o construtor de um argumento só escolher sozinho — sem
@@ -140,5 +146,6 @@ public sealed class TrayIconService : IDisposable
         Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         _notifyIcon.Dispose();
         _renderer.Dispose();
+        _baseIcon.Dispose();
     }
 }

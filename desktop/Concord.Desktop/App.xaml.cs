@@ -23,7 +23,7 @@ public partial class App : System.Windows.Application
         // (criar atalho, aplicar update, etc.), isto trata e encerra sem
         // nunca chegar a abrir a janela.
         var restartedAfterUpdate = false;
-        VelopackApp.Build().WithRestarted(_ => restartedAfterUpdate = true).Run();
+        VelopackApp.Build().WithRestarted(version => { restartedAfterUpdate = true; _updatedTo = version.ToString(); }).Run();
 
         // Uma instância só por sessão: a segunda execução acorda a primeira e sai
         // antes de criar janela, WebView2 ou captura.
@@ -46,12 +46,16 @@ public partial class App : System.Windows.Application
     }
 
     private SplashWindow? _splash;
+    /// <summary>Versão recém-instalada quando o Velopack reabriu o app depois de atualizar; a tela de início avisa.</summary>
+    private string? _updatedTo;
 
     /// <summary>Tempo máximo esperando o manifesto antes de abrir sem atualizar (rede lenta ou fora).</summary>
     private static readonly TimeSpan UpdateCheckTimeout = TimeSpan.FromSeconds(6);
     private static readonly TimeSpan UpdateDownloadTimeout = TimeSpan.FromMinutes(10);
     /// <summary>Se a página não carregar até aqui, a janela principal aparece mesmo assim (com o próprio estado de erro).</summary>
     private static readonly TimeSpan FirstPageTimeout = TimeSpan.FromSeconds(20);
+    /// <summary>Tempo para "Instalando atualização…" aparecer antes de o processo sair para a troca.</summary>
+    private static readonly TimeSpan InstallingNoticeDelay = TimeSpan.FromMilliseconds(700);
 
     /// <summary>
     /// Tela de início → atualização (se houver, instala e reabre) → janela
@@ -60,7 +64,7 @@ public partial class App : System.Windows.Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        _splash = new SplashWindow(SplashTheme.Load());
+        _splash = new SplashWindow(SplashTheme.Load(), _updatedTo);
         _splash.Show();
 
         var failed = false;
@@ -75,7 +79,15 @@ public partial class App : System.Windows.Application
             var installed = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0";
             var restarting = await StartupUpdateFlow.RunAsync(
                 new UpdateHttpClient(http), new VelopackNativeUpdater(), installed, report, UpdateCheckTimeout, UpdateDownloadTimeout);
-            if (restarting) return; // o Velopack encerra este processo e abre a versão nova
+            if (restarting)
+            {
+                // A troca é silenciosa e só começa quando este processo sai: a tela de início
+                // fica com "Instalando atualização…" por um instante e o app encerra; o
+                // Velopack reabre a versão nova, que mostra "Atualizado para a versão…".
+                await Task.Delay(InstallingNoticeDelay);
+                Shutdown();
+                return;
+            }
         }
         catch (Exception ex)
         {

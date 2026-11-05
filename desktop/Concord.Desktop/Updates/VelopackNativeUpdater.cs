@@ -60,11 +60,17 @@ public sealed class VelopackNativeUpdater : INativeUpdater, IStartupUpdater
         return true;
     }
 
-    /// <summary>Instala agora e reabre o app (usado na tela de início, quando não há chamada nem captura).</summary>
+    /// <summary>
+    /// Arma a troca silenciosa e reabre o app (usado na tela de início, quando não há chamada
+    /// nem captura). Quem chama encerra o processo. Silencioso porque a tela de início do
+    /// próprio Concord já mostra "Instalando atualização…": <c>ApplyUpdatesAndRestart</c> abria
+    /// por cima a janela de progresso do Velopack.
+    /// </summary>
     public void ApplyAndRestart()
     {
-        if (_pendingUpdate is null || _manager is null) return;
-        _manager.ApplyUpdatesAndRestart(_pendingUpdate);
+        if (_pendingUpdate is null || _manager is null || _armed) return;
+        _manager.WaitExitThenApplyUpdates(_pendingUpdate, silent: true, restart: true);
+        _armed = true;
     }
 
     public Task ApplyOnNextRestartAsync(UpdateManifest manifest, CancellationToken ct)
@@ -89,15 +95,15 @@ public sealed class VelopackNativeUpdater : INativeUpdater, IStartupUpdater
     public bool IsUpdateReady => _pendingUpdate is not null && _manager is not null;
 
     /// <summary>
-    /// Instala agora e reabre. Se o atualizador já está armado esperando a saída
-    /// com reinício (<see cref="ApplyOnNextRestartAsync"/>), basta o app sair:
-    /// chama <paramref name="exitApp"/>. Senão, o Velopack encerra o processo sozinho.
+    /// Instala agora e reabre: arma a troca silenciosa com reinício (se ainda não estiver
+    /// armada por <see cref="ApplyOnNextRestartAsync"/>) e chama <paramref name="exitApp"/>.
+    /// O progresso fica na tela de início do Concord, sem a janela do Velopack.
     /// </summary>
     public void InstallNow(Action exitApp)
     {
         if (!IsUpdateReady) return;
-        if (_armed) { exitApp(); return; }
-        _manager!.ApplyUpdatesAndRestart(_pendingUpdate);
+        ApplyAndRestart();
+        exitApp();
     }
 
     private bool _armed;

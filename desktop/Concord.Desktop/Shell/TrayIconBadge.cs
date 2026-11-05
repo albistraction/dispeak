@@ -1,7 +1,6 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
-using Microsoft.Win32;
 
 namespace Concord.Desktop.Shell;
 
@@ -59,7 +58,7 @@ internal sealed class TrayIconRenderer : IDisposable
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.DrawIcon(_baseIcon, new Rectangle(0, 0, size, size));
-            DrawBadge(g, size, badge, TaskbarIsLight());
+            DrawBadge(g, size, badge, BrandIcon.TaskbarIsLight());
         }
         var handle = bitmap.GetHicon();
         var icon = Icon.FromHandle(handle);
@@ -107,16 +106,6 @@ internal sealed class TrayIconRenderer : IDisposable
             var r = diameter * 0.18f;
             g.DrawEllipse(ring, x + r, y + r, diameter - 2 * r, diameter - 2 * r);
         }
-    }
-
-    private static bool TaskbarIsLight()
-    {
-        try
-        {
-            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-            return key?.GetValue("SystemUsesLightTheme") is int value && value == 1;
-        }
-        catch (System.Security.SecurityException) { return false; }
     }
 
     public void Dispose() => Invalidate();
