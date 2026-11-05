@@ -162,7 +162,11 @@ public static class NativeMessageValidator
                 return MessageValidationResult.Reject(MessageRejectionReason.MissingField);
             if (!TryGetBoolean(envelope.Payload, "micMuted", out var micMuted) || !TryGetBoolean(envelope.Payload, "outputMuted", out var outputMuted))
                 return MessageValidationResult.Reject(MessageRejectionReason.InvalidField);
-            return MessageValidationResult.Ok(type, envelope, shellAudioState: new ShellAudioStateRequest(micMuted, outputMuted));
+            // "speaking" é opcional (página anterior ao ícone com atividade), mas, se vier, só booleano.
+            var speaking = false;
+            if (envelope.Payload.TryGetProperty("speaking", out _) && !TryGetBoolean(envelope.Payload, "speaking", out speaking))
+                return MessageValidationResult.Reject(MessageRejectionReason.InvalidField);
+            return MessageValidationResult.Ok(type, envelope, shellAudioState: new ShellAudioStateRequest(micMuted, outputMuted, speaking));
         }
 
         return MessageValidationResult.Ok(type, envelope);

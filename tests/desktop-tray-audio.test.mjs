@@ -11,14 +11,17 @@ globalThis.window = {
 const { ensureConcordDesktopBridge } = await import("../app/concord-desktop.ts");
 const bridge = ensureConcordDesktopBridge();
 
-test("menu da bandeja: estado do microfone/áudio só é postado quando muda", () => {
+test("bandeja: estado do microfone/áudio/fala só é postado quando muda", () => {
   posted.length = 0;
   bridge.reportAudioState(false, false);
   bridge.reportAudioState(false, false);
   bridge.reportAudioState(true, false);
+  bridge.reportAudioState(false, false, true);
+  bridge.reportAudioState(false, false, true);
   assert.deepEqual(posted, [
-    { type: "shell.audioState", payload: { micMuted: false, outputMuted: false } },
-    { type: "shell.audioState", payload: { micMuted: true, outputMuted: false } },
+    { type: "shell.audioState", payload: { micMuted: false, outputMuted: false, speaking: false } },
+    { type: "shell.audioState", payload: { micMuted: true, outputMuted: false, speaking: false } },
+    { type: "shell.audioState", payload: { micMuted: false, outputMuted: false, speaking: true } },
   ]);
 });
 

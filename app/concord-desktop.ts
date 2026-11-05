@@ -28,8 +28,9 @@ interface ConcordDesktopBridge {
   reportServerContext(name: string, avatarUrl: string | null): void;
   /** Se o usuário está numa chamada de voz: o app nativo só reinicia para atualizar fora de chamada. */
   reportCallState(inCall: boolean): void;
-  /** Mudo do microfone e do áudio (o mesmo da barra do app), para o menu da bandeja mostrar. */
-  reportAudioState(micMuted: boolean, outputMuted: boolean): void;
+  /** Mudo do microfone e do áudio (o mesmo da barra do app) e se estou falando na chamada,
+   *  para o menu e o ícone da bandeja mostrarem. */
+  reportAudioState(micMuted: boolean, outputMuted: boolean, speaking?: boolean): void;
   /** O menu da bandeja pediu para alternar o microfone ou o áudio. */
   onAudioCommand(listener: (action: TrayAudioAction) => void): () => void;
 }
@@ -183,11 +184,11 @@ function createBridge(): ConcordDesktopBridge {
       lastCallState = inCall;
       post("shell.callState", { inCall });
     },
-    reportAudioState(micMuted, outputMuted) {
-      const key = `${micMuted}:${outputMuted}`;
+    reportAudioState(micMuted, outputMuted, speaking = false) {
+      const key = `${micMuted}:${outputMuted}:${speaking}`;
       if (key === lastAudioState) return;
       lastAudioState = key;
-      post("shell.audioState", { micMuted, outputMuted });
+      post("shell.audioState", { micMuted, outputMuted, speaking });
     },
     onAudioCommand(listener) { audioCommandListeners.add(listener); return () => audioCommandListeners.delete(listener); },
   };

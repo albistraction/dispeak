@@ -117,7 +117,8 @@ public sealed record ShellServerContextRequest(string Name, string? AvatarUrl);
 
 public sealed record ShellCallStateRequest(bool InCall);
 
-public sealed record ShellAudioStateRequest(bool MicMuted, bool OutputMuted);
+/// <summary><c>Speaking</c>: estou falando na chamada (ícone da bandeja); opcional na mensagem — página antiga não manda.</summary>
+public sealed record ShellAudioStateRequest(bool MicMuted, bool OutputMuted, bool Speaking = false);
 
 public sealed record ShellAudioCommandDto(string Action);
 

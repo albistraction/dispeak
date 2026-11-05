@@ -39,3 +39,15 @@ public class ShellAudioStateTests
             NativeMessageValidator.Validate("""{"type":"shell.audioCommand","payload":{"action":"toggleMic"}}""").Rejection);
     }
 }
+
+public class ShellAudioStateSpeakingTests
+{
+    [Fact]
+    public void Validate_SpeakingIsOptionalButBooleanWhenPresent()
+    {
+        Assert.False(NativeMessageValidator.Validate("""{"type":"shell.audioState","payload":{"micMuted":false,"outputMuted":false}}""").ShellAudioState!.Speaking);
+        Assert.True(NativeMessageValidator.Validate("""{"type":"shell.audioState","payload":{"micMuted":false,"outputMuted":false,"speaking":true}}""").ShellAudioState!.Speaking);
+        Assert.Equal(MessageRejectionReason.InvalidField,
+            NativeMessageValidator.Validate("""{"type":"shell.audioState","payload":{"micMuted":false,"outputMuted":false,"speaking":"sim"}}""").Rejection);
+    }
+}

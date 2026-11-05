@@ -109,7 +109,7 @@ public partial class MainWindow : Window
         _messageBridge = new WebViewMessageBridge(
             core, originPolicy, _coordinator, new ProcessEnumerator(), _updateService, windowsSessionId, appVersion);
         _messageBridge.ServerContextChanged += OnServerContextChanged;
-        _messageBridge.CallStateChanged += (_, state) => _inVoiceCall = state.InCall;
+        _messageBridge.CallStateChanged += (_, state) => { _inVoiceCall = state.InCall; _trayIcon?.SetCallState(state.InCall); };
         // Menu da bandeja: a página informa o mudo do microfone/áudio e recebe os pedidos de troca.
         _messageBridge.AudioStateChanged += (_, state) => _trayIcon?.SetAudioState(state);
         if (_trayIcon is not null) _trayIcon.AudioActionRequested += (_, action) => _messageBridge?.SendAudioCommand(action);

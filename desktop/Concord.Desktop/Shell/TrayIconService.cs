@@ -19,6 +19,9 @@ public sealed class TrayIconService : IDisposable
     private TrayMenuWindow? _menu;
     private bool _capturing;
     private Bridge.ShellAudioStateRequest? _audioState;
+    private bool _inCall;
+    private readonly TrayIconRenderer _renderer;
+    private TrayIconBadge _badge = TrayIconBadge.None;
 
     public event EventHandler? ExitRequested;
     /// <summary>O menu pediu para alternar microfone/áudio; quem liga isto à página é a <c>MainWindow</c>.</summary>
@@ -28,9 +31,10 @@ public sealed class TrayIconService : IDisposable
     {
         _window = window;
         _version = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0";
+        _renderer = new TrayIconRenderer(LoadEmbeddedIcon());
         _notifyIcon = new Forms.NotifyIcon
         {
-            Icon = LoadEmbeddedIcon(),
+            Icon = _renderer.Get(TrayIconBadge.None),
             Visible = true,
             Text = "Concord",
         };
@@ -42,20 +46,54 @@ public sealed class TrayIconService : IDisposable
         {
             if (e.Button == Forms.MouseButtons.Right) _ = ShowMenuAsync(Forms.Cursor.Position);
         };
+        // Barra de tarefas trocou de tema: o selo é redesenhado nas cores novas.
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
     }
 
     public void SetCaptureState(bool active)
     {
         _capturing = active;
-        _notifyIcon.Text = active ? "Concord — transmitindo" : "Concord";
+        Refresh();
+    }
+
+    /// <summary>Se estou numa chamada de voz (<c>shell.callState</c>): o selo só aparece nela.</summary>
+    public void SetCallState(bool inCall)
+    {
+        _inCall = inCall;
+        Refresh();
+    }
+
+    /// <summary>Ícone e balão a partir do estado atual. Só troca o ícone quando o selo muda.</summary>
+    private void Refresh()
+    {
+        _notifyIcon.Text = TrayIconBadges.Tooltip(_capturing, _inCall, _audioState);
+        var badge = TrayIconBadges.Resolve(_inCall, _audioState);
+        if (badge == _badge) return;
+        _badge = badge;
+        _notifyIcon.Icon = _renderer.Get(badge);
+    }
+
+    private void OnUserPreferenceChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category != Microsoft.Win32.UserPreferenceCategory.General) return;
+        Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            // Volta ao ícone base antes de soltar as variantes antigas (a bandeja pode estar usando uma).
+            _notifyIcon.Icon = _renderer.Get(TrayIconBadge.None);
+            _renderer.Invalidate();
+            _notifyIcon.Icon = _renderer.Get(_badge);
+        });
     }
 
     /// <summary>Estado do microfone/áudio que a página informou (chamar na thread da UI);
     /// um menu aberto se atualiza na hora.</summary>
     public void SetAudioState(Bridge.ShellAudioStateRequest? state)
     {
+        var menuChanged = (state is null) != (_audioState is null) || state?.MicMuted != _audioState?.MicMuted || state?.OutputMuted != _audioState?.OutputMuted;
         _audioState = state;
-        _menu?.SetAudioState(state);
+        // "Falando" muda várias vezes por segundo: só o ícone acompanha, o menu não.
+        if (menuChanged) _menu?.SetAudioState(state);
+        Refresh();
     }
 
     /// <summary>Abre o menu junto ao cursor, no tema que a página usa agora.</summary>
@@ -99,6 +137,8 @@ public sealed class TrayIconService : IDisposable
     public void Dispose()
     {
         _menu?.Dismiss();
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         _notifyIcon.Dispose();
+        _renderer.Dispose();
     }
 }

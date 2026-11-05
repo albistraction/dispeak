@@ -1901,7 +1901,6 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const outputControlMuted = activeVoiceChannelId ? outputMuted : joinOutputMuted;
   // Menu da bandeja do app desktop: mostra os mesmos controles da barra (dentro ou
   // fora de chamada) e os alterna pelos mesmos caminhos, com som e regra iguais.
-  useEffect(() => { ensureConcordDesktopBridge()?.reportAudioState?.(micControlMuted, outputControlMuted); }, [micControlMuted, outputControlMuted]);
   const handleTrayAudioCommand = useEffectEvent((action: TrayAudioAction) => {
     if (action === "toggleMic") toggleMicrophoneControl();
     else toggleOutputControl();
@@ -1923,6 +1922,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   // Quadradinhos da grade da chamada (RoomClient só desenha): fala pela detecção local do áudio (speakingUserIds), mudo pelo estado local/da malha.
   const activeCallMembers = activeVoiceChannelId ? voiceMembers.filter((member) => member.channelId === activeVoiceChannelId) : [];
   const localSpeaking = speakingUserIds.includes(profileUser.id);
+  // Ícone da bandeja acende enquanto eu falo na chamada (o mesmo anel de fala da grade).
+  const traySpeaking = Boolean(activeVoiceChannelId) && localSpeaking && !voiceMuted;
+  useEffect(() => { ensureConcordDesktopBridge()?.reportAudioState?.(micControlMuted, outputControlMuted, traySpeaking); }, [micControlMuted, outputControlMuted, traySpeaking]);
   const localCallParticipant: CallGridParticipant = { userId: profileUser.id, displayName: profileUser.displayName, avatarUrl: profileUser.avatarUrl, accentColor: profileUser.accentColor, speaking: localSpeaking && !voiceMuted, muted: voiceMuted, deafened: outputMuted, playingSound: soundboardPlayingIds.includes(profileUser.id) };
   const callParticipants: CallGridParticipant[] = !activeVoiceChannelId ? [] : [
     ...activeCallMembers.map((member) => member.userId === profileUser.id ? localCallParticipant : { userId: member.userId, displayName: member.displayName, avatarUrl: member.avatarUrl, accentColor: member.accentColor, speaking: speakingUserIds.includes(member.userId) && !member.muted && !member.outputMuted, muted: member.muted, deafened: member.outputMuted, playingSound: soundboardPlayingIds.includes(member.userId) }),
