@@ -146,6 +146,24 @@ export function slotStillHolds(view: DataView, layout: SlottedVideoFrameLayout, 
   return view.getUint32(SLOT_METADATA_OFFSET + (frame % layout.slotCount) * SLOT_METADATA_BYTES, true) === frame;
 }
 
+/**
+ * Janela parada (página do navegador sem mudar, texto, menu): a captura do Windows só
+ * entrega quadro quando o conteúdo muda, e sem quadro quem assiste via "Carregando…"
+ * (STREAM_STALL_LOADING_MS, 700 ms) com a conexão perfeita. Enquanto a fonte está parada,
+ * o último quadro é reenviado a cada IDLE_REPEAT_MS — com folga sob os 700 ms. Quadro
+ * idêntico custa poucos bytes ao encoder e ainda deixa ele refinar a nitidez da imagem parada.
+ */
+export const IDLE_REPEAT_MS = 250;
+
+export function idleRepeatDue(nowMs: number, lastWriteAtMs: number | null): boolean {
+  return lastWriteAtMs !== null && nowMs - lastWriteAtMs >= IDLE_REPEAT_MS;
+}
+
+/** Timestamp do quadro repetido: segue o relógio real desde o último escrito, sempre crescente. */
+export function repeatTimestampMicros(lastTimestampMicros: number, elapsedMs: number): number {
+  return Math.max(lastTimestampMicros + 1, lastTimestampMicros + Math.round(elapsedMs * 1000));
+}
+
 export async function createDesktopGameVideoTrack(): Promise<MediaStreamTrack> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- MediaStreamTrackGenerator ainda não tem lib.dom.d.ts completo em todo TS
   const generator = new (window as any).MediaStreamTrackGenerator({ kind: "video" });
@@ -217,6 +235,21 @@ export async function createDesktopGameVideoTrack(): Promise<MediaStreamTrack> {
     return [makeFrame(new Uint8Array(buffer, current.headerBytes, width * height * 4), "BGRA", width, height, width * 4, timestampMicros)];
   };
 
+  // Clone do último quadro escrito (o original é fechado depois do write), para repetir com a fonte parada.
+  let lastWritten: VideoFrame | null = null;
+  let lastWriteAt: number | null = null;
+  const remember = (frame: VideoFrame) => {
+    lastWritten?.close();
+    lastWritten = frame.clone();
+    lastWriteAt = performance.now();
+  };
+  const idleRepeat = (): VideoFrame[] => {
+    const now = performance.now();
+    if (!lastWritten || lastWriteAt === null || !idleRepeatDue(now, lastWriteAt)) return [];
+    lastTimestampMicros = repeatTimestampMicros(lastTimestampMicros, now - lastWriteAt);
+    return [new VideoFrameCtor(lastWritten, { timestamp: lastTimestampMicros }) as VideoFrame];
+  };
+
   let writeInFlight = false;
   timer = window.setInterval(async () => {
     // Sem isto, um writer.write(frame) lento (o encoder segurando por
@@ -228,10 +261,13 @@ export async function createDesktopGameVideoTrack(): Promise<MediaStreamTrack> {
     try {
       frames = isSlottedLayout(layout) ? collectSlotted(raw, layout) : collectLegacy(raw, layout);
     } catch { /* buffer trocado/liberado no meio da leitura: o próximo tick lê o novo */ }
-    if (frames.length === 0) return;
+    if (frames.length === 0) {
+      try { frames = idleRepeat(); } catch { /* clone já fechado: espera o próximo quadro real */ }
+      if (frames.length === 0) return;
+    }
     writeInFlight = true;
     try {
-      for (const frame of frames) await writer.write(frame);
+      for (const frame of frames) { remember(frame); await writer.write(frame); }
     } catch { /* faixa encerrada: o stop() abaixo já limpa o resto */ } finally {
       for (const frame of frames) frame.close();
       writeInFlight = false;
@@ -249,6 +285,8 @@ export async function createDesktopGameVideoTrack(): Promise<MediaStreamTrack> {
     events.removeEventListener("sharedbufferreceived", onSharedBuffer);
     if (raw) events.releaseBuffer?.(raw);
     raw = null;
+    lastWritten?.close();
+    lastWritten = null;
     void writer.close();
     originalStop();
   };

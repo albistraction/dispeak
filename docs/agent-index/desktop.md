@@ -94,6 +94,9 @@ BGRA), então **publique o frontend antes do app desktop**. Do lado JS, o áudio
 `MediaStreamTrackGenerator` (Breakout Box) com `VideoFrame`s construídos a
 partir dos bytes NV12 (dois planos em `layout`, `colorSpace` BT.709 limitado)
 ou BGRA (`alpha: "discard"`), conforme o formato do slot (`nativeVideoFrameInit`).
+Com a fonte parada (janela sem mudar: o WGC só entrega quadro quando o conteúdo muda), o último
+quadro é reenviado a cada `IDLE_REPEAT_MS` (250 ms), abaixo dos 700 ms em que quem assiste
+mostraria "Carregando…" (`STREAM_STALL_LOADING_MS`).
 As duas faixas resultantes entram no transporte de
 tela do `RoomClient`: SFU quando configurado, mesh P2P como fallback.
 

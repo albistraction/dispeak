@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { framesToRead, isSlottedLayout, isVideoLayoutData, nativeFrameBytes, nativeVideoFrameInit, parseVideoLayout, readFrameHeader, readSlotFrame, slotStillHolds } from "../app/desktop-capture-video.ts";
+import { IDLE_REPEAT_MS, idleRepeatDue, repeatTimestampMicros, framesToRead, isSlottedLayout, isVideoLayoutData, nativeFrameBytes, nativeVideoFrameInit, parseVideoLayout, readFrameHeader, readSlotFrame, slotStillHolds } from "../app/desktop-capture-video.ts";
+import { STREAM_STALL_LOADING_MS } from "../app/room-client/stream-health.ts";
 
 test("parseVideoLayout lê additionalData já desserializado pelo WebView2 (não é uma string JSON)", () => {
   assert.deepEqual(parseVideoLayout({ headerBytes: 16, capacityBytes: 8294400 }), { headerBytes: 16, capacityBytes: 8294400 });
@@ -140,4 +141,18 @@ test("nativeVideoFrameInit: NV12 com dois planos e BT.709 limitado, sem alpha; B
     colorSpace: { primaries: "bt709", transfer: "bt709", matrix: "bt709", fullRange: false },
   });
   assert.deepEqual(nativeVideoFrameInit("BGRA", 2, 2, 16, 7), { format: "BGRA", codedWidth: 2, codedHeight: 2, timestamp: 7, layout: [{ offset: 0, stride: 16 }], alpha: "discard" });
+});
+
+test("janela parada repete o último quadro antes de quem assiste ver Carregando", () => {
+  // Página do navegador parada: a captura de janela não entrega quadro, e sem quadro por 700 ms
+  // quem assiste via o spinner com a conexão boa (tick de 16 ms + atraso de rede ainda cabem).
+  assert.ok(IDLE_REPEAT_MS + 16 * 2 < STREAM_STALL_LOADING_MS);
+  assert.equal(idleRepeatDue(1000, null), false, "nada escrito ainda: nada a repetir");
+  assert.equal(idleRepeatDue(1000 + IDLE_REPEAT_MS - 1, 1000), false, "fonte ainda mexendo");
+  assert.equal(idleRepeatDue(1000 + IDLE_REPEAT_MS, 1000), true);
+});
+
+test("quadro repetido segue o relógio real e nunca volta no tempo", () => {
+  assert.equal(repeatTimestampMicros(5_000_000, 250), 5_250_000);
+  assert.equal(repeatTimestampMicros(5_000_000, 0), 5_000_001);
 });
