@@ -345,9 +345,14 @@ Corrigido trocando pra **DXGI Desktop Duplication** (`IDXGIOutputDuplication`,
 Windows 8+) só para captura de tela inteira — é a API que o Discord usa pra
 isso. Sem indicador visual, sem a troca de composição que travava o cursor,
 e o cursor nem aparece na captura por padrão (Desktop Duplication não inclui
-o ponteiro na textura, ao contrário do WGC). A captura de janela agora também
-parte da duplicação do monitor e recorta os limites da janela na GPU; isso
-evita manter dois pipelines distintos, embora não capture corretamente uma
-janela que esteja coberta por outra. Ver
+o ponteiro na textura, ao contrário do WGC). Ver
 `Capture/Interop/Direct3D11Interop.cs::CreateDesktopDuplication` e
 `Capture/WgcWindowVideoCaptureEngine.cs::DuplicationLoop`.
+
+A captura de **janela** continua no WGC (`StartWindowCapture`): é o que
+isola a janela, sem vazar outra que esteja por cima. O contorno amarelo é
+desligado antes de `StartCapture` com `IsBorderRequired = false`
+(`GraphicsCaptureItemInterop.TryDisableCaptureBorder`, pela interface
+`IGraphicsCaptureSession3`, já que a projeção do TFM 19041 não a expõe).
+Funciona no Windows 11 sem pedir permissão ao usuário (app não empacotado);
+no Windows 10 a interface não existe e a borda continua.

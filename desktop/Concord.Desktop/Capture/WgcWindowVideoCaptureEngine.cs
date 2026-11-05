@@ -168,6 +168,10 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         _framePool = framePool;
         _captureSession = session;
         _frameArrivedCalls = 0;
+        // Sem o contorno amarelo do WGC (Windows 11). Não muda o que é capturado:
+        // a textura continua sendo só a janela, isolada de sobreposições.
+        var borderless = GraphicsCaptureItemInterop.TryDisableCaptureBorder(session, Diag);
+        Diag($"Borda do WGC {(borderless ? "desligada" : "mantida")} para hwnd={windowHandle}.");
         _isCapturing = true;
         try { session.StartCapture(); }
         catch

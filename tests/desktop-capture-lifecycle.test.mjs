@@ -37,3 +37,10 @@ test("janela usa WGC isolado e minimizar só drena quadros", () => {
   assert.match(capture, /if \(NativeMethods\.IsIconic\(_targetWindow\)\) return;/);
   assert.match(capture, /Ao restaurar a janela, os próximos quadros voltam/);
 });
+
+test("janela WGC desliga o contorno amarelo antes de começar, sem trocar de API", () => {
+  const borderless = capture.indexOf("GraphicsCaptureItemInterop.TryDisableCaptureBorder(session");
+  const start = capture.indexOf("session.StartCapture()", borderless);
+  assert.ok(borderless >= 0 && start > borderless);
+  assert.match(capture, /GraphicsCaptureItemInterop\.CreateForWindow\(windowHandle\)/);
+});

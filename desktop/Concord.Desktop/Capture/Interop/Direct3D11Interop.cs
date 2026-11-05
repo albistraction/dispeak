@@ -9,13 +9,10 @@ namespace Concord.Desktop.Capture.Interop;
 
 /// <summary>
 /// Cria os devices D3D11 (via Vortice, para não reescrever o vtable COM de
-/// ID3D11Device/ID3D11DeviceContext à mão) usados pela captura de tela e de
-/// janela — ambas via DXGI Desktop Duplication, nunca Windows Graphics
-/// Capture (WGC): evita o contorno amarelo (feature exclusiva do WGC) e o
-/// travamento de cursor que o WGC força ao capturar (precisa compor tudo numa
-/// única textura, o que desliga overlay de hardware do monitor inteiro
-/// enquanto a sessão dura). É a mesma abordagem que o Discord usa pra
-/// compartilhar tela.
+/// ID3D11Device/ID3D11DeviceContext à mão) usados pela captura: tela inteira
+/// via DXGI Desktop Duplication e janela isolada via Windows Graphics Capture
+/// (WGC), com o contorno amarelo do WGC desligado quando o Windows permite
+/// (ver <see cref="GraphicsCaptureItemInterop.TryDisableCaptureBorder"/>).
 /// </summary>
 internal static class Direct3D11Interop
 {
@@ -157,6 +154,48 @@ internal static class GraphicsCaptureItemInterop
             finally { Marshal.Release(factoryPointer); }
         }
         finally { WindowsRuntimeInterop.DeleteHString(hstring); }
+    }
+
+    /// <summary>IGraphicsCaptureSession3 (Windows 11 / build 20348+): só ela tem
+    /// <c>IsBorderRequired</c>. A projeção do TFM 19041 não a conhece, então o
+    /// acesso é pelo vtable: depois dos 6 slots de IInspectable vêm
+    /// get_IsBorderRequired (6) e put_IsBorderRequired (7).</summary>
+    private static readonly Guid IID_IGraphicsCaptureSession3 = new("F2CDD966-22AE-5EA1-9596-3A289344C3BE");
+
+    /// <summary>
+    /// Desliga o contorno amarelo que o WGC desenha em volta da janela capturada.
+    /// Chamar antes de <c>StartCapture</c>. Melhor esforço: no Windows 10 (sem a
+    /// interface) ou se o Windows recusar, a captura segue igual, só com a borda.
+    /// Devolve se a borda ficou desligada.
+    /// </summary>
+    public static unsafe bool TryDisableCaptureBorder(Windows.Graphics.Capture.GraphicsCaptureSession session, Action<string>? diagnostic = null)
+    {
+        var inspectable = MarshalInspectable<object>.FromManaged(session);
+        try
+        {
+            var iid = IID_IGraphicsCaptureSession3;
+            if (Marshal.QueryInterface(inspectable, ref iid, out var session3) < 0 || session3 == IntPtr.Zero)
+            {
+                diagnostic?.Invoke("Borda do WGC: IGraphicsCaptureSession3 indisponível (Windows 10); a borda amarela continua.");
+                return false;
+            }
+            try
+            {
+                var vtable = *(IntPtr**)session3;
+                var put = (delegate* unmanaged[Stdcall]<IntPtr, byte, int>)vtable[7];
+                var get = (delegate* unmanaged[Stdcall]<IntPtr, byte*, int>)vtable[6];
+                var hr = put(session3, 0);
+                if (hr < 0)
+                {
+                    diagnostic?.Invoke($"Borda do WGC: put_IsBorderRequired(false) recusado (0x{hr:X8}); a borda amarela continua.");
+                    return false;
+                }
+                byte required = 1;
+                return get(session3, &required) >= 0 && required == 0;
+            }
+            finally { Marshal.Release(session3); }
+        }
+        finally { Marshal.Release(inspectable); }
     }
 
     [ComImport, Guid("3628E81B-3CAC-4C60-B7F4-23CE0E0C3356")]
