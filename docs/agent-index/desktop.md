@@ -34,7 +34,7 @@ desktop resolve isso de verdade via WASAPI process loopback.
 | Durante a captura: CPU acima do normal para os processos principal, renderer, GPU e utilitários (rede/áudio) do WebView2 e GPU alta (D3DKMT) para o processo de GPU — jogo pesado deixava o processo de rede na fila e o ping disparava; registrado no trace | `desktop/Concord.Desktop/WebViewHost/WebViewProcessPriority.cs`, ligado em `MainWindow.xaml.cs` |
 | Versão do frontend + manifesto/apply do executável (Velopack) | `desktop/Concord.Desktop/Updates/*.cs` |
 | Uma instância por sessão do Windows: a segunda execução acorda a primeira (inclusive da bandeja) e sai; depois de update do Velopack espera até 10 s a anterior encerrar | `desktop/Concord.Desktop/Shell/SingleInstance.cs`, ligado em `App.xaml.cs` |
-| Menu da bandeja fica aberto como menu de verdade: fecha com clique fora (gancho de mouse de baixo nível), Esc, item que fecha ou indo para outro app — nunca só por tirar o mouse: o menu segura a captura do mouse enquanto aberto (como o TrackPopupMenu nativo), e o painel de ícones ocultos do Windows 11, que fecharia ao ver o mouse sair, fica aberto; a bandeja tomando o primeiro plano não fecha o menu | `desktop/Concord.Desktop/Shell/TrayMenuDismissal.cs`, ligado em `Shell/TrayMenuWindow.xaml.cs` |
+| Menu da bandeja: menu nativo do Windows (`TrackPopupMenuEx`, como o do Discord) — o painel de ícones ocultos do Windows 11 fica aberto com ele, o que a janela WPF própria não conseguia. Identidade no cabeçalho (logo na variante do tema de apps, "Concord  v{versão}", clica e abre), estado (transmitindo/em execução), Abrir, Silenciar microfone e Desativar áudio com ✓, Sair. Claro/escuro seguem o tema de apps do Windows (modo escuro de menus do uxtheme) | `desktop/Concord.Desktop/Shell/TrayMenuModel.cs` (o que mostra), `Shell/NativeTrayMenu.cs` (desenho nativo), ligado em `Shell/TrayIconService.cs` |
 | Tela cheia cobre o monitor inteiro (por cima da barra de tarefas); maximizada, a margem compensa o transbordo da janela sem borda, que cortava o rodapé | `desktop/Concord.Desktop/Shell/WindowGeometry.cs`, `MainWindow.xaml.cs` (`EnterFullscreen`, `FitMaximizedContent`) |
 | Consumo do bridge no frontend (`window.concordDesktop`) | `app/concord-desktop.ts` |
 | Consumo do ring buffer de áudio → `MediaStreamTrack` | `app/desktop-capture-audio.ts` |
@@ -62,7 +62,7 @@ interpolada):
 | `update.ready` | nativo → web | `{ version }` |
 | `shell.serverContext` | web → nativo | `{ name, avatarUrl }` (barra de título) |
 | `shell.callState` | web → nativo | `{ inCall }` — o app só reinicia para atualizar fora de chamada; versões anteriores à 1.0.3 descartam a mensagem |
-| `shell.audioState` | web → nativo | `{ micMuted, outputMuted, speaking? }` — o mesmo mudo da barra do app (dentro ou fora de chamada), para o menu da bandeja (`Shell/TrayMenuWindow.xaml`), e se estou falando na chamada, para o selo do ícone (`Shell/TrayIconBadge.cs`: verde falando, vermelho riscado mudo/áudio desativado, só em chamada); `speaking` é opcional; só é postado quando muda |
+| `shell.audioState` | web → nativo | `{ micMuted, outputMuted, speaking? }` — o mesmo mudo da barra do app (dentro ou fora de chamada), para o menu da bandeja (`Shell/TrayMenuModel.cs`, lido ao abrir), e se estou falando na chamada, para o selo do ícone (`Shell/TrayIconBadge.cs`: verde falando, vermelho riscado mudo/áudio desativado, só em chamada); `speaking` é opcional; só é postado quando muda |
 | `shell.audioCommand` | nativo → web | `{ action: "toggleMic" \| "toggleOutput" }` — o menu da bandeja pede a troca; a página passa por `toggleMicrophoneControl`/`toggleOutputControl` e responde com um `shell.audioState` novo |
 
 Toda mensagem passa, nessa ordem, por `TrustedOriginPolicy` (origem exata do
@@ -192,8 +192,8 @@ derruba a transmissão. Ver `NativeCaptureCoordinatorTests`.
   Entre o app sair e reabrir, a troca dos arquivos roda sem janela (segundos).
 - **Logo por tema** (`Shell/BrandIcon.cs`): no escuro entra `Assets/concord-dark.ico`
   (mesma escala de verde-oliva de `public/concord-mark-dark.png`; a perninha de baixo
-  do original some em fundo escuro). Tela de início e menu da bandeja seguem o tema da
-  página; ícone da bandeja e da janela seguem o tema da barra de tarefas e trocam com
+  do original some em fundo escuro). Tela de início segue o tema da
+  página, e o menu nativo da bandeja, o tema de apps do Windows; ícone da bandeja e da janela seguem o tema da barra de tarefas e trocam com
   ela. O ícone do .exe e do atalho (barra de tarefas, busca do Windows) não troca por
   tema, então é `Assets/concord-app.ico`: uma escala intermediária visível em fundo
   claro e escuro (`ApplicationIcon` e `--icon` em `desktop/publish.ps1`).

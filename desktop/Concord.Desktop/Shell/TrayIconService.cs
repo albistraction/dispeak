@@ -8,7 +8,7 @@ namespace Concord.Desktop.Shell;
 /// Ícone na bandeja do sistema, igual ao comportamento do Discord: fechar a
 /// janela (X) minimiza para a bandeja em vez de encerrar o processo; clique
 /// esquerdo traz a janela de volta; clique direito abre o menu
-/// (<see cref="TrayMenuWindow"/>), e só "Sair" nele realmente fecha o app (o que
+/// (<see cref="NativeTrayMenu"/>), e só "Sair" nele realmente fecha o app (o que
 /// dispara a limpeza de captura/updater já feita em <c>MainWindow.OnClosed</c>).
 /// </summary>
 public sealed class TrayIconService : IDisposable
@@ -16,7 +16,8 @@ public sealed class TrayIconService : IDisposable
     private readonly Forms.NotifyIcon _notifyIcon;
     private readonly Window _window;
     private readonly string _version;
-    private TrayMenuWindow? _menu;
+    private readonly NativeTrayMenu _menu = new();
+    private bool _menuOpen;
     private bool _capturing;
     private Bridge.ShellAudioStateRequest? _audioState;
     private bool _inCall;
@@ -46,7 +47,7 @@ public sealed class TrayIconService : IDisposable
         };
         _notifyIcon.MouseUp += (_, e) =>
         {
-            if (e.Button == Forms.MouseButtons.Right) _ = ShowMenuAsync(Forms.Cursor.Position);
+            if (e.Button == Forms.MouseButtons.Right) ShowMenu(Forms.Cursor.Position);
         };
         // Barra de tarefas trocou de tema: logo e selo são redesenhados nas cores novas.
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
@@ -95,28 +96,26 @@ public sealed class TrayIconService : IDisposable
     /// um menu aberto se atualiza na hora.</summary>
     public void SetAudioState(Bridge.ShellAudioStateRequest? state)
     {
-        var menuChanged = (state is null) != (_audioState is null) || state?.MicMuted != _audioState?.MicMuted || state?.OutputMuted != _audioState?.OutputMuted;
-        _audioState = state;
-        // "Falando" muda várias vezes por segundo: só o ícone acompanha, o menu não.
-        if (menuChanged) _menu?.SetAudioState(state);
+        _audioState = state; // o menu nativo lê o estado ao abrir
         Refresh();
     }
 
-    /// <summary>Abre o menu junto ao cursor, no tema que a página usa agora.</summary>
-    private async Task ShowMenuAsync(System.Drawing.Point cursor)
+    /// <summary>Abre o menu nativo junto ao cursor. Volta só quando ele fecha (laço modal do
+    /// Windows); o comando escolhido roda depois, já fora do menu.</summary>
+    private void ShowMenu(System.Drawing.Point cursor)
     {
-        _menu?.Dismiss();
-        var theme = _window is MainWindow main ? await main.CurrentThemeAsync() : SplashTheme.Load();
-        var menu = new TrayMenuWindow(theme, _capturing, _version, cursor, _audioState);
-        menu.OpenRequested += (_, _) => ShowWindow();
-        menu.AudioActionRequested += (_, action) => AudioActionRequested?.Invoke(this, action);
-        menu.ExitRequested += (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty);
-        menu.Closed += (_, _) => { if (_menu == menu) _menu = null; };
-        _menu = menu;
-        menu.Show();
-        // O clique na bandeja dá ao processo o direito de ficar em primeiro plano;
-        // ativo, o menu recebe o teclado (setas, Esc). Clique fora fecha pelo gancho do próprio menu.
-        menu.Activate();
+        if (_menuOpen) return;
+        _menuOpen = true;
+        TrayMenuCommand chosen;
+        try { chosen = _menu.Show(TrayMenuModel.Build(_capturing, _version, _audioState), cursor); }
+        finally { _menuOpen = false; }
+        switch (chosen)
+        {
+            case TrayMenuCommand.Open: ShowWindow(); break;
+            case TrayMenuCommand.ToggleMic: AudioActionRequested?.Invoke(this, Bridge.TrayAudioAction.ToggleMic); break;
+            case TrayMenuCommand.ToggleOutput: AudioActionRequested?.Invoke(this, Bridge.TrayAudioAction.ToggleOutput); break;
+            case TrayMenuCommand.Exit: ExitRequested?.Invoke(this, EventArgs.Empty); break;
+        }
     }
 
     private static System.Drawing.Icon LoadEmbeddedIcon(bool dark)
@@ -142,7 +141,7 @@ public sealed class TrayIconService : IDisposable
 
     public void Dispose()
     {
-        _menu?.Dismiss();
+        _menu.Dispose();
         Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         _notifyIcon.Dispose();
         _renderer.Dispose();

@@ -328,25 +328,6 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>Tema que a página usa agora (o menu da bandeja abre nele); sem página, o último salvo.</summary>
-    public async Task<string> CurrentThemeAsync()
-    {
-        try
-        {
-            if (Browser.CoreWebView2 is { } core)
-            {
-                var current = await core.ExecuteScriptAsync("localStorage.getItem(\"concord-theme\")");
-                SplashTheme.Save(current);
-                if (SplashTheme.Normalize(current) is { } theme) return theme;
-            }
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
-        {
-            // WebView2 ainda não pronto ou já fechado: cai no tema salvo.
-        }
-        return SplashTheme.Load();
-    }
-
     /// <summary>Botão da barra de tarefas e Alt+Tab com o logo no tema da barra (ver <see cref="BrandIcon"/>).</summary>
     private void ApplyWindowIcon()
     {
