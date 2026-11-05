@@ -39,6 +39,8 @@ public interface IWindowVideoCaptureEngine : IAsyncDisposable
     event EventHandler<WindowCaptureStopReason>? StoppedUnexpectedly;
     /// <summary>DIAGNÓSTICO TEMPORÁRIO — ver WgcWindowVideoCaptureEngine.Diag (também vai para o arquivo de CONCORD_CAPTURE_TRACE).</summary>
     event EventHandler<string>? Diagnostic;
+    /// <summary>Uma vez por segundo enquanto captura, mesmo sem quadro nenhum (fonte parada = 0).</summary>
+    event EventHandler<CaptureRate>? RateMeasured;
 
     bool IsCapturing { get; }
 

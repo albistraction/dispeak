@@ -59,6 +59,7 @@ public sealed class WebViewMessageBridge : IDisposable
 
         _core.WebMessageReceived += OnWebMessageReceived;
         _coordinator.StateChanged += OnCaptureStateChanged;
+        _coordinator.RateMeasured += OnCaptureRateMeasured;
         _updateService.FrontendUpdateAvailable += (_, _) => Send(NativeMessageType.UpdateAvailable, new UpdateAvailableDto(_updateService.LatestFrontendVersion ?? "", false));
         _updateService.NativeUpdateAvailable += (_, manifest) => Send(NativeMessageType.UpdateAvailable, new UpdateAvailableDto(manifest.Version, manifest.Mandatory));
         _updateService.NativeUpdateReady += (_, manifest) => Send(NativeMessageType.UpdateReady, new UpdateReadyDto(manifest.Version));
@@ -174,6 +175,9 @@ public sealed class WebViewMessageBridge : IDisposable
     private void OnCaptureStateChanged(object? sender, CaptureStateSnapshot snapshot) =>
         Send(NativeMessageType.CaptureState, new CaptureStateDto(snapshot.State.ToString(), snapshot.ProcessId, snapshot.AudioLevel, snapshot.Reason, snapshot.AudioAvailable));
 
+    private void OnCaptureRateMeasured(object? sender, CaptureRate rate) =>
+        Send(NativeMessageType.CaptureStats, new CaptureStatsDto(Math.Round(rate.SourceFps, 1), Math.Round(rate.PublishedFps, 1)));
+
     private void Send<T>(NativeMessageType type, T payload) => SendRaw(type, JsonSerializer.SerializeToElement(payload, JsonOptions));
 
     private void SendRaw(NativeMessageType type, JsonElement payload)
@@ -205,5 +209,6 @@ public sealed class WebViewMessageBridge : IDisposable
     {
         _core.WebMessageReceived -= OnWebMessageReceived;
         _coordinator.StateChanged -= OnCaptureStateChanged;
+        _coordinator.RateMeasured -= OnCaptureRateMeasured;
     }
 }

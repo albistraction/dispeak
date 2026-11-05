@@ -31,6 +31,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     public event EventHandler<VideoFrameCaptured>? FrameCaptured;
     public event EventHandler<WindowCaptureStopReason>? StoppedUnexpectedly;
     public event EventHandler<string>? Diagnostic;
+    public event EventHandler<CaptureRate>? RateMeasured;
 
     private ID3D11Device? _device;
     private ID3D11DeviceContext? _context;
@@ -74,6 +75,9 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     private readonly MappedMemory _mappedMemory = new();
     private readonly Func<int, StagedFrame, bool> _tryReadReadySlot;
     private CapturePipelineStats _stats = new(Stopwatch.Frequency);
+    // Fecha a janela de 1 s dos contadores mesmo sem quadro nenhum (WGC parado não chama
+    // FrameArrived): é o que deixa a página saber que a fonte está parada, não engasgando.
+    private System.Threading.Timer? _rateTimer;
     private int _stagingWidth;
     private int _stagingHeight;
     private Format _stagingFormat;
@@ -179,6 +183,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
             _isCapturing = false;
             throw;
         }
+        StartRateTimer();
         Diag($"Captura WGC isolada iniciada para hwnd={windowHandle}.");
     }
 
@@ -206,8 +211,9 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
                 // sessão. Ao restaurar a janela, os próximos quadros voltam
                 // pela mesma publicação, sem o ciclo para/inicia/fantasma.
                 if (NativeMethods.IsIconic(_targetWindow)) return;
+                _stats.FrameAcquired();
                 var timestampMicros = frame.SystemRelativeTime.Ticks / 10;
-                if (!_pacer.ShouldPublish(timestampMicros)) return;
+                if (!_pacer.ShouldPublish(timestampMicros)) { _stats.FrameSkippedByFps(); return; }
                 frameIndex = Interlocked.Increment(ref _frameArrivedCalls);
                 using var texture = Direct3D11Interop.GetTextureFromSurface(frame.Surface);
                 SubmitCapturedTexture(texture, timestampMicros, frameIndex);
@@ -276,6 +282,20 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         })
         { IsBackground = true, Name = "Concord: captura DXGI" };
         thread.Start();
+        StartRateTimer();
+    }
+
+    /// <summary>Taxa da fonte e da publicação a cada ~1 s (e o resumo do trace, se ligado),
+    /// nos dois caminhos — fora da thread de captura, então nunca a atrasa.</summary>
+    private void StartRateTimer()
+    {
+        _rateTimer?.Dispose();
+        _rateTimer = new System.Threading.Timer(_ =>
+        {
+            if (!_isCapturing || _stats.TryCloseWindow(Stopwatch.GetTimestamp(), out var rate) is not { } summary) return;
+            if (CaptureTrace.Enabled) CaptureTrace.Write(summary);
+            RateMeasured?.Invoke(this, rate);
+        }, null, TimeSpan.FromMilliseconds(250), TimeSpan.FromMilliseconds(250));
     }
 
     /// <summary>
@@ -376,7 +396,6 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
             {
                 if (_device is not null && _ring.HasPending) _ring.Drain(_tryReadReadySlot);
             }
-            if (CaptureTrace.Enabled && _stats.TryCloseWindow(Stopwatch.GetTimestamp()) is { } summary) CaptureTrace.Write(summary);
         }
     }
 
@@ -400,6 +419,8 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     {
         if (!_isCapturing && _device is null && _duplication is null && _captureSession is null && _framePool is null) return;
         _isCapturing = false;
+        _rateTimer?.Dispose();
+        _rateTimer = null;
 
         if (_captureItem is not null) _captureItem.Closed -= OnCaptureItemClosed;
         if (_framePool is not null) _framePool.FrameArrived -= OnWindowFrameArrived;

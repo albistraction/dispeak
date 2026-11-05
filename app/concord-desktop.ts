@@ -6,6 +6,8 @@
 export type CaptureSource = { kind: "window" | "screen"; processId: number; windowHandle: number; processName: string; windowTitle: string; iconBase64: string | null; thumbnailBase64: string | null };
 export type CaptureState = { state: "Idle" | "Starting" | "Capturing" | "Stopping" | "Failed"; processId: number | null; audioLevel: number; reason: string | null; audioAvailable: boolean };
 export type CaptureErrorInfo = { code: string; message: string };
+/** ~1×/s durante a captura nativa: quadros/s que o Windows entregou (fonte) e que foram publicados. */
+export type CaptureStats = { sourceFps: number; publishedFps: number };
 export type CaptureStartOutcome = { audioAvailable: boolean; warning: string | null };
 type Capabilities = { appVersion: string; osBuild: string; processLoopbackSupported: boolean; windowCaptureSupported: boolean; devToolsEnabled: boolean };
 
@@ -21,6 +23,7 @@ interface ConcordDesktopBridge {
   getCapabilities(): Capabilities | null;
   onCaptureState(listener: (state: CaptureState) => void): () => void;
   onCaptureError(listener: (error: CaptureErrorInfo) => void): () => void;
+  onCaptureStats(listener: (stats: CaptureStats) => void): () => void;
   /** Nome + avatar do servidor/sala ativo, para a barra de título nativa. */
   reportServerContext(name: string, avatarUrl: string | null): void;
   /** Se o usuário está numa chamada de voz: o app nativo só reinicia para atualizar fora de chamada. */
@@ -48,6 +51,7 @@ function createBridge(): ConcordDesktopBridge {
   const audioCommandListeners = new Set<(action: TrayAudioAction) => void>();
   const stateListeners = new Set<(state: CaptureState) => void>();
   const errorListeners = new Set<(error: CaptureErrorInfo) => void>();
+  const statsListeners = new Set<(stats: CaptureStats) => void>();
   let pendingStart: { resolve: (outcome: CaptureStartOutcome) => void; reject: (reason: Error) => void; timer: number; sourceKind: CaptureSource["kind"] } | null = null;
   let pendingStop: { resolve: () => void; reject: (reason: Error) => void; timer: number } | null = null;
   let pendingStopPromise: Promise<void> | null = null;
@@ -100,6 +104,10 @@ function createBridge(): ConcordDesktopBridge {
         pendingStop = null;
         pendingStopPromise = null;
       }
+    }
+    else if (envelope.type === "capture.stats") {
+      const stats = envelope.payload as Partial<CaptureStats> | undefined;
+      if (typeof stats?.sourceFps === "number" && typeof stats.publishedFps === "number") statsListeners.forEach((listener) => listener({ sourceFps: stats.sourceFps!, publishedFps: stats.publishedFps! }));
     }
     else if (envelope.type === "shell.audioCommand") {
       // Só as duas ações conhecidas; qualquer outra coisa é descartada.
@@ -160,6 +168,7 @@ function createBridge(): ConcordDesktopBridge {
     getCapabilities() { return capabilities; },
     onCaptureState(listener) { stateListeners.add(listener); return () => stateListeners.delete(listener); },
     onCaptureError(listener) { errorListeners.add(listener); return () => errorListeners.delete(listener); },
+    onCaptureStats(listener) { statsListeners.add(listener); return () => statsListeners.delete(listener); },
     reportServerContext(name, avatarUrl) {
       // Evita reenviar a cada poll de 3s quando nada realmente mudou — o
       // array de servidores/conversas é recriado a cada atualização mesmo

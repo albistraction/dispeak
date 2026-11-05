@@ -45,7 +45,7 @@ import { buildVoiceChain, type PackageWorklet, type SuppressorWasm, type VoiceCh
 import { StreamDebugOverlay } from "./room-client/stream-debug-overlay";
 import { applyOutputToElement, onOutputDeviceChange, routedOutput } from "./audio-output";
 import { STREAM_DEBUG_STORAGE_KEY, readVideoStats, type StreamStatsSnapshot } from "./room-client/stream-stats";
-import { BOTTLENECK_NOTICE_IDLE, CAPTURE_ADAPTATION_IDLE, CAPTURE_FALLBACK_FPS, SCREEN_BOTTLENECK_LABELS, SCREEN_BOTTLENECK_NOTICES, captureFpsBetween, diagnoseScreenBottleneck, markBottleneckAnnounced, pushScreenSample, stepBottleneckNotice, stepCaptureAdaptation, type ScreenBottleneck, OUTBOUND_RECOVERY_GATE_IDLE, evaluateOutboundStall, readOutboundProbe, stepOutboundRecoveryGate, type OutboundStallState } from "./room-client/stream-health";
+import { BOTTLENECK_NOTICE_IDLE, CAPTURE_ADAPTATION_IDLE, CAPTURE_FALLBACK_FPS, SCREEN_BOTTLENECK_LABELS, SCREEN_BOTTLENECK_NOTICES, captureFpsBetween, diagnoseScreenBottleneck, markBottleneckAnnounced, pushScreenSample, stepBottleneckNotice, stepCaptureAdaptation, type ScreenBottleneck, OUTBOUND_RECOVERY_GATE_IDLE, evaluateOutboundStall, readOutboundProbe, stepOutboundRecoveryGate, type OutboundStallState, nativeSourceExpectsMotion, type NativeCaptureReading } from "./room-client/stream-health";
 import { StreamStallIndicator } from "./room-client/stream-stall";
 import { audioCountersDelta, lossPercentBetween, lowUploadNotice, median, readInboundAudio, readOutboundVideoBytes, readSelectedPair, summarizeUploadTest, worstRoute, type AudioCounters, type ConnectionTestResult } from "./room-client/network-diagnostics";
 import { PRIORITY_SAMPLE_MS, UPLOAD_CEILING_IDLE, UPLOAD_LOW_RATIO, VOICE_PRIORITY_IDLE, effectiveScreenKbps, screenCeilingReason, stepUploadCeiling, stepVoicePriority, uploadSaturationSuspected, type CeilingReason } from "./room-client/voice-priority";
@@ -418,6 +418,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const audioContextRef = useRef<AudioContext | null>(null);
   const desktopAudioContextRef = useRef<AudioContext | null>(null);
   const desktopGameCaptureActiveRef = useRef(false);
+  // Última taxa da fonte informada pelo app nativo (capture.stats), para não chamar de gargalo o jogo parado.
+  const nativeCaptureReadingRef = useRef<NativeCaptureReading | null>(null);
   // setInterval, não requestAnimationFrame: rAF é pausado/quase zerado pelo
   // navegador em aba oculta/sem foco, e esse loop é quem chama
   // broadcastVoiceActivity — com rAF, a presença "quente" de alguém
@@ -713,7 +715,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       setShareCaptureError(error.message);
       if (!desktopCaptureStartingRef.current) setNotice({ kind: "error", title: error.message });
     });
-    return () => { unsubscribeState(); unsubscribeError(); };
+    const unsubscribeStats = bridge.onCaptureStats?.((stats) => { nativeCaptureReadingRef.current = { at: Date.now(), sourceFps: stats.sourceFps }; }) ?? (() => undefined);
+    return () => { unsubscribeState(); unsubscribeError(); unsubscribeStats(); };
   }, [setNotice]);
 
   useEffect(() => {
@@ -4649,7 +4652,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       captureAdaptationRef.current = step.state;
       if (step.lower) { lowerScreenCaptureFps(track, requestedFps, snapshot.timestamp); return; }
     }
-    const expectMotion = desktopGameCaptureActiveRef.current || screenProfileRef.current === "game" || requestedFps > CAPTURE_FALLBACK_FPS;
+    // Captura nativa: só espera movimento se o Windows está entregando quadros (jogo em segundo plano não é gargalo).
+    const expectMotion = desktopGameCaptureActiveRef.current
+      ? nativeSourceExpectsMotion(nativeCaptureReadingRef.current, Date.now(), requestedFps)
+      : screenProfileRef.current === "game" || requestedFps > CAPTURE_FALLBACK_FPS;
     const diagnosis = diagnoseScreenBottleneck(samples, requestedFps, sender.getParameters().encodings?.[0]?.maxBitrate ?? null, expectMotion);
     const step = stepBottleneckNotice(bottleneckNoticeRef.current, diagnosis, snapshot.timestamp);
     bottleneckNoticeRef.current = step.state;

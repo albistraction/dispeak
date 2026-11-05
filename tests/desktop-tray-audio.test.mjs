@@ -33,3 +33,12 @@ test("menu da bandeja: só as duas ações conhecidas chegam a quem escuta", () 
   deliver({ data: { type: "shell.audioCommand", payload: { action: "toggleMic" } } });
   assert.deepEqual(received, ["toggleMic", "toggleOutput"]);
 });
+
+test("captura nativa: capture.stats chega a quem escuta só com os dois números", () => {
+  const received = [];
+  const stop = bridge.onCaptureStats((stats) => received.push(stats));
+  deliver({ data: { type: "capture.stats", payload: { sourceFps: 12.5, publishedFps: 12 } } });
+  deliver({ data: { type: "capture.stats", payload: { sourceFps: "60" } } });
+  stop();
+  assert.deepEqual(received, [{ sourceFps: 12.5, publishedFps: 12 }]);
+});

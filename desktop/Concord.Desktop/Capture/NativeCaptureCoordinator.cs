@@ -51,6 +51,8 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
     public event EventHandler<CaptureStateSnapshot>? StateChanged;
     public event EventHandler<ReadOnlyMemory<float>>? SamplesCaptured;
     public event EventHandler<VideoFrameCaptured>? FrameCaptured;
+    /// <summary>Quadros/s da fonte e da publicação, uma vez por segundo (ver <see cref="CaptureRate"/>).</summary>
+    public event EventHandler<CaptureRate>? RateMeasured;
 
     public NativeCaptureCoordinator(
         Func<IProcessLoopbackAudioEngine> audioEngineFactory,
@@ -118,6 +120,7 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
                 audio.SamplesCaptured += (_, samples) => { if (IsActiveGeneration(myGeneration)) SamplesCaptured?.Invoke(this, samples); };
             }
             video.FrameCaptured += (_, frame) => { if (IsActiveGeneration(myGeneration)) FrameCaptured?.Invoke(this, frame); };
+            video.RateMeasured += (_, rate) => { if (IsActiveGeneration(myGeneration)) RateMeasured?.Invoke(this, rate); };
             video.StoppedUnexpectedly += (_, reason) =>
             {
                 _ = HandleUnexpectedStopAsync(myGeneration, DescribeStopReason(reason));

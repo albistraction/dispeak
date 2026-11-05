@@ -63,6 +63,19 @@ export function diagnoseScreenBottleneck(samples: StreamStatsSnapshot[], request
   return null;
 }
 
+/** Leitura nativa (capture.stats) mais velha que isto não vale: o app parou de mandar ou é antigo. */
+export const NATIVE_CAPTURE_STATS_STALE_MS = 3000;
+export type NativeCaptureReading = { at: number; sourceFps: number };
+
+/** Captura nativa do Concord Desktop: a fonte está gerando quadros o bastante para uma captura
+ *  "baixa" ser gargalo? Com o jogo em segundo plano (muitos reduzem o próprio fps) ou a tela sem
+ *  mudança, o Windows entrega pouco quadro e isso não é culpa do computador. Sem leitura recente
+ *  (app antigo), segue o critério de antes: espera movimento. */
+export function nativeSourceExpectsMotion(reading: NativeCaptureReading | null, now: number, requestedFps: number): boolean {
+  if (!reading || now - reading.at > NATIVE_CAPTURE_STATS_STALE_MS) return true;
+  return reading.sourceFps >= requestedFps * CAPTURE_SHORTFALL_RATIO;
+}
+
 export type CaptureAdaptationState = { lowSince: number | null };
 export const CAPTURE_ADAPTATION_IDLE: CaptureAdaptationState = { lowSince: null };
 

@@ -217,4 +217,21 @@ public class NativeCaptureCoordinatorTests
 
         Assert.False(coordinator.IsCapturing);
     }
+
+    [Fact]
+    public async Task RateMeasured_IsForwardedOnlyForTheActiveCapture()
+    {
+        var audio = new FakeProcessLoopbackAudioEngine();
+        var video = new FakeWindowVideoCaptureEngine();
+        var coordinator = new NativeCaptureCoordinator(() => audio, () => video, SessionId);
+        var rates = new List<CaptureRate>();
+        coordinator.RateMeasured += (_, rate) => rates.Add(rate);
+
+        await coordinator.StartAsync(MakeTarget(), SessionId, CancellationToken.None);
+        video.SimulateRate(new CaptureRate(SourceFps: 12, PublishedFps: 12));
+        await coordinator.StopAsync();
+        video.SimulateRate(new CaptureRate(SourceFps: 60, PublishedFps: 60));
+
+        Assert.Equal([new CaptureRate(12, 12)], rates);
+    }
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
-import { BOTTLENECK_NOTICE_IDLE, BOTTLENECK_PERSIST_MS, BOTTLENECK_REPEAT_MS, CAPTURE_ADAPTATION_IDLE, CAPTURE_ADAPT_AFTER_MS, SCREEN_BOTTLENECK_NOTICES, captureFpsBetween, diagnoseScreenBottleneck, markBottleneckAnnounced, pushScreenSample, stepBottleneckNotice, stepCaptureAdaptation, streamStallMessage, streamStallPhase } from "../app/room-client/stream-health.ts";
+import { BOTTLENECK_NOTICE_IDLE, BOTTLENECK_PERSIST_MS, BOTTLENECK_REPEAT_MS, CAPTURE_ADAPTATION_IDLE, CAPTURE_ADAPT_AFTER_MS, SCREEN_BOTTLENECK_NOTICES, captureFpsBetween, diagnoseScreenBottleneck, markBottleneckAnnounced, pushScreenSample, stepBottleneckNotice, stepCaptureAdaptation, streamStallMessage, streamStallPhase, nativeSourceExpectsMotion, NATIVE_CAPTURE_STATS_STALE_MS } from "../app/room-client/stream-health.ts";
 import { readVideoStats } from "../app/room-client/stream-stats.ts";
 import { VOICE_GATE_WORKLET_SOURCE } from "../app/room-client/voice-gate-worklet.ts";
 
@@ -156,4 +156,21 @@ test("custo da chamada: nível do microfone em ref e relatórios do gate só com
   assert.ok(messages.filter((message) => message.type === "level").length >= 5, "ligado pelo medidor: volta a relatar");
   quiet.port.onmessage({ data: { type: "config", apply: true, auto: false, manualThresholdRms: 0.01 } });
   assert.equal(quiet.reportLevels, true, "mudar a sensibilidade não desliga o medidor");
+});
+
+test("captura nativa: jogo em segundo plano (fonte entregando pouco) não vira aviso de captura", () => {
+  const now = 100_000;
+  // Fonte a 12 fps com 60 pedidos: o Windows não tem quadro novo — não é o computador falhando.
+  const idle = nativeSourceExpectsMotion({ at: now - 500, sourceFps: 12 }, now, 60);
+  assert.equal(idle, false);
+  assert.equal(diagnoseScreenBottleneck(series({ captureFps: 12, encodeMs: 9 }), 60, 15_000_000, idle), null);
+  // Fonte a 60 fps mas a página recebe 22: aí sim a captura não está dando conta.
+  const busy = nativeSourceExpectsMotion({ at: now - 500, sourceFps: 60 }, now, 60);
+  assert.equal(busy, true);
+  assert.equal(diagnoseScreenBottleneck(series({ captureFps: 22, encodeMs: 9 }), 60, 15_000_000, busy), "capture");
+});
+
+test("captura nativa sem leitura recente (app antigo) mantém o critério anterior", () => {
+  assert.equal(nativeSourceExpectsMotion(null, 1000, 60), true);
+  assert.equal(nativeSourceExpectsMotion({ at: 0, sourceFps: 5 }, NATIVE_CAPTURE_STATS_STALE_MS + 1, 60), true);
 });

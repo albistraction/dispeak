@@ -32,6 +32,9 @@ public enum NativeMessageType
     /// (<c>toggleMic</c>) ou o áudio (<c>toggleOutput</c>). A página decide e responde
     /// com um <c>shell.audioState</c> novo.</summary>
     ShellAudioCommand,
+    /// <summary>Nativo → web, ~1×/s durante a captura: quadros/s que o Windows entregou e
+    /// que foram publicados. Separa fonte parada de captura que não dá conta.</summary>
+    CaptureStats,
 }
 
 public static class NativeMessageTypeNames
@@ -51,6 +54,7 @@ public static class NativeMessageTypeNames
         NativeMessageType.ShellCallState => "shell.callState",
         NativeMessageType.ShellAudioState => "shell.audioState",
         NativeMessageType.ShellAudioCommand => "shell.audioCommand",
+        NativeMessageType.CaptureStats => "capture.stats",
         _ => throw new ArgumentOutOfRangeException(nameof(type)),
     };
 
@@ -116,6 +120,8 @@ public sealed record ShellCallStateRequest(bool InCall);
 public sealed record ShellAudioStateRequest(bool MicMuted, bool OutputMuted);
 
 public sealed record ShellAudioCommandDto(string Action);
+
+public sealed record CaptureStatsDto(double SourceFps, double PublishedFps);
 
 /// <summary>O que o menu da bandeja pode pedir à página.</summary>
 public enum TrayAudioAction { ToggleMic, ToggleOutput }

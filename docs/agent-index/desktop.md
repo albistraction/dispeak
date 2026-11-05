@@ -56,6 +56,7 @@ interpolada):
 | `capture.stop` | web → nativo | `{}` |
 | `capture.state` | nativo → web | `{ state, processId, audioLevel, reason, audioAvailable }`; o `startGameCapture` só resolve em `Capturing` |
 | `capture.error` | nativo → web | `{ code, message }` |
+| `capture.stats` | nativo → web | `{ sourceFps, publishedFps }` ~1×/s durante a captura (inclusive com 0 quadros): o aviso de gargalo de captura (`nativeSourceExpectsMotion` em `app/room-client/stream-health.ts`) só vale quando a fonte entrega quadros — jogo em segundo plano ou tela parada não é gargalo |
 | `update.available` | nativo → web | `{ version, mandatory }` |
 | `update.ready` | nativo → web | `{ version }` |
 | `shell.serverContext` | web → nativo | `{ name, avatarUrl }` (barra de título) |
