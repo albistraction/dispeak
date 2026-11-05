@@ -32,7 +32,8 @@ $packArgs = @(
     "--packVersion", $Version,
     "--packDir", $publishDir,
     "--mainExe", "Concord.Desktop.exe",
-    "--icon", (Join-Path $project "Assets\concord.ico"),
+    # Ícone do atalho/Setup: a escala que aparece em barra e busca claras e escuras (o Windows não troca por tema).
+    "--icon", (Join-Path $project "Assets\concord-app.ico"),
     "--outputDir", $OutputDir
 )
 if ($SignParams) { $packArgs += @("--signParams", $SignParams) }

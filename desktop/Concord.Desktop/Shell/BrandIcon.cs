@@ -9,7 +9,8 @@ namespace Concord.Desktop.Shell;
 /// <c>Assets/concord-dark.ico</c>, a mesma escala de verde-oliva subida de tom.
 /// Janelas próprias (tela de início, menu da bandeja) seguem o tema da página; o que o
 /// Windows desenha (bandeja, barra de tarefas) segue o tema da barra de tarefas.
-/// O ícone do .exe e do atalho é fixo (o Windows não troca por tema) e fica no original.
+/// O ícone do .exe e do atalho é fixo (o Windows não troca por tema): <c>Assets/concord-app.ico</c>,
+/// numa escala intermediária visível nos dois.
 /// </summary>
 public static class BrandIcon
 {

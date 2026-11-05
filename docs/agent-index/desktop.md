@@ -187,7 +187,9 @@ derruba a transmissão. Ver `NativeCaptureCoordinatorTests`.
   (mesma escala de verde-oliva de `public/concord-mark-dark.png`; a perninha de baixo
   do original some em fundo escuro). Tela de início e menu da bandeja seguem o tema da
   página; ícone da bandeja e da janela seguem o tema da barra de tarefas e trocam com
-  ela. O ícone do .exe/atalho é fixo no original.
+  ela. O ícone do .exe e do atalho (barra de tarefas, busca do Windows) não troca por
+  tema, então é `Assets/concord-app.ico`: uma escala intermediária visível em fundo
+  claro e escuro (`ApplicationIcon` e `--icon` em `desktop/publish.ps1`).
 - **App nativo, com o app aberto**: `DesktopUpdateService` baixa e valida SHA-256 em segundo
   plano a cada 30 min e emite `update.ready`; arma a troca para o próximo
   fechamento (`ApplyOnNextRestartAsync`) se `NativeCaptureCoordinator.IsCapturing`

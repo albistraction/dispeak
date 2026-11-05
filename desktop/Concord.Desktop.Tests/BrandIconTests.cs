@@ -31,10 +31,12 @@ public class BrandIconTests
         Assert.InRange(icon.Width, 16, size);
     }
 
-    [Fact]
-    public void DarkIco_HasNoNearBlackInk()
+    [Theory]
+    [InlineData("concord-dark.ico")]
+    [InlineData("concord-app.ico")] // .exe e atalho: barra de tarefas e busca do Windows, claras ou escuras
+    public void IcoForDarkSurfaces_HasNoNearBlackInk(string name)
     {
-        using var icon = new Icon(Asset("concord-dark.ico"), 256, 256);
+        using var icon = new Icon(Asset(name), 256, 256);
         using var bitmap = icon.ToBitmap();
         var darkest = int.MaxValue;
         for (var y = 0; y < bitmap.Height; y += 2)
@@ -44,7 +46,15 @@ public class BrandIconTests
                 if (c.A >= 250) darkest = Math.Min(darkest, c.R + c.G + c.B);
             }
         Assert.True(darkest < int.MaxValue, "ícone sem pixel opaco");
-        // Original: #2A2A25 (soma ≈ 121). A variante escura começa em #586348 (soma ≈ 259).
-        Assert.True(darkest > 200, $"perninha quase preta no .ico escuro (soma RGB {darkest})");
+        // Original: #2A2A25 (soma ≈ 121). Escura: #586348 (≈ 259); do .exe: #4C563E (≈ 212).
+        Assert.True(darkest > 200, $"perninha quase preta em {name} (soma RGB {darkest})");
+    }
+
+    [Fact]
+    public void ExeAndShortcut_UseTheIconVisibleOnBothThemes()
+    {
+        var root = Path.GetDirectoryName(Path.GetDirectoryName(Asset("concord-app.ico")))!;
+        Assert.Contains(@"<ApplicationIcon>Assets\concord-app.ico</ApplicationIcon>", File.ReadAllText(Path.Combine(root, "Concord.Desktop.csproj")));
+        Assert.Contains(@"Assets\concord-app.ico", File.ReadAllText(Path.Combine(root, "..", "publish.ps1")));
     }
 }
