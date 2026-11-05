@@ -60,6 +60,8 @@ interpolada):
 | `update.ready` | nativo → web | `{ version }` |
 | `shell.serverContext` | web → nativo | `{ name, avatarUrl }` (barra de título) |
 | `shell.callState` | web → nativo | `{ inCall }` — o app só reinicia para atualizar fora de chamada; versões anteriores à 1.0.3 descartam a mensagem |
+| `shell.audioState` | web → nativo | `{ micMuted, outputMuted }` — o mesmo mudo da barra do app (dentro ou fora de chamada), para o menu da bandeja (`Shell/TrayMenuWindow.xaml`); só é postado quando muda |
+| `shell.audioCommand` | nativo → web | `{ action: "toggleMic" \| "toggleOutput" }` — o menu da bandeja pede a troca; a página passa por `toggleMicrophoneControl`/`toggleOutputControl` e responde com um `shell.audioState` novo |
 
 Toda mensagem passa, nessa ordem, por `TrustedOriginPolicy` (origem exata do
 frame remetente) → `NativeMessageValidator` (tamanho ≤ 8 KiB, JSON válido,

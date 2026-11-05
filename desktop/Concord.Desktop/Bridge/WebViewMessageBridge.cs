@@ -37,6 +37,8 @@ public sealed class WebViewMessageBridge : IDisposable
     /// <summary>Nome + avatar do servidor/sala ativo, para a barra de título customizada.</summary>
     public event EventHandler<ShellServerContextRequest>? ServerContextChanged;
     public event EventHandler<ShellCallStateRequest>? CallStateChanged;
+    /// <summary>Estado do microfone/áudio informado pela página (menu da bandeja).</summary>
+    public event EventHandler<ShellAudioStateRequest>? AudioStateChanged;
 
     public WebViewMessageBridge(
         CoreWebView2 core,
@@ -115,6 +117,10 @@ public sealed class WebViewMessageBridge : IDisposable
                 case NativeMessageType.ShellCallState:
                     CallStateChanged?.Invoke(this, result.ShellCallState!);
                     break;
+
+                case NativeMessageType.ShellAudioState:
+                    AudioStateChanged?.Invoke(this, result.ShellAudioState!);
+                    break;
             }
         }
         catch (Exception ex)
@@ -159,6 +165,11 @@ public sealed class WebViewMessageBridge : IDisposable
         720 => 1280,
         _ => 1920,
     };
+
+    /// <summary>Pede à página para alternar o microfone ou o áudio (menu da bandeja). Só as
+    /// duas ações conhecidas saem daqui; a página ignora qualquer outra.</summary>
+    public void SendAudioCommand(TrayAudioAction action) =>
+        Send(NativeMessageType.ShellAudioCommand, new ShellAudioCommandDto(action == TrayAudioAction.ToggleMic ? "toggleMic" : "toggleOutput"));
 
     private void OnCaptureStateChanged(object? sender, CaptureStateSnapshot snapshot) =>
         Send(NativeMessageType.CaptureState, new CaptureStateDto(snapshot.State.ToString(), snapshot.ProcessId, snapshot.AudioLevel, snapshot.Reason, snapshot.AudioAvailable));

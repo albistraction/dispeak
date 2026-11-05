@@ -25,6 +25,13 @@ public enum NativeMessageType
     /// <summary>Web → nativo: se o usuário está numa chamada de voz. O app nativo só
     /// reinicia para instalar atualização quando sabe que não há chamada.</summary>
     ShellCallState,
+    /// <summary>Web → nativo: estado dos controles de microfone e áudio (o mesmo da barra
+    /// do app, dentro ou fora de chamada), para o menu da bandeja mostrar.</summary>
+    ShellAudioState,
+    /// <summary>Nativo → web: o menu da bandeja pediu para alternar o microfone
+    /// (<c>toggleMic</c>) ou o áudio (<c>toggleOutput</c>). A página decide e responde
+    /// com um <c>shell.audioState</c> novo.</summary>
+    ShellAudioCommand,
 }
 
 public static class NativeMessageTypeNames
@@ -42,6 +49,8 @@ public static class NativeMessageTypeNames
         NativeMessageType.UpdateReady => "update.ready",
         NativeMessageType.ShellServerContext => "shell.serverContext",
         NativeMessageType.ShellCallState => "shell.callState",
+        NativeMessageType.ShellAudioState => "shell.audioState",
+        NativeMessageType.ShellAudioCommand => "shell.audioCommand",
         _ => throw new ArgumentOutOfRangeException(nameof(type)),
     };
 
@@ -64,6 +73,7 @@ public static class NativeMessageTypeNames
         NativeMessageType.CaptureStop,
         NativeMessageType.ShellServerContext,
         NativeMessageType.ShellCallState,
+        NativeMessageType.ShellAudioState,
     };
 }
 
@@ -102,3 +112,10 @@ public sealed record UpdateReadyDto(string Version);
 public sealed record ShellServerContextRequest(string Name, string? AvatarUrl);
 
 public sealed record ShellCallStateRequest(bool InCall);
+
+public sealed record ShellAudioStateRequest(bool MicMuted, bool OutputMuted);
+
+public sealed record ShellAudioCommandDto(string Action);
+
+/// <summary>O que o menu da bandeja pode pedir à página.</summary>
+public enum TrayAudioAction { ToggleMic, ToggleOutput }

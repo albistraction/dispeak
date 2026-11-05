@@ -1,0 +1,35 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+// Ponte executada de verdade contra um WebView2 falso: o que ela posta e o que ela entrega.
+const posted = [];
+let deliver = () => {};
+globalThis.window = {
+  chrome: { webview: { postMessage: (message) => posted.push(message), addEventListener: (_type, listener) => { deliver = listener; } } },
+  setTimeout, clearTimeout,
+};
+const { ensureConcordDesktopBridge } = await import("../app/concord-desktop.ts");
+const bridge = ensureConcordDesktopBridge();
+
+test("menu da bandeja: estado do microfone/áudio só é postado quando muda", () => {
+  posted.length = 0;
+  bridge.reportAudioState(false, false);
+  bridge.reportAudioState(false, false);
+  bridge.reportAudioState(true, false);
+  assert.deepEqual(posted, [
+    { type: "shell.audioState", payload: { micMuted: false, outputMuted: false } },
+    { type: "shell.audioState", payload: { micMuted: true, outputMuted: false } },
+  ]);
+});
+
+test("menu da bandeja: só as duas ações conhecidas chegam a quem escuta", () => {
+  const received = [];
+  const stop = bridge.onAudioCommand((action) => received.push(action));
+  deliver({ data: { type: "shell.audioCommand", payload: { action: "toggleMic" } } });
+  deliver({ data: { type: "shell.audioCommand", payload: { action: "toggleOutput" } } });
+  deliver({ data: { type: "shell.audioCommand", payload: { action: "leaveCall" } } });
+  deliver({ data: { type: "shell.audioCommand" } });
+  stop();
+  deliver({ data: { type: "shell.audioCommand", payload: { action: "toggleMic" } } });
+  assert.deepEqual(received, ["toggleMic", "toggleOutput"]);
+});

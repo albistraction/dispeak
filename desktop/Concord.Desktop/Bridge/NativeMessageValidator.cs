@@ -23,11 +23,13 @@ public sealed class MessageValidationResult
     public CaptureStartRequest? CaptureStart { get; init; }
     public ShellServerContextRequest? ShellServerContext { get; init; }
     public ShellCallStateRequest? ShellCallState { get; init; }
+    public ShellAudioStateRequest? ShellAudioState { get; init; }
 
     public static MessageValidationResult Ok(
         NativeMessageType type, NativeMessageEnvelope envelope,
-        CaptureStartRequest? captureStart = null, ShellServerContextRequest? shellServerContext = null, ShellCallStateRequest? shellCallState = null) =>
-        new() { Type = type, Envelope = envelope, CaptureStart = captureStart, ShellServerContext = shellServerContext, ShellCallState = shellCallState };
+        CaptureStartRequest? captureStart = null, ShellServerContextRequest? shellServerContext = null, ShellCallStateRequest? shellCallState = null,
+        ShellAudioStateRequest? shellAudioState = null) =>
+        new() { Type = type, Envelope = envelope, CaptureStart = captureStart, ShellServerContext = shellServerContext, ShellCallState = shellCallState, ShellAudioState = shellAudioState };
 
     public static MessageValidationResult Reject(MessageRejectionReason reason) => new() { Rejection = reason };
 }
@@ -154,7 +156,24 @@ public static class NativeMessageValidator
             return MessageValidationResult.Ok(type, envelope, shellCallState: new ShellCallStateRequest(inCallElement.GetBoolean()));
         }
 
+        if (type == NativeMessageType.ShellAudioState)
+        {
+            if (envelope.Payload.ValueKind != JsonValueKind.Object)
+                return MessageValidationResult.Reject(MessageRejectionReason.MissingField);
+            if (!TryGetBoolean(envelope.Payload, "micMuted", out var micMuted) || !TryGetBoolean(envelope.Payload, "outputMuted", out var outputMuted))
+                return MessageValidationResult.Reject(MessageRejectionReason.InvalidField);
+            return MessageValidationResult.Ok(type, envelope, shellAudioState: new ShellAudioStateRequest(micMuted, outputMuted));
+        }
+
         return MessageValidationResult.Ok(type, envelope);
+    }
+
+    private static bool TryGetBoolean(JsonElement payload, string name, out bool value)
+    {
+        value = false;
+        if (!payload.TryGetProperty(name, out var element) || element.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return false;
+        value = element.GetBoolean();
+        return true;
     }
 }
 

@@ -10,6 +10,8 @@ export type CaptureStartOutcome = { audioAvailable: boolean; warning: string | n
 type Capabilities = { appVersion: string; osBuild: string; processLoopbackSupported: boolean; windowCaptureSupported: boolean; devToolsEnabled: boolean };
 
 export type CaptureSourcesResult = { sources: CaptureSource[]; diagnostic: string | null };
+/** Pedido do menu da bandeja do app desktop (mensagem nativa `shell.audioCommand`). */
+export type TrayAudioAction = "toggleMic" | "toggleOutput";
 
 interface ConcordDesktopBridge {
   listCaptureSources(): Promise<CaptureSourcesResult>;
@@ -23,6 +25,10 @@ interface ConcordDesktopBridge {
   reportServerContext(name: string, avatarUrl: string | null): void;
   /** Se o usuário está numa chamada de voz: o app nativo só reinicia para atualizar fora de chamada. */
   reportCallState(inCall: boolean): void;
+  /** Mudo do microfone e do áudio (o mesmo da barra do app), para o menu da bandeja mostrar. */
+  reportAudioState(micMuted: boolean, outputMuted: boolean): void;
+  /** O menu da bandeja pediu para alternar o microfone ou o áudio. */
+  onAudioCommand(listener: (action: TrayAudioAction) => void): () => void;
 }
 
 const CAPTURE_START_TIMEOUT_MS = 20_000;
@@ -38,6 +44,8 @@ declare global {
 function createBridge(): ConcordDesktopBridge {
   const webview = window.chrome!.webview!;
   let capabilities: Capabilities | null = null;
+  let lastAudioState = "";
+  const audioCommandListeners = new Set<(action: TrayAudioAction) => void>();
   const stateListeners = new Set<(state: CaptureState) => void>();
   const errorListeners = new Set<(error: CaptureErrorInfo) => void>();
   let pendingStart: { resolve: (outcome: CaptureStartOutcome) => void; reject: (reason: Error) => void; timer: number; sourceKind: CaptureSource["kind"] } | null = null;
@@ -92,6 +100,11 @@ function createBridge(): ConcordDesktopBridge {
         pendingStop = null;
         pendingStopPromise = null;
       }
+    }
+    else if (envelope.type === "shell.audioCommand") {
+      // Só as duas ações conhecidas; qualquer outra coisa é descartada.
+      const action = (envelope.payload as { action?: unknown } | undefined)?.action;
+      if (action === "toggleMic" || action === "toggleOutput") audioCommandListeners.forEach((listener) => listener(action));
     }
     else if (envelope.type === "capture.error") {
       const error = envelope.payload as CaptureErrorInfo;
@@ -161,6 +174,13 @@ function createBridge(): ConcordDesktopBridge {
       lastCallState = inCall;
       post("shell.callState", { inCall });
     },
+    reportAudioState(micMuted, outputMuted) {
+      const key = `${micMuted}:${outputMuted}`;
+      if (key === lastAudioState) return;
+      lastAudioState = key;
+      post("shell.audioState", { micMuted, outputMuted });
+    },
+    onAudioCommand(listener) { audioCommandListeners.add(listener); return () => audioCommandListeners.delete(listener); },
   };
 }
 

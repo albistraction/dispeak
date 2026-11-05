@@ -110,6 +110,11 @@ public partial class MainWindow : Window
             core, originPolicy, _coordinator, new ProcessEnumerator(), _updateService, windowsSessionId, appVersion);
         _messageBridge.ServerContextChanged += OnServerContextChanged;
         _messageBridge.CallStateChanged += (_, state) => _inVoiceCall = state.InCall;
+        // Menu da bandeja: a página informa o mudo do microfone/áudio e recebe os pedidos de troca.
+        _messageBridge.AudioStateChanged += (_, state) => _trayIcon?.SetAudioState(state);
+        if (_trayIcon is not null) _trayIcon.AudioActionRequested += (_, action) => _messageBridge?.SendAudioCommand(action);
+        // Página recarregando: até ela informar de novo, o menu não mostra um estado velho.
+        core.NavigationStarting += (_, _) => _trayIcon?.SetAudioState(null);
         // Aviso curto e não bloqueante — a troca de arquivos em si só ocorre
         // no próximo fechamento orgânico do app (ver DesktopUpdateService),
         // isto só avisa que já está pronta.
@@ -310,6 +315,25 @@ public partial class MainWindow : Window
         {
             // WebView2 ainda não pronto ou já fechado: fica o tema salvo antes.
         }
+    }
+
+    /// <summary>Tema que a página usa agora (o menu da bandeja abre nele); sem página, o último salvo.</summary>
+    public async Task<string> CurrentThemeAsync()
+    {
+        try
+        {
+            if (Browser.CoreWebView2 is { } core)
+            {
+                var current = await core.ExecuteScriptAsync("localStorage.getItem(\"concord-theme\")");
+                SplashTheme.Save(current);
+                if (SplashTheme.Normalize(current) is { } theme) return theme;
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            // WebView2 ainda não pronto ou já fechado: cai no tema salvo.
+        }
+        return SplashTheme.Load();
     }
 
     private void OnClosed(object? sender, EventArgs args)

@@ -6,7 +6,7 @@ import { RiBugFill, RiNotificationFill, RiChat3Fill, RiCheckboxCircleFill, RiCas
 import { RiFileCopyFill, RiPencilFill, RiGroupFill, RiMoonFill, RiLogoutBoxRFill, RiMenuFill, RiMore2Fill, RiMovieFill, RiAddFill, RiSearchFill, RiSettings3Fill, RiVoiceprintFill, RiSunFill, RiSignalTowerFill, RiSoundModuleFill, RiUserAddFill, RiVideoOnFill, RiVideoOffFill, RiCloseFill, RiSidebarFoldFill, RiSidebarUnfoldFill, RiHashtag, RiArrowDownSLine, RiCheckFill, RiForbidFill } from "@remixicon/react";
 import { api, apiUrl, prefetch } from "./api-client";
 import { BugReportWidget, type BugReportHandle } from "./bug-report";
-import { ensureConcordDesktopBridge } from "./concord-desktop";
+import { ensureConcordDesktopBridge, type TrayAudioAction } from "./concord-desktop";
 import { DesktopUpdateBanner } from "./workspace-client/desktop-update-banner";
 import { useEscapeClose } from "./overlay-utils";
 import { extractYouTubeVideoId } from "./playback-sync";
@@ -1899,6 +1899,14 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
 
   const micControlMuted = activeVoiceChannelId ? voiceMuted : joinMicMuted;
   const outputControlMuted = activeVoiceChannelId ? outputMuted : joinOutputMuted;
+  // Menu da bandeja do app desktop: mostra os mesmos controles da barra (dentro ou
+  // fora de chamada) e os alterna pelos mesmos caminhos, com som e regra iguais.
+  useEffect(() => { ensureConcordDesktopBridge()?.reportAudioState?.(micControlMuted, outputControlMuted); }, [micControlMuted, outputControlMuted]);
+  const handleTrayAudioCommand = useEffectEvent((action: TrayAudioAction) => {
+    if (action === "toggleMic") toggleMicrophoneControl();
+    else toggleOutputControl();
+  });
+  useEffect(() => ensureConcordDesktopBridge()?.onAudioCommand?.(handleTrayAudioCommand), []);
   const privateCallOtherName = privateCall ? (privateCall.callerId === user.id ? privateCall.calleeDisplayName : privateCall.callerDisplayName) : "";
   const privateCallOtherId = privateCall ? (privateCall.callerId === user.id ? privateCall.calleeId : privateCall.callerId) : "";
   const privatePeerConnected = Boolean(privateCall && voiceMembers.some((member) => member.channelId === privateCall.conversationId && member.userId === privateCallOtherId));
