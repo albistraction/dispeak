@@ -41,7 +41,9 @@ public partial class TrayMenuWindow : Window
         StatusText.Text = capturing ? "Transmitindo agora" : "Em execução";
         if (capturing) Loaded += (_, _) => StartLivePulse();
 
-        Loaded += (_, _) => { PlaceNearCursor(); Appear(); OpenButton.Focus(); };
+        Loaded += (_, _) => { PlaceNearCursor(); Appear(); OpenButton.Focus(); HoldMouse(); };
+        // Botão aperta e solta captura própria (e outro app pode tomá-la): o menu pega de volta.
+        LostMouseCapture += (_, _) => Dispatcher.BeginInvoke(HoldMouse, System.Windows.Threading.DispatcherPriority.Input);
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(PlaceNearCursor, System.Windows.Threading.DispatcherPriority.Loaded);
         Loaded += (_, _) => InstallOutsideClickHook();
         Closed += (_, _) => RemoveOutsideClickHook();
@@ -56,6 +58,16 @@ public partial class TrayMenuWindow : Window
         if (_closing) return;
         _closing = true;
         Close();
+    }
+
+    /// <summary>Segura o mouse enquanto aberto, como um menu nativo (TrackPopupMenu, o do
+    /// Discord): o painel de ícones ocultos do Windows 11 fechava ao ver o mouse sair dele e
+    /// deixava o menu flutuando sozinho; com a captura no menu, ele não recebe a saída e fica
+    /// aberto até o clique fora. SubTree: os itens do menu continuam com hover e clique.</summary>
+    private void HoldMouse()
+    {
+        if (_closing || !IsVisible || Mouse.Captured is not null) return;
+        Mouse.Capture(this, CaptureMode.SubTree);
     }
 
     private void DismissIfUserLeft()
