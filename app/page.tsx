@@ -120,7 +120,7 @@ export default function Page() {
     <main className="grid min-h-screen place-items-center bg-gradient-to-br from-brand-50 via-stone-100 to-brand-100 px-4 py-10 dark:from-stone-950 dark:via-stone-950 dark:to-brand-950" data-theme={theme}>
       <div className="grid w-full max-w-4xl gap-0 overflow-hidden rounded-3xl bg-white shadow-2xl md:grid-cols-2 dark:bg-stone-900">
         <section className="hidden flex-col justify-between bg-brand-700 p-10 text-brand-50 md:flex">
-          <span className="flex items-center gap-2.5 text-lg font-semibold"><BrandMark surface="dark" className="h-9 w-9" />Concord</span>
+          <span className="flex items-center gap-2.5 text-lg font-semibold"><img src="/concord-mark.png" alt="" className="h-9 w-9 object-contain" />Concord</span>
           <div className="grid gap-3">
             <h1 className="text-3xl font-semibold leading-tight text-white">Uma sala privada para assistir junto.</h1>
             <p className="text-sm text-brand-100/90">Voz, chat e votação de pausa entre amigos — sem servidor de mídia, sem analytics, sem terceiros.</p>
