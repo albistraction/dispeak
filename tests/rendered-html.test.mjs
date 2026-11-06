@@ -93,7 +93,7 @@ test("recuperação de senha usa token opaco, resposta não enumerável e encerr
   assert.doesNotMatch(program, /forgot-password[\s\S]{0,1800}emailSent/);
   assert.match(program, /RequireRateLimiting\("password-reset-request"\)/);
   assert.match(email, /reset-password=.*Uri\.EscapeDataString\(delivery\.Token\)/);
-  assert.match(account, /Esqueci minha senha/);
+  assert.match(account, /Esqueceu sua senha?/);
   assert.match(account, /Confirmar nova senha/);
   assert.match(account, /As senhas não coincidem/);
   assert.match(apiClient, /"\/api\/auth\/forgot-password", "\/api\/auth\/reset-password"/);
@@ -863,7 +863,7 @@ test("persiste imagens, GIFs e figurinhas no Cloudflare R2 sem expor segredos", 
   assert.match(room, /persistMediaUrl\(sticker\.url\)/);
   assert.match(room, /Buscar no Giphy/);
   assert.match(roomTypes, /ChatMediaTab = "gifs" \| "stickers" \| "emoji"/);
-  assert.match(room, /<form className=\{`relative shrink-0 px-2 pb-2 \$\{activeVoiceChannelId \? "bg-white pt-2 dark:bg-stone-800" : "-mt-4"\}`\} onSubmit=\{sendMessage\}>/);
+  assert.match(room, /<form className=\{`relative shrink-0 bg-white px-2 pb-2 dark:bg-stone-800 \$\{activeVoiceChannelId \? "pt-2" : ""\}`\} onSubmit=\{sendMessage\}>/);
   assert.match(room, /uploadMedia\(file, "message"\)/);
   assert.match(room, /Imagem pronta para enviar/);
   assert.match(room, /GIF_DISCOVERY_TERMS/);
@@ -965,7 +965,7 @@ test("mantém o compositor visível, organiza mídia no dock e oferece tema e da
   assert.match(room, /chat-terminal primary-chat flex min-h-0 flex-1 flex-col[\s\S]*?ref=\{chatLogRef\}/);
   assert.match(css, /@custom-variant dark \(&:where\(\[data-theme="dark"\], \[data-theme="dark"\] \*\)\)/);
   assert.match(workspace, /<div className="grid grid-cols-4 gap-2" aria-label="Ações da chamada">/);
-  assert.match(room, /<form className=\{`relative shrink-0 px-2 pb-2 \$\{activeVoiceChannelId \? "bg-white pt-2 dark:bg-stone-800" : "-mt-4"\}`\} onSubmit=\{sendMessage\}>/);
+  assert.match(room, /<form className=\{`relative shrink-0 bg-white px-2 pb-2 dark:bg-stone-800 \$\{activeVoiceChannelId \? "pt-2" : ""\}`\} onSubmit=\{sendMessage\}>/);
 });
 
 test("presença geral usa atividade real por sessão e expira sem heartbeat", async () => {
@@ -1895,7 +1895,7 @@ test("chat desktop e mobile compartilham mensagens planas e uma única dock de c
   // dock de composição única: um <form> de rodapé com borda/fundo
   // claro+escuro definidos no próprio form (não num filho ".composer-row"
   // reimplementado por viewport) e uma linha flex de controles
-  assert.match(room, /<form className=\{`relative shrink-0 px-2 pb-2 \$\{activeVoiceChannelId \? "bg-white pt-2 dark:bg-stone-800" : "-mt-4"\}`\} onSubmit=\{sendMessage\}>/);
+  assert.match(room, /<form className=\{`relative shrink-0 bg-white px-2 pb-2 dark:bg-stone-800 \$\{activeVoiceChannelId \? "pt-2" : ""\}`\} onSubmit=\{sendMessage\}>/);
   assert.match(room, /<div className="flex min-h-14 items-center rounded-lg bg-stone-100 pr-\[13px\] dark:bg-stone-900\/70"><label className="[^"]*cursor-pointer[^"]*" aria-label="Anexar imagem"/);
   assert.match(room, /<TextInput className="min-w-0 flex-1 [^"]*" ref=\{messageInputRef\} id="chat-input"/);
   assert.match(room, /<IconButton active=\{recordingAudio\} className=\{recordingAudio \? "text-red-600" : ""\} disabled=\{mediaUploading\} onClick=\{\(\) => recordingAudio \? stopAudioRecording\(false\) : void startAudioRecording\(\)\}/);
@@ -2012,8 +2012,8 @@ test("shell estilo Discord segue a régua de geometria: 72/317, cabeçalhos de 4
   assert.match(room, /text-base leading-\[22px\] text-stone-800 dark:text-stone-100/);
   // a lista de mensagens é um <ol> focável (rola pelo teclado)
   assert.match(room, /<ol className="grid[^"]*" tabIndex=\{0\} aria-label=/);
-  // composer: padding 0 8, margin-top -16 sobre o fim da lista, caixa de 56 com texto 16/22 começando a 64 da borda (12 + anexo de 32 + 20)
-  assert.match(room, /<form className=\{`relative shrink-0 px-2 pb-2 \$\{activeVoiceChannelId \? "bg-white pt-2 dark:bg-stone-800" : "-mt-4"\}`\} onSubmit=\{sendMessage\}>/);
+  // composer: padding 0 8 com fundo opaco (sem sobrepor a lista nem expor a barra de rolagem dela), caixa de 56 com texto 16/22 começando a 64 da borda (12 + anexo de 32 + 20)
+  assert.match(room, /<form className=\{`relative shrink-0 bg-white px-2 pb-2 dark:bg-stone-800 \$\{activeVoiceChannelId \? "pt-2" : ""\}`\} onSubmit=\{sendMessage\}>/);
   assert.match(room, /<div className="flex min-h-14 items-center rounded-lg bg-stone-100 pr-\[13px\] dark:bg-stone-900\/70"><label className="ml-3 grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-lg /);
   assert.match(room, /!py-\[17px\] !pl-5 !pr-1\.5 !text-base !leading-\[22px\]/);
 });

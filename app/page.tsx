@@ -106,8 +106,8 @@ export default function Page() {
     setError("");
   }
 
-  const heading = accountMode === "register" ? "Pedir uma conta" : accountMode === "forgot" ? "Recuperar senha" : accountMode === "reset" ? "Criar nova senha" : "Entrada de membros";
-  const subheading = accountMode === "register" ? "A primeira conta criada vira administradora. As próximas só entram após aprovação." : accountMode === "forgot" ? "Informe o e-mail da sua conta. Enviaremos um link seguro para você." : accountMode === "reset" ? "Escolha uma senha nova com pelo menos 12 caracteres." : "Área reservada para o dono da sala e seus amigos aprovados.";
+  const heading = accountMode === "register" ? "Pedir uma conta" : accountMode === "forgot" ? "Recuperar senha" : accountMode === "reset" ? "Criar nova senha" : "Boas-vindas de volta!";
+  const subheading = accountMode === "register" ? "A primeira conta criada vira administradora. As próximas só entram após aprovação." : accountMode === "forgot" ? "Informe o e-mail da sua conta. Enviaremos um link seguro para você." : accountMode === "reset" ? "Escolha uma senha nova com pelo menos 12 caracteres." : "Que bom ver você de novo por aqui!";
 
   if (loading) return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-stone-100 dark:bg-stone-950" data-theme={theme}>
@@ -116,51 +116,60 @@ export default function Page() {
     </main>
   );
 
+  const fieldLabel = "grid gap-2";
+  const labelText = "text-xs font-bold uppercase tracking-wide text-stone-600 dark:text-stone-300";
+  const required = <span className="ml-0.5 text-red-500" aria-hidden="true">*</span>;
+
   if (!user) return (
-    <main className="grid min-h-screen place-items-center bg-gradient-to-br from-brand-50 via-stone-100 to-brand-100 px-4 py-10 dark:from-stone-950 dark:via-stone-950 dark:to-brand-950" data-theme={theme}>
-      <div className="grid w-full max-w-4xl gap-0 overflow-hidden rounded-3xl bg-white shadow-2xl md:grid-cols-2 dark:bg-stone-900">
-        <section className="hidden flex-col justify-between bg-brand-700 p-10 text-brand-50 md:flex">
-          <span className="flex items-center gap-2.5 text-lg font-semibold"><BrandMark className="h-9 w-9" />Concord</span>
-          <div className="grid gap-3">
-            <h1 className="text-3xl font-semibold leading-tight text-white">Uma sala privada para assistir junto.</h1>
-            <p className="text-sm text-brand-100/90">Voz, chat e votação de pausa entre amigos — sem servidor de mídia, sem analytics, sem terceiros.</p>
-          </div>
-          <p className="text-xs text-brand-200/70">Convite apenas. Sem anúncios.</p>
-        </section>
-        <section className="flex flex-col justify-center gap-6 p-8 sm:p-10">
-          <span className="flex items-center gap-2 text-sm font-semibold text-stone-800 md:hidden dark:text-stone-100"><BrandMark className="h-7 w-7" />Concord</span>
+    <main className="relative grid min-h-screen place-items-center overflow-hidden bg-brand-700 px-4 py-10 sm:px-6 dark:bg-stone-950" data-theme={theme}>
+      {/* fundo: trama de pontos discreta nos tokens da marca, no lugar da ilustração de tela cheia */}
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle,rgb(255_255_255/0.10)_1px,transparent_1.5px)] bg-[length:22px_22px] dark:bg-[radial-gradient(circle,rgb(255_255_255/0.05)_1px,transparent_1.5px)]" aria-hidden="true" />
+      <span className="absolute left-6 top-6 hidden items-center gap-2 text-lg font-bold text-white sm:flex"><BrandMark className="h-8 w-8" />Concord</span>
+      <div className="relative flex w-full max-w-[784px] rounded-md bg-stone-50 p-6 shadow-2xl sm:p-8 dark:bg-stone-800">
+        <section className="flex min-w-0 flex-1 flex-col gap-5">
+          <span className="flex items-center justify-center gap-2 text-sm font-semibold text-stone-800 sm:hidden dark:text-stone-100"><BrandMark className="h-7 w-7" />Concord</span>
           {completion === "registration" ? <CompletionPanel title="Pedido enviado" body="O administrador recebeu seu cadastro. Depois que ele aprovar, volte aqui e entre com seu e-mail e senha." action={() => showAccountMode("login")} actionLabel="Voltar ao login" />
           : completion === "recovery" ? <CompletionPanel title="Confira seu e-mail" body="Se existir uma conta aprovada com esse endereço, você receberá um link válido por 30 minutos." action={() => showAccountMode("login")} actionLabel="Voltar ao login" />
           : completion === "reset" ? <CompletionPanel title="Senha redefinida" body="Sua nova senha já está ativa. Por segurança, as sessões anteriores foram encerradas." action={() => showAccountMode("login")} actionLabel="Entrar novamente" />
           : <>
-            <div className="grid gap-1.5">
+            <div className="grid gap-2 text-center">
               <h1 className="text-2xl font-semibold text-stone-900 dark:text-stone-50">{heading}</h1>
-              <p className="text-sm text-stone-500 dark:text-stone-400">{subheading}</p>
+              <p className="text-base text-stone-500 dark:text-stone-400">{subheading}</p>
             </div>
-            <form className="grid gap-3.5" onSubmit={submit}>
+            <form className="grid gap-5" onSubmit={submit}>
               {accountMode === "register" && <>
-                <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Nome de exibição<TextInput name="displayName" minLength={2} maxLength={80} autoComplete="name" required /></label>
-                <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Nome de usuário <span className="font-normal text-stone-400">Seu @nome permanente</span>
-                  <span className="flex items-center gap-1 rounded-lg border border-stone-300 bg-white pl-3 focus-within:border-brand-500 dark:border-stone-700 dark:bg-stone-950">
+                <label className={fieldLabel}><span className={labelText}>Nome de exibição{required}</span><TextInput name="displayName" minLength={2} maxLength={80} autoComplete="name" required className="h-10 !rounded-[3px] !text-base" /></label>
+                <label className={fieldLabel}><span className={labelText}>Nome de usuário{required} <span className="font-normal normal-case tracking-normal text-stone-400">Seu @nome permanente</span></span>
+                  <span className="flex h-10 items-center gap-1 rounded-[3px] border border-stone-300 bg-white pl-3 focus-within:border-brand-500 dark:border-stone-700 dark:bg-stone-950">
                     <b className="text-stone-400">@</b>
-                    <TextInput name="username" minLength={3} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,31}" autoComplete="username" required className="border-0 bg-transparent px-1 focus-visible:border-transparent" />
+                    <TextInput name="username" minLength={3} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,31}" autoComplete="username" required className="border-0 bg-transparent px-1 !text-base focus-visible:border-transparent" />
                   </span>
                 </label>
               </>}
-              {accountMode !== "reset" && <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">E-mail<TextInput name="email" type="email" autoComplete="email" required /></label>}
-              {accountMode !== "forgot" && <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Senha<TextInput name="password" type="password" minLength={12} maxLength={128} autoComplete={accountMode === "login" ? "current-password" : "new-password"} required /></label>}
-              {accountMode === "reset" && <label className="grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">Confirmar nova senha<TextInput name="confirmPassword" type="password" minLength={12} maxLength={128} autoComplete="new-password" required /></label>}
+              {accountMode !== "reset" && <label className={fieldLabel}><span className={labelText}>E-mail{required}</span><TextInput name="email" type="email" autoComplete="email" required className="h-10 !rounded-[3px] !text-base" /></label>}
+              {accountMode !== "forgot" && <div className="grid gap-1">
+                <label className={fieldLabel}><span className={labelText}>{accountMode === "reset" ? "Nova senha" : "Senha"}{required}</span><TextInput name="password" type="password" minLength={12} maxLength={128} autoComplete={accountMode === "login" ? "current-password" : "new-password"} required className="h-10 !rounded-[3px] !text-base" /></label>
+                {accountMode === "login" && <button type="button" className="w-fit text-sm font-medium text-brand-600 hover:underline dark:text-brand-300" onClick={() => showAccountMode("forgot")}>Esqueceu sua senha?</button>}
+              </div>}
+              {accountMode === "reset" && <label className={fieldLabel}><span className={labelText}>Confirmar nova senha{required}</span><TextInput name="confirmPassword" type="password" minLength={12} maxLength={128} autoComplete="new-password" required className="h-10 !rounded-[3px] !text-base" /></label>}
               <FormError>{error}</FormError>
-              <Button type="submit" variant="primary" size="md" disabled={busy} className="mt-1 w-full">{busy ? "Aguarde…" : accountMode === "register" ? "Enviar pedido" : accountMode === "forgot" ? "Enviar link" : accountMode === "reset" ? "Salvar nova senha" : "Entrar"}</Button>
+              <div className="grid gap-2">
+                <Button type="submit" variant="primary" size="md" disabled={busy} className="h-11 w-full !rounded-[3px] !text-base">{busy ? "Aguarde…" : accountMode === "register" ? "Enviar pedido" : accountMode === "forgot" ? "Enviar link" : accountMode === "reset" ? "Salvar nova senha" : "Entrar"}</Button>
+                <p className="text-sm text-stone-500 dark:text-stone-400">
+                  {accountMode === "login" ? <>Precisa de uma conta? <button type="button" className="font-medium text-brand-600 hover:underline dark:text-brand-300" onClick={() => showAccountMode("register")}>Solicitar cadastro</button></>
+                  : <button type="button" className="font-medium text-brand-600 hover:underline dark:text-brand-300" onClick={() => showAccountMode("login")}>{accountMode === "register" ? "Já tem uma conta?" : "Voltar ao login"}</button>}
+                </p>
+              </div>
             </form>
-            <div className="flex flex-wrap justify-between gap-2 text-xs">
-              {accountMode === "login" ? <>
-                <button type="button" className="font-medium text-brand-600 hover:underline dark:text-brand-300" onClick={() => showAccountMode("forgot")}>Esqueci minha senha</button>
-                <button type="button" className="font-medium text-brand-600 hover:underline dark:text-brand-300" onClick={() => showAccountMode("register")}>Solicitar cadastro</button>
-              </> : <button type="button" className="font-medium text-brand-600 hover:underline dark:text-brand-300" onClick={() => showAccountMode("login")}>Voltar ao login</button>}
-            </div>
           </>}
         </section>
+        <aside className="ml-8 hidden w-60 shrink-0 flex-col items-center justify-center gap-6 border-l border-stone-200 pl-8 text-center md:flex dark:border-stone-700">
+          <span className="grid h-44 w-44 place-items-center rounded-lg bg-brand-50 dark:bg-stone-900"><BrandMark className="h-24 w-24" /></span>
+          <div className="grid gap-2">
+            <h2 className="text-2xl font-semibold text-stone-900 dark:text-stone-50">Uma sala para assistir junto</h2>
+            <p className="text-base text-stone-500 dark:text-stone-400">Voz, chat e votação de pausa entre amigos. Só entra quem foi <b className="font-semibold text-stone-700 dark:text-stone-200">convidado</b>.</p>
+          </div>
+        </aside>
       </div>
     </main>
   );
