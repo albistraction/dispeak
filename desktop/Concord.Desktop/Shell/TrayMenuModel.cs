@@ -26,11 +26,11 @@ public sealed record TrayMenuEntry(
 /// <summary>
 /// O que o menu da bandeja mostra, separado do desenho (menu nativo do Windows em
 /// <see cref="NativeTrayMenu"/>): cabeçalho com o logo, o nome e a versão; o estado
-/// (transmitindo ou em execução); abrir; microfone e áudio como no app; sair.
+/// (transmitindo ou em execução); abrir; microfone e áudio como no app (só em chamada); sair.
 /// </summary>
 public static class TrayMenuModel
 {
-    public static IReadOnlyList<TrayMenuEntry> Build(bool capturing, string version, Bridge.ShellAudioStateRequest? audio)
+    public static IReadOnlyList<TrayMenuEntry> Build(bool capturing, bool inCall, string version, Bridge.ShellAudioStateRequest? audio)
     {
         var entries = new List<TrayMenuEntry>
         {
@@ -39,8 +39,9 @@ public static class TrayMenuModel
             TrayMenuEntry.Divider,
             new(TrayMenuCommand.Open, "Abrir o Concord", Default: true),
         };
-        // Sem estado da página ainda (carregando), os interruptores não aparecem: não há o que alternar.
-        if (audio is not null)
+        // Microfone e áudio só em chamada (fora dela não há o que silenciar) e só com o estado
+        // da página em mãos (carregando ainda, não há o que alternar).
+        if (inCall && audio is not null)
         {
             entries.Add(TrayMenuEntry.Divider);
             // Igual à barra do app: com o áudio desativado o microfone fica mudo e travado.

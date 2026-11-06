@@ -107,7 +107,7 @@ public sealed class TrayIconService : IDisposable
         if (_menuOpen) return;
         _menuOpen = true;
         TrayMenuCommand chosen;
-        try { chosen = _menu.Show(TrayMenuModel.Build(_capturing, _version, _audioState), cursor); }
+        try { chosen = _menu.Show(TrayMenuModel.Build(_capturing, _inCall, _version, _audioState), cursor); }
         finally { _menuOpen = false; }
         switch (chosen)
         {
