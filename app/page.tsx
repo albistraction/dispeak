@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState, useSyncExternalStore } from "react";
+import { RiComputerFill, RiHeadphoneFill, RiMicFill } from "@remixicon/react";
 import { api, ApiError, onSessionExpired, prefetch } from "./api-client";
 import { AdminPanel } from "./features/account/admin-panel";
 import { BrandMark, Button, FormError, TextInput } from "./ui";
@@ -116,59 +117,57 @@ export default function Page() {
     </main>
   );
 
-  const fieldLabel = "grid gap-2";
-  const labelText = "text-xs font-bold uppercase tracking-wide text-stone-600 dark:text-stone-300";
+  const fieldLabel = "grid gap-1.5";
+  const labelText = "text-sm font-semibold text-stone-700 dark:text-stone-200";
+  const fieldControl = "h-11 !rounded-md !text-base";
   const required = <span className="ml-0.5 text-red-500" aria-hidden="true">*</span>;
+  const link = "font-semibold text-brand-600 hover:underline dark:text-brand-300";
 
   if (!user) return (
-    <main className="relative grid min-h-screen place-items-center overflow-hidden bg-brand-700 px-4 py-10 sm:px-6 dark:bg-stone-950" data-theme={theme}>
-      {/* fundo: trama de pontos discreta nos tokens da marca, no lugar da ilustração de tela cheia */}
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle,rgb(255_255_255/0.10)_1px,transparent_1.5px)] bg-[length:22px_22px] dark:bg-[radial-gradient(circle,rgb(255_255_255/0.05)_1px,transparent_1.5px)]" aria-hidden="true" />
-      <span className="absolute left-6 top-6 hidden items-center gap-2 text-lg font-bold text-white sm:flex"><BrandMark className="h-8 w-8" />Concord</span>
-      <div className="relative flex w-full max-w-[784px] rounded-md bg-stone-50 p-6 shadow-2xl sm:p-8 dark:bg-stone-800">
-        <section className="flex min-w-0 flex-1 flex-col gap-5">
-          <span className="flex items-center justify-center gap-2 text-sm font-semibold text-stone-800 sm:hidden dark:text-stone-100"><BrandMark className="h-7 w-7" />Concord</span>
+    <main className="relative grid min-h-screen place-items-center overflow-hidden bg-brand-50 px-4 py-24 sm:px-6 dark:bg-brand-950" data-theme={theme}>
+      <ConvergingLegs />
+      <span className="absolute left-5 top-5 flex items-center gap-2.5 sm:left-8 sm:top-7"><BrandMark className="h-10 w-[52px]" /><b className="text-3xl font-bold tracking-tight text-brand-900 dark:text-brand-50">Concord</b></span>
+      <div className="relative flex w-full max-w-[784px] rounded-lg bg-white p-6 shadow-[0_24px_60px_-20px_rgb(22_28_23/0.45)] sm:p-8 dark:bg-stone-900 dark:shadow-[0_24px_60px_-20px_rgb(0_0_0/0.8)]">
+        <section className="flex min-w-0 flex-1 flex-col gap-6">
           {completion === "registration" ? <CompletionPanel title="Pedido enviado" body="O administrador recebeu seu cadastro. Depois que ele aprovar, volte aqui e entre com seu e-mail e senha." action={() => showAccountMode("login")} actionLabel="Voltar ao login" />
           : completion === "recovery" ? <CompletionPanel title="Confira seu e-mail" body="Se existir uma conta aprovada com esse endereço, você receberá um link válido por 30 minutos." action={() => showAccountMode("login")} actionLabel="Voltar ao login" />
           : completion === "reset" ? <CompletionPanel title="Senha redefinida" body="Sua nova senha já está ativa. Por segurança, as sessões anteriores foram encerradas." action={() => showAccountMode("login")} actionLabel="Entrar novamente" />
           : <>
-            <div className="grid gap-2 text-center">
-              <h1 className="text-2xl font-semibold text-stone-900 dark:text-stone-50">{heading}</h1>
+            <div className="grid gap-1.5 text-center">
+              <h1 className="text-2xl font-bold tracking-tight text-stone-900 dark:text-stone-50">{heading}</h1>
               <p className="text-base text-stone-500 dark:text-stone-400">{subheading}</p>
             </div>
-            <form className="grid gap-5" onSubmit={submit}>
+            <form className="grid gap-4" onSubmit={submit}>
               {accountMode === "register" && <>
-                <label className={fieldLabel}><span className={labelText}>Nome de exibição{required}</span><TextInput name="displayName" minLength={2} maxLength={80} autoComplete="name" required className="h-10 !rounded-[3px] !text-base" /></label>
-                <label className={fieldLabel}><span className={labelText}>Nome de usuário{required} <span className="font-normal normal-case tracking-normal text-stone-400">Seu @nome permanente</span></span>
-                  <span className="flex h-10 items-center gap-1 rounded-[3px] border border-stone-300 bg-white pl-3 focus-within:border-brand-500 dark:border-stone-700 dark:bg-stone-950">
-                    <b className="text-stone-400">@</b>
-                    <TextInput name="username" minLength={3} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,31}" autoComplete="username" required className="border-0 bg-transparent px-1 !text-base focus-visible:border-transparent" />
+                <label className={fieldLabel}><span className={labelText}>Nome de exibição{required}</span><TextInput name="displayName" minLength={2} maxLength={80} autoComplete="name" required className={fieldControl} /></label>
+                <label className={fieldLabel}><span className={labelText}>Nome de usuário{required} <span className="font-normal text-stone-400">Seu @nome permanente</span></span>
+                  {/* o @ é só um prefixo visual dentro do mesmo campo padrão — sem caixa própria */}
+                  <span className="relative block">
+                    <span className="pointer-events-none absolute inset-y-0 left-3 grid place-items-center text-base font-semibold text-stone-400" aria-hidden="true">@</span>
+                    <TextInput name="username" minLength={3} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,31}" autoComplete="username" required className={`${fieldControl} !pl-8`} />
                   </span>
                 </label>
               </>}
-              {accountMode !== "reset" && <label className={fieldLabel}><span className={labelText}>E-mail{required}</span><TextInput name="email" type="email" autoComplete="email" required className="h-10 !rounded-[3px] !text-base" /></label>}
-              {accountMode !== "forgot" && <div className="grid gap-1">
-                <label className={fieldLabel}><span className={labelText}>{accountMode === "reset" ? "Nova senha" : "Senha"}{required}</span><TextInput name="password" type="password" minLength={12} maxLength={128} autoComplete={accountMode === "login" ? "current-password" : "new-password"} required className="h-10 !rounded-[3px] !text-base" /></label>
-                {accountMode === "login" && <button type="button" className="w-fit text-sm font-medium text-brand-600 hover:underline dark:text-brand-300" onClick={() => showAccountMode("forgot")}>Esqueceu sua senha?</button>}
+              {accountMode !== "reset" && <label className={fieldLabel}><span className={labelText}>E-mail{required}</span><TextInput name="email" type="email" autoComplete="email" required className={fieldControl} /></label>}
+              {accountMode !== "forgot" && <div className="grid gap-1.5">
+                <label className={fieldLabel}><span className={labelText}>{accountMode === "reset" ? "Nova senha" : "Senha"}{required}</span><TextInput name="password" type="password" minLength={12} maxLength={128} autoComplete={accountMode === "login" ? "current-password" : "new-password"} required className={fieldControl} /></label>
+                {accountMode === "login" && <button type="button" className={`w-fit text-sm ${link}`} onClick={() => showAccountMode("forgot")}>Esqueceu sua senha?</button>}
               </div>}
-              {accountMode === "reset" && <label className={fieldLabel}><span className={labelText}>Confirmar nova senha{required}</span><TextInput name="confirmPassword" type="password" minLength={12} maxLength={128} autoComplete="new-password" required className="h-10 !rounded-[3px] !text-base" /></label>}
+              {accountMode === "reset" && <label className={fieldLabel}><span className={labelText}>Confirmar nova senha{required}</span><TextInput name="confirmPassword" type="password" minLength={12} maxLength={128} autoComplete="new-password" required className={fieldControl} /></label>}
               <FormError>{error}</FormError>
-              <div className="grid gap-2">
-                <Button type="submit" variant="primary" size="md" disabled={busy} className="h-11 w-full !rounded-[3px] !text-base">{busy ? "Aguarde…" : accountMode === "register" ? "Enviar pedido" : accountMode === "forgot" ? "Enviar link" : accountMode === "reset" ? "Salvar nova senha" : "Entrar"}</Button>
+              <div className="mt-1 grid gap-2.5">
+                <Button type="submit" variant="primary" size="md" disabled={busy} className="h-11 w-full !rounded-md !text-base">{busy ? "Aguarde…" : accountMode === "register" ? "Enviar pedido" : accountMode === "forgot" ? "Enviar link" : accountMode === "reset" ? "Salvar nova senha" : "Entrar"}</Button>
                 <p className="text-sm text-stone-500 dark:text-stone-400">
-                  {accountMode === "login" ? <>Precisa de uma conta? <button type="button" className="font-medium text-brand-600 hover:underline dark:text-brand-300" onClick={() => showAccountMode("register")}>Solicitar cadastro</button></>
-                  : <button type="button" className="font-medium text-brand-600 hover:underline dark:text-brand-300" onClick={() => showAccountMode("login")}>{accountMode === "register" ? "Já tem uma conta?" : "Voltar ao login"}</button>}
+                  {accountMode === "login" ? <>Precisa de uma conta? <button type="button" className={link} onClick={() => showAccountMode("register")}>Solicitar cadastro</button></>
+                  : accountMode === "register" ? <>Já tem uma conta? <button type="button" className={link} onClick={() => showAccountMode("login")}>Entrar</button></>
+                  : <button type="button" className={link} onClick={() => showAccountMode("login")}>Voltar ao login</button>}
                 </p>
               </div>
             </form>
           </>}
         </section>
-        <aside className="ml-8 hidden w-60 shrink-0 flex-col items-center justify-center gap-6 border-l border-stone-200 pl-8 text-center md:flex dark:border-stone-700">
-          <span className="grid h-44 w-44 place-items-center rounded-lg bg-brand-50 dark:bg-stone-900"><BrandMark className="h-24 w-24" /></span>
-          <div className="grid gap-2">
-            <h2 className="text-2xl font-semibold text-stone-900 dark:text-stone-50">Uma sala para assistir junto</h2>
-            <p className="text-base text-stone-500 dark:text-stone-400">Voz, chat e votação de pausa entre amigos. Só entra quem foi <b className="font-semibold text-stone-700 dark:text-stone-200">convidado</b>.</p>
-          </div>
+        <aside className="ml-8 hidden w-[240px] shrink-0 flex-col justify-center gap-4 border-l border-stone-200 pl-8 md:flex dark:border-stone-800">
+          <CallPreview />
         </aside>
       </div>
     </main>
@@ -186,5 +185,31 @@ function CompletionPanel({ title, body, action, actionLabel }: { title: string; 
       </div>
       <Button variant="primary" onClick={action}>{actionLabel}</Button>
     </div>
+  );
+}
+
+/* Fundo do login: as três pernas da marca ampliadas, convergindo da esquerda para trás do cartão.
+   Mesma geometria do logo (coordenadas do PNG da marca), tons da marca em baixo contraste. */
+function ConvergingLegs() {
+  return (
+    <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="60 180 1320 720" preserveAspectRatio="xMinYMid slice" aria-hidden="true">
+      <polygon className="fill-brand-200/70 dark:fill-brand-900/70" points="90,810 637,382 703,382 873,212 1358,212 1207,353 896,354 702,497" />
+      <polygon className="fill-brand-300/50 dark:fill-brand-900" points="90,810 746,582 937,454 1351,454 1191,593 921,593 735,709" />
+      <polygon className="fill-brand-400/40 dark:fill-black/40" points="90,810 764,782 951,689 1314,689 1170,814 934,815 732,881" />
+    </svg>
+  );
+}
+
+/* Painel lateral (onde o Discord põe o QR code): miniatura de uma chamada do Concord — tela compartilhada,
+   quem está na voz (um falando) e os controles. Puramente ilustrativo. */
+function CallPreview() {
+  const people: [string, string, boolean][] = [["LM", "bg-brand-500", true], ["AN", "bg-brand-700", false], ["RF", "bg-stone-500", false]];
+  const controls = [RiMicFill, RiHeadphoneFill, RiComputerFill];
+  return (
+    <figure className="grid gap-3 rounded-lg bg-stone-100 p-3 dark:bg-stone-950" aria-hidden="true">
+      <div className="grid aspect-video place-items-center rounded-md bg-stone-200 dark:bg-stone-800"><BrandMark className="h-12 w-16" /></div>
+      <div className="flex justify-center gap-2">{people.map(([initials, color, speaking]) => <span key={initials} className={`grid h-9 w-9 place-items-center rounded-full text-[11px] font-bold text-white ring-2 ring-offset-2 ring-offset-stone-100 dark:ring-offset-stone-950 ${speaking ? "ring-brand-400" : "ring-transparent"} ${color}`}>{initials}</span>)}</div>
+      <div className="flex justify-center gap-1.5">{controls.map((Icon, index) => <span key={index} className="grid h-8 w-8 place-items-center rounded-full bg-white text-stone-600 dark:bg-stone-800 dark:text-stone-300"><Icon className="h-4 w-4" /></span>)}</div>
+    </figure>
   );
 }
