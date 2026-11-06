@@ -168,6 +168,10 @@ export default function Page() {
         </section>
         <aside className="ml-8 hidden w-[240px] shrink-0 flex-col justify-center gap-4 border-l border-stone-200 pl-8 md:flex dark:border-stone-800">
           <CallPreview />
+          <div className="grid gap-1 text-center">
+            <h2 className="text-lg font-bold tracking-tight text-stone-900 dark:text-stone-50">Chamadas, canais e conversas</h2>
+            <p className="text-sm text-stone-500 dark:text-stone-400">Entre para voltar aos seus servidores e amigos.</p>
+          </div>
         </aside>
       </div>
     </main>
