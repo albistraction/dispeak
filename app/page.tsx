@@ -1,7 +1,6 @@
 "use client";
 
 import { FormEvent, useEffect, useState, useSyncExternalStore } from "react";
-import { RiComputerFill, RiHeadphoneFill, RiMicFill } from "@remixicon/react";
 import { api, ApiError, onSessionExpired, prefetch } from "./api-client";
 import { AdminPanel } from "./features/account/admin-panel";
 import { BrandMark, Button, FormError, TextInput } from "./ui";
@@ -127,7 +126,7 @@ export default function Page() {
     <main className="relative grid min-h-screen place-items-center overflow-hidden bg-brand-50 px-4 py-24 sm:px-6 dark:bg-brand-950" data-theme={theme}>
       <ConvergingLegs />
       <span className="absolute left-5 top-5 flex items-center gap-2.5 sm:left-8 sm:top-7"><BrandMark className="h-10 w-[52px]" /><b className="text-3xl font-bold tracking-tight text-brand-900 dark:text-brand-50">Concord</b></span>
-      <div className="relative flex w-full max-w-[784px] rounded-lg bg-white p-6 shadow-[0_24px_60px_-20px_rgb(22_28_23/0.45)] sm:p-8 dark:bg-stone-900 dark:shadow-[0_24px_60px_-20px_rgb(0_0_0/0.8)]">
+      <div className="relative flex w-full max-w-[480px] rounded-lg bg-white p-6 shadow-[0_24px_60px_-20px_rgb(22_28_23/0.45)] sm:p-8 dark:bg-stone-900 dark:shadow-[0_24px_60px_-20px_rgb(0_0_0/0.8)]">
         <section className="flex min-w-0 flex-1 flex-col gap-6">
           {completion === "registration" ? <CompletionPanel title="Pedido enviado" body="O administrador recebeu seu cadastro. Depois que ele aprovar, volte aqui e entre com seu e-mail e senha." action={() => showAccountMode("login")} actionLabel="Voltar ao login" />
           : completion === "recovery" ? <CompletionPanel title="Confira seu e-mail" body="Se existir uma conta aprovada com esse endereço, você receberá um link válido por 30 minutos." action={() => showAccountMode("login")} actionLabel="Voltar ao login" />
@@ -166,13 +165,6 @@ export default function Page() {
             </form>
           </>}
         </section>
-        <aside className="ml-8 hidden w-[240px] shrink-0 flex-col justify-center gap-4 border-l border-stone-200 pl-8 md:flex dark:border-stone-800">
-          <CallPreview />
-          <div className="grid gap-1 text-center">
-            <h2 className="text-lg font-bold tracking-tight text-stone-900 dark:text-stone-50">Chamadas, canais e conversas</h2>
-            <p className="text-sm text-stone-500 dark:text-stone-400">Entre para voltar aos seus servidores e amigos.</p>
-          </div>
-        </aside>
       </div>
     </main>
   );
@@ -201,19 +193,5 @@ function ConvergingLegs() {
       <polygon className="fill-brand-300/50 dark:fill-brand-900" points="90,810 746,582 937,454 1351,454 1191,593 921,593 735,709" />
       <polygon className="fill-brand-400/40 dark:fill-black/40" points="90,810 764,782 951,689 1314,689 1170,814 934,815 732,881" />
     </svg>
-  );
-}
-
-/* Painel lateral (onde o Discord põe o QR code): miniatura de uma chamada do Concord — tela compartilhada,
-   quem está na voz (um falando) e os controles. Puramente ilustrativo. */
-function CallPreview() {
-  const people: [string, string, boolean][] = [["LM", "bg-brand-500", true], ["AN", "bg-brand-700", false], ["RF", "bg-stone-500", false]];
-  const controls = [RiMicFill, RiHeadphoneFill, RiComputerFill];
-  return (
-    <figure className="grid gap-3 rounded-lg bg-stone-100 p-3 dark:bg-stone-950" aria-hidden="true">
-      <div className="grid aspect-video place-items-center rounded-md bg-stone-200 dark:bg-stone-800"><BrandMark className="h-12 w-16" /></div>
-      <div className="flex justify-center gap-2">{people.map(([initials, color, speaking]) => <span key={initials} className={`grid h-9 w-9 place-items-center rounded-full text-[11px] font-bold text-white ring-2 ring-offset-2 ring-offset-stone-100 dark:ring-offset-stone-950 ${speaking ? "ring-brand-400" : "ring-transparent"} ${color}`}>{initials}</span>)}</div>
-      <div className="flex justify-center gap-1.5">{controls.map((Icon, index) => <span key={index} className="grid h-8 w-8 place-items-center rounded-full bg-white text-stone-600 dark:bg-stone-800 dark:text-stone-300"><Icon className="h-4 w-4" /></span>)}</div>
-    </figure>
   );
 }

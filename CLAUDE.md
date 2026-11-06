@@ -85,6 +85,7 @@ precedência em `docs/architecture/rules.md`. Em fato sobre o código, o código
 | Refatoração sem mudar comportamento | skill `refactor-code` |
 | Tabela, coluna ou índice novo | skill `database-migration` |
 | Mudança de fronteira, topologia de mídia, nova dependência estrutural | skill `architecture-change` (ADR antes do código) |
+| Tela, componente, estilo ou texto da UI (sem WebRTC) | agente `frontend-concord` (implementa e confere por captura de tela) |
 | Diagnóstico de voz/tela/webcam/reconexão/SFU | agente `midia-webrtc` (só diagnostica; quem implementa é `dev-concord` ou o principal) |
 | Revisar um diff antes de commit/PR, inclusive segurança | skill `review-change` ou agente `revisor-concord` para revisão independente |
 | Rota, tabela, evento, módulo ou env nova | skill `update-documentation` |
