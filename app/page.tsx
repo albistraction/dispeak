@@ -5,7 +5,7 @@ import { api, ApiError, onSessionExpired, prefetch } from "./api-client";
 import { AdminPanel } from "./features/account/admin-panel";
 import { BrandMark, Button, FormError, TextInput } from "./ui";
 import WorkspaceClient, { User } from "./workspace-client";
-import { readTheme, subscribeTheme, type Theme } from "./workspace-client/local-preferences";
+import { readLoginTheme, subscribeTheme, type Theme } from "./workspace-client/local-preferences";
 
 type AccountMode = "login" | "register" | "forgot" | "reset";
 type AccountCompletion = "registration" | "recovery" | "reset" | "";
@@ -13,7 +13,7 @@ type AccountCompletion = "registration" | "recovery" | "reset" | "";
 /* Esta página é renderizada no servidor: tema e link de redefinição só existem no navegador, então entram por
    useSyncExternalStore (o servidor e a hidratação veem o padrão; logo depois vale o valor real), não por setState
    num efeito de montagem. */
-const serverTheme = (): Theme => "light";
+const serverTheme = (): Theme => "dark"; // login abre escuro por padrão (readLoginTheme)
 const subscribeHash = (onChange: () => void) => { window.addEventListener("hashchange", onChange); return () => window.removeEventListener("hashchange", onChange); };
 const readResetToken = () => new URLSearchParams(window.location.hash.slice(1)).get("reset-password")?.trim() ?? "";
 const serverResetToken = () => "";
@@ -25,7 +25,7 @@ export default function Page() {
   const [completion, setCompletion] = useState<AccountCompletion>("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const theme = useSyncExternalStore(subscribeTheme, readTheme, serverTheme);
+  const theme = useSyncExternalStore(subscribeTheme, () => readLoginTheme(), serverTheme);
   // O link #reset-password=… abre direto em "Criar nova senha", sem checar sessão; escolher outro modo (ou concluir) fixa o modo.
   const resetToken = useSyncExternalStore(subscribeHash, readResetToken, serverResetToken);
   const accountMode: AccountMode = chosenMode ?? (resetToken ? "reset" : "login");

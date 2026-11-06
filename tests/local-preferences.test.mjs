@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readChannelListWidth, readJoinMuted, readMasterVolume, readMemberVolumes, readMicGain, readMicrophoneDevice, readSidebarCollapsed, readTheme, resolveTheme } from "../app/workspace-client/local-preferences.ts";
+import { readChannelListWidth, readJoinMuted, readMasterVolume, readMemberVolumes, readMicGain, readMicrophoneDevice, readLoginTheme, readSidebarCollapsed, readTheme, resolveTheme } from "../app/workspace-client/local-preferences.ts";
 
 const storage = (values) => ({ getItem: (key) => (key in values ? values[key] : null) });
 const broken = { getItem() { throw new Error("SecurityError"); } };
@@ -12,6 +12,9 @@ test("tema salvo vence o sistema; sem escolha, segue prefers-color-scheme", () =
   assert.equal(resolveTheme("roxo", false), "light");
   assert.equal(readTheme(storage({ "concord-theme": "dark" }), false), "dark");
   assert.equal(readTheme(broken, true), "dark");
+  assert.equal(readLoginTheme(storage({})), "dark");
+  assert.equal(readLoginTheme(storage({ "concord-theme": "light" })), "light");
+  assert.equal(readLoginTheme(broken), "dark");
 });
 
 test("largura da lista de canais é presa ao intervalo e cai no padrão sem valor válido", () => {

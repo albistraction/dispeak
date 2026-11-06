@@ -29,6 +29,8 @@ export function resolveTheme(saved: string | null, prefersDark: boolean): Theme 
   return saved === "dark" || saved === "light" ? saved : prefersDark ? "dark" : "light";
 }
 export const readTheme = (storage = browserStorage(), prefersDark = prefersDarkScheme()) => resolveTheme(read(storage, THEME_KEY), prefersDark);
+/** Tela de login: sem escolha salva, abre escura (independe do sistema); uma escolha salva continua valendo. */
+export const readLoginTheme = (storage = browserStorage()) => resolveTheme(read(storage, THEME_KEY), true);
 
 export const readSidebarCollapsed = (storage = browserStorage()) => read(storage, SIDEBAR_COLLAPSED_KEY) === "1";
 
