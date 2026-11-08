@@ -1,5 +1,6 @@
 using System.Net.Http;
 using System.Net.Http.Json;
+using Concord.Desktop.Configuration;
 
 namespace Concord.Desktop.Updates;
 
@@ -12,18 +13,26 @@ public interface IUpdateHttpClient
 public sealed class UpdateHttpClient : IUpdateHttpClient
 {
     private readonly HttpClient _http;
-    public UpdateHttpClient(HttpClient http) => _http = http;
+    private readonly BackendEndpoint _backend;
+    public UpdateHttpClient(HttpClient http, BackendEndpoint backend) { _http = http; _backend = backend; }
 
     public async Task<FrontendVersionInfo?> GetFrontendVersionAsync(CancellationToken ct)
     {
-        try { return await _http.GetFromJsonAsync<FrontendVersionInfo>("/api/app-version", ct).ConfigureAwait(false); }
+        try { return await GetAsync<FrontendVersionInfo>("/api/app-version", ct).ConfigureAwait(false); }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return null; }
     }
 
     public async Task<UpdateManifest?> GetNativeManifestAsync(CancellationToken ct)
     {
-        try { return await _http.GetFromJsonAsync<UpdateManifest>("/api/desktop/manifest", ct).ConfigureAwait(false); }
+        try { return await GetAsync<UpdateManifest>("/api/desktop/manifest", ct).ConfigureAwait(false); }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return null; }
+    }
+
+    /// <summary>Backend ainda não descoberto (frontend fora do ar, sem rede): esta checagem não acontece e a próxima tenta de novo.</summary>
+    private async Task<T?> GetAsync<T>(string path, CancellationToken ct) where T : class
+    {
+        var apiUrl = await _backend.GetAsync(ct).ConfigureAwait(false);
+        return apiUrl is null ? null : await _http.GetFromJsonAsync<T>(new Uri(apiUrl, path), ct).ConfigureAwait(false);
     }
 }
 

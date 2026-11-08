@@ -13,3 +13,25 @@ test("versão do frontend no ar: fora da Railway ou valor estranho vira unknown"
   assert.deepEqual(await versionResponse({}).json(), { commit: "unknown" });
   assert.deepEqual(await versionResponse({ RAILWAY_GIT_COMMIT_SHA: "<script>" }).json(), { commit: "unknown" });
 });
+
+// Rota de verdade no worker buildado (npm test builda antes): o Concord Desktop lê daqui a URL do backend (ADR 0002).
+test("GET /__concord/config devolve a API_URL de runtime em JSON, sem cache, lida a cada requisição", async () => {
+  const fetchConfig = async (apiUrl) => {
+    const saved = process.env.API_URL;
+    process.env.API_URL = apiUrl;
+    try {
+      const workerUrl = new URL("../frontend/dist/server/index.js", import.meta.url);
+      workerUrl.searchParams.set("test", `config-${process.pid}`);
+      const { default: worker } = await import(workerUrl.href);
+      return await worker.fetch(new Request("http://localhost/__concord/config"), { ASSETS: { fetch: async () => new Response("", { status: 404 }) } }, { waitUntil() {}, passThroughOnException() {} });
+    } finally {
+      if (saved === undefined) delete process.env.API_URL; else process.env.API_URL = saved;
+    }
+  };
+  const production = await fetchConfig("https://api.exemplo.dev/");
+  assert.equal(production.status, 200);
+  assert.equal(production.headers.get("Cache-Control"), "no-store");
+  assert.match(production.headers.get("Content-Type") ?? "", /^application\/json/);
+  assert.equal((await production.json()).apiUrl, "https://api.exemplo.dev");
+  assert.equal((await (await fetchConfig("https://homologacao.exemplo.dev")).json()).apiUrl, "https://homologacao.exemplo.dev");
+});

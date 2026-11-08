@@ -75,10 +75,10 @@ public partial class App : System.Windows.Application
         });
         try
         {
-            using var http = new HttpClient { BaseAddress = new Uri(DesktopEnvironment.ApiBaseUrl) };
+            using var http = new HttpClient();
             var installed = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0";
             var restarting = await StartupUpdateFlow.RunAsync(
-                new UpdateHttpClient(http), new VelopackNativeUpdater(), installed, report, UpdateCheckTimeout, UpdateDownloadTimeout);
+                new UpdateHttpClient(http, BackendEndpoint.FromEnvironment(http)), new VelopackNativeUpdater(), installed, report, UpdateCheckTimeout, UpdateDownloadTimeout);
             if (restarting)
             {
                 // A troca é silenciosa e só começa quando este processo sai: a tela de início

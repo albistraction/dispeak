@@ -69,9 +69,13 @@ sondas temporárias: `npm run build` **sem** `API_URL` no ambiente e depois
 - **Cliente:** no bundle do navegador o Vite reduz `typeof process` a
   indefinido, então `processEnv()` vira `{}` e só a meta vale — não há
   `ReferenceError` nem valor de build embutido.
-- **Desktop: independente.** `DesktopEnvironment.cs` tem `CONCORD_WEB_URL` e
-  `CONCORD_API_URL` próprios (padrões fixos); o WebView2 carrega a URL web e
-  recebe a meta como qualquer navegador.
+- **Desktop:** o WebView2 carrega `CONCORD_WEB_URL` e recebe a meta como
+  qualquer navegador. Para a checagem de atualização (chamada nativa, fora da
+  página), o app lê a mesma `API_URL` em `GET /__concord/config`
+  (`frontend/worker/runtime-config-endpoint.ts` →
+  `desktop/Concord.Desktop/Configuration/BackendEndpoint.cs`) — desde
+  2026-11-08 não há mais URL de backend fixa no executável; `CONCORD_API_URL`
+  só sobrescreve em desenvolvimento.
 
 ## Decisão
 

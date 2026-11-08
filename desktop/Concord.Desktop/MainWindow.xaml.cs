@@ -102,11 +102,11 @@ public partial class MainWindow : Window
         _coordinator.SamplesCaptured += (_, samples) => _audioBridge.PublishSamples(samples.Span);
         _coordinator.FrameCaptured += (_, frame) => _videoBridge.PublishFrame(frame.Width, frame.Height, frame.Pixels.Span, frame.TimestampMicros, frame.Format);
 
-        var httpClient = new HttpClient { BaseAddress = new Uri(DesktopEnvironment.ApiBaseUrl) };
+        var httpClient = new HttpClient();
         // O endereço do feed vem do manifesto do backend (feedUrl), nunca do app.
         _nativeUpdater = new VelopackNativeUpdater();
         _updateService = new DesktopUpdateService(
-            new UpdateHttpClient(httpClient), appVersion, () => _coordinator.IsCapturing, _nativeUpdater);
+            new UpdateHttpClient(httpClient, BackendEndpoint.FromEnvironment(httpClient)), appVersion, () => _coordinator.IsCapturing, _nativeUpdater);
 
         _messageBridge = new WebViewMessageBridge(
             core, originPolicy, _coordinator, new ProcessEnumerator(), _updateService, windowsSessionId, appVersion);

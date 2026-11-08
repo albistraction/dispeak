@@ -16,8 +16,9 @@ public static class DesktopEnvironment
     public static string WebUrl =>
         Environment.GetEnvironmentVariable("CONCORD_WEB_URL") is { Length: > 0 } value ? value : DefaultWebUrl;
 
-    public static string ApiBaseUrl =>
-        Environment.GetEnvironmentVariable("CONCORD_API_URL") is { Length: > 0 } value ? value : "https://backend-concord-chat-production.up.railway.app";
+    /// <summary>Só desenvolvimento: aponta o app para um backend específico. Sem ela, a URL vem do frontend em runtime (<see cref="BackendEndpoint"/>).</summary>
+    public static string? ApiUrlOverride =>
+        Environment.GetEnvironmentVariable("CONCORD_API_URL") is { Length: > 0 } value ? value : null;
 
     /// <summary>DevTools só ligam de propósito: build de depuração OU esta variável setada explicitamente.</summary>
     public static bool DevToolsEnabled =>
