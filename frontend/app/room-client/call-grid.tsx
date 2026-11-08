@@ -34,7 +34,7 @@ type Anchor = { left: number; right: number; top: number; bottom: number };
 type MenuPoint = { x: number; y: number; up: boolean };
 
 /** Menu "Opções" de uma transmissão que a pessoa está assistindo — pelo "⋯" no canto inferior direito do quadradinho ou
- *  pelo botão direito, como no Discord. Posição fixa: o quadradinho tem overflow-hidden e cortaria o menu. */
+ *  pelo botão direito. Posição fixa: o quadradinho tem overflow-hidden e cortaria o menu. */
 function StreamOptionsMenu({ point, label, onFocus, onStopWatching, onClose }: { point: MenuPoint; label: string; onFocus?(): void; onStopWatching(): void; onClose(): void }) {
   const menuRef = useRef<HTMLDivElement>(null);
   const close = useEffectEvent(() => onClose());

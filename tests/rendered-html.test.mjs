@@ -443,7 +443,7 @@ test("reportar bug, notificações e tema ficam na ponta direita de todo cabeça
   assert.match(workspace, /const headerActions = <span className="header-actions ml-auto[^"]*">\s*<IconButton size="sm" className=\{`bug-report-trigger [\s\S]*?aria-label="Reportar um bug" title="Reportar um bug"><RiBugFill className="h-5 w-5" \/><\/IconButton>\s*<IconButton size="sm" className="notification-bell relative"[\s\S]*?aria-expanded=\{notificationsOpen\}[\s\S]*?title="Notificações"[\s\S]*?<IconButton size="sm" onClick=\{toggleTheme\}/);
   // canal e conversa privada (RoomClient) + Amigos + estado vazio sem servidor
   assert.equal((workspace.match(/headerActions=\{headerActions\}/g) ?? []).length, 2);
-  // a barra de Amigos ganhou abas (estilo Discord), mas as ações continuam na ponta direita dela
+  // a barra de Amigos ganhou abas, mas as ações continuam na ponta direita dela
   assert.match(workspace, /<h1 className="shrink-0 text-base font-medium leading-5">Amigos<\/h1>[\s\S]*?Adicionar amigo<\/button>\s*<\/div>\s*\{headerActions\}<\/header>/);
   assert.match(workspace, /<b className="text-base font-semibold md:hidden">Concord<\/b>\{headerActions\}<\/header>/);
   // canal, conversa privada e o cabeçalho sobreposto ao palco da chamada (que esconde o normal)
@@ -928,7 +928,7 @@ test("orienta sobre áudio de jogos ao transmitir tela", async () => {
   assert.match(screenCapture, /\.\.\.\(game \? \{ displaySurface: "window" \} : \{\}\)/);
   const shareDialog = await readFile(new URL("frontend/app/room-client/screen-share-dialog.tsx", root), "utf8");
   assert.match(shareDialog, /web\.profile === "game" && <small className="rounded-lg bg-amber-50 p-2\.5 text-xs text-amber-800 dark:bg-amber-950\/20 dark:text-amber-200"><b>Jogo fora do navegador:<\/b>/);
-  assert.match(shareDialog, /Tela inteira<\/b> é o fallback, mas inclui Discord/);
+  assert.match(shareDialog, /Tela inteira<\/b> é o fallback, mas inclui outros apps de chamada/);
 
   // o aviso de falta de áudio fica específico quando a captura foi por
   // janela\/aplicativo, que é onde o Chrome mais falha em trazer o loopback
@@ -1106,7 +1106,7 @@ test("permite redimensionar a lista de canais sem acender a remoção ao passar 
   const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   const css = await readFile(new URL("frontend/app/globals.css", root), "utf8");
 
-  // geometria de referência do layout estilo Discord: 220–400, sempre por clamp ao restaurar e ao arrastar
+  // geometria de referência do layout de comunidade: 220–400, sempre por clamp ao restaurar e ao arrastar
   assert.match(workspace, /CHANNEL_LIST_MIN_WIDTH = 220/);
   assert.match(workspace, /CHANNEL_LIST_MAX_WIDTH = 400/);
   // arrastar prende no próprio handler; a largura salva é presa por readChannelListWidth (tests/local-preferences.test.mjs)
@@ -1461,7 +1461,7 @@ test("força o contraste do campo de busca de emoji direto no elemento e lista m
   assert.match(workspace, /async function openMembers\(\)/);
   assert.match(workspace, /api<\{ members: ServerMember\[\]; roles\?: ServerRole\[\] \}>\(`\/api\/servers\/\$\{server\.id\}\/members`\)/);
   // abaixo de lg é o painel sobreposto que desliza por cima do conteúdo; a partir de lg vira a coluna de membros
-  // do layout estilo Discord (decisão de 2026-10-26). Nos dois casos só aparece com membersOpen em modo servidores.
+  // do layout de comunidade (decisão de 2026-10-26). Nos dois casos só aparece com membersOpen em modo servidores.
   assert.match(workspace, /<aside className=\{`fixed inset-y-0 right-0 z-50 flex w-72 max-w-\[85vw\] flex-col [^`]*lg:static [^`]*\$\{membersOpen && workspaceMode === "servers" \? "translate-x-0" : "translate-x-full lg:hidden"\}`\} id="server-members-panel"/);
   assert.doesNotMatch(workspace, /membersOpen && <div className="retro-modal social-modal"/);
 });
@@ -1601,7 +1601,7 @@ test("segunda passada de modernização dá profundidade, espaçamento e hierarq
   const button = await readFile(new URL("frontend/app/ui/button.tsx", root), "utf8");
 
   // camadas separadas por borda (sidebar/toolbar/composer), não mais sombra
-  // estilo Discord: lista de canais e caixa do compositor se separam por fundo (claro e escuro), sem sombra no desktop
+  // layout de comunidade: lista de canais e caixa do compositor se separam por fundo (claro e escuro), sem sombra no desktop
   assert.match(workspace, /<div className=\{`channel-list peer fixed inset-y-0 left-0 z-40 flex [^`]*md:shadow-none/);
   assert.match(room, /<div className="flex min-h-14 items-center rounded-lg bg-stone-100 pr-\[13px\] dark:bg-stone-900\/70">/);
 
@@ -1764,7 +1764,7 @@ test("tela de Amigos em largura cheia (abas, busca, ativo agora) e gate com hold
   const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   const voiceSettings = await readFile(new URL("frontend/app/voice-settings.ts", root), "utf8");
 
-  // 1. abas da tela de Amigos (estilo Discord, 2026-10-30): Disponível / Todos / Pendente / Bloqueado + "Adicionar amigo" como aba de marca
+  // 1. abas da tela de Amigos: Disponível / Todos / Pendente / Bloqueado + "Adicionar amigo" como aba de marca
   assert.match(workspace, /const \[friendsTab, setFriendsTab\] = useState<"online" \| "all" \| "pending" \| "blocked" \| "add">\("online"\)/);
   assert.match(workspace, /role="tablist" aria-label="Filtrar amigos"/);
   assert.match(workspace, /\[\["online", "Disponível"\], \["all", "Todos"\], \["pending", "Pendente"\], \["blocked", "Bloqueado"\]\] as const\)\.map/);
@@ -1835,7 +1835,7 @@ test("mobile ≤760px: hambúrguer vira drawer a sidebar de canais e uma barra c
   // linha, com o hambúrguer e a navegação lado a lado (sem o antigo wrap de
   // 116px/order:3 — simplificação genuína da migração, não renomeação).
   assert.match(workspace, /const \[channelDrawerOpen, setChannelDrawerOpen\] = useState\(false\)/);
-  // desde o layout estilo Discord o hambúrguer (navigationButton) entra no cabeçalho de cada tela: amigos e sala (navigationSlot)
+  // desde o layout de comunidade o hambúrguer (navigationButton) entra no cabeçalho de cada tela: amigos e sala (navigationSlot)
   assert.match(workspace, /<header className="friends-header [^"]*">\{navigationButton\}/);
   assert.match(workspace, /<RoomClient ref=\{roomRef\}[^\n]*navigationSlot=\{navigationButton\}/);
   // Bug real encontrado nesta rodada: a classe "channel-drawer-toggle" já
@@ -1980,7 +1980,7 @@ test("soundboard: popover no padrão (Soundboard + fechar), botões redondos por
   assert.doesNotMatch(workspace, /<header className="flex items-center justify-between border-b border-stone-200 px-3\.5 py-2\.5 text-sm font-semibold dark:border-stone-800"><span className="flex items-center gap-2"><RiSoundModuleFill/);
 });
 
-test("shell estilo Discord segue a régua de geometria: 72/317, cabeçalhos de 49, painel do usuário flutuante e faixa de 72 nas mensagens", async () => {
+test("shell do layout de comunidade segue a régua de geometria: 72/317, cabeçalhos de 49, painel do usuário flutuante e faixa de 72 nas mensagens", async () => {
   const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   const rail = await readFile(new URL("frontend/app/workspace-client/server-rail.tsx", root), "utf8");
@@ -2018,7 +2018,7 @@ test("shell estilo Discord segue a régua de geometria: 72/317, cabeçalhos de 4
   assert.match(room, /!py-\[17px\] !pl-5 !pr-1\.5 !text-base !leading-\[22px\]/);
 });
 
-test("painel do usuário segue a ordem e a geometria do Discord e a barra de servidores não desenha rodapé vazio", async () => {
+test("painel do usuário segue a ordem e a geometria de referência e a barra de servidores não desenha rodapé vazio", async () => {
   const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   const rail = await readFile(new URL("frontend/app/workspace-client/server-rail.tsx", root), "utf8");
   const avatar = await readFile(new URL("frontend/app/ui/avatar.tsx", root), "utf8");
@@ -2354,7 +2354,7 @@ test("modal de transmissão segue o fluxo em dois passos: fonte e configuraçõe
   assert.match(shareDialog, /bg-stone-100 [^"]*dark:bg-white\/5/);
 });
 
-test("popover de conexão mostra o gráfico de ping como o Discord: histórico, ping médio, último ping e perda", async () => {
+test("popover de conexão mostra o gráfico de ping: histórico, ping médio, último ping e perda", async () => {
   const popover = await readFile(new URL("frontend/app/workspace-client/connection-stats-popover.tsx", root), "utf8");
   const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   assert.match(popover, /PING_HISTORY_MS = 5 \* 60 \* 1000/);
@@ -2382,7 +2382,7 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   assert.match(grid, /observer\.disconnect\(\)/);
   assert.match(layout, /export function fitCallGrid\(count: number, width: number, height: number, minWidth = CALL_TILE_MIN_WIDTH\)/);
   assert.match(grid, /className="flex flex-wrap content-center justify-center" style=\{\{ gap: fit\.gap, width: fit\.columns \* fit\.tileWidth \+ \(fit\.columns - 1\) \* fit\.gap \}\}/);
-  // quadradinho: rounded-lg, avatar no centro, pílula de nome, anel de fala com token da marca (nunca verde do Discord), "Ao vivo" em tela
+  // quadradinho: rounded-lg, avatar no centro, pílula de nome, anel de fala com token da marca (nunca verde de terceiros), "Ao vivo" em tela
   assert.match(grid, /group relative block aspect-video overflow-hidden rounded-lg/);
   assert.match(grid, /bg-black\/60/);
   // anel de fala de 3 px na cor de "disponível" no avatar e na borda do quadradinho (data-speaking), transição de 0,2 s
@@ -2407,7 +2407,7 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   // painel: grade quando aberto sem foco, player intacto (só escondido) quando ampliado, faixa sem a fonte ampliada
   // pedido de "Assistir" em andamento abre o player em "Conectando…", não a grade
   assert.match(room, /const callGridActive = callGridOpen && isConnectedToVoice && !focusedBroadcast && !liveWatchActive && !pinnedTile && callTiles\.length > 0;/);
-  // clicar na sala de voz abre a grade, como no Discord (entrando ou já conectado)
+  // clicar na sala de voz abre a grade (entrando ou já conectado)
   assert.match(room, /showCallGrid: \(\) => setCallGrid\(true\),/);
   assert.equal(workspace.match(/roomRef\.current\?\.showCallGrid\(\);/g)?.length, 2);
   // e clicar numa sala de texto mostra a sala de texto
@@ -2445,7 +2445,7 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   assert.match(design, /Grade da chamada/);
 });
 
-test("cargos de servidor, lista de membros no estilo Discord e sair ao lado do tema (2026-10-30)", async () => {
+test("cargos de servidor, lista de membros e sair ao lado do tema (2026-10-30)", async () => {
   const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   const memberList = await readFile(new URL("frontend/app/workspace-client/member-list.tsx", root), "utf8");
   const memberRoles = await readFile(new URL("frontend/app/workspace-client/member-roles.tsx", root), "utf8");

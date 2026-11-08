@@ -12,7 +12,7 @@ export type PingSample = { at: number; latencyMs: number | null; packetLossPerce
 
 export type ConnectionQuality = LinkQuality;
 
-/** Qualidade da voz como o Discord sinaliza no ícone: ping até 250 ms (e perda
+/** Qualidade da voz sinalizada no ícone: ping até 250 ms (e perda
     baixa) é bom, até 500 ms é instável (amarelo), acima disso ou com a
     conexão falhando/reconectando é ruim (vermelho). A régua é a mesma da
     lista por pessoa (linkQuality em room-client/network-diagnostics.ts). */
@@ -37,7 +37,7 @@ export const CONNECTION_QUALITY_ICON: Record<ConnectionQuality, string> = {
   poor: "!text-red-600 dark:!text-red-400",
 };
 
-/** Janela do gráfico: os últimos 5 minutos, como no histórico de ping do Discord. */
+/** Janela do gráfico: os últimos 5 minutos. */
 export const PING_HISTORY_MS = 5 * 60 * 1000;
 
 const STATUS_LABELS: Record<VoiceConnectionStats["status"], string> = { connected: "Conectada", degraded: "Instável", recovering: "Reconectando", failed: "Falhou", connecting: "Conectando", offline: "Offline", waiting: "Aguardando" };
@@ -91,7 +91,7 @@ const SECTION_TITLE_CLASS = "mb-1.5 block text-[11px] font-semibold uppercase tr
 const ROW_CLASS = "flex justify-between gap-3";
 const LABEL_CLASS = "shrink-0 text-stone-500 dark:text-stone-400";
 
-/* Popover "Conexão de voz" no estilo do Discord: gráfico do ping no topo,
+/* Popover "Conexão de voz": gráfico do ping no topo,
    ping médio / último ping / perda de pacotes logo abaixo; depois, de onde
    vem a latência (voz P2P, SFU, servidor), cada pessoa da malha com o seu
    ping e rota (pior primeiro), a transmissão própria quando houver e o

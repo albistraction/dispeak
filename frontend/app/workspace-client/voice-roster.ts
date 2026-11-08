@@ -161,8 +161,8 @@ export function voicePresenceLeavePath(sessionId: string | null | undefined, bas
   return sessionId ? `${base}?sessionId=${encodeURIComponent(sessionId)}` : base;
 }
 
-// Cronômetro da CHAMADA (não de quem está conectado), como o da lista de
-// canais do Discord: começa quando a sala passa de 0 para 1 participante,
+// Cronômetro da CHAMADA (não de quem está conectado), como na lista de
+// canais: começa quando a sala passa de 0 para 1 participante,
 // não zera quando alguém sai e outro continua, só quando a sala esvazia. O
 // backend manda `callStartedAt` por membro (o mesmo valor para todo o canal);
 // o MAIS RECENTE conhecido vence — um membro que não recebeu atualização desde

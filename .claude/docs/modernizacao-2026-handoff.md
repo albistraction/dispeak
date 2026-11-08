@@ -44,7 +44,7 @@ mesmo continuar mexendo no código antes de dar push).
 
 O usuário pediu modernização visual **integral** do Concord como produto
 único (não tela por tela), preservando a identidade verde-mineral/bege/grafite
-e a densidade retrô-evoluída, sem copiar Discord/Teams/Slack nem parecer SaaS
+e a densidade retrô-evoluída, sem copiar outros apps de chat nem parecer SaaS
 genérico de IA. O trabalho foi dividido em 9 etapas, documentadas com detalhe
 em **`.claude/docs/design-system.md`**, seção **"Modernização 2026 (em
 andamento, por etapas)"**. Essa seção é a fonte de verdade sobre o que já foi

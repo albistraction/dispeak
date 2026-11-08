@@ -1,6 +1,6 @@
 # Estado atual da arquitetura — auditoria de 2026-11-01
 
-Auditoria feita no commit `9d7dac1` (branch `feat/layout-estilo-discord`,
+Auditoria feita no commit `9d7dac1` (branch de layout,
 tag `finecall/pre-ai-governance-v1`). Cada afirmação cita o arquivo onde foi
 confirmada. Este documento **não repete** o detalhe técnico que já está em
 [`docs/agent-index/`](../agent-index/README.md) e em
@@ -118,7 +118,7 @@ Confirmados por busca no código (não só pela documentação):
 | P-16 | `room-client.tsx` (5791 linhas) concentra chat, malha, SFU e player: o maior risco de regressão e o maior custo de contexto para agentes | `wc -l` | recomendação, sem refatoração nesta mudança |
 | P-17 | Estado de sinalização e presença "quente" em memória do processo; escala horizontal depende do backplane Redis | `backend/VoiceSignaling.cs`, `backend/VoiceRealtimeBackplane.cs` | limitação conhecida, já documentada |
 | P-18 | O backend lê `DESKTOP_FEED_URL`, mas ela não estava em `backend/.env.example`; o exemplo listava `DESKTOP_APP_VERSION`, `DESKTOP_MIN_VERSION`, `DESKTOP_DOWNLOAD_URL`, `DESKTOP_SHA256` e `DESKTOP_PUBLISHED_AT`, que nenhum código lê | `backend/DesktopFeedService.cs:37` | `DESKTOP_FEED_URL` acrescentada; as obsoletas foram marcadas, não removidas; checagem automática criada |
-| P-19 | **O baseline não está verde:** `npm run lint` tem 19 erros (15 de `react-hooks/set-state-in-effect`, 2 de `no-unsafe-finally` em `frontend/app/room-client.tsx:673,694`, 2 de variável sem uso) e `npm test` falha em 15 de 383 testes, quase todos regex sobre JSX que o layout estilo Discord mudou. Backend: 102 aprovados, 1 ignorado (Redis real) | execução em 2026-11-01 sobre `9d7dac1` | resolvido em 2026-11-01: 0 erros de lint, 402/402 testes, backend 118 aprovados |
+| P-19 | **O baseline não está verde:** `npm run lint` tem 19 erros (15 de `react-hooks/set-state-in-effect`, 2 de `no-unsafe-finally` em `frontend/app/room-client.tsx:673,694`, 2 de variável sem uso) e `npm test` falha em 15 de 383 testes, quase todos regex sobre JSX que o layout de comunidade mudou. Backend: 102 aprovados, 1 ignorado (Redis real) | execução em 2026-11-01 sobre `9d7dac1` | resolvido em 2026-11-01: 0 erros de lint, 402/402 testes, backend 118 aprovados |
 | P-20 | Uma queda do Redis mais longa que o TTL do lease de voz (30 s) — ou um Redis reiniciado/limpo — apaga o registro de todas as sessões: cada socket aberto descobre isso na próxima renovação e fecha com **4012**, e todo mundo reentra como sessão nova (malha reconstruída, tela republicada). Queda curta (< 30 s) é tolerada sem fechar nada; o 4012 em massa é mitigado com jitter de reconexão de 1–6 s e backoff de ~1 min para um segundo 4012 em menos de 5 min | `backend/VoiceSignaling.cs` (`KeepLeaseWhileOpenAsync`, `SessionLostCloseCode`), `frontend/app/room-client/call-connection-state.ts` (`sessionLostRetry`) | limitação conhecida (2026-11-01); com instância única sem Redis não acontece |
 
 ## 4. Recomendações ainda não implementadas

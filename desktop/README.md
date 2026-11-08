@@ -41,7 +41,7 @@ existem em WPF:
 
 WPF é parte do próprio .NET: `dotnet publish --self-contained` já basta,
 zero bootstrap, zero dependência externa — exatamente o modelo "baixa e
-funciona" do Discord. `Microsoft.Web.WebView2.Wpf` é o mesmo controle
+funciona". `Microsoft.Web.WebView2.Wpf` é o mesmo controle
 WebView2 usado por incontáveis apps de produção há anos. Todo o resto do
 projeto (captura WASAPI, DXGI/D3D11, protocolo de mensagens,
 updater) é C# puro, independente de framework de UI, e não mudou nada nessa
@@ -342,8 +342,8 @@ CPU/GPU (é troca de modo de composição, não computação) e não dependia de
 qualidade/fps.
 
 Corrigido trocando pra **DXGI Desktop Duplication** (`IDXGIOutputDuplication`,
-Windows 8+) só para captura de tela inteira — é a API que o Discord usa pra
-isso. Sem indicador visual, sem a troca de composição que travava o cursor,
+Windows 8+) só para captura de tela inteira — a API padrão de apps de
+transmissão para isso. Sem indicador visual, sem a troca de composição que travava o cursor,
 e o cursor nem aparece na captura por padrão (Desktop Duplication não inclui
 o ponteiro na textura, ao contrário do WGC). Ver
 `Capture/Interop/Direct3D11Interop.cs::CreateDesktopDuplication` e

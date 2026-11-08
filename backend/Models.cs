@@ -59,7 +59,7 @@ public sealed record ServerInvite(string Token, Guid ServerId, DateTimeOffset Ex
 public sealed record InvitePreviewServer(Guid Id, string Name, string? Description, string? IconUrl, string? BannerUrl, int MemberCount, InvitePreviewChannel? Channel = null);
 public sealed record InvitePreviewChannel(Guid Id, string Name, IReadOnlyList<string> VoiceMembers);
 public sealed record ServerMember(Guid Id, string DisplayName, string Username, string? AvatarUrl, string AccentColor, string PresenceStatus, bool IsOwner, DateTimeOffset JoinedAt, IReadOnlyList<Guid>? RoleIds = null);
-// Cargo de servidor (tag de membro, como os cargos do Discord): posição maior = mais alto; Hoist = grupo próprio na lista de membros.
+// Cargo de servidor (tag de membro): posição maior = mais alto; Hoist = grupo próprio na lista de membros.
 public sealed record ServerRole(Guid Id, Guid ServerId, string Name, string? Color, int Position, bool Hoist, DateTimeOffset CreatedAt, int MemberCount = 0);
 public sealed record CreateServerRoleRequest(string Name, string? Color = null, bool Hoist = false);
 public sealed record UpdateServerRoleRequest(string Name, string? Color = null, bool Hoist = false);

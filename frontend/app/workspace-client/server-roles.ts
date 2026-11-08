@@ -1,9 +1,9 @@
-// Lógica pura dos cargos de servidor (tags de membro) e da lista de membros no
-// estilo Discord — fora dos componentes para ser testável sem React/DOM (ver
+// Lógica pura dos cargos de servidor (tags de membro) e da lista de membros
+// — fora dos componentes para ser testável sem React/DOM (ver
 // tests/server-roles.test.mjs).
 import type { PresenceStatus, ServerMember, ServerRole } from "./types";
 
-/** Paleta própria do Concord para cargos (sem o "blurple" do Discord); a última opção do seletor é a cor livre em hex. */
+/** Paleta própria do Concord para cargos (sem cor de marca de terceiros); a última opção do seletor é a cor livre em hex. */
 export const ROLE_COLOR_PRESETS = ["#68806e", "#3f9d7a", "#2f8f9d", "#3b82c4", "#5b7fa6", "#c2a14a", "#d9822b", "#c0533a", "#c94f6d", "#a05a8c", "#8a7f72", "#5c6b73"] as const;
 export const ROLE_NAME_MAX = 32;
 
@@ -21,7 +21,7 @@ export function memberRoles(member: Pick<ServerMember, "roleIds">, roles: readon
   return sortRoles(roles.filter((role) => ids.has(role.id)));
 }
 
-/** Cor do nome: a do cargo mais alto que TEM cor (como no Discord); null = cor padrão do texto. */
+/** Cor do nome: a do cargo mais alto que TEM cor; null = cor padrão do texto. */
 export function memberRoleColor(member: Pick<ServerMember, "roleIds">, roles: readonly ServerRole[]): string | null {
   return memberRoles(member, roles).find((role) => normalizeRoleColor(role.color))?.color?.toLowerCase() ?? null;
 }

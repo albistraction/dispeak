@@ -8,7 +8,7 @@ import type { ServerMember, ServerRole } from "./types";
 
 type Anchor = { left: number; right: number; top: number; bottom: number };
 
-/* Lista de membros no estilo Discord (estrutura, não assets): grupos por cargo separado, "Disponível" e "Offline".
+/* Lista de membros (estrutura, não assets): grupos por cargo separado, "Disponível" e "Offline".
    Título 12 semibold caixa alta, tracking 0.02em, padding 24 8 4 16. Linha de 42 com margem 8 e raio 4; avatar 32 com
    o ponto de status por cima do canto, anel na cor da coluna; nome 16 peso 500 na cor do cargo; atividade 12 abaixo.
    Offline fica a 35% e sem ponto. */

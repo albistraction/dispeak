@@ -143,7 +143,7 @@ do `index.json`, verificado) e `ai-governance.md`. Cada um cita as fontes no có
 | `use-client` | FE-02 (com débito nomeado) |
 | `no-global-state` | FE-04 |
 | `icon-library` | UI-03 |
-| `no-discord-assets` | UI-08 (cor e fonte) |
+| `no-third-party-brand` | UI-08 (cor e fonte) |
 | `auth-rate-limit` | BE-03 |
 | `no-orm` | BE-04/DB-02 (dependências) |
 | `env-documented` | SEC-03 |

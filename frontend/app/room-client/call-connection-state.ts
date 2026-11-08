@@ -5,7 +5,7 @@
 // (`isConnectedToVoice = Boolean(activeVoiceChannelId)`). A pessoa sumia da
 // sala para os outros (lease perdido, revisão do roster descartada) e o próprio
 // cliente seguia "Voz conectada", com o dock de desconectar e assistindo a
-// transmissão. Como no Discord, ninguém sai da chamada em silêncio, mas a UI só
+// transmissão. Ninguém sai da chamada em silêncio, mas a UI só
 // diz "conectada" quando é verdade; senão avisa e continua tentando.
 //
 // Camadas (cada uma com a própria fonte de verdade em room-client.tsx):

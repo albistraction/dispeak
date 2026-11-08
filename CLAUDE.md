@@ -37,12 +37,12 @@ que a tarefa pede.
 - **Origem nova (API, `wss:`, mídia) precisa entrar na CSP em `frontend/worker/index.ts`.**
   O `wss:` do backend já sai da `API_URL`; origem de terceiro ainda é manual.
 - Sem analytics, sem dependência supérflua, **sem contornar DRM**.
-- **Layout no estilo Discord é permitido** (decisão de 2026-10-26, substitui a
+- **Layout de comunidade é permitido** (decisão de 2026-10-26, substitui a
   antiga proibição): barra vertical de servidores + lista de canais + chat +
   lista de membros lado a lado. O limite continua sendo propriedade
-  intelectual: **nunca** extrair/copiar código, CSS, ícones, logo, sons, a
-  fonte gg sans ou a cor de marca "blurple" do Discord — a estrutura é
-  inspirada, a implementação e os assets são do Concord (tokens próprios,
+  intelectual: **nunca** extrair/copiar código, CSS, ícones, logo, sons, fonte
+  ou cor de marca de outro produto (UI-08) — a implementação e os assets são
+  do Concord (tokens próprios,
   ícones Remix Icon `@remixicon/react`, tema claro/escuro).
 - **Commits e PRs sem atribuição de IA**: nunca adicione `Co-Authored-By: Claude`,
   "Generated with Claude Code" ou link de sessão. O autor é só o dono do repositório

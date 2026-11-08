@@ -5,7 +5,7 @@ namespace Concord.Desktop.Updates;
 
 /// <summary>
 /// Aplica atualizações do executável via Velopack (troca de arquivos, atalho,
-/// desinstalador — o mesmo tipo de mecanismo que o Discord usa). A decisão de
+/// desinstalador — o mecanismo comum de apps desktop). A decisão de
 /// "existe uma versão nova" continua sendo do nosso manifesto
 /// (<c>/api/desktop/manifest</c>, ver <see cref="DesktopUpdateService"/>); o
 /// Velopack só entra para ler o feed (<c>releases.win.json</c> + pacotes

@@ -11,7 +11,7 @@ Nenhum navegador oferece "capture só o áudio deste processo" de forma
 confiável. O Concord web já tenta isolar áudio por janela via
 `getDisplayMedia({ windowAudio: "window" })` (ver `media-and-webrtc.md`), mas
 isso depende do navegador suportar a faixa de áudio por janela — quando não
-suporta, o fallback é "Tela inteira", que inclui Discord e todo o resto. O
+suporta, o fallback é "Tela inteira", que inclui outros apps de chamada e todo o resto. O
 desktop resolve isso de verdade via WASAPI process loopback.
 
 ## Peças e onde ficam
@@ -35,7 +35,7 @@ desktop resolve isso de verdade via WASAPI process loopback.
 | URL do backend descoberta em runtime: `GET {CONCORD_WEB_URL}/__concord/config` (a mesma `API_URL` da página, ADR 0002); só https, falha não memoriza e tenta de novo; `CONCORD_API_URL` só para desenvolvimento | `desktop/Concord.Desktop/Configuration/BackendEndpoint.cs`, rota em `frontend/worker/runtime-config-endpoint.ts` |
 | Versão do frontend + manifesto/apply do executável (Velopack) | `desktop/Concord.Desktop/Updates/*.cs` |
 | Uma instância por sessão do Windows: a segunda execução acorda a primeira (inclusive da bandeja) e sai; depois de update do Velopack espera até 10 s a anterior encerrar | `desktop/Concord.Desktop/Shell/SingleInstance.cs`, ligado em `App.xaml.cs` |
-| Menu da bandeja: menu nativo do Windows (`TrackPopupMenuEx`, como o do Discord) — o painel de ícones ocultos do Windows 11 fica aberto com ele, o que a janela WPF própria não conseguia. Identidade no cabeçalho (logo na variante do tema de apps, "Concord  v{versão}", clica e abre), estado (transmitindo/em execução), Abrir, Silenciar microfone e Desativar áudio com ✓, Sair. Claro/escuro seguem o tema de apps do Windows (modo escuro de menus do uxtheme) | `desktop/Concord.Desktop/Shell/TrayMenuModel.cs` (o que mostra), `Shell/NativeTrayMenu.cs` (desenho nativo), ligado em `Shell/TrayIconService.cs` |
+| Menu da bandeja: menu nativo do Windows (`TrackPopupMenuEx`) — o painel de ícones ocultos do Windows 11 fica aberto com ele, o que a janela WPF própria não conseguia. Identidade no cabeçalho (logo na variante do tema de apps, "Concord  v{versão}", clica e abre), estado (transmitindo/em execução), Abrir, Silenciar microfone e Desativar áudio com ✓, Sair. Claro/escuro seguem o tema de apps do Windows (modo escuro de menus do uxtheme) | `desktop/Concord.Desktop/Shell/TrayMenuModel.cs` (o que mostra), `Shell/NativeTrayMenu.cs` (desenho nativo), ligado em `Shell/TrayIconService.cs` |
 | Tela cheia cobre o monitor inteiro (por cima da barra de tarefas); maximizada, a margem compensa o transbordo da janela sem borda, que cortava o rodapé | `desktop/Concord.Desktop/Shell/WindowGeometry.cs`, `MainWindow.xaml.cs` (`EnterFullscreen`, `FitMaximizedContent`) |
 | Consumo do bridge no frontend (`window.concordDesktop`) | `frontend/app/concord-desktop.ts` |
 | Consumo do ring buffer de áudio → `MediaStreamTrack` | `frontend/app/desktop-capture-audio.ts` |

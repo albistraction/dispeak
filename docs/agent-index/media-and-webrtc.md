@@ -102,7 +102,7 @@ microfone, não uma track separada nem um broadcast SFU.
   só a contribuição do mic; `destination`/a track ficam sempre "enabled"
   quando há suppressor, e o soundboard conecta direto em `destination`,
   por fora desse gain — continua audível pros outros mesmo com o mic
-  mutado (igual ao soundboard do Discord). `setMicrophoneMuted` só volta a
+  mutado. `setMicrophoneMuted` só volta a
   usar `track.enabled` no fallback nativo (sem suppressor, sem gain).
 - **Ponto crítico de correção**: `createVoiceSuppressor` recria o
   `AudioContext`/`destination` do zero em toda troca de perfil/microfone

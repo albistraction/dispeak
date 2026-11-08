@@ -51,14 +51,14 @@ export function fitCallGrid(count: number, width: number, height: number, minWid
 }
 
 /** Fundo sólido do quadradinho de quem aparece só com avatar: a cor de destaque da pessoa escurecida (35% por padrão),
- *  para o avatar e a pílula de nome contrastarem — como o fundo na cor do perfil do Discord. Cor inválida cai na da marca. */
+ *  para o avatar e a pílula de nome contrastarem. Cor inválida cai na da marca. */
 export function tileBackgroundColor(accent?: string | null, darken = 0.35): string {
   const hex = /^#([0-9a-f]{6})$/i.exec(accent?.trim() ?? "")?.[1] ?? "68806e";
   const channel = (offset: number) => Math.round(parseInt(hex.slice(offset, offset + 2), 16) * (1 - Math.min(1, Math.max(0, darken)))).toString(16).padStart(2, "0");
   return `#${channel(0)}${channel(2)}${channel(4)}`;
 }
 
-/** Barra da chamada some depois de 3 s sem mexer o mouse, mas só quando há transmissão/webcam na tela (como no Discord). */
+/** Barra da chamada some depois de 3 s sem mexer o mouse, mas só quando há transmissão/webcam na tela. */
 export const CALL_STAGE_IDLE_MS = 3000;
 export const callStageAutoHides = (sourceCount: number) => sourceCount > 0;
 
@@ -72,7 +72,7 @@ export type CallGridTile =
   | { kind: "stream"; id: string; focusId: string; source: CallGridSource }
   | { kind: "sync"; id: "sync"; focusId: "sync"; title: string };
 
-/** Sessão sincronizada, depois telas (e webcams sem dono na chamada), depois uma vaga por participante — a webcam de quem está na chamada ocupa o quadradinho da própria pessoa, como no Discord, em vez de duplicá-la. */
+/** Sessão sincronizada, depois telas (e webcams sem dono na chamada), depois uma vaga por participante — a webcam de quem está na chamada ocupa o quadradinho da própria pessoa, em vez de duplicá-la. */
 export function buildCallTiles(participants: CallGridParticipant[], sources: CallGridSource[], syncTitle: string | null): CallGridTile[] {
   const tiles: CallGridTile[] = [];
   if (syncTitle !== null) tiles.push({ kind: "sync", id: "sync", focusId: "sync", title: syncTitle });

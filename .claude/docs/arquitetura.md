@@ -222,7 +222,7 @@ eventos e os testes, em [`docs/agent-index/realtime.md`](../../docs/agent-index/
 
 ## Cargos de servidor (tags de membro, 2026-10-30)
 
-Estrutura dos cargos do Discord, implementação própria. Tabelas acrescentadas ao
+Cargos de servidor, implementação própria. Tabelas acrescentadas ao
 fim de `Database.InitializeAsync`: `server_roles` (`id`, `server_id` → cascade,
 `name` varchar(32), `color` `#rrggbb` ou nulo, `position` int — maior = mais
 alto, `hoist` bool, `created_at`) e `server_member_roles` (`server_id`,
@@ -291,8 +291,8 @@ do servidor; diferença negativa aparece como `0:00`.
 
 ## Exclusividade de chamada entre plataformas (web ↔ desktop)
 
-Uma conta só deveria estar numa chamada de voz por vez — igual ao "você está
-em uma chamada em outro lugar" do Discord. `/api/calls/{roomId}/signal-ticket`
+Uma conta só deveria estar numa chamada de voz por vez ("você está em uma
+chamada em outro lugar"). `/api/calls/{roomId}/signal-ticket`
 recebe `platform` (`"web"`/`"desktop"`, de `isConcordDesktop()`) no corpo do
 pedido; `VoiceSignalingRegistry.Client` guarda esse valor (default `"web"`
 para compatibilidade com clientes que não mandam corpo). Ao registrar uma

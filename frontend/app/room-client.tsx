@@ -194,7 +194,7 @@ const CALL_BAR_SPLIT_MAIN_CLASS = `${CALL_BAR_BUTTON_CLASS} !rounded-r-none !bg-
 const CALL_BAR_SPLIT_CARET_CLASS = "voice-dock-shortcut-caret !h-12 !w-5 !rounded-l-none !rounded-r-lg !bg-stone-800/90 !text-stone-300 hover:!bg-stone-700 hover:!text-stone-100 focus-visible:!outline-brand-300";
 const CALL_BAR_MUTED_CLASS = "!text-red-400";
 const CALL_BAR_HANGUP_CLASS = `${CALL_BAR_BUTTON_CLASS} !w-14 !rounded-full !bg-red-600 !text-white hover:!bg-red-700`;
-/* grupos da barra (estrutura da chamada do Discord): pílulas de 56 (48 + 4 de respiro), raio 12 por fora dos botões de raio 8 */
+/* grupos da barra da chamada: pílulas de 56 (48 + 4 de respiro), raio 12 por fora dos botões de raio 8 */
 const CALL_BAR_GROUP_CLASS = "flex h-14 items-center gap-1 rounded-xl bg-stone-900/90 p-1 shadow-lg shadow-black/30";
 /* cabeçalho sobreposto ao palco da chamada: botões de 32 claros sobre o escuro, nos dois temas (o palco é sempre escuro) */
 const STAGE_HEADER_BUTTON_CLASS = "!text-stone-300 hover:!bg-white/10 hover:!text-white";
@@ -353,7 +353,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const sfuPendingBroadcastsRef = useRef(new Set<string>());
   const cameraMeshSendersRef = useRef(new Map<string, RTCRtpSender>());
   const mediaAnnouncementsRef = useRef(new Map<string, { kind: "screen" | "camera"; displayName: string }>());
-  // Telas anunciadas pelo SFU com as faixas para assinar. Como no Discord, entrar na sala não
+  // Telas anunciadas pelo SFU com as faixas para assinar. Entrar na sala não
   // baixa a transmissão de ninguém: a assinatura só acontece quando a pessoa clica em Assistir.
   const announcedScreensRef = useRef(new Map<string, AnnouncedScreen>());
   const [announcedScreens, setAnnouncedScreens] = useState<AnnouncedScreen[]>([]);
@@ -628,7 +628,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // Painel aberto sem nada ampliado = grade; ampliar um quadradinho mostra o player de sempre e
   // os demais descem para a faixa de baixo (sem segundo <video> para a fonte ampliada).
   // A grade só existe com voz conectada: fora da chamada o pedido de grade fica guardado e
-  // volta sozinho na próxima entrada (como no Discord, que abre a chamada ao clicar na sala).
+  // volta sozinho na próxima entrada.
   // Pedido de "Assistir" em andamento abre o player na hora (em "Conectando…"), antes da mídia chegar.
   const liveWatchActive = liveWatch.phase !== "idle" && !focusedBroadcast;
   const liveWatchName = liveWatch.phase === "idle" ? "" : callParticipants.find((item) => item.userId === liveWatch.request.userId)?.displayName ?? "";
@@ -3567,7 +3567,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     playerControlsTimerRef.current = window.setTimeout(() => { if (!playerControlsPinned(playerShellRef.current, fullscreenPopoverHostRef.current)) setPlayerControlsVisible(false); }, 2800);
   }
 
-  /* Palco da chamada (como no Discord): mexer o mouse ou focar mostra cabeçalho e barra; 3 s parado esconde, mas só com
+  /* Palco da chamada: mexer o mouse ou focar mostra cabeçalho e barra; 3 s parado esconde, mas só com
      transmissão/webcam na tela e nunca com foco de teclado dentro dele ou um menu aberto no host da barra. */
   function revealCallStage() {
     if (stageIdleTimerRef.current !== null) window.clearTimeout(stageIdleTimerRef.current);
@@ -3813,7 +3813,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
       destination = context.createMediaStreamDestination();
       // Retorno do teste do microfone: a mesma voz processada, mas antes do mudo,
-      // para "Ouvir minha voz" funcionar com o microfone mutado (como no Discord).
+      // para "Ouvir minha voz" funcionar com o microfone mutado.
       monitorDestination = context.createMediaStreamDestination();
       destination.channelCount = 1;
 
@@ -4580,7 +4580,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   // O padrão do navegador para Opus de voz mono fica bem abaixo disso e soa fino
-  // e comprimido perto do que o Discord entrega. Roda para cada par novo da malha
+  // e comprimido perto de um app de voz dedicado. Roda para cada par novo da malha
   // (chamado logo após addTrack), não só uma vez no início da chamada.
   // Prioridade alta: com tela/webcam na mesma conexão, a voz passa na frente.
   async function tuneMicEncoding(sender: RTCRtpSender) {
@@ -4925,7 +4925,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         // uma faixa própria. `restrictOwnAudio`, quando suportado, continua
         // retirando da captura as vozes reproduzidas pelo próprio Concord.
         // Quando o navegador oferece áudio por janela, pede somente o processo
-        // escolhido. `system` capturaria também Discord, músicas e notificações.
+        // escolhido. `system` capturaria também outros apps de chamada, músicas e notificações.
         windowAudio: shareAudio ? "window" : "exclude",
       };
       stream = await navigator.mediaDevices.getDisplayMedia(options);
@@ -4957,7 +4957,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     // vídeo mesmo, sem travar quem só queria mostrar a tela.
     if (shareAudio && !capturedAudio) {
       const guidance = displaySurface === "window" || displaySurface === "application"
-        ? "O navegador não conseguiu isolar o áudio desta janela. Tela inteira funciona como fallback, mas também captura Discord e os demais sons do Windows."
+        ? "O navegador não conseguiu isolar o áudio desta janela. Tela inteira funciona como fallback, mas também captura outros apps de chamada e os demais sons do Windows."
         : "O navegador não forneceu áudio do sistema. Marque Compartilhar áudio do sistema no seletor da próxima vez, se quiser som.";
       setShareCaptureError(guidance);
     }
@@ -5567,8 +5567,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           {screenSharing && screenBottleneck && <span className="screen-bottleneck-dot pointer-events-none absolute right-1.5 top-1.5 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-stone-900" aria-hidden="true" />}
         </span>
         <IconButton className={callBarActionClass(Boolean(syncSession))} disabled={!isCurrentVoiceChannel} aria-pressed={Boolean(syncSession)} aria-label={syncSession ? "Encerrar sessão de filme" : "Abrir sessão de filme"} title={isCurrentVoiceChannel ? (syncSession ? "Encerrar sessão sincronizada" : (playerFullscreen ? "Sessão sincronizada (sai da tela cheia para escolher o filme)" : "Sessão sincronizada")) : "Entre na sala exibida para abrir um filme"} onClick={() => { if (syncSessionRef.current) requestSyncSessionToggle(); else void runOutsidePlayerFullscreen(requestSyncSessionToggle); }}><RiMovieFill className="h-6 w-6" /></IconButton>
-        {/* Parar de assistir: sai só da transmissão e continua na chamada (como no Discord). Fica no grupo de mídia, longe do
-            Desconectar — no Discord os dois vizinhos e parecidos são uma reclamação recorrente de quem desliga sem querer. */}
+        {/* Parar de assistir: sai só da transmissão e continua na chamada. Fica no grupo de mídia, longe do
+            Desconectar — dois botões vizinhos e parecidos fazem desligar sem querer. */}
         {selectedRemoteBroadcast?.kind === "screen" && <IconButton className={`call-stop-watching ${callBarActionClass(false)}`} aria-label={`Parar de assistir ${selectedRemoteBroadcast.displayName}`} title="Parar de assistir" onClick={() => stopWatchingBroadcast(selectedRemoteBroadcast.id)}><RiEyeOffFill className="h-6 w-6" /></IconButton>}
         {onToggleSoundboard && <IconButton className={`soundboard-trigger ${callBarActionClass(soundboardOpen)}`} aria-haspopup="dialog" aria-expanded={soundboardOpen} aria-label="Sons do soundboard" title="Sons do soundboard" onClick={() => onToggleSoundboard("call")}><RiSoundModuleFill className="h-6 w-6" /></IconButton>}
       </span>
@@ -6032,7 +6032,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       </aside>}
       <audio ref={screenAudioRef} autoPlay muted={selectedBroadcastId === "sync" || screenVolume === 0} aria-label="Áudio remoto da transmissão"><track kind="captions" label="Sem legendas disponíveis" /></audio>
       <main className={`chat-first-content flex min-h-0 flex-1 flex-col overflow-hidden ${broadcastActive ? "has-broadcast" : ""} ${broadcastActive && chatOpenDuringBroadcast ? "md:grid md:grid-cols-[minmax(0,1fr)_360px] md:grid-rows-1" : ""}`} id="top" aria-label={messageScope === "direct" ? `Conversa com ${directPeerName ?? channel.name}` : `Sala ${channel.name}`}>
-        {/* Palco da chamada no estilo Discord: escuro nos dois temas (é superfície de vídeo), cabeçalho sobreposto no topo
+        {/* Palco da chamada: escuro nos dois temas (é superfície de vídeo), cabeçalho sobreposto no topo
             (ícone + nome da sala; à direita convidar, membros, chat como painel lateral de 360 e fechar), grade centralizada
             e a barra de controles embaixo. Com transmissão/webcam na tela, cabeçalho e barra somem após 3 s sem mexer o mouse. */}
         <section ref={stageRef} className={`broadcast-panel call-stage relative flex min-h-0 flex-col gap-2 bg-stone-950 px-2 pb-2 pt-14 ${broadcastActive && chatOpenDuringBroadcast ? "flex-none md:h-full md:min-h-0" : "flex-1"}`} hidden={!broadcastActive} onPointerMove={revealCallStage} onPointerDown={revealCallStage} onFocusCapture={revealCallStage} aria-label={messageScope === "direct" ? `Chamada com ${directPeerName ?? channel.name}` : `Chamada em ${channel.name}`}>

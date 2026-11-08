@@ -42,18 +42,18 @@ public class NativeCaptureCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_NeverTargetsAnotherProcessLikeDiscord()
+    public async Task StartAsync_NeverTargetsAnotherChatProcess()
     {
         var audio = new FakeProcessLoopbackAudioEngine();
         var video = new FakeWindowVideoCaptureEngine();
         var coordinator = new NativeCaptureCoordinator(() => audio, () => video, SessionId);
-        const int discordPid = 9999;
+        const int otherChatAppPid = 9999;
         const int gamePid = 1111;
 
         await coordinator.StartAsync(MakeTarget(pid: gamePid), SessionId, CancellationToken.None);
 
         Assert.Equal(gamePid, audio.StartedForProcessId);
-        Assert.NotEqual(discordPid, audio.StartedForProcessId);
+        Assert.NotEqual(otherChatAppPid, audio.StartedForProcessId);
     }
 
     [Fact]

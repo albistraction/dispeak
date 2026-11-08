@@ -15,7 +15,7 @@ Não foram reescritas como ADR para não duplicar texto; a fonte está na coluna
 | 2026-09-06 | Tela pelo Cloudflare Realtime SFU com fallback mesh (supera em parte a de 2026-08-23) | commit `7528067`; `.claude/docs/arquitetura.md` |
 | 2026-09-10 | Tailwind no JSX substitui as classes semânticas retrô | `CLAUDE.md`, `.claude/docs/design-system.md` |
 | 2026-09-14 | Hub WebSocket por sessão (`/ws/workspace`) substitui polling de workspace | commit `cdc633f`; `.claude/docs/convencoes.md` §2 |
-| 2026-10-26 | Layout estilo Discord permitido, sem assets do Discord | `CLAUDE.md`, `.claude/docs/design-system.md` |
+| 2026-10-26 | Layout de comunidade permitido, sem assets de terceiros | `CLAUDE.md`, `.claude/docs/design-system.md` |
 | 2026-10-29 | Round-trip de aprimoramento de áudio no backend removido; supressão só no navegador | `CLAUDE.md`, `tests/noise-suppression-ui.test.mjs` |
 
 ## ADRs

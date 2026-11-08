@@ -221,11 +221,11 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
 - **Regra**: `jsx-a11y` sem erro; `<label htmlFor>` em controle; `aria-label` em mídia.
 - **Validação**: auto (`npm run lint`).
 
-### UI-08 · M · Nenhum asset do Discord
+### UI-08 · M · Nenhum asset de outro produto
 - **Escopo**: `frontend/app/**`, `frontend/public/**`.
-- **Regra**: estrutura estilo Discord é permitida; código, CSS, ícones, logo,
-  sons, a fonte gg sans e a cor "blurple" (`#5865F2`) não.
-- **Validação**: parcial — auto (`no-discord-assets`) para a cor e a fonte.
+- **Regra**: o layout de comunidade é permitido; código, CSS, ícones, logo,
+  sons, fonte e cor de marca de outro produto não.
+- **Validação**: parcial — auto (`no-third-party-brand`) para a cor e a fonte conhecidas.
 
 ## BE — Backend
 

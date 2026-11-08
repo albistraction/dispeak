@@ -7,13 +7,13 @@ using Microsoft.Win32;
 namespace Concord.Desktop.Shell;
 
 /// <summary>
-/// Menu da bandeja como menu nativo do Windows (<c>TrackPopupMenuEx</c>, o mesmo do Discord).
+/// Menu da bandeja como menu nativo do Windows (<c>TrackPopupMenuEx</c>).
 /// A janela WPF própria não segurava o painel de ícones ocultos do Windows 11: ele fechava ao
 /// ver o mouse sair e deixava o menu flutuando sozinho. O menu nativo entra no laço modal do
 /// sistema, e o painel fica aberto até o clique fora.
 /// Identidade do Concord no cabeçalho: logo (na variante do tema dos apps), nome e versão.
 /// Claro/escuro seguem o tema de apps do Windows (modo escuro de menus do uxtheme, como
-/// Explorer, Electron e o Discord usam).
+/// Explorer e Electron usam).
 /// </summary>
 internal sealed class NativeTrayMenu : IDisposable
 {

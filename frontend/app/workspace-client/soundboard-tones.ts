@@ -4,7 +4,7 @@
 
 /** Paleta própria do Concord: matizes que funcionam nos dois temas (o botão é
     um objeto colorido, igual no claro e no escuro — só o entorno muda). Sem
-    violeta/índigo, para nunca encostar no "blurple" do Discord. */
+    violeta/índigo, para nunca encostar em cor de marca de terceiros. */
 export const SOUNDBOARD_TONES = [
   "from-brand-200 via-brand-500 to-brand-800 shadow-brand-900/40",
   "from-red-300 via-red-500 to-red-800 shadow-red-900/40",

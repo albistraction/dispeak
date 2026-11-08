@@ -26,7 +26,7 @@ public sealed class ProcessEnumerator
     /// escapar por uma via inesperada isto dá visibilidade em vez de silêncio.</summary>
     public string? LastEnumerationDiagnostic { get; private set; }
 
-    /// <summary>Telas primeiro (como o seletor do Discord), depois janelas.</summary>
+    /// <summary>Telas primeiro, depois janelas.</summary>
     public IReadOnlyList<CaptureTarget> ListCaptureTargets()
     {
         var results = new List<CaptureTarget>();

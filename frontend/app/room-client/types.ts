@@ -180,7 +180,7 @@ export type RoomClientHandle = {
   getCallConnectionState(): CallConnectionState;
   /** sessionId de voz CONFIRMADO desta aba (o do último signal_ready), para a saída da presença remover só ela (RT-01). */
   getVoiceSessionId(): string | null;
-  /** Abre a grade da chamada (ao clicar na sala de voz, como no Discord). */
+  /** Abre a grade da chamada (ao clicar na sala de voz). */
   showCallGrid(): void;
   /** Fecha a grade/o player e volta ao chat (ao clicar numa sala de texto). */
   closeCallView(): void;

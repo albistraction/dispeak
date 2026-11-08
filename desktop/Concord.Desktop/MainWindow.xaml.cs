@@ -241,7 +241,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Como no Discord: abrir o app (pela bandeja ou rodando o Concord de novo) com uma
+    /// Abrir o app (pela bandeja ou rodando o Concord de novo) com uma
     /// atualização já baixada mostra "Instalando atualização…" e reabre atualizado, em vez
     /// de esperar o app ser fechado de verdade — quem só fecha no X nunca atualizaria.
     /// Só com certeza de que não há chamada (a página informou) nem captura em andamento.
@@ -292,7 +292,7 @@ public partial class MainWindow : Window
     private void UpdateMaximizeButtonGlyph() =>
         MaximizeButton.Content = WindowState == WindowState.Maximized ? RestoreGlyph : MaximizeGlyph;
 
-    /// <summary>Fechar pelo X minimiza para a bandeja, igual ao Discord — só "Sair" no
+    /// <summary>Fechar pelo X minimiza para a bandeja — só "Sair" no
     /// menu da bandeja (<see cref="TrayIconService.ExitRequested"/>) encerra o processo de verdade.</summary>
     private void OnClosingAttempt(object? sender, CancelEventArgs e)
     {

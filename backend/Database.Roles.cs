@@ -40,7 +40,7 @@ public sealed partial class AppDatabase
         return roles;
     }
 
-    /// Cargo novo entra embaixo de todos (como no Discord); a ordem é renumerada pelo PUT de ordem.
+    /// Cargo novo entra embaixo de todos; a ordem é renumerada pelo PUT de ordem.
     public async Task<ServerRole> CreateServerRoleAsync(Guid serverId, ServerRoleValues values, CancellationToken ct)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(ct);

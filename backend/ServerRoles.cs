@@ -4,7 +4,7 @@ namespace Circulo.Api;
 public sealed record ServerRoleValues(string Name, string? Color, bool Hoist);
 
 /// Regras dos cargos de servidor (as "tags" de membro). Puras para serem testadas sem banco —
-/// ver tests/backend/ServerRoleRulesTests.cs. Posição maior = cargo mais alto, como no Discord.
+/// ver tests/backend/ServerRoleRulesTests.cs. Posição maior = cargo mais alto.
 public static class ServerRoleRules
 {
     public const int MaxNameLength = 32;

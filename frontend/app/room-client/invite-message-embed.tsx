@@ -8,8 +8,7 @@ import { displayedMediaUrl } from "./media-cdn";
 
 /** Convite do próprio Concord embutido no corpo da mensagem (copiado pelo
  * botão no cabeçalho da sidebar, em workspace-client.tsx) — extrai token/canal do link pra mostrar um cartão de preview ao
- * vivo em vez de deixar o link cru, igual Discord faz com convite dele
- * mesmo. */
+ * vivo em vez de deixar o link cru. */
 export function extractInviteLink(body: string): { url: string; token: string; channelId: string | null } | null {
   const match = body.match(/(https?:\/\/\S*#invite=([A-Za-z0-9_-]{8,})(?:&channel=([0-9a-fA-F-]{36}))?)/);
   return match ? { url: match[1], token: match[2], channelId: match[3] ?? null } : null;

@@ -1070,8 +1070,8 @@ public sealed class VoiceSignalingRegistry
 
     public const int EvictedByOtherPlatformCloseCode = 4011;
 
-    /// Exclusividade cross-PLATAFORMA (web vs desktop), igual ao "você está em
-    /// uma chamada em outro lugar" do Discord: uma conta só deveria estar numa
+    /// Exclusividade cross-PLATAFORMA (web vs desktop), o "você está em uma
+    /// chamada em outro lugar": uma conta só deveria estar numa
     /// chamada de voz por vez. A conexão mais NOVA expulsa qualquer sessão mais
     /// ANTIGA do MESMO usuário com plataforma DIFERENTE, em QUALQUER sala — mas
     /// NUNCA entre duas sessões da MESMA plataforma (duas abas/dispositivos do

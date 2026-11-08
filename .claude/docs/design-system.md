@@ -10,10 +10,10 @@ solto fora de `frontend/app/globals.css` (que hoje só contém tokens, reset e u
 de utilitários que o Tailwind não cobre nativamente) nem reintroduza classes
 semânticas old-school.
 
-## Estrutura — estilo Discord (decisão de 2026-10-26)
+## Estrutura — layout de comunidade (decisão de 2026-10-26)
 
-A antiga proibição de reproduzir a estrutura do Discord foi revogada pelo
-dono do projeto. O shell do workspace segue a composição clássica:
+A antiga proibição do layout de comunidade (servidores, canais, chat e
+membros lado a lado) foi revogada pelo dono do projeto. O shell do workspace segue a composição clássica:
 
 - **Barra vertical de servidores** à esquerda (ícones redondos que viram
   "squircle" no hover/ativo, indicador em pílula na borda esquerda, botão de
@@ -91,7 +91,7 @@ borda `stone-200`/`stone-800`, backdrop `stone-950/55` com blur leve).
 | Barra de alterações não salvas | flutua a 16 do rodapé da camada, até 700, raio 8, borda, `shadow-2xl`, padding 10 16; "Redefinir" texto + "Salvar alterações" `Button sm` primário; tentar fechar com rascunho remonta a barra com `animate-unsaved-shake` e tom vermelho em vez de descartar | `UnsavedChangesBar` |
 
 Limite de propriedade intelectual (inegociável): nada de código, CSS, ícones,
-logo, sons, fonte gg sans ou do "blurple" do Discord. Use os tokens do
+logo, sons, fonte ou cor de marca de outro produto (UI-08). Use os tokens do
 Concord (`brand-*`, `stone-*`), `lucide-react` e tema claro/escuro reais.
 
 ## Tokens (`frontend/app/globals.css`)

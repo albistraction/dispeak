@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-// Como no Discord, entrar na sala de voz não baixa a transmissão de ninguém: a tela anunciada
+// Entrar na sala de voz não baixa a transmissão de ninguém: a tela anunciada
 // pelo SFU só é assinada quando a pessoa clica em Assistir, "Parar de assistir" fecha a
 // assinatura no próprio SFU e sair da visão da chamada para de tocar o áudio (2026-10-30).
 const root = new URL("../", import.meta.url);
@@ -23,7 +23,7 @@ test("parar de assistir fecha a assinatura no SFU e sair da chamada para o áudi
   const sfu = await read("frontend/app/cloudflare-sfu.ts");
   const workspace = await read("frontend/app/workspace-client.tsx");
   assert.match(room, /function stopWatchingBroadcast\(broadcastId: string\) \{\s*if \(selectedViewRef\.current === broadcastId\) selectFallbackSource\(\);[\s\S]*?sfuSessionRef\.current\?\.unsubscribe\(tracks\)/);
-  // Como no Discord: na barra de controles (só sai da transmissão, continua na chamada) e no menu
+  // Na barra de controles (só sai da transmissão, continua na chamada) e no menu
   // "Opções" do quadradinho ("⋯" no canto inferior direito ou botão direito).
   assert.match(room, /selectedRemoteBroadcast\?\.kind === "screen" && <IconButton className=\{`call-stop-watching [^`]*`\} aria-label=\{`Parar de assistir [^`]*`\} title="Parar de assistir" onClick=\{\(\) => stopWatchingBroadcast\(selectedRemoteBroadcast\.id\)\}>/);
   assert.doesNotMatch(room, /Parar de assistir<\/Button>/, "sem botão de texto no cabeçalho");

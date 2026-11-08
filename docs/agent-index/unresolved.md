@@ -182,8 +182,7 @@ O que ainda precisa ser confirmado antes de escalar produção:
 
 ## Pesquisa futura, fora de escopo deliberadamente (2026-10-14)
 
-**Remoção de outra voz ao fundo** ("Background Voice Removal"/BVC da Krisp,
-usado pelo Discord Nitro) ficou fora do escopo da supressão de ruído (que roda só no navegador, ver
+**Remoção de outra voz ao fundo** ("Background Voice Removal"/BVC da Krisp) ficou fora do escopo da supressão de ruído (que roda só no navegador, ver
 [media-and-webrtc.md](media-and-webrtc.md#captura-de-microfone))
 por decisão deliberada, não por esquecimento: não há modelo aberto maduro e
 leve equivalente hoje (exigiria separação de fala direcionada/diarização,

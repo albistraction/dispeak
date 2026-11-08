@@ -26,7 +26,7 @@ public interface IStartupUpdater
 }
 
 /// <summary>
-/// A atualização na abertura do app, como no Discord: antes de mostrar a janela
+/// A atualização na abertura do app: antes de mostrar a janela
 /// principal, procura uma versão nova; se houver, baixa com progresso, instala e
 /// reabre já atualizado. Na abertura nunca há chamada nem captura em andamento,
 /// então é o momento seguro para trocar o executável — antes, a troca só

@@ -123,7 +123,7 @@ export function runChecks(root = process.cwd(), { write = false } = {}) {
     if (/\bcreateContext\(/.test(text)) fail("no-global-state", `FE-04: ${f} usa createContext`);
     for (const { spec } of imports(text)) if (FORBIDDEN_PACKAGES["icon-library"].includes(spec)) fail("icon-library", `UI-03: ${f} importa ${spec} (use @remixicon/react)`);
   }
-  for (const f of [...appCode, ...under("frontend/app/").filter((x) => x.endsWith(".css")), ...under("frontend/public/").filter((x) => /\.(svg|css|html)$/.test(x))]) if (/#5865f2\b|gg sans/i.test(read(f))) fail("no-discord-assets", `UI-08: ${f} contém a cor ou a fonte de marca do Discord`);
+  for (const f of [...appCode, ...under("frontend/app/").filter((x) => x.endsWith(".css")), ...under("frontend/public/").filter((x) => /\.(svg|css|html)$/.test(x))]) if (/#5865f2\b|gg sans/i.test(read(f))) fail("no-third-party-brand", `UI-08: ${f} contém cor ou fonte de marca de outro produto`);
   const pkg = JSON.parse(read("frontend/package.json"));
   const deps = new Set([...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})]);
   for (const [check, names] of Object.entries(FORBIDDEN_PACKAGES)) for (const n of names) if (deps.has(n)) fail(check, `frontend/package.json depende de ${n}`);

@@ -5,7 +5,7 @@ using Forms = System.Windows.Forms;
 namespace Concord.Desktop.Shell;
 
 /// <summary>
-/// Ícone na bandeja do sistema, igual ao comportamento do Discord: fechar a
+/// Ícone na bandeja do sistema: fechar a
 /// janela (X) minimiza para a bandeja em vez de encerrar o processo; clique
 /// esquerdo traz a janela de volta; clique direito abre o menu
 /// (<see cref="NativeTrayMenu"/>), e só "Sair" nele realmente fecha o app (o que

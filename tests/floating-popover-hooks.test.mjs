@@ -44,7 +44,7 @@ test("substitui title nativo por hints globais do Concord", async () => {
   assert.equal(buttons.match(/data-tooltip=\{title\}/g)?.length, 1);
   assert.match(buttons, /data-tooltip=\{buttonProps\.disabled \? title : undefined\}/);
   assert.match(layout, /<TooltipProvider \/>/);
-  // a lista recolhida só de ícones (que precisava do nome em hint) saiu com o layout estilo Discord: recolher esconde a
+  // a lista recolhida só de ícones (que precisava do nome em hint) saiu com o layout de comunidade: recolher esconde a
   // lista inteira e os canais sempre mostram o nome em texto, então o hint de nome deixou de existir de propósito
   assert.match(workspace, /<RiHashtag className="h-5 w-5 shrink-0 opacity-70" \/><span className="truncate">\{item\.name\}<\/span>/);
   assert.match(workspace, /<RiVolumeUpFill className="h-5 w-5 shrink-0 opacity-70" \/><span className="truncate">\{item\.name\}<\/span>/);

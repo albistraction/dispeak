@@ -18,7 +18,7 @@ arquivo inteiro.
 - **UI-05** cumpra a "Governança visual permanente" e o "Checklist para UI nova" do design system.
 - **UI-06** texto em pt-BR acentuado.
 - **UI-07** `jsx-a11y` limpo.
-- **UI-08** estrutura estilo Discord sim; assets, fonte gg sans e o "blurple" `#5865F2` não.
+- **UI-08** estrutura de comunidade sim; código, assets, fonte ou cor de marca de outro produto não (o verificador barra a cor e a fonte conhecidas).
 
 Animação ou efeito visual: baseie no assunto da funcionalidade, não em clichê
 genérico (portal, anel girando, confete).

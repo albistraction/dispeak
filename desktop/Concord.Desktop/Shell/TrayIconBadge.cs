@@ -4,8 +4,8 @@ using System.Runtime.InteropServices;
 
 namespace Concord.Desktop.Shell;
 
-/// <summary>Selo no canto do ícone da bandeja durante uma chamada, como a atividade de voz
-/// do Discord: verde enquanto eu falo, vermelho riscado com o microfone mudo ou o áudio
+/// <summary>Selo no canto do ícone da bandeja durante uma chamada:
+/// verde enquanto eu falo, vermelho riscado com o microfone mudo ou o áudio
 /// desativado. Fora de chamada, o ícone fica limpo.</summary>
 public enum TrayIconBadge { None, Speaking, MicMuted, Deafened }
 
