@@ -25,9 +25,9 @@ public class TrayIconBadgeTests
     [Fact]
     public void Tooltip_DescribesCaptureAndVoice()
     {
-        Assert.Equal("Concord", TrayIconBadges.Tooltip(false, false, null));
-        Assert.Equal("Concord — transmitindo · microfone mudo", TrayIconBadges.Tooltip(true, true, new ShellAudioStateRequest(true, false)));
-        Assert.Equal("Concord · áudio desativado", TrayIconBadges.Tooltip(false, true, new ShellAudioStateRequest(true, true)));
-        Assert.Equal("Concord · em chamada", TrayIconBadges.Tooltip(false, true, new ShellAudioStateRequest(false, false, true)));
+        Assert.Equal("Dispeak", TrayIconBadges.Tooltip(false, false, null));
+        Assert.Equal("Dispeak — transmitindo · microfone mudo", TrayIconBadges.Tooltip(true, true, new ShellAudioStateRequest(true, false)));
+        Assert.Equal("Dispeak · áudio desativado", TrayIconBadges.Tooltip(false, true, new ShellAudioStateRequest(true, true)));
+        Assert.Equal("Dispeak · em chamada", TrayIconBadges.Tooltip(false, true, new ShellAudioStateRequest(false, false, true)));
     }
 }

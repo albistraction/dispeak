@@ -1,4 +1,4 @@
-# Gera uma versão do Concord Desktop pronta para publicar (Velopack).
+# Gera uma versão do Dispeak Desktop pronta para publicar (Velopack).
 #
 #   .\publish.ps1 -Version 0.7.41 -OutputDir C:\caminho\dispeak-releases
 #
@@ -28,7 +28,7 @@ if ($LASTEXITCODE -ne 0) { throw "dotnet publish falhou" }
 $packArgs = @(
     "pack",
     "--packId", "ConcordDesktop",
-    "--packTitle", "Concord",
+    "--packTitle", "Dispeak",
     "--packVersion", $Version,
     "--packDir", $publishDir,
     "--mainExe", "Concord.Desktop.exe",

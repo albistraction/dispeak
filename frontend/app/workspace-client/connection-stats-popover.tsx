@@ -136,7 +136,7 @@ export function ConnectionStatsPopover({ stats, loading, samples, now, onClose, 
       </div>}
       {transmission && <div className={SECTION_CLASS}>
         <small className={SECTION_TITLE_CLASS}>Sua transmissão</small>
-        {transmission.saturating && <p className="mb-2 flex gap-2 rounded-md bg-amber-50 p-2 text-amber-800 dark:bg-amber-950/30 dark:text-amber-200" role="alert"><RiAlertFill className="mt-px h-4 w-4 shrink-0" /><span><b className="block font-semibold">Sua transmissão pode estar saturando seu upload.</b>O ping da voz subiu enquanto você transmite. O Concord está baixando a taxa da tela para a voz passar na frente.</span></p>}
+        {transmission.saturating && <p className="mb-2 flex gap-2 rounded-md bg-amber-50 p-2 text-amber-800 dark:bg-amber-950/30 dark:text-amber-200" role="alert"><RiAlertFill className="mt-px h-4 w-4 shrink-0" /><span><b className="block font-semibold">Sua transmissão pode estar saturando seu upload.</b>O ping da voz subiu enquanto você transmite. O Dispeak está baixando a taxa da tela para a voz passar na frente.</span></p>}
         <dl className="grid gap-1">
           <div className={ROW_CLASS}><dt className={LABEL_CLASS}>Envio{transmission.viaSfu ? "" : " (por pessoa)"}</dt><dd className="tabular-nums">{transmission.sendKbps == null ? "—" : formatKbps(transmission.sendKbps)}</dd></div>
           <div className={ROW_CLASS}><dt className={LABEL_CLASS}>Limitação</dt><dd className="truncate">{transmission.limitation ? QUALITY_LIMITATION_TEXT[transmission.limitation] ?? transmission.limitation : "—"}</dd></div>

@@ -34,10 +34,10 @@ public static class TrayMenuModel
     {
         var entries = new List<TrayMenuEntry>
         {
-            new(TrayMenuCommand.Open, $"Concord  v{version}", Header: true),
+            new(TrayMenuCommand.Open, $"Dispeak  v{version}", Header: true),
             new(TrayMenuCommand.None, capturing ? "Transmitindo agora" : "Em execução", Enabled: false),
             TrayMenuEntry.Divider,
-            new(TrayMenuCommand.Open, "Abrir o Concord", Default: true),
+            new(TrayMenuCommand.Open, "Abrir o Dispeak", Default: true),
         };
         // Microfone e áudio só em chamada (fora dela não há o que silenciar) e só com o estado
         // da página em mãos (carregando ainda, não há o que alternar).
@@ -49,7 +49,7 @@ public static class TrayMenuModel
             entries.Add(new(TrayMenuCommand.ToggleOutput, "Desativar áudio", Checked: audio.OutputMuted));
         }
         entries.Add(TrayMenuEntry.Divider);
-        entries.Add(new(TrayMenuCommand.Exit, "Sair do Concord"));
+        entries.Add(new(TrayMenuCommand.Exit, "Sair do Dispeak"));
         return entries;
     }
 }

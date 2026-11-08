@@ -8,7 +8,7 @@ import "./globals.css";
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata(): Promise<Metadata> {
-  const title = "Concord — voz, tela e conversa entre amigos";
+  const title = "Dispeak — voz, tela e conversa entre amigos";
   const description = "Sala privada sem analytics, com voz WebRTC, chat P2P, votação de pausa e compartilhamento 1080p a 30 fps com áudio.";
   return {
     title,

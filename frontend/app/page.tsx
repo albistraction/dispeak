@@ -125,7 +125,7 @@ export default function Page() {
   if (!user) return (
     <main className="relative grid min-h-screen place-items-center overflow-hidden bg-brand-50 px-4 py-24 sm:px-6 dark:bg-brand-950" data-theme={theme}>
       <ConvergingLegs />
-      <span className="absolute left-5 top-5 flex items-center gap-2.5 sm:left-8 sm:top-7"><BrandMark className="h-10 w-[52px]" /><b className="text-3xl font-bold tracking-tight text-brand-900 dark:text-brand-50">Concord</b></span>
+      <span className="absolute left-5 top-5 flex items-center gap-2.5 sm:left-8 sm:top-7"><BrandMark className="h-10 w-[52px]" /><b className="text-3xl font-bold tracking-tight text-brand-900 dark:text-brand-50">Dispeak</b></span>
       <div className="relative flex w-full max-w-[480px] rounded-lg bg-white p-6 shadow-[0_24px_60px_-20px_rgb(22_28_23/0.45)] sm:p-8 dark:bg-stone-900 dark:shadow-[0_24px_60px_-20px_rgb(0_0_0/0.8)]">
         <section className="flex min-w-0 flex-1 flex-col gap-6">
           {completion === "registration" ? <CompletionPanel title="Pedido enviado" body="O administrador recebeu seu cadastro. Depois que ele aprovar, volte aqui e entre com seu e-mail e senha." action={() => showAccountMode("login")} actionLabel="Voltar ao login" />

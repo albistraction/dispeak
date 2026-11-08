@@ -39,7 +39,7 @@ public sealed class TrayIconService : IDisposable
         {
             Icon = _renderer.Get(TrayIconBadge.None),
             Visible = true,
-            Text = "Concord",
+            Text = "Dispeak",
         };
         _notifyIcon.MouseClick += (_, e) =>
         {

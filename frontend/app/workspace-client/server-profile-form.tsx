@@ -72,7 +72,7 @@ export function ServerProfilePreview({ draft, memberCount, className = "" }: { d
         <div className="relative grid gap-1 px-4 pb-4 pt-10">
           <span className="absolute -top-8 left-4 rounded-full ring-[6px] ring-white dark:ring-stone-900"><ProfileAvatar name={draft.name || "Servidor"} url={draft.iconUrl} accent={draft.accentColor} size="2xl" /></span>
           <b className="truncate text-base/5 font-semibold text-stone-900 dark:text-stone-100">{draft.name || "Servidor"}</b>
-          <p className="line-clamp-3 break-words text-sm/[18px] text-stone-500 dark:text-stone-400">{draft.description || "Servidor privado do Concord"}</p>
+          <p className="line-clamp-3 break-words text-sm/[18px] text-stone-500 dark:text-stone-400">{draft.description || "Servidor privado do Dispeak"}</p>
           {memberCount !== undefined && <small className="pt-1 text-xs text-stone-500 dark:text-stone-400">{memberCount} membro{memberCount === 1 ? "" : "s"}</small>}
         </div>
       </div>

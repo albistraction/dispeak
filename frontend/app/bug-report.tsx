@@ -148,7 +148,7 @@ export const BugReportWidget = forwardRef<BugReportHandle, { onCelebratingChange
       setTitle("");
       setDescription("");
       setOpen(false);
-      setNotice("Bug reportado. Obrigado por ajudar a melhorar o Concord!");
+      setNotice("Bug reportado. Obrigado por ajudar a melhorar o Dispeak!");
       void runCelebration();
     } catch (caught) { setError(caught instanceof ApiError ? caught.message : "Não foi possível enviar o report."); }
     finally { setSending(false); }

@@ -118,7 +118,7 @@ public static class SplashCopy
     {
         StartupStage.Checking => ("Procurando atualizações…", Updated(updatedTo)),
         StartupStage.Downloading => ("Baixando atualização…", status.Percent is { } p ? $"Versão {status.Version} · {p}%" : $"Versão {status.Version}"),
-        StartupStage.Installing => ("Instalando atualização…", "O Concord reabre sozinho em instantes"),
+        StartupStage.Installing => ("Instalando atualização…", "O Dispeak reabre sozinho em instantes"),
         StartupStage.Failed => ("Não deu para atualizar agora", "Abrindo a versão atual"),
         _ => ("Iniciando…", Updated(updatedTo)),
     };
@@ -128,10 +128,10 @@ public static class SplashCopy
     /// <summary>Só fatos verdadeiros sobre o Concord.</summary>
     public static readonly IReadOnlyList<string> Tips =
     [
-        "Fechar no X deixa o Concord na bandeja. Para sair de vez, use o ícone da bandeja.",
+        "Fechar no X deixa o Dispeak na bandeja. Para sair de vez, use o ícone da bandeja.",
         "A supressão de ruído roda no seu computador: sua voz não passa pelo servidor.",
         "Pausar o que a sala assiste é votado: a maioria decide.",
         "A transmissão de alguém só é baixada quando você clica em Assistir.",
-        "Abrir o Concord de novo traz de volta a janela que já está aberta.",
+        "Abrir o Dispeak de novo traz de volta a janela que já está aberta.",
     ];
 }

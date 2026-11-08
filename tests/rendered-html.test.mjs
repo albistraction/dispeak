@@ -30,7 +30,7 @@ const STATIC_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-
 test("renders the account gate", async () => {
   const { response, html, csp } = await renderWithEnv({ API_URL: "https://backend-concord-chat-production.up.railway.app" });
   assert.equal(response.status, 200);
-  assert.match(html, /Concord/);
+  assert.match(html, /Dispeak/);
   assert.match(html, /Consultando o servidor/);
   assert.match(csp, /wss:\/\/backend-concord-chat-production\.up\.railway\.app/);
   assert.match(csp, /wasm-unsafe-eval/);
@@ -445,7 +445,7 @@ test("reportar bug, notificações e tema ficam na ponta direita de todo cabeça
   assert.equal((workspace.match(/headerActions=\{headerActions\}/g) ?? []).length, 2);
   // a barra de Amigos ganhou abas, mas as ações continuam na ponta direita dela
   assert.match(workspace, /<h1 className="shrink-0 text-base font-medium leading-5">Amigos<\/h1>[\s\S]*?Adicionar amigo<\/button>\s*<\/div>\s*\{headerActions\}<\/header>/);
-  assert.match(workspace, /<b className="text-base font-semibold md:hidden">Concord<\/b>\{headerActions\}<\/header>/);
+  assert.match(workspace, /<b className="text-base font-semibold md:hidden">Dispeak<\/b>\{headerActions\}<\/header>/);
   // canal, conversa privada e o cabeçalho sobreposto ao palco da chamada (que esconde o normal)
   assert.equal((room.match(/\{headerActions\}/g) ?? []).length, 3);
   // o rodapé da ServerRail só guarda os controles de voz da sidebar recolhida

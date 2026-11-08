@@ -14,7 +14,7 @@ public class TrayMenuModelTests
     {
         var header = TrayMenuModel.Build(false, false, "1.0.18", null)[0];
         Assert.True(header.Header);
-        Assert.Equal("Concord  v1.0.18", header.Text);
+        Assert.Equal("Dispeak  v1.0.18", header.Text);
         // Ativo: item desabilitado acinzenta o logo no menu nativo.
         Assert.True(header.Enabled);
         Assert.Equal(TrayMenuCommand.Open, header.Command);
@@ -74,7 +74,7 @@ public class TrayMenuModelTests
         var entries = TrayMenuModel.Build(true, true, "1.0.18", new ShellAudioStateRequest(false, false));
         Assert.Equal(TrayMenuCommand.Open, entries.Single(entry => entry.Default).Command);
         Assert.Equal(TrayMenuCommand.Exit, entries[^1].Command);
-        Assert.Equal("Sair do Concord", entries[^1].Text);
+        Assert.Equal("Sair do Dispeak", entries[^1].Text);
         // Separadores nunca colados nem nas pontas.
         for (var i = 1; i < entries.Count; i++) Assert.False(entries[i].Separator && entries[i - 1].Separator);
         Assert.False(entries[0].Separator);

@@ -36,7 +36,7 @@ public sealed class EmailSender(HttpClient httpClient, IConfiguration configurat
             from,
             to = new[] { adminEmail },
             subject = $"Aprovar acesso de {user.DisplayName}",
-            html = $"<h2>Novo pedido no Concord</h2><p><b>{System.Net.WebUtility.HtmlEncode(user.DisplayName)}</b> ({System.Net.WebUtility.HtmlEncode(user.Email)}) pediu acesso.</p><p><a href=\"{approvalUrl}\">Aprovar esta conta</a></p><p>O link expira em 7 dias.</p>"
+            html = $"<h2>Novo pedido no Dispeak</h2><p><b>{System.Net.WebUtility.HtmlEncode(user.DisplayName)}</b> ({System.Net.WebUtility.HtmlEncode(user.Email)}) pediu acesso.</p><p><a href=\"{approvalUrl}\">Aprovar esta conta</a></p><p>O link expira em 7 dias.</p>"
         });
         using var response = await httpClient.SendAsync(request, cancellationToken);
         if (response.IsSuccessStatusCode) return true;
@@ -63,8 +63,8 @@ public sealed class EmailSender(HttpClient httpClient, IConfiguration configurat
         {
             from,
             to = new[] { delivery.Email },
-            subject = "Redefina sua senha do Concord",
-            html = $"<h2>Redefinição de senha</h2><p>Olá, <b>{safeName}</b>.</p><p>Recebemos um pedido para trocar sua senha do Concord.</p><p><a href=\"{resetUrl}\">Criar uma nova senha</a></p><p>O link expira em 30 minutos e só pode ser usado uma vez. Se você não fez esse pedido, ignore este e-mail.</p>"
+            subject = "Redefina sua senha do Dispeak",
+            html = $"<h2>Redefinição de senha</h2><p>Olá, <b>{safeName}</b>.</p><p>Recebemos um pedido para trocar sua senha do Dispeak.</p><p><a href=\"{resetUrl}\">Criar uma nova senha</a></p><p>O link expira em 30 minutos e só pode ser usado uma vez. Se você não fez esse pedido, ignore este e-mail.</p>"
         });
         using var response = await httpClient.SendAsync(request, cancellationToken);
         if (response.IsSuccessStatusCode) return true;
@@ -94,7 +94,7 @@ public sealed class EmailSender(HttpClient httpClient, IConfiguration configurat
         {
             from,
             to = new[] { to },
-            subject = $"Novo report de bug — Concord: {title}",
+            subject = $"Novo report de bug — Dispeak: {title}",
             html = $"<h2>Novo report de bug</h2><p><b>{safeTitle}</b></p><p>{safeDescription}</p><hr><p>Enviado por <b>{safeName}</b> ({safeEmail}), id {reporter.Id}.</p><p>User-Agent: {safeUserAgent}</p>"
         });
         using var response = await httpClient.SendAsync(request, cancellationToken);

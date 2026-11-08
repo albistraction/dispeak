@@ -14,6 +14,10 @@
     <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <RootNamespace>Concord.Desktop</RootNamespace>
     <AssemblyName>Concord.Desktop</AssemblyName>
+    <!-- Nome que o Windows mostra (Gerenciador de Tarefas, propriedades do .exe). O nome do
+         arquivo e o namespace continuam Concord.Desktop até o passo de renomear o código. -->
+    <Product>Dispeak</Product>
+    <AssemblyTitle>Dispeak</AssemblyTitle>
     <UseWPF>true</UseWPF>
     <!-- só para o ícone da bandeja (System.Windows.Forms.NotifyIcon) — WPF
          não tem controle de bandeja próprio e isto evita puxar uma lib de

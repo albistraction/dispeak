@@ -178,7 +178,7 @@ export function connectionTestAdvice(result: ConnectionTestResult): ConnectionAd
     tips.push(`Seu ping sobe ${Math.round(result.bloatMs)} ms quando o upload enche: transmitir no limite vai atrasar a voz de todo mundo. Prefira uma qualidade abaixo do máximo.`);
   }
   if (result.route === "relay") { worse("fair"); tips.push("Você está via relay (TURN): o ping vai ser maior que numa conexão direta."); }
-  if (result.serverRttMs !== null && result.serverRttMs > SERVER_SLOW_MS) tips.push(`O servidor do Concord está a ${Math.round(result.serverRttMs)} ms de você. Isso só atrasa entrar e sair da chamada — a voz vai direto entre vocês.`);
+  if (result.serverRttMs !== null && result.serverRttMs > SERVER_SLOW_MS) tips.push(`O servidor do Dispeak está a ${Math.round(result.serverRttMs)} ms de você. Isso só atrasa entrar e sair da chamada — a voz vai direto entre vocês.`);
   if (result.uploadUnavailableReason) tips.push(result.uploadUnavailableReason);
   return { tone, headline, tips };
 }

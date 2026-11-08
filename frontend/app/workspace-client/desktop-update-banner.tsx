@@ -53,7 +53,7 @@ export function DesktopUpdateBanner() {
   if (!update || dismissed) return null;
   return (
     <div className="desktop-update-banner relative flex h-8 shrink-0 items-center justify-center gap-3 bg-brand-600 px-10 text-sm/5 font-medium text-white dark:bg-brand-700" role="status">
-      <span className="truncate">{opened ? "Abra o instalador baixado no navegador para concluir a atualização." : `Uma nova versão do Concord está disponível (${update.version}).`}</span>
+      <span className="truncate">{opened ? "Abra o instalador baixado no navegador para concluir a atualização." : `Uma nova versão do Dispeak está disponível (${update.version}).`}</span>
       {!opened && <button type="button" className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-[4px] border border-white/70 px-2.5 text-xs font-semibold hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white" onClick={() => { window.open(update.downloadUrl, "_blank", "noopener"); setOpened(true); }}><RiDownloadFill className="h-3.5 w-3.5" aria-hidden="true" />Atualizar</button>}
       <button type="button" className="absolute right-2 inline-flex h-6 w-6 items-center justify-center rounded-[4px] hover:bg-white/15" aria-label="Dispensar aviso de atualização" data-tooltip="Dispensar" onClick={() => setDismissed(true)}><RiCloseFill className="h-4 w-4" /></button>
     </div>

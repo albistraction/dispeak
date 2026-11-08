@@ -4,7 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
     xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-    Title="Concord" Width="1280" Height="800" MinWidth="480" MinHeight="360"
+    Title="Dispeak" Width="1280" Height="800" MinWidth="480" MinHeight="360"
     Background="#171815"
     WindowStyle="None"
     ResizeMode="CanResize"
@@ -87,7 +87,7 @@
                         <ImageBrush x:Name="ServerAvatarBrush" Stretch="UniformToFill" />
                     </Border.Background>
                 </Border>
-                <TextBlock x:Name="ServerNameText" Text="Concord" Margin="8,0,0,0" Foreground="#e5e1d8" FontSize="12" VerticalAlignment="Center" />
+                <TextBlock x:Name="ServerNameText" Text="Dispeak" Margin="8,0,0,0" Foreground="#e5e1d8" FontSize="12" VerticalAlignment="Center" />
             </StackPanel>
 
             <StackPanel Grid.Column="2" Orientation="Horizontal">
@@ -110,7 +110,7 @@
                 Background="#20211e"
                 BorderBrush="#42443d"
                 BorderThickness="1">
-                <TextBlock Text="Atualização pronta — será aplicada ao fechar o Concord" Foreground="#e5e1d8" />
+                <TextBlock Text="Atualização pronta — será aplicada ao fechar o Dispeak" Foreground="#e5e1d8" />
             </Border>
         </Grid>
     </Grid>

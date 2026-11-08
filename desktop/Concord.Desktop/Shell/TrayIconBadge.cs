@@ -23,7 +23,7 @@ public static class TrayIconBadges
     /// <summary>Texto do balão do ícone (o Windows corta acima de 127 caracteres).</summary>
     public static string Tooltip(bool capturing, bool inCall, Bridge.ShellAudioStateRequest? audio)
     {
-        var text = capturing ? "Concord — transmitindo" : "Concord";
+        var text = capturing ? "Dispeak — transmitindo" : "Dispeak";
         if (!inCall) return text;
         var voice = audio switch
         {

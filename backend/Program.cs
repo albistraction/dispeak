@@ -564,7 +564,7 @@ app.MapGet("/api/admin/approve-token", async (string token, AppDatabase db, Canc
 {
     var user = await db.ApproveByTokenAsync(token, ct);
     var title = user is null ? "Link inválido" : "Conta aprovada";
-    var body = user is null ? "Este link é inválido, expirou ou já foi usado." : $"{System.Net.WebUtility.HtmlEncode(user.DisplayName)} já pode entrar no Concord.";
+    var body = user is null ? "Este link é inválido, expirou ou já foi usado." : $"{System.Net.WebUtility.HtmlEncode(user.DisplayName)} já pode entrar no Dispeak.";
     return Results.Content($"<!doctype html><html lang=\"pt-BR\"><meta charset=\"utf-8\"><title>{title}</title><body style=\"font-family:Arial;background:#d7d2c5;padding:40px\"><main style=\"max-width:520px;margin:auto;background:#fff;padding:24px;border:1px solid #777\"><h1>{title}</h1><p>{body}</p></main></body></html>", "text/html");
 });
 
@@ -589,7 +589,7 @@ app.MapPost("/api/bug-reports", async (BugReportRequest input, AppDatabase db, E
     var userAgent = context.Request.Headers.UserAgent.ToString();
     var sent = await emailSender.SendBugReportAsync(user, title, description, userAgent, ct);
     return sent
-        ? Results.Ok(new { message = "Bug reportado. Obrigado por ajudar a melhorar o Concord!" })
+        ? Results.Ok(new { message = "Bug reportado. Obrigado por ajudar a melhorar o Dispeak!" })
         : Results.Json(new { message = "Não foi possível enviar o report agora. Tente novamente em alguns minutos." }, statusCode: StatusCodes.Status502BadGateway);
 });
 
