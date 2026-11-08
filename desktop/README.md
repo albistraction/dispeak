@@ -1,6 +1,6 @@
-# Concord Desktop
+# Dispeak Desktop
 
-Cliente nativo Windows do Concord: C#/.NET 8, **WPF** e Microsoft Edge
+Cliente nativo Windows do Dispeak: C#/.NET 8, **WPF** e Microsoft Edge
 WebView2. Carrega a mesma interface publicada no Railway
 (`CONCORD_WEB_URL`) — **não é uma reimplementação do frontend**, é uma casca
 nativa em volta dele — e adiciona captura de jogo isolada por processo, algo
@@ -77,7 +77,7 @@ dotnet run -r win-x64
 ```
 
 Cookies/sessão persistem entre execuções em
-`%LocalAppData%\Concord\WebView2`. Para depurar o HTML/JS de dentro do
+`%LocalAppData%\Dispeak\WebView2`. Para depurar o HTML/JS de dentro do
 próprio app, rode uma build `Debug` (DevTools ligado automaticamente) — em
 `Release`, DevTools só liga com `CONCORD_DESKTOP_DEVTOOLS=1` explícito.
 
@@ -96,7 +96,7 @@ taxa (`NativeMessageValidatorTests`), comparação de versão/manifesto
 (`AudioFormatConverterTests`) e o ciclo de vida da captura — start/stop/
 cleanup, duas capturas simultâneas, parada atrasada não derruba uma captura
 mais nova, e a garantia estrutural de que janela inclui só o processo escolhido
-e tela inteira exclui a árvore do Concord — em `NativeCaptureCoordinatorTests`, com
+e tela inteira exclui a árvore do Dispeak — em `NativeCaptureCoordinatorTests`, com
 fakes de WASAPI/DXGI (nada de COM real roda em teste). Também cobre o anel de
 staging (`StagingRingTests`), o layout do shared buffer de vídeo
 (`VideoSharedBufferLayoutTests`) e o resumo de diagnóstico da captura
@@ -143,14 +143,14 @@ testes, todos passando.
   `chrome.webview.releaseBuffer` ao trocar/parar uma captura, mantendo
   somente um write de vídeo pendente para evitar fila e latência acumulada.
 - Diagnóstico de desempenho: com `CONCORD_CAPTURE_TRACE=1`, a captura grava
-  por segundo, em `%LocalAppData%\Concord\capture-trace.log`, os quadros
+  por segundo, em `%LocalAppData%\Dispeak\capture-trace.log`, os quadros
   publicados, o tempo de GPU de cada cópia, o tempo bloqueado com o anel
   cheio e o tempo de publicação. Desligado por padrão; nada sai da máquina.
   O início da captura registra o video processor escolhido (por exemplo
   `Video processor: 1920x1080 B8G8R8A8_UNorm → 1920x1080 NV12 (conversão na
   GPU, BT.709 faixa limitada)`) ou o motivo do fallback para BGRA.
 - O áudio WASAPI é orientado a evento e já entra como float32 estéreo/48 kHz.
-  Janela inclui a árvore do aplicativo; tela inteira exclui a árvore do Concord.
+  Janela inclui a árvore do aplicativo; tela inteira exclui a árvore do Dispeak.
   Se o Windows não oferecer process loopback, o vídeo inicia sem áudio em vez
   de falhar por inteiro;
   o medidor de nível é limitado a 10 Hz e o envio de amostras continua em
@@ -289,7 +289,7 @@ desktop não tem essa informação sozinho).
 - `dotnet publish --self-contained` + `vpk pack` — instalador gerado.
 - Instalação real via `ConcordDesktop-win-Setup.exe`: instala em
   `%LocalAppData%\ConcordDesktop`, sem admin, cria atalhos, **abre a janela
-  "Concord" com sucesso, processo responsivo, sem nenhum runtime externo
+  "Dispeak" com sucesso, processo responsivo, sem nenhum runtime externo
   instalado além do próprio pacote**.
 
 No processo, encontrar e corrigir bugs reais que só compilar/rodar de

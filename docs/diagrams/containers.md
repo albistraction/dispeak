@@ -7,7 +7,7 @@ tracejada é **plano de mídia**: não passa pelo backend (ARQ-01).
 flowchart TB
   subgraph client["Dispositivo do participante"]
     spa["SPA React 19 / vinext<br/>app/"]
-    desk["Concord Desktop<br/>WPF + WebView2<br/>desktop/"]
+    desk["Dispeak Desktop<br/>WPF + WebView2<br/>desktop/"]
   end
   edge["Cloudflare Worker<br/>worker/index.ts<br/>(HTML, assets, CSP)"]
   api["Backend ASP.NET Core 10<br/>backend/ (Circulo.Api)<br/>Railway"]

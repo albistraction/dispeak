@@ -1,6 +1,6 @@
 ---
 name: implement-feature
-description: Implementa uma funcionalidade nova ou uma mudança de comportamento no Concord que atravessa camadas (banco, endpoint, contrato, cliente React, UI, CSP, testes, docs). Use quando o pedido for "adicionar", "criar", "permitir", "mostrar", "nova tela/opção/rota". Não use para bug (fix-bug), refatoração (refactor-code) ou só schema (database-migration).
+description: Implementa uma funcionalidade nova ou uma mudança de comportamento no Dispeak que atravessa camadas (banco, endpoint, contrato, cliente React, UI, CSP, testes, docs). Use quando o pedido for "adicionar", "criar", "permitir", "mostrar", "nova tela/opção/rota". Não use para bug (fix-bug), refatoração (refactor-code) ou só schema (database-migration).
 ---
 
 # Implementar funcionalidade

@@ -1,4 +1,4 @@
-# Concord
+# Dispeak
 
 Sala privada para um grupo pequeno assistir algo junto, com voz, chat e votação
 de pausa. Frontend React 19 + vinext (Vite + RSC) + Tailwind 4 publicado como
@@ -42,7 +42,7 @@ que a tarefa pede.
   lista de membros lado a lado. O limite continua sendo propriedade
   intelectual: **nunca** extrair/copiar código, CSS, ícones, logo, sons, fonte
   ou cor de marca de outro produto (UI-08) — a implementação e os assets são
-  do Concord (tokens próprios,
+  do Dispeak (tokens próprios,
   ícones Remix Icon `@remixicon/react`, tema claro/escuro).
 - **Commits e PRs sem atribuição de IA**: nunca adicione `Co-Authored-By: Claude`,
   "Generated with Claude Code" ou link de sessão. O autor é só o dono do repositório
@@ -74,7 +74,7 @@ precedência em `docs/architecture/rules.md`. Em fato sobre o código, o código
 3. Busque o símbolo com Grep; leia o trecho e os chamadores, não o arquivo.
    `frontend/app/room-client.tsx` (5,8 mil linhas) e `frontend/app/workspace-client.tsx` (2,5 mil)
    não se leem inteiros. Exceção: mudança na conexão de voz/tela exige ler o
-   caminho de conexão completo (ver o agente `dev-concord`, passo "Mapear").
+   caminho de conexão completo (ver o agente `dev-dispeak`, passo "Mapear").
 4. Não abra `node_modules/`, `dist/`, `.vinext/`, `bin/`, `obj/`,
    `.claude/worktrees/`.
 
@@ -83,14 +83,14 @@ precedência em `docs/architecture/rules.md`. Em fato sobre o código, o código
 | Intenção | Use |
 |---|---|
 | Correção pequena e localizada, pergunta, leitura | agente principal, sem delegar |
-| Funcionalidade nova ou mudança em várias camadas | skill `implement-feature`; se for grande, delegue ao agente `dev-concord` |
+| Funcionalidade nova ou mudança em várias camadas | skill `implement-feature`; se for grande, delegue ao agente `dev-dispeak` |
 | Bug | skill `fix-bug` |
 | Refatoração sem mudar comportamento | skill `refactor-code` |
 | Tabela, coluna ou índice novo | skill `database-migration` |
 | Mudança de fronteira, topologia de mídia, nova dependência estrutural | skill `architecture-change` (ADR antes do código) |
-| Tela, componente, estilo ou texto da UI (sem WebRTC) | agente `frontend-concord` (implementa e confere por captura de tela) |
-| Diagnóstico de voz/tela/webcam/reconexão/SFU | agente `midia-webrtc` (só diagnostica; quem implementa é `dev-concord` ou o principal) |
-| Revisar um diff antes de commit/PR, inclusive segurança | skill `review-change` ou agente `revisor-concord` para revisão independente |
+| Tela, componente, estilo ou texto da UI (sem WebRTC) | agente `frontend-dispeak` (implementa e confere por captura de tela) |
+| Diagnóstico de voz/tela/webcam/reconexão/SFU | agente `midia-webrtc` (só diagnostica; quem implementa é `dev-dispeak` ou o principal) |
+| Revisar um diff antes de commit/PR, inclusive segurança | skill `review-change` ou agente `revisor-dispeak` para revisão independente |
 | Rota, tabela, evento, módulo ou env nova | skill `update-documentation` |
 
 Quem abriu a tarefa integra o resultado: re-roda as validações e confere o diff

@@ -1,4 +1,4 @@
-# Handoff — Modernização visual 2026 do Concord
+# Handoff — Modernização visual 2026 do Dispeak
 
 **Status: as 9 etapas planejadas estão concluídas no código** (commits
 `e76d047`..`7db4644`), com `npm run lint`/`npm test` estáveis na mesma
@@ -18,7 +18,7 @@ depois siga para os documentos permanentes do projeto.
 - **NÃO** foi dado push nem aberto PR. Todos os commits abaixo são locais.
 - O checkout principal em `C:\Users\lucas\Documents\ChatGPT\finneCall` (fora
   do worktree) está intocado — só a documentação (`AGENTS.md`,
-  `.claude/agents/dev-concord.md`, `.claude/docs/design-system.md`) tinha
+  `.claude/agents/dev-dispeak.md`, `.claude/docs/design-system.md`) tinha
   mudanças pendentes não commitadas ali, que foram replicadas manualmente no
   worktree e commitadas lá (commit `a57d43b`).
 
@@ -42,7 +42,7 @@ mesmo continuar mexendo no código antes de dar push).
 
 ## O que é este trabalho
 
-O usuário pediu modernização visual **integral** do Concord como produto
+O usuário pediu modernização visual **integral** do Dispeak como produto
 único (não tela por tela), preservando a identidade verde-mineral/bege/grafite
 e a densidade retrô-evoluída, sem copiar outros apps de chat nem parecer SaaS
 genérico de IA. O trabalho foi dividido em 9 etapas, documentadas com detalhe
@@ -94,7 +94,7 @@ checklist final.
 
 ## Como continuar, se algo mais for pedido (processo que funcionou nas etapas 3-9)
 
-1. Use o agente **`dev-concord`** (`.claude/agents/dev-concord.md`) para cada
+1. Use o agente **`dev-dispeak`** (`.claude/agents/dev-dispeak.md`) para cada
    etapa — ele já sabe ler `arquitetura.md`/`convencoes.md`/`design-system.md`
    primeiro e seguir as convenções de código do projeto.
 2. Dê ao agente um prompt autocontido (ele não tem memória desta conversa):

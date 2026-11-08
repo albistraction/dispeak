@@ -1,6 +1,6 @@
 ---
 name: database-migration
-description: Altera o schema PostgreSQL do Concord (tabela, coluna, índice, constraint, backfill) no padrão append-only de AppDatabase.InitializeAsync. Use sempre que uma mudança precisar de dado novo persistido ou de índice. Não existe ferramenta de migration no projeto — não crie uma.
+description: Altera o schema PostgreSQL do Dispeak (tabela, coluna, índice, constraint, backfill) no padrão append-only de AppDatabase.InitializeAsync. Use sempre que uma mudança precisar de dado novo persistido ou de índice. Não existe ferramenta de migration no projeto — não crie uma.
 ---
 
 # Migração de banco

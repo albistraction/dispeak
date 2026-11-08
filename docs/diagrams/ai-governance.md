@@ -13,7 +13,7 @@ flowchart TD
   route -- "schema" --> sd["skill database-migration"]
   route -- "fronteira / topologia" --> sa["skill architecture-change<br/>ADR + aprovação"]
   route -- "diagnóstico de mídia" --> am["agente midia-webrtc<br/>(só leitura)"]
-  sf -- "grande ou multicamada" --> dev["agente dev-concord"]
+  sf -- "grande ou multicamada" --> dev["agente dev-dispeak"]
 
   main & sf & sb & sr & sd & dev --> mod["docs/modules/index.md<br/>→ index.json → seção do doc do módulo"]
   mod --> code["Grep do símbolo → trecho → chamadores"]
@@ -22,7 +22,7 @@ flowchart TD
   am --> dev
   impl --> val["npm run lint · npm test (+ governança)<br/>npm run test:backend"]
   val --> rev{"Risco alto?<br/>auth, mídia, schema, CSP"}
-  rev -- "sim" --> ar["agente revisor-concord<br/>(contexto limpo)"]
+  rev -- "sim" --> ar["agente revisor-dispeak<br/>(contexto limpo)"]
   rev -- "não" --> sv["skill review-change"]
   ar & sv --> doc["skill update-documentation"]
   doc --> done["Integrador confere diff e contagens<br/>contra o baseline"]

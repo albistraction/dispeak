@@ -5,7 +5,7 @@ paths:
   - "frontend/app/desktop-capture-*.ts"
 ---
 
-# Concord Desktop (WPF + WebView2, Windows)
+# Dispeak Desktop (WPF + WebView2, Windows)
 
 Detalhes: `docs/agent-index/desktop.md` e `desktop/README.md`.
 

@@ -1,10 +1,10 @@
 # Glossário
 
-| Termo | Significado no contexto do Concord |
+| Termo | Significado no contexto do Dispeak |
 |---|---|
-| **Concord** | Nome do projeto/app (o `README.md` também usa "Concord Chat"). Namespace do backend é `Circulo.Api` (nome legado, não renomear). |
+| **Dispeak** | Nome do projeto/app (o `README.md` também usa "Dispeak Chat"). Namespace do backend é `Circulo.Api` (nome legado, não renomear). |
 | **Mesh (malha)** | Topologia WebRTC atual: cada participante manda mídia diretamente a todos os demais, sem servidor de mídia central. Upload cresce linearmente com o número de participantes. |
-| **SFU** | Servidor que recebe uma cópia WebRTC e encaminha aos espectadores sem recompor/transcodificar a mídia. No Concord, Cloudflare Realtime SFU atende tela/áudio de tela; voz e webcam permanecem mesh. |
+| **SFU** | Servidor que recebe uma cópia WebRTC e encaminha aos espectadores sem recompor/transcodificar a mídia. No Dispeak, Cloudflare Realtime SFU atende tela/áudio de tela; voz e webcam permanecem mesh. |
 | **SFU** | Selective Forwarding Unit — servidor de mídia que receberia 1 upload por participante e replicaria para os demais. **Não implementado** — existe só como plano em `.claude/plans/transmissao-unica-sfu.md`. |
 | **Sinalização (signaling)** | Troca de SDP/ICE via WebSocket para negociar as conexões WebRTC. O backend só roteia essas mensagens, nunca vê mídia. |
 | **Ticket** | Token de uso único (256 bits, 45s de validade) emitido por `POST /api/calls/{roomId}/signal-ticket`, necessário para abrir o WebSocket de sinalização. |
@@ -21,4 +21,4 @@
 | **Aprovação** | Fluxo em que um cadastro novo fica `pending` até um administrador aprovar (painel ou link por e-mail). A primeira conta do sistema pula esse fluxo e vira admin automaticamente. |
 | **Watch Together** | Sessão sincronizada usando o player oficial (IFrame API) do YouTube, coexistindo com a sincronia de URL de vídeo direto sob o mesmo protocolo (`kind: "video" \| "youtube"`). |
 | **vinext** | Framework usado pelo frontend (Vite + React Server Components), análogo em espírito ao Next.js mas mais leve — o app é publicado como Cloudflare Worker via este framework. |
-| **Design retrô "Concord interface system"** | O tema visual do app (papel bege, molduras de janela 2000s, evoluindo com mais profundidade/hierarquia moderna). Ver `.claude/docs/design-system.md`. |
+| **Design retrô "Dispeak interface system"** | O tema visual do app (papel bege, molduras de janela 2000s, evoluindo com mais profundidade/hierarquia moderna). Ver `.claude/docs/design-system.md`. |

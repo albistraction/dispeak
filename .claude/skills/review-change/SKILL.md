@@ -1,13 +1,13 @@
 ---
 name: review-change
-description: Revisa um diff do Concord (working tree, branch ou PR) contra as regras do projeto e procura defeitos e riscos de segurança antes de commit ou PR. Use quando pedirem "revisar", "review", "está pronto para commit?", "checa o diff", ou ao concluir uma entrega delegada. Complementa o /code-review e o /security-review genéricos com os invariantes do Concord.
+description: Revisa um diff do Dispeak (working tree, branch ou PR) contra as regras do projeto e procura defeitos e riscos de segurança antes de commit ou PR. Use quando pedirem "revisar", "review", "está pronto para commit?", "checa o diff", ou ao concluir uma entrega delegada. Complementa o /code-review e o /security-review genéricos com os invariantes do Dispeak.
 ---
 
 # Revisar mudança
 
 **Objetivo**: achar o que quebraria em produção ou violaria uma regra M, com
 evidência. Para revisão independente em contexto limpo, delegue ao agente
-`revisor-concord`.
+`revisor-dispeak`.
 
 ## Procedimento
 
@@ -16,7 +16,7 @@ evidência. Para revisão independente em contexto limpo, delegue ao agente
 2. **Correção**: estado React vs `useRef`, cleanup de efeito, corridas
    assíncronas (`epoch`/`active`), `await` sem tratamento, nulos, off-by-one,
    SQL sem parâmetro.
-3. **Checklist do Concord** (cada item com arquivo:linha se falhar):
+3. **Checklist do Dispeak** (cada item com arquivo:linha se falhar):
    - [ ] ARQ-01: nada de áudio/vídeo da chamada chegando ao backend.
    - [ ] ARQ-06/07: origem nova está na CSP de `frontend/worker/index.ts` e no teste; nada de TURN/ticket fixo.
    - [ ] SEC-01/02: cookie e tokens no padrão; nada de segredo em código, log ou doc.

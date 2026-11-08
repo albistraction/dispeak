@@ -1,6 +1,6 @@
 ---
 name: update-documentation
-description: Atualiza o índice técnico do Concord (docs/agent-index/*.md, index.json, docs/modules/index.md, diagramas) depois de uma mudança estrutural — rota, tabela, mensagem WS/datachannel, módulo, arquivo de código, variável de ambiente. Use ao final de qualquer implementação que mude estrutura, ou quando check:governance acusar arquivo não catalogado ou link quebrado.
+description: Atualiza o índice técnico do Dispeak (docs/agent-index/*.md, index.json, docs/modules/index.md, diagramas) depois de uma mudança estrutural — rota, tabela, mensagem WS/datachannel, módulo, arquivo de código, variável de ambiente. Use ao final de qualquer implementação que mude estrutura, ou quando check:governance acusar arquivo não catalogado ou link quebrado.
 ---
 
 # Atualizar documentação

@@ -1,4 +1,4 @@
-# Catálogo de regras — Concord
+# Catálogo de regras — Dispeak
 
 Fonte única das regras arquiteturais e de código, com identificador estável.
 Os arquivos em [`.claude/rules/`](../../.claude/rules/) carregam, por

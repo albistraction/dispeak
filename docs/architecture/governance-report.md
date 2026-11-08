@@ -16,7 +16,7 @@ Detalhe e evidências: [`current-state.md`](current-state.md). Em resumo:
   WPF/WebView2 como casca com captura nativa.
 - Plano de controle no backend, plano de mídia fora dele (P2P + SFU Cloudflare).
 - Já existia governança substancial (`CLAUDE.md`, `AGENTS.md`, `.claude/docs/`,
-  `docs/agent-index/`, agente `dev-concord`), mas **sem nenhuma verificação
+  `docs/agent-index/`, agente `dev-dispeak`), mas **sem nenhuma verificação
   mecânica**, e por isso havia derivado: 53 arquivos fora do índice,
   instruções contraditórias (Tailwind proibido pelo agente e obrigatório pelo
   `CLAUDE.md`; `lucide-react` no `CLAUDE.md` e Remix Icon no código), descrição
@@ -35,8 +35,8 @@ AGENTS.md                         entrada para outros agentes (ajustado)
 │   ├── frontend.md  ui.md  media-realtime.md  backend.md  database.md
 │   └── edge-deploy.md  desktop.md  tests.md  governance.md
 ├── agents/
-│   ├── dev-concord.md            corrigido (Tailwind, testes, leitura progressiva)
-│   ├── revisor-concord.md        NOVO
+│   ├── dev-dispeak.md            corrigido (Tailwind, testes, leitura progressiva)
+│   ├── revisor-dispeak.md        NOVO
 │   └── midia-webrtc.md           NOVO
 ├── skills/                       NOVO — 7 skills
 │   └── implement-feature/ fix-bug/ refactor-code/ database-migration/
@@ -102,9 +102,9 @@ pela regra `tests.md` e pelos passos de cada skill), `security-review` (o
 
 | Agente | Especialização | Ferramentas | Escalona para |
 |---|---|---|---|
-| `dev-concord` | implementa e integra em qualquer camada | edição completa | `architecture-change` em decisão arquitetural |
-| `revisor-concord` | revisão independente: correção, regras M, segurança | leitura + Bash | `architecture-change` se o diff decide arquitetura sem ADR |
-| `midia-webrtc` | diagnóstico de voz/tela/SFU/reconexão em contexto isolado | leitura + Bash | `dev-concord` para implementar |
+| `dev-dispeak` | implementa e integra em qualquer camada | edição completa | `architecture-change` em decisão arquitetural |
+| `revisor-dispeak` | revisão independente: correção, regras M, segurança | leitura + Bash | `architecture-change` se o diff decide arquitetura sem ADR |
+| `midia-webrtc` | diagnóstico de voz/tela/SFU/reconexão em contexto isolado | leitura + Bash | `dev-dispeak` para implementar |
 
 Roteamento: tabela "Skills e agentes" do `CLAUDE.md`. Correção simples fica no
 agente principal. Quem abriu a tarefa é o integrador final. Agentes de banco,
@@ -168,7 +168,7 @@ esperada; a cópia sem mutação passa.
   presentes no código; FE-09 aceita explicitamente o `.catch(() => undefined)`
   de melhor esforço (47 usos) em vez de tratá-lo como violação.
 - Corrigido um erro desta própria estruturação: um `:` sem aspas na
-  `description` do `dev-concord` tornava o YAML inválido e o agente sumia.
+  `description` do `dev-dispeak` tornava o YAML inválido e o agente sumia.
 
 ### Resultados
 
@@ -197,7 +197,7 @@ TST-01. Estar escrita em Markdown **não** garante nenhuma delas.
 | Item | Resultado |
 |---|---|
 | ADR 0001 | "Nenhuma mídia no backend" passa a valer para a mídia **da chamada**; anexos do chat e soundboard ficam fora. `CLAUDE.md` e ARQ-01 reescritos |
-| ADR 0002 | Implementado (`dev-concord`, revalidado): `API_URL`/`MEDIA_CDN_URL` de runtime pela `<meta name="concord-config">`, CSP montada da `API_URL`, STUN de `ICE_STUN_URLS` no backend, `frontend/Dockerfile` sem `NEXT_PUBLIC_*` |
+| ADR 0002 | Implementado (`dev-dispeak`, revalidado): `API_URL`/`MEDIA_CDN_URL` de runtime pela `<meta name="concord-config">`, CSP montada da `API_URL`, STUN de `ICE_STUN_URLS` no backend, `frontend/Dockerfile` sem `NEXT_PUBLIC_*` |
 | Correção pós-revisão | A primeira versão lia a meta **no import** (`export const API_URL = …`): um script `async` do `<head>` podia avaliar o módulo antes de a meta existir e congelar `http://localhost:8080`. Agora é `apiUrl()`/`mediaCdnUrl()`, lido no uso e memorizado só depois que a meta aparece; teste de regressão em `tests/runtime-config.test.mjs` |
 | Baseline | **Verde**: lint 0 erros (eram 19), `npm test` 403/403 (eram 15 falhas), backend 118 aprovados + 1 ignorado, desktop 96/96. Um dos 15 era regressão real (3 `title=` nativos em vez de `data-tooltip`), corrigida no código |
 | Formatação | `dotnet format --verify-no-changes` ligado (`npm run format:check`, `format:check:desktop`); o código já estava formatado, salvo um comentário em `Program.cs` |
@@ -239,7 +239,7 @@ esse diretório. Não foi publicada no remoto. Nenhum commit foi feito.
 9. P-16 — continuar extraindo lógica de `room-client.tsx` (skill `refactor-code`).
 10. ~~P-15~~ — `dotnet format` ligado para o .NET; o frontend fica só com ESLint (decisão do dono).
 11. Inspeção visual nos dois temas e no WebView2 das telas tocadas pelo
-    `dev-concord` (dicas dos dois checkboxes, login/redefinição de senha) —
+    `dev-dispeak` (dicas dos dois checkboxes, login/redefinição de senha) —
     ninguém abriu no navegador.
 12. Confirmar se as configurações do servidor devem abrir para **dono ou
     admin** (o teste novo trava o comportamento atual; o antigo era só dono).
@@ -248,7 +248,7 @@ esse diretório. Não foi publicada no remoto. Nenhum commit foi feito.
 - Sempre carregado: `CLAUDE.md` passou de 2.730 para 6.456 bytes (+3,7 KB),
   mais ~2,4 KB de descrições de skill e ~1,3 KB de descrições de agente. É
   custo fixo maior por sessão.
-- Removido: o `dev-concord` exigia ler por inteiro `arquitetura.md`,
+- Removido: o `dev-dispeak` exigia ler por inteiro `arquitetura.md`,
   `convencoes.md` e `design-system.md` (135 KB juntos) no início de toda tarefa
   delegada; agora lê o índice e só a seção do módulo. As regras por diretório
   (0,6–1,6 KB cada) só carregam quando um arquivo do escopo é lido.

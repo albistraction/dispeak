@@ -14,7 +14,7 @@
 
 ## Decisão de arquitetura vigente (2026-08-23)
 
-**O Concord fica em malha P2P.** Sem SFU, sem servidor de mídia, sem LiveKit.
+**O Dispeak fica em malha P2P.** Sem SFU, sem servidor de mídia, sem LiveKit.
 O fluxo é: ticket HTTPS → sinalização WebSocket → STUN do Google → WebRTC direto
 entre navegadores, em malha para 3+ pessoas.
 

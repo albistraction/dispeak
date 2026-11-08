@@ -1,4 +1,4 @@
-# Arquitetura — Concord
+# Arquitetura — Dispeak
 
 ## Visão geral
 
@@ -376,7 +376,7 @@ Causas do "às vezes demora/às vezes não abre", corrigidas:
 
 ## Grade da chamada: Grade e Foco (2026-10-30)
 
-Comportamento da grade do Fluxer (AGPL-3.0) **reimplementado** no Concord —
+Comportamento da grade do Fluxer (AGPL-3.0) **reimplementado** no Dispeak —
 nenhum código ou CSS copiado. Lógica pura em
 `frontend/app/room-client/call-grid-layout.ts` (testada em
 `tests/call-grid-layout.test.mjs`), desenho em `room-client/call-grid.tsx`,
@@ -482,7 +482,7 @@ não aponta isso — o encoder não é o limite. Tudo no cliente, sem servidor.
   `frameRate` 30, `screenTargetFpsRef = 30` (o `maxFramerate` muda e o
   reajuste chama `setParameters` uma vez, porque a chave muda) e aviso. Uma
   vez só; **não sobe sozinho** (transmitir de novo volta a 60). Fora da
-  captura de jogo do Concord Desktop (`desktopGameCaptureActiveRef`).
+  captura de jogo do Dispeak Desktop (`desktopGameCaptureActiveRef`).
 - **Gargalo** (`diagnoseScreenBottleneck`, nessa ordem): *captura* — a
   fonte entrega menos de 60% do pedido (só julgada quando se espera
   movimento: perfil Jogo, captura do Desktop ou mais de 30 fps; tela parada
@@ -505,7 +505,7 @@ não aponta isso — o encoder não é o limite. Tudo no cliente, sem servidor.
   tocando; o estado fica no próprio indicador (a sala não re-renderiza).
   Giro só com `motion-safe`; com movimento reduzido aparece "Carregando…".
   Superfície de vídeo: escura nos dois temas, como o palco.
-- **Custo do Concord na chamada**: o nível cru do medidor (a cada 80 ms)
+- **Custo do Dispeak na chamada**: o nível cru do medidor (a cada 80 ms)
   era `useState` e re-renderizava o `RoomClient` inteiro ~12×/s sem ninguém
   desenhá-lo — virou ref (`micLevelRef`). A função anônima `port.onmessage`
   do profiler é o handler do gate em `voice-chain.ts` (relatórios ~15/s
@@ -1184,7 +1184,7 @@ Passo a passo de cada fluxo (entrar na voz, transmitir tela, votação de pausa,
 chamada privada, sessão sincronizada…): [`docs/agent-index/workflows.md`](../../docs/agent-index/workflows.md);
 sequência de entrar na voz em [`docs/diagrams/request-flow.md`](../../docs/diagrams/request-flow.md).
 
-## Concord Desktop (cliente Windows nativo)
+## Dispeak Desktop (cliente Windows nativo)
 
 `desktop/Concord.Desktop` (C#/.NET 8, WPF, WebView2, Velopack — totalmente self-contained) hospeda a
 mesma interface do Railway dentro de um WebView2 — não é um frontend

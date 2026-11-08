@@ -11,7 +11,7 @@ próprio (Jellyfin/Emby/Plex) — e depende do SFU daquele plano.
 
 ## 1. O que é a WebParty
 
-Hoje o Concord só sabe repassar a **tela de um participante**: alguém abre o site
+Hoje o Dispeak só sabe repassar a **tela de um participante**: alguém abre o site
 de streaming no próprio navegador, dá `getDisplayMedia` e vira a fonte da malha
 WebRTC. Isso obriga uma pessoa a estar presente, a ter banda de upload e a manter
 a aba aberta.
@@ -42,7 +42,7 @@ Enquanto for esse o alvo, **a Fase 1 não avança**, por dois motivos somados:
    redistribuição, não uma sala de watch party.
 2. **Mesmo com fonte legítima, o login no servidor quebra a promessa do
    `README.md`** ("a senha … continua somente no site oficial") e cria um cofre de
-   credencial de terceiro dentro do Concord (§8.3).
+   credencial de terceiro dentro do Dispeak (§8.3).
 
 **O que destrava:** se o alvo for um serviço que você **contrata legalmente e cujo
 ToS permite a retransmissão**, ou — o caso mais provável de destravar de verdade —
@@ -51,7 +51,7 @@ o plano abaixo vale integralmente e a Fase 0 roda direto. É só trocar o alvo e
 allowlist.
 
 **O que já funciona hoje para esse site, sem construir nada:** ele não usa DRM,
-então o **compartilhamento de tela que o Concord já tem funciona nele**. A ressalva
+então o **compartilhamento de tela que o Dispeak já tem funciona nele**. A ressalva
 de tela preta do `README.md` vale para Paramount+/Netflix, não para um player HTML5
 aberto. O custo é o de sempre: uma pessoa precisa hospedar a aba.
 
@@ -83,7 +83,7 @@ tela**, com a limitação de tela preta que o README já documenta.
 
 | # | Abordagem | Latência | Custo/sala | Interativo? | Mudança no cliente | Veredito |
 |---|---|---|---|---|---|---|
-| A | `<iframe>` da URL no cliente, sincronizado por datachannel | ~0 | zero | sim | pequena | ❌ Inviável: `X-Frame-Options`/CSP dos sites bloqueiam; a CSP do próprio Concord tem `frame-src 'none'`; e não resolve login nem playback sincronizado de verdade |
+| A | `<iframe>` da URL no cliente, sincronizado por datachannel | ~0 | zero | sim | pequena | ❌ Inviável: `X-Frame-Options`/CSP dos sites bloqueiam; a CSP do próprio Dispeak tem `frame-src 'none'`; e não resolve login nem playback sincronizado de verdade |
 | B | Chromium no servidor → **ffmpeg → HLS/LL-HLS** | 3–10 s (LL-HLS ~2 s) | baixo | não | média (`<video>` + hls.js) | ⚠️ Simples e escalável, mas a latência briga com a voz ao vivo e com a votação de pausa |
 | C | Chromium no servidor → **entra na malha WebRTC existente como mais um par** | 150–400 ms | alto (N encodes) | sim | **quase nenhuma** | ✅ **Melhor MVP.** Reaproveita sinalização, tickets, presença, datachannel e o player que já existem |
 | D | Chromium no servidor → **SFU** (LiveKit / mediasoup) | 200–500 ms | médio (1 encode) | sim | média | ✅ **Destino final.** Necessário para escalar e para 1080p estável |

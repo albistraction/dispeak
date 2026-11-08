@@ -1,6 +1,6 @@
 ---
 name: refactor-code
-description: Reestrutura código do Concord sem mudar comportamento — extrair lógica pura de room-client.tsx/workspace-client.tsx para um módulo testável, dividir Database.<Área>.cs, renomear interno, remover duplicação ou código morto. Use quando o pedido for "refatorar", "extrair", "limpar", "separar", "simplificar". Não use se o comportamento visível deve mudar.
+description: Reestrutura código do Dispeak sem mudar comportamento — extrair lógica pura de room-client.tsx/workspace-client.tsx para um módulo testável, dividir Database.<Área>.cs, renomear interno, remover duplicação ou código morto. Use quando o pedido for "refatorar", "extrair", "limpar", "separar", "simplificar". Não use se o comportamento visível deve mudar.
 ---
 
 # Refatorar

@@ -1,6 +1,6 @@
 # AGENTS.md — entrada para agentes de qualquer ferramenta
 
-Concord: sala privada para um grupo pequeno assistir algo junto, com voz,
+Dispeak: sala privada para um grupo pequeno assistir algo junto, com voz,
 tela, chat e votação de pausa. React 19 + vinext no frontend, ASP.NET Core 10
 (`Circulo.Api`) no backend, PostgreSQL, WebRTC.
 

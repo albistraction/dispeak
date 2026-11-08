@@ -9,7 +9,7 @@ visão geral, o que foi efetivamente observado e os problemas encontrados.
 
 > Nome: o diretório local é `finneCall` e o pedido de governança usa
 > "Finecall", mas o produto, o repositório (`snortexware/concord-chat`), o
-> `frontend/package.json` (`concord-chat`) e toda a UI se chamam **Concord**. O
+> `frontend/package.json` (`concord-chat`) e toda a UI se chamam **Dispeak**. O
 > namespace .NET `Circulo.Api` é o nome legado e não deve ser renomeado.
 
 ## 1. Arquitetura existente
@@ -101,7 +101,7 @@ Confirmados por busca no código (não só pela documentação):
 | ID | Problema | Evidência | Situação |
 |---|---|---|---|
 | P-01 | `CLAUDE.md` mandava usar `lucide-react`; o código e o `design-system.md` usam Remix Icon | `frontend/package.json`, 22 imports `@remixicon/react` | corrigido no `CLAUDE.md` |
-| P-02 | O agente `dev-concord` exigia "zero utilitário Tailwind no JSX" e "design system retrô", o oposto da decisão de 2026-09-10 | `.claude/agents/dev-concord.md` (versão anterior) | corrigido |
+| P-02 | O agente `dev-dispeak` exigia "zero utilitário Tailwind no JSX" e "design system retrô", o oposto da decisão de 2026-09-10 | `.claude/agents/dev-dispeak.md` (versão anterior) | corrigido |
 | P-03 | O agente e o `convencoes.md` diziam que a suíte de testes é só `tests/rendered-html.test.mjs`; existem 43 arquivos | `tests/` | corrigido |
 | P-04 | 53 arquivos de código não apareciam em nenhum documento de `docs/agent-index/`, apesar da obrigação de manter o índice atualizado no `AGENTS.md` | varredura de `git ls-files` contra o índice | catalogados em `index.json`; checagem automática criada |
 | P-05 | `index.json` descrevia o round-trip de aprimoramento neural no backend (perfil "Forte"), removido em 2026-10-29 | `docs/agent-index/index.json` (módulo VOICE) | corrigido |

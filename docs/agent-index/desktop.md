@@ -1,4 +1,4 @@
-# Concord Desktop
+# Dispeak Desktop
 
 Cliente Windows nativo em `desktop/` (C#/.NET 8, WPF, WebView2,
 Velopack) — casca em volta da mesma interface publicada no Railway, nunca uma
@@ -8,7 +8,7 @@ como rodar/empacotar/publicar.
 ## Por que existe
 
 Nenhum navegador oferece "capture só o áudio deste processo" de forma
-confiável. O Concord web já tenta isolar áudio por janela via
+confiável. O Dispeak web já tenta isolar áudio por janela via
 `getDisplayMedia({ windowAudio: "window" })` (ver `media-and-webrtc.md`), mas
 isso depende do navegador suportar a faixa de áudio por janela — quando não
 suporta, o fallback é "Tela inteira", que inclui outros apps de chamada e todo o resto. O
@@ -27,7 +27,7 @@ desktop resolve isso de verdade via WASAPI process loopback.
 | Video processor D3D11 (recorte, redução, BGRA→NV12 BT.709 limitado) | `desktop/Concord.Desktop/Capture/GpuFrameProcessor.cs` |
 | Anel de staging, prioridade de CPU/GPU e diagnóstico da captura | `desktop/Concord.Desktop/Capture/StagingRing.cs`, `Capture/Interop/CapturePriority.cs`, `Capture/CapturePipelineStats.cs` |
 | Lista de janelas capturáveis (só sessão do usuário atual) | `desktop/Concord.Desktop/Capture/ProcessEnumerator.cs` |
-| Captura de áudio WASAPI por árvore: inclui a janela; na tela exclui a árvore do Concord | `desktop/Concord.Desktop/Capture/WasapiProcessLoopbackEngine.cs` |
+| Captura de áudio WASAPI por árvore: inclui a janela; na tela exclui a árvore do Dispeak | `desktop/Concord.Desktop/Capture/WasapiProcessLoopbackEngine.cs` |
 | Vídeo: WGC isolado para janela; DXGI Desktop Duplication para monitor; escala/conversão D3D11 comum | `desktop/Concord.Desktop/Capture/WgcWindowVideoCaptureEngine.cs` |
 | Orquestra start/stop/lifecycle de uma captura | `desktop/Concord.Desktop/Capture/NativeCaptureCoordinator.cs` |
 | Limite de fps pedido por balde de fichas (fonte acima do alvo publica o alvo, não metade da fonte; fonte abaixo do alvo, mesmo em rajadas irregulares, não perde quadro) | `desktop/Concord.Desktop/Capture/FramePacer.cs` |
@@ -35,7 +35,7 @@ desktop resolve isso de verdade via WASAPI process loopback.
 | URL do backend descoberta em runtime: `GET {CONCORD_WEB_URL}/__concord/config` (a mesma `API_URL` da página, ADR 0002); só https, falha não memoriza e tenta de novo; `CONCORD_API_URL` só para desenvolvimento | `desktop/Concord.Desktop/Configuration/BackendEndpoint.cs`, rota em `frontend/worker/runtime-config-endpoint.ts` |
 | Versão do frontend + manifesto/apply do executável (Velopack) | `desktop/Concord.Desktop/Updates/*.cs` |
 | Uma instância por sessão do Windows: a segunda execução acorda a primeira (inclusive da bandeja) e sai; depois de update do Velopack espera até 10 s a anterior encerrar | `desktop/Concord.Desktop/Shell/SingleInstance.cs`, ligado em `App.xaml.cs` |
-| Menu da bandeja: menu nativo do Windows (`TrackPopupMenuEx`) — o painel de ícones ocultos do Windows 11 fica aberto com ele, o que a janela WPF própria não conseguia. Identidade no cabeçalho (logo na variante do tema de apps, "Concord  v{versão}", clica e abre), estado (transmitindo/em execução), Abrir, Silenciar microfone e Desativar áudio com ✓, Sair. Claro/escuro seguem o tema de apps do Windows (modo escuro de menus do uxtheme) | `desktop/Concord.Desktop/Shell/TrayMenuModel.cs` (o que mostra), `Shell/NativeTrayMenu.cs` (desenho nativo), ligado em `Shell/TrayIconService.cs` |
+| Menu da bandeja: menu nativo do Windows (`TrackPopupMenuEx`) — o painel de ícones ocultos do Windows 11 fica aberto com ele, o que a janela WPF própria não conseguia. Identidade no cabeçalho (logo na variante do tema de apps, "Dispeak  v{versão}", clica e abre), estado (transmitindo/em execução), Abrir, Silenciar microfone e Desativar áudio com ✓, Sair. Claro/escuro seguem o tema de apps do Windows (modo escuro de menus do uxtheme) | `desktop/Concord.Desktop/Shell/TrayMenuModel.cs` (o que mostra), `Shell/NativeTrayMenu.cs` (desenho nativo), ligado em `Shell/TrayIconService.cs` |
 | Tela cheia cobre o monitor inteiro (por cima da barra de tarefas); maximizada, a margem compensa o transbordo da janela sem borda, que cortava o rodapé | `desktop/Concord.Desktop/Shell/WindowGeometry.cs`, `MainWindow.xaml.cs` (`EnterFullscreen`, `FitMaximizedContent`) |
 | Consumo do bridge no frontend (`window.concordDesktop`) | `frontend/app/concord-desktop.ts` |
 | Consumo do ring buffer de áudio → `MediaStreamTrack` | `frontend/app/desktop-capture-audio.ts` |
@@ -148,7 +148,7 @@ engasgo com jogo pesado, quando GPU e CPU ficam perto de 100%):
   plano Y no NV12 (`IsLikelyBlankLuma`).
 - **Diagnóstico**. `CONCORD_CAPTURE_TRACE=1` grava um resumo por segundo
   (`Capture/CapturePipelineStats.cs`) em
-  `%LocalAppData%\Concord\capture-trace.log`. Desligado por padrão.
+  `%LocalAppData%\Dispeak\capture-trace.log`. Desligado por padrão.
 
 O consumidor JS mantém no máximo um lote de `VideoFrame`s pendente e libera
 cada `CoreWebView2SharedBuffer` ao trocar ou parar a faixa.
@@ -164,7 +164,7 @@ dispatcher, nunca bloqueiam a thread de captura esperando a UI.
 `WasapiProcessLoopbackEngine` só ativa
 `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`. Para janela usa
 `PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE` contra o PID validado; para
-tela inteira usa `EXCLUDE_TARGET_PROCESS_TREE` contra o processo do Concord,
+tela inteira usa `EXCLUDE_TARGET_PROCESS_TREE` contra o processo do Dispeak,
 capturando o sistema sem devolver a chamada/WebView2 para a transmissão.
 `NativeCaptureCoordinator` nunca aceita um
 `processId` que não veio da última enumeração de janelas da sessão atual
@@ -203,7 +203,7 @@ derruba a transmissão. Ver `NativeCaptureCoordinatorTests`.
   fechamento (`ApplyOnNextRestartAsync`) se `NativeCaptureCoordinator.IsCapturing`
   é falso. Se o usuário só fecha no X (bandeja), a troca acontece na próxima abertura.
 - **App nativo, ao trazer a janela de volta** (1.0.3+): abrir pela bandeja ou rodar o
-  Concord de novo com uma atualização já baixada mostra "Instalando atualização…" e
+  Dispeak de novo com uma atualização já baixada mostra "Instalando atualização…" e
   reabre atualizado (`MainWindow.TryInstallReadyUpdate`) — só se a página informou
   `shell.callState` sem chamada e não há captura. Página antiga (sem `callState`): nunca.
 - **Faixa "Atualizar" da web** (`desktop-update-banner.tsx`): só para versões

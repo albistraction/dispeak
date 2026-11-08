@@ -1,4 +1,4 @@
-# Convenções de código — Concord
+# Convenções de código — Dispeak
 
 Regras extraídas do código existente. São descritivas do que **já está lá**, e
 normativas para o que vier. Quando houver conflito entre esta lista e o código,

@@ -1,6 +1,6 @@
 ---
 name: fix-bug
-description: Corrige um bug do Concord pela causa raiz, com teste de regressão. Use quando o pedido descrever algo quebrado, errado, travando, "não funciona", erro, regressão, tela preta, sem áudio, reconexão em loop, teste falhando. Não use para funcionalidade nova nem para trocar qualidade por desempenho.
+description: Corrige um bug do Dispeak pela causa raiz, com teste de regressão. Use quando o pedido descrever algo quebrado, errado, travando, "não funciona", erro, regressão, tela preta, sem áudio, reconexão em loop, teste falhando. Não use para funcionalidade nova nem para trocar qualidade por desempenho.
 ---
 
 # Corrigir bug

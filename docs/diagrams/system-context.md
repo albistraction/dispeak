@@ -1,15 +1,15 @@
 # Contexto do sistema (C4 nível 1)
 
-Quem usa o Concord e com quais sistemas externos ele conversa. Toda integração
+Quem usa o Dispeak e com quais sistemas externos ele conversa. Toda integração
 opcional degrada sem configuração (ver `backend/.env.example`).
 
 ```mermaid
 flowchart LR
   user(["Participante<br/>(navegador)"])
-  desk(["Participante<br/>(Concord Desktop, Windows)"])
+  desk(["Participante<br/>(Dispeak Desktop, Windows)"])
   admin(["Administrador<br/>(aprova contas)"])
 
-  concord["Concord<br/>sala privada com voz, tela, chat<br/>e sessão sincronizada"]
+  concord["Dispeak<br/>sala privada com voz, tela, chat<br/>e sessão sincronizada"]
 
   subgraph cf["Cloudflare"]
     worker["Workers<br/>(hospeda o frontend)"]

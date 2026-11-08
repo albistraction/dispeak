@@ -1,6 +1,6 @@
-# Design system — Concord (Tailwind)
+# Design system — Dispeak (Tailwind)
 
-Desde 2026-09-10 o Concord usa **Tailwind CSS v4** como único mecanismo de
+Desde 2026-09-10 o Dispeak usa **Tailwind CSS v4** como único mecanismo de
 estilo (`CLAUDE.md`, seção "Não negociável"). O sistema retrô anterior
 (papel bege, Georgia serif, classes semânticas em `frontend/app/globals.css`) foi
 substituído por completo. Este documento descreve o sistema atual: tokens,
@@ -29,7 +29,7 @@ membros lado a lado) foi revogada pelo dono do projeto. O shell do workspace seg
 ### Régua de geometria do shell (2026-10-26)
 
 Só proporção, espaçamento e densidade vêm da referência medida (viewport
-1440x900); cor, tipografia, ícones e tokens continuam do Concord. Valores
+1440x900); cor, tipografia, ícones e tokens continuam do Dispeak. Valores
 arbitrários (`w-[72px]`, `h-[49px]`, `pl-[70px]`) são deliberados aqui — a
 escala do Tailwind não bate com essa régua, e as asserções em
 `tests/rendered-html.test.mjs` travam os números.
@@ -66,7 +66,7 @@ escala do Tailwind não bate com essa régua, e as asserções em
 
 ### Régua de geometria dos modais (2026-10-26)
 
-Mesma regra: medida da referência, cor do Concord (`bg-white dark:bg-stone-900`,
+Mesma regra: medida da referência, cor do Dispeak (`bg-white dark:bg-stone-900`,
 borda `stone-200`/`stone-800`, backdrop `stone-950/55` com blur leve).
 
 | Elemento | Medida | Onde |
@@ -92,7 +92,7 @@ borda `stone-200`/`stone-800`, backdrop `stone-950/55` com blur leve).
 
 Limite de propriedade intelectual (inegociável): nada de código, CSS, ícones,
 logo, sons, fonte ou cor de marca de outro produto (UI-08). Use os tokens do
-Concord (`brand-*`, `stone-*`), `lucide-react` e tema claro/escuro reais.
+Dispeak (`brand-*`, `stone-*`), `lucide-react` e tema claro/escuro reais.
 
 ## Tokens (`frontend/app/globals.css`)
 
@@ -277,7 +277,7 @@ Nunca desenhe SVG manualmente.
 - [ ] Validei tema claro e escuro, com e sem conteúdo, foco/hover/disabled.
 - [ ] Validei viewport estreita (o composer e os controles de voz nunca
       exigem scroll da página para serem alcançados) e o comportamento sem
-      hover (o app roda também no WebView2 do Concord Desktop).
+      hover (o app roda também no WebView2 do Dispeak Desktop).
 - [ ] Rodei `npm run lint` e, quando a mudança justificar, `npm test`.
 
 ## Débito conhecido (não introduzido por esta migração)

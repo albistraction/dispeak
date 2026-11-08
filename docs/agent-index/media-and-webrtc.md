@@ -145,7 +145,7 @@ O limite é só da captura/transmissão; não altera o FPS do jogo.
 `applyScreenContentHints`: vídeo com `contentHint` `"motion"` (perfil jogo)
 ou `"detail"` (perfil nitidez); áudio sempre `"music"`.
 
-No Concord Desktop, a origem nativa usa DXGI Desktop Duplication, recorte,
+No Dispeak Desktop, a origem nativa usa DXGI Desktop Duplication, recorte,
 redução e conversão BGRA→NV12 (BT.709 limitado) no video processor D3D11 antes
 da leitura GPU→CPU, para o Chromium não converter na CPU antes do encoder de
 hardware (fallback BGRA quando o driver não aceita). A leitura usa um anel de staging com

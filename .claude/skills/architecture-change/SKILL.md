@@ -1,6 +1,6 @@
 ---
 name: architecture-change
-description: Conduz uma mudança arquitetural do Concord — mover mídia, trocar topologia (mesh/SFU/TURN), novo serviço ou processo, nova dependência estrutural, mover fronteira entre módulos, mudar uma regra "Não negociável" do CLAUDE.md. Exige ADR e aprovação do dono antes de qualquer código de produção.
+description: Conduz uma mudança arquitetural do Dispeak — mover mídia, trocar topologia (mesh/SFU/TURN), novo serviço ou processo, nova dependência estrutural, mover fronteira entre módulos, mudar uma regra "Não negociável" do CLAUDE.md. Exige ADR e aprovação do dono antes de qualquer código de produção.
 ---
 
 # Mudança arquitetural

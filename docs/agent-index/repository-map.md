@@ -78,7 +78,7 @@ finneCall/
 ├── frontend/public/                           # ícones e imagens OG estáticas
 └── .claude/
     ├── README.md                       # índice de agentes/roadmap (documentação viva anterior)
-    ├── agents/dev-concord.md           # agente de desenvolvimento do Concord
+    ├── agents/dev-dispeak.md           # agente de desenvolvimento do Dispeak
     ├── docs/
     │   ├── arquitetura.md                # mapa do sistema (parcialmente desatualizado — ver unresolved.md)
     │   ├── convencoes.md                 # regras de código obrigatórias
