@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { computeStreamRates, formatStreamStats, readVideoStats } from "../app/room-client/stream-stats.ts";
+import { computeStreamRates, formatStreamStats, readVideoStats } from "../frontend/app/room-client/stream-stats.ts";
 
 const root = new URL("../", import.meta.url);
 
@@ -58,12 +58,12 @@ test("sem leitura anterior, contador que voltou ou relatório sem vídeo: nada i
 });
 
 test("o painel de depuração só existe para administradores, a partir do papel vindo do servidor", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   assert.match(room, /const isAdmin = user\.role === "admin";/);
   assert.match(room, /isAdmin && streamDebug && debugStreamTrack && <StreamDebugOverlay/);
   assert.match(room, /\{isAdmin && \(focusedStreamTrack/);
   assert.match(room, /aria-label=\{streamDebug \? "Ocultar depuração da transmissão" : "Mostrar depuração da transmissão"\}/);
-  const overlay = await readFile(new URL("app/room-client/stream-debug-overlay.tsx", root), "utf8");
+  const overlay = await readFile(new URL("frontend/app/room-client/stream-debug-overlay.tsx", root), "utf8");
   assert.match(overlay, /window\.setInterval\(tick, STREAM_DEBUG_POLL_MS\)/);
   assert.match(overlay, /let active = true;/);
   assert.match(overlay, /return \(\) => \{ active = false; window\.clearInterval\(interval\); \};/);
@@ -81,7 +81,7 @@ test("quem transmite: fps entregue pela captura e o teto pedido", () => {
 });
 
 test("encoder: mostra se a transmissão é codificada na CPU (software) ou na placa de vídeo", async () => {
-  const { readVideoStats, formatEncoder } = await import("../app/room-client/stream-stats.ts");
+  const { readVideoStats, formatEncoder } = await import("../frontend/app/room-client/stream-stats.ts");
   const snapshot = readVideoStats([
     { id: "O", type: "outbound-rtp", kind: "video", timestamp: 1, bytesSent: 1, framesEncoded: 1, encoderImplementation: "OpenH264", powerEfficientEncoder: false },
   ]);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { PRIORITY_FLOOR_KBPS, PRIORITY_MIN_CHANGE_MS, PRIORITY_RECOVER_MS, PRIORITY_SUSTAIN_MS, UPLOAD_CEILING_IDLE, VOICE_PRIORITY_IDLE, effectiveScreenKbps, pushRttBaseline, screenCeilingReason, stepUploadCeiling, stepVoicePriority, uploadSaturationSuspected } from "../app/room-client/voice-priority.ts";
+import { PRIORITY_FLOOR_KBPS, PRIORITY_MIN_CHANGE_MS, PRIORITY_RECOVER_MS, PRIORITY_SUSTAIN_MS, UPLOAD_CEILING_IDLE, VOICE_PRIORITY_IDLE, effectiveScreenKbps, pushRttBaseline, screenCeilingReason, stepUploadCeiling, stepVoicePriority, uploadSaturationSuspected } from "../frontend/app/room-client/voice-priority.ts";
 
 const root = new URL("../", import.meta.url);
 
@@ -122,7 +122,7 @@ test("teto efetivo: o menor vence, arredondado em 50 kbps; sem teto devolve o pe
 });
 
 test("room-client só mexe no bitrate (nunca em resolução/fps) e passa pelo controle antes de aplicar", async () => {
-  const source = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const source = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   assert.match(source, /stepVoicePriority\(/);
   assert.match(source, /stepUploadCeiling\(/);
   assert.match(source, /outgoing\.maxBitrate = effectiveScreenKbps\(/);

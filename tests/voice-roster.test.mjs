@@ -15,7 +15,7 @@ import {
   sessionKeyFor,
   upsertVoiceSession,
   voicePresenceLeavePath,
-} from "../app/workspace-client/voice-roster.ts";
+} from "../frontend/app/workspace-client/voice-roster.ts";
 
 function member(overrides = {}) {
   return {

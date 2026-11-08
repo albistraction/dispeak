@@ -29,8 +29,8 @@ documento do módulo → o código por Grep. Não carregue os outros módulos.
    acrescente campo, não renomeie.
 4. **Plano por camada**, nesta ordem, marcando as que não se aplicam:
    schema (`database-migration`) → `backend/Program.cs` + `Database.<Área>.cs` →
-   `Models.cs` → `app/api-client.ts`/módulo puro → componente → UI (`app/ui/`,
-   tokens) → CSP (`worker/index.ts`) → `.env.example` → testes → docs.
+   `Models.cs` → `frontend/app/api-client.ts`/módulo puro → componente → UI (`frontend/app/ui/`,
+   tokens) → CSP (`frontend/worker/index.ts`) → `frontend/.env.example` → testes → docs.
    Mudança em mais de 3 camadas ou em mídia: mostre o plano ao usuário antes.
 5. **Implementar** de baixo para cima, imitando o arquivo vizinho (estilo
    denso, pt-BR na UI, autorização primeiro no handler).

@@ -8,7 +8,7 @@ description: Conduz uma mudança arquitetural do Concord — mover mídia, troca
 **Objetivo**: decidir de forma explícita e registrada antes de implementar.
 
 **Quando usar**: qualquer item de ARQ-01, ARQ-02, ARQ-06, ARQ-08; dependência
-nova em `package.json`/`.csproj` que define arquitetura (ORM, estado global,
+nova em `frontend/package.json`/`.csproj` que define arquitetura (ORM, estado global,
 framework); dividir/fundir módulos; resolver um conflito aberto de
 `current-state.md` (P-08, P-09, P-10).
 

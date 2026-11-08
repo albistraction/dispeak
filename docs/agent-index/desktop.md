@@ -36,10 +36,10 @@ desktop resolve isso de verdade via WASAPI process loopback.
 | Uma instância por sessão do Windows: a segunda execução acorda a primeira (inclusive da bandeja) e sai; depois de update do Velopack espera até 10 s a anterior encerrar | `desktop/Concord.Desktop/Shell/SingleInstance.cs`, ligado em `App.xaml.cs` |
 | Menu da bandeja: menu nativo do Windows (`TrackPopupMenuEx`, como o do Discord) — o painel de ícones ocultos do Windows 11 fica aberto com ele, o que a janela WPF própria não conseguia. Identidade no cabeçalho (logo na variante do tema de apps, "Concord  v{versão}", clica e abre), estado (transmitindo/em execução), Abrir, Silenciar microfone e Desativar áudio com ✓, Sair. Claro/escuro seguem o tema de apps do Windows (modo escuro de menus do uxtheme) | `desktop/Concord.Desktop/Shell/TrayMenuModel.cs` (o que mostra), `Shell/NativeTrayMenu.cs` (desenho nativo), ligado em `Shell/TrayIconService.cs` |
 | Tela cheia cobre o monitor inteiro (por cima da barra de tarefas); maximizada, a margem compensa o transbordo da janela sem borda, que cortava o rodapé | `desktop/Concord.Desktop/Shell/WindowGeometry.cs`, `MainWindow.xaml.cs` (`EnterFullscreen`, `FitMaximizedContent`) |
-| Consumo do bridge no frontend (`window.concordDesktop`) | `app/concord-desktop.ts` |
-| Consumo do ring buffer de áudio → `MediaStreamTrack` | `app/desktop-capture-audio.ts` |
-| Consumo do buffer de vídeo → `MediaStreamTrack` | `app/desktop-capture-video.ts` |
-| Ligação no modal de transmissão ("Capturar jogo") | `app/room-client.tsx` (`startDesktopGameCapture`, `publishCapturedScreenStream`) |
+| Consumo do bridge no frontend (`window.concordDesktop`) | `frontend/app/concord-desktop.ts` |
+| Consumo do ring buffer de áudio → `MediaStreamTrack` | `frontend/app/desktop-capture-audio.ts` |
+| Consumo do buffer de vídeo → `MediaStreamTrack` | `frontend/app/desktop-capture-video.ts` |
+| Ligação no modal de transmissão ("Capturar jogo") | `frontend/app/room-client.tsx` (`startDesktopGameCapture`, `publishCapturedScreenStream`) |
 | Manifesto de versão do frontend/app nativo | `backend/Program.cs` (`GET /api/app-version`, `GET /api/desktop/manifest`) |
 
 ## Protocolo de mensagens
@@ -57,7 +57,7 @@ interpolada):
 | `capture.stop` | web → nativo | `{}` |
 | `capture.state` | nativo → web | `{ state, processId, audioLevel, reason, audioAvailable }`; o `startGameCapture` só resolve em `Capturing` |
 | `capture.error` | nativo → web | `{ code, message }` |
-| `capture.stats` | nativo → web | `{ sourceFps, publishedFps }` ~1×/s durante a captura (inclusive com 0 quadros): o aviso de gargalo de captura (`nativeSourceExpectsMotion` em `app/room-client/stream-health.ts`) só vale quando a fonte entrega quadros — jogo em segundo plano ou tela parada não é gargalo |
+| `capture.stats` | nativo → web | `{ sourceFps, publishedFps }` ~1×/s durante a captura (inclusive com 0 quadros): o aviso de gargalo de captura (`nativeSourceExpectsMotion` em `frontend/app/room-client/stream-health.ts`) só vale quando a fonte entrega quadros — jogo em segundo plano ou tela parada não é gargalo |
 | `update.available` | nativo → web | `{ version, mandatory }` |
 | `update.ready` | nativo → web | `{ version }` |
 | `shell.serverContext` | web → nativo | `{ name, avatarUrl }` (barra de título) |
@@ -83,7 +83,7 @@ usa um ring buffer real (produtor único/consumidor único, protocolo
 "escreve dado, depois publica contador" — nunca lê quadro parcial mesmo sem
 lock); vídeo usa três slots com seq-lock por slot (layout versão 3: a 2 com
 o formato do quadro, 0 = BGRA e 1 = NV12, em `[20..24)` do metadado do slot;
-`Bridge/VideoSharedBufferLayout.cs` ↔ `app/desktop-capture-video.ts`): o
+`Bridge/VideoSharedBufferLayout.cs` ↔ `frontend/app/desktop-capture-video.ts`): o
 nativo escreve o próximo quadro num slot diferente do que o JS está copiando
 (sem tearing), e o JS lê todos os quadros não lidos ainda intactos a cada
 tick (um tick atrasado pela thread principal da página não perde quadro). O
@@ -191,7 +191,7 @@ derruba a transmissão. Ver `NativeCaptureCoordinatorTests`.
   reaberta mostra "Atualizado para a versão X" (`WithRestarted` → `SplashCopy.For`).
   Entre o app sair e reabrir, a troca dos arquivos roda sem janela (segundos).
 - **Logo por tema** (`Shell/BrandIcon.cs`): no escuro entra `Assets/concord-dark.ico`
-  (mesma escala de verde-oliva de `public/concord-mark-dark.png`; a perninha de baixo
+  (mesma escala de verde-oliva de `frontend/public/concord-mark-dark.png`; a perninha de baixo
   do original some em fundo escuro). Tela de início segue o tema da
   página, e o menu nativo da bandeja, o tema de apps do Windows; ícone da bandeja e da janela seguem o tema da barra de tarefas e trocam com
   ela. O ícone do .exe e do atalho (barra de tarefas, busca do Windows) não troca por

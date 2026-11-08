@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { NOTICE_DURATION_MS, noticeKindFor, splitNoticeText, toNotice } from "../app/ui/notice.ts";
+import { NOTICE_DURATION_MS, noticeKindFor, splitNoticeText, toNotice } from "../frontend/app/ui/notice.ts";
 
 const root = new URL("../", import.meta.url);
 
@@ -43,13 +43,13 @@ test("só o carregamento fica até ser trocado; erro fica mais que informação"
 });
 
 test("um único componente de aviso para o app inteiro: topo, role=status, fechar, tema claro e escuro", async () => {
-  const toast = await readFile(new URL("app/ui/toast.tsx", root), "utf8");
+  const toast = await readFile(new URL("frontend/app/ui/toast.tsx", root), "utf8");
   assert.match(toast, /fixed inset-x-0 top-3 z-\[1200\]/);
   assert.match(toast, /role="status" aria-live=\{notice\?\.kind === "error" \? "assertive" : "polite"\}/);
   assert.match(toast, /aria-label="Fechar aviso"/);
   assert.match(toast, /bg-white[^"]*dark:bg-stone-900/);
   assert.doesNotMatch(toast, /dark:bg-stone-100/, "a barra branca no tema escuro saiu");
-  for (const file of ["app/room-client.tsx", "app/workspace-client.tsx", "app/bug-report.tsx"]) {
+  for (const file of ["frontend/app/room-client.tsx", "frontend/app/workspace-client.tsx", "frontend/app/bug-report.tsx"]) {
     const source = await readFile(new URL(file, root), "utf8");
     assert.match(source, /const \[notice, setNotice, dismissNotice\] = useNotice\(\);/, file);
     assert.match(source, /<Toast notice=\{notice\} onDismiss=\{dismissNotice\} \/>/, file);

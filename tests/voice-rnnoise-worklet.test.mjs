@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
-import { RNNOISE_FRAME, RNNOISE_PREFILL, VOICE_RNNOISE_WORKLET_NAME, VOICE_RNNOISE_WORKLET_SOURCE, voiceRnnoiseLatencySamples } from "../app/room-client/voice-rnnoise-worklet.ts";
-import { NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB, VOICE_ACTIVITY, VOICE_VAD_FLOOR_DB, VOICE_VAD_LOOKAHEAD_FRAMES, dryMixGain, voiceVadGateParams } from "../app/voice-settings.ts";
+import { RNNOISE_FRAME, RNNOISE_PREFILL, VOICE_RNNOISE_WORKLET_NAME, VOICE_RNNOISE_WORKLET_SOURCE, voiceRnnoiseLatencySamples } from "../frontend/app/room-client/voice-rnnoise-worklet.ts";
+import { NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB, VOICE_ACTIVITY, VOICE_VAD_FLOOR_DB, VOICE_VAD_LOOKAHEAD_FRAMES, dryMixGain, voiceVadGateParams } from "../frontend/app/voice-settings.ts";
 
 // Executa a MESMA string que vai para o AudioWorklet do supressor, com o
 // WASM REAL do RNNoise do pacote instalado — se uma atualização do pacote
@@ -11,7 +11,7 @@ import { NOISE_SUPPRESSION_ATTENUATION_LIMIT_DB, VOICE_ACTIVITY, VOICE_VAD_FLOOR
 // chamada.
 const SAMPLE_RATE = 48000;
 const BLOCK = 128;
-const wasmFile = readFileSync(new URL("../node_modules/@sapphi-red/web-noise-suppressor/dist/rnnoise.wasm", import.meta.url));
+const wasmFile = readFileSync(new URL("../frontend/node_modules/@sapphi-red/web-noise-suppressor/dist/rnnoise.wasm", import.meta.url));
 const wasmBinary = wasmFile.buffer.slice(wasmFile.byteOffset, wasmFile.byteOffset + wasmFile.byteLength);
 
 function load(params, binary = wasmBinary) {

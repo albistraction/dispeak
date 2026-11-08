@@ -19,8 +19,8 @@ uma das funções** — não centralize textos nem ilustrações nisso.
    chamada, canais), não em clichê. Correção pontual de estilo não precisa.
 2. Leia a seção da superfície em `.claude/docs/design-system.md` e o
    "Checklist para UI nova". As regras de `.claude/rules/frontend.md` e
-   `.claude/rules/ui.md` carregam ao ler arquivos de `app/`.
-3. `app/room-client.tsx` (≈6 mil linhas) e `app/workspace-client.tsx` não se
+   `.claude/rules/ui.md` carregam ao ler arquivos de `frontend/app/`.
+3. `frontend/app/room-client.tsx` (≈6 mil linhas) e `frontend/app/workspace-client.tsx` não se
    leem inteiros: Grep do id/placeholder/classe → trecho → chamadores.
 4. Procure em `tests/rendered-html.test.mjs` e `tests/brand-assets.test.mjs` as
    asserções sobre o markup que você vai mudar — muitas travam classes exatas.
@@ -29,16 +29,16 @@ uma das funções** — não centralize textos nem ilustrações nisso.
 
 - **Estrutura estilo Discord sim; assets do Discord nunca** — nada de código,
   CSS, ícones, logo, sons, fonte gg sans ou o blurple `#5865F2`. Visual com os
-  tokens `brand-*`/`stone-*` de `app/globals.css` e ícones `@remixicon/react`.
+  tokens `brand-*`/`stone-*` de `frontend/app/globals.css` e ícones `@remixicon/react`.
 - **Claro e escuro em toda superfície** (`dark:` sempre junto). Nada fixo em um
   tema. O login abre escuro por padrão (`readLoginTheme`), e o tema salvo vence.
 - **Sem cor stock onde há token** (`amber-600`, `emerald-400`…), exceto estados
   semânticos já usados no app (vermelho de erro, âmbar de menção).
-- **Logo só via `<BrandMark>`** (`app/ui/brand-mark.tsx`). Não recolora, não
+- **Logo só via `<BrandMark>`** (`frontend/app/ui/brand-mark.tsx`). Não recolora, não
   redesenhe e não escreva o nome do arquivo `concord-mark` fora dele — nem em
   comentário (o teste `brand-assets` reprova). O PNG é 4:3: dê largura maior
   que altura (ex.: `h-10 w-[52px]`) para não ficar miúdo.
-- **Campos sempre pelo `TextInput`/`TextArea` de `app/ui/`.** Prefixo (como o
+- **Campos sempre pelo `TextInput`/`TextArea` de `frontend/app/ui/`.** Prefixo (como o
   `@` do usuário) fica *dentro* do mesmo campo padrão, posicionado em absoluto
   com `pl-*` no input — nunca uma caixa nova envolvendo um input sem borda.
 - **Campo dentro de caixa composta** (compositor do chat, busca com ícone):

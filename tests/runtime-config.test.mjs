@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { DEV_API_URL, RUNTIME_CONFIG_META, configFromEnv, configFromMeta, getRuntimeConfig, resolveRuntimeConfig, serializeRuntimeConfig } from "../app/runtime-config.ts";
+import { DEV_API_URL, RUNTIME_CONFIG_META, configFromEnv, configFromMeta, getRuntimeConfig, resolveRuntimeConfig, serializeRuntimeConfig } from "../frontend/app/runtime-config.ts";
 
 const root = new URL("../", import.meta.url);
 const docWithMeta = (content) => ({ querySelector: (selector) => selector === `meta[name="${RUNTIME_CONFIG_META}"]` && content !== undefined ? { getAttribute: (name) => name === "content" ? content : null } : null });
@@ -49,7 +49,7 @@ test("serialização é JSON só com as duas chaves e volta igual pela meta", ()
 });
 
 test("layout entrega a meta por requisição e os consumidores leem o módulo de runtime, não NEXT_PUBLIC_ no build", async () => {
-  const [layout, apiClient, roomCdn, workspaceCdn, dockerfile] = await Promise.all(["app/layout.tsx", "app/api-client.ts", "app/room-client/media-cdn.ts", "app/workspace-client/media-cdn.ts", "Dockerfile.frontend"].map((file) => readFile(new URL(file, root), "utf8")));
+  const [layout, apiClient, roomCdn, workspaceCdn, dockerfile] = await Promise.all(["frontend/app/layout.tsx", "frontend/app/api-client.ts", "frontend/app/room-client/media-cdn.ts", "frontend/app/workspace-client/media-cdn.ts", "frontend/Dockerfile"].map((file) => readFile(new URL(file, root), "utf8")));
   assert.match(layout, /export const dynamic = "force-dynamic"/);
   assert.match(layout, /<meta name=\{RUNTIME_CONFIG_META\} content=\{serializeRuntimeConfig\(configFromEnv\(process\.env\)\)\} \/>/);
   assert.doesNotMatch(layout, /<script/);

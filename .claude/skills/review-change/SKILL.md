@@ -18,13 +18,13 @@ evidência. Para revisão independente em contexto limpo, delegue ao agente
    SQL sem parâmetro.
 3. **Checklist do Concord** (cada item com arquivo:linha se falhar):
    - [ ] ARQ-01: nada de áudio/vídeo da chamada chegando ao backend.
-   - [ ] ARQ-06/07: origem nova está na CSP de `worker/index.ts` e no teste; nada de TURN/ticket fixo.
+   - [ ] ARQ-06/07: origem nova está na CSP de `frontend/worker/index.ts` e no teste; nada de TURN/ticket fixo.
    - [ ] SEC-01/02: cookie e tokens no padrão; nada de segredo em código, log ou doc.
-   - [ ] SEC-03: variável nova em `.env.example`.
+   - [ ] SEC-03: variável nova em `frontend/.env.example`.
    - [ ] BE-01/02: autorização primeiro; erro `{ message }` pt-BR; `PublicUser`.
    - [ ] DB-01: statement novo só no fim de `InitializeAsync`; nenhum editado.
    - [ ] FE-01/04/06: `api<T>()`, sem estado global, chaves de storage intactas.
-   - [ ] UI: tokens (não cor stock), `app/ui/`, Remix Icon, dois temas, pt-BR.
+   - [ ] UI: tokens (não cor stock), `frontend/app/ui/`, Remix Icon, dois temas, pt-BR.
    - [ ] Contrato consumido (rota, mensagem, chave) não renomeado.
    - [ ] Teste novo cobre o comportamento; nenhuma asserção afrouxada.
    - [ ] DOC-01: `index.json`/`docs/agent-index/` atualizados.

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SfuRecoveryController } from "../app/room-client/sfu-recovery-controller.ts";
+import { SfuRecoveryController } from "../frontend/app/room-client/sfu-recovery-controller.ts";
 
 function fakeDeps(overrides = {}) {
   const closed = [];

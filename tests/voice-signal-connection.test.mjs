@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { VoiceSignalConnection, SIGNAL_SOCKET_CLOSED, SIGNAL_SOCKET_OPEN, SIGNAL_SOCKET_CONNECTING } from "../app/room-client/voice-signal-connection.ts";
+import { VoiceSignalConnection, SIGNAL_SOCKET_CLOSED, SIGNAL_SOCKET_OPEN, SIGNAL_SOCKET_CONNECTING } from "../frontend/app/room-client/voice-signal-connection.ts";
 
 // Timers falsos e determinísticos: em vez de depender de temporizadores reais
 // (lento e propenso a flakiness), cada `setTimeout`/`setInterval` fica

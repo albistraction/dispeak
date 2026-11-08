@@ -73,7 +73,7 @@ Para ativar os e-mails no Compose, exporte `RESEND_API_KEY` e `EMAIL_FROM` no me
 Requer Node.js 22.13+, .NET 10 e PostgreSQL.
 
 ```bash
-npm install
+npm run setup   # instala as dependências do frontend (frontend/)
 npm run dev
 ```
 
@@ -121,12 +121,12 @@ Crie um projeto no Railway com um banco PostgreSQL e dois serviços ligados ao m
 ### Serviço frontend
 
 1. Deixe o **Root Directory** como `/`.
-2. O Railway usará `railway.toml` e `Dockerfile.frontend` automaticamente.
+2. O Railway usará `railway.toml` e `frontend/Dockerfile` automaticamente.
 3. Crie `API_URL` como variável de **runtime** do serviço frontend, com o domínio público HTTPS do backend. Sugestão: `https://${{backend.RAILWAY_PUBLIC_DOMAIN}}` (troque `backend` pelo nome do seu serviço backend), assim o valor acompanha o domínio do backend sem edição manual.
 4. Crie `MEDIA_CDN_URL` como variável de runtime com o mesmo valor de `CLOUDFLARE_R2_PUBLIC_URL`. É apenas o endereço público do CDN, nunca uma chave.
 5. Gere o domínio e faça o deploy.
 
-`API_URL` e `MEDIA_CDN_URL` **não** entram no bundle: o servidor do frontend as lê a cada requisição, entrega ao navegador numa `<meta name="concord-config">` e monta a partir de `API_URL` a origem `wss:` da CSP (ver `app/runtime-config.ts` e `worker/index.ts`). Mudou o domínio da API? Basta atualizar a variável e reiniciar o serviço, sem rebuild. Transição: um serviço antigo que ainda só tem `NEXT_PUBLIC_API_URL`/`NEXT_PUBLIC_MEDIA_CDN_URL` continua funcionando, porque elas são usadas como fallback em runtime; renomeie-as para `API_URL`/`MEDIA_CDN_URL` quando puder. Como a sessão usa cookie entre dois domínios Railway, ambos precisam estar em HTTPS e `FRONTEND_URL` deve coincidir exatamente com a origem do navegador.
+`API_URL` e `MEDIA_CDN_URL` **não** entram no bundle: o servidor do frontend as lê a cada requisição, entrega ao navegador numa `<meta name="concord-config">` e monta a partir de `API_URL` a origem `wss:` da CSP (ver `frontend/app/runtime-config.ts` e `frontend/worker/index.ts`). Mudou o domínio da API? Basta atualizar a variável e reiniciar o serviço, sem rebuild. Transição: um serviço antigo que ainda só tem `NEXT_PUBLIC_API_URL`/`NEXT_PUBLIC_MEDIA_CDN_URL` continua funcionando, porque elas são usadas como fallback em runtime; renomeie-as para `API_URL`/`MEDIA_CDN_URL` quando puder. Como a sessão usa cookie entre dois domínios Railway, ambos precisam estar em HTTPS e `FRONTEND_URL` deve coincidir exatamente com a origem do navegador.
 
 As variáveis `CLOUDFLARE_TURN_*` pertencem **somente ao backend**. Nunca use o prefixo `NEXT_PUBLIC_` nelas. O backend troca o token secreto por usuário e senha TURN temporários; apenas essas credenciais curtas chegam ao navegador, pois o próprio WebRTC precisa delas para autenticar no relay. Elas são renovadas antes de expirar sem interromper a sala.
 

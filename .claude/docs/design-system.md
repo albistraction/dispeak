@@ -2,11 +2,11 @@
 
 Desde 2026-09-10 o Concord usa **Tailwind CSS v4** como único mecanismo de
 estilo (`CLAUDE.md`, seção "Não negociável"). O sistema retrô anterior
-(papel bege, Georgia serif, classes semânticas em `app/globals.css`) foi
+(papel bege, Georgia serif, classes semânticas em `frontend/app/globals.css`) foi
 substituído por completo. Este documento descreve o sistema atual: tokens,
 tipografia, espaçamento, tema claro/escuro e o catálogo de componentes em
-`app/ui/`. **Não existe uma terceira opção de estilo** — nunca adicione CSS
-solto fora de `app/globals.css` (que hoje só contém tokens, reset e um punhado
+`frontend/app/ui/`. **Não existe uma terceira opção de estilo** — nunca adicione CSS
+solto fora de `frontend/app/globals.css` (que hoje só contém tokens, reset e um punhado
 de utilitários que o Tailwind não cobre nativamente) nem reintroduza classes
 semânticas old-school.
 
@@ -94,7 +94,7 @@ Limite de propriedade intelectual (inegociável): nada de código, CSS, ícones,
 logo, sons, fonte gg sans ou do "blurple" do Discord. Use os tokens do
 Concord (`brand-*`, `stone-*`), `lucide-react` e tema claro/escuro reais.
 
-## Tokens (`app/globals.css`)
+## Tokens (`frontend/app/globals.css`)
 
 ```css
 @import "tailwindcss";
@@ -123,7 +123,7 @@ Concord (`brand-*`, `stone-*`), `lucide-react` e tema claro/escuro reais.
   (`SOUNDBOARD_TONES`), fechada e sem violeta/índigo.
 - **Tipografia**: `font-sans` (padrão, quase toda a UI) e `font-display`
   (serif, reservado para títulos grandes do portão de conta — ver
-  `app/page.tsx`). Escala de texto: `text-[10px]`/`text-xs` para metadados e
+  `frontend/app/page.tsx`). Escala de texto: `text-[10px]`/`text-xs` para metadados e
   rótulos, `text-sm` para corpo/controles, `text-base`/`text-lg`/`text-xl`
   para títulos de tela e modal.
 - **Espaçamento**: siga a escala padrão do Tailwind (`gap-1.5`, `gap-2`,
@@ -142,7 +142,7 @@ Concord (`brand-*`, `stone-*`), `lucide-react` e tema claro/escuro reais.
 
 O tema **não** segue `prefers-color-scheme` sozinho — é controlado por um
 `data-theme="light"|"dark"` escrito pelo próprio app (`toggleTheme()` em
-`workspace-client.tsx`, mesma leitura em `app/page.tsx` e
+`workspace-client.tsx`, mesma leitura em `frontend/app/page.tsx` e
 `complete-emoji-picker.tsx`) e persistido em `localStorage["concord-theme"]`
 (chave antiga, não renomear). O `@custom-variant dark` em `globals.css`
 prende o variant `dark:` do Tailwind a esse atributo, não ao padrão nativo:
@@ -159,7 +159,7 @@ Tema claro e escuro precisam permanecer **visualmente equivalentes em
 hierarquia e legibilidade** — valide os dois antes de fechar qualquer tarefa
 visual, inclusive no WebView2 do app desktop (que herda o mesmo bundle).
 
-## Componentes compartilhados — `app/ui/`
+## Componentes compartilhados — `frontend/app/ui/`
 
 Antes de escrever markup novo, procure aqui. Não crie um botão/input/modal
 "local" quando um destes já resolve:
@@ -169,19 +169,19 @@ Antes de escrever markup novo, procure aqui. Não crie um botão/input/modal
 | `button.tsx` | `Button`, `IconButton` | `Button` para ações com rótulo (`variant`: `primary`/`secondary`/`ghost`/`danger`, `size`: `sm`/`md`). `IconButton` para ações só-ícone compactas com cantos discretos (usa `active` para estado pressionado/selecionado, não uma classe custom). |
 | `avatar.tsx` | `Avatar`, `PresenceAvatar` | Avatar circular com fallback de iniciais e `accent` (cor de fundo). `PresenceAvatar` acrescenta o indicador de presença (bolinha) — mas `room-client.tsx`/`workspace-client.tsx` ainda têm sua própria `ProfileAvatar`/`PresenceRing` locais por compatibilidade com o `profileMediaUrl()` de cada arquivo; mantenha a mesma aparência se criar uma nova instância. |
 | `badge.tsx` | `Badge` | Contador circular/pílula (`tone`: `brand`/`danger`/`neutral`) — menções, pendências, participantes. |
-| `dialog.tsx` | `Dialog`, `DIALOG_OPTION_CLASS` | Modal centralizado padrão: backdrop com blur, cartão de raio 12 com borda, cabeçalho centralizado (`title` + `description`), corpo (`body`), rodapé de ações (`footer`), fechar no canto, fecha ao clicar fora (`dismissOnBackdrop`) — ver "Régua de geometria dos modais". Combine com `useEscapeClose` (em `app/overlay-utils.ts`) no componente pai para Esc — `Dialog` não decide sozinho quando Esc é seguro (confirmações destrutivas e ligações recebidas não fecham por Esc, ver `convencoes.md`). |
+| `dialog.tsx` | `Dialog`, `DIALOG_OPTION_CLASS` | Modal centralizado padrão: backdrop com blur, cartão de raio 12 com borda, cabeçalho centralizado (`title` + `description`), corpo (`body`), rodapé de ações (`footer`), fechar no canto, fecha ao clicar fora (`dismissOnBackdrop`) — ver "Régua de geometria dos modais". Combine com `useEscapeClose` (em `frontend/app/overlay-utils.ts`) no componente pai para Esc — `Dialog` não decide sozinho quando Esc é seguro (confirmações destrutivas e ligações recebidas não fecham por Esc, ver `convencoes.md`). |
 | `field.tsx` | `Field`, `TextInput`, `TextArea`, `Select`, `FormError`, `InlineLabel` | Controles de formulário com borda/foco consistentes. `TextInput` encaminha `ref` (necessário para o input de mensagem e de edição). `FormError` já decide não renderizar nada quando vazio. |
 | `toast.tsx` + `notice.ts` | `Toast`, `useNotice` | **O único aviso do app** (2026-10-29; substituiu a pílula branca do rodapé). `const [notice, setNotice, dismissNotice] = useNotice()` + `<Toast notice={notice} onDismiss={dismissNotice} />`. `setNotice("…")` continua aceitando só o texto (o tipo sai do texto: reticências no fim = carregando, "Não foi possível…"/"falhou" = erro, "caiu"/"bloqueou"/"indisponível" = aviso, "copiado"/"enviado"/"salvo" = sucesso, senão informação; texto com mais de uma frase vira título + descrição sem mudar palavra) ou `{ kind, title, description, action }` — erro de `catch` passa `kind: "error"` explícito. Ver "Aviso (toast)" abaixo. |
 
 `jsx-a11y` não enxerga automaticamente que `TextInput`/`TextArea`/`Select`
 envolvem controles nativos — o mapeamento vive em
-`eslint.config.mjs` → `settings["jsx-a11y"].components`. Se criar um novo
+`frontend/eslint.config.mjs` → `settings["jsx-a11y"].components`. Se criar um novo
 primitivo de campo, adicione-o lá também.
 
 ## Aviso (toast) — padrão único (2026-10-29)
 
 Todo aviso efêmero (informação, carregando, sucesso, aviso, erro) passa pelo
-mesmo `<Toast>` de `app/ui/toast.tsx`; nenhuma tela monta barra própria.
+mesmo `<Toast>` de `frontend/app/ui/toast.tsx`; nenhuma tela monta barra própria.
 
 - **Posição**: topo, centralizado (`fixed inset-x-0 top-3`), `z-[1200]`
   (acima de modal e popover), largura `min(28rem, 100vw − 2rem)`. No topo
@@ -214,7 +214,7 @@ vídeo com o mesmo ícone de carregamento e, no erro, "Tentar de novo"/"Fechar".
 
 FontAwesome, `lucide-react`, `@phosphor-icons/react` e `iconoir-react` (este
 último citado em revisões antigas deste documento, nunca chegou a ficar —
-não está em `package.json` e nenhum arquivo importa dele) foram todos
+não está em `frontend/package.json` e nenhum arquivo importa dele) foram todos
 removidos/descartados. A interface inteira usa **`@remixicon/react`**, no
 estilo preenchido: sempre o nome termina em `Fill` (`RiMicFill`,
 `RiBugFill`, `RiCloseFill`), nunca a variante `Line` (traço fino) como
@@ -232,7 +232,7 @@ Nunca desenhe SVG manualmente.
 
 ## Catálogo de superfícies
 
-- **Portão de conta** (`app/page.tsx`): cartão dividido em duas colunas em
+- **Portão de conta** (`frontend/app/page.tsx`): cartão dividido em duas colunas em
   telas largas (mensagem de marca à esquerda em `bg-brand-700`, formulário à
   direita), empilha em uma coluna em telas estreitas. Usa `Button`,
   `TextInput`, `FormError`.
@@ -263,12 +263,12 @@ Nunca desenhe SVG manualmente.
 
 ## Checklist para UI nova
 
-- [ ] Usei um componente de `app/ui/` em vez de recriar botão/input/modal.
+- [ ] Usei um componente de `frontend/app/ui/` em vez de recriar botão/input/modal.
 - [ ] Toda cor de superfície/texto/borda tem par `dark:` equivalente.
 - [ ] Ícone vem de `@remixicon/react`, variante `Fill` (ou `Line` só quando
       é o estado "neutro" ao lado da mesma variante preenchida "ativo"),
       dimensionado por classe (`h-4 w-4` etc.).
-- [ ] Nenhuma classe CSS solta foi adicionada fora de `app/globals.css`.
+- [ ] Nenhuma classe CSS solta foi adicionada fora de `frontend/app/globals.css`.
 - [ ] A superfície não empilha servidor+canais+chat+membros sempre visíveis
       ao mesmo tempo (ver "Identidade visual" acima).
 - [ ] Aviso efêmero usa `setNotice`/`<Toast>` (`useNotice`), nunca uma barra própria.
@@ -287,7 +287,7 @@ Nunca desenhe SVG manualmente.
   do sistema retrô antigo (ex.: `.channel-list-resizer`, `--layer-picker:400`,
   `.chat-composer>.media-picker`). Todos os 48 testes do arquivo foram
   atualizados para verificar a estrutura/comportamento real de hoje (classes
-  Tailwind, componentes de `app/ui/`). Nenhuma garantia original foi perdida
+  Tailwind, componentes de `frontend/app/ui/`). Nenhuma garantia original foi perdida
   silenciosamente: onde o comportamento mudou de fato (ex.: o hack de forçar
   cor do campo de busca do emoji picker com `!important`, o cabeçalho mobile
   de duas linhas, a descrição textual do hold time de 70ms do gate de ruído

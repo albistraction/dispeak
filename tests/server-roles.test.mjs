@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dropRoleId, filterRoles, groupMembersForList, memberRoleColor, memberRoles, moveRoleId, normalizeRoleColor, sortRoles } from "../app/workspace-client/server-roles.ts";
+import { dropRoleId, filterRoles, groupMembersForList, memberRoleColor, memberRoles, moveRoleId, normalizeRoleColor, sortRoles } from "../frontend/app/workspace-client/server-roles.ts";
 
 const role = (id, position, extra = {}) => ({ id, serverId: "s", name: id, color: null, position, hoist: false, createdAt: `2026-10-0${position}T00:00:00Z`, memberCount: 0, ...extra });
 const member = (id, displayName, presenceStatus = "online", roleIds = []) => ({ id, displayName, username: id, presenceStatus, isOwner: false, joinedAt: "", roleIds });

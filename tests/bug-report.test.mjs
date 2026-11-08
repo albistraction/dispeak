@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { UI_SOUND_PROFILES } from "../app/ui-sounds.ts";
+import { UI_SOUND_PROFILES } from "../frontend/app/ui-sounds.ts";
 
 const root = new URL("../", import.meta.url);
 
@@ -54,8 +54,8 @@ test("backend não quebra sem BUG_REPORT_EMAIL — só loga aviso e responde gra
 
 test("frontend tem o gatilho no cabeçalho e o modal de reportar bug, montados uma vez no workspace", async () => {
   const [bugReport, workspace] = await Promise.all([
-    readFile(new URL("app/bug-report.tsx", root), "utf8"),
-    readFile(new URL("app/workspace-client.tsx", root), "utf8"),
+    readFile(new URL("frontend/app/bug-report.tsx", root), "utf8"),
+    readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8"),
   ]);
 
   assert.match(bugReport, /"use client"/);
@@ -78,7 +78,7 @@ test("frontend tem o gatilho no cabeçalho e o modal de reportar bug, montados u
 // fechar sem reportar e ver o inseto sumir num portal. Agora só o envio
 // COM SUCESSO dispara a festa; os outros fechamentos são instantâneos.
 test("animação só acontece depois de reportar com sucesso — cancelar/backdrop/Esc fecham sem festa", async () => {
-  const bugReport = await readFile(new URL("app/bug-report.tsx", root), "utf8");
+  const bugReport = await readFile(new URL("frontend/app/bug-report.tsx", root), "utf8");
 
   // As 5 fases da celebração, nesta ordem de transição.
   assert.match(bugReport, /"run-in" \| "squash" \| "waiting" \| "unsquash" \| "run-out"/);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { classifyTransportState, evaluateFreezeSample, stillDownAfterGracePeriod } from "../app/room-client/sfu-recovery.ts";
+import { classifyTransportState, evaluateFreezeSample, stillDownAfterGracePeriod } from "../frontend/app/room-client/sfu-recovery.ts";
 
 test("classifyTransportState reconhece conectado por connectionState ou iceConnectionState", () => {
   assert.equal(classifyTransportState("connected", "checking"), "connected");

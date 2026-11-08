@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import * as mediaUrl from "../app/media-url.ts";
+import * as mediaUrl from "../frontend/app/media-url.ts";
 
 test("usa diretamente o domínio público configurado", async () => {
   const url = "https://media.example.com/concord/user/image.png";

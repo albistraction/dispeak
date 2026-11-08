@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
-import { streamMinimizedMessage, withSourceMinimized, BOTTLENECK_NOTICE_IDLE, BOTTLENECK_PERSIST_MS, BOTTLENECK_REPEAT_MS, CAPTURE_ADAPTATION_IDLE, CAPTURE_ADAPT_AFTER_MS, SCREEN_BOTTLENECK_NOTICES, captureFpsBetween, diagnoseScreenBottleneck, markBottleneckAnnounced, pushScreenSample, stepBottleneckNotice, stepCaptureAdaptation, streamStallMessage, streamStallPhase, nativeSourceExpectsMotion, NATIVE_CAPTURE_STATS_STALE_MS } from "../app/room-client/stream-health.ts";
-import { readVideoStats } from "../app/room-client/stream-stats.ts";
-import { VOICE_GATE_WORKLET_SOURCE } from "../app/room-client/voice-gate-worklet.ts";
+import { streamMinimizedMessage, withSourceMinimized, BOTTLENECK_NOTICE_IDLE, BOTTLENECK_PERSIST_MS, BOTTLENECK_REPEAT_MS, CAPTURE_ADAPTATION_IDLE, CAPTURE_ADAPT_AFTER_MS, SCREEN_BOTTLENECK_NOTICES, captureFpsBetween, diagnoseScreenBottleneck, markBottleneckAnnounced, pushScreenSample, stepBottleneckNotice, stepCaptureAdaptation, streamStallMessage, streamStallPhase, nativeSourceExpectsMotion, NATIVE_CAPTURE_STATS_STALE_MS } from "../frontend/app/room-client/stream-health.ts";
+import { readVideoStats } from "../frontend/app/room-client/stream-stats.ts";
+import { VOICE_GATE_WORKLET_SOURCE } from "../frontend/app/room-client/voice-gate-worklet.ts";
 
 const root = new URL("../", import.meta.url);
 
@@ -114,7 +114,7 @@ test("quem assiste: sem quadro novo > 700 ms = carregando; > 4 s = travou, com o
 });
 
 test("room-client: a saúde da transmissão roda no reajuste, baixa a captura uma vez e não mexe na captura do Concord Desktop", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   assert.match(room, /const sfuReport = sfuSender \? await senderStats\(sfuSender\) : null;/);
   assert.match(room, /checkScreenHealth\(sfuSender, sfuReport\)/);
   assert.match(room, /if \(!healthChecked\) \{ healthChecked = true; checkScreenHealth\(senders\.video, report\); \}/);
@@ -124,9 +124,9 @@ test("room-client: a saúde da transmissão roda no reajuste, baixa a captura um
   assert.match(room, /if \(step\.changed\) setScreenBottleneck\(step\.state\.stable\);/);
   assert.match(room, /bottleneck=\{selectedBroadcastId === "local-screen" \? screenBottleneck : undefined\}/);
   assert.match(room, /<StreamStallIndicator videoRef=\{streamVideoRef\}/);
-  const grid = await readFile(new URL("app/room-client/call-grid.tsx", root), "utf8");
+  const grid = await readFile(new URL("frontend/app/room-client/call-grid.tsx", root), "utf8");
   assert.match(grid, /stallName=\{tile\.source\.kind === "screen" && !tile\.source\.local \? tile\.source\.displayName : undefined\}/);
-  const stall = await readFile(new URL("app/room-client/stream-stall.tsx", root), "utf8");
+  const stall = await readFile(new URL("frontend/app/room-client/stream-stall.tsx", root), "utf8");
   assert.match(stall, /requestVideoFrameCallback/);
   assert.match(stall, /video\.cancelVideoFrameCallback\(handle\)/);
   assert.match(stall, /let active = true;/);
@@ -136,12 +136,12 @@ test("room-client: a saúde da transmissão roda no reajuste, baixa a captura um
 
 // Custo do próprio Concord numa chamada: o medidor (80 ms) e os relatórios do gate (~15/s) não re-renderizam nada.
 test("custo da chamada: nível do microfone em ref e relatórios do gate só com o medidor aberto", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   assert.doesNotMatch(room, /setMicLevel\(/, "o nível cru a cada 80 ms re-renderizava a sala inteira");
   assert.match(room, /micLevelRef\.current = level;/);
   assert.match(room, /reportGateLevels: false,/);
   assert.match(room, /getVoiceGateLevel: readVoiceGateLevel,/);
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   assert.match(workspace, /if \(localVoiceRef\.current\.muted !== muted\) setVoiceMuted\(muted\);/);
   // o processador do gate: relatórios ligados por padrão (bancada, teste) e desligáveis por mensagem
   let registered = null;

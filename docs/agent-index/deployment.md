@@ -11,8 +11,9 @@ P2P. Railway só autentica/proxya a negociação, nunca recebe a mídia.
 
 ## Diretórios e arquivos
 
-- [`Dockerfile.frontend`](../../Dockerfile.frontend) — build multi-stage
-  `node:22-alpine`: `npm ci && npm run build` (sem build args de URL) →
+- [`frontend/Dockerfile`](../../frontend/Dockerfile) — build multi-stage
+  `node:22-alpine`, contexto na raiz do repositório (copia `frontend/`):
+  `npm ci && npm run build` (sem build args de URL) →
   runtime roda `vinext start --host 0.0.0.0 --port ${PORT:-3000}`.
   `API_URL`/`MEDIA_CDN_URL` são lidas **em runtime** (ADR 0002).
 - [`backend/Dockerfile`](../../backend/Dockerfile) — build .NET 10, expõe
@@ -24,28 +25,28 @@ P2P. Railway só autentica/proxya a negociação, nunca recebe a mídia.
   [`backend/railway.toml`](../../backend/railway.toml) — `healthcheckPath`
   `/` e `/health` respectivamente, `restartPolicyType=ON_FAILURE`,
   `restartPolicyMaxRetries=3`. `watchPatterns` (a partir da raiz do repo)
-  limita o que dispara deploy: o frontend só redeploya com `app/`, `worker/`,
-  `public/` e os arquivos de build da raiz; o backend só com `backend/`.
+  limita o que dispara deploy: o frontend só redeploya com `frontend/app/`, `frontend/worker/`,
+  `frontend/public/` e os arquivos de build da raiz; o backend só com `backend/`.
   Commit só de `desktop/`, `docs/` ou `tests/` não gera deploy. Arquivo novo
   que o build do frontend passe a ler precisa entrar na lista
   (`tests/brand-assets.test.mjs` trava os padrões).
-- [`worker/index.ts`](../../worker/index.ts) — entrada do servidor (roda
+- [`frontend/worker/index.ts`](../../frontend/worker/index.ts) — entrada do servidor (roda
   dentro do `vinext start`, em Node, com o `process.env` do processo): rota
   `/_vinext/image` (otimização de imagem) + headers de segurança e CSP
   (`contentSecurityPolicy`) montados a cada resposta.
-- [`app/runtime-config.ts`](../../app/runtime-config.ts) — resolução pura da
+- [`frontend/app/runtime-config.ts`](../../frontend/app/runtime-config.ts) — resolução pura da
   configuração de conexão: o navegador lê `<meta name="concord-config">`
-  (entregue por `app/layout.tsx`, `dynamic = "force-dynamic"`), SSR e worker
+  (entregue por `frontend/app/layout.tsx`, `dynamic = "force-dynamic"`), SSR e worker
   leem `process.env`, padrão de dev `http://localhost:8080`. Teste:
   `tests/runtime-config.test.mjs`.
 
 ## Pontos de entrada
 
-Frontend: Railway root `/`, usa `railway.toml` + `Dockerfile.frontend`.
+Frontend: Railway root `/`, usa `railway.toml` + `frontend/Dockerfile`.
 Backend: Railway root `/backend`, usa `backend/railway.toml` +
 `backend/Dockerfile`, healthcheck em `[ENDPOINT:GET:/health]`.
 
-## CSP completa (`worker/index.ts`)
+## CSP completa (`frontend/worker/index.ts`)
 
 Uma única `Content-Security-Policy`, montada por diretiva:
 
@@ -105,7 +106,7 @@ essa diretiva específica — nem toda diretiva tem asserção própria, ver
 
 `NEXT_PUBLIC_API_URL`/`NEXT_PUBLIC_MEDIA_CDN_URL` só são lidas como fallback
 de transição, **em runtime** (o Railway expõe as variáveis do serviço ao
-container). Não entram mais no bundle e o `Dockerfile.frontend` não as recebe.
+container). Não entram mais no bundle e o `frontend/Dockerfile` não as recebe.
 
 ## Publicação automática do desktop (`.github/workflows/desktop-release.yml`)
 
@@ -113,7 +114,7 @@ A cada push na `main` que mexe em `desktop/**`, o GitHub Actions (Windows):
 
 1. roda os testes do desktop;
 2. calcula a próxima versão (patch + 1 sobre a última release de `albistraction/dispeak-releases`);
-3. **espera o frontend do mesmo commit estar no ar** — lê `GET /__concord/version` (`worker/version.ts`, commit vindo de `RAILWAY_GIT_COMMIT_SHA`, que a Railway preenche sozinha) e só segue quando é este commit ou um anterior sem diferença em `app/`, `worker/` e `package*.json`; desiste em 30 min sem publicar. Página antiga com app novo deixou a transmissão nativa sem vídeo na 1.0.2;
+3. **espera o frontend do mesmo commit estar no ar** — lê `GET /__concord/version` (`frontend/worker/version.ts`, commit vindo de `RAILWAY_GIT_COMMIT_SHA`, que a Railway preenche sozinha) e só segue quando é este commit ou um anterior sem diferença em `frontend/app/`, `frontend/worker/` e `package*.json`; desiste em 30 min sem publicar. Página antiga com app novo deixou a transmissão nativa sem vídeo na 1.0.2;
 4. baixa a versão anterior (pacote delta), roda `desktop/publish.ps1` e `vpk upload github` com `--publish true`.
 
 Segredo: `DESKTOP_RELEASES_TOKEN` (token fine-grained só do repositório de releases, Contents: Read and write). Também roda manualmente (`workflow_dispatch`).
@@ -155,9 +156,9 @@ para YouTube). Ver [testing.md](testing.md).
   por `https:`). Conferir a variável é o primeiro passo se a voz não conecta
   depois de um deploy.
 - Origem nova que **não** seja o backend (outro `wss:`, mídia, frame) continua
-  exigindo editar `contentSecurityPolicy` em `worker/index.ts` e o teste.
+  exigindo editar `contentSecurityPolicy` em `frontend/worker/index.ts` e o teste.
 - Cookie de sessão cross-domain exige HTTPS nos dois serviços e
   `FRONTEND_URL` idêntico à origem do navegador.
-- Segredo nunca no repositório — variável nova entra em `.env.example`
+- Segredo nunca no repositório — variável nova entra em `frontend/.env.example`
   (raiz e/ou `backend/.env.example`) com valor vazio, documentada no
   `README.md`.

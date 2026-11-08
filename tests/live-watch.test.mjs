@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { LIVE_WATCH_IDLE, LIVE_WATCH_MAX_ATTEMPTS, liveWatchDescription, liveWatchTimedOut, liveWatchTitle, matchLiveWatch, retryLiveWatch, startLiveWatch } from "../app/room-client/live-watch.ts";
+import { LIVE_WATCH_IDLE, LIVE_WATCH_MAX_ATTEMPTS, liveWatchDescription, liveWatchTimedOut, liveWatchTitle, matchLiveWatch, retryLiveWatch, startLiveWatch } from "../frontend/app/room-client/live-watch.ts";
 
 const sources = (overrides = {}) => ({ localUserId: "eu", remote: [], localScreen: false, localCamera: false, sync: false, ...overrides });
 

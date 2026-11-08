@@ -1,4 +1,4 @@
-# Frontend — `app/`
+# Frontend — `frontend/app/`
 
 `[MODULE:CHAT]` `[MODULE:FRIENDS]` `[MODULE:DIRECT]` `[MODULE:NOTIFICATIONS]`
 `[MODULE:REACTIONS]` `[MODULE:SERVERS]` `[MODULE:VOICE]` `[MODULE:SCREEN_SHARE]`
@@ -6,9 +6,9 @@
 
 ## Responsabilidade
 
-Todo o frontend roda em [`app/`](../../app) como React 19 client components
+Todo o frontend roda em [`frontend/app/`](../../frontend/app) como React 19 client components
 (exceto `layout.tsx`), servido por vinext/Vite e publicado como Cloudflare
-Worker ([`worker/index.ts`](../../worker/index.ts)). Não há
+Worker ([`frontend/worker/index.ts`](../../frontend/worker/index.ts)). Não há
 Redux/Context/Zustand/React Query — comunicação pai↔filho é imperativa via
 `forwardRef`+`useImperativeHandle`, dados chegam por polling HTTP através de
 `api<T>()`.
@@ -18,7 +18,7 @@ Redux/Context/Zustand/React Query — comunicação pai↔filho é imperativa vi
 Ver árvore comentada em [repository-map.md](repository-map.md). Os quatro
 arquivos centrais:
 
-### `[SYMBOL:api]` — [`app/api-client.ts`](../../app/api-client.ts) (26 linhas)
+### `[SYMBOL:api]` — [`frontend/app/api-client.ts`](../../frontend/app/api-client.ts) (26 linhas)
 
 Único ponto de `fetch` do app. `API_URL` = `NEXT_PUBLIC_API_URL` (bake-time,
 não runtime). `api<T>(path, init)`: sempre `credentials:"include"`;
@@ -28,7 +28,7 @@ não runtime). `api<T>(path, init)`: sempre `credentials:"include"`;
 `undefined`; qualquer erro lança `ApiError(message, status)` com a mensagem
 pt-BR do backend ou um fallback.
 
-### [`app/page.tsx`](../../app/page.tsx) (115 linhas) — `[MODULE:AUTH]`
+### [`frontend/app/page.tsx`](../../frontend/app/page.tsx) (115 linhas) — `[MODULE:AUTH]`
 
 Portão de conta. Componente local `AdminPanel()` (não exportado, linhas
 7-40): lista pendentes (`GET /api/admin/pending`) e aprova
@@ -38,13 +38,13 @@ sessão expirada (`onSessionExpired`). Decide entre a tela de gate e
 `<WorkspaceClient>`. Fluxo completo em [workflows.md](workflows.md) e
 [authentication.md](authentication.md).
 
-### [`app/layout.tsx`](../../app/layout.tsx) (26 linhas)
+### [`frontend/app/layout.tsx`](../../frontend/app/layout.tsx) (26 linhas)
 
 Único server component. `generateMetadata()` monta OG/title a partir de
 `x-forwarded-host`/`x-forwarded-proto` (headers da requisição). Sem lógica
 de negócio.
 
-### [`app/workspace-client.tsx`](../../app/workspace-client.tsx) (907 linhas) — casca da comunidade
+### [`frontend/app/workspace-client.tsx`](../../frontend/app/workspace-client.tsx) (907 linhas) — casca da comunidade
 
 Orquestra tudo que não é a sala em si: lista de servidores/salas
 (`[MODULE:SERVERS]`), amizades (`[MODULE:FRIENDS]`), **metadados** de
@@ -149,7 +149,7 @@ leitura REST (`voice_presence` no Postgres) com dois `Map` locais —
 ressuscitar uma linha de banco desatualizada). Condição de corrida detalhada
 em [realtime.md](realtime.md).
 
-### [`app/room-client.tsx`](../../app/room-client.tsx) (2855 linhas) — o núcleo
+### [`frontend/app/room-client.tsx`](../../frontend/app/room-client.tsx) (2855 linhas) — o núcleo
 
 `[MODULE:VOICE]` `[MODULE:SCREEN_SHARE]` `[MODULE:CHAT]` `[MODULE:REACTIONS]`
 `[MODULE:PLAYBACK_SYNC]`
@@ -190,19 +190,19 @@ se a rota selecionada é P2P direta, TURN ou mista; a leitura não sai do client
 - WebSocket/datachannel/eventos/reconexão → [realtime.md](realtime.md)
 - Endpoints de chat consumidos → [api.md](api.md)
 
-## Módulos de apoio (`app/*.ts`, sem JSX)
+## Módulos de apoio (`frontend/app/*.ts`, sem JSX)
 
 | Módulo | Responsabilidade | Usado por |
 |---|---|---|
-| [`voice-settings.ts`](../../app/voice-settings.ts) | perfis de supressão de ruído do mic (highpass, corte de proximidade, realce de presença, bitrate) | `room-client.tsx`, `workspace-client.tsx` |
-| [`screen-capture.ts`](../../app/screen-capture.ts) | políticas de áudio da captura de tela | `room-client.tsx` |
-| [`screen-quality.ts`](../../app/screen-quality.ts) | orçamento de upload de tela compartilhada por participante | `room-client.tsx` |
-| [`playback-sync.ts`](../../app/playback-sync.ts) | aritmética pura de correção de deriva (vídeo direto e YouTube) | `room-client.tsx` |
-| [`ui-sounds.ts`](../../app/ui-sounds.ts) | sons sintetizados via Web Audio (10 eventos, sem assets) | `room-client.tsx`, `workspace-client.tsx` |
-| [`media-url.ts`](../../app/media-url.ts) | resolve URL exibível (CDN R2 direto, remapeamento de URL antiga, ou proxy autenticado) | `room-client.tsx`, `workspace-client.tsx` |
-| [`overlay-utils.ts`](../../app/overlay-utils.ts) | `dismissOnBackdrop()` — fecha modal só ao clicar fora do conteúdo | `room-client.tsx`, `workspace-client.tsx` |
-| [`chat-voice-note.tsx`](../../app/chat-voice-note.tsx) | componente que toca nota de voz (busca autenticada se a URL for `/api/media/proxy`) | `room-client.tsx` |
-| [`complete-emoji-picker.tsx`](../../app/complete-emoji-picker.tsx) | wrapper pt-BR do `emoji-picker-react`, tema sincronizado, `lazy()` (code-split) | `room-client.tsx` |
+| [`voice-settings.ts`](../../frontend/app/voice-settings.ts) | perfis de supressão de ruído do mic (highpass, corte de proximidade, realce de presença, bitrate) | `room-client.tsx`, `workspace-client.tsx` |
+| [`screen-capture.ts`](../../frontend/app/screen-capture.ts) | políticas de áudio da captura de tela | `room-client.tsx` |
+| [`screen-quality.ts`](../../frontend/app/screen-quality.ts) | orçamento de upload de tela compartilhada por participante | `room-client.tsx` |
+| [`playback-sync.ts`](../../frontend/app/playback-sync.ts) | aritmética pura de correção de deriva (vídeo direto e YouTube) | `room-client.tsx` |
+| [`ui-sounds.ts`](../../frontend/app/ui-sounds.ts) | sons sintetizados via Web Audio (10 eventos, sem assets) | `room-client.tsx`, `workspace-client.tsx` |
+| [`media-url.ts`](../../frontend/app/media-url.ts) | resolve URL exibível (CDN R2 direto, remapeamento de URL antiga, ou proxy autenticado) | `room-client.tsx`, `workspace-client.tsx` |
+| [`overlay-utils.ts`](../../frontend/app/overlay-utils.ts) | `dismissOnBackdrop()` — fecha modal só ao clicar fora do conteúdo | `room-client.tsx`, `workspace-client.tsx` |
+| [`chat-voice-note.tsx`](../../frontend/app/chat-voice-note.tsx) | componente que toca nota de voz (busca autenticada se a URL for `/api/media/proxy`) | `room-client.tsx` |
+| [`complete-emoji-picker.tsx`](../../frontend/app/complete-emoji-picker.tsx) | wrapper pt-BR do `emoji-picker-react`, tema sincronizado, `lazy()` (code-split) | `room-client.tsx` |
 
 ## Dependências externas (frontend)
 
@@ -210,24 +210,24 @@ se a rota selecionada é P2P direta, TURN ou mista; a leitura não sai do client
 2026-09-10), `emoji-picker-react`, `@sapphi-red/web-noise-suppressor` (RNNoise
 WASM, import dinâmico dentro de `createVoiceSuppressor`).
 
-## Estilo — Tailwind CSS (`app/ui/`)
+## Estilo — Tailwind CSS (`frontend/app/ui/`)
 
 Desde 2026-09-10 o frontend usa Tailwind CSS no JSX (ver
 `.claude/docs/design-system.md` para tokens, tema claro/escuro e catálogo
-completo). Primitivos compartilhados vivem em `app/ui/` (`button.tsx`,
+completo). Primitivos compartilhados vivem em `frontend/app/ui/` (`button.tsx`,
 `avatar.tsx`, `badge.tsx`, `dialog.tsx`, `field.tsx`,
 `image-crop-dialog.tsx`, `tooltip-provider.tsx`, `toast.tsx`, barrel em
 `index.ts`) e devem ser
-reutilizados em vez de recriados. `app/page.tsx`
-delega o painel de administração para `app/features/account/admin-panel.tsx`
-— primeiro uso do padrão `app/features/<área>/` sugerido para extrações
+reutilizados em vez de recriados. `frontend/app/page.tsx`
+delega o painel de administração para `frontend/app/features/account/admin-panel.tsx`
+— primeiro uso do padrão `frontend/app/features/<área>/` sugerido para extrações
 futuras de `room-client.tsx`/`workspace-client.tsx` (esses dois continuam,
 por ora, como arquivos únicos por decisão de risco: sua lógica de
 WebRTC/áudio/presença é sensível demais para fatiar sem uma bateria de testes
 comportamentais que ainda não existe — só a camada de apresentação/JSX foi
 migrada para Tailwind).
 
-`TooltipProvider`, montado uma única vez em `app/layout.tsx`, remove `title`
+`TooltipProvider`, montado uma única vez em `frontend/app/layout.tsx`, remove `title`
 nativo residual e só mostra hints visuais em elementos explicitamente
 marcados com `data-tooltip`. O popup usa posicionamento `fixed`, portanto não
 é recortado por sidebars, players ou modais com `overflow`. `IconButton`
@@ -262,7 +262,7 @@ real. Ver [testing.md](testing.md).
 - `uploadProfileAsset` é compartilhada entre perfil pessoal e perfil de
   servidor — um bug ali afeta os dois fluxos.
 - Estilo é Tailwind no JSX (ver `.claude/docs/design-system.md`) — não
-  adicione CSS solto fora de `app/globals.css`/`app/ui/`.
+  adicione CSS solto fora de `frontend/app/globals.css`/`frontend/app/ui/`.
 
 ## Caminhos de execução mais importantes
 

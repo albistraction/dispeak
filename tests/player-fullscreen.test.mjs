@@ -6,8 +6,8 @@ const root = new URL("../", import.meta.url);
 
 test("abre o contêiner real de qualquer player em tela cheia", async () => {
   const [room, css] = await Promise.all([
-    readFile(new URL("app/room-client.tsx", root), "utf8"),
-    readFile(new URL("app/globals.css", root), "utf8"),
+    readFile(new URL("frontend/app/room-client.tsx", root), "utf8"),
+    readFile(new URL("frontend/app/globals.css", root), "utf8"),
   ]);
 
   assert.match(room, /const playerShellRef = useRef<HTMLDivElement>\(null\)/);
@@ -22,7 +22,7 @@ test("abre o contêiner real de qualquer player em tela cheia", async () => {
 });
 
 test("acompanha entrada e saída de fullscreen padrão e Safari", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
 
   assert.match(room, /document\.addEventListener\("fullscreenchange", updateFullscreen\)/);
   assert.match(room, /document\.addEventListener\("webkitfullscreenchange", updateFullscreen\)/);
@@ -32,9 +32,9 @@ test("acompanha entrada e saída de fullscreen padrão e Safari", async () => {
 
 test("mostra mic/fone em tela cheia reaproveitando o mute já existente, sem canal de estado novo", async () => {
   const [room, types, workspace] = await Promise.all([
-    readFile(new URL("app/room-client.tsx", root), "utf8"),
-    readFile(new URL("app/room-client/types.ts", root), "utf8"),
-    readFile(new URL("app/workspace-client.tsx", root), "utf8"),
+    readFile(new URL("frontend/app/room-client.tsx", root), "utf8"),
+    readFile(new URL("frontend/app/room-client/types.ts", root), "utf8"),
+    readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8"),
   ]);
 
   // A barra de chamada só existe dentro do .player-shell e só quando o navegador

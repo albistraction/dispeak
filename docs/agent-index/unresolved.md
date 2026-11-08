@@ -8,7 +8,7 @@ confirmado e o que **não** foi possível confirmar.
 
 **`.claude/docs/arquitetura.md`** descreve o fluxo de sinalização de voz
 como `POST /api/voice/{channelId}/signal-ticket` + `GET
-/ws/voice/{channelId}`. **Confirmado por grep em todo `app/`**: o frontend
+/ws/voice/{channelId}`. **Confirmado por grep em todo `frontend/app/`**: o frontend
 não chama nenhuma dessas três rotas
 (`/api/voice/{channelId}/signal-ticket`, `/api/voice/{channelId}/ice-servers`,
 `/ws/voice/{channelId}`) — ele usa exclusivamente
@@ -83,7 +83,7 @@ propagar a informação desatualizada.
     "Aparecer offline" em `PRESENCE_LABELS` mas como "Invisível" no menu de
     status — mesmo valor, dois rótulos diferentes em lugares distintos da
     UI de `workspace-client.tsx`.
-12. O corpo JSX de renderização de `app/room-client.tsx` (apresentação
+12. O corpo JSX de renderização de `frontend/app/room-client.tsx` (apresentação
     pura, ~linhas 2637-2855) não foi varrido linha a linha nesta auditoria
     — símbolos e fluxos de dados foram todos confirmados, mas nomes exatos
     de classe CSS em trechos muito específicos do JSX podem exigir leitura
@@ -91,7 +91,7 @@ propagar a informação desatualizada.
 
 ## Módulos de apoio, build e testes
 
-13. ~~`app/chatgpt-auth.ts`~~ — removido em 2026-11-02.
+13. ~~`frontend/app/chatgpt-auth.ts`~~ — removido em 2026-11-02.
 14. ~~`build/sites-vite-plugin.ts` e `.openai/hosting.json`~~ — eram da hospedagem
     "Sites" da OpenAI (só copiavam `hosting.json`/`drizzle/` para `dist`, D1/R2 nulos);
     removidos em 2026-11-02 com o build conferido.
@@ -101,7 +101,7 @@ propagar a informação desatualizada.
     não documentado em comentário algum do arquivo — pode ser um teste mais
     antigo não migrado ao padrão atual, ou uma necessidade real. Não
     confirmado.
-16. **`app/globals.css`** redefine a mesma classe (`.retro-player`,
+16. **`frontend/app/globals.css`** redefine a mesma classe (`.retro-player`,
     `.stream-statusbar`, `.account-page`, `.account-form`,
     `.player-controlbar`, `.player-watermark`, `.own-profile-popover`,
     `.channel-heading`, `.voice-dock-status`, `.green-dot`, `.retro-toast`
@@ -111,7 +111,7 @@ propagar a informação desatualizada.
     possível confirmar 100% que não há alguma regra morta/nunca alcançada
     por especificidade CSS. Recomenda-se revisão humana antes de qualquer
     refactor extenso do CSS.
-17. ~~`DB: D1Database` no `Env` de `worker/index.ts`~~ — removido em 2026-11-02.
+17. ~~`DB: D1Database` no `Env` de `frontend/worker/index.ts`~~ — removido em 2026-11-02.
 
 ## 36 falhas pré-existentes em `tests/rendered-html.test.mjs` (débito de modernização visual, fora do escopo de confiabilidade WebRTC)
 
@@ -123,7 +123,7 @@ teste) depois — nenhuma delas foi introduzida nem corrigida por este
 trabalho. Amostrado (`preserva a foto do perfil pessoal perfeitamente
 circular`): a asserção trava um seletor CSS antigo
 (`.own-profile-identity>.presence-avatar>.profile-avatar` com `width:68px`
-em `app/globals.css`) de uma arquitetura de estilo que o próprio projeto
+em `frontend/app/globals.css`) de uma arquitetura de estilo que o próprio projeto
 substituiu deliberadamente — `CLAUDE.md`/`convencoes.md` documentam que
 desde 2026-09-10 o padrão é Tailwind direto no JSX, não mais classes
 semânticas num stylesheet. Isso é consistente com a descrição do próprio
@@ -147,7 +147,7 @@ processo de governança visual do zero para cada tela afetada.
 
 **Reconfirmado em 2026-09-14** (migração do polling de workspace para
 WebSocket, `backend/WorkspaceRealtime.cs`): comparação `npm test` antes
-(`app/workspace-client.tsx`/`tests/rendered-html.test.mjs` restaurados para
+(`frontend/app/workspace-client.tsx`/`tests/rendered-html.test.mjs` restaurados para
 `HEAD` temporariamente) e depois da mudança — **os mesmos 36 testes** (mesmos
 nomes) falham nos dois casos; nenhum foi introduzido nem corrigido por este
 trabalho. A suíte foi de 167 para 168 testes (uma asserção nova dedicada ao

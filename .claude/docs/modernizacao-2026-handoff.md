@@ -60,7 +60,7 @@ concluído.
 
 ## Padrão descoberto e repetido em TODAS as etapas (3 a 9, sem exceção)
 
-Cada etapa encontrou o mesmo problema estrutural: `app/globals.css` tem, para
+Cada etapa encontrou o mesmo problema estrutural: `frontend/app/globals.css` tem, para
 a mesma classe, uma regra "legada" perto do topo do arquivo (de antes das
 passadas de modernização) e uma regra "moderna" centenas de linhas depois —
 e a aparência final só funcionava porque a legada fornecia propriedades
@@ -128,9 +128,9 @@ do usuário:
   senha `postgres` (default do instalador, não alterada).
 - **Banco de teste criado**: usuário `circulo` / senha `concord-dev-local`,
   banco `circulo` (mesmo nome que `backend/.env.example` espera).
-- **`backend/.env` criado** (gitignored, não é o `.env.example`) com
+- **`backend/.env` criado** (gitignored, não é o `frontend/.env.example`) com
   `DATABASE_URL=Host=localhost;Port=5432;Database=circulo;Username=circulo;Password=concord-dev-local`
-  e o resto copiado de `.env.example`.
+  e o resto copiado de `frontend/.env.example`.
 - **Atenção**: o backend real (ASP.NET) **não lê `.env`/`backend/.env`
   sozinho** — isso é só usado pelo `docker compose`. Pra rodar
   `dotnet run --project backend` fora do Docker, exporte as variáveis
@@ -192,7 +192,7 @@ no corpo de cada entrada de etapa em `design-system.md`.
 **Armadilha real encontrada e resolvida**: depois de várias horas com o mesmo
 processo `npm run dev` rodando (sobrevivendo a múltiplas etapas e a um
 `EBUSY` anterior), o Vite passou a servir uma versão **desatualizada** de
-`app/workspace-client.tsx` pro navegador — especificamente, uma versão de
+`frontend/app/workspace-client.tsx` pro navegador — especificamente, uma versão de
 antes da Etapa 8 existir, sem a importação de `useEscapeClose`, mesmo com
 HMR aparentemente ativo e sem erro nenhum no console. Isso fez todo teste de
 "Esc fecha o modal" falhar silenciosamente (nenhum listener de `keydown` era

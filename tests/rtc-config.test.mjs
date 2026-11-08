@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { baseRtcConfig, meshIceServers, publicStunServers, safeStunServers, safeTurnServers, stunServersOf } from "../app/room-client/rtc-config.ts";
+import { baseRtcConfig, meshIceServers, publicStunServers, safeStunServers, safeTurnServers, stunServersOf } from "../frontend/app/room-client/rtc-config.ts";
 
 // Formato real de /signal-ticket e /ice-servers depois do ADR 0002: STUN de ICE_STUN_URLS primeiro, TURN da Cloudflare depois.
 const backendIceServers = [

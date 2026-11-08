@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { VERSION_PATH, versionResponse } from "../worker/version.ts";
+import { VERSION_PATH, versionResponse } from "../frontend/worker/version.ts";
 
 test("versão do frontend no ar: devolve o commit do deploy da Railway, sem cache", async () => {
   const response = versionResponse({ RAILWAY_GIT_COMMIT_SHA: "37b73fe0a1b2c3d4e5f60718293a4b5c6d7e8f90" });

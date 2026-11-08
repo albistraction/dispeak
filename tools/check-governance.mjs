@@ -10,13 +10,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const RULE_ID = /\b(ARQ|FE|UI|BE|DB|SEC|OBS|RT|TST|DOC|DSK)-\d{2}\b/g;
-const SOURCE_ROOTS = ["app/", "backend/", "worker/", "scripts/"];
+const SOURCE_ROOTS = ["frontend/app/", "backend/", "frontend/worker/", "frontend/scripts/"];
 const SOURCE_EXT = /\.(ts|tsx|cs|mjs)$/;
 // Resíduo do template removido em 2026-11-02; a regra ARQ-05 segue impedindo que volte.
 const TEMPLATE_RESIDUE = [];
 const KNOWN_AGENT_TOOLS = new Set(["Read", "Write", "Edit", "Glob", "Grep", "Bash", "PowerShell", "TodoWrite", "WebFetch", "WebSearch", "NotebookEdit", "Agent"]);
 // FE-01: exceções vigentes (ver rules.md). Arquivo novo com fetch direto falha.
-const RAW_FETCH_ALLOWED = new Set(["app/api-client.ts", "app/chat-voice-note.tsx", "app/workspace-client.tsx", "app/workspace-client/desktop-update-banner.tsx"]);
+const RAW_FETCH_ALLOWED = new Set(["frontend/app/api-client.ts", "frontend/app/chat-voice-note.tsx", "frontend/app/workspace-client.tsx", "frontend/app/workspace-client/desktop-update-banner.tsx"]);
 // FE-02: débito registrado em rules.md. Corrigiu? Tire daqui.
 // débito de FE-02 quitado em 2026-11-01 (catalog.tsx e invite-message-embed.tsx ganharam "use client"); exceção nova entra aqui e em rules.md
 const USE_CLIENT_DEBT = new Set([]);
@@ -57,7 +57,7 @@ export function runChecks(root = process.cwd(), { write = false } = {}) {
       if (!candidate.includes("/") || candidate.startsWith("/") || /^[a-z]+:/i.test(candidate)) continue;
       if (/[*<>{}]|NNNN|\.\.\./.test(candidate) || !/\.[A-Za-z]{1,6}$/.test(candidate)) continue;
       // Saída de build não existe num checkout limpo (CI): citar o artefato gerado é legítimo.
-      if (/^(dist|\.vinext|node_modules|bin|obj)\/|\/(bin|obj)\//.test(candidate)) continue;
+      if (/^(frontend\/)?(dist|\.vinext|node_modules|bin|obj)\/|\/(bin|obj)\//.test(candidate)) continue;
       if (!exists(candidate)) fail("doc-paths", `${doc}: caminho citado não existe → ${candidate}`);
     }
   }
@@ -110,23 +110,23 @@ export function runChecks(root = process.cwd(), { write = false } = {}) {
   }
 
   // ---------- regras de arquitetura e código ----------
-  const appCode = under("app/").filter((f) => /\.(ts|tsx)$/.test(f));
+  const appCode = under("frontend/app/").filter((f) => /\.(ts|tsx)$/.test(f));
   const imports = (text) => [...text.matchAll(/^\s*import\s+(type\s+)?[^;]*?from\s+"([^"]+)"/gm)].map((m) => ({ typeOnly: Boolean(m[1]), spec: m[2] }));
-  for (const f of under("app/ui/")) for (const { spec } of imports(read(f))) if (/(^|\/)(room-client|workspace-client)(\/|$)/.test(spec)) fail("ui-layer-imports", `ARQ-03: ${f} importa ${spec}`);
-  for (const f of [...under("app/room-client/"), ...under("app/workspace-client/")]) for (const { typeOnly, spec } of imports(read(f))) if (!typeOnly && /^\.\.\/(room-client|workspace-client)$/.test(spec)) fail("pure-module-imports", `ARQ-03: ${f} importa o coordenador ${spec} (use import type)`);
+  for (const f of under("frontend/app/ui/")) for (const { spec } of imports(read(f))) if (/(^|\/)(room-client|workspace-client)(\/|$)/.test(spec)) fail("ui-layer-imports", `ARQ-03: ${f} importa ${spec}`);
+  for (const f of [...under("frontend/app/room-client/"), ...under("frontend/app/workspace-client/")]) for (const { typeOnly, spec } of imports(read(f))) if (!typeOnly && /^\.\.\/(room-client|workspace-client)$/.test(spec)) fail("pure-module-imports", `ARQ-03: ${f} importa o coordenador ${spec} (use import type)`);
   for (const f of under("backend/").filter((x) => /^backend\/Database[^/]*\.cs$/.test(x))) if (/\bHttpClient\b|IHttpClientFactory/.test(read(f))) fail("database-no-http", `ARQ-04: ${f} faz HTTP`);
-  for (const f of [...appCode, ...under("worker/")].filter((x) => !TEMPLATE_RESIDUE.includes(x))) for (const { spec } of imports(read(f))) if (/(^|\/)(db|drizzle|examples)(\/|$)|chatgpt-auth|^drizzle-orm/.test(spec)) fail("no-template-residue", `ARQ-05: ${f} importa ${spec}`);
+  for (const f of [...appCode, ...under("frontend/worker/")].filter((x) => !TEMPLATE_RESIDUE.includes(x))) for (const { spec } of imports(read(f))) if (/(^|\/)(db|drizzle|examples)(\/|$)|chatgpt-auth|^drizzle-orm/.test(spec)) fail("no-template-residue", `ARQ-05: ${f} importa ${spec}`);
   for (const f of appCode) {
     const text = read(f);
     if (!RAW_FETCH_ALLOWED.has(f) && /(^|[^.\w])fetch\(/m.test(text)) fail("raw-fetch", `FE-01: ${f} usa fetch direto (use api<T>() ou registre a exceção em rules.md)`);
-    if (f.endsWith(".tsx") && f !== "app/layout.tsx" && /\buse(State|Effect|Ref|Callback|Memo|LayoutEffect|EffectEvent|ImperativeHandle|Reducer|SyncExternalStore)\(/.test(text) && !/^\s*["']use client["']/.test(text) && !USE_CLIENT_DEBT.has(f)) fail("use-client", `FE-02: ${f} usa hooks sem "use client"`);
+    if (f.endsWith(".tsx") && f !== "frontend/app/layout.tsx" && /\buse(State|Effect|Ref|Callback|Memo|LayoutEffect|EffectEvent|ImperativeHandle|Reducer|SyncExternalStore)\(/.test(text) && !/^\s*["']use client["']/.test(text) && !USE_CLIENT_DEBT.has(f)) fail("use-client", `FE-02: ${f} usa hooks sem "use client"`);
     if (/\bcreateContext\(/.test(text)) fail("no-global-state", `FE-04: ${f} usa createContext`);
     for (const { spec } of imports(text)) if (FORBIDDEN_PACKAGES["icon-library"].includes(spec)) fail("icon-library", `UI-03: ${f} importa ${spec} (use @remixicon/react)`);
   }
-  for (const f of [...appCode, ...under("app/").filter((x) => x.endsWith(".css")), ...under("public/").filter((x) => /\.(svg|css|html)$/.test(x))]) if (/#5865f2\b|gg sans/i.test(read(f))) fail("no-discord-assets", `UI-08: ${f} contém a cor ou a fonte de marca do Discord`);
-  const pkg = JSON.parse(read("package.json"));
+  for (const f of [...appCode, ...under("frontend/app/").filter((x) => x.endsWith(".css")), ...under("frontend/public/").filter((x) => /\.(svg|css|html)$/.test(x))]) if (/#5865f2\b|gg sans/i.test(read(f))) fail("no-discord-assets", `UI-08: ${f} contém a cor ou a fonte de marca do Discord`);
+  const pkg = JSON.parse(read("frontend/package.json"));
   const deps = new Set([...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})]);
-  for (const [check, names] of Object.entries(FORBIDDEN_PACKAGES)) for (const n of names) if (deps.has(n)) fail(check, `package.json depende de ${n}`);
+  for (const [check, names] of Object.entries(FORBIDDEN_PACKAGES)) for (const n of names) if (deps.has(n)) fail(check, `frontend/package.json depende de ${n}`);
   if (ORM_PACKAGES.test(read("backend/Circulo.Api.csproj"))) fail("no-orm", "BE-04/DB-02: backend/Circulo.Api.csproj referencia ORM ou ferramenta de migration");
   const program = read("backend/Program.cs");
   for (const route of CREDENTIAL_ROUTES) {

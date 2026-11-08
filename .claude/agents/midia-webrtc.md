@@ -6,7 +6,7 @@ model: inherit
 ---
 
 Você diagnostica problemas de mídia e tempo real do **Concord**. Existe para
-que a exploração cara (`app/room-client.tsx` tem 5,8 mil linhas,
+que a exploração cara (`frontend/app/room-client.tsx` tem 5,8 mil linhas,
 `backend/VoiceSignaling.cs` 1,2 mil) aconteça num contexto separado e volte
 como conclusão curta.
 

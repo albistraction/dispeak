@@ -33,7 +33,7 @@ sequenceDiagram
 
 **Legenda**: seta cheia = mensagem pela rede de controle; `--)` = mídia direta
 entre navegadores.
-**Fontes**: `app/room-client.tsx:1088-1092` (renovação do TURN),
+**Fontes**: `frontend/app/room-client.tsx:1088-1092` (renovação do TURN),
 `:1172` (ticket), `:1184` (WebSocket), `:1684` (`signal_ready`),
-`SIGNAL_HEARTBEAT_MS = 5_000` em `app/room-client.tsx`;
+`SIGNAL_HEARTBEAT_MS = 5_000` em `frontend/app/room-client.tsx`;
 `backend/Program.cs:317,344,411`.

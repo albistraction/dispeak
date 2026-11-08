@@ -84,7 +84,7 @@ jobs:
             if [ -n "$live" ]; then
               if [ "$live" = "$GITHUB_SHA" ]; then echo "Frontend no ar já é $GITHUB_SHA."; break; fi
               if git merge-base --is-ancestor "$live" "$GITHUB_SHA" 2>/dev/null \
-                 && git diff --quiet "$live" "$GITHUB_SHA" -- app worker package.json package-lock.json; then
+                 && git diff --quiet "$live" "$GITHUB_SHA" -- frontend/app frontend/worker frontend/package.json frontend/package-lock.json; then
                 echo "Frontend no ar ($live) tem a mesma página deste commit."; break
               fi
             fi

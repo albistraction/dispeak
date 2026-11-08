@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { SFU_VIDEO_MIN_BITRATE_KBPS, SFU_VIDEO_START_BITRATE_KBPS, withSfuVideoTuning, withVideoBitrateFloor } from "../app/room-client/sfu-sdp.ts";
+import { SFU_VIDEO_MIN_BITRATE_KBPS, SFU_VIDEO_START_BITRATE_KBPS, withSfuVideoTuning, withVideoBitrateFloor } from "../frontend/app/room-client/sfu-sdp.ts";
 
 // Trecho real da resposta do SFU da Cloudflare (2026-10-30), encurtado.
 const ANSWER = [
@@ -38,12 +38,12 @@ test("o SFU recebe piso e partida de banda só nos codecs de vídeo", () => {
 test("o piso é aplicado em toda descrição remota que o SFU entrega", async () => {
   assert.equal(withSfuVideoTuning({ type: "answer" }).sdp, undefined);
   assert.ok(withSfuVideoTuning({ type: "offer", sdp: ANSWER }).sdp.includes(floor));
-  const sfu = await readFile(new URL("../app/cloudflare-sfu.ts", import.meta.url), "utf8");
+  const sfu = await readFile(new URL("../frontend/app/cloudflare-sfu.ts", import.meta.url), "utf8");
   assert.equal(sfu.match(/setRemoteDescription\(/g).length, sfu.match(/setRemoteDescription\(withSfuVideoTuning\(/g).length, "publicar, assinar e renegociar passam pelo ajuste");
 });
 
 test("o vídeo que enviamos pelo SFU usa o perfil H.264 que a placa de vídeo codifica", async () => {
-  const { offersBaselineH264, withHardwareH264 } = await import("../app/room-client/sfu-sdp.ts");
+  const { offersBaselineH264, withHardwareH264 } = await import("../frontend/app/room-client/sfu-sdp.ts");
   const sdp = [
     "v=0",
     "m=video 9 UDP/TLS/RTP/SAVPF 125",

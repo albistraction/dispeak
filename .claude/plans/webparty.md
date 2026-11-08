@@ -205,7 +205,7 @@ um `AppUser`. Cria-se um `AppUser` sintético do robô (id fixo, `displayName` =
 ```
 webparty/
 ├── Dockerfile          # node:22-bookworm + chromium + xvfb + pulseaudio + ffmpeg
-├── package.json        # playwright, werift, fastify, zod
+├── frontend/package.json        # playwright, werift, fastify, zod
 └── src/
     ├── index.ts        # POST /sessions, DELETE /sessions/:id, GET /health
     ├── browser.ts      # Xvfb + contexto Chromium isolado por sala + captura
@@ -235,7 +235,7 @@ Mudança pequena, e é esse o ponto da opção C:
   mesmo estilo dos outros pollings.
 - `.stream-spec` passa a mostrar a origem: `servidor • 720p30 • áudio ligado`.
 
-### 5.5 CSP (`worker/index.ts`) — não esquecer
+### 5.5 CSP (`frontend/worker/index.ts`) — não esquecer
 
 Se o serviço webparty ganhar origem própria, ela entra em `connect-src`. Se a
 Fase 3 usar um canvas/preview, revise `media-src`. **`frame-src 'none'` fica como
@@ -247,7 +247,7 @@ está** — a opção A foi descartada justamente por isso.
 quebra sem isso). Não use `cap_add: SYS_ADMIN`; prefira `--no-sandbox` dentro de
 um container já isolado, ou um perfil seccomp próprio.
 
-Variáveis novas, em `.env.example`/`backend/.env.example` e no `README.md`:
+Variáveis novas, em `frontend/.env.example`/`backend/.env.example` e no `README.md`:
 `WEBPARTY_URL`, `WEBPARTY_TOKEN`, `WEBPARTY_ALLOWED_HOSTS`, `WEBPARTY_MAX_SESSIONS`.
 
 ---
@@ -357,7 +357,7 @@ por sala vazia.
 7. Malha: uma `RTCPeerConnection` por participante, com renegociação.
 8. Backend: tabela, `Database.Party.cs`, `PartyOrchestrator`, as 3 rotas.
 9. Frontend: modal, estado por polling, rótulo do par robô.
-10. CSP, `docker-compose`, `.env.example`, `README.md`.
+10. CSP, `docker-compose`, `frontend/.env.example`, `README.md`.
 11. `npm run lint`, `npm test`, `dotnet build backend`, teste manual com 3 pessoas.
 
 **Fase 2 — escala**

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_SOUNDBOARD_PREFS, fetchAndDecodeSound, isSoundboardSoundUrl, normalizeSoundboardPrefs, playSoundboardBuffer, soundboardRingMs } from "../app/room-client/soundboard.ts";
-import { SOUNDBOARD_TONES, soundboardTone, soundboardToneIndex } from "../app/workspace-client/soundboard-tones.ts";
+import { DEFAULT_SOUNDBOARD_PREFS, fetchAndDecodeSound, isSoundboardSoundUrl, normalizeSoundboardPrefs, playSoundboardBuffer, soundboardRingMs } from "../frontend/app/room-client/soundboard.ts";
+import { SOUNDBOARD_TONES, soundboardTone, soundboardToneIndex } from "../frontend/app/workspace-client/soundboard-tones.ts";
 
 test("fetchAndDecodeSound busca e decodifica uma vez só, reaproveitando o cache na segunda chamada com a mesma URL", async () => {
   let fetchCalls = 0;

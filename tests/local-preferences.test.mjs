@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readChannelListWidth, readJoinMuted, readMasterVolume, readMemberVolumes, readMicGain, readMicrophoneDevice, readLoginTheme, readSidebarCollapsed, readTheme, resolveTheme } from "../app/workspace-client/local-preferences.ts";
+import { readChannelListWidth, readJoinMuted, readMasterVolume, readMemberVolumes, readMicGain, readMicrophoneDevice, readLoginTheme, readSidebarCollapsed, readTheme, resolveTheme } from "../frontend/app/workspace-client/local-preferences.ts";
 
 const storage = (values) => ({ getItem: (key) => (key in values ? values[key] : null) });
 const broken = { getItem() { throw new Error("SecurityError"); } };

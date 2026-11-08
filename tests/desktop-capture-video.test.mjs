@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { IDLE_REPEAT_MS, idleRepeatDue, repeatTimestampMicros, framesToRead, isSlottedLayout, isVideoLayoutData, nativeFrameBytes, nativeVideoFrameInit, parseVideoLayout, readFrameHeader, readSlotFrame, slotStillHolds } from "../app/desktop-capture-video.ts";
-import { STREAM_STALL_LOADING_MS } from "../app/room-client/stream-health.ts";
+import { IDLE_REPEAT_MS, idleRepeatDue, repeatTimestampMicros, framesToRead, isSlottedLayout, isVideoLayoutData, nativeFrameBytes, nativeVideoFrameInit, parseVideoLayout, readFrameHeader, readSlotFrame, slotStillHolds } from "../frontend/app/desktop-capture-video.ts";
+import { STREAM_STALL_LOADING_MS } from "../frontend/app/room-client/stream-health.ts";
 
 test("parseVideoLayout lê additionalData já desserializado pelo WebView2 (não é uma string JSON)", () => {
   assert.deepEqual(parseVideoLayout({ headerBytes: 16, capacityBytes: 8294400 }), { headerBytes: 16, capacityBytes: 8294400 });

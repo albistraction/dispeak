@@ -9,13 +9,13 @@ finneCall/
 ├── AGENTS.md                        # porta de entrada para agentes (este índice)
 ├── CLAUDE.md                        # porta de entrada para o agente Claude Code
 ├── README.md                        # doc de usuário/deploy (pt-BR)
-├── package.json                     # scripts npm, dependências do frontend
+├── frontend/package.json                     # scripts npm, dependências do frontend
 ├── docker-compose.yml               # stack local: postgres + backend + frontend
 ├── railway.toml                     # deploy Railway do serviço frontend
-├── Dockerfile.frontend
-├── worker/
+├── frontend/Dockerfile
+├── frontend/worker/
 │   └── index.ts                       # entrada Cloudflare Worker: CSP, headers de segurança, otimização de imagem
-├── app/                              # frontend React 19 ("use client" exceto layout.tsx)
+├── frontend/app/                              # frontend React 19 ("use client" exceto layout.tsx)
 │   ├── layout.tsx                     # único server component (metadata/OG dinâmico)
 │   ├── page.tsx                       # portão de conta: login/cadastro/aprovação + AdminPanel
 │   ├── workspace-client.tsx           # casca da comunidade: servidores, amigos, DMs, notificações, presença
@@ -75,7 +75,7 @@ finneCall/
 │       ├── PasswordHasherTests.cs
 │       ├── CloudflareTurnServiceTests.cs
 │       └── VoiceSignalingTests.cs
-├── public/                           # ícones e imagens OG estáticas
+├── frontend/public/                           # ícones e imagens OG estáticas
 └── .claude/
     ├── README.md                       # índice de agentes/roadmap (documentação viva anterior)
     ├── agents/dev-concord.md           # agente de desenvolvimento do Concord
@@ -90,9 +90,9 @@ finneCall/
 ## Resíduo do template
 
 Removido em 2026-11-02: `db/`, `drizzle/`, `drizzle.config.ts`, `examples/`,
-`app/chatgpt-auth.ts`, `next.config.ts`, `.openai/hosting.json`,
-`build/sites-vite-plugin.ts`, `pnpm-lock.yaml` e imagens sem uso de `public/`.
-O `vite.config.ts` ficou só com vinext + plugin da Cloudflare (ASSETS/IMAGES).
+`frontend/app/chatgpt-auth.ts`, `next.config.ts`, `.openai/hosting.json`,
+`build/sites-vite-plugin.ts`, `pnpm-lock.yaml` e imagens sem uso de `frontend/public/`.
+O `frontend/vite.config.ts` ficou só com vinext + plugin da Cloudflare (ASSETS/IMAGES).
 
 ## Ignorado nesta árvore (gerado, dependências, cache)
 

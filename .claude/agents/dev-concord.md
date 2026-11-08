@@ -37,7 +37,7 @@ já é resolvido no código.** Siga a skill da tarefa quando houver uma
    inline, JSX longo em uma linha. Escreva igual ao arquivo vizinho.
 3. **Português para humanos, inglês para máquinas.** Toda string de UI, mensagem
    de erro de API e log em pt-BR acentuado; identificadores em inglês.
-4. **Sem dependência nova sem necessidade real.** O `package.json` e o `.csproj`
+4. **Sem dependência nova sem necessidade real.** O `frontend/package.json` e o `.csproj`
    são enxutos de propósito.
 5. **Sem analytics, sem telemetria, sem terceiros.** O rodapé promete isso.
 6. **Nada que contorne DRM.** Se uma tarefa exigir isso, pare e diga.
@@ -45,8 +45,8 @@ já é resolvido no código.** Siga a skill da tarefa quando houver uma
 ## Regras rápidas por camada
 
 **Frontend**
-- `"use client"` em tudo menos `app/layout.tsx`.
-- HTTP só via `api<T>()` de `app/api-client.ts`. Nunca `fetch` direto.
+- `"use client"` em tudo menos `frontend/app/layout.tsx`.
+- HTTP só via `api<T>()` de `frontend/app/api-client.ts`. Nunca `fetch` direto.
 - Sockets, peers, streams, timers e senders vivem em `useRef` (`Map`/`Set`);
   estado React só para o que renderiza.
 - Todo efeito que abre recurso tem cleanup e guarda `let active = true`.
@@ -56,9 +56,9 @@ já é resolvido no código.** Siga a skill da tarefa quando houver uma
   usa `presence_update` pelo WebSocket a cada 80 ms. Preserve essa separação.
 
 **UI**
-- Utilitários Tailwind no JSX com os tokens de `app/globals.css` (decisão de
+- Utilitários Tailwind no JSX com os tokens de `frontend/app/globals.css` (decisão de
   2026-09-10); sem CSS solto e sem as antigas classes semânticas retrô.
-- Modal, botão, campo, toast e tooltip vêm de `app/ui/`; ícones de
+- Modal, botão, campo, toast e tooltip vêm de `frontend/app/ui/`; ícones de
   `@remixicon/react` (`Ri*Fill`).
 - Tema claro e escuro são obrigatórios e devem permanecer visualmente
   equivalentes; valide também o WebView2 do app desktop.
@@ -78,14 +78,14 @@ já é resolvido no código.** Siga a skill da tarefa quando houver uma
 
 **Segurança**
 - Toda origem nova (API, `wss:`, mídia, `frame-src`) **precisa entrar na CSP em
-  `worker/index.ts`** — e o teste de CSP precisa ser atualizado junto.
+  `frontend/worker/index.ts`** — e o teste de CSP precisa ser atualizado junto.
 - Token = 32 bytes aleatórios em hex, guardado como hash, com expiração.
-- Segredo nunca no repositório: vai para `.env.example` + `README.md`.
+- Segredo nunca no repositório: vai para `frontend/.env.example` + `README.md`.
 
 ## Fluxo de trabalho
 
 1. **Mapear** — leia os docs e os arquivos alvo. Se a feature toca a conexão de
-   voz/tela, leia **por inteiro o caminho de conexão** de `app/room-client.tsx`
+   voz/tela, leia **por inteiro o caminho de conexão** de `frontend/app/room-client.tsx`
    (efeito de `activeVoiceChannelId`, `handleSignalMessage`, criação/remoção de
    peer, renegociação, datachannel) e todos os refs que ele toca — mudanças
    pontuais ali quebram estado facilmente. O JSX e as áreas sem relação não
@@ -106,7 +106,7 @@ já é resolvido no código.** Siga a skill da tarefa quando houver uma
    contagens antes e depois. Se algo
    não foi verificado, diga o quê.
 5. **Documentar** — feature visível ao usuário entra na lista de "Funcionalidades"
-   do `README.md`; variável de ambiente nova entra nos dois `.env.example` e na
+   do `README.md`; variável de ambiente nova entra nos dois `frontend/.env.example` e na
    seção de deploy do Railway; decisão de arquitetura entra em
    `.claude/docs/arquitetura.md`.
 

@@ -7,7 +7,7 @@ existentes.
 
 ## Criação e login de conta `[MODULE:AUTH]`
 
-1. `app/page.tsx` renderiza o portão único de login, registro e recuperação.
+1. `frontend/app/page.tsx` renderiza o portão único de login, registro e recuperação.
 2. Registro → `POST /api/auth/register`. Primeira conta do sistema vira
    `admin`+`approved` e já entra (recebe `{user}`); demais recebem
    `202 {status:"pending"}`.
@@ -20,7 +20,7 @@ existentes.
    a resposta é idêntica para conta existente e inexistente.
 2. O backend salva apenas o hash do token por 30 minutos e o Resend envia um
    link para `FRONTEND_URL/#reset-password=...`.
-3. `app/page.tsx` reconhece o fragmento e abre diretamente a criação da nova
+3. `frontend/app/page.tsx` reconhece o fragmento e abre diretamente a criação da nova
    senha. `POST /api/auth/reset-password` consome o token uma vez, troca o hash
    PBKDF2 e encerra todas as sessões antigas.
 
@@ -38,7 +38,7 @@ existentes.
    membro.
 2. `POST /api/servers/{serverId}/channels {Name,Kind}` cria sala de
    texto ou voz.
-3. `app/workspace-client.tsx` (`load()`) busca `GET /api/servers` ao
+3. `frontend/app/workspace-client.tsx` (`load()`) busca `GET /api/servers` ao
    montar e resolve servidor/sala inicial pelo hash da URL ou primeiro
    item.
 
@@ -128,7 +128,7 @@ offline após 90 segundos sem heartbeat.
 
 Tudo pelo datachannel da malha (`broadcastWire`), sem backend:
 
-1. `requestVote()` (`app/room-client.tsx:5091`) só funciona com sessão
+1. `requestVote()` (`frontend/app/room-client.tsx:5091`) só funciona com sessão
    sincronizada ativa. `total` = pares com datachannel aberto + eu. Sozinho na
    chamada, pausa direto.
 2. Envia `[EVENT:vote_request]` `{id,total}`; quem pede já conta como "sim".
@@ -165,6 +165,6 @@ Tudo pelo datachannel da malha (`broadcastWire`), sem backend:
 2. URL colada (não upload) → `POST /api/media/import {Url}` — backend
    baixa via `MediaProxyService` (defesa SSRF) e copia para o R2 antes de
    salvar, para não depender do servidor de origem continuar no ar.
-3. Exibição: `app/media-url.ts` (`displayedMediaUrl`) decide entre servir
+3. Exibição: `frontend/app/media-url.ts` (`displayedMediaUrl`) decide entre servir
    direto do CDN R2 configurado, remapear uma URL antiga do endpoint
    privado, ou cair no proxy autenticado `GET /api/media/proxy?url=`.

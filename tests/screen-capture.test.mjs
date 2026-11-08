@@ -6,7 +6,7 @@ import {
   displayVideoConstraints,
   ownCallAudioIsolationConfirmed,
   shouldAcceptRemoteScreenStop,
-} from "../app/screen-capture.ts";
+} from "../frontend/app/screen-capture.ts";
 
 test("captura web oferece 30 fps por padrão e 60 como opção sem exceder o pedido", () => {
   assert.deepEqual(displayVideoConstraints(30, true), {

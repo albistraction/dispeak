@@ -6,9 +6,9 @@ const root = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, root), "utf8");
 
 test("criar servidor já monta o perfil inteiro com os mesmos campos e a mesma prévia das configurações", async () => {
-  const dialog = await read("app/workspace-client/create-server-dialog.tsx");
-  const form = await read("app/workspace-client/server-profile-form.tsx");
-  const layer = await read("app/workspace-client/server-settings-layer.tsx");
+  const dialog = await read("frontend/app/workspace-client/create-server-dialog.tsx");
+  const form = await read("frontend/app/workspace-client/server-profile-form.tsx");
+  const layer = await read("frontend/app/workspace-client/server-settings-layer.tsx");
   // um só conjunto de campos/prévia, usado nos dois lugares
   assert.match(form, /export function ServerProfileFields\(/);
   assert.match(form, /export function ServerProfilePreview\(/);
@@ -26,7 +26,7 @@ test("criar servidor já monta o perfil inteiro com os mesmos campos e a mesma p
 });
 
 test("o workspace envia o perfil inteiro no POST e o recorte de imagem é o mesmo das configurações", async () => {
-  const workspace = await read("app/workspace-client.tsx");
+  const workspace = await read("frontend/app/workspace-client.tsx");
   assert.match(workspace, /api<\{ server: Server \}>\("\/api\/servers", \{ method: "POST", body: JSON\.stringify\(newServerDraft\) \}\)/);
   assert.match(workspace, /<CreateServerDialog open=\{dialog === "server"\}/);
   assert.match(workspace, /onPickAsset=\{\(file, kind\) => prepareProfileAsset\(file, kind === "server-icon" \? "new-server-icon" : "new-server-banner"\)\}/);

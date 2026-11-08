@@ -11,19 +11,19 @@ código para a mudança em si, só o reconhecimento inicial.
 
 | Se você precisa alterar... | Leia primeiro | Arquivos principais |
 |---|---|---|
-| autenticação, sessão, aprovação de conta | [authentication.md](authentication.md) | [`backend/Program.cs`](../../backend/Program.cs) (linhas 197-271), [`backend/Database.cs`](../../backend/Database.cs), [`backend/PasswordHasher.cs`](../../backend/PasswordHasher.cs), [`backend/EmailSender.cs`](../../backend/EmailSender.cs), [`app/page.tsx`](../../app/page.tsx), [`app/api-client.ts`](../../app/api-client.ts) |
-| chamada de voz, WebRTC, microfone, tela, webcam | [media-and-webrtc.md](media-and-webrtc.md) | [`app/room-client.tsx`](../../app/room-client.tsx), [`app/voice-settings.ts`](../../app/voice-settings.ts), [`app/screen-capture.ts`](../../app/screen-capture.ts), [`app/screen-quality.ts`](../../app/screen-quality.ts), [`backend/VoiceSignaling.cs`](../../backend/VoiceSignaling.cs), [`backend/CloudflareTurnService.cs`](../../backend/CloudflareTurnService.cs) |
-| presença online/em voz, WebSocket, digitação | [realtime.md](realtime.md) | [`backend/VoiceSignaling.cs`](../../backend/VoiceSignaling.cs), [`backend/ChatTypingRegistry.cs`](../../backend/ChatTypingRegistry.cs), [`app/room-client.tsx`](../../app/room-client.tsx), [`app/workspace-client.tsx`](../../app/workspace-client.tsx) |
-| chat de sala, amigos, DMs, notificações, reações | [frontend.md](frontend.md), [api.md](api.md) | [`app/workspace-client.tsx`](../../app/workspace-client.tsx), [`app/room-client.tsx`](../../app/room-client.tsx), [`backend/Database.Direct.cs`](../../backend/Database.Direct.cs), [`backend/Database.Social.cs`](../../backend/Database.Social.cs), [`backend/Database.Notifications.cs`](../../backend/Database.Notifications.cs), [`backend/Database.Reactions.cs`](../../backend/Database.Reactions.cs) |
-| servidores e salas | [frontend.md](frontend.md), [api.md](api.md) | [`app/workspace-client.tsx`](../../app/workspace-client.tsx), [`backend/Database.Communities.cs`](../../backend/Database.Communities.cs) |
+| autenticação, sessão, aprovação de conta | [authentication.md](authentication.md) | [`backend/Program.cs`](../../backend/Program.cs) (linhas 197-271), [`backend/Database.cs`](../../backend/Database.cs), [`backend/PasswordHasher.cs`](../../backend/PasswordHasher.cs), [`backend/EmailSender.cs`](../../backend/EmailSender.cs), [`frontend/app/page.tsx`](../../frontend/app/page.tsx), [`frontend/app/api-client.ts`](../../frontend/app/api-client.ts) |
+| chamada de voz, WebRTC, microfone, tela, webcam | [media-and-webrtc.md](media-and-webrtc.md) | [`frontend/app/room-client.tsx`](../../frontend/app/room-client.tsx), [`frontend/app/voice-settings.ts`](../../frontend/app/voice-settings.ts), [`frontend/app/screen-capture.ts`](../../frontend/app/screen-capture.ts), [`frontend/app/screen-quality.ts`](../../frontend/app/screen-quality.ts), [`backend/VoiceSignaling.cs`](../../backend/VoiceSignaling.cs), [`backend/CloudflareTurnService.cs`](../../backend/CloudflareTurnService.cs) |
+| presença online/em voz, WebSocket, digitação | [realtime.md](realtime.md) | [`backend/VoiceSignaling.cs`](../../backend/VoiceSignaling.cs), [`backend/ChatTypingRegistry.cs`](../../backend/ChatTypingRegistry.cs), [`frontend/app/room-client.tsx`](../../frontend/app/room-client.tsx), [`frontend/app/workspace-client.tsx`](../../frontend/app/workspace-client.tsx) |
+| chat de sala, amigos, DMs, notificações, reações | [frontend.md](frontend.md), [api.md](api.md) | [`frontend/app/workspace-client.tsx`](../../frontend/app/workspace-client.tsx), [`frontend/app/room-client.tsx`](../../frontend/app/room-client.tsx), [`backend/Database.Direct.cs`](../../backend/Database.Direct.cs), [`backend/Database.Social.cs`](../../backend/Database.Social.cs), [`backend/Database.Notifications.cs`](../../backend/Database.Notifications.cs), [`backend/Database.Reactions.cs`](../../backend/Database.Reactions.cs) |
+| servidores e salas | [frontend.md](frontend.md), [api.md](api.md) | [`frontend/app/workspace-client.tsx`](../../frontend/app/workspace-client.tsx), [`backend/Database.Communities.cs`](../../backend/Database.Communities.cs) |
 | banco de dados / schema | [database.md](database.md) | [`backend/Database.cs`](../../backend/Database.cs), `backend/Database.*.cs` |
-| deploy, Docker, Railway, CSP | [deployment.md](deployment.md) | [`worker/index.ts`](../../worker/index.ts), [`Dockerfile.frontend`](../../Dockerfile.frontend), [`backend/Dockerfile`](../../backend/Dockerfile), [`docker-compose.yml`](../../docker-compose.yml), [`railway.toml`](../../railway.toml), [`backend/railway.toml`](../../backend/railway.toml) |
+| deploy, Docker, Railway, CSP | [deployment.md](deployment.md) | [`frontend/worker/index.ts`](../../frontend/worker/index.ts), [`frontend/Dockerfile`](../../frontend/Dockerfile), [`backend/Dockerfile`](../../backend/Dockerfile), [`docker-compose.yml`](../../docker-compose.yml), [`railway.toml`](../../railway.toml), [`backend/railway.toml`](../../backend/railway.toml) |
 | testes | [testing.md](testing.md) | `tests/*.test.mjs`, `tests/backend/*.cs` |
 | entender um fluxo ponta a ponta | [workflows.md](workflows.md) | — |
 | avaliar o impacto de uma mudança antes de fazê-la | [change-impact-map.md](change-impact-map.md) | — |
 | terminologia do projeto | [glossary.md](glossary.md) | — |
 | dúvidas/inconsistências conhecidas | [unresolved.md](unresolved.md) | — |
-| Concord Desktop (Windows, WPF/WebView2, captura de jogo) | [desktop.md](desktop.md) | [`desktop/Concord.Desktop`](../../desktop/Concord.Desktop), [`app/concord-desktop.ts`](../../app/concord-desktop.ts) |
+| Concord Desktop (Windows, WPF/WebView2, captura de jogo) | [desktop.md](desktop.md) | [`desktop/Concord.Desktop`](../../desktop/Concord.Desktop), [`frontend/app/concord-desktop.ts`](../../frontend/app/concord-desktop.ts) |
 
 ## Arquivos deste índice
 
@@ -69,8 +69,8 @@ limpamente nos 9 módulos originais (amizade ≠ mensagem direta ≠ notificaç�
 ## Como este índice foi construído
 
 Gerado por leitura direta do código-fonte atual (backend `.cs` inteiro,
-`app/room-client.tsx` e `app/workspace-client.tsx` inteiros, todos os módulos
-de apoio, `worker/index.ts`, configs de build e todos os testes) em
+`frontend/app/room-client.tsx` e `frontend/app/workspace-client.tsx` inteiros, todos os módulos
+de apoio, `frontend/worker/index.ts`, configs de build e todos os testes) em
 2026-09-04 — não por suposição a partir de nomes de arquivo. Onde a
 documentação antiga (`.claude/docs/arquitetura.md`) divergia do código, o
 código venceu e a divergência foi registrada em [unresolved.md](unresolved.md).
@@ -78,7 +78,7 @@ Toda afirmação sem qualificação foi confirmada lendo o arquivo citado;
 qualquer inferência está rotulada como tal no texto ("provável",
 "não confirmado", etc.).
 
-**Limitação conhecida**: o corpo JSX de renderização de `app/room-client.tsx`
+**Limitação conhecida**: o corpo JSX de renderização de `frontend/app/room-client.tsx`
 (apresentação pura, não lógica) não foi varrido linha a linha — símbolos e
 fluxos de dados foram todos confirmados, nomes exatos de classe CSS em
 trechos muito específicos do JSX podem exigir leitura direta do arquivo.

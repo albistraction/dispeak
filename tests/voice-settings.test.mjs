@@ -31,7 +31,7 @@ import {
   supportedSuppressors,
   tuneOpusSdp,
   voiceVadGateParams,
-} from "../app/voice-settings.ts";
+} from "../frontend/app/voice-settings.ts";
 
 test("padrões de fábrica: Voz, GTCRN, eco e AGC ligados, sensibilidade automática em 50", () => {
   assert.deepEqual(DEFAULT_VOICE_SETTINGS, { processingMode: "voice", suppressor: "gtcrn", echoCancellation: true, autoGainControl: true, autoSensitivity: true, sensitivity: 50, version: VOICE_SETTINGS_VERSION });
@@ -259,8 +259,8 @@ test("tuneOpusSdp nunca deixa o Opus limitado a banda larga, com DTX ou abaixo d
 test("volumes e ganho sem valor salvo não viram zero", async () => {
   const { readFile } = await import("node:fs/promises");
   // a leitura saiu do efeito de montagem para app/workspace-client/local-preferences.ts (comportamento em tests/local-preferences.test.mjs)
-  const preferences = await readFile(new URL("../app/workspace-client/local-preferences.ts", import.meta.url), "utf8");
-  const room = await readFile(new URL("../app/room-client.tsx", import.meta.url), "utf8");
+  const preferences = await readFile(new URL("../frontend/app/workspace-client/local-preferences.ts", import.meta.url), "utf8");
+  const room = await readFile(new URL("../frontend/app/room-client.tsx", import.meta.url), "utf8");
   for (const key of ["MIC_GAIN_KEY", "MASTER_VOLUME_KEY"]) assert.ok(preferences.includes(`Number(read(storage, ${key}) ?? Number.NaN)`), key);
   assert.ok(room.includes('Number(localStorage.getItem("concord-screen-volume") ?? Number.NaN)'));
 });

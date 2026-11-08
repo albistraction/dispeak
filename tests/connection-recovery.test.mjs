@@ -11,7 +11,7 @@ import {
   perPeerStatus,
   shouldForceRelay,
   shouldTeardownAfterSignalingLoss,
-} from "../app/room-client/connection-recovery.ts";
+} from "../frontend/app/room-client/connection-recovery.ts";
 
 test("isPolitePeer é determinístico e simétrico entre os dois lados", () => {
   assert.equal(isPolitePeer("aaa", "bbb"), false);

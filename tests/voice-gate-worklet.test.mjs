@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
-import { VOICE_GATE, VOICE_GATE_WORKLET_NAME, VOICE_GATE_WORKLET_SOURCE, autoGateThreshold, histogramBin, noiseFloorFromHistogram } from "../app/room-client/voice-gate-worklet.ts";
+import { VOICE_GATE, VOICE_GATE_WORKLET_NAME, VOICE_GATE_WORKLET_SOURCE, autoGateThreshold, histogramBin, noiseFloorFromHistogram } from "../frontend/app/room-client/voice-gate-worklet.ts";
 
 // Executa a MESMA string que vai para o AudioWorklet do gate de atividade de
 // voz (o que decide o que sai do microfone), bloco a bloco de 128 amostras.

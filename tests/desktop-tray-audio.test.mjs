@@ -8,7 +8,7 @@ globalThis.window = {
   chrome: { webview: { postMessage: (message) => posted.push(message), addEventListener: (_type, listener) => { deliver = listener; } } },
   setTimeout, clearTimeout,
 };
-const { ensureConcordDesktopBridge } = await import("../app/concord-desktop.ts");
+const { ensureConcordDesktopBridge } = await import("../frontend/app/concord-desktop.ts");
 const bridge = ensureConcordDesktopBridge();
 
 test("bandeja: estado do microfone/áudio/fala só é postado quando muda", () => {

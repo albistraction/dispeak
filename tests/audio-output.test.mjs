@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { applyOutputToContext, applyOutputToElement, getOutputDeviceId, onOutputDeviceChange, outputDeviceOptions, resolveOutputDevice, setOutputDeviceId } from "../app/audio-output.ts";
+import { applyOutputToContext, applyOutputToElement, getOutputDeviceId, onOutputDeviceChange, outputDeviceOptions, resolveOutputDevice, setOutputDeviceId } from "../frontend/app/audio-output.ts";
 
 const root = new URL("../", import.meta.url);
 
@@ -48,9 +48,9 @@ test("trocar a saída avisa quem toca som e aplica setSinkId em elementos e Audi
 });
 
 test("o seletor de saída espelha o do microfone e cobre vozes, transmissão, soundboard, teste do microfone e sons da interface", async () => {
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const sounds = await readFile(new URL("app/ui-sounds.ts", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const sounds = await readFile(new URL("frontend/app/ui-sounds.ts", root), "utf8");
   assert.match(workspace, /aria-label="Dispositivo de saída"/);
   assert.match(workspace, />Saída de áudio<Select/);
   assert.match(workspace, /Seu navegador não permite escolher a saída de áudio\./);

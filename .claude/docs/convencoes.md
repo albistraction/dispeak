@@ -26,7 +26,7 @@ decorativa, sem comentário óbvio. Siga isso.
 
 ### Componentes
 
-- `app/layout.tsx` é o único server component. Todo o resto começa com `"use client"`.
+- `frontend/app/layout.tsx` é o único server component. Todo o resto começa com `"use client"`.
 - Um arquivo por tela/área; componentes auxiliares pequenos (ex.: `AdminPanel`)
   moram no mesmo arquivo de quem os usa.
 - Comunicação pai↔filho imperativa usa `forwardRef` + `useImperativeHandle` com
@@ -39,7 +39,7 @@ decorativa, sem comentário óbvio. Siga isso.
 
 ### Dados
 
-- **Nunca** chame `fetch` direto. Sempre `api<T>(path, init)` de `app/api-client.ts`
+- **Nunca** chame `fetch` direto. Sempre `api<T>(path, init)` de `frontend/app/api-client.ts`
   (já faz `credentials: "include"`, `Content-Type`, extração de `body.message` e
   204 → `undefined`).
 - Mensagens/histórico de chat e digitação continuam **polling** HTTP, sempre
@@ -61,7 +61,7 @@ decorativa, sem comentário óbvio. Siga isso.
   uma retomada). Ao adicionar/alterar um caminho de saída de presença, sempre
   remova só a sessão específica; nunca apague o usuário inteiro a menos que
   já esteja confirmado que nenhuma sessão dele continua ativa (ver
-  `app/workspace-client/voice-roster.ts` e `hasAnyActiveSession`).
+  `frontend/app/workspace-client/voice-roster.ts` e `hasAnyActiveSession`).
 - Uma conexão WebSocket que reconecta (sinalização de voz, hub de workspace)
   segue o padrão de **época monotônica + trava de tentativa única**: a trava
   (`connecting`) é setada sincronamente antes do primeiro `await`, e todo
@@ -70,12 +70,12 @@ decorativa, sem comentário óbvio. Siga isso.
   "começou a conectar" e "socket criado" não é coberta por essa checagem
   sozinha). `onopen` só confirma o upgrade HTTP; "conectado" de verdade só
   depois do handshake de aplicação (`signal_ready`/equivalente) confirmar.
-  Ver `app/room-client/voice-signal-connection.ts` como referência.
+  Ver `frontend/app/room-client/voice-signal-connection.ts` como referência.
 
 ### Erros e avisos
 
 - Erro de formulário → estado `error` renderizado em `<p className="form-error">`.
-- Aviso efêmero → `setNotice("…")` de `useNotice()` (`app/ui/toast.tsx`), mostrado pelo `<Toast>` único (topo, ícone por tipo, fechar). O tipo sai do texto; em `catch` passe `{ kind: "error", title }`. Some sozinho (4,2 s informação/sucesso, 6 s aviso, 7 s erro; carregando fica até ser trocado). Ver `design-system.md` → "Aviso (toast)".
+- Aviso efêmero → `setNotice("…")` de `useNotice()` (`frontend/app/ui/toast.tsx`), mostrado pelo `<Toast>` único (topo, ícone por tipo, fechar). O tipo sai do texto; em `catch` passe `{ kind: "error", title }`. Some sozinho (4,2 s informação/sucesso, 6 s aviso, 7 s erro; carregando fica até ser trocado). Ver `design-system.md` → "Aviso (toast)".
 - Falha de rede que pode ser transitória é engolida com comentário, não vira toast.
 
 ## 3. Backend (.NET)
@@ -110,9 +110,9 @@ decorativa, sem comentário óbvio. Siga isso.
 - Token de qualquer natureza: `RandomNumberGenerator.GetBytes(32)` em hex, com
   **hash** no banco (`token_hash`), expiração explícita e uso único quando cabível.
 - **Toda origem nova (API, WSS, mídia, frame) precisa entrar na CSP em
-  `worker/index.ts`.** É o erro mais fácil de cometer e só aparece em produção.
+  `frontend/worker/index.ts`.** É o erro mais fácil de cometer e só aparece em produção.
 - `FRONTEND_URL` alimenta o CORS — múltiplas origens separadas por vírgula.
-- Segredo nunca no repositório; some a variável em `.env.example` (raiz e/ou
+- Segredo nunca no repositório; some a variável em `frontend/.env.example` (raiz e/ou
   `backend/.env.example`) e documente no `README.md`.
 - O backend não recebe áudio nem vídeo de ninguém: não existe endpoint que
   aceite mídia (o antigo `/ws/calls/{roomId}/voice-enhance` saiu em 2026-10-29).
@@ -139,10 +139,10 @@ todo `<select>` tem `<label htmlFor>`, `<audio>` tem `aria-label`, botões têm
 
 ## 7. O que **não** fazer
 
-- Não adicionar dependência sem necessidade real — o `package.json` é enxuto de propósito.
+- Não adicionar dependência sem necessidade real — o `frontend/package.json` é enxuto de propósito.
 - Desde 2026-09-10 o padrão é o oposto do que valia antes: **use classes utilitárias
   do Tailwind no JSX** (ver `design-system.md`) e evite CSS solto fora de
-  `app/globals.css`/`app/ui/`.
+  `frontend/app/globals.css`/`frontend/app/ui/`.
 - Sem ORM nem D1 no frontend: dados só pelo backend (o resíduo do template foi removido em 2026-11-02).
 - Não mover mídia para o backend sem decisão arquitetural explícita (o P2P é
   o produto). Não há exceção hoje: o round-trip de áudio do perfil "Forte"
@@ -155,7 +155,7 @@ todo `<select>` tem `<label htmlFor>`, `<audio>` tem `aria-label`, botões têm
 | Suíte | Comando | O que cobre |
 |---|---|---|
 | `tests/rendered-html.test.mjs` | `npm test` | Render real do worker (HTML + headers) e **asserções de regex sobre o código-fonte**, que travam invariantes contra remoção acidental |
-| `tests/screen-quality.test.mjs` | `npm test` | **Teste unitário de verdade**: executa `app/screen-quality.ts` e verifica a aritmética do orçamento de upload |
+| `tests/screen-quality.test.mjs` | `npm test` | **Teste unitário de verdade**: executa `frontend/app/screen-quality.ts` e verifica a aritmética do orçamento de upload |
 | `tests/backend/` (xunit) | `npm run test:backend` | **Teste unitário de verdade** do backend: `PasswordHasher` e emissão de tickets de sinalização |
 
 Regra prática: **lógica pura sai do componente para um módulo próprio e ganha

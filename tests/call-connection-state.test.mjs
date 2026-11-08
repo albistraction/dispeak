@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CALL_CONNECTION_IDLE, SCREEN_RECOVERY_BACKOFF, SESSION_LOST_LONG_RETRY_MS, SESSION_LOST_REPEAT_WINDOW_MS, VOICE_RECONNECT_BACKOFF, deriveCallConnectionState, deriveVoicePhase, dockVoiceLabel, sameCallConnectionState, screenBadge, screenPublishStillCurrent, screenRepublishStep, sessionLostRetry } from "../app/room-client/call-connection-state.ts";
-import { computeBackoffDelayMs } from "../app/room-client/connection-recovery.ts";
+import { CALL_CONNECTION_IDLE, SCREEN_RECOVERY_BACKOFF, SESSION_LOST_LONG_RETRY_MS, SESSION_LOST_REPEAT_WINDOW_MS, VOICE_RECONNECT_BACKOFF, deriveCallConnectionState, deriveVoicePhase, dockVoiceLabel, sameCallConnectionState, screenBadge, screenPublishStillCurrent, screenRepublishStep, sessionLostRetry } from "../frontend/app/room-client/call-connection-state.ts";
+import { computeBackoffDelayMs } from "../frontend/app/room-client/connection-recovery.ts";
 
 function inputs(overrides = {}) {
   return {

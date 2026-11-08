@@ -37,7 +37,7 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
 ## ARQ — Arquitetura
 
 ### ARQ-01 · M · O backend não recebe mídia da chamada
-- **Escopo**: `backend/**`, `app/**`.
+- **Escopo**: `backend/**`, `frontend/app/**`.
 - **Regra**: áudio, vídeo, tela e webcam da chamada em tempo real nunca passam
   pelo backend. Ele autentica, emite tickets/credenciais efêmeras e retransmite
   sinalização. Processamento de áudio (supressão de ruído, inclusive "Forte")
@@ -51,18 +51,18 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
   backend (`/api/media/upload`, `MediaProxyService`). Não são mídia da chamada.
 
 ### ARQ-02 · M · Topologia de mídia
-- **Escopo**: `app/room-client*`, `app/cloudflare-sfu.ts`, `backend/Cloudflare*`.
+- **Escopo**: `frontend/app/room-client*`, `frontend/app/cloudflare-sfu.ts`, `backend/Cloudflare*`.
 - **Regra**: voz e webcam em malha P2P; tela pelo Cloudflare Realtime SFU com
   fallback mesh. Trocar a topologia (SFU próprio, LiveKit, mídia no servidor)
   é mudança arquitetural.
 - **Porquê**: custo e privacidade; o upload de quem transmite é o gargalo conhecido.
-- **Validação**: parcial — `tests/rendered-html.test.mjs` proíbe `livekit` no `package.json`.
+- **Validação**: parcial — `tests/rendered-html.test.mjs` proíbe `livekit` no `frontend/package.json`.
 - **Exceção**: ADR + aprovação do dono.
 
 ### ARQ-03 · M · Direção das dependências no frontend
-- **Escopo**: `app/**`.
-- **Regra**: `app/ui/` não importa de `room-client*` nem de `workspace-client*`.
-  Módulos puros extraídos (`app/room-client/*.ts`, `app/workspace-client/*.ts`)
+- **Escopo**: `frontend/app/**`.
+- **Regra**: `frontend/app/ui/` não importa de `room-client*` nem de `workspace-client*`.
+  Módulos puros extraídos (`frontend/app/room-client/*.ts`, `frontend/app/workspace-client/*.ts`)
   não importam os componentes coordenadores (`room-client.tsx`,
   `workspace-client.tsx`) — só tipos (`import type`).
 - **Porquê**: mantém a camada compartilhada reutilizável e os módulos puros testáveis por `node --test`.
@@ -78,7 +78,7 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
 - **Exceção**: registrar na regra.
 
 ### ARQ-05 · M · Sem ORM nem resíduo de template
-- **Escopo**: `app/**`, `worker/**`, `backend/**`.
+- **Escopo**: `frontend/app/**`, `frontend/worker/**`, `backend/**`.
 - **Regra**: não reintroduzir `db/`, `drizzle/`, `drizzle-orm`, `examples/`,
   login `chatgpt-auth` nem a hospedagem `.openai/`/`sites-vite-plugin` (removidos em
   2026-11-02). Dados só pelo backend com Npgsql cru (BE-04).
@@ -86,23 +86,23 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
 - **Exceção**: nenhuma; trocar a camada de dados exige ADR.
 
 ### ARQ-06 · M · Parâmetros de conexão vêm do backend em runtime
-- **Escopo**: `app/**`, `worker/**`.
+- **Escopo**: `frontend/app/**`, `frontend/worker/**`.
 - **Regra**: URL de sinalização, TURN, credenciais e tickets são obtidos do
   backend (`/api/calls/{roomId}/ice-servers`, `/signal-ticket`, `/sfu/sessions`).
   Nada disso fica fixo no código nem em env de build do frontend.
 - **Como é feito** (ADR 0002, 2026-11-01): `API_URL`/`MEDIA_CDN_URL` são
   variáveis de runtime do serviço frontend, entregues pela `<meta name="concord-config">`
-  (`app/layout.tsx`) e lidas por `apiUrl()`/`mediaCdnUrl()` no uso
-  (`app/runtime-config.ts`); o STUN vem de `ICE_STUN_URLS` no backend
+  (`frontend/app/layout.tsx`) e lidas por `apiUrl()`/`mediaCdnUrl()` no uso
+  (`frontend/app/runtime-config.ts`); o STUN vem de `ICE_STUN_URLS` no backend
   (`backend/IceStunServers.cs`). O frontend guarda um STUN só como último
   recurso até a primeira resposta. `NEXT_PUBLIC_API_URL` é fallback de transição.
 - **Validação**: parcial — `tests/runtime-config.test.mjs` (inclui a corrida
   da meta) e o teste de CSP de `tests/rendered-html.test.mjs`.
 
 ### ARQ-07 · M · Origem nova entra na CSP
-- **Escopo**: `worker/index.ts`, `app/**`.
+- **Escopo**: `frontend/worker/index.ts`, `frontend/app/**`.
 - **Regra**: toda origem nova (API, `wss:`, mídia, `frame-src`, script) entra na
-  CSP de `worker/index.ts`, e o teste de CSP é atualizado junto.
+  CSP de `frontend/worker/index.ts`, e o teste de CSP é atualizado junto.
 - **Porquê**: sem isso a funcionalidade quebra só em produção.
 - **Validação**: humana (o teste de CSP trava as origens atuais, não detecta uma nova).
 
@@ -116,62 +116,62 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
 ## FE — Frontend
 
 ### FE-01 · M · HTTP só por `api<T>()`
-- **Escopo**: `app/**`.
-- **Regra**: chamadas HTTP usam `api<T>()` de `app/api-client.ts`.
+- **Escopo**: `frontend/app/**`.
+- **Regra**: chamadas HTTP usam `api<T>()` de `frontend/app/api-client.ts`.
 - **Validação**: auto (`raw-fetch`, com lista de exceções).
-- **Exceções vigentes**: `app/chat-voice-note.tsx` (blob de áudio),
-  `app/workspace-client.tsx` (beacons `keepalive` de saída),
-  `app/workspace-client/desktop-update-banner.tsx` (manifesto sem cookie).
+- **Exceções vigentes**: `frontend/app/chat-voice-note.tsx` (blob de áudio),
+  `frontend/app/workspace-client.tsx` (beacons `keepalive` de saída),
+  `frontend/app/workspace-client/desktop-update-banner.tsx` (manifesto sem cookie).
 
 ### FE-02 · M · Componente com hook é client component
-- **Escopo**: `app/**/*.tsx`.
-- **Regra**: `app/layout.tsx` é o único server component; todo `.tsx` que usa
+- **Escopo**: `frontend/app/**/*.tsx`.
+- **Regra**: `frontend/app/layout.tsx` é o único server component; todo `.tsx` que usa
   hooks começa com `"use client"`. Componentes só de apresentação podem omitir.
 - **Validação**: auto (`use-client`).
 
 ### FE-03 · M · Recursos imperativos em `useRef`, efeitos com cleanup
-- **Escopo**: `app/**`.
+- **Escopo**: `frontend/app/**`.
 - **Regra**: sockets, peers, streams, timers e senders em `useRef` (`Map`/`Set`);
   todo efeito que abre recurso tem cleanup e o guarda `let active = true`.
 - **Validação**: parcial — lint `react-hooks`.
 
 ### FE-04 · M · Sem gerenciador de estado global
-- **Escopo**: `app/**`, `package.json`.
+- **Escopo**: `frontend/app/**`, `frontend/package.json`.
 - **Regra**: sem Context, Redux, Zustand, React Query. Pai→filho imperativo por
   `forwardRef` + `useImperativeHandle` com tipo `XHandle`.
 - **Validação**: auto (`no-global-state`).
 
 ### FE-05 · M · Polling de rede é single-flight
-- **Escopo**: `app/**`.
+- **Escopo**: `frontend/app/**`.
 - **Regra**: polling HTTP por `setTimeout` recursivo com backoff, nunca
   `setInterval`. Áreas já migradas para `/ws/workspace` não voltam a polling.
 - **Validação**: humana (`setInterval` de UI, como `call-timer.tsx`, é legítimo).
 
 ### FE-06 · M · Chaves de `localStorage` existentes são permanentes
-- **Escopo**: `app/**`.
+- **Escopo**: `frontend/app/**`.
 - **Regra**: não renomear chaves `circulo-*`/`concord-*`; chave nova usa `concord-`.
 - **Validação**: humana.
 
 ### FE-07 · M · Reconexão de WebSocket por época
-- **Escopo**: `app/room-client*`, `app/workspace-client*`.
+- **Escopo**: `frontend/app/room-client*`, `frontend/app/workspace-client*`.
 - **Regra**: época monotônica + trava síncrona antes do primeiro `await`;
   "conectado" só depois do handshake de aplicação (`signal_ready`). Referência:
-  `app/room-client/voice-signal-connection.ts`.
+  `frontend/app/room-client/voice-signal-connection.ts`.
 - **Validação**: parcial — `tests/voice-signal-connection.test.mjs`, `tests/realtime-resilience.test.mjs`.
 
 ### FE-08 · R · Lógica pura sai do componente
-- **Escopo**: `app/**`.
+- **Escopo**: `frontend/app/**`.
 - **Regra**: cálculo, máquina de estado e parsing vão para um módulo `.ts` sem
   React, com teste executável em `tests/`.
 - **Validação**: humana.
 
 ### FE-09 · M · Falha tem destino explícito
-- **Escopo**: `app/**`.
+- **Escopo**: `frontend/app/**`.
 - **Regra**: falha de ação do usuário → `setNotice(…, { kind: "error", title })` ou
   `<FormError>`; falha de rede transitória em fundo (polling, heartbeat, refetch)
   → mantém o último estado, sem toast, com um comentário dizendo por quê
   (padrão `catch { /* mantém o último estado durante falhas transitórias */ }`,
-  `app/workspace-client.tsx:602`). Bloco `catch { }` vazio sem comentário é
+  `frontend/app/workspace-client.tsx:602`). Bloco `catch { }` vazio sem comentário é
   proibido. `.catch(() => undefined)` é o padrão aceito (47 usos) só para
   efeito colateral de melhor esforço cujo fracasso não muda o estado: `play()`
   bloqueado por autoplay, `DELETE` de digitação, beacon de saída, limpeza.
@@ -183,46 +183,46 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
 ## UI — Interface
 
 ### UI-01 · M · Tailwind no JSX com os tokens do projeto
-- **Escopo**: `app/**/*.tsx`, `app/globals.css`.
-- **Regra**: estilo por utilitários Tailwind usando os tokens de `app/globals.css`;
+- **Escopo**: `frontend/app/**/*.tsx`, `frontend/app/globals.css`.
+- **Regra**: estilo por utilitários Tailwind usando os tokens de `frontend/app/globals.css`;
   sem CSS solto fora de `globals.css`; sem classes semânticas retrô.
 - **Validação**: humana.
 
-### UI-02 · M · Componentes compartilhados em `app/ui/`
-- **Escopo**: `app/**`.
-- **Regra**: botão, diálogo, campo, avatar, badge, toast e tooltip vêm de `app/ui/`
-  (exportados por `app/ui/index.ts`). Não recrie localmente.
+### UI-02 · M · Componentes compartilhados em `frontend/app/ui/`
+- **Escopo**: `frontend/app/**`.
+- **Regra**: botão, diálogo, campo, avatar, badge, toast e tooltip vêm de `frontend/app/ui/`
+  (exportados por `frontend/app/ui/index.ts`). Não recrie localmente.
 - **Validação**: humana.
 
 ### UI-03 · M · Ícones só do Remix Icon
-- **Escopo**: `app/**`, `package.json`.
+- **Escopo**: `frontend/app/**`, `frontend/package.json`.
 - **Regra**: `@remixicon/react`, variante preenchida (`Ri*Fill`) por padrão.
 - **Validação**: auto (`icon-library`).
 
 ### UI-04 · M · Tema claro e escuro reais
-- **Escopo**: `app/**`.
+- **Escopo**: `frontend/app/**`.
 - **Regra**: toda superfície funciona nos dois temas e no WebView2 do desktop;
   nenhuma fica fixa em um tema.
 - **Validação**: humana.
 
 ### UI-05 · M · Governança visual permanente
-- **Escopo**: `app/**/*.tsx`.
+- **Escopo**: `frontend/app/**/*.tsx`.
 - **Regra**: cumprir a seção homônima e o checklist de `design-system.md` antes
   de concluir qualquer mudança visual.
 - **Validação**: humana.
 
 ### UI-06 · M · Texto em pt-BR acentuado
-- **Escopo**: `app/**`, `backend/**`, `desktop/**`.
+- **Escopo**: `frontend/app/**`, `backend/**`, `desktop/**`.
 - **Regra**: UI, erro de API e log em pt-BR acentuado; identificadores em inglês.
 - **Validação**: humana.
 
 ### UI-07 · M · Acessibilidade
-- **Escopo**: `app/**/*.tsx`.
+- **Escopo**: `frontend/app/**/*.tsx`.
 - **Regra**: `jsx-a11y` sem erro; `<label htmlFor>` em controle; `aria-label` em mídia.
 - **Validação**: auto (`npm run lint`).
 
 ### UI-08 · M · Nenhum asset do Discord
-- **Escopo**: `app/**`, `public/**`.
+- **Escopo**: `frontend/app/**`, `frontend/public/**`.
 - **Regra**: estrutura estilo Discord é permitida; código, CSS, ícones, logo,
   sons, a fonte gg sans e a cor "blurple" (`#5865F2`) não.
 - **Validação**: parcial — auto (`no-discord-assets`) para a cor e a fonte.
@@ -304,9 +304,9 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
 - **Validação**: humana (skill `database-migration`).
 
 ### DB-02 · M · Sem ORM nem ferramenta de migration
-- **Escopo**: `backend/**`, `package.json`.
+- **Escopo**: `backend/**`, `frontend/package.json`.
 - **Regra**: não adicionar EF Core, Dapper, FluentMigrator; o `drizzle` do
-  `package.json` é resíduo (ARQ-05).
+  `frontend/package.json` é resíduo (ARQ-05).
 - **Validação**: auto (`no-orm`).
 
 ## SEC — Segurança
@@ -322,20 +322,20 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
 - **Validação**: humana.
 
 ### SEC-03 · M · Segredo e configuração
-- **Escopo**: `backend/**`, `.env.example`, `backend/.env.example`.
+- **Escopo**: `backend/**`, `frontend/.env.example`, `backend/.env.example`.
 - **Regra**: segredo nunca no repositório. Toda variável lida pelo backend
   aparece em `backend/.env.example` (e no `README.md` quando for de deploy).
 - **Validação**: auto (`env-documented`).
 
 ### SEC-04 · M · Sem analytics nem telemetria
-- **Escopo**: `package.json`, `app/**`.
+- **Escopo**: `frontend/package.json`, `frontend/app/**`.
 - **Validação**: auto (`no-analytics`).
 
 ### SEC-05 · M · Sem contorno de DRM, captcha ou detecção de automação
 - **Validação**: humana.
 
 ### SEC-06 · M · Ponte desktop validada
-- **Escopo**: `desktop/**`, `app/concord-desktop.ts`.
+- **Escopo**: `desktop/**`, `frontend/app/concord-desktop.ts`.
 - **Regra**: toda mensagem nativa passa por `NativeMessageValidator`; só origens
   de `TrustedOriginPolicy` falam com a ponte.
 - **Validação**: parcial — `desktop/Concord.Desktop.Tests/NativeMessageValidatorTests.cs`, `TrustedOriginPolicyTests.cs`.
@@ -365,7 +365,7 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
 - **Validação**: humana.
 
 ### OBS-02 · M · Diagnóstico sem telemetria externa
-- **Escopo**: `app/**`, `backend/**`.
+- **Escopo**: `frontend/app/**`, `backend/**`.
 - **Regra**: diagnóstico é local: log estruturado no backend (BE-06), `TraceId`
   na resposta 500, `console.debug`/`console.warn` com prefixo `Concord:` no
   navegador, painéis só para administrador (`stream-debug-overlay.tsx`).

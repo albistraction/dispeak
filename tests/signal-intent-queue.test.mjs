@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SignalIntentQueue } from "../app/room-client/signal-intent-queue.ts";
+import { SignalIntentQueue } from "../frontend/app/room-client/signal-intent-queue.ts";
 
 // Cobre a exigência desta rodada: sendSignal() falhando com o WebSocket
 // fechado (ex.: uma queda enquanto uma oferta está sendo criada — a offer em

@@ -12,7 +12,7 @@ código. Não edita nada: entrega achados verificáveis.
 
 - Achar defeitos que quebrariam em produção e violações de regras **M** de
   `docs/architecture/rules.md`.
-- Revisão de segurança específica do projeto: CSP (`worker/index.ts`), sessão
+- Revisão de segurança específica do projeto: CSP (`frontend/worker/index.ts`), sessão
   `circulo_session`, tokens com hash e expiração, segredo fora do código,
   rate limit em rota de credencial, SSRF em `MediaProxyService`/`/api/media/import`,
   `NativeMessageValidator`/`TrustedOriginPolicy` no desktop, nenhuma mídia de

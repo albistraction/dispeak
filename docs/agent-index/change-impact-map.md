@@ -19,7 +19,7 @@ Alterar autenticação (cookie/sessão/CurrentUser)
 ```text
 Alterar o protocolo de sinalização WebSocket (SignalMessage)
 → backend: VoiceSignaling.cs (RunAsync, roteamento offer/answer/ice_candidate)
-→ frontend: app/room-client.tsx (handleSignalMessage)
+→ frontend: frontend/app/room-client.tsx (handleSignalMessage)
 → presença "quente" (presence_update/presence_state usam o mesmo socket)
 → toda entrada/saída de sala de voz e chamada privada
 ```
@@ -52,7 +52,7 @@ Alterar friend_requests / regra de amizade
 ```text
 Alterar voice_presence / heartbeats de presença
 → workspace-client.tsx (mescla REST + WS + timer de graça de 12s, agora por
-  SESSÃO — ver app/workspace-client/voice-roster.ts)
+  SESSÃO — ver frontend/app/workspace-client/voice-roster.ts)
 → indicador "quem está em voz" em toda a UI de servidores/salas
 → risco de flicker/fantasma se os três intervalos (80ms/heartbeat 10s/3000ms)
   saírem de sincronia, ou se sessionId parar de chegar no payload
@@ -62,9 +62,9 @@ Alterar voice_presence / heartbeats de presença
 
 ```text
 Alterar a máquina de conexão de sinalização de voz (época/fases/single-flight)
-→ app/room-client/voice-signal-connection.ts (VoiceSignalConnection)
-→ app/room-client.tsx (connectSocket/handleSignalMessage, wiring de deps/callbacks)
-→ app/room-client/connection-recovery.ts (decideSessionResumption)
+→ frontend/app/room-client/voice-signal-connection.ts (VoiceSignalConnection)
+→ frontend/app/room-client.tsx (connectSocket/handleSignalMessage, wiring de deps/callbacks)
+→ frontend/app/room-client/connection-recovery.ts (decideSessionResumption)
 → tests/voice-signal-connection.test.mjs, tests/connection-recovery.test.mjs,
   tests/realtime-resilience.test.mjs (regex de uso real em room-client.tsx)
 → risco: mudar a ordem "onopen só avança fase, só signal_ready confirma"
@@ -80,7 +80,7 @@ Alterar presença geral / user_presence_sessions / effective_user_presence
 ```
 
 ```text
-Alterar a CSP em worker/index.ts
+Alterar a CSP em frontend/worker/index.ts
 → toda origem externa usada pelo app (backend wss, YouTube, R2/CDN via media-url.ts)
 → quebra em produção sem sintoma em dev local, até rodar npm test
 ```
@@ -91,11 +91,11 @@ Alterar a CSP em worker/index.ts
 |---|---|---|---|
 | Novo endpoint autenticado | `backend/Program.cs`, `backend/Models.cs`, `backend/Database.<Área>.cs` | novo teste de regex/comportamento em `tests/rendered-html.test.mjs` ou suíte dedicada; considerar teste xunit se lógica pura | esquecer `CurrentUser(...)` vaza dado; esquecer `RequireRateLimiting` em rota sensível |
 | Nova tabela/coluna | `backend/Database.cs` (ou `Database.<Área>.cs`) — `CREATE TABLE IF NOT EXISTS`/`ALTER TABLE IF NOT EXISTS` **acrescentado ao fim** | nenhum teste de integração existe hoje — validar manualmente contra Postgres local | editar um statement já publicado quebra deploys existentes |
-| Novo tipo de mensagem WireMessage | `app/room-client.tsx` (emissor e `handleWireMessage`) | asserção de regex nova em `tests/rendered-html.test.mjs` | mensagem desconhecida é ignorada silenciosamente nos dois lados — sem erro visível |
-| Novo tipo de mensagem de sinalização WS | `backend/VoiceSignaling.cs`, `app/room-client.tsx` (`handleSignalMessage`) | `tests/backend/VoiceSignalingTests.cs` (hoje só cobre `CreateTicket` — expandir) | mesma classe de risco acima, mais grave por afetar conexão da malha inteira |
-| Mudar perfil de supressão de ruído / EQ do mic | `app/voice-settings.ts`, `app/room-client.tsx` (`createVoiceSuppressor`) | `tests/voice-settings.test.mjs`, regex em `tests/rendered-html.test.mjs` | degradação de qualidade de áudio silenciosa (try/catch amplo) — testar de ouvido |
-| Mudar orçamento de bitrate de tela | `app/screen-quality.ts` | `tests/screen-quality.test.mjs` (vai travar mudanças de constante — intencional) | reduzir teto/piso sem testar monotonicidade pode gerar oscilação de qualidade |
-| Mudar CSP / origem externa nova | `worker/index.ts` | teste de regex específico da diretiva em `tests/rendered-html.test.mjs` (criar se não existir) | quebra silenciosa em produção, não em dev |
+| Novo tipo de mensagem WireMessage | `frontend/app/room-client.tsx` (emissor e `handleWireMessage`) | asserção de regex nova em `tests/rendered-html.test.mjs` | mensagem desconhecida é ignorada silenciosamente nos dois lados — sem erro visível |
+| Novo tipo de mensagem de sinalização WS | `backend/VoiceSignaling.cs`, `frontend/app/room-client.tsx` (`handleSignalMessage`) | `tests/backend/VoiceSignalingTests.cs` (hoje só cobre `CreateTicket` — expandir) | mesma classe de risco acima, mais grave por afetar conexão da malha inteira |
+| Mudar perfil de supressão de ruído / EQ do mic | `frontend/app/voice-settings.ts`, `frontend/app/room-client.tsx` (`createVoiceSuppressor`) | `tests/voice-settings.test.mjs`, regex em `tests/rendered-html.test.mjs` | degradação de qualidade de áudio silenciosa (try/catch amplo) — testar de ouvido |
+| Mudar orçamento de bitrate de tela | `frontend/app/screen-quality.ts` | `tests/screen-quality.test.mjs` (vai travar mudanças de constante — intencional) | reduzir teto/piso sem testar monotonicidade pode gerar oscilação de qualidade |
+| Mudar CSP / origem externa nova | `frontend/worker/index.ts` | teste de regex específico da diretiva em `tests/rendered-html.test.mjs` (criar se não existir) | quebra silenciosa em produção, não em dev |
 | Mudar cookie de sessão / TTL | `backend/Program.cs` (`SetSessionCookie`), `backend/Database.cs` | nenhum teste hoje — criar teste de integração | derruba todos os usuários logados se malfeito; cross-domain exige HTTPS nos dois serviços |
-| Adicionar variável de ambiente nova | `.env.example`, `backend/.env.example`, `README.md`, `docker-compose.yml`, `deployment.md` deste índice | nenhum teste automatizado cobre presença de env var | esquecer de documentar quebra deploy de quem não sabe que a variável existe |
-| Alterar integração FilmesJr | `backend/FilmesJrCatalogService.cs`, endpoints `/api/filmesjr/*` em `Program.cs`, seletor em `app/room-client.tsx` | `FilmesJrCatalogServiceTests.cs`, `rendered-html.test.mjs`, build frontend | vazar conta/Bearer ao browser; depender de shape não descrito no Swagger; URL de vídeo exigir header e não tocar no `<video>` |
+| Adicionar variável de ambiente nova | `frontend/.env.example`, `backend/.env.example`, `README.md`, `docker-compose.yml`, `deployment.md` deste índice | nenhum teste automatizado cobre presença de env var | esquecer de documentar quebra deploy de quem não sabe que a variável existe |
+| Alterar integração FilmesJr | `backend/FilmesJrCatalogService.cs`, endpoints `/api/filmesjr/*` em `Program.cs`, seletor em `frontend/app/room-client.tsx` | `FilmesJrCatalogServiceTests.cs`, `rendered-html.test.mjs`, build frontend | vazar conta/Bearer ao browser; depender de shape não descrito no Swagger; URL de vídeo exigir header e não tocar no `<video>` |

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CALL_GRID_GAP, bestGridLayout, buildCallTiles } from "../app/room-client/call-grid-layout.ts";
+import { CALL_GRID_GAP, bestGridLayout, buildCallTiles } from "../frontend/app/room-client/call-grid-layout.ts";
 
 test("bestGridLayout: um quadradinho ocupa o painel inteiro em 16:9", () => {
   assert.deepEqual(bestGridLayout(1, 1600, 900, 8), { columns: 1, rows: 1, tileWidth: 1600, tileHeight: 900 });
@@ -77,7 +77,7 @@ test("buildCallTiles: sem sessão nem chamada sobram só as transmissões", () =
 });
 
 test("tileBackgroundColor: cor de destaque escurecida e fallback da marca", async () => {
-  const { tileBackgroundColor, callStageAutoHides } = await import("../app/room-client/call-grid-layout.ts");
+  const { tileBackgroundColor, callStageAutoHides } = await import("../frontend/app/room-client/call-grid-layout.ts");
   assert.equal(tileBackgroundColor("#ffffff"), "#a6a6a6");
   assert.equal(tileBackgroundColor("#FFFFFF", 0), "#ffffff");
   assert.equal(tileBackgroundColor("roxo"), tileBackgroundColor("#68806e"));
@@ -86,7 +86,7 @@ test("tileBackgroundColor: cor de destaque escurecida e fallback da marca", asyn
 });
 
 // Grade e Foco no comportamento do Fluxer (2026-10-30): reimplementação, nada copiado.
-const layoutModule = await import("../app/room-client/call-grid-layout.ts");
+const layoutModule = await import("../frontend/app/room-client/call-grid-layout.ts");
 
 test("callGridGap e callGridPadding: espaço pela quantidade, margem pela área", () => {
   const { callGridGap, callGridPadding } = layoutModule;
@@ -219,10 +219,10 @@ test("fileira de membros: altura padrão, limites do divisor e teclado", () => {
 test("grade e Foco no código: +K, divisor acessível, preferências lembradas e configurações de Voz e vídeo", async () => {
   const { readFile } = await import("node:fs/promises");
   const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
-  const grid = await read("app/room-client/call-grid.tsx");
-  const room = await read("app/room-client.tsx");
-  const workspace = await read("app/workspace-client.tsx");
-  const hook = await read("app/room-client/use-call-speaker-ranks.ts");
+  const grid = await read("frontend/app/room-client/call-grid.tsx");
+  const room = await read("frontend/app/room-client.tsx");
+  const workspace = await read("frontend/app/workspace-client.tsx");
+  const hook = await read("frontend/app/room-client/use-call-speaker-ranks.ts");
   // grade: ResizeObserver + fitCallGrid, margem e espaço vindos do cálculo, +K abre o Foco
   assert.match(grid, /const fit = fitCallGrid\(tiles\.length \+ \(trailing \? 1 : 0\), size\.width, size\.height\);/);
   assert.match(grid, /style=\{\{ padding: `\$\{fit\.paddingY\}px \$\{fit\.paddingX\}px` \}\}/);

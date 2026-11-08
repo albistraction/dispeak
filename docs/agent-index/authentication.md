@@ -20,8 +20,8 @@ e-mail da conta, token opaco de uso único e revoga todas as sessões anteriores
   PBKDF2-SHA256, 310 mil iterações, geração de tokens opacos.
 - [`backend/EmailSender.cs`](../../backend/EmailSender.cs) — e-mails de
   aprovação e recuperação via Resend (opcional).
-- [`app/page.tsx`](../../app/page.tsx) — portão de conta e `AdminPanel`.
-- [`app/api-client.ts`](../../app/api-client.ts) — `onSessionExpired`,
+- [`frontend/app/page.tsx`](../../frontend/app/page.tsx) — portão de conta e `AdminPanel`.
+- [`frontend/app/api-client.ts`](../../frontend/app/api-client.ts) — `onSessionExpired`,
   cookie via `credentials:"include"`.
 
 ## Componentes/símbolos principais
@@ -136,9 +136,9 @@ registro/aprovação completo, nem para `EmailSender`. Ver
 2. **Login**: `POST /api/auth/login` → verifica hash → cria linha em
    `sessions` → `Set-Cookie: circulo_session`.
 3. **Recuperação**: `POST /api/auth/forgot-password` → token com hash no banco
-   → Resend entrega link para `app/page.tsx` → `POST /api/auth/reset-password`
+   → Resend entrega link para `frontend/app/page.tsx` → `POST /api/auth/reset-password`
    troca o hash da senha e revoga tokens/sessões antigas.
 4. **Sessão expirada em uso**: qualquer mutação que devolva `401` fora de
-   `/api/auth/*` dispara `onSessionExpired()` em `app/api-client.ts` →
-   `app/page.tsx` reconfirma via `GET /api/auth/me` e, se de fato expirou,
+   `/api/auth/*` dispara `onSessionExpired()` em `frontend/app/api-client.ts` →
+   `frontend/app/page.tsx` reconfirma via `GET /api/auth/me` e, se de fato expirou,
    desloga o usuário com aviso pt-BR.

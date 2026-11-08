@@ -13,7 +13,7 @@ import {
   normalizeCatalogPlaybacks,
   sameCatalogPlayback,
   shouldReloadSyncMedia,
-} from "../app/playback-sync.ts";
+} from "../frontend/app/playback-sync.ts";
 
 test("fila do catálogo mantém só um item por temporada e episódio", () => {
   const normalized = normalizeCatalogPlaybacks([

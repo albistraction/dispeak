@@ -6,7 +6,7 @@
 
 Cobre tudo que não é polling HTTP simples: a conexão WebSocket de
 sinalização WebRTC ([`backend/VoiceSignaling.cs`](../../backend/VoiceSignaling.cs)
-+ [`app/room-client.tsx`](../../app/room-client.tsx)), a presença "quente"
++ [`frontend/app/room-client.tsx`](../../frontend/app/room-client.tsx)), a presença "quente"
 de quem está em voz, o indicador de digitação
 ([`backend/ChatTypingRegistry.cs`](../../backend/ChatTypingRegistry.cs)) e,
 desde a migração descrita em "Hub de workspace" abaixo, o hub de tempo real
@@ -231,7 +231,7 @@ deliberadamente curta.
 
 Cliente↔servidor, JSON, campo `type` discrimina (ver
 [`VoiceSignaling.cs`](../../backend/VoiceSignaling.cs) e o tipo
-`SignalMessage` em `app/room-client.tsx`):
+`SignalMessage` em `frontend/app/room-client.tsx`):
 
 | Direção | Tipo | Campos | Roteamento |
 |---|---|---|---|
@@ -251,7 +251,7 @@ Cliente↔servidor, JSON, campo `type` discrimina (ver
 
 ## Eventos (datachannel `"concord-control"`, sobre a malha WebRTC — não sobre o WS de sinalização)
 
-Definidos em `WireMessage` (`app/room-client.tsx`):
+Definidos em `WireMessage` (`frontend/app/room-client.tsx`):
 `vote_request`, `vote`, `vote_result`, `playback_state`, `screen_state`
 (legado), `media_state` (substitui `screen_state` para anunciar
 tela/webcam), `screen_source_state` (`minimized`: quem transmite pelo app desktop
@@ -319,7 +319,7 @@ Há uma presença geral de conta e dois níveis específicos para voz (ver tamb�
 No cliente, `workspace-client.tsx` mescla ainda um terceiro nível: eventos WS
 repassados por `RoomClient` (`onVoicePresenceUpsert`/`Remove`) e eventos do
 hub (`voice_roster_changed`) num roster **por sessão**, não só por usuário —
-ver [`app/workspace-client/voice-roster.ts`](../../app/workspace-client/voice-roster.ts).
+ver [`frontend/app/workspace-client/voice-roster.ts`](../../frontend/app/workspace-client/voice-roster.ts).
 Corrige um bug real: antes o `Map` era `userId → {member, receivedAt}`, então
 QUALQUER saída (uma aba entre várias, uma sessão adormecida sobreposta por uma
 retomada) apagava a pessoa inteira da sidebar mesmo com outra sessão dela
@@ -371,7 +371,7 @@ usuário realmente muda (mesma otimização de antes, agora ciente de sessão).
 ## Hub de workspace (sessão de usuário)
 
 `backend/WorkspaceRealtime.cs` (`WorkspaceRealtimeRegistry`) + o efeito de
-conexão em `app/workspace-client.tsx` substituem o polling REST periódico
+conexão em `frontend/app/workspace-client.tsx` substituem o polling REST periódico
 que existia para: chamada privada (`GET /api/private-calls/active` a cada
 1s, **sem nenhuma guarda** — o pior caso), amizades/DMs (`/api/friends` +
 `/api/direct` a cada 4s), membros de servidor (`/api/servers/{id}/members`
@@ -404,7 +404,7 @@ maioria carrega só o `type` — `call_changed`, `social_changed`,
 `backend/Program.cs:869` depois de qualquer mudança de cargo), `mention_changed`
 — e o cliente decide qual REST já existente refazer
 (`refreshCall`/`refreshSocial`/`refreshMembers`/`refreshMentions`; `roles_changed`
-só refaz os membros se for do servidor aberto, `app/workspace-client.tsx:630`). Só
+só refaz os membros se for do servidor aberto, `frontend/app/workspace-client.tsx:630`). Só
 `voice_roster_changed` carrega o dado (`{kind: "joined"|"updated"|"left",
 revision: number, rosterEpoch: string, member: VoiceMember}`), porque a origem
 (`VoiceSignalingRegistry.RosterChanged`) já tem o snapshot em mãos e o
@@ -473,9 +473,9 @@ mesmo investimento ainda).
 
 ## Reconexão
 
-Cliente (`app/room-client.tsx`), efeito de `activeVoiceChannelId`, delegando a
+Cliente (`frontend/app/room-client.tsx`), efeito de `activeVoiceChannelId`, delegando a
 máquina de conexão em si a
-[`app/room-client/voice-signal-connection.ts`](../../app/room-client/voice-signal-connection.ts)
+[`frontend/app/room-client/voice-signal-connection.ts`](../../frontend/app/room-client/voice-signal-connection.ts)
 (`VoiceSignalConnection`, testado com fakes em
 `tests/voice-signal-connection.test.mjs`):
 
@@ -512,7 +512,7 @@ volta sozinha", "participante piscando na sidebar"):
   NUNCA grava o id em `localSessionIdRef` — só o expõe para diagnóstico. Só
   `handleSignalMessage` (ao processar um `signal_ready` da época vigente)
   decide `decideSessionResumption(previousConfirmadoAntes, data.sessionId)`
-  (`app/room-client/connection-recovery.ts`) e SÓ ENTÃO grava
+  (`frontend/app/room-client/connection-recovery.ts`) e SÓ ENTÃO grava
   `localSessionIdRef.current = data.sessionId`.
 - **Fases**: `idle → fetching-ticket → opening-socket → awaiting-signal-ready
   → ready`. `onopen` só avança para `awaiting-signal-ready` (mapeado para
@@ -551,7 +551,7 @@ volta sozinha", "participante piscando na sidebar"):
   `armMeshTeardownTimer` (`SIGNALING_RECONNECT_GRACE_MS`, 60s) — só se esse
   timer disparar (a sinalização não voltou a tempo) é que
   `closeVoiceMesh`/`stopCurrentScreen`/`stopCamera` rodam de verdade
-  (`shouldTeardownAfterSignalingLoss`, em `app/room-client/connection-recovery.ts`).
+  (`shouldTeardownAfterSignalingLoss`, em `frontend/app/room-client/connection-recovery.ts`).
 - `scheduleReconnect` usa `computeBackoffDelayMs` (exponencial `1000ms *
   2^tentativa`, teto 8s, **com jitter simétrico**), exceto num fechamento por
   `[EVENT:server_draining]`/código 4009, que reconecta quase na hora (jitter
@@ -584,7 +584,7 @@ volta sozinha", "participante piscando na sidebar"):
   sala e o dock mostra "Sem conexão — tentando de novo", sem toast a cada
   tentativa. O botão "Tentar novamente" (`RoomClientHandle.retryVoiceConnection`)
   só antecipa a próxima tentativa.
-- **Estado em camadas** (`app/room-client/call-connection-state.ts`,
+- **Estado em camadas** (`frontend/app/room-client/call-connection-state.ts`,
   `RoomClientHandle.getCallConnectionState` + prop
   `onCallConnectionStateChange`): voz (`idle|connecting|connected|degraded|
   recovering|offline-retrying`, com `nextRetryAt`), presença
@@ -638,7 +638,7 @@ local e rearma o watchdog; se ainda não havia oferta, a renegociação pendente
 é retomada assim que o peer volta a `stable`.
 
 **Fila serializada de mensagens recebidas:** `nextSocket.onmessage` só faz o
-`JSON.parse` e empurra para uma `AsyncSerialQueue` (`app/room-client/async-message-queue.ts`)
+`JSON.parse` e empurra para uma `AsyncSerialQueue` (`frontend/app/room-client/async-message-queue.ts`)
 — processamento nunca concorrente, uma mensagem por vez, na ordem de chegada.
 Uma mensagem que lança erro (síncrono ou de uma rejeição assíncrona real, ex.:
 `setRemoteDescription` falhando no meio) é capturada e logada sem travar as
@@ -648,7 +648,7 @@ da chamada.
 
 ## Ciclo de vida da página (BFCache, aba oculta)
 
-`app/workspace-client.tsx` registra `pagehide` para dois efeitos colaterais
+`frontend/app/workspace-client.tsx` registra `pagehide` para dois efeitos colaterais
 de rede best-effort: sair da presença de voz (`POST /api/voice/presence/leave`)
 e encerrar uma ligação privada (`POST /api/private-calls/{id}/end`). **Bug
 real corrigido nesta rodada**: o handler de presença de voz não checava

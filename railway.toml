@@ -1,20 +1,11 @@
 [build]
 builder = "DOCKERFILE"
-dockerfilePath = "Dockerfile.frontend"
+dockerfilePath = "frontend/Dockerfile"
 # Só o que entra no build do frontend dispara deploy: commit só de desktop/,
 # backend/, docs/ ou tests/ não redeploya este serviço. Padrões a partir da
-# raiz do repositório. Arquivo novo que o build passe a ler entra aqui.
+# raiz do repositório; o contexto do build é a raiz e o Dockerfile copia frontend/.
 watchPatterns = [
-  "/app/**",
-  "/worker/**",
-  "/public/**",
-  "/package.json",
-  "/package-lock.json",
-  "/vite.config.ts",
-  "/tsconfig.json",
-  "/postcss.config.mjs",
-  "/next-env.d.ts",
-  "/Dockerfile.frontend",
+  "/frontend/**",
   "/.dockerignore",
   "/railway.toml",
 ]

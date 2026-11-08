@@ -13,7 +13,7 @@ import {
   SCREEN_UPLOAD_BUDGET_KBPS,
   screenDegradationPreference,
   screenEncodingFor,
-} from "../app/screen-quality.ts";
+} from "../frontend/app/screen-quality.ts";
 
 const kbps = (encoding) => encoding.maxBitrate / 1000;
 
@@ -163,7 +163,7 @@ test("o reajuste periódico da tela só chama setParameters quando a codificaç�
     assert.notEqual(screenEncodingKey({ ...base, ...change }, "maintain-resolution"), screenEncodingKey(base, "maintain-resolution"));
   assert.notEqual(screenEncodingKey(base, "maintain-framerate"), screenEncodingKey(base, "maintain-resolution"));
   const { readFile } = await import("node:fs/promises");
-  const room = await readFile(new URL("../app/room-client.tsx", import.meta.url), "utf8");
+  const room = await readFile(new URL("../frontend/app/room-client.tsx", import.meta.url), "utf8");
   assert.ok(room.includes("if (appliedScreenEncodingRef.current.get(sender) === appliedKey) return;"));
   assert.ok(room.includes("appliedScreenEncodingRef.current.delete(sender);"), "falha no setParameters libera nova tentativa");
   assert.ok(room.includes("if (sfuSender) await applyScreenEncoding(sfuSender, 1, 0, true);"), "perda oscilando não reconfigura o encoder da publicação no SFU");

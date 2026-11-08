@@ -20,8 +20,8 @@ description: Reestrutura código do Concord sem mudar comportamento — extrair 
 3. **Rede de segurança**: se o trecho não tem teste executável, escreva um
    antes (caracterização) e confirme que passa no código atual.
 4. **Refatorar em passos pequenos**; rode os testes do módulo a cada passo.
-   Extração de lógica pura vai para `app/room-client/*.ts` ou
-   `app/workspace-client/*.ts`, sem importar o componente (ARQ-03).
+   Extração de lógica pura vai para `frontend/app/room-client/*.ts` ou
+   `frontend/app/workspace-client/*.ts`, sem importar o componente (ARQ-03).
 5. **Atualizar as regex** que apontavam para o local antigo, apontando para o
    novo — não apague a asserção.
 6. **Comparar**: mesmos testes, mesmo resultado; diff sem mudança de string de

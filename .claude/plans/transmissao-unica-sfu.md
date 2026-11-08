@@ -141,7 +141,7 @@ vale trocar depois e apagar mais essa mecânica.
 ### 4.3 Frontend — a maior simplificação do projeto
 
 Nova dependência: `livekit-client`. Ela **paga o próprio peso**: some de
-[`app/room-client.tsx`](../../app/room-client.tsx) toda a mecânica de malha —
+[`frontend/app/room-client.tsx`](../../frontend/app/room-client.tsx) toda a mecânica de malha —
 
 | Sai | Entra |
 |---|---|
@@ -169,7 +169,7 @@ UI: `.stream-spec` e o `.window-title` passam a distinguir a origem
 (`AO VIVO — SFU` em vez de `AO VIVO — P2P`), e o `.connection-state` reflete o
 estado do `Room`. Nenhuma classe CSS nova é necessária.
 
-### 4.4 CSP — `worker/index.ts`
+### 4.4 CSP — `frontend/worker/index.ts`
 
 `connect-src` precisa da origem do LiveKit (`wss://…` e `https://…`). É o passo
 que só quebra em produção; o teste de CSP em `tests/rendered-html.test.mjs` tem
@@ -179,7 +179,7 @@ que ser atualizado no mesmo commit.
 
 `docker-compose.yml` ganha o serviço `livekit` (imagem `livekit/livekit-server`,
 portas UDP 50000-60000 para mídia + 7880/7881). Variáveis novas em
-`.env.example` / `backend/.env.example` / `README.md`:
+`frontend/.env.example` / `backend/.env.example` / `README.md`:
 `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `NEXT_PUBLIC_LIVEKIT_URL`.
 
 ⚠️ `NEXT_PUBLIC_LIVEKIT_URL` entra no bundle em **build time**, igual a
@@ -228,7 +228,7 @@ Fase 2 precisa remover essa asserção **deliberadamente**, no mesmo commit em q
 o `README.md` for reescrito (§5). Não remova de passagem para "fazer o teste passar".
 
 **Fase 2 — cliente SFU atrás de flag**
-4. `livekit-client` no `package.json`.
+4. `livekit-client` no `frontend/package.json`.
 5. `room-client.tsx` ganha o caminho SFU **ao lado** do mesh, escolhido por
    `channel.transport`. Sim, o arquivo cresce temporariamente.
 6. CSP + teste de CSP.

@@ -5,7 +5,7 @@ import test from "node:test";
 const root = new URL("../", import.meta.url);
 
 test("mantém interações de volume dentro dos popovers de áudio", async () => {
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
 
   assert.match(workspace, /memberVolumeMenu && <div className="member-context-menu /);
   assert.match(workspace, /memberVolumeMenu && !target\.closest\("\.member-context-menu"\)/);
@@ -17,7 +17,7 @@ test("mantém interações de volume dentro dos popovers de áudio", async () =>
 });
 
 test("ancora o controle da sidebar na própria divisória no desktop", async () => {
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
 
   assert.equal(workspace.match(/className="sidebar-edge-toggle /g)?.length, 1);
   // a divisória fica depois da barra de servidores (RAIL_WIDTH) e da lista de canais, ou só da barra quando a lista está recolhida
@@ -28,12 +28,12 @@ test("ancora o controle da sidebar na própria divisória no desktop", async () 
 
 test("substitui title nativo por hints globais do Concord", async () => {
   const [provider, buttons, layout, workspace, room, dialog] = await Promise.all([
-    readFile(new URL("app/ui/tooltip-provider.tsx", root), "utf8"),
-    readFile(new URL("app/ui/button.tsx", root), "utf8"),
-    readFile(new URL("app/layout.tsx", root), "utf8"),
-    readFile(new URL("app/workspace-client.tsx", root), "utf8"),
-    readFile(new URL("app/room-client.tsx", root), "utf8"),
-    readFile(new URL("app/ui/dialog.tsx", root), "utf8"),
+    readFile(new URL("frontend/app/ui/tooltip-provider.tsx", root), "utf8"),
+    readFile(new URL("frontend/app/ui/button.tsx", root), "utf8"),
+    readFile(new URL("frontend/app/layout.tsx", root), "utf8"),
+    readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8"),
+    readFile(new URL("frontend/app/room-client.tsx", root), "utf8"),
+    readFile(new URL("frontend/app/ui/dialog.tsx", root), "utf8"),
   ]);
 
   assert.match(provider, /const TOOLTIP_SELECTOR = "\[data-tooltip\]"/);

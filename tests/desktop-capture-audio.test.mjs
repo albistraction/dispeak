@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseRingLayout, readNewFrames } from "../app/desktop-capture-audio.ts";
+import { parseRingLayout, readNewFrames } from "../frontend/app/desktop-capture-audio.ts";
 
 const layout = { capacityFrames: 4, sampleRate: 48000, channels: 2, headerBytes: 16 };
 

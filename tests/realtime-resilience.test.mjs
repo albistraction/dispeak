@@ -6,8 +6,8 @@ const root = new URL("../", import.meta.url);
 
 test("queda do backend não inicia tempestade de peers nem mantém socket meio-aberto", async () => {
   const [room, workspace, backend] = await Promise.all([
-    readFile(new URL("app/room-client.tsx", root), "utf8"),
-    readFile(new URL("app/workspace-client.tsx", root), "utf8"),
+    readFile(new URL("frontend/app/room-client.tsx", root), "utf8"),
+    readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8"),
     readFile(new URL("backend/WorkspaceRealtime.cs", root), "utf8"),
   ]);
 
@@ -26,7 +26,7 @@ test("queda do backend não inicia tempestade de peers nem mantém socket meio-a
 });
 
 test("polling do chat é single-flight e recua durante 502", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   assert.match(room, /MESSAGE_POLL_MAX_BACKOFF_MS = 30_000/);
   assert.match(room, /TYPING_POLL_MAX_BACKOFF_MS = 12_000/);
   assert.doesNotMatch(room, /window\.setInterval\(loadMessages/);
@@ -42,7 +42,7 @@ test("polling do chat é single-flight e recua durante 502", async () => {
 // só travamos que room-client.tsx REALMENTE usa esse módulo do jeito certo,
 // por regex sobre o código-fonte (mesmo estilo dos outros testes deste arquivo).
 test("connectSocket usa a máquina de conexão por época em vez de checar só signalSocketRef", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
 
   assert.match(room, /import \{ VoiceSignalConnection, type SignalConnectCallbacks, type SignalConnectDeps, type SignalSocketLike \} from "\.\/room-client\/voice-signal-connection"/);
   assert.match(room, /const connection = new VoiceSignalConnection<\{ ticket: string; sessionId: string \} & TurnConfiguration>\(\)/);
@@ -80,7 +80,7 @@ test("connectSocket usa a máquina de conexão por época em vez de checar só s
 });
 
 test("VoiceSignalConnection: época/trava única/fases documentadas no módulo extraído", async () => {
-  const connectionModule = await readFile(new URL("app/room-client/voice-signal-connection.ts", root), "utf8");
+  const connectionModule = await readFile(new URL("frontend/app/room-client/voice-signal-connection.ts", root), "utf8");
   assert.match(connectionModule, /if \(this\.disposed \|\| this\.connecting\) return;/);
   assert.match(connectionModule, /if \(this\.currentSocket && this\.currentSocket\.readyState !== SIGNAL_SOCKET_CLOSED\) return;/);
   assert.match(connectionModule, /confirmReady\(epoch: number\): boolean/);
@@ -92,15 +92,15 @@ test("VoiceSignalConnection: época/trava única/fases documentadas no módulo e
 // própria página vai retomar pelo pageshow — bug real corrigido nesta rodada
 // (o handler de voz não checava `persisted` nenhuma vez antes).
 test("pagehide de voz e de ligação privada respeitam event.persisted (BFCache)", async () => {
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   assert.match(workspace, /const leaveOnPageHide = \(event: PageTransitionEvent\) => \{\s*if \(event\.persisted\) return;/);
   assert.match(workspace, /const endOnPageHide = \(event: PageTransitionEvent\) => \{\s*if \(event\.persisted\) return;/);
 });
 
 // Roster/sidebar por SESSÃO, não só por usuário — ver app/workspace-client/voice-roster.ts.
 test("roster de voz é reconciliado por sessão (duas abas do mesmo usuário não se apagam)", async () => {
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const voiceRoster = await readFile(new URL("app/workspace-client/voice-roster.ts", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const voiceRoster = await readFile(new URL("frontend/app/workspace-client/voice-roster.ts", root), "utf8");
   const signaling = await readFile(new URL("backend/VoiceSignaling.cs", root), "utf8");
   const models = await readFile(new URL("backend/Models.cs", root), "utf8");
 
@@ -125,7 +125,7 @@ test("roster de voz é reconciliado por sessão (duas abas do mesmo usuário nã
 // como "negociação com par não convergiu a tempo" duas vezes seguidas para o
 // mesmo par), sem nunca poder ter sucesso — só gerando churn.
 test("watchdog de conectividade so recria o peer com sinalizacao estavel", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
 
   assert.match(room, /const SIGNAL_STABILITY_WINDOW_MS = 5_000;/);
   assert.match(room, /const signalReadySinceRef = useRef<number \| null>\(null\);/);
@@ -151,7 +151,7 @@ test("watchdog de conectividade so recria o peer com sinalizacao estavel", async
 // único por várias tentativas com backoff (mesmo helper já usado no polling
 // de chat e na reconexão de sinalização — computeBackoffDelayMs).
 test("assinatura de transmissão pelo SFU tenta várias vezes com backoff antes de desistir", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
 
   assert.match(room, /const SFU_SUBSCRIBE_MAX_ATTEMPTS = 4;/);
   assert.match(room, /const SFU_SUBSCRIBE_RETRY_BASE_MS = 1_000;/);
@@ -173,8 +173,8 @@ test("assinatura de transmissão pelo SFU tenta várias vezes com backoff antes 
 // espera as tentativas com backoff restantes esgotarem (~8s) para ter
 // imagem; o SFU continua tentando se recuperar em paralelo.
 test("assinatura da tela pelo SFU falhando pede fallback por P2P já na primeira falha", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const types = await readFile(new URL("app/room-client/types.ts", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const types = await readFile(new URL("frontend/app/room-client/types.ts", root), "utf8");
 
   assert.match(types, /\{ type: "request_mesh_fallback"; streamId: string \}/);
 
@@ -206,7 +206,7 @@ test("assinatura da tela pelo SFU falhando pede fallback por P2P já na primeira
 // coexistindo (decisão deliberada, ver teste de roster por sessão acima).
 test("exclusividade de voz cross-plataforma: platform viaja no ticket e só expulsa plataforma diferente", async () => {
   const [room, signaling, backplane, models] = await Promise.all([
-    readFile(new URL("app/room-client.tsx", root), "utf8"),
+    readFile(new URL("frontend/app/room-client.tsx", root), "utf8"),
     readFile(new URL("backend/VoiceSignaling.cs", root), "utf8"),
     readFile(new URL("backend/VoiceRealtimeBackplane.cs", root), "utf8"),
     readFile(new URL("backend/Models.cs", root), "utf8"),
@@ -245,7 +245,7 @@ test("exclusividade de voz cross-plataforma: platform viaja no ticket e só expu
 // aqui ficam só os invariantes de ligação no room-client/workspace/backend.
 test("lease perdido (4012) fecha o socket no backend e o cliente entra de novo sem retomada", async () => {
   const [room, backend] = await Promise.all([
-    readFile(new URL("app/room-client.tsx", root), "utf8"),
+    readFile(new URL("frontend/app/room-client.tsx", root), "utf8"),
     readFile(new URL("backend/VoiceSignaling.cs", root), "utf8"),
   ]);
   assert.match(backend, /public const int SessionLostCloseCode = 4012;/);
@@ -258,7 +258,7 @@ test("lease perdido (4012) fecha o socket no backend e o cliente entra de novo s
 });
 
 test("signal_ready decide a retomada ANTES de reenviar intenções e republica a tela numa sessão nova", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   const start = room.indexOf('if (data.type === "signal_ready") {');
   const block = room.slice(start, room.indexOf('if (data.type === "peer_joined") {', start));
   assert.ok(block.indexOf("decideSessionResumption(") < block.indexOf("flushPendingSignalIntents()"), "flush depois da decisão de retomada");
@@ -270,7 +270,7 @@ test("signal_ready decide a retomada ANTES de reenviar intenções e republica a
 
 test("saída da presença de voz leva a sessão da aba (RT-01) e o roster usa a época", async () => {
   const [workspace, program] = await Promise.all([
-    readFile(new URL("app/workspace-client.tsx", root), "utf8"),
+    readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8"),
     readFile(new URL("backend/Program.cs", root), "utf8"),
   ]);
   assert.match(workspace, /voicePresenceLeavePath\(sessionId, "\/api\/voice\/presence\/leave"\)/);
@@ -285,7 +285,7 @@ test("registro SFU no backplane (ARQ-08) e 400 tipado no proxy", async () => {
   const [registry, program, sfu] = await Promise.all([
     readFile(new URL("backend/SfuSessionRegistry.cs", root), "utf8"),
     readFile(new URL("backend/Program.cs", root), "utf8"),
-    readFile(new URL("app/cloudflare-sfu.ts", root), "utf8"),
+    readFile(new URL("frontend/app/cloudflare-sfu.ts", root), "utf8"),
   ]);
   assert.doesNotMatch(registry, /ConcurrentDictionary/, "estado do SFU não pode ficar num dicionário do processo");
   assert.match(registry, /IVoiceRealtimeBackplane backplane/);
@@ -295,7 +295,7 @@ test("registro SFU no backplane (ARQ-08) e 400 tipado no proxy", async () => {
 });
 
 test("recuperação da tela: vigia do envio no afinador, ponte P2P e desistência explícita", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   assert.match(room, /checkOutboundStall\(sfuSender, sfuReport, sfuPublication\)/);
   assert.match(room, /evaluateOutboundStall\(outboundStallRef\.current, readOutboundProbe\(/);
   // A2: a recuperação da SESSÃO não tem mais "keepTrying" (teto curto); a minha tela segue no retry contínuo.
@@ -313,7 +313,7 @@ test("recuperação da tela: vigia do envio no afinador, ponte P2P e desistênci
 // comportamento das decisões está em tests/call-connection-state.test.mjs e
 // tests/stream-recovery.test.mjs.
 test("publicação da tela: época conferida depois de cada await, ponte com timer em ref e só senders de ponte", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   const retry = room.slice(room.indexOf("function scheduleScreenPublishRetry("), room.indexOf("function handleSfuRepublishRequest("));
   assert.match(retry, /const epoch = bumpScreenPublishEpoch\(\);/);
   assert.match(retry, /await ensureSfuSession\(\);\s*if \(!sfu\) \{\s*if \(epoch !== screenPublishEpochRef\.current\) return;/, "A3: recheca a época depois de ensureSfuSession");
@@ -342,7 +342,7 @@ test("publicação da tela: época conferida depois de cada await, ponte com tim
 
 test("4012 repetido não vira laço e o servidor renova o lease com o socket aberto (M1)", async () => {
   const [room, backend, program] = await Promise.all([
-    readFile(new URL("app/room-client.tsx", root), "utf8"),
+    readFile(new URL("frontend/app/room-client.tsx", root), "utf8"),
     readFile(new URL("backend/VoiceSignaling.cs", root), "utf8"),
     readFile(new URL("backend/Program.cs", root), "utf8"),
   ]);

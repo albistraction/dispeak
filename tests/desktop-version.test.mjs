@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isNewerVersion } from "../app/workspace-client/desktop-version.ts";
+import { isNewerVersion } from "../frontend/app/workspace-client/desktop-version.ts";
 
 test("versão do desktop: comparação numérica por parte, não de texto", () => {
   assert.equal(isNewerVersion("1.0.1", "1.0.0"), true); // 0.7.40 se apresenta como 1.0.0
@@ -18,7 +18,7 @@ test("versão inválida nunca dispara o aviso de atualização", () => {
 });
 
 test("faixa do instalador só para quem não se atualiza sozinho (anteriores à 1.0.3)", async () => {
-  const { needsManualDesktopUpdate } = await import("../app/workspace-client/desktop-version.ts");
+  const { needsManualDesktopUpdate } = await import("../frontend/app/workspace-client/desktop-version.ts");
   assert.equal(needsManualDesktopUpdate("1.0.0"), true); // 0.7.40
   assert.equal(needsManualDesktopUpdate("1.0.1"), true);
   assert.equal(needsManualDesktopUpdate("1.0.2"), true);

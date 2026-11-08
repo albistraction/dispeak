@@ -11,7 +11,7 @@ async function renderWithEnv(env) {
   const saved = Object.fromEntries(RUNTIME_ENV_KEYS.map((key) => [key, process.env[key]]));
   for (const key of RUNTIME_ENV_KEYS) { if (key in env) process.env[key] = env[key]; else delete process.env[key]; }
   try {
-    const workerUrl = new URL("../dist/server/index.js", import.meta.url);
+    const workerUrl = new URL("../frontend/dist/server/index.js", import.meta.url);
     workerUrl.searchParams.set("test", `${process.pid}`);
     const { default: worker } = await import(workerUrl.href);
     const response = await worker.fetch(
@@ -58,7 +58,7 @@ test("CSP monta o wss: do connect-src a partir da API_URL de runtime, sem domín
     assert.doesNotMatch(connectSrcOf(csp), /wss:/);
   }
 
-  const worker = await readFile(new URL("worker/index.ts", root), "utf8");
+  const worker = await readFile(new URL("frontend/worker/index.ts", root), "utf8");
   assert.doesNotMatch(worker, /backend-concord-chat-(production|homologacao)/);
 });
 
@@ -71,8 +71,8 @@ test("layout entrega a configuração de runtime numa meta, por requisição", a
 });
 
 test("recuperação de senha usa token opaco, resposta não enumerável e encerra sessões antigas", async () => {
-  const account = await readFile(new URL("app/page.tsx", root), "utf8");
-  const apiClient = await readFile(new URL("app/api-client.ts", root), "utf8");
+  const account = await readFile(new URL("frontend/app/page.tsx", root), "utf8");
+  const apiClient = await readFile(new URL("frontend/app/api-client.ts", root), "utf8");
   const models = await readFile(new URL("backend/Models.cs", root), "utf8");
   const database = await readFile(new URL("backend/Database.cs", root), "utf8");
   const email = await readFile(new URL("backend/EmailSender.cs", root), "utf8");
@@ -100,17 +100,17 @@ test("recuperação de senha usa token opaco, resposta não enumerável e encerr
 });
 
 test("keeps provider credentials outside the app and enables screen audio", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const rtcConfig = await readFile(new URL("app/room-client/rtc-config.ts", root), "utf8");
-  const account = await readFile(new URL("app/page.tsx", root), "utf8");
-  const adminPanel = await readFile(new URL("app/features/account/admin-panel.tsx", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const rtcConfig = await readFile(new URL("frontend/app/room-client/rtc-config.ts", root), "utf8");
+  const account = await readFile(new URL("frontend/app/page.tsx", root), "utf8");
+  const adminPanel = await readFile(new URL("frontend/app/features/account/admin-panel.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   const backend = await readFile(new URL("backend/Program.cs", root), "utf8");
   const communities = await readFile(new URL("backend/Database.Communities.cs", root), "utf8");
   const signaling = await readFile(new URL("backend/VoiceSignaling.cs", root), "utf8");
-  const packageJson = await readFile(new URL("package.json", root), "utf8");
+  const packageJson = await readFile(new URL("frontend/package.json", root), "utf8");
   assert.doesNotMatch(room, /paramountplus\.com\/br/);
-  const shareDialog = await readFile(new URL("app/room-client/screen-share-dialog.tsx", root), "utf8");
+  const shareDialog = await readFile(new URL("frontend/app/room-client/screen-share-dialog.tsx", root), "utf8");
   assert.match(room, /<ScreenShareDialog open=\{shareModal\}[^\n]*channelName=\{channel\.name\}/);
   assert.match(room, /getDisplayMedia/);
   assert.match(room, /audio: shareAudio \? displayAudioConstraints\(supportedAudioConstraints\) : false/);
@@ -157,7 +157,7 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(workspace, /voice-dock/);
   assert.match(workspace, /Entrar com microfone mudo/);
   assert.match(workspace, /Entrar com som mudo/);
-  assert.match(await readFile(new URL("app/workspace-client/settings-layer.tsx", root), "utf8"), /ariaLabel="Configurações pessoais"/);
+  assert.match(await readFile(new URL("frontend/app/workspace-client/settings-layer.tsx", root), "utf8"), /ariaLabel="Configurações pessoais"/);
   assert.match(workspace, /Desligado/);
   assert.match(workspace, /Padrão/);
   assert.match(workspace, /Forte/);
@@ -210,7 +210,7 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(room, /voiceMeshPeersRef/);
   // Cadeia do microfone em app/room-client/voice-chain.ts (buildVoiceChain,
   // a mesma que scripts/voice-bench.mjs mede); RNNoise num processador próprio.
-  const voiceChain = await readFile(new URL("app/room-client/voice-chain.ts", root), "utf8");
+  const voiceChain = await readFile(new URL("frontend/app/room-client/voice-chain.ts", root), "utf8");
   assert.match(room, /rnnoise_simd\.wasm\?url/);
   assert.match(room, /chain = await buildVoiceChain\(context, source, settings,/);
   assert.doesNotMatch(voiceChain, /createDynamicsCompressor/);
@@ -232,12 +232,12 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
 });
 
 test("emite TURN temporário somente pelo backend autenticado", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const rtcConfig = await readFile(new URL("app/room-client/rtc-config.ts", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const rtcConfig = await readFile(new URL("frontend/app/room-client/rtc-config.ts", root), "utf8");
   const backend = await readFile(new URL("backend/Program.cs", root), "utf8");
   const turnService = await readFile(new URL("backend/CloudflareTurnService.cs", root), "utf8");
-  const sfu = await readFile(new URL("app/cloudflare-sfu.ts", root), "utf8");
-  const frontendEnv = await readFile(new URL(".env.example", root), "utf8");
+  const sfu = await readFile(new URL("frontend/app/cloudflare-sfu.ts", root), "utf8");
+  const frontendEnv = await readFile(new URL("frontend/.env.example", root), "utf8");
 
   assert.match(backend, /CloudflareTurnService/);
   assert.match(backend, /api\/voice\/\{channelId:guid\}\/ice-servers/);
@@ -261,11 +261,11 @@ test("emite TURN temporário somente pelo backend autenticado", async () => {
 });
 
 test("toca eventos da sala, separa a tarja e controla o volume da tela", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const rtcConfig = await readFile(new URL("app/room-client/rtc-config.ts", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const sounds = await readFile(new URL("app/ui-sounds.ts", root), "utf8");
-  const styles = await readFile(new URL("app/globals.css", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const rtcConfig = await readFile(new URL("frontend/app/room-client/rtc-config.ts", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const sounds = await readFile(new URL("frontend/app/ui-sounds.ts", root), "utf8");
+  const styles = await readFile(new URL("frontend/app/globals.css", root), "utf8");
 
   for (const event of ["voice-enter", "voice-leave", "stream-start", "mic-mute", "mic-unmute", "audio-mute", "audio-unmute"]) {
     assert.match(sounds, new RegExp(`"${event}"`));
@@ -300,8 +300,8 @@ test("toca eventos da sala, separa a tarja e controla o volume da tela", async (
 });
 
 test("republica a tela após reconexão e remove presença abandonada", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   const backend = await readFile(new URL("backend/Program.cs", root), "utf8");
   const signaling = await readFile(new URL("backend/VoiceSignaling.cs", root), "utf8");
 
@@ -379,11 +379,11 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.match(signaling, /type = "presence_state"/);
   assert.match(signaling, /TrySendAsync/);
   assert.ok((signaling.match(/TrySendRawAsync\(client/g) ?? []).length >= 2, "entrada e saída não podem falhar por causa de outro socket encerrado");
-  assert.match(await readFile(new URL("app/workspace-client/server-rail.tsx", root), "utf8"), /<BrandMark className="h-8 w-8" \/>/);
+  assert.match(await readFile(new URL("frontend/app/workspace-client/server-rail.tsx", root), "utf8"), /<BrandMark className="h-8 w-8" \/>/);
 });
 
 test("mantém servidores privados e libera chat somente depois da amizade", async () => {
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   const backend = await readFile(new URL("backend/Program.cs", root), "utf8");
   const database = await readFile(new URL("backend/Database.cs", root), "utf8");
   const communities = await readFile(new URL("backend/Database.Communities.cs", root), "utf8");
@@ -403,8 +403,8 @@ test("mantém servidores privados e libera chat somente depois da amizade", asyn
 });
 
 test("separa @nome imutável do nome de exibição e avisa novas solicitações", async () => {
-  const account = await readFile(new URL("app/page.tsx", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const account = await readFile(new URL("frontend/app/page.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   const backend = await readFile(new URL("backend/Program.cs", root), "utf8");
   const database = await readFile(new URL("backend/Database.cs", root), "utf8");
   const social = await readFile(new URL("backend/Database.Social.cs", root), "utf8");
@@ -435,9 +435,9 @@ test("separa @nome imutável do nome de exibição e avisa novas solicitações"
 });
 
 test("reportar bug, notificações e tema ficam na ponta direita de todo cabeçalho, não no rodapé da barra de servidores", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const types = await readFile(new URL("app/room-client/types.ts", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const types = await readFile(new URL("frontend/app/room-client/types.ts", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
 
   assert.match(types, /headerActions\?: ReactNode;/);
   assert.match(workspace, /const headerActions = <span className="header-actions ml-auto[^"]*">\s*<IconButton size="sm" className=\{`bug-report-trigger [\s\S]*?aria-label="Reportar um bug" title="Reportar um bug"><RiBugFill className="h-5 w-5" \/><\/IconButton>\s*<IconButton size="sm" className="notification-bell relative"[\s\S]*?aria-expanded=\{notificationsOpen\}[\s\S]*?title="Notificações"[\s\S]*?<IconButton size="sm" onClick=\{toggleTheme\}/);
@@ -459,8 +459,8 @@ test("reportar bug, notificações e tema ficam na ponta direita de todo cabeça
 });
 
 test("notifica menções válidas e oferece autocomplete por membros da conversa", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   const backend = await readFile(new URL("backend/Program.cs", root), "utf8");
   const database = await readFile(new URL("backend/Database.cs", root), "utf8");
   const notifications = await readFile(new URL("backend/Database.Notifications.cs", root), "utf8");
@@ -478,9 +478,9 @@ test("notifica menções válidas e oferece autocomplete por membros da conversa
 });
 
 test("limita o upload da malha e otimiza a tela para vídeo", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const rtcConfig = await readFile(new URL("app/room-client/rtc-config.ts", root), "utf8");
-  const quality = await readFile(new URL("app/screen-quality.ts", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const rtcConfig = await readFile(new URL("frontend/app/room-client/rtc-config.ts", root), "utf8");
+  const quality = await readFile(new URL("frontend/app/screen-quality.ts", root), "utf8");
 
   // a matemática do orçamento vive em screen-quality.ts e tem teste próprio em
   // screen-quality.test.mjs; aqui só se garante que o componente está ligado nela
@@ -499,7 +499,7 @@ test("limita o upload da malha e otimiza a tela para vídeo", async () => {
   assert.match(room, /contentHint = "music"/);
 
   // os dois perfis aparecem na interface e a escolha persiste neste navegador
-  const shareDialog = await readFile(new URL("app/room-client/screen-share-dialog.tsx", root), "utf8");
+  const shareDialog = await readFile(new URL("frontend/app/room-client/screen-share-dialog.tsx", root), "utf8");
   assert.match(shareDialog, /Máxima nitidez — até 8 Mbps/);
   assert.match(shareDialog, /Jogo do Windows — áudio isolado, até 4,5 Mbps/);
   assert.match(room, /concord-screen-profile/);
@@ -522,8 +522,8 @@ test("limita o upload da malha e otimiza a tela para vídeo", async () => {
 });
 
 test("ICE restart força relay-only após falhas repetidas e recria o canal de controle", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const rtcConfig = await readFile(new URL("app/room-client/rtc-config.ts", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const rtcConfig = await readFile(new URL("frontend/app/room-client/rtc-config.ts", root), "utf8");
   const arquitetura = await readFile(new URL(".claude/docs/arquitetura.md", root), "utf8");
 
   // começa sempre permitindo direto + relay; só escala pra relay-only depois
@@ -563,7 +563,7 @@ test("ICE restart força relay-only após falhas repetidas e recria o canal de c
 });
 
 test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
 
   // a matemática mora em playback-sync.ts e tem teste próprio; aqui é a ligação
   assert.match(room, /from "\.\/playback-sync"/);
@@ -629,7 +629,7 @@ test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async 
   assert.match(room, /playerControlsAutoHide \? \(playerControlsVisible \? "opacity-100" : "translate-y-3 opacity-0"\) : ""/);
   assert.match(room, /chat-first-content flex min-h-0 flex-1 flex-col overflow-hidden/);
   // a fileira de membros do Foco (CallMembersRow) mora em call-grid.tsx desde 2026-10-30
-  assert.match(await readFile(new URL("app/room-client/call-grid.tsx", root), "utf8"), /flex shrink-0 gap-2 overflow-x-auto" hidden=\{hidden\} aria-label="Outras fontes disponíveis"/);
+  assert.match(await readFile(new URL("frontend/app/room-client/call-grid.tsx", root), "utf8"), /flex shrink-0 gap-2 overflow-x-auto" hidden=\{hidden\} aria-label="Outras fontes disponíveis"/);
   assert.match(room, /ref=\{streamVideoRef\} autoPlay playsInline muted controls=\{false\} className=\{`absolute inset-0 h-full w-full object-contain/);
   assert.match(room, /else if \(lastSyncRef\.current && !lastSyncRef\.current\.paused\)/);
 
@@ -649,10 +649,10 @@ test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async 
 });
 
 test("Watch Together do YouTube reaproveita o protocolo genérico de sincronia sem quebrar o player de URL direta", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const roomTypes = await readFile(new URL("app/room-client/types.ts", root), "utf8");
-  const playbackSync = await readFile(new URL("app/playback-sync.ts", root), "utf8");
-  const worker = await readFile(new URL("worker/index.ts", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const roomTypes = await readFile(new URL("frontend/app/room-client/types.ts", root), "utf8");
+  const playbackSync = await readFile(new URL("frontend/app/playback-sync.ts", root), "utf8");
+  const worker = await readFile(new URL("frontend/worker/index.ts", root), "utf8");
 
   // a URL direta continua existindo do jeito que já era: <video> tocando arquivo
   assert.match(room, /function startSyncSession\(rawUrl: string, preferredTitle\?: string\)/);
@@ -688,9 +688,9 @@ test("Watch Together do YouTube reaproveita o protocolo genérico de sincronia s
 });
 
 test("mantém as fontes independentes, elimina transmissões fantasmas e organiza as ferramentas do chat", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   const signaling = await readFile(new URL("backend/VoiceSignaling.cs", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
 
   assert.match(room, /const stoppedBroadcastsRef = useRef\(new Set<string>\(\)\)/);
   assert.match(room, /function upsertRemoteBroadcast\(incoming: RemoteBroadcast\)/);
@@ -736,13 +736,13 @@ test("mantém as fontes independentes, elimina transmissões fantasmas e organiz
 });
 
 test("oferece múltiplas telas, webcam, conversas privadas e mídia no chat", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const mediaTile = await readFile(new URL("app/room-client/media-tile.tsx", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const mediaTile = await readFile(new URL("frontend/app/room-client/media-tile.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   const program = await readFile(new URL("backend/Program.cs", root), "utf8");
   const database = await readFile(new URL("backend/Database.cs", root), "utf8");
   const direct = await readFile(new URL("backend/Database.Direct.cs", root), "utf8");
-  const worker = await readFile(new URL("worker/index.ts", root), "utf8");
+  const worker = await readFile(new URL("frontend/worker/index.ts", root), "utf8");
   const mediaProxy = await readFile(new URL("backend/MediaProxyService.cs", root), "utf8");
 
   assert.match(room, /type: "media_state"/);
@@ -781,9 +781,9 @@ test("oferece múltiplas telas, webcam, conversas privadas e mídia no chat", as
 });
 
 test("só abre transmissão remota depois do clique explícito em Assistir", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const roomTypes = await readFile(new URL("app/room-client/types.ts", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const roomTypes = await readFile(new URL("frontend/app/room-client/types.ts", root), "utf8");
 
   assert.match(roomTypes, /watchLive\(userId: string, kind: "screen" \| "camera" \| "sync"\): void/);
   assert.match(roomTypes, /getLivePreview\(userId: string, kind: "screen" \| "camera"\): MediaStream \| null/);
@@ -816,8 +816,8 @@ test("só abre transmissão remota depois do clique explícito em Assistir", asy
 });
 
 test("ligações privadas tocam e só conectam o destinatário depois do aceite", async () => {
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const sounds = await readFile(new URL("app/ui-sounds.ts", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const sounds = await readFile(new URL("frontend/app/ui-sounds.ts", root), "utf8");
   const program = await readFile(new URL("backend/Program.cs", root), "utf8");
   const database = await readFile(new URL("backend/Database.cs", root), "utf8");
   const direct = await readFile(new URL("backend/Database.Direct.cs", root), "utf8");
@@ -844,14 +844,14 @@ test("ligações privadas tocam e só conectam o destinatário depois do aceite"
 });
 
 test("persiste imagens, GIFs e figurinhas no Cloudflare R2 sem expor segredos", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const roomTypes = await readFile(new URL("app/room-client/types.ts", root), "utf8");
-  const mediaCdn = await readFile(new URL("app/room-client/media-cdn.ts", root), "utf8");
-  const apiClient = await readFile(new URL("app/api-client.ts", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const roomTypes = await readFile(new URL("frontend/app/room-client/types.ts", root), "utf8");
+  const mediaCdn = await readFile(new URL("frontend/app/room-client/media-cdn.ts", root), "utf8");
+  const apiClient = await readFile(new URL("frontend/app/api-client.ts", root), "utf8");
   const program = await readFile(new URL("backend/Program.cs", root), "utf8");
   const storage = await readFile(new URL("backend/CloudflareR2Service.cs", root), "utf8");
   const giphy = await readFile(new URL("backend/GiphyGifService.cs", root), "utf8");
-  const frontendEnv = await readFile(new URL(".env.example", root), "utf8");
+  const frontendEnv = await readFile(new URL("frontend/.env.example", root), "utf8");
   const backendEnv = await readFile(new URL("backend/.env.example", root), "utf8");
 
   assert.match(program, /api\/media\/upload/);
@@ -902,8 +902,8 @@ test("persiste imagens, GIFs e figurinhas no Cloudflare R2 sem expor segredos", 
 });
 
 test("a escolha da fonte fica com o seletor do navegador, sem atalho de abrir site", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const shareDialog = await readFile(new URL("app/room-client/screen-share-dialog.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const shareDialog = await readFile(new URL("frontend/app/room-client/screen-share-dialog.tsx", root), "utf8");
   assert.doesNotMatch(room, /openAndShare/);
   assert.doesNotMatch(shareDialog, /Abrir um site antes de transmitir|id="share-url"/);
 
@@ -920,13 +920,13 @@ test("a escolha da fonte fica com o seletor do navegador, sem atalho de abrir si
 });
 
 test("orienta sobre áudio de jogos ao transmitir tela", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const screenCapture = await readFile(new URL("app/screen-capture.ts", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const screenCapture = await readFile(new URL("frontend/app/screen-capture.ts", root), "utf8");
 
   // perfil Jogo inverte a orientação padrão: tela inteira é mais confiável
   // que guia/janela específica para trazer o áudio de jogos
   assert.match(screenCapture, /\.\.\.\(game \? \{ displaySurface: "window" \} : \{\}\)/);
-  const shareDialog = await readFile(new URL("app/room-client/screen-share-dialog.tsx", root), "utf8");
+  const shareDialog = await readFile(new URL("frontend/app/room-client/screen-share-dialog.tsx", root), "utf8");
   assert.match(shareDialog, /web\.profile === "game" && <small className="rounded-lg bg-amber-50 p-2\.5 text-xs text-amber-800 dark:bg-amber-950\/20 dark:text-amber-200"><b>Jogo fora do navegador:<\/b>/);
   assert.match(shareDialog, /Tela inteira<\/b> é o fallback, mas inclui Discord/);
 
@@ -941,11 +941,11 @@ test("orienta sobre áudio de jogos ao transmitir tela", async () => {
 });
 
 test("mantém o compositor visível, organiza mídia no dock e oferece tema e datas", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const roomTypes = await readFile(new URL("app/room-client/types.ts", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const sounds = await readFile(new URL("app/ui-sounds.ts", root), "utf8");
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const roomTypes = await readFile(new URL("frontend/app/room-client/types.ts", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const sounds = await readFile(new URL("frontend/app/ui-sounds.ts", root), "utf8");
+  const css = await readFile(new URL("frontend/app/globals.css", root), "utf8");
 
   assert.match(room, /messageDayKey\(visibleMessages\[index - 1\]\.createdAt\) !== messageDayKey\(item\.createdAt\)/);
   assert.match(room, /formatMessageDay\(item\.createdAt\)/);
@@ -969,7 +969,7 @@ test("mantém o compositor visível, organiza mídia no dock e oferece tema e da
 });
 
 test("presença geral usa atividade real por sessão e expira sem heartbeat", async () => {
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   const models = await readFile(new URL("backend/Models.cs", root), "utf8");
   const database = await readFile(new URL("backend/Database.cs", root), "utf8");
   const social = await readFile(new URL("backend/Database.Social.cs", root), "utf8");
@@ -999,7 +999,7 @@ test("presença geral usa atividade real por sessão e expira sem heartbeat", as
 });
 
 test("hub de tempo real de workspace substitui o polling REST por eventos empurrados", async () => {
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   const program = await readFile(new URL("backend/Program.cs", root), "utf8");
   const workspaceRealtime = await readFile(new URL("backend/WorkspaceRealtime.cs", root), "utf8");
   const signaling = await readFile(new URL("backend/VoiceSignaling.cs", root), "utf8");
@@ -1065,10 +1065,10 @@ test("mantém popups e modais acima do conteúdo sem cortar a sidebar", async ()
   // via app/ui/toast.tsx). Não existe mais um tier separado de "modal
   // urgente": a ligação recebida reaproveita o mesmo <Dialog> (z-[1000]) dos
   // demais modais, em vez de uma camada 1100 própria.
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const dialog = await readFile(new URL("app/ui/dialog.tsx", root), "utf8");
-  const toast = await readFile(new URL("app/ui/toast.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const dialog = await readFile(new URL("frontend/app/ui/dialog.tsx", root), "utf8");
+  const toast = await readFile(new URL("frontend/app/ui/toast.tsx", root), "utf8");
 
   assert.match(room, /media-picker absolute inset-x-2\.5 bottom-full z-\[400\]/);
   assert.match(room, /mention-suggestions absolute inset-x-2\.5 bottom-full z-\[400\]/);
@@ -1081,7 +1081,7 @@ test("mantém popups e modais acima do conteúdo sem cortar a sidebar", async ()
 });
 
 test("usa um único cabeçalho de sala com ícone contextual", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
 
   assert.match(room, /\{channel\.kind === "text" \? <RiHashtag className="h-5 w-5" \/> : <RiVolumeUpFill className="h-5 w-5" \/>\}/);
   // o rótulo mono "CHAT"/"P2P · …" saiu do cabeçalho: estado da malha e supressão vivem no popover de estatísticas da conexão
@@ -1091,7 +1091,7 @@ test("usa um único cabeçalho de sala com ícone contextual", async () => {
 });
 
 test("separa entrada na voz da abertura do chat da sala", async () => {
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   const enterVoice = workspace.slice(workspace.indexOf("async function enterVoice"), workspace.indexOf("async function connectPrivateVoice"));
 
   assert.match(enterVoice, /activeVoiceChannelId === target\.id[\s\S]*?selectVoiceChat\(target\);[\s\S]*?return true;[\s\S]*?primeUiSounds\(\)/);
@@ -1103,8 +1103,8 @@ test("separa entrada na voz da abertura do chat da sala", async () => {
 });
 
 test("permite redimensionar a lista de canais sem acender a remoção ao passar pela sala", async () => {
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const css = await readFile(new URL("frontend/app/globals.css", root), "utf8");
 
   // geometria de referência do layout estilo Discord: 220–400, sempre por clamp ao restaurar e ao arrastar
   assert.match(workspace, /CHANNEL_LIST_MIN_WIDTH = 220/);
@@ -1122,9 +1122,9 @@ test("permite redimensionar a lista de canais sem acender a remoção ao passar 
 });
 
 test("mantém ações de canais consistentes e mostra apenas conversas privadas abertas", async () => {
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const profileAvatar = await readFile(new URL("app/workspace-client/profile-avatar.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const profileAvatar = await readFile(new URL("frontend/app/workspace-client/profile-avatar.tsx", root), "utf8");
 
   assert.doesNotMatch(workspace, /social\.friends\.filter\(\(friend\) => !directConversations\.some/);
   assert.match(workspace, /Abra uma conversa pela tela Amigos para ela aparecer aqui\./);
@@ -1151,11 +1151,11 @@ test("configurações pessoais e do servidor são camadas da mesma casca (Settin
   // editado no ProfileEditor (ver o teste da geometria logo abaixo). Desde
   // 2026-10-28 as configurações do servidor também deixaram o Dialog largo:
   // ServerSettingsLayer usa a mesma SettingsShell, com "Perfil do servidor".
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const layer = await readFile(new URL("app/workspace-client/settings-layer.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const layer = await readFile(new URL("frontend/app/workspace-client/settings-layer.tsx", root), "utf8");
   // os campos e a prévia moraram para server-profile-form.tsx (os mesmos da criação do servidor)
-  const serverLayer = await readFile(new URL("app/workspace-client/server-settings-layer.tsx", root), "utf8") + await readFile(new URL("app/workspace-client/server-profile-form.tsx", root), "utf8");
-  const editor = await readFile(new URL("app/workspace-client/profile-editor.tsx", root), "utf8");
+  const serverLayer = await readFile(new URL("frontend/app/workspace-client/server-settings-layer.tsx", root), "utf8") + await readFile(new URL("frontend/app/workspace-client/server-profile-form.tsx", root), "utf8");
+  const editor = await readFile(new URL("frontend/app/workspace-client/profile-editor.tsx", root), "utf8");
 
   assert.match(workspace, /<SettingsLayer open=\{settingsOpen && Boolean\(settingsDraft\)\} user=\{profileUser\} section=\{settingsSection\} onSectionChange=\{setSettingsSection\} onEditProfile=\{openProfileEditor\} onClose=\{closeSettingsModal\}>/);
   assert.doesNotMatch(workspace, /title="Configurações pessoais" size="lg"/);
@@ -1202,12 +1202,12 @@ test("configurações pessoais e do servidor são camadas da mesma casca (Settin
 });
 
 test("camada de configurações e editor de perfil seguem a régua medida (2026-10-26)", async () => {
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const layer = await readFile(new URL("app/workspace-client/settings-layer.tsx", root), "utf8");
-  const editor = await readFile(new URL("app/workspace-client/profile-editor.tsx", root), "utf8");
-  const card = await readFile(new URL("app/workspace-client/profile-card.tsx", root), "utf8");
-  const overlay = await readFile(new URL("app/overlay-utils.ts", root), "utf8");
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const layer = await readFile(new URL("frontend/app/workspace-client/settings-layer.tsx", root), "utf8");
+  const editor = await readFile(new URL("frontend/app/workspace-client/profile-editor.tsx", root), "utf8");
+  const card = await readFile(new URL("frontend/app/workspace-client/profile-card.tsx", root), "utf8");
+  const overlay = await readFile(new URL("frontend/app/overlay-utils.ts", root), "utf8");
+  const css = await readFile(new URL("frontend/app/globals.css", root), "utf8");
 
   // camada: 1360x820 a 40 de cada borda, raio 12, borda 1, fundo escurecido; tela cheia no mobile
   assert.match(layer, /className="fixed inset-0 z-\[1000\] bg-stone-950\/55 backdrop-blur-\[2px\]" role="dialog" aria-modal="true" aria-label=\{ariaLabel\}/);
@@ -1288,9 +1288,9 @@ test("fecha sobreposições fora do conteúdo e reinicia a busca de mídia", asy
   // de layout de chamada privada distinto o bastante para precisar desse
   // ajuste hoje; o media-picker é sempre "absolute" (ver teste "mantém as
   // fontes independentes...").
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const dialog = await readFile(new URL("app/ui/dialog.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const dialog = await readFile(new URL("frontend/app/ui/dialog.tsx", root), "utf8");
 
   assert.match(dialog, /onPointerDown=\{\(event: ReactPointerEvent<HTMLDivElement>\) => dismissOnBackdrop\(event, onClose\)\}/);
   for (const source of [room, workspace]) assert.ok((source.match(/<Dialog /g) ?? []).length > 0, "cada arquivo precisa usar o Dialog compartilhado para seus modais");
@@ -1309,8 +1309,8 @@ test("preserva a foto do perfil pessoal perfeitamente circular", async () => {
   // componente compartilhado ProfileAvatar (sempre rounded-full, h-*/w-*
   // iguais, overflow-hidden e <img> com object-cover), reaproveitado em
   // qualquer tamanho, inclusive no cabeçalho do popover próprio (h-12 w-12).
-  const profileAvatar = await readFile(new URL("app/workspace-client/profile-avatar.tsx", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const profileAvatar = await readFile(new URL("frontend/app/workspace-client/profile-avatar.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
 
   // tamanho por prop (h e w iguais em cada entrada), nunca uma classe h-* somada ao padrão
   assert.match(profileAvatar, /inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full font-semibold text-white \$\{PROFILE_AVATAR_SIZES\[size\]\}/);
@@ -1320,8 +1320,8 @@ test("preserva a foto do perfil pessoal perfeitamente circular", async () => {
 });
 
 test("abre o perfil pelo autor e persiste reações de emoji e figurinha", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   const models = await readFile(new URL("backend/Models.cs", root), "utf8");
   const database = await readFile(new URL("backend/Database.cs", root), "utf8");
   const reactions = await readFile(new URL("backend/Database.Reactions.cs", root), "utf8");
@@ -1344,8 +1344,8 @@ test("abre o perfil pelo autor e persiste reações de emoji e figurinha", async
 });
 
 test("não confunde sessão expirada com senha incorreta e oferece caminho de volta ao login", async () => {
-  const apiClient = await readFile(new URL("app/api-client.ts", root), "utf8");
-  const account = await readFile(new URL("app/page.tsx", root), "utf8");
+  const apiClient = await readFile(new URL("frontend/app/api-client.ts", root), "utf8");
+  const account = await readFile(new URL("frontend/app/page.tsx", root), "utf8");
 
   assert.match(apiClient, /"Sessão expirada\. Entre novamente\."/);
   assert.doesNotMatch(apiClient, /E-mail ou senha incorretos/);
@@ -1361,10 +1361,10 @@ test("unifica o fechamento de modais com um botão em x e moderniza o indicador 
   // O fechamento com "x" não é mais uma classe ".modal-close" repetida por
   // modal — virou o próprio <Dialog> compartilhado (app/ui/dialog.tsx), cujo
   // header sempre renderiza um botão com RiCloseFill + aria-label="Fechar".
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const dialog = await readFile(new URL("app/ui/dialog.tsx", root), "utf8");
-  const emojiPicker = await readFile(new URL("app/complete-emoji-picker.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const dialog = await readFile(new URL("frontend/app/ui/dialog.tsx", root), "utf8");
+  const emojiPicker = await readFile(new URL("frontend/app/complete-emoji-picker.tsx", root), "utf8");
 
   for (const source of [room, workspace]) assert.doesNotMatch(source, />Fechar<\/button>/);
   assert.match(dialog, /aria-label="Fechar" data-tooltip="Fechar"><RiCloseFill className="h-6 w-6" \/><\/button>/);
@@ -1391,8 +1391,8 @@ test("unifica o fechamento de modais com um botão em x e moderniza o indicador 
 });
 
 test("atualiza a fala em tempo real e mantém o destaque somente ao redor do avatar", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
 
   assert.match(room, /timestamp - lastActivitySentRef\.current > 80/);
   assert.match(room, /broadcastVoiceActivity\(visibleLevel, micMutedRef\.current, outputMutedRef\.current\)/);
@@ -1422,7 +1422,7 @@ test("atualiza a fala em tempo real e mantém o destaque somente ao redor do ava
 });
 
 test("favorita GIFs de verdade numa aba pessoal, vazia até o usuário marcar algo", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
 
   assert.doesNotMatch(room, /GIF_DISCOVERY_TERMS = \[\s*"Favoritos"/);
   assert.match(room, /const GIF_DISCOVERY_TERMS = \["GIFs em alta", "hello", "lol", "love", "happy birthday"\];/);
@@ -1439,9 +1439,9 @@ test("favorita GIFs de verdade numa aba pessoal, vazia até o usuário marcar al
 });
 
 test("força o contraste do campo de busca de emoji direto no elemento e lista membros do servidor", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const picker = await readFile(new URL("app/complete-emoji-picker.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const picker = await readFile(new URL("frontend/app/complete-emoji-picker.tsx", root), "utf8");
   const program = await readFile(new URL("backend/Program.cs", root), "utf8");
   const database = await readFile(new URL("backend/Database.Communities.cs", root), "utf8");
   const models = await readFile(new URL("backend/Models.cs", root), "utf8");
@@ -1467,8 +1467,8 @@ test("força o contraste do campo de busca de emoji direto no elemento e lista m
 });
 
 test("moderniza upload de avatar/banner e move membros para a barra do canal", async () => {
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
 
   // o botão de trocar avatar é um <label> com overlay de câmera que só aparece
   // no hover/focus — Tailwind puro (opacity-0 + hover:opacity-100), sem classe
@@ -1476,7 +1476,7 @@ test("moderniza upload de avatar/banner e move membros para a barra do canal", a
   // desde 2026-10-26 o avatar/banner pessoal muda nos blocos de 100x100 do editor de perfil; o ícone do servidor mantém o overlay de câmera no hover
   // desde 2026-10-28 ícone e banner do servidor mudam nas configurações do servidor (camada), por botões "Alterar ícone"/"Alterar banner" ligados ao mesmo recorte
   // os campos e a prévia moraram para server-profile-form.tsx (os mesmos da criação do servidor)
-  const serverLayer = await readFile(new URL("app/workspace-client/server-settings-layer.tsx", root), "utf8") + await readFile(new URL("app/workspace-client/server-profile-form.tsx", root), "utf8");
+  const serverLayer = await readFile(new URL("frontend/app/workspace-client/server-settings-layer.tsx", root), "utf8") + await readFile(new URL("frontend/app/workspace-client/server-profile-form.tsx", root), "utf8");
   assert.match(serverLayer, /<Button onClick=\{\(\) => iconInputRef\.current\?\.click\(\)\} disabled=\{Boolean\(uploading\)\}>/);
   assert.match(serverLayer, /if \(file\) onPickAsset\(file, kind\); event\.currentTarget\.value = "";/);
   assert.match(workspace, /onPickAsset=\{prepareProfileAsset\}/);
@@ -1509,7 +1509,7 @@ test("moderniza upload de avatar/banner e move membros para a barra do canal", a
 });
 
 test("mostra ações no hover e persiste edição e resposta", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   const models = await readFile(new URL("backend/Models.cs", root), "utf8");
   const database = await readFile(new URL("backend/Database.cs", root), "utf8");
   const communities = await readFile(new URL("backend/Database.Communities.cs", root), "utf8");
@@ -1540,11 +1540,11 @@ test("mostra ações no hover e persiste edição e resposta", async () => {
 });
 
 test("oferece emojis completos, digitação efêmera, áudio compacto e perfis ancorados", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   const program = await readFile(new URL("backend/Program.cs", root), "utf8");
   const r2 = await readFile(new URL("backend/CloudflareR2Service.cs", root), "utf8");
-  const pkg = JSON.parse(await readFile(new URL("package.json", root), "utf8"));
+  const pkg = JSON.parse(await readFile(new URL("frontend/package.json", root), "utf8"));
 
   assert.equal(pkg.dependencies["emoji-picker-react"], "4.19.1");
   assert.match(room, /lazy\(\(\) => import\("\.\/complete-emoji-picker"\)\)/);
@@ -1562,9 +1562,9 @@ test("oferece emojis completos, digitação efêmera, áudio compacto e perfis a
 });
 
 test("isola o seletor de emojis dos controles globais e evita popover cortado", async () => {
-  const picker = await readFile(new URL("app/complete-emoji-picker.tsx", root), "utf8");
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
+  const picker = await readFile(new URL("frontend/app/complete-emoji-picker.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const css = await readFile(new URL("frontend/app/globals.css", root), "utf8");
 
   assert.match(picker, /height = "100%"/);
   // a largura/altura máximas ainda são calculadas em JS para nunca deixar o
@@ -1595,10 +1595,10 @@ test("segunda passada de modernização dá profundidade, espaçamento e hierarq
   // de box-shadow — shadow-* fica reservado a controles/popovers/modais (ver
   // seção "Elevação"). Verificamos aqui os equivalentes reais de cada garantia
   // original, não os seletores antigos.
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const css = await readFile(new URL("app/globals.css", root), "utf8");
-  const button = await readFile(new URL("app/ui/button.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const css = await readFile(new URL("frontend/app/globals.css", root), "utf8");
+  const button = await readFile(new URL("frontend/app/ui/button.tsx", root), "utf8");
 
   // camadas separadas por borda (sidebar/toolbar/composer), não mais sombra
   // estilo Discord: lista de canais e caixa do compositor se separam por fundo (claro e escuro), sem sombra no desktop
@@ -1630,11 +1630,11 @@ test("segunda passada de modernização dá profundidade, espaçamento e hierarq
 });
 
 test("busca vídeos do YouTube por dentro do Concord, com debounce e degradação graciosa sem a chave", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   const program = await readFile(new URL("backend/Program.cs", root), "utf8");
   const service = await readFile(new URL("backend/YouTubeSearchService.cs", root), "utf8");
   const backendEnv = await readFile(new URL("backend/.env.example", root), "utf8");
-  const worker = await readFile(new URL("worker/index.ts", root), "utf8");
+  const worker = await readFile(new URL("frontend/worker/index.ts", root), "utf8");
 
   // backend: mesmo padrão do GiphyGifService — chave via configuration, IsConfigured, degrada com 503
   assert.match(service, /configuration\["YOUTUBE_API_KEY"\]/);
@@ -1661,8 +1661,8 @@ test("busca vídeos do YouTube por dentro do Concord, com debounce e degradaçã
 });
 
 test("catálogo FilmesJr usa credenciais somente no backend e convive com URL direta", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const catalog = await readFile(new URL("app/room-client/catalog.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const catalog = await readFile(new URL("frontend/app/room-client/catalog.tsx", root), "utf8");
   const program = await readFile(new URL("backend/Program.cs", root), "utf8");
   const service = await readFile(new URL("backend/FilmesJrCatalogService.cs", root), "utf8");
   const backendEnv = await readFile(new URL("backend/.env.example", root), "utf8");
@@ -1714,14 +1714,14 @@ test("catálogo FilmesJr usa credenciais somente no backend e convive com URL di
   // desde a régua de modal (2026-10-26) o catálogo abre no <Dialog> compartilhado:
   // o fechar é absoluto (12/16 do canto) e ancora no próprio cartão "relative"
   // do Dialog, então o modal da sessão não precisa ancorar nada por conta própria
-  const dialog = await readFile(new URL("app/ui/dialog.tsx", root), "utf8");
+  const dialog = await readFile(new URL("frontend/app/ui/dialog.tsx", root), "utf8");
   assert.match(room, /createPortal\(<Dialog open onClose=\{closeSyncModal\}/, "o catálogo usa o Dialog compartilhado");
   assert.match(dialog, /<section className=\{`relative flex max-h-full w-full flex-col/, "o cartão do Dialog ancora o fechar absoluto");
 });
 
 test("supressão de ruído Padrão por padrão, lista de amigos clicável, convite a servidor via amizade e prévia de convite", async () => {
-  const voiceSettings = await readFile(new URL("app/voice-settings.ts", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const voiceSettings = await readFile(new URL("frontend/app/voice-settings.ts", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   const program = await readFile(new URL("backend/Program.cs", root), "utf8");
   const social = await readFile(new URL("backend/Database.Social.cs", root), "utf8");
   const models = await readFile(new URL("backend/Models.cs", root), "utf8");
@@ -1759,10 +1759,10 @@ test("supressão de ruído Padrão por padrão, lista de amigos clicável, convi
 });
 
 test("tela de Amigos em largura cheia (abas, busca, ativo agora) e gate com hold time contra clique de teclado", async () => {
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const workspaceTypes = await readFile(new URL("app/workspace-client/types.ts", root), "utf8");
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const voiceSettings = await readFile(new URL("app/voice-settings.ts", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const workspaceTypes = await readFile(new URL("frontend/app/workspace-client/types.ts", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const voiceSettings = await readFile(new URL("frontend/app/voice-settings.ts", root), "utf8");
 
   // 1. abas da tela de Amigos (estilo Discord, 2026-10-30): Disponível / Todos / Pendente / Bloqueado + "Adicionar amigo" como aba de marca
   assert.match(workspace, /const \[friendsTab, setFriendsTab\] = useState<"online" \| "all" \| "pending" \| "blocked" \| "add">\("online"\)/);
@@ -1810,7 +1810,7 @@ test("tela de Amigos em largura cheia (abas, busca, ativo agora) e gate com hold
   // supressor, com hold de 180 ms abaixo de 0,7 × limiar e lookahead de 10 ms
   // pra não comer o começo da sílaba. O comportamento é testado executando o
   // processador real em tests/voice-gate-worklet.test.mjs.
-  const gateWorklet = await readFile(new URL("app/room-client/voice-gate-worklet.ts", root), "utf8");
+  const gateWorklet = await readFile(new URL("frontend/app/room-client/voice-gate-worklet.ts", root), "utf8");
   assert.match(gateWorklet, /closeHoldMs: 180,/);
   assert.match(gateWorklet, /lookaheadMs: 10,/);
   assert.doesNotMatch(room, /STRONG_GATE_HOLD_MS|gateAnalyser|gateTimer/, "o gate de setInterval/AnalyserNode na thread principal não pode voltar");
@@ -1818,15 +1818,15 @@ test("tela de Amigos em largura cheia (abas, busca, ativo agora) e gate com hold
   // 6. os cortes fixos de "clique de teclado" (1,7/3 kHz) saíram em 2026-10-28,
   // e o compressor/nivelador em 2026-10-30 (suspeitos do bombeamento/cortes).
   assert.doesNotMatch(voiceSettings, /MIC_CLICK_CUT|MIC_DEESS|MIC_PRESENCE|MIC_PROXIMITY|MIC_COMPRESSOR|MIC_LEVELER/);
-  const voiceChain = await readFile(new URL("app/room-client/voice-chain.ts", root), "utf8");
+  const voiceChain = await readFile(new URL("frontend/app/room-client/voice-chain.ts", root), "utf8");
   assert.doesNotMatch(voiceChain, /createDynamicsCompressor/);
   assert.match(voiceSettings, /rnnoise: "Supressor neural no seu dispositivo, em banda cheia\./);
 });
 
 test("mobile ≤760px: hambúrguer vira drawer a sidebar de canais e uma barra compacta de voz gruda acima do composer", async () => {
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const roomTypes = await readFile(new URL("app/room-client/types.ts", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const roomTypes = await readFile(new URL("frontend/app/room-client/types.ts", root), "utf8");
 
   // 1. hambúrguer acessível no cabeçalho — hoje é `md:hidden` (utilitário
   // responsivo do Tailwind) em vez de uma classe dedicada + media query, e o
@@ -1886,7 +1886,7 @@ test("chat desktop e mobile compartilham mensagens planas e uma única dock de c
   // um <form> compartilhados por qualquer viewport (sem duplicar markup/CSS
   // por breakpoint), com Tailwind resolvendo tudo inline. Verificamos abaixo
   // os equivalentes reais de cada garantia original.
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
 
   // mensagem "plana": sem moldura de bolha, full-width dentro do log, cor
   // de fundo só quando menciona o usuário (nunca diferenciando "mine"/"theirs")
@@ -1902,11 +1902,11 @@ test("chat desktop e mobile compartilham mensagens planas e uma única dock de c
 });
 
 test("soundboard: o botão só existe durante chamada ativa e o som é evento na malha, tocado por cada um com volume/mudo locais", async () => {
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const soundboard = await readFile(new URL("app/room-client/soundboard.ts", root), "utf8");
-  const popover = await readFile(new URL("app/workspace-client/soundboard-popover.tsx", root), "utf8");
-  const roomTypes = await readFile(new URL("app/room-client/types.ts", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const soundboard = await readFile(new URL("frontend/app/room-client/soundboard.ts", root), "utf8");
+  const popover = await readFile(new URL("frontend/app/workspace-client/soundboard-popover.tsx", root), "utf8");
+  const roomTypes = await readFile(new URL("frontend/app/room-client/types.ts", root), "utf8");
 
   // mesma condição que já guarda o resto do dock de voz (activeVoiceChannelId) — nunca aparece fora de uma chamada
   const voiceDock = workspace.slice(workspace.indexOf("{activeVoiceChannelId && <div className=\"voice-dock-status"), workspace.indexOf("{/* linha do usuário"));
@@ -1950,9 +1950,9 @@ test("soundboard: o botão só existe durante chamada ativa e o som é evento na
 });
 
 test("soundboard: popover no padrão (Soundboard + fechar), botões redondos por som, volume e mudo de efeitos", async () => {
-  const popover = await readFile(new URL("app/workspace-client/soundboard-popover.tsx", root), "utf8");
-  const tones = await readFile(new URL("app/workspace-client/soundboard-tones.ts", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const popover = await readFile(new URL("frontend/app/workspace-client/soundboard-popover.tsx", root), "utf8");
+  const tones = await readFile(new URL("frontend/app/workspace-client/soundboard-tones.ts", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
 
   // mesma superfície do popover de estatísticas da conexão, nos dois temas, com título e fechar
   assert.match(popover, /soundboard-popover absolute bottom-full z-\[600\][^"`]*rounded-lg border border-stone-200 bg-white text-stone-900 shadow-2xl dark:border-stone-700 dark:bg-stone-900 dark:text-stone-100/);
@@ -1981,9 +1981,9 @@ test("soundboard: popover no padrão (Soundboard + fechar), botões redondos por
 });
 
 test("shell estilo Discord segue a régua de geometria: 72/317, cabeçalhos de 49, painel do usuário flutuante e faixa de 72 nas mensagens", async () => {
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const rail = await readFile(new URL("app/workspace-client/server-rail.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const rail = await readFile(new URL("frontend/app/workspace-client/server-rail.tsx", root), "utf8");
 
   // barra de servidores 72 + coluna de canais 317 (padrão, continua redimensionável)
   assert.match(rail, /w-\[72px\]/);
@@ -2019,10 +2019,10 @@ test("shell estilo Discord segue a régua de geometria: 72/317, cabeçalhos de 4
 });
 
 test("painel do usuário segue a ordem e a geometria do Discord e a barra de servidores não desenha rodapé vazio", async () => {
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const rail = await readFile(new URL("app/workspace-client/server-rail.tsx", root), "utf8");
-  const avatar = await readFile(new URL("app/ui/avatar.tsx", root), "utf8");
-  const profileAvatar = await readFile(new URL("app/workspace-client/profile-avatar.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const rail = await readFile(new URL("frontend/app/workspace-client/server-rail.tsx", root), "utf8");
+  const avatar = await readFile(new URL("frontend/app/ui/avatar.tsx", root), "utf8");
+  const profileAvatar = await readFile(new URL("frontend/app/workspace-client/profile-avatar.tsx", root), "utf8");
   const dock = workspace.slice(workspace.indexOf("<section ref={userDockRef}"), workspace.indexOf("{connectionStatsOpen && <ConnectionStatsPopover"));
   const order = (labels) => labels.map((label) => { const index = dock.indexOf(label); assert.ok(index >= 0, `faltou ${label} no painel`); return index; });
   const isAscending = (indexes) => indexes.every((value, index) => index === 0 || indexes[index - 1] < value);
@@ -2069,10 +2069,10 @@ test("painel do usuário segue a ordem e a geometria do Discord e a barra de ser
 
 test("modais seguem a régua de geometria da referência sem herdar as cores dela", async () => {
   // Só estrutura e medida vêm da referência (1440x900); cor continua nos tokens stone/brand com par claro/escuro.
-  const dialog = await readFile(new URL("app/ui/dialog.tsx", root), "utf8");
-  const button = await readFile(new URL("app/ui/button.tsx", root), "utf8");
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const dialog = await readFile(new URL("frontend/app/ui/dialog.tsx", root), "utf8");
+  const button = await readFile(new URL("frontend/app/ui/button.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
 
   // camada externa com 56/24 de respiro; cartão de raio 12 e borda 1 com par escuro; larguras 444/576/680
   assert.match(dialog, /fixed inset-0 z-\[1000\] flex items-center justify-center bg-stone-950\/55 px-6 py-14/);
@@ -2103,11 +2103,11 @@ test("modais seguem a régua de geometria da referência sem herdar as cores del
 
 test("segunda passada da régua: cabeçalho de 49 com banner, categoria 14/18, botões de 32, sem rótulo mono e sem botão de bug flutuante", async () => {
   // Medido contra a referência a 1440x900; só geometria — as cores seguem stone/brand com par claro/escuro.
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const rail = await readFile(new URL("app/workspace-client/server-rail.tsx", root), "utf8");
-  const button = await readFile(new URL("app/ui/button.tsx", root), "utf8");
-  const bugReport = await readFile(new URL("app/bug-report.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const rail = await readFile(new URL("frontend/app/workspace-client/server-rail.tsx", root), "utf8");
+  const button = await readFile(new URL("frontend/app/ui/button.tsx", root), "utf8");
+  const bugReport = await readFile(new URL("frontend/app/bug-report.tsx", root), "utf8");
 
   // cabeçalho da coluna de canais: 49 sempre, também com banner (a linha flutua sobre o topo dele; o banner de 130 é o primeiro item da lista e rola junto)
   const channelHeader = workspace.match(/<header className=\{`h-\[49px\] p-2 [^\n]*/)?.[0] ?? "";
@@ -2143,7 +2143,7 @@ test("segunda passada da régua: cabeçalho de 49 com banner, categoria 14/18, b
   assert.doesNotMatch(composerBox, /h-4 w-4|h-10 w-10/);
   // o estado P2P e o perfil de supressão continuam visíveis, no popover de estatísticas
   assert.match(room, /suppression: micMuted \? `\$\{voiceSuppressionLabel\} · microfone mudo` : voiceSuppressionLabel,/);
-  assert.match(await readFile(new URL("app/workspace-client/connection-stats-popover.tsx", root), "utf8"), /Supressão de ruído<\/dt><dd className="truncate">\{stats\?\.suppression \?\? "—"\}<\/dd>/);
+  assert.match(await readFile(new URL("frontend/app/workspace-client/connection-stats-popover.tsx", root), "utf8"), /Supressão de ruído<\/dt><dd className="truncate">\{stats\?\.suppression \?\? "—"\}<\/dd>/);
 
   // reportar bug: gatilho de 32 no cabeçalho, nada fixed por cima do composer; a animação parte do botão visível
   assert.doesNotMatch(bugReport, /fixed bottom-|h-14 w-14|animate-bug-pulse/);
@@ -2167,10 +2167,10 @@ test("segunda passada da régua: cabeçalho de 49 com banner, categoria 14/18, b
 
 test("régua do banner isolado: servidor 130/15, card de perfil 300/105/80@16,61 e prévia 400/140/120@32,80", async () => {
   // Remedido isolando só a imagem do banner (a medição anterior pegou o bloco banner+avatar). Só geometria; cores do Concord.
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const card = await readFile(new URL("app/workspace-client/profile-card.tsx", root), "utf8");
-  const avatar = await readFile(new URL("app/workspace-client/profile-avatar.tsx", root), "utf8");
-  const editor = await readFile(new URL("app/workspace-client/profile-editor.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const card = await readFile(new URL("frontend/app/workspace-client/profile-card.tsx", root), "utf8");
+  const avatar = await readFile(new URL("frontend/app/workspace-client/profile-avatar.tsx", root), "utf8");
+  const editor = await readFile(new URL("frontend/app/workspace-client/profile-editor.tsx", root), "utf8");
 
   // banner do servidor: 130 de altura em cover a partir de y=0, primeiro item 15 abaixo (y=145), cabeçalho ganha fundo depois de 130 − 49
   assert.match(workspace, /className="channel-banner h-\[130px\] [^"]*\[&\+li\]:pt-\[15px\]/);
@@ -2203,10 +2203,10 @@ test("régua do banner isolado: servidor 130/15, card de perfil 300/105/80@16,61
 });
 
 test("cronômetro é da CHAMADA, ao lado da sala de voz, e não da pessoa na linha do usuário", async () => {
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const timer = await readFile(new URL("app/workspace-client/call-timer.tsx", root), "utf8");
-  const roster = await readFile(new URL("app/workspace-client/voice-roster.ts", root), "utf8");
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const timer = await readFile(new URL("frontend/app/workspace-client/call-timer.tsx", root), "utf8");
+  const roster = await readFile(new URL("frontend/app/workspace-client/voice-roster.ts", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   const bridge = await readFile(new URL("backend/VoiceRosterBridge.cs", root), "utf8");
   const signaling = await readFile(new URL("backend/VoiceSignaling.cs", root), "utf8");
   const ownRowStart = workspace.indexOf("className=\"own-profile-trigger");
@@ -2241,9 +2241,9 @@ test("cronômetro é da CHAMADA, ao lado da sala de voz, e não da pessoa na lin
 });
 
 test("tela cheia com voz ganha a barra de chamada centralizada embaixo, com popovers dentro da tela cheia", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const types = await readFile(new URL("app/room-client/types.ts", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const types = await readFile(new URL("frontend/app/room-client/types.ts", root), "utf8");
   const shellStart = room.indexOf('<div ref={playerShellRef} className="player-shell');
   const shellEnd = room.indexOf('<div className="flex min-h-[30px] items-center justify-between', shellStart);
   assert.ok(shellStart > 0 && shellEnd > shellStart, "player-shell precisa existir");
@@ -2304,9 +2304,9 @@ test("tela cheia com voz ganha a barra de chamada centralizada embaixo, com popo
 });
 
 test("modal de transmissão segue o fluxo em dois passos: fonte e configurações", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const shareDialog = await readFile(new URL("app/room-client/screen-share-dialog.tsx", root), "utf8");
-  const dialog = await readFile(new URL("app/ui/dialog.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const shareDialog = await readFile(new URL("frontend/app/room-client/screen-share-dialog.tsx", root), "utf8");
+  const dialog = await readFile(new URL("frontend/app/ui/dialog.tsx", root), "utf8");
 
   // a lógica de captura fica em room-client; o modal só recebe estado e ações
   assert.match(room, /import \{ ScreenShareDialog \} from "\.\/room-client\/screen-share-dialog"/);
@@ -2355,8 +2355,8 @@ test("modal de transmissão segue o fluxo em dois passos: fonte e configuraçõe
 });
 
 test("popover de conexão mostra o gráfico de ping como o Discord: histórico, ping médio, último ping e perda", async () => {
-  const popover = await readFile(new URL("app/workspace-client/connection-stats-popover.tsx", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
+  const popover = await readFile(new URL("frontend/app/workspace-client/connection-stats-popover.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   assert.match(popover, /PING_HISTORY_MS = 5 \* 60 \* 1000/);
   assert.match(popover, /<polyline[^>]*className="stroke-brand-500 dark:stroke-brand-400"/);
   assert.match(popover, /Ping médio/);
@@ -2369,11 +2369,11 @@ test("popover de conexão mostra o gráfico de ping como o Discord: histórico, 
 });
 
 test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com foco no player de sempre", async () => {
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
-  const grid = await readFile(new URL("app/room-client/call-grid.tsx", root), "utf8");
-  const layout = await readFile(new URL("app/room-client/call-grid-layout.ts", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const types = await readFile(new URL("app/room-client/types.ts", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const grid = await readFile(new URL("frontend/app/room-client/call-grid.tsx", root), "utf8");
+  const layout = await readFile(new URL("frontend/app/room-client/call-grid-layout.ts", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const types = await readFile(new URL("frontend/app/room-client/types.ts", root), "utf8");
   const design = await readFile(new URL(".claude/docs/design-system.md", root), "utf8");
 
   // tamanho calculado (pura, testada em call-grid-layout.test.mjs) a partir do ResizeObserver, faixa travada em colunas × quadradinho
@@ -2446,11 +2446,11 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
 });
 
 test("cargos de servidor, lista de membros no estilo Discord e sair ao lado do tema (2026-10-30)", async () => {
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const memberList = await readFile(new URL("app/workspace-client/member-list.tsx", root), "utf8");
-  const memberRoles = await readFile(new URL("app/workspace-client/member-roles.tsx", root), "utf8");
-  const settings = await readFile(new URL("app/workspace-client/server-roles-settings.tsx", root), "utf8");
-  const room = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const memberList = await readFile(new URL("frontend/app/workspace-client/member-list.tsx", root), "utf8");
+  const memberRoles = await readFile(new URL("frontend/app/workspace-client/member-roles.tsx", root), "utf8");
+  const settings = await readFile(new URL("frontend/app/workspace-client/server-roles-settings.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   const program = await readFile(new URL("backend/Program.cs", root), "utf8");
   const database = await readFile(new URL("backend/Database.cs", root), "utf8");
   // sair: mesmo IconButton de 32 dos headerActions, logo depois do tema, chamando o logout existente

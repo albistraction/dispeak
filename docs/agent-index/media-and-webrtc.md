@@ -10,7 +10,7 @@ chamada — só sinaliza (ver [realtime.md](realtime.md)), emite credenciais
 TURN efêmeras e autentica a negociação do SFU. Sem exceções: nem o áudio do
 microfone passa pelo backend (o round-trip de aprimoramento do perfil
 "Forte" foi removido em 2026-10-29). Concentrado quase inteiro em
-[`app/room-client.tsx`](../../app/room-client.tsx), com apoio de
+[`frontend/app/room-client.tsx`](../../frontend/app/room-client.tsx), com apoio de
 `voice-settings.ts`, `screen-capture.ts`, `screen-quality.ts` e
 `playback-sync.ts`.
 
@@ -26,15 +26,15 @@ falhar, `[SYMBOL:publishScreenTransport]` volta automaticamente ao mesh.
 ## Captura de microfone
 
 Pipeline em `enableMic`/`microphoneConstraints`/`createVoiceSuppressor`
-(`app/room-client.tsx`):
+(`frontend/app/room-client.tsx`):
 
 1. `getUserMedia` com `echoCancellation` e o que `nativeMicProcessing`
-   (`app/voice-settings.ts`) decide para `noiseSuppression`/`autoGainControl`
+   (`frontend/app/voice-settings.ts`) decide para `noiseSuppression`/`autoGainControl`
    nativos (nunca dois supressores; "Desligado" sem supressor nenhum),
    `channelCount:1`, `sampleRate:{ideal:48000}`.
 2. Cadeia Web Audio montada por `buildVoiceChain`
-   (`app/room-client/voice-chain.ts`, a mesma função que
-   `scripts/voice-bench.mjs` mede): "Desligado" = `inputGain → limiter`;
+   (`frontend/app/room-client/voice-chain.ts`, a mesma função que
+   `frontend/scripts/voice-bench.mjs` mede): "Desligado" = `inputGain → limiter`;
    "Padrão"/"Forte" = `inputGain → [nivelador] → highPass → RNNoise
    (processador próprio em AudioWorklet, voice-rnnoise-worklet.ts: limite de
    atenuação + gate guiado pelo VAD do RNNoise) → compressor → compensação
@@ -45,7 +45,7 @@ Pipeline em `enableMic`/`microphoneConstraints`/`createVoiceSuppressor`
    ordem nativa em navegadores antigos). `[SYMBOL:tuneMicEncoding]` fixa
    `maxBitrate = MIC_MAX_BITRATE_BPS` (96000) no `RTCRtpSender` via
    `setParameters` — chamado ao criar cada par novo e após cada `replaceTrack`.
-   `[SYMBOL:enableOpusFec]` (`app/voice-settings.ts`, pura, testada em
+   `[SYMBOL:enableOpusFec]` (`frontend/app/voice-settings.ts`, pura, testada em
    `tests/voice-settings.test.mjs`) ajusta a linha `a=fmtp` do Opus na
    descrição local (oferta/resposta da malha de voz) para garantir
    `useinbandfec=1` (DTX saiu em 2026-10-28) — não existe API JS própria para FEC do
@@ -58,7 +58,7 @@ Pipeline em `enableMic`/`microphoneConstraints`/`createVoiceSuppressor`
 Estados de `[SYMBOL:voiceSuppressionMode]`: `off | loading | rnnoise |
 strong | shaped | browser`. Todas
 as constantes de tuning (frequências, dB, bitrate) vivem em
-[`app/voice-settings.ts`](../../app/voice-settings.ts), testadas em
+[`frontend/app/voice-settings.ts`](../../frontend/app/voice-settings.ts), testadas em
 `tests/voice-settings.test.mjs`.
 
 ## Soundboard (MyInstants)
@@ -87,7 +87,7 @@ microfone, não uma track separada nem um broadcast SFU.
   diretamente no cliente, evitando problema de CORS no `decodeAudioData` e
   dispensando entrada nova na CSP (tudo passa pelo próprio domínio do
   backend, já liberado).
-- Mistura: `app/room-client/soundboard.ts` — `fetchAndDecodeSound` busca e
+- Mistura: `frontend/app/room-client/soundboard.ts` — `fetchAndDecodeSound` busca e
   decodifica (cache por URL, nunca redecodifica o mesmo som);
   `playSoundboardSound` cria um `AudioBufferSourceNode` novo a cada toque e
   conecta num `GainNode` que alimenta **dois** destinos: `suppressor.
@@ -107,7 +107,7 @@ microfone, não uma track separada nem um broadcast SFU.
 - **Ponto crítico de correção**: `createVoiceSuppressor` recria o
   `AudioContext`/`destination` do zero em toda troca de perfil/microfone
   (ver seção "Captura de microfone" acima) — por isso `RoomClientHandle.playSoundboardSound`
-  (`app/room-client.tsx`) lê `voiceSuppressorRef.current` DUAS vezes: uma
+  (`frontend/app/room-client.tsx`) lê `voiceSuppressorRef.current` DUAS vezes: uma
   pra decodificar (usa o `context` de então) e de novo, já depois do
   `await` da busca/decodificação, imediatamente antes de tocar — nunca usa
   a referência capturada antes do `await` pra misturar o som de verdade.
@@ -115,7 +115,7 @@ microfone, não uma track separada nem um broadcast SFU.
   `voiceSuppressionMode === "browser"`), não há `destination` pra misturar
   — `playSoundboardSound` devolve `false` sem lançar.
 - UI: botão próprio na barra permanente de controles de voz
-  (`app/workspace-client.tsx`), fora da grade 2×2 de ações de mídia — abre
+  (`frontend/app/workspace-client.tsx`), fora da grade 2×2 de ações de mídia — abre
   popover com busca (mesmo padrão de debounce/`AbortController` do GIF
   picker) e sub-abas "Buscar"/"Em alta".
 
@@ -134,7 +134,7 @@ track a cada peer existente (`cameraMeshSendersRef`) e renegocia.
 `surfaceSwitching`, `systemAudio`, `windowAudio` — tipo local
 `ConcordDisplayMediaOptions`). Áudio da aba usa
 `displayAudioConstraints()`/`restrictOwnAudio` de
-[`app/screen-capture.ts`](../../app/screen-capture.ts) para tentar isolar a
+[`frontend/app/screen-capture.ts`](../../frontend/app/screen-capture.ts) para tentar isolar a
 própria chamada de voz do áudio compartilhado.
 No navegador, `displayVideoConstraints()` pede até 1080p e usa 30 FPS por
 padrão para reduzir a carga em jogos pesados; o modal permite optar por 60 FPS.
@@ -158,7 +158,7 @@ o limite residual GPU→CPU estão em [desktop.md](desktop.md).
 
 ### Orçamento de upload (fallback em malha)
 
-De [`app/screen-quality.ts`](../../app/screen-quality.ts): perfil `clarity`
+De [`frontend/app/screen-quality.ts`](../../frontend/app/screen-quality.ts): perfil `clarity`
 (32 Mbps totais, piso 3 Mbps, teto 8 Mbps por fluxo) e `game` (16 Mbps
 totais, piso 1.5, teto 4.5). `screenEncodingFor(peerCount, fractionLost,
 profile)` divide o orçamento pelo número de pares e **penaliza só quem está
@@ -168,7 +168,7 @@ perdendo pacote** (lido de `remote-inbound-rtp` a cada ciclo). Aplicado via
 `degradationPreference:"maintain-framerate"` — sob pressão, cai resolução
 em vez de travar o movimento.
 
-No SFU, `app/cloudflare-sfu.ts` publica vídeo com o teto calculado pelo perfil
+No SFU, `frontend/app/cloudflare-sfu.ts` publica vídeo com o teto calculado pelo perfil
 e respeita a taxa real solicitada/capturada (até 60 fps), mantendo somente uma
 codificação no cliente. Fontes acima de 30 fps usam `contentHint:"motion"` e
 `degradationPreference:"maintain-framerate"` tanto no SFU quanto no fallback
@@ -193,14 +193,14 @@ não mais 7s). Também não roda com a aba em segundo plano
 (`document.visibilityState === "hidden"`) nem quando a track já está
 `muted`/`ended` (o listener de "ended" já cuida da remoção). A lógica de
 decisão pura (classificar estado, avaliar amostra de congelamento) mora em
-`app/room-client/sfu-recovery.ts`, sem import de `api-client.ts` — testável
+`frontend/app/room-client/sfu-recovery.ts`, sem import de `api-client.ts` — testável
 isoladamente (`tests/sfu-recovery.test.mjs`) sem precisar de um
 `RTCPeerConnection` real. Não confundir com
-`app/room-client/sfu-recovery-controller.ts` (próximo parágrafo): aquele
+`frontend/app/room-client/sfu-recovery-controller.ts` (próximo parágrafo): aquele
 decide **se** há problema; este decide **o que fazer**.
 
 `RoomClient.beginSfuRecovery` reage às duas fontes acima delegando para
-`SfuRecoveryController` (`app/room-client/sfu-recovery-controller.ts`) — uma
+`SfuRecoveryController` (`frontend/app/room-client/sfu-recovery-controller.ts`) — uma
 máquina de estados explícita por **época** (epoch), não por comparação de
 referência de sessão: cada chamada a `begin()` incrementa a época, e todo
 checkpoint assíncrono (antes/depois de esperar o backoff, antes/depois de
@@ -244,7 +244,7 @@ republicava — quem assistia ficava sem imagem e quem transmitia não sabia.
   P2P** (`startScreenMeshBridge`); esgotadas as 3, a vez passa para a
   **republicação contínua** (`scheduleScreenPublishRetry`, backoff de 1 s a
   30 s com jitter, `SCREEN_RECOVERY_BACKOFF` em
-  `app/room-client/call-connection-state.ts`), que tenta por minutos sobre uma
+  `frontend/app/room-client/call-connection-state.ts`), que tenta por minutos sobre uma
   sessão já resolvida, **sem segurar a sessão de ninguém** (`screenRepublishStep`
   espera se uma recuperação de sessão estiver em voo, em vez de publicar em
   paralelo). Quando o SFU volta, `retireScreenMeshBridge` mantém a ponte por
@@ -335,7 +335,7 @@ backplane em memória mantém o comportamento de instância única e a
 recuperação acima (códigos `sfu_session_invalid`/`sfu_track_unavailable`)
 cobre o restart. Só identificadores opacos — nunca SDP nem mídia.
 
-A máquina de estados da chamada (`app/room-client/call-connection-state.ts`)
+A máquina de estados da chamada (`frontend/app/room-client/call-connection-state.ts`)
 expõe a camada da tela (`idle|starting|live|recovering|mesh-fallback|stopped`)
 e o dock mostra o selo ("Ao vivo", "Recuperando", "Ao vivo · P2P", "Falhou") —
 ver [realtime.md](realtime.md#reconexão).
@@ -375,7 +375,7 @@ não pode passar pelos filtros de voz").
 
 Ver [realtime.md](realtime.md) para o protocolo completo do WebSocket de
 sinalização — incluindo a máquina de conexão por época
-(`app/room-client/voice-signal-connection.ts`) que decide QUANDO a
+(`frontend/app/room-client/voice-signal-connection.ts`) que decide QUANDO a
 sinalização está pronta e se uma reconexão é retomada ou é sessão nova
 (`decideSessionResumption`). Isso é o que garante que `createVoiceMeshPeer`/
 `offerToPeer` abaixo só rodem contra um roster que o backend já confirmou de
@@ -476,7 +476,7 @@ a cada `SYNC_HEARTBEAT_MS` (2000ms, `startSyncHeartbeat`) e imediatamente em
 play/pause/seek. Seguidor corrige deriva: vídeo direto via evento
 `timeupdate` (~4×/s), YouTube via `setInterval` de 500ms
 (`correctYoutubeDrift`, porque iframe não emite `timeupdate`). Matemática de
-correção pura em [`app/playback-sync.ts`](../../app/playback-sync.ts),
+correção pura em [`frontend/app/playback-sync.ts`](../../frontend/app/playback-sync.ts),
 testada em `tests/playback-sync.test.mjs`:
 
 | Diferença | Ação |

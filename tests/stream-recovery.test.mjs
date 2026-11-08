@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { OUTBOUND_RECOVERY_GATE_IDLE, OUTBOUND_RECOVERY_MAX_GAP_MS, OUTBOUND_RECOVERY_MIN_GAP_MS, OUTBOUND_STALL_MS, evaluateOutboundStall, readOutboundProbe, stepOutboundRecoveryGate } from "../app/room-client/stream-health.ts";
-import { SfuProxyError, classifySfuProxyError, classifyTransportState, sfuProxyFailureOf } from "../app/room-client/sfu-recovery.ts";
-import { SfuRecoveryController } from "../app/room-client/sfu-recovery-controller.ts";
+import { OUTBOUND_RECOVERY_GATE_IDLE, OUTBOUND_RECOVERY_MAX_GAP_MS, OUTBOUND_RECOVERY_MIN_GAP_MS, OUTBOUND_STALL_MS, evaluateOutboundStall, readOutboundProbe, stepOutboundRecoveryGate } from "../frontend/app/room-client/stream-health.ts";
+import { SfuProxyError, classifySfuProxyError, classifyTransportState, sfuProxyFailureOf } from "../frontend/app/room-client/sfu-recovery.ts";
+import { SfuRecoveryController } from "../frontend/app/room-client/sfu-recovery-controller.ts";
 
 // Persistência da transmissão (2026-11-01): quem transmite fica sabendo quando a
 // própria publicação para de chegar ao SFU, os 400 do proxy viram sinal tipado e

@@ -12,7 +12,7 @@ function pngSize(bytes) {
 }
 
 test("favicon.ico é quadrado em 16/32/48 com entradas PNG válidas", async () => {
-  const ico = await read("public/favicon.ico");
+  const ico = await read("frontend/public/favicon.ico");
   assert.equal(ico.readUInt16LE(0), 0);
   assert.equal(ico.readUInt16LE(2), 1, "tipo ícone");
   const count = ico.readUInt16LE(4);
@@ -30,31 +30,31 @@ test("favicon.ico é quadrado em 16/32/48 com entradas PNG válidas", async () =
 });
 
 test("ícones da aba e da tela inicial existem e são quadrados", async () => {
-  assert.deepEqual(pngSize(await read("public/apple-touch-icon.png")), { width: 180, height: 180 });
-  const svg = (await read("public/icon.svg")).toString("utf8");
+  assert.deepEqual(pngSize(await read("frontend/public/apple-touch-icon.png")), { width: 180, height: 180 });
+  const svg = (await read("frontend/public/icon.svg")).toString("utf8");
   assert.match(svg, /viewBox="0 0 64 64"/);
   assert.match(svg, /@media \(prefers-color-scheme: dark\)/);
   assert.equal((svg.match(/href="data:image\/png;base64,/g) ?? []).length, 2, "variante clara e escura embutidas");
-  const layout = (await read("app/layout.tsx")).toString("utf8");
+  const layout = (await read("frontend/app/layout.tsx")).toString("utf8");
   for (const path of ["/favicon.ico", "/icon.svg", "/apple-touch-icon.png"]) assert.ok(layout.includes(`"${path}"`), `${path} declarado no layout`);
 });
 
 test("variante escura do logo tem o mesmo tamanho e entra onde o fundo é escuro", async () => {
-  assert.deepEqual(pngSize(await read("public/concord-mark-dark.png")), pngSize(await read("public/concord-mark.png")));
-  const mark = (await read("app/ui/brand-mark.tsx")).toString("utf8");
+  assert.deepEqual(pngSize(await read("frontend/public/concord-mark-dark.png")), pngSize(await read("frontend/public/concord-mark.png")));
+  const mark = (await read("frontend/app/ui/brand-mark.tsx")).toString("utf8");
   assert.match(mark, /src="\/concord-mark\.png"[^>]*dark:hidden/);
   assert.match(mark, /src="\/concord-mark-dark\.png"[^>]*hidden object-contain dark:block/);
-  const layout = (await read("app/layout.tsx")).toString("utf8");
+  const layout = (await read("frontend/app/layout.tsx")).toString("utf8");
   assert.match(layout, /<source srcSet="\/concord-mark-dark\.png" media="\(prefers-color-scheme: dark\)" \/>/);
 });
 
 test("todo logo da web passa pelo BrandMark (mesma variante por tema em todo lugar)", async () => {
   const { readdir } = await import("node:fs/promises");
-  const files = (await readdir(new URL("app/", root), { recursive: true })).filter((file) => /\.(tsx|ts)$/.test(file));
+  const files = (await readdir(new URL("frontend/app/", root), { recursive: true })).filter((file) => /\.(tsx|ts)$/.test(file));
   const offenders = [];
   for (const file of files) {
-    const path = `app/${file.replaceAll("\\", "/")}`;
-    if (path === "app/ui/brand-mark.tsx" || path === "app/layout.tsx") continue; // o próprio componente e o splash estático (<picture>)
+    const path = `frontend/app/${file.replaceAll("\\", "/")}`;
+    if (path === "frontend/app/ui/brand-mark.tsx" || path === "frontend/app/layout.tsx") continue; // o próprio componente e o splash estático (<picture>)
     if ((await read(path)).toString("utf8").includes("concord-mark")) offenders.push(path);
   }
   assert.deepEqual(offenders, [], "logo direto por <img> fica sem a variante do tema escuro");
@@ -65,7 +65,7 @@ test("commit só de desktop não redeploya os serviços do Railway", async () =>
   const backend = (await read("backend/railway.toml")).toString("utf8");
   const patterns = (toml) => [...(toml.match(/watchPatterns = \[([\s\S]*?)\]/)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((match) => match[1]);
   const front = patterns(frontend);
-  assert.ok(front.includes("/app/**") && front.includes("/worker/**") && front.includes("/public/**") && front.includes("/package-lock.json"));
+  assert.ok(front.includes("/frontend/**"));
   assert.deepEqual(patterns(backend), ["/backend/**"]);
   for (const pattern of [...front, ...patterns(backend)]) assert.ok(!/desktop|docs|tests|^\/\*\*$/.test(pattern), `${pattern} dispararia deploy à toa`);
 });

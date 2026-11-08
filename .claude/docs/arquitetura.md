@@ -9,7 +9,7 @@ Três processos, dois deploys hoje (Railway) e três containers em `docker-compo
 │ Frontend (porta 3000)      │        │ Backend (porta 8080)         │
 │ React 19 + vinext (Vite/RSC)│  HTTP  │ ASP.NET Core 10 minimal API  │
 │ roda como Cloudflare Worker │◄──────►│ namespace Circulo.Api        │
-│ worker/index.ts (headers)   │  WS    │ Npgsql cru, sem EF           │
+│ frontend/worker/index.ts (headers)   │  WS    │ Npgsql cru, sem EF           │
 └────────────┬───────────────┘        └──────────────┬───────────────┘
              │                                       │
              │  WebRTC P2P (mesh) — mídia nunca      │ SQL
@@ -62,7 +62,7 @@ outro `type` é descartado silenciosamente.
 
 ### Máquina de conexão por época (cliente)
 
-`app/room-client/voice-signal-connection.ts` (`VoiceSignalConnection`)
+`frontend/app/room-client/voice-signal-connection.ts` (`VoiceSignalConnection`)
 concentra a decisão de QUANDO reconectar e QUANDO a chamada está de verdade
 "conectada" — extraído do componente para ser testável com fakes
 (`tests/voice-signal-connection.test.mjs`). Corrige três bugs reais
@@ -78,7 +78,7 @@ concentra a decisão de QUANDO reconectar e QUANDO a chamada está de verdade
 2. **Sessão candidata ≠ confirmada**: o `sessionId` devolvido pelo ticket
    nunca é gravado como "sessão atual" diretamente — só serve de candidato.
    Só depois de um `signal_ready` da época vigente, `decideSessionResumption`
-   (`app/room-client/connection-recovery.ts`) compara esse `sessionId` contra
+   (`frontend/app/room-client/connection-recovery.ts`) compara esse `sessionId` contra
    o último CONFIRMADO (de uma tentativa anterior) para decidir
    retomada-vs-sessão-nova; só então o novo id é gravado como confirmado.
 3. **`onopen` não é "conectado"**: confirma só o upgrade HTTP. A fase só
@@ -161,7 +161,7 @@ Variáveis de ambiente: `REDIS_URL` (vazio = backplane em memória),
 Além da sinalização de voz, `backend/WorkspaceRealtime.cs`
 (`WorkspaceRealtimeRegistry`) expõe um segundo WebSocket — **um por
 sessão de usuário logado (aba/dispositivo), não por sala** — que substitui
-o polling REST periódico que existia em `app/workspace-client.tsx` para
+o polling REST periódico que existia em `frontend/app/workspace-client.tsx` para
 chamada privada, amizades/DMs, membros de servidor, menções e presença de
 voz global (quem está em qual sala de voz fora da que o próprio usuário
 está). Mensagens/histórico de chat e digitação continuam por polling HTTP,
@@ -201,7 +201,7 @@ até o próximo evento corrigir sozinho). `revision` (monotônica por canal) é
 uma segunda linha de defesa no cliente contra um evento entregue fora de
 ordem por qualquer outro motivo.
 
-No cliente, `app/workspace-client/voice-roster.ts` reconcilia essa presença
+No cliente, `frontend/app/workspace-client/voice-roster.ts` reconcilia essa presença
 POR SESSÃO, não só por usuário (`Map<userId, Map<sessionId, ...>>`) — duas
 abas/dispositivos do mesmo usuário não se apagam mutuamente, e
 `refreshVoiceRoster` faz reconciliação autoritativa de verdade a partir do
@@ -245,7 +245,7 @@ alto, `hoist` bool, `created_at`) e `server_member_roles` (`server_id`,
   de workspace para os membros do servidor; o cliente refaz o GET de membros do
   servidor aberto mesmo com a coluna fechada (`refreshMembers(true)`), porque a
   cor do cargo também pinta o nome do autor no chat.
-- **Cliente**: lógica pura em `app/workspace-client/server-roles.ts`
+- **Cliente**: lógica pura em `frontend/app/workspace-client/server-roles.ts`
   (`groupMembersForList`, `memberRoleColor`, reordenação — testada em
   `tests/server-roles.test.mjs`); lista em `member-list.tsx`, pílulas e busca
   no cartão de perfil em `member-roles.tsx`, gestão em
@@ -272,9 +272,9 @@ na ligação privada, que não passa pelo hub de workspace. O REST completa por
 canal com `VoiceRosterBridge.WithCallStartedAt` (menor `CallStartedAt`
 conhecido; sem nenhum, menor `JoinedAt` — linha fria do Postgres).
 
-No cliente, `callStartedAtByChannel` (`app/workspace-client/voice-roster.ts`)
+No cliente, `callStartedAtByChannel` (`frontend/app/workspace-client/voice-roster.ts`)
 faz o mesmo cálculo sobre os membros visíveis (com o mesmo fallback para
-servidor antigo) e `<CallTimer>` (`app/workspace-client/call-timer.tsx`)
+servidor antigo) e `<CallTimer>` (`frontend/app/workspace-client/call-timer.tsx`)
 mostra `m:ss`/`h:mm:ss` à direita do nome da sala ocupada e, na ligação
 privada, ao lado do nome na seção "Voz conectada". Um único `setInterval` de
 1s é compartilhado por todos os cronômetros (liga com o primeiro montado,
@@ -306,7 +306,7 @@ cabo de guerra com a sessão que acabou de assumir) — mostra um aviso e sai da
 chamada como num hangup normal (`onVoiceChannelUnavailable`). **Só entre
 plataformas diferentes**: múltiplas abas/dispositivos da MESMA plataforma
 continuam coexistindo (decisão deliberada, ver "Hub de tempo real de
-workspace" acima e `app/workspace-client/voice-roster.ts`).
+workspace" acima e `frontend/app/workspace-client/voice-roster.ts`).
 
 **Limitação conhecida (aceita deliberadamente):** a expulsão só alcança
 sessões conectadas à MESMA instância do processo (`VoiceSignalingRegistry._rooms`,
@@ -347,7 +347,7 @@ passa pelo backend; o mute do microfone continua sendo o `micMuteGain`.
 
 ## Abrir uma transmissão ("Ao vivo" → "Assistir", 2026-10-29)
 
-`app/room-client/live-watch.ts` (puro, testado em `tests/live-watch.test.mjs`)
+`frontend/app/room-client/live-watch.ts` (puro, testado em `tests/live-watch.test.mjs`)
 é a máquina do pedido: `idle → connecting (tentativa 1) → connecting
 (tentativa 2) → failed`, 12 s por tentativa. O player abre **na hora** em
 "Conectando…" (o painel conta `liveWatchActive` em `broadcastActive`) e
@@ -378,7 +378,7 @@ Causas do "às vezes demora/às vezes não abre", corrigidas:
 
 Comportamento da grade do Fluxer (AGPL-3.0) **reimplementado** no Concord —
 nenhum código ou CSS copiado. Lógica pura em
-`app/room-client/call-grid-layout.ts` (testada em
+`frontend/app/room-client/call-grid-layout.ts` (testada em
 `tests/call-grid-layout.test.mjs`), desenho em `room-client/call-grid.tsx`,
 coordenação em `room-client.tsx`. Nenhuma mídia nova: os quadradinhos só
 reaproveitam os `MediaStream` que já chegam pela malha/SFU.
@@ -431,7 +431,7 @@ reaproveitam os `MediaStream` que já chegam pela malha/SFU.
   para o player (como antes), e o vídeo da webcam continua `cover` nos
   quadradinhos.
 
-## Saída de áudio escolhida (`app/audio-output.ts`, 2026-10-29)
+## Saída de áudio escolhida (`frontend/app/audio-output.ts`, 2026-10-29)
 
 O workspace guarda a saída (`localStorage["concord-output-device"]`, "" =
 padrão) e publica com `setOutputDeviceId`; cada dono de som aplica
@@ -653,7 +653,7 @@ próximo restart — força esse par a usar só o TURN da Cloudflare já
 provisionado, em vez de continuar tentando candidatos que não atravessam essa
 rede. O contador (`iceRestartAttemptsRef`) só zera depois que o par fica
 `connected`/`completed` por `ICE_STABILITY_WINDOW_MS` (30s) seguidos —
-`iceRouteIsStable`/`shouldForceRelay` em `app/room-client/connection-recovery.ts`,
+`iceRouteIsStable`/`shouldForceRelay` em `frontend/app/room-client/connection-recovery.ts`,
 testados isoladamente em `tests/connection-recovery.test.mjs`. Sem essa
 janela, uma rota que oscila `connected`/`disconnected` a cada poucos segundos
 nunca acumulava tentativas suficientes para acionar o relay. A config forçada
@@ -713,7 +713,7 @@ As seções seguintes ("Timbre e bitrate", "Supressão de ruído no cliente",
 "Forte") descrevem a cadeia v3 e ficam como histórico das medições; o que
 vale hoje está aqui.
 
-### Preferências (`app/voice-settings.ts`, `VOICE_SETTINGS_VERSION = 4`)
+### Preferências (`frontend/app/voice-settings.ts`, `VOICE_SETTINGS_VERSION = 4`)
 
 | Campo | Padrão | Notas |
 |---|---|---|
@@ -730,7 +730,7 @@ Migração v3 → v4 (`normalizeVoiceSettings`): "Desligado" → `off`;
 Personalizado, porque o modo Voz força eco ligado). O volume de entrada
 continua em `localStorage["concord-mic-gain"]` (0–2 = 0–200%), sem renomear.
 
-### Cadeia (`buildVoiceChain`, `app/room-client/voice-chain.ts`)
+### Cadeia (`buildVoiceChain`, `frontend/app/room-client/voice-chain.ts`)
 
 - Voz/Personalizado: `source → supressor (slot) → gate de atividade de voz →
   volume de entrada → soft clip (WaveShaper)`.
@@ -758,7 +758,7 @@ continua em `localStorage["concord-mic-gain"]` (0–2 = 0–200%), sem renomear.
   `tests/noise-suppression-ui.test.mjs`. CSP: nada novo
   (`script-src 'self' 'wasm-unsafe-eval' blob:`).
 
-### Gate de atividade de voz (`app/room-client/voice-gate-worklet.ts`)
+### Gate de atividade de voz (`frontend/app/room-client/voice-gate-worklet.ts`)
 
 AudioWorklet próprio, blocos de 128 amostras: energia do bloco (média de x²);
 `rms` = raiz da média das 4 últimas energias; piso de ruído = percentil 10 ×
@@ -775,7 +775,7 @@ thresholdRms }` ~15×/s (medidor da sensibilidade nas configurações, via
 embutidas na string do worklet pelo `toString()` — a mesma função testada; o
 processador inteiro é executado em `tests/voice-gate-worklet.test.mjs`.
 
-Sensibilidade manual (`app/voice-activity.ts`): controle `v` → limiar do gate
+Sensibilidade manual (`frontend/app/voice-activity.ts`): controle `v` → limiar do gate
 = `0,0003 × (0,008/0,0003)^(v/50)` até 50 e linear de 0,008 a 0,04 acima.
 
 ### Anel de quem está falando (dentro da chamada)
@@ -837,10 +837,10 @@ decisão em aberto.
 ## Timbre e bitrate da voz (cadeia v3, histórico — ver "Microfone, gate de voz e anel de fala")
 
 A cadeia Web Audio do microfone é montada por `buildVoiceChain`
-(`app/room-client/voice-chain.ts`), uma função pura que recebe o contexto e o
+(`frontend/app/room-client/voice-chain.ts`), uma função pura que recebe o contexto e o
 nó de origem. `createVoiceSuppressor` (`room-client.tsx`) chama ela num
 `AudioContext` fixo em 48 kHz e liga a saída em [`monitorDestination`] e
-`micMuteGain` → `destination`; `scripts/voice-bench.mjs` chama a **mesma**
+`micMuteGain` → `destination`; `frontend/scripts/voice-bench.mjs` chama a **mesma**
 função num `OfflineAudioContext` para medir (ver "Bancada" abaixo).
 
 - "Desligado" (`light`): `inputGain` → `limiter`. Nada mais — o supressor e o
@@ -907,7 +907,7 @@ Dois supressores em série deixam a voz robótica e picotada.
 | Forte (`strong`) | RNNoise | 50 dB (era 40 até 2026-10-29) | piso pela sensibilidade guardada: −15/−20/−30 dB (`aggressive` por padrão) | desligado |
 
 **Pacote**: `@sapphi-red/web-noise-suppressor` **0.4.1** (MIT, versão exata
-no `package.json`) — usado **só pelo WASM do RNNoise** (`rnnoise.wasm` 153 KB
+no `frontend/package.json`) — usado **só pelo WASM do RNNoise** (`rnnoise.wasm` 153 KB
 / `rnnoise_simd.wasm` 157 KB, só um dos dois é baixado, importados com `?url`
 em `loadRnnoiseWasm`: o Vite emite com hash em `/assets/` da **própria
 origem**, sob demanda; nada de CDN) e pelo `loadRnnoise` (escolhe SIMD). O
@@ -920,7 +920,7 @@ rodar o GTCRN do mesmo pacote, que trabalha a 16 kHz por dentro: a voz saía
 limitada a ~8 kHz de banda. Os dois perfis neurais são o RNNoise (48 kHz,
 banda cheia); o "Forte" só difere no limite de atenuação e no piso do gate.
 
-### Processador do RNNoise (`app/room-client/voice-rnnoise-worklet.ts`)
+### Processador do RNNoise (`frontend/app/room-client/voice-rnnoise-worklet.ts`)
 
 Processador **nosso** (string JS carregada por Blob, mesmo padrão dos outros
 worklets), que instancia o WASM do RNNoise dentro do worklet e chama
@@ -978,22 +978,22 @@ navegador (aviso "Não foi possível carregar a supressão de ruído…", modo
 supressor entra em `brokenNeuralSuppressorsRef` e a cadeia é reconstruída no
 mesmo microfone sem ele.
 
-### Bancada (`scripts/voice-bench.mjs`, `npm run voice-bench`)
+### Bancada (`frontend/scripts/voice-bench.mjs`, `npm run voice-bench`)
 
 Nada de afinar às cegas: a bancada abre o Edge/Chrome do sistema em headless
-(DevTools Protocol pelo `WebSocket` global do Node, sem dependência nova), serve `app/` com os tipos removidos
+(DevTools Protocol pelo `WebSocket` global do Node, sem dependência nova), serve `frontend/app/` com os tipos removidos
 (`stripTypeScriptTypes` do Node) e roda `buildVoiceChain` num
 `OfflineAudioContext` com fala real (TTS do Windows em pt-BR, gerado uma vez
 em `tests/fixtures/voice/`, fora do git) + chiado de microfone a −75 dBFS +
 ruído sintético determinístico: ventilador (rosa + zumbido, −45 dBFS),
 teclado (rajadas de cliques ressonantes, pico −26 dBFS) e TV (4 vozes
 abafadas, −42 dBFS), com a fala a −12, −24 e −36 dBFS de pico. Métricas
-(`scripts/voice-bench-metrics.mjs`, testadas em
+(`frontend/scripts/voice-bench-metrics.mjs`, testadas em
 `tests/voice-bench-metrics.test.mjs`): atraso por correlação, **cortes**
 (fala audível que sai > 10 dB abaixo da referência por ≥ 30 ms), redução de
 ruído nos silêncios (absoluta e relativa à fala), distância log-espectral e
 balanço acima de 4 kHz. `--native` mede o filtro nativo via
-`--use-file-for-fake-audio-capture`; `--app-root` mede outra cópia de `app/`
+`--use-file-for-fake-audio-capture`; `--app-root` mede outra cópia de `frontend/app/`
 (o "antes"); `--wav` grava os WAVs para ouvir. Não roda no `npm test`
 (precisa de navegador).
 
@@ -1132,7 +1132,7 @@ diferente do vigente é sempre uma sobra atrasada de uma geração anterior e é
 ignorada. Um epoch que já foi substituído ou encerrado nunca "volta a valer"
 mesmo que uma mensagem atrasada dele chegue depois (`_retiredSyncEpochs`).
 
-**Correção de deriva** — a matemática está em `app/playback-sync.ts`, testada em
+**Correção de deriva** — a matemática está em `frontend/app/playback-sync.ts`, testada em
 `tests/playback-sync.test.mjs`:
 
 | Diferença | Ação |
@@ -1174,7 +1174,7 @@ player anterior (`destroyYoutubePlayer()` / limpar `videoRef.current.src`)
 antes de abrir o novo. **O backend não participa em nenhum dos dois casos** —
 tudo viaja pelo datachannel P2P que já existia.
 
-CSP: `frame-src` e `script-src` em `worker/index.ts` liberam
+CSP: `frame-src` e `script-src` em `frontend/worker/index.ts` liberam
 `https://www.youtube.com` (e `https://www.youtube-nocookie.com` no `frame-src`)
 especificamente para isso.
 

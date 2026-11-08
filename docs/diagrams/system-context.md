@@ -44,4 +44,4 @@ flowchart LR
 **Legenda**: retângulo arredondado = pessoa; retângulo = sistema. Seta = "usa".
 **Fontes**: `backend/Cloudflare*Service.cs`, `EmailSender.cs`, `GiphyGifService.cs`,
 `YouTubeSearchService.cs`, `FilmesJrCatalogService.cs`, `MyInstantsService.cs`,
-`DesktopFeedService.cs`, `app/room-client/rtc-config.ts`, CSP em `worker/index.ts`.
+`DesktopFeedService.cs`, `frontend/app/room-client/rtc-config.ts`, CSP em `frontend/worker/index.ts`.

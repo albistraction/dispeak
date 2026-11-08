@@ -50,7 +50,7 @@ services:
   frontend:
     build:
       context: .
-      dockerfile: Dockerfile.frontend
+      dockerfile: frontend/Dockerfile
     environment:
       API_URL: http://localhost:8080
       MEDIA_CDN_URL: "${MEDIA_CDN_URL:-}"

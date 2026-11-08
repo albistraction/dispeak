@@ -19,7 +19,7 @@ que já está escrito.
    | rota HTTP/WS | `docs/agent-index/api.md` (`[ENDPOINT:…]`) + `modules[].endpoints` |
    | tabela/coluna | `docs/agent-index/database.md` (`[TABLE:…]`) |
    | mensagem WS/datachannel | `docs/agent-index/realtime.md` (`[EVENT:…]`) + `modules[].events` |
-   | variável de ambiente | `.env.example`/`backend/.env.example`, `README.md`, `deployment.md` (`[ENV:…]`) |
+   | variável de ambiente | `frontend/.env.example`/`backend/.env.example`, `README.md`, `deployment.md` (`[ENV:…]`) |
    | módulo novo | `index.json` + linha em `docs/modules/index.md` |
    | decisão de arquitetura | ADR em `docs/adr/` + `.claude/docs/arquitetura.md` |
    | fronteira/integração nova | diagrama em `docs/diagrams/` |

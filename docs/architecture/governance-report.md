@@ -3,7 +3,7 @@
 Estruturação feita sobre o commit `9d7dac1` (tag `finecall/pre-ai-governance-v1`).
 Nenhum código de produção foi alterado: as mudanças são em documentação,
 configuração do Claude Code, `backend/.env.example` (comentários e uma
-variável), `package.json` (um script) e uma ferramenta/teste de verificação.
+variável), `frontend/package.json` (um script) e uma ferramenta/teste de verificação.
 
 ## 1. Diagnóstico da arquitetura original
 
@@ -63,8 +63,8 @@ quando a tarefa casa com a descrição).
 
 20 módulos em [`docs/modules/index.md`](../modules/index.md), com a lista
 completa de arquivos em `docs/agent-index/index.json`. Novos nesta mudança:
-ROLES, PROFILE, UI, BUG_REPORT. Todo arquivo de código em `app/`, `backend/`,
-`worker/` e `scripts/` pertence a um módulo (verificado).
+ROLES, PROFILE, UI, BUG_REPORT. Todo arquivo de código em `frontend/app/`, `backend/`,
+`frontend/worker/` e `frontend/scripts/` pertence a um módulo (verificado).
 
 ## 4. Regras arquiteturais
 
@@ -197,7 +197,7 @@ TST-01. Estar escrita em Markdown **não** garante nenhuma delas.
 | Item | Resultado |
 |---|---|
 | ADR 0001 | "Nenhuma mídia no backend" passa a valer para a mídia **da chamada**; anexos do chat e soundboard ficam fora. `CLAUDE.md` e ARQ-01 reescritos |
-| ADR 0002 | Implementado (`dev-concord`, revalidado): `API_URL`/`MEDIA_CDN_URL` de runtime pela `<meta name="concord-config">`, CSP montada da `API_URL`, STUN de `ICE_STUN_URLS` no backend, `Dockerfile.frontend` sem `NEXT_PUBLIC_*` |
+| ADR 0002 | Implementado (`dev-concord`, revalidado): `API_URL`/`MEDIA_CDN_URL` de runtime pela `<meta name="concord-config">`, CSP montada da `API_URL`, STUN de `ICE_STUN_URLS` no backend, `frontend/Dockerfile` sem `NEXT_PUBLIC_*` |
 | Correção pós-revisão | A primeira versão lia a meta **no import** (`export const API_URL = …`): um script `async` do `<head>` podia avaliar o módulo antes de a meta existir e congelar `http://localhost:8080`. Agora é `apiUrl()`/`mediaCdnUrl()`, lido no uso e memorizado só depois que a meta aparece; teste de regressão em `tests/runtime-config.test.mjs` |
 | Baseline | **Verde**: lint 0 erros (eram 19), `npm test` 403/403 (eram 15 falhas), backend 118 aprovados + 1 ignorado, desktop 96/96. Um dos 15 era regressão real (3 `title=` nativos em vez de `data-tooltip`), corrigida no código |
 | Formatação | `dotnet format --verify-no-changes` ligado (`npm run format:check`, `format:check:desktop`); o código já estava formatado, salvo um comentário em `Program.cs` |

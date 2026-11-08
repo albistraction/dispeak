@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { UI_SOUND_PROFILES } from "../app/ui-sounds.ts";
+import { UI_SOUND_PROFILES } from "../frontend/app/ui-sounds.ts";
 
 test("entrada sobe e saída desce com assinaturas claramente diferentes", () => {
   const enter = UI_SOUND_PROFILES["voice-enter"];

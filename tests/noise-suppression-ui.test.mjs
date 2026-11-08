@@ -13,7 +13,7 @@ const slice = (text, from, to) => text.slice(text.indexOf(from), text.indexOf(to
 // ficam as garantias de ligação (o que está no componente e na cadeia).
 
 test("o menu rápido e as configurações mostram só os supressores suportados, da mesma fonte", async () => {
-  const workspace = await source("app/workspace-client.tsx");
+  const workspace = await source("frontend/app/workspace-client.tsx");
   assert.match(workspace, /const \[suppressorOptions\] = useState<NoiseSuppressor\[\]>\(\(\) => typeof window === "undefined" \? NOISE_SUPPRESSOR_ORDER : supportedSuppressors\(detectSuppressorSupport\(\)\)\);/);
   assert.equal((workspace.match(/suppressorOptions\.map\(/g) ?? []).length, 2, "menu rápido e configurações completas");
   assert.equal((workspace.match(/role="radiogroup" aria-label="Supressor de ruído"/g) ?? []).length, 2);
@@ -26,9 +26,9 @@ test("o menu rápido e as configurações mostram só os supressores suportados,
 });
 
 test("sensibilidade: interruptor automático, controle 0–100 e medidor ao vivo com o marcador do limiar", async () => {
-  const workspace = await source("app/workspace-client.tsx");
-  const room = await source("app/room-client.tsx");
-  const types = await source("app/room-client/types.ts");
+  const workspace = await source("frontend/app/workspace-client.tsx");
+  const room = await source("frontend/app/room-client.tsx");
+  const types = await source("frontend/app/room-client/types.ts");
   assert.match(workspace, /Determinar sensibilidade automaticamente/);
   assert.match(workspace, /role="switch" aria-checked=\{settingsDraft\.autoSensitivity\}/);
   assert.match(workspace, /type="range" min=\{0\} max=\{100\} value=\{settingsDraft\.sensitivity\}/);
@@ -40,8 +40,8 @@ test("sensibilidade: interruptor automático, controle 0–100 e medidor ao vivo
 });
 
 test("troca de supressor ou sensibilidade é ao vivo (crossfade), sem renegociar nem reabrir o microfone", async () => {
-  const room = await source("app/room-client.tsx");
-  const chain = await source("app/room-client/voice-chain.ts");
+  const room = await source("frontend/app/room-client.tsx");
+  const chain = await source("frontend/app/room-client/voice-chain.ts");
   const live = slice(room, "async function applyVoiceSettings(", "async function setNativeNoiseSuppression");
   assert.match(live, /!sameCaptureProcessing\(applied, settings\)\) return enableMic\(deviceId, settings, true\);/);
   assert.match(live, /handle\.chain\.configureGate\(settings\);/);
@@ -63,7 +63,7 @@ test("troca de supressor ou sensibilidade é ao vivo (crossfade), sem renegociar
 });
 
 test("cadeia: supressor → gate de atividade de voz → volume → soft clip, sem compressor nem nivelador", async () => {
-  const chain = await source("app/room-client/voice-chain.ts");
+  const chain = await source("frontend/app/room-client/voice-chain.ts");
   assert.doesNotMatch(chain, /createDynamicsCompressor|levelerTick|levelerGain|createBiquadFilter/, "compressor/nivelador/EQ eram suspeitos dos cortes");
   assert.match(chain, /source\.connect\(node\)\.connect\(fade\)\.connect\(gateNode\);/);
   assert.match(chain, /source\.connect\(fade\)\.connect\(gateNode\);/, "Desligado/Padrão do navegador: slot sem processamento");
@@ -73,13 +73,13 @@ test("cadeia: supressor → gate de atividade de voz → volume → soft clip, s
   assert.match(chain, /inputGain\.gain\.setTargetAtTime\(value, context\.currentTime, INPUT_VOLUME_TIME_CONSTANT_S\)/);
   // Estúdio: só volume e soft clip
   assert.match(chain, /if \(!processing\.gate\) \{\s*\/\/ Estúdio[^\n]*\n\s*source\.connect\(inputGain\);/);
-  const room = await source("app/room-client.tsx");
+  const room = await source("frontend/app/room-client.tsx");
   assert.match(room, /voiceSuppressorRef\.current\?\.chain\.setInputVolume\(micGain\);/);
 });
 
 test("worklet que falha cai para o filtro do navegador sem derrubar a voz e não é tentado de novo", async () => {
-  const chain = await source("app/room-client/voice-chain.ts");
-  const room = await source("app/room-client.tsx");
+  const chain = await source("frontend/app/room-client/voice-chain.ts");
+  const room = await source("frontend/app/room-client.tsx");
   assert.match(chain, /if \(options\.isSuppressorBroken\?\.\(kind\)\) throw/);
   assert.match(chain, /node\.onprocessorerror = \(\) => fail\(kind\);/);
   assert.match(chain, /if \(current\?\.kind === kind\) void setSuppressor\("browser"\);/);
@@ -97,13 +97,13 @@ test("worklet que falha cai para o filtro do navegador sem derrubar a voz e não
 });
 
 test("worklets e WASM da própria origem (nunca CDN); nomes dos processadores do pacote conferem com o dist", async () => {
-  const room = await source("app/room-client.tsx");
-  const chain = await source("app/room-client/voice-chain.ts");
+  const room = await source("frontend/app/room-client.tsx");
+  const chain = await source("frontend/app/room-client/voice-chain.ts");
   const loaders = slice(room, "async function loadSuppressorWasm", "function disposeVoiceSuppressor");
   for (const asset of ["rnnoise.wasm", "rnnoise_simd.wasm", "speex.wasm", "gtcrn.wasm", "noiseGateWorklet.js", "speexWorklet.js", "gtcrnWorklet.js"]) assert.ok(loaders.includes(`import("@sapphi-red/web-noise-suppressor/${asset}?url")`), asset);
   assert.doesNotMatch(loaders, /https?:\/\//, "o supressor não pode ser carregado de CDN");
   assert.equal((loaders.match(/if \(!WebAssembly\.validate\(wasmBinary\)\) throw/g) ?? []).length, 1);
-  const dist = await source("node_modules/@sapphi-red/web-noise-suppressor/dist/index.js");
+  const dist = await source("frontend/node_modules/@sapphi-red/web-noise-suppressor/dist/index.js");
   for (const name of ["@sapphi-red/web-noise-suppressor/noise-gate", "@sapphi-red/web-noise-suppressor/speex", "@sapphi-red/web-noise-suppressor/gtcrn"]) {
     assert.ok(dist.includes(`"${name}"`), `o pacote não registra mais ${name}`);
     assert.ok(chain.includes(`"${name}"`));
@@ -115,12 +115,12 @@ test("worklets e WASM da própria origem (nunca CDN); nomes dos processadores do
 });
 
 test("mutar o microfone silencia só a contribuição do mic (micMuteGain), não a track inteira", async () => {
-  const room = await source("app/room-client.tsx");
+  const room = await source("frontend/app/room-client.tsx");
   const suppressorSource = slice(room, "async function createVoiceSuppressor", "function workletUrl");
   assert.match(suppressorSource, /micMuteGain = context\.createGain\(\);/);
   assert.match(suppressorSource, /micMuteGain\.gain\.value = micMutedRef\.current \? 0 : 1;/);
   assert.match(suppressorSource, /chain\.output\.connect\(micMuteGain\)\.connect\(destination\);/);
-  const chain = await source("app/room-client/voice-chain.ts");
+  const chain = await source("frontend/app/room-client/voice-chain.ts");
   assert.equal((chain.match(/output: softClip/g) ?? []).length, 2, "Estúdio e Voz terminam no soft clip");
   const muteSource = slice(room, "function setMicrophoneMuted", "function mediaTitle");
   assert.match(muteSource, /suppressor\.micMuteGain\.gain\.setTargetAtTime\(muted \? 0 : 1, suppressor\.context\.currentTime, 0\.01\);/);
@@ -128,28 +128,28 @@ test("mutar o microfone silencia só a contribuição do mic (micMuteGain), não
 });
 
 test("preserva o volume de entrada (concord-mic-gain) ao recriar a cadeia", async () => {
-  const room = await source("app/room-client.tsx");
+  const room = await source("frontend/app/room-client.tsx");
   const suppressorSource = slice(room, "async function createVoiceSuppressor", "function workletUrl");
   assert.match(suppressorSource, /inputGain: micGainRef\.current,/);
-  const chain = await source("app/room-client/voice-chain.ts");
+  const chain = await source("frontend/app/room-client/voice-chain.ts");
   assert.match(chain, /inputGain\.gain\.value = options\.inputGain;/);
 });
 
 test("nenhum áudio vai para o backend: o round-trip de aprimoramento (DeepFilterNet) saiu por inteiro", async () => {
   const { readdir } = await import("node:fs/promises");
-  const room = await source("app/room-client.tsx");
-  const chain = await source("app/room-client/voice-chain.ts");
+  const room = await source("frontend/app/room-client.tsx");
+  const chain = await source("frontend/app/room-client/voice-chain.ts");
   const program = await source("backend/Program.cs");
   const csproj = await source("backend/Circulo.Api.csproj");
   for (const text of [room, chain]) assert.doesNotMatch(text, /voice-enhance|VoiceEnhance|CLOUD_VOICE_ENHANCE|insertCloudEnhance|cloudEnhance/);
   assert.doesNotMatch(program, /voice-enhance|VoiceEnhance/);
   assert.doesNotMatch(csproj, /OnnxRuntime|VoiceEnhanceModels/);
   assert.equal((await readdir(new URL("backend/", root))).some((name) => /^VoiceEnhance/.test(name)), false);
-  assert.equal((await readdir(new URL("app/room-client/", root))).some((name) => /^voice-enhance/.test(name)), false);
+  assert.equal((await readdir(new URL("frontend/app/room-client/", root))).some((name) => /^voice-enhance/.test(name)), false);
 });
 
 test("anel de fala calculado localmente pelo áudio: o que sai do meu microfone e o que chega de cada pessoa", async () => {
-  const room = await source("app/room-client.tsx");
+  const room = await source("frontend/app/room-client.tsx");
   const enableMicSource = slice(room, "async function enableMic(", "async function applyVoiceSettings(");
   assert.match(enableMicSource, /attachSpeakingProbe\("local", nextSuppressor\?\.monitorStream \?\? outgoingStream\);/, "o local mede o que sai DEPOIS do gate");
   assert.match(room, /attachSpeakingProbe\(targetSessionId, stream\);/, "o remoto mede o áudio recebido");
@@ -169,7 +169,7 @@ test("anel de fala calculado localmente pelo áudio: o que sai do meu microfone 
 });
 
 test("o medidor do teste continua no sinal cru, em setInterval (presença em segundo plano), e o nível enviado segue o anel", async () => {
-  const room = await source("app/room-client.tsx");
+  const room = await source("frontend/app/room-client.tsx");
   const meterSource = slice(room, "function startMicrophoneMeter", "function stopMicrophoneMeter");
   assert.match(meterSource, /window\.setInterval\(update, 80\)/);
   assert.doesNotMatch(meterSource, /requestAnimationFrame/);
@@ -179,21 +179,21 @@ test("o medidor do teste continua no sinal cru, em setInterval (presença em seg
 });
 
 test("libera todos os nós de áudio, tracks, worklets e o AudioContext ao trocar/encerrar a cadeia", async () => {
-  const room = await source("app/room-client.tsx");
+  const room = await source("frontend/app/room-client.tsx");
   const disposeSource = slice(room, "function disposeVoiceSuppressor", "function startMicrophoneMeter");
   assert.match(disposeSource, /handle\.chain\.disconnect\(\);/);
   assert.match(disposeSource, /outputStream\.getTracks\(\)\.forEach\(\(track\) => track\.stop\(\)\)/);
   assert.match(disposeSource, /rawStream\.getTracks\(\)\.forEach\(\(track\) => track\.stop\(\)\)/);
   assert.match(disposeSource, /void handle\.context\.close\(\)/);
-  const chain = await source("app/room-client/voice-chain.ts");
+  const chain = await source("frontend/app/room-client/voice-chain.ts");
   assert.match(chain, /const disconnect = \(\) => \{ disposed = true; current\?\.release\(\); current = null; gate\?\.dispose\(\); nodes\.forEach\(\(node\) => node\.disconnect\(\)\); \};/);
 });
 
 test("o teste de microfone deixa ouvir a própria voz processada com aviso de fone e libera o áudio ao fechar", async () => {
-  const workspace = await source("app/workspace-client.tsx");
-  const roomTypes = await source("app/room-client/types.ts");
+  const workspace = await source("frontend/app/workspace-client.tsx");
+  const roomTypes = await source("frontend/app/room-client/types.ts");
   assert.match(roomTypes, /getMicMonitorStream\(\): MediaStream \| null;/);
-  const room = await source("app/room-client.tsx");
+  const room = await source("frontend/app/room-client.tsx");
   assert.match(room, /chain\.output\.connect\(monitorDestination\);/);
   assert.match(room, /getMicMonitorStream: \(\) => voiceSuppressorRef\.current\?\.monitorStream \?\? micStreamRef\.current \?\? null,/);
   assert.match(workspace, /if \(micTestActiveRef\.current\) setLocalVoiceLevel\(rawLevel\);/);

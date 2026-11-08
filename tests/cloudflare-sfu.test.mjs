@@ -12,7 +12,7 @@ import test from "node:test";
 // realmente liga essas decisões a connectionstatechange/iceconnectionstatechange
 // e expõe os eventos que o RoomClient precisa para recuperar a sessão.
 test("CloudflareSfuSession monitora estado de conexão/ICE e expõe eventos tipados de recuperação", async () => {
-  const source = await readFile(new URL("../app/cloudflare-sfu.ts", import.meta.url), "utf8");
+  const source = await readFile(new URL("../frontend/app/cloudflare-sfu.ts", import.meta.url), "utf8");
   assert.match(source, /addEventListener\("connectionstatechange"/);
   assert.match(source, /addEventListener\("iceconnectionstatechange"/);
   assert.match(source, /onStateChange\(listener: \(phase: SfuConnectionPhase\)/);
@@ -22,7 +22,7 @@ test("CloudflareSfuSession monitora estado de conexão/ICE e expõe eventos tipa
 });
 
 test("CloudflareSfuSession roda um watchdog de quadro congelado baseado em getStats", async () => {
-  const source = await readFile(new URL("../app/cloudflare-sfu.ts", import.meta.url), "utf8");
+  const source = await readFile(new URL("../frontend/app/cloudflare-sfu.ts", import.meta.url), "utf8");
   assert.match(source, /setInterval\(\(\) => void this\.pollFreezeWatchdog\(\), FREEZE_POLL_MS\)/);
   assert.match(source, /this\.peer\.getStats\(\)/);
   assert.match(source, /evaluateFreezeSample\(/);
@@ -30,14 +30,14 @@ test("CloudflareSfuSession roda um watchdog de quadro congelado baseado em getSt
 });
 
 test("SFU fica atrás do backend e nunca inclui segredo no cliente", async () => {
-  const source = await readFile(new URL("../app/cloudflare-sfu.ts", import.meta.url), "utf8");
+  const source = await readFile(new URL("../frontend/app/cloudflare-sfu.ts", import.meta.url), "utf8");
   assert.match(source, /\/api\/calls\/\$\{this\.roomId\}\/sfu\/sessions/);
   assert.doesNotMatch(source, /CLOUDFLARE_SFU_APP_SECRET|Authorization\s*:/);
   assert.match(source, /sessionId.*trackName/s);
 });
 
 test("SFU respeita a taxa de quadros escolhida para compartilhamento", async () => {
-  const source = await readFile(new URL("../app/cloudflare-sfu.ts", import.meta.url), "utf8");
+  const source = await readFile(new URL("../frontend/app/cloudflare-sfu.ts", import.meta.url), "utf8");
   assert.match(source, /publish\(stream: MediaStream, options: SfuPublishOptions/);
   assert.match(source, /sendEncodings: track\.kind === "video" \? \[\{ maxBitrate, maxFramerate/);
   assert.match(source, /parameters\.degradationPreference = options\.degradationPreference/);

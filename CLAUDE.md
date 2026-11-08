@@ -25,7 +25,7 @@ que a tarefa pede.
 - **UI em pt-BR acentuado**, identificadores em inglês.
 - **Tailwind CSS no JSX** é o padrão de estilo do frontend (decisão de 2026-09-10,
   substitui o antigo sistema de classes semânticas retrô). Componentes de UI
-  compartilhados vivem em `app/ui/`; evite CSS solto fora do Tailwind.
+  compartilhados vivem em `frontend/app/ui/`; evite CSS solto fora do Tailwind.
 - **Nenhum parâmetro de conexão (URL de sinalização, ICE/STUN/TURN, tickets)
   fica hardcoded ou em env do frontend** — sempre resolvido em runtime a partir
   do backend, como já é o caso de `/api/calls/{roomId}/ice-servers`.
@@ -34,7 +34,7 @@ que a tarefa pede.
   entregue ao navegador pela `<meta name="concord-config">` e lida com
   `apiUrl()` no momento do uso; o STUN vem do backend (`ICE_STUN_URLS`). Não
   crie `NEXT_PUBLIC_*` nem constante de conexão avaliada no import.
-- **Origem nova (API, `wss:`, mídia) precisa entrar na CSP em `worker/index.ts`.**
+- **Origem nova (API, `wss:`, mídia) precisa entrar na CSP em `frontend/worker/index.ts`.**
   O `wss:` do backend já sai da `API_URL`; origem de terceiro ainda é manual.
 - Sem analytics, sem dependência supérflua, **sem contornar DRM**.
 - **Layout no estilo Discord é permitido** (decisão de 2026-10-26, substitui a
@@ -44,6 +44,9 @@ que a tarefa pede.
   fonte gg sans ou a cor de marca "blurple" do Discord — a estrutura é
   inspirada, a implementação e os assets são do Concord (tokens próprios,
   ícones Remix Icon `@remixicon/react`, tema claro/escuro).
+- **Commits e PRs sem atribuição de IA**: nunca adicione `Co-Authored-By: Claude`,
+  "Generated with Claude Code" ou link de sessão. O autor é só o dono do repositório
+  (desativado também em `.claude/settings.json` → `attribution`).
 - Desempenho ruim se corrige na causa (encoder por hardware, codec, bug);
   nunca reduzindo resolução, fps ou bitrate.
 
@@ -69,7 +72,7 @@ precedência em `docs/architecture/rules.md`. Em fato sobre o código, o código
 1. Identifique o módulo pela tabela de [`docs/modules/index.md`](docs/modules/index.md).
 2. Leia só a seção do documento do módulo em `docs/agent-index/`.
 3. Busque o símbolo com Grep; leia o trecho e os chamadores, não o arquivo.
-   `app/room-client.tsx` (5,8 mil linhas) e `app/workspace-client.tsx` (2,5 mil)
+   `frontend/app/room-client.tsx` (5,8 mil linhas) e `frontend/app/workspace-client.tsx` (2,5 mil)
    não se leem inteiros. Exceção: mudança na conexão de voz/tela exige ler o
    caminho de conexão completo (ver o agente `dev-concord`, passo "Mapear").
 4. Não abra `node_modules/`, `dist/`, `.vinext/`, `bin/`, `obj/`,
@@ -96,6 +99,7 @@ do subagente antes de dar por concluído.
 ## Comandos
 
 ```bash
+npm run setup                       # instala as dependências do frontend (npm ci em frontend/)
 npm run dev                         # frontend em :3000
 dotnet run --project backend        # backend em :8080
 docker compose up --build           # stack completa (postgres + backend + frontend)
@@ -107,6 +111,7 @@ npm run check:governance            # links, catálogo, regras automáticas
 npm run format:check                # dotnet format do backend e dos testes (desktop: format:check:desktop)
 ```
 
+O frontend inteiro (código, `package.json`, configs Vite/TS/ESLint, `Dockerfile`) vive em `frontend/`; o `package.json` da raiz só repassa os comandos. `tests/` fica na raiz porque cobre frontend, backend e desktop.
 Node ≥ 22.18, .NET 10. O baseline é **verde** desde 2026-11-01 (0 erros de lint,
 todos os testes passando): qualquer falha é nova e é sua.
 

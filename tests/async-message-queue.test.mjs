@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AsyncSerialQueue } from "../app/room-client/async-message-queue.ts";
+import { AsyncSerialQueue } from "../frontend/app/room-client/async-message-queue.ts";
 
 function deferred() {
   let resolve;

@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const bridge = await readFile(new URL("../app/concord-desktop.ts", import.meta.url), "utf8");
-const room = await readFile(new URL("../app/room-client.tsx", import.meta.url), "utf8");
+const bridge = await readFile(new URL("../frontend/app/concord-desktop.ts", import.meta.url), "utf8");
+const room = await readFile(new URL("../frontend/app/room-client.tsx", import.meta.url), "utf8");
 const coordinator = await readFile(new URL("../desktop/Concord.Desktop/Capture/NativeCaptureCoordinator.cs", import.meta.url), "utf8");
 const capture = await readFile(new URL("../desktop/Concord.Desktop/Capture/WgcWindowVideoCaptureEngine.cs", import.meta.url), "utf8");
 

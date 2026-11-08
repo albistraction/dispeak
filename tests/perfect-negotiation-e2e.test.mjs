@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decideOfferCollision, isPolitePeer } from "../app/room-client/connection-recovery.ts";
+import { decideOfferCollision, isPolitePeer } from "../frontend/app/room-client/connection-recovery.ts";
 
 // Simulação de ponta a ponta de dois RTCPeerConnection falsos trocando
 // offer/answer/ICE candidate pelo mesmo protocolo de perfect negotiation

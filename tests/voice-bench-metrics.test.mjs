@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { FRAME, SAMPLE_RATE, align, classifyFrames, decodeWav, dropouts, encodeWav, estimateDelay, noiseReduction, speechDistortion } from "../scripts/voice-bench-metrics.mjs";
+import { FRAME, SAMPLE_RATE, align, classifyFrames, decodeWav, dropouts, encodeWav, estimateDelay, noiseReduction, speechDistortion } from "../frontend/scripts/voice-bench-metrics.mjs";
 
 // Métricas puras da bancada de voz (scripts/voice-bench.mjs). A bancada em
 // si precisa de navegador e fica fora do npm test; as contas são travadas aqui.

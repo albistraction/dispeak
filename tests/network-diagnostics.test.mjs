@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { ROUTE_TYPE_LABELS, classifyRoute, connectionTestAdvice, formatKbps, linkQuality, lossPercentBetween, lowUploadNotice, pingSpreadMessage, readInboundAudio, readOutboundVideoBytes, readSelectedPair, recommendScreenQuality, summarizeUploadTest, sortPeersByQuality, summarizeVoiceRtt, worstRoute } from "../app/room-client/network-diagnostics.ts";
+import { ROUTE_TYPE_LABELS, classifyRoute, connectionTestAdvice, formatKbps, linkQuality, lossPercentBetween, lowUploadNotice, pingSpreadMessage, readInboundAudio, readOutboundVideoBytes, readSelectedPair, recommendScreenQuality, summarizeUploadTest, sortPeersByQuality, summarizeVoiceRtt, worstRoute } from "../frontend/app/room-client/network-diagnostics.ts";
 
 const root = new URL("../", import.meta.url);
 
@@ -105,7 +105,7 @@ test("conselho do teste de conexão em linguagem simples", () => {
 
 test("ping ao servidor é um eco leve pela sinalização, sem tocar o backplane e sem persistir nada", async () => {
   const backend = await readFile(new URL("backend/VoiceSignaling.cs", root), "utf8");
-  const client = await readFile(new URL("app/room-client.tsx", root), "utf8");
+  const client = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   assert.match(backend, /TryReadPing\(rawMessage, out var pingId\)/);
   assert.match(backend, /type = "pong", id = pingId/);
   // o eco responde antes do RenewSessionAsync: o Redis não entra na medida
@@ -117,7 +117,7 @@ test("ping ao servidor é um eco leve pela sinalização, sem tocar o backplane 
 
 test("o teste de upload vai para o SFU (WebRTC), nunca para o backend", async () => {
   // Normaliza CRLF (checkout no Windows com core.autocrlf): o fim da função é procurado por um fecho com LF.
-  const client = (await readFile(new URL("app/room-client.tsx", root), "utf8")).replace(/\r\n/g, "\n");
+  const client = (await readFile(new URL("frontend/app/room-client.tsx", root), "utf8")).replace(/\r\n/g, "\n");
   const start = client.indexOf("async function measureSfuUpload(");
   assert.ok(start > 0);
   const body = client.slice(start, client.indexOf("\n  }\n", start));
@@ -128,9 +128,9 @@ test("o teste de upload vai para o SFU (WebRTC), nunca para o backend", async ()
 });
 
 test("popover separa voz, SFU e servidor, lista cada pessoa e tem o Testar conexão", async () => {
-  const popover = await readFile(new URL("app/workspace-client/connection-stats-popover.tsx", root), "utf8");
-  const workspace = await readFile(new URL("app/workspace-client.tsx", root), "utf8");
-  const overlay = await readFile(new URL("app/room-client/stream-debug-overlay.tsx", root), "utf8");
+  const popover = await readFile(new URL("frontend/app/workspace-client/connection-stats-popover.tsx", root), "utf8");
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const overlay = await readFile(new URL("frontend/app/room-client/stream-debug-overlay.tsx", root), "utf8");
   for (const label of ["Voz (P2P)", "Transmissão (SFU)", "Servidor", "Por pessoa", "Sua transmissão pode estar saturando seu upload.", "Teto automático", "Testar conexão"]) assert.ok(popover.includes(label), label);
   // pior primeiro, com a mesma régua de cor do ícone de sinal
   assert.match(popover, /sortPeersByQuality\(stats\?\.perPeer \?\? \[\]\)/);

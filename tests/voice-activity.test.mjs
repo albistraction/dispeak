@@ -15,8 +15,8 @@ import {
   stepPlaybackBoost,
   stepSpeaking,
   timeDomainRms,
-} from "../app/voice-activity.ts";
-import { DEFAULT_VOICE_SETTINGS } from "../app/voice-settings.ts";
+} from "../frontend/app/voice-activity.ts";
+import { DEFAULT_VOICE_SETTINGS } from "../frontend/app/voice-settings.ts";
 
 const close = (actual, expected, epsilon = 1e-9) => assert.ok(Math.abs(actual - expected) <= epsilon, `${actual} ≠ ${expected}`);
 

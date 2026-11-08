@@ -1,6 +1,6 @@
 # Componentes (C4 nível 3)
 
-## Frontend (`app/`)
+## Frontend (`frontend/app/`)
 
 ```mermaid
 flowchart TB
@@ -48,6 +48,6 @@ flowchart TB
   hosted --> db
 ```
 
-**Fontes**: imports de `app/page.tsx`, `app/workspace-client.tsx:14`;
+**Fontes**: imports de `frontend/app/page.tsx`, `frontend/app/workspace-client.tsx:14`;
 `backend/Program.cs:9-73`; `backend/VoiceRosterBridge.cs:9-32`;
 `backend/VoiceSignaling.cs:34`.
