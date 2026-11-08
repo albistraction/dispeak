@@ -9,8 +9,7 @@
 
 # Dispeak
 
-Uma sala privada para um grupo pequeno assistir junto, conversar por voz e decidir a pausa no voto.<br/>
-A mídia da chamada vai direto entre os participantes — o servidor nunca a vê.
+Crie salas, reúna seus amigos e converse por voz enquanto assistem juntos. Um espaço privado para compartilhar conteúdo e aproveitar o tempo em grupo.
 
 **Em beta privado** · Frontend em [React 19](https://react.dev) · Backend em [ASP.NET Core 10](https://dotnet.microsoft.com) · Cliente Windows nativo
 
