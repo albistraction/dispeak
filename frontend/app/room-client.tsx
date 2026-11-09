@@ -7,7 +7,7 @@ import type { EmojiClickData } from "emoji-picker-react";
 import { api, apiUrl } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
 import { useEscapeClose } from "./overlay-utils";
-import { SCREEN_TUNE_INTERVAL_MS, screenDegradationPreference, screenEncodingFor, screenEncodingKey, type ScreenQualityProfile } from "./screen-quality";
+import { CAMERA_MAX_BITRATE_BPS, CAMERA_MAX_FRAMERATE, SCREEN_TUNE_INTERVAL_MS, screenDegradationPreference, screenEncodingFor, screenEncodingKey, simulcastLowBitrate, type ScreenQualityProfile } from "./screen-quality";
 import { Avatar, BrandMark, Button, Dialog, FormError, IconButton, Select, TextInput, Toast, useNotice } from "./ui";
 import { SYNC_HEARTBEAT_MS, catalogDurationSeconds, correctionFor, expectedPosition, extractYouTubeVideoId, formatPosition, normalizeCatalogPlaybacks, normalizeMediaUrl, sameCatalogPlayback, shouldReloadSyncMedia } from "./playback-sync";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
@@ -15,7 +15,7 @@ import { captureFpsCeiling, displayAudioConstraints, displayVideoConstraints, ow
 import { ensureConcordDesktopBridge, isConcordDesktop, type CaptureErrorInfo, type CaptureSource, type CaptureState } from "./concord-desktop";
 import { createDesktopGameAudioTrack } from "./desktop-capture-audio";
 import { createDesktopGameVideoTrack } from "./desktop-capture-video";
-import { CloudflareSfuSession, type SfuConnectionPhase, type SfuPublication, type SfuTrackDescriptor } from "./cloudflare-sfu";
+import { CloudflareSfuSession, type SfuConnectionPhase, type SfuPublication, type SfuSubscribeOptions, type SfuTrackDescriptor } from "./cloudflare-sfu";
 import { sfuProxyFailureOf } from "./room-client/sfu-recovery";
 import { CALL_CONNECTION_IDLE, SCREEN_MESH_BRIDGE_AFTER_ATTEMPTS, SCREEN_RECOVERY_BACKOFF, SCREEN_RECOVERY_GIVE_UP_MS, VOICE_RECONNECT_BACKOFF, SESSION_LOST_REPEAT_WINDOW_MS, deriveCallConnectionState, sameCallConnectionState, screenPublishStillCurrent, screenRepublishStep, sessionLostRetry, type CallConnectionState } from "./room-client/call-connection-state";
 import { SfuRecoveryController } from "./room-client/sfu-recovery-controller";
@@ -27,7 +27,9 @@ import { PLAYBACK_BOOST_IDLE, SPEAKING_ANALYSER, SPEAKING_IDLE, speakingThreshol
 import type { VoiceGateLevel } from "./room-client/voice-gate-worklet";
 import type { VoiceMember } from "./workspace-client";
 import type { ChatMediaTab, ChatMessage, ConcordDisplayMediaOptions, FilmesJrPlayback, FilmesJrQueue, FilmesJrTitle, GifResult, MentionCandidate, MessageReaction, PeerInfo, RemoteBroadcast, RoomClientHandle, RoomClientProps, ScreenSenders, SignalMessage, SyncKind, SyncMedia, SyncPreview, SyncSession, SyncSourceTab, TurnConfiguration, UserSticker, VoiceConnectionStats, VoiceSuppressorHandle, VoteChoice, VoteState, WireMessage, YouTubeApi, YouTubePlayerInstance, YouTubePlayerState, YouTubeVideo } from "./room-client/types";
-import { ICE_RELAY_FALLBACK_ATTEMPTS, baseRtcConfig, meshIceServers, safeStunServers, safeTurnServers, stunServersOf } from "./room-client/rtc-config";
+import { ICE_RELAY_FALLBACK_ATTEMPTS, baseRtcConfig, meshIceServers, safeStunServers, safeTurnServers, sfuIceServers } from "./room-client/rtc-config";
+import { E2EE_ROTATION_DELAY_MS, E2eeKeyStore, encodeKeyMessage, parseKeyMessage } from "./room-client/e2ee";
+import { buildDiagnosticsReport, type DiagnosticsReport } from "./room-client/diagnostics-report";
 import { displayedMediaUrl, mediaCdnUrl } from "./room-client/media-cdn";
 import { CatalogArtwork, catalogEpisodeCode, catalogEpisodeName, catalogTitleName, catalogTitleTags, catalogTitleYear } from "./room-client/catalog";
 import { formatMessageDay, messageDayKey, messageMentionsUsername, renderMessageBody } from "./room-client/message-helpers";
@@ -185,6 +187,9 @@ const TYPING_POLL_MAX_BACKOFF_MS = 12_000;
 // tocar na sessão SFU inteira.
 const SFU_SUBSCRIBE_MAX_ATTEMPTS = 4;
 const SFU_SUBSCRIBE_RETRY_BASE_MS = 1_000;
+// Webcam pelo SFU quando o deploy tem SFU (ADR 0003): uma cópia sobe, em vez de uma por participante.
+// false devolve a webcam à malha (reversão).
+const CAMERA_VIA_SFU = true;
 const SFU_SUBSCRIBE_RETRY_CAP_MS = 4_000;
 
 /* Barra de chamada em tela cheia: botões de 48, raio 8, ícone 24, gap 8, sobre gradiente
@@ -352,6 +357,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const sfuRemoteTracksRef = useRef(new Map<string, SfuTrackDescriptor[]>());
   const sfuPendingBroadcastsRef = useRef(new Set<string>());
   const cameraMeshSendersRef = useRef(new Map<string, RTCRtpSender>());
+  // Webcam publicada pelo SFU (ADR 0003); null = webcam pela malha (sem SFU, falha ou queda da sessão).
+  const cameraSfuPublicationRef = useRef<SfuPublication | null>(null);
+  // Chaves da criptografia ponta a ponta do SFU (ADR 0004): a minha e as de cada participante, trocadas pelo
+  // datachannel P2P. Criado na primeira vez (e2eeKeys()).
+  const e2eeKeysRef = useRef<E2eeKeyStore | null>(null);
+  const e2eeRotationTimerRef = useRef<number | null>(null);
+  // Transmissões assinadas cujo dono anunciou E2EE (broadcastId → true): quadro em claro nelas é descartado.
+  const sfuBroadcastE2eeRef = useRef(new Map<string, boolean>());
   const mediaAnnouncementsRef = useRef(new Map<string, { kind: "screen" | "camera"; displayName: string }>());
   // Telas anunciadas pelo SFU com as faixas para assinar. Entrar na sala não
   // baixa a transmissão de ninguém: a assinatura só acontece quando a pessoa clica em Assistir.
@@ -1165,6 +1178,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         peer.setConfiguration(forcedRelay ? { ...nextConfig, iceTransportPolicy: "relay" } : nextConfig);
         if (peer.iceConnectionState === "failed" || peer.iceConnectionState === "disconnected") void restartIcePeer(sessionId);
       }
+      // O SFU usa o mesmo TURN (sfuIceServers): renova junto, senão a alocação dele expira com a credencial antiga.
+      sfuSessionRef.current?.updateIceServers(sfuIceServers(nextConfig));
     };
 
     const scheduleTurnRefresh = (configuration: TurnConfiguration) => {
@@ -1524,6 +1539,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     getSyncPreview,
     getConnectionStats,
     runConnectionTest,
+    getDiagnosticsReport,
     getMicMonitorStream: () => voiceSuppressorRef.current?.monitorStream ?? micStreamRef.current ?? null,
     leaveVoice,
     retryVoiceConnection: () => manualRetryRef.current?.(),
@@ -1600,6 +1616,31 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const timer = window.setTimeout(() => finish(null), timeoutMs);
       signalPingsRef.current.set(id, () => finish(Math.round(performance.now() - startedAt)));
       try { socket.send(JSON.stringify({ type: "ping", id })); } catch { finish(null); }
+    });
+  }
+
+  // "Copiar diagnóstico" do popover: o getStats() de cada conexão resumido por buildDiagnosticsReport, sem IP, sem
+  // nome, sem conteúdo. Só refs (o estado React aqui dentro pode estar velho). Nada sai daqui sozinho.
+  async function getDiagnosticsReport(): Promise<DiagnosticsReport> {
+    const peers = await Promise.all([...voiceMeshPeersRef.current.values()].map(async (peer) => {
+      let stats: RTCStatsReport | null = null;
+      try { stats = await peer.getStats(); } catch { /* indisponível enquanto o ICE renegocia: entra só com os estados */ }
+      return { connectionState: peer.connectionState, iceConnectionState: peer.iceConnectionState, stats: stats ? [...stats.values()] : [] };
+    }));
+    const sfu = sfuSessionRef.current;
+    const sfuReport = sfu ? await sfu.getConnectionReport() : null;
+    const call = callConnectionRef.current;
+    const screen = screenStreamRef.current ? (screenSfuPublicationRef.current ? "sfu" : "malha") : null;
+    const camera = cameraStreamRef.current ? (cameraSfuPublicationRef.current ? "sfu" : "malha") : null;
+    return buildDiagnosticsReport({
+      generatedAt: new Date().toISOString(),
+      userAgent: typeof navigator === "undefined" ? "" : navigator.userAgent,
+      callStatus: `voz ${call.voice.phase} · tela ${call.screen.phase}${call.screen.error ? ` (${call.screen.error})` : ""} · sfu ${call.sfu}`,
+      signaling: signalingPhaseRef.current,
+      voiceSuppression: voiceSuppressorRef.current ? "cadeia Web Audio" : micStreamRef.current ? "nativo do navegador" : "sem microfone",
+      local: { screen, camera },
+      peers,
+      sfu: sfu ? { phase: sfu.connectionPhase, e2ee: sfu.e2ee, e2eeStats: sfu.e2eeStats, publishing: sfu.activity.publishing, watching: sfu.activity.watching, stats: sfuReport ? [...sfuReport.values()] : null } : null,
     });
   }
 
@@ -1706,7 +1747,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // estimativa do controle de congestionamento (availableOutgoingBitrate) sobe até onde o upload deixa.
   async function measureSfuUpload() {
     if (!activeVoiceChannelId || sfuUnavailableRef.current) return null;
-    const session = await CloudflareSfuSession.create(activeVoiceChannelId, stunServersOf(rtcConfigRef.current)).catch(() => null);
+    const session = await CloudflareSfuSession.create(activeVoiceChannelId, sfuIceServers(rtcConfigRef.current)).catch(() => null);
     if (!session) return null;
     const canvas = document.createElement("canvas");
     canvas.width = 640;
@@ -1959,6 +2000,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (![...voicePeerInfoBySessionRef.current.values()].some((peer) => peer.userId === userId)) onVoicePresenceRemove(userId, data.sessionId);
       playUiSound("voice-leave");
       removeVoicePeer(data.sessionId);
+      e2eeKeysRef.current?.dropSender(data.sessionId);
+      rotateE2eeKey();
       updatePeerStatus();
       return;
     }
@@ -2300,8 +2343,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (screenMeshBridgeRef.current) screenMeshBridgeSessionsRef.current.add(targetSessionId); // par novo durante a ponte: sender de ponte
     }
     const camera = cameraStreamRef.current;
-    const cameraTrack = camera?.getVideoTracks()[0];
-    if (camera && cameraTrack) cameraMeshSendersRef.current.set(targetSessionId, peer.addTrack(cameraTrack, camera));
+    if (camera && !cameraSfuPublicationRef.current) addCameraTrackToMeshPeer(targetSessionId, peer, camera);
 
     peer.onicecandidate = (event) => {
       if (event.candidate) sendSignal({ type: "ice_candidate", targetSessionId, candidate: event.candidate.toJSON() });
@@ -2310,7 +2352,16 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     peer.ontrack = (event) => attachRemoteTrack(targetSessionId, event);
     peer.onconnectionstatechange = () => {
       scheduleUpdatePeerStatus(targetSessionId, peer.connectionState === "disconnected" || peer.connectionState === "failed");
-      if (peer.connectionState === "connected") clearConnectivityWatchdog(targetSessionId);
+      if (peer.connectionState === "connected") {
+        clearConnectivityWatchdog(targetSessionId);
+        // Reaplica o teto/prioridade da voz já negociado: a chamada logo após addTrack roda antes da oferta, e há
+        // navegador que recusa setParameters nesse momento — sem esta segunda vez a voz ficava no padrão (~32 kbps,
+        // prioridade baixa) para sempre. Idempotente.
+        const micSender = voiceMeshMicSendersRef.current.get(targetSessionId);
+        if (micSender) void tuneMicEncoding(micSender);
+        const cameraSender = cameraMeshSendersRef.current.get(targetSessionId);
+        if (cameraSender) void tuneCameraEncoding(cameraSender);
+      }
       // Mais um par significa mais uma cópia do vídeo saindo daqui. Redistribui o
       // orçamento assim que ele conecta, senão a transmissão fica estourando o
       // teto até o próximo ciclo do afinador.
@@ -2346,6 +2397,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // sinal entre vários (ver aggregateCallStatus); outro par com problema
       // não pode ser mascarado por este canal em particular ter aberto bem.
       updatePeerStatus();
+      sendE2eeKeys(dataChannel);
       dataChannel.send(JSON.stringify({ type: "screen_state", active: screenSharingRef.current } satisfies WireMessage));
       if (screenSharingRef.current && nativeSourceMinimizedRef.current) dataChannel.send(JSON.stringify({ type: "screen_source_state", minimized: true } satisfies WireMessage));
       if (screenStreamRef.current) {
@@ -2359,9 +2411,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           transport: publication ? "sfu" : "mesh",
           sfuSessionId: publication?.sessionId,
           sfuTracks: publication?.tracks,
+          e2ee: publication?.e2ee === true,
         } satisfies WireMessage));
       }
-      if (cameraStreamRef.current) dataChannel.send(JSON.stringify({ type: "media_state", kind: "camera", active: true, streamId: cameraStreamRef.current.id, displayName: user.displayName } satisfies WireMessage));
+      if (cameraStreamRef.current) dataChannel.send(JSON.stringify(cameraMediaState(cameraStreamRef.current) satisfies WireMessage));
       // Quem entra no meio da transmissão oferece somente as faixas que já
       // conhece. Uma resposta WebRTC não pode inventar a seção de vídeo; assim
       // que o canal abre, o transmissor faz uma nova oferta com tela + áudio.
@@ -2381,7 +2434,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         } satisfies WireMessage));
       }
     };
-    dataChannel.onmessage = (event) => handleWireMessage(String(event.data), targetSessionId);
+    dataChannel.onmessage = (event) => {
+      const raw = String(event.data);
+      if (!handleE2eeWire(raw, targetSessionId)) handleWireMessage(raw, targetSessionId);
+    };
     dataChannel.onclose = () => {
       if (voiceMeshChannelsRef.current.get(targetSessionId) === dataChannel) voiceMeshChannelsRef.current.delete(targetSessionId);
       updatePeerStatus();
@@ -2710,6 +2766,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     mediaAnnouncementsRef.current.clear();
     forgetAnnouncedScreens(() => true);
     stoppedBroadcastsRef.current.clear();
+    // A sessão SFU fecha abaixo: a webcam que ia por ela volta para a malha (createVoiceMeshPeer a adiciona aos pares novos).
+    cameraSfuPublicationRef.current = null;
+    if (e2eeRotationTimerRef.current !== null) { window.clearTimeout(e2eeRotationTimerRef.current); e2eeRotationTimerRef.current = null; }
+    e2eeKeysRef.current?.reset();
+    sfuBroadcastE2eeRef.current.clear();
     const sfu = sfuSessionRef.current;
     const publication = screenSfuPublicationRef.current;
     sfuSessionRef.current = null;
@@ -2772,7 +2833,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const state = screenSignalStateRef.current;
     if (!state) return null;
     if (!state.active) return { type: "media_stop", kind: "screen", streamId: state.streamId };
-    return { type: "sfu_media_state", kind: "screen", active: true, streamId: state.streamId, sfuSessionId: state.publication.sessionId, sfuTracks: state.publication.tracks };
+    return { type: "sfu_media_state", kind: "screen", active: true, streamId: state.streamId, sfuSessionId: state.publication.sessionId, sfuTracks: state.publication.tracks, e2ee: state.publication.e2ee === true };
   }
 
   function sendSfuMediaState(active: boolean, streamId: string, publication?: SfuPublication) {
@@ -2816,11 +2877,66 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (message) sendSignal(message, "sync_state", rebuild);
   }
 
+  function e2eeKeys() {
+    const store = e2eeKeysRef.current ??= new E2eeKeyStore();
+    store.onMissingKey = requestE2eeKey;
+    return store;
+  }
+
+  // Toda sessão do SFU desta chamada nasce com o TURN da malha e com as chaves de E2EE (ADR 0003/0004).
+  function createSfuSession(roomId: string) {
+    return CloudflareSfuSession.create(roomId, sfuIceServers(rtcConfigRef.current), e2eeKeys());
+  }
+
+  // As minhas chaves para um participante, pelo datachannel (DTLS entre navegadores: nem o backend nem a
+  // Cloudflare leem). Vai a cada canal que abre, mesmo sem transmissão: quando ela começar, já está lá.
+  function sendE2eeKeys(dataChannel: RTCDataChannel) {
+    if (dataChannel.readyState !== "open") return;
+    for (const key of e2eeKeys().localKeys()) dataChannel.send(JSON.stringify(encodeKeyMessage(key) satisfies WireMessage));
+  }
+
+  function requestE2eeKey(senderSessionId: string) {
+    const dataChannel = voiceMeshChannelsRef.current.get(senderSessionId);
+    if (dataChannel?.readyState === "open") dataChannel.send(JSON.stringify({ type: "e2ee_key_request" } satisfies WireMessage));
+  }
+
+  // Chave só vale pelo datachannel (o WebSocket nunca entrega e2ee_key: o backend não conhece o tipo).
+  // Devolve true quando a mensagem era de E2EE.
+  function handleE2eeWire(raw: string, senderSessionId: string): boolean {
+    if (!raw.includes('"e2ee_key')) return false;
+    let data: unknown;
+    try { data = JSON.parse(raw); } catch { return false; }
+    const type = (data as { type?: unknown } | null)?.type;
+    if (type === "e2ee_key_request") {
+      const dataChannel = voiceMeshChannelsRef.current.get(senderSessionId);
+      if (dataChannel) sendE2eeKeys(dataChannel);
+      return true;
+    }
+    if (type !== "e2ee_key") return false;
+    const key = parseKeyMessage(data);
+    if (key) e2eeKeys().setRemote(senderSessionId, key);
+    else console.warn("Concord: chave de criptografia inválida recebida de", senderSessionId);
+    return true;
+  }
+
+  // Alguém saiu da chamada: chave nova para quem ficou, e só passa a cifrar com ela depois de
+  // E2EE_ROTATION_DELAY_MS (tempo de chegar a todos). Quem saiu não decifra o que vem depois.
+  function rotateE2eeKey() {
+    const next = e2eeKeys().beginRotation();
+    const message = JSON.stringify(encodeKeyMessage(next) satisfies WireMessage);
+    voiceMeshChannelsRef.current.forEach((dataChannel) => { if (dataChannel.readyState === "open") dataChannel.send(message); });
+    if (e2eeRotationTimerRef.current !== null) window.clearTimeout(e2eeRotationTimerRef.current);
+    e2eeRotationTimerRef.current = window.setTimeout(() => {
+      e2eeRotationTimerRef.current = null;
+      e2eeKeysRef.current?.commitRotation(next.keyId);
+    }, E2EE_ROTATION_DELAY_MS);
+  }
+
   async function ensureSfuSession() {
     if (sfuSessionRef.current) return sfuSessionRef.current;
     if (sfuSessionPromiseRef.current) return sfuSessionPromiseRef.current;
     if (sfuUnavailableRef.current || !activeVoiceChannelId) return null;
-    const pending = CloudflareSfuSession.create(activeVoiceChannelId, stunServersOf(rtcConfigRef.current))
+    const pending = createSfuSession(activeVoiceChannelId)
       .then((session) => {
         if (!session) sfuUnavailableRef.current = true;
         else {
@@ -2899,7 +3015,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   function screenPublishOptions() {
     const encoding = screenEncodingFor(1, 0, screenProfileRef.current, screenTargetFpsRef.current);
-    return { maxBitrate: encoding.maxBitrate, maxFramerate: encoding.maxFramerate, degradationPreference: screenDegradationPreference(screenProfileRef.current, desktopGameCaptureActiveRef.current) };
+    return { maxBitrate: encoding.maxBitrate, maxFramerate: encoding.maxFramerate, degradationPreference: screenDegradationPreference(screenProfileRef.current, desktopGameCaptureActiveRef.current), simulcastLowBitrate: simulcastLowBitrate(encoding.maxBitrate) ?? undefined };
   }
 
   // Desistência final explícita: para a tela de verdade e avisa. Nunca deixa a UI dizendo
@@ -2927,7 +3043,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     // reabrir o seletor de tela. sfu_media_state (WebSocket) garante que isso
     // chega mesmo que o datachannel P2P também esteja se recompondo.
     sendSfuMediaState(true, stream.id, publication);
-    broadcastWire({ type: "media_state", kind: "screen", active: true, streamId: stream.id, displayName: user.displayName, transport: "sfu", sfuSessionId: publication.sessionId, sfuTracks: publication.tracks });
+    broadcastWire({ type: "media_state", kind: "screen", active: true, streamId: stream.id, displayName: user.displayName, transport: "sfu", sfuSessionId: publication.sessionId, sfuTracks: publication.tracks, e2ee: publication.e2ee === true });
     const wasRecovering = screenRecoveringRef.current;
     screenRecoveringRef.current = false;
     screenRecoveryStartedAtRef.current = null;
@@ -3099,6 +3215,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const streamToRepublish = screenSharingRef.current ? screenStreamRef.current : null;
     const publishing = screenWantsSfu(streamToRepublish);
     const broadcastsToResubscribe = [...sfuRemoteTracksRef.current.entries()];
+    // A webcam não espera a recuperação: volta para a malha na hora (quem assiste troca pelo anúncio novo).
+    const cameraToMove = cameraSfuPublicationRef.current ? cameraStreamRef.current : null;
+    if (cameraToMove) void publishCameraToMesh(cameraToMove).catch((error) => console.warn("Concord: falha ao levar a webcam para a malha", error));
     if (failedSession) {
       sfuSessionRef.current = null;
       sfuPhaseRef.current = null;
@@ -3135,7 +3254,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         createSession: async () => {
           if (sfuUnavailableRef.current || !activeVoiceChannelId) return null;
           try {
-            const fresh = await CloudflareSfuSession.create(activeVoiceChannelId, stunServersOf(rtcConfigRef.current));
+            const fresh = await createSfuSession(activeVoiceChannelId);
             // Vira a sessão ativa PROVISÓRIA assim que existe — antes de
             // republicar — porque ensureSfuSession() checa
             // `sfuSessionRef.current` primeiro.
@@ -3221,8 +3340,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     kind: "screen" | "camera",
     displayName: string,
     tracks: SfuTrackDescriptor[],
+    e2ee?: boolean,
   ) {
     const broadcastId = `${senderSessionId}:${streamId}`;
+    if (e2ee !== undefined) sfuBroadcastE2eeRef.current.set(broadcastId, e2ee);
     if (stoppedBroadcastsRef.current.has(broadcastId) || sfuPendingBroadcastsRef.current.has(broadcastId)) return;
     // O transmissor pode recuperar a própria sessão SFU sem trocar de
     // streamId (mesmo MediaStream, nova publicação — ver handleSfuRecovery).
@@ -3241,7 +3362,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       return;
     }
     try {
-      const stream = await subscribeSfuTracksWithRetry(sfu, tracks, () => requestScreenMeshFallback(senderSessionId, streamId));
+      const stream = await subscribeSfuTracksWithRetry(sfu, tracks, () => requestScreenMeshFallback(senderSessionId, streamId), {
+        senderSessionId,
+        // A webcam é conversa: sem o buffer de 1 s da tela, que é live.
+        jitterBufferMs: kind === "camera" ? null : undefined,
+        requireEncrypted: sfuBroadcastE2eeRef.current.get(broadcastId) === true,
+      });
       if (stoppedBroadcastsRef.current.has(broadcastId)) {
         sfu.forgetSubscription(tracks);
         return;
@@ -3313,10 +3439,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // esgotar): o espectador não pode ficar ~8s sem imagem só porque ainda
   // restam tentativas no SFU — o pedido de fallback por P2P já sai de
   // imediato, em paralelo, enquanto o SFU continua tentando se recuperar.
-  async function subscribeSfuTracksWithRetry(sfu: CloudflareSfuSession, tracks: SfuTrackDescriptor[], onFirstFailure: () => void): Promise<MediaStream> {
+  async function subscribeSfuTracksWithRetry(sfu: CloudflareSfuSession, tracks: SfuTrackDescriptor[], onFirstFailure: () => void, options: SfuSubscribeOptions = {}): Promise<MediaStream> {
     for (let attempt = 0; ; attempt++) {
       try {
-        return await sfu.subscribe(tracks);
+        return await sfu.subscribe(tracks, options);
       } catch (error) {
         if (attempt === 0) onFirstFailure();
         if (attempt >= SFU_SUBSCRIBE_MAX_ATTEMPTS - 1) throw error;
@@ -3370,6 +3496,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           screenMeshBridgeSessionsRef.current.delete(senderSessionId);
           void renegotiatePeer(senderSessionId);
           startScreenTuning();
+        }
+        const camera = cameraStreamRef.current;
+        if (camera?.id === data.streamId && peer && !cameraMeshSendersRef.current.has(senderSessionId)) {
+          addCameraTrackToMeshPeer(senderSessionId, peer, camera);
+          void renegotiatePeer(senderSessionId);
         }
         return;
       }
@@ -3442,11 +3573,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           if (replacesSelected) { selectedViewRef.current = key; setSelectedBroadcastId(key); }
           mediaAnnouncementsRef.current.set(key, { kind: data.kind, displayName: data.displayName });
           if (data.transport === "sfu" && data.sfuSessionId && data.sfuTracks?.length) {
-            const safeTracks = data.sfuTracks.filter((track) =>
+            const safeTracks: SfuTrackDescriptor[] = data.sfuTracks.filter((track) =>
               track.sessionId === data.sfuSessionId &&
               (track.kind === "audio" || track.kind === "video") &&
               track.trackName.length > 0,
-            );
+            ).map((track) => ({ sessionId: track.sessionId, trackName: track.trackName, kind: track.kind, ...(track.simulcast === true ? { simulcast: true } : {}) }));
             if (!safeTracks.length) return;
             if (data.kind === "screen") {
               announcedScreensRef.current.set(key, { id: key, sessionId: senderSessionId, userId: senderUserId, streamId: data.streamId, displayName: data.displayName, tracks: safeTracks });
@@ -3455,8 +3586,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               const keepsWatching = superseded.length > 0 || replacesSelected || remoteBroadcastsRef.current.some((item) => item.id === key);
               if (!keepsWatching && !liveWatchWaitsFor(senderUserId)) return;
             }
-            void subscribeSfuBroadcast(senderSessionId, senderUserId, data.streamId, data.kind, data.displayName, safeTracks);
+            void subscribeSfuBroadcast(senderSessionId, senderUserId, data.streamId, data.kind, data.displayName, safeTracks, data.e2ee === true);
             return;
+          }
+          // A webcam de quem transmitia pelo SFU voltou para a malha (queda da sessão dele): solta a assinatura velha;
+          // a faixa nova chega por ontrack no mesmo broadcastId.
+          const staleCameraTracks = data.kind === "camera" ? sfuRemoteTracksRef.current.get(key) : undefined;
+          if (staleCameraTracks) {
+            sfuRemoteTracksRef.current.delete(key);
+            void sfuSessionRef.current?.unsubscribe(staleCameraTracks).catch(() => undefined);
           }
           const received = remoteBroadcastsRef.current.find((item) => item.id === key);
           if (received) upsertRemoteBroadcast({ ...received, userId: senderUserId, kind: data.kind, displayName: data.displayName });
@@ -4591,8 +4729,17 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const encoding = parameters.encodings[0] as RTCRtpEncodingParameters & { priority?: RTCPriorityType; networkPriority?: RTCPriorityType };
       encoding.priority = "high";
       encoding.networkPriority = "high";
-      await sender.setParameters(parameters);
-    } catch { /* alguns navegadores só aceitam setParameters depois da primeira negociação */ }
+      try { await sender.setParameters(parameters); }
+      catch {
+        // Mesmo tratamento de applyScreenEncoding: navegador que recusa os campos de prioridade não pode levar junto o teto de bitrate.
+        delete encoding.priority;
+        delete encoding.networkPriority;
+        await sender.setParameters(parameters);
+      }
+    } catch (error) {
+      // Antes da primeira negociação alguns navegadores recusam; a conexão do par chama de novo (onconnectionstatechange).
+      console.debug("Concord: ajuste do encoder de voz adiado", error);
+    }
   }
 
   // Divide o orçamento de upload entre os pares e penaliza só quem está perdendo
@@ -4614,6 +4761,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // 720p nos primeiros 6 s (medido no SFU real: sem ele, 1080p60 já no 2º segundo).
       outgoing.scaleResolutionDownBy = encoding.scaleResolutionDownBy;
       outgoing.maxFramerate = encoding.maxFramerate;
+      // Camada pequena do simulcast (só no SFU, ADR 0003): acompanha o teto da cheia, em metade da resolução.
+      // Deriva só da camada cheia, então a chave de screenEncodingKey continua decidindo quando reaplicar.
+      const lowLayer = parameters.encodings[1];
+      if (lowLayer) {
+        const lowBitrate = simulcastLowBitrate(outgoing.maxBitrate);
+        if (lowBitrate) lowLayer.maxBitrate = lowBitrate;
+        lowLayer.maxFramerate = encoding.maxFramerate;
+        lowLayer.scaleResolutionDownBy = (encoding.scaleResolutionDownBy || 1) * 2;
+      }
       outgoing.priority = "high";
       outgoing.networkPriority = "high";
       parameters.degradationPreference = screenDegradationPreference(screenProfileRef.current, desktopGameCaptureActiveRef.current);
@@ -5217,12 +5373,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       cameraSignalStateRef.current = null;
       setCameraSharing(true);
       if (!selectedViewRef.current && !callGridOpenRef.current) selectLocalBroadcast(stream, "local-camera");
-      broadcastWire({ type: "media_state", kind: "camera", active: true, streamId: stream.id, displayName: user.displayName });
-      for (const [sessionId, peer] of voiceMeshPeersRef.current) {
-        cameraMeshSendersRef.current.set(sessionId, peer.addTrack(videoTrack, stream));
-      }
-      await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
       videoTrack.addEventListener("ended", () => { if (cameraStreamRef.current === stream) void stopCamera(true); });
+      await publishCameraTransport(stream);
+      if (cameraStreamRef.current !== stream) return; // desligada durante a publicação
       setNotice("Webcam publicada para os participantes da chamada.");
     } catch (caught) {
       if (capturedStream && cameraStreamRef.current === capturedStream) await stopCamera(false);
@@ -5238,12 +5391,95 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }
   }
 
+  // Webcam pelo SFU quando ele existe (uma cópia sobe, a Cloudflare distribui, ADR 0003); sem SFU, ou se a
+  // publicação falhar, pela malha como antes. Nunca desliga a câmera por causa do transporte.
+  async function publishCameraTransport(stream: MediaStream): Promise<"sfu" | "mesh"> {
+    const sfu = CAMERA_VIA_SFU ? await ensureSfuSession() : null;
+    if (sfu && cameraStreamRef.current === stream) {
+      try {
+        const publication = await sfu.publish(stream, cameraPublishOptions());
+        if (cameraStreamRef.current !== stream || sfuSessionRef.current !== sfu) {
+          // Desligada, ou a sessão caiu e a recuperação começou durante o await: desfaz em vez de anunciar faixa morta.
+          void sfu.unpublish(publication).catch(() => undefined);
+          if (cameraStreamRef.current !== stream) return "mesh";
+        } else {
+          cameraSfuPublicationRef.current = publication;
+          announceCamera(stream);
+          return "sfu";
+        }
+      } catch (error) {
+        console.warn("Concord: a webcam não subiu pelo SFU; vai pela malha", error);
+      }
+    }
+    if (cameraStreamRef.current === stream) await publishCameraToMesh(stream);
+    return "mesh";
+  }
+
+  async function publishCameraToMesh(stream: MediaStream) {
+    cameraSfuPublicationRef.current = null;
+    for (const [sessionId, peer] of voiceMeshPeersRef.current) addCameraTrackToMeshPeer(sessionId, peer, stream);
+    announceCamera(stream);
+    await Promise.all([...voiceMeshPeersRef.current.keys()].map((sessionId) => renegotiatePeer(sessionId)));
+  }
+
+  function cameraPublishOptions() {
+    return { maxBitrate: CAMERA_MAX_BITRATE_BPS, maxFramerate: CAMERA_MAX_FRAMERATE, degradationPreference: "balanced" as RTCDegradationPreference, simulcastLowBitrate: simulcastLowBitrate(CAMERA_MAX_BITRATE_BPS) ?? undefined };
+  }
+
+  function cameraMediaState(stream: MediaStream): WireMessage {
+    const publication = cameraSfuPublicationRef.current;
+    return publication
+      ? { type: "media_state", kind: "camera", active: true, streamId: stream.id, displayName: user.displayName, transport: "sfu", sfuSessionId: publication.sessionId, sfuTracks: publication.tracks, e2ee: publication.e2ee === true }
+      : { type: "media_state", kind: "camera", active: true, streamId: stream.id, displayName: user.displayName, transport: "mesh" };
+  }
+
+  // Anuncia a webcam com o transporte atual: datachannel (caminho rápido) e, pelo SFU, também o WebSocket
+  // (chega a quem ainda está com a malha se formando).
+  function announceCamera(stream: MediaStream) {
+    broadcastWire(cameraMediaState(stream));
+    const publication = cameraSfuPublicationRef.current;
+    if (publication) sendSignal({ type: "sfu_media_state", kind: "camera", active: true, streamId: stream.id, sfuSessionId: publication.sessionId, sfuTracks: publication.tracks, e2ee: publication.e2ee === true });
+  }
+
+  function addCameraTrackToMeshPeer(targetSessionId: string, peer: RTCPeerConnection, stream: MediaStream) {
+    const track = stream.getVideoTracks()[0];
+    if (!track || cameraMeshSendersRef.current.has(targetSessionId)) return;
+    const sender = peer.addTrack(track, stream);
+    cameraMeshSendersRef.current.set(targetSessionId, sender);
+    void tuneCameraEncoding(sender);
+  }
+
+  // Webcam na malha: o teto padrão do Chromium para 720p, agora explícito, e prioridade média (a voz, alta, passa
+  // na frente quando falta banda). Mesmo tratamento de recusa de tuneMicEncoding.
+  async function tuneCameraEncoding(sender: RTCRtpSender) {
+    try {
+      const parameters = sender.getParameters();
+      if (!parameters.encodings?.length) parameters.encodings = [{}];
+      const encoding = parameters.encodings[0] as RTCRtpEncodingParameters & { priority?: RTCPriorityType; networkPriority?: RTCPriorityType };
+      encoding.maxBitrate = CAMERA_MAX_BITRATE_BPS;
+      encoding.maxFramerate = CAMERA_MAX_FRAMERATE;
+      encoding.priority = "medium";
+      encoding.networkPriority = "medium";
+      try { await sender.setParameters(parameters); }
+      catch {
+        delete encoding.priority;
+        delete encoding.networkPriority;
+        await sender.setParameters(parameters);
+      }
+    } catch (error) {
+      console.debug("Concord: ajuste do encoder da webcam adiado", error);
+    }
+  }
+
   async function stopCamera(renegotiate: boolean) {
     const stream = cameraStreamRef.current;
     if (!stream) return;
     for (const [sessionId, sender] of cameraMeshSendersRef.current) voiceMeshPeersRef.current.get(sessionId)?.removeTrack(sender);
     cameraMeshSendersRef.current.clear();
     cameraStreamRef.current = null;
+    const cameraPublication = cameraSfuPublicationRef.current;
+    cameraSfuPublicationRef.current = null;
+    if (cameraPublication) void sfuSessionRef.current?.unpublish(cameraPublication).catch((error) => console.warn("Concord: falha ao retirar a webcam do SFU", error));
     stream.getTracks().forEach((track) => track.stop());
     setCameraSharing(false);
     if (selectedViewRef.current === "local-camera") selectFallbackSource();

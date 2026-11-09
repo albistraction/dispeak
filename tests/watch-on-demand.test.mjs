@@ -50,5 +50,8 @@ test("recuperação esgotada do SFU não exige recarregar a página para voltar 
 test("quem assiste pelo SFU segura 1 s de buffer no vídeo e no áudio da tela", async () => {
   const sfu = await read("frontend/app/cloudflare-sfu.ts");
   assert.match(sfu, /export const SFU_SCREEN_JITTER_BUFFER_MS = 1_000;/);
-  assert.match(sfu, /stream\.addTrack\(track\);[\s\S]{0,300}receiver\.jitterBufferTarget = SFU_SCREEN_JITTER_BUFFER_MS;/);
+  assert.match(sfu, /stream\.addTrack\(track\);[\s\S]{0,400}options\.jitterBufferMs === undefined \? SFU_SCREEN_JITTER_BUFFER_MS : options\.jitterBufferMs;[\s\S]{0,200}receiver\.jitterBufferTarget = jitterBufferMs;/);
+  // A webcam pelo SFU (ADR 0003) é conversa, não live: sem o buffer de 1 s.
+  const room = await read("frontend/app/room-client.tsx");
+  assert.match(room, /jitterBufferMs: kind === "camera" \? null : undefined/);
 });

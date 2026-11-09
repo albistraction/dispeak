@@ -39,7 +39,10 @@ test("SFU fica atrás do backend e nunca inclui segredo no cliente", async () =>
 test("SFU respeita a taxa de quadros escolhida para compartilhamento", async () => {
   const source = await readFile(new URL("../frontend/app/cloudflare-sfu.ts", import.meta.url), "utf8");
   assert.match(source, /publish\(stream: MediaStream, options: SfuPublishOptions/);
-  assert.match(source, /sendEncodings: track\.kind === "video" \? \[\{ maxBitrate, maxFramerate/);
+  assert.match(source, /\? \[\{ maxBitrate, maxFramerate, scaleResolutionDownBy: 1 \}\]/);
+  // simulcast (ADR 0003): a camada cheia tem o mesmo teto e a mesma cadência; a pequena só desce a resolução
+  assert.match(source, /\{ rid: SFU_SIMULCAST_RIDS\[0\], maxBitrate, maxFramerate, scaleResolutionDownBy: 1 \}/);
+  assert.match(source, /\{ rid: SFU_SIMULCAST_RIDS\[1\], maxBitrate: lowBitrate, maxFramerate, scaleResolutionDownBy: 2 \}/);
   assert.match(source, /parameters\.degradationPreference = options\.degradationPreference/);
   assert.doesNotMatch(source, /maxFramerate:\s*30/);
 });

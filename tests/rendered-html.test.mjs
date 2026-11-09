@@ -252,11 +252,15 @@ test("emite TURN temporário somente pelo backend autenticado", async () => {
   assert.match(rtcConfig, /\{ urls: "stun:stun\.cloudflare\.com:3478" \}[\s\S]*\{ urls: "stun:stun\.l\.google\.com:19302" \}/);
   assert.match(room, /iceServers: meshIceServers\(safeStunServers\(configuration\.iceServers\), turnServers\)/);
   assert.match(rtcConfig, /return \[stun\[0\], \.\.\.turnServers, \.\.\.stun\.slice\(1\)\];/);
-  // STUN vem do backend (ICE_STUN_URLS) junto com o TURN; o SFU usa o mesmo STUN da malha (ADR 0002)
+  // STUN vem do backend (ICE_STUN_URLS) junto com o TURN; o SFU usa o mesmo STUN e o mesmo TURN da malha (ADR 0002, ADR 0003)
   assert.match(backend, /iceServers = stun\.With\(ice\.IceServers\)/);
-  assert.match(sfu, /static async create\(roomId: string, stunServers: RTCIceServer\[\] = \[\]\)/);
+  assert.match(sfu, /static async create\(roomId: string, iceServers: RTCIceServer\[\] = \[\], keys: E2eeKeyStore \| null = null\)/);
+  assert.match(room, /CloudflareSfuSession\.create\(roomId, sfuIceServers\(rtcConfigRef\.current\), e2eeKeys\(\)\)/);
+  assert.match(room, /sfuSessionRef\.current\?\.updateIceServers\(sfuIceServers\(nextConfig\)\)/);
   assert.doesNotMatch(sfu, /iceServers: \[\{ urls: "stun:/);
-  assert.match(rtcConfig, /const urls = \[udp, secureTcp \?\? plainTcp\]/);
+  // TLS na 443 (firewall que só libera HTTPS), não o primeiro turns: da lista (a Cloudflare lista a 5349 antes)
+  assert.match(rtcConfig, /const secure = tls\.find\(\(url\) => portOf\(url\) === "443"\)/);
+  assert.doesNotMatch(rtcConfig, /secureTcp = available\.find\(\(url\) => \/\^turns:\/i\.test\(url\)\)/);
   assert.doesNotMatch(rtcConfig, /stun[1-4]\.l\.google\.com|stun01\.sipphone|stun\.ekiga|stunserver\.org/);
   assert.match(turnService, /CLOUDFLARE_TURN_KEY_ID/);
   assert.match(turnService, /CLOUDFLARE_TURN_API_TOKEN/);

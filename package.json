@@ -15,7 +15,8 @@
     "check:governance": "node tools/check-governance.mjs",
     "format:check": "dotnet format backend/Circulo.Api.csproj --verify-no-changes && dotnet format tests/backend/Circulo.Api.Tests.csproj --verify-no-changes",
     "format:check:desktop": "dotnet format desktop/Concord.Desktop/Concord.Desktop.csproj --verify-no-changes && dotnet format desktop/Concord.Desktop.Tests/Concord.Desktop.Tests.csproj --verify-no-changes",
-    "voice-bench": "npm --prefix frontend run voice-bench"
+    "voice-bench": "npm --prefix frontend run voice-bench",
+    "test:webrtc": "node frontend/scripts/webrtc-harness.mjs"
   },
   "type": "module"
 }

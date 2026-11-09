@@ -242,7 +242,7 @@ Cliente↔servidor, JSON, campo `type` discrimina (ver
 | servidor→cliente | `[EVENT:presence_state]` | `sessionId, level, muted, outputMuted` | — |
 | cliente→servidor→par | `[EVENT:offer]` / `[EVENT:answer]` | `description, targetSessionId` | roteado 1:1, servidor anexa `senderSessionId` |
 | cliente→servidor→par | `[EVENT:ice_candidate]` | `candidate, targetSessionId` | roteado 1:1 |
-| cliente→servidor→sala | `[EVENT:sfu_media_state]` | `active,streamId,sfuSessionId,sfuTracks[]` | anuncia/encerra tela SFU; servidor anexa identidade do remetente |
+| cliente→servidor→sala | `[EVENT:sfu_media_state]` | `kind (screen|camera),active,streamId,sfuSessionId,sfuTracks[] (cada uma com simulcast?),e2ee` | anuncia/encerra tela ou webcam pelo SFU (webcam desde o [ADR 0003](../adr/0003-simulcast-e-webcam-pelo-sfu.md)); `e2ee: true` = os quadros vêm cifrados ([ADR 0004](../adr/0004-criptografia-ponta-a-ponta-no-sfu.md)) — só a flag, a chave nunca passa pelo backend; servidor anexa identidade do remetente |
 | cliente→servidor→sala | `[EVENT:sync_state]` | `active,version,id?,mediaUrl?,mediaTitle?,kind?,positionSeconds?,paused?` | início/fim (não heartbeat) da sessão sincronizada; servidor cacheia por sala e replica em `signal_ready`; `version` deduplica mensagem atrasada |
 | cliente→servidor | `[EVENT:heartbeat]` | — | renova o lease de 30s da sessão **e** o `LastSeen` local (`Client.Touch()`) usado por `ListPresence()`; não é retransmitido para a sala |
 | servidor→cliente | `[EVENT:heartbeat_ack]` | `rosterActive` (bool, desde 2026-11-01) | resposta direta ao heartbeat acima — o cliente usa isto (mais qualquer outra mensagem) como sinal de vida para o watchdog de liveness pós-`ready` (ver "Reconexão"); `rosterActive: true` = o lease global foi renovado agora (presença confirmada pelo servidor), `false` = o socket vive mas o roster não confirmou (falha transitória do backplane) e o dock mostra "Conexão instável". Cliente antigo ignora o campo |
@@ -257,8 +257,12 @@ Definidos em `WireMessage` (`frontend/app/room-client.tsx`):
 tela/webcam), `screen_source_state` (`minimized`: quem transmite pelo app desktop
 minimizou a janela; quem assiste troca o "Carregando…" por um aviso — vem do
 `sourceMinimized` do `capture.stats` nativo e é reenviado na abertura do canal),
-`sync_start`, `sync_state`, `sync_ready`, `sync_stop`. Detalhe
-completo em [media-and-webrtc.md](media-and-webrtc.md).
+`sync_start`, `sync_state`, `sync_ready`, `sync_stop`, `[EVENT:e2ee_key]` (`keyId` 0–255, `key` = 16 bytes em
+base64: a chave de quem transmite pelo SFU, enviada a cada canal que abre e de novo a cada rotação) e
+`[EVENT:e2ee_key_request]` (uma faixa assinada chegou cifrada com chave desconhecida). As duas de E2EE só valem
+pelo datachannel: `handleE2eeWire` as trata antes de `handleWireMessage`, e o backend não conhece os tipos
+([ADR 0004](../adr/0004-criptografia-ponta-a-ponta-no-sfu.md)). `media_state` ganhou `e2ee` e, nas faixas,
+`simulcast`. Detalhe completo em [media-and-webrtc.md](media-and-webrtc.md).
 
 O anúncio de tela SFU usa o WebSocket (`sfu_media_state`) e não depende de
 um datachannel direto existir. Ao receber `peer_joined`, o transmissor

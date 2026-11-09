@@ -16,12 +16,15 @@ microfone passa pelo backend (o round-trip de aprimoramento do perfil
 
 ## Topologia híbrida: mesh P2P + SFU de tela
 
-Voz e webcam continuam em malha (`RTCPeerConnection` por par). Tela e seu
-áudio usam `[SYMBOL:CloudflareSfuSession]`: uma única conexão WebRTC do
+A voz continua em malha (`RTCPeerConnection` por par). Tela, áudio da tela e,
+desde o [ADR 0003](../adr/0003-simulcast-e-webcam-pelo-sfu.md), a webcam usam `[SYMBOL:CloudflareSfuSession]`: uma única conexão WebRTC do
 transmissor ao PoP da Cloudflare, e cada espectador assina as tracks pelo
 SFU. O upload do transmissor deixa de crescer com o número de espectadores.
 Se `CLOUDFLARE_SFU_APP_ID`/`_APP_SECRET` estiverem ausentes ou a negociação
-falhar, `[SYMBOL:publishScreenTransport]` volta automaticamente ao mesh.
+falhar, `[SYMBOL:publishScreenTransport]` (e `publishCameraTransport`) volta automaticamente ao mesh.
+Tudo o que passa pelo SFU sai cifrado ponta a ponta ([ADR 0004](../adr/0004-criptografia-ponta-a-ponta-no-sfu.md),
+seção "Criptografia ponta a ponta no SFU" abaixo). Visão para humanos, auditoria de 2026-11-09 e
+troubleshooting: [`docs/transmissao.md`](../transmissao.md).
 
 ## Captura de microfone
 
@@ -121,10 +124,20 @@ microfone, não uma track separada nem um broadcast SFU.
 
 ## Webcam
 
-Fluxo simples e isolado: `toggleCamera`/`stopCamera`. `getUserMedia({video:
-true, audio:false})` → `applyConstraints` para 1280×720/30fps →
-`contentHint="motion"`. Sem nenhum processamento de imagem. Adiciona a
-track a cada peer existente (`cameraMeshSendersRef`) e renegocia.
+`toggleCamera`/`stopCamera`. `getUserMedia({video: true, audio:false})` →
+`applyConstraints` para 1280×720/30fps → `contentHint="motion"`. Sem nenhum
+processamento de imagem. `publishCameraTransport` publica pelo SFU quando ele
+existe (`CAMERA_VIA_SFU`; teto `CAMERA_MAX_BITRATE_BPS` 2,5 Mbps, simulcast
+`f`/`h`, `degradationPreference: "balanced"`), anuncia por `media_state`
+(datachannel) e `sfu_media_state` (`kind: "camera"`, WebSocket). Sem SFU, se a
+publicação falhar ou quando a sessão cai (`beginSfuRecovery`, `closeVoiceMesh`),
+a webcam vai para a malha (`publishCameraToMesh` → `addCameraTrackToMeshPeer`,
+que também aplica `tuneCameraEncoding`: 2,5 Mbps, prioridade média, abaixo da
+voz) — sem desligar a câmera. Quem assiste a webcam pelo SFU não usa o buffer de
+1 s da tela (`jitterBufferMs: null`). Espectador que não consegue assinar pede
+`request_mesh_fallback` com o `streamId` da webcam, e quem transmite a adiciona
+só naquele par. Lip-sync: a voz vai pela malha e a webcam pelo SFU, conexões
+diferentes (ver ADR 0003).
 
 ## Compartilhamento de tela
 
@@ -365,6 +378,34 @@ em cada promise de espera assim que ela é criada, só para marcá-la como
 pode disparar antes do `Promise.all` que consome a rejeição de verdade mais
 abaixo, o que o navegador já registrava como "uncaught (in promise)".
 
+## Simulcast no SFU (ADR 0003)
+
+`publish()` manda duas codificações para vídeo quando recebe
+`simulcastLowBitrate`: `f` (a mesma de sempre: teto, cadência e resolução do
+perfil — nunca reduzidos) e `h` (metade da resolução, ¼ do teto,
+`simulcastLowBitrate` em `frontend/app/screen-quality.ts`). O descritor só leva `simulcast: true` se
+o navegador manteve as duas. Quem assiste pede `preferredRid: "f"` com
+`priorityOrdering`/`ridNotAvailable: "asciibetical"`; o SFU troca de camada por
+espectador, pela estimativa de banda dele. `applyScreenEncoding` reajusta a
+camada `h` junto com a cheia. Desligar: `SFU_SIMULCAST_LAYERS = 1`.
+
+## Criptografia ponta a ponta no SFU (ADR 0004)
+
+`frontend/app/room-client/e2ee.ts`. Cada `CloudflareSfuSession` criada com o `E2eeKeyStore` da
+chamada sobe um worker (`E2EE_WORKER_SOURCE`, string JS carregada por Blob) e
+liga uma transformação a cada sender publicado (cifra) e a cada receiver
+assinado (decifra) — `RTCRtpScriptTransform`, ou `createEncodedStreams` com
+`encodedInsertableStreams` no Chromium antigo. AES-GCM 128 por quadro; ficam em
+claro só os bytes que o RTP e o SFU leem (cabeçalho NAL e início do slice header
+no H.264, SPS/PPS, cabeçalho do VP8, TOC do Opus), autenticados como AAD. O
+H.264 cifrado passa por *emulation prevention*. Chaves: `sendE2eeKeys` em cada
+datachannel que abre, `rotateE2eeKey` em `peer_left` (chave nova vai antes,
+vale depois de `E2EE_ROTATION_DELAY_MS`), `e2ee_key_request` quando uma faixa
+chega com chave desconhecida. Quadro sem chave, que não autentica, ou em claro
+numa faixa cifrada é descartado — nunca exibido. Navegador sem Encoded
+Transform: `CloudflareSfuSession.create` devolve `null` e o cliente age como num
+deploy sem SFU (malha, já ponta a ponta). Desligar: `SFU_E2EE_ENABLED = false`.
+
 ## Áudio da transmissão
 
 Sempre `contentHint="music"` (não passa pelos filtros de voz — regra
@@ -412,7 +453,7 @@ Resumo do lado WebRTC:
 
 ## STUN e TURN
 
-STUN público fixo: Cloudflare primeiro, um STUN do Google como fallback.
+STUN público fixo só até a primeira resposta do backend (`ICE_STUN_URLS`).
 TURN é **temporário e opcional**: `POST /api/calls/{roomId}/signal-ticket`
 e `GET /api/calls/{roomId}/ice-servers` devolvem credenciais efêmeras
 geradas por `[SYMBOL:CloudflareTurnService]` (backend) — renovadas antes de
@@ -420,8 +461,13 @@ expirar via `scheduleTurnRefresh` (mínimo 60s, ou `expiresAt - agora -
 5min`). `installIceConfiguration`/`safeTurnServers` no cliente filtram para
 aceitar só URLs `turn(s):turn.cloudflare.com:...` (defesa contra resposta
 adulterada). Sem `CLOUDFLARE_TURN_KEY_ID`/`CLOUDFLARE_TURN_API_TOKEN`, o
-sistema volta a STUN/P2P puro — WebRTC tenta no máximo duas rotas TURN
-(UDP e TLS/TCP) quando configurado.
+sistema volta a STUN/P2P puro. `pickTurnUrls` escolhe até três rotas TURN:
+UDP 3478, UDP 443 e **TLS 443** (firewall que só libera HTTPS; a versão
+anterior pegava o primeiro `turns:` da lista, que na Cloudflare é a 5349 —
+regressão em `tests/rtc-config.test.mjs`). A sessão do SFU recebe o mesmo STUN e
+o mesmo TURN (`sfuIceServers`, renovado por `updateIceServers`): com UDP
+bloqueado o PoP da Cloudflare também é alcançável, e o TURN usado com o SFU não
+é cobrado.
 
 ## Renegociação
 
@@ -486,6 +532,13 @@ testada em `tests/playback-sync.test.mjs`:
 | > 2s (`SYNC_HARD_DRIFT_SECONDS`) | seek direto, nunca negativo |
 
 ## Controles locais vs. controles sincronizados
+
+O botão "Copiar diagnóstico técnico" do mesmo popover chama
+`getDiagnosticsReport` (`frontend/app/room-client/diagnostics-report.ts`): `getStats()` de cada conexão
+resumido (rota e protocolo do relay, codec, encoder/decoder, perda, jitter,
+congelamentos, NACK/PLI/FIR, limitação de qualidade, contadores do E2EE) e uma
+leitura automática do gargalo (transmissor, receptor, rede, criptografia), sem
+IP, nome nem conteúdo, copiado para a área de transferência. Nada é enviado.
 
 O indicador de rede do dock chama `[SYMBOL:getConnectionStats]` no
 `RoomClientHandle`. A leitura usa `RTCPeerConnection.getStats()` localmente e
@@ -585,6 +638,12 @@ precisa funcionar diretamente ou ser assinada pela API de origem.
 
 ## Testes
 
+`tests/e2ee.test.mjs` (o worker de criptografia real, com WebCrypto do Node:
+H.264/VP8/Opus, adulteração, chave ausente, anel de chaves),
+`tests/diagnostics-report.test.mjs`, `tests/rtc-config.test.mjs` (escolha das
+rotas TURN com a resposta real da Cloudflare). Em navegador real:
+`npm run test:webrtc` (`frontend/scripts/webrtc-harness.mjs`, ver
+[`docs/transmissao.md`](../transmissao.md#testes)).
 `tests/screen-quality.test.mjs` (o mais exaustivo do repo — 13 casos:
 divisão de orçamento, monotonicidade, perda de pacote, perfis), `tests/
 screen-capture.test.mjs`, `tests/voice-settings.test.mjs`, `tests/

@@ -52,9 +52,10 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
 
 ### ARQ-02 · M · Topologia de mídia
 - **Escopo**: `frontend/app/room-client*`, `frontend/app/cloudflare-sfu.ts`, `backend/Cloudflare*`.
-- **Regra**: voz e webcam em malha P2P; tela pelo Cloudflare Realtime SFU com
-  fallback mesh. Trocar a topologia (SFU próprio, LiveKit, mídia no servidor)
-  é mudança arquitetural.
+- **Regra**: voz em malha P2P; tela e webcam pelo Cloudflare Realtime SFU
+  (simulcast, quadros cifrados ponta a ponta) com fallback mesh (ADR 0003,
+  ADR 0004). Trocar a topologia (SFU próprio, LiveKit, mídia no servidor, voz
+  pelo SFU) é mudança arquitetural.
 - **Porquê**: custo e privacidade; o upload de quem transmite é o gargalo conhecido.
 - **Validação**: parcial — `tests/rendered-html.test.mjs` proíbe `livekit` no `frontend/package.json`.
 - **Exceção**: ADR + aprovação do dono.

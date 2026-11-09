@@ -6,6 +6,7 @@ import type { VoiceChain } from "./voice-chain";
 import type { VoiceGateLevel } from "./voice-gate-worklet";
 import type { CallGridParticipant } from "./call-grid-layout";
 import type { ConnectionTestResult, RouteType } from "./network-diagnostics";
+import type { DiagnosticsReport } from "./diagnostics-report";
 import type { CeilingReason } from "./voice-priority";
 import type { CallConnectionState } from "./call-connection-state";
 
@@ -34,7 +35,7 @@ export type SignalMessage =
   | { type: "peer_left"; sessionId: string; userId: string }
   | ({ type: "presence_state" } & PeerInfo)
   | { type: "media_stop"; senderSessionId: string; kind: "screen" | "camera"; streamId: string }
-  | { type: "sfu_media_state"; senderSessionId: string; senderUserId: string; displayName: string; kind: "screen"; active: boolean; streamId: string; sfuSessionId?: string | null; sfuTracks?: SfuTrackDescriptor[] | null }
+  | { type: "sfu_media_state"; senderSessionId: string; senderUserId: string; displayName: string; kind: "screen" | "camera"; active: boolean; streamId: string; sfuSessionId?: string | null; sfuTracks?: SfuTrackDescriptor[] | null; e2ee?: boolean | null }
   // Plano de controle confiável pelo WebSocket para a sessão sincronizada
   // (início/fim apenas — a posição a cada heartbeat continua só no
   // datachannel, que é mais barato e mais frequente). Backend cacheia o
@@ -66,7 +67,7 @@ export type WireMessage =
   // Quem transmite pelo app desktop minimizou (ou restaurou) a janela transmitida: o Windows
   // para de entregar quadro dela, e quem assiste troca o "Carregando…" por um aviso.
   | { type: "screen_source_state"; minimized: boolean }
-  | { type: "media_state"; kind: "screen" | "camera"; active: boolean; streamId: string; displayName: string; transport?: "mesh" | "sfu"; sfuSessionId?: string; sfuTracks?: SfuTrackDescriptor[] }
+  | { type: "media_state"; kind: "screen" | "camera"; active: boolean; streamId: string; displayName: string; transport?: "mesh" | "sfu"; sfuSessionId?: string; sfuTracks?: SfuTrackDescriptor[]; e2ee?: boolean }
   | { type: "sync_start"; id: string; mediaUrl: string; mediaTitle: string; positionSeconds: number; paused: boolean; kind?: SyncKind }
   | { type: "sync_state"; id: string; positionSeconds: number; paused: boolean }
   | { type: "sync_ready"; id: string; mediaUrl: string }
@@ -82,7 +83,12 @@ export type WireMessage =
   // Alguém tocou um som do soundboard: cada receptor toca o MP3 localmente
   // (volume/mudo próprios) e acende o anel azul de quem tocou. O remetente
   // vem do datachannel (senderSessionId), nunca do payload.
-  | { type: "soundboard_play"; mp3Url: string; durationMs?: number };
+  | { type: "soundboard_play"; mp3Url: string; durationMs?: number }
+  // Criptografia ponta a ponta do SFU (ADR 0004): a chave de quem transmite, só pelo datachannel P2P (DTLS entre
+  // navegadores; o backend não conhece estes tipos e nunca os repassa). keyId 0–255, key = 16 bytes em base64.
+  | { type: "e2ee_key"; keyId: number; key: string }
+  // Uma faixa assinada chegou cifrada com chave desconhecida: pede de novo as chaves de quem transmite.
+  | { type: "e2ee_key_request" };
 
 // Assinatura mínima da IFrame Player API oficial do YouTube que este arquivo
 // realmente usa — evita depender de um pacote de tipos só para isso.
@@ -163,6 +169,8 @@ export type RoomClientHandle = {
    * existe: sessão sincronizada nunca passa vídeo pelo WebRTC do Concord. */
   getSyncPreview(): SyncPreview | null;
   getConnectionStats(): Promise<VoiceConnectionStats>;
+  /** "Copiar diagnóstico": estatísticas de cada conexão resumidas, sem IP, nome nem conteúdo (diagnostics-report.ts). */
+  getDiagnosticsReport(): Promise<DiagnosticsReport>;
   /** "Testar conexão" (~10 s): ping ao servidor, ping ao SFU, upload estimado por um envio de teste ao SFU (WebRTC —
    * nunca ao backend) e rota da malha. Com a tela já indo pelo SFU, lê a própria transmissão em vez de enviar outra coisa. */
   runConnectionTest(): Promise<ConnectionTestResult>;

@@ -3,8 +3,10 @@
 Sala privada para um grupo pequeno assistir algo junto, com voz, chat e votação
 de pausa. Frontend React 19 + vinext (Vite + RSC) + Tailwind 4 publicado como
 Cloudflare Worker; backend ASP.NET Core 10 minimal API (`Circulo.Api`, Npgsql
-cru); PostgreSQL 17; voz/webcam em malha WebRTC P2P, tela pelo Cloudflare
-Realtime SFU com fallback mesh; cliente Windows em WPF + WebView2 (`desktop/`).
+cru); PostgreSQL 17; voz em malha WebRTC P2P, tela e webcam pelo Cloudflare
+Realtime SFU (simulcast, quadros cifrados ponta a ponta) com fallback mesh;
+cliente Windows em WPF + WebView2 (`desktop/`). Guia de transmissão:
+[`docs/transmissao.md`](docs/transmissao.md).
 
 Este arquivo é um **índice**. O detalhe está nos documentos linkados: abra só o
 que a tarefa pede.
@@ -21,7 +23,10 @@ que a tarefa pede.
   backend para o R2 ou pelo proxy (decisão de 2026-11-01,
   [ADR 0001](docs/adr/0001-audio-fora-da-chamada.md)). Qualquer proposta de
   levar mídia ao vivo ao backend exige uma decisão explícita, documentada aqui
-  antes de implementar.
+  antes de implementar. O SFU da Cloudflare só encaminha quadros cifrados no
+  navegador, com chave trocada pelo datachannel P2P (decisão de 2026-11-09,
+  [ADR 0004](docs/adr/0004-criptografia-ponta-a-ponta-no-sfu.md)): nunca
+  publique nem assista pelo SFU em claro.
 - **UI em pt-BR acentuado**, identificadores em inglês.
 - **Tailwind CSS no JSX** é o padrão de estilo do frontend (decisão de 2026-09-10,
   substitui o antigo sistema de classes semânticas retrô). Componentes de UI

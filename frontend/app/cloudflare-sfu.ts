@@ -2,23 +2,43 @@ import { ApiError, api } from "./api-client";
 import { SfuProxyError, classifySfuProxyError, classifyTransportState, evaluateFreezeSample, stillDownAfterGracePeriod, type FreezeSample } from "./room-client/sfu-recovery";
 import { offersBaselineH264, withSfuVideoTuning } from "./room-client/sfu-sdp";
 import { publicStunServers } from "./room-client/rtc-config";
+import { FrameCryptor, SFU_E2EE_ENABLED, detectE2eeSupport, type E2eeKeyStore, type E2eeSupport } from "./room-client/e2ee";
 
 export type SfuTrackDescriptor = {
   sessionId: string;
   trackName: string;
   kind: "audio" | "video";
+  /** A faixa foi publicada com camadas de simulcast (ADR 0003): quem assiste pede a camada pelo SFU. */
+  simulcast?: boolean;
 };
 
 export type SfuPublication = {
   sessionId: string;
   tracks: SfuTrackDescriptor[];
+  /** Os quadros saem cifrados ponta a ponta (ADR 0004). */
+  e2ee?: boolean;
 };
 
 export type SfuPublishOptions = {
   maxBitrate?: number;
   maxFramerate?: number;
   degradationPreference?: RTCDegradationPreference;
+  /** Teto da camada pequena do simulcast (metade da resolução). Ausente = uma camada só. */
+  simulcastLowBitrate?: number;
 };
+
+export type SfuSubscribeOptions = {
+  /** sessionId de voz de quem transmite: escolhe a chave de E2EE dele. */
+  senderSessionId?: string;
+  /** Atraso de reprodução das faixas recebidas; null = padrão do navegador (conversa, não live). */
+  jitterBufferMs?: number | null;
+  /** Quem transmite anunciou E2EE: quadro em claro nessa faixa é descartado desde o primeiro. */
+  requireEncrypted?: boolean;
+};
+
+/** Camadas de simulcast do SFU. A primeira é a qualidade de sempre; a outra existe só para quem não aguenta a cheia. */
+export const SFU_SIMULCAST_RIDS = ["f", "h"] as const;
+const SIMULCAST_PULL = { preferredRid: SFU_SIMULCAST_RIDS[0], priorityOrdering: "asciibetical", ridNotAvailable: "asciibetical" } as const;
 
 // `connecting`/`connected` espelham o RTCPeerConnection cru. `recovering`
 // aparece enquanto o transporte está `disconnected` — pode voltar sozinho,
@@ -87,17 +107,22 @@ export class CloudflareSfuSession {
   private readonly stateListeners = new Set<(phase: SfuConnectionPhase) => void>();
   private readonly freezeListeners = new Set<(event: SfuFreezeEvent) => void>();
   private disconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly cryptor: FrameCryptor | null = null;
+  private detachKeys: (() => void) | null = null;
   private freezeInterval: ReturnType<typeof setInterval> | null = null;
   private readonly freezeState = new Map<string, FreezeSample>();
   // Ver withHardwareH264 (room-client/sfu-sdp.ts): o perfil H.264 que usa a placa de vídeo.
   private readonly hardwareH264 = typeof RTCRtpSender !== "undefined" && typeof RTCRtpSender.getCapabilities === "function" && offersBaselineH264(RTCRtpSender.getCapabilities("video")?.codecs);
 
-  private constructor(roomId: string, sessionId: string, stunServers: RTCIceServer[]) {
+  private constructor(roomId: string, sessionId: string, iceServers: RTCIceServer[], keys: E2eeKeyStore | null, support: E2eeSupport) {
     this.roomId = roomId;
     this.sessionId = sessionId;
     this.peer = new RTCPeerConnection({
-      // STUN do backend (ICE_STUN_URLS) quando já chegou; o local é só o último recurso (ADR 0002).
-      iceServers: stunServers.length ? stunServers : publicStunServers.slice(0, 1),
+      // createEncodedStreams (Chromium antigo) só existe com esta opção; RTCRtpScriptTransform não precisa dela.
+      ...(keys && support === "legacy" ? { encodedInsertableStreams: true } : {}),
+      // STUN do backend (ICE_STUN_URLS) e o TURN efêmero da malha (sfuIceServers em rtc-config.ts); o STUN local
+      // é só o último recurso (ADR 0002).
+      iceServers: iceServers.length ? iceServers : publicStunServers.slice(0, 1),
       bundlePolicy: "max-bundle",
     });
     this.peer.addEventListener("track", (event) => {
@@ -108,8 +133,18 @@ export class CloudflareSfuSession {
     });
     this.peer.addEventListener("connectionstatechange", () => this.handleConnectionStateChange());
     this.peer.addEventListener("iceconnectionstatechange", () => this.handleConnectionStateChange());
+    if (keys && support) {
+      this.cryptor = new FrameCryptor(support, (sender) => keys.reportMissing(sender));
+      this.detachKeys = keys.attach(this.cryptor);
+    }
     this.startFreezeWatchdog();
   }
+
+  /** Os quadros desta sessão são cifrados ponta a ponta (ADR 0004). */
+  get e2ee(): boolean { return this.cryptor !== null; }
+
+  /** Contadores do worker de criptografia (painel de depuração e relatório de diagnóstico). */
+  get e2eeStats() { return this.cryptor?.stats ?? null; }
 
   /** Assina mudanças de fase (`connecting|connected|recovering|failed|closed`). Devolve a função para cancelar. */
   onStateChange(listener: (phase: SfuConnectionPhase) => void): () => void {
@@ -224,9 +259,28 @@ export class CloudflareSfuSession {
       if (!subscribedTracks.some((track) => track.id === trackId)) this.freezeState.delete(trackId);
   }
 
-  static async create(roomId: string, stunServers: RTCIceServer[] = []): Promise<CloudflareSfuSession | null> {
+  /**
+   * `keys` liga a criptografia ponta a ponta. Navegador sem Encoded Transform devolve null sem nem chamar o
+   * backend: este cliente se comporta como num deploy sem SFU (a tela e a webcam vão pela malha, que já é ponta a
+   * ponta, e como espectador pede a transmissão por P2P). Nunca publica nem assiste pelo SFU em claro.
+   */
+  static async create(roomId: string, iceServers: RTCIceServer[] = [], keys: E2eeKeyStore | null = null): Promise<CloudflareSfuSession | null> {
+    const encrypt = Boolean(keys) && SFU_E2EE_ENABLED;
+    const support = encrypt ? detectE2eeSupport() : null;
+    if (encrypt && !support) {
+      console.warn("Concord: este navegador não cifra quadros (Encoded Transform); o SFU fica de fora e a mídia vai por P2P");
+      return null;
+    }
     const result = await api<{ configured: boolean; sessionId?: string }>(`/api/calls/${roomId}/sfu/sessions`, { method: "POST" });
-    return result.configured && result.sessionId ? new CloudflareSfuSession(roomId, result.sessionId, stunServers) : null;
+    return result.configured && result.sessionId ? new CloudflareSfuSession(roomId, result.sessionId, iceServers, encrypt ? keys : null, support) : null;
+  }
+
+  /** Credenciais TURN renovadas (scheduleTurnRefresh): sem isto, uma transmissão relayada por mais de uma hora
+   *  perdia a alocação quando a credencial usada na criação expirava. Não mexe na rota em uso. */
+  updateIceServers(iceServers: RTCIceServer[]) {
+    if (this.closed || !iceServers.length) return;
+    try { this.peer.setConfiguration({ ...this.peer.getConfiguration(), iceServers }); }
+    catch (error) { console.warn("Concord: o navegador recusou renovar os servidores ICE do SFU", error); }
   }
 
   publish(stream: MediaStream, options: SfuPublishOptions = {}): Promise<SfuPublication> {
@@ -238,6 +292,7 @@ export class CloudflareSfuSession {
       const maxFramerate = Number.isFinite(options.maxFramerate)
         ? Math.max(1, Math.min(60, Math.round(options.maxFramerate!)))
         : 30;
+      const lowBitrate = Number.isFinite(options.simulcastLowBitrate) ? Math.max(150_000, Math.min(maxBitrate, Math.round(options.simulcastLowBitrate!))) : null;
       const additions = stream.getTracks().filter((track) => !this.published.has(track.id)).map((track) => {
         const transceiver = this.peer.addTransceiver(track, {
           direction: "sendonly",
@@ -245,8 +300,17 @@ export class CloudflareSfuSession {
           // A captura de jogo pode entregar 60 fps. Fixar 30 aqui anulava a
           // preferência escolhida antes mesmo de o fluxo chegar ao SFU: menus
           // estáticos pareciam fluidos, mas gameplay em movimento engasgava.
-          sendEncodings: track.kind === "video" ? [{ maxBitrate, maxFramerate, scaleResolutionDownBy: 1 }] : undefined,
+          // Simulcast (ADR 0003): "f" é a mesma codificação de antes; "h" (metade da resolução) só existe para o
+          // espectador cujo download não aguenta a cheia — o SFU escolhe por espectador.
+          sendEncodings: track.kind !== "video" ? undefined : lowBitrate === null
+            ? [{ maxBitrate, maxFramerate, scaleResolutionDownBy: 1 }]
+            : [
+                { rid: SFU_SIMULCAST_RIDS[0], maxBitrate, maxFramerate, scaleResolutionDownBy: 1 },
+                { rid: SFU_SIMULCAST_RIDS[1], maxBitrate: lowBitrate, maxFramerate, scaleResolutionDownBy: 2 },
+              ],
         });
+        // Cifra antes de qualquer quadro sair (a transformação precisa existir antes da negociação).
+        this.cryptor?.attach(transceiver.sender, { mode: "send", kind: track.kind });
         if (track.kind === "video" && typeof RTCRtpSender.getCapabilities === "function") {
           const capabilities = RTCRtpSender.getCapabilities("video");
           const h264 = capabilities?.codecs.filter((codec) => codec.mimeType.toLowerCase() === "video/h264") ?? [];
@@ -258,7 +322,7 @@ export class CloudflareSfuSession {
         return { track, transceiver };
       });
       if (additions.length === 0)
-        return { sessionId: this.sessionId, tracks: [...this.published.values()].map((item) => item.descriptor) };
+        return { sessionId: this.sessionId, tracks: [...this.published.values()].map((item) => item.descriptor), e2ee: this.e2ee };
 
       try {
         // `sendEncodings` define os tetos; a preferência abaixo impede o
@@ -291,9 +355,11 @@ export class CloudflareSfuSession {
 
         for (const { track, transceiver } of additions) {
           const descriptor: SfuTrackDescriptor = { sessionId: this.sessionId, trackName: track.id, kind: track.kind as "audio" | "video" };
+          // O navegador que não aceita duas camadas negocia uma só, sem erro: só anuncia simulcast se ficou.
+          if (track.kind === "video" && (transceiver.sender.getParameters().encodings?.length ?? 0) > 1) descriptor.simulcast = true;
           this.published.set(track.id, { descriptor, transceiver });
         }
-        return { sessionId: this.sessionId, tracks: additions.map(({ track }) => this.published.get(track.id)!.descriptor) };
+        return { sessionId: this.sessionId, tracks: additions.map(({ track }) => this.published.get(track.id)!.descriptor), e2ee: this.e2ee };
       } catch (error) {
         for (const { transceiver } of additions) transceiver.stop();
         throw error;
@@ -312,7 +378,7 @@ export class CloudflareSfuSession {
     return this.published.get(track.trackName)?.transceiver.sender ?? null;
   }
 
-  subscribe(tracks: SfuTrackDescriptor[]): Promise<MediaStream> {
+  subscribe(tracks: SfuTrackDescriptor[], options: SfuSubscribeOptions = {}): Promise<MediaStream> {
     return this.enqueue(async () => {
       this.assertOpen();
       const requested = tracks.filter((track) => !this.subscribed.has(sfuTrackKey(track)));
@@ -320,7 +386,13 @@ export class CloudflareSfuSession {
       if (requested.length === 0) return stream;
 
       const response = await this.request<CloudflareNegotiationResponse>("tracks", "POST", {
-        tracks: requested.map((track) => ({ location: "remote", sessionId: track.sessionId, trackName: track.trackName })),
+        tracks: requested.map((track) => ({
+          location: "remote",
+          sessionId: track.sessionId,
+          trackName: track.trackName,
+          // Só a quem anunciou camadas: publicador antigo (uma camada) continua funcionando.
+          ...(track.kind === "video" && track.simulcast ? { simulcast: SIMULCAST_PULL } : {}),
+        })),
       });
       this.throwIfSfuError(response);
       if (!response.sessionDescription || !response.requiresImmediateRenegotiation)
@@ -346,6 +418,13 @@ export class CloudflareSfuSession {
       });
 
       await this.peer.setRemoteDescription(withSfuVideoTuning(response.sessionDescription, this.hardwareH264));
+      // Decifra desde o primeiro quadro: a transformação entra antes da resposta, quando a mídia ainda não flui.
+      if (this.cryptor) {
+        for (const [index, descriptor] of requested.entries()) {
+          const receiver = this.peer.getTransceivers().find((transceiver) => transceiver.mid === responseTracks[index]?.mid)?.receiver;
+          if (receiver) this.cryptor.attach(receiver, { mode: "recv", kind: descriptor.kind, sender: options.senderSessionId ?? descriptor.sessionId, requireEncrypted: Boolean(options.requireEncrypted) });
+        }
+      }
       try {
         const answer = await this.peer.createAnswer();
         await this.peer.setLocalDescription(answer);
@@ -366,7 +445,8 @@ export class CloudflareSfuSession {
         stream.addTrack(track);
         // Vídeo e áudio da tela com o mesmo atraso para continuarem sincronizados.
         const receiver = this.peer.getTransceivers().find((transceiver) => transceiver.receiver.track === track)?.receiver;
-        if (receiver && "jitterBufferTarget" in receiver) receiver.jitterBufferTarget = SFU_SCREEN_JITTER_BUFFER_MS;
+        const jitterBufferMs = options.jitterBufferMs === undefined ? SFU_SCREEN_JITTER_BUFFER_MS : options.jitterBufferMs;
+        if (receiver && jitterBufferMs !== null && "jitterBufferTarget" in receiver) receiver.jitterBufferTarget = jitterBufferMs;
       }
       return stream;
     });
@@ -433,6 +513,9 @@ export class CloudflareSfuSession {
     this.stateListeners.clear();
     this.freezeListeners.clear();
     this.peer.close();
+    this.detachKeys?.();
+    this.detachKeys = null;
+    this.cryptor?.close();
     // Melhor esforço: apaga o registro de autorização no backend (backplane) em vez de deixá-lo
     // vivo até o TTL. Falhar aqui não importa — o TTL limpa de qualquer jeito.
     void api<void>(`/api/calls/${this.roomId}/sfu/sessions/${encodeURIComponent(this.sessionId)}`, { method: "DELETE", keepalive: true }).catch(() => undefined);

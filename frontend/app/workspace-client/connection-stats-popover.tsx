@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { RiAlertFill, RiCloseFill, RiSpeedUpFill } from "@remixicon/react";
+import { RiAlertFill, RiCloseFill, RiFileCopyFill, RiSpeedUpFill } from "@remixicon/react";
 import type { VoiceConnectionStats } from "../room-client";
 import { QUALITY_LIMITATION_TEXT, ROUTE_TYPE_LABELS, connectionTestAdvice, formatKbps, linkQuality, pingSpreadMessage, sortPeersByQuality, summarizeVoiceRtt, type ConnectionTestResult, type LinkQuality } from "../room-client/network-diagnostics";
 import { CEILING_REASON_LABELS } from "../room-client/voice-priority";
@@ -96,7 +96,7 @@ const LABEL_CLASS = "shrink-0 text-stone-500 dark:text-stone-400";
    vem a latência (voz P2P, SFU, servidor), cada pessoa da malha com o seu
    ping e rota (pior primeiro), a transmissão própria quando houver e o
    "Testar conexão". */
-export function ConnectionStatsPopover({ stats, loading, samples, now, onClose, onRetry, onRunTest }: { stats: VoiceConnectionStats | null; loading: boolean; samples: PingSample[]; now: number; onClose(): void; onRetry(): void; onRunTest(): Promise<ConnectionTestResult> | undefined }) {
+export function ConnectionStatsPopover({ stats, loading, samples, now, onClose, onRetry, onRunTest, onCopyDiagnostics }: { stats: VoiceConnectionStats | null; loading: boolean; samples: PingSample[]; now: number; onClose(): void; onRetry(): void; onRunTest(): Promise<ConnectionTestResult> | undefined; onCopyDiagnostics(): Promise<string> | undefined }) {
   const average = averagePing(samples);
   const statusTone = stats?.status === "connected" ? "text-brand-700 dark:text-brand-300" : stats?.status === "failed" ? "text-red-600 dark:text-red-400" : "text-amber-700 dark:text-amber-300";
   const peers = sortPeersByQuality(stats?.perPeer ?? []);
@@ -150,6 +150,7 @@ export function ConnectionStatsPopover({ stats, loading, samples, now, onClose, 
         <div className={ROW_CLASS}><dt className={LABEL_CLASS}>Supressão de ruído</dt><dd className="truncate">{stats?.suppression ?? "—"}</dd></div>
       </dl>
       <ConnectionTestPanel onRunTest={onRunTest} />
+      <DiagnosticsCopyPanel onCopy={onCopyDiagnostics} />
       {stats?.status === "failed" && <div className="border-t border-stone-200 px-4 py-3 dark:border-stone-800"><Button size="sm" className="w-full" onClick={onRetry}>Tentar novamente</Button></div>}
     </div>
   );
@@ -198,6 +199,27 @@ function ConnectionTestPanel({ onRunTest }: { onRunTest(): Promise<ConnectionTes
         </dl>
         {advice.tips.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-4 text-stone-600 dark:text-stone-300">{advice.tips.map((tip) => <li key={tip}>{tip}</li>)}</ul>}
       </div>}
+    </div>
+  );
+}
+
+/* "Copiar diagnóstico": o relatório de room-client/diagnostics-report.ts (números do getStats, sem IP, nome nem
+   conteúdo) vai para a área de transferência, para colar num relato de bug. Nada é enviado sozinho. */
+function DiagnosticsCopyPanel({ onCopy }: { onCopy(): Promise<string> | undefined }) {
+  const [state, setState] = useState<"idle" | "copying" | "copied" | "failed">("idle");
+  async function copy() {
+    const pending = onCopy();
+    if (!pending) { setState("failed"); return; }
+    setState("copying");
+    try {
+      await navigator.clipboard.writeText(await pending);
+      setState("copied");
+    } catch { setState("failed"); }
+  }
+  return (
+    <div className={SECTION_CLASS}>
+      <Button size="sm" variant="ghost" className="w-full" disabled={state === "copying"} onClick={() => void copy()}><RiFileCopyFill className="h-4 w-4" />{state === "copied" ? "Diagnóstico copiado" : "Copiar diagnóstico técnico"}</Button>
+      <p className={`mt-1.5 ${state === "failed" ? "text-red-600 dark:text-red-400" : "text-stone-500 dark:text-stone-400"}`} role={state === "failed" ? "alert" : undefined}>{state === "failed" ? "Não deu para copiar. Confira se a voz está conectada e tente de novo." : "Números da conexão para anexar a um relato de problema. Sem nomes, endereços nem áudio."}</p>
     </div>
   );
 }

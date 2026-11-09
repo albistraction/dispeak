@@ -469,4 +469,37 @@ public class VoiceSignalingConcurrencyTests
         cts.Cancel();
         await Task.WhenAny(run, Task.Delay(1000));
     }
+
+    // ADR 0003/0004: a webcam também vai pelo SFU, e o anúncio leva o aviso de E2EE (só a flag; a chave nunca
+    // passa pelo backend). Antes, kind "camera" era descartado em silêncio e quem entrava pelo WebSocket nunca via.
+    [Fact]
+    public async Task Sfu_media_state_repassa_webcam_e_flag_e2ee_e_descarta_kind_desconhecido()
+    {
+        var registry = new VoiceSignalingRegistry(NullLogger<VoiceSignalingRegistry>.Instance);
+        var roomId = Guid.NewGuid();
+        var publisher = Usuario("Quem transmite");
+        var viewer = Usuario("Quem assiste");
+        using var cts = new CancellationTokenSource();
+        var publisherSocket = new ControllableWebSocket();
+        var viewerSocket = new ControllableWebSocket();
+        var publisherRun = registry.Test_RunSessionAsync(roomId, publisher.Id, publisher.DisplayName, publisherSocket, cts.Token);
+        var viewerRun = registry.Test_RunSessionAsync(roomId, viewer.Id, viewer.DisplayName, viewerSocket, cts.Token);
+        await WaitUntilAsync(() => registry.ListPresence().Count(member => member.UserId == publisher.Id || member.UserId == viewer.Id) == 2);
+
+        publisherSocket.Enqueue("""{"type":"sfu_media_state","kind":"desconhecido","active":true,"streamId":"s0","sfuSessionId":"sess","sfuTracks":[{"sessionId":"sess","trackName":"t0","kind":"video"}]}""");
+        publisherSocket.Enqueue("""{"type":"sfu_media_state","kind":"camera","active":true,"streamId":"cam1","sfuSessionId":"sess","e2ee":true,"sfuTracks":[{"sessionId":"sess","trackName":"t1","kind":"video","simulcast":true}]}""");
+        string? relayed = null;
+        await WaitUntilAsync(() => { lock (viewerSocket.SentMessages) relayed = viewerSocket.SentMessages.FirstOrDefault(message => message.Contains("sfu_media_state", StringComparison.Ordinal)); return relayed is not null; });
+
+        using var document = JsonDocument.Parse(relayed!);
+        var root = document.RootElement;
+        Assert.Equal("camera", root.GetProperty("kind").GetString());
+        Assert.Equal("cam1", root.GetProperty("streamId").GetString());
+        Assert.True(root.GetProperty("e2ee").GetBoolean());
+        Assert.True(root.GetProperty("sfuTracks")[0].GetProperty("simulcast").GetBoolean());
+        lock (viewerSocket.SentMessages) Assert.DoesNotContain(viewerSocket.SentMessages, message => message.Contains("\"s0\"", StringComparison.Ordinal));
+
+        cts.Cancel();
+        await Task.WhenAny(Task.WhenAll(publisherRun, viewerRun), Task.Delay(1000));
+    }
 }

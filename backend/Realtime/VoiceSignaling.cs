@@ -1232,7 +1232,10 @@ public sealed class VoiceSignalingRegistry
             var streamId = root.TryGetProperty("streamId", out var streamElement) ? streamElement.GetString() : null;
             var active = root.TryGetProperty("active", out var activeElement) &&
                 activeElement.ValueKind is JsonValueKind.True or JsonValueKind.False && activeElement.GetBoolean();
-            if (kind != "screen" || string.IsNullOrWhiteSpace(streamId) || streamId.Length > 180) return;
+            // Tela e, desde o ADR 0003, webcam pelo SFU. Só identificadores opacos e flags: nunca SDP nem mídia.
+            if (kind is not ("screen" or "camera") || string.IsNullOrWhiteSpace(streamId) || streamId.Length > 180) return;
+            // E2EE (ADR 0004): só o aviso de que os quadros vêm cifrados; a chave nunca passa por aqui.
+            var e2ee = root.TryGetProperty("e2ee", out var e2eeElement) && e2eeElement.ValueKind == JsonValueKind.True;
 
             JsonElement? tracks = null;
             string? sfuSessionId = null;
@@ -1267,6 +1270,7 @@ public sealed class VoiceSignalingRegistry
                 streamId,
                 sfuSessionId,
                 sfuTracks = tracks,
+                e2ee,
             };
             await BroadcastToRoomAsync(channelId, sender.SessionId, update, cancellationToken);
             return;

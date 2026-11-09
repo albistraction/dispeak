@@ -24,6 +24,8 @@ Não foram reescritas como ADR para não duplicar texto; a fonte está na coluna
 |---|---|---|
 | [0001](0001-audio-fora-da-chamada.md) | "Nenhuma mídia no backend" vale para a mídia da chamada | aceita (2026-11-01) |
 | [0002](0002-configuracao-de-conexao-em-runtime.md) | Configuração de conexão em runtime, sem `NEXT_PUBLIC_API_URL` | aceita e implementada (2026-11-01) |
+| [0003](0003-simulcast-e-webcam-pelo-sfu.md) | Simulcast no SFU, webcam pelo SFU e TURN na sessão do SFU | aceita e implementada (2026-11-09) |
+| [0004](0004-criptografia-ponta-a-ponta-no-sfu.md) | Criptografia ponta a ponta da mídia que passa pelo SFU | aceita e implementada (2026-11-09) |
 
 ## Modelo
 

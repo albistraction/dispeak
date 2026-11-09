@@ -2,6 +2,28 @@
 // Ficam fora do componente para poderem ser testadas sem navegador: é aritmética
 // pura, e é ela que decide quanto upload cada participante custa a quem transmite.
 
+// Simulcast no SFU (ADR 0003). A camada cheia é exatamente a codificação de sempre; a camada pequena (metade da
+// resolução, ¼ dos pixels) existe só para o espectador cujo download não aguenta a cheia, e o SFU escolhe por
+// espectador. 1 = sem simulcast (reversão).
+export const SFU_SIMULCAST_LAYERS = 2;
+// A camada pequena recebe ¼ do teto da cheia (proporcional aos pixels), sem passar de 2,5 Mbps (720p já cabe) e
+// sem cair abaixo de 300 kbps (abaixo disso o encoder entrega borrão).
+export const SIMULCAST_LOW_SHARE = 0.25;
+export const SIMULCAST_LOW_MIN_KBPS = 300;
+export const SIMULCAST_LOW_MAX_KBPS = 2500;
+
+/** Teto da camada pequena para um teto da cheia; null com o simulcast desligado. */
+export function simulcastLowBitrate(fullBitrateBps: number, layers: number = SFU_SIMULCAST_LAYERS): number | null {
+  if (layers < 2 || !Number.isFinite(fullBitrateBps) || fullBitrateBps <= 0) return null;
+  const kbps = Math.round(Math.min(SIMULCAST_LOW_MAX_KBPS, Math.max(SIMULCAST_LOW_MIN_KBPS, (fullBitrateBps / 1000) * SIMULCAST_LOW_SHARE)));
+  return Math.min(kbps * 1000, fullBitrateBps);
+}
+
+// Webcam: 720p30, o mesmo teto que o Chromium já usa por padrão para 720p (2,5 Mbps). Antes nada era fixado e a
+// prioridade ficava a padrão; agora a voz (prioridade alta) passa na frente da webcam (média) quando falta banda.
+export const CAMERA_MAX_BITRATE_BPS = 2_500_000;
+export const CAMERA_MAX_FRAMERATE = 30;
+
 // O Concord é usado por grupos pequenos e prioriza uma imagem 1080p legível.
 // Cada par pode receber até 8 Mbps; com quatro espectadores o transmissor usa
 // até 32 Mbps de upload. O piso evita que uma entrada nova derrube todo mundo
