@@ -94,11 +94,14 @@ public partial class MainWindow : Window
                 _capturePriorityActive = capturing;
                 Dispatcher.BeginInvoke(() =>
                 {
-                    WebViewProcessPriority.Apply(core.Environment, capturing);
+                    ApplyWebViewPriority();
                     _trayIcon?.SetCaptureState(capturing);
                 });
             }
         };
+        // Processo novo do WebView2 (renderer após recarregar, utilitário de rede
+        // reiniciado) nasce na prioridade normal: reaplica a proteção em curso.
+        core.Environment.ProcessInfosChanged += (_, _) => ApplyWebViewPriority();
         _coordinator.SamplesCaptured += (_, samples) => _audioBridge.PublishSamples(samples.Span);
         _coordinator.FrameCaptured += (_, frame) => _videoBridge.PublishFrame(frame.Width, frame.Height, frame.Pixels.Span, frame.TimestampMicros, frame.Format);
 
@@ -111,7 +114,13 @@ public partial class MainWindow : Window
         _messageBridge = new WebViewMessageBridge(
             core, originPolicy, _coordinator, new ProcessEnumerator(), _updateService, windowsSessionId, appVersion);
         _messageBridge.ServerContextChanged += OnServerContextChanged;
-        _messageBridge.CallStateChanged += (_, state) => { _inVoiceCall = state.InCall; _trayIcon?.SetCallState(state.InCall); };
+        _messageBridge.CallStateChanged += (_, state) =>
+        {
+            var changed = _inVoiceCall != state.InCall;
+            _inVoiceCall = state.InCall;
+            _trayIcon?.SetCallState(state.InCall);
+            if (changed) ApplyWebViewPriority();
+        };
         // Menu da bandeja: a página informa o mudo do microfone/áudio e recebe os pedidos de troca.
         _messageBridge.AudioStateChanged += (_, state) => _trayIcon?.SetAudioState(state);
         if (_trayIcon is not null) _trayIcon.AudioActionRequested += (_, action) => _messageBridge?.SendAudioCommand(action);
@@ -137,6 +146,15 @@ public partial class MainWindow : Window
         core.ContainsFullScreenElementChanged += OnContainsFullScreenElementChanged;
 
         _updateService.Start();
+    }
+
+    /// <summary>Protege os processos do WebView2 enquanto houver chamada ou captura
+    /// (ver <see cref="WebViewProcessPriority"/>). As APIs do WebView2 exigem a thread da UI.</summary>
+    private void ApplyWebViewPriority()
+    {
+        if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(ApplyWebViewPriority); return; }
+        if (Browser.CoreWebView2?.Environment is not { } environment) return;
+        WebViewProcessPriority.Apply(environment, inCall: _inVoiceCall == true, capturing: _capturePriorityActive == true);
     }
 
     private void OnBackClick(object sender, RoutedEventArgs e)

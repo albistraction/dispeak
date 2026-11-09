@@ -27,7 +27,7 @@ public sealed class WebViewHostService
         Directory.CreateDirectory(DesktopEnvironment.UserDataFolder);
         var options = new CoreWebView2EnvironmentOptions
         {
-            AdditionalBrowserArguments = "--enable-features=SharedArrayBuffer",
+            AdditionalBrowserArguments = WebViewProcessPriority.BrowserArguments,
         };
         _environment = await CoreWebView2Environment.CreateAsync(null, DesktopEnvironment.UserDataFolder, options);
         await webView.EnsureCoreWebView2Async(_environment);
