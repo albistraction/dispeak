@@ -5,13 +5,14 @@
          (bootstrap, versionamento, bug de extração do MsixContent em build
          self-contained fora do Visual Studio completo — tudo isso é
          específico do WindowsAppSDK/WinUI3 e não existe em WPF, que é parte
-         do próprio .NET). O TFM com sufixo de versão do Windows
-         (10.0.19041.0) é herdado de quando a captura de janela usava
-         Windows Graphics Capture (WinRT); hoje tudo (tela e janela) usa DXGI
-         Desktop Duplication, sem nenhuma projeção WinRT — não tem relação com
-         WinUI3, e poderia em tese voltar a um TFM sem sufixo de versão. -->
+         do próprio .NET). O sufixo de versão do TFM só escolhe a projeção
+         WinRT da captura de janela (Windows Graphics Capture): a 26100 expõe
+         MinUpdateInterval e as regiões sujas do WGC (Windows 11 24H2), usadas
+         só depois de conferir em runtime que existem. O Windows mínimo
+         suportado continua o 10 2004 (SupportedOSPlatformVersion). -->
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework>net8.0-windows10.0.26100.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <RootNamespace>Concord.Desktop</RootNamespace>
     <AssemblyName>Concord.Desktop</AssemblyName>
     <!-- Nome que o Windows mostra (Gerenciador de Tarefas, propriedades do .exe). O nome do
@@ -55,6 +56,8 @@
          Capture/WgcWindowVideoCaptureEngine.cs. -->
     <PackageReference Include="Vortice.Direct3D11" Version="3.6.2" />
     <PackageReference Include="Vortice.DXGI" Version="3.6.2" />
+    <!-- encoder H.264 de hardware no device da captura (ADR 0005, Encoding/). -->
+    <PackageReference Include="Vortice.MediaFoundation" Version="3.6.2" />
   </ItemGroup>
 
 </Project>

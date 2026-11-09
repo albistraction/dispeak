@@ -41,6 +41,17 @@ public static class DesktopEnvironment
 
     public static string CaptureTraceFile => Path.Combine(AppDataFolder.Root, "capture-trace.log");
 
+    /// <summary>Só desenvolvimento (ADR 0005, F0): com <c>CONCORD_ENCODER_DUMP=&lt;caminho .h264&gt;</c>,
+    /// uma captura com NV12 ativo também alimenta o encoder H.264 de hardware nativo e grava o
+    /// bitstream Annex B bruto nesse arquivo. A transmissão não muda. Desligado por padrão.</summary>
+    public static string? EncoderDumpPath =>
+        Environment.GetEnvironmentVariable("CONCORD_ENCODER_DUMP") is { Length: > 0 } value ? value : null;
+
+    /// <summary>Resultado em cache da sonda do encoder (<c>--probe-encoder</c>), por adaptador e
+    /// versão de driver. Fica na pasta de dados do app, ao lado do trace — não dentro da pasta
+    /// do WebView2, que é do Chromium.</summary>
+    public static string EncoderProbeCacheFile => Path.Combine(AppDataFolder.Root, "encoder-probe.json");
+
     public static string UserDataFolder => Path.Combine(AppDataFolder.Root, "WebView2");
 
     public static TimeSpan FrontendVersionPollInterval => TimeSpan.FromMinutes(5);

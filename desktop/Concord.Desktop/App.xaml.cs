@@ -25,6 +25,11 @@ public partial class App : System.Windows.Application
         var restartedAfterUpdate = false;
         VelopackApp.Build().WithRestarted(version => { restartedAfterUpdate = true; _updatedTo = version.ToString(); }).Run();
 
+        // Sonda do encoder de hardware (ADR 0005): processo filho sem janela, antes da
+        // instância única (senão o filho acordaria a janela do pai e sairia sem sondar).
+        var args = Environment.GetCommandLineArgs();
+        if (Encoding.EncoderProbe.IsProbeInvocation(args)) Environment.Exit(Encoding.EncoderProbe.RunChild(args, Console.Out));
+
         // Uma instância só por sessão: a segunda execução acorda a primeira e sai
         // antes de criar janela, WebView2 ou captura.
         _singleInstance = SingleInstance.Acquire(restartedAfterUpdate ? TimeSpan.FromSeconds(10) : TimeSpan.Zero);

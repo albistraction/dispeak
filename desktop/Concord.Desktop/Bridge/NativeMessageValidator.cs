@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 
 namespace Concord.Desktop.Bridge;
@@ -49,7 +48,7 @@ public static class NativeMessageValidator
 
     public static MessageValidationResult Validate(string rawJson)
     {
-        if (Encoding.UTF8.GetByteCount(rawJson) > MaxMessageBytes)
+        if (System.Text.Encoding.UTF8.GetByteCount(rawJson) > MaxMessageBytes)
             return MessageValidationResult.Reject(MessageRejectionReason.TooLarge);
 
         NativeMessageEnvelope? envelope;

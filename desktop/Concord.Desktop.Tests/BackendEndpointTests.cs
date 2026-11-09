@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http;
-using System.Text;
 using Concord.Desktop.Configuration;
 using Xunit;
 
@@ -15,7 +14,7 @@ public class BackendEndpointTests
         private readonly Queue<Func<HttpRequestMessage, HttpResponseMessage>> _responses = new();
         public List<Uri> Requests { get; } = [];
         public StubHandler Then(Func<HttpRequestMessage, HttpResponseMessage> respond) { _responses.Enqueue(respond); return this; }
-        public StubHandler ThenJson(string json) => Then(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") });
+        public StubHandler ThenJson(string json) => Then(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") });
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -52,7 +51,7 @@ public class BackendEndpointTests
     {
         var handler = new StubHandler()
             .Then(_ => throw new HttpRequestException("sem rede"))
-            .Then(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>", Encoding.UTF8, "text/html") })
+            .Then(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>", System.Text.Encoding.UTF8, "text/html") })
             .ThenJson("""{"apiUrl":"https://api.exemplo.dev"}""");
         var endpoint = new BackendEndpoint(new HttpClient(handler), WebUrl, apiUrlOverride: null);
 

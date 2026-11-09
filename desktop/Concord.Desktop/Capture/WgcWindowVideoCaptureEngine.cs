@@ -2,8 +2,10 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Diagnostics;
 using Concord.Desktop.Capture.Interop;
+using Concord.Desktop.Encoding;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
+using Windows.Foundation.Metadata;
 using Windows.Graphics.Capture;
 using Windows.Graphics.DirectX;
 using Windows.Graphics.DirectX.Direct3D11;
@@ -52,6 +54,11 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     private IDirect3DDevice? _winrtDevice;
     private Windows.Graphics.SizeInt32 _framePoolSize;
     private int _frameArrivedCalls;
+    // Windows 11 24H2+: o WGC informa as regiões sujas de cada quadro (ver WgcDirtyRegionGate).
+    private bool _dirtyRegionsReported;
+    private readonly WgcDirtyRegionGate _dirtyGate = new();
+    // Validação offline do encoder nativo (CONCORD_ENCODER_DUMP, ADR 0005 F0); null = desligado.
+    private EncoderDump? _encoderDump;
 
     private IDXGIOutputDuplication? _duplication;
     private CancellationTokenSource? _duplicationCts;
@@ -112,12 +119,16 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
 
         if (kind == CaptureTargetKind.Window)
         {
-            if (!IsSupportedByOs())
-                throw new NotSupportedException("Windows Graphics Capture não está disponível nesta versão do Windows.");
             if (!NativeMethods.IsWindow(nativeHandle))
                 throw new NotSupportedException("A janela selecionada não existe mais.");
             if (NativeMethods.IsIconic(nativeHandle))
                 throw new NotSupportedException("A janela está minimizada. Restaure-a antes de capturar.");
+            if (!IsSupportedByOs())
+            {
+                Diag("Windows Graphics Capture indisponível nesta versão do Windows; capturando a janela por PrintWindow (GDI).");
+                StartGdiWindowCapture(nativeHandle);
+                return Task.CompletedTask;
+            }
             StartWindowCapture(nativeHandle);
             return Task.CompletedTask;
         }
@@ -142,7 +153,12 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         try { item = GraphicsCaptureItemInterop.CreateForWindow(windowHandle); }
         catch (COMException ex)
         {
-            throw new NotSupportedException("O Windows recusou capturar esta janela (tela cheia exclusiva ou conteúdo protegido).", ex);
+            // O WGC recusou a janela (algumas janelas antigas/de sistema). PrintWindow ainda
+            // costuma conseguir; se o conteúdo for protegido, sai preto e a detecção de quadro
+            // em branco encerra com "conteúdo protegido", como no WGC.
+            Diag($"O WGC recusou a janela hwnd={windowHandle} (0x{ex.HResult:X8}); capturando por PrintWindow (GDI).");
+            StartGdiWindowCapture(windowHandle);
+            return;
         }
 
         var monitor = NativeMethods.MonitorFromWindow(windowHandle, NativeMethods.MONITOR_DEFAULTTONEAREST);
@@ -157,6 +173,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         _lastPresentMicros = long.MinValue;
         _consecutiveBlankFrames = 0;
         _nv12Unavailable = !Configuration.DesktopEnvironment.CaptureNv12Enabled;
+        _encoderDump = EncoderDump.FromEnvironment(Diag);
         _ring.Clear();
         _stats = new CapturePipelineStats(Stopwatch.Frequency);
         CapturePriority.RaiseDeviceGpuThreadPriority(device, Diag);
@@ -176,6 +193,8 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         // a textura continua sendo só a janela, isolada de sobreposições.
         var borderless = GraphicsCaptureItemInterop.TryDisableCaptureBorder(session, Diag);
         Diag($"Borda do WGC {(borderless ? "desligada" : "mantida")} para hwnd={windowHandle}.");
+        _dirtyGate.Reset();
+        _dirtyRegionsReported = TryLimitUpdatesAndReportDirtyRegions(session);
         _isCapturing = true;
         try { session.StartCapture(); }
         catch
@@ -185,6 +204,176 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         }
         StartRateTimer();
         Diag($"Captura WGC isolada iniciada para hwnd={windowHandle}.");
+    }
+
+    /// <summary>
+    /// Compatibilidade: janela que o WGC recusa (ou Windows sem WGC) é capturada com
+    /// <c>PrintWindow(PW_RENDERFULLCONTENT)</c> num DIB BGRA, no ritmo do <see cref="FramePacer"/>,
+    /// publicando pelo mesmo <see cref="FrameCaptured"/>. É CPU e mais lento que o WGC, mas
+    /// ainda isola a janela de sobreposições. Thread própria (MMCSS "Capture"), controlada
+    /// pelos mesmos <c>_duplicationCts</c>/<c>_duplicationLoopTask</c> do laço DXGI — os dois
+    /// nunca rodam juntos numa instância.
+    /// </summary>
+    private void StartGdiWindowCapture(IntPtr windowHandle)
+    {
+        _targetWindow = windowHandle;
+        _hwnd = IntPtr.Zero;
+        _pacer = new FramePacer(_quality.FrameIntervalMicros);
+        _consecutiveBlankFrames = 0;
+        _stats = new CapturePipelineStats(Stopwatch.Frequency);
+        _duplicationCts = new CancellationTokenSource();
+        var token = _duplicationCts.Token;
+        var loopExited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _duplicationLoopTask = loopExited.Task;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                using var priority = CapturePriority.EnterCaptureThread(Diag);
+                GdiCaptureLoop(windowHandle, token);
+            }
+            catch (Exception ex)
+            {
+                Diag($"A captura por PrintWindow foi interrompida: {ex.GetType().Name} — {ex.Message}");
+                if (!token.IsCancellationRequested) StoppedUnexpectedly?.Invoke(this, WindowCaptureStopReason.Error);
+            }
+            finally { loopExited.TrySetResult(); }
+        })
+        { IsBackground = true, Name = "Dispeak: captura GDI" };
+        _isCapturing = true;
+        thread.Start();
+        StartRateTimer();
+        Diag($"Captura por PrintWindow iniciada para hwnd={windowHandle}.");
+    }
+
+    private void GdiCaptureLoop(IntPtr window, CancellationToken token)
+    {
+        // Timer de alta resolução (Windows 10 1803+): o Sleep/WaitOne comum anda em degraus de
+        // ~15,6 ms e transformava 30 fps em ~21 (medido: 86 quadros em 4 s). Sem ele, WaitOne.
+        using var timer = HighResolutionTimer.TryCreate();
+        var intervalTicks = _quality.FrameIntervalMicros * Stopwatch.Frequency / 1_000_000;
+        var nextDue = Stopwatch.GetTimestamp();
+        var screenDc = NativeMethods.GetDC(IntPtr.Zero);
+        var memoryDc = NativeMethods.CreateCompatibleDC(screenDc);
+        IntPtr bitmap = IntPtr.Zero, previousBitmap = IntPtr.Zero, bits = IntPtr.Zero;
+        int bitmapWidth = 0, bitmapHeight = 0, failures = 0;
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                var started = Stopwatch.GetTimestamp();
+                if (!NativeMethods.IsWindow(window))
+                {
+                    StoppedUnexpectedly?.Invoke(this, WindowCaptureStopReason.WindowClosed);
+                    return;
+                }
+                // Minimizada: espera restaurar, como o WGC (que só drena o frame pool).
+                if (!NativeMethods.IsIconic(window) && NativeMethods.GetWindowRect(window, out var windowRect) &&
+                    GdiCaptureRect(windowRect, TryGetExtendedFrameBounds(window)) is { } crop)
+                {
+                    var (fullWidth, fullHeight) = (windowRect.Right - windowRect.Left, windowRect.Bottom - windowRect.Top);
+                    if (bitmap == IntPtr.Zero || fullWidth != bitmapWidth || fullHeight != bitmapHeight)
+                    {
+                        if (bitmap != IntPtr.Zero) { NativeMethods.SelectObject(memoryDc, previousBitmap); NativeMethods.DeleteObject(bitmap); }
+                        var info = new NativeMethods.BITMAPINFOHEADER
+                        {
+                            biSize = Marshal.SizeOf<NativeMethods.BITMAPINFOHEADER>(),
+                            biWidth = fullWidth,
+                            biHeight = -fullHeight, // negativo = de cima para baixo, como a textura
+                            biPlanes = 1,
+                            biBitCount = 32,
+                        };
+                        bitmap = NativeMethods.CreateDIBSection(memoryDc, ref info, 0, out bits, IntPtr.Zero, 0);
+                        if (bitmap == IntPtr.Zero) throw new InvalidOperationException($"CreateDIBSection {fullWidth}x{fullHeight} falhou.");
+                        previousBitmap = NativeMethods.SelectObject(memoryDc, bitmap);
+                        (bitmapWidth, bitmapHeight) = (fullWidth, fullHeight);
+                    }
+                    _stats.FrameAcquired();
+                    var timestampMicros = QpcToMicroseconds(Stopwatch.GetTimestamp());
+                    if (!_pacer.ShouldPublish(timestampMicros)) _stats.FrameSkippedByFps();
+                    else if (NativeMethods.PrintWindow(window, memoryDc, NativeMethods.PW_RENDERFULLCONTENT))
+                    {
+                        NativeMethods.GdiFlush();
+                        failures = 0;
+                        DeliverGdiFrame(bits, bitmapWidth * 4, bitmapHeight, crop, timestampMicros, Stopwatch.GetTimestamp() - started);
+                    }
+                    else if (++failures == 15)
+                    {
+                        Diag($"PrintWindow falhou 15 vezes seguidas para hwnd={window}; encerrando a captura.");
+                        StoppedUnexpectedly?.Invoke(this, WindowCaptureStopReason.Error);
+                        return;
+                    }
+                }
+                // Agenda pelo horário absoluto do próximo quadro; atrasado demais, recomeça de agora.
+                nextDue += intervalTicks;
+                var now = Stopwatch.GetTimestamp();
+                if (nextDue < now - intervalTicks) nextDue = now;
+                var waitMicros = Math.Max(500, (nextDue - now) * 1_000_000 / Stopwatch.Frequency);
+                if (timer is not null) timer.Wait(waitMicros, token);
+                else token.WaitHandle.WaitOne((int)Math.Max(1, waitMicros / 1000));
+            }
+        }
+        finally
+        {
+            if (bitmap != IntPtr.Zero) { NativeMethods.SelectObject(memoryDc, previousBitmap); NativeMethods.DeleteObject(bitmap); }
+            NativeMethods.DeleteDC(memoryDc);
+            NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
+        }
+    }
+
+    private NativeMethods.RECT? TryGetExtendedFrameBounds(IntPtr window) =>
+        NativeMethods.DwmGetWindowAttribute(window, NativeMethods.DWMWA_EXTENDED_FRAME_BOUNDS, out var bounds, Marshal.SizeOf<NativeMethods.RECT>()) == 0 ? bounds : null;
+
+    /// <summary>Retângulo a publicar dentro do DIB do <c>PrintWindow</c> (que cobre o
+    /// <c>GetWindowRect</c> inteiro, com a borda invisível de redimensionamento do Windows 10/11):
+    /// só a parte visível da janela (<c>DWMWA_EXTENDED_FRAME_BOUNDS</c>), com lados pares.
+    /// Null quando a janela tem menos de 2×2 px.</summary>
+    private static (int Left, int Top, int Width, int Height)? GdiCaptureRect(NativeMethods.RECT window, NativeMethods.RECT? visible) =>
+        GdiCaptureRect(window.Left, window.Top, window.Right, window.Bottom,
+            visible is { } v ? (v.Left, v.Top, v.Right, v.Bottom) : null);
+
+    internal static (int Left, int Top, int Width, int Height)? GdiCaptureRect(int left, int top, int right, int bottom, (int Left, int Top, int Right, int Bottom)? visible)
+    {
+        var (width, height) = (right - left, bottom - top);
+        if (width < 2 || height < 2) return null;
+        var (cropLeft, cropTop, cropWidth, cropHeight) = visible is { } v
+            ? (v.Left - left, v.Top - top, v.Right - v.Left, v.Bottom - v.Top)
+            : (0, 0, width, height);
+        if (cropWidth < 2 || cropHeight < 2) (cropLeft, cropTop, cropWidth, cropHeight) = (0, 0, width, height);
+        return ClampAndEvenRect(width, height, cropLeft, cropTop, cropWidth, cropHeight);
+    }
+
+    /// <summary>Mesma entrega do caminho de GPU (<see cref="Deliver"/>), a partir do DIB:
+    /// redução por CPU se passar do limite, detecção de quadro protegido e publicação.</summary>
+    private void DeliverGdiFrame(IntPtr bits, int pitch, int bitmapHeight, (int Left, int Top, int Width, int Height) crop, long timestampMicros, long captureTicks)
+    {
+        var (left, top, width, height) = crop;
+        var start = bits + top * pitch + left * 4;
+        var source = new MappedSubresource { DataPointer = start, RowPitch = (uint)pitch };
+        ReadOnlyMemory<byte> pixels;
+        var (outputWidth, outputHeight) = OutputDimensions(width, height, _quality.MaxLongestDimension);
+        if (outputWidth != width || outputHeight != height)
+        {
+            var resized = DownscaleIfNeeded(width, height, CopyTight(source, width * 4, height), _quality.MaxLongestDimension);
+            (width, height, pixels) = (resized.Width, resized.Height, resized.Bgra);
+        }
+        else if ((long)(top + height) * pitch <= (long)bitmapHeight * pitch - left * 4)
+        {
+            // As linhas do recorte com o pitch do DIB inteiro cabem no DIB: sem cópia.
+            pixels = _mappedMemory.Wrap(start, checked(pitch * height));
+        }
+        else pixels = CopyTight(source, width * 4, height);
+        var stride = pixels.Length / height;
+
+        if (IsLikelyBlankFrame(pixels.Span, width, height, stride)) _consecutiveBlankFrames++; else _consecutiveBlankFrames = 0;
+        if (_consecutiveBlankFrames == BlankFrameThresholdToFlagProtected)
+        {
+            StoppedUnexpectedly?.Invoke(this, WindowCaptureStopReason.ProtectedContent);
+            return;
+        }
+        var publishStarted = Stopwatch.GetTimestamp();
+        FrameCaptured?.Invoke(this, new VideoFrameCaptured(width, height, pixels, timestampMicros, CapturedPixelFormat.Bgra));
+        _stats.FramePublished(captureTicks, Stopwatch.GetTimestamp() - publishStarted);
     }
 
     private void OnCaptureItemClosed(GraphicsCaptureItem sender, object args)
@@ -211,12 +400,16 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
                 // sessão. Ao restaurar a janela, os próximos quadros voltam
                 // pela mesma publicação, sem o ciclo para/inicia/fantasma.
                 if (NativeMethods.IsIconic(_targetWindow)) return;
+                // Conteúdo idêntico ao quadro anterior do WGC: não conta como quadro da fonte
+                // (é a janela parada) e não vai para a GPU nem para a ponte.
+                if (!_dirtyGate.ShouldConsider(_dirtyRegionsReported ? DirtyRegionCount(frame) : null)) return;
                 _stats.FrameAcquired();
                 var timestampMicros = frame.SystemRelativeTime.Ticks / 10;
                 if (!_pacer.ShouldPublish(timestampMicros)) { _stats.FrameSkippedByFps(); return; }
                 frameIndex = Interlocked.Increment(ref _frameArrivedCalls);
                 using var texture = Direct3D11Interop.GetTextureFromSurface(frame.Surface);
                 SubmitCapturedTexture(texture, timestampMicros, frameIndex);
+                _dirtyGate.Published();
                 if (frame.ContentSize.Width > 0 && frame.ContentSize.Height > 0 &&
                     (frame.ContentSize.Width != _framePoolSize.Width || frame.ContentSize.Height != _framePoolSize.Height))
                     resizedTo = frame.ContentSize;
@@ -225,6 +418,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
             {
                 _framePoolSize = size;
                 sender.Recreate(_winrtDevice!, DirectXPixelFormat.B8G8R8A8UIntNormalized, 3, size);
+                _dirtyGate.Reset();
             }
             lock (_disposeLock)
             {
@@ -235,6 +429,47 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         {
             Diag($"Quadro WGC #{frameIndex} falhou: {ex.GetType().Name} — {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// Windows 11 24H2+ (build 26100): <c>MinUpdateInterval</c> no intervalo do fps alvo, para
+    /// o WGC não compor quadros que o <see cref="FramePacer"/> jogaria fora (o jogo a 144 Hz
+    /// fazia o DWM copiar 144 quadros/s para publicarmos 60), e regiões sujas em modo
+    /// <c>ReportOnly</c>, para descartar quadro idêntico (<see cref="WgcDirtyRegionGate"/>).
+    /// Sem a API, nada muda. Devolve se as regiões sujas passaram a ser informadas.
+    /// </summary>
+    private bool TryLimitUpdatesAndReportDirtyRegions(GraphicsCaptureSession session)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100)) return false;
+        const string sessionClass = "Windows.Graphics.Capture.GraphicsCaptureSession";
+        var dirtyRegions = false;
+        try
+        {
+            if (ApiInformation.IsPropertyPresent(sessionClass, nameof(GraphicsCaptureSession.MinUpdateInterval)))
+            {
+                session.MinUpdateInterval = TimeSpan.FromTicks(_quality.FrameIntervalMicros * 10);
+                Diag($"WGC: intervalo mínimo entre quadros {_quality.FrameIntervalMicros / 1000.0:0.0} ms ({_quality.TargetFps} fps).");
+            }
+            if (ApiInformation.IsPropertyPresent(sessionClass, nameof(GraphicsCaptureSession.DirtyRegionMode)))
+            {
+                session.DirtyRegionMode = GraphicsCaptureDirtyRegionMode.ReportOnly;
+                dirtyRegions = true;
+                Diag("WGC: regiões sujas informadas; quadro sem mudança não é publicado.");
+            }
+        }
+        catch (Exception ex)
+        {
+            Diag($"WGC: intervalo mínimo/regiões sujas recusados ({ex.GetType().Name}: {ex.Message}); segue como antes.");
+            return false;
+        }
+        return dirtyRegions;
+    }
+
+    private static int? DirtyRegionCount(Direct3D11CaptureFrame frame)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100)) return null;
+        try { return frame.DirtyRegions.Count; }
+        catch { return null; } // sem informação: o quadro segue, como antes
     }
 
     private void StartDesktopDuplication(IntPtr hMonitor, IntPtr cropWindowHandle)
@@ -250,6 +485,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         _consecutiveBlankFrames = 0;
         _nv12Unavailable = !Configuration.DesktopEnvironment.CaptureNv12Enabled;
         if (_nv12Unavailable) Diag("CONCORD_CAPTURE_NV12=0: quadros em BGRA, conversão para NV12 fica com o Chromium.");
+        _encoderDump = EncoderDump.FromEnvironment(Diag);
         _ring.Clear();
         _stats = new CapturePipelineStats(Stopwatch.Frequency);
 
@@ -450,6 +686,8 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
             try { _captureSession?.Dispose(); } catch (ObjectDisposedException) { }
             try { _framePool?.Dispose(); } catch (ObjectDisposedException) { }
             _duplication?.Dispose();
+            _encoderDump?.Dispose(); // antes do device: o encoder usa o device da captura
+            _encoderDump = null;
             DisposeVideoProcessor();
             DisposeStagingTextures();
             _ring.Clear();
@@ -529,6 +767,9 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
                     try
                     {
                         ProcessOnGpu(sourceTexture, description, copyLeft, copyTop, evenWidth, evenHeight, nv12Width, nv12Height, Format.NV12);
+                        // Só com CONCORD_ENCODER_DUMP: cópia GPU→GPU da mesma saída NV12 para o
+                        // encoder nativo, ao lado do caminho de sempre (que segue igual abaixo).
+                        _encoderDump?.Submit(_device, _processor!.OutputTexture!, nv12Width, nv12Height, _quality.TargetFps, timestampMicros);
                         Commit(nv12Width, nv12Height, timestampMicros, CapturedPixelFormat.Nv12);
                         return;
                     }
@@ -879,6 +1120,36 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         return true;
     }
 
+    /// <summary>Espera com resolução de sub-milissegundo (<c>CREATE_WAITABLE_TIMER_HIGH_RESOLUTION</c>)
+    /// sem mexer na resolução do relógio do sistema inteiro (como faria <c>timeBeginPeriod</c>).</summary>
+    private sealed class HighResolutionTimer : WaitHandle
+    {
+        private const uint CreateWaitableTimerHighResolution = 0x2;
+        private const uint TimerAllAccess = 0x1F0003;
+
+        private HighResolutionTimer(Microsoft.Win32.SafeHandles.SafeWaitHandle handle) => SafeWaitHandle = handle;
+
+        public static HighResolutionTimer? TryCreate()
+        {
+            var handle = CreateWaitableTimerExW(IntPtr.Zero, null, CreateWaitableTimerHighResolution, TimerAllAccess);
+            return handle == IntPtr.Zero ? null : new HighResolutionTimer(new Microsoft.Win32.SafeHandles.SafeWaitHandle(handle, ownsHandle: true));
+        }
+
+        /// <summary>Espera <paramref name="micros"/> µs ou o cancelamento, o que vier antes.</summary>
+        public void Wait(long micros, CancellationToken token)
+        {
+            var dueTime = -micros * 10; // negativo = relativo, em unidades de 100 ns
+            if (!SetWaitableTimer(SafeWaitHandle, ref dueTime, 0, IntPtr.Zero, IntPtr.Zero, false)) { token.WaitHandle.WaitOne((int)Math.Max(1, micros / 1000)); return; }
+            WaitAny([this, token.WaitHandle]);
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr CreateWaitableTimerExW(IntPtr attributes, string? name, uint flags, uint desiredAccess);
+
+        [DllImport("kernel32.dll")]
+        private static extern bool SetWaitableTimer(Microsoft.Win32.SafeHandles.SafeWaitHandle timer, ref long dueTime, int period, IntPtr completionRoutine, IntPtr argument, bool resume);
+    }
+
     private static class NativeMethods
     {
         public const uint MONITOR_DEFAULTTONEAREST = 2;
@@ -898,6 +1169,56 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+        // Captura de compatibilidade por PrintWindow (StartGdiWindowCapture).
+        public const uint PW_RENDERFULLCONTENT = 2;
+
+        [DllImport("user32.dll")]
+        public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll")]
+        public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetDC(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+        [DllImport("gdi32.dll")]
+        public static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+        [DllImport("gdi32.dll")]
+        public static extern bool DeleteDC(IntPtr hdc);
+
+        [DllImport("gdi32.dll")]
+        public static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFOHEADER pbmi, uint usage, out IntPtr ppvBits, IntPtr hSection, uint offset);
+
+        [DllImport("gdi32.dll")]
+        public static extern IntPtr SelectObject(IntPtr hdc, IntPtr h);
+
+        [DllImport("gdi32.dll")]
+        public static extern bool DeleteObject(IntPtr ho);
+
+        [DllImport("gdi32.dll")]
+        public static extern bool GdiFlush();
+
+        /// <summary>Basta o cabeçalho: BI_RGB de 32 bits não tem tabela de cores.</summary>
+        [StructLayout(LayoutKind.Sequential)]
+        public struct BITMAPINFOHEADER
+        {
+            public int biSize;
+            public int biWidth;
+            public int biHeight;
+            public ushort biPlanes;
+            public ushort biBitCount;
+            public uint biCompression;
+            public uint biSizeImage;
+            public int biXPelsPerMeter;
+            public int biYPelsPerMeter;
+            public uint biClrUsed;
+            public uint biClrImportant;
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         public struct RECT

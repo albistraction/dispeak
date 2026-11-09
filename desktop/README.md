@@ -58,6 +58,7 @@ desktop/
     Capture/                      # WASAPI (áudio) + DXGI/D3D11 (vídeo)
       Interop/                      # P/Invoke cru isolado (WASAPI, ponte D3D11↔WinRT)
     Bridge/                        # mensagens JSON tipadas + shared buffers de áudio/vídeo
+    Encoding/                      # encoder H.264 de hardware (Media Foundation) e sonda --probe-encoder — ADR 0005
     Updates/                        # versão do frontend + manifesto/Velopack do executável
     Security/                       # TrustedOriginPolicy — única fonte de verdade sobre origem confiável
   Concord.Desktop.Tests/       # xunit — origem, protocolo, versões, captura (com fakes)
@@ -103,8 +104,14 @@ staging (`StagingRingTests`), o layout do shared buffer de vídeo
 (`CapturePipelineStatsTests`). A conversão BGRA→NV12 do video processor
 (`GpuFrameProcessorTests`) roda de verdade no adaptador de hardware da máquina
 e confere a cor (BT.709, faixa limitada); o WARP não tem video processor, então
-numa máquina sem GPU esse teste só registra "NÃO VERIFICADO" na saída. 159
-testes, todos passando.
+numa máquina sem GPU esse teste só registra "NÃO VERIFICADO" na saída. O mesmo
+vale para o encoder H.264 de hardware (`HardwareH264EncoderTests`: IDR inicial com
+SPS/PPS, saída em ordem de captura, IDR sob pedido, troca de bitrate, e a sonda
+`--probe-encoder` num processo filho de verdade). A lógica pura do encoder tem
+testes próprios (`H264AnnexBTests`, `H264EncoderSettingsTests`,
+`EncoderInputPoolTests`, `EncoderProbeCacheTests`), como o descarte de quadro
+sem mudança do WGC (`WgcDirtyRegionGateTests`) e o recorte do fallback GDI
+(`WgcGdiCaptureRectTests`). 297 testes, todos passando.
 
 ## Pipeline de mídia e desempenho
 
@@ -160,10 +167,51 @@ testes, todos passando.
 O limite restante é local: cada quadro ainda faz uma leitura GPU→CPU (já em
 NV12) e uma cópia para `VideoFrame` dentro do WebView2. A transmissão de tela agora usa Cloudflare
 Realtime SFU quando configurado, portanto cada espectador **não** adiciona
-outro encode/upload no transmissor. Eliminar a cópia restante exige embutir
-libwebrtc nativo e entregar a textura D3D11 diretamente a um encoder de
-hardware; WebView2 não oferece essa ponte de textura para o encoder do
-Chromium.
+outro encode/upload no transmissor. O WebView2 não oferece ponte de textura
+para o encoder do Chromium; a saída escolhida é codificar no nativo e trocar o
+conteúdo dos quadros na Encoded Transform da página
+([ADR 0005](../docs/adr/0005-codificacao-nativa-da-tela-no-desktop.md)). A
+fase F0 (encoder e sonda, validados offline) está abaixo; a transmissão ainda
+não usa o encoder nativo.
+
+### Encoder H.264 de hardware nativo (ADR 0005, fase F0)
+
+- `Encoding/HardwareH264Encoder.cs`: MFT de hardware do driver (`MFTEnum2` com
+  `MFT_ENUM_FLAG_HARDWARE | SORTANDFILTER`, NV12 → H.264, filtrado por
+  `MFT_ENUM_ADAPTER_LUID` do adaptador da captura), assíncrono, com
+  `IMFDXGIDeviceManager` no **mesmo device da captura** (multithread
+  protegido). A entrada é a saída NV12 do `GpuFrameProcessor`, copiada GPU→GPU
+  para um pool de 4 texturas (`EncoderInputPool`) e entregue por
+  `MFCreateDXGISurfaceBuffer` — sem `Map`, sem CPU. Baixa latência, CBR com
+  buffer de ~1 quadro (em bytes, como o H.264 do Media Foundation pede), sem
+  quadros B, GOP infinito, `RequestKeyframe()` e `SetBitrate()` em execução.
+  Saída: unidades de acesso Annex B com sequência, horário de captura (µs),
+  IDR, largura e altura (`EncodedAccessUnit`).
+- `Encoding/EncoderProbe.cs`: `Concord.Desktop.exe --probe-encoder [luid]`
+  roda sem janela, ativa o MFT em cada perfil (constrained baseline, main,
+  high), codifica 30 quadros sintéticos por perfil e imprime uma linha de JSON.
+  O app roda isso num processo filho (10 s de limite) e guarda o resultado em
+  `%LocalAppData%\Dispeak\encoder-probe.json`, chaveado por fabricante,
+  dispositivo, subsistema, revisão e versão do driver (o LUID muda a cada boot,
+  então não serve de chave).
+- Validação offline, só desenvolvimento: com
+  `CONCORD_ENCODER_DUMP=<caminho .h264>`, toda captura com NV12 ativo também
+  alimenta o encoder e grava o bitstream bruto (6 Mbps CBR, constrained
+  baseline, um IDR pedido a cada 10 s). A transmissão segue pelo caminho de
+  sempre; falha no encoder só desliga o dump. O trace
+  (`CONCORD_CAPTURE_TRACE=1`) registra o MFT escolhido, a sonda e o resumo do
+  dump.
+
+```powershell
+# sonda (pipe para ver a saída de um app WinExe)
+.\Concord.Desktop.exe --probe-encoder | Write-Output
+
+# dump: transmita uma janela ou a tela por alguns segundos e pare
+$env:CONCORD_ENCODER_DUMP = "$env:TEMP\dispeak.h264"
+$env:CONCORD_CAPTURE_TRACE = "1"
+dotnet run -r win-x64
+# depois: ffplay "$env:TEMP\dispeak.h264"   (ou VLC, ou ffprobe -show_frames para conferir os IDR)
+```
 
 ## Publicar o app desktop pela primeira vez (passo a passo)
 
@@ -353,6 +401,23 @@ A captura de **janela** continua no WGC (`StartWindowCapture`): é o que
 isola a janela, sem vazar outra que esteja por cima. O contorno amarelo é
 desligado antes de `StartCapture` com `IsBorderRequired = false`
 (`GraphicsCaptureItemInterop.TryDisableCaptureBorder`, pela interface
-`IGraphicsCaptureSession3`, já que a projeção do TFM 19041 não a expõe).
+`IGraphicsCaptureSession3`, acessada pelo vtable desde quando o TFM era o 19041).
 Funciona no Windows 11 sem pedir permissão ao usuário (app não empacotado);
 no Windows 10 a interface não existe e a borda continua.
+
+O TFM é `net8.0-windows10.0.26100.0` (projeção WinRT do Windows 11 24H2) com
+`SupportedOSPlatformVersion` 10.0.19041.0: o Windows mínimo não mudou. No 24H2
+ou mais novo, conferido em runtime (`ApiInformation.IsPropertyPresent`), a
+sessão do WGC recebe `MinUpdateInterval` igual ao intervalo do fps alvo (o DWM
+deixa de compor quadros que o `FramePacer` descartaria) e
+`DirtyRegionMode = ReportOnly`: quadro sem região suja é conteúdo igual e não é
+publicado (`Capture/WgcDirtyRegionGate.cs`). Quem entra na transmissão com a
+janela parada não fica sem imagem porque a página já reenvia o último quadro a
+cada 250 ms com a fonte parada (`IDLE_REPEAT_MS`); e uma mudança que o pacer
+recusou sai no quadro seguinte mesmo "limpo". Sem a API, nada muda.
+
+Se o WGC recusar a janela (`CreateForWindow` falha) ou não existir no Windows,
+a janela é capturada por `PrintWindow(PW_RENDERFULLCONTENT)` num DIB BGRA, no
+ritmo do `FramePacer` com timer de alta resolução, recortada à área visível
+(`DWMWA_EXTENDED_FRAME_BOUNDS`) e publicada pelo mesmo `FrameCaptured`.
+Conteúdo protegido sai preto e cai na mesma detecção de quadro em branco.

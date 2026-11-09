@@ -28,10 +28,14 @@ desktop resolve isso de verdade via WASAPI process loopback.
 | Anel de staging, prioridade de CPU/GPU e diagnóstico da captura | `desktop/Concord.Desktop/Capture/StagingRing.cs`, `Capture/Interop/CapturePriority.cs`, `Capture/CapturePipelineStats.cs` |
 | Lista de janelas capturáveis (só sessão do usuário atual) | `desktop/Concord.Desktop/Capture/ProcessEnumerator.cs` |
 | Captura de áudio WASAPI por árvore: inclui a janela; na tela exclui a árvore do Dispeak | `desktop/Concord.Desktop/Capture/WasapiProcessLoopbackEngine.cs` |
-| Vídeo: WGC isolado para janela; DXGI Desktop Duplication para monitor; escala/conversão D3D11 comum | `desktop/Concord.Desktop/Capture/WgcWindowVideoCaptureEngine.cs` |
+| Vídeo: WGC isolado para janela; DXGI Desktop Duplication para monitor; escala/conversão D3D11 comum. Janela que o WGC recusa (ou Windows sem WGC): `PrintWindow(PW_RENDERFULLCONTENT)` num DIB BGRA, no ritmo do pacer com timer de alta resolução | `desktop/Concord.Desktop/Capture/WgcWindowVideoCaptureEngine.cs` (`StartGdiWindowCapture`) |
+| Windows 11 24H2+: `MinUpdateInterval` do WGC no intervalo do fps alvo e regiões sujas (`ReportOnly`); quadro sem mudança não é publicado, mudança recusada pelo pacer sai no quadro seguinte | `desktop/Concord.Desktop/Capture/WgcDirtyRegionGate.cs`, ligado em `WgcWindowVideoCaptureEngine.cs` (`TryLimitUpdatesAndReportDirtyRegions`) |
+| Encoder H.264 de hardware (ADR 0005, F0): MFT do driver no device da captura, entrada NV12 por pool de texturas GPU→GPU, Annex B com metadados; lógica pura em Annex B/configuração/pool. Ainda não entra na transmissão | `desktop/Concord.Desktop/Encoding/HardwareH264Encoder.cs`, `Encoding/H264AnnexB.cs`, `Encoding/H264EncoderSettings.cs`, `Encoding/EncoderInputPool.cs`, `Encoding/CodecApi.cs` |
+| Sonda isolada do encoder: `--probe-encoder [luid]` num processo filho (10 s), resultado em `%LocalAppData%\Dispeak\encoder-probe.json` por hardware + versão do driver | `desktop/Concord.Desktop/Encoding/EncoderProbe.cs`, `Encoding/EncoderProbeCache.cs`, tratado em `App.xaml.cs` antes da instância única |
+| Validação offline (só dev): `CONCORD_ENCODER_DUMP=<arquivo .h264>` grava o bitstream do encoder nativo durante a captura, sem mudar a transmissão | `desktop/Concord.Desktop/Encoding/EncoderDump.cs`, `Configuration/DesktopEnvironment.cs` |
 | Orquestra start/stop/lifecycle de uma captura | `desktop/Concord.Desktop/Capture/NativeCaptureCoordinator.cs` |
 | Limite de fps pedido por balde de fichas (fonte acima do alvo publica o alvo, não metade da fonte; fonte abaixo do alvo, mesmo em rajadas irregulares, não perde quadro) | `desktop/Concord.Desktop/Capture/FramePacer.cs` |
-| Durante a captura: CPU acima do normal para os processos principal, renderer, GPU e utilitários (rede/áudio) do WebView2 e GPU alta (D3DKMT) para o processo de GPU — jogo pesado deixava o processo de rede na fila e o ping disparava; registrado no trace | `desktop/Concord.Desktop/WebViewHost/WebViewProcessPriority.cs`, ligado em `MainWindow.xaml.cs` |
+| Durante a chamada ou a captura: CPU acima do normal e EcoQoS desligado para os processos principal, renderer, GPU e utilitários (rede/áudio) do WebView2, reaplicados a cada `ProcessInfosChanged`; GPU alta (D3DKMT) para o processo de GPU só durante a captura; flags do Chromium contra backgrounding de janela ocluída/escondida — jogo pesado deixava a rede do WebRTC na fila e o ping passava de 500 ms; registrado no trace | `desktop/Concord.Desktop/WebViewHost/WebViewProcessPriority.cs`, ligado em `MainWindow.xaml.cs` |
 | URL do backend descoberta em runtime: `GET {CONCORD_WEB_URL}/__dispeak/config` (404 → tenta `/__concord/config` de um frontend antigo) (a mesma `API_URL` da página, ADR 0002); só https, falha não memoriza e tenta de novo; `CONCORD_API_URL` só para desenvolvimento | `desktop/Concord.Desktop/Configuration/BackendEndpoint.cs`, rota em `frontend/worker/runtime-config-endpoint.ts` |
 | Versão do frontend + manifesto/apply do executável (Velopack) | `desktop/Concord.Desktop/Updates/*.cs` |
 | Uma instância por sessão do Windows: a segunda execução acorda a primeira (inclusive da bandeja) e sai; depois de update do Velopack espera até 10 s a anterior encerrar | `desktop/Concord.Desktop/Shell/SingleInstance.cs`, ligado em `App.xaml.cs` |
@@ -230,10 +234,11 @@ outro processo arbitrário, nem a uma origem diferente da confiável.
   reduzir resolução em rede congestionada.
 - Ainda há uma fronteira GPU→CPU→shared buffer→`VideoFrame` (em NV12, 1,5
   B/px, sem conversão de cor na CPU; em BGRA só no fallback). O SFU
-  agora elimina encode/upload por espectador, mas não essa cópia local. Para
-  eliminá-la e garantir encoder de hardware seria necessário embutir um
-  sender libwebrtc nativo alimentado diretamente por textura D3D11; WebView2
-  não expõe essa ponte para o encoder do Chromium.
+  elimina encode/upload por espectador, mas não essa cópia local. O WebView2
+  não expõe ponte de textura para o encoder do Chromium; o caminho decidido é
+  codificar no nativo e trocar o conteúdo na Encoded Transform
+  ([ADR 0005](../adr/0005-codificacao-nativa-da-tela-no-desktop.md)). A F0
+  (encoder + sonda, validados offline) existe; a transmissão ainda não o usa.
 - Casca de UI é WPF, não WinUI3 — trocada depois de bugs reais do
   WindowsAppSDK (build fora do Visual Studio completo, dependência frágil do
   Windows App Runtime instalado na máquina do usuário). WPF builda com
@@ -243,7 +248,7 @@ outro processo arbitrário, nem a uma origem diferente da confiável.
   processor de uma GTX 1650 (`GpuFrameProcessorTests`, que roda em todo
   adaptador de hardware da máquina). Outros drivers (Intel, AMD) só se provam
   rodando esse teste neles ou transmitindo de verdade.
-- O app inteiro compila limpo e os 159 testes passam com `dotnet
+- O app inteiro compila limpo e os 297 testes passam com `dotnet
   build`/`dotnet test` puro; a instalação real via `vpk`/Velopack foi testada
   e abre a janela sem nenhuma dependência de runtime pré-instalada. O que
   ainda não foi validado com hardware real: WASAPI process loopback contra um
