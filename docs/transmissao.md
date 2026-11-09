@@ -60,7 +60,8 @@ O TURN da Cloudflare não é cobrado quando relaya para o próprio SFU.
   (RNNoise próprio, compressor, limitador) → Opus mono, 96 kbps, FEC ligado, prioridade `high` (reaplicada quando
   o par conecta). Quando o ping da voz sobe, `stepVoicePriority` baixa o teto da tela: **a voz passa na frente**.
 - **Tela**: `getDisplayMedia` (ou captura nativa DXGI no Dispeak Desktop) → H.264 por hardware (perfil Baseline
-  trocado do nosso lado; ver `sfu-sdp.ts`) → camada `f` com o teto do perfil e camada `h` com metade da resolução →
+  trocado do nosso lado; ver `sfu-sdp.ts`) → camada `f` com o teto do perfil e uma camada `h` de reserva (texto: resolução cheia a 8 fps; jogo: metade da
+  resolução) →
   cifra → SFU → cada espectador recebe a camada que o download dele aguenta, com 1 s de buffer (live).
 - **Webcam**: 720p30, 2,5 Mbps, prioridade média; pelo SFU com simulcast, sem o buffer de live.
 
@@ -149,6 +150,21 @@ reconstruído. Os perfis `--netem` não rodaram nesta máquina (Windows, sem WSL
   (`CLAUDE.md`). O simulcast acrescenta uma camada; não diminui a de cima.
 - Antes de dar por concluído: `npm test`, `npm run test:backend`, `npm run test:webrtc`, e uma chamada real com
   SFU e TURN configurados (roteiro abaixo).
+
+## Práticas de referência para transmissão de tela
+
+Levantadas em 2026-11-09 entre engenheiros que mediram compartilhamento de tela em WebRTC. Onde o Dispeak segue e
+onde diverge de propósito:
+
+| Prática | Fonte | Dispeak |
+|---|---|---|
+| Texto: `contentHint "detail"` + `maintain-resolution`; movimento: `"motion"` + `maintain-framerate` | [Blink (degradationPreference)](https://groups.google.com/a/chromium.org/g/blink-dev/c/WPvxi5nUK2E/m/sGUnH8DdAgAJ), [LiveKit](https://docs.livekit.io/reference/client-sdk-flutter/livekit_client/getDefaultDegradationPreference.html) | perfis Nitidez e Jogo (`screenDegradationPreference`) |
+| No Windows, H.264 tem a menor latência; com hardware, é o padrão equilibrado | [Hopp](https://gethopp.app/blog/screensharing-encoders-compared), [HackerNoon](https://hackernoon.com/how-good-is-webrtc-screen-sharing-really-i-put-4-codecs-to-the-test) | H.264 com o encoder da placa (`withHardwareH264`) |
+| Texto não pode cair de resolução: menos quadros nítidos são melhores que camadas borradas | [Multi](https://multi.app/blog/making-illegible-slow-webrtc-screenshare-legible-and-fast) | reserva do simulcast em resolução cheia a 8 fps no perfil Nitidez (`simulcastLowLayer`) |
+| Simulcast custa CPU e banda de quem transmite | [Hopp](https://gethopp.app/blog/screensharing-encoders-compared) | reserva barata (20–25 % da cheia); `SFU_SIMULCAST_LAYERS = 1` desliga |
+| Piso e partida de bitrate para não começar borrado | discussões do discuss-webrtc e do Janus | `x-google-min/start-bitrate` (`sfu-sdp.ts`) |
+| Sem buffer de reprodução para controle remoto (−90 ms de latência) | [Multi](https://multi.app/blog/making-illegible-slow-webrtc-screenshare-legible-and-fast) | **diverge**: assistir junto aceita 1 s de buffer em troca de não congelar (`SFU_SCREEN_JITTER_BUFFER_MS`); a voz vai pela malha, sem esse atraso |
+| VP9/AV1 comprimem melhor texto (o AV1 tem ferramentas para conteúdo de tela) | [Chromium (AV1 screen content)](https://groups.google.com/a/chromium.org/g/blink-dev/c/BLAW7YO17jE/m/JTlF3HirBgAJ), [Jitsi](https://jitsi.org/blog/av1-and-more-how-does-jitsi-meet-pick-video-codecs/) | **não usado**: custam muita CPU sem encoder de hardware, e o caminho do SFU usa H.264; reavaliar quando houver AV1 por hardware |
 
 ## Auditoria de 2026-11-09
 

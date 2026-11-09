@@ -381,9 +381,12 @@ abaixo, o que o navegador já registrava como "uncaught (in promise)".
 ## Simulcast no SFU (ADR 0003)
 
 `publish()` manda duas codificações para vídeo quando recebe
-`simulcastLowBitrate`: `f` (a mesma de sempre: teto, cadência e resolução do
-perfil — nunca reduzidos) e `h` (metade da resolução, ¼ do teto,
-`simulcastLowBitrate` em `frontend/app/screen-quality.ts`). O descritor só leva `simulcast: true` se
+`simulcastLow`: `f` (a mesma de sempre: teto, cadência e resolução do
+perfil — nunca reduzidos) e `h`, a reserva calculada por `simulcastLowLayer`
+(`frontend/app/screen-quality.ts`): texto (Nitidez) = resolução cheia a `SIMULCAST_TEXT_FPS` (8),
+movimento (Jogo, captura nativa, webcam; `screenIsMotion`) = metade da resolução
+na mesma cadência; teto barato (20–25 % da cheia) para não roubar upload da
+cheia, já que o WebRTC enche as camadas de baixo primeiro. O descritor só leva `simulcast: true` se
 o navegador manteve as duas. Quem assiste pede `preferredRid: "f"` com
 `priorityOrdering`/`ridNotAvailable: "asciibetical"`; o SFU troca de camada por
 espectador, pela estimativa de banda dele. `applyScreenEncoding` reajusta a

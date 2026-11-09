@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { E2EE_WORKER_SOURCE } from "../app/room-client/e2ee.ts";
 import { safeTurnServers } from "../app/room-client/rtc-config.ts";
+import { simulcastLowLayer } from "../app/screen-quality.ts";
 
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(`--${name}`);
@@ -187,6 +188,39 @@ window.scenarios = {
     pc.close();
     return { simulcastLine: (offer.sdp.match(/a=simulcast:[^\r\n]+/) || [null])[0], rids: offer.sdp.match(/a=rid:[^\r\n]+/g) || [], encodings };
   },
+  // Codifica de verdade as duas camadas (não só a oferta): a resposta do receptor ganha a=simulcast:recv, o truque
+  // usado para testar simulcast sem SFU. Mede, por rid, a resolução, o fps e o encoder de cada camada.
+  async simulcastEncode(mime, layers, contentHint) {
+    const track = patternTrack();
+    track.contentHint = contentHint;
+    const sender = new RTCPeerConnection(), receiver = new RTCPeerConnection();
+    const transceiver = sender.addTransceiver(track, { direction: "sendonly", sendEncodings: layers });
+    preferCodec(transceiver, mime);
+    sender.onicecandidate = (event) => { if (event.candidate) receiver.addIceCandidate(event.candidate).catch(() => {}); };
+    receiver.onicecandidate = (event) => { if (event.candidate) sender.addIceCandidate(event.candidate).catch(() => {}); };
+    const offer = await sender.createOffer();
+    await sender.setLocalDescription(offer);
+    // o receptor (Chrome não recebe simulcast) vê uma oferta sem rid/simulcast; o transmissor vê a resposta com eles
+    const CRLF = String.fromCharCode(13, 10);
+    const stripSimulcast = (sdp) => sdp.split(CRLF).filter((line) => !line.startsWith("a=rid:") && !line.startsWith("a=simulcast:")).join(CRLF);
+    await receiver.setRemoteDescription({ type: "offer", sdp: stripSimulcast(offer.sdp) });
+    const answer = await receiver.createAnswer();
+    await receiver.setLocalDescription(answer);
+    const rids = layers.map((layer) => layer.rid);
+    const lines = answer.sdp.split(CRLF);
+    const videoAt = lines.findIndex((line) => line.startsWith("m=video"));
+    let insertAt = lines.findIndex((line, index) => index > videoAt && line.startsWith("m="));
+    if (insertAt < 0) insertAt = lines.length - 1; // a última linha é vazia (SDP termina em CRLF)
+    lines.splice(insertAt, 0, ...rids.map((rid) => "a=rid:" + rid + " recv"), "a=simulcast:recv " + rids.join(";"));
+    const munged = lines.join(CRLF);
+    await sender.setRemoteDescription({ type: "answer", sdp: munged });
+    await sleep(8000);
+    const report = await sender.getStats();
+    const out = [];
+    report.forEach((stat) => { if (stat.type === "outbound-rtp" && stat.kind === "video") out.push({ rid: stat.rid || null, width: stat.frameWidth || 0, height: stat.frameHeight || 0, fps: stat.framesPerSecond || 0, framesEncoded: stat.framesEncoded || 0, kbps: Math.round((stat.targetBitrate || 0) / 1000), encoder: stat.encoderImplementation || null, limitation: stat.qualityLimitationReason || null }); });
+    track.stop(); sender.close(); receiver.close();
+    return out.sort((a, b) => String(a.rid).localeCompare(String(b.rid)));
+  },
   async call(seconds) {
     const media = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720, frameRate: 30 }, audio: true });
     const a = new RTCPeerConnection(), b = new RTCPeerConnection();
@@ -327,6 +361,24 @@ try {
     console.log(`simulcast: ${result.simulcastLine} · ${result.rids.join(" | ")} · ${JSON.stringify(result.encodings)}`);
     check("simulcast", result.simulcastLine === "a=simulcast:send f;h", `linha de simulcast ${result.simulcastLine}`);
     check("simulcast", result.encodings.length === 2 && result.encodings[1].scale === 2, "o navegador não manteve as duas camadas");
+  }
+
+  if (wants("simulcast-encode")) {
+    // Nitidez: camada de reserva na MESMA resolução e com menos fps (texto legível); movimento: metade da resolução.
+    const variants = {
+      "nitidez (h = resolução cheia, poucos fps)": { hint: "detail", layers: [{ rid: "f", maxBitrate: 8000000, maxFramerate: 30, scaleResolutionDownBy: 1 }, { rid: "h", ...simulcastLowLayer(8000000, 30, false) }] },
+      "movimento (h = metade da resolução)": { hint: "motion", layers: [{ rid: "f", maxBitrate: 4500000, maxFramerate: 30, scaleResolutionDownBy: 1 }, { rid: "h", ...simulcastLowLayer(4500000, 30, true) }] },
+    };
+    results.scenarios["simulcast-encode"] = {};
+    for (const [label, variant] of Object.entries(variants)) {
+      const layers = await browser.evaluate(`window.scenarios.simulcastEncode("video/H264", ${JSON.stringify(variant.layers)}, "${variant.hint}")`);
+      results.scenarios["simulcast-encode"][label] = layers;
+      console.log(`simulcast-encode [${label}]: ${layers.map((layer) => `${layer.rid} ${layer.width}x${layer.height} ${layer.fps} fps ${layer.kbps} kbps ${layer.encoder} (${layer.limitation})`).join(" · ")}`);
+      const [full, low] = layers;
+      check("simulcast-encode", layers.length === 2 && full.framesEncoded > 0 && low.framesEncoded > 0, `[${label}] o navegador não codificou as duas camadas (${JSON.stringify(layers)})`);
+      if (variant.hint === "detail") check("simulcast-encode", low.width === full.width && low.fps <= 10, `[${label}] a camada de reserva não ficou na resolução cheia com fps baixo (${low.width}px, ${low.fps} fps)`);
+      else check("simulcast-encode", low.width > 0 && low.width <= full.width / 2 + 2, `[${label}] a camada de reserva não ficou na metade da resolução (${low.width}px)`);
+    }
   }
 
   if (wants("call")) {

@@ -3,9 +3,11 @@ import test from "node:test";
 import {
   CAMERA_MAX_BITRATE_BPS,
   SFU_SIMULCAST_LAYERS,
-  SIMULCAST_LOW_MAX_KBPS,
-  SIMULCAST_LOW_MIN_KBPS,
-  simulcastLowBitrate,
+  SIMULCAST_MOTION_MAX_KBPS,
+  SIMULCAST_TEXT_FPS,
+  SIMULCAST_TEXT_MAX_KBPS,
+  SIMULCAST_TEXT_MIN_KBPS,
+  simulcastLowLayer,
   screenEncodingKey,
   GAME_LOSS_THRESHOLD,
   GAME_MAX_KBPS,
@@ -174,18 +176,26 @@ test("o reajuste periódico da tela só chama setParameters quando a codificaç�
   assert.ok(room.includes("if (sfuSender) await applyScreenEncoding(sfuSender, 1, 0, true);"), "perda oscilando não reconfigura o encoder da publicação no SFU");
 });
 
-// ADR 0003: a camada cheia do simulcast é a codificação de sempre (nunca reduzida); a pequena é proporcional aos
-// pixels (¼), com piso e teto, e nunca maior que a cheia.
-test("simulcastLowBitrate: ¼ da cheia, entre o piso e o teto, nunca acima da cheia", () => {
+// ADR 0003 (revisão de 2026-11-09): a camada cheia do simulcast é a codificação de sempre (nunca reduzida); a de
+// reserva depende do conteúdo e é barata, para não roubar upload da cheia.
+test("simulcastLowLayer: texto mantém a resolução cheia e baixa a cadência", () => {
   assert.equal(SFU_SIMULCAST_LAYERS, 2);
-  assert.equal(simulcastLowBitrate(8_000_000), 2_000_000);
-  assert.equal(simulcastLowBitrate(15_000_000), SIMULCAST_LOW_MAX_KBPS * 1000);
-  assert.equal(simulcastLowBitrate(800_000), SIMULCAST_LOW_MIN_KBPS * 1000);
-  assert.equal(simulcastLowBitrate(200_000), 200_000, "nunca acima da camada cheia");
-  assert.equal(simulcastLowBitrate(CAMERA_MAX_BITRATE_BPS), 625_000);
+  assert.deepEqual(simulcastLowLayer(8_000_000, 30, false), { maxBitrate: SIMULCAST_TEXT_MAX_KBPS * 1000, maxFramerate: SIMULCAST_TEXT_FPS, scaleResolutionDownBy: 1 });
+  assert.deepEqual(simulcastLowLayer(3_000_000, 60, false), { maxBitrate: 600_000, maxFramerate: SIMULCAST_TEXT_FPS, scaleResolutionDownBy: 1 });
+  assert.equal(simulcastLowLayer(1_000_000, 30, false).maxBitrate, SIMULCAST_TEXT_MIN_KBPS * 1000, "piso de legibilidade");
+  assert.equal(simulcastLowLayer(1_000_000, 5, false).maxFramerate, 5, "nunca acima da cadência da cheia");
 });
 
-test("simulcastLowBitrate: desligado (1 camada) ou entrada inválida = sem camada pequena", () => {
-  assert.equal(simulcastLowBitrate(8_000_000, 1), null);
-  for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) assert.equal(simulcastLowBitrate(bad), null);
+test("simulcastLowLayer: movimento baixa a resolução pela metade e mantém a cadência", () => {
+  assert.deepEqual(simulcastLowLayer(4_500_000, 60, true), { maxBitrate: 1_125_000, maxFramerate: 60, scaleResolutionDownBy: 2 });
+  assert.deepEqual(simulcastLowLayer(CAMERA_MAX_BITRATE_BPS, 30, true), { maxBitrate: 625_000, maxFramerate: 30, scaleResolutionDownBy: 2 });
+  assert.equal(simulcastLowLayer(15_000_000, 60, true).maxBitrate, SIMULCAST_MOTION_MAX_KBPS * 1000);
+  assert.equal(simulcastLowLayer(4_500_000, 30, true, 1.5).scaleResolutionDownBy, 3, "relativa à escala da cheia");
+});
+
+test("simulcastLowLayer: a reserva nunca custa mais que a cheia, e desligado (1 camada) ou inválido não existe", () => {
+  assert.equal(simulcastLowLayer(200_000, 30, true).maxBitrate, 200_000);
+  assert.equal(simulcastLowLayer(400_000, 30, false).maxBitrate, 400_000);
+  assert.equal(simulcastLowLayer(8_000_000, 30, false, 1, 1), null);
+  for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) assert.equal(simulcastLowLayer(bad, 30, true), null);
 });

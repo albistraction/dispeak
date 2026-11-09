@@ -3,6 +3,7 @@ import { SfuProxyError, classifySfuProxyError, classifyTransportState, evaluateF
 import { offersBaselineH264, withSfuVideoTuning } from "./room-client/sfu-sdp";
 import { publicStunServers } from "./room-client/rtc-config";
 import { FrameCryptor, SFU_E2EE_ENABLED, detectE2eeSupport, type E2eeKeyStore, type E2eeSupport } from "./room-client/e2ee";
+import type { SimulcastLowLayer } from "./screen-quality";
 
 export type SfuTrackDescriptor = {
   sessionId: string;
@@ -23,8 +24,9 @@ export type SfuPublishOptions = {
   maxBitrate?: number;
   maxFramerate?: number;
   degradationPreference?: RTCDegradationPreference;
-  /** Teto da camada pequena do simulcast (metade da resolução). Ausente = uma camada só. */
-  simulcastLowBitrate?: number;
+  /** Camada de reserva do simulcast (simulcastLowLayer: resolução cheia e poucos fps para texto, metade da
+   *  resolução para movimento). Ausente = uma camada só. */
+  simulcastLow?: SimulcastLowLayer;
 };
 
 export type SfuSubscribeOptions = {
@@ -292,7 +294,13 @@ export class CloudflareSfuSession {
       const maxFramerate = Number.isFinite(options.maxFramerate)
         ? Math.max(1, Math.min(60, Math.round(options.maxFramerate!)))
         : 30;
-      const lowBitrate = Number.isFinite(options.simulcastLowBitrate) ? Math.max(150_000, Math.min(maxBitrate, Math.round(options.simulcastLowBitrate!))) : null;
+      const low = options.simulcastLow && Number.isFinite(options.simulcastLow.maxBitrate)
+        ? {
+            maxBitrate: Math.max(150_000, Math.min(maxBitrate, Math.round(options.simulcastLow.maxBitrate))),
+            maxFramerate: Math.max(1, Math.min(maxFramerate, Math.round(options.simulcastLow.maxFramerate))),
+            scaleResolutionDownBy: Math.max(1, options.simulcastLow.scaleResolutionDownBy),
+          }
+        : null;
       const additions = stream.getTracks().filter((track) => !this.published.has(track.id)).map((track) => {
         const transceiver = this.peer.addTransceiver(track, {
           direction: "sendonly",
@@ -300,13 +308,13 @@ export class CloudflareSfuSession {
           // A captura de jogo pode entregar 60 fps. Fixar 30 aqui anulava a
           // preferência escolhida antes mesmo de o fluxo chegar ao SFU: menus
           // estáticos pareciam fluidos, mas gameplay em movimento engasgava.
-          // Simulcast (ADR 0003): "f" é a mesma codificação de antes; "h" (metade da resolução) só existe para o
-          // espectador cujo download não aguenta a cheia — o SFU escolhe por espectador.
-          sendEncodings: track.kind !== "video" ? undefined : lowBitrate === null
+          // Simulcast (ADR 0003): "f" é a mesma codificação de antes; "h" (a reserva) só existe para o espectador
+          // cujo download não aguenta a cheia — o SFU escolhe por espectador.
+          sendEncodings: track.kind !== "video" ? undefined : low === null
             ? [{ maxBitrate, maxFramerate, scaleResolutionDownBy: 1 }]
             : [
                 { rid: SFU_SIMULCAST_RIDS[0], maxBitrate, maxFramerate, scaleResolutionDownBy: 1 },
-                { rid: SFU_SIMULCAST_RIDS[1], maxBitrate: lowBitrate, maxFramerate, scaleResolutionDownBy: 2 },
+                { rid: SFU_SIMULCAST_RIDS[1], ...low },
               ],
         });
         // Cifra antes de qualquer quadro sair (a transformação precisa existir antes da negociação).

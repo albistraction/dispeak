@@ -50,8 +50,14 @@ Auditoria de transmissão de 2026-11-09 (resumo em
   entrega o STUN e o TURN da malha; a renovação do TURN (`scheduleTurnRefresh`)
   também atualiza a sessão (`CloudflareSfuSession.updateIceServers`).
 - **Simulcast de duas camadas** nas faixas de vídeo publicadas no SFU (tela e
-  webcam): `f` (resolução cheia, o mesmo teto de antes) e `h` (metade da
-  resolução, um quarto do bitrate). Quem assiste pede `preferredRid: "f"` com
+  webcam): `f` (resolução cheia, o mesmo teto de antes) e `h`, a reserva, que
+  depende do conteúdo (`simulcastLowLayer`, revisão de 2026-11-09): **texto**
+  (perfil Nitidez) mantém a resolução cheia a 8 fps, porque texto em metade da
+  resolução fica ilegível e menos quadros nítidos continuam legíveis;
+  **movimento** (Jogo, captura nativa, webcam) usa metade da resolução e a mesma
+  cadência. A reserva é barata (20–25 % do teto, até 1,5/2,5 Mbps): o WebRTC
+  enche primeiro as camadas de baixo, e uma reserva cara roubaria upload da cheia
+  (medido no banco de testes). Quem assiste pede `preferredRid: "f"` com
   `priorityOrdering`/`ridNotAvailable: "asciibetical"`: o SFU entrega a cheia e
   só desce para `h` quando o download **daquele** espectador não aguenta, por
   estimativa de banda dele. A qualidade de quem transmite **não** diminui (a
@@ -77,8 +83,11 @@ Auditoria de transmissão de 2026-11-09 (resumo em
   são conexões diferentes e o navegador não sincroniza áudio e vídeo entre
   elas. A diferença é o atraso extra do PoP (tipicamente dezenas de ms). Se
   incomodar, a alternativa 4 resolve.
-- **Encoder**: simulcast de H.264 no Chromium usa um encoder por camada. A
-  camada `h` tem ¼ dos pixels. Placas NVIDIA de consumo aceitam ≥ 8 sessões
+- **Encoder**: simulcast de H.264 no Chromium usa um encoder por camada. Em
+  movimento a camada `h` tem ¼ dos pixels; em texto, os mesmos pixels a ~¼ da
+  cadência. Medições publicadas (Hopp, LiveKit) mostram simulcast custando CPU
+  no encoder de software (H.264 no Windows: 105 % → 153 % em 1440p); com o
+  encoder da placa o custo vai para a GPU. Placas NVIDIA de consumo aceitam ≥ 8 sessões
   simultâneas de NVENC; o painel de estatísticas (`dispeak-screen-debug`)
   mostra `encoderImplementation` por camada. Se a placa recusar a segunda
   sessão, o Chromium cai para software só na camada pequena.

@@ -42,7 +42,10 @@ test("SFU respeita a taxa de quadros escolhida para compartilhamento", async () 
   assert.match(source, /\? \[\{ maxBitrate, maxFramerate, scaleResolutionDownBy: 1 \}\]/);
   // simulcast (ADR 0003): a camada cheia tem o mesmo teto e a mesma cadência; a pequena só desce a resolução
   assert.match(source, /\{ rid: SFU_SIMULCAST_RIDS\[0\], maxBitrate, maxFramerate, scaleResolutionDownBy: 1 \}/);
-  assert.match(source, /\{ rid: SFU_SIMULCAST_RIDS\[1\], maxBitrate: lowBitrate, maxFramerate, scaleResolutionDownBy: 2 \}/);
+  assert.match(source, /\{ rid: SFU_SIMULCAST_RIDS\[1\], \.\.\.low \}/);
+  // a reserva nunca passa do teto nem da cadência da cheia
+  assert.match(source, /maxBitrate: Math\.max\(150_000, Math\.min\(maxBitrate, /);
+  assert.match(source, /maxFramerate: Math\.max\(1, Math\.min\(maxFramerate, /);
   assert.match(source, /parameters\.degradationPreference = options\.degradationPreference/);
   assert.doesNotMatch(source, /maxFramerate:\s*30/);
 });

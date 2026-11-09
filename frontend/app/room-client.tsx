@@ -7,7 +7,7 @@ import type { EmojiClickData } from "emoji-picker-react";
 import { api, apiUrl } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
 import { useEscapeClose } from "./overlay-utils";
-import { CAMERA_MAX_BITRATE_BPS, CAMERA_MAX_FRAMERATE, SCREEN_TUNE_INTERVAL_MS, screenDegradationPreference, screenEncodingFor, screenEncodingKey, simulcastLowBitrate, type ScreenQualityProfile } from "./screen-quality";
+import { CAMERA_MAX_BITRATE_BPS, CAMERA_MAX_FRAMERATE, SCREEN_TUNE_INTERVAL_MS, screenDegradationPreference, screenEncodingFor, screenEncodingKey, simulcastLowLayer, type ScreenQualityProfile } from "./screen-quality";
 import { Avatar, BrandMark, Button, Dialog, FormError, IconButton, Select, TextInput, Toast, useNotice } from "./ui";
 import { SYNC_HEARTBEAT_MS, catalogDurationSeconds, correctionFor, expectedPosition, extractYouTubeVideoId, formatPosition, normalizeCatalogPlaybacks, normalizeMediaUrl, sameCatalogPlayback, shouldReloadSyncMedia } from "./playback-sync";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
@@ -3015,7 +3015,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   function screenPublishOptions() {
     const encoding = screenEncodingFor(1, 0, screenProfileRef.current, screenTargetFpsRef.current);
-    return { maxBitrate: encoding.maxBitrate, maxFramerate: encoding.maxFramerate, degradationPreference: screenDegradationPreference(screenProfileRef.current, desktopGameCaptureActiveRef.current), simulcastLowBitrate: simulcastLowBitrate(encoding.maxBitrate) ?? undefined };
+    return { maxBitrate: encoding.maxBitrate, maxFramerate: encoding.maxFramerate, degradationPreference: screenDegradationPreference(screenProfileRef.current, desktopGameCaptureActiveRef.current), simulcastLow: simulcastLowLayer(encoding.maxBitrate, encoding.maxFramerate, screenIsMotion()) ?? undefined };
+  }
+
+  // Jogo e captura nativa são movimento (reserva do simulcast em metade da resolução); Nitidez é texto (reserva
+  // na resolução cheia, com poucos fps) — o mesmo critério de screenDegradationPreference.
+  function screenIsMotion() {
+    return screenDegradationPreference(screenProfileRef.current, desktopGameCaptureActiveRef.current) === "maintain-framerate";
   }
 
   // Desistência final explícita: para a tela de verdade e avisa. Nunca deixa a UI dizendo
@@ -4761,15 +4767,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // 720p nos primeiros 6 s (medido no SFU real: sem ele, 1080p60 já no 2º segundo).
       outgoing.scaleResolutionDownBy = encoding.scaleResolutionDownBy;
       outgoing.maxFramerate = encoding.maxFramerate;
-      // Camada pequena do simulcast (só no SFU, ADR 0003): acompanha o teto da cheia, em metade da resolução.
-      // Deriva só da camada cheia, então a chave de screenEncodingKey continua decidindo quando reaplicar.
+      // Reserva do simulcast (só no SFU, ADR 0003): acompanha a cheia pelo perfil (simulcastLowLayer). Deriva só
+      // da camada cheia e do perfil, e o perfil entra na chave via degradationPreference: screenEncodingKey continua
+      // decidindo quando reaplicar.
       const lowLayer = parameters.encodings[1];
-      if (lowLayer) {
-        const lowBitrate = simulcastLowBitrate(outgoing.maxBitrate);
-        if (lowBitrate) lowLayer.maxBitrate = lowBitrate;
-        lowLayer.maxFramerate = encoding.maxFramerate;
-        lowLayer.scaleResolutionDownBy = (encoding.scaleResolutionDownBy || 1) * 2;
-      }
+      const low = lowLayer ? simulcastLowLayer(outgoing.maxBitrate ?? encoding.maxBitrate, encoding.maxFramerate, screenIsMotion(), encoding.scaleResolutionDownBy || 1) : null;
+      if (lowLayer && low) Object.assign(lowLayer, low);
       outgoing.priority = "high";
       outgoing.networkPriority = "high";
       parameters.degradationPreference = screenDegradationPreference(screenProfileRef.current, desktopGameCaptureActiveRef.current);
@@ -5423,7 +5426,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   function cameraPublishOptions() {
-    return { maxBitrate: CAMERA_MAX_BITRATE_BPS, maxFramerate: CAMERA_MAX_FRAMERATE, degradationPreference: "balanced" as RTCDegradationPreference, simulcastLowBitrate: simulcastLowBitrate(CAMERA_MAX_BITRATE_BPS) ?? undefined };
+    return { maxBitrate: CAMERA_MAX_BITRATE_BPS, maxFramerate: CAMERA_MAX_FRAMERATE, degradationPreference: "balanced" as RTCDegradationPreference, simulcastLow: simulcastLowLayer(CAMERA_MAX_BITRATE_BPS, CAMERA_MAX_FRAMERATE, true) ?? undefined };
   }
 
   function cameraMediaState(stream: MediaStream): WireMessage {

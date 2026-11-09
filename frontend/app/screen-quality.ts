@@ -2,21 +2,39 @@
 // Ficam fora do componente para poderem ser testadas sem navegador: é aritmética
 // pura, e é ela que decide quanto upload cada participante custa a quem transmite.
 
-// Simulcast no SFU (ADR 0003). A camada cheia é exatamente a codificação de sempre; a camada pequena (metade da
-// resolução, ¼ dos pixels) existe só para o espectador cujo download não aguenta a cheia, e o SFU escolhe por
-// espectador. 1 = sem simulcast (reversão).
+// Simulcast no SFU (ADR 0003). A camada cheia ("f") é exatamente a codificação de sempre; a de reserva ("h") existe
+// só para o espectador cujo download não aguenta a cheia, e o SFU escolhe por espectador. 1 = sem simulcast.
 export const SFU_SIMULCAST_LAYERS = 2;
-// A camada pequena recebe ¼ do teto da cheia (proporcional aos pixels), sem passar de 2,5 Mbps (720p já cabe) e
-// sem cair abaixo de 300 kbps (abaixo disso o encoder entrega borrão).
-export const SIMULCAST_LOW_SHARE = 0.25;
-export const SIMULCAST_LOW_MIN_KBPS = 300;
-export const SIMULCAST_LOW_MAX_KBPS = 2500;
 
-/** Teto da camada pequena para um teto da cheia; null com o simulcast desligado. */
-export function simulcastLowBitrate(fullBitrateBps: number, layers: number = SFU_SIMULCAST_LAYERS): number | null {
+// A reserva depende do conteúdo (revisão de 2026-11-09, com base em quem mede compartilhamento de tela):
+// - TEXTO (perfil Nitidez): resolução cheia e cadência baixa. Texto em metade da resolução fica ilegível; menos
+//   quadros na resolução cheia continuam legíveis (o mesmo raciocínio do maintain-resolution que o Chromium usa
+//   para tela). Medido no banco de testes: o Chromium codifica as duas camadas H.264 na mesma resolução.
+// - MOVIMENTO (Jogo, captura nativa, webcam): metade da resolução e a mesma cadência (maintain-framerate).
+// A reserva é barata de propósito: o WebRTC enche primeiro as camadas de baixo, então uma reserva cara roubaria
+// upload da camada cheia quando a banda aperta (medido: com a banda subindo, "h" já tinha o teto enquanto "f" não).
+export const SIMULCAST_TEXT_FPS = 8;
+export const SIMULCAST_TEXT_SHARE = 0.2;
+export const SIMULCAST_TEXT_MIN_KBPS = 500;
+export const SIMULCAST_TEXT_MAX_KBPS = 1500;
+export const SIMULCAST_MOTION_SHARE = 0.25;
+export const SIMULCAST_MOTION_MIN_KBPS = 300;
+export const SIMULCAST_MOTION_MAX_KBPS = 2500;
+
+export type SimulcastLowLayer = { maxBitrate: number; maxFramerate: number; scaleResolutionDownBy: number };
+
+/** A camada de reserva para uma camada cheia; null com o simulcast desligado ou entrada inválida. */
+export function simulcastLowLayer(fullBitrateBps: number, fullFramerate: number, motion: boolean, fullScale = 1, layers: number = SFU_SIMULCAST_LAYERS): SimulcastLowLayer | null {
   if (layers < 2 || !Number.isFinite(fullBitrateBps) || fullBitrateBps <= 0) return null;
-  const kbps = Math.round(Math.min(SIMULCAST_LOW_MAX_KBPS, Math.max(SIMULCAST_LOW_MIN_KBPS, (fullBitrateBps / 1000) * SIMULCAST_LOW_SHARE)));
-  return Math.min(kbps * 1000, fullBitrateBps);
+  const fps = Number.isFinite(fullFramerate) && fullFramerate > 0 ? Math.round(fullFramerate) : 30;
+  const scale = Number.isFinite(fullScale) && fullScale >= 1 ? fullScale : 1;
+  const [share, min, max] = motion ? [SIMULCAST_MOTION_SHARE, SIMULCAST_MOTION_MIN_KBPS, SIMULCAST_MOTION_MAX_KBPS] : [SIMULCAST_TEXT_SHARE, SIMULCAST_TEXT_MIN_KBPS, SIMULCAST_TEXT_MAX_KBPS];
+  const kbps = Math.round(Math.min(max, Math.max(min, (fullBitrateBps / 1000) * share)));
+  return {
+    maxBitrate: Math.min(kbps * 1000, fullBitrateBps),
+    maxFramerate: motion ? fps : Math.min(SIMULCAST_TEXT_FPS, fps),
+    scaleResolutionDownBy: motion ? scale * 2 : scale,
+  };
 }
 
 // Webcam: 720p30, o mesmo teto que o Chromium já usa por padrão para 720p (2,5 Mbps). Antes nada era fixado e a
