@@ -139,12 +139,13 @@ test("nenhum áudio vai para o backend: o round-trip de aprimoramento (DeepFilte
   const { readdir } = await import("node:fs/promises");
   const room = await source("frontend/app/room-client.tsx");
   const chain = await source("frontend/app/room-client/voice-chain.ts");
-  const program = await source("backend/Program.cs");
+  const backendFiles = (await readdir(new URL("backend/", root), { recursive: true })).map((name) => name.replaceAll("\\", "/")).filter((name) => !/^(bin|obj)\//.test(name));
+  const program = (await Promise.all(backendFiles.filter((name) => name.endsWith(".cs")).map((name) => source(`backend/${name}`)))).join("\n");
   const csproj = await source("backend/Circulo.Api.csproj");
   for (const text of [room, chain]) assert.doesNotMatch(text, /voice-enhance|VoiceEnhance|CLOUD_VOICE_ENHANCE|insertCloudEnhance|cloudEnhance/);
   assert.doesNotMatch(program, /voice-enhance|VoiceEnhance/);
   assert.doesNotMatch(csproj, /OnnxRuntime|VoiceEnhanceModels/);
-  assert.equal((await readdir(new URL("backend/", root))).some((name) => /^VoiceEnhance/.test(name)), false);
+  assert.equal(backendFiles.some((name) => /(^|\/)VoiceEnhance/.test(name)), false);
   assert.equal((await readdir(new URL("frontend/app/room-client/", root))).some((name) => /^voice-enhance/.test(name)), false);
 });
 

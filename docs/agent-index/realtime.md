@@ -5,12 +5,12 @@
 ## Responsabilidade
 
 Cobre tudo que não é polling HTTP simples: a conexão WebSocket de
-sinalização WebRTC ([`backend/VoiceSignaling.cs`](../../backend/VoiceSignaling.cs)
+sinalização WebRTC ([`backend/Realtime/VoiceSignaling.cs`](../../backend/Realtime/VoiceSignaling.cs)
 + [`frontend/app/room-client.tsx`](../../frontend/app/room-client.tsx)), a presença "quente"
 de quem está em voz, o indicador de digitação
-([`backend/ChatTypingRegistry.cs`](../../backend/ChatTypingRegistry.cs)) e,
+([`backend/Realtime/ChatTypingRegistry.cs`](../../backend/Realtime/ChatTypingRegistry.cs)) e,
 desde a migração descrita em "Hub de workspace" abaixo, o hub de tempo real
-da SESSÃO DE USUÁRIO ([`backend/WorkspaceRealtime.cs`](../../backend/WorkspaceRealtime.cs)),
+da SESSÃO DE USUÁRIO ([`backend/Realtime/WorkspaceRealtime.cs`](../../backend/Realtime/WorkspaceRealtime.cs)),
 que substitui o antigo polling de chamada privada/amizades/DMs/membros/
 menções/presença de voz global por eventos empurrados. Mensagens de chat em
 si (corpo/histórico) e digitação continuam por polling HTTP — só o
@@ -23,7 +23,7 @@ Duas rotas de upgrade, comportamento idêntico, só o path muda:
 — ver [api.md](api.md)) e `[ENDPOINT:GET:/ws/calls/{roomId}]` (a rota
 realmente usada pelo frontend, tanto para voz de canal quanto para chamada
 privada). Handler: `VoiceSignalingRegistry.RunAsync`
-([`VoiceSignaling.cs`](../../backend/VoiceSignaling.cs):134).
+([`VoiceSignaling.cs`](../../backend/Realtime/VoiceSignaling.cs):134).
 
 ## Criação e encerramento
 
@@ -82,7 +82,7 @@ privada). Handler: `VoiceSignalingRegistry.RunAsync`
      então "aberto" quer dizer vivo. Na prática o 4012 só acontece quando o
      registro SUMIU de verdade (Redis reiniciado/limpo, queda do Redis maior
      que o TTL de 30 s — ver [current-state.md](../architecture/current-state.md)).
-6. `CloseRoomAsync` (chamado ao deletar servidor/canal em `Program.cs`)
+6. `CloseRoomAsync` (chamado ao deletar servidor/canal em `Endpoints/ServerEndpoints.cs`/`ChannelEndpoints.cs`)
    remove tickets pendentes **e vagas adormecidas** da sala e fecha à força
    todos os sockets abertos com código **4004** — o cliente trata esse código
    como "sala removida" e não tenta reconectar.
@@ -230,7 +230,7 @@ deliberadamente curta.
 ## Formato das mensagens
 
 Cliente↔servidor, JSON, campo `type` discrimina (ver
-[`VoiceSignaling.cs`](../../backend/VoiceSignaling.cs) e o tipo
+[`VoiceSignaling.cs`](../../backend/Realtime/VoiceSignaling.cs) e o tipo
 `SignalMessage` em `frontend/app/room-client.tsx`):
 
 | Direção | Tipo | Campos | Roteamento |
@@ -370,7 +370,7 @@ usuário realmente muda (mesma otimização de antes, agora ciente de sessão).
 
 ## Hub de workspace (sessão de usuário)
 
-`backend/WorkspaceRealtime.cs` (`WorkspaceRealtimeRegistry`) + o efeito de
+`backend/Realtime/WorkspaceRealtime.cs` (`WorkspaceRealtimeRegistry`) + o efeito de
 conexão em `frontend/app/workspace-client.tsx` substituem o polling REST periódico
 que existia para: chamada privada (`GET /api/private-calls/active` a cada
 1s, **sem nenhuma guarda** — o pior caso), amizades/DMs (`/api/friends` +
@@ -401,7 +401,7 @@ próxima tentativa.
 maioria carrega só o `type` — `call_changed`, `social_changed`,
 `members_changed` (payload opcional `{serverId}`), `roles_changed` (payload
 `{serverId}`, enviado a todo membro do servidor por `NotifyRolesChanged` em
-`backend/Program.cs:869` depois de qualquer mudança de cargo), `mention_changed`
+`backend/Endpoints/ServerRoleEndpoints.cs` depois de qualquer mudança de cargo), `mention_changed`
 — e o cliente decide qual REST já existente refazer
 (`refreshCall`/`refreshSocial`/`refreshMembers`/`refreshMentions`; `roles_changed`
 só refaz os membros se for do servidor aberto, `frontend/app/workspace-client.tsx:630`). Só
@@ -428,7 +428,7 @@ depois de gravar o pedido). Duas exceções:
   `RosterChanged`, ver `TryClaimGlobalBroadcast` — só dispara em
   join/saída/mudo/surdo/tela/sessão sincronizada/transição de "falando",
   nunca a cada amostra de nível de 80ms) e é entregue ao hub de workspace por
-  [`backend/VoiceRosterBridge.cs`](../../backend/VoiceRosterBridge.cs), que
+  [`backend/Realtime/VoiceRosterBridge.cs`](../../backend/Realtime/VoiceRosterBridge.cs), que
   escopa a quem tem acesso ao servidor daquele canal
   (`ListServerMemberUserIdsForChannelAsync`) e empurra via
   `WorkspaceRealtimeRegistry.PushToUsersAsync`.
@@ -695,7 +695,7 @@ e usa TTL mais compare-and-set por proprietário/geração.
 entradas com `SeenAt` mais velho que **4 segundos** na própria leitura (TTL
 implícito, sem timer de fundo), e nunca devolve o próprio viewer.
 
-**Backplane multi-instância (`IVoiceRealtimeBackplane`, `backend/VoiceRealtimeBackplane.cs`).**
+**Backplane multi-instância (`IVoiceRealtimeBackplane`, `backend/Realtime/VoiceRealtimeBackplane.cs`).**
 `RouteSignalAsync` publica quando o alvo não está na instância local, e cada
 réplica assina uma vez para entregar envelopes aos sockets que possui. A
 mesma fonte compartilhada alimenta `signal_ready`, presença e retomada. As

@@ -7,7 +7,7 @@ model: inherit
 
 Você diagnostica problemas de mídia e tempo real do **Dispeak**. Existe para
 que a exploração cara (`frontend/app/room-client.tsx` tem 5,8 mil linhas,
-`backend/VoiceSignaling.cs` 1,2 mil) aconteça num contexto separado e volte
+`backend/Realtime/VoiceSignaling.cs` 1,2 mil) aconteça num contexto separado e volte
 como conclusão curta.
 
 ## Leitura inicial (só a seção do sintoma)

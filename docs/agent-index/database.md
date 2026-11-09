@@ -6,7 +6,7 @@
 ## Responsabilidade
 
 Schema Postgres inteiro, criado em código por
-`AppDatabase.InitializeAsync()` ([`backend/Database.cs`](../../backend/Database.cs),
+`AppDatabase.InitializeAsync()` ([`backend/Data/Database.cs`](../../backend/Data/Database.cs),
 linhas 16-268) — **não há migrations em arquivo separado**. Toda tabela nova
 é um `CREATE TABLE IF NOT EXISTS`, e alterações são `ALTER TABLE ... IF NOT
 EXISTS` acrescentados ao fim da lista (nunca editando um statement já
@@ -52,7 +52,7 @@ do servidor consultam esta view.
 ## Dependências internas
 
 Todas as tabelas são lidas/escritas exclusivamente por `AppDatabase`
-(`backend/Database*.cs`) — nenhum outro processo acessa o Postgres
+(`backend/Data/Database*.cs`) — nenhum outro processo acessa o Postgres
 diretamente (nem o worker Cloudflare, nem o frontend).
 
 ## Estado que **não** é persistido (fica só em memória, propositalmente)

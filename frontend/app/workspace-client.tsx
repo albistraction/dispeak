@@ -620,7 +620,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   // commits) por UMA conexão WebSocket de sessão de usuário (não por sala; a
   // sala de voz continua com sua própria sinalização em RoomClient/VoiceSignaling.cs).
   // Ticket de curta duração via REST, igual ao padrão já usado pela sinalização
-  // de voz — ver backend/WorkspaceRealtime.cs. Sem retomada/linger de propósito:
+  // de voz — ver backend/Realtime/WorkspaceRealtime.cs. Sem retomada/linger de propósito:
   // ao contrário da malha de voz, uma queda deste socket não tem nenhum efeito
   // colateral visível a outros usuários, então uma reconexão simplesmente
   // resincroniza cada fatia por REST em vez de tentar preservar/repetir eventos.

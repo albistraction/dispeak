@@ -41,7 +41,7 @@ desktop resolve isso de verdade via WASAPI process loopback.
 | Consumo do ring buffer de áudio → `MediaStreamTrack` | `frontend/app/desktop-capture-audio.ts` |
 | Consumo do buffer de vídeo → `MediaStreamTrack` | `frontend/app/desktop-capture-video.ts` |
 | Ligação no modal de transmissão ("Capturar jogo") | `frontend/app/room-client.tsx` (`startDesktopGameCapture`, `publishCapturedScreenStream`) |
-| Manifesto de versão do frontend/app nativo | `backend/Program.cs` (`GET /api/app-version`, `GET /api/desktop/manifest`) |
+| Manifesto de versão do frontend/app nativo | `backend/Endpoints/SystemEndpoints.cs` (`GET /api/app-version`, `GET /api/desktop/manifest`) |
 
 ## Protocolo de mensagens
 

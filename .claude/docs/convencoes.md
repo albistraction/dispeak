@@ -47,7 +47,7 @@ decorativa, sem comentário óbvio. Siga isso.
   `setInterval`, que acumula requisições quando o backend cai). Desde a
   migração de 2026-09-14, chamada privada, amizades/DMs, membros de servidor,
   menções e presença de voz global (fora da sala ativa do usuário) usam o hub
-  de tempo real de sessão (`backend/WorkspaceRealtime.cs` + `/ws/workspace`,
+  de tempo real de sessão (`backend/Realtime/WorkspaceRealtime.cs` + `/ws/workspace`,
   ver `.claude/docs/arquitetura.md#hub-de-tempo-real-de-workspace-sessão-de-usuário`)
   em vez de `setInterval`. Presença geral de conta (`/api/presence/heartbeat`,
   online/ausente) continua por REST a cada 20 s — fora do escopo dessa
@@ -81,8 +81,16 @@ decorativa, sem comentário óbvio. Siga isso.
 ## 3. Backend (.NET)
 
 - Namespace **`Circulo.Api`** — nome legado do projeto. **Não renomear.**
-- Endpoints ficam inline em `Program.cs`, um `app.MapX` por rota, lambda async
-  recebendo `AppDatabase db, HttpContext context, CancellationToken ct`.
+- Camadas por pasta (todas no namespace `Circulo.Api`): `Endpoints/` (rotas),
+  `Data/` (`AppDatabase`, SQL), `Integrations/` (HTTP de terceiros, sem banco),
+  `Realtime/` (sinalização, hubs, registries em memória/backplane), `Domain/`
+  (regras puras), `Services/` (hosted services e utilitários), `Contracts/`
+  (DTOs), `Configuration/` (DI). `Program.cs` só compõe.
+- Endpoints ficam em `Endpoints/<Área>Endpoints.cs`: uma classe estática com
+  `Map<Área>Endpoints(this WebApplication app)`, um `app.MapX` por rota, lambda
+  async recebendo `AppDatabase db, HttpContext context, CancellationToken ct`.
+  Helpers comuns (`CurrentUser`, `PublicUser`, validações) vêm de
+  `EndpointSupport` via `using static Circulo.Api.EndpointSupport;`.
 - Autorização, sempre no começo do handler:
   `var user = await CurrentUser(context, db, ct); if (user is null) return Results.Unauthorized();`
   Admin: `if (admin?.Role != "admin") return Results.Forbid();`

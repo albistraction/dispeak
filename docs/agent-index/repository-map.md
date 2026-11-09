@@ -36,27 +36,39 @@ finneCall/
 │   │   └── tooltip-provider.tsx        # hints globais customizados, fixos acima de overlays
 │   └── globals.css                    # design system inteiro (classes semânticas, ~2983 linhas)
 ├── backend/                          # ASP.NET Core 10 minimal API, namespace Circulo.Api
-│   ├── Program.cs                     # todos os endpoints HTTP/WS, CORS, rate limiting, exception handler
-│   ├── Database.cs                    # conexão Npgsql, InitializeAsync (schema), autenticação
-│   ├── Database.Communities.cs        # servidores, canais, mensagens de canal, convites
-│   ├── Database.Direct.cs             # conversas diretas, mensagens diretas, chamadas privadas
-│   ├── Database.Social.cs             # amizades, busca de usuário, perfil público/próprio
-│   ├── Database.Notifications.cs      # menções / notificações
-│   ├── Database.Reactions.cs          # reações a mensagem (emoji ou figurinha)
-│   ├── VoiceSignaling.cs              # tickets + WebSocket de sinalização WebRTC + presença "quente"
-│   ├── WorkspaceRealtime.cs           # hub WebSocket por sessão de usuário (chamada/amizades/membros/menções/presença de voz global)
-│   ├── ChatTypingRegistry.cs          # indicador de digitação (em memória, TTL de 4s)
-│   ├── CloudflareTurnService.cs       # credenciais TURN efêmeras
-│   ├── CloudflareSfuService.cs        # proxy autenticado da negociação SFU
-│   ├── SfuSessionRegistry.cs          # autorização de sessões/tracks SFU por sala
-│   ├── CloudflareR2Service.cs         # upload de mídia (S3-compatível), valida bytes reais
-│   ├── MediaProxyService.cs           # proxy de download de mídia com defesa SSRF
-│   ├── GiphyGifService.cs             # busca de GIFs (Giphy)
-│   ├── YouTubeSearchService.cs        # busca de vídeos (YouTube Data API)
-│   ├── FilmesJrCatalogService.cs       # login Bearer + catálogo privado normalizado
-│   ├── EmailSender.cs                 # e-mail de aprovação via Resend
-│   ├── PasswordHasher.cs              # PBKDF2-SHA256
-│   ├── Models.cs                      # DTOs (record) de request/response
+│   ├── Program.cs                     # raiz de composição: pipeline + registro dos módulos de rota
+│   ├── Configuration/
+│   │   └── ServiceRegistration.cs     # AddDispeakServices: DI, CORS, rate limiting
+│   ├── Endpoints/                     # um <Área>Endpoints.cs por área (Auth, Admin, Server, ServerRole, Channel,
+│   │   │                              #   Direct, Friend, Profile, Notification, Sticker, Media, Voice, Workspace,
+│   │   │                              #   BugReport, System)
+│   │   └── EndpointSupport.cs         # CurrentUser, PublicUser/PublicProfile, validações, cookie de sessão
+│   ├── Data/                          # AppDatabase (Npgsql cru), partial por domínio
+│   │   ├── Database.cs                # conexão, InitializeAsync (schema), autenticação
+│   │   └── Database.<Área>.cs         # Communities, Direct, Social, Notifications, Reactions, Roles
+│   ├── Integrations/                  # HTTP de terceiros, sem banco
+│   │   ├── CloudflareTurnService.cs   # credenciais TURN efêmeras
+│   │   ├── CloudflareSfuService.cs    # proxy autenticado da negociação SFU
+│   │   ├── CloudflareR2Service.cs     # upload de mídia (S3-compatível), valida bytes reais
+│   │   ├── MediaProxyService.cs       # proxy de download de mídia com defesa SSRF
+│   │   ├── GiphyGifService.cs         # busca de GIFs (Giphy)
+│   │   ├── YouTubeSearchService.cs    # busca de vídeos (YouTube Data API)
+│   │   ├── MyInstantsService.cs       # sons do soundboard (HTML do myinstants.com)
+│   │   ├── FilmesJrCatalogService.cs  # login Bearer + catálogo privado normalizado
+│   │   ├── DesktopFeedService.cs      # manifesto Velopack do app desktop
+│   │   └── EmailSender.cs             # e-mails via Resend
+│   ├── Realtime/                      # sinalização e estado em tempo real
+│   │   ├── VoiceSignaling.cs          # tickets + WebSocket de sinalização WebRTC + presença "quente"
+│   │   ├── VoiceRealtimeBackplane.cs  # backplane em memória/Redis
+│   │   ├── VoiceRosterBridge.cs       # ponte ordenada roster de voz → hub de workspace
+│   │   ├── WorkspaceRealtime.cs       # hub WebSocket por sessão de usuário
+│   │   ├── SfuSessionRegistry.cs      # autorização de sessões/tracks SFU por sala
+│   │   ├── ChatTypingRegistry.cs      # indicador de digitação (em memória, TTL de 4s)
+│   │   └── IceStunServers.cs          # STUN de ICE_STUN_URLS
+│   ├── Domain/                        # regras puras (ServerProfileRules, ServerRoleRules)
+│   ├── Services/                      # SessionCleanupService, PasswordHasher (PBKDF2-SHA256)
+│   ├── Contracts/
+│   │   └── Models.cs                  # DTOs (record) de request/response
 │   ├── Circulo.Api.csproj
 │   ├── Dockerfile
 │   └── railway.toml

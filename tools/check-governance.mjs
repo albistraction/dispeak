@@ -114,7 +114,11 @@ export function runChecks(root = process.cwd(), { write = false } = {}) {
   const imports = (text) => [...text.matchAll(/^\s*import\s+(type\s+)?[^;]*?from\s+"([^"]+)"/gm)].map((m) => ({ typeOnly: Boolean(m[1]), spec: m[2] }));
   for (const f of under("frontend/app/ui/")) for (const { spec } of imports(read(f))) if (/(^|\/)(room-client|workspace-client)(\/|$)/.test(spec)) fail("ui-layer-imports", `ARQ-03: ${f} importa ${spec}`);
   for (const f of [...under("frontend/app/room-client/"), ...under("frontend/app/workspace-client/")]) for (const { typeOnly, spec } of imports(read(f))) if (!typeOnly && /^\.\.\/(room-client|workspace-client)$/.test(spec)) fail("pure-module-imports", `ARQ-03: ${f} importa o coordenador ${spec} (use import type)`);
-  for (const f of under("backend/").filter((x) => /^backend\/Database[^/]*\.cs$/.test(x))) if (/\bHttpClient\b|IHttpClientFactory/.test(read(f))) fail("database-no-http", `ARQ-04: ${f} faz HTTP`);
+  // Camadas do backend (BE-01/ARQ-04): Data/ não faz HTTP, Integrations/ não toca o banco, rota só em Endpoints/.
+  const backendCs = under("backend/").filter((x) => x.endsWith(".cs"));
+  for (const f of backendCs.filter((x) => x.startsWith("backend/Data/"))) if (/\bHttpClient\b|IHttpClientFactory/.test(read(f))) fail("database-no-http", `ARQ-04: ${f} faz HTTP`);
+  for (const f of backendCs.filter((x) => x.startsWith("backend/Integrations/"))) if (/\bAppDatabase\b|\bNpgsql\b/.test(read(f))) fail("integration-no-database", `ARQ-04: ${f} acessa o banco (integração só fala com o terceiro)`);
+  for (const f of backendCs.filter((x) => !x.startsWith("backend/Endpoints/") && x !== "backend/Program.cs")) if (/\bapp\.Map(Get|Post|Put|Patch|Delete|Methods)\(/.test(read(f))) fail("endpoints-folder", `BE-01: ${f} registra rota fora de backend/Endpoints/`);
   for (const f of [...appCode, ...under("frontend/worker/")].filter((x) => !TEMPLATE_RESIDUE.includes(x))) for (const { spec } of imports(read(f))) if (/(^|\/)(db|drizzle|examples)(\/|$)|chatgpt-auth|^drizzle-orm/.test(spec)) fail("no-template-residue", `ARQ-05: ${f} importa ${spec}`);
   for (const f of appCode) {
     const text = read(f);
@@ -128,12 +132,12 @@ export function runChecks(root = process.cwd(), { write = false } = {}) {
   const deps = new Set([...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})]);
   for (const [check, names] of Object.entries(FORBIDDEN_PACKAGES)) for (const n of names) if (deps.has(n)) fail(check, `frontend/package.json depende de ${n}`);
   if (ORM_PACKAGES.test(read("backend/Circulo.Api.csproj"))) fail("no-orm", "BE-04/DB-02: backend/Circulo.Api.csproj referencia ORM ou ferramenta de migration");
-  const program = read("backend/Program.cs");
+  const authEndpoints = read("backend/Endpoints/AuthEndpoints.cs");
   for (const route of CREDENTIAL_ROUTES) {
-    const start = program.indexOf(`app.MapPost("/api/auth/${route}"`);
-    if (start < 0) { fail("auth-rate-limit", `BE-03: rota /api/auth/${route} não encontrada em Program.cs`); continue; }
-    const next = program.indexOf("\napp.Map", start + 1);
-    if (!/RequireRateLimiting\(/.test(program.slice(start, next < 0 ? undefined : next))) fail("auth-rate-limit", `BE-03: /api/auth/${route} sem RequireRateLimiting`);
+    const start = authEndpoints.indexOf(`app.MapPost("/api/auth/${route}"`);
+    if (start < 0) { fail("auth-rate-limit", `BE-03: rota /api/auth/${route} não encontrada em backend/Endpoints/AuthEndpoints.cs`); continue; }
+    const rest = authEndpoints.slice(start + 1).search(/\n\s*app\.Map/);
+    if (!/RequireRateLimiting\(/.test(authEndpoints.slice(start, rest < 0 ? undefined : start + 1 + rest))) fail("auth-rate-limit", `BE-03: /api/auth/${route} sem RequireRateLimiting`);
   }
   const envExample = read("backend/.env.example");
   const documentedEnv = new Set([...envExample.matchAll(/^([A-Z][A-Z0-9_]*)=/gm)].map((m) => m[1]));
@@ -143,7 +147,7 @@ export function runChecks(root = process.cwd(), { write = false } = {}) {
   for (const [f, text] of under("backend/").filter((x) => x.endsWith(".cs")).map((x) => [x, read(x)])) {
     if (/Results\.\w+\([^;]*\b(exception|error|ex|caught|e)\.Message\b/.test(text)) fail("no-exception-leak", `BE-07: ${f} devolve a mensagem da exceção ao cliente`);
     for (const m of text.matchAll(/catch\s*(\(\s*(System\.)?Exception\b[^)]*\))?\s*\{\s*\}/g)) fail("backend-empty-catch", `BE-07: ${f}:${lineOf(text, m.index)} catch vazio genérico (capture o tipo esperado ou trate)`);
-    for (const m of text.matchAll(/^app\.Map(?:Get|Post|Put|Patch|Delete|Methods)\(\s*"([^"]+)"[^\n]*\basync\s*\(([^)]*)\)/gm)) if (!m[1].startsWith("/ws/") && !/CancellationToken/.test(m[2])) fail("handler-cancellation", `BE-08: ${f}:${lineOf(text, m.index)} handler async de ${m[1]} sem CancellationToken`);
+    for (const m of text.matchAll(/^\s*app\.Map(?:Get|Post|Put|Patch|Delete|Methods)\(\s*"([^"]+)"[^\n]*\basync\s*\(([^)]*)\)/gm)) if (!m[1].startsWith("/ws/") && !/CancellationToken/.test(m[2])) fail("handler-cancellation", `BE-08: ${f}:${lineOf(text, m.index)} handler async de ${m[1]} sem CancellationToken`);
   }
   for (const f of appCode) {
     const text = read(f);

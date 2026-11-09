@@ -32,8 +32,8 @@ flowchart TB
   spa -. "relay quando o P2P falha" .-> turn
 ```
 
-**Fontes**: `docker-compose.yml`, `railway.toml`, `backend/Program.cs:9-73`
-(serviços), `backend/Program.cs:317-427` (sinalização e SFU),
+**Fontes**: `docker-compose.yml`, `railway.toml`, `backend/Configuration/ServiceRegistration.cs`
+(serviços), `backend/Endpoints/VoiceEndpoints.cs` (sinalização e SFU),
 `frontend/app/cloudflare-sfu.ts`, `frontend/app/concord-desktop.ts`.
 **Nota**: o download de mídia do chat é servido pelo CDN público do R2
 (`NEXT_PUBLIC_MEDIA_CDN_URL`) ou pelo `/api/media/proxy` (com defesa SSRF).

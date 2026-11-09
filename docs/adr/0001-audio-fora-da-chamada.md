@@ -12,10 +12,10 @@ vídeo, tela ou webcam, nem áudio, sem exceções". O código tem dois fluxos d
 áudio que passam pelo backend e que não são a chamada:
 
 - **Nota de voz do chat**: o navegador grava, envia por `POST /api/media/upload`
-  e o backend grava no R2 (`backend/CloudflareR2Service.cs:75-76` reconhece
+  e o backend grava no R2 (`backend/Integrations/CloudflareR2Service.cs:75-76` reconhece
   `audio/webm` e `audio/ogg`).
 - **Clipes do soundboard (MyInstants)**: servidos por `GET /api/media/proxy`
-  (`backend/MediaProxyService.cs:23` aceita `audio/mpeg`).
+  (`backend/Integrations/MediaProxyService.cs:23` aceita `audio/mpeg`).
 
 A regra, lida ao pé da letra, mandaria remover os dois (auditoria P-08).
 

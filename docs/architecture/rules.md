@@ -71,10 +71,10 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
 
 ### ARQ-04 · M · Direção das dependências no backend
 - **Escopo**: `backend/**`.
-- **Regra**: `Program.cs` → `AppDatabase` (SQL) e serviços. `Database*.cs` não faz
-  HTTP para terceiros; serviços de integração não acessam o banco.
+- **Regra**: `Endpoints/` → `Data/` (`AppDatabase`, SQL), `Integrations/`, `Realtime/` e `Domain/`.
+  `Data/` não faz HTTP para terceiros; `Integrations/` não acessa o banco.
 - **Porquê**: SQL e I/O externo com falhas e timeouts diferentes; separação facilita teste.
-- **Validação**: parcial — auto (`database-no-http`) para a primeira metade.
+- **Validação**: auto (`database-no-http`, `integration-no-database`).
 - **Exceção**: registrar na regra.
 
 ### ARQ-05 · M · Sem ORM nem resíduo de template
@@ -94,7 +94,7 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
   variáveis de runtime do serviço frontend, entregues pela `<meta name="concord-config">`
   (`frontend/app/layout.tsx`) e lidas por `apiUrl()`/`mediaCdnUrl()` no uso
   (`frontend/app/runtime-config.ts`); o STUN vem de `ICE_STUN_URLS` no backend
-  (`backend/IceStunServers.cs`). O frontend guarda um STUN só como último
+  (`backend/Realtime/IceStunServers.cs`). O frontend guarda um STUN só como último
   recurso até a primeira resposta. `NEXT_PUBLIC_API_URL` é fallback de transição.
 - **Validação**: parcial — `tests/runtime-config.test.mjs` (inclui a corrida
   da meta) e o teste de CSP de `tests/rendered-html.test.mjs`.
@@ -107,7 +107,7 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
 - **Validação**: humana (o teste de CSP trava as origens atuais, não detecta uma nova).
 
 ### ARQ-08 · M · Topologia de processo
-- **Escopo**: `backend/VoiceSignaling.cs`, `backend/VoiceRealtimeBackplane.cs`, `backend/WorkspaceRealtime.cs`.
+- **Escopo**: `backend/Realtime/VoiceSignaling.cs`, `backend/Realtime/VoiceRealtimeBackplane.cs`, `backend/Realtime/WorkspaceRealtime.cs`.
 - **Regra**: estado quente (sinalização, presença, digitação) em memória de
   processo; coordenação entre instâncias só pelo `IVoiceRealtimeBackplane`.
   Não introduza uma segunda forma de estado compartilhado.
@@ -229,21 +229,23 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
 
 ## BE — Backend
 
-### BE-01 · M · Endpoint inline com autorização primeiro
-- **Escopo**: `backend/Program.cs`.
-- **Regra**: `app.MapX` inline na seção temática; a primeira instrução resolve
+### BE-01 · M · Endpoint no módulo da área, com autorização primeiro
+- **Escopo**: `backend/Endpoints/`.
+- **Regra**: `app.MapX` em `backend/Endpoints/<Área>Endpoints.cs` (extensão
+  `Map<Área>Endpoints` registrada em `Program.cs`; área nova = arquivo novo);
+  nenhuma rota fora dessa pasta (auto: `endpoints-folder`). A primeira instrução resolve
   `CurrentUser` (`Results.Unauthorized()`), admin (`Results.Forbid()`), depois
   validação.
 - **Validação**: humana.
 
 ### BE-02 · M · Formato de resposta
-- **Escopo**: `backend/Program.cs`.
+- **Escopo**: `backend/Endpoints/`.
 - **Regra**: erro = `Results.BadRequest(new { message = "…" })` em pt-BR;
   sucesso = objeto nomeado, nunca array na raiz; usuário só via `PublicUser`.
 - **Validação**: humana.
 
 ### BE-03 · M · Rota de credencial tem rate limit
-- **Escopo**: `backend/Program.cs`.
+- **Escopo**: `backend/Endpoints/AuthEndpoints.cs`.
 - **Regra**: `register`, `login`, `forgot-password` e `reset-password` têm
   `.RequireRateLimiting(...)`.
 - **Validação**: auto (`auth-rate-limit`).
@@ -270,11 +272,11 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
 - **Escopo**: `backend/**`.
 - **Regra**:
   1. Exceção inesperada não é capturada no handler: sobe para o
-     `UseExceptionHandler` (`backend/Program.cs:127`), que loga com `TraceId` e
+     `UseExceptionHandler` (`backend/Program.cs`), que loga com `TraceId` e
      responde 500 `{ message, traceId }`. Nunca devolva `exception.Message` ao cliente.
   2. Falha esperada vira status explícito com `{ message }` pt-BR: 400 validação,
      404 inexistente ou sem acesso, 409 corrida, 503 integração não configurada,
-     502 integração externa falhou (modelo: `POST /api/bug-reports`, `Program.cs:559`).
+     502 integração externa falhou (modelo: `POST /api/bug-reports`, `backend/Endpoints/BugReportEndpoints.cs`).
   3. Integração opcional degrada sem configuração (`Is…Configured`) em vez de
      derrubar o boot.
   4. `catch` vazio só com tipo específico e esperado (`WebSocketException`,
@@ -295,7 +297,7 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
 ## DB — Banco
 
 ### DB-01 · M · Schema só cresce, de forma idempotente
-- **Escopo**: `backend/Database*.cs`.
+- **Escopo**: `backend/Data/Database*.cs`.
 - **Regra**: tabela/índice/coluna nova = statement `IF NOT EXISTS` acrescentado
   **ao fim** da lista de `AppDatabase.InitializeAsync`. Nunca editar ou remover
   statement já publicado.
@@ -355,7 +357,7 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
 ## OBS — Observabilidade
 
 ### OBS-01 · M · Liveness e readiness
-- **Escopo**: `backend/Program.cs`.
+- **Escopo**: `backend/Endpoints/SystemEndpoints.cs`.
 - **Regra**: `/health` só diz que o processo está de pé (inclusive drenando);
   `/health/ready` responde 503 durante a drenagem e quando uma dependência
   obrigatória cai (hoje: backplane com `REDIS_REQUIRED=true`). Dependência nova

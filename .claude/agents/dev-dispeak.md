@@ -67,7 +67,7 @@ já é resolvido no código.** Siga a skill da tarefa quando houver uma
   auditoria e checklist.
 
 **Backend**
-- Endpoint novo = `app.MapX` inline em `Program.cs`, na seção temática certa.
+- Endpoint novo = `app.MapX` no módulo da área em `backend/Endpoints/<Área>Endpoints.cs` (área nova = arquivo novo + `app.Map<Área>Endpoints()` em `Program.cs`).
 - Primeira linha do handler é autorização (`CurrentUser` → `Results.Unauthorized()`;
   admin → `Results.Forbid()`), depois validação com `Results.BadRequest(new { message = "…" })`.
 - Resposta sempre objeto nomeado. Usuário só via `PublicUser`.

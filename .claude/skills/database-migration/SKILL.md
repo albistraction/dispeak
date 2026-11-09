@@ -9,7 +9,7 @@ description: Altera o schema PostgreSQL do Dispeak (tabela, coluna, índice, con
 produção e segura para rodar a cada boot.
 
 **Contexto mínimo**: `docs/agent-index/database.md` (tabela afetada) e a lista
-de statements de `InitializeAsync` em `backend/Database.cs`. Regras DB-01,
+de statements de `InitializeAsync` em `backend/Data/Database.cs`. Regras DB-01,
 DB-02, BE-04.
 
 ## Procedimento

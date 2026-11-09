@@ -25,13 +25,13 @@ test("ui-sounds ganhou as três chaves novas da animação de bug report, com s�
 
 test("backend expõe /api/bug-reports autenticado e lê BUG_REPORT_EMAIL de IConfiguration, nunca hardcoded", async () => {
   const [program, emailSender, models] = await Promise.all([
-    readFile(new URL("backend/Program.cs", root), "utf8"),
-    readFile(new URL("backend/EmailSender.cs", root), "utf8"),
-    readFile(new URL("backend/Models.cs", root), "utf8"),
+    readFile(new URL("backend/Endpoints/BugReportEndpoints.cs", root), "utf8"),
+    readFile(new URL("backend/Integrations/EmailSender.cs", root), "utf8"),
+    readFile(new URL("backend/Contracts/Models.cs", root), "utf8"),
   ]);
 
-  const [, endpoint] = program.match(/(app\.MapPost\("\/api\/bug-reports",[\s\S]*?\n}\);)/) ?? [];
-  assert.ok(endpoint, "não achei o handler de /api/bug-reports em Program.cs");
+  const [, endpoint] = program.match(/(app\.MapPost\("\/api\/bug-reports",[\s\S]*?\n\s*}\);)/) ?? [];
+  assert.ok(endpoint, "não achei o handler de /api/bug-reports em Endpoints/BugReportEndpoints.cs");
   // Primeira linha do handler é autorização, igual ao resto do backend.
   assert.match(endpoint, /var user = await CurrentUser\(context, db, ct\);\s*\n\s*if \(user is null\) return Results\.Unauthorized\(\);/);
   // Identidade nunca vem do corpo da requisição (BugReportRequest não tem
@@ -47,7 +47,7 @@ test("backend expõe /api/bug-reports autenticado e lê BUG_REPORT_EMAIL de ICon
 });
 
 test("backend não quebra sem BUG_REPORT_EMAIL — só loga aviso e responde graciosamente", async () => {
-  const emailSender = await readFile(new URL("backend/EmailSender.cs", root), "utf8");
+  const emailSender = await readFile(new URL("backend/Integrations/EmailSender.cs", root), "utf8");
   assert.match(emailSender, /IsBugReportConfigured/);
   assert.match(emailSender, /logger\.LogWarning\("Report de bug não enviado/);
 });

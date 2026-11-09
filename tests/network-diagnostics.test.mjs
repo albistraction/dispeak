@@ -104,7 +104,7 @@ test("conselho do teste de conexão em linguagem simples", () => {
 });
 
 test("ping ao servidor é um eco leve pela sinalização, sem tocar o backplane e sem persistir nada", async () => {
-  const backend = await readFile(new URL("backend/VoiceSignaling.cs", root), "utf8");
+  const backend = await readFile(new URL("backend/Realtime/VoiceSignaling.cs", root), "utf8");
   const client = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   assert.match(backend, /TryReadPing\(rawMessage, out var pingId\)/);
   assert.match(backend, /type = "pong", id = pingId/);

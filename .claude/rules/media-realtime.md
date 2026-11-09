@@ -7,12 +7,13 @@ paths:
   - "frontend/app/screen-*.ts"
   - "frontend/app/desktop-capture-*.ts"
   - "frontend/app/playback-sync.ts"
-  - "backend/Voice*.cs"
-  - "backend/WorkspaceRealtime.cs"
-  - "backend/SfuSessionRegistry.cs"
-  - "backend/CloudflareSfuService.cs"
-  - "backend/CloudflareTurnService.cs"
-  - "backend/ChatTypingRegistry.cs"
+  - "backend/Realtime/Voice*.cs"
+  - "backend/Endpoints/VoiceEndpoints.cs"
+  - "backend/Realtime/WorkspaceRealtime.cs"
+  - "backend/Realtime/SfuSessionRegistry.cs"
+  - "backend/Integrations/CloudflareSfuService.cs"
+  - "backend/Integrations/CloudflareTurnService.cs"
+  - "backend/Realtime/ChatTypingRegistry.cs"
 ---
 
 # Mídia, WebRTC e tempo real

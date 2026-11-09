@@ -21,8 +21,8 @@ visão geral, o que foi efetivamente observado e os problemas encontrados.
 | Frontend | React 19.2, vinext 1.0 beta (Vite 8 + RSC), TypeScript 5.9, Tailwind CSS 4 | `frontend/package.json`, `frontend/vite.config.ts`, `frontend/postcss.config.mjs` |
 | Borda | Cloudflare Worker (headers de segurança e CSP) | `frontend/worker/index.ts:60` |
 | Backend | ASP.NET Core 10 minimal API, Npgsql 10 cru, StackExchange.Redis (backplane opcional), AWSSDK.S3 (R2), HtmlAgilityPack | `backend/Circulo.Api.csproj` |
-| Banco | PostgreSQL 17, schema idempotente em `AppDatabase.InitializeAsync` | `docker-compose.yml`, `backend/Database.cs` |
-| Mídia | WebRTC P2P em malha (voz/webcam), Cloudflare Realtime SFU (tela) com fallback mesh, TURN Cloudflare efêmero | `frontend/app/room-client.tsx`, `frontend/app/cloudflare-sfu.ts`, `backend/CloudflareSfuService.cs`, `backend/CloudflareTurnService.cs` |
+| Banco | PostgreSQL 17, schema idempotente em `AppDatabase.InitializeAsync` | `docker-compose.yml`, `backend/Data/Database.cs` |
+| Mídia | WebRTC P2P em malha (voz/webcam), Cloudflare Realtime SFU (tela) com fallback mesh, TURN Cloudflare efêmero | `frontend/app/room-client.tsx`, `frontend/app/cloudflare-sfu.ts`, `backend/Integrations/CloudflareSfuService.cs`, `backend/Integrations/CloudflareTurnService.cs` |
 | Desktop | WPF + WebView2 (.NET), captura nativa WASAPI/Windows Graphics Capture, atualização Velopack | `desktop/Concord.Desktop/` |
 | Testes | `node --test` (43 arquivos `.test.mjs`), xunit backend (13 arquivos), xunit desktop (10 arquivos) | `tests/`, `tests/backend/`, `desktop/Concord.Desktop.Tests/` |
 | CI | GitHub Actions: lint + `npm test`; `dotnet build` + `dotnet test tests/backend` | `.github/workflows/ci.yml` (**não versionado** neste commit) |
@@ -30,10 +30,11 @@ visão geral, o que foi efetivamente observado e os problemas encontrados.
 
 ### 1.2 Estilo arquitetural observado
 
-- **Monólito modular por arquivo**, não por camadas formais. O backend é um
-  único processo: `backend/Program.cs` (1213 linhas, 87 `app.MapX` inline)
-  compõe serviços singleton (`Program.cs:9-73`) e chama `AppDatabase`, uma
-  `partial class` repartida por domínio em `backend/Database.<Área>.cs`.
+- **Monólito modular em camadas por pasta** (desde 2026-11-08). O backend é um
+  único processo: `backend/Program.cs` só compõe; os serviços singleton ficam
+  em `backend/Configuration/ServiceRegistration.cs`, as 91 rotas em 15 módulos
+  de `backend/Endpoints/`, que chamam `AppDatabase`, uma `partial class`
+  repartida por domínio em `backend/Data/Database.<Área>.cs`.
   Não há camada de serviço de domínio entre endpoint e SQL; serviços
   existem só para integrações externas (`Cloudflare*Service`, `GiphyGifService`,
   `YouTubeSearchService`, `FilmesJrCatalogService`, `MyInstantsService`,
@@ -50,7 +51,7 @@ visão geral, o que foi efetivamente observado e os problemas encontrados.
   `useImperativeHandle` (`RoomClientHandle`), recursos em `useRef`.
 - **Plano de controle separado do plano de mídia**: o backend autentica,
   emite tickets de 45 s e retransmite sinalização (`/ws/calls/{roomId}`,
-  `backend/VoiceSignaling.cs`); áudio/vídeo da chamada vão de navegador a
+  `backend/Realtime/VoiceSignaling.cs`); áudio/vídeo da chamada vão de navegador a
   navegador ou ao SFU da Cloudflare.
 
 ### 1.3 Módulos
@@ -68,10 +69,10 @@ os módulos ROLES e PROFILE e catalogou os arquivos que faltavam (§3, P-04).
 | De → para | Mecanismo | Evidência |
 |---|---|---|
 | Navegador → backend | HTTP JSON via `api<T>()` com cookie `circulo_session` | `frontend/app/api-client.ts` |
-| Navegador ↔ backend | WebSocket de sinalização por sala (`/ws/calls/{roomId}`) e hub por sessão (`/ws/workspace`), ambos com ticket de uso único | `backend/Program.cs:317-427` |
-| Backend ↔ backend (instâncias) | `IVoiceRealtimeBackplane`: em memória ou Redis (`REDIS_URL`) | `backend/Program.cs:19-21`, `backend/VoiceRealtimeBackplane.cs` |
+| Navegador ↔ backend | WebSocket de sinalização por sala (`/ws/calls/{roomId}`) e hub por sessão (`/ws/workspace`), ambos com ticket de uso único | `backend/Endpoints/VoiceEndpoints.cs`, `backend/Endpoints/WorkspaceEndpoints.cs` |
+| Backend ↔ backend (instâncias) | `IVoiceRealtimeBackplane`: em memória ou Redis (`REDIS_URL`) | `backend/Configuration/ServiceRegistration.cs`, `backend/Realtime/VoiceRealtimeBackplane.cs` |
 | Navegador ↔ navegador | `RTCPeerConnection` + `RTCDataChannel` (soundboard, votação, sync de player) | `frontend/app/room-client.tsx` |
-| Navegador ↔ Cloudflare SFU | sessões negociadas pelo backend (`/api/calls/{roomId}/sfu/sessions`) | `backend/CloudflareSfuService.cs`, `frontend/app/cloudflare-sfu.ts` |
+| Navegador ↔ Cloudflare SFU | sessões negociadas pelo backend (`/api/calls/{roomId}/sfu/sessions`) | `backend/Integrations/CloudflareSfuService.cs`, `frontend/app/cloudflare-sfu.ts` |
 | Página web ↔ desktop | `chrome.webview` com validação de mensagem e origem confiável | `frontend/app/concord-desktop.ts`, `desktop/Concord.Desktop/Bridge/`, `desktop/Concord.Desktop/Security/TrustedOriginPolicy.cs` |
 | Backend → terceiros | Resend, Giphy, YouTube Data, FilmesJr, MyInstants, Cloudflare R2/TURN/SFU, feed Velopack | serviços em `backend/` |
 
@@ -105,21 +106,21 @@ Confirmados por busca no código (não só pela documentação):
 | P-03 | O agente e o `convencoes.md` diziam que a suíte de testes é só `tests/rendered-html.test.mjs`; existem 43 arquivos | `tests/` | corrigido |
 | P-04 | 53 arquivos de código não apareciam em nenhum documento de `docs/agent-index/`, apesar da obrigação de manter o índice atualizado no `AGENTS.md` | varredura de `git ls-files` contra o índice | catalogados em `index.json`; checagem automática criada |
 | P-05 | `index.json` descrevia o round-trip de aprimoramento neural no backend (perfil "Forte"), removido em 2026-10-29 | `docs/agent-index/index.json` (módulo VOICE) | corrigido |
-| P-06 | `.claude/plans/README-status.md` diz que o SFU foi rejeitado e o projeto é "P2P puro"; a tela usa o SFU da Cloudflare | `frontend/app/cloudflare-sfu.ts`, `backend/CloudflareSfuService.cs` | nota de obsolescência acrescentada |
+| P-06 | `.claude/plans/README-status.md` diz que o SFU foi rejeitado e o projeto é "P2P puro"; a tela usa o SFU da Cloudflare | `frontend/app/cloudflare-sfu.ts`, `backend/Integrations/CloudflareSfuService.cs` | nota de obsolescência acrescentada |
 | P-07 | `.claude/README.md` previa um agente `design-retro` que proibiria Tailwind no JSX | `.claude/README.md` (versão anterior) | roadmap substituído pelos agentes reais |
-| P-08 | **Conflito de regra:** `CLAUDE.md` diz que o backend não vê "nem áudio, sem exceções", mas `/api/media/upload` aceita `audio/webm`/`audio/ogg` (nota de voz no chat) e o proxy aceita `audio/mpeg` (soundboard) | `backend/Program.cs:256`, `backend/CloudflareR2Service.cs:75-76`, `backend/MediaProxyService.cs:23` | resolvido em 2026-11-01: a regra vale para a mídia da chamada ([ADR 0001](../adr/0001-audio-fora-da-chamada.md)) |
+| P-08 | **Conflito de regra:** `CLAUDE.md` diz que o backend não vê "nem áudio, sem exceções", mas `/api/media/upload` aceita `audio/webm`/`audio/ogg` (nota de voz no chat) e o proxy aceita `audio/mpeg` (soundboard) | `backend/Endpoints/MediaEndpoints.cs`, `backend/Integrations/CloudflareR2Service.cs:75-76`, `backend/Integrations/MediaProxyService.cs:23` | resolvido em 2026-11-01: a regra vale para a mídia da chamada ([ADR 0001](../adr/0001-audio-fora-da-chamada.md)) |
 | P-09 | **Conflito de regra:** "nenhum ICE/STUN hardcoded no frontend", mas há STUN público fixo | `frontend/app/room-client/rtc-config.ts:2-3`, `frontend/app/cloudflare-sfu.ts:98` | resolvido em 2026-11-01 ([ADR 0002](../adr/0002-configuracao-de-conexao-em-runtime.md)) |
 | P-10 | A URL da API vem de `NEXT_PUBLIC_API_URL` (env de build do frontend) e a sinalização deriva dela, o que contradiz ao pé da letra "nenhuma URL de sinalização em env do frontend" | `frontend/app/api-client.ts:1` | resolvido em 2026-11-01 ([ADR 0002](../adr/0002-configuracao-de-conexao-em-runtime.md)) |
-| P-11 | Rotas legadas `/api/voice/{channelId}/signal-ticket` e `/ice-servers` continuam mapeadas, mas o frontend só usa `/api/calls/...` | `backend/Program.cs:280,302` | já registrado em `docs/agent-index/unresolved.md`; não removido |
+| P-11 | Rotas legadas `/api/voice/{channelId}/signal-ticket` e `/ice-servers` continuam mapeadas, mas o frontend só usa `/api/calls/...` | `backend/Endpoints/VoiceEndpoints.cs` | já registrado em `docs/agent-index/unresolved.md`; não removido |
 | P-12 | `drizzle-orm`/`drizzle-kit` continuam como dependência, só para o resíduo do template | `frontend/package.json`, `sites-vite-plugin` | **resolvido em 2026-11-02**: dependências, plugin e `.openai/` removidos, build conferido |
 | P-13 | a sobra `.orig` de `rendered-html.test.mjs` (sobra de merge) está versionado | `git ls-files tests` | **resolvido em 2026-11-02**: removido |
 | P-14 | `.github/workflows/ci.yml` não está versionado; o CI não roda até alguém fazer commit dele | `git status` | pendente do dono |
 | P-15 | Não há formatador automático; o estilo "denso" depende só de revisão | ausência de config Prettier/`dotnet format` | recomendação |
 | P-16 | `room-client.tsx` (5791 linhas) concentra chat, malha, SFU e player: o maior risco de regressão e o maior custo de contexto para agentes | `wc -l` | recomendação, sem refatoração nesta mudança |
-| P-17 | Estado de sinalização e presença "quente" em memória do processo; escala horizontal depende do backplane Redis | `backend/VoiceSignaling.cs`, `backend/VoiceRealtimeBackplane.cs` | limitação conhecida, já documentada |
-| P-18 | O backend lê `DESKTOP_FEED_URL`, mas ela não estava em `backend/.env.example`; o exemplo listava `DESKTOP_APP_VERSION`, `DESKTOP_MIN_VERSION`, `DESKTOP_DOWNLOAD_URL`, `DESKTOP_SHA256` e `DESKTOP_PUBLISHED_AT`, que nenhum código lê | `backend/DesktopFeedService.cs:37` | `DESKTOP_FEED_URL` acrescentada; as obsoletas foram marcadas, não removidas; checagem automática criada |
+| P-17 | Estado de sinalização e presença "quente" em memória do processo; escala horizontal depende do backplane Redis | `backend/Realtime/VoiceSignaling.cs`, `backend/Realtime/VoiceRealtimeBackplane.cs` | limitação conhecida, já documentada |
+| P-18 | O backend lê `DESKTOP_FEED_URL`, mas ela não estava em `backend/.env.example`; o exemplo listava `DESKTOP_APP_VERSION`, `DESKTOP_MIN_VERSION`, `DESKTOP_DOWNLOAD_URL`, `DESKTOP_SHA256` e `DESKTOP_PUBLISHED_AT`, que nenhum código lê | `backend/Integrations/DesktopFeedService.cs:37` | `DESKTOP_FEED_URL` acrescentada; as obsoletas foram marcadas, não removidas; checagem automática criada |
 | P-19 | **O baseline não está verde:** `npm run lint` tem 19 erros (15 de `react-hooks/set-state-in-effect`, 2 de `no-unsafe-finally` em `frontend/app/room-client.tsx:673,694`, 2 de variável sem uso) e `npm test` falha em 15 de 383 testes, quase todos regex sobre JSX que o layout de comunidade mudou. Backend: 102 aprovados, 1 ignorado (Redis real) | execução em 2026-11-01 sobre `9d7dac1` | resolvido em 2026-11-01: 0 erros de lint, 402/402 testes, backend 118 aprovados |
-| P-20 | Uma queda do Redis mais longa que o TTL do lease de voz (30 s) — ou um Redis reiniciado/limpo — apaga o registro de todas as sessões: cada socket aberto descobre isso na próxima renovação e fecha com **4012**, e todo mundo reentra como sessão nova (malha reconstruída, tela republicada). Queda curta (< 30 s) é tolerada sem fechar nada; o 4012 em massa é mitigado com jitter de reconexão de 1–6 s e backoff de ~1 min para um segundo 4012 em menos de 5 min | `backend/VoiceSignaling.cs` (`KeepLeaseWhileOpenAsync`, `SessionLostCloseCode`), `frontend/app/room-client/call-connection-state.ts` (`sessionLostRetry`) | limitação conhecida (2026-11-01); com instância única sem Redis não acontece |
+| P-20 | Uma queda do Redis mais longa que o TTL do lease de voz (30 s) — ou um Redis reiniciado/limpo — apaga o registro de todas as sessões: cada socket aberto descobre isso na próxima renovação e fecha com **4012**, e todo mundo reentra como sessão nova (malha reconstruída, tela republicada). Queda curta (< 30 s) é tolerada sem fechar nada; o 4012 em massa é mitigado com jitter de reconexão de 1–6 s e backoff de ~1 min para um segundo 4012 em menos de 5 min | `backend/Realtime/VoiceSignaling.cs` (`KeepLeaseWhileOpenAsync`, `SessionLostCloseCode`), `frontend/app/room-client/call-connection-state.ts` (`sessionLostRetry`) | limitação conhecida (2026-11-01); com instância única sem Redis não acontece |
 
 ## 4. Recomendações ainda não implementadas
 

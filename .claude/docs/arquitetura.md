@@ -112,7 +112,7 @@ incluindo o graceful shutdown (`server_draining`, código de fechamento 4009,
 
 Cada objeto `WebSocket` continua pertencendo ao processo que o aceitou, mas o
 estado necessário para localizar e retomar uma sessão é compartilhado por
-`IVoiceRealtimeBackplane` (`backend/VoiceRealtimeBackplane.cs`). Assim,
+`IVoiceRealtimeBackplane` (`backend/Realtime/VoiceRealtimeBackplane.cs`). Assim,
 participantes conectados a réplicas diferentes trocam sinalização e uma
 reconexão pode ser atendida por outra réplica sem criar sessão duplicada. Há
 duas implementações:
@@ -158,7 +158,7 @@ Variáveis de ambiente: `REDIS_URL` (vazio = backplane em memória),
 
 ## Hub de tempo real de workspace (sessão de usuário)
 
-Além da sinalização de voz, `backend/WorkspaceRealtime.cs`
+Além da sinalização de voz, `backend/Realtime/WorkspaceRealtime.cs`
 (`WorkspaceRealtimeRegistry`) expõe um segundo WebSocket — **um por
 sessão de usuário logado (aba/dispositivo), não por sala** — que substitui
 o polling REST periódico que existia em `frontend/app/workspace-client.tsx` para
@@ -191,7 +191,7 @@ caminho já usado pela presença P2P da sala ativa. Esse evento nasce em
 `VoiceSignalingRegistry` só em transições que a sidebar realmente mostra
 (entrar/sair/mudo/surdo/tela/sessão sincronizada/começar-parar de falar),
 nunca a cada amostra de nível de 80ms — `TryClaimGlobalBroadcast` faz essa
-coalescência no servidor. `backend/VoiceRosterBridge.cs` entrega esses
+coalescência no servidor. `backend/Realtime/VoiceRosterBridge.cs` entrega esses
 eventos ao hub por um **único consumidor** (`Channel<VoiceRosterChange>`),
 não mais um `Task.Run` independente por evento — a versão anterior não tinha
 nenhuma relação de ordem entre eventos do mesmo canal, e uma consulta de
@@ -229,7 +229,7 @@ alto, `hoist` bool, `created_at`) e `server_member_roles` (`server_id`,
 `user_id`, `role_id` → cascade; PK `(role_id, user_id)`; FK composta para
 `server_members`, então sair/ser removido do servidor apaga as atribuições).
 
-- **Regras puras** em `backend/ServerRoles.cs` (`ServerRoleRules`, testadas em
+- **Regras puras** em `backend/Domain/ServerRoles.cs` (`ServerRoleRules`, testadas em
   `tests/backend/ServerRoleRulesTests.cs`): nome 1–32 sem caractere de
   controle, cor hex de 6 ou vazia (= sem cor), até 50 cargos por servidor, a
   nova ordem precisa conter exatamente os cargos existentes, posições `n…1`.

@@ -11,14 +11,14 @@ e-mail da conta, token opaco de uso único e revoga todas as sessões anteriores
 
 ## Diretórios e arquivos
 
-- [`backend/Program.cs`](../../backend/Program.cs) linhas 197-271 — todos os
+- [`backend/Endpoints/AuthEndpoints.cs`](../../backend/Endpoints/AuthEndpoints.cs) e [`AdminEndpoints.cs`](../../backend/Endpoints/AdminEndpoints.cs) — todos os
   endpoints de auth/admin.
-- [`backend/Database.cs`](../../backend/Database.cs) — `RegisterAsync`,
+- [`backend/Data/Database.cs`](../../backend/Data/Database.cs) — `RegisterAsync`,
   criação/validação de sessão, tabelas `users`/`sessions`/`approval_tokens`/
   `password_reset_tokens` e troca transacional de senha.
-- [`backend/PasswordHasher.cs`](../../backend/PasswordHasher.cs) —
+- [`backend/Services/PasswordHasher.cs`](../../backend/Services/PasswordHasher.cs) —
   PBKDF2-SHA256, 310 mil iterações, geração de tokens opacos.
-- [`backend/EmailSender.cs`](../../backend/EmailSender.cs) — e-mails de
+- [`backend/Integrations/EmailSender.cs`](../../backend/Integrations/EmailSender.cs) — e-mails de
   aprovação e recuperação via Resend (opcional).
 - [`frontend/app/page.tsx`](../../frontend/app/page.tsx) — portão de conta e `AdminPanel`.
 - [`frontend/app/api-client.ts`](../../frontend/app/api-client.ts) — `onSessionExpired`,
@@ -26,10 +26,10 @@ e-mail da conta, token opaco de uso único e revoga todas as sessões anteriores
 
 ## Componentes/símbolos principais
 
-`[SYMBOL:CurrentUser]` (`Program.cs`) — helper chamado no início de quase
+`[SYMBOL:CurrentUser]` (`Endpoints/EndpointSupport.cs`) — helper chamado no início de quase
 todo handler autenticado: lê cookie `circulo_session` → resolve `sessions`
 → resolve `users`; devolve `null` se ausente/expirado (handler então
-responde `401`). `[SYMBOL:PublicUser]` (`Program.cs`:682) — único
+responde `401`). `[SYMBOL:PublicUser]` (`Endpoints/EndpointSupport.cs`) — único
 serializador de usuário, nunca expõe `password_hash`/`salt`/`iterations`
 (mas expõe `email` também para `/api/profiles/{userId}` de outra pessoa —
 ver [unresolved.md](unresolved.md)). `[SYMBOL:SetSessionCookie]` — grava o

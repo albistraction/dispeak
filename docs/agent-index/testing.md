@@ -43,9 +43,9 @@ do contexto do `backend/Dockerfile` de produção para não inflar a imagem).
 
 ## Lacunas de cobertura (confirmadas, não hipotéticas)
 
-- **`AppDatabase` inteiro** (`backend/Database*.cs`) — nenhum teste de
+- **`AppDatabase` inteiro** (`backend/Data/Database*.cs`) — nenhum teste de
   integração contra Postgres real.
-- **`Program.cs`** — nenhum endpoint HTTP testado fim-a-fim.
+- **`backend/Endpoints/`** — nenhum endpoint HTTP testado fim-a-fim.
 - `CloudflareR2Service`, `GiphyGifService`, `YouTubeSearchService`,
   `EmailSender`, `MediaProxyService`, `ChatTypingRegistry` — sem teste.
 - `VoiceSignalingRegistry.AcceptAsync` com `HttpContext`/upgrade real,

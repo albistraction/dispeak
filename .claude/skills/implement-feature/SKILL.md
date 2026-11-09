@@ -28,7 +28,7 @@ documento do módulo → o código por Grep. Não carregue os outros módulos.
    `localStorage` que muda. Contrato já consumido (frontend, desktop) não quebra:
    acrescente campo, não renomeie.
 4. **Plano por camada**, nesta ordem, marcando as que não se aplicam:
-   schema (`database-migration`) → `backend/Program.cs` + `Database.<Área>.cs` →
+   schema (`database-migration`) → `backend/Endpoints/<Área>Endpoints.cs` + `backend/Data/Database.<Área>.cs` →
    `Models.cs` → `frontend/app/api-client.ts`/módulo puro → componente → UI (`frontend/app/ui/`,
    tokens) → CSP (`frontend/worker/index.ts`) → `frontend/.env.example` → testes → docs.
    Mudança em mais de 3 camadas ou em mídia: mostre o plano ao usuário antes.

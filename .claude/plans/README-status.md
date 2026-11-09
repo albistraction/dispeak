@@ -2,7 +2,7 @@
 
 > **Obsoleto em parte (auditoria de 2026-11-01).** A decisão abaixo de ficar em
 > "P2P puro, sem SFU" foi superada: a tela hoje usa o Cloudflare Realtime SFU
-> com fallback mesh (`frontend/app/cloudflare-sfu.ts`, `backend/CloudflareSfuService.cs`).
+> com fallback mesh (`frontend/app/cloudflare-sfu.ts`, `backend/Integrations/CloudflareSfuService.cs`).
 > A topologia vigente está em `docs/architecture/rules.md` (ARQ-02). Este
 > arquivo fica como histórico.
 

@@ -4,11 +4,11 @@
 `[MODULE:NOTIFICATIONS]` `[MODULE:REACTIONS]` `[MODULE:VOICE]`
 `[MODULE:MEDIA]` `[MODULE:FILMESJR]`
 
-Todos os endpoints estão inline em
-[`backend/Program.cs`](../../backend/Program.cs). "Auth" = precisa de sessão
+Cada área tem um módulo em
+[`backend/Endpoints/`](../../backend/Endpoints/) (`<Área>Endpoints.cs`, registrado em `Program.cs`); a coluna de origem aponta o arquivo. "Auth" = precisa de sessão
 válida (`CurrentUser()`, cookie `circulo_session`); "Admin" = precisa
 `role == "admin"`. DTOs de request/response em
-[`backend/Models.cs`](../../backend/Models.cs). Resposta de sucesso é sempre
+[`backend/Contracts/Models.cs`](../../backend/Contracts/Models.cs). Resposta de sucesso é sempre
 objeto nomeado (nunca array na raiz); erro sempre
 `{ "message": "texto em pt-BR" }`.
 
@@ -16,32 +16,32 @@ objeto nomeado (nunca array na raiz); erro sempre
 
 | Método | Rota | Auth | Rate limit | Request | Response | Arquivo | Consumidor no frontend |
 |---|---|---|---|---|---|---|---|
-| GET | `[ENDPOINT:GET:/health]` | não | — | — | `{status}` | Program.cs:75 | healthcheck de deploy (Railway/Docker), não chamado pelo app |
-| GET | `[ENDPOINT:GET:/health/ready]` | não | — | — | 200 `{status:"ready"}`; 503 `{status:"draining"}` durante o graceful shutdown; 503 `{status:"degraded",reason}` se `REDIS_REQUIRED=true` e o backplane caiu | Program.cs:147 | readiness do balanceador; separado do liveness para não receber tráfego novo enquanto drena o WS. Não chamado pelo app |
-| GET | `[ENDPOINT:GET:/api/app-version]` | não | — | — | `FrontendVersionInfo{version,commit,builtAt}` de `FRONTEND_VERSION`/`FRONTEND_COMMIT`/`FRONTEND_BUILT_AT` | Program.cs:161 | `desktop/Concord.Desktop/Updates/DesktopUpdateService.cs` (recarrega o WebView2 quando sai build novo do frontend) |
-| GET | `[ENDPOINT:GET:/api/desktop/manifest]` | não | — | — | manifesto Velopack montado de `DESKTOP_FEED_URL`; 404 `{message}` se nada foi publicado | Program.cs:169 | `frontend/app/workspace-client/desktop-update-banner.tsx` (fetch direto, sem cookie), `DesktopUpdateService.cs` |
-| GET | `[ENDPOINT:GET:/api/media/proxy]` | sim | — | query `url` | binário (imagem) | Program.cs:77 | `frontend/app/media-url.ts` (`displayedMediaUrl`), `frontend/app/chat-voice-note.tsx` |
-| GET | `[ENDPOINT:GET:/api/gifs/search]` | sim | `media-search` | query `q`, `pos` | `GiphyGifSearch{results,next}` | Program.cs:87 | `frontend/app/room-client.tsx` (busca de GIF no chat) |
-| GET | `[ENDPOINT:GET:/api/gifs/featured]` | sim | `media-search` | — | idem | Program.cs:98 | `frontend/app/room-client.tsx` |
-| GET | `[ENDPOINT:GET:/api/youtube/search]` | sim | `media-search` | query `q` | `YouTubeSearchResult{results}` | Program.cs:106 | `frontend/app/room-client.tsx` (Watch Together) |
-| GET | `[ENDPOINT:GET:/api/myinstants/search]` | sim | `media-search` | query `q`, `page` | `MyInstantsSearchResult{results,page,hasNext}` | Program.cs:228 | `frontend/app/workspace-client.tsx` (soundboard) |
-| GET | `[ENDPOINT:GET:/api/myinstants/trending]` | sim | `media-search` | query `page` | idem | Program.cs:237 | `frontend/app/workspace-client.tsx` (soundboard, aba "Em alta") |
-| GET | `[ENDPOINT:GET:/api/filmesjr/featured]` | sim | `media-search` | — | `FilmesJrSearchResult{results}` com imagens HTTPS normalizadas | Program.cs | `frontend/app/room-client.tsx` (capas iniciais do catálogo privado via proxy autenticado) |
-| GET | `[ENDPOINT:GET:/api/filmesjr/search]` | sim | `media-search` | query `q` | `FilmesJrSearchResult{results}` | Program.cs | `frontend/app/room-client.tsx` (catálogo privado no player sincronizado) |
-| GET | `[ENDPOINT:GET:/api/filmesjr/titles/{id}]` | sim | `media-search` | id interno UUID ou externalId | `{title: FilmesJrTitle}`; consulta primeiro o detalhe ao vivo e, para UUID não encontrado, recua ao catálogo persistido | Program.cs | `frontend/app/room-client.tsx` (filme/temporadas/episódios) |
-| POST | `[ENDPOINT:POST:/api/media/upload]` | sim | `media-upload` | multipart `IFormFile` | `{media: StoredMedia}` | Program.cs:116 | `frontend/app/room-client.tsx` (anexo de chat), `frontend/app/workspace-client.tsx` (avatar/banner/ícone de servidor) |
-| POST | `[ENDPOINT:POST:/api/media/import]` | sim | `media-upload` | `ImportMediaRequest{Url}` | `{media}` | Program.cs:127 | `frontend/app/room-client.tsx` (colar link vira figurinha/imagem) |
+| GET | `[ENDPOINT:GET:/health]` | não | — | — | `{status}` | SystemEndpoints.cs | healthcheck de deploy (Railway/Docker), não chamado pelo app |
+| GET | `[ENDPOINT:GET:/health/ready]` | não | — | — | 200 `{status:"ready"}`; 503 `{status:"draining"}` durante o graceful shutdown; 503 `{status:"degraded",reason}` se `REDIS_REQUIRED=true` e o backplane caiu | SystemEndpoints.cs | readiness do balanceador; separado do liveness para não receber tráfego novo enquanto drena o WS. Não chamado pelo app |
+| GET | `[ENDPOINT:GET:/api/app-version]` | não | — | — | `FrontendVersionInfo{version,commit,builtAt}` de `FRONTEND_VERSION`/`FRONTEND_COMMIT`/`FRONTEND_BUILT_AT` | SystemEndpoints.cs | `desktop/Concord.Desktop/Updates/DesktopUpdateService.cs` (recarrega o WebView2 quando sai build novo do frontend) |
+| GET | `[ENDPOINT:GET:/api/desktop/manifest]` | não | — | — | manifesto Velopack montado de `DESKTOP_FEED_URL`; 404 `{message}` se nada foi publicado | SystemEndpoints.cs | `frontend/app/workspace-client/desktop-update-banner.tsx` (fetch direto, sem cookie), `DesktopUpdateService.cs` |
+| GET | `[ENDPOINT:GET:/api/media/proxy]` | sim | — | query `url` | binário (imagem) | MediaEndpoints.cs | `frontend/app/media-url.ts` (`displayedMediaUrl`), `frontend/app/chat-voice-note.tsx` |
+| GET | `[ENDPOINT:GET:/api/gifs/search]` | sim | `media-search` | query `q`, `pos` | `GiphyGifSearch{results,next}` | MediaEndpoints.cs | `frontend/app/room-client.tsx` (busca de GIF no chat) |
+| GET | `[ENDPOINT:GET:/api/gifs/featured]` | sim | `media-search` | — | idem | MediaEndpoints.cs | `frontend/app/room-client.tsx` |
+| GET | `[ENDPOINT:GET:/api/youtube/search]` | sim | `media-search` | query `q` | `YouTubeSearchResult{results}` | MediaEndpoints.cs | `frontend/app/room-client.tsx` (Watch Together) |
+| GET | `[ENDPOINT:GET:/api/myinstants/search]` | sim | `media-search` | query `q`, `page` | `MyInstantsSearchResult{results,page,hasNext}` | MediaEndpoints.cs | `frontend/app/workspace-client.tsx` (soundboard) |
+| GET | `[ENDPOINT:GET:/api/myinstants/trending]` | sim | `media-search` | query `page` | idem | MediaEndpoints.cs | `frontend/app/workspace-client.tsx` (soundboard, aba "Em alta") |
+| GET | `[ENDPOINT:GET:/api/filmesjr/featured]` | sim | `media-search` | — | `FilmesJrSearchResult{results}` com imagens HTTPS normalizadas | MediaEndpoints.cs | `frontend/app/room-client.tsx` (capas iniciais do catálogo privado via proxy autenticado) |
+| GET | `[ENDPOINT:GET:/api/filmesjr/search]` | sim | `media-search` | query `q` | `FilmesJrSearchResult{results}` | MediaEndpoints.cs | `frontend/app/room-client.tsx` (catálogo privado no player sincronizado) |
+| GET | `[ENDPOINT:GET:/api/filmesjr/titles/{id}]` | sim | `media-search` | id interno UUID ou externalId | `{title: FilmesJrTitle}`; consulta primeiro o detalhe ao vivo e, para UUID não encontrado, recua ao catálogo persistido | MediaEndpoints.cs | `frontend/app/room-client.tsx` (filme/temporadas/episódios) |
+| POST | `[ENDPOINT:POST:/api/media/upload]` | sim | `media-upload` | multipart `IFormFile` | `{media: StoredMedia}` | MediaEndpoints.cs | `frontend/app/room-client.tsx` (anexo de chat), `frontend/app/workspace-client.tsx` (avatar/banner/ícone de servidor) |
+| POST | `[ENDPOINT:POST:/api/media/import]` | sim | `media-upload` | `ImportMediaRequest{Url}` | `{media}` | MediaEndpoints.cs | `frontend/app/room-client.tsx` (colar link vira figurinha/imagem) |
 
 ## Sinalização de voz e chamada (WebRTC)
 
 | Método | Rota | Auth | Rate limit | Request | Response | Arquivo | Consumidor |
 |---|---|---|---|---|---|---|---|
-| POST | `[ENDPOINT:POST:/api/voice/{channelId}/signal-ticket]` | sim | `turn` | query opcional `resumeSessionId` | 200 `{ticket,sessionId,turnConfigured,iceServers,turnExpiresAt}`; retomada reivindica atomicamente sessão `active/lingering`; 409 `{message,retryable:true,retryAfterMs:1000}` somente se outro claim já está em voo | Program.cs | **nenhum uso confirmado no frontend atual** — ver [unresolved.md](unresolved.md) |
-| GET | `[ENDPOINT:GET:/api/voice/{channelId}/ice-servers]` | sim | `turn` | — | `{turnConfigured,iceServers,turnExpiresAt}` | Program.cs:157 | idem, sem uso confirmado |
-| GET | `[ENDPOINT:GET:/ws/voice/{channelId}]` | ticket na query | — | upgrade WS | — | Program.cs:166 | idem, sem uso confirmado |
-| POST | `[ENDPOINT:POST:/api/calls/{roomId}/signal-ticket]` | sim | `turn` | query opcional `resumeSessionId` | idem; preserva o ID inclusive na corrida browser-1006/backend-FIN | Program.cs | `frontend/app/room-client.tsx` — **rota real usada tanto para voz de canal quanto para chamada privada** (confirmado por grep) |
-| GET | `[ENDPOINT:GET:/api/calls/{roomId}/ice-servers]` | sim | `turn` | — | idem | Program.cs:182 | `frontend/app/room-client.tsx`, confirmado |
-| GET | `[ENDPOINT:GET:/ws/calls/{roomId}]` | ticket na query | — | upgrade WS | — | Program.cs:191 | `frontend/app/room-client.tsx`, confirmado — ver [realtime.md](realtime.md) |
+| POST | `[ENDPOINT:POST:/api/voice/{channelId}/signal-ticket]` | sim | `turn` | query opcional `resumeSessionId` | 200 `{ticket,sessionId,turnConfigured,iceServers,turnExpiresAt}`; retomada reivindica atomicamente sessão `active/lingering`; 409 `{message,retryable:true,retryAfterMs:1000}` somente se outro claim já está em voo | VoiceEndpoints.cs | **nenhum uso confirmado no frontend atual** — ver [unresolved.md](unresolved.md) |
+| GET | `[ENDPOINT:GET:/api/voice/{channelId}/ice-servers]` | sim | `turn` | — | `{turnConfigured,iceServers,turnExpiresAt}` | VoiceEndpoints.cs | idem, sem uso confirmado |
+| GET | `[ENDPOINT:GET:/ws/voice/{channelId}]` | ticket na query | — | upgrade WS | — | VoiceEndpoints.cs | idem, sem uso confirmado |
+| POST | `[ENDPOINT:POST:/api/calls/{roomId}/signal-ticket]` | sim | `turn` | query opcional `resumeSessionId` | idem; preserva o ID inclusive na corrida browser-1006/backend-FIN | VoiceEndpoints.cs | `frontend/app/room-client.tsx` — **rota real usada tanto para voz de canal quanto para chamada privada** (confirmado por grep) |
+| GET | `[ENDPOINT:GET:/api/calls/{roomId}/ice-servers]` | sim | `turn` | — | idem | VoiceEndpoints.cs | `frontend/app/room-client.tsx`, confirmado |
+| GET | `[ENDPOINT:GET:/ws/calls/{roomId}]` | ticket na query | — | upgrade WS | — | VoiceEndpoints.cs | `frontend/app/room-client.tsx`, confirmado — ver [realtime.md](realtime.md) |
 
 `iceServers` nas quatro rotas acima (`signal-ticket` e `ice-servers`, de voz e
 de chamada) é `IceServerCredential[]` = `{urls: string[], username: string|null,
@@ -53,39 +53,39 @@ STUN que a Cloudflare também devolve. O STUN vem **mesmo com
 `turnConfigured: false`**. No frontend, `safeStunServers`/`safeTurnServers`
 (`frontend/app/room-client/rtc-config.ts`) separam os dois; `publicStunServers` só vale
 até a primeira resposta.
-| POST | `[ENDPOINT:POST:/api/calls/{roomId}/sfu/sessions]` | sim | `sfu` | — | `{configured,sessionId?}` | Program.cs | `frontend/app/cloudflare-sfu.ts`; cria sessão sem expor App Secret |
-| POST | `[ENDPOINT:POST:/api/calls/{roomId}/sfu/sessions/{sessionId}/tracks]` | sim | `sfu` | SDP + tracks locais/remotas | resposta de negociação Cloudflare; 400 `{message, code}` com `code` = `sfu_session_invalid` (sessão do chamador desconhecida), `sfu_track_unavailable` (track remota sem registro na sala) ou `sfu_request_invalid` | Program.cs | `frontend/app/cloudflare-sfu.ts` (vira `SfuProxyError`) |
-| PUT | `[ENDPOINT:PUT:/api/calls/{roomId}/sfu/sessions/{sessionId}/renegotiate]` | sim | `sfu` | SDP answer | resposta Cloudflare; 400 `{message, code: "sfu_session_invalid"}` | Program.cs | `frontend/app/cloudflare-sfu.ts` |
-| PUT | `[ENDPOINT:PUT:/api/calls/{roomId}/sfu/sessions/{sessionId}/tracks/close]` | sim | `sfu` | tracks a fechar | resposta Cloudflare; 400 com o mesmo `code` de `tracks` | Program.cs | `frontend/app/cloudflare-sfu.ts` |
-| DELETE | `[ENDPOINT:DELETE:/api/calls/{roomId}/sfu/sessions/{sessionId}]` | sim | `sfu` | — | 204; 400 `{message, code: "sfu_session_invalid"}` se a sessão não for do usuário nesta sala | Program.cs | `frontend/app/cloudflare-sfu.ts` (`close()`, melhor esforço): apaga o registro de autorização no backplane em vez de esperar o TTL |
-| POST | `[ENDPOINT:POST:/api/direct/{conversationId}/calls]` | sim | — | — | 201 `{call}` | Program.cs:382 | `frontend/app/workspace-client.tsx` (`startPrivateCall`); empurra `call_changed` pelo hub de workspace (ver abaixo) e agenda expiração de chamada não atendida (61s) |
-| GET | `[ENDPOINT:GET:/api/private-calls/active]` | sim | — | — | `{call}` (no-store) | Program.cs:374 | `frontend/app/workspace-client.tsx`, chamado no mount e ao receber `call_changed` — não é mais poll de 1000ms |
-| POST | `[ENDPOINT:POST:/api/private-calls/{callId}/{action}]` | sim | — | action=accept\|reject\|end | `{call}` | Program.cs:390 | `frontend/app/workspace-client.tsx`; empurra `call_changed` |
+| POST | `[ENDPOINT:POST:/api/calls/{roomId}/sfu/sessions]` | sim | `sfu` | — | `{configured,sessionId?}` | VoiceEndpoints.cs | `frontend/app/cloudflare-sfu.ts`; cria sessão sem expor App Secret |
+| POST | `[ENDPOINT:POST:/api/calls/{roomId}/sfu/sessions/{sessionId}/tracks]` | sim | `sfu` | SDP + tracks locais/remotas | resposta de negociação Cloudflare; 400 `{message, code}` com `code` = `sfu_session_invalid` (sessão do chamador desconhecida), `sfu_track_unavailable` (track remota sem registro na sala) ou `sfu_request_invalid` | VoiceEndpoints.cs | `frontend/app/cloudflare-sfu.ts` (vira `SfuProxyError`) |
+| PUT | `[ENDPOINT:PUT:/api/calls/{roomId}/sfu/sessions/{sessionId}/renegotiate]` | sim | `sfu` | SDP answer | resposta Cloudflare; 400 `{message, code: "sfu_session_invalid"}` | VoiceEndpoints.cs | `frontend/app/cloudflare-sfu.ts` |
+| PUT | `[ENDPOINT:PUT:/api/calls/{roomId}/sfu/sessions/{sessionId}/tracks/close]` | sim | `sfu` | tracks a fechar | resposta Cloudflare; 400 com o mesmo `code` de `tracks` | VoiceEndpoints.cs | `frontend/app/cloudflare-sfu.ts` |
+| DELETE | `[ENDPOINT:DELETE:/api/calls/{roomId}/sfu/sessions/{sessionId}]` | sim | `sfu` | — | 204; 400 `{message, code: "sfu_session_invalid"}` se a sessão não for do usuário nesta sala | VoiceEndpoints.cs | `frontend/app/cloudflare-sfu.ts` (`close()`, melhor esforço): apaga o registro de autorização no backplane em vez de esperar o TTL |
+| POST | `[ENDPOINT:POST:/api/direct/{conversationId}/calls]` | sim | — | — | 201 `{call}` | DirectEndpoints.cs | `frontend/app/workspace-client.tsx` (`startPrivateCall`); empurra `call_changed` pelo hub de workspace (ver abaixo) e agenda expiração de chamada não atendida (61s) |
+| GET | `[ENDPOINT:GET:/api/private-calls/active]` | sim | — | — | `{call}` (no-store) | DirectEndpoints.cs | `frontend/app/workspace-client.tsx`, chamado no mount e ao receber `call_changed` — não é mais poll de 1000ms |
+| POST | `[ENDPOINT:POST:/api/private-calls/{callId}/{action}]` | sim | — | action=accept\|reject\|end | `{call}` | DirectEndpoints.cs | `frontend/app/workspace-client.tsx`; empurra `call_changed` |
 
 ## Autenticação e administração — ver [authentication.md](authentication.md) para o fluxo completo
 
 | Método | Rota | Auth | Rate limit | Request | Response | Arquivo |
 |---|---|---|---|---|---|---|
-| POST | `[ENDPOINT:POST:/api/auth/register]` | não | `auth` (12/min/IP) | `RegisterRequest{DisplayName,Username,Email,Password}` | 201 admin ou 202 pending | Program.cs:197 |
-| POST | `[ENDPOINT:POST:/api/auth/login]` | não | `auth` | `LoginRequest{Email,Password}` | `{user}` + cookie | Program.cs:226 |
-| POST | `[ENDPOINT:POST:/api/auth/forgot-password]` | não | `password-reset-request` (6/h/IP) | `ForgotPasswordRequest{Email}` | 202 genérico, sem revelar se a conta existe; 503 para todos os endereços quando o transporte de e-mail não está configurado | Program.cs |
-| POST | `[ENDPOINT:POST:/api/auth/reset-password]` | token no body | `auth` | `ResetPasswordRequest{Token,Password}` | 200 e revoga sessões, ou 400 se inválido/expirado/usado | Program.cs |
-| POST | `[ENDPOINT:POST:/api/auth/logout]` | não | — | — | 204 + apaga cookie | Program.cs:239 |
-| POST | `[ENDPOINT:POST:/api/auth/logout-all]` | sim | `auth` | — | `{sessionsRemoved}` + apaga cookie — "sair de todos os dispositivos", apaga TODA sessão do usuário, inclusive a atual | Program.cs |
-| GET | `[ENDPOINT:GET:/api/auth/me]` | sim | — | — | `{user}` | Program.cs:246 |
-| GET | `[ENDPOINT:GET:/api/admin/pending]` | admin | — | — | `{users[]}` | Program.cs:252 |
-| POST | `[ENDPOINT:POST:/api/admin/approve]` | admin | — | `{UserId}` | `{approved:true}` | Program.cs:259 |
-| GET | `[ENDPOINT:GET:/api/admin/approve-token]` | token na URL | — | query `token` | HTML | Program.cs:266 |
+| POST | `[ENDPOINT:POST:/api/auth/register]` | não | `auth` (12/min/IP) | `RegisterRequest{DisplayName,Username,Email,Password}` | 201 admin ou 202 pending | AuthEndpoints.cs |
+| POST | `[ENDPOINT:POST:/api/auth/login]` | não | `auth` | `LoginRequest{Email,Password}` | `{user}` + cookie | AuthEndpoints.cs |
+| POST | `[ENDPOINT:POST:/api/auth/forgot-password]` | não | `password-reset-request` (6/h/IP) | `ForgotPasswordRequest{Email}` | 202 genérico, sem revelar se a conta existe; 503 para todos os endereços quando o transporte de e-mail não está configurado | AuthEndpoints.cs |
+| POST | `[ENDPOINT:POST:/api/auth/reset-password]` | token no body | `auth` | `ResetPasswordRequest{Token,Password}` | 200 e revoga sessões, ou 400 se inválido/expirado/usado | AuthEndpoints.cs |
+| POST | `[ENDPOINT:POST:/api/auth/logout]` | não | — | — | 204 + apaga cookie | AuthEndpoints.cs |
+| POST | `[ENDPOINT:POST:/api/auth/logout-all]` | sim | `auth` | — | `{sessionsRemoved}` + apaga cookie — "sair de todos os dispositivos", apaga TODA sessão do usuário, inclusive a atual | AuthEndpoints.cs |
+| GET | `[ENDPOINT:GET:/api/auth/me]` | sim | — | — | `{user}` | AuthEndpoints.cs |
+| GET | `[ENDPOINT:GET:/api/admin/pending]` | admin | — | — | `{users[]}` | AdminEndpoints.cs |
+| POST | `[ENDPOINT:POST:/api/admin/approve]` | admin | — | `{UserId}` | `{approved:true}` | AdminEndpoints.cs |
+| GET | `[ENDPOINT:GET:/api/admin/approve-token]` | token na URL | — | query `token` | HTML | AdminEndpoints.cs |
 
 ## Perfil e conta
 
 | Método | Rota | Auth | Request | Response | Arquivo | Consumidor |
 |---|---|---|---|---|---|---|
-| GET | `[ENDPOINT:GET:/api/profile]` | sim | — | `{user}` | Program.cs:281 | `frontend/app/workspace-client.tsx` |
-| GET | `[ENDPOINT:GET:/api/profiles/{userId}]` | sim | — | `{user}` via `PublicProfile()` — mesmo shape de `PublicUser()` **sem `email`** (corrigido em 2026-10-15, vazava o email de qualquer usuário) | Program.cs:287 | `frontend/app/workspace-client.tsx` (`openProfile`) |
-| PATCH | `[ENDPOINT:PATCH:/api/profile]` | sim | `UpdateProfileRequest` | `{user}` | Program.cs:294 | `frontend/app/workspace-client.tsx` (`saveSettings`) |
-| PATCH | `[ENDPOINT:PATCH:/api/profile/status]` | sim | `{Status}` (online\|away\|busy\|do_not_disturb\|invisible) | `{user}` | Program.cs:309 | `frontend/app/workspace-client.tsx`; empurra `members_changed` (hub de workspace) a todo colega de servidor |
-| POST | `[ENDPOINT:POST:/api/bug-reports]` | sim | `BugReportRequest{Title,Description}` (título 3–120, descrição 10–4000) | 200 `{message}`; 503 se `RESEND_API_KEY`/`EMAIL_FROM`/`BUG_REPORT_EMAIL` faltam; 502 se o envio falhou | Program.cs:559 | `frontend/app/bug-report.tsx` (e-mail com usuário e user-agent para `BUG_REPORT_EMAIL`) |
+| GET | `[ENDPOINT:GET:/api/profile]` | sim | — | `{user}` | ProfileEndpoints.cs | `frontend/app/workspace-client.tsx` |
+| GET | `[ENDPOINT:GET:/api/profiles/{userId}]` | sim | — | `{user}` via `PublicProfile()` — mesmo shape de `PublicUser()` **sem `email`** (corrigido em 2026-10-15, vazava o email de qualquer usuário) | ProfileEndpoints.cs | `frontend/app/workspace-client.tsx` (`openProfile`) |
+| PATCH | `[ENDPOINT:PATCH:/api/profile]` | sim | `UpdateProfileRequest` | `{user}` | ProfileEndpoints.cs | `frontend/app/workspace-client.tsx` (`saveSettings`) |
+| PATCH | `[ENDPOINT:PATCH:/api/profile/status]` | sim | `{Status}` (online\|away\|busy\|do_not_disturb\|invisible) | `{user}` | ProfileEndpoints.cs | `frontend/app/workspace-client.tsx`; empurra `members_changed` (hub de workspace) a todo colega de servidor |
+| POST | `[ENDPOINT:POST:/api/bug-reports]` | sim | `BugReportRequest{Title,Description}` (título 3–120, descrição 10–4000) | 200 `{message}`; 503 se `RESEND_API_KEY`/`EMAIL_FROM`/`BUG_REPORT_EMAIL` faltam; 502 se o envio falhou | BugReportEndpoints.cs | `frontend/app/bug-report.tsx` (e-mail com usuário e user-agent para `BUG_REPORT_EMAIL`) |
 
 ## `[MODULE:FRIENDS]` Amizades
 
@@ -151,7 +151,7 @@ até a primeira resposta.
 Substitui o polling REST periódico que existia em `frontend/app/workspace-client.tsx`
 (chamada privada, amizades/DMs, membros de servidor, menções e presença de
 voz global) por eventos empurrados. Uma conexão por aba/dispositivo logado
-(não por sala) — ver [`backend/WorkspaceRealtime.cs`](../../backend/WorkspaceRealtime.cs)
+(não por sala) — ver [`backend/Realtime/WorkspaceRealtime.cs`](../../backend/Realtime/WorkspaceRealtime.cs)
 e [realtime.md](realtime.md#hub-de-workspace-sessão-de-usuário).
 
 | Método | Rota | Auth | Rate limit | Response | Consumidor |
@@ -180,7 +180,7 @@ Os quatro primeiros são só "algo mudou" — o cliente decide o refetch certo;
 
 ## Divergência confirmada: rotas `/api/voice/{channelId}/signal-ticket`, `/api/voice/{channelId}/ice-servers` e `/ws/voice/{channelId}`
 
-Existem no backend (`Program.cs:140-166`) mas **nenhum arquivo em `frontend/app/`
+Existem no backend (`Endpoints/VoiceEndpoints.cs`) mas **nenhum arquivo em `frontend/app/`
 chama essas três rotas** — confirmado por busca textual em todo `frontend/app/`. O
 frontend usa exclusivamente `/api/calls/{roomId}/...` e `/ws/calls/{roomId}`
 para sinalização, tanto de voz de canal quanto de chamada privada (o

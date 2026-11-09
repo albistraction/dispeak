@@ -8,7 +8,7 @@ test("queda do backend não inicia tempestade de peers nem mantém socket meio-a
   const [room, workspace, backend] = await Promise.all([
     readFile(new URL("frontend/app/room-client.tsx", root), "utf8"),
     readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8"),
-    readFile(new URL("backend/WorkspaceRealtime.cs", root), "utf8"),
+    readFile(new URL("backend/Realtime/WorkspaceRealtime.cs", root), "utf8"),
   ]);
 
   assert.match(room, /SIGNALING_RECONNECT_GRACE_MS = 60_000/);
@@ -101,8 +101,8 @@ test("pagehide de voz e de ligação privada respeitam event.persisted (BFCache)
 test("roster de voz é reconciliado por sessão (duas abas do mesmo usuário não se apagam)", async () => {
   const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   const voiceRoster = await readFile(new URL("frontend/app/workspace-client/voice-roster.ts", root), "utf8");
-  const signaling = await readFile(new URL("backend/VoiceSignaling.cs", root), "utf8");
-  const models = await readFile(new URL("backend/Models.cs", root), "utf8");
+  const signaling = await readFile(new URL("backend/Realtime/VoiceSignaling.cs", root), "utf8");
+  const models = await readFile(new URL("backend/Contracts/Models.cs", root), "utf8");
 
   assert.match(workspace, /voiceRosterStoreRef = useRef\(createVoiceRosterStore\(\)\)/);
   assert.match(workspace, /function removeRealtimePresence\(userId: string, sessionId\?: string\)/);
@@ -207,9 +207,9 @@ test("assinatura da tela pelo SFU falhando pede fallback por P2P já na primeira
 test("exclusividade de voz cross-plataforma: platform viaja no ticket e só expulsa plataforma diferente", async () => {
   const [room, signaling, backplane, models] = await Promise.all([
     readFile(new URL("frontend/app/room-client.tsx", root), "utf8"),
-    readFile(new URL("backend/VoiceSignaling.cs", root), "utf8"),
-    readFile(new URL("backend/VoiceRealtimeBackplane.cs", root), "utf8"),
-    readFile(new URL("backend/Models.cs", root), "utf8"),
+    readFile(new URL("backend/Realtime/VoiceSignaling.cs", root), "utf8"),
+    readFile(new URL("backend/Realtime/VoiceRealtimeBackplane.cs", root), "utf8"),
+    readFile(new URL("backend/Contracts/Models.cs", root), "utf8"),
   ]);
 
   // Frontend manda a plataforma no pedido de ticket (reaproveita isConcordDesktop(),
@@ -246,7 +246,7 @@ test("exclusividade de voz cross-plataforma: platform viaja no ticket e só expu
 test("lease perdido (4012) fecha o socket no backend e o cliente entra de novo sem retomada", async () => {
   const [room, backend] = await Promise.all([
     readFile(new URL("frontend/app/room-client.tsx", root), "utf8"),
-    readFile(new URL("backend/VoiceSignaling.cs", root), "utf8"),
+    readFile(new URL("backend/Realtime/VoiceSignaling.cs", root), "utf8"),
   ]);
   assert.match(backend, /public const int SessionLostCloseCode = 4012;/);
   assert.match(backend, /var renewed = await _backplane\.RenewSessionAsync\(/);
@@ -271,7 +271,7 @@ test("signal_ready decide a retomada ANTES de reenviar intenções e republica a
 test("saída da presença de voz leva a sessão da aba (RT-01) e o roster usa a época", async () => {
   const [workspace, program] = await Promise.all([
     readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8"),
-    readFile(new URL("backend/Program.cs", root), "utf8"),
+    readFile(new URL("backend/Endpoints/VoiceEndpoints.cs", root), "utf8"),
   ]);
   assert.match(workspace, /voicePresenceLeavePath\(sessionId, "\/api\/voice\/presence\/leave"\)/);
   assert.match(workspace, /api\(voicePresenceLeavePath\(voiceSessionId\), \{ method: "DELETE" \}\)/);
@@ -283,8 +283,8 @@ test("saída da presença de voz leva a sessão da aba (RT-01) e o roster usa a 
 
 test("registro SFU no backplane (ARQ-08) e 400 tipado no proxy", async () => {
   const [registry, program, sfu] = await Promise.all([
-    readFile(new URL("backend/SfuSessionRegistry.cs", root), "utf8"),
-    readFile(new URL("backend/Program.cs", root), "utf8"),
+    readFile(new URL("backend/Realtime/SfuSessionRegistry.cs", root), "utf8"),
+    readFile(new URL("backend/Endpoints/VoiceEndpoints.cs", root), "utf8"),
     readFile(new URL("frontend/app/cloudflare-sfu.ts", root), "utf8"),
   ]);
   assert.doesNotMatch(registry, /ConcurrentDictionary/, "estado do SFU não pode ficar num dicionário do processo");
@@ -343,7 +343,7 @@ test("publicação da tela: época conferida depois de cada await, ponte com tim
 test("4012 repetido não vira laço e o servidor renova o lease com o socket aberto (M1)", async () => {
   const [room, backend, program] = await Promise.all([
     readFile(new URL("frontend/app/room-client.tsx", root), "utf8"),
-    readFile(new URL("backend/VoiceSignaling.cs", root), "utf8"),
+    readFile(new URL("backend/Realtime/VoiceSignaling.cs", root), "utf8"),
     readFile(new URL("backend/Program.cs", root), "utf8"),
   ]);
   assert.match(room, /sessionLostRetry\(sessionLostAtRef\.current, Date\.now\(\)\)/);

@@ -9,7 +9,7 @@
     <PackageReference Include="AWSSDK.S3" Version="3.7.510.8" />
     <PackageReference Include="Npgsql" Version="10.0.3" />
     <PackageReference Include="StackExchange.Redis" Version="3.2.1" />
-    <!-- Soundboard (MyInstants, backend/MyInstantsService.cs): o site não tem
+    <!-- Soundboard (MyInstants, backend/Integrations/MyInstantsService.cs): o site não tem
          API pública/JSON — o wrapper de terceiro que existia antes (github.com/
          abdipr/myinstants-api) ficou indisponível (DEPLOYMENT_PAUSED), então o
          backend lê o HTML renderizado pelo servidor diretamente, igual ao que

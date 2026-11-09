@@ -15,9 +15,23 @@ por proxy de URLs coladas no chat.
 
 ## Diretórios e arquivos
 
-Tudo em [`backend/`](../../backend), endpoints inline em
-[`Program.cs`](../../backend/Program.cs); um `Database.<Área>.cs` (partial
-de `AppDatabase`) por domínio grande. Ver
+Tudo em [`backend/`](../../backend), um único projeto e namespace
+(`Circulo.Api`) organizado por camada:
+
+| Pasta | Conteúdo | Pode depender de |
+|---|---|---|
+| `Program.cs` | raiz de composição: pipeline e registro dos módulos de rota | tudo |
+| [`Configuration/`](../../backend/Configuration) | `AddDispeakServices`: DI, CORS, rate limit | tudo |
+| [`Endpoints/`](../../backend/Endpoints) | um `<Área>Endpoints.cs` por área + `EndpointSupport.cs` | Data, Integrations, Realtime, Domain, Contracts |
+| [`Data/`](../../backend/Data) | `AppDatabase` (partial por domínio, `Database.<Área>.cs`) | Domain, Contracts, Services — **nunca HTTP** |
+| [`Integrations/`](../../backend/Integrations) | clientes de terceiros (Cloudflare, Giphy, YouTube, Resend…) | — **nunca o banco** |
+| [`Realtime/`](../../backend/Realtime) | sinalização de voz, backplane, hub de workspace, registries | Data (só a ponte), Contracts |
+| [`Domain/`](../../backend/Domain) | regras puras (`ServerProfileRules`, `ServerRoleRules`) | nada |
+| [`Services/`](../../backend/Services) | hosted services e utilitários (`SessionCleanupService`, `PasswordHasher`) | Data |
+| [`Contracts/`](../../backend/Contracts) | DTOs `sealed record` (`Models.cs`) | nada |
+
+As fronteiras `Data` ↛ HTTP, `Integrations` ↛ banco e "rota só em
+`Endpoints/`" são verificadas por `npm run check:governance`. Ver
 [repository-map.md](repository-map.md) para a lista completa com uma frase
 por arquivo.
 
@@ -25,26 +39,29 @@ por arquivo.
 
 | Símbolo | Arquivo | Responsabilidade |
 |---|---|---|
-| `[SYMBOL:Program]` | [`Program.cs`](../../backend/Program.cs) | composição DI, CORS, rate limiting, exception handler com TraceId, todos os `app.MapX` — ver [api.md](api.md) |
-| `[SYMBOL:AppDatabase]` | [`Database.cs`](../../backend/Database.cs) + `Database.*.cs` | toda a persistência SQL (Npgsql cru, sem EF/Dapper) — ver [database.md](database.md) |
-| `[SYMBOL:VoiceSignalingRegistry]` | [`VoiceSignaling.cs`](../../backend/VoiceSignaling.cs) | tickets de uso único + WebSocket de sinalização + presença "quente" em memória — ver [realtime.md](realtime.md) e [media-and-webrtc.md](media-and-webrtc.md) |
-| `[SYMBOL:WorkspaceRealtimeRegistry]` | [`WorkspaceRealtime.cs`](../../backend/WorkspaceRealtime.cs) | hub WebSocket por sessão de usuário (não por sala) que substitui o polling REST de chamada privada/amizades/DMs/membros/menções/presença de voz global — ver [realtime.md](realtime.md#hub-de-workspace-sessão-de-usuário) |
-| `[SYMBOL:ChatTypingRegistry]` | [`ChatTypingRegistry.cs`](../../backend/ChatTypingRegistry.cs) | indicador de digitação em memória, TTL implícito de 4s |
-| `[SYMBOL:CloudflareTurnService]` | [`CloudflareTurnService.cs`](../../backend/CloudflareTurnService.cs) | troca segredo TURN por credenciais efêmeras; filtra resposta para aceitar só host Cloudflare |
-| `[SYMBOL:CloudflareR2Service]` | [`CloudflareR2Service.cs`](../../backend/CloudflareR2Service.cs) | upload de mídia, detecção real de tipo por magic number |
-| `[SYMBOL:MediaProxyService]` | [`MediaProxyService.cs`](../../backend/MediaProxyService.cs) | download proxy com defesa SSRF (resolve DNS, rejeita IP privado/loopback/link-local) |
+| `[SYMBOL:Program]` | [`Program.cs`](../../backend/Program.cs) | raiz de composição: pipeline (forwarded headers, WebSocket, exception handler com TraceId, CORS, rate limit) e registro dos módulos de `Endpoints/` |
+| `[SYMBOL:AddDispeakServices]` | [`ServiceRegistration.cs`](../../backend/Configuration/ServiceRegistration.cs) | DI de banco, backplane, registries, integrações HTTP, CORS e políticas de rate limit |
+| `[SYMBOL:EndpointSupport]` | [`EndpointSupport.cs`](../../backend/Endpoints/EndpointSupport.cs) | `CurrentUser`, `PublicUser`/`PublicProfile`, validações e cookie de sessão — ver [api.md](api.md) para as rotas por módulo |
+| `[SYMBOL:AppDatabase]` | [`Database.cs`](../../backend/Data/Database.cs) + `Database.*.cs` | toda a persistência SQL (Npgsql cru, sem EF/Dapper) — ver [database.md](database.md) |
+| `[SYMBOL:VoiceSignalingRegistry]` | [`VoiceSignaling.cs`](../../backend/Realtime/VoiceSignaling.cs) | tickets de uso único + WebSocket de sinalização + presença "quente" em memória — ver [realtime.md](realtime.md) e [media-and-webrtc.md](media-and-webrtc.md) |
+| `[SYMBOL:WorkspaceRealtimeRegistry]` | [`WorkspaceRealtime.cs`](../../backend/Realtime/WorkspaceRealtime.cs) | hub WebSocket por sessão de usuário (não por sala) que substitui o polling REST de chamada privada/amizades/DMs/membros/menções/presença de voz global — ver [realtime.md](realtime.md#hub-de-workspace-sessão-de-usuário) |
+| `[SYMBOL:ChatTypingRegistry]` | [`ChatTypingRegistry.cs`](../../backend/Realtime/ChatTypingRegistry.cs) | indicador de digitação em memória, TTL implícito de 4s |
+| `[SYMBOL:CloudflareTurnService]` | [`CloudflareTurnService.cs`](../../backend/Integrations/CloudflareTurnService.cs) | troca segredo TURN por credenciais efêmeras; filtra resposta para aceitar só host Cloudflare |
+| `[SYMBOL:CloudflareR2Service]` | [`CloudflareR2Service.cs`](../../backend/Integrations/CloudflareR2Service.cs) | upload de mídia, detecção real de tipo por magic number |
+| `[SYMBOL:MediaProxyService]` | [`MediaProxyService.cs`](../../backend/Integrations/MediaProxyService.cs) | download proxy com defesa SSRF (resolve DNS, rejeita IP privado/loopback/link-local) |
 | `[SYMBOL:GiphyGifService]` / `[SYMBOL:YouTubeSearchService]` | respectivos | proxies de busca externa, degradação graciosa sem chave |
-| `[SYMBOL:EmailSender]` | [`EmailSender.cs`](../../backend/EmailSender.cs) | e-mail de aprovação via Resend, não lança se falhar |
-| `[SYMBOL:PasswordHasher]` | [`PasswordHasher.cs`](../../backend/PasswordHasher.cs) | PBKDF2-SHA256, 310 mil iterações, geração de tokens opacos |
+| `[SYMBOL:EmailSender]` | [`EmailSender.cs`](../../backend/Integrations/EmailSender.cs) | e-mail de aprovação via Resend, não lança se falhar |
+| `[SYMBOL:PasswordHasher]` | [`PasswordHasher.cs`](../../backend/Services/PasswordHasher.cs) | PBKDF2-SHA256, 310 mil iterações, geração de tokens opacos |
 
 ## Pontos de entrada
 
-`Program.cs` (top-level statements) — todo request HTTP e upgrade WebSocket
-passa por aqui. Inventário completo em [api.md](api.md).
+`Program.cs` (top-level statements) monta o pipeline e chama cada
+`app.Map<Área>Endpoints()`; todo request HTTP e upgrade WebSocket cai num
+módulo de [`Endpoints/`](../../backend/Endpoints). Inventário completo em [api.md](api.md).
 
 ## Dependências internas
 
-`Program.cs` chama `AppDatabase` para tudo que toca banco,
+Os módulos de `Endpoints/` chamam `AppDatabase` para tudo que toca banco,
 `VoiceSignalingRegistry`/`WorkspaceRealtimeRegistry`/`ChatTypingRegistry`
 para estado em memória, e os serviços
 `Cloudflare*`/`Giphy*`/`YouTube*`/`Email*`/`MediaProxy*` para integrações
@@ -94,7 +111,7 @@ Todos — ver [api.md](api.md) para a tabela completa (mais de 55 rotas HTTP
 (boa cobertura), [`VoiceSignalingTests.cs`](../../tests/backend/VoiceSignalingTests.cs)
 (só `CreateTicket` — não cobre `AcceptAsync`, roteamento de mensagens nem
 `CloseRoomAsync`). **Sem nenhum teste**: `AppDatabase` inteiro (nenhum teste
-de integração contra Postgres real), `Program.cs` (nenhum endpoint testado
+de integração contra Postgres real), `Endpoints/` (nenhum endpoint testado
 fim-a-fim), `CloudflareR2Service`, `GiphyGifService`, `YouTubeSearchService`,
 `EmailSender`, `MediaProxyService`, `ChatTypingRegistry`. Ver
 [testing.md](testing.md).

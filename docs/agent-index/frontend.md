@@ -114,7 +114,7 @@ volume e lista de episódios passam a usar a largura disponível sem comprimir
 `load()` inicial; chamada privada, amizades/DMs, membros do servidor (painel
 aberto), menções e presença de voz global (fora da sala ativa) não são mais
 `setInterval` — chegam por push do hub de sessão de usuário
-(`backend/WorkspaceRealtime.cs`, `POST /api/workspace/signal-ticket` +
+(`backend/Realtime/WorkspaceRealtime.cs`, `POST /api/workspace/signal-ticket` +
 `GET /ws/workspace`, ver `.claude/docs/arquitetura.md#hub-de-tempo-real-de-workspace-sessão-de-usuário`
 e [realtime.md](realtime.md#hub-de-workspace-sessão-de-usuário)). Cada evento
 dispara o mesmo GET que antes rodava em loop (`refreshCall`/`refreshSocial`/

@@ -38,9 +38,9 @@ test("o workspace envia o perfil inteiro no POST e o recorte de imagem é o mesm
 });
 
 test("o backend cria o servidor com o perfil na mesma transação, validado pela mesma regra da edição", async () => {
-  const program = await read("backend/Program.cs");
-  const database = await read("backend/Database.Communities.cs");
-  const models = await read("backend/Models.cs");
+  const program = await read("backend/Endpoints/ServerEndpoints.cs");
+  const database = await read("backend/Data/Database.Communities.cs");
+  const models = await read("backend/Contracts/Models.cs");
   assert.match(models, /public sealed record CreateServerRequest\(string Name, string\? Description = null, string\? IconUrl = null, string\? BannerUrl = null, string\? AccentColor = null\);/);
   assert.equal((program.match(/ServerProfileRules\.Normalize\(/g) ?? []).length, 2, "criar e editar usam a mesma validação");
   assert.match(database, /INSERT INTO community_servers \(id, name, owner_id, created_at, description, icon_url, banner_url, accent_color\)/);

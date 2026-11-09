@@ -70,7 +70,7 @@ microfone, não uma track separada nem um broadcast SFU.
 - Busca: `[ENDPOINT:GET:/api/myinstants/search]` (`q`+`page`) e
   `[ENDPOINT:GET:/api/myinstants/trending]` (`page`), ambos autenticados,
   `.RequireRateLimiting("media-search")`. MyInstants não tem API pública/
-  JSON — `backend/MyInstantsService.cs` lê o HTML renderizado pelo próprio
+  JSON — `backend/Integrations/MyInstantsService.cs` lê o HTML renderizado pelo próprio
   `myinstants.com` (`HtmlAgilityPack`), extraindo `id`/`título`/URL do MP3
   de cada `<div class="instant">`. Substituiu, em 2026-10-16, um wrapper de
   terceiro (`myinstants-api.vercel.app`) que ficou indisponível
@@ -82,7 +82,7 @@ microfone, não uma track separada nem um broadcast SFU.
   usa scroll infinito, não paginação com metadado). Sem `IsConfigured`: não
   precisa de credencial.
 - Bytes do MP3: reaproveita `[ENDPOINT:GET:/api/media/proxy]` já existente
-  (`backend/MediaProxyService.cs`, cuja whitelist de `Content-Type` passou
+  (`backend/Integrations/MediaProxyService.cs`, cuja whitelist de `Content-Type` passou
   a aceitar `audio/mpeg`) — nunca aponta pro domínio do MyInstants
   diretamente no cliente, evitando problema de CORS no `decodeAudioData` e
   dispensando entrada nova na CSP (tudo passa pelo próprio domínio do
@@ -526,7 +526,7 @@ Nenhuma outra lib de mídia de terceiro no cliente; o backend não tem lib de
 mídia nenhuma. Soundboard:
 `HtmlAgilityPack` (pura managed) pra ler o HTML do `myinstants.com`
 diretamente — nenhuma lib nova no cliente, a busca é só via backend
-(`backend/MyInstantsService.cs`).
+(`backend/Integrations/MyInstantsService.cs`).
 
 ## Variáveis de ambiente
 
@@ -542,7 +542,7 @@ segredo do lado do cliente controla mídia.
 lado da URL colada e do player oficial do YouTube. O frontend chama somente
 `[ENDPOINT:GET:/api/filmesjr/search]` e
 `[ENDPOINT:GET:/api/filmesjr/titles/{id}]`. O
-[`backend/FilmesJrCatalogService.cs`](../../backend/FilmesJrCatalogService.cs)
+[`backend/Integrations/FilmesJrCatalogService.cs`](../../backend/Integrations/FilmesJrCatalogService.cs)
 autentica server-to-server com `[ENV:FILMESJR_EMAIL]` e
 `[ENV:FILMESJR_PASSWORD]`, mantém Bearer/refresh token em memória e normaliza filme,
 série, temporada, episódio, imagens e URLs de reprodução.

@@ -24,7 +24,7 @@ flowchart TB
 
 ```mermaid
 flowchart TB
-  program["Program.cs<br/>87 endpoints inline, CORS,<br/>rate limit, exception handler"]
+  program["Program.cs + Endpoints/<br/>91 rotas em 15 módulos, CORS,<br/>rate limit, exception handler"]
   db["AppDatabase (partial)<br/>Database.cs + Communities, Direct,<br/>Social, Notifications, Reactions, Roles"]
   sig["VoiceSignalingRegistry<br/>VoiceSignaling.cs"]
   wsr["WorkspaceRealtimeRegistry<br/>WorkspaceRealtime.cs"]
@@ -49,5 +49,5 @@ flowchart TB
 ```
 
 **Fontes**: imports de `frontend/app/page.tsx`, `frontend/app/workspace-client.tsx:14`;
-`backend/Program.cs:9-73`; `backend/VoiceRosterBridge.cs:9-32`;
-`backend/VoiceSignaling.cs:34`.
+`backend/Configuration/ServiceRegistration.cs`; `backend/Realtime/VoiceRosterBridge.cs:9-32`;
+`backend/Realtime/VoiceSignaling.cs:34`.

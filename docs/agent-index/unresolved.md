@@ -15,7 +15,7 @@ não chama nenhuma dessas três rotas
 `/api/calls/{roomId}/signal-ticket`, `/api/calls/{roomId}/ice-servers` e
 `/ws/calls/{roomId}`, tanto para voz de canal quanto para chamada privada.
 As três rotas `/api/voice/.../signal-ticket|ice-servers` e `/ws/voice/...`
-continuam definidas em `backend/Program.cs:140-166` — **hipótese não
+continuam definidas em `backend/Endpoints/VoiceEndpoints.cs` — **hipótese não
 confirmada**: código morto deixado de uma versão anterior, antes de unificar
 voz de canal e chamada privada sob o mesmo mecanismo `/calls/`. Não foi
 possível confirmar se algum outro consumidor (app mobile, script,
@@ -32,7 +32,7 @@ propagar a informação desatualizada.
    para rotas "sobre mim mesmo" (login, `/api/profile`, `/api/admin/pending`
    — admin precisa ver o email pra aprovar cadastro).
 2. ~~`sessions` nunca é limpa` por job de fundo~~ — **resolvido em
-   2026-10-15**: `backend/SessionCleanupService.cs` (`BackgroundService`,
+   2026-10-15**: `backend/Services/SessionCleanupService.cs` (`BackgroundService`,
    roda de hora em hora) apaga `WHERE expires_at < now()`. Também ganhou
    "sair de todos os dispositivos" (`POST /api/auth/logout-all`,
    `AppDatabase.DeleteAllSessionsForUserAsync`) — recurso de segurança que
@@ -146,7 +146,7 @@ regressão visual não percebida por falta da auditoria completa.
 processo de governança visual do zero para cada tela afetada.
 
 **Reconfirmado em 2026-09-14** (migração do polling de workspace para
-WebSocket, `backend/WorkspaceRealtime.cs`): comparação `npm test` antes
+WebSocket, `backend/Realtime/WorkspaceRealtime.cs`): comparação `npm test` antes
 (`frontend/app/workspace-client.tsx`/`tests/rendered-html.test.mjs` restaurados para
 `HEAD` temporariamente) e depois da mudança — **os mesmos 36 testes** (mesmos
 nomes) falham nos dois casos; nenhum foi introduzido nem corrigido por este

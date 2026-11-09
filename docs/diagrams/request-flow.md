@@ -9,7 +9,7 @@ sequenceDiagram
   autonumber
   participant W as workspace-client.tsx
   participant R as room-client.tsx
-  participant B as Backend (Program.cs)
+  participant B as Backend (Endpoints/)
   participant S as VoiceSignalingRegistry
   participant P as Outro participante
 
@@ -36,4 +36,4 @@ entre navegadores.
 **Fontes**: `frontend/app/room-client.tsx:1088-1092` (renovação do TURN),
 `:1172` (ticket), `:1184` (WebSocket), `:1684` (`signal_ready`),
 `SIGNAL_HEARTBEAT_MS = 5_000` em `frontend/app/room-client.tsx`;
-`backend/Program.cs:317,344,411`.
+`backend/Endpoints/VoiceEndpoints.cs`.

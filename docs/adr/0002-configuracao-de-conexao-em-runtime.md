@@ -80,7 +80,7 @@ sondas temporárias: `npm run build` **sem** `API_URL` no ambiente e depois
 ## Decisão
 
 Aprovada pelo dono em 2026-11-01: opção 3. STUN de `ICE_STUN_URLS` em
-`backend/IceStunServers.cs`; resolução da config em `frontend/app/runtime-config.ts`;
+`backend/Realtime/IceStunServers.cs`; resolução da config em `frontend/app/runtime-config.ts`;
 `NEXT_PUBLIC_API_URL`/`NEXT_PUBLIC_MEDIA_CDN_URL` ficam como fallback de
 transição lido em runtime (o Railway expõe as variáveis do serviço ao
 container), a remover quando todo ambiente tiver `API_URL`/`MEDIA_CDN_URL`.
