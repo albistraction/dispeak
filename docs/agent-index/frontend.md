@@ -128,11 +128,12 @@ diretamente pelo WebSocket de voz a cada 80ms (o antigo watchdog redundante
 de 5s em `WorkspaceClient` e o heartbeat REST de 1500ms para
 `voice_presence` foram removidos).
 
-**`localStorage`** (prefixo `concord-`): `concord-theme`,
-`concord-join-output-muted`, `concord-join-mic-muted`,
-`concord-microphone-device`, `concord-voice-settings`. Chaves antigas com
-prefixo `circulo-` podem existir para usuários antigos e **nunca devem ser
-renomeadas** (regra explícita de `convencoes.md`).
+**`localStorage`** (prefixo `dispeak-`): `dispeak-theme`,
+`dispeak-join-output-muted`, `dispeak-join-mic-muted`,
+`dispeak-microphone-device`, `dispeak-voice-settings`, entre outras. Até
+2026-11-09 o prefixo era `concord-`: `frontend/app/legacy-storage.ts` (inline no
+`<head>`) migra essas chaves antes de qualquer leitura. Renomear chave só com
+migração (FE-06).
 
 **Presença geral**: a página gera um `sessionId`, registra interações locais e
 envia `lastActivityAt` para `/api/presence/heartbeat`. O backend agrega abas e

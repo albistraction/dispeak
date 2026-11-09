@@ -7,7 +7,7 @@
 // o dispositivo (setOutputDeviceId); cada dono de elemento aplica ao criar
 // (applyOutputToElement/applyOutputToContext) e reaplica quando muda
 // (onOutputDeviceChange). "" = saída padrão do sistema.
-export const OUTPUT_DEVICE_STORAGE_KEY = "concord-output-device";
+export const OUTPUT_DEVICE_STORAGE_KEY = "dispeak-output-device";
 
 export type OutputDeviceOption = { deviceId: string; label: string };
 type DeviceLike = { kind: string; deviceId: string; label: string };

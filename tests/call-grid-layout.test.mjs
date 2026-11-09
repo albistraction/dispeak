@@ -232,8 +232,8 @@ test("grade e Foco no código: +K, divisor acessível, preferências lembradas e
   // divisor: separator com valor/mínimo/máximo, setas e altura lembrada com try/catch
   assert.match(grid, /role="separator" aria-orientation="horizontal" aria-label="Altura da fileira de membros" aria-controls=\{rowId\} aria-valuenow=\{height\} aria-valuemin=\{bounds\.min\} aria-valuemax=\{bounds\.max\} tabIndex=\{0\}/);
   assert.match(grid, /membersRowKeyHeight\(event\.key, event\.shiftKey, height, area\.height\)/);
-  assert.match(grid, /const MEMBERS_ROW_HEIGHT_KEY = "concord-call-members-row-height";/);
-  assert.match(grid, /const MEMBERS_ROW_HIDDEN_KEY = "concord-call-members-row-hidden";/);
+  assert.match(grid, /const MEMBERS_ROW_HEIGHT_KEY = "dispeak-call-members-row-height";/);
+  assert.match(grid, /const MEMBERS_ROW_HIDDEN_KEY = "dispeak-call-members-row-hidden";/);
   assert.match(grid, /try \{ localStorage\.setItem\(MEMBERS_ROW_HEIGHT_KEY, String\(next\)\); \} catch/);
   assert.match(grid, /\{hidden \? "Mostrar membros" : "Esconder membros"\}/);
   // Foco: destaque sem player para participante sem webcam, clicar de novo solta, "Modo foco" no cabeçalho
@@ -248,8 +248,8 @@ test("grade e Foco no código: +K, divisor acessível, preferências lembradas e
   assert.match(hook, /return \(\) => \{ active = false; window\.clearTimeout\(timer\); \};/);
   assert.match(hook, /if \(!enabled\) return;/);
   // configurações de Voz e vídeo: dois interruptores lembrados no localStorage
-  assert.match(workspace, /const CALL_PRIORITIZE_SPEAKERS_KEY = "concord-call-prioritize-speakers";/);
-  assert.match(workspace, /const CALL_SHOW_NON_VIDEO_KEY = "concord-call-show-non-video";/);
+  assert.match(workspace, /const CALL_PRIORITIZE_SPEAKERS_KEY = "dispeak-call-prioritize-speakers";/);
+  assert.match(workspace, /const CALL_SHOW_NON_VIDEO_KEY = "dispeak-call-show-non-video";/);
   assert.match(workspace, /label: "Priorizar quem está falando"/);
   assert.match(workspace, /label: "Mostrar participantes sem vídeo"/);
   assert.match(workspace, /localStorage\.getItem\(CALL_SHOW_NON_VIDEO_KEY\) !== "0"/, "ligado por padrão");

@@ -1,11 +1,11 @@
 /* Configuração de conexão resolvida em runtime (ADR 0002): o servidor do frontend lê API_URL/MEDIA_CDN_URL
-   a cada requisição e entrega numa <meta name="concord-config"> (app/layout.tsx); o navegador lê a meta, o
+   a cada requisição e entrega numa <meta name="dispeak-config"> (app/layout.tsx); o navegador lê a meta, o
    SSR lê process.env. Nada disso entra no bundle no build — trocar a URL do backend exige só um restart. */
 export type RuntimeConfig = { apiUrl: string; mediaCdnUrl: string };
 type Env = Record<string, string | undefined>;
 type MetaDocument = { querySelector(selector: string): { getAttribute(name: string): string | null } | null };
 
-export const RUNTIME_CONFIG_META = "concord-config";
+export const RUNTIME_CONFIG_META = "dispeak-config";
 export const DEV_API_URL = "http://localhost:8080";
 
 const withoutTrailingSlash = (value: string) => value.trim().replace(/\/$/, "");

@@ -64,11 +64,11 @@ const USER_DOCK_OVERLAP = 8;
 /* banner do servidor: primeiro item da lista de canais, 130 de altura a partir de y=0 e o próximo item 15 abaixo (y=145);
    o cabeçalho de 49 flutua sobre o topo dele e ganha fundo quando ele sai de baixo (130 − 49) */
 const CHANNEL_BANNER_SCROLL_OFFSET = 81;
-const CHANNEL_LIST_WIDTH_KEY = "concord-channel-list-width";
-const CALL_PRIORITIZE_SPEAKERS_KEY = "concord-call-prioritize-speakers";
-const CALL_SHOW_NON_VIDEO_KEY = "concord-call-show-non-video";
-const MEMBERS_OPEN_KEY = "concord-members-open";
-const COLLAPSED_CATEGORIES_KEY = "concord-collapsed-categories";
+const CHANNEL_LIST_WIDTH_KEY = "dispeak-channel-list-width";
+const CALL_PRIORITIZE_SPEAKERS_KEY = "dispeak-call-prioritize-speakers";
+const CALL_SHOW_NON_VIDEO_KEY = "dispeak-call-show-non-video";
+const MEMBERS_OPEN_KEY = "dispeak-members-open";
+const COLLAPSED_CATEGORIES_KEY = "dispeak-collapsed-categories";
 const WIDE_LAYOUT_QUERY = "(min-width: 1024px)";
 const SERVER_MENU_ITEM = "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-stone-700 hover:bg-brand-500 hover:text-white dark:text-stone-200 dark:hover:bg-brand-500 dark:hover:text-white";
 /* tela de Amigos: abas de 32 com raio 4; linhas de 62 com divisor em cima (some no hover dela e da de baixo); ações redondas de 36 */
@@ -284,7 +284,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [outputMuted, setOutputMuted] = useState(false);
   const [joinMicMuted, setJoinMicMuted] = useState(() => readJoinMuted().micMuted);
   const [joinOutputMuted, setJoinOutputMuted] = useState(() => readJoinMuted().outputMuted);
-  const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(() => { try { return normalizeVoiceSettings(JSON.parse(localStorage.getItem("concord-voice-settings") ?? "null")); } catch { return { ...DEFAULT_VOICE_SETTINGS }; } });
+  const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(() => { try { return normalizeVoiceSettings(JSON.parse(localStorage.getItem("dispeak-voice-settings") ?? "null")); } catch { return { ...DEFAULT_VOICE_SETTINGS }; } });
   const [settingsDraft, setSettingsDraft] = useState<VoiceSettings | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   // "Sair de todos os dispositivos" (ver docs/agent-index/unresolved.md item
@@ -460,7 +460,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   function toggleSidebarCollapsed() {
     setSidebarCollapsed((current) => {
       const next = !current;
-      localStorage.setItem("concord-sidebar-collapsed", next ? "1" : "0");
+      localStorage.setItem("dispeak-sidebar-collapsed", next ? "1" : "0");
       return next;
     });
   }
@@ -1168,7 +1168,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     void refreshOutputDevices().catch(() => undefined);
     const preferred = devices.some((device) => device.deviceId === selectedMicrophone) ? selectedMicrophone : devices[0]?.deviceId ?? "";
     setSelectedMicrophone(preferred);
-    if (preferred) localStorage.setItem("concord-microphone-device", preferred);
+    if (preferred) localStorage.setItem("dispeak-microphone-device", preferred);
     return preferred;
   }
 
@@ -1244,8 +1244,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       if (activeVoiceChannelId && !await activeRoomRef.current?.applyVoiceSettings(settingsDraft, selectedMicrophone || undefined))
         throw new Error("Não foi possível aplicar as configurações ao microfone atual.");
       setVoiceSettings(settingsDraft);
-      localStorage.setItem("concord-voice-settings", JSON.stringify(settingsDraft));
-      if (selectedMicrophone) localStorage.setItem("concord-microphone-device", selectedMicrophone);
+      localStorage.setItem("dispeak-voice-settings", JSON.stringify(settingsDraft));
+      if (selectedMicrophone) localStorage.setItem("dispeak-microphone-device", selectedMicrophone);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Falha ao salvar configurações.");
     } finally { setSettingsSaving(false); }
@@ -1747,7 +1747,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     const previous = selectedMicrophone;
     setSelectedMicrophone(deviceId);
     if (!await activeRoomRef.current?.changeMicrophone(deviceId)) setSelectedMicrophone(previous);
-    else localStorage.setItem("concord-microphone-device", deviceId);
+    else localStorage.setItem("dispeak-microphone-device", deviceId);
   }
 
   function toggleVoiceMute() {
@@ -1777,14 +1777,14 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   function changeMasterVolume(value: number) {
     const next = Math.min(1, Math.max(0, value));
     setMasterVolume(next);
-    localStorage.setItem("concord-master-volume", String(next));
+    localStorage.setItem("dispeak-master-volume", String(next));
   }
 
   function changeMemberVolume(userId: string, value: number) {
     const next = Math.min(1, Math.max(0, value));
     setMemberVolumes((current) => {
       const updated = { ...current, [userId]: next };
-      localStorage.setItem("concord-member-volumes", JSON.stringify(updated));
+      localStorage.setItem("dispeak-member-volumes", JSON.stringify(updated));
       return updated;
     });
   }
@@ -1792,7 +1792,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   function changeMicGain(value: number) {
     const next = Math.min(2, Math.max(0, value));
     setMicGain(next);
-    localStorage.setItem("concord-mic-gain", String(next));
+    localStorage.setItem("dispeak-mic-gain", String(next));
   }
 
   function handleLocalVoiceActivity(level: number, muted: boolean, rawLevel = level) {
@@ -1860,7 +1860,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       return;
     }
     setVoiceSettings(next);
-    localStorage.setItem("concord-voice-settings", JSON.stringify(next));
+    localStorage.setItem("dispeak-voice-settings", JSON.stringify(next));
   }
 
   // Escolha do supressor no menu rápido do microfone (o botão do dock acima é
@@ -1874,12 +1874,12 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       return;
     }
     setVoiceSettings(next);
-    localStorage.setItem("concord-voice-settings", JSON.stringify(next));
+    localStorage.setItem("dispeak-voice-settings", JSON.stringify(next));
   }
 
   function updateJoinMicMuted(checked: boolean) {
     setJoinMicMuted(checked);
-    localStorage.setItem("concord-join-mic-muted", checked ? "1" : "0");
+    localStorage.setItem("dispeak-join-mic-muted", checked ? "1" : "0");
   }
 
   function updateCallPrioritizeSpeakers(checked: boolean) {
@@ -1894,7 +1894,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
 
   function updateJoinOutputMuted(checked: boolean) {
     setJoinOutputMuted(checked);
-    localStorage.setItem("concord-join-output-muted", checked ? "1" : "0");
+    localStorage.setItem("dispeak-join-output-muted", checked ? "1" : "0");
   }
 
   const micControlMuted = activeVoiceChannelId ? voiceMuted : joinMicMuted;
@@ -1961,7 +1961,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
 
   function changeTheme(next: "light" | "dark") {
     setTheme(next);
-    localStorage.setItem("concord-theme", next);
+    localStorage.setItem("dispeak-theme", next);
   }
   function toggleTheme() { changeTheme(theme === "dark" ? "light" : "dark"); }
 

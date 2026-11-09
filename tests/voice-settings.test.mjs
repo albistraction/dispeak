@@ -262,5 +262,5 @@ test("volumes e ganho sem valor salvo não viram zero", async () => {
   const preferences = await readFile(new URL("../frontend/app/workspace-client/local-preferences.ts", import.meta.url), "utf8");
   const room = await readFile(new URL("../frontend/app/room-client.tsx", import.meta.url), "utf8");
   for (const key of ["MIC_GAIN_KEY", "MASTER_VOLUME_KEY"]) assert.ok(preferences.includes(`Number(read(storage, ${key}) ?? Number.NaN)`), key);
-  assert.ok(room.includes('Number(localStorage.getItem("concord-screen-volume") ?? Number.NaN)'));
+  assert.ok(room.includes('Number(localStorage.getItem("dispeak-screen-volume") ?? Number.NaN)'));
 });

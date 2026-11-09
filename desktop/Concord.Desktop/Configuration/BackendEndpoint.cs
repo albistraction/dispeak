@@ -7,15 +7,17 @@ namespace Concord.Desktop.Configuration;
 
 /// <summary>
 /// Endereço do backend resolvido em runtime (ADR 0002): o app não traz a URL da API
-/// fixa — pergunta ao frontend que já carrega (<c>GET /__concord/config</c>, a mesma
-/// <c>API_URL</c> que a página recebe na meta <c>concord-config</c>). Trocar o domínio
+/// fixa — pergunta ao frontend que já carrega (<c>GET /__dispeak/config</c>, a mesma
+/// <c>API_URL</c> que a página recebe na meta <c>dispeak-config</c>; um frontend ainda na marca
+/// antiga só tem <c>/__concord/config</c>, tentado em seguida). Trocar o domínio
 /// do backend passa a ser só mudar a variável no serviço frontend, sem nova versão do app.
 /// <c>CONCORD_API_URL</c> continua valendo como atalho de desenvolvimento.
 /// Falha (rede, resposta inválida) devolve null sem memorizar: a próxima chamada tenta de novo.
 /// </summary>
 public sealed class BackendEndpoint
 {
-    public const string ConfigPath = "/__concord/config";
+    public const string ConfigPath = "/__dispeak/config";
+    public const string LegacyConfigPath = "/__concord/config";
 
     private readonly HttpClient _http;
     private readonly Uri _webUrl;
@@ -36,17 +38,25 @@ public sealed class BackendEndpoint
     {
         if (_resolved is not null) return _resolved;
         if (_override is not null) return _resolved = ParseApiUrl(_override);
-        try
+        foreach (var path in new[] { ConfigPath, LegacyConfigPath })
         {
-            var config = await _http.GetFromJsonAsync<RuntimeConfigPayload>(new Uri(_webUrl, ConfigPath), ct).ConfigureAwait(false);
-            var apiUrl = ParseApiUrl(config?.ApiUrl);
-            if (apiUrl is not null) _resolved = apiUrl;
-            return apiUrl;
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or NotSupportedException)
-        {
+            try
+            {
+                var config = await _http.GetFromJsonAsync<RuntimeConfigPayload>(new Uri(_webUrl, path), ct).ConfigureAwait(false);
+                var apiUrl = ParseApiUrl(config?.ApiUrl);
+                if (apiUrl is not null) return _resolved = apiUrl;
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+            {
+                continue; // frontend ainda sem o caminho novo: tenta o antigo
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or NotSupportedException)
+            {
+                return null;
+            }
             return null;
         }
+        return null;
     }
 
     /// <summary>Só https (ou http no próprio computador, para desenvolvimento), absoluta e sem credenciais na URL.</summary>

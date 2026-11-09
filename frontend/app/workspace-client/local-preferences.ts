@@ -7,14 +7,14 @@
 type StorageLike = Pick<Storage, "getItem">;
 export type Theme = "light" | "dark";
 
-export const THEME_KEY = "concord-theme";
-export const SIDEBAR_COLLAPSED_KEY = "concord-sidebar-collapsed";
-export const JOIN_MIC_MUTED_KEY = "concord-join-mic-muted";
-export const JOIN_OUTPUT_MUTED_KEY = "concord-join-output-muted";
-export const MICROPHONE_DEVICE_KEY = "concord-microphone-device";
-export const MASTER_VOLUME_KEY = "concord-master-volume";
-export const MEMBER_VOLUMES_KEY = "concord-member-volumes";
-export const MIC_GAIN_KEY = "concord-mic-gain";
+export const THEME_KEY = "dispeak-theme";
+export const SIDEBAR_COLLAPSED_KEY = "dispeak-sidebar-collapsed";
+export const JOIN_MIC_MUTED_KEY = "dispeak-join-mic-muted";
+export const JOIN_OUTPUT_MUTED_KEY = "dispeak-join-output-muted";
+export const MICROPHONE_DEVICE_KEY = "dispeak-microphone-device";
+export const MASTER_VOLUME_KEY = "dispeak-master-volume";
+export const MEMBER_VOLUMES_KEY = "dispeak-member-volumes";
+export const MIC_GAIN_KEY = "dispeak-mic-gain";
 
 function browserStorage(): StorageLike | null {
   try { return typeof window !== "undefined" ? window.localStorage : null; } catch { return null; /* armazenamento bloqueado pelo navegador: vale o padrão */ }

@@ -41,6 +41,10 @@ public partial class App : System.Windows.Application
         }));
         Exit += (_, _) => _singleInstance.Dispose();
 
+        // Só a instância primária, antes de qualquer arquivo de dados ser aberto (tema, WebView2, trace):
+        // %LocalAppData%Concord vira %LocalAppData%Dispeak sem perder o login.
+        AppDataFolder.MigrateLegacy();
+
         InitializeComponent();
         DispatcherUnhandledException += OnDispatcherUnhandledException;
     }

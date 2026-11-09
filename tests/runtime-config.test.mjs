@@ -6,7 +6,7 @@ import { DEV_API_URL, RUNTIME_CONFIG_META, configFromEnv, configFromMeta, getRun
 const root = new URL("../", import.meta.url);
 const docWithMeta = (content) => ({ querySelector: (selector) => selector === `meta[name="${RUNTIME_CONFIG_META}"]` && content !== undefined ? { getAttribute: (name) => name === "content" ? content : null } : null });
 
-test("no navegador a meta concord-config vence o env e o padrão", () => {
+test("no navegador a meta dispeak-config vence o env e o padrão", () => {
   const config = resolveRuntimeConfig(docWithMeta('{"apiUrl":"https://api.exemplo.com/","mediaCdnUrl":"https://cdn.exemplo.com/"}'), { API_URL: "https://outro.exemplo" });
   assert.deepEqual(config, { apiUrl: "https://api.exemplo.com", mediaCdnUrl: "https://cdn.exemplo.com" });
 });
@@ -52,7 +52,9 @@ test("layout entrega a meta por requisição e os consumidores leem o módulo de
   const [layout, apiClient, roomCdn, workspaceCdn, dockerfile] = await Promise.all(["frontend/app/layout.tsx", "frontend/app/api-client.ts", "frontend/app/room-client/media-cdn.ts", "frontend/app/workspace-client/media-cdn.ts", "frontend/Dockerfile"].map((file) => readFile(new URL(file, root), "utf8")));
   assert.match(layout, /export const dynamic = "force-dynamic"/);
   assert.match(layout, /<meta name=\{RUNTIME_CONFIG_META\} content=\{serializeRuntimeConfig\(configFromEnv\(process\.env\)\)\} \/>/);
-  assert.doesNotMatch(layout, /<script/);
+  // A configuração de conexão nunca vai num <script> inline: o único script do layout é a migração das
+  // preferências locais (app/legacy-storage.ts), que não carrega endereço nenhum.
+  assert.deepEqual(layout.match(/<script[^>]*>/g), ["<script dangerouslySetInnerHTML={{ __html: LEGACY_STORAGE_MIGRATION_SCRIPT }} />"]);
   // Função, não constante: o valor é lido no uso, nunca congelado no import (ver o teste da corrida abaixo).
   assert.match(apiClient, /export const apiUrl = \(\) => getRuntimeConfig\(\)\.apiUrl;/);
   for (const cdn of [roomCdn, workspaceCdn]) assert.match(cdn, /export const mediaCdnUrl = \(\) => getRuntimeConfig\(\)\.mediaCdnUrl;/);

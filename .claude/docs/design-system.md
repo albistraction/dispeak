@@ -143,7 +143,7 @@ Dispeak (`brand-*`, `stone-*`), `lucide-react` e tema claro/escuro reais.
 O tema **não** segue `prefers-color-scheme` sozinho — é controlado por um
 `data-theme="light"|"dark"` escrito pelo próprio app (`toggleTheme()` em
 `workspace-client.tsx`, mesma leitura em `frontend/app/page.tsx` e
-`complete-emoji-picker.tsx`) e persistido em `localStorage["concord-theme"]`
+`complete-emoji-picker.tsx`) e persistido em `localStorage["dispeak-theme"]`
 (chave antiga, não renomear). O `@custom-variant dark` em `globals.css`
 prende o variant `dark:` do Tailwind a esse atributo, não ao padrão nativo:
 

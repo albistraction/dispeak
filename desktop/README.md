@@ -72,7 +72,7 @@ Build Tools, sem Windows SDK separado.
 ```powershell
 cd desktop\Concord.Desktop
 $env:CONCORD_WEB_URL = "http://localhost:3000"   # aponte pro frontend local
-$env:CONCORD_API_URL = "http://localhost:8080"   # opcional: sem ela, o app lê a API_URL do frontend em /__concord/config
+$env:CONCORD_API_URL = "http://localhost:8080"   # opcional: sem ela, o app lê a API_URL do frontend em /__dispeak/config
 dotnet run -r win-x64
 ```
 

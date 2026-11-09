@@ -31,7 +31,7 @@ que a tarefa pede.
   do backend, como já é o caso de `/api/calls/{roomId}/ice-servers`.
   Desde 2026-11-01 ([ADR 0002](docs/adr/0002-configuracao-de-conexao-em-runtime.md)):
   a URL do backend é a variável de **runtime** `API_URL` do serviço frontend,
-  entregue ao navegador pela `<meta name="concord-config">` e lida com
+  entregue ao navegador pela `<meta name="dispeak-config">` e lida com
   `apiUrl()` no momento do uso; o STUN vem do backend (`ICE_STUN_URLS`). Não
   crie `NEXT_PUBLIC_*` nem constante de conexão avaliada no import.
 - **Origem nova (API, `wss:`, mídia) precisa entrar na CSP em `frontend/worker/index.ts`.**

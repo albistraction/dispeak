@@ -1,6 +1,6 @@
 /**
- * Ponte para o Concord Desktop (WPF + WebView2). Só existe
- * `window.concordDesktop` dentro do app nativo — a versão web comum roda sem
+ * Ponte para o app desktop do Dispeak (WPF + WebView2). Só existe
+ * `window.dispeakDesktop` dentro do app nativo — a versão web comum roda sem
  * nada disto, `chrome.webview` nunca existe num navegador normal.
  */
 export type CaptureSource = { kind: "window" | "screen"; processId: number; windowHandle: number; processName: string; windowTitle: string; iconBase64: string | null; thumbnailBase64: string | null };
@@ -41,7 +41,7 @@ const CAPTURE_STOP_TIMEOUT_MS = 10_000;
 
 declare global {
   interface Window {
-    concordDesktop?: ConcordDesktopBridge;
+    dispeakDesktop?: ConcordDesktopBridge;
     chrome?: { webview?: { postMessage(message: unknown): void; addEventListener(type: "message", listener: (event: MessageEvent<unknown>) => void): void } };
   }
 }
@@ -202,6 +202,6 @@ export function isConcordDesktop(): boolean {
 /** Chame uma vez, cedo (ex.: no módulo de topo de app/room-client.tsx). Idempotente. */
 export function ensureConcordDesktopBridge(): ConcordDesktopBridge | undefined {
   if (typeof window === "undefined" || !window.chrome?.webview) return undefined;
-  if (!window.concordDesktop) window.concordDesktop = createBridge();
-  return window.concordDesktop;
+  if (!window.dispeakDesktop) window.dispeakDesktop = createBridge();
+  return window.dispeakDesktop;
 }

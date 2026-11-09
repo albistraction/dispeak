@@ -33,7 +33,7 @@ component dinâmico por requisição (lê `headers()`).
      `API_URL` (de preferência `https://${{backend.RAILWAY_PUBLIC_DOMAIN}}`)
      e `MEDIA_CDN_URL`.
    - `frontend/app/layout.tsx` lê essas variáveis a cada requisição e as entrega numa
-     `<meta name="concord-config" content='{"apiUrl":…,"mediaCdnUrl":…}'>`.
+     `<meta name="dispeak-config" content='{"apiUrl":…,"mediaCdnUrl":…}'>` (era `concord-config` até 2026-11-09).
      Sem script inline novo.
    - `frontend/app/api-client.ts` passa a resolver `API_URL` assim: no navegador, pela
      meta; no SSR, por `process.env.API_URL`. Os 16 usos em 6 arquivos não
@@ -71,7 +71,7 @@ sondas temporárias: `npm run build` **sem** `API_URL` no ambiente e depois
   `ReferenceError` nem valor de build embutido.
 - **Desktop:** o WebView2 carrega `CONCORD_WEB_URL` e recebe a meta como
   qualquer navegador. Para a checagem de atualização (chamada nativa, fora da
-  página), o app lê a mesma `API_URL` em `GET /__concord/config`
+  página), o app lê a mesma `API_URL` em `GET /__dispeak/config` (o alias `/__concord/config` segue para apps instalados antigos)
   (`frontend/worker/runtime-config-endpoint.ts` →
   `desktop/Concord.Desktop/Configuration/BackendEndpoint.cs`) — desde
   2026-11-08 não há mais URL de backend fixa no executável; `CONCORD_API_URL`

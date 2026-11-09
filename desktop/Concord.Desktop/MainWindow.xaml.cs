@@ -320,7 +320,7 @@ public partial class MainWindow : Window
         try
         {
             if (Browser.CoreWebView2 is not { } core) return;
-            SplashTheme.Save(await core.ExecuteScriptAsync("localStorage.getItem(\"concord-theme\")"));
+            SplashTheme.Save(await core.ExecuteScriptAsync(SplashTheme.ThemeScript));
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
         {

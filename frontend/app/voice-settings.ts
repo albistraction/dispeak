@@ -25,7 +25,7 @@ export type VoiceSettings = {
   autoSensitivity: boolean;
   /** Controle de sensibilidade 0–100 (limiar manual do gate e limiar do anel de fala). */
   sensitivity: number;
-  /** Versão do formato salvo em localStorage ("concord-voice-settings") — ver normalizeVoiceSettings. */
+  /** Versão do formato salvo em localStorage ("dispeak-voice-settings") — ver normalizeVoiceSettings. */
   version: number;
 };
 

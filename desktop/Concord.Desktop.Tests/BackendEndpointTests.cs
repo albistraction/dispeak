@@ -32,7 +32,19 @@ public class BackendEndpointTests
 
         Assert.Equal(new Uri("https://api.exemplo.dev"), await endpoint.GetAsync(CancellationToken.None));
         Assert.Equal(new Uri("https://api.exemplo.dev"), await endpoint.GetAsync(CancellationToken.None));
-        Assert.Equal([new Uri("https://concord.exemplo.dev/__concord/config")], handler.Requests);
+        Assert.Equal([new Uri("https://concord.exemplo.dev/__dispeak/config")], handler.Requests);
+    }
+
+    [Fact]
+    public async Task Frontend_ainda_na_marca_antiga_responde_pelo_caminho_antigo()
+    {
+        var handler = new StubHandler()
+            .Then(_ => new HttpResponseMessage(HttpStatusCode.NotFound))
+            .ThenJson("""{"apiUrl":"https://api.exemplo.dev"}""");
+        var endpoint = new BackendEndpoint(new HttpClient(handler), WebUrl, apiUrlOverride: null);
+
+        Assert.Equal(new Uri("https://api.exemplo.dev"), await endpoint.GetAsync(CancellationToken.None));
+        Assert.Equal([new Uri("https://concord.exemplo.dev/__dispeak/config"), new Uri("https://concord.exemplo.dev/__concord/config")], handler.Requests);
     }
 
     [Fact]

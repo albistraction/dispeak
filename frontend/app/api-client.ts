@@ -1,6 +1,6 @@
 import { getRuntimeConfig } from "./runtime-config";
 
-/* resolvida em runtime (meta concord-config no navegador, process.env no SSR) — ver app/runtime-config.ts */
+/* resolvida em runtime (meta dispeak-config no navegador, process.env no SSR) — ver app/runtime-config.ts */
 export const apiUrl = () => getRuntimeConfig().apiUrl;
 
 /* rotas do próprio fluxo de login/cadastro tratam seu 401 com mensagem específica; não devem disparar o bounce de sessão expirada */

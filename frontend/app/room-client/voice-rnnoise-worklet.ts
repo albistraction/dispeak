@@ -24,7 +24,7 @@
 // com voz). Mesmo padrão dos outros worklets: string JS carregada por Blob e
 // exportada para o teste executar o processador real em Node
 // (tests/voice-rnnoise-worklet.test.mjs).
-export const VOICE_RNNOISE_WORKLET_NAME = "concord-voice-rnnoise";
+export const VOICE_RNNOISE_WORKLET_NAME = "dispeak-voice-rnnoise";
 
 /** Detector de voz (sempre ligado: o nivelador depende dele). */
 export type VoiceActivityParams = {

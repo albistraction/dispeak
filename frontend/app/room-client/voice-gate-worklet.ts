@@ -67,7 +67,7 @@ export function noiseFloorFromHistogram(histogram: ArrayLike<number>, total: num
   return Math.min(maxRms, Math.max(minRms / 3, floor));
 }
 
-export const VOICE_GATE_WORKLET_NAME = "concord-voice-gate";
+export const VOICE_GATE_WORKLET_NAME = "dispeak-voice-gate";
 
 export type VoiceGateConfig = { apply: boolean; auto: boolean; manualThresholdRms: number; /** Relatórios de nível ~15×/s (padrão ligado). */ reportLevels?: boolean };
 export type VoiceGateLevel = { rms: number; floorRms: number; thresholdRms: number };

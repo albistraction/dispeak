@@ -16,7 +16,7 @@ Regras (detalhe em `docs/architecture/rules.md`):
 - **FE-03** sockets/peers/streams/timers em `useRef`; efeito que abre recurso tem cleanup + `let active = true`.
 - **FE-04** sem Context/Redux/Zustand/React Query; pai→filho por `forwardRef` + `useImperativeHandle` (`XHandle`).
 - **FE-05** polling por `setTimeout` recursivo com backoff; nada volta a polling se já está em `/ws/workspace`.
-- **FE-06** não renomear chaves `circulo-*`/`concord-*` do `localStorage`.
+- **FE-06** chave de `localStorage` nova usa `dispeak-`; renomear chave existente só com migração antes da primeira leitura (modelo: `frontend/app/legacy-storage.ts`).
 - **FE-09** erro de ação do usuário → toast `kind: "error"` ou `<FormError>`; falha transitória em fundo → mantém o estado, sem toast, `catch { /* por quê */ }`; `.catch(() => undefined)` só em melhor esforço (`play()`, beacon, limpeza).
 - **OBS-02** diagnóstico com `console.debug`/`console.warn` prefixado `Concord:`; nada de `console.log`.
 - **FE-08** lógica pura vai para `frontend/app/room-client/*.ts` ou `frontend/app/workspace-client/*.ts` com teste em `tests/`.

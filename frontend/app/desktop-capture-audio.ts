@@ -75,7 +75,7 @@ class ConcordRingReaderProcessor extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor("concord-ring-reader", ConcordRingReaderProcessor);
+registerProcessor("dispeak-ring-reader", ConcordRingReaderProcessor);
 `;
 
 /**
@@ -90,7 +90,7 @@ export async function createDesktopGameAudioTrack(audioContext: AudioContext): P
     URL.revokeObjectURL(workletUrl);
   }
 
-  const node = new AudioWorkletNode(audioContext, "concord-ring-reader", { numberOfOutputs: 1, outputChannelCount: [2] });
+  const node = new AudioWorkletNode(audioContext, "dispeak-ring-reader", { numberOfOutputs: 1, outputChannelCount: [2] });
   const destination = audioContext.createMediaStreamDestination();
   node.connect(destination);
 

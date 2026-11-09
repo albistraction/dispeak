@@ -39,11 +39,9 @@ public static class DesktopEnvironment
     /// converte na CPU, como até a 1.0.4). Ligado por padrão.</summary>
     public static bool CaptureNv12Enabled => Environment.GetEnvironmentVariable("CONCORD_CAPTURE_NV12") != "0";
 
-    public static string CaptureTraceFile => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Concord", "capture-trace.log");
+    public static string CaptureTraceFile => Path.Combine(AppDataFolder.Root, "capture-trace.log");
 
-    public static string UserDataFolder => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Concord", "WebView2");
+    public static string UserDataFolder => Path.Combine(AppDataFolder.Root, "WebView2");
 
     public static TimeSpan FrontendVersionPollInterval => TimeSpan.FromMinutes(5);
     public static TimeSpan NativeUpdatePollInterval => TimeSpan.FromMinutes(30);

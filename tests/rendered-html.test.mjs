@@ -9,7 +9,7 @@ const backendHostSource = async () => {
   return (await Promise.all(["Program.cs", ...endpoints.map((name) => `Endpoints/${name}`)].map((name) => readFile(new URL(`backend/${name}`, root), "utf8")))).join("\n");
 };
 
-// A CSP e a meta concord-config saem do process.env da REQUISIÇÃO (ADR 0002): o teste troca as variáveis entre
+// A CSP e a meta dispeak-config saem do process.env da REQUISIÇÃO (ADR 0002): o teste troca as variáveis entre
 // chamadas do mesmo worker buildado, o que só passa se nada ficou congelado no build.
 const RUNTIME_ENV_KEYS = ["API_URL", "MEDIA_CDN_URL", "NEXT_PUBLIC_API_URL", "NEXT_PUBLIC_MEDIA_CDN_URL"];
 async function renderWithEnv(env) {
@@ -69,7 +69,7 @@ test("CSP monta o wss: do connect-src a partir da API_URL de runtime, sem domín
 
 test("layout entrega a configuração de runtime numa meta, por requisição", async () => {
   const { html } = await renderWithEnv({ API_URL: "https://api.exemplo.com", MEDIA_CDN_URL: "https://cdn.exemplo.com" });
-  assert.match(html, /<meta name="concord-config" content="\{&quot;apiUrl&quot;:&quot;https:\/\/api\.exemplo\.com&quot;,&quot;mediaCdnUrl&quot;:&quot;https:\/\/cdn\.exemplo\.com&quot;\}"\/>/);
+  assert.match(html, /<meta name="dispeak-config" content="\{&quot;apiUrl&quot;:&quot;https:\/\/api\.exemplo\.com&quot;,&quot;mediaCdnUrl&quot;:&quot;https:\/\/cdn\.exemplo\.com&quot;\}"\/>/);
   const other = await renderWithEnv({ API_URL: "https://outra.exemplo.com" });
   assert.match(other.html, /&quot;apiUrl&quot;:&quot;https:\/\/outra\.exemplo\.com&quot;/);
   assert.doesNotMatch(other.html, /api\.exemplo\.com/);
@@ -167,7 +167,7 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(workspace, /Padrão/);
   assert.match(workspace, /Forte/);
   assert.match(workspace, /Não altera filmes nem transmissões\./);
-  assert.match(workspace, /concord-voice-settings/);
+  assert.match(workspace, /dispeak-voice-settings/);
   assert.match(workspace, /applyVoiceSettings/);
   assert.match(workspace, /Mutar microfone/);
   assert.match(workspace, /Mutar som/);
@@ -507,7 +507,7 @@ test("limita o upload da malha e otimiza a tela para vídeo", async () => {
   const shareDialog = await readFile(new URL("frontend/app/room-client/screen-share-dialog.tsx", root), "utf8");
   assert.match(shareDialog, /Máxima nitidez — até 8 Mbps/);
   assert.match(shareDialog, /Jogo do Windows — áudio isolado, até 4,5 Mbps/);
-  assert.match(room, /concord-screen-profile/);
+  assert.match(room, /dispeak-screen-profile/);
 
   // adaptação por par usando a perda relatada pelo receptor
   assert.match(room, /remote-inbound-rtp/);
@@ -965,7 +965,7 @@ test("mantém o compositor visível, organiza mídia no dock e oferece tema e da
   assert.match(workspace, /RiVideoOnFill className="h-5 w-5" \/> : <RiVideoOffFill className="h-5 w-5" \/>/);
   assert.match(workspace, /RiMovieFill className="h-5 w-5" \/>/);
   assert.match(workspace, /data-theme=\{theme\}/);
-  assert.match(workspace, /concord-theme/);
+  assert.match(workspace, /dispeak-theme/);
   assert.match(sounds, /"message": \{ tones:/);
   assert.match(room, /chat-terminal primary-chat flex min-h-0 flex-1 flex-col[\s\S]*?ref=\{chatLogRef\}/);
   assert.match(css, /@custom-variant dark \(&:where\(\[data-theme="dark"\], \[data-theme="dark"\] \*\)\)/);
@@ -1431,7 +1431,7 @@ test("favorita GIFs de verdade numa aba pessoal, vazia até o usuário marcar al
 
   assert.doesNotMatch(room, /GIF_DISCOVERY_TERMS = \[\s*"Favoritos"/);
   assert.match(room, /const GIF_DISCOVERY_TERMS = \["GIFs em alta", "hello", "lol", "love", "happy birthday"\];/);
-  assert.match(room, /const GIF_FAVORITES_KEY = "concord-gif-favorites";/);
+  assert.match(room, /const GIF_FAVORITES_KEY = "dispeak-gif-favorites";/);
   assert.match(room, /useState<GifResult\[\]>\(\(\) => \{ try \{ return JSON\.parse\(localStorage\.getItem\(GIF_FAVORITES_KEY\) \?\? "\[\]"\); \} catch \{ return \[\]; \} \}\)/);
   assert.match(room, /localStorage\.setItem\(GIF_FAVORITES_KEY, JSON\.stringify\(gifFavorites\)\)/);
   assert.match(room, /function isGifFavorite\(id: string\)/);
@@ -1949,7 +1949,7 @@ test("soundboard: o botão só existe durante chamada ativa e o som é evento na
   assert.match(play, /playSoundboardBuffer\(buffer, context, Math\.min\(1, Math\.max\(0, mix\.masterVolume \* \(mix\.memberVolumes\[userId\] \?\? 1\)\)\), output\)/);
 
   // preferências locais persistidas com try/catch, na chave própria
-  assert.match(soundboard, /export const SOUNDBOARD_PREFS_KEY = "concord-soundboard";/);
+  assert.match(soundboard, /export const SOUNDBOARD_PREFS_KEY = "dispeak-soundboard";/);
   assert.match(soundboard, /try \{ localStorage\.setItem\(SOUNDBOARD_PREFS_KEY, JSON\.stringify\(prefs\)\); \} catch/);
   assert.match(workspace, /soundboardVolume=\{soundboardPrefs\.volume\} soundboardMuted=\{soundboardPrefs\.muted\} onSoundboardActivity=\{markSoundboardActivity\}/);
 });

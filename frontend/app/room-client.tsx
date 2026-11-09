@@ -61,7 +61,7 @@ type AnnouncedScreen = { id: string; sessionId: string; userId: string; streamId
 /** Leitura de fala de uma fonte de áudio ("local" = o que sai do meu microfone; senão, a sessão remota). */
 type SpeakingProbe = { stream: MediaStream; source: MediaStreamAudioSourceNode; analyser: AnalyserNode; samples: Float32Array<ArrayBuffer>; state: SpeakingState; boost: PlaybackBoostState; userId: string; reported: boolean };
 const GIF_DISCOVERY_TERMS = ["GIFs em alta", "hello", "lol", "love", "happy birthday"];
-const GIF_FAVORITES_KEY = "concord-gif-favorites";
+const GIF_FAVORITES_KEY = "dispeak-gif-favorites";
 const CompleteEmojiPicker = lazy(() => import("./complete-emoji-picker"));
 
 type WebkitFullscreenDocument = Document & {
@@ -685,13 +685,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const filmesJrSelectedTags = filmesJrSelected ? catalogTitleTags(filmesJrSelected) : [];
 
   useEffect(() => {
-    const savedVolume = Number(localStorage.getItem("concord-screen-volume") ?? Number.NaN);
+    const savedVolume = Number(localStorage.getItem("dispeak-screen-volume") ?? Number.NaN);
     if (Number.isFinite(savedVolume) && savedVolume >= 0 && savedVolume <= 1) {
       screenVolumeRef.current = savedVolume;
       if (savedVolume > 0) previousScreenVolumeRef.current = savedVolume;
       setScreenVolume(savedVolume);
     }
-    const savedProfile = localStorage.getItem("concord-screen-profile");
+    const savedProfile = localStorage.getItem("dispeak-screen-profile");
     if (savedProfile === "clarity" || savedProfile === "game") {
       screenProfileRef.current = savedProfile;
       setShareProfile(savedProfile);
@@ -3532,7 +3532,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     screenVolumeRef.current = next;
     if (next > 0) previousScreenVolumeRef.current = next;
     setScreenVolume(next);
-    localStorage.setItem("concord-screen-volume", String(next));
+    localStorage.setItem("dispeak-screen-volume", String(next));
     if (screenAudioRef.current) {
       screenAudioRef.current.volume = next;
       screenAudioRef.current.muted = selectedViewRef.current === "sync" || next === 0;
@@ -3597,7 +3597,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   function changeShareProfile(profile: ScreenQualityProfile) {
     screenProfileRef.current = profile;
     setShareProfile(profile);
-    localStorage.setItem("concord-screen-profile", profile);
+    localStorage.setItem("dispeak-screen-profile", profile);
   }
 
   async function togglePlayerFullscreen() {

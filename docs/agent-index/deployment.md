@@ -35,7 +35,7 @@ P2P. Railway só autentica/proxya a negociação, nunca recebe a mídia.
   `/_vinext/image` (otimização de imagem) + headers de segurança e CSP
   (`contentSecurityPolicy`) montados a cada resposta.
 - [`frontend/app/runtime-config.ts`](../../frontend/app/runtime-config.ts) — resolução pura da
-  configuração de conexão: o navegador lê `<meta name="concord-config">`
+  configuração de conexão: o navegador lê `<meta name="dispeak-config">`
   (entregue por `frontend/app/layout.tsx`, `dynamic = "force-dynamic"`), SSR e worker
   leem `process.env`, padrão de dev `http://localhost:8080`. Teste:
   `tests/runtime-config.test.mjs`.
@@ -114,7 +114,7 @@ A cada push na `main` que mexe em `desktop/**`, o GitHub Actions (Windows):
 
 1. roda os testes do desktop;
 2. calcula a próxima versão (patch + 1 sobre a última release de `albistraction/dispeak-releases`);
-3. **espera o frontend do mesmo commit estar no ar** — lê `GET /__concord/version` (`frontend/worker/version.ts`, commit vindo de `RAILWAY_GIT_COMMIT_SHA`, que a Railway preenche sozinha) e só segue quando é este commit ou um anterior sem diferença em `frontend/app/`, `frontend/worker/` e `package*.json`; desiste em 30 min sem publicar. Página antiga com app novo deixou a transmissão nativa sem vídeo na 1.0.2;
+3. **espera o frontend do mesmo commit estar no ar** — lê `GET /__concord/version` (alias antigo de `/__dispeak/version`, servido pelos dois nomes) (`frontend/worker/version.ts`, commit vindo de `RAILWAY_GIT_COMMIT_SHA`, que a Railway preenche sozinha) e só segue quando é este commit ou um anterior sem diferença em `frontend/app/`, `frontend/worker/` e `package*.json`; desiste em 30 min sem publicar. Página antiga com app novo deixou a transmissão nativa sem vídeo na 1.0.2;
 4. baixa a versão anterior (pacote delta), roda `desktop/publish.ps1` e `vpk upload github` com `--publish true`.
 
 Segredo: `DESKTOP_RELEASES_TOKEN` (token fine-grained só do repositório de releases, Contents: Read and write). Também roda manualmente (`workflow_dispatch`).
@@ -142,7 +142,7 @@ navegador precisa carregá-la diretamente no `<video>` sincronizado.
 `tests/rendered-html.test.mjs` — os primeiros blocos renderizam o worker
 compilado (`dist/server/index.js`) trocando `API_URL` entre requisições: a
 CSP inteira é comparada por igualdade (produção, homologação, fallback
-`NEXT_PUBLIC_API_URL`, dev, URL malformada) e a meta `concord-config` precisa
+`NEXT_PUBLIC_API_URL`, dev, URL malformada) e a meta `dispeak-config` precisa
 refletir o env da requisição; outros
 blocos verificam trechos específicos da CSP (ex.: `frame-src`/`script-src`
 para YouTube). Ver [testing.md](testing.md).

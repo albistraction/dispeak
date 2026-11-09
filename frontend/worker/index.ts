@@ -2,8 +2,8 @@
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
 import { configFromEnv } from "../app/runtime-config";
-import { RUNTIME_CONFIG_PATH, runtimeConfigResponse } from "./runtime-config-endpoint";
-import { VERSION_PATH, versionResponse } from "./version";
+import { LEGACY_RUNTIME_CONFIG_PATH, RUNTIME_CONFIG_PATH, runtimeConfigResponse } from "./runtime-config-endpoint";
+import { LEGACY_VERSION_PATH, VERSION_PATH, versionResponse } from "./version";
 
 interface Env {
   ASSETS: Fetcher;
@@ -57,8 +57,8 @@ const worker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
-    if (url.pathname === VERSION_PATH) return versionResponse(typeof process !== "undefined" && process.env ? process.env : {});
-    if (url.pathname === RUNTIME_CONFIG_PATH) return runtimeConfigResponse(typeof process !== "undefined" && process.env ? process.env : {});
+    if (url.pathname === VERSION_PATH || url.pathname === LEGACY_VERSION_PATH) return versionResponse(typeof process !== "undefined" && process.env ? process.env : {});
+    if (url.pathname === RUNTIME_CONFIG_PATH || url.pathname === LEGACY_RUNTIME_CONFIG_PATH) return runtimeConfigResponse(typeof process !== "undefined" && process.env ? process.env : {});
 
     if (url.pathname === "/_vinext/image") {
       const allowedWidths = [...DEFAULT_DEVICE_SIZES, ...DEFAULT_IMAGE_SIZES];

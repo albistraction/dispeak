@@ -61,7 +61,7 @@ export function soundboardRingMs(durationMs: unknown): number {
 }
 
 /** Preferências locais do soundboard (o que EU ouço — nunca o que os outros ouvem). */
-export const SOUNDBOARD_PREFS_KEY = "concord-soundboard";
+export const SOUNDBOARD_PREFS_KEY = "dispeak-soundboard";
 export type SoundboardPrefs = { volume: number; muted: boolean };
 export const DEFAULT_SOUNDBOARD_PREFS: SoundboardPrefs = { volume: 0.7, muted: false };
 

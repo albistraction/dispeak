@@ -135,8 +135,8 @@ export function CallGrid({ tiles, onSelect, onParticipantMenu, onStopWatching, o
   </div>;
 }
 
-const MEMBERS_ROW_HEIGHT_KEY = "concord-call-members-row-height";
-const MEMBERS_ROW_HIDDEN_KEY = "concord-call-members-row-hidden";
+const MEMBERS_ROW_HEIGHT_KEY = "dispeak-call-members-row-height";
+const MEMBERS_ROW_HIDDEN_KEY = "dispeak-call-members-row-hidden";
 function readStoredRowHeight() { try { const value = Number(localStorage.getItem(MEMBERS_ROW_HEIGHT_KEY)); return Number.isFinite(value) && value > 0 ? value : null; } catch { return null; } }
 function readStoredRowHidden() { try { return localStorage.getItem(MEMBERS_ROW_HIDDEN_KEY) === "1"; } catch { return false; } }
 

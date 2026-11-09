@@ -91,7 +91,7 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
   backend (`/api/calls/{roomId}/ice-servers`, `/signal-ticket`, `/sfu/sessions`).
   Nada disso fica fixo no código nem em env de build do frontend.
 - **Como é feito** (ADR 0002, 2026-11-01): `API_URL`/`MEDIA_CDN_URL` são
-  variáveis de runtime do serviço frontend, entregues pela `<meta name="concord-config">`
+  variáveis de runtime do serviço frontend, entregues pela `<meta name="dispeak-config">`
   (`frontend/app/layout.tsx`) e lidas por `apiUrl()`/`mediaCdnUrl()` no uso
   (`frontend/app/runtime-config.ts`); o STUN vem de `ICE_STUN_URLS` no backend
   (`backend/Realtime/IceStunServers.cs`). O frontend guarda um STUN só como último
@@ -147,10 +147,12 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
   `setInterval`. Áreas já migradas para `/ws/workspace` não voltam a polling.
 - **Validação**: humana (`setInterval` de UI, como `call-timer.tsx`, é legítimo).
 
-### FE-06 · M · Chaves de `localStorage` existentes são permanentes
+### FE-06 · M · Chave de `localStorage` só muda com migração
 - **Escopo**: `frontend/app/**`.
-- **Regra**: não renomear chaves `circulo-*`/`concord-*`; chave nova usa `concord-`.
-- **Validação**: humana.
+- **Regra**: chave nova usa `dispeak-`. Renomear uma chave existente exige migrar o valor
+  antes da primeira leitura, como `frontend/app/legacy-storage.ts` faz com as `concord-*`
+  (rodado inline no `<head>` por `frontend/app/layout.tsx`, desde 2026-11-09).
+- **Validação**: auto (`tests/legacy-storage.test.mjs`) para a migração `concord-*` → `dispeak-*`; humana para chave nova.
 
 ### FE-07 · M · Reconexão de WebSocket por época
 - **Escopo**: `frontend/app/room-client*`, `frontend/app/workspace-client*`.

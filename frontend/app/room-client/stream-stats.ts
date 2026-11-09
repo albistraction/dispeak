@@ -119,5 +119,5 @@ export function formatStreamStats(view: StreamStatsView, requestedFps: number | 
   return rows;
 }
 
-export const STREAM_DEBUG_STORAGE_KEY = "concord-screen-debug";
+export const STREAM_DEBUG_STORAGE_KEY = "dispeak-screen-debug";
 export const STREAM_DEBUG_POLL_MS = 1000;

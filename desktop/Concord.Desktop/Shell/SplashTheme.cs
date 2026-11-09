@@ -1,18 +1,21 @@
 using System.IO;
+using Concord.Desktop.Configuration;
 using Microsoft.Win32;
 
 namespace Concord.Desktop.Shell;
 
 /// <summary>
 /// Tema da tela de início. Ela abre antes da página web (que guarda a escolha do
-/// usuário no <c>localStorage</c> do WebView2, chave <c>concord-theme</c>), então o
+/// usuário no <c>localStorage</c> do WebView2, chave <c>dispeak-theme</c>), então o
 /// app nativo lembra o último tema que a página usou num arquivo pequeno; na
 /// primeira abertura, segue o tema de apps do Windows.
 /// </summary>
 public static class SplashTheme
 {
-    private static string FilePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Concord", "theme");
+    /// <summary>Lê o tema salvo pela página; a chave antiga cobre um frontend ainda na marca Concord.</summary>
+    public const string ThemeScript = "localStorage.getItem(\"dispeak-theme\") ?? localStorage.getItem(\"concord-theme\")";
+
+    private static string FilePath => Path.Combine(AppDataFolder.Root, "theme");
 
     /// <summary>"dark" ou "light".</summary>
     public static string Load()
@@ -27,7 +30,7 @@ public static class SplashTheme
     }
 
     /// <summary>Grava o tema que a página está usando (o resultado JSON de
-    /// <c>localStorage.getItem('concord-theme')</c>). Valor desconhecido é ignorado.</summary>
+    /// <see cref="ThemeScript"/>). Valor desconhecido é ignorado.</summary>
     public static void Save(string? scriptResult)
     {
         if (Normalize(scriptResult) is not { } theme) return;

@@ -127,7 +127,7 @@ test("mutar o microfone silencia só a contribuição do mic (micMuteGain), não
   assert.match(muteSource, /micStreamRef\.current\?\.getAudioTracks\(\)\.forEach\(\(track\) => \{ track\.enabled = !muted; \}\);/);
 });
 
-test("preserva o volume de entrada (concord-mic-gain) ao recriar a cadeia", async () => {
+test("preserva o volume de entrada (dispeak-mic-gain) ao recriar a cadeia", async () => {
   const room = await source("frontend/app/room-client.tsx");
   const suppressorSource = slice(room, "async function createVoiceSuppressor", "function workletUrl");
   assert.match(suppressorSource, /inputGain: micGainRef\.current,/);

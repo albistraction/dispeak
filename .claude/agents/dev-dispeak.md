@@ -132,7 +132,7 @@ nova; bug = teste de regressão.
 
 ## Armadilhas conhecidas
 
-- A URL do backend é runtime (`API_URL` do serviço frontend → `<meta name="concord-config">` → `apiUrl()`), ADR 0002. Nunca leia configuração de conexão numa constante avaliada no import: um script `async` pode rodar antes de o parser chegar à meta.
+- A URL do backend é runtime (`API_URL` do serviço frontend → `<meta name="dispeak-config">` → `apiUrl()`), ADR 0002. Nunca leia configuração de conexão numa constante avaliada no import: um script `async` pode rodar antes de o parser chegar à meta.
 - O cookie é cross-domain no Railway: exige HTTPS nos dois lados e `FRONTEND_URL`
   idêntico à origem do navegador.
 - Sem ORM nem D1: dados só pelo backend (Npgsql). O resíduo do template

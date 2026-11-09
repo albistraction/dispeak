@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
+import { LEGACY_STORAGE_MIGRATION_SCRIPT } from "./legacy-storage";
 import { configFromEnv, RUNTIME_CONFIG_META, serializeRuntimeConfig } from "./runtime-config";
 import { TooltipProvider } from "./ui/tooltip-provider";
 import "./globals.css";
 
-// Renderizado a cada requisição: a meta concord-config reflete API_URL/MEDIA_CDN_URL do processo em execução,
+// Renderizado a cada requisição: a meta dispeak-config reflete API_URL/MEDIA_CDN_URL do processo em execução,
 // nunca um valor congelado no build (ADR 0002).
 export const dynamic = "force-dynamic";
 
@@ -31,6 +32,8 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     <html lang="pt-BR">
       <head>
         <meta name={RUNTIME_CONFIG_META} content={serializeRuntimeConfig(configFromEnv(process.env))} />
+        {/* Antes de qualquer JS do cliente: preferências "concord-*" da marca antiga viram "dispeak-*" (app/legacy-storage.ts). */}
+        <script dangerouslySetInnerHTML={{ __html: LEGACY_STORAGE_MIGRATION_SCRIPT }} />
       </head>
       <body>
         {/* Splash estático (puro HTML/CSS) visível no primeiro paint, antes do JS
