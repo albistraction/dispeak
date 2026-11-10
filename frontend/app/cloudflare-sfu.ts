@@ -1,5 +1,5 @@
 import { ApiError, api } from "./api-client";
-import { SfuProxyError, classifySfuProxyError, classifyTransportState, evaluateFreezeSample, stillDownAfterGracePeriod, type FreezeSample } from "./room-client/sfu-recovery";
+import { SfuProxyError, classifySfuProxyError, rejectedRemoteTrack, classifyTransportState, evaluateFreezeSample, stillDownAfterGracePeriod, type FreezeSample } from "./room-client/sfu-recovery";
 import { offersBaselineH264, withSfuVideoTuning } from "./room-client/sfu-sdp";
 import { KEYFRAME_RESCUE_POLL_MS, stepKeyframeRescue, type KeyframeRescueState } from "./room-client/keyframe-rescue";
 import { publicStunServers } from "./room-client/rtc-config";
@@ -73,6 +73,9 @@ type CloudflareTrack = {
   mid?: string;
   trackName?: string;
   sessionId?: string;
+  /** Erro por track da Cloudflare (ex.: a track remota pedida não existe mais na sessão de quem publicou). */
+  errorCode?: string;
+  errorDescription?: string;
 };
 
 type CloudflareNegotiationResponse = {
@@ -432,6 +435,11 @@ export class CloudflareSfuSession {
         })),
       });
       this.throwIfSfuError(response);
+      // A Cloudflare não tem a track de quem transmite (a sessão dele caiu lá, mas o app dele ainda anuncia a publicação):
+      // vira o mesmo sinal tipado do registro perdido no proxy, para quem assiste pedir a republicação em vez de só
+      // repetir a assinatura (medido em 2026-11-10: 20 min no P2P repetindo "respondeu sem identificar uma track remota").
+      const rejected = rejectedRemoteTrack(requested.length, response.tracks);
+      if (rejected) throw new SfuProxyError(`A transmissão não está mais no servidor de transmissão${rejected.description ? ` (${rejected.description})` : ""}.`, "remote-track-unavailable");
       if (!response.sessionDescription || !response.requiresImmediateRenegotiation)
         throw new Error("O SFU não iniciou a assinatura das tracks.");
 

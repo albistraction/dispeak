@@ -117,6 +117,17 @@ export class SfuProxyError extends Error {
   constructor(message: string, failure: SfuProxyFailure) { super(message); this.name = "SfuProxyError"; this.failure = failure; }
 }
 
+/** Primeira track pedida que a Cloudflare recusou (errorCode) ou devolveu sem mid; null quando todas vieram. Medido em
+ *  2026-11-10: a sessão de quem transmitia caiu na Cloudflare, o app dele seguia anunciando a publicação, e quem assistia
+ *  só repetia a assinatura. Agora vira "remote-track-unavailable" e pede a republicação (tests/sfu-track-gone.test.mjs). */
+export function rejectedRemoteTrack(requested: number, tracks: readonly { mid?: string; errorCode?: string; errorDescription?: string }[] | undefined): { index: number; description: string | null } | null {
+  for (let index = 0; index < requested; index++) {
+    const track = tracks?.[index];
+    if (!track?.mid || track.errorCode) return { index, description: track?.errorDescription || track?.errorCode || null };
+  }
+  return null;
+}
+
 export function sfuProxyFailureOf(error: unknown): SfuProxyFailure | null {
   return error instanceof SfuProxyError ? error.failure : null;
 }

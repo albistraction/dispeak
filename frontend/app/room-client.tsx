@@ -3573,6 +3573,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // indisponível" é a publicação de QUEM TRANSMITE que sumiu — pede a ele
       // para republicar; "sessão inválida" é a MINHA sessão — recria e reassina.
       const failure = sfuProxyFailureOf(error);
+      // Assinatura que falhou no meio pode deixar a sessão SFU com a negociação pendurada na Cloudflare (as tentativas
+      // seguintes só recebiam "Não foi possível concluir a operação."). Sessão que não serve mais nada é descartada: a
+      // próxima tentativa abre uma limpa.
+      if (sfuSessionRef.current === sfu && !sfu.activity.watching && !sfu.activity.publishing && failure !== "session-invalid" && sfu.connectionPhase !== "failed") {
+        console.warn("Concord: descartando a sessão SFU vazia depois da falha; a próxima tentativa abre outra");
+        sfu.close();
+        sfuSessionRef.current = null;
+        sfuPhaseRef.current = null;
+      }
       if (returning) scheduleSfuReturn(broadcastId);
       if (failure === "remote-track-unavailable") {
         requestSfuRepublish(senderSessionId, streamId, tracks[0]?.sessionId ?? null);
