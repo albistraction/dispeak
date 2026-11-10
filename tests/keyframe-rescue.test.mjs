@@ -61,3 +61,20 @@ test("o pedido sai pelo worker de E2EE (sendKeyFrameRequest) e aparece no log", 
   const log = await readFile(new URL("frontend/app/room-client/stream-log.ts", root), "utf8");
   assert.match(log, /kfReq:/);
 });
+
+// Medido em 2026-11-10 (19:36:49–52): um quadro falhou na decifragem logo depois de uma troca de camada, nenhum
+// pacote faltou (sem NACK) e a imagem ficou 3 s parada até o PLI do navegador.
+test("sem NACK, mas sem quadro completo por 1,2 s com bytes chegando: também pede quadro-chave", async () => {
+  const { KEYFRAME_RESCUE_SILENT_STALL_MS } = await import("../frontend/app/room-client/keyframe-rescue.ts");
+  const samples = [];
+  for (let at = 0; at <= 1500; at += 300) samples.push([at, { framesReceived: 40, bytesReceived: 1_000 + at * 1_000, nackCount: 7 }]);
+  assert.deepEqual(run(samples), [1200]);
+  assert.equal(KEYFRAME_RESCUE_SILENT_STALL_MS, 1200);
+});
+
+test("quadro de vídeo descartado na decifragem pede quadro-chave na hora, no máximo um por segundo", async () => {
+  const e2ee = await readFile(new URL("frontend/app/room-client/e2ee.ts", root), "utf8");
+  assert.match(e2ee, /count\("droppedNoKey"\);\s*keyFrameAfterDrop\(state\);/);
+  assert.match(e2ee, /count\("droppedInvalid"\);\s*keyFrameAfterDrop\(state\);/);
+  assert.match(e2ee, /if \(state\.kind !== "video" \|\| !state\.transformer\) return;[\s\S]{0,120}< 1000\) return;/);
+});

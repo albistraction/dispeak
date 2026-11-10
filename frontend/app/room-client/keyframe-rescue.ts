@@ -7,6 +7,9 @@
 export const KEYFRAME_RESCUE_POLL_MS = 300;
 /** Tempo sem quadro completo, com bytes chegando e NACK pendente, para pedir o quadro-chave. */
 export const KEYFRAME_RESCUE_STALL_MS = 600;
+/** Sem NACK: todos os pacotes chegaram, mas nenhum quadro completa (ex.: um quadro descartado na decifragem depois de
+ *  uma troca de camada, medido em 2026-11-10 — 3 s parado). Espera mais, para não confundir com um quadro-chave grande. */
+export const KEYFRAME_RESCUE_SILENT_STALL_MS = 1_200;
 /** Intervalo mínimo entre dois pedidos para a mesma faixa (o quadro-chave grande leva um tempo para chegar). */
 export const KEYFRAME_RESCUE_COOLDOWN_MS = 1_500;
 
@@ -20,9 +23,10 @@ export function stepKeyframeRescue(previous: KeyframeRescueState | undefined, pr
   }
   // Sem byte novo é tela parada (nenhum quadro sendo mandado) ou transporte caído: não é este caso.
   const bytesFlowing = probe.bytesReceived > previous.bytes;
-  // Sem NACK novo desde o último quadro, pode ser só um quadro-chave grande ainda chegando inteiro.
+  // Sem NACK novo desde o último quadro, pode ser só um quadro-chave grande ainda chegando inteiro: espera mais.
   const waitingRetransmission = probe.nackCount > previous.nackAtAdvance;
-  const stalled = now - previous.advancedAt >= KEYFRAME_RESCUE_STALL_MS;
-  const request = bytesFlowing && waitingRetransmission && stalled && now - requestedAt >= KEYFRAME_RESCUE_COOLDOWN_MS;
+  const stalledFor = now - previous.advancedAt;
+  const stalled = waitingRetransmission ? stalledFor >= KEYFRAME_RESCUE_STALL_MS : stalledFor >= KEYFRAME_RESCUE_SILENT_STALL_MS;
+  const request = bytesFlowing && stalled && now - requestedAt >= KEYFRAME_RESCUE_COOLDOWN_MS;
   return { state: { ...previous, bytes: probe.bytesReceived, requestedAt: request ? now : requestedAt }, request };
 }

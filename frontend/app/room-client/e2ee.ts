@@ -290,6 +290,16 @@ async function sendFrame(frame, controller, state) {
   controller.enqueue(frame);
 }
 
+// Quadro de vídeo descartado aqui (sem chave ou inválido) deixa o decodificador esperando um quadro-chave que o
+// navegador só pede ~3 s depois (todos os pacotes chegaram, não há NACK). Pede na hora, no máximo um por segundo.
+function keyFrameAfterDrop(state) {
+  if (state.kind !== "video" || !state.transformer) return;
+  const now = Date.now();
+  if (now - (state.lastDropKeyFrameAt || 0) < 1000) return;
+  state.lastDropKeyFrameAt = now;
+  requestKeyFrame(state);
+}
+
 async function receiveFrame(frame, controller, state) {
   const data = new Uint8Array(frame.data);
   if (!data.length) { controller.enqueue(frame); return; }
@@ -305,11 +315,13 @@ async function receiveFrame(frame, controller, state) {
   }
   if (result.status === "missing") {
     count("droppedNoKey");
+    keyFrameAfterDrop(state);
     const now = Date.now();
     if (now - (missingAt.get(state.sender) || 0) > 1000) { missingAt.set(state.sender, now); self.postMessage({ type: "missing-key", sender: state.sender, keyId: result.keyId }); }
     return;
   }
   count("droppedInvalid");
+  keyFrameAfterDrop(state);
 }
 
 if (typeof self.postMessage === "function") {
