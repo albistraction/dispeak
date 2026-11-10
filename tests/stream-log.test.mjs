@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { formatStreamLog, readStreamLogCounters, streamLogEntry } from "../frontend/app/room-client/stream-log.ts";
 
@@ -79,4 +80,21 @@ test("o worker de E2EE mede o tempo por quadro de vídeo e o maior intervalo ent
   assert.match(overlay, /Copiar log/);
   const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   assert.match(room, /getE2eeStats=\{\(\) => sfuSessionRef\.current\?\.e2eeStats \?\? null\}/);
+});
+
+// Congelamento de 2–4 s com bytes chegando, sem perda e sem quadro completo (2026-11-10): o log passa a contar os
+// quadros que a decifragem descartou (sem chave, inválido, em claro) para separar troca de chave de troca de camada.
+test("log: quadros descartados pela decifragem por motivo, e segundo com descarte vira problema", () => {
+  const first = readStreamLogCounters(inbound(0));
+  const second = readStreamLogCounters(inbound(1000, { bytesReceived: 1_000_000, framesReceived: 0, framesDecoded: 0 }));
+  const before = { encrypted: 0, decrypted: 100, passedPlain: 0, droppedNoKey: 2, droppedInvalid: 0, droppedPlain: 0, videoFrames: 100, videoMs: 50 };
+  const after = { ...before, decrypted: 100, droppedNoKey: 26, droppedInvalid: 1, videoFrames: 125, videoMs: 62.5 };
+  const entry = streamLogEntry(first, second, after, before);
+  assert.equal(entry.e2eeNoKey, 24);
+  assert.equal(entry.e2eeInvalid, 1);
+  assert.equal(entry.e2eePlain, 0);
+  assert.equal(entry.problem, true);
+  const room = readFileSync(new URL("frontend/app/room-client.tsx", root), "utf8");
+  assert.match(room, /console\.warn\("Concord: trocando a chave de cifragem \(alguém saiu\)"/);
+  assert.match(room, /console\.warn\("Concord: faltou a chave de cifragem de"/);
 });

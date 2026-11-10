@@ -3030,6 +3030,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   function requestE2eeKey(senderSessionId: string) {
     const dataChannel = voiceMeshChannelsRef.current.get(senderSessionId);
+    console.warn("Concord: faltou a chave de cifragem de", senderSessionId, dataChannel?.readyState === "open" ? "pedindo" : "canal fechado");
     if (dataChannel?.readyState === "open") dataChannel.send(JSON.stringify({ type: "e2ee_key_request" } satisfies WireMessage));
   }
 
@@ -3047,7 +3048,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }
     if (type !== "e2ee_key") return false;
     const key = parseKeyMessage(data);
-    if (key) e2eeKeys().setRemote(senderSessionId, key);
+    if (key) { e2eeKeys().setRemote(senderSessionId, key); console.debug("Concord: chave de cifragem recebida de", senderSessionId, `id ${key.keyId}`); }
     else console.warn("Concord: chave de criptografia inválida recebida de", senderSessionId);
     return true;
   }
@@ -3056,6 +3057,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // E2EE_ROTATION_DELAY_MS (tempo de chegar a todos). Quem saiu não decifra o que vem depois.
   function rotateE2eeKey() {
     const next = e2eeKeys().beginRotation();
+    console.warn("Concord: trocando a chave de cifragem (alguém saiu)", `id ${next.keyId}`);
     const message = JSON.stringify(encodeKeyMessage(next) satisfies WireMessage);
     voiceMeshChannelsRef.current.forEach((dataChannel) => { if (dataChannel.readyState === "open") dataChannel.send(message); });
     if (e2eeRotationTimerRef.current !== null) window.clearTimeout(e2eeRotationTimerRef.current);

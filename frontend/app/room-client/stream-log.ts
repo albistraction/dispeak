@@ -105,7 +105,12 @@ export function streamLogEntry(previous: StreamLogCounters | null, next: StreamL
   const delta = (key: keyof StreamLogCounters) => Math.max(0, (next[key] as number) - (previous[key] as number));
   const rate = (key: keyof StreamLogCounters) => round(delta(key) / elapsed, 1);
   const e2eeFrames = e2ee && previousE2ee ? Math.max(0, (e2ee.videoFrames ?? 0) - (previousE2ee.videoFrames ?? 0)) : 0;
+  const dropped = (key: "droppedNoKey" | "droppedInvalid" | "droppedPlain") => e2ee && previousE2ee ? Math.max(0, (e2ee[key] ?? 0) - (previousE2ee[key] ?? 0)) : 0;
   const crypto = {
+    // quadros que a decifragem descartou neste segundo: sem a chave, inválidos ou em claro (todas as faixas da sessão SFU)
+    e2eeNoKey: dropped("droppedNoKey"),
+    e2eeInvalid: dropped("droppedInvalid"),
+    e2eePlain: dropped("droppedPlain"),
     e2eeMs: e2ee && previousE2ee && e2eeFrames > 0 ? round(((e2ee.videoMs ?? 0) - (previousE2ee.videoMs ?? 0)) / e2eeFrames, 2) : null,
     e2eeMaxMs: e2ee?.videoMaxMs === undefined ? null : round(e2ee.videoMaxMs, 1),
     gapMaxMs: e2ee?.videoGapMaxMs === undefined ? null : round(e2ee.videoGapMaxMs),
@@ -129,7 +134,7 @@ export function streamLogEntry(previous: StreamLogCounters | null, next: StreamL
       decMs: perFrameMs(delta("codecTime"), delta("framesOut")),
       ...crypto,
     };
-    return { ...entry, problem: entry.freeze > 0 || entry.drop > 0 || entry.lost > 0 || entry.pli > 0 };
+    return { ...entry, problem: entry.freeze > 0 || entry.drop > 0 || entry.lost > 0 || entry.pli > 0 || entry.e2eeNoKey + entry.e2eeInvalid + entry.e2eePlain > 0 };
   }
   const sent = delta("packetsSent");
   const entry = {
@@ -149,7 +154,7 @@ export function streamLogEntry(previous: StreamLogCounters | null, next: StreamL
     layers: next.layers,
     ...crypto,
   };
-  return { ...entry, problem: (entry.lim !== null && entry.lim !== "none") || entry.huge > 0 || entry.pli > 0 || entry.fir > 0 };
+  return { ...entry, problem: (entry.lim !== null && entry.lim !== "none") || entry.huge > 0 || entry.pli > 0 || entry.fir > 0 || entry.e2eeNoKey + entry.e2eeInvalid > 0 };
 }
 
 export const STREAM_LOG_LIMIT = 600;
