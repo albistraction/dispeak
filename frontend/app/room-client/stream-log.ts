@@ -111,6 +111,9 @@ export function streamLogEntry(previous: StreamLogCounters | null, next: StreamL
     e2eeNoKey: dropped("droppedNoKey"),
     e2eeInvalid: dropped("droppedInvalid"),
     e2eePlain: dropped("droppedPlain"),
+    // pedidos de quadro-chave do resgate (keyframe-rescue.ts) neste segundo; kfNoApi = navegador sem como pedir
+    kfReq: e2ee && previousE2ee ? Math.max(0, (e2ee.keyframeRequests ?? 0) - (previousE2ee.keyframeRequests ?? 0)) : 0,
+    kfNoApi: e2ee && previousE2ee ? Math.max(0, (e2ee.keyframeUnsupported ?? 0) - (previousE2ee.keyframeUnsupported ?? 0)) : 0,
     e2eeMs: e2ee && previousE2ee && e2eeFrames > 0 ? round(((e2ee.videoMs ?? 0) - (previousE2ee.videoMs ?? 0)) / e2eeFrames, 2) : null,
     e2eeMaxMs: e2ee?.videoMaxMs === undefined ? null : round(e2ee.videoMaxMs, 1),
     gapMaxMs: e2ee?.videoGapMaxMs === undefined ? null : round(e2ee.videoGapMaxMs),

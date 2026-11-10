@@ -1,6 +1,7 @@
 import { ApiError, api } from "./api-client";
 import { SfuProxyError, classifySfuProxyError, classifyTransportState, evaluateFreezeSample, stillDownAfterGracePeriod, type FreezeSample } from "./room-client/sfu-recovery";
 import { offersBaselineH264, withSfuVideoTuning } from "./room-client/sfu-sdp";
+import { KEYFRAME_RESCUE_POLL_MS, stepKeyframeRescue, type KeyframeRescueState } from "./room-client/keyframe-rescue";
 import { publicStunServers } from "./room-client/rtc-config";
 import { FrameCryptor, SFU_E2EE_ENABLED, detectE2eeSupport, type E2eeKeyStore, type E2eeSupport } from "./room-client/e2ee";
 import type { SimulcastLowLayer } from "./screen-quality";
@@ -113,6 +114,8 @@ export class CloudflareSfuSession {
   private detachKeys: (() => void) | null = null;
   private freezeInterval: ReturnType<typeof setInterval> | null = null;
   private readonly freezeState = new Map<string, FreezeSample>();
+  private rescueInterval: ReturnType<typeof setInterval> | null = null;
+  private readonly rescueState = new Map<string, KeyframeRescueState>();
   // Ver withHardwareH264 (room-client/sfu-sdp.ts): o perfil H.264 que usa a placa de vídeo.
   private readonly hardwareH264 = typeof RTCRtpSender !== "undefined" && typeof RTCRtpSender.getCapabilities === "function" && offersBaselineH264(RTCRtpSender.getCapabilities("video")?.codecs);
 
@@ -140,6 +143,32 @@ export class CloudflareSfuSession {
       this.detachKeys = keys.attach(this.cryptor);
     }
     this.startFreezeWatchdog();
+    if (this.cryptor) this.rescueInterval = setInterval(() => void this.pollKeyframeRescue(), KEYFRAME_RESCUE_POLL_MS);
+  }
+
+  // Resgate de quadro-chave (room-client/keyframe-rescue.ts): pacote perdido que o SFU não retransmite trava a imagem
+  // até o navegador pedir quadro-chave sozinho (~2,5 s); aqui o pedido sai em ~0,6 s. Só com E2EE: o pedido vai pela
+  // transformação de quadros (RTCRtpScriptTransformer.sendKeyFrameRequest).
+  private async pollKeyframeRescue() {
+    if (this.closed || !this.cryptor || this.subscribed.size === 0 || this.phase !== "connected") return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    let report: RTCStatsReport;
+    try { report = await this.peer.getStats(); }
+    catch { return; }
+    const now = Date.now();
+    const seen = new Set<string>();
+    for (const stat of report.values()) {
+      if (stat.type !== "inbound-rtp" || stat.kind !== "video") continue;
+      const trackId = String(stat.trackIdentifier ?? stat.id);
+      seen.add(trackId);
+      const { state, request } = stepKeyframeRescue(this.rescueState.get(trackId), { framesReceived: Number(stat.framesReceived ?? 0), bytesReceived: Number(stat.bytesReceived ?? 0), nackCount: Number(stat.nackCount ?? 0) }, now);
+      this.rescueState.set(trackId, state);
+      if (!request) continue;
+      const receiver = this.peer.getReceivers().find((candidate) => candidate.track?.id === trackId);
+      const sent = receiver ? this.cryptor.requestKeyFrame(receiver) : false;
+      console.warn("Concord: imagem travada esperando retransmissão; pedindo quadro-chave", sent ? "pedido enviado" : "sem como pedir neste navegador");
+    }
+    for (const trackId of [...this.rescueState.keys()]) if (!seen.has(trackId)) this.rescueState.delete(trackId);
   }
 
   /** Os quadros desta sessão são cifrados ponta a ponta (ADR 0004). */
@@ -513,6 +542,7 @@ export class CloudflareSfuSession {
     this.closed = true;
     this.clearDisconnectTimer();
     if (this.freezeInterval !== null) { clearInterval(this.freezeInterval); this.freezeInterval = null; }
+    if (this.rescueInterval !== null) { clearInterval(this.rescueInterval); this.rescueInterval = null; }
     this.freezeState.clear();
     this.published.clear();
     for (const track of this.subscribed.values()) track.stop();

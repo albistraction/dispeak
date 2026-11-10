@@ -216,7 +216,8 @@ const missingAt = new Map();
 // videoMs: tempo total cifrando/decifrando quadros de vídeo; videoMaxMs e videoGapMaxMs (maior intervalo entre dois quadros
 // de vídeo que CHEGARAM à transformação) zeram a cada envio de estatística. O intervalo separa engasgo que já chega assim
 // (captura, envio, rede, SFU) de engasgo que nasce depois (decodificação, desenho).
-const counters = { encrypted: 0, decrypted: 0, passedPlain: 0, droppedNoKey: 0, droppedInvalid: 0, droppedPlain: 0, videoFrames: 0, videoMs: 0, videoMaxMs: 0, videoGapMaxMs: 0 };
+// keyframe*: pedidos de quadro-chave do resgate (keyframe-rescue.ts) — feitos, sem API (createEncodedStreams) e recusados.
+const counters = { encrypted: 0, decrypted: 0, passedPlain: 0, droppedNoKey: 0, droppedInvalid: 0, droppedPlain: 0, videoFrames: 0, videoMs: 0, videoMaxMs: 0, videoGapMaxMs: 0, keyframeRequests: 0, keyframeUnsupported: 0, keyframeFailed: 0 };
 let countersDirty = false;
 
 function importKey(raw) { return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]); }
@@ -248,10 +249,20 @@ async function handleMessage(message) {
   else if (message.type === "drop-sender") recvKeys.delete(message.sender);
   else if (message.type === "retarget") { const current = streams.get(message.options.id); if (current) Object.assign(current, message.options); }
   else if (message.type === "stream") pipe(message.readable, message.writable, message.options);
+  else if (message.type === "keyframe") requestKeyFrame(streams.get(message.id));
 }
 
-function pipe(readable, writable, options) {
-  const state = Object.assign({ sawEncrypted: false }, options);
+// Quem assiste pede quadro-chave a quem transmite (via SFU). Só o RTCRtpScriptTransformer tem essa API.
+function requestKeyFrame(state) {
+  countersDirty = true;
+  const transformer = state && state.transformer;
+  if (!transformer || typeof transformer.sendKeyFrameRequest !== "function") { counters.keyframeUnsupported++; return; }
+  counters.keyframeRequests++;
+  Promise.resolve().then(() => transformer.sendKeyFrameRequest()).catch(() => { counters.keyframeFailed++; countersDirty = true; });
+}
+
+function pipe(readable, writable, options, transformer) {
+  const state = Object.assign({ sawEncrypted: false, transformer: transformer || null }, options);
   streams.set(options.id, state);
   readable
     .pipeThrough(new TransformStream({ transform: (frame, controller) => (state.mode === "send" ? sendFrame(frame, controller, state) : receiveFrame(frame, controller, state)) }))
@@ -303,7 +314,7 @@ async function receiveFrame(frame, controller, state) {
 
 if (typeof self.postMessage === "function") {
   self.onmessage = (event) => { void handleMessage(event.data); };
-  self.onrtctransform = (event) => { const transformer = event.transformer; pipe(transformer.readable, transformer.writable, transformer.options); };
+  self.onrtctransform = (event) => { const transformer = event.transformer; pipe(transformer.readable, transformer.writable, transformer.options, transformer); };
   setInterval(() => {
     if (!countersDirty) return;
     countersDirty = false;
@@ -317,7 +328,7 @@ if (typeof self.postMessage === "function") {
 // Chaves (sem DOM)
 
 export type E2eeKey = { keyId: number; raw: Uint8Array };
-export type E2eeCounters = { encrypted: number; decrypted: number; passedPlain: number; droppedNoKey: number; droppedInvalid: number; droppedPlain: number; videoFrames?: number; videoMs?: number; videoMaxMs?: number; videoGapMaxMs?: number };
+export type E2eeCounters = { encrypted: number; decrypted: number; passedPlain: number; droppedNoKey: number; droppedInvalid: number; droppedPlain: number; videoFrames?: number; videoMs?: number; videoMaxMs?: number; videoGapMaxMs?: number; keyframeRequests?: number; keyframeUnsupported?: number; keyframeFailed?: number };
 export type E2eeKeyMessage = { type: "e2ee_key"; keyId: number; key: string };
 
 /** Quem aplica as chaves (um FrameCryptor por sessão do SFU). */
@@ -506,6 +517,14 @@ export class FrameCryptor implements E2eeKeySink {
     }
     const streams = (target as unknown as { createEncodedStreams(): EncodedStreams }).createEncodedStreams();
     this.worker.postMessage({ type: "stream", readable: streams.readable, writable: streams.writable, options: withId }, [streams.readable as unknown as Transferable, streams.writable as unknown as Transferable]);
+  }
+
+  /** Pede quadro-chave a quem transmite por esta faixa recebida (keyframe-rescue.ts). Falso sem como pedir (createEncodedStreams). */
+  requestKeyFrame(receiver: RTCRtpReceiver): boolean {
+    const id = this.attached.get(receiver);
+    if (id === undefined) return false;
+    this.worker.postMessage({ type: "keyframe", id });
+    return this.support === "script";
   }
 
   setSendKey(key: E2eeKey) { this.worker.postMessage({ type: "send-key", keyId: key.keyId, raw: key.raw.slice() }); }
