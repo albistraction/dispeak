@@ -26,14 +26,16 @@ public sealed class ProcessEnumerator
     /// escapar por uma via inesperada isto dá visibilidade em vez de silêncio.</summary>
     public string? LastEnumerationDiagnostic { get; private set; }
 
-    /// <summary>Telas primeiro, depois janelas.</summary>
-    public IReadOnlyList<CaptureTarget> ListCaptureTargets()
+    /// <summary>Telas primeiro, depois janelas. <paramref name="withPreviews"/> false: sem
+    /// miniatura nem ícone — para revalidar o alvo ao iniciar a captura sem tocar nas
+    /// janelas (ver <see cref="ChooseWindowThumbnail"/>).</summary>
+    public IReadOnlyList<CaptureTarget> ListCaptureTargets(bool withPreviews = true)
     {
         var results = new List<CaptureTarget>();
         string screenNote, windowNote;
-        try { var screens = ListScreenTargets(); results.AddRange(screens.Targets); screenNote = screens.Note; }
+        try { var screens = ListScreenTargets(withPreviews); results.AddRange(screens.Targets); screenNote = screens.Note; }
         catch (Exception ex) { screenNote = $"lançou {ex.GetType().Name} — {ex.Message}"; }
-        try { var windows = ListWindowTargets(); results.AddRange(windows.Targets); windowNote = windows.Note; }
+        try { var windows = ListWindowTargets(withPreviews); results.AddRange(windows.Targets); windowNote = windows.Note; }
         catch (Exception ex) { windowNote = $"lançou {ex.GetType().Name} — {ex.Message}"; }
         // Sempre preenchido (não só em falha): é a única forma de saber, sem
         // debugger anexado, o que a enumeração realmente viu nesta máquina.
@@ -41,7 +43,7 @@ public sealed class ProcessEnumerator
         return results;
     }
 
-    private static (IReadOnlyList<CaptureTarget> Targets, string Note) ListScreenTargets()
+    private static (IReadOnlyList<CaptureTarget> Targets, string Note) ListScreenTargets(bool withPreviews)
     {
         var results = new List<CaptureTarget>();
         var index = 0;
@@ -53,7 +55,7 @@ public sealed class ProcessEnumerator
                 index++;
                 var width = rect.Right - rect.Left;
                 var height = rect.Bottom - rect.Top;
-                var thumbnail = TryCaptureScreenThumbnail(rect);
+                var thumbnail = withPreviews ? TryCaptureScreenThumbnail(rect) : null;
                 results.Add(new CaptureTarget(
                     CaptureTargetKind.Screen, ProcessId: 0, WindowHandle: monitor.ToInt64(),
                     ProcessName: $"Tela {index}", WindowTitle: $"{width}×{height}",
@@ -71,7 +73,7 @@ public sealed class ProcessEnumerator
         return (results, note);
     }
 
-    private static (IReadOnlyList<CaptureTarget> Targets, string Note) ListWindowTargets()
+    private static (IReadOnlyList<CaptureTarget> Targets, string Note) ListWindowTargets(bool withPreviews)
     {
         var currentSessionId = Process.GetCurrentProcess().SessionId;
         var ownProcessId = Environment.ProcessId;
@@ -100,7 +102,7 @@ public sealed class ProcessEnumerator
             {
                 using var process = Process.GetProcessById((int)processId);
                 processName = process.ProcessName;
-                icon = TryExtractIconPng(process.MainModule?.FileName);
+                icon = withPreviews ? TryExtractIconPng(process.MainModule?.FileName) : null;
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
             {
@@ -113,7 +115,7 @@ public sealed class ProcessEnumerator
             // nome do processo como rótulo em vez de descartar o alvo.
             if (string.IsNullOrWhiteSpace(title)) title = processName;
 
-            var thumbnail = TryCaptureWindowThumbnail(handle);
+            var thumbnail = withPreviews ? TryCaptureWindowThumbnail(handle) : null;
             results.Add(new CaptureTarget(CaptureTargetKind.Window, (int)processId, handle.ToInt64(), processName, title, icon, thumbnail));
             return true;
         }, IntPtr.Zero);
@@ -140,13 +142,46 @@ public sealed class ProcessEnumerator
         }
     }
 
-    /// <summary>Miniatura via PrintWindow — funciona mesmo com a janela coberta por outra
-    /// (diferente de um simples BitBlt da tela, que só captura o que está visível de verdade).</summary>
+    internal enum WindowThumbnailSource { None, Screen, PrintWindow }
+
+    /// <summary>
+    /// De onde tirar a miniatura de uma janela. <c>PrintWindow(PW_RENDERFULLCONTENT)</c> manda a
+    /// janela se redesenhar para nós — num jogo em tela cheia isso tira o jogo da tela cheia e o
+    /// minimiza (com dois monitores: abrir o seletor no outro monitor minimizava o jogo, e ele
+    /// voltava a minimizar a cada nova listagem, inclusive a do início da captura). Janela que
+    /// cobre o monitor inteiro sai da cópia da tela, que não toca na janela; minimizada fica sem
+    /// miniatura (não há o que mostrar). O resto continua no <c>PrintWindow</c>, que funciona
+    /// mesmo com a janela coberta por outra.
+    /// </summary>
+    internal static WindowThumbnailSource ChooseWindowThumbnail(bool minimized, bool coversMonitor) =>
+        minimized ? WindowThumbnailSource.None
+        : coversMonitor ? WindowThumbnailSource.Screen
+        : WindowThumbnailSource.PrintWindow;
+
+    /// <summary>A janela cobre o monitor inteiro (jogo em tela cheia exclusiva ou sem borda).</summary>
+    internal static bool CoversMonitor((int Left, int Top, int Right, int Bottom) window, (int Left, int Top, int Right, int Bottom) monitor) =>
+        monitor.Right > monitor.Left && monitor.Bottom > monitor.Top &&
+        window.Left <= monitor.Left && window.Top <= monitor.Top && window.Right >= monitor.Right && window.Bottom >= monitor.Bottom;
+
+    /// <summary>A janela cobre o monitor em que está agora.</summary>
+    internal static bool CoversItsMonitor(IntPtr hwnd)
+    {
+        if (!NativeMethods.GetWindowRect(hwnd, out var window)) return false;
+        var monitor = NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
+        var info = new NativeMethods.MonitorInfo { Size = Marshal.SizeOf<NativeMethods.MonitorInfo>() };
+        if (monitor == IntPtr.Zero || !NativeMethods.GetMonitorInfo(monitor, ref info)) return false;
+        var m = info.Monitor;
+        return CoversMonitor((window.Left, window.Top, window.Right, window.Bottom), (m.Left, m.Top, m.Right, m.Bottom));
+    }
+
     private static byte[]? TryCaptureWindowThumbnail(IntPtr hwnd)
     {
         try
         {
+            var source = ChooseWindowThumbnail(NativeMethods.IsIconic(hwnd), CoversItsMonitor(hwnd));
+            if (source == WindowThumbnailSource.None) return null;
             if (!NativeMethods.GetWindowRect(hwnd, out var rect)) return null;
+            if (source == WindowThumbnailSource.Screen) return TryCaptureScreenThumbnail(rect);
             var width = rect.Right - rect.Left;
             var height = rect.Bottom - rect.Top;
             if (width <= 0 || height <= 0) return null;
@@ -232,6 +267,20 @@ public sealed class ProcessEnumerator
 
         [DllImport("user32.dll")]
         public static extern bool GetWindowRect(IntPtr hWnd, out Rect lpRect);
+
+        public const uint MONITOR_DEFAULTTONEAREST = 2;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MonitorInfo { public int Size; public Rect Monitor; public Rect Work; public uint Flags; }
+
+        [DllImport("user32.dll")]
+        public static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MonitorInfo lpmi);
 
         [DllImport("user32.dll")]
         public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint nFlags);

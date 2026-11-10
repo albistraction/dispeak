@@ -125,8 +125,8 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
                 throw new NotSupportedException("A janela está minimizada. Restaure-a antes de capturar.");
             if (!IsSupportedByOs())
             {
-                Diag("Windows Graphics Capture indisponível nesta versão do Windows; capturando a janela por PrintWindow (GDI).");
-                StartGdiWindowCapture(nativeHandle);
+                Diag("Windows Graphics Capture indisponível nesta versão do Windows.");
+                StartFallbackWindowCapture(nativeHandle);
                 return Task.CompletedTask;
             }
             StartWindowCapture(nativeHandle);
@@ -146,6 +146,24 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         return Task.CompletedTask;
     }
 
+    /// <summary>Janela sem WGC. Em tela cheia (cobre o monitor), DXGI Desktop Duplication do
+    /// monitor recortado na janela: <c>PrintWindow</c> a cada quadro tiraria o jogo da tela
+    /// cheia e o minimizaria (ver <see cref="ProcessEnumerator.ChooseWindowThumbnail"/>).
+    /// Fora disso, <c>PrintWindow</c> (GDI), que isola a janela de sobreposições.</summary>
+    private void StartFallbackWindowCapture(IntPtr windowHandle)
+    {
+        if (ProcessEnumerator.CoversItsMonitor(windowHandle))
+        {
+            var monitor = NativeMethods.MonitorFromWindow(windowHandle, NativeMethods.MONITOR_DEFAULTTONEAREST);
+            Diag($"Janela hwnd={windowHandle} em tela cheia: capturando o monitor por DXGI, recortado na janela.");
+            StartDesktopDuplication(monitor, windowHandle);
+            _isCapturing = true;
+            return;
+        }
+        Diag($"Capturando a janela hwnd={windowHandle} por PrintWindow (GDI).");
+        StartGdiWindowCapture(windowHandle);
+    }
+
     [SupportedOSPlatform("windows10.0.19041.0")]
     private void StartWindowCapture(IntPtr windowHandle)
     {
@@ -156,8 +174,8 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
             // O WGC recusou a janela (algumas janelas antigas/de sistema). PrintWindow ainda
             // costuma conseguir; se o conteúdo for protegido, sai preto e a detecção de quadro
             // em branco encerra com "conteúdo protegido", como no WGC.
-            Diag($"O WGC recusou a janela hwnd={windowHandle} (0x{ex.HResult:X8}); capturando por PrintWindow (GDI).");
-            StartGdiWindowCapture(windowHandle);
+            Diag($"O WGC recusou a janela hwnd={windowHandle} (0x{ex.HResult:X8}).");
+            StartFallbackWindowCapture(windowHandle);
             return;
         }
 

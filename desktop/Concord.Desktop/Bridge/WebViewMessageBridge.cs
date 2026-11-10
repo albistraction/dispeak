@@ -143,7 +143,9 @@ public sealed class WebViewMessageBridge : IDisposable
         // com uma entrada real dela. Isso fecha a rota de um JS comprometido
         // pedir um processo invisível, de outra sessão, ou que nunca existiu.
         var requestedKind = request.Kind == "screen" ? CaptureTargetKind.Screen : CaptureTargetKind.Window;
-        var targets = targetsHint ?? _processEnumerator.ListCaptureTargets();
+        // Sem miniaturas: a revalidação não pode chamar PrintWindow no jogo (ver
+        // ProcessEnumerator.ChooseWindowThumbnail) — ele sairia da tela cheia e minimizaria.
+        var targets = targetsHint ?? _processEnumerator.ListCaptureTargets(withPreviews: false);
         var target = targets.FirstOrDefault(t =>
             t.Kind == requestedKind && t.WindowHandle == request.WindowHandle &&
             (requestedKind == CaptureTargetKind.Screen || t.ProcessId == request.ProcessId));
