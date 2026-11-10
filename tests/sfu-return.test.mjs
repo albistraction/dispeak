@@ -41,3 +41,20 @@ test("quem cai no P2P tenta voltar ao SFU e, ao voltar, quem transmite solta a c
   assert.match(room, /keepSfuOverMesh\(\{ subscribedOnSfu: sfuRemoteTracksRef\.current\.has\(broadcastId\)/);
   assert.match(room, /clearSfuReturns\(\);\s*sfuAnnouncedRef\.current\.clear\(\);/, "sair da chamada cancela as voltas pendentes");
 });
+
+// Regressão (diagnóstico de 2026-11-10, 20:22): o SFU falhou, o P2P só chegou 33 s depois, a primeira tentativa de volta
+// achou que ninguém assistia e desistiu — a pessoa ficou 20 min no P2P. A sessão SFU recuperada também não chamava a volta.
+test("volta ao SFU: as primeiras tentativas não exigem a transmissão já na tela", async () => {
+  const { SFU_RETURN_GRACE_ATTEMPTS, sfuReturnStillWanted } = await import("../frontend/app/room-client/sfu-return.ts");
+  assert.equal(SFU_RETURN_GRACE_ATTEMPTS, 3);
+  assert.equal(sfuReturnStillWanted({ announced: true, stopped: false, watching: false, attempt: 1 }), true, "o P2P ainda nem chegou");
+  assert.equal(sfuReturnStillWanted({ announced: true, stopped: false, watching: false, attempt: 3 }), true);
+  assert.equal(sfuReturnStillWanted({ announced: true, stopped: false, watching: false, attempt: 4 }), false, "depois disso, só enquanto assiste");
+  assert.equal(sfuReturnStillWanted({ announced: true, stopped: false, watching: true, attempt: 40 }), true);
+  assert.equal(sfuReturnStillWanted({ announced: true, stopped: true, watching: true, attempt: 1 }), false, "transmissão encerrada");
+  assert.equal(sfuReturnStillWanted({ announced: false, stopped: false, watching: true, attempt: 1 }), false, "não anunciada no SFU");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  assert.match(room, /if \(sfuPendingBroadcastsRef\.current\.has\(broadcastId\)\) \{ if \(returning\) scheduleSfuReturn\(broadcastId\); return; \}/, "volta que encontra assinatura em andamento reagenda");
+  assert.match(room, /settleRecoveryPromise\(session\);[\s\S]{0,300}for \(const waitingId of \[\.\.\.sfuReturnRef\.current\.keys\(\)\]\) attemptSfuReturn\(waitingId\);/, "sessão SFU recuperada chama a volta na hora");
+  assert.match(room, /desistindo de voltar a transmissão para o SFU/);
+});

@@ -19,7 +19,7 @@ import { CloudflareSfuSession, type SfuConnectionPhase, type SfuPublication, typ
 import { sfuProxyFailureOf } from "./room-client/sfu-recovery";
 import { withoutColorSpace } from "./room-client/sfu-sdp";
 import { concordEvents, installConcordEventCapture } from "./room-client/concord-events";
-import { keepSfuOverMesh, sfuReturnDelayMs, videoReceiving } from "./room-client/sfu-return";
+import { keepSfuOverMesh, sfuReturnDelayMs, sfuReturnStillWanted, videoReceiving } from "./room-client/sfu-return";
 import { CALL_CONNECTION_IDLE, SCREEN_MESH_BRIDGE_AFTER_ATTEMPTS, SCREEN_RECOVERY_BACKOFF, SCREEN_RECOVERY_GIVE_UP_MS, VOICE_RECONNECT_BACKOFF, SESSION_LOST_REPEAT_WINDOW_MS, deriveCallConnectionState, sameCallConnectionState, screenPublishStillCurrent, screenRepublishStep, sessionLostRetry, type CallConnectionState } from "./room-client/call-connection-state";
 import { SfuRecoveryController } from "./room-client/sfu-recovery-controller";
 import { AsyncSerialQueue } from "./room-client/async-message-queue";
@@ -3430,6 +3430,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           sfuPhaseRef.current = session.connectionPhase;
           wireSfuRecovery(session);
           settleRecoveryPromise(session);
+          // Sessão SFU nova: quem está na reserva P2P esperando voltar tenta já, sem esperar o próximo intervalo
+          // (a reassinatura abaixo só cobre o que já estava assinado no SFU).
+          for (const waitingId of [...sfuReturnRef.current.keys()]) attemptSfuReturn(waitingId);
           const republished = screenSfuPublicationRef.current;
           if (stillPublishing() && streamToRepublish && republished) onScreenSfuPublished(streamToRepublish, republished);
           else if (!publishing) setNotice("Transmissão de tela recuperada.");
@@ -3488,7 +3491,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (e2ee !== undefined) sfuBroadcastE2eeRef.current.set(broadcastId, e2ee);
     sfuAnnouncedRef.current.set(broadcastId, { senderSessionId, senderUserId, streamId, kind, displayName, tracks, e2ee: sfuBroadcastE2eeRef.current.get(broadcastId) === true });
     const returning = options.returningFromMesh === true;
-    if (stoppedBroadcastsRef.current.has(broadcastId) || sfuPendingBroadcastsRef.current.has(broadcastId)) return;
+    if (stoppedBroadcastsRef.current.has(broadcastId)) return;
+    // Outra assinatura desta transmissão em andamento: ela decide. Uma volta ao SFU que cai aqui não pode morrer em
+    // silêncio (a outra pode falhar) — tenta de novo depois.
+    if (sfuPendingBroadcastsRef.current.has(broadcastId)) { if (returning) scheduleSfuReturn(broadcastId); return; }
     // O transmissor pode recuperar a própria sessão SFU sem trocar de
     // streamId (mesmo MediaStream, nova publicação — ver handleSfuRecovery).
     // Isso chega aqui como o MESMO broadcastId de antes: sem essa checagem, o
@@ -3600,18 +3606,25 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const current = sfuReturnRef.current.get(broadcastId);
     if (current && current.timer !== null) return;
     const attempt = current?.attempt ?? 0;
-    const timer = window.setTimeout(() => {
-      const entry = sfuReturnRef.current.get(broadcastId);
-      if (!entry) return;
-      entry.timer = null;
-      entry.attempt += 1;
-      const announced = sfuAnnouncedRef.current.get(broadcastId);
-      const stillWatching = remoteBroadcastsRef.current.some((item) => item.id === broadcastId) || selectedViewRef.current === broadcastId || (announced ? liveWatchWaitsFor(announced.senderUserId) : false);
-      if (!announced || stoppedBroadcastsRef.current.has(broadcastId) || !stillWatching) { sfuReturnRef.current.delete(broadcastId); return; }
-      console.warn("Concord: tentando voltar a transmissão para o SFU", broadcastId, `tentativa ${entry.attempt}`);
-      void subscribeSfuBroadcast(announced.senderSessionId, announced.senderUserId, announced.streamId, announced.kind, announced.displayName, announced.tracks, announced.e2ee, { returningFromMesh: true });
-    }, sfuReturnDelayMs(attempt));
+    const timer = window.setTimeout(() => attemptSfuReturn(broadcastId), sfuReturnDelayMs(attempt));
     sfuReturnRef.current.set(broadcastId, { attempt, timer });
+  }
+
+  function attemptSfuReturn(broadcastId: string) {
+    const entry = sfuReturnRef.current.get(broadcastId);
+    if (!entry) return;
+    if (entry.timer !== null) window.clearTimeout(entry.timer);
+    entry.timer = null;
+    entry.attempt += 1;
+    const announced = sfuAnnouncedRef.current.get(broadcastId);
+    const watching = remoteBroadcastsRef.current.some((item) => item.id === broadcastId) || selectedViewRef.current === broadcastId || (announced ? liveWatchWaitsFor(announced.senderUserId) : false);
+    if (!announced || !sfuReturnStillWanted({ announced: true, stopped: stoppedBroadcastsRef.current.has(broadcastId), watching, attempt: entry.attempt })) {
+      console.warn("Concord: desistindo de voltar a transmissão para o SFU (acabou ou ninguém assiste)", broadcastId);
+      sfuReturnRef.current.delete(broadcastId);
+      return;
+    }
+    console.warn("Concord: tentando voltar a transmissão para o SFU", broadcastId, `tentativa ${entry.attempt}`);
+    void subscribeSfuBroadcast(announced.senderSessionId, announced.senderUserId, announced.streamId, announced.kind, announced.displayName, announced.tracks, announced.e2ee, { returningFromMesh: true });
   }
 
   function cancelSfuReturn(broadcastId: string) {

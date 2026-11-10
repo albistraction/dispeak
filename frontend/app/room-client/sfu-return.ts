@@ -13,6 +13,17 @@ export function sfuReturnDelayMs(attempt: number, random: () => number = Math.ra
   return Math.max(0, Math.round(capped + capped * 0.2 * (random() * 2 - 1)));
 }
 
+/** Nas primeiras tentativas (5 + 10 + 20 s) a volta não exige a transmissão já na tela: medido em 2026-11-10, o SFU
+ *  falhou, o pedido de P2P saiu e a imagem por P2P só chegou 33 s depois — a volta via "ninguém assistindo" e desistia,
+ *  deixando a pessoa 20 min no P2P. */
+export const SFU_RETURN_GRACE_ATTEMPTS = 3;
+
+/** A volta ao SFU continua valendo? Para quando a transmissão acaba, deixa de ser anunciada no SFU ou a pessoa para de assistir. */
+export function sfuReturnStillWanted(state: { announced: boolean; stopped: boolean; watching: boolean; attempt: number }): boolean {
+  if (!state.announced || state.stopped) return false;
+  return state.watching || state.attempt <= SFU_RETURN_GRACE_ATTEMPTS;
+}
+
 /** Uma faixa de vídeo que está de fato trazendo imagem (viva e sem "muted", que é como o navegador marca a falta de pacotes). */
 export function videoReceiving(tracks: readonly Pick<MediaStreamTrack, "readyState" | "muted">[]): boolean {
   return tracks.some((track) => track.readyState === "live" && !track.muted);

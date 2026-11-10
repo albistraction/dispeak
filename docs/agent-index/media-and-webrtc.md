@@ -274,7 +274,7 @@ republicava — quem assistia ficava sem imagem e quem transmitia não sabia.
 - **Volta ao SFU de quem assiste** (`frontend/app/room-client/sfu-return.ts`, desde
   2026-11-10): todo `request_mesh_fallback` agenda `scheduleSfuReturn`, que assina
   de novo pelo SFU (`subscribeSfuBroadcast(..., { returningFromMesh: true })`) com
-  espera de 5 s dobrando até 60 s, enquanto a pessoa assistir; uma falha na volta não
+  espera de 5 s dobrando até 60 s, enquanto a pessoa assistir (as 3 primeiras tentativas valem mesmo antes de a imagem chegar, `SFU_RETURN_GRACE_ATTEMPTS`; uma volta que encontra outra assinatura em andamento reagenda; sessão SFU recuperada chama a volta na hora); uma falha na volta não
   pede P2P de novo. Ao conseguir, manda `release_mesh_fallback` pelo datachannel e
   quem transmite tira a cópia P2P desse par, só com a própria publicação SFU de pé e
   sem ponte aberta. Uma cópia P2P que chega atrasada para uma transmissão que já
