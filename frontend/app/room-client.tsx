@@ -18,6 +18,7 @@ import { createDesktopGameVideoTrack } from "./desktop-capture-video";
 import { CloudflareSfuSession, type SfuConnectionPhase, type SfuPublication, type SfuSubscribeOptions, type SfuTrackDescriptor } from "./cloudflare-sfu";
 import { sfuProxyFailureOf } from "./room-client/sfu-recovery";
 import { withoutColorSpace } from "./room-client/sfu-sdp";
+import { concordEvents, installConcordEventCapture } from "./room-client/concord-events";
 import { CALL_CONNECTION_IDLE, SCREEN_MESH_BRIDGE_AFTER_ATTEMPTS, SCREEN_RECOVERY_BACKOFF, SCREEN_RECOVERY_GIVE_UP_MS, VOICE_RECONNECT_BACKOFF, SESSION_LOST_REPEAT_WINDOW_MS, deriveCallConnectionState, sameCallConnectionState, screenPublishStillCurrent, screenRepublishStep, sessionLostRetry, type CallConnectionState } from "./room-client/call-connection-state";
 import { SfuRecoveryController } from "./room-client/sfu-recovery-controller";
 import { AsyncSerialQueue } from "./room-client/async-message-queue";
@@ -731,6 +732,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const filmesJrLeadPlayback = filmesJrVisiblePlaybacks[0] ?? filmesJrSelected?.playbacks[0] ?? null;
   const filmesJrSelectedYear = filmesJrSelected ? catalogTitleYear(filmesJrSelected) : null;
   const filmesJrSelectedTags = filmesJrSelected ? catalogTitleTags(filmesJrSelected) : [];
+
+  // Guarda os avisos "Concord:" para o "Copiar diagnóstico" (quem não abre o DevTools manda o porquê junto).
+  useEffect(() => { installConcordEventCapture(); }, []);
 
   useEffect(() => {
     const savedVolume = Number(localStorage.getItem("dispeak-screen-volume") ?? Number.NaN);
@@ -1696,6 +1700,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       local: { screen, camera },
       peers,
       sfu: sfu ? { phase: sfu.connectionPhase, e2ee: sfu.e2ee, e2eeStats: sfu.e2eeStats, publishing: sfu.activity.publishing, watching: sfu.activity.watching, stats: sfuReport ? [...sfuReport.values()] : null } : null,
+      sfuUnavailable: sfuUnavailableRef.current,
+      events: concordEvents(),
     });
   }
 
@@ -3191,7 +3197,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const opening = !screenMeshBridgeRef.current;
     screenMeshBridgeRef.current = true;
     screenMeshBridgeStreamIdRef.current = stream.id;
-    if (opening) setNotice("A transmissão vai direto por P2P enquanto o servidor de transmissão não volta…");
+    if (opening) { console.warn("Concord: abrindo a ponte P2P da tela (o SFU não está entregando a minha publicação)"); setNotice("A transmissão vai direto por P2P enquanto o servidor de transmissão não volta…"); }
     void publishScreenToMesh(stream, { bridge: true }).catch((error) => console.warn("Concord: falha ao abrir a ponte P2P da tela", error)).finally(() => publishCallConnectionState());
   }
 
@@ -3546,6 +3552,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // identifica o streamId do jeito que o transmissor precisa aqui.
   function requestScreenMeshFallback(senderSessionId: string, streamId: string) {
     const dataChannel = voiceMeshChannelsRef.current.get(senderSessionId);
+    console.warn("Concord: pedindo a tela por P2P (sem o SFU)", senderSessionId, dataChannel?.readyState === "open" ? "pedido enviado" : "canal fechado");
     if (dataChannel?.readyState === "open") dataChannel.send(JSON.stringify({ type: "request_mesh_fallback", streamId } satisfies WireMessage));
   }
 
@@ -3607,6 +3614,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         const screen = screenStreamRef.current;
         const peer = voiceMeshPeersRef.current.get(senderSessionId);
         if (screen?.id === data.streamId && peer) {
+          console.warn("Concord: um espectador pediu a minha tela por P2P (não conseguiu pelo SFU)", senderSessionId);
           addScreenTracksToMeshPeer(senderSessionId, peer, screen);
           // Pedido explícito deste espectador: não é ponte, a retirada da ponte não o desfaz.
           screenMeshBridgeSessionsRef.current.delete(senderSessionId);

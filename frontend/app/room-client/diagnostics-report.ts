@@ -4,7 +4,9 @@
 //
 // Privacidade: só números do getStats() e estados. Nenhum endereço IP (o candidato ICE entra só pelo tipo e
 // protocolo), nenhum nome (participantes viram "participante 1, 2…"), nenhum conteúdo. Nada é enviado
-// sozinho: a pessoa copia e anexa ao relato de bug, se quiser.
+// sozinho: a pessoa copia e anexa ao relato de bug, se quiser. Os eventos são os avisos "Concord:" do próprio app,
+// com ids encurtados (concord-events.ts).
+import type { ConcordEvent } from "./concord-events";
 
 type RawStats = { type?: string; id?: string; [key: string]: unknown };
 
@@ -80,6 +82,10 @@ export type DiagnosticsInput = {
   local: { screen: string | null; camera: string | null };
   peers: { connectionState: string; iceConnectionState: string; stats: Iterable<RawStats> }[];
   sfu: { phase: string; e2ee: boolean; e2eeStats: E2eeDiagnostics | null; publishing: boolean; watching: boolean; stats: Iterable<RawStats> | null } | null;
+  /** Este cliente desistiu do SFU de vez (sem SFU no deploy ou navegador sem cifragem de quadros): tudo vai por P2P. */
+  sfuUnavailable?: boolean;
+  /** Últimos avisos "Concord:" do console (room-client/concord-events.ts), para quem não abre o DevTools. */
+  events?: ConcordEvent[];
 };
 
 export type DiagnosticsReport = {
@@ -91,6 +97,8 @@ export type DiagnosticsReport = {
   sfu: (ConnectionSummary & { phase: string; e2ee: boolean; e2eeStats: E2eeDiagnostics | null; publishing: boolean; watching: boolean }) | null;
   /** Leitura automática do gargalo provável, em pt-BR. */
   findings: string[];
+  sfuUnavailable: boolean;
+  events: ConcordEvent[];
 };
 
 function codecOf(byId: Map<unknown, RawStats>, stat: RawStats): string | null {
@@ -220,6 +228,8 @@ export function buildDiagnosticsReport(input: DiagnosticsInput): DiagnosticsRepo
     call: { status: input.callStatus, signaling: input.signaling, voiceSuppression: input.voiceSuppression, screen: input.local.screen, camera: input.local.camera },
     peers,
     sfu,
-    findings: diagnoseConnections(peers, sfu),
+    findings: [...diagnoseConnections(peers, sfu), ...(input.sfuUnavailable ? ["Transmissão: este cliente desistiu do SFU nesta chamada (sem SFU no deploy ou navegador sem cifragem de quadros); tela e webcam vão por P2P."] : [])],
+    sfuUnavailable: input.sfuUnavailable === true,
+    events: input.events ?? [],
   };
 }
