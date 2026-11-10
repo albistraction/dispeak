@@ -19,6 +19,7 @@ import { CloudflareSfuSession, type SfuConnectionPhase, type SfuPublication, typ
 import { sfuProxyFailureOf } from "./room-client/sfu-recovery";
 import { withoutColorSpace } from "./room-client/sfu-sdp";
 import { concordEvents, installConcordEventCapture } from "./room-client/concord-events";
+import { keepSfuOverMesh, sfuReturnDelayMs, videoReceiving } from "./room-client/sfu-return";
 import { CALL_CONNECTION_IDLE, SCREEN_MESH_BRIDGE_AFTER_ATTEMPTS, SCREEN_RECOVERY_BACKOFF, SCREEN_RECOVERY_GIVE_UP_MS, VOICE_RECONNECT_BACKOFF, SESSION_LOST_REPEAT_WINDOW_MS, deriveCallConnectionState, sameCallConnectionState, screenPublishStillCurrent, screenRepublishStep, sessionLostRetry, type CallConnectionState } from "./room-client/call-connection-state";
 import { SfuRecoveryController } from "./room-client/sfu-recovery-controller";
 import { AsyncSerialQueue } from "./room-client/async-message-queue";
@@ -353,6 +354,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // a tela COMO ponte (só esses são desfeitos na retirada), de qual stream, e o timer da retirada.
   const screenPublishEpochRef = useRef(0);
   const screenMeshBridgeSessionsRef = useRef(new Set<string>());
+  // Quem assiste: transmissões que caíram na reserva P2P e esperam voltar ao SFU (sfu-return.ts), e o último anúncio
+  // SFU de cada uma (para assinar de novo sem esperar outro media_state).
+  const sfuReturnRef = useRef(new Map<string, { attempt: number; timer: number | null }>());
+  const sfuAnnouncedRef = useRef(new Map<string, { senderSessionId: string; senderUserId: string; streamId: string; kind: "screen" | "camera"; displayName: string; tracks: SfuTrackDescriptor[]; e2ee: boolean }>());
   const screenMeshBridgeStreamIdRef = useRef<string | null>(null);
   const screenBridgeRetireTimerRef = useRef<number | null>(null);
   // Último 4012 (lease perdido): um segundo em menos de 5 min não vira laço de reentrada.
@@ -2578,6 +2583,16 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const kind = announcement?.kind ?? "screen";
       const broadcastId = `${targetSessionId}:${stream.id}`;
       if (stoppedBroadcastsRef.current.has(broadcastId)) return;
+      const current = remoteBroadcastsRef.current.find((item) => item.id === broadcastId);
+      if (current && current.stream !== stream && keepSfuOverMesh({ subscribedOnSfu: sfuRemoteTracksRef.current.has(broadcastId), waitingToReturn: sfuReturnRef.current.has(broadcastId), sfuVideoReceiving: videoReceiving(current.stream.getVideoTracks()) })) {
+        // Cópia P2P atrasada de uma transmissão que já toca pelo SFU: fica no SFU e pede para soltar o P2P.
+        remoteScreenStreamIdsRef.current.add(stream.id);
+        const pendingAudio = pendingRemoteAudioTimersRef.current.get(streamKey);
+        if (pendingAudio !== undefined) window.clearTimeout(pendingAudio);
+        pendingRemoteAudioTimersRef.current.delete(streamKey);
+        releaseMeshFallback(targetSessionId, stream.id);
+        return;
+      }
       const receivedBroadcast = {
         id: broadcastId,
         sessionId: targetSessionId,
@@ -2865,6 +2880,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     screenMeshBridgeRef.current = false;
     screenMeshBridgeSessionsRef.current.clear();
     clearScreenBridgeRetire();
+    clearSfuReturns();
+    sfuAnnouncedRef.current.clear();
     // A sessão SFU fecha abaixo: qualquer publicação da tela em voo ficou obsoleta.
     bumpScreenPublishEpoch();
     screenTransportStartingRef.current = false;
@@ -3463,9 +3480,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     displayName: string,
     tracks: SfuTrackDescriptor[],
     e2ee?: boolean,
+    options: { returningFromMesh?: boolean } = {},
   ) {
     const broadcastId = `${senderSessionId}:${streamId}`;
     if (e2ee !== undefined) sfuBroadcastE2eeRef.current.set(broadcastId, e2ee);
+    sfuAnnouncedRef.current.set(broadcastId, { senderSessionId, senderUserId, streamId, kind, displayName, tracks, e2ee: sfuBroadcastE2eeRef.current.get(broadcastId) === true });
+    const returning = options.returningFromMesh === true;
     if (stoppedBroadcastsRef.current.has(broadcastId) || sfuPendingBroadcastsRef.current.has(broadcastId)) return;
     // O transmissor pode recuperar a própria sessão SFU sem trocar de
     // streamId (mesmo MediaStream, nova publicação — ver handleSfuRecovery).
@@ -3474,17 +3494,19 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     // tracks antigas, agora mortas.
     const existingBroadcast = remoteBroadcastsRef.current.find((item) => item.id === broadcastId);
     const alreadySubscribedToTheseTracks = existingBroadcast && sameSfuTracks(sfuRemoteTracksRef.current.get(broadcastId), tracks);
-    if (alreadySubscribedToTheseTracks) return;
+    if (alreadySubscribedToTheseTracks) { if (returning) cancelSfuReturn(broadcastId); return; }
     sfuPendingBroadcastsRef.current.add(broadcastId);
     const sfu = await ensureSfuSession();
     if (!sfu) {
       sfuPendingBroadcastsRef.current.delete(broadcastId);
+      if (returning) { scheduleSfuReturn(broadcastId); return; }
       requestScreenMeshFallback(senderSessionId, streamId);
       setNotice("A transmissão usa SFU, mas este cliente não conseguiu abrir a rota da Cloudflare — pedindo a tela direto por P2P.");
       return;
     }
     try {
-      const stream = await subscribeSfuTracksWithRetry(sfu, tracks, () => requestScreenMeshFallback(senderSessionId, streamId), {
+      // Já no P2P (volta ao SFU): uma falha aqui não pede P2P de novo, só agenda a próxima tentativa.
+      const stream = await subscribeSfuTracksWithRetry(sfu, tracks, () => { if (!returning) requestScreenMeshFallback(senderSessionId, streamId); }, {
         senderSessionId,
         // A webcam é conversa: sem o buffer de 1 s da tela, que é live.
         jitterBufferMs: kind === "camera" ? null : undefined,
@@ -3513,6 +3535,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       } else {
         upsertRemoteBroadcast({ id: broadcastId, sessionId: senderSessionId, userId: senderUserId, displayName, kind, stream } satisfies RemoteBroadcast);
       }
+      // Estava na reserva P2P (ou o pedido saiu na primeira falha desta mesma assinatura): voltou ao SFU, solta o P2P.
+      if (sfuReturnRef.current.has(broadcastId)) {
+        cancelSfuReturn(broadcastId);
+        console.warn("Concord: a transmissão voltou para o SFU; pedindo para soltar a cópia P2P", broadcastId);
+        releaseMeshFallback(senderSessionId, streamId);
+      }
     } catch (error) {
       // Uma assinatura que falha (mesmo depois de repetir, ver
       // subscribeSfuTracksWithRetry) não significa que a SESSÃO SFU inteira
@@ -3537,11 +3565,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // indisponível" é a publicação de QUEM TRANSMITE que sumiu — pede a ele
       // para republicar; "sessão inválida" é a MINHA sessão — recria e reassina.
       const failure = sfuProxyFailureOf(error);
+      if (returning) scheduleSfuReturn(broadcastId);
       if (failure === "remote-track-unavailable") {
         requestSfuRepublish(senderSessionId, streamId, tracks[0]?.sessionId ?? null);
         setNotice(`A transmissão de ${displayName} sumiu do servidor de transmissão — pedindo para ela ser republicada.`);
       } else if (sfuSessionRef.current === sfu && (failure === "session-invalid" || sfu.connectionPhase === "failed")) beginSfuRecovery(sfu, failure === "session-invalid" ? "sessão SFU inválida" : "transporte do SFU falhou");
-      else setNotice(`O SFU falhou ao assinar a transmissão de ${displayName} — pedindo direto por P2P.`);
+      else if (!returning) setNotice(`O SFU falhou ao assinar a transmissão de ${displayName} — pedindo direto por P2P.`);
     } finally {
       sfuPendingBroadcastsRef.current.delete(broadcastId);
     }
@@ -3554,7 +3583,42 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const dataChannel = voiceMeshChannelsRef.current.get(senderSessionId);
     console.warn("Concord: pedindo a tela por P2P (sem o SFU)", senderSessionId, dataChannel?.readyState === "open" ? "pedido enviado" : "canal fechado");
     if (dataChannel?.readyState === "open") dataChannel.send(JSON.stringify({ type: "request_mesh_fallback", streamId } satisfies WireMessage));
+    scheduleSfuReturn(`${senderSessionId}:${streamId}`);
   }
+
+  // Já assisto pelo SFU: quem transmite pode parar de me mandar a cópia P2P (só solta se a publicação SFU dele está de pé).
+  function releaseMeshFallback(senderSessionId: string, streamId: string) {
+    const dataChannel = voiceMeshChannelsRef.current.get(senderSessionId);
+    if (dataChannel?.readyState === "open") dataChannel.send(JSON.stringify({ type: "release_mesh_fallback", streamId } satisfies WireMessage));
+  }
+
+  // Volta ao SFU (sfu-return.ts): enquanto eu assistir esta transmissão pelo P2P, tenta de novo pelo SFU com espera
+  // crescente. Desiste sozinha quando a transmissão acaba, deixa de ser anunciada no SFU ou eu paro de assistir.
+  function scheduleSfuReturn(broadcastId: string) {
+    const current = sfuReturnRef.current.get(broadcastId);
+    if (current && current.timer !== null) return;
+    const attempt = current?.attempt ?? 0;
+    const timer = window.setTimeout(() => {
+      const entry = sfuReturnRef.current.get(broadcastId);
+      if (!entry) return;
+      entry.timer = null;
+      entry.attempt += 1;
+      const announced = sfuAnnouncedRef.current.get(broadcastId);
+      const stillWatching = remoteBroadcastsRef.current.some((item) => item.id === broadcastId) || selectedViewRef.current === broadcastId || (announced ? liveWatchWaitsFor(announced.senderUserId) : false);
+      if (!announced || stoppedBroadcastsRef.current.has(broadcastId) || !stillWatching) { sfuReturnRef.current.delete(broadcastId); return; }
+      console.warn("Concord: tentando voltar a transmissão para o SFU", broadcastId, `tentativa ${entry.attempt}`);
+      void subscribeSfuBroadcast(announced.senderSessionId, announced.senderUserId, announced.streamId, announced.kind, announced.displayName, announced.tracks, announced.e2ee, { returningFromMesh: true });
+    }, sfuReturnDelayMs(attempt));
+    sfuReturnRef.current.set(broadcastId, { attempt, timer });
+  }
+
+  function cancelSfuReturn(broadcastId: string) {
+    const entry = sfuReturnRef.current.get(broadcastId);
+    if (entry && entry.timer !== null) window.clearTimeout(entry.timer);
+    sfuReturnRef.current.delete(broadcastId);
+  }
+
+  function clearSfuReturns() { for (const id of [...sfuReturnRef.current.keys()]) cancelSfuReturn(id); }
 
   // Várias tentativas com backoff antes de tratar a assinatura como
   // definitivamente falha — ver SFU_SUBSCRIBE_MAX_ATTEMPTS. `onFirstFailure`
@@ -3625,6 +3689,33 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         if (camera?.id === data.streamId && peer && !cameraMeshSendersRef.current.has(senderSessionId)) {
           addCameraTrackToMeshPeer(senderSessionId, peer, camera);
           void renegotiatePeer(senderSessionId);
+        }
+        return;
+      }
+      if (data.type === "release_mesh_fallback") {
+        // Este espectador voltou a assistir pelo SFU (sfu-return.ts): solta a cópia P2P que ele tinha pedido. Só com a
+        // minha publicação SFU de pé e sem ponte aberta; na dúvida, mantém (P2P a mais é desperdício, a menos é tela preta).
+        const peer = voiceMeshPeersRef.current.get(senderSessionId);
+        if (!peer) return;
+        let released = false;
+        const screenSenders = screenMeshSendersRef.current.get(senderSessionId);
+        if (screenStreamRef.current?.id === data.streamId && screenSenders && screenSfuPublicationRef.current && !screenMeshBridgeRef.current) {
+          if (screenSenders.video) peer.removeTrack(screenSenders.video);
+          if (screenSenders.audio) peer.removeTrack(screenSenders.audio);
+          screenMeshSendersRef.current.delete(senderSessionId);
+          screenMeshBridgeSessionsRef.current.delete(senderSessionId);
+          released = true;
+        }
+        const cameraSender = cameraMeshSendersRef.current.get(senderSessionId);
+        if (cameraStreamRef.current?.id === data.streamId && cameraSender && cameraSfuPublicationRef.current) {
+          peer.removeTrack(cameraSender);
+          cameraMeshSendersRef.current.delete(senderSessionId);
+          released = true;
+        }
+        if (released) {
+          console.warn("Concord: um espectador voltou ao SFU; soltando a cópia P2P dele", senderSessionId);
+          void renegotiatePeer(senderSessionId);
+          publishCallConnectionState();
         }
         return;
       }

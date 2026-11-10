@@ -269,8 +269,17 @@ republicava — quem assistia ficava sem imagem e quem transmitia não sabia.
   `stopCurrentScreen`/`closeVoiceMesh`) e só então desfaz os senders marcados
   como ponte (`screenMeshBridgeSessionsRef`) do MESMO stream — o fallback pedido
   por um espectador (`request_mesh_fallback`) e uma transmissão nova não são
-  desfeitos. Sem SFU configurado no deploy, a malha deixa de ser ponte e vira o
+  desfeitos pela ponte. Sem SFU configurado no deploy, a malha deixa de ser ponte e vira o
   transporte (`settleScreenOnMesh`).
+- **Volta ao SFU de quem assiste** (`frontend/app/room-client/sfu-return.ts`, desde
+  2026-11-10): todo `request_mesh_fallback` agenda `scheduleSfuReturn`, que assina
+  de novo pelo SFU (`subscribeSfuBroadcast(..., { returningFromMesh: true })`) com
+  espera de 5 s dobrando até 60 s, enquanto a pessoa assistir; uma falha na volta não
+  pede P2P de novo. Ao conseguir, manda `release_mesh_fallback` pelo datachannel e
+  quem transmite tira a cópia P2P desse par, só com a própria publicação SFU de pé e
+  sem ponte aberta. Uma cópia P2P que chega atrasada para uma transmissão que já
+  toca pelo SFU (`keepSfuOverMesh`) não substitui o SFU e também é solta. Antes, o
+  espectador ficava no P2P até o fim da transmissão.
 - **Época de publicação** (`screenPublishEpochRef`, `screenPublishStillCurrent`):
   toda tentativa de publicar a tela (inicial, nova tentativa, recuperação,
   republicação depois de sessão nova) e toda parada/fechamento da malha

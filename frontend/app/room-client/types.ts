@@ -80,6 +80,8 @@ export type WireMessage =
   // silenciosamente: se o SFU não entrega, o par mesh já existe (é a mesma
   // ligação de voz) e pode carregar a tela também.
   | { type: "request_mesh_fallback"; streamId: string }
+  /** Quem assiste voltou ao SFU depois da reserva P2P: quem transmite solta a cópia P2P desse par (sfu-return.ts). */
+  | { type: "release_mesh_fallback"; streamId: string }
   // Alguém tocou um som do soundboard: cada receptor toca o MP3 localmente
   // (volume/mudo próprios) e acende o anel azul de quem tocou. O remetente
   // vem do datachannel (senderSessionId), nunca do payload.

@@ -192,7 +192,8 @@ test("assinatura da tela pelo SFU falhando pede fallback por P2P já na primeira
   // Caminho "SFU abriu mas a assinatura falhou": dispara na PRIMEIRA falha
   // (attempt === 0), não depois de esgotar SFU_SUBSCRIBE_MAX_ATTEMPTS.
   assert.match(room, /async function subscribeSfuTracksWithRetry\(sfu: CloudflareSfuSession, tracks: SfuTrackDescriptor\[\], onFirstFailure: \(\) => void, options: SfuSubscribeOptions = \{\}\): Promise<MediaStream> \{[\s\S]{0,300}if \(attempt === 0\) onFirstFailure\(\);/);
-  assert.match(room, /subscribeSfuTracksWithRetry\(sfu, tracks, \(\) => requestScreenMeshFallback\(senderSessionId, streamId\), \{/);
+  // Na volta ao SFU (sfu-return.ts) a pessoa já está no P2P: só a primeira assinatura pede P2P na primeira falha.
+  assert.match(room, /subscribeSfuTracksWithRetry\(sfu, tracks, \(\) => \{ if \(!returning\) requestScreenMeshFallback\(senderSessionId, streamId\); \}, \{/);
   // a mesma rotina serve a webcam pelo SFU (ADR 0003): quem não assina pede a webcam por P2P
   assert.match(room, /camera\?\.id === data\.streamId && peer && !cameraMeshSendersRef\.current\.has\(senderSessionId\)\) \{\s*addCameraTrackToMeshPeer\(senderSessionId, peer, camera\);/);
   assert.match(room, /function requestScreenMeshFallback\(senderSessionId: string, streamId: string\) \{[\s\S]{0,200}dataChannel\?\.readyState === "open"/);
