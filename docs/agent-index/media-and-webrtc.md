@@ -462,7 +462,10 @@ em `tests/stream-popout.test.mjs`).
   (`dispeak-miniplayer-corner`). "Voltar para a chamada" chama
   `onReturnToCall` (o workspace navega até a sala de voz, que chama
   `restoreCallView`); "Fechar" para de assistir (`closeBroadcastPanel`), sem
-  sair da chamada. Sessão sincronizada no miniplayer mostra só o cartão do
+  sair da chamada. Fechar o palco ou o miniplayer nunca solta uma tela aberta
+  em outra janela (`screensToStopWatching`), e fonte que já está em outra
+  janela não vai para o miniplayer (`miniplayerSourceFor`, ambos em
+  `stream-popout.ts`): abrir em outra janela pelo miniplayer o fecha. Sessão sincronizada no miniplayer mostra só o cartão do
   título: o `<video>`/iframe dela continua escondido no palco, tocando o áudio.
   Só o RoomClient do servidor minimiza; a ligação privada não.
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { POPOUT_NAME_PREFIX, popoutDocumentTitle, popoutEligible, popoutFeatures, popoutWindowName, popoutsToClose } from "../frontend/app/room-client/stream-popout.ts";
+import { POPOUT_NAME_PREFIX, popoutDocumentTitle, popoutEligible, popoutFeatures, popoutWindowName, popoutsToClose, miniplayerSourceFor, screensToStopWatching } from "../frontend/app/room-client/stream-popout.ts";
 import { controllerActions, controllerPinned, controllerVisible } from "../frontend/app/room-client/media-controller-state.ts";
 
 const root = new URL("../", import.meta.url);
@@ -38,6 +38,28 @@ test("outra janela: título em pt-BR e fechamento quando a fonte acaba ou a pess
   assert.deepEqual(popoutsToClose(["a", "b"], new Set(["a"]), true), ["b"]);
   assert.deepEqual(popoutsToClose(["a", "b"], new Set(["a", "b"]), false), ["a", "b"]);
   assert.deepEqual(popoutsToClose([], new Set(), false), []);
+});
+
+// Regressão (2026-11-10): fechar o palco/o miniplayer (ou o miniplayer fechar sozinho porque a fonte dele acabou)
+// chamava stopWatchingAllScreens, que soltava também a tela aberta em outra janela — a pessoa assistindo B no
+// segundo monitor perdia B porque A terminou. E sair da sala de voz com a fonte ampliada já em outra janela abria
+// um miniplayer com a mesma fonte (segundo player).
+test("outra janela: fechar o palco ou o miniplayer não derruba a tela aberta em outra janela", async () => {
+  assert.deepEqual(screensToStopWatching(["a", "b", "c"], new Set(["b"])), ["a", "c"]);
+  assert.deepEqual(screensToStopWatching(["a"], new Set()), ["a"]);
+  const base = { selected: "", syncAvailable: false, liveSourceIds: new Set(["a", "b"]), gridOpen: false, remoteScreenIds: ["a", "b"], poppedOutIds: new Set() };
+  assert.equal(miniplayerSourceFor({ ...base, selected: "a" }), "a");
+  assert.equal(miniplayerSourceFor({ ...base, selected: "a", poppedOutIds: new Set(["a"]) }), "", "já está em outra janela: sem segundo player");
+  assert.equal(miniplayerSourceFor({ ...base, gridOpen: true, poppedOutIds: new Set(["a"]) }), "b", "na grade, a primeira tela que não está em outra janela");
+  assert.equal(miniplayerSourceFor({ ...base, gridOpen: true, poppedOutIds: new Set(["a", "b"]) }), "");
+  assert.equal(miniplayerSourceFor({ ...base, selected: "sync", syncAvailable: true }), "sync");
+  assert.equal(miniplayerSourceFor({ ...base, selected: "sync" }), "");
+  assert.equal(miniplayerSourceFor(base), "");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const stopAll = room.slice(room.indexOf("function stopWatchingAllScreens()"), room.indexOf("function fulfillPendingLiveWatch()"));
+  assert.match(stopAll, /screensToStopWatching\(watched, openPopoutIds\(\)\)/, "o palco/miniplayer não solta a assinatura das janelas separadas");
+  assert.match(room, /function minimizeCallView\(\) \{[\s\S]*?miniplayerSourceFor\(\{[^\n]*poppedOutIds: openPopoutIds\(\) \}\);/);
+  assert.match(room, /const miniplayerSource = [^\n]*source\.stream && !poppedOutIds\.has\(source\.id\)\)/, "abrir em outra janela pelo miniplayer leva a fonte para lá, sem ficar nos dois");
 });
 
 test("controlador de mídia: some sozinho só quando nada o prende", () => {

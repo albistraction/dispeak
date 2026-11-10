@@ -32,3 +32,15 @@ export const popoutDocumentTitle = (label: string) => `${label.trim() || "Transm
 
 /** Janelas que precisam fechar: a fonte terminou (ou deixou de ser assistida) ou a pessoa saiu da chamada. */
 export function popoutsToClose(openIds: readonly string[], availableIds: ReadonlySet<string>, connected: boolean) { return openIds.filter((id) => !connected || !availableIds.has(id)); }
+
+/** Fechar o palco ou o miniplayer para de assistir as telas dele, nunca as que estão abertas em outra janela: essas
+ *  seguem até a própria janela fechar (ou "Parar de assistir" nela). */
+export function screensToStopWatching(watchedIds: readonly string[], poppedOutIds: ReadonlySet<string>) { return watchedIds.filter((id) => !poppedOutIds.has(id)); }
+
+/** O que vai para o miniplayer ao sair da sala de voz: a fonte ampliada ou, na grade, a primeira tela assistida —
+ *  nunca uma que já está em outra janela (seria um segundo player da mesma fonte). "" = nada (o palco só fecha). */
+export function miniplayerSourceFor(state: { selected: string; syncAvailable: boolean; liveSourceIds: ReadonlySet<string>; gridOpen: boolean; remoteScreenIds: readonly string[]; poppedOutIds: ReadonlySet<string> }) {
+  if (state.selected === "sync") return state.syncAvailable ? "sync" : "";
+  if (state.selected && state.liveSourceIds.has(state.selected)) return state.poppedOutIds.has(state.selected) ? "" : state.selected;
+  return state.gridOpen ? state.remoteScreenIds.find((id) => !state.poppedOutIds.has(id)) ?? "" : "";
+}

@@ -53,7 +53,7 @@ import { MediaController, type MediaVolume } from "./room-client/media-controlle
 import { controllerActions } from "./room-client/media-controller-state";
 import { Miniplayer } from "./room-client/miniplayer";
 import { StreamPopoutWindow } from "./room-client/stream-popout-window";
-import { popoutFeatures, popoutWindowName, popoutsToClose, type PopoutScreen } from "./room-client/stream-popout";
+import { miniplayerSourceFor, popoutFeatures, popoutWindowName, popoutsToClose, screensToStopWatching, type PopoutScreen } from "./room-client/stream-popout";
 import { STREAM_VOLUMES_STORAGE_KEY, clampVolume, parseStreamVolumes, serializeStreamVolumes, streamVolumeKey, streamVolumeOf, toggledStreamVolume, withStreamVolume, type StreamVolumes } from "./room-client/stream-volume";
 import { audioCountersDelta, lossPercentBetween, lowUploadNotice, median, readInboundAudio, readOutboundVideoBytes, readSelectedPair, summarizeUploadTest, worstRoute, type AudioCounters, type ConnectionTestResult } from "./room-client/network-diagnostics";
 import { PRIORITY_SAMPLE_MS, UPLOAD_CEILING_IDLE, UPLOAD_LOW_RATIO, VOICE_PRIORITY_IDLE, effectiveScreenKbps, screenCeilingReason, stepUploadCeiling, stepVoicePriority, uploadSaturationSuspected, type CeilingReason } from "./room-client/voice-priority";
@@ -690,7 +690,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const liveSourceIds = new Set(callSources.filter((source) => source.stream).map((source) => source.id));
   const liveSourcesKey = [...liveSourceIds].sort().join("|");
   const selectedPoppedOut = Boolean(selectedBroadcastId) && poppedOutIds.has(selectedBroadcastId);
-  const miniplayerSource = callViewMinimized && miniplayerSourceId && miniplayerSourceId !== "sync" ? callSources.find((source) => source.id === miniplayerSourceId && source.stream) ?? null : null;
+  const miniplayerSource = callViewMinimized && miniplayerSourceId && miniplayerSourceId !== "sync" ? callSources.find((source) => source.id === miniplayerSourceId && source.stream && !poppedOutIds.has(source.id)) ?? null : null;
   const miniplayerSync = callViewMinimized && miniplayerSourceId === "sync" && Boolean(syncSession);
   const miniplayerAvailable = Boolean(miniplayerSource) || miniplayerSync;
   // Telas que tocam áudio agora: a ampliada, todas as assistidas na grade, as de outra janela e a do miniplayer.
@@ -3830,6 +3830,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setStreamPopouts((current) => [...current.filter((item) => item.id !== sourceId), { id: sourceId, win }]);
   }
 
+  // Janelas separadas abertas agora (o ref é síncrono; o estado streamPopouts só chega no próximo render).
+  function openPopoutIds() { return new Set([...popoutWindowsRef.current].filter(([, win]) => !win.closed).map(([id]) => id)); }
+
   function closeStreamPopout(sourceId: string, closeWindow = true) {
     const win = popoutWindowsRef.current.get(sourceId);
     popoutWindowsRef.current.delete(sourceId);
@@ -3840,10 +3843,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // Miniplayer: a fonte ampliada (ou, na grade, a primeira tela assistida) segue num canto fora da sala de voz.
   function minimizeCallView() {
     if (callViewMinimized) return;
-    const selected = selectedViewRef.current;
-    const sourceId = selected === "sync" ? (syncSessionRef.current ? "sync" : "")
-      : selected && liveSourceIds.has(selected) ? selected
-      : callGridOpenRef.current ? remoteBroadcastsRef.current.find((item) => item.kind === "screen")?.id ?? "" : "";
+    const sourceId = miniplayerSourceFor({ selected: selectedViewRef.current, syncAvailable: Boolean(syncSessionRef.current), liveSourceIds, gridOpen: callGridOpenRef.current, remoteScreenIds: remoteBroadcastsRef.current.filter((item) => item.kind === "screen").map((item) => item.id), poppedOutIds: openPopoutIds() });
     if (!sourceId || !isConnectedToVoice) { closeBroadcastPanel(); return; }
     setMiniplayerSourceId(sourceId);
     setCallViewMinimized(true);
@@ -5663,8 +5663,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     void sfuSessionRef.current?.unsubscribe(tracks).catch((error) => console.warn("Concord: falha ao cancelar a assinatura da transmissão", broadcastId, error));
   }
 
+  // Fechar o palco/o miniplayer: as telas abertas em outra janela continuam (a janela tem o próprio "Parar de assistir").
   function stopWatchingAllScreens() {
-    for (const item of [...remoteBroadcastsRef.current]) if (announcedScreensRef.current.has(item.id)) stopWatchingBroadcast(item.id);
+    const watched = remoteBroadcastsRef.current.filter((item) => announcedScreensRef.current.has(item.id)).map((item) => item.id);
+    for (const id of screensToStopWatching(watched, openPopoutIds())) stopWatchingBroadcast(id);
   }
 
   // Abre a fonte pedida assim que ela existir (chamado no pedido, a cada
