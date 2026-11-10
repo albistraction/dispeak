@@ -447,7 +447,7 @@ permite escolher a saída de áudio". `devicechange` atualiza a lista; saída
 que sumiu volta à padrão com aviso. O player do YouTube (iframe de outra
 origem) não deixa escolher a saída.
 
-## Depuração da transmissão (só administradores, 2026-10-29)
+## Depuração da transmissão (para todos desde 2026-11-10)
 
 `room-client/stream-stats.ts` (puro, `tests/stream-stats.test.mjs`) lê o
 `getStats()` da faixa de vídeo ampliada — `outbound-rtp` para quem
@@ -457,8 +457,8 @@ para quem assiste (taxa, fps, resolução, codec, perdas, jitter, quadros
 descartados, congelamentos) — e calcula taxa/fps entre duas leituras.
 `getStreamTrackStats` acha a faixa na sessão do SFU
 (`CloudflareSfuSession.getTrackStats`) ou num par da malha. O botão e o
-painel só existem com `user.role === "admin"` (papel do objeto de usuário
-que veio do servidor); nada é enviado a lugar nenhum.
+painel existem para todos desde 2026-11-10 (antes só `user.role === "admin"`;
+decisão do dono); nada é enviado a lugar nenhum.
 
 ## Saúde da transmissão com jogo pesado (2026-10-30)
 

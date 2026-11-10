@@ -568,9 +568,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [chatToolsOpen, setChatToolsOpen] = useState(false);
   const [liveSourcePickerOpen, setLiveSourcePickerOpen] = useState(false);
   const [liveWatch, setLiveWatchState] = useState<LiveWatchState>(LIVE_WATCH_IDLE);
-  // Depuração da transmissão (taxa, fps, resolução…): só para administradores,
-  // pelo papel que veio do servidor no objeto do usuário. A preferência é local.
-  const isAdmin = user.role === "admin";
+  // Depuração da transmissão (taxa, fps, resolução, encoder…): para todos. A preferência é local.
   const [streamDebug, setStreamDebug] = useState(() => { try { return localStorage.getItem(STREAM_DEBUG_STORAGE_KEY) === "1"; } catch { return false; } });
   const [chatMediaTab, setChatMediaTab] = useState<ChatMediaTab>("gifs");
   const [reactionPicker, setReactionPicker] = useState<{ messageId: string; left: number; top: number } | null>(null);
@@ -675,7 +673,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // Fileira de membros do Foco: todos os outros, na ordem da grade, sem repetir o destaque (nem segundo <video> para a fonte ampliada).
   const callStripTiles = displayTiles.filter((tile) => tile.focusId !== selectedBroadcastId && tile.id !== pinnedTile?.id);
   const focusedStreamTrack = focusedBroadcast && selectedBroadcastId !== "sync" ? callSources.find((source) => source.id === selectedBroadcastId)?.stream?.getVideoTracks()[0] ?? null : null;
-  const debugStreamTrack = isAdmin ? focusedStreamTrack : null;
+  // Depuração da transmissão para todos (decisão do dono, 2026-11-10): só lê getStats local, nada vai ao servidor.
+  const debugStreamTrack = focusedStreamTrack;
   const conductingSyncSession = Boolean(syncSession?.conductor);
   const selectedRemoteBroadcast = remoteBroadcasts.find((item) => item.id === selectedBroadcastId) ?? null;
   const viewingSyncSession = Boolean(syncSession && selectedBroadcastId === "sync");
@@ -6398,7 +6397,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             <p className="hidden min-w-0 truncate text-sm text-stone-400 md:block">{callGridActive ? `${callParticipants.length} ${callParticipants.length === 1 ? "pessoa" : "pessoas"} na chamada` : pinnedTile ? (pinnedTile.kind === "participant" ? `${pinnedTile.participant.displayName} em destaque` : pinnedTile.kind === "stream" ? `${pinnedTile.source.displayName} — tela` : "Sessão sincronizada") : viewingSyncSession ? (syncSession?.conductor ? "Sessão sincronizada · você conduz" : "Sessão sincronizada") : selectedRemoteBroadcast ? `${selectedRemoteBroadcast.displayName} — ${selectedRemoteBroadcast.kind === "screen" ? "tela" : "webcam"}` : "Transmissão ao vivo"}</p>
             <div className="ml-auto flex shrink-0 items-center gap-2">
               {audioPlaybackBlocked && <Button size="sm" variant="primary" onClick={() => void playRemoteAudio()}>Ativar áudio</Button>}
-              {isAdmin && (focusedStreamTrack !== null) && <IconButton size="sm" active={streamDebug} className={STAGE_HEADER_BUTTON_CLASS} onClick={toggleStreamDebug} aria-pressed={streamDebug} aria-label={streamDebug ? "Ocultar depuração da transmissão" : "Mostrar depuração da transmissão"} title="Depuração (só administradores)"><RiPulseFill className="h-5 w-5" /></IconButton>}
+              {focusedStreamTrack !== null && <IconButton size="sm" active={streamDebug} className={STAGE_HEADER_BUTTON_CLASS} onClick={toggleStreamDebug} aria-pressed={streamDebug} aria-label={streamDebug ? "Ocultar depuração da transmissão" : "Mostrar depuração da transmissão"} title="Depuração da transmissão"><RiPulseFill className="h-5 w-5" /></IconButton>}
               {(focusedBroadcast || pinnedTile) && callTiles.length > 1 && <IconButton size="sm" className={STAGE_HEADER_BUTTON_CLASS} onClick={showCallGrid} aria-label="Ver em grade" title="Ver em grade (Esc)"><RiLayoutGridFill className="h-5 w-5" /></IconButton>}
               {callGridActive && callTiles.length > 1 && <IconButton size="sm" className={STAGE_HEADER_BUTTON_CLASS} onClick={enterCallFocus} aria-label="Modo foco" title="Modo foco: um em destaque e os outros embaixo"><RiLayoutTop2Fill className="h-5 w-5" /></IconButton>}
               {onInviteToCall && <IconButton size="sm" className={STAGE_HEADER_BUTTON_CLASS} onClick={onInviteToCall} aria-label="Convidar para a sala de voz" title="Convidar para a sala de voz"><RiUserAddFill className="h-5 w-5" /></IconButton>}
@@ -6446,7 +6445,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 {liveWatch.phase === "failed" && <div className="flex gap-2"><Button size="sm" variant="primary" onClick={retryLiveWatchNow}><RiRefreshFill className="h-4 w-4" /> Tentar de novo</Button><Button size="sm" className="bg-white/10 text-white hover:bg-white/20" onClick={closeBroadcastPanel}>Fechar</Button></div>}
               </div>
             </div>}
-            {isAdmin && streamDebug && debugStreamTrack && <StreamDebugOverlay track={debugStreamTrack} getReport={getStreamTrackStats} bottleneck={selectedBroadcastId === "local-screen" ? screenBottleneck : undefined} ceiling={selectedBroadcastId === "local-screen" ? screenCeiling : undefined} />}
+            {streamDebug && debugStreamTrack && <StreamDebugOverlay track={debugStreamTrack} getReport={getStreamTrackStats} bottleneck={selectedBroadcastId === "local-screen" ? screenBottleneck : undefined} ceiling={selectedBroadcastId === "local-screen" ? screenCeiling : undefined} />}
             {broadcastActive && <BrandMark className="pointer-events-none absolute bottom-16 right-4 z-[3] h-8 w-9 opacity-25" />}
             {selectedPoppedOut && <div className="stream-popped-out absolute inset-0 z-[5] grid place-items-center p-5 text-center"><div className="grid justify-items-center gap-3"><span className="grid h-14 w-14 place-items-center rounded-full bg-white/10 text-stone-100"><RiExternalLinkFill className="h-7 w-7" /></span><h2 className="text-base font-semibold text-stone-100">Assistindo em outra janela</h2><p className="max-w-xs text-sm text-stone-400">{playerLabel} está aberta numa janela separada — arraste para outro monitor ou deixe em tela cheia por lá.</p><Button size="sm" className="bg-white/10 text-white hover:bg-white/20" onClick={() => closeStreamPopout(selectedBroadcastId)}><RiPictureInPictureExitFill className="h-4 w-4" /> Trazer de volta</Button></div></div>}
             {/* Em tela cheia só o .player-shell fica visível — o painel do usuário (workspace-client.tsx)

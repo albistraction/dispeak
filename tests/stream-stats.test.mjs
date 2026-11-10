@@ -57,11 +57,12 @@ test("sem leitura anterior, contador que voltou ou relatório sem vídeo: nada i
   assert.equal(formatStreamStats(computeStreamRates(null, snapshot))[0].value, "—");
 });
 
-test("o painel de depuração só existe para administradores, a partir do papel vindo do servidor", async () => {
+test("o painel de depuração da transmissão existe para todos e só lê estatísticas locais", async () => {
   const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
-  assert.match(room, /const isAdmin = user\.role === "admin";/);
-  assert.match(room, /isAdmin && streamDebug && debugStreamTrack && <StreamDebugOverlay/);
-  assert.match(room, /\{isAdmin && \(focusedStreamTrack/);
+  assert.match(room, /\{streamDebug && debugStreamTrack && <StreamDebugOverlay/);
+  assert.match(room, /\{focusedStreamTrack !== null && <IconButton/);
+  assert.doesNotMatch(room, /isAdmin && streamDebug/);
+  assert.doesNotMatch(room, /Depuração \(só administradores\)/);
   assert.match(room, /aria-label=\{streamDebug \? "Ocultar depuração da transmissão" : "Mostrar depuração da transmissão"\}/);
   const overlay = await readFile(new URL("frontend/app/room-client/stream-debug-overlay.tsx", root), "utf8");
   assert.match(overlay, /window\.setInterval\(tick, STREAM_DEBUG_POLL_MS\)/);
