@@ -111,7 +111,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
     public static bool IsSupportedByOs() => GraphicsCaptureSession.IsSupported();
 
     [SupportedOSPlatform("windows10.0.19041.0")]
-    public Task StartAsync(long handle, CaptureTargetKind kind, CaptureQualityOptions quality, CancellationToken cancellationToken)
+    public async Task StartAsync(long handle, CaptureTargetKind kind, CaptureQualityOptions quality, CancellationToken cancellationToken)
     {
         if (_isCapturing) throw new InvalidOperationException("Esta instância já está capturando.");
         _quality = quality;
@@ -121,16 +121,22 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         {
             if (!NativeMethods.IsWindow(nativeHandle))
                 throw new NotSupportedException("A janela selecionada não existe mais.");
-            if (NativeMethods.IsIconic(nativeHandle))
-                throw new NotSupportedException("A janela está minimizada. Restaure-a antes de capturar.");
+            // Minimizada não entrega quadro: quem a escolheu quer transmiti-la, então ela volta como estava antes de minimizar.
+            var restored = await MinimizedWindowRestore.EnsureRestoredAsync(
+                () => NativeMethods.IsIconic(nativeHandle),
+                () => { NativeMethods.ShowWindow(nativeHandle, NativeMethods.SW_RESTORE); Diag("Janela minimizada restaurada para a captura."); },
+                Task.Delay, MinimizedWindowRestore.DefaultTimeout, cancellationToken).ConfigureAwait(true);
+            if (!restored) throw new NotSupportedException(MinimizedWindowRestore.StillMinimizedMessage);
+            if (!NativeMethods.IsWindow(nativeHandle))
+                throw new NotSupportedException("A janela selecionada não existe mais.");
             if (!IsSupportedByOs())
             {
                 Diag("Windows Graphics Capture indisponível nesta versão do Windows.");
                 StartFallbackWindowCapture(nativeHandle);
-                return Task.CompletedTask;
+                return;
             }
             StartWindowCapture(nativeHandle);
-            return Task.CompletedTask;
+            return;
         }
 
         // Tela inteira: nativeHandle já É o HMONITOR (ver ProcessEnumerator.
@@ -143,7 +149,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         StartDesktopDuplication(targetMonitor, IntPtr.Zero);
         Diag("StartAsync: StartDesktopDuplication retornou ok");
         _isCapturing = true;
-        return Task.CompletedTask;
+        return;
     }
 
     /// <summary>Janela sem WGC. Em tela cheia (cobre o monitor), DXGI Desktop Duplication do
@@ -1178,6 +1184,11 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
 
         [DllImport("user32.dll")]
         public static extern bool IsIconic(IntPtr hWnd);
+
+        public const int SW_RESTORE = 9; // volta ao tamanho de antes de minimizar (inclusive maximizada)
+
+        [DllImport("user32.dll")]
+        public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
         [DllImport("user32.dll")]
         public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
