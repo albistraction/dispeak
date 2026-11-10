@@ -20,6 +20,7 @@ desktop resolve isso de verdade via WASAPI process loopback.
 |---|---|
 | Só a origem `CONCORD_WEB_URL` fala com o nativo | `desktop/Concord.Desktop/Security/TrustedOriginPolicy.cs` |
 | Inicialização do WebView2 (DevTools, permissões, navegação externa) | `desktop/Concord.Desktop/WebViewHost/WebViewHostService.cs` |
+| Única janela extra: "Abrir em outra janela" de uma transmissão. Só `about:blank` pedido pela origem confiável (frame de origem), por gesto e com nome `dispeak-popout-…` vira janela do app (WPF + WebView2 no mesmo ambiente, entregue como `NewWindow` para a página manter o opener e desenhar o player por portal); presa em `about:blank`, sem ponte nativa (`IsWebMessageEnabled = false`), sem host object, toda permissão negada, links para o navegador padrão, tela cheia própria no monitor onde está. Todo outro `window.open`/`_blank` continua no navegador padrão | `desktop/Concord.Desktop/WebViewHost/PopoutWindowPolicy.cs` (decisão pura, `PopoutWindowPolicyTests`), `WebViewHost/PopoutHostWindow.cs` |
 | Protocolo de mensagens JSON tipadas + validação + rate limit | `desktop/Concord.Desktop/Bridge/NativeMessage*.cs` |
 | Roteamento das mensagens (único ponto de entrada/saída) | `desktop/Concord.Desktop/Bridge/WebViewMessageBridge.cs` |
 | Transporte de áudio/vídeo nativo→JS (shared buffer, sem base64) | `desktop/Concord.Desktop/Bridge/Native{Audio,Video}Bridge.cs` |
@@ -220,7 +221,11 @@ origem confiável sofra um XSS, o pior que ela consegue é (a) listar janelas
 da própria sessão do usuário — nada sensível além do que o Alt+Tab já
 mostra — e (b) iniciar uma captura de áudio/vídeo de um processo que o
 próprio usuário já pode ver na tela. Não há acesso a arquivo, terminal,
-outro processo arbitrário, nem a uma origem diferente da confiável.
+outro processo arbitrário, nem a uma origem diferente da confiável. Desde
+2026-11-09 ela também pode (c) abrir janelas do app em `about:blank` com o nome
+`dispeak-popout-…` (só por gesto do usuário); essas janelas não navegam para
+lugar nenhum, não falam com o nativo e não recebem permissão alguma
+(`PopoutWindowPolicy`).
 
 ## Limitações conhecidas
 

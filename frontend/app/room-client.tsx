@@ -2,7 +2,7 @@
 
 import { FormEvent, Suspense, forwardRef, lazy, useCallback, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiArrowDownSFill, RiAttachmentFill, RiFullscreenExitFill, RiPencilFill, RiEmotionFill, RiFullscreenFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiPictureInPictureFill, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill, RiVideoOnFill, RiVideoOffFill, RiMovieFill, RiSoundModuleFill, RiLayoutGridFill, RiErrorWarningFill, RiLoader4Fill, RiRefreshFill, RiPulseFill, RiChat3Fill, RiUserAddFill, RiEyeOffFill, RiLayoutTop2Fill } from "@remixicon/react";
+import { RiExternalLinkFill, RiPictureInPictureExitFill, RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiArrowDownSFill, RiAttachmentFill, RiPencilFill, RiEmotionFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill, RiVideoOnFill, RiVideoOffFill, RiMovieFill, RiSoundModuleFill, RiLayoutGridFill, RiErrorWarningFill, RiLoader4Fill, RiRefreshFill, RiPulseFill, RiChat3Fill, RiUserAddFill, RiLayoutTop2Fill } from "@remixicon/react";
 import type { EmojiClickData } from "emoji-picker-react";
 import { api, apiUrl } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
@@ -37,7 +37,7 @@ import { startsMessageGroup } from "./room-client/message-grouping";
 import { InviteMessageEmbed, extractInviteLink } from "./room-client/invite-message-embed";
 import { MediaTile } from "./room-client/media-tile";
 import { SourceTile } from "./room-client/source-tile";
-import { CallGrid, CallMembersRow, CallTile } from "./room-client/call-grid";
+import { CallGrid, CallMembersRow, CallStreamVideo, CallTile, type TileStreamController } from "./room-client/call-grid";
 import { CALL_STAGE_IDLE_MS, arrangeCallTiles, buildCallTiles, callStageAutoHides, pickDefaultFocusTile, type CallGridParticipant, type CallGridSource, type CallGridTile } from "./room-client/call-grid-layout";
 import { useCallSpeakerRanks } from "./room-client/use-call-speaker-ranks";
 import { ScreenShareDialog } from "./room-client/screen-share-dialog";
@@ -49,6 +49,12 @@ import { applyOutputToElement, onOutputDeviceChange, routedOutput } from "./audi
 import { STREAM_DEBUG_STORAGE_KEY, readVideoStats, type StreamStatsSnapshot } from "./room-client/stream-stats";
 import { BOTTLENECK_NOTICE_IDLE, CAPTURE_ADAPTATION_IDLE, CAPTURE_FALLBACK_FPS, SCREEN_BOTTLENECK_LABELS, SCREEN_BOTTLENECK_NOTICES, captureFpsBetween, diagnoseScreenBottleneck, markBottleneckAnnounced, pushScreenSample, stepBottleneckNotice, stepCaptureAdaptation, type ScreenBottleneck, OUTBOUND_RECOVERY_GATE_IDLE, evaluateOutboundStall, readOutboundProbe, stepOutboundRecoveryGate, type OutboundStallState, nativeSourceExpectsMotion, type NativeCaptureReading, withSourceMinimized } from "./room-client/stream-health";
 import { StreamStallIndicator } from "./room-client/stream-stall";
+import { MediaController, type MediaVolume } from "./room-client/media-controller";
+import { controllerActions } from "./room-client/media-controller-state";
+import { Miniplayer } from "./room-client/miniplayer";
+import { StreamPopoutWindow } from "./room-client/stream-popout-window";
+import { popoutFeatures, popoutWindowName, popoutsToClose, type PopoutScreen } from "./room-client/stream-popout";
+import { STREAM_VOLUMES_STORAGE_KEY, clampVolume, parseStreamVolumes, serializeStreamVolumes, streamVolumeKey, streamVolumeOf, toggledStreamVolume, withStreamVolume, type StreamVolumes } from "./room-client/stream-volume";
 import { audioCountersDelta, lossPercentBetween, lowUploadNotice, median, readInboundAudio, readOutboundVideoBytes, readSelectedPair, summarizeUploadTest, worstRoute, type AudioCounters, type ConnectionTestResult } from "./room-client/network-diagnostics";
 import { PRIORITY_SAMPLE_MS, UPLOAD_CEILING_IDLE, UPLOAD_LOW_RATIO, VOICE_PRIORITY_IDLE, effectiveScreenKbps, screenCeilingReason, stepUploadCeiling, stepVoicePriority, uploadSaturationSuspected, type CeilingReason } from "./room-client/voice-priority";
 import type { VoiceGateNode } from "./room-client/voice-gate-worklet";
@@ -210,24 +216,32 @@ const callBarActionClass = (active: boolean) => `${CALL_BAR_BUTTON_CLASS} ${acti
 function playerControlsPinned(player: HTMLElement | null, popoverHost: HTMLElement | null) { const focused = document.activeElement; return Boolean(popoverHost?.childElementCount) || Boolean(player && focused && player.contains(focused) && focused.matches(":focus-visible")); }
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup, onToggleMic, onToggleOutput, audioMenu = "", onToggleAudioMenu, soundboardOpen = false, onToggleSoundboard, onFullscreenPopoverHost, onCallBarPopoverHost, soundboardVolume = DEFAULT_SOUNDBOARD_PREFS.volume, soundboardMuted = false, onSoundboardActivity, navigationSlot, headerActions, channelTopic, authorDirectory, callParticipants = EMPTY_CALL_PARTICIPANTS, onInviteToCall, onOpenParticipantMenu, onSpeakingChange, onCallConnectionStateChange, prioritizeSpeakers = false, showNonVideoParticipants = true },
+  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup, onToggleMic, onToggleOutput, audioMenu = "", onToggleAudioMenu, soundboardOpen = false, onToggleSoundboard, onFullscreenPopoverHost, onCallBarPopoverHost, onReturnToCall, soundboardVolume = DEFAULT_SOUNDBOARD_PREFS.volume, soundboardMuted = false, onSoundboardActivity, navigationSlot, headerActions, channelTopic, authorDirectory, callParticipants = EMPTY_CALL_PARTICIPANTS, onInviteToCall, onOpenParticipantMenu, onSpeakingChange, onCallConnectionStateChange, prioritizeSpeakers = false, showNonVideoParticipants = true },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  // Palco da chamada (painel de mídia): entra em tela cheia inteiro na grade; a barra some sozinha com transmissões na tela.
+  // Palco da chamada (painel de mídia): a barra some sozinha com transmissões na tela. Tela cheia é sempre de UM player
+  // (o ampliado, um quadradinho ou a janela separada), nunca do palco inteiro com cabeçalho e barra.
   const stageRef = useRef<HTMLElement>(null);
   const stageIdleTimerRef = useRef<number | null>(null);
-  const [stageFullscreen, setStageFullscreen] = useState(false);
   const [stageIdle, setStageIdle] = useState(false);
   const streamVideoRef = useRef<HTMLVideoElement>(null);
   const playerShellRef = useRef<HTMLDivElement>(null);
   const fullscreenPopoverHostRef = useRef<HTMLDivElement | null>(null);
   const bindFullscreenPopoverHost = useCallback((node: HTMLDivElement | null) => { fullscreenPopoverHostRef.current = node; onFullscreenPopoverHost?.(node); }, [onFullscreenPopoverHost]);
-  const screenAudioRef = useRef<HTMLAudioElement>(null);
+  // Um <audio> por tela de outra pessoa que está sendo assistida (no palco, na grade, em outra janela ou no miniplayer):
+  // cada transmissão toca uma vez só, com o próprio volume; os <video> são sempre mudos.
+  const screenAudiosRef = useRef(new Map<string, HTMLAudioElement>());
+  const audibleScreenIdsRef = useRef<ReadonlySet<string>>(new Set());
+  const streamVolumesRef = useRef<StreamVolumes>({});
+  const rememberedStreamVolumesRef = useRef(new Map<string, number>());
+  // Volume das telas sem valor próprio: o volume único de antes ("dispeak-screen-volume"), lido uma vez.
+  const defaultStreamVolumeRef = useRef(1);
+  // Transmissões abertas em outra janela (about:blank do mesmo documento, desenhado por portal).
+  const popoutWindowsRef = useRef(new Map<string, Window>());
   const chatLogRef = useRef<HTMLDivElement>(null);
   const screenVolumeRef = useRef(1);
   const previousScreenVolumeRef = useRef(1);
-  const playerControlsTimerRef = useRef<number | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
   const remoteScreenStreamRef = useRef<MediaStream | null>(null);
@@ -534,7 +548,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [outputMuted, setOutputMutedState] = useState(false);
   const [screenVolume, setScreenVolume] = useState(1);
   const [screenHasAudio, setScreenHasAudio] = useState(false);
-  const [playerControlsVisible, setPlayerControlsVisible] = useState(true);
+  const [streamVolumes, setStreamVolumes] = useState<StreamVolumes>({});
+  const [streamPopouts, setStreamPopouts] = useState<ReadonlyArray<{ id: string; win: Window }>>([]);
+  // Fora da sala de voz assistindo algo: o palco some e a fonte continua no miniplayer.
+  const [callViewMinimized, setCallViewMinimized] = useState(false);
+  const [miniplayerSourceId, setMiniplayerSourceId] = useState("");
   const [playerFullscreen, setPlayerFullscreen] = useState(false);
   const [pictureInPicture, setPictureInPicture] = useState(false);
   const [pictureInPictureSupported, setPictureInPictureSupported] = useState(false);
@@ -648,7 +666,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // Destaque sem player (Foco): some sozinho — e a grade volta — quando o quadradinho fixado sai da chamada ou a tela dele termina.
   const pinnedTile = callGridOpen && isConnectedToVoice && !focusedBroadcast && !liveWatchActive && pinnedTileId ? callTiles.find((tile) => tile.id === pinnedTileId) ?? null : null;
   const callGridActive = callGridOpen && isConnectedToVoice && !focusedBroadcast && !liveWatchActive && !pinnedTile && callTiles.length > 0;
-  const broadcastActive = focusedBroadcast || liveWatchActive || callGridActive || Boolean(pinnedTile);
+  const broadcastOpen = focusedBroadcast || liveWatchActive || callGridActive || Boolean(pinnedTile);
+  // Minimizado (sala de texto/Amigos), o palco não aparece: a fonte segue no miniplayer.
+  const broadcastActive = broadcastOpen && !callViewMinimized;
   // Sozinho na chamada: o próprio quadradinho e, ao lado, a dica "Convide amigos".
   const aloneInCall = callGridActive && callTiles.length === 1 && callTiles[0].kind === "participant";
   const callStageHidden = stageIdle && broadcastActive && callStageAutoHides(liveCallSourceCount);
@@ -663,8 +683,23 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const watchingBroadcast = viewingSyncSession || viewingRemoteBroadcast;
   const showViewerControls = watchingBroadcast;
   const fullscreenCallBar = playerFullscreen && isConnectedToVoice;
-  /* em tela cheia com voz tudo some com o mouse parado, inclusive para quem conduz a sessão ou vê a própria tela */
-  const playerControlsAutoHide = (showViewerControls && !(viewingSyncSession && conductingSyncSession)) || fullscreenCallBar;
+  /* o controlador do player some com o mouse parado; fica fixo só para quem conduz a sessão, fora da tela cheia */
+  const playerControlsAutoHide = !(viewingSyncSession && conductingSyncSession) || fullscreenCallBar;
+  // Janelas separadas e miniplayer: só fonte com MediaStream (tela/webcam); a sessão toca no próprio player.
+  const poppedOutIds = new Set(streamPopouts.map((item) => item.id));
+  const liveSourceIds = new Set(callSources.filter((source) => source.stream).map((source) => source.id));
+  const liveSourcesKey = [...liveSourceIds].sort().join("|");
+  const selectedPoppedOut = Boolean(selectedBroadcastId) && poppedOutIds.has(selectedBroadcastId);
+  const miniplayerSource = callViewMinimized && miniplayerSourceId && miniplayerSourceId !== "sync" ? callSources.find((source) => source.id === miniplayerSourceId && source.stream) ?? null : null;
+  const miniplayerSync = callViewMinimized && miniplayerSourceId === "sync" && Boolean(syncSession);
+  const miniplayerAvailable = Boolean(miniplayerSource) || miniplayerSync;
+  // Telas que tocam áudio agora: a ampliada, todas as assistidas na grade, as de outra janela e a do miniplayer.
+  const audibleScreenIds = remoteBroadcasts.filter((item) => item.kind === "screen" && (poppedOutIds.has(item.id) || (callViewMinimized ? item.id === miniplayerSourceId : broadcastActive && (item.id === selectedBroadcastId || callGridActive)))).map((item) => item.id);
+  const audibleScreensKey = audibleScreenIds.join("|");
+  const playerSourceKind = viewingSyncSession ? "sync" : selectedRemoteBroadcast?.kind ?? (selectedBroadcastId === "local-camera" ? "camera" : "screen");
+  const playerActions = controllerActions({ kind: playerSourceKind, local: selectedBroadcastId === "local-screen" || selectedBroadcastId === "local-camera", hasStream: liveSourceIds.has(selectedBroadcastId), stoppable: Boolean(selectedRemoteBroadcast) && announcedScreens.some((item) => item.id === selectedBroadcastId), youtube: viewingSyncSession && syncSession?.kind === "youtube" }, { variant: "player", popoutSupported: true, pictureInPictureSupported: true });
+  const playerLabel = viewingSyncSession && syncSession ? syncSession.mediaTitle : selectedRemoteBroadcast?.displayName ?? user.displayName;
+  const playerKicker = viewingSyncSession ? "Sessão sincronizada" : playerSourceKind === "camera" ? "Webcam ao vivo" : "Transmissão ao vivo";
   const voiceSuppressionLabel = voiceSuppressionMode === "loading" ? "Carregando…" : voiceSuppressionMode === "studio" ? "Estúdio (sem processamento)" : NOISE_SUPPRESSOR_LABELS[voiceSuppressionMode];
   const availableRemoteLiveCount = Number(Boolean(syncSession)) + remoteBroadcasts.length + unwatchedScreens.length;
   const liveSourceTrigger = !broadcastActive && availableRemoteLiveCount > 0 && <button type="button" className="live-source-trigger inline-flex h-8 items-center gap-1.5 rounded-lg bg-red-600 px-2 text-[10px] font-bold uppercase tracking-wide text-white shadow-sm hover:bg-red-700" aria-expanded={liveSourcePickerOpen} onClick={() => setLiveSourcePickerOpen((open) => !open)}><i className="h-1.5 w-1.5 rounded-full bg-white/90 ring-1 ring-white/35" />Ao vivo{availableRemoteLiveCount > 1 ? ` · ${availableRemoteLiveCount}` : ""}</button>;
@@ -701,9 +736,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const savedVolume = Number(localStorage.getItem("dispeak-screen-volume") ?? Number.NaN);
     if (Number.isFinite(savedVolume) && savedVolume >= 0 && savedVolume <= 1) {
       screenVolumeRef.current = savedVolume;
+      defaultStreamVolumeRef.current = savedVolume;
       if (savedVolume > 0) previousScreenVolumeRef.current = savedVolume;
       setScreenVolume(savedVolume);
     }
+    let savedStreamVolumes: StreamVolumes = {};
+    try { savedStreamVolumes = parseStreamVolumes(localStorage.getItem(STREAM_VOLUMES_STORAGE_KEY)); } catch { /* armazenamento bloqueado: começa com o padrão */ }
+    streamVolumesRef.current = savedStreamVolumes;
+    setStreamVolumes(savedStreamVolumes);
     const savedProfile = localStorage.getItem("dispeak-screen-profile");
     if (savedProfile === "clarity" || savedProfile === "game") {
       screenProfileRef.current = savedProfile;
@@ -986,25 +1026,37 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }, []);
 
 
+  // Áudio das telas assistidas: um <audio> por transmissão audível (ver audibleScreenIds), criado e solto aqui.
+  const syncAudibleScreens = useEffectEvent(() => { audibleScreenIdsRef.current = new Set(audibleScreenIds); syncScreenAudios(); });
+  useEffect(() => { syncAudibleScreens(); }, [audibleScreensKey, remoteBroadcasts, streamVolumes]);
+  // Janela separada cuja fonte acabou (ou deixou de ser assistida), ou saída da chamada: fecha.
+  const closeStalePopouts = useEffectEvent(() => { for (const id of popoutsToClose(streamPopouts.map((item) => item.id), liveSourceIds, isConnectedToVoice)) closeStreamPopout(id); });
+  useEffect(() => { closeStalePopouts(); }, [liveSourcesKey, isConnectedToVoice, streamPopouts]);
+  // A fonte do miniplayer terminou: ele fecha (e com ele o que ficou aberto escondido).
+  const closeVanishedMiniplayer = useEffectEvent(() => { if (callViewMinimized && miniplayerSourceId && !miniplayerAvailable) closeMiniplayer(); });
+  useEffect(() => { closeVanishedMiniplayer(); }, [callViewMinimized, miniplayerSourceId, miniplayerAvailable]);
   useEffect(() => {
-    if (playerControlsTimerRef.current !== null) window.clearTimeout(playerControlsTimerRef.current);
-    playerControlsTimerRef.current = null;
-    setPlayerControlsVisible(true);
-    if (!playerControlsAutoHide) return;
-    playerControlsTimerRef.current = window.setTimeout(() => { if (!playerControlsPinned(playerShellRef.current, fullscreenPopoverHostRef.current)) setPlayerControlsVisible(false); }, 2800);
+    const audios = screenAudiosRef.current;
+    const popouts = popoutWindowsRef.current;
+    // a página recarregando ou fechando leva as janelas separadas junto (elas só existem por portal daqui)
+    const closePopouts = () => { for (const win of popouts.values()) if (!win.closed) win.close(); };
+    window.addEventListener("pagehide", closePopouts);
     return () => {
-      if (playerControlsTimerRef.current !== null) window.clearTimeout(playerControlsTimerRef.current);
-      playerControlsTimerRef.current = null;
+      window.removeEventListener("pagehide", closePopouts);
+      closePopouts();
+      popouts.clear();
+      for (const audio of audios.values()) { audio.pause(); audio.srcObject = null; }
+      audios.clear();
     };
-  }, [playerControlsAutoHide, syncSession?.id]);
+  }, []);
 
   useEffect(() => {
     const syncPlayer = videoRef.current;
     const streamPlayer = streamVideoRef.current;
     setPictureInPictureSupported(Boolean(document.pictureInPictureEnabled && ((syncPlayer && typeof syncPlayer.requestPictureInPicture === "function") || (streamPlayer && typeof streamPlayer.requestPictureInPicture === "function"))));
     const fullscreenDocument = document as WebkitFullscreenDocument;
-    // Palco inteiro em tela cheia (grade) não é o player em tela cheia: a barra normal continua embaixo da grade.
-    const updateFullscreen = () => { const element = document.fullscreenElement ?? fullscreenDocument.webkitFullscreenElement ?? null; const stage = Boolean(element) && element === stageRef.current; setStageFullscreen(stage); setPlayerFullscreen(Boolean(element) && !stage); };
+    // Só o player ampliado conta: um quadradinho da grade em tela cheia cuida da própria (MediaController).
+    const updateFullscreen = () => { const element = document.fullscreenElement ?? fullscreenDocument.webkitFullscreenElement ?? null; setPlayerFullscreen(Boolean(element) && element === playerShellRef.current); };
     const enterVideoFullscreen = () => setPlayerFullscreen(true);
     const leaveVideoFullscreen = () => setPlayerFullscreen(false);
     const enterPictureInPicture = () => setPictureInPicture(true);
@@ -1547,6 +1599,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     getVoiceSessionId: () => localSessionIdRef.current || null,
     showCallGrid: () => setCallGrid(true),
     closeCallView: closeBroadcastPanel,
+    minimizeCallView,
+    restoreCallView,
     playSoundboardSound,
   }));
 
@@ -2478,7 +2532,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   useEffect(() => {
     const apply = (deviceId?: string) => {
       for (const audio of voiceMeshAudiosRef.current.values()) void applyOutputToElement(audio, deviceId);
-      for (const element of [screenAudioRef.current, videoRef.current, streamVideoRef.current]) void applyOutputToElement(element, deviceId);
+      for (const element of [...screenAudiosRef.current.values(), videoRef.current, streamVideoRef.current]) void applyOutputToElement(element, deviceId);
     };
     apply();
     return onOutputDeviceChange(apply);
@@ -2544,7 +2598,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         if (event.track.kind === "video") {
           if (!stream.getVideoTracks().some((track) => track.readyState === "live")) removeRemoteBroadcast(broadcastId);
         }
-        else if (remoteScreenStreamRef.current?.id === stream.id && selectedViewRef.current === broadcastId) bindRemoteScreenAudio(stream);
+        else bindRemoteScreenAudio(stream);
         if (stream.getTracks().length === 0) remoteTrackStreamsRef.current.delete(streamKey);
       });
       return;
@@ -2555,7 +2609,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const timer = window.setTimeout(() => {
       pendingRemoteAudioTimersRef.current.delete(streamKey);
       if (stream.getVideoTracks().length > 0 || remoteScreenStreamIdsRef.current.has(stream.id)) {
-        if (selectedViewRef.current === `${targetSessionId}:${stream.id}`) bindRemoteScreenAudio(stream);
+        bindRemoteScreenAudio(stream);
         return;
       }
       const audio = voiceMeshAudiosRef.current.get(targetSessionId) ?? new Audio();
@@ -2572,22 +2626,73 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     pendingRemoteAudioTimersRef.current.set(streamKey, timer);
   }
 
+  // As faixas de áudio de uma tela mudaram (chegou, acabou, ressubscrição no SFU): religa o <audio> dela se ela está
+  // sendo ouvida. Chamado a cada mudança, assistida ou não; quem decide se toca é audibleScreenIdsRef.
   function bindRemoteScreenAudio(stream: MediaStream) {
-    const audio = screenAudioRef.current;
-    const tracks = stream.getAudioTracks().filter((track) => track.readyState === "live");
-    setScreenHasAudio(tracks.length > 0);
-    if (!audio) return;
-    if (tracks.length === 0) {
-      audio.pause();
-      audio.srcObject = null;
-      return;
+    const item = remoteBroadcastsRef.current.find((broadcast) => broadcast.stream === stream || broadcast.stream.id === stream.id);
+    if (!item) return;
+    if (selectedViewRef.current === item.id) setScreenHasAudio(stream.getAudioTracks().some((track) => track.readyState === "live"));
+    if (audibleScreenIdsRef.current.has(item.id)) attachScreenAudio(item);
+  }
+
+  function screenAudioVolume(item: Pick<RemoteBroadcast, "userId" | "kind">) { return streamVolumeOf(streamVolumesRef.current, streamVolumeKey(item), defaultStreamVolumeRef.current); }
+
+  function attachScreenAudio(item: RemoteBroadcast) {
+    const tracks = item.stream.getAudioTracks().filter((track) => track.readyState === "live");
+    let audio = screenAudiosRef.current.get(item.id);
+    if (tracks.length === 0) { if (audio) { audio.pause(); audio.srcObject = null; } return; }
+    if (!audio) {
+      audio = new Audio();
+      audio.autoplay = true;
+      screenAudiosRef.current.set(item.id, audio);
+      void applyOutputToElement(audio);
     }
     const currentTracks = (audio.srcObject as MediaStream | null)?.getAudioTracks() ?? [];
     if (currentTracks.length !== tracks.length || currentTracks.some((track, index) => track.id !== tracks[index]?.id))
       audio.srcObject = new MediaStream(tracks);
-    audio.volume = screenVolumeRef.current;
-    audio.muted = screenVolumeRef.current === 0 || selectedViewRef.current === "sync";
-    if (!audio.muted) void audio.play().then(() => setAudioPlaybackBlocked(false)).catch(() => setAudioPlaybackBlocked(true));
+    const volume = screenAudioVolume(item);
+    audio.volume = volume;
+    audio.muted = volume === 0;
+    if (!audio.muted && audio.paused) void audio.play().then(() => setAudioPlaybackBlocked(false)).catch(() => setAudioPlaybackBlocked(true));
+  }
+
+  function detachScreenAudio(broadcastId: string) {
+    const audio = screenAudiosRef.current.get(broadcastId);
+    if (!audio) return;
+    audio.pause();
+    audio.srcObject = null;
+    screenAudiosRef.current.delete(broadcastId);
+  }
+
+  function syncScreenAudios() {
+    const audible = audibleScreenIdsRef.current;
+    for (const id of [...screenAudiosRef.current.keys()]) if (!audible.has(id) || !remoteBroadcastsRef.current.some((item) => item.id === id)) detachScreenAudio(id);
+    for (const item of remoteBroadcastsRef.current) if (item.kind === "screen" && audible.has(item.id)) attachScreenAudio(item);
+  }
+
+  function changeStreamVolume(source: Pick<RemoteBroadcast, "userId" | "kind">, value: number) {
+    const key = streamVolumeKey(source);
+    const next = clampVolume(value);
+    if (next > 0) rememberedStreamVolumesRef.current.set(key, next);
+    const volumes = withStreamVolume(streamVolumesRef.current, key, next);
+    streamVolumesRef.current = volumes;
+    setStreamVolumes(volumes);
+    try { localStorage.setItem(STREAM_VOLUMES_STORAGE_KEY, serializeStreamVolumes(volumes)); } catch { /* armazenamento bloqueado: vale só nesta aba */ }
+    for (const item of remoteBroadcastsRef.current) if (streamVolumeKey(item) === key && audibleScreenIdsRef.current.has(item.id)) attachScreenAudio(item);
+  }
+
+  function toggleStreamMute(source: Pick<RemoteBroadcast, "userId" | "kind">) {
+    const key = streamVolumeKey(source);
+    const current = screenAudioVolume(source);
+    const { volume, remembered } = toggledStreamVolume(current, rememberedStreamVolumesRef.current.get(key) ?? (defaultStreamVolumeRef.current || 1));
+    rememberedStreamVolumesRef.current.set(key, remembered);
+    changeStreamVolume(source, volume);
+  }
+
+  /** Volume do controlador de uma fonte: só tela de outra pessoa (a webcam é muda; a própria prévia não toca). */
+  function streamVolumeControl(source: Pick<CallGridSource, "userId" | "kind" | "local" | "displayName">): MediaVolume | null {
+    if (source.kind !== "screen" || source.local) return null;
+    return { value: streamVolumeOf(streamVolumes, streamVolumeKey(source), defaultStreamVolumeRef.current), label: `a tela de ${source.displayName}`, onChange: (value) => changeStreamVolume(source, value), onToggleMute: () => toggleStreamMute(source) };
   }
 
   function clearRemoteScreen(stream?: MediaStream) {
@@ -2599,7 +2704,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     // srcObject enquanto existe uma sessão por URL reinicia alguns navegadores
     // no 00:00, mesmo que srcObject já seja null.
     if (streamVideoRef.current && !screenSharingRef.current) streamVideoRef.current.srcObject = null;
-    if (screenAudioRef.current) { screenAudioRef.current.pause(); screenAudioRef.current.srcObject = null; }
     setScreenHasAudio(false);
     setPlaybackPaused(false);
   }
@@ -3384,7 +3488,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         // Parar de assistir solta a faixa de propósito: isso não é o fim da transmissão.
         if (!remoteBroadcastsRef.current.some((item) => item.id === broadcastId && item.stream.getTracks().includes(track))) return;
         if (track.kind === "video") removeRemoteBroadcast(broadcastId);
-        else if (selectedViewRef.current === broadcastId) bindRemoteScreenAudio(stream);
+        else bindRemoteScreenAudio(stream);
       }, { once: true });
       if (existingBroadcast) {
         // Resscrição: substitui as tracks no MESMO objeto MediaStream para o
@@ -3393,7 +3497,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         for (const track of [...existingBroadcast.stream.getTracks()]) existingBroadcast.stream.removeTrack(track);
         for (const track of stream.getTracks()) existingBroadcast.stream.addTrack(track);
         if (previousTracks) sfu.forgetSubscription(previousTracks.filter((track) => !sameSfuTracks([track], tracks)));
-        if (selectedViewRef.current === broadcastId) bindRemoteScreenAudio(existingBroadcast.stream);
+        bindRemoteScreenAudio(existingBroadcast.stream);
       } else {
         upsertRemoteBroadcast({ id: broadcastId, sessionId: senderSessionId, userId: senderUserId, displayName, kind, stream } satisfies RemoteBroadcast);
       }
@@ -3677,12 +3781,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (next > 0) previousScreenVolumeRef.current = next;
     setScreenVolume(next);
     localStorage.setItem("dispeak-screen-volume", String(next));
-    if (screenAudioRef.current) {
-      screenAudioRef.current.volume = next;
-      screenAudioRef.current.muted = selectedViewRef.current === "sync" || next === 0;
-      if (next > 0 && !screenAudioRef.current.muted && screenAudioRef.current.srcObject)
-        void screenAudioRef.current.play().then(() => setAudioPlaybackBlocked(false)).catch(() => setAudioPlaybackBlocked(true));
-    }
     if (syncSessionRef.current && videoRef.current) {
       videoRef.current.volume = next;
       videoRef.current.muted = next === 0 || selectedViewRef.current !== "sync";
@@ -3703,14 +3801,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
      dela, então a barra de chamada sai da tela cheia antes de abrir um deles. */
   async function runOutsidePlayerFullscreen(action: () => void) { const fullscreenDocument = document as WebkitFullscreenDocument; if (document.fullscreenElement ?? fullscreenDocument.webkitFullscreenElement) await togglePlayerFullscreen(); action(); }
 
-  function revealPlayerControls() {
-    setPlayerControlsVisible(true);
-    if (playerControlsTimerRef.current !== null) window.clearTimeout(playerControlsTimerRef.current);
-    playerControlsTimerRef.current = null;
-    if (!playerControlsAutoHide) return;
-    playerControlsTimerRef.current = window.setTimeout(() => { if (!playerControlsPinned(playerShellRef.current, fullscreenPopoverHostRef.current)) setPlayerControlsVisible(false); }, 2800);
-  }
-
   /* Palco da chamada: mexer o mouse ou focar mostra cabeçalho e barra; 3 s parado esconde, mas só com
      transmissão/webcam na tela e nunca com foco de teclado dentro dele ou um menu aberto no host da barra. */
   function revealCallStage() {
@@ -3725,17 +3815,50 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }, CALL_STAGE_IDLE_MS);
   }
 
-  /* Tela cheia da ponta direita da barra: com uma fonte ampliada é a do player de sempre (com a barra de tela cheia);
-     na grade, o palco inteiro entra em tela cheia e a barra normal continua embaixo dela. */
-  async function toggleCallStageFullscreen() {
-    const fullscreenDocument = document as WebkitFullscreenDocument;
-    if (focusedBroadcast || liveWatchActive || document.fullscreenElement || fullscreenDocument.webkitFullscreenElement) { await togglePlayerFullscreen(); return; }
-    const stage = stageRef.current as WebkitFullscreenElement | null;
-    try {
-      if (typeof stage?.requestFullscreen === "function") await stage.requestFullscreen();
-      else if (typeof stage?.webkitRequestFullscreen === "function") await stage.webkitRequestFullscreen();
-      else setNotice("Este navegador não permite abrir a chamada em tela cheia.");
-    } catch { setNotice({ kind: "error", title: "Não foi possível abrir a chamada em tela cheia." }); }
+  /* Tela cheia é sempre de um player só (o ampliado, um quadradinho ou a janela separada) — o palco inteiro com
+     cabeçalho, fileira e barra não entra mais em tela cheia. */
+  function notifyFullscreenFailure() { setNotice({ kind: "error", title: "O navegador não permitiu abrir o player em tela cheia." }); }
+
+  // "Abrir em outra janela": precisa do clique (window.open), então abre aqui e só depois o portal desenha nela.
+  function openStreamPopout(sourceId: string) {
+    const existing = popoutWindowsRef.current.get(sourceId);
+    if (existing && !existing.closed) { existing.focus(); return; }
+    let win: Window | null = null;
+    try { win = window.open("", popoutWindowName(sourceId), popoutFeatures(window.screen as Screen & PopoutScreen)); } catch { win = null; }
+    if (!win) { setNotice({ kind: "error", title: "Não foi possível abrir a transmissão em outra janela.", description: "O navegador bloqueou a janela. Permita pop-ups para este site e tente de novo." }); return; }
+    popoutWindowsRef.current.set(sourceId, win);
+    setStreamPopouts((current) => [...current.filter((item) => item.id !== sourceId), { id: sourceId, win }]);
+  }
+
+  function closeStreamPopout(sourceId: string, closeWindow = true) {
+    const win = popoutWindowsRef.current.get(sourceId);
+    popoutWindowsRef.current.delete(sourceId);
+    setStreamPopouts((current) => current.some((item) => item.id === sourceId) ? current.filter((item) => item.id !== sourceId) : current);
+    if (closeWindow && win && !win.closed) win.close();
+  }
+
+  // Miniplayer: a fonte ampliada (ou, na grade, a primeira tela assistida) segue num canto fora da sala de voz.
+  function minimizeCallView() {
+    if (callViewMinimized) return;
+    const selected = selectedViewRef.current;
+    const sourceId = selected === "sync" ? (syncSessionRef.current ? "sync" : "")
+      : selected && liveSourceIds.has(selected) ? selected
+      : callGridOpenRef.current ? remoteBroadcastsRef.current.find((item) => item.kind === "screen")?.id ?? "" : "";
+    if (!sourceId || !isConnectedToVoice) { closeBroadcastPanel(); return; }
+    setMiniplayerSourceId(sourceId);
+    setCallViewMinimized(true);
+  }
+
+  function restoreCallView() { setCallViewMinimized(false); setMiniplayerSourceId(""); }
+
+  // Fechar o miniplayer para de assistir (como fechar o palco); a chamada continua.
+  function closeMiniplayer() { closeBroadcastPanel(); setCallViewMinimized(false); setMiniplayerSourceId(""); }
+
+  /** Controlador compacto de uma transmissão na grade ou no destaque. */
+  function tileController(tile: CallGridTile): TileStreamController | null {
+    if (tile.kind !== "stream" || !tile.source.stream) return null;
+    const sourceId = tile.source.id;
+    return { volume: streamVolumeControl(tile.source), onPopOut: () => openStreamPopout(sourceId), poppedOut: poppedOutIds.has(sourceId), onReturnPopout: () => closeStreamPopout(sourceId), onFullscreenError: notifyFullscreenFailure };
   }
 
   function changeShareProfile(profile: ScreenQualityProfile) {
@@ -3795,7 +3918,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   async function playRemoteAudio() {
     try {
       const plays = [...voiceMeshAudiosRef.current.values()].filter((audio) => audio.srcObject).map((audio) => audio.play());
-      if (screenAudioRef.current?.srcObject && selectedViewRef.current !== "sync") plays.push(screenAudioRef.current.play());
+      for (const audio of screenAudiosRef.current.values()) if (audio.srcObject && !audio.muted) plays.push(audio.play());
       const syncPlayer = syncSessionRef.current ? videoRef.current : null;
       if (syncPlayer) {
         syncPlayer.volume = screenVolumeRef.current;
@@ -4301,7 +4424,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (!queue?.title.isSeries) return;
     setFilmesJrEpisodesSeason(queue.playbacks[queue.currentIndex]?.seasonNumber ?? null);
     setFilmesJrEpisodesOpen((open) => !open);
-    revealPlayerControls();
   }
 
   function playNextFilmesJrEpisode() {
@@ -5639,7 +5761,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setSelectedBroadcastId("sync");
     remoteScreenStreamRef.current = null;
     remoteScreenOwnerRef.current = null;
-    if (screenAudioRef.current) { screenAudioRef.current.muted = true; screenAudioRef.current.pause(); }
     const player = videoRef.current;
     if (player) {
       player.volume = screenVolumeRef.current;
@@ -5660,7 +5781,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       streamVideoRef.current.muted = true;
       playStreamVideo(streamVideoRef.current);
     }
-    if (screenAudioRef.current) { screenAudioRef.current.pause(); screenAudioRef.current.srcObject = null; }
     setScreenHasAudio(stream.getAudioTracks().length > 0);
   }
 
@@ -5771,7 +5891,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     remoteScreenStreamRef.current = null;
     remoteScreenOwnerRef.current = null;
     if (streamVideoRef.current) streamVideoRef.current.srcObject = null;
-    if (screenAudioRef.current) { screenAudioRef.current.pause(); screenAudioRef.current.srcObject = null; }
     setScreenHasAudio(false);
   }
 
@@ -5806,9 +5925,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           {screenSharing && screenBottleneck && <span className="screen-bottleneck-dot pointer-events-none absolute right-1.5 top-1.5 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-stone-900" aria-hidden="true" />}
         </span>
         <IconButton className={callBarActionClass(Boolean(syncSession))} disabled={!isCurrentVoiceChannel} aria-pressed={Boolean(syncSession)} aria-label={syncSession ? "Encerrar sessão de filme" : "Abrir sessão de filme"} title={isCurrentVoiceChannel ? (syncSession ? "Encerrar sessão sincronizada" : (playerFullscreen ? "Sessão sincronizada (sai da tela cheia para escolher o filme)" : "Sessão sincronizada")) : "Entre na sala exibida para abrir um filme"} onClick={() => { if (syncSessionRef.current) requestSyncSessionToggle(); else void runOutsidePlayerFullscreen(requestSyncSessionToggle); }}><RiMovieFill className="h-6 w-6" /></IconButton>
-        {/* Parar de assistir: sai só da transmissão e continua na chamada. Fica no grupo de mídia, longe do
-            Desconectar — dois botões vizinhos e parecidos fazem desligar sem querer. */}
-        {selectedRemoteBroadcast?.kind === "screen" && <IconButton className={`call-stop-watching ${callBarActionClass(false)}`} aria-label={`Parar de assistir ${selectedRemoteBroadcast.displayName}`} title="Parar de assistir" onClick={() => stopWatchingBroadcast(selectedRemoteBroadcast.id)}><RiEyeOffFill className="h-6 w-6" /></IconButton>}
+        {/* "Parar de assistir" mora no controlador da própria transmissão (MediaController), não aqui. */}
         {onToggleSoundboard && <IconButton className={`soundboard-trigger ${callBarActionClass(soundboardOpen)}`} aria-haspopup="dialog" aria-expanded={soundboardOpen} aria-label="Sons do soundboard" title="Sons do soundboard" onClick={() => onToggleSoundboard("call")}><RiSoundModuleFill className="h-6 w-6" /></IconButton>}
       </span>
       {onMobileVoiceHangup && <><IconButton className={CALL_BAR_HANGUP_CLASS} aria-label={mobileVoiceHangupTitle ?? "Desconectar"} title={mobileVoiceHangupTitle ?? "Desconectar"} onClick={onMobileVoiceHangup}><RiPhoneFill className="h-6 w-6 rotate-[135deg]" /></IconButton></>}
@@ -6269,7 +6386,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           {isConnectedToVoice && callTiles.length > 0 && <Button size="sm" variant="secondary" className="w-full" onClick={() => { setCallGrid(true); setLiveSourcePickerOpen(false); }}><RiLayoutGridFill className="h-3.5 w-3.5" /> Ver tudo em grade</Button>}
         </div>
       </aside>}
-      <audio ref={screenAudioRef} autoPlay muted={selectedBroadcastId === "sync" || screenVolume === 0} aria-label="Áudio remoto da transmissão"><track kind="captions" label="Sem legendas disponíveis" /></audio>
       <main className={`chat-first-content flex min-h-0 flex-1 flex-col overflow-hidden ${broadcastActive ? "has-broadcast" : ""} ${broadcastActive && chatOpenDuringBroadcast ? "md:grid md:grid-cols-[minmax(0,1fr)_360px] md:grid-rows-1" : ""}`} id="top" aria-label={messageScope === "direct" ? `Conversa com ${directPeerName ?? channel.name}` : `Sala ${channel.name}`}>
         {/* Palco da chamada: escuro nos dois temas (é superfície de vídeo), cabeçalho sobreposto no topo
             (ícone + nome da sala; à direita convidar, membros, chat como painel lateral de 360 e fechar), grade centralizada
@@ -6293,7 +6409,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               <span className="stage-header-actions hidden items-center gap-2 border-l border-white/15 pl-2 sm:flex [&_button]:!text-stone-300 [&_button:hover]:!bg-white/10 [&_button:hover]:!text-white">{headerActions}</span>
             </div>
           </header>
-          <div ref={playerShellRef} className="player-shell relative min-h-[340px] flex-1 overflow-hidden rounded-xl bg-black" hidden={callGridActive} onPointerMove={revealPlayerControls} onPointerDown={revealPlayerControls} onFocusCapture={revealPlayerControls} onBlurCapture={revealPlayerControls}>
+          <div ref={playerShellRef} className="player-shell relative min-h-[340px] flex-1 overflow-hidden rounded-xl bg-black" hidden={callGridActive}>
             <video
               ref={videoRef}
               autoPlay={false}
@@ -6321,7 +6437,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             {selectedRemoteBroadcast?.kind === "screen" && <StreamStallIndicator videoRef={streamVideoRef} stream={callGridActive ? null : selectedRemoteBroadcast.stream} displayName={selectedRemoteBroadcast.displayName} sourceMinimized={minimizedScreenSessions.has(selectedRemoteBroadcast.sessionId)} />}
             <div ref={youtubeContainerRef} className={`absolute inset-0 h-full w-full opacity-0 transition-opacity ${viewingSyncSession && syncSession?.kind === "youtube" ? "pointer-events-auto opacity-100" : "pointer-events-none"}`} aria-label={syncSession?.kind === "youtube" ? `Player do YouTube — ${syncSession.mediaTitle}` : undefined} />
             {viewingSyncSession && syncSession && !syncMedia && <div className="absolute inset-0 grid place-items-center gap-2 p-5 text-center text-stone-300"><span className="text-3xl">▶</span><h1 className="text-base font-semibold text-stone-100">Player indisponível</h1><p className="text-xs">Não foi possível carregar <b>{syncSession.mediaTitle}</b>.</p><Button variant="primary" onClick={() => { setSyncUrl(syncSession.mediaUrl); setSyncModal(true); }}>Tentar novamente</Button></div>}
-            {pinnedTile && <div className="call-spotlight absolute inset-0 z-[5] grid place-items-center bg-black p-2 [container-type:size]"><CallTile tile={pinnedTile} selected={pinnedTile.kind === "participant"} onSelect={selectCallTile} onStopWatching={stopWatchingBroadcast} avatarSize="xl" className="w-[min(100cqw,calc(100cqh*16/9))]" onParticipantMenu={pinnedTile.kind === "participant" && pinnedTile.participant.userId !== user.id && onOpenParticipantMenu ? (participant, anchor) => onOpenParticipantMenu(participant.userId, participant.displayName, anchor) : undefined} /></div>}
+            {pinnedTile && <div className="call-spotlight absolute inset-0 z-[5] grid place-items-center bg-black p-2 [container-type:size]"><CallTile tile={pinnedTile} selected={pinnedTile.kind === "participant"} onSelect={selectCallTile} onStopWatching={stopWatchingBroadcast} controller={tileController(pinnedTile)} avatarSize="xl" className="w-[min(100cqw,calc(100cqh*16/9))]" onParticipantMenu={pinnedTile.kind === "participant" && pinnedTile.participant.userId !== user.id && onOpenParticipantMenu ? (participant, anchor) => onOpenParticipantMenu(participant.userId, participant.displayName, anchor) : undefined} /></div>}
             {!selectedBroadcastId && !liveWatchActive && !pinnedTile && <div className="absolute inset-0 grid place-items-center gap-2 p-5 text-center text-stone-400"><span className="text-3xl">▶</span><h1 className="text-base font-semibold text-stone-200">Escolha o que assistir</h1><p className="text-xs">A sessão e as transmissões continuam disponíveis abaixo.</p></div>}
             {liveWatchActive && <div className="live-watch-status absolute inset-0 z-[5] grid place-items-center p-5" role={liveWatch.phase === "failed" ? "alert" : "status"} aria-live="polite">
               <div className="grid max-w-sm justify-items-center gap-3 text-center">
@@ -6333,23 +6449,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             </div>}
             {isAdmin && streamDebug && debugStreamTrack && <StreamDebugOverlay track={debugStreamTrack} getReport={getStreamTrackStats} bottleneck={selectedBroadcastId === "local-screen" ? screenBottleneck : undefined} ceiling={selectedBroadcastId === "local-screen" ? screenCeiling : undefined} />}
             {broadcastActive && <BrandMark className="pointer-events-none absolute bottom-16 right-4 z-[3] h-8 w-9 opacity-25" />}
-            {broadcastActive && selectedBroadcastId && <div className={`pointer-events-none absolute inset-x-0 top-0 z-[4] grid gap-0.5 bg-gradient-to-b from-black/70 to-transparent p-4 text-stone-100 transition-all ${playerControlsAutoHide ? (playerControlsVisible ? "opacity-100" : "-translate-y-1 opacity-0") : ""}`}>
-              <small className="text-[10px] font-bold uppercase tracking-wide text-brand-300">{viewingSyncSession ? "Sessão sincronizada" : selectedRemoteBroadcast?.kind === "camera" ? "Webcam ao vivo" : "Transmissão ao vivo"}</small>
-              <strong className="truncate text-base font-semibold">{viewingSyncSession && syncSession ? syncSession.mediaTitle : selectedRemoteBroadcast?.displayName ?? user.displayName}</strong>
-            </div>}
+            {selectedPoppedOut && <div className="stream-popped-out absolute inset-0 z-[5] grid place-items-center p-5 text-center"><div className="grid justify-items-center gap-3"><span className="grid h-14 w-14 place-items-center rounded-full bg-white/10 text-stone-100"><RiExternalLinkFill className="h-7 w-7" /></span><h2 className="text-base font-semibold text-stone-100">Assistindo em outra janela</h2><p className="max-w-xs text-sm text-stone-400">{playerLabel} está aberta numa janela separada — arraste para outro monitor ou deixe em tela cheia por lá.</p><Button size="sm" className="bg-white/10 text-white hover:bg-white/20" onClick={() => closeStreamPopout(selectedBroadcastId)}><RiPictureInPictureExitFill className="h-4 w-4" /> Trazer de volta</Button></div></div>}
             {/* Em tela cheia só o .player-shell fica visível — o painel do usuário (workspace-client.tsx)
                 some junto com o resto. A barra repete os controles dele no rodapé, centralizada,
                 chamando as mesmas ações (onToggleMic/onToggleOutput, toggles deste componente,
                 onMobileVoiceHangup), nunca um segundo estado de mute. Os menus de dispositivo e o
                 soundboard do workspace entram por portal no host abaixo, dentro da tela cheia:
                 um portal para document.body ficaria por baixo dela. */}
-            {fullscreenCallBar && <div className={`fullscreen-call-bar pointer-events-none absolute inset-x-0 bottom-0 z-[7] flex justify-center bg-gradient-to-t from-black/85 via-black/45 to-transparent px-4 pb-4 pt-16 transition-all ${playerControlsVisible ? "opacity-100" : "translate-y-3 opacity-0"}`}>
-              <div className={`relative flex items-center gap-2 ${playerControlsVisible ? "pointer-events-auto" : "pointer-events-none"}`} role="toolbar" aria-label="Controles da chamada em tela cheia">
-                <div ref={bindFullscreenPopoverHost} className="fullscreen-popover-host absolute bottom-full left-1/2 mb-2 h-0 w-80 max-w-[calc(100vw-2rem)] -translate-x-1/2" />
-                {renderCallControls()}
-              </div>
-              <IconButton className={`${callBarActionClass(false)} absolute bottom-4 right-4 ${playerControlsVisible ? "pointer-events-auto" : "pointer-events-none"}`} onClick={() => void togglePlayerFullscreen()} aria-label="Sair da tela cheia" title="Sair da tela cheia"><RiFullscreenExitFill className="h-6 w-6" /></IconButton>
-            </div>}
             {viewingSyncSession && syncSession?.conductor && syncMedia && syncPlayerPaused && <button type="button" className="absolute left-1/2 top-1/2 z-[5] grid h-16 w-16 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-white/25 bg-black/70 text-white backdrop-blur hover:bg-brand-600" onClick={() => void toggleConductorPlayback()} aria-label="Reproduzir para todos" data-tooltip="Reproduzir para todos"><RiPlayFill className="h-6 w-6" /></button>}
             {viewingSyncSession && syncSession?.conductor && filmesJrQueue && hasFilmesJrEpisodeList && filmesJrEpisodesOpen && <div className="absolute inset-0 z-[6] flex justify-end bg-black/50" onPointerDown={(event) => { if (event.target === event.currentTarget) setFilmesJrEpisodesOpen(false); }}>
               <aside className="thin-scroll flex h-full w-full max-w-sm flex-col overflow-y-auto bg-stone-900 text-stone-100" id="filmesjr-player-episodes" aria-label={`Episódios de ${catalogTitleName(filmesJrQueue.title)}`}>
@@ -6377,28 +6483,38 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 </div>
               </aside>
             </div>}
-            {broadcastActive && !(viewingSyncSession && syncSession?.kind === "youtube") && ((viewingSyncSession && conductingSyncSession) || showViewerControls) && <div className={`absolute inset-x-3.5 ${fullscreenCallBar ? "bottom-[84px]" : "bottom-3.5"} z-[4] flex min-h-[52px] items-center gap-2 rounded-xl border border-white/10 bg-stone-950/85 px-2.5 py-1.5 text-stone-100 backdrop-blur transition-all ${playerControlsAutoHide ? (playerControlsVisible ? "opacity-100" : "translate-y-3 opacity-0") : ""}`}>
-              {viewingSyncSession && syncSession?.conductor && <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            {/* Controlador ÚNICO do player ampliado (room-client/media-controller.tsx): nome, linha do condutor, votar pausa,
+                volume (slider vertical), PiP, outra janela, tela cheia e parar de assistir. Em tela cheia só o .player-shell fica
+                visível — o painel do usuário (workspace-client.tsx) some junto com o resto —, então o rodapé dele repete os
+                controles da chamada, chamando as mesmas ações (onToggleMic/onToggleOutput, toggles deste componente,
+                onMobileVoiceHangup), nunca um segundo estado de mute. Os menus de dispositivo e o soundboard do workspace entram
+                por portal no host do rodapé, dentro da tela cheia: um portal para document.body ficaria por baixo dela. */}
+            {broadcastActive && selectedBroadcastId && !selectedPoppedOut && <MediaController variant="player" label={playerLabel} kicker={playerKicker} autoHide={playerControlsAutoHide} revealKey={`${selectedBroadcastId}:${syncSession?.id ?? ""}`} isExternallyPinned={() => Boolean(fullscreenPopoverHostRef.current?.childElementCount)}
+              bar={!(viewingSyncSession && syncSession?.kind === "youtube")}
+              volume={viewingSyncSession ? (playerActions.volume ? { value: screenVolume, label: "o player sincronizado", onChange: changeScreenVolume, onToggleMute: toggleMediaAudio } : null) : selectedRemoteBroadcast && showViewerControls ? streamVolumeControl({ ...selectedRemoteBroadcast, local: false }) : null}
+              pictureInPicture={playerActions.pictureInPicture ? { active: pictureInPicture, supported: pictureInPictureSupported, onToggle: () => void togglePictureInPicture() } : null}
+              onPopOut={playerActions.popOut ? () => openStreamPopout(selectedBroadcastId) : undefined}
+              fullscreen={{ active: playerFullscreen, onToggle: () => void togglePlayerFullscreen() }}
+              onStopWatching={playerActions.stopWatching ? () => stopWatchingBroadcast(selectedBroadcastId) : undefined}
+              leading={viewingSyncSession && syncSession?.conductor ? <>
                 <IconButton size="sm" className="text-stone-100 hover:bg-white/10" onClick={() => void toggleConductorPlayback()} aria-label={syncPlayerPaused ? "Reproduzir para todos" : "Pausar para todos"} title={syncPlayerPaused ? "Reproduzir para todos" : "Pausar para todos"}>{syncPlayerPaused ? <RiPlayFill className="h-3.5 w-3.5" /> : <RiPauseFill className="h-3.5 w-3.5" />}</IconButton>
                 <input className="range-slider min-w-0 flex-1 text-brand-400" type="range" min="0" max={Math.max(0, effectiveSyncDuration)} step="0.1" value={Math.min(syncPosition, Math.max(0, effectiveSyncDuration))} disabled={!effectiveSyncDuration} onChange={(event) => seekConductor(Number(event.target.value))} aria-label="Posição sincronizada do filme" />
                 <time className="shrink-0 font-mono text-[10px] text-stone-300">{formatPosition(syncPosition)} <span className="text-stone-500">/ {effectiveSyncDuration > 0 ? formatPosition(effectiveSyncDuration) : "--:--"}</span></time>
                 {hasFilmesJrEpisodeList && <IconButton size="sm" active={filmesJrEpisodesOpen} className="text-stone-100 hover:bg-white/10" onClick={toggleFilmesJrEpisodes} aria-label="Mostrar episódios" title="Episódios" aria-expanded={filmesJrEpisodesOpen} aria-controls="filmesjr-player-episodes"><RiPlayListFill className="h-3.5 w-3.5" /></IconButton>}
                 {hasNextFilmesJrEpisode && <IconButton size="sm" className="text-stone-100 hover:bg-white/10" onClick={playNextFilmesJrEpisode} aria-label="Ir para o próximo episódio" title="Próximo episódio"><RiSkipForwardFill className="h-3.5 w-3.5" /></IconButton>}
-              </div>}
-              {showViewerControls && <div className="ml-auto flex shrink-0 items-center gap-1.5" aria-label="Controles locais do espectador">
-                {viewingSyncSession && syncSession && !syncSession.conductor && !syncPlayerPaused && <Button size="sm" className="bg-white/10 text-white hover:bg-white/20" disabled={!connected} onClick={requestVote} aria-label="Votar para pausar a sessão" title={connected ? "Votar para pausar para todos" : "Aguardando conexão com os participantes"}><RiPauseFill className="h-3.5 w-3.5" /><span>Votar pausa</span></Button>}
-                <IconButton size="sm" active={screenVolume === 0} className="text-stone-100 hover:bg-white/10" onClick={toggleMediaAudio} aria-label={screenVolume === 0 ? "Ativar áudio da transmissão" : "Mutar áudio da transmissão"} title={screenVolume === 0 ? "Ativar áudio local" : "Mutar áudio local"}>{screenVolume === 0 ? <RiVolumeMuteFill className="h-3.5 w-3.5" /> : <RiVolumeUpFill className="h-3.5 w-3.5" />}</IconButton>
-                <input className="range-slider w-16 text-brand-400" type="range" min="0" max="100" step="1" value={Math.round(screenVolume * 100)} onChange={(event) => changeScreenVolume(Number(event.target.value) / 100)} aria-label={syncSession ? "Volume local do player sincronizado" : "Volume local da transmissão de tela"} />
-                <span className="w-8 shrink-0 text-right text-[10px] text-stone-300">{Math.round(screenVolume * 100)}%</span>
-                <IconButton size="sm" active={pictureInPicture} className="text-stone-100 hover:bg-white/10" disabled={!pictureInPictureSupported} onClick={() => void togglePictureInPicture()} aria-label={pictureInPicture ? "Fechar Picture-in-Picture" : "Abrir Picture-in-Picture"} title={pictureInPictureSupported ? (pictureInPicture ? "Fechar Picture-in-Picture" : "Picture-in-Picture") : "Picture-in-Picture indisponível neste navegador"}><RiPictureInPictureFill className="h-3.5 w-3.5" /></IconButton>
-                {!fullscreenCallBar && <IconButton size="sm" active={playerFullscreen} className="text-stone-100 hover:bg-white/10" onClick={() => void togglePlayerFullscreen()} aria-label={playerFullscreen ? "Sair da tela cheia" : "Abrir em tela cheia"} title={playerFullscreen ? "Sair da tela cheia" : "Tela cheia"}>{playerFullscreen ? <RiFullscreenExitFill className="h-3.5 w-3.5" /> : <RiFullscreenFill className="h-3.5 w-3.5" />}</IconButton>}
-              </div>}
-            </div>}
+              </> : undefined}
+              actions={viewingSyncSession && syncSession && !syncSession.conductor && !syncPlayerPaused && <Button size="sm" className="bg-white/10 text-white hover:bg-white/20" disabled={!connected} onClick={requestVote} aria-label="Votar para pausar a sessão" title={connected ? "Votar para pausar para todos" : "Aguardando conexão com os participantes"}><RiPauseFill className="h-3.5 w-3.5" /><span>Votar pausa</span></Button>}
+              footer={fullscreenCallBar ? (visible) => <div className="fullscreen-call-bar pointer-events-none absolute inset-x-0 bottom-0 z-[7] flex justify-center bg-gradient-to-t from-black/85 via-black/45 to-transparent px-4 pb-4 pt-16">
+                <div className={`relative flex items-center gap-2 ${visible ? "pointer-events-auto" : "pointer-events-none"}`} role="toolbar" aria-label="Controles da chamada em tela cheia">
+                  <div ref={bindFullscreenPopoverHost} className="fullscreen-popover-host absolute bottom-full left-1/2 mb-2 h-0 w-80 max-w-[calc(100vw-2rem)] -translate-x-1/2" />
+                  {renderCallControls()}
+                </div>
+              </div> : undefined} />}
           </div>
           <div className="flex min-h-[30px] items-center justify-between gap-3.5 rounded-lg bg-stone-900 px-3 py-1.5 text-[10px] text-stone-400" hidden={callGridActive || Boolean(pinnedTile)}>
             <div className="truncate font-mono">{viewingSyncSession && syncSession ? <>{syncSession.kind === "youtube" ? "Player oficial do YouTube" : "URL direta"} • mídia não passa pelo Dispeak{syncSession.conductor && ` • ${Object.keys(syncReady).length} conectado(s)`}</> : selectedBroadcastId === "local-screen" ? <>Transmissão local • até Full HD/{screenTargetFpsRef.current} fps • áudio {screenHasAudio ? "ligado" : "indisponível/desligado"}{screenBottleneck && <span className="text-amber-300"> • gargalo: {SCREEN_BOTTLENECK_LABELS[screenBottleneck]}</span>}</> : "Transmissão selecionada"}</div>
           </div>
-          {callGridActive && <CallGrid tiles={displayTiles} onSelect={selectCallTile} onStopWatching={stopWatchingBroadcast} onShowOverflow={enterCallFocus} localUserId={user.id} onParticipantMenu={onOpenParticipantMenu ? (participant, anchor) => onOpenParticipantMenu(participant.userId, participant.displayName, anchor) : undefined} trailing={aloneInCall ? <div className="call-invite-tile grid h-full w-full place-content-center justify-items-center gap-2 rounded-lg border border-dashed border-white/15 bg-white/[0.03] p-4 text-center">
+          {callGridActive && <CallGrid tiles={displayTiles} onSelect={selectCallTile} onStopWatching={stopWatchingBroadcast} controllerFor={tileController} onShowOverflow={enterCallFocus} localUserId={user.id} onParticipantMenu={onOpenParticipantMenu ? (participant, anchor) => onOpenParticipantMenu(participant.userId, participant.displayName, anchor) : undefined} trailing={aloneInCall ? <div className="call-invite-tile grid h-full w-full place-content-center justify-items-center gap-2 rounded-lg border border-dashed border-white/15 bg-white/[0.03] p-4 text-center">
             <span className="grid h-12 w-12 place-items-center rounded-full bg-white/10 text-stone-100"><RiUserAddFill className="h-6 w-6" /></span>
             <b className="text-sm font-semibold text-stone-100">Convide amigos</b>
             <p className="max-w-[16rem] text-xs text-stone-400">Ninguém mais está aqui ainda. Mande o convite desta sala para alguém entrar direto nela.</p>
@@ -6407,7 +6523,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           {!callGridActive && callStripTiles.length > 0 && <CallMembersRow tiles={callStripTiles} onSelect={selectCallTile} onStopWatching={stopWatchingBroadcast} localUserId={user.id} onParticipantMenu={onOpenParticipantMenu ? (participant, anchor) => onOpenParticipantMenu(participant.userId, participant.displayName, anchor) : undefined} />}
           {/* Host centralizado acima da barra: menus de mic/fone e soundboard abertos POR ESTA barra
               entram aqui por portal (workspace-client.tsx, origin "call"), não no painel da sidebar. */}
-          {isConnectedToVoice && !playerFullscreen && <div className={`call-controls-wrap relative shrink-0 transition-[opacity,transform] ${callStageHidden ? "pointer-events-none translate-y-3 opacity-0" : ""}`}><div ref={onCallBarPopoverHost} className="call-bar-popover-host absolute bottom-full left-1/2 z-[600] h-0 w-0" /><div className="call-controls-bar flex flex-wrap items-center justify-center gap-2 pt-1" role="toolbar" aria-label="Controles da chamada">{renderCallControls()}</div><IconButton className={`${callBarActionClass(stageFullscreen)} absolute bottom-1 right-2 max-sm:!hidden`} aria-pressed={stageFullscreen} onClick={() => void toggleCallStageFullscreen()} aria-label={stageFullscreen ? "Sair da tela cheia" : "Abrir chamada em tela cheia"} title={stageFullscreen ? "Sair da tela cheia" : "Tela cheia"}>{stageFullscreen ? <RiFullscreenExitFill className="h-6 w-6" /> : <RiFullscreenFill className="h-6 w-6" />}</IconButton></div>}
+          {isConnectedToVoice && !playerFullscreen && <div className={`call-controls-wrap relative shrink-0 transition-[opacity,transform] ${callStageHidden ? "pointer-events-none translate-y-3 opacity-0" : ""}`}><div ref={onCallBarPopoverHost} className="call-bar-popover-host absolute bottom-full left-1/2 z-[600] h-0 w-0" /><div className="call-controls-bar flex flex-wrap items-center justify-center gap-2 pt-1" role="toolbar" aria-label="Controles da chamada">{renderCallControls()}</div></div>}
         </section>
         <section className={`chat-terminal primary-chat flex min-h-0 flex-1 flex-col ${broadcastActive && chatOpenDuringBroadcast ? "md:h-full md:min-h-0 md:border-l md:border-stone-800" : ""}`} hidden={broadcastActive && !chatOpenDuringBroadcast}>
           <div className={`thin-scroll min-h-0 flex-1 overflow-y-auto bg-white pb-3 pt-1 dark:bg-stone-800`} ref={chatLogRef}>{visibleMessages.length === 0 ? <div className="grid h-full place-content-center text-center text-xs text-stone-400">{messageSearch.trim() ? "Nenhuma mensagem encontrada nesta conversa." : <>Nenhuma mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}.<br />Comece a conversa desta sala.</>}</div> :
@@ -6506,6 +6622,30 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           <small className="text-sm text-stone-500 dark:text-stone-400">Sim: {vote.yes} &nbsp;|&nbsp; Não: {vote.no} &nbsp;|&nbsp; Participantes: {vote.total}</small>
         </div>}
       </Dialog>
+      {streamPopouts.map(({ id, win }) => {
+        const source = callSources.find((item) => item.id === id && item.stream);
+        if (!source?.stream) return null;
+        const label = `${source.displayName} — ${source.kind === "screen" ? "tela" : "webcam"}`;
+        return <StreamPopoutWindow key={id} win={win} title={label} onClosed={() => closeStreamPopout(id, false)}>
+          <div className="stream-popout relative h-full w-full bg-black" role="region" aria-label={label}>
+            <CallStreamVideo stream={source.stream} fit="contain" stallName={source.kind === "screen" && !source.local ? source.displayName : undefined} sourceMinimized={source.sourceMinimized} />
+            <MediaController variant="popout" label={source.displayName} kicker={source.kind === "screen" ? "Transmissão ao vivo" : "Webcam ao vivo"} volume={streamVolumeControl(source)} onFullscreenError={notifyFullscreenFailure}
+              onStopWatching={source.kind === "screen" && !source.local && announcedScreens.some((item) => item.id === id) ? () => stopWatchingBroadcast(id) : undefined}
+              actions={<IconButton size="sm" className="!text-stone-100 hover:!bg-white/10" onClick={() => closeStreamPopout(id)} aria-label={`Trazer ${source.displayName} de volta para a chamada`} title="Trazer de volta para a chamada"><RiPictureInPictureExitFill className="h-4 w-4" /></IconButton>} />
+          </div>
+        </StreamPopoutWindow>;
+      })}
+      {miniplayerAvailable && <Miniplayer
+        label={miniplayerSource ? miniplayerSource.displayName : syncSession?.mediaTitle ?? "Sessão sincronizada"}
+        kicker={miniplayerSource ? (miniplayerSource.kind === "screen" ? "Transmissão ao vivo" : "Webcam ao vivo") : "Sessão sincronizada"}
+        stream={miniplayerSource?.stream ?? null}
+        stallName={miniplayerSource?.kind === "screen" && !miniplayerSource.local ? miniplayerSource.displayName : undefined}
+        sourceMinimized={miniplayerSource?.sourceMinimized}
+        syncTitle={syncSession?.mediaTitle}
+        volume={miniplayerSource ? streamVolumeControl(miniplayerSource) : syncSession?.kind === "youtube" ? null : { value: screenVolume, label: "o player sincronizado", onChange: changeScreenVolume, onToggleMute: toggleMediaAudio }}
+        onPopOut={miniplayerSource ? () => openStreamPopout(miniplayerSource.id) : undefined}
+        onReturn={() => onReturnToCall?.()}
+        onClose={closeMiniplayer} />}
       <ScreenShareDialog open={shareModal} onClose={() => { setShareCaptureError(""); setShareModal(false); }} channelName={channel.name} error={shareCaptureError} desktop={isConcordDesktop() ? { sources: desktopFilteredSources, tab: desktopTab, onTabChange: (tab) => { setDesktopTab(tab); setDesktopSelectedKey(null); }, loading: desktopSourcesLoading, onRefresh: () => void refreshDesktopCaptureSources(), diagnostic: desktopDiagnostic, selectedKey: desktopSelectedKey, selectedSource: desktopSelectedSource, sourceKey: desktopSourceKey, onSelect: setDesktopSelectedKey, quality: desktopQuality, onQuality: setDesktopQuality, fps: desktopFps, onFps: setDesktopFps, captureState: desktopCaptureState, starting: desktopCaptureStarting, onStart: () => { if (desktopSelectedSource) void startDesktopGameCapture(desktopSelectedSource, desktopQuality, desktopFps); }, onStop: () => void stopCurrentScreen(true), onBrowserFallback: () => void shareScreen() } : null} web={{ profile: shareProfile, onProfile: (profile) => { setShareCaptureError(""); changeShareProfile(profile); }, fps: browserCaptureFps, onFps: setBrowserCaptureFps, audio: shareAudio, onAudio: (audio) => { setShareCaptureError(""); setShareAudio(audio); }, onShare: () => void shareScreen() }} />
       {syncModal && typeof document !== "undefined" && createPortal(<Dialog open onClose={closeSyncModal} size="lg" labelledBy={filmesJrSelected ? "filmesjr-title" : undefined} title={syncSession && !syncSession.conductor ? "Recarregar player sincronizado" : filmesJrSelected ? catalogTitleName(filmesJrSelected) : "Escolher o que assistir"} description={syncSession && !syncSession.conductor ? <>O condutor compartilhou <b className="font-semibold text-stone-800 dark:text-stone-100">{syncSession.mediaTitle}</b>. {syncSession.kind === "youtube" ? "O Dispeak reabre o player oficial do YouTube e sincroniza posição, play e pausa." : "O Dispeak carrega esse endereço diretamente no seu navegador e sincroniza somente posição, play e pausa."}</> : filmesJrSelected ? undefined : "Escolha um filme, uma série, um vídeo do YouTube ou um link direto para assistir com a sala."} footer={syncSession && !syncSession.conductor ? <Button className="w-full" variant="primary" type="submit" form="sync-reload-form">Recarregar player</Button> : undefined}>
             {syncSession && !syncSession.conductor ? null : <>

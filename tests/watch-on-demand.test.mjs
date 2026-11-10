@@ -23,18 +23,22 @@ test("parar de assistir fecha a assinatura no SFU e sair da chamada para o áudi
   const sfu = await read("frontend/app/cloudflare-sfu.ts");
   const workspace = await read("frontend/app/workspace-client.tsx");
   assert.match(room, /function stopWatchingBroadcast\(broadcastId: string\) \{\s*if \(selectedViewRef\.current === broadcastId\) selectFallbackSource\(\);[\s\S]*?sfuSessionRef\.current\?\.unsubscribe\(tracks\)/);
-  // Na barra de controles (só sai da transmissão, continua na chamada) e no menu
-  // "Opções" do quadradinho ("⋯" no canto inferior direito ou botão direito).
-  assert.match(room, /selectedRemoteBroadcast\?\.kind === "screen" && <IconButton className=\{`call-stop-watching [^`]*`\} aria-label=\{`Parar de assistir [^`]*`\} title="Parar de assistir" onClick=\{\(\) => stopWatchingBroadcast\(selectedRemoteBroadcast\.id\)\}>/);
+  // (2026-11-09) "Parar de assistir" mora no controlador único da transmissão (MediaController): no player
+  // ampliado, no quadradinho da grade e na janela separada — não mais na barra da chamada nem num menu "⋯" à parte.
+  assert.match(room, /onStopWatching=\{playerActions\.stopWatching \? \(\) => stopWatchingBroadcast\(selectedBroadcastId\) : undefined\}/);
+  assert.doesNotMatch(room, /call-stop-watching/, "a barra da chamada não repete o controle da transmissão");
   assert.doesNotMatch(room, /Parar de assistir<\/Button>/, "sem botão de texto no cabeçalho");
   const grid = await read("frontend/app/room-client/call-grid.tsx");
-  assert.match(grid, /className="call-tile-options absolute bottom-2 right-2[^"]*" aria-haspopup="menu"/);
-  assert.match(grid, /onContextMenu=\{stoppable \? \(event\) => \{ event\.preventDefault\(\); setOptionsMenu\(/);
-  assert.match(grid, /role="menuitem"[^>]*onClick=\{\(\) => \{ onClose\(\); onStopWatching\(\); \}\}><RiEyeOffFill[^>]*\/>Parar de assistir<\/button>/);
+  const controller = await read("frontend/app/room-client/media-controller.tsx");
+  assert.match(grid, /<MediaController variant="compact" [^>]*onStopWatching=\{stoppable \? \(\) => onStopWatching\?\.\(tile\.focusId\) : undefined\}/);
+  assert.doesNotMatch(grid, /call-tile-options|StreamOptionsMenu/, "um controlador só por transmissão");
+  assert.match(controller, /onClick=\{onStopWatching\} aria-label=\{`Parar de assistir \$\{label\}`\} title="Parar de assistir"><RiEyeOffFill/);
   assert.match(room, /function closeBroadcastPanel\(\) \{ cancelLiveWatch\(\); setCallGrid\(false\); selectFallbackSource\(\); stopWatchingAllScreens\(\); \}/);
   assert.match(room, /if \(!remoteBroadcastsRef\.current\.some\(\(item\) => item\.id === broadcastId && item\.stream\.getTracks\(\)\.includes\(track\)\)\) return;/, "soltar a faixa de propósito não encerra a transmissão");
   assert.match(sfu, /unsubscribe\(tracks: SfuTrackDescriptor\[\]\)[\s\S]*?location: "remote", mid, trackName: descriptor\.trackName, sessionId: descriptor\.sessionId[\s\S]*?force: true/);
-  assert.match(workspace, /const viewingServerVoiceChannel = workspaceMode === "servers" && channel\?\.kind === "voice";\s*useEffect\(\(\) => \{\s*if \(!viewingServerVoiceChannel\) roomRef\.current\?\.closeCallView\(\);/);
+  // (2026-11-09) fora da sala de voz a fonte assistida vai para o miniplayer (visível, com mudo e fechar); sem nada, fecha
+  assert.match(workspace, /const viewingServerVoiceChannel = workspaceMode === "servers" && channel\?\.kind === "voice";\s*useEffect\(\(\) => \{\s*if \(viewingServerVoiceChannel\) roomRef\.current\?\.restoreCallView\(\);\s*else roomRef\.current\?\.minimizeCallView\(\);/);
+  assert.match(room, /function closeMiniplayer\(\) \{ closeBroadcastPanel\(\);/, "fechar o miniplayer para de assistir; a chamada continua");
 });
 
 // Depois de um soluço de rede a recuperação do SFU esgotava as tentativas, travava o SFU até recarregar a

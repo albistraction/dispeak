@@ -1196,6 +1196,15 @@ troca a origem da captura de mídia quando o usuário escolhe "Capturar jogo"
 no modal de transmissão. Detalhes completos, protocolo de mensagens,
 modelagem de ameaça e riscos conhecidos: [`docs/agent-index/desktop.md`](../../docs/agent-index/desktop.md).
 
+**Janela de transmissão no desktop (decisão de 2026-11-09, aprovada pelo dono como "permitir, restrito")**:
+antes o app nunca criava uma segunda janela de WebView2 — todo `window.open` ia para o navegador
+padrão. Para "Abrir em outra janela" uma transmissão (arrastar para outro monitor, tela cheia
+independente), o `about:blank` pedido pela origem confiável, por gesto e com nome `dispeak-popout-…`
+vira uma janela do app com WebView2 no mesmo ambiente, entregue como `NewWindow` (mantém o opener;
+a página desenha o player nela por portal, com o mesmo MediaStream — nenhum caminho novo de mídia).
+A janela fica presa em `about:blank`, sem ponte nativa e sem permissões; o resto continua no
+navegador padrão (`WebViewHost/PopoutWindowPolicy.cs`).
+
 ## Deploy
 
 Serviços, variáveis e CSP: [`docs/agent-index/deployment.md`](../../docs/agent-index/deployment.md).

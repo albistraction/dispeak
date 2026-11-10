@@ -37,6 +37,7 @@ O que o torna diferente:
 - **A mídia ao vivo nunca passa pelo backend.** Voz e webcam vão em malha WebRTC P2P; a tela vai pelo SFU da Cloudflare (com fallback P2P). O backend só guarda contas, salas e chat e faz a sinalização.
 - **O microfone é tratado no navegador.** Supressão de ruído escolhível (RNNoise, GTCRN, Speex, gate próprio ou a do navegador) em AudioWorklet, trocada ao vivo sem cortar a voz e medida por uma bancada reprodutível (`npm run voice-bench`).
 - **Assistir junto de verdade.** Player sincronizado para URL direta de mídia, YouTube embutido e catálogo integrado: cada pessoa carrega a mídia da origem e todos ficam no mesmo ponto.
+- **Várias transmissões ao mesmo tempo.** Duas ou mais telas tocam lado a lado na grade, cada uma com o próprio volume (slider vertical) e um controlador só; qualquer uma abre em outra janela (arraste para outro monitor e deixe em tela cheia lá, também no app desktop), e tela cheia é sempre só do player. Fora da sala de voz, o que você assiste continua num miniplayer arrastável.
 - **A voz tem prioridade.** Se o ping da voz sobe, o bitrate da tela recua em degraus e volta devagar — nunca resolução nem fps.
 - **Ninguém cai em silêncio.** O estado da conexão está sempre à vista ("Reconectando…", "Conexão instável") e a reconexão continua sozinha; uma transmissão que cai é republicada ou encerrada com aviso.
 - **Captura nativa no Windows.** O app desktop isola o áudio de um único jogo (WASAPI por processo) e a janela (Windows Graphics Capture), coisa que nenhum navegador faz de forma confiável.

@@ -1,0 +1,36 @@
+/* Regras do controlador de mídia único de cada transmissão (room-client/media-controller.tsx): quando ele
+   aparece, quando some sozinho e quais botões cada fonte ganha. */
+
+export const MEDIA_CONTROLLER_IDLE_MS = 2800;
+
+/** Motivos para o controlador não sumir: foco de teclado dentro dele, popover de volume aberto, ponteiro sobre a
+ *  barra ou um menu do workspace aberto no host da tela cheia. */
+export type ControllerPins = { focusVisibleInside: boolean; popoverOpen: boolean; pointerOnControls: boolean; externalPin: boolean };
+export const controllerPinned = (pins: ControllerPins) => pins.focusVisibleInside || pins.popoverOpen || pins.pointerOnControls || pins.externalPin;
+
+/** Sem auto-hide (o condutor da sessão, fora da tela cheia) fica sempre visível; com auto-hide, só depois de mexer o
+ *  mouse/tocar/focar e enquanto algo o prende. */
+export const controllerVisible = (state: { autoHide: boolean; active: boolean; pinned: boolean }) => !state.autoHide || state.active || state.pinned;
+
+export type ControllerSource = {
+  kind: "screen" | "camera" | "sync";
+  local: boolean;
+  hasStream: boolean;
+  /** tela assinada no SFU: "Parar de assistir" solta a assinatura e volta à capa */
+  stoppable?: boolean;
+  /** sessão do YouTube: o iframe tem a própria barra e o volume dele, fora do alcance da página */
+  youtube?: boolean;
+};
+
+export type ControllerActions = { volume: boolean; popOut: boolean; stopWatching: boolean; pictureInPicture: boolean };
+
+/** Volume: tela de outra pessoa e o vídeo da sessão (a webcam é muda — a voz vem pela malha — e a própria prévia não toca).
+ *  Outra janela: qualquer fonte com MediaStream. PiP: só no player ampliado, com suporte do navegador e fora do YouTube. */
+export function controllerActions(source: ControllerSource, env: { variant: "player" | "tile" | "popout" | "mini"; popoutSupported: boolean; pictureInPictureSupported: boolean }): ControllerActions {
+  return {
+    volume: source.kind === "sync" ? !source.youtube : source.kind === "screen" && !source.local && source.hasStream,
+    popOut: env.popoutSupported && env.variant !== "popout" && source.kind !== "sync" && source.hasStream,
+    stopWatching: Boolean(source.stoppable) && source.kind === "screen" && !source.local,
+    pictureInPicture: env.variant === "player" && env.pictureInPictureSupported && !source.youtube,
+  };
+}

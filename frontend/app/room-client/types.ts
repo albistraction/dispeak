@@ -192,6 +192,11 @@ export type RoomClientHandle = {
   showCallGrid(): void;
   /** Fecha a grade/o player e volta ao chat (ao clicar numa sala de texto). */
   closeCallView(): void;
+  /** Saiu da sala de voz (sala de texto, Amigos) assistindo algo: a fonte continua no miniplayer flutuante em vez de
+   * fechar; sem nada assistido, igual a `closeCallView`. */
+  minimizeCallView(): void;
+  /** Voltou para a sala de voz: o miniplayer some e o palco reaparece como estava. */
+  restoreCallView(): void;
   /** Busca+decodifica (com cache por URL) um som do soundboard, avisa a malha
    * (`soundboard_play` pelo datachannel — cada participante toca localmente,
    * com o próprio volume/mudo) e toca aqui também. Devolve a duração em ms
@@ -272,6 +277,8 @@ export type RoomClientProps = {
    * popovers abrem nele quando o clique veio dessa barra (`origin === "call"`), e não no
    * painel do usuário da sidebar. */
   onCallBarPopoverHost?(host: HTMLElement | null): void;
+  /** "Voltar para a chamada" do miniplayer: o workspace navega até a sala de voz ativa. */
+  onReturnToCall?(): void;
   /** Volume (0–1) e mudo LOCAIS dos efeitos do soundboard — o que eu ouço, nunca o que os outros ouvem. */
   soundboardVolume?: number;
   soundboardMuted?: boolean;

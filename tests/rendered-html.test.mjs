@@ -193,7 +193,8 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.doesNotMatch(room, /Conectar amigo/);
   assert.match(room, /voiceMeshAudiosRef/);
   assert.match(room, /Ativar voz/);
-  assert.match(room, /Áudio remoto da transmissão/);
+  // o áudio da tela de cada pessoa assistida toca num <audio> próprio (um por transmissão, nunca dobrado)
+  assert.match(room, /const screenAudiosRef = useRef\(new Map<string, HTMLAudioElement>\(\)\);/);
   assert.match(backend, /IExceptionHandlerFeature/);
   assert.match(backend, /TraceId/);
   assert.match(backend, /UseWebSockets/);
@@ -290,12 +291,14 @@ test("toca eventos da sala, separa a tarja e controla o volume da tela", async (
   // o palco da chamada tem cabeçalho sobreposto: o player-shell vem logo depois dele
   assert.match(room, /<\/header>\s*<div ref=\{playerShellRef\} className="player-shell/);
   assert.doesNotMatch(styles, /\.stream-spec\s*\{[^}]*position:\s*absolute/);
-  assert.match(room, /aria-label=\{syncSession \? "Volume local do player sincronizado"/);
-  assert.match(room, /screenAudioRef\.current\.volume = next/);
+  // (2026-11-09) volume por transmissão: cada tela tem o seu (stream-volume.ts); o do player sincronizado continua único
+  assert.match(room, /label: "o player sincronizado", onChange: changeScreenVolume, onToggleMute: toggleMediaAudio/);
+  assert.match(room, /function streamVolumeControl\(source/);
+  assert.match(room, /audio\.volume = volume;\s*audio\.muted = volume === 0;/);
   assert.match(room, /remoteTrackStreamsRef/);
   assert.match(room, /pendingRemoteAudioTimersRef/);
   assert.match(room, /audio\.srcObject = new MediaStream\(tracks\)/);
-  assert.match(room, /screenAudioRef\.current\.play\(\)/);
+  assert.match(room, /for \(const audio of screenAudiosRef\.current\.values\(\)\) if \(audio\.srcObject && !audio\.muted\) plays\.push\(audio\.play\(\)\);/);
   assert.match(room, /syncPlayer\.volume = screenVolumeRef\.current/);
   assert.match(room, /syncPlayer\.muted = screenVolumeRef\.current === 0/);
   assert.match(room, /syncPlaybackExpected\(\)/);
@@ -362,10 +365,13 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   // só o seletor de perfil no modal de transmitir (ver teste "limita o upload
   // da malha e otimiza a tela para vídeo"). Garantia ajustada para continuar
   // provando que os ícones de controle do player são do remixicon atual.
-  assert.match(room, /RiFullscreenFill/);
+  // (2026-11-09) os controles do player moram no MediaController único (room-client/media-controller.tsx)
+  const mediaController = await readFile(new URL("frontend/app/room-client/media-controller.tsx", root), "utf8");
+  assert.match(mediaController, /RiFullscreenFill/);
   assert.doesNotMatch(workspace, /lucide-react|@phosphor-icons|iconoir-react/);
   assert.doesNotMatch(room, /lucide-react|@phosphor-icons|iconoir-react/);
-  assert.match(room, /showViewerControls && <div className="[^"]*" aria-label="Controles locais do espectador">/);
+  assert.doesNotMatch(mediaController, /lucide-react|@phosphor-icons|iconoir-react/);
+  assert.match(room, /<MediaController variant="player" label=\{playerLabel\}/);
   assert.doesNotMatch(room, /showLocalMediaControls/);
   assert.match(room, /displayAudioConstraints\(supportedAudioConstraints\)/);
   assert.match(room, /windowAudio: shareAudio \? "window" : "exclude"/);
@@ -618,7 +624,9 @@ test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async 
   // ninguém recebe controles nativos: o condutor controla a linha do tempo e
   // cada usuário controla localmente volume, PiP e tela cheia
   assert.match(room, /controls=\{false\}/);
-  assert.match(room, /showViewerControls && <div className="[^"]*" aria-label="Controles locais do espectador">/);
+  // um controlador só por player (MediaController): volume local, PiP e tela cheia de cada um, a linha do condutor no começo da barra
+  assert.match(room, /<MediaController variant="player" label=\{playerLabel\}/);
+  assert.match(room, /leading=\{viewingSyncSession && syncSession\?\.conductor \? <>/);
   assert.match(room, /toggleMediaAudio/);
   assert.match(room, /togglePlayerFullscreen/);
   assert.match(room, /togglePictureInPicture/);
@@ -626,16 +634,19 @@ test("sessão sincronizada carrega uma URL direta sem upload de arquivo", async 
   assert.match(room, /const viewingRemoteBroadcast = Boolean\(selectedRemoteBroadcast\)/);
   assert.match(room, /const showViewerControls = watchingBroadcast;/);
   // em tela cheia com voz a barra de chamada também some com o mouse parado (inclusive para o condutor)
-  assert.match(room, /const playerControlsAutoHide = \(showViewerControls && !\(viewingSyncSession && conductingSyncSession\)\) \|\| fullscreenCallBar;/);
-  assert.match(room, /playerControlsTimerRef[\s\S]*setPlayerControlsVisible\(false\)/);
-  assert.match(room, /onPointerMove=\{revealPlayerControls\}/);
+  // (2026-11-09) o controlador some com o mouse parado para todo mundo, menos o condutor fora da tela cheia
+  assert.match(room, /const playerControlsAutoHide = !\(viewingSyncSession && conductingSyncSession\) \|\| fullscreenCallBar;/);
+  assert.match(room, /autoHide=\{playerControlsAutoHide\}/);
+  const controllerSource = await readFile(new URL("frontend/app/room-client/media-controller.tsx", root), "utf8");
+  assert.match(controllerSource, /MEDIA_CONTROLLER_IDLE_MS/);
+  assert.match(controllerSource, /surface\.addEventListener\("pointermove", onActivity\)/);
   // O auto-hide da barra de controles virou opacidade/translate condicional
   // em Tailwind (sem classes CSS dedicadas "auto-hide"/"is-hidden"); o teto
   // continua sempre overflow-hidden (chat-first-content), as fontes
   // alternativas viram uma fileira com scroll horizontal (overflow-x-auto) no
   // lugar do antigo CSS grid, e a centralização do vídeo é o comportamento
   // padrão de object-contain, sem override de object-position dedicado.
-  assert.match(room, /playerControlsAutoHide \? \(playerControlsVisible \? "opacity-100" : "translate-y-3 opacity-0"\) : ""/);
+  assert.match(controllerSource, /\$\{visible \? "opacity-100" : "opacity-0"\}/);
   assert.match(room, /chat-first-content flex min-h-0 flex-1 flex-col overflow-hidden/);
   // a fileira de membros do Foco (CallMembersRow) mora em call-grid.tsx desde 2026-10-30
   assert.match(await readFile(new URL("frontend/app/room-client/call-grid.tsx", root), "utf8"), /flex shrink-0 gap-2 overflow-x-auto" hidden=\{hidden\} aria-label="Outras fontes disponíveis"/);
@@ -728,7 +739,8 @@ test("mantém as fontes independentes, elimina transmissões fantasmas e organiz
   assert.match(room, /watchLive: requestLiveWatch/);
   assert.match(workspace, /Entrar na voz sozinho não inicia nenhum player/);
   assert.match(room, /function selectFallbackSource\(\) \{[\s\S]*setSelectedBroadcastId\(""\)/);
-  assert.match(room, /audio\.muted = screenVolumeRef\.current === 0 \|\| selectedViewRef\.current === "sync"/);
+  // só toca o áudio da tela que está sendo vista: a ampliada, as da grade, as de outra janela e a do miniplayer (nunca com a sessão ampliada)
+  assert.match(room, /const audibleScreenIds = remoteBroadcasts\.filter\(\(item\) => item\.kind === "screen" && \(poppedOutIds\.has\(item\.id\) \|\| \(callViewMinimized \? item\.id === miniplayerSourceId : broadcastActive && \(item\.id === selectedBroadcastId \|\| callGridActive\)\)\)\)/);
 
   // Par que cai (ou fecha a aba sem avisar via media_state) precisa liberar a
   // faixa remota, senão o quadradinho na matriz pode reter o último quadro.
@@ -803,7 +815,7 @@ test("só abre transmissão remota depois do clique explícito em Assistir", asy
   // desmonte da malha antiga (closeVoiceMesh não apaga mais o pedido).
   const closeMesh = room.slice(room.indexOf("function closeVoiceMesh()"), room.indexOf("function broadcastWire("));
   assert.doesNotMatch(closeMesh, /liveWatch/);
-  assert.match(room, /const broadcastActive = focusedBroadcast \|\| liveWatchActive \|\| callGridActive \|\| Boolean\(pinnedTile\);/);
+  assert.match(room, /const broadcastOpen = focusedBroadcast \|\| liveWatchActive \|\| callGridActive \|\| Boolean\(pinnedTile\);/);
   assert.match(room, /role=\{liveWatch\.phase === "failed" \? "alert" : "status"\}/);
   assert.match(room, /Tentar de novo/);
   assert.match(room, /function leaveVoice\(\) \{\s*cancelLiveWatch\(\);/);
@@ -1700,7 +1712,10 @@ test("catálogo FilmesJr usa credenciais somente no backend e convive com URL di
   assert.match(catalog, /src=\{displayedMediaUrl\(source\)\}/, "imagens externas do catálogo devem passar pelo proxy autenticado");
   // "now playing" não tem classe própria — é o bloco com o rótulo da sessão
   // sincronizada/transmissão sobreposto ao vídeo, no canto superior do player
-  assert.match(room, /<small className="text-\[10px\] font-bold uppercase tracking-wide text-brand-300">\{viewingSyncSession \? "Sessão sincronizada" : selectedRemoteBroadcast\?\.kind === "camera" \? "Webcam ao vivo" : "Transmissão ao vivo"\}<\/small>\s*<strong className="truncate text-base font-semibold">\{viewingSyncSession && syncSession \? syncSession\.mediaTitle : selectedRemoteBroadcast\?\.displayName \?\? user\.displayName\}<\/strong>/, "player deve preservar título e contexto da mídia");
+  // (2026-11-09) o título vive no cabeçalho do MediaController
+  assert.match(room, /const playerKicker = viewingSyncSession \? "Sessão sincronizada" : playerSourceKind === "camera" \? "Webcam ao vivo" : "Transmissão ao vivo";/, "player deve preservar o contexto da mídia");
+  assert.match(room, /const playerLabel = viewingSyncSession && syncSession \? syncSession\.mediaTitle : selectedRemoteBroadcast\?\.displayName \?\? user\.displayName;/, "player deve preservar o título da mídia");
+  assert.match(room, /<MediaController variant="player" label=\{playerLabel\} kicker=\{playerKicker\}/);
   assert.match(room, /hasNextFilmesJrEpisode/, "condutor deve poder avançar sem esperar o fim do episódio");
   assert.match(room, /aria-label="Mostrar episódios"/, "player de séries deve reabrir a lista de episódios");
   // painel de episódios é um <aside> flutuante sobre o player (sem fechar a sessão), sem classe própria
@@ -2259,19 +2274,21 @@ test("tela cheia com voz ganha a barra de chamada centralizada embaixo, com popo
   const shell = room.slice(shellStart, shellEnd);
   // só com voz conectada, dentro do elemento que entra em tela cheia, centralizada no rodapé sobre gradiente escuro
   assert.match(room, /const fullscreenCallBar = playerFullscreen && isConnectedToVoice;/);
-  assert.match(shell, /\{fullscreenCallBar && <div className=\{`fullscreen-call-bar pointer-events-none absolute inset-x-0 bottom-0 z-\[7\] flex justify-center bg-gradient-to-t from-black\/85/);
-  const bar = shell.slice(shell.indexOf("{fullscreenCallBar && <div"));
+  // (2026-11-09) a barra é o rodapé do MediaController do player (um controlador só, que some junto)
+  assert.match(shell, /footer=\{fullscreenCallBar \? \(visible\) => <div className="fullscreen-call-bar pointer-events-none absolute inset-x-0 bottom-0 z-\[7\] flex justify-center bg-gradient-to-t from-black\/85/);
+  const bar = shell.slice(shell.indexOf("footer={fullscreenCallBar ? (visible) => <div"));
   assert.match(bar, /role="toolbar" aria-label="Controles da chamada em tela cheia"/);
   // mesmos controles do painel do usuário, chamando as mesmas ações (renderCallControls também alimenta a barra da grade)
   assert.ok(bar.includes("{renderCallControls()}"));
   const controls = room.slice(room.indexOf("function renderCallControls() {"), room.indexOf("function focusCallTile("));
   // barra embaixo da grade/do player: host de popover próprio, centralizado acima dela, irmão do toolbar
-  // (2026-10-30) o invólucro some junto com o cabeçalho do palco quando ele fica ocioso com transmissão na tela, e ganha a tela cheia na ponta direita
+  // (2026-10-30) o invólucro some junto com o cabeçalho do palco quando ele fica ocioso com transmissão na tela.
+  // (2026-11-09) a tela cheia do palco inteiro saiu: tela cheia é sempre de um player só (tests/player-fullscreen.test.mjs)
   assert.match(room, /callStageHidden \? "pointer-events-none translate-y-3 opacity-0" : ""/);
-  assert.match(room, /onClick=\{\(\) => void toggleCallStageFullscreen\(\)\} aria-label=\{stageFullscreen \? "Sair da tela cheia" : "Abrir chamada em tela cheia"\}/);
+  assert.doesNotMatch(room, /toggleCallStageFullscreen|stageFullscreen/);
   assert.match(room, /const CALL_BAR_GROUP_CLASS = "flex h-14 items-center gap-1 rounded-xl/);
   assert.match(room, /const CALL_BAR_HANGUP_CLASS = `\$\{CALL_BAR_BUTTON_CLASS\} !w-14 !rounded-full !bg-red-600/);
-  assert.match(room, /\{isConnectedToVoice && !playerFullscreen && <div className=\{`call-controls-wrap relative shrink-0 [^`]*`\}><div ref=\{onCallBarPopoverHost\} className="call-bar-popover-host absolute bottom-full left-1\/2 z-\[600\] h-0 w-0" \/><div className="call-controls-bar [^"]*" role="toolbar" aria-label="Controles da chamada">\{renderCallControls\(\)\}<\/div><IconButton /);
+  assert.match(room, /\{isConnectedToVoice && !playerFullscreen && <div className=\{`call-controls-wrap relative shrink-0 [^`]*`\}><div ref=\{onCallBarPopoverHost\} className="call-bar-popover-host absolute bottom-full left-1\/2 z-\[600\] h-0 w-0" \/><div className="call-controls-bar [^"]*" role="toolbar" aria-label="Controles da chamada">\{renderCallControls\(\)\}<\/div><\/div>\}/);
   assert.match(controls, /aria-pressed=\{micMuted\}.*onClick=\{\(\) => onToggleMic\?\.\(\)\}/);
   // as setas e o soundboard da barra avisam de onde veio o clique ("call"), para o menu abrir acima da barra e não na sidebar
   assert.match(controls, /aria-expanded=\{audioMenu === "mic"\} aria-label="Mais opções de microfone".*onClick=\{\(\) => onToggleAudioMenu\("mic", "call"\)\}/);
@@ -2282,7 +2299,10 @@ test("tela cheia com voz ganha a barra de chamada centralizada embaixo, com popo
   assert.match(controls, /aria-pressed=\{Boolean\(syncSession\)\}.*void runOutsidePlayerFullscreen\(requestSyncSessionToggle\)/);
   assert.match(controls, /soundboard-trigger.*aria-expanded=\{soundboardOpen\}.*onClick=\{\(\) => onToggleSoundboard\("call"\)\}/);
   assert.match(controls, /aria-label=\{mobileVoiceHangupTitle \?\? "Desconectar"\}.*onClick=\{onMobileVoiceHangup\}/);
-  assert.match(bar, /aria-label="Sair da tela cheia"/);
+  // (2026-11-09) sair da tela cheia é o botão de tela cheia do próprio controlador; menu aberto no host prende o controlador
+  const mediaControllerSource = await readFile(new URL("frontend/app/room-client/media-controller.tsx", root), "utf8");
+  assert.match(mediaControllerSource, /aria-label=\{fullscreenState\.active \? "Sair da tela cheia" :/);
+  assert.match(shell, /isExternallyPinned=\{\(\) => Boolean\(fullscreenPopoverHostRef\.current\?\.childElementCount\)\}/);
   // régua: 48 de altura, raio 8, ícone 24; mutado = ícone vermelho
   assert.match(room, /const CALL_BAR_BUTTON_CLASS = "!h-12 !w-12 !rounded-lg/);
   assert.match(room, /const CALL_BAR_MUTED_CLASS = "!text-red-400";/);
@@ -2421,11 +2441,13 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   assert.equal(workspace.match(/roomRef\.current\?\.showCallGrid\(\);/g)?.length, 2);
   // e clicar numa sala de texto mostra a sala de texto
   assert.match(room, /closeCallView: closeBroadcastPanel,/);
-  assert.match(workspace, /function selectText\(target: Channel\) \{[^}]*roomRef\.current\?\.closeCallView\(\);/);
-  assert.match(room, /const broadcastActive = focusedBroadcast \|\| liveWatchActive \|\| callGridActive \|\| Boolean\(pinnedTile\);/);
+  // (2026-11-09) assistindo algo, a sala de texto leva a fonte para o miniplayer; sem nada, igual a fechar
+  assert.match(workspace, /function selectText\(target: Channel\) \{[^}]*roomRef\.current\?\.minimizeCallView\(\);/);
+  assert.match(room, /if \(!sourceId \|\| !isConnectedToVoice\) \{ closeBroadcastPanel\(\); return; \}/);
+  assert.match(room, /const broadcastOpen = focusedBroadcast \|\| liveWatchActive \|\| callGridActive \|\| Boolean\(pinnedTile\);\s*\/\/[^\n]*\n\s*const broadcastActive = broadcastOpen && !callViewMinimized;/);
   assert.match(room, /className="player-shell relative min-h-\[340px\] flex-1 overflow-hidden rounded-xl bg-black" hidden=\{callGridActive\}/);
   // (2026-10-30) "⋯" por participante abre o menu de volume do workspace; sozinho na chamada, a dica "Convide amigos" ocupa uma vaga
-  assert.match(room, /\{callGridActive && <CallGrid tiles=\{displayTiles\} onSelect=\{selectCallTile\} onStopWatching=\{stopWatchingBroadcast\} onShowOverflow=\{enterCallFocus\} localUserId=\{user\.id\} onParticipantMenu=\{onOpenParticipantMenu \?/);
+  assert.match(room, /\{callGridActive && <CallGrid tiles=\{displayTiles\} onSelect=\{selectCallTile\} onStopWatching=\{stopWatchingBroadcast\} controllerFor=\{tileController\} onShowOverflow=\{enterCallFocus\} localUserId=\{user\.id\} onParticipantMenu=\{onOpenParticipantMenu \?/);
   assert.match(room, /const aloneInCall = callGridActive && callTiles\.length === 1 && callTiles\[0\]\.kind === "participant";/);
   assert.match(room, /<b className="text-sm font-semibold text-stone-100">Convide amigos<\/b>/);
   assert.match(grid, /className="call-tile-menu absolute right-2 top-2 /);

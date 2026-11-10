@@ -9,7 +9,9 @@ namespace Concord.Desktop.WebViewHost;
 /// Prepara o CoreWebView2 antes de qualquer navegação: pasta de perfil estável
 /// (cookies/sessão sobrevivem a reinício e a atualização do app), DevTools
 /// desligado em produção, permissões de mídia auto-concedidas só para a
-/// origem confiável, navegação externa sempre reaberta no navegador padrão.
+/// origem confiável, navegação externa sempre reaberta no navegador padrão. Única
+/// janela extra: a de "Abrir em outra janela" de uma transmissão (about:blank da
+/// origem confiável, ver <see cref="PopoutWindowPolicy"/> e <see cref="PopoutHostWindow"/>).
 /// Ameaça: uma página comprometida rodando dentro do WebView2 tentando abrir
 /// `window.chrome.webview.hostObjects`, navegar o frame principal para fora,
 /// ou pedir câmera/mic silenciosamente para uma origem errada — todos os três
@@ -64,12 +66,43 @@ public sealed class WebViewHostService
         }
     }
 
-    private void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
+    private async void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
     {
-        // `target="_blank"` e `window.open` sempre vão para o navegador padrão do
-        // usuário — o app nunca cria uma segunda janela de WebView2.
-        e.Handled = true;
-        TryOpenExternally(e.Uri);
+        // `target="_blank"` e `window.open` vão para o navegador padrão do usuário. A
+        // única exceção é a janela de transmissão (about:blank da origem confiável, por
+        // gesto, com o nome do frontend): ela vira uma janela do app com WebView2 no mesmo
+        // ambiente, entregue como NewWindow para a página manter o opener e desenhar nela.
+        var source = e.OriginalSourceFrameInfo?.Source ?? (sender as CoreWebView2)?.Source;
+        var decision = PopoutWindowPolicy.Decide(_originPolicy, e.Uri, source, e.Name, e.IsUserInitiated);
+        if (decision != NewWindowDecision.InAppPopout || _environment is null)
+        {
+            e.Handled = true;
+            if (decision == NewWindowDecision.External) TryOpenExternally(e.Uri);
+            return;
+        }
+
+        var deferral = e.GetDeferral();
+        PopoutHostWindow? window = null;
+        try
+        {
+            var features = e.WindowFeatures;
+            var workArea = System.Windows.SystemParameters.WorkArea;
+            var (width, height) = PopoutWindowPolicy.ClampSize(features.HasSize, features.Width, features.Height, workArea.Width, workArea.Height);
+            window = new PopoutHostWindow(width, height, features.HasPosition ? features.Left : null, features.HasPosition ? features.Top : null);
+            window.Show();
+            e.NewWindow = await window.InitializeAsync(_environment, _originPolicy);
+        }
+        catch (Exception)
+        {
+            // sem o WebView2 da janela, a página recebe uma janela que fecha na hora (e volta ao player
+            // da chamada); nada abre fora do controle do app
+            window?.Close();
+        }
+        finally
+        {
+            e.Handled = true;
+            deferral.Complete();
+        }
     }
 
     private void OnPermissionRequested(object? sender, CoreWebView2PermissionRequestedEventArgs e)
@@ -82,7 +115,7 @@ public sealed class WebViewHostService
         e.Handled = true;
     }
 
-    private static void TryOpenExternally(string url)
+    internal static void TryOpenExternally(string url)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return;
         if (uri.Scheme is not ("http" or "https")) return; // nunca deixa o SO interpretar um esquema arbitrário

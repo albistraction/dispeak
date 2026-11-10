@@ -42,7 +42,8 @@ test("mostra mic/fone em tela cheia reaproveitando o mute já existente, sem can
   // nunca aparece flutuando fora dele (fullscreen não "vaza" DOM irmão).
   // Substituiu a pílula do canto superior direito (ver rendered-html.test.mjs).
   assert.match(room, /const fullscreenCallBar = playerFullscreen && isConnectedToVoice;/);
-  assert.match(room, /\{fullscreenCallBar && <div className=\{`fullscreen-call-bar /);
+  // (2026-11-09) é o rodapé do MediaController do player, dentro do .player-shell
+  assert.match(room, /footer=\{fullscreenCallBar \? \(visible\) => <div className="fullscreen-call-bar /);
   assert.match(room, /onClick=\{\(\) => onToggleMic\?\.\(\)\}/);
   assert.match(room, /onClick=\{\(\) => onToggleOutput\?\.\(\)\}/);
   // O mute exibido/alternado é o mesmo estado local já usado pelo dock de
@@ -55,4 +56,24 @@ test("mostra mic/fone em tela cheia reaproveitando o mute já existente, sem can
   // workspace-client.tsx passa os mesmos toggles já usados pelo dock da
   // sidebar (toggleVoiceMute/toggleOutputMute) — mesma via, sem atalho novo.
   assert.match(workspace, /onToggleMic=\{toggleVoiceMute\} onToggleOutput=\{toggleOutputMute\}/);
+});
+
+// (2026-11-09) Tela cheia = só o player. Antes, na grade, a ponta direita da barra punha o palco inteiro
+// (cabeçalho + fileira de membros + barra) em tela cheia; agora cada transmissão entra sozinha: o player
+// ampliado (.player-shell), um quadradinho da grade ou a janela separada (no documento dela).
+test("tela cheia é sempre de um player só, nunca do palco da chamada", async () => {
+  const [room, controller, grid] = await Promise.all([
+    readFile(new URL("frontend/app/room-client.tsx", root), "utf8"),
+    readFile(new URL("frontend/app/room-client/media-controller.tsx", root), "utf8"),
+    readFile(new URL("frontend/app/room-client/call-grid.tsx", root), "utf8"),
+  ]);
+  assert.doesNotMatch(room, /toggleCallStageFullscreen|stageFullscreen|stage\.requestFullscreen|stage\?\.requestFullscreen/);
+  assert.match(room, /setPlayerFullscreen\(Boolean\(element\) && element === playerShellRef\.current\)/, "só o .player-shell conta como player em tela cheia");
+  assert.match(room, /fullscreen=\{\{ active: playerFullscreen, onToggle: \(\) => void togglePlayerFullscreen\(\) \}\}/);
+  // quadradinho e janela separada: a própria superfície (pai do controlador), no documento dela
+  assert.match(controller, /toggleElementFullscreen\(rootRef\.current\?\.parentElement \?\? null\)/);
+  assert.match(controller, /const doc = element\.ownerDocument as FullscreenDocument;/);
+  // em tela cheia o quadradinho é só o player: sem o "Assistir/Soltar" do hover e sem o clique que amplia
+  assert.match(grid, /group-\[:fullscreen\]:hidden/);
+  assert.match(grid, /group-\[:fullscreen\]:pointer-events-none/);
 });

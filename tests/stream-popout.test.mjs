@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { POPOUT_NAME_PREFIX, popoutDocumentTitle, popoutEligible, popoutFeatures, popoutWindowName, popoutsToClose } from "../frontend/app/room-client/stream-popout.ts";
+import { controllerActions, controllerPinned, controllerVisible } from "../frontend/app/room-client/media-controller-state.ts";
+
+const root = new URL("../", import.meta.url);
+
+test("outra janela: nome estável por fonte, só com caracteres que o desktop aceita", () => {
+  assert.equal(POPOUT_NAME_PREFIX, "dispeak-popout-");
+  assert.equal(popoutWindowName("sess:stream{1}"), "dispeak-popout-sess-stream-1-");
+  assert.equal(popoutWindowName("sess:stream{1}"), popoutWindowName("sess:stream{1}"));
+  assert.match(popoutWindowName("a b/c?d"), /^dispeak-popout-[A-Za-z0-9_-]+$/);
+});
+
+test("outra janela: o prefixo do nome é o mesmo que o Dispeak Desktop confere", async () => {
+  const policy = await readFile(new URL("desktop/Concord.Desktop/WebViewHost/PopoutWindowPolicy.cs", root), "utf8");
+  assert.match(policy, new RegExp(`NamePrefix = "${POPOUT_NAME_PREFIX}"`));
+});
+
+test("outra janela: só tela ou webcam com MediaStream", () => {
+  assert.equal(popoutEligible({ kind: "screen", hasStream: true }), true);
+  assert.equal(popoutEligible({ kind: "camera", hasStream: true }), true);
+  assert.equal(popoutEligible({ kind: "screen", hasStream: false }), false, "tela ainda não assistida é só a capa");
+  assert.equal(popoutEligible({ kind: "sync", hasStream: true }), false);
+  assert.equal(popoutEligible(null), false);
+});
+
+test("outra janela: 16:9, 60% da área útil e centralizada no monitor da janela principal", () => {
+  assert.equal(popoutFeatures({ availWidth: 1920, availHeight: 1040, availLeft: 0, availTop: 0 }), "popup=yes,width=1152,height=648,left=384,top=196");
+  assert.equal(popoutFeatures({ availWidth: 2560, availHeight: 1400, availLeft: -2560, availTop: 0 }), "popup=yes,width=1280,height=720,left=-1920,top=340", "segundo monitor à esquerda");
+  assert.match(popoutFeatures({ availWidth: 0, availHeight: 0 }), /^popup=yes,width=\d+,height=\d+,left=-?\d+,top=-?\d+$/);
+});
+
+test("outra janela: título em pt-BR e fechamento quando a fonte acaba ou a pessoa sai da chamada", () => {
+  assert.equal(popoutDocumentTitle("Ana — tela"), "Ana — tela — Dispeak");
+  assert.equal(popoutDocumentTitle("  "), "Transmissão — Dispeak");
+  assert.deepEqual(popoutsToClose(["a", "b"], new Set(["a"]), true), ["b"]);
+  assert.deepEqual(popoutsToClose(["a", "b"], new Set(["a", "b"]), false), ["a", "b"]);
+  assert.deepEqual(popoutsToClose([], new Set(), false), []);
+});
+
+test("controlador de mídia: some sozinho só quando nada o prende", () => {
+  const free = { focusVisibleInside: false, popoverOpen: false, pointerOnControls: false, externalPin: false };
+  assert.equal(controllerPinned(free), false);
+  for (const key of Object.keys(free)) assert.equal(controllerPinned({ ...free, [key]: true }), true, key);
+  assert.equal(controllerVisible({ autoHide: false, active: false, pinned: false }), true, "condutor sem auto-hide");
+  assert.equal(controllerVisible({ autoHide: true, active: false, pinned: false }), false);
+  assert.equal(controllerVisible({ autoHide: true, active: true, pinned: false }), true);
+  assert.equal(controllerVisible({ autoHide: true, active: false, pinned: true }), true, "popover de volume aberto não some");
+});
+
+test("controlador de mídia: cada fonte ganha só os botões que fazem sentido", () => {
+  const env = { variant: "player", popoutSupported: true, pictureInPictureSupported: true };
+  assert.deepEqual(controllerActions({ kind: "screen", local: false, hasStream: true, stoppable: true }, env), { volume: true, popOut: true, stopWatching: true, pictureInPicture: true });
+  assert.deepEqual(controllerActions({ kind: "camera", local: false, hasStream: true }, env), { volume: false, popOut: true, stopWatching: false, pictureInPicture: true }, "a webcam é muda: a voz vem pela malha");
+  assert.deepEqual(controllerActions({ kind: "screen", local: true, hasStream: true, stoppable: true }, env), { volume: false, popOut: true, stopWatching: false, pictureInPicture: true }, "a própria tela não toca nem se deixa de assistir");
+  assert.deepEqual(controllerActions({ kind: "sync", local: false, hasStream: false }, env), { volume: true, popOut: false, stopWatching: false, pictureInPicture: true });
+  assert.deepEqual(controllerActions({ kind: "sync", local: false, hasStream: false, youtube: true }, env), { volume: false, popOut: false, stopWatching: false, pictureInPicture: false });
+  assert.equal(controllerActions({ kind: "screen", local: false, hasStream: true }, { ...env, variant: "popout" }).popOut, false, "dentro da janela separada não se abre outra");
+  assert.equal(controllerActions({ kind: "screen", local: false, hasStream: true }, { ...env, variant: "tile" }).pictureInPicture, false);
+  assert.equal(controllerActions({ kind: "screen", local: false, hasStream: true }, { ...env, popoutSupported: false }).popOut, false);
+});
+
+// ARQ-01: a janela separada e o miniplayer só reaproveitam o MediaStream que já chegou — nenhum caminho novo de mídia.
+test("outra janela e miniplayer não abrem caminho novo de rede nem de mídia", async () => {
+  const [popoutWindow, miniplayer, controller, room] = await Promise.all(["frontend/app/room-client/stream-popout-window.tsx", "frontend/app/room-client/miniplayer.tsx", "frontend/app/room-client/media-controller.tsx", "frontend/app/room-client.tsx"].map((file) => readFile(new URL(file, root), "utf8")));
+  for (const source of [popoutWindow, miniplayer, controller]) assert.doesNotMatch(source, /RTCPeerConnection|fetch\(|api\(|getUserMedia|getDisplayMedia|captureStream/);
+  assert.match(room, /window\.open\("", popoutWindowName\(sourceId\), popoutFeatures\(/, "about:blank do mesmo documento, aberto no clique");
+  assert.match(room, /<CallStreamVideo stream=\{source\.stream\} fit="contain"/, "a janela recebe o mesmo MediaStream por srcObject");
+  assert.match(popoutWindow, /createPortal\(children, container\)/);
+  assert.match(miniplayer, /createPortal\(<section className=\{`miniplayer /, "o miniplayer escapa do RoomClient escondido (display:none) fora da sala de voz");
+  // o áudio da tela toca num <audio> da página principal, nunca no <video> da janela/miniplayer (que são mudos)
+  const grid = await readFile(new URL("frontend/app/room-client/call-grid.tsx", root), "utf8");
+  assert.match(grid, /ref=\{videoRef\} autoPlay playsInline muted>/);
+});

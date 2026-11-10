@@ -415,6 +415,57 @@ Sempre `contentHint="music"` (não passa pelos filtros de voz — regra
 verificada por teste em `tests/rendered-html.test.mjs`: "o áudio da tela
 não pode passar pelos filtros de voz").
 
+Do lado de quem assiste (2026-11-09): cada tela de outra pessoa que está sendo
+vista toca num `<audio>` próprio (`screenAudiosRef`, um por transmissão,
+criado/solto por `syncScreenAudios`/`attachScreenAudio` em `room-client.tsx`);
+os `<video>` são sempre mudos, então a mesma tela nunca toca duas vezes, esteja
+ampliada, na grade, em outra janela ou no miniplayer. "Sendo vista" =
+`audibleScreenIds`: a ampliada, todas as assistidas na grade, as abertas em
+outra janela e a do miniplayer. O volume é por transmissão (pessoa+tipo,
+`room-client/stream-volume.ts`, chave `dispeak-stream-volumes`); sem valor
+próprio vale o volume único antigo (`dispeak-screen-volume`), que continua
+sendo o do player da sessão sincronizada.
+
+## Assistir várias transmissões, outra janela e miniplayer (2026-11-09)
+
+Apresentação só — nenhum caminho novo de rede ou mídia (ARQ-01 intacto; trava
+em `tests/stream-popout.test.mjs`).
+
+- **Controlador único** (`room-client/media-controller.tsx`, regras em
+  `media-controller-state.ts`): cada transmissão tem um controlador só —
+  nome, volume (alto-falante com slider **vertical** num popover, teclado
+  WAI-ARIA), PiP (player ampliado), outra janela, tela cheia, parar de
+  assistir e, na sessão, a linha do condutor e o "Votar pausa". Aparece com
+  mouse/toque/foco na superfície e some após 2,8 s parado, nunca com foco de
+  teclado dentro, popover aberto, ponteiro na barra ou menu do workspace no
+  host da tela cheia. Em tela cheia do player ampliado, o rodapé dele repete
+  a barra da chamada (`fullscreenCallBar`). Substituiu o título por cima do
+  player, a barra do espectador, a barra de tela cheia separada, o menu "⋯"
+  do quadradinho e o "Parar de assistir" da barra da chamada.
+- **Tela cheia = só o player**: o player ampliado (`.player-shell`,
+  `togglePlayerFullscreen`), um quadradinho da grade ou a janela separada
+  (`toggleElementFullscreen`, no documento dela). O palco inteiro (cabeçalho +
+  fileira + barra) não entra mais em tela cheia.
+- **Outra janela** (`openStreamPopout`, `room-client/stream-popout.ts`,
+  `stream-popout-window.tsx`): no clique, `window.open("", "dispeak-popout-…",
+  "popup=yes,…")`; o player é desenhado por `createPortal` no `about:blank`
+  (estilos e `data-theme` copiados) com o mesmo MediaStream em `srcObject`.
+  Fecha quando a fonte acaba, ao sair da chamada, ao desmontar ou no
+  `pagehide` da página; fechar pela própria janela volta ao player normal.
+  Na grade/no palco a fonte vira uma capa "Assistindo em outra janela" com
+  "Trazer de volta". No Dispeak Desktop, ver [desktop.md](desktop.md).
+- **Miniplayer** (`room-client/miniplayer.tsx`, posição em
+  `miniplayer-position.ts`): sair da sala de voz (sala de texto, Amigos)
+  assistindo algo chama `RoomClientHandle.minimizeCallView` em vez de fechar o
+  palco: a fonte ampliada (ou, na grade, a primeira tela assistida) segue num
+  canto arrastável, preso à janela e encaixado no canto mais próximo
+  (`dispeak-miniplayer-corner`). "Voltar para a chamada" chama
+  `onReturnToCall` (o workspace navega até a sala de voz, que chama
+  `restoreCallView`); "Fechar" para de assistir (`closeBroadcastPanel`), sem
+  sair da chamada. Sessão sincronizada no miniplayer mostra só o cartão do
+  título: o `<video>`/iframe dela continua escondido no palco, tocando o áudio.
+  Só o RoomClient do servidor minimiza; a ligação privada não.
+
 ## Criação de peers e signaling
 
 Ver [realtime.md](realtime.md) para o protocolo completo do WebSocket de
@@ -567,8 +618,8 @@ entra em chamada, não assina mídia nova e não altera a fonte selecionada.
 
 | Controle | Local (por participante) | Sincronizado |
 |---|---|---|
-| volume de reprodução, PiP | ✅ local | — |
-| tela cheia | ✅ local; abre o contêiner comum do player e possui fallback WebKit/iOS | — |
+| volume de reprodução (por transmissão), PiP, outra janela | ✅ local | — |
+| tela cheia | ✅ local; só o player (ampliado, quadradinho ou janela separada), com fallback WebKit/iOS no ampliado | — |
 | play/pause/seek do vídeo direto | — | ✅ só o condutor emite, seguidores recebem |
 | barra do player do YouTube | condutor tem `controls:1` (barra real do YouTube) | seguidor tem `controls:0`, nunca vira fonte |
 | mudo/volume do próprio microfone | ✅ local | — |
@@ -641,6 +692,11 @@ precisa funcionar diretamente ou ser assinada pela API de origem.
 
 ## Testes
 
+Assistir/controlador/outra janela/miniplayer: `tests/stream-volume.test.mjs`,
+`tests/miniplayer-position.test.mjs`, `tests/stream-popout.test.mjs` (inclui as
+regras do controlador e a trava "nenhum caminho novo de mídia"),
+`tests/player-fullscreen.test.mjs` ("tela cheia é sempre de um player só") e
+`desktop/Concord.Desktop.Tests/PopoutWindowPolicyTests.cs`.
 `tests/e2ee.test.mjs` (o worker de criptografia real, com WebCrypto do Node:
 H.264/VP8/Opus, adulteração, chave ausente, anel de chaves),
 `tests/diagnostics-report.test.mjs`, `tests/rtc-config.test.mjs` (escolha das

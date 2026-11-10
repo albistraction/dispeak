@@ -53,8 +53,11 @@ troca.
 desktop/
   Concord.Desktop/            # o app em si (WPF + WebView2)
     App.xaml(.cs)              # entrada da aplicação — chama VelopackApp.Build().Run() antes de tudo
-    MainWindow.xaml(.cs)        # janela única, hospeda o WebView2, liga tudo
-    WebViewHost/                 # inicialização do CoreWebView2, política de navegação/permissão
+    MainWindow.xaml(.cs)        # janela principal, hospeda o WebView2, liga tudo
+    WebViewHost/                 # inicialização do CoreWebView2, política de navegação/permissão;
+                                 # PopoutWindowPolicy/PopoutHostWindow: a única janela extra, a de
+                                 # "Abrir em outra janela" de uma transmissão (about:blank da origem
+                                 # confiável); todo outro window.open vai para o navegador padrão
     Capture/                      # WASAPI (áudio) + DXGI/D3D11 (vídeo)
       Interop/                      # P/Invoke cru isolado (WASAPI, ponte D3D11↔WinRT)
     Bridge/                        # mensagens JSON tipadas + shared buffers de áudio/vídeo
@@ -375,6 +378,10 @@ etc.) — a lista completa está no histórico do repositório.
 4. Assinatura de código e o fluxo real de `vpk upload github` (passos 1–3 da
    seção de publicação) foram escritos e documentados, mas não executados de
    ponta a ponta (exigem um certificado e um repositório de releases reais).
+5. **`WebViewHost/PopoutHostWindow.cs`** (2026-11-09) — a decisão de quando abrir
+   a janela de transmissão tem teste (`PopoutWindowPolicyTests`), mas a janela em si
+   (WebView2 entregue como `NewWindow` com deferral, portal da página nela, tela
+   cheia no segundo monitor) só se prova abrindo uma transmissão real no app.
 
 ## Captura de tela inteira: DXGI Desktop Duplication, não WGC
 

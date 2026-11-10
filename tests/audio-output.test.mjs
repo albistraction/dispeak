@@ -60,7 +60,8 @@ test("o seletor de saída espelha o do microfone e cobre vozes, transmissão, so
   assert.match(workspace, /configureUiSoundsOutput\(routedOutput\);/);
   assert.match(workspace, /void applyOutputToElement\(audio\);\s*audio\.srcObject = stream;/, "o retorno do teste do microfone também");
   assert.match(room, /voiceMeshAudiosRef\.current\.set\(targetSessionId, audio\);\s*void applyOutputToElement\(audio\);/, "cada <audio> novo da malha nasce na saída escolhida");
-  assert.match(room, /for \(const element of \[screenAudioRef\.current, videoRef\.current, streamVideoRef\.current\]\) void applyOutputToElement\(element, deviceId\);/);
+  assert.match(room, /for \(const element of \[\.\.\.screenAudiosRef\.current\.values\(\), videoRef\.current, streamVideoRef\.current\]\) void applyOutputToElement\(element, deviceId\);/);
+  assert.match(room, /screenAudiosRef\.current\.set\(item\.id, audio\);\s*void applyOutputToElement\(audio\);/, "cada <audio> de transmissão nasce na saída escolhida");
   assert.match(room, /soundboardOutputRef\.current \?\?= routedOutput\(context\);/);
   assert.match(sounds, /connect\(sharedOutput\?\.node \?\? context\.destination\)/);
 });

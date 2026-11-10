@@ -130,7 +130,9 @@ de 5s em `WorkspaceClient` e o heartbeat REST de 1500ms para
 
 **`localStorage`** (prefixo `dispeak-`): `dispeak-theme`,
 `dispeak-join-output-muted`, `dispeak-join-mic-muted`,
-`dispeak-microphone-device`, `dispeak-voice-settings`, entre outras. Até
+`dispeak-microphone-device`, `dispeak-voice-settings`, `dispeak-stream-volumes`
+(volume por transmissão) e `dispeak-miniplayer-corner` (canto do miniplayer),
+entre outras. Até
 2026-11-09 o prefixo era `concord-`: `frontend/app/legacy-storage.ts` (inline no
 `<head>`) migra essas chaves antes de qualquer leitura. Renomear chave só com
 migração (FE-06).
@@ -162,8 +164,14 @@ Arquivo mais sensível do projeto. Exporta `RoomClient`
 ```text
 { prepareMicrophone, changeMicrophone, applyVoiceSettings, setMuted,
   setOutputMuted, updatePresence, toggleScreenShare, toggleCamera,
-  toggleSyncSession, watchLive, getConnectionStats, leaveVoice }
+  toggleSyncSession, watchLive, getConnectionStats, leaveVoice,
+  closeCallView, minimizeCallView, restoreCallView, … }
 ```
+
+`minimizeCallView`/`restoreCallView` (2026-11-09): sair/voltar da sala de voz
+assistindo algo leva a fonte ao miniplayer e de volta; a prop `onReturnToCall`
+é o "Voltar para a chamada" dele (ver media-and-webrtc.md, "Assistir várias
+transmissões, outra janela e miniplayer").
 
 É instanciado por `workspace-client.tsx`, que passa
 `messageScope: "channel"|"direct"` para decidir se o chat renderizado é de

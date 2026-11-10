@@ -249,6 +249,15 @@ Nunca desenhe SVG manualmente.
   translúcidos com auto-hide), chat com balões sem moldura de "bolha"
   clássica (mensagens agrupadas por dia, ações reveladas no hover), composer
   fixo no rodapé com picker de mídia como painel flutuante acima dele.
+- **Controlador de transmissão** (`room-client/media-controller.tsx`, 2026-11-09):
+  um por transmissão (player ampliado, quadradinho da grade, janela separada,
+  miniplayer), sobre a superfície de vídeo — escuro nos dois temas, como o palco;
+  botões `IconButton` claros (`MEDIA_BUTTON_CLASS`), slider de volume vertical num
+  popover `fixed` `z-[600]` (nenhum ancestral do controlador pode ter transform ou
+  filtro). Some com o mouse parado só por opacidade.
+- **Miniplayer** (`room-client/miniplayer.tsx`): painel flutuante `z-[550]` (abaixo
+  dos popovers), superfície de vídeo escura com borda `border-stone-300
+  dark:border-white/10` para não sumir no tema claro, `shadow-2xl`, raio de cartão.
 - **Modais**: sempre via `Dialog` — votação, criar servidor/sala,
   adicionar amigo, convite pendente,
   confirmação de remoção, ligação recebida, compartilhar tela, sessão

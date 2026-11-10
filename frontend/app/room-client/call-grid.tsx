@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { RiArrowDownSFill, RiArrowUpSFill, RiCastFill, RiEyeOffFill, RiFullscreenFill, RiHeadphoneFill, RiMicOffFill, RiMoreFill, RiMovieFill, RiPlayFill, RiPushpinFill, RiUnpinFill, RiVideoOnFill } from "@remixicon/react";
-import { Avatar } from "../ui";
+import { RiArrowDownSFill, RiArrowUpSFill, RiCastFill, RiExternalLinkFill, RiHeadphoneFill, RiMicOffFill, RiMoreFill, RiMovieFill, RiPictureInPictureExitFill, RiPlayFill, RiPushpinFill, RiUnpinFill, RiVideoOnFill } from "@remixicon/react";
+import { Avatar, Button } from "../ui";
+import { MediaController, type MediaVolume } from "./media-controller";
 import { displayedMediaUrl } from "./media-cdn";
 import { StreamStallIndicator } from "./stream-stall";
 import { CALL_GRID_ASPECT, clampMembersRowHeight, defaultMembersRowHeight, fitCallGrid, membersRowBounds, membersRowKeyHeight, tileBackgroundColor, type CallGridParticipant, type CallGridTile } from "./call-grid-layout";
@@ -31,32 +32,17 @@ const TILE_SURFACE = "bg-stone-800 dark:bg-stone-900";
 const NAME_PILL = "pointer-events-none absolute bottom-2 left-2 flex max-w-[calc(100%-1rem)] items-center gap-1 rounded-md bg-black/60 px-1.5 py-0.5 text-xs font-medium leading-4 text-white";
 
 type Anchor = { left: number; right: number; top: number; bottom: number };
-type MenuPoint = { x: number; y: number; up: boolean };
 
-/** Menu "Opções" de uma transmissão que a pessoa está assistindo — pelo "⋯" no canto inferior direito do quadradinho ou
- *  pelo botão direito. Posição fixa: o quadradinho tem overflow-hidden e cortaria o menu. */
-function StreamOptionsMenu({ point, label, onFocus, onStopWatching, onClose }: { point: MenuPoint; label: string; onFocus?(): void; onStopWatching(): void; onClose(): void }) {
-  const menuRef = useRef<HTMLDivElement>(null);
-  const close = useEffectEvent(() => onClose());
-  useEffect(() => {
-    menuRef.current?.querySelector("button")?.focus();
-    const outside = (event: PointerEvent) => { if (!menuRef.current?.contains(event.target as Node)) close(); };
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { event.stopPropagation(); close(); } };
-    document.addEventListener("pointerdown", outside, true);
-    document.addEventListener("keydown", escape, true);
-    return () => { document.removeEventListener("pointerdown", outside, true); document.removeEventListener("keydown", escape, true); };
-  }, []);
-  const item = "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm font-medium";
-  return <div ref={menuRef} role="menu" aria-label={`Opções de ${label}`} className="fixed z-[900] w-48 rounded-lg border border-white/10 bg-stone-900 p-1.5 text-stone-100 shadow-2xl" style={{ left: Math.max(8, Math.min(point.x, window.innerWidth - 200)), top: point.y, transform: point.up ? "translateY(-100%)" : undefined }}>
-    {onFocus && <button type="button" role="menuitem" className={`${item} hover:bg-brand-600 focus-visible:bg-brand-600 focus-visible:outline-none`} onClick={() => { onClose(); onFocus(); }}><RiFullscreenFill className="h-4 w-4 shrink-0" />Ampliar</button>}
-    <button type="button" role="menuitem" className={`${item} text-red-400 hover:bg-red-600 hover:text-white focus-visible:bg-red-600 focus-visible:text-white focus-visible:outline-none`} onClick={() => { onClose(); onStopWatching(); }}><RiEyeOffFill className="h-4 w-4 shrink-0" />Parar de assistir</button>
-  </div>;
-}
+/** Controlador de uma transmissão no quadradinho (grade e destaque): volume, outra janela, tela cheia do próprio
+ *  quadradinho e parar de assistir — o mesmo MediaController do player ampliado, na versão compacta. Fonte aberta em
+ *  outra janela vira uma capa com "Trazer de volta" (sem segundo player na grade). */
+export type TileStreamController = { volume?: MediaVolume | null; onPopOut?(): void; poppedOut?: boolean; onReturnPopout?(): void; onFullscreenError?(): void };
 
 /** Um quadradinho 16:9 da chamada: participante (avatar ou webcam), transmissão de tela/webcam ou a sessão sincronizada. `avatarSize` acompanha o tamanho do quadradinho.
  *  Com `onSelect`, o quadradinho inteiro é um botão (Enter/Espaço também): fixa no Foco — ou solta, quando `selected` (é o destaque).
- *  Com `onParticipantMenu`, o hover mostra o "⋯" no canto superior direito (volume por pessoa), irmão do botão de ampliar — nunca um botão dentro de outro. */
-export function CallTile({ tile, onSelect, selected = false, avatarSize = "xl", className = "", onParticipantMenu, onStopWatching }: { tile: CallGridTile; onSelect?(tile: CallGridTile): void; selected?: boolean; avatarSize?: "md" | "lg" | "xl"; className?: string; onParticipantMenu?(participant: CallGridParticipant, anchor: Anchor): void; onStopWatching?(focusId: string): void }) {
+ *  Com `onParticipantMenu`, o hover mostra o "⋯" no canto superior direito (volume por pessoa), irmão do botão de ampliar — nunca um botão dentro de outro.
+ *  Com `controller` (transmissão tocando), o MediaController compacto aparece no hover/foco; em tela cheia o quadradinho é só o player. */
+export function CallTile({ tile, onSelect, selected = false, avatarSize = "xl", className = "", onParticipantMenu, onStopWatching, controller }: { tile: CallGridTile; onSelect?(tile: CallGridTile): void; selected?: boolean; avatarSize?: "md" | "lg" | "xl"; className?: string; onParticipantMenu?(participant: CallGridParticipant, anchor: Anchor): void; onStopWatching?(focusId: string): void; controller?: TileStreamController | null }) {
   const speaking = tile.kind === "participant" && tile.participant.speaking;
   const playingSound = tile.kind === "participant" && Boolean(tile.participant.playingSound);
   const label = tile.kind === "participant" ? tile.participant.displayName : tile.kind === "stream" ? `${tile.source.displayName} — ${tile.source.kind === "screen" ? "tela" : "webcam"}` : `Sessão — ${tile.title}`;
@@ -64,10 +50,12 @@ export function CallTile({ tile, onSelect, selected = false, avatarSize = "xl", 
   // tela de outra pessoa que ainda não está sendo assistida: só a capa, nada baixado
   const unwatched = tile.kind === "stream" && !tile.source.stream;
   const stoppable = tile.kind === "stream" && Boolean(tile.source.stream) && !tile.source.local && tile.source.kind === "screen" && onStopWatching;
-  const [optionsMenu, setOptionsMenu] = useState<MenuPoint | null>(null);
+  const live = tile.kind === "stream" && Boolean(tile.source.stream);
+  const poppedOut = live && Boolean(controller?.poppedOut);
+  const streamLabel = tile.kind === "stream" ? tile.source.displayName : label;
   const body = <>
     {tile.kind === "participant" && (tile.camera?.stream ? <CallStreamVideo stream={tile.camera.stream} fit="cover" /> : <span className="absolute inset-0 grid place-items-center"><Avatar name={tile.participant.displayName} url={tile.participant.avatarUrl ? displayedMediaUrl(tile.participant.avatarUrl) : null} accent={tile.participant.accentColor} size={avatarSize} className={`shadow-lg transition-shadow duration-200 ${speaking ? "ring-[3px] ring-brand-400" : ""}`} /></span>)}
-    {tile.kind === "stream" && (tile.source.stream ? <CallStreamVideo stream={tile.source.stream} fit={tile.source.kind === "screen" ? "contain" : "cover"} stallName={tile.source.kind === "screen" && !tile.source.local ? tile.source.displayName : undefined} sourceMinimized={tile.source.sourceMinimized} /> : <span className="absolute inset-0 grid place-content-center justify-items-center gap-2 px-4 text-center text-stone-300"><RiCastFill className="h-7 w-7" /><span className="rounded-full bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-lg group-hover:bg-brand-500">Assistir transmissão</span></span>)}
+    {tile.kind === "stream" && (poppedOut ? <span className="pointer-events-none absolute inset-0 z-[2] grid place-content-center justify-items-center gap-1.5 px-3 pb-6 text-center text-stone-300"><span className="flex items-center gap-1.5 text-xs font-medium text-stone-100"><RiExternalLinkFill className="h-4 w-4 shrink-0" />Em outra janela</span>{controller?.onReturnPopout && <Button size="sm" className="pointer-events-auto bg-white/10 text-white hover:bg-white/20" onClick={controller.onReturnPopout}><RiPictureInPictureExitFill className="h-4 w-4" />Trazer de volta</Button>}</span> : tile.source.stream ? <CallStreamVideo stream={tile.source.stream} fit={tile.source.kind === "screen" ? "contain" : "cover"} stallName={tile.source.kind === "screen" && !tile.source.local ? tile.source.displayName : undefined} sourceMinimized={tile.source.sourceMinimized} /> : <span className="absolute inset-0 grid place-content-center justify-items-center gap-2 px-4 text-center text-stone-300"><RiCastFill className="h-7 w-7" /><span className="rounded-full bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-lg group-hover:bg-brand-500">Assistir transmissão</span></span>)}
     {tile.kind === "sync" && <span className="absolute inset-0 grid place-content-center justify-items-center gap-2 px-4 text-center text-stone-100"><span className="grid h-10 w-10 place-items-center rounded-full border border-white/20 bg-black/40"><RiPlayFill className="h-5 w-5" /></span><b className="line-clamp-2 max-w-full text-sm font-semibold">{tile.title}</b></span>}
     {tile.kind === "stream" && tile.source.kind === "screen" && <span className="pointer-events-none absolute left-2 top-2 rounded-md bg-red-600 px-1.5 py-0.5 text-[10px] font-bold uppercase leading-4 tracking-wide text-white">Ao vivo</span>}
     <span className={NAME_PILL}>
@@ -78,7 +66,7 @@ export function CallTile({ tile, onSelect, selected = false, avatarSize = "xl", 
       {tile.kind === "participant" && tile.participant.muted && <RiMicOffFill className="h-3.5 w-3.5 shrink-0 text-red-400" aria-hidden="true" />}
       {tile.kind === "participant" && tile.participant.deafened && <RiHeadphoneFill className="h-3.5 w-3.5 shrink-0 text-red-400" aria-hidden="true" />}
     </span>
-    {onSelect && !unwatched && <span className="pointer-events-none absolute inset-0 grid place-items-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100 group-has-[.call-tile-focus:focus-visible]:opacity-100" aria-hidden="true"><span className="flex items-center gap-1.5 rounded-md bg-black/60 px-3 py-1.5 text-sm font-medium text-white">{selected ? <><RiUnpinFill className="h-4 w-4" />Soltar</> : avatarOnly ? <><RiPushpinFill className="h-4 w-4" />Destacar</> : "Assistir"}</span></span>}
+    {onSelect && !unwatched && !poppedOut && <span className="pointer-events-none absolute inset-0 grid place-items-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100 group-has-[.call-tile-focus:focus-visible]:opacity-100 group-[:fullscreen]:hidden" aria-hidden="true"><span className="flex items-center gap-1.5 rounded-md bg-black/60 px-3 py-1.5 text-sm font-medium text-white">{selected ? <><RiUnpinFill className="h-4 w-4" />Soltar</> : avatarOnly ? <><RiPushpinFill className="h-4 w-4" />Destacar</> : "Assistir"}</span></span>}
     {/* anel do quadradinho: som do soundboard (azul, vence) > fala (verde de "disponível", 3 px, 0,2 s) > selecionado > neutro */}
     <span className={`pointer-events-none absolute inset-0 rounded-lg ring-inset transition-shadow duration-200 ${playingSound ? "ring-[3px] ring-sky-400" : speaking ? "ring-[3px] ring-brand-400" : selected ? "ring-2 ring-brand-500" : "ring-1 ring-white/5 group-hover:ring-white/20"}`} aria-hidden="true" />
   </>;
@@ -86,11 +74,10 @@ export function CallTile({ tile, onSelect, selected = false, avatarSize = "xl", 
   const selectVerb = selected ? "Soltar" : unwatched || !avatarOnly ? "Assistir" : "Destacar";
   const presence = tile.kind !== "participant" ? "" : `${tile.participant.deafened ? ", áudio totalmente mutado" : tile.participant.muted ? ", microfone mutado" : speaking ? ", falando" : ""}${playingSound ? ", tocando som" : ""}`;
   const menuParticipant = tile.kind === "participant" && onParticipantMenu ? tile.participant : null;
-  return <div className={shell} data-speaking={speaking || undefined} style={avatarOnly && tile.kind === "participant" ? { backgroundColor: tileBackgroundColor(tile.participant.accentColor) } : undefined} role={onSelect ? undefined : menuParticipant ? "group" : "img"} aria-label={onSelect ? undefined : `${label}${presence}`} onContextMenu={stoppable ? (event) => { event.preventDefault(); setOptionsMenu({ x: event.clientX, y: event.clientY, up: false }); } : undefined}>
+  return <div className={shell} data-speaking={speaking || undefined} style={avatarOnly && tile.kind === "participant" ? { backgroundColor: tileBackgroundColor(tile.participant.accentColor) } : undefined} role={onSelect ? undefined : menuParticipant ? "group" : "img"} aria-label={onSelect ? undefined : `${label}${presence}`}>
     {body}
-    {onSelect && <button type="button" className="call-tile-focus absolute inset-0 z-[1] rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-400" aria-label={`${selectVerb} ${label}${presence}`} aria-pressed={selected} onClick={() => onSelect(tile)} />}
-    {stoppable && <button type="button" className="call-tile-options absolute bottom-2 right-2 z-[2] grid h-8 w-8 place-items-center rounded-full bg-black/60 text-white opacity-0 transition-opacity hover:bg-black/80 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-brand-400 group-hover:opacity-100 aria-expanded:opacity-100" aria-haspopup="menu" aria-expanded={Boolean(optionsMenu)} aria-label={`Opções de ${label}`} title="Opções" onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); setOptionsMenu((open) => open ? null : { x: box.right - 192, y: box.top - 6, up: true }); }}><RiMoreFill className="h-5 w-5" /></button>}
-    {stoppable && optionsMenu && <StreamOptionsMenu point={optionsMenu} label={label} onClose={() => setOptionsMenu(null)} onFocus={onSelect && !selected ? () => onSelect(tile) : undefined} onStopWatching={() => onStopWatching?.(tile.focusId)} />}
+    {onSelect && <button type="button" className="call-tile-focus absolute inset-0 z-[1] rounded-lg group-[:fullscreen]:pointer-events-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-400" aria-label={`${selectVerb} ${label}${presence}`} aria-pressed={selected} onClick={() => onSelect(tile)} />}
+    {live && !poppedOut && controller && <MediaController variant="compact" label={streamLabel} volume={controller.volume} onPopOut={controller.onPopOut} onFullscreenError={controller.onFullscreenError} onStopWatching={stoppable ? () => onStopWatching?.(tile.focusId) : undefined} />}
     {menuParticipant && <button type="button" className="call-tile-menu absolute right-2 top-2 z-[2] grid h-8 w-8 place-items-center rounded-full bg-black/60 text-white opacity-0 transition-opacity hover:bg-black/80 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-brand-400 group-hover:opacity-100" aria-label={`Mais opções de ${menuParticipant.displayName}`} title="Mais opções" onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); onParticipantMenu?.(menuParticipant, { left: box.left, right: box.right, top: box.top, bottom: box.bottom }); }}><RiMoreFill className="h-5 w-5" /></button>}
   </div>;
 }
@@ -117,7 +104,7 @@ function useElementSize<T extends HTMLElement>(parent = false) {
 /** Grade (modo padrão da chamada): quadradinhos iguais centralizados nos dois eixos; a última linha centraliza pelo flex-wrap porque a largura
  *  da faixa é travada em `colunas × quadradinho`. Tamanho, espaço e margem saem de `fitCallGrid` (recalculado no resize); o que não cabe com 220
  *  de largura vira o "+K" na última vaga, que abre o Foco com a fileira mostrando todos. `trailing` ocupa uma vaga a mais (o convite de quem está sozinho). */
-export function CallGrid({ tiles, onSelect, onParticipantMenu, onStopWatching, onShowOverflow, localUserId, trailing }: { tiles: CallGridTile[]; onSelect(tile: CallGridTile): void; onParticipantMenu?(participant: CallGridParticipant, anchor: Anchor): void; onStopWatching?(focusId: string): void; onShowOverflow(): void; localUserId?: string; trailing?: ReactNode }) {
+export function CallGrid({ tiles, onSelect, onParticipantMenu, onStopWatching, onShowOverflow, localUserId, trailing, controllerFor }: { tiles: CallGridTile[]; onSelect(tile: CallGridTile): void; onParticipantMenu?(participant: CallGridParticipant, anchor: Anchor): void; onStopWatching?(focusId: string): void; onShowOverflow(): void; localUserId?: string; trailing?: ReactNode; controllerFor?(tile: CallGridTile): TileStreamController | null }) {
   const [containerRef, size] = useElementSize<HTMLDivElement>();
   const fit = fitCallGrid(tiles.length + (trailing ? 1 : 0), size.width, size.height);
   const avatarSize = fit.tileWidth >= 240 ? "xl" : fit.tileWidth >= 160 ? "lg" : "md";
@@ -126,7 +113,7 @@ export function CallGrid({ tiles, onSelect, onParticipantMenu, onStopWatching, o
   return <div ref={containerRef} className="call-grid grid min-h-[340px] flex-1 place-items-center overflow-hidden">
     {fit.tileWidth > 0 && <div className="grid h-full w-full place-items-center" style={{ padding: `${fit.paddingY}px ${fit.paddingX}px` }}>
       <ul className="flex flex-wrap content-center justify-center" style={{ gap: fit.gap, width: fit.columns * fit.tileWidth + (fit.columns - 1) * fit.gap }} aria-label="Participantes e transmissões da chamada">
-        {tiles.slice(0, fit.visibleCount).map((tile) => <li key={tile.id} style={slot}><CallTile tile={tile} onSelect={onSelect} onStopWatching={onStopWatching} avatarSize={avatarSize} className="h-full w-full" onParticipantMenu={tile.kind === "participant" && tile.participant.userId !== localUserId ? onParticipantMenu : undefined} /></li>)}
+        {tiles.slice(0, fit.visibleCount).map((tile) => <li key={tile.id} style={slot}><CallTile tile={tile} onSelect={onSelect} onStopWatching={onStopWatching} controller={controllerFor?.(tile)} avatarSize={avatarSize} className="h-full w-full" onParticipantMenu={tile.kind === "participant" && tile.participant.userId !== localUserId ? onParticipantMenu : undefined} /></li>)}
         {overflow && <li key="overflow" style={slot}><button type="button" className="call-grid-overflow grid h-full w-full place-content-center justify-items-center gap-1 rounded-lg bg-stone-800 text-stone-100 ring-1 ring-inset ring-white/10 transition-colors hover:bg-stone-700 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-400 dark:bg-stone-900 dark:hover:bg-stone-800" aria-label={`Mais ${fit.hiddenCount} na chamada — ver todos no modo foco`} title="Ver todos no modo foco" onClick={onShowOverflow}><span className="text-2xl font-semibold tabular-nums">+{fit.hiddenCount}</span><span className="text-xs font-medium text-stone-400">Ver todos</span></button></li>}
         {trailing && !overflow && <li key="trailing" style={slot}>{trailing}</li>}
       </ul>
