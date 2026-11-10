@@ -11,7 +11,7 @@ import { CAMERA_MAX_BITRATE_BPS, CAMERA_MAX_FRAMERATE, SCREEN_TUNE_INTERVAL_MS, 
 import { Avatar, BrandMark, Button, Dialog, FormError, IconButton, Select, TextInput, Toast, useNotice } from "./ui";
 import { SYNC_HEARTBEAT_MS, catalogDurationSeconds, correctionFor, expectedPosition, extractYouTubeVideoId, formatPosition, normalizeCatalogPlaybacks, normalizeMediaUrl, sameCatalogPlayback, shouldReloadSyncMedia } from "./playback-sync";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
-import { captureFpsCeiling, displayAudioConstraints, displayVideoConstraints, ownCallAudioIsolationConfirmed, type BrowserCaptureFps } from "./screen-capture";
+import { captureFpsCeiling, displayAudioConstraints, displayVideoConstraints, shareAudioIncludesCallVoices, type BrowserCaptureFps } from "./screen-capture";
 import { ensureConcordDesktopBridge, isConcordDesktop, type CaptureErrorInfo, type CaptureSource, type CaptureState } from "./concord-desktop";
 import { createDesktopGameAudioTrack } from "./desktop-capture-audio";
 import { createDesktopGameVideoTrack } from "./desktop-capture-video";
@@ -5190,9 +5190,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         // 30 fps é o ponto de partida estável em PCs onde capturar/codificar
         // 60 fps compete com jogos pesados. Quem tiver folga pode optar por 60.
         video: displayVideoConstraints(browserCaptureFps, shareProfile === "game"),
-        // `restrictOwnAudio` pede ao navegador que retire da captura tudo que
-        // nasce nesta aba (vozes da call e sons do Concord), preservando o som
-        // da guia, janela ou jogo escolhido.
+        // Sem `restrictOwnAudio` (ver displayAudioConstraints): ele cortava o som
+        // de qualquer aba/janela do mesmo navegador na captura de janela/tela.
         audio: shareAudio ? displayAudioConstraints(supportedAudioConstraints) : false,
         // Não fixa "browser": tela inteira, janela e guia precisam aparecer no
         // seletor. Os campos extras são apenas dicas e navegadores antigos podem
@@ -5203,9 +5202,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         surfaceSwitching: "include",
         systemAudio: shareAudio ? "include" : "exclude",
         // O modo system é necessário para jogos e para janelas que não expõem
-        // uma faixa própria. `restrictOwnAudio`, quando suportado, continua
-        // retirando da captura as vozes reproduzidas pelo próprio Concord.
-        // Quando o navegador oferece áudio por janela, pede somente o processo
+        // uma faixa própria. Quando o navegador oferece áudio por janela, pede somente o processo
         // escolhido. `system` capturaria também outros apps de chamada, músicas e notificações.
         windowAudio: shareAudio ? "window" : "exclude",
       };
@@ -5260,7 +5257,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       setShareModal(false);
       stream.getVideoTracks()[0]?.addEventListener("ended", () => { if (screenSharingRef.current) void stopSharing(); });
       const hasAudio = stream.getAudioTracks().length > 0;
-      const callAudioIsolationConfirmed = !hasAudio || ownCallAudioIsolationConfirmed(stream.getAudioTracks()[0].getSettings());
+      const callVoicesIncluded = hasAudio && shareAudioIncludesCallVoices(displaySurface);
       const profileLabel = screenProfileRef.current === "game" ? "perfil Jogo" : "Máxima nitidez";
       // `displaySurface` indica se a captura foi de guia, janela/aplicativo ou
       // monitor inteiro. Janela/aplicativo é o modo em que o Chrome mais falha
@@ -5271,9 +5268,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         : " — essa fonte/navegador não forneceu áudio.";
       const transportLabel = transport === "sfu" || (transport === "superseded" && screenSfuPublicationRef.current) ? "SFU" : "P2P";
       setNotice(hasAudio
-        ? callAudioIsolationConfirmed
-          ? `Tela ${transportLabel} ativa em até Full HD/${screenTargetFpsRef.current} fps, ${profileLabel}, com áudio e voz da call isolada.`
-          : `Tela ${transportLabel} ativa em até Full HD/${screenTargetFpsRef.current} fps, ${profileLabel}, com áudio. Para garantir que a call não seja enviada, compartilhe somente a guia ou janela do conteúdo.`
+        ? callVoicesIncluded
+          ? `Tela ${transportLabel} ativa em até Full HD/${screenTargetFpsRef.current} fps, ${profileLabel}, com áudio. As vozes da chamada também vão junto: use fone para não dar eco, ou compartilhe só a aba do conteúdo.`
+          : `Tela ${transportLabel} ativa em até Full HD/${screenTargetFpsRef.current} fps, ${profileLabel}, com o áudio da aba.`
         : `Tela ${transportLabel} ativa em até Full HD/${screenTargetFpsRef.current} fps, ${profileLabel}, sem áudio${noAudioReason}`);
     } catch (caught) {
       await stopCurrentScreen(true).catch(() => undefined);

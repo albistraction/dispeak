@@ -146,9 +146,12 @@ diferentes (ver ADR 0003).
 (`monitorTypeSurfaces`, `preferCurrentTab`, `selfBrowserSurface`,
 `surfaceSwitching`, `systemAudio`, `windowAudio` — tipo local
 `ConcordDisplayMediaOptions`). Áudio da aba usa
-`displayAudioConstraints()`/`restrictOwnAudio` de
-[`frontend/app/screen-capture.ts`](../../frontend/app/screen-capture.ts) para tentar isolar a
-própria chamada de voz do áudio compartilhado.
+`displayAudioConstraints()` de
+[`frontend/app/screen-capture.ts`](../../frontend/app/screen-capture.ts), que pede
+`restrictOwnAudio: false` de propósito (2026-11-10): no Windows o Chromium/Brave
+excluía o navegador inteiro do loopback e o som de outra aba/janela dele chegava
+mudo. Em janela/tela inteira as vozes da chamada vão junto (o aviso e o diálogo
+mandam usar fone, `shareAudioIncludesCallVoices`); em aba, só a aba.
 No navegador, `displayVideoConstraints()` pede até 1080p e usa 30 FPS por
 padrão para reduzir a carga em jogos pesados; o modal permite optar por 60 FPS.
 `captureFpsCeiling()` garante que o teto enviado ao WebRTC nunca ultrapasse

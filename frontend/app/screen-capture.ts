@@ -28,15 +28,19 @@ export function displayAudioConstraints(supported: DisplayAudioSupportedConstrai
     echoCancellation: false,
     noiseSuppression: false,
     autoGainControl: false,
-    ...(supported.restrictOwnAudio ? { restrictOwnAudio: true } : {}),
-    // O áudio do filme/jogo continua audível para o transmissor. Esta opção é
-    // diferente de restrictOwnAudio, que remove da captura o som do Concord.
+    // Desligado de propósito (decisão do dono, 2026-11-10): no Windows o Chromium/Brave aplica restrictOwnAudio
+    // excluindo o processo de áudio do navegador INTEIRO da captura de janela/tela — o som de qualquer outra aba
+    // ou janela do mesmo navegador chegava mudo, sem erro. Sem ele, janela/tela inteira levam também as vozes da
+    // chamada (o aviso e o diálogo dizem para usar fone); compartilhar uma aba continua levando só a aba.
+    ...(supported.restrictOwnAudio ? { restrictOwnAudio: false } : {}),
+    // O áudio do filme/jogo continua audível para o transmissor.
     ...(supported.suppressLocalAudioPlayback ? { suppressLocalAudioPlayback: false } : {}),
   };
 }
 
-export function ownCallAudioIsolationConfirmed(settings: MediaTrackSettings): boolean {
-  return (settings as MediaTrackSettings & { restrictOwnAudio?: boolean }).restrictOwnAudio === true;
+/** A captura leva também o som que o próprio navegador toca (vozes da chamada inclusive): tudo menos uma aba. */
+export function shareAudioIncludesCallVoices(displaySurface: string | undefined): boolean {
+  return displaySurface !== "browser";
 }
 
 export function shouldAcceptRemoteScreenStop(currentOwnerSessionId: string | null, senderSessionId: string): boolean {

@@ -4,7 +4,7 @@ import {
   captureFpsCeiling,
   displayAudioConstraints,
   displayVideoConstraints,
-  ownCallAudioIsolationConfirmed,
+  shareAudioIncludesCallVoices,
   shouldAcceptRemoteScreenStop,
 } from "../frontend/app/screen-capture.ts";
 
@@ -21,20 +21,24 @@ test("captura web oferece 30 fps por padrão e 60 como opção sem exceder o ped
   assert.equal(captureFpsCeiling(30), 30);
 });
 
-test("pede ao navegador para remover a voz da call sem mutar o filme local", () => {
+// Regressão (2026-11-10): com restrictOwnAudio: true, o Chromium/Brave no Windows exclui o navegador inteiro do
+// loopback — som de outra aba/janela do mesmo navegador chegava mudo a quem assiste, sem nenhum aviso.
+test("não pede para tirar o som do próprio navegador (outra aba chegava muda) nem muta o filme local", () => {
   assert.deepEqual(displayAudioConstraints({ restrictOwnAudio: true, suppressLocalAudioPlayback: true }), {
     echoCancellation: false,
     noiseSuppression: false,
     autoGainControl: false,
-    restrictOwnAudio: true,
+    restrictOwnAudio: false,
     suppressLocalAudioPlayback: false,
   });
   assert.equal("restrictOwnAudio" in displayAudioConstraints({}), false);
 });
 
-test("só considera o isolamento confirmado quando o navegador realmente o aplicou", () => {
-  assert.equal(ownCallAudioIsolationConfirmed({ restrictOwnAudio: true }), true);
-  assert.equal(ownCallAudioIsolationConfirmed({}), false);
+test("avisa que as vozes da chamada vão junto em janela e tela inteira, nunca em aba", () => {
+  assert.equal(shareAudioIncludesCallVoices("window"), true);
+  assert.equal(shareAudioIncludesCallVoices("monitor"), true);
+  assert.equal(shareAudioIncludesCallVoices(undefined), true);
+  assert.equal(shareAudioIncludesCallVoices("browser"), false);
 });
 
 test("participante novo não pode encerrar a tela anunciada por outra pessoa", () => {
