@@ -11,6 +11,56 @@ public class NativeCaptureCoordinatorTests
     private static CaptureTarget MakeTarget(int pid = 1234, long handle = 5678, CaptureTargetKind kind = CaptureTargetKind.Window) =>
         new(kind, pid, handle, "jogo.exe", "Meu Jogo", null, null);
 
+    // Regressão (2026-11-10): o loop do WASAPI morria calado (dispositivo de som trocado) e a transmissão seguia muda.
+    [Fact]
+    public async Task AudioFailedMidCapture_RestartsWithAFreshEngineAndSameActivation()
+    {
+        NativeCaptureCoordinator.AudioRestartDelay = TimeSpan.Zero;
+        var first = new FakeProcessLoopbackAudioEngine();
+        var second = new FakeProcessLoopbackAudioEngine();
+        var engines = new Queue<FakeProcessLoopbackAudioEngine>(new[] { first, second });
+        var video = new FakeWindowVideoCaptureEngine();
+        var coordinator = new NativeCaptureCoordinator(() => engines.Dequeue(), () => video, SessionId);
+        var forwarded = 0;
+        coordinator.SamplesCaptured += (_, _) => forwarded++;
+        await coordinator.StartAsync(MakeTarget(pid: 4242), SessionId, CancellationToken.None);
+
+        first.SimulateCaptureFailed("GetNextPacketSize hr=0x88890004");
+        await WaitUntil(() => second.IsCapturing);
+
+        Assert.True(first.Disposed);
+        Assert.Equal(first.StartedWith, second.StartedWith);
+        second.SimulateSamples(new float[] { 0.5f, 0.5f });
+        Assert.Equal(1, forwarded);
+        Assert.True(coordinator.IsCapturing);
+    }
+
+    [Fact]
+    public async Task AudioFailedMidCapture_RestartsExhausted_WarnsAndKeepsVideo()
+    {
+        NativeCaptureCoordinator.AudioRestartDelay = TimeSpan.Zero;
+        var first = new FakeProcessLoopbackAudioEngine();
+        var created = 0;
+        var video = new FakeWindowVideoCaptureEngine();
+        var coordinator = new NativeCaptureCoordinator(() => created++ == 0 ? first : new FakeProcessLoopbackAudioEngine { StartThrows = true }, () => video, SessionId);
+        CaptureStateSnapshot? last = null;
+        coordinator.StateChanged += (_, state) => last = state;
+        await coordinator.StartAsync(MakeTarget(), SessionId, CancellationToken.None);
+
+        first.SimulateCaptureFailed("GetBuffer hr=0x88890004");
+        await WaitUntil(() => last is { AudioAvailable: false } && last.Reason is not null);
+
+        Assert.Equal(1 + NativeCaptureCoordinator.MaxAudioRestarts, created);
+        Assert.Contains("áudio", last!.Reason);
+        Assert.True(coordinator.IsCapturing);
+    }
+
+    private static async Task WaitUntil(Func<bool> condition)
+    {
+        for (var i = 0; i < 200 && !condition(); i++) await Task.Delay(10);
+        Assert.True(condition());
+    }
+
     [Fact]
     public async Task StartAsync_HappyPath_UsesOnlyTheRequestedProcessId()
     {

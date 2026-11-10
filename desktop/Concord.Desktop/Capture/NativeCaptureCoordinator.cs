@@ -47,6 +47,12 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
     // (que é síncrono e não dá pra `await` dentro dele).
     private Task _pendingTeardown = Task.CompletedTask;
     private long _lastAudioLevelPublishedAt;
+    private LoopbackActivationParams? _activeAudioActivation;
+
+    /// <summary>Quantas vezes o áudio é religado (com um motor novo) depois de parar sozinho numa mesma captura.</summary>
+    public const int MaxAudioRestarts = 3;
+    /// <summary>Espera antes de religar: o Windows termina de trocar o dispositivo de som.</summary>
+    public static TimeSpan AudioRestartDelay { get; set; } = TimeSpan.FromMilliseconds(500);
 
     public event EventHandler<CaptureStateSnapshot>? StateChanged;
     public event EventHandler<ReadOnlyMemory<float>>? SamplesCaptured;
@@ -104,21 +110,7 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
         string? audioWarning = null;
         try
         {
-            if (audio is not null)
-            {
-                if (target.Kind == CaptureTargetKind.Window)
-                    audio.TargetProcessExited += (_, _) => _ = HandleUnexpectedStopAsync(myGeneration, "processo do jogo foi encerrado");
-                audio.AudioLevelChanged += (_, level) =>
-                {
-                    if (!IsActiveGeneration(myGeneration)) return;
-                    var now = Stopwatch.GetTimestamp();
-                    var previous = Interlocked.Read(ref _lastAudioLevelPublishedAt);
-                    if (previous != 0 && Stopwatch.GetElapsedTime(previous, now) < TimeSpan.FromMilliseconds(100)) return;
-                    Interlocked.Exchange(ref _lastAudioLevelPublishedAt, now);
-                    Emit(CaptureLifecycleState.Capturing, target.ProcessId, level, null, audioAvailable: true);
-                };
-                audio.SamplesCaptured += (_, samples) => { if (IsActiveGeneration(myGeneration)) SamplesCaptured?.Invoke(this, samples); };
-            }
+            if (audio is not null) WireAudio(audio, target, myGeneration, restartsLeft: MaxAudioRestarts);
             video.FrameCaptured += (_, frame) => { if (IsActiveGeneration(myGeneration)) FrameCaptured?.Invoke(this, frame); };
             video.RateMeasured += (_, rate) => { if (IsActiveGeneration(myGeneration)) RateMeasured?.Invoke(this, rate); };
             video.StoppedUnexpectedly += (_, reason) =>
@@ -145,6 +137,7 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
                         : LoopbackActivationParams.ExcludingProcessTree(Environment.ProcessId);
                     await audio.StartAsync(activation, cancellationToken).ConfigureAwait(false);
                     _audioAvailable = true;
+                    _activeAudioActivation = activation;
                 }
                 catch (Exception ex)
                 {
@@ -219,6 +212,7 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
             _audioAvailable = false;
             _audioEngine = null;
             _videoEngine = null;
+            _activeAudioActivation = null;
         }
 
         var teardown = DisposeEnginesAsync(audio, video);
@@ -231,6 +225,72 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
     {
         if (audio is not null) await audio.DisposeAsync().ConfigureAwait(false);
         if (video is not null) await video.DisposeAsync().ConfigureAwait(false);
+    }
+
+    private void WireAudio(IProcessLoopbackAudioEngine audio, CaptureTarget target, long generation, int restartsLeft)
+    {
+        if (target.Kind == CaptureTargetKind.Window)
+            audio.TargetProcessExited += (_, _) => _ = HandleUnexpectedStopAsync(generation, "processo do jogo foi encerrado");
+        audio.AudioLevelChanged += (_, level) =>
+        {
+            if (!IsActiveGeneration(generation)) return;
+            var now = Stopwatch.GetTimestamp();
+            var previous = Interlocked.Read(ref _lastAudioLevelPublishedAt);
+            if (previous != 0 && Stopwatch.GetElapsedTime(previous, now) < TimeSpan.FromMilliseconds(100)) return;
+            Interlocked.Exchange(ref _lastAudioLevelPublishedAt, now);
+            Emit(CaptureLifecycleState.Capturing, target.ProcessId, level, null, audioAvailable: true);
+        };
+        audio.SamplesCaptured += (_, samples) => { if (IsActiveGeneration(generation)) SamplesCaptured?.Invoke(this, samples); };
+        audio.CaptureFailed += (_, _) => _ = RestartAudioAsync(audio, target, generation, restartsLeft);
+    }
+
+    /// <summary>
+    /// O áudio parou sozinho (ex.: o dispositivo de som mudou) com o vídeo ainda no ar: descarta o motor morto e
+    /// sobe outro com a mesma ativação. Antes o loop morria calado e a transmissão seguia muda sem nenhum aviso.
+    /// Esgotadas as tentativas, avisa a página (audioAvailable=false + motivo) e o vídeo continua.
+    /// </summary>
+    internal async Task RestartAudioAsync(IProcessLoopbackAudioEngine failed, CaptureTarget target, long generation, int restartsLeft)
+    {
+        LoopbackActivationParams? activation;
+        lock (_lock)
+        {
+            if (_activeGeneration != generation || !ReferenceEquals(_audioEngine, failed)) return;
+            _audioEngine = null;
+            activation = _activeAudioActivation;
+        }
+        await failed.DisposeAsync().ConfigureAwait(false);
+
+        for (var attempt = 0; activation is not null && attempt < restartsLeft; attempt++)
+        {
+            await Task.Delay(AudioRestartDelay).ConfigureAwait(false);
+            if (!IsActiveGeneration(generation)) return;
+            var next = _audioEngineFactory();
+            if (next is null) break;
+            WireAudio(next, target, generation, restartsLeft - attempt - 1);
+            try
+            {
+                await next.StartAsync(activation.Value, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                await next.DisposeAsync().ConfigureAwait(false);
+                continue; // dispositivo ainda trocando: tenta de novo depois da espera
+            }
+            var adopted = false;
+            lock (_lock)
+            {
+                if (_activeGeneration == generation) { _audioEngine = next; _audioAvailable = true; adopted = true; }
+            }
+            if (!adopted) { await next.DisposeAsync().ConfigureAwait(false); return; }
+            return;
+        }
+
+        lock (_lock)
+        {
+            if (_activeGeneration != generation) return;
+            _audioAvailable = false;
+        }
+        Emit(CaptureLifecycleState.Capturing, target.ProcessId, 0, "O áudio desta transmissão parou (o dispositivo de som mudou?); o vídeo continua normalmente.", audioAvailable: false);
     }
 
     public long? CurrentGeneration { get { lock (_lock) return IsCapturing ? _activeGeneration : null; } }

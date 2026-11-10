@@ -14,11 +14,14 @@ public sealed class FakeProcessLoopbackAudioEngine : IProcessLoopbackAudioEngine
     public event EventHandler<double>? AudioLevelChanged;
     public event EventHandler<ReadOnlyMemory<float>>? SamplesCaptured;
     public event EventHandler<string>? Diagnostic;
+    public event EventHandler<string>? CaptureFailed;
 
     public bool IsCapturing { get; private set; }
+    public int StartCalls { get; private set; }
 
     public Task StartAsync(LoopbackActivationParams activation, CancellationToken cancellationToken)
     {
+        StartCalls++;
         if (StartThrows) throw new InvalidOperationException("falha simulada de ativação WASAPI");
         StartedForProcessId = activation.TargetProcessId;
         StartedWith = activation;
@@ -36,6 +39,7 @@ public sealed class FakeProcessLoopbackAudioEngine : IProcessLoopbackAudioEngine
     public void SimulateDiagnostic(string message) => Diagnostic?.Invoke(this, message);
     public void SimulateSamples(float[] samples) => SamplesCaptured?.Invoke(this, samples);
     public void SimulateLevel(double level) => AudioLevelChanged?.Invoke(this, level);
+    public void SimulateCaptureFailed(string reason) { IsCapturing = false; CaptureFailed?.Invoke(this, reason); }
 
     public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
 }

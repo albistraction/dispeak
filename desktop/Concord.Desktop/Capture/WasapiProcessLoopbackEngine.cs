@@ -30,6 +30,11 @@ public sealed class WasapiProcessLoopbackEngine : IProcessLoopbackAudioEngine
     public event EventHandler<double>? AudioLevelChanged;
     public event EventHandler<ReadOnlyMemory<float>>? SamplesCaptured;
     public event EventHandler<string>? Diagnostic;
+    public event EventHandler<string>? CaptureFailed;
+
+    /// <summary>Sem pacote nesse tempo o loop consulta o cliente mesmo assim: um dispositivo invalidado nunca mais
+    /// sinaliza o evento, e sem isto o loop ficava parado para sempre, mudo e sem erro.</summary>
+    private const int PacketWaitTimeoutMs = 2000;
 
     public bool IsCapturing => _isCapturing;
 
@@ -139,18 +144,38 @@ public sealed class WasapiProcessLoopbackEngine : IProcessLoopbackAudioEngine
 
     private void CaptureLoop(IAudioClient audioClient, IAudioCaptureClient captureClient, WAVEFORMATEX format, EventWaitHandle sampleReadyEvent, CancellationToken token)
     {
+        string? failure;
+        try { failure = PumpPackets(captureClient, format, sampleReadyEvent, token); }
+        catch (Exception ex)
+        {
+            // Antes qualquer exceção aqui (COM, ou de um assinante) matava a Task sem ninguém observar: áudio mudo, sem aviso.
+            failure = $"{ex.GetType().Name} 0x{ex.HResult:X8}";
+        }
+        // Parar de propósito (StopAsync cancela o token) não é falha; o resto avisa em vez de morrer calado.
+        if (failure is null || token.IsCancellationRequested) return;
+        _isCapturing = false;
+        Diagnostic?.Invoke(this, $"audio.CaptureLoop: captura parou sozinha — {failure}");
+        CaptureFailed?.Invoke(this, failure);
+    }
+
+    /// <summary>Lê pacotes até o token cancelar (devolve null) ou o WASAPI falhar (devolve o motivo).</summary>
+    private string? PumpPackets(IAudioCaptureClient captureClient, WAVEFORMATEX format, EventWaitHandle sampleReadyEvent, CancellationToken token)
+    {
         var sourceChannels = format.nChannels;
         var sourceSampleRate = (int)format.nSamplesPerSec;
         var bytesPerSample = format.wBitsPerSample / 8;
 
         var waitHandles = new WaitHandle[] { sampleReadyEvent, token.WaitHandle };
-        while (!token.IsCancellationRequested && WaitHandle.WaitAny(waitHandles) == 0)
+        while (!token.IsCancellationRequested)
         {
+            var signaled = WaitHandle.WaitAny(waitHandles, PacketWaitTimeoutMs);
+            if (signaled == 1) return null;
             int hr = captureClient.GetNextPacketSize(out var framesAvailable);
-            while (hr >= 0 && framesAvailable > 0)
+            if (hr < 0) return $"GetNextPacketSize hr=0x{hr:X8}";
+            while (framesAvailable > 0)
             {
                 hr = captureClient.GetBuffer(out var dataPointer, out var numFrames, out var flags, out _, out _);
-                if (hr < 0) return;
+                if (hr < 0) return $"GetBuffer hr=0x{hr:X8}";
 
                 try
                 {
@@ -195,8 +220,10 @@ public sealed class WasapiProcessLoopbackEngine : IProcessLoopbackAudioEngine
                 }
                 finally { captureClient.ReleaseBuffer(numFrames); }
                 hr = captureClient.GetNextPacketSize(out framesAvailable);
+                if (hr < 0) return $"GetNextPacketSize hr=0x{hr:X8}";
             }
         }
+        return null;
     }
 
     private static Task<IAudioClient> ActivateProcessLoopbackAsync(LoopbackActivationParams activationParams, Action<string> diagnostic)

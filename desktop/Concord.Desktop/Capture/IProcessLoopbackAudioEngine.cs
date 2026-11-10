@@ -21,6 +21,11 @@ public interface IProcessLoopbackAudioEngine : IAsyncDisposable
     /// já usado para o vídeo — ver <see cref="IWindowVideoCaptureEngine.Diagnostic"/>.</summary>
     event EventHandler<string>? Diagnostic;
 
+    /// <summary>A captura parou sozinha (dispositivo de som trocado/invalidado, erro do WASAPI), com o motivo.
+    /// Nunca dispara por <see cref="StopAsync"/>. Depois dele a instância não captura mais: quem a usa descarta e,
+    /// se quiser, sobe outra (ver NativeCaptureCoordinator).</summary>
+    event EventHandler<string>? CaptureFailed;
+
     bool IsCapturing { get; }
 
     Task StartAsync(LoopbackActivationParams activation, CancellationToken cancellationToken);
