@@ -34,3 +34,20 @@ export function controllerActions(source: ControllerSource, env: { variant: "pla
     pictureInPicture: env.variant === "player" && env.pictureInPictureSupported && !source.youtube,
   };
 }
+
+/** Telas remotas que tocam áudio agora: as de outra janela sempre; minimizado, só a do miniplayer; com o palco
+ *  aberto, a ampliada, a fixada no Foco (quadradinho em destaque, sem player) e todas as assistidas na grade. */
+export function audibleScreenIdsFor(state: {
+  screenIds: readonly string[];
+  poppedOutIds: ReadonlySet<string>;
+  minimized: boolean;
+  miniplayerSourceId: string;
+  stageActive: boolean;
+  selectedId: string;
+  pinnedId: string;
+  gridActive: boolean;
+}): string[] {
+  return state.screenIds.filter((id) => state.poppedOutIds.has(id)
+    || (state.minimized ? id === state.miniplayerSourceId
+      : state.stageActive && (id === state.selectedId || id === state.pinnedId || state.gridActive)));
+}

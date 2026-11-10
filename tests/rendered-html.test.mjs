@@ -740,7 +740,8 @@ test("mantém as fontes independentes, elimina transmissões fantasmas e organiz
   assert.match(workspace, /Entrar na voz sozinho não inicia nenhum player/);
   assert.match(room, /function selectFallbackSource\(\) \{[\s\S]*setSelectedBroadcastId\(""\)/);
   // só toca o áudio da tela que está sendo vista: a ampliada, as da grade, as de outra janela e a do miniplayer (nunca com a sessão ampliada)
-  assert.match(room, /const audibleScreenIds = remoteBroadcasts\.filter\(\(item\) => item\.kind === "screen" && \(poppedOutIds\.has\(item\.id\) \|\| \(callViewMinimized \? item\.id === miniplayerSourceId : broadcastActive && \(item\.id === selectedBroadcastId \|\| callGridActive\)\)\)\)/);
+  // a regra de quais telas tocam (inclusive a fixada no Foco) é executada em tests/stream-popout.test.mjs
+  assert.match(room, /const audibleScreenIds = audibleScreenIdsFor\(\{ screenIds: remoteBroadcasts\.filter\(\(item\) => item\.kind === "screen"\)/);
 
   // Par que cai (ou fecha a aba sem avisar via media_state) precisa liberar a
   // faixa remota, senão o quadradinho na matriz pode reter o último quadro.

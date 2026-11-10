@@ -3,7 +3,7 @@
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { RiExternalLinkFill, RiEyeOffFill, RiFullscreenExitFill, RiFullscreenFill, RiPictureInPictureFill, RiVolumeDownFill, RiVolumeMuteFill, RiVolumeUpFill } from "@remixicon/react";
-import { IconButton } from "../ui";
+import { Button, IconButton } from "../ui";
 import { MEDIA_CONTROLLER_IDLE_MS, controllerPinned, controllerVisible } from "./media-controller-state";
 import { volumeFromKey, volumeFromPointer, volumePercent } from "./stream-volume";
 
@@ -34,7 +34,8 @@ export async function toggleElementFullscreen(element: HTMLElement | null) {
   else throw new Error("fullscreen indisponível");
 }
 
-export type MediaVolume = { value: number; label: string; onChange(value: number): void; onToggleMute(): void };
+/** `onUnblock` existe só enquanto o navegador bloqueia o autoplay deste áudio: o controlador mostra "Ativar áudio". */
+export type MediaVolume = { value: number; label: string; onChange(value: number): void; onToggleMute(): void; onUnblock?: (() => void) | null };
 
 /** Alto-falante com o slider VERTICAL num popover acima dele: abre com o mouse em cima ou com o foco de teclado,
  *  clique alterna o mudo, Esc fecha e devolve o foco. No toque (sem hover) o toque abre o slider em vez de mutar.
@@ -127,12 +128,15 @@ export type MediaControllerProps = {
   footer?: (visible: boolean) => ReactNode;
   /** false = sem barra embaixo (YouTube, que tem a própria); a tela cheia vai para o cabeçalho */
   bar?: boolean;
+  /** o navegador bloqueou o autoplay do áudio desta fonte: botão "Ativar áudio" sempre visível sobre ela (o clique é o
+   *  gesto que destrava). Antes só existia no cabeçalho do palco, que some sozinho — o som ficava mudo sem pista. */
+  onUnblockAudio?: (() => void) | null;
 };
 
 /** O controlador ÚNICO de uma transmissão: nome, volume (slider vertical), mudo, outra janela, tela cheia e parar de
  *  assistir, mais a linha do condutor da sessão. Aparece ao mexer o mouse, tocar ou focar a superfície (o elemento pai) e
  *  some após 2,8 s parado — nunca com foco de teclado dentro, popover de volume aberto ou ponteiro sobre a barra. */
-export function MediaController({ variant, label, kicker, autoHide = true, revealKey, isExternallyPinned, volume, pictureInPicture, onPopOut, fullscreen, showFullscreen = true, onFullscreenError, onStopWatching, leading, actions, footer, bar = true }: MediaControllerProps) {
+export function MediaController({ variant, label, kicker, autoHide = true, revealKey, isExternallyPinned, volume, pictureInPicture, onPopOut, fullscreen, showFullscreen = true, onFullscreenError, onStopWatching, leading, actions, footer, bar = true, onUnblockAudio }: MediaControllerProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef<number | null>(null);
   const pointerOnControlsRef = useRef(false);
@@ -217,7 +221,8 @@ export function MediaController({ variant, label, kicker, autoHide = true, revea
     <div role="toolbar" aria-label={`Controles de ${label}`} className={`media-controller-bar flex items-center gap-0.5 rounded-lg bg-black/70 p-0.5 text-stone-100 shadow-md ${visible ? controls : "pointer-events-none"}`} onPointerEnter={enterControls} onPointerLeave={leaveControls}>{buttons}</div>
   </div>;
 
-  return <div ref={rootRef} className={`media-controller pointer-events-none absolute inset-0 z-[4] flex flex-col justify-between text-stone-100 transition-opacity duration-200 ${visible ? "opacity-100" : "opacity-0"}`}>
+  const unblockAudio = onUnblockAudio ?? volume?.onUnblock ?? null;
+  return <>{unblockAudio && <Button size="sm" variant="primary" className="media-controller-unblock absolute left-1/2 top-1/2 z-[6] -translate-x-1/2 -translate-y-1/2 shadow-lg" onClick={unblockAudio}><RiVolumeUpFill className="h-4 w-4" aria-hidden="true" />Ativar áudio</Button>}<div ref={rootRef} className={`media-controller pointer-events-none absolute inset-0 z-[4] flex flex-col justify-between text-stone-100 transition-opacity duration-200 ${visible ? "opacity-100" : "opacity-0"}`}>
     <div className="media-controller-header flex items-start gap-3 bg-gradient-to-b from-black/70 to-transparent p-4">
       <span className="grid min-w-0 gap-0.5">{kicker && <small className="text-[10px] font-bold uppercase tracking-wide text-brand-300">{kicker}</small>}<strong className="truncate text-base font-semibold">{label}</strong></span>
       {!bar && <span className={`ml-auto flex shrink-0 items-center gap-1 rounded-lg bg-black/50 p-0.5 ${visible ? controls : "pointer-events-none"}`} onPointerEnter={enterControls} onPointerLeave={leaveControls}>{actions}{fullscreenButton}</span>}
@@ -229,5 +234,5 @@ export function MediaController({ variant, label, kicker, autoHide = true, revea
       </div>
     </div>}
     {footer?.(visible)}
-  </div>;
+  </div></>;
 }

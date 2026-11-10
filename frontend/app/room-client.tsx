@@ -50,7 +50,7 @@ import { STREAM_DEBUG_STORAGE_KEY, readVideoStats, type StreamStatsSnapshot } fr
 import { BOTTLENECK_NOTICE_IDLE, CAPTURE_ADAPTATION_IDLE, CAPTURE_FALLBACK_FPS, SCREEN_BOTTLENECK_LABELS, SCREEN_BOTTLENECK_NOTICES, captureFpsBetween, diagnoseScreenBottleneck, markBottleneckAnnounced, pushScreenSample, stepBottleneckNotice, stepCaptureAdaptation, type ScreenBottleneck, OUTBOUND_RECOVERY_GATE_IDLE, evaluateOutboundStall, readOutboundProbe, stepOutboundRecoveryGate, type OutboundStallState, nativeSourceExpectsMotion, type NativeCaptureReading, withSourceMinimized } from "./room-client/stream-health";
 import { StreamStallIndicator } from "./room-client/stream-stall";
 import { MediaController, type MediaVolume } from "./room-client/media-controller";
-import { controllerActions } from "./room-client/media-controller-state";
+import { audibleScreenIdsFor, controllerActions } from "./room-client/media-controller-state";
 import { Miniplayer } from "./room-client/miniplayer";
 import { StreamPopoutWindow } from "./room-client/stream-popout-window";
 import { miniplayerSourceFor, popoutFeatures, popoutWindowName, popoutsToClose, screensToStopWatching, type PopoutScreen } from "./room-client/stream-popout";
@@ -693,8 +693,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const miniplayerSource = callViewMinimized && miniplayerSourceId && miniplayerSourceId !== "sync" ? callSources.find((source) => source.id === miniplayerSourceId && source.stream && !poppedOutIds.has(source.id)) ?? null : null;
   const miniplayerSync = callViewMinimized && miniplayerSourceId === "sync" && Boolean(syncSession);
   const miniplayerAvailable = Boolean(miniplayerSource) || miniplayerSync;
-  // Telas que tocam áudio agora: a ampliada, todas as assistidas na grade, as de outra janela e a do miniplayer.
-  const audibleScreenIds = remoteBroadcasts.filter((item) => item.kind === "screen" && (poppedOutIds.has(item.id) || (callViewMinimized ? item.id === miniplayerSourceId : broadcastActive && (item.id === selectedBroadcastId || callGridActive)))).map((item) => item.id);
+  // Telas que tocam áudio agora: a ampliada, a fixada no Foco, todas as assistidas na grade, as de outra janela e a do miniplayer.
+  const audibleScreenIds = audibleScreenIdsFor({ screenIds: remoteBroadcasts.filter((item) => item.kind === "screen").map((item) => item.id), poppedOutIds, minimized: callViewMinimized, miniplayerSourceId, stageActive: broadcastActive, selectedId: selectedBroadcastId, pinnedId: pinnedTile?.kind === "stream" ? pinnedTile.id : "", gridActive: callGridActive });
   const audibleScreensKey = audibleScreenIds.join("|");
   const playerSourceKind = viewingSyncSession ? "sync" : selectedRemoteBroadcast?.kind ?? (selectedBroadcastId === "local-camera" ? "camera" : "screen");
   const playerActions = controllerActions({ kind: playerSourceKind, local: selectedBroadcastId === "local-screen" || selectedBroadcastId === "local-camera", hasStream: liveSourceIds.has(selectedBroadcastId), stoppable: Boolean(selectedRemoteBroadcast) && announcedScreens.some((item) => item.id === selectedBroadcastId), youtube: viewingSyncSession && syncSession?.kind === "youtube" }, { variant: "player", popoutSupported: true, pictureInPictureSupported: true });
@@ -2692,7 +2692,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   /** Volume do controlador de uma fonte: só tela de outra pessoa (a webcam é muda; a própria prévia não toca). */
   function streamVolumeControl(source: Pick<CallGridSource, "userId" | "kind" | "local" | "displayName">): MediaVolume | null {
     if (source.kind !== "screen" || source.local) return null;
-    return { value: streamVolumeOf(streamVolumes, streamVolumeKey(source), defaultStreamVolumeRef.current), label: `a tela de ${source.displayName}`, onChange: (value) => changeStreamVolume(source, value), onToggleMute: () => toggleStreamMute(source) };
+    return { value: streamVolumeOf(streamVolumes, streamVolumeKey(source), defaultStreamVolumeRef.current), label: `a tela de ${source.displayName}`, onChange: (value) => changeStreamVolume(source, value), onToggleMute: () => toggleStreamMute(source), onUnblock: audioPlaybackBlocked ? () => void playRemoteAudio() : null };
   }
 
   function clearRemoteScreen(stream?: MediaStream) {
@@ -6490,7 +6490,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 por portal no host do rodapé, dentro da tela cheia: um portal para document.body ficaria por baixo dela. */}
             {broadcastActive && selectedBroadcastId && !selectedPoppedOut && <MediaController variant="player" label={playerLabel} kicker={playerKicker} autoHide={playerControlsAutoHide} revealKey={`${selectedBroadcastId}:${syncSession?.id ?? ""}`} isExternallyPinned={() => Boolean(fullscreenPopoverHostRef.current?.childElementCount)}
               bar={!(viewingSyncSession && syncSession?.kind === "youtube")}
-              volume={viewingSyncSession ? (playerActions.volume ? { value: screenVolume, label: "o player sincronizado", onChange: changeScreenVolume, onToggleMute: toggleMediaAudio } : null) : selectedRemoteBroadcast && showViewerControls ? streamVolumeControl({ ...selectedRemoteBroadcast, local: false }) : null}
+              volume={viewingSyncSession ? (playerActions.volume ? { value: screenVolume, label: "o player sincronizado", onChange: changeScreenVolume, onToggleMute: toggleMediaAudio, onUnblock: audioPlaybackBlocked ? () => void playRemoteAudio() : null } : null) : selectedRemoteBroadcast && showViewerControls ? streamVolumeControl({ ...selectedRemoteBroadcast, local: false }) : null}
               pictureInPicture={playerActions.pictureInPicture ? { active: pictureInPicture, supported: pictureInPictureSupported, onToggle: () => void togglePictureInPicture() } : null}
               onPopOut={playerActions.popOut ? () => openStreamPopout(selectedBroadcastId) : undefined}
               fullscreen={{ active: playerFullscreen, onToggle: () => void togglePlayerFullscreen() }}
@@ -6641,7 +6641,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         stallName={miniplayerSource?.kind === "screen" && !miniplayerSource.local ? miniplayerSource.displayName : undefined}
         sourceMinimized={miniplayerSource?.sourceMinimized}
         syncTitle={syncSession?.mediaTitle}
-        volume={miniplayerSource ? streamVolumeControl(miniplayerSource) : syncSession?.kind === "youtube" ? null : { value: screenVolume, label: "o player sincronizado", onChange: changeScreenVolume, onToggleMute: toggleMediaAudio }}
+        volume={miniplayerSource ? streamVolumeControl(miniplayerSource) : syncSession?.kind === "youtube" ? null : { value: screenVolume, label: "o player sincronizado", onChange: changeScreenVolume, onToggleMute: toggleMediaAudio, onUnblock: audioPlaybackBlocked ? () => void playRemoteAudio() : null }}
         onPopOut={miniplayerSource ? () => openStreamPopout(miniplayerSource.id) : undefined}
         onReturn={() => onReturnToCall?.()}
         onClose={closeMiniplayer} />}

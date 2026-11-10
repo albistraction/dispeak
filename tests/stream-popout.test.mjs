@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { POPOUT_NAME_PREFIX, popoutDocumentTitle, popoutEligible, popoutFeatures, popoutWindowName, popoutsToClose, miniplayerSourceFor, screensToStopWatching } from "../frontend/app/room-client/stream-popout.ts";
-import { controllerActions, controllerPinned, controllerVisible } from "../frontend/app/room-client/media-controller-state.ts";
+import { audibleScreenIdsFor, controllerActions, controllerPinned, controllerVisible } from "../frontend/app/room-client/media-controller-state.ts";
 
 const root = new URL("../", import.meta.url);
 
@@ -95,4 +95,28 @@ test("outra janela e miniplayer não abrem caminho novo de rede nem de mídia", 
   // o áudio da tela toca num <audio> da página principal, nunca no <video> da janela/miniplayer (que são mudos)
   const grid = await readFile(new URL("frontend/app/room-client/call-grid.tsx", root), "utf8");
   assert.match(grid, /ref=\{videoRef\} autoPlay playsInline muted>/);
+});
+
+// Regressão (2026-11-10): a tela fixada no Foco (quadradinho em destaque, sem player) aparecia sem som.
+test("áudio: a tela fixada no Foco toca, além da ampliada, da grade, de outra janela e do miniplayer", () => {
+  const base = { screenIds: ["a", "b", "c"], poppedOutIds: new Set(), minimized: false, miniplayerSourceId: "", stageActive: true, selectedId: "", pinnedId: "", gridActive: false };
+  assert.deepEqual(audibleScreenIdsFor({ ...base, pinnedId: "b" }), ["b"]);
+  assert.deepEqual(audibleScreenIdsFor({ ...base, selectedId: "a" }), ["a"]);
+  assert.deepEqual(audibleScreenIdsFor({ ...base, gridActive: true }), ["a", "b", "c"]);
+  assert.deepEqual(audibleScreenIdsFor({ ...base, stageActive: false, pinnedId: "b", poppedOutIds: new Set(["c"]) }), ["c"]);
+  assert.deepEqual(audibleScreenIdsFor({ ...base, minimized: true, miniplayerSourceId: "a", pinnedId: "b" }), ["a"]);
+});
+
+// Regressão (2026-11-10): com o autoplay bloqueado, o "Ativar áudio" só existia no cabeçalho do palco (que some sozinho);
+// a transmissão ficava muda e o único jeito era desmutar o <video> pelo Picture-in-Picture.
+test("áudio bloqueado: o controlador de cada fonte mostra Ativar áudio, ligado ao mesmo playRemoteAudio", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const [room, controller] = await Promise.all([
+    readFile(new URL("../frontend/app/room-client.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../frontend/app/room-client/media-controller.tsx", import.meta.url), "utf8"),
+  ]);
+  assert.match(controller, /onUnblock\?: \(\(\) => void\) \| null/);
+  assert.match(controller, /const unblockAudio = onUnblockAudio \?\? volume\?\.onUnblock \?\? null;/);
+  assert.match(controller, /onClick=\{unblockAudio\}>.*Ativar áudio<\/Button>/s);
+  assert.match(room, /onToggleMute: \(\) => toggleStreamMute\(source\), onUnblock: audioPlaybackBlocked \? \(\) => void playRemoteAudio\(\) : null/);
 });
