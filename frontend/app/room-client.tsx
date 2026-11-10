@@ -54,7 +54,7 @@ import { audibleScreenIdsFor, controllerActions } from "./room-client/media-cont
 import { Miniplayer } from "./room-client/miniplayer";
 import { StreamPopoutWindow } from "./room-client/stream-popout-window";
 import { miniplayerSourceFor, popoutFeatures, popoutWindowName, popoutsToClose, screensToStopWatching, type PopoutScreen } from "./room-client/stream-popout";
-import { STREAM_VOLUMES_STORAGE_KEY, clampVolume, parseStreamVolumes, serializeStreamVolumes, streamVolumeKey, streamVolumeOf, toggledStreamVolume, withStreamVolume, type StreamVolumes } from "./room-client/stream-volume";
+import { STREAM_VOLUMES_STORAGE_KEY, clampVolume, defaultStreamVolumeFrom, parseStreamVolumes, serializeStreamVolumes, streamVolumeKey, streamVolumeOf, toggledStreamVolume, withStreamVolume, type StreamVolumes } from "./room-client/stream-volume";
 import { audioCountersDelta, lossPercentBetween, lowUploadNotice, median, readInboundAudio, readOutboundVideoBytes, readSelectedPair, summarizeUploadTest, worstRoute, type AudioCounters, type ConnectionTestResult } from "./room-client/network-diagnostics";
 import { PRIORITY_SAMPLE_MS, UPLOAD_CEILING_IDLE, UPLOAD_LOW_RATIO, VOICE_PRIORITY_IDLE, effectiveScreenKbps, screenCeilingReason, stepUploadCeiling, stepVoicePriority, uploadSaturationSuspected, type CeilingReason } from "./room-client/voice-priority";
 import type { VoiceGateNode } from "./room-client/voice-gate-worklet";
@@ -735,10 +735,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const savedVolume = Number(localStorage.getItem("dispeak-screen-volume") ?? Number.NaN);
     if (Number.isFinite(savedVolume) && savedVolume >= 0 && savedVolume <= 1) {
       screenVolumeRef.current = savedVolume;
-      defaultStreamVolumeRef.current = savedVolume;
       if (savedVolume > 0) previousScreenVolumeRef.current = savedVolume;
       setScreenVolume(savedVolume);
     }
+    // Tela nova nasce no volume do player de sessão, mas nunca muda só porque um filme foi mutado.
+    defaultStreamVolumeRef.current = defaultStreamVolumeFrom(localStorage.getItem("dispeak-screen-volume"));
     let savedStreamVolumes: StreamVolumes = {};
     try { savedStreamVolumes = parseStreamVolumes(localStorage.getItem(STREAM_VOLUMES_STORAGE_KEY)); } catch { /* armazenamento bloqueado: começa com o padrão */ }
     streamVolumesRef.current = savedStreamVolumes;
@@ -2644,7 +2645,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       audio = new Audio();
       audio.autoplay = true;
       screenAudiosRef.current.set(item.id, audio);
-      void applyOutputToElement(audio);
+      // Toca de novo depois de ir para a saída escolhida: o play() de antes do setSinkId pode ficar na saída errada (ou calado).
+      const created = audio;
+      void applyOutputToElement(created).then(() => {
+        if (screenAudiosRef.current.get(item.id) === created && created.srcObject && !created.muted && created.paused)
+          void created.play().then(() => setAudioPlaybackBlocked(false)).catch(() => setAudioPlaybackBlocked(true));
+      });
     }
     const currentTracks = (audio.srcObject as MediaStream | null)?.getAudioTracks() ?? [];
     if (currentTracks.length !== tracks.length || currentTracks.some((track, index) => track.id !== tracks[index]?.id))

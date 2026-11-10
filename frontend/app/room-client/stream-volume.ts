@@ -29,6 +29,13 @@ export function parseStreamVolumes(raw: string | null): StreamVolumes {
 
 export const serializeStreamVolumes = (volumes: StreamVolumes) => JSON.stringify(volumes);
 
+/** Volume com que uma tela nova nasce. Vem do volume salvo do player de sessão ("dispeak-screen-volume"), mas
+    mudo ali (filme mutado) não pode virar mudo para toda transmissão: 0, vazio ou lixo nascem em 100%. */
+export function defaultStreamVolumeFrom(raw: string | null): number {
+  const value = raw === null || raw.trim() === "" ? Number.NaN : Number(raw);
+  return Number.isFinite(value) && value > 0 && value <= 1 ? value : 1;
+}
+
 export function streamVolumeOf(volumes: StreamVolumes, key: string, fallback = 1) { const value = volumes[key]; return typeof value === "number" ? value : clampVolume(fallback); }
 
 /** Grava o volume da chave por último (a mais recente fica no fim); acima do limite, descarta as mais antigas. */

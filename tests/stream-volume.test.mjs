@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { STREAM_VOLUMES_LIMIT, STREAM_VOLUMES_STORAGE_KEY, parseStreamVolumes, serializeStreamVolumes, streamVolumeKey, streamVolumeOf, toggledStreamVolume, volumeFromKey, volumeFromPointer, volumePercent, withStreamVolume } from "../frontend/app/room-client/stream-volume.ts";
+import { STREAM_VOLUMES_LIMIT, STREAM_VOLUMES_STORAGE_KEY, defaultStreamVolumeFrom, parseStreamVolumes, serializeStreamVolumes, streamVolumeKey, streamVolumeOf, toggledStreamVolume, volumeFromKey, volumeFromPointer, volumePercent, withStreamVolume } from "../frontend/app/room-client/stream-volume.ts";
 
 test("volume por transmissão: chave por pessoa e tipo, não pelo id da captura", () => {
   assert.equal(STREAM_VOLUMES_STORAGE_KEY, "dispeak-stream-volumes");
@@ -60,4 +60,15 @@ test("slider vertical de volume: a base da trilha é 0% e o topo 100%", () => {
   assert.equal(volumeFromPointer(260, track), 0, "abaixo da trilha prende no mínimo");
   assert.equal(volumeFromPointer(150, { top: 0, height: 0 }), 0);
   assert.equal(volumePercent(0.456), 46);
+});
+
+// Regressão: o volume padrão das telas vinha do player de sessão; um filme mutado (dispeak-screen-volume = "0")
+// fazia toda transmissão nova nascer muda, e só o PiP do navegador (que desmuta o <video>) trazia o som.
+test("volume padrão de tela nova: filme mutado não deixa transmissão muda", () => {
+  assert.equal(defaultStreamVolumeFrom("0"), 1);
+  assert.equal(defaultStreamVolumeFrom(null), 1);
+  assert.equal(defaultStreamVolumeFrom(""), 1);
+  assert.equal(defaultStreamVolumeFrom("abc"), 1);
+  assert.equal(defaultStreamVolumeFrom("7"), 1);
+  assert.equal(defaultStreamVolumeFrom("0.6"), 0.6);
 });
