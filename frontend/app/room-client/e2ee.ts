@@ -213,11 +213,26 @@ const sendKey = { keyId: -1, key: null };
 const recvKeys = new Map();
 const streams = new Map();
 const missingAt = new Map();
-const counters = { encrypted: 0, decrypted: 0, passedPlain: 0, droppedNoKey: 0, droppedInvalid: 0, droppedPlain: 0 };
+// videoMs: tempo total cifrando/decifrando quadros de vídeo; videoMaxMs e videoGapMaxMs (maior intervalo entre dois quadros
+// de vídeo que CHEGARAM à transformação) zeram a cada envio de estatística. O intervalo separa engasgo que já chega assim
+// (captura, envio, rede, SFU) de engasgo que nasce depois (decodificação, desenho).
+const counters = { encrypted: 0, decrypted: 0, passedPlain: 0, droppedNoKey: 0, droppedInvalid: 0, droppedPlain: 0, videoFrames: 0, videoMs: 0, videoMaxMs: 0, videoGapMaxMs: 0 };
 let countersDirty = false;
 
 function importKey(raw) { return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]); }
 function count(name) { counters[name]++; countersDirty = true; }
+function frameStarted(state) {
+  if (state.kind !== "video") return 0;
+  const now = performance.now();
+  if (state.lastFrameAt) counters.videoGapMaxMs = Math.max(counters.videoGapMaxMs, now - state.lastFrameAt);
+  state.lastFrameAt = now;
+  return now;
+}
+function frameDone(started) {
+  if (!started) return;
+  const spent = performance.now() - started;
+  counters.videoFrames++; counters.videoMs += spent; counters.videoMaxMs = Math.max(counters.videoMaxMs, spent);
+}
 
 async function handleMessage(message) {
   if (!message || typeof message !== "object") return;
@@ -255,7 +270,9 @@ async function sendFrame(frame, controller, state) {
   const data = new Uint8Array(frame.data);
   if (!data.length) { controller.enqueue(frame); return; }
   if (!sendKey.key) { count("droppedNoKey"); return; }
+  const started = frameStarted(state);
   const out = await encryptBytes(data, state.kind, mimeOf(frame), sendKey.key, sendKey.keyId);
+  frameDone(started);
   if (out === undefined) { count("droppedInvalid"); return; }
   if (out) setData(frame, out);
   count("encrypted");
@@ -266,7 +283,9 @@ async function receiveFrame(frame, controller, state) {
   const data = new Uint8Array(frame.data);
   if (!data.length) { controller.enqueue(frame); return; }
   const ring = recvKeys.get(state.sender);
+  const started = frameStarted(state);
   const result = await decryptBytes(data, (keyId) => (ring ? ring.get(keyId) : undefined));
+  frameDone(started);
   if (result.status === "ok") { state.sawEncrypted = true; setData(frame, result.data); count("decrypted"); controller.enqueue(frame); return; }
   if (result.status === "plain") {
     // Depois do primeiro quadro cifrado (ou com E2EE anunciado), quadro em claro é injeção: descarta.
@@ -285,7 +304,12 @@ async function receiveFrame(frame, controller, state) {
 if (typeof self.postMessage === "function") {
   self.onmessage = (event) => { void handleMessage(event.data); };
   self.onrtctransform = (event) => { const transformer = event.transformer; pipe(transformer.readable, transformer.writable, transformer.options); };
-  setInterval(() => { if (!countersDirty) return; countersDirty = false; self.postMessage({ type: "stats", counters }); }, 2000);
+  setInterval(() => {
+    if (!countersDirty) return;
+    countersDirty = false;
+    self.postMessage({ type: "stats", counters: Object.assign({}, counters) });
+    counters.videoMaxMs = 0; counters.videoGapMaxMs = 0;
+  }, 1000);
 }
 `;
 
@@ -293,7 +317,7 @@ if (typeof self.postMessage === "function") {
 // Chaves (sem DOM)
 
 export type E2eeKey = { keyId: number; raw: Uint8Array };
-export type E2eeCounters = { encrypted: number; decrypted: number; passedPlain: number; droppedNoKey: number; droppedInvalid: number; droppedPlain: number };
+export type E2eeCounters = { encrypted: number; decrypted: number; passedPlain: number; droppedNoKey: number; droppedInvalid: number; droppedPlain: number; videoFrames?: number; videoMs?: number; videoMaxMs?: number; videoGapMaxMs?: number };
 export type E2eeKeyMessage = { type: "e2ee_key"; keyId: number; key: string };
 
 /** Quem aplica as chaves (um FrameCryptor por sessão do SFU). */
