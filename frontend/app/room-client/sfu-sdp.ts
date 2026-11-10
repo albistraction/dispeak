@@ -69,9 +69,29 @@ export function offersBaselineH264(codecs: readonly { mimeType: string; sdpFmtpL
   return Boolean(codecs?.some((codec) => /^video\/h264$/i.test(codec.mimeType) && codec.sdpFmtpLine?.includes(BASELINE)));
 }
 
-/** A mesma descrição com o piso de banda do vídeo aplicado e, quando o navegador oferece Baseline, o perfil que usa a placa de vídeo. */
+/** A mesma descrição com o piso de banda do vídeo aplicado, sem a extensão de espaço de cor e, quando o navegador oferece Baseline, o perfil que usa a placa de vídeo. */
+// Extensão RTP de espaço de cor. No Edge e no WebView2 (o app desktop), negociá-la derruba o decodificador de
+// vídeo por hardware para o FFmpeg, por software, pelo resto da chamada: o primeiro quadro-chave que a traz
+// reinicializa o decodificador híbrido, que perde a lista de configurações aceitas (WebView2Feedback #5755,
+// aberto). Medido em 2026-11-10 no Edge 156: 1080p60 decodificado a 16–22 ms por quadro (acima dos 16,7 ms de
+// 60 fps), buffer subindo de 1 s para 1,9 s e descarte em bloco. O Chrome não tem o bug. Sem a extensão nada
+// muda na imagem (ela só repete o espaço de cor que o próprio fluxo H.264 já informa).
+const COLOR_SPACE_EXTENSION = "http://www.webrtc.org/experiments/rtp-hdrext/color-space";
+
+/** Tira a extensão de espaço de cor da descrição remota: quem responde sem ela, ou recebe uma oferta sem ela, não a negocia. */
+export function withoutColorSpaceExtension(sdp: string): string {
+  if (!sdp.includes(COLOR_SPACE_EXTENSION)) return sdp;
+  const eol = sdp.includes("\r\n") ? "\r\n" : "\n";
+  return sdp.split(eol).filter((line) => !(line.startsWith("a=extmap:") && line.includes(COLOR_SPACE_EXTENSION))).join(eol);
+}
+
+/** A mesma descrição sem a extensão de espaço de cor (malha P2P: as duas pontas aplicam na descrição remota). */
+export function withoutColorSpace(description: RTCSessionDescriptionInit): RTCSessionDescriptionInit {
+  return description.sdp ? { ...description, sdp: withoutColorSpaceExtension(description.sdp) } : description;
+}
+
 export function withSfuVideoTuning(description: RTCSessionDescriptionInit, hardwareH264 = false): RTCSessionDescriptionInit {
   if (!description.sdp) return description;
-  const floored = withVideoBitrateFloor(description.sdp);
+  const floored = withoutColorSpaceExtension(withVideoBitrateFloor(description.sdp));
   return { ...description, sdp: hardwareH264 ? withHardwareH264(floored) : floored };
 }

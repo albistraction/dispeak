@@ -17,6 +17,7 @@ import { createDesktopGameAudioTrack } from "./desktop-capture-audio";
 import { createDesktopGameVideoTrack } from "./desktop-capture-video";
 import { CloudflareSfuSession, type SfuConnectionPhase, type SfuPublication, type SfuSubscribeOptions, type SfuTrackDescriptor } from "./cloudflare-sfu";
 import { sfuProxyFailureOf } from "./room-client/sfu-recovery";
+import { withoutColorSpace } from "./room-client/sfu-sdp";
 import { CALL_CONNECTION_IDLE, SCREEN_MESH_BRIDGE_AFTER_ATTEMPTS, SCREEN_RECOVERY_BACKOFF, SCREEN_RECOVERY_GIVE_UP_MS, VOICE_RECONNECT_BACKOFF, SESSION_LOST_REPEAT_WINDOW_MS, deriveCallConnectionState, sameCallConnectionState, screenPublishStillCurrent, screenRepublishStep, sessionLostRetry, type CallConnectionState } from "./room-client/call-connection-state";
 import { SfuRecoveryController } from "./room-client/sfu-recovery-controller";
 import { AsyncSerialQueue } from "./room-client/async-message-queue";
@@ -2150,7 +2151,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (ignoreThisOffer) return;
       try {
         if (shouldRollback) await peer.setLocalDescription({ type: "rollback" });
-        await peer.setRemoteDescription(data.description);
+        await peer.setRemoteDescription(withoutColorSpace(data.description));
         await flushPendingIce(data.senderSessionId, peer);
         const answer = await peer.createAnswer();
         if (answer.sdp) answer.sdp = tuneOpusSdp(answer.sdp);
@@ -2168,7 +2169,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (peer.signalingState !== "have-local-offer") return; // resposta atrasada/duplicada para uma negociação que já avançou
       try {
         isSettingRemoteAnswerPendingRef.current.set(data.senderSessionId, true);
-        await peer.setRemoteDescription(data.description);
+        await peer.setRemoteDescription(withoutColorSpace(data.description));
         await flushPendingIce(data.senderSessionId, peer);
         updatePeerStatus();
       } catch (error) {

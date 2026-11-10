@@ -63,3 +63,22 @@ test("o vídeo que enviamos pelo SFU usa o perfil H.264 que a placa de vídeo co
   assert.ok(withSfuVideoTuning({ type: "answer", sdp }, true).sdp.includes("42001f"));
   assert.ok(!withSfuVideoTuning({ type: "answer", sdp }).sdp.includes("42001f"), "sem Baseline no navegador, nada muda");
 });
+
+// Regressão (2026-11-10, Edge 156): com a extensão de espaço de cor negociada, o Edge/WebView2 troca o
+// decodificador por hardware pelo FFmpeg (WebView2Feedback #5755) e o 1080p60 engasga. Ela sai de toda
+// descrição remota: do SFU (withSfuVideoTuning) e da malha P2P (withoutColorSpace).
+test("a extensão de espaço de cor nunca é negociada (Edge/WebView2 cairia na decodificação por software)", async () => {
+  const { withoutColorSpace, withoutColorSpaceExtension } = await import("../frontend/app/room-client/sfu-sdp.ts");
+  const sdp = ["v=0", "m=video 9 UDP/TLS/RTP/SAVPF 96", "a=extmap:3 http://www.webrtc.org/experiments/rtp-hdrext/color-space", "a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid", "a=rtpmap:96 H264/90000", ""].join("\r\n");
+  const stripped = withoutColorSpaceExtension(sdp);
+  assert.doesNotMatch(stripped, /color-space/);
+  assert.match(stripped, /a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\n/, "as outras extensões ficam");
+  assert.match(stripped, /a=rtpmap:96 H264\/90000\r\n$/);
+  assert.equal(withoutColorSpaceExtension("v=0\nm=video 9\n"), "v=0\nm=video 9\n");
+  assert.doesNotMatch(withSfuVideoTuning({ type: "answer", sdp }).sdp, /color-space/);
+  assert.doesNotMatch(withoutColorSpace({ type: "offer", sdp }).sdp, /color-space/);
+  assert.deepEqual(withoutColorSpace({ type: "rollback" }), { type: "rollback" });
+  const room = await readFile(new URL("../frontend/app/room-client.tsx", import.meta.url), "utf8");
+  assert.equal((room.match(/await peer\.setRemoteDescription\(withoutColorSpace\(data\.description\)\)/g) ?? []).length, 2, "oferta e resposta da malha");
+  assert.doesNotMatch(room, /await peer\.setRemoteDescription\(data\.description\)/);
+});
