@@ -49,9 +49,12 @@ export const CAMERA_MAX_FRAMERATE = 30;
 export const SCREEN_UPLOAD_BUDGET_KBPS = 32000;
 export const SCREEN_MIN_KBPS = 3000;
 export const SCREEN_MAX_KBPS = 8000;
-// A 60 fps cada quadro recebe metade dos bits de 30 fps; 8 Mbps deixava texto e movimento borrados. Com 1 ou 2
-// espectadores (ou pelo SFU, que é um fluxo só) a Nitidez a 60 fps sobe até 15 Mbps; com mais gente o orçamento divide.
-export const SCREEN_MAX_60FPS_KBPS = 15000;
+// Teto da Nitidez a 60 fps = o mesmo de 30 fps (decisão do dono, 2026-11-10). Antes subia a 15 Mbps; medido no log da
+// transmissão: pelo SFU, quem assistia não segurava 15 Mbps estável, o SFU alternava entre a camada cheia (~15 Mbps) e
+// a reserva (~1,5 Mbps) a cada poucos segundos, e cada troca congelava 1–4,6 s esperando quadro-chave. A 8 Mbps a mesma
+// transmissão chegava estável. Conteúdo a 24 fps (filme) não usa os bits extras; a 60 fps com movimento rápido a imagem
+// fica um pouco mais suave que a 15 Mbps. Não é remendo de desempenho: é o teto escolhido para a transmissão.
+export const SCREEN_MAX_60FPS_KBPS = SCREEN_MAX_KBPS;
 export const SCREEN_LOSS_THRESHOLD = 0.08;
 export const SCREEN_LOSS_PENALTY = 0.8;
 // Mais curto que antes (era 1500) pra reagir mais rápido tanto ao warm-up

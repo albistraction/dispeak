@@ -141,10 +141,13 @@ test("Nitidez segura a resolução em qualquer fps; Jogo e captura de jogo segur
   for (const fps of [30, 60]) assert.equal(screenEncodingFor(1, 0, "clarity", fps).scaleResolutionDownBy, 1, `Nitidez a ${fps} fps nunca reduz a resolução`);
 });
 
-test("Nitidez a 60 fps sobe o teto para 15 Mbps e o orçamento continua dividindo", () => {
-  assert.equal(SCREEN_MAX_60FPS_KBPS, 15000);
-  assert.equal(kbps(screenEncodingFor(1, 0, "clarity", 60)), 15000);
-  assert.equal(kbps(screenEncodingFor(2, 0, "clarity", 60)), 15000);
+// Decisão do dono (2026-11-10): o teto de 60 fps é o mesmo de 30 fps. A 15 Mbps o SFU alternava entre as camadas
+// para quem não segurava a cheia, e cada troca congelava 1–4,6 s.
+test("Nitidez a 60 fps usa o mesmo teto de 8 Mbps de 30 fps e o orçamento continua dividindo", () => {
+  assert.equal(SCREEN_MAX_60FPS_KBPS, SCREEN_MAX_KBPS);
+  assert.equal(SCREEN_MAX_60FPS_KBPS, 8000);
+  assert.equal(kbps(screenEncodingFor(1, 0, "clarity", 60)), 8000);
+  assert.equal(kbps(screenEncodingFor(2, 0, "clarity", 60)), 8000);
   assert.equal(kbps(screenEncodingFor(4, 0, "clarity", 60)), SCREEN_UPLOAD_BUDGET_KBPS / 4);
   assert.equal(kbps(screenEncodingFor(1, 0, "clarity", 30)), SCREEN_MAX_KBPS, "30 fps continua em 8 Mbps");
   assert.equal(kbps(screenEncodingFor(1, 0, "game", 60)), GAME_MAX_KBPS, "Jogo mantém o próprio teto");
