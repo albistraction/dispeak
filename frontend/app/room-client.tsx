@@ -1079,8 +1079,21 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
 
   // Áudio das telas assistidas: um <audio> por transmissão audível (ver audibleScreenIds), criado e solto aqui.
-  const syncAudibleScreens = useEffectEvent(() => { audibleScreenIdsRef.current = new Set(audibleScreenIds); syncScreenAudios(); });
-  useEffect(() => { syncAudibleScreens(); }, [audibleScreensKey, remoteBroadcasts, streamVolumes]);
+  // A tela que o player mostra E que está de fato à vista sempre toca (2026-11-11: no Dispeak Desktop ela ficava fora de
+  // audibleScreenIds — aAudible:false no log com o áudio chegando — e mudo/volume não tinham onde agir). Escondida
+  // (sala de texto, RoomClient montado sem aparecer) não tem retângulo na página e segue muda.
+  const syncAudibleScreens = useEffectEvent(() => {
+    const ids = new Set(audibleScreenIds);
+    const player = streamVideoRef.current;
+    const selected = remoteBroadcastsRef.current.find((item) => item.id === selectedViewRef.current);
+    if (selected?.kind === "screen" && player && player.srcObject === selected.stream && player.isConnected && player.getClientRects().length > 0) {
+      if (!ids.has(selected.id)) console.warn("Concord: a tela à vista no player estava fora das telas com som; tocando o som dela", audibleScreensWhy());
+      ids.add(selected.id);
+    }
+    audibleScreenIdsRef.current = ids;
+    syncScreenAudios();
+  });
+  useEffect(() => { syncAudibleScreens(); }, [audibleScreensKey, remoteBroadcasts, streamVolumes, selectedBroadcastId, broadcastActive, callViewMinimized]);
   // Janela separada cuja fonte acabou (ou deixou de ser assistida), ou saída da chamada: fecha.
   const closeStalePopouts = useEffectEvent(() => { for (const id of popoutsToClose(streamPopouts.map((item) => item.id), liveSourceIds, isConnectedToVoice)) closeStreamPopout(id); });
   useEffect(() => { closeStalePopouts(); }, [liveSourcesKey, isConnectedToVoice, streamPopouts]);
@@ -2791,6 +2804,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     });
   }
 
+  /** As entradas de audibleScreenIdsFor agora, para o log (aWhy) e o aviso do console. */
+  function audibleScreensWhy() {
+    const player = streamVideoRef.current;
+    return `min=${callViewMinimized ? 1 : 0} stage=${broadcastActive ? 1 : 0} sel=${selectedBroadcastId === selectedViewRef.current ? "ok" : `${selectedBroadcastId}|${selectedViewRef.current}`} mini=${miniplayerSourceId || "-"} grid=${callGridActive ? 1 : 0} pin=${pinnedTile ? 1 : 0} pip=${streamPictureInPicture ? 1 : 0} visivel=${player && player.getClientRects().length > 0 ? 1 : 0}`;
+  }
+
   /** Foto do som da tela ampliada para o log da transmissão (campos a* — ver stream-log.ts). null = não é tela de outra pessoa. */
   async function readScreenAudioSnapshot(): Promise<ScreenAudioSnapshot | null> {
     const item = remoteBroadcastsRef.current.find((broadcast) => broadcast.id === selectedViewRef.current);
@@ -2810,7 +2829,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (player) return {
       tracks: live.length, tracksMuted: live.filter((current) => current.muted).length,
       element: player.paused ? "paused" : "player", elementMuted: player.muted, elementVolume: player.volume, stale: false,
-      audible: true, streamVolume: screenAudioVolume(item), blocked: audioPlaybackBlocked,
+      audible: true, streamVolume: screenAudioVolume(item), blocked: audioPlaybackBlocked, why: audibleScreensWhy(),
       sinkId: "sinkId" in player ? String((player as HTMLVideoElement & { sinkId: string }).sinkId) : null, inbound,
     };
     return {
@@ -2818,7 +2837,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       element: !audio ? "none" : !source ? "empty" : audio.paused ? "paused" : "playing",
       elementMuted: audio ? audio.muted : null, elementVolume: audio ? audio.volume : null,
       stale: live.length > 0 && Boolean(audio) && live.some((current) => !elementTrackIds.has(current.id)),
-      audible: audibleScreenIdsRef.current.has(item.id), streamVolume: screenAudioVolume(item), blocked: audioPlaybackBlocked,
+      audible: audibleScreenIdsRef.current.has(item.id), streamVolume: screenAudioVolume(item), blocked: audioPlaybackBlocked, why: audibleScreensWhy(),
       sinkId: audio && "sinkId" in audio ? String((audio as HTMLAudioElement & { sinkId: string }).sinkId) : null,
       inbound,
     };

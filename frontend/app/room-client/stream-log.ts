@@ -286,6 +286,8 @@ export type ScreenAudioSnapshot = {
   /** setSinkId do <audio>: "" = saída padrão */
   sinkId: string | null;
   inbound: ScreenAudioInbound | null;
+  /** estado das condições que decidem se a tela tem som (audibleScreensWhy em room-client.tsx) */
+  why?: string;
 };
 
 export function readScreenAudioInbound(report: Iterable<RawStats>): ScreenAudioInbound | null {
@@ -314,6 +316,7 @@ export function screenAudioFields(previous: ScreenAudioSnapshot | null, next: Sc
     aKbps: bytes === null ? null : Math.round((bytes * 8) / 1000 / seconds), aLost: delta("packetsLost"),
     aLevel: now?.audioLevel === null || now?.audioLevel === undefined ? null : Math.round(now.audioLevel * 1000) / 1000,
     aConcealPct: samples && concealed !== null ? Math.round((concealed / samples) * 100) : null,
+    aWhy: next.why ?? null,
   };
   const shouldPlay = next.streamVolume > 0 && next.tracks > 0;
   fields.aProblem = shouldPlay && (!next.audible || (next.element !== "playing" && next.element !== "player") || next.elementMuted === true || next.stale || next.blocked || bytes === 0);
