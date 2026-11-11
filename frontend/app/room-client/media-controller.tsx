@@ -129,6 +129,9 @@ export type MediaControllerProps = {
   /** false = sem barra embaixo: YouTube (tem a própria) e transmissão de tela (o áudio é a pílula StreamAudioControl, como
    *  no Fluxer); os botões (PiP, outra janela, tela cheia, parar de assistir) vão para o cabeçalho */
   bar?: boolean;
+  /** só com bar=false: os botões saem do cabeçalho e ficam embaixo à direita, na mesma linha da pílula de áudio
+   *  (StreamAudioControl, embaixo à esquerda) — o arranjo do player de transmissão do Fluxer. Usado na tela compartilhada. */
+  bottomButtons?: boolean;
   /** o navegador bloqueou o autoplay do áudio desta fonte: botão "Ativar áudio" sempre visível sobre ela (o clique é o
    *  gesto que destrava). Antes só existia no cabeçalho do palco, que some sozinho — o som ficava mudo sem pista. */
   onUnblockAudio?: (() => void) | null;
@@ -137,7 +140,7 @@ export type MediaControllerProps = {
 /** O controlador ÚNICO de uma transmissão: nome, volume (slider vertical), mudo, outra janela, tela cheia e parar de
  *  assistir, mais a linha do condutor da sessão. Aparece ao mexer o mouse, tocar ou focar a superfície (o elemento pai) e
  *  some após 2,8 s parado — nunca com foco de teclado dentro, popover de volume aberto ou ponteiro sobre a barra. */
-export function MediaController({ variant, label, kicker, autoHide = true, revealKey, isExternallyPinned, volume, pictureInPicture, onPopOut, fullscreen, showFullscreen = true, onFullscreenError, onStopWatching, leading, actions, footer, bar = true, onUnblockAudio }: MediaControllerProps) {
+export function MediaController({ variant, label, kicker, autoHide = true, revealKey, isExternallyPinned, volume, pictureInPicture, onPopOut, fullscreen, showFullscreen = true, onFullscreenError, onStopWatching, leading, actions, footer, bar = true, bottomButtons = false, onUnblockAudio }: MediaControllerProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef<number | null>(null);
   const pointerOnControlsRef = useRef(false);
@@ -226,7 +229,7 @@ export function MediaController({ variant, label, kicker, autoHide = true, revea
   return <>{unblockAudio && <Button size="sm" variant="primary" className="media-controller-unblock absolute left-1/2 top-1/2 z-[6] -translate-x-1/2 -translate-y-1/2 shadow-lg" onClick={unblockAudio}><RiVolumeUpFill className="h-4 w-4" aria-hidden="true" />Ativar áudio</Button>}<div ref={rootRef} className={`media-controller pointer-events-none absolute inset-0 z-[4] flex flex-col justify-between text-stone-100 transition-opacity duration-200 ${visible ? "opacity-100" : "opacity-0"}`}>
     <div className="media-controller-header flex items-start gap-3 bg-gradient-to-b from-black/70 to-transparent p-4">
       <span className="grid min-w-0 gap-0.5">{kicker && <small className="text-[10px] font-bold uppercase tracking-wide text-brand-300">{kicker}</small>}<strong className="truncate text-base font-semibold">{label}</strong></span>
-      {!bar && <span className={`ml-auto flex shrink-0 items-center gap-1 rounded-lg bg-black/50 p-0.5 ${visible ? controls : "pointer-events-none"}`} onPointerEnter={enterControls} onPointerLeave={leaveControls}>{buttons}</span>}
+      {!bar && !bottomButtons && <span className={`ml-auto flex shrink-0 items-center gap-1 rounded-lg bg-black/50 p-0.5 ${visible ? controls : "pointer-events-none"}`} onPointerEnter={enterControls} onPointerLeave={leaveControls}>{buttons}</span>}
     </div>
     {bar && <div className={`px-3.5 pb-3.5 ${footer ? "mb-[84px]" : ""}`}>
       <div role="toolbar" aria-label={`Controles de ${label}`} className={`media-controller-bar flex min-h-[52px] items-center gap-2 rounded-xl border border-white/10 bg-stone-950/85 px-2.5 py-1.5 ${visible ? controls : "pointer-events-none"}`} onPointerEnter={enterControls} onPointerLeave={leaveControls}>
@@ -234,6 +237,7 @@ export function MediaController({ variant, label, kicker, autoHide = true, revea
         <div className="ml-auto flex shrink-0 items-center gap-1.5">{buttons}</div>
       </div>
     </div>}
+    {!bar && bottomButtons && <div role="toolbar" aria-label={`Controles de ${label}`} className={`media-controller-stream-buttons absolute right-4 flex h-8 items-center gap-0.5 rounded-lg bg-black/70 shadow-md ring-1 ring-white/10 ${footer ? "bottom-[100px]" : "bottom-4"} ${visible ? controls : "pointer-events-none"}`} onPointerEnter={enterControls} onPointerLeave={leaveControls}>{buttons}</div>}
     {footer?.(visible)}
   </div></>;
 }

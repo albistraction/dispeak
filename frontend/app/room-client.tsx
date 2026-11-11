@@ -6822,6 +6822,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 por portal no host do rodapé, dentro da tela cheia: um portal para document.body ficaria por baixo dela. */}
             {broadcastActive && selectedBroadcastId && !selectedPoppedOut && <MediaController variant="player" label={playerLabel} kicker={playerKicker} autoHide={playerControlsAutoHide} revealKey={`${selectedBroadcastId}:${syncSession?.id ?? ""}`} isExternallyPinned={() => Boolean(fullscreenPopoverHostRef.current?.childElementCount)}
               bar={viewingSyncSession ? syncSession?.kind !== "youtube" : playerSourceKind !== "screen"}
+              bottomButtons={!viewingSyncSession && playerSourceKind === "screen"}
               volume={viewingSyncSession && syncSession?.kind !== "youtube" && playerActions.volume ? { value: screenVolume, label: "o player sincronizado", onChange: changeScreenVolume, onToggleMute: toggleMediaAudio, onUnblock: audioPlaybackBlocked ? () => void playRemoteAudio() : null } : null}
               pictureInPicture={playerActions.pictureInPicture ? { active: pictureInPicture, supported: pictureInPictureSupported, onToggle: () => void togglePictureInPicture() } : null}
               onPopOut={playerActions.popOut ? () => openStreamPopout(selectedBroadcastId) : undefined}
@@ -6965,7 +6966,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         return <StreamPopoutWindow key={id} win={win} title={label} onClosed={() => closeStreamPopout(id, false)}>
           <div className="stream-popout relative h-full w-full bg-black" role="region" aria-label={label}>
             <CallStreamVideo stream={source.stream} fit="contain" stallName={source.kind === "screen" && !source.local ? source.displayName : undefined} sourceMinimized={source.sourceMinimized} />
-            <MediaController variant="popout" label={source.displayName} kicker={source.kind === "screen" ? "Transmissão ao vivo" : "Webcam ao vivo"} bar={source.kind !== "screen"} onFullscreenError={notifyFullscreenFailure}
+            <MediaController variant="popout" label={source.displayName} kicker={source.kind === "screen" ? "Transmissão ao vivo" : "Webcam ao vivo"} bar={source.kind !== "screen"} bottomButtons={source.kind === "screen"} onFullscreenError={notifyFullscreenFailure}
               onStopWatching={source.kind === "screen" && !source.local && announcedScreens.some((item) => item.id === id) ? () => stopWatchingBroadcast(id) : undefined}
               actions={<IconButton size="sm" className="!text-stone-100 hover:!bg-white/10" onClick={() => closeStreamPopout(id)} aria-label={`Trazer ${source.displayName} de volta para a chamada`} title="Trazer de volta para a chamada"><RiPictureInPictureExitFill className="h-4 w-4" /></IconButton>} />
             <StreamAudioControl volume={streamVolumeControl(source)} className="bottom-4 left-4" contextMenu />
