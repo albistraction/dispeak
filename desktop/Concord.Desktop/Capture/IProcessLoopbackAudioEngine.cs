@@ -2,8 +2,8 @@ namespace Concord.Desktop.Capture;
 
 /// <summary>
 /// Captura o áudio virtual do Windows por árvore de processo. Em janela inclui
-/// somente o aplicativo escolhido; em tela inteira exclui a árvore do próprio
-/// Concord, evitando retransmitir a chamada.
+/// somente o aplicativo escolhido; em tela inteira exclui a árvore do navegador
+/// do WebView2, evitando retransmitir a chamada.
 /// </summary>
 public interface IProcessLoopbackAudioEngine : IAsyncDisposable
 {

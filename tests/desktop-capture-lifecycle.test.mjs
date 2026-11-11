@@ -6,6 +6,7 @@ const bridge = await readFile(new URL("../frontend/app/concord-desktop.ts", impo
 const room = await readFile(new URL("../frontend/app/room-client.tsx", import.meta.url), "utf8");
 const coordinator = await readFile(new URL("../desktop/Concord.Desktop/Capture/NativeCaptureCoordinator.cs", import.meta.url), "utf8");
 const capture = await readFile(new URL("../desktop/Concord.Desktop/Capture/WgcWindowVideoCaptureEngine.cs", import.meta.url), "utf8");
+const mainWindow = await readFile(new URL("../desktop/Concord.Desktop/MainWindow.xaml.cs", import.meta.url), "utf8");
 
 test("captura Desktop só resolve o start depois do estado Capturing", () => {
   assert.match(bridge, /state\.state === "Capturing" && pendingStart/);
@@ -26,8 +27,14 @@ test("Idle ou Failed nativo retira a publicação fantasma uma única vez", () =
   assert.match(room, /stopCurrentScreenRef\.current\(true\)/);
 });
 
-test("tela inteira exclui a árvore do Concord e falha de áudio não derruba vídeo", () => {
-  assert.match(coordinator, /LoopbackActivationParams\.ExcludingProcessTree\(Environment\.ProcessId\)/);
+// Regressão (2026-11-11): excluir a árvore do Dispeak.exe calava também o que o app abriu (o navegador padrão aberto
+// por um link do chat nasce filho dele). Só a árvore do navegador do WebView2 (vozes da chamada) fica de fora.
+test("tela inteira exclui só a árvore do WebView2 e falha de áudio não derruba vídeo", () => {
+  assert.match(coordinator, /LoopbackActivationParams\.ExcludingProcessTree\(ScreenAudioExclusionProcessId\(\)\)/);
+  assert.doesNotMatch(coordinator, /ExcludingProcessTree\(Environment\.ProcessId\)/);
+  // sem o PID do WebView2, a exclusão ampla continua: nunca retransmitir a chamada vem antes
+  assert.match(coordinator, /_callAudioProcessId > 0 \? _callAudioProcessId : Environment\.ProcessId/);
+  assert.match(mainWindow, /callAudioProcessId: \(int\)core\.BrowserProcessId/);
   assert.match(coordinator, /O Windows não liberou o áudio desta fonte; o vídeo continua normalmente/);
   assert.match(coordinator, /CaptureStartResult\.Ok\(_audioAvailable, audioWarning\)/);
 });

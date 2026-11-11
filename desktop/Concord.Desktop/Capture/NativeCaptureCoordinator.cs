@@ -29,6 +29,7 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
     private readonly Func<IProcessLoopbackAudioEngine> _audioEngineFactory;
     private readonly Func<IWindowVideoCaptureEngine> _videoEngineFactory;
     private readonly int _currentSessionId;
+    private readonly int _callAudioProcessId;
     private readonly object _lock = new();
 
     private long _generation;
@@ -60,14 +61,18 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
     /// <summary>Quadros/s da fonte e da publicação, uma vez por segundo (ver <see cref="CaptureRate"/>).</summary>
     public event EventHandler<CaptureRate>? RateMeasured;
 
+    /// <param name="callAudioProcessId">PID do processo do navegador do WebView2: a árvore dele toca as vozes da
+    /// chamada e é a única excluída do áudio da tela inteira. 0 (desconhecido) exclui a árvore inteira do app.</param>
     public NativeCaptureCoordinator(
         Func<IProcessLoopbackAudioEngine> audioEngineFactory,
         Func<IWindowVideoCaptureEngine> videoEngineFactory,
-        int currentSessionId)
+        int currentSessionId,
+        int callAudioProcessId = 0)
     {
         _audioEngineFactory = audioEngineFactory;
         _videoEngineFactory = videoEngineFactory;
         _currentSessionId = currentSessionId;
+        _callAudioProcessId = callAudioProcessId;
     }
 
     public bool IsCapturing { get; private set; }
@@ -104,7 +109,7 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
         Emit(CaptureLifecycleState.Starting, target.ProcessId, 0, null);
 
         // Janela: inclui somente a árvore do aplicativo. Tela inteira: inclui
-        // o sistema, mas EXCLUI a árvore do Concord (WebView2 e áudio da call).
+        // o sistema, mas EXCLUI a árvore do WebView2 (áudio da call); ver ScreenAudioExclusionProcessId.
         IProcessLoopbackAudioEngine? audio = _audioEngineFactory();
         var video = _videoEngineFactory();
         string? audioWarning = null;
@@ -134,7 +139,7 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
                 {
                     var activation = target.Kind == CaptureTargetKind.Window
                         ? LoopbackActivationParams.ForProcessTree(target.ProcessId)
-                        : LoopbackActivationParams.ExcludingProcessTree(Environment.ProcessId);
+                        : LoopbackActivationParams.ExcludingProcessTree(ScreenAudioExclusionProcessId());
                     await audio.StartAsync(activation, cancellationToken).ConfigureAwait(false);
                     _audioAvailable = true;
                     _activeAudioActivation = activation;
@@ -292,6 +297,15 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
         }
         Emit(CaptureLifecycleState.Capturing, target.ProcessId, 0, "O áudio desta transmissão parou (o dispositivo de som mudou?); o vídeo continua normalmente.", audioAvailable: false);
     }
+
+    /// <summary>
+    /// Raiz da árvore excluída do áudio da tela inteira: só o navegador do WebView2, onde tocam as vozes da chamada.
+    /// Excluir a árvore do Dispeak.exe (como antes de 2026-11-11) calava também tudo o que o app abriu: o navegador
+    /// padrão aberto por um link do chat, quando ainda não estava rodando, nasce filho do Dispeak.exe e a transmissão
+    /// saía sem o som dele, sem aviso. O Dispeak.exe em si não toca som. Sem o PID do WebView2, mantém a exclusão
+    /// ampla: nunca retransmitir a chamada vem antes.
+    /// </summary>
+    private int ScreenAudioExclusionProcessId() => _callAudioProcessId > 0 ? _callAudioProcessId : Environment.ProcessId;
 
     public long? CurrentGeneration { get { lock (_lock) return IsCapturing ? _activeGeneration : null; } }
 

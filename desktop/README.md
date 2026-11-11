@@ -100,7 +100,7 @@ taxa (`NativeMessageValidatorTests`), comparação de versão/manifesto
 (`AudioFormatConverterTests`) e o ciclo de vida da captura — start/stop/
 cleanup, duas capturas simultâneas, parada atrasada não derruba uma captura
 mais nova, e a garantia estrutural de que janela inclui só o processo escolhido
-e tela inteira exclui a árvore do Dispeak — em `NativeCaptureCoordinatorTests`, com
+e tela inteira exclui só a árvore do navegador do WebView2 — em `NativeCaptureCoordinatorTests`, com
 fakes de WASAPI/DXGI (nada de COM real roda em teste). Também cobre o anel de
 staging (`StagingRingTests`), o layout do shared buffer de vídeo
 (`VideoSharedBufferLayoutTests`) e o resumo de diagnóstico da captura
@@ -160,7 +160,8 @@ sem mudança do WGC (`WgcDirtyRegionGateTests`) e o recorte do fallback GDI
   `Video processor: 1920x1080 B8G8R8A8_UNorm → 1920x1080 NV12 (conversão na
   GPU, BT.709 faixa limitada)`) ou o motivo do fallback para BGRA.
 - O áudio WASAPI é orientado a evento e já entra como float32 estéreo/48 kHz.
-  Janela inclui a árvore do aplicativo; tela inteira exclui a árvore do Dispeak.
+  Janela inclui a árvore do aplicativo; tela inteira exclui só a árvore do
+  navegador do WebView2 (as vozes da chamada), não o que o Dispeak abriu.
   Se o Windows não oferecer process loopback, o vídeo inicia sem áudio em vez
   de falhar por inteiro;
   o medidor de nível é limitado a 10 Hz e o envio de amostras continua em

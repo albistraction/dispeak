@@ -72,10 +72,13 @@ public partial class MainWindow : Window
         var appVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0";
         var windowsSessionId = System.Diagnostics.Process.GetCurrentProcess().SessionId;
 
+        // As vozes da chamada tocam na árvore do navegador do WebView2: só ela sai do áudio da tela inteira, não o que
+        // o Dispeak.exe abriu (ver NativeCaptureCoordinator.ScreenAudioExclusionProcessId). Lido aqui, na thread da UI.
         _coordinator = new NativeCaptureCoordinator(
             () => new WasapiProcessLoopbackEngine(),
             () => new WgcWindowVideoCaptureEngine(),
-            windowsSessionId);
+            windowsSessionId,
+            callAudioProcessId: (int)core.BrowserProcessId);
 
         _audioBridge = new NativeAudioBridge(core);
         _videoBridge = new NativeVideoBridge(core);
