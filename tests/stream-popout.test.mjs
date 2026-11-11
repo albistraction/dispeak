@@ -109,6 +109,16 @@ test("áudio: a tela fixada no Foco toca, além da ampliada, da grade, de outra 
   assert.deepEqual(audibleScreenIdsFor({ ...base, minimized: true, miniplayerSourceId: "a", pinnedId: "b" }), ["a"]);
 });
 
+// Regressão (2026-11-11): a tela no Picture-in-Picture ficava muda ao sair do palco — o <audio> dela era solto e o PiP,
+// que força o vídeo mudo, não tinha mais de onde tirar o som; desmutar ali não fazia nada.
+test("áudio: a tela no Picture-in-Picture continua tocando com o palco fechado ou minimizado", () => {
+  const base = { screenIds: ["a", "b", "c"], poppedOutIds: new Set(), minimized: false, miniplayerSourceId: "", stageActive: true, selectedId: "", pinnedId: "", gridActive: false, pictureInPictureId: "" };
+  assert.deepEqual(audibleScreenIdsFor({ ...base, stageActive: false, pictureInPictureId: "b" }), ["b"]);
+  assert.deepEqual(audibleScreenIdsFor({ ...base, minimized: true, miniplayerSourceId: "a", pictureInPictureId: "c" }), ["a", "c"]);
+  assert.deepEqual(audibleScreenIdsFor({ ...base, selectedId: "a", pictureInPictureId: "a" }), ["a"]);
+  assert.deepEqual(audibleScreenIdsFor({ ...base, stageActive: false, pictureInPictureId: "" }), []);
+});
+
 // Regressão (2026-11-10): com o autoplay bloqueado, o "Ativar áudio" só existia no cabeçalho do palco (que some sozinho);
 // a transmissão ficava muda e o único jeito era desmutar o <video> pelo Picture-in-Picture.
 test("áudio bloqueado: o controlador de cada fonte mostra Ativar áudio, ligado ao mesmo playRemoteAudio", async () => {

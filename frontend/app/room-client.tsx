@@ -580,6 +580,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [miniplayerSourceId, setMiniplayerSourceId] = useState("");
   const [playerFullscreen, setPlayerFullscreen] = useState(false);
   const [pictureInPicture, setPictureInPicture] = useState(false);
+  // o PiP aberto é o do player de transmissão: a tela dele (a selecionada) continua audível com o palco fechado (ver
+  // audibleScreenIdsFor) — segue a seleção, então republicação e troca de tela com o PiP aberto não o deixam mudo
+  const [streamPictureInPicture, setStreamPictureInPicture] = useState(false);
   // ponto na linha da barra da chamada (à direita) onde os botões da tela compartilhada entram por portal
   const [streamButtonsHost, setStreamButtonsHost] = useState<HTMLDivElement | null>(null);
   const [pictureInPictureSupported, setPictureInPictureSupported] = useState(false);
@@ -729,7 +732,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const miniplayerSync = callViewMinimized && miniplayerSourceId === "sync" && Boolean(syncSession);
   const miniplayerAvailable = Boolean(miniplayerSource) || miniplayerSync;
   // Telas que tocam áudio agora: a ampliada, a fixada no Foco, todas as assistidas na grade, as de outra janela e a do miniplayer.
-  const audibleScreenIds = audibleScreenIdsFor({ screenIds: remoteBroadcasts.filter((item) => item.kind === "screen").map((item) => item.id), poppedOutIds, minimized: callViewMinimized, miniplayerSourceId, stageActive: broadcastActive, selectedId: selectedBroadcastId, pinnedId: pinnedTile?.kind === "stream" ? pinnedTile.id : "", gridActive: callGridActive });
+  const audibleScreenIds = audibleScreenIdsFor({ screenIds: remoteBroadcasts.filter((item) => item.kind === "screen").map((item) => item.id), poppedOutIds, minimized: callViewMinimized, miniplayerSourceId, stageActive: broadcastActive, selectedId: selectedBroadcastId, pinnedId: pinnedTile?.kind === "stream" ? pinnedTile.id : "", gridActive: callGridActive, pictureInPictureId: streamPictureInPicture ? selectedBroadcastId : "" });
   const audibleScreensKey = audibleScreenIds.join("|");
   const playerSourceKind = viewingSyncSession ? "sync" : selectedRemoteBroadcast?.kind ?? (selectedBroadcastId === "local-camera" ? "camera" : "screen");
   const playerActions = controllerActions({ kind: playerSourceKind, local: selectedBroadcastId === "local-screen" || selectedBroadcastId === "local-camera", hasStream: liveSourceIds.has(selectedBroadcastId), stoppable: Boolean(selectedRemoteBroadcast) && announcedScreens.some((item) => item.id === selectedBroadcastId), youtube: viewingSyncSession && syncSession?.kind === "youtube", conductor: Boolean(syncSession?.conductor) }, { variant: "player", popoutSupported: true, pictureInPictureSupported: true });
@@ -1111,6 +1114,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     player.muted = true;
     const item = remoteBroadcastsRef.current.find((broadcast) => broadcast.id === selectedViewRef.current);
     if (item?.kind === "screen" && screenAudioVolume(item) === 0) toggleStreamMute(item);
+    // com o palco fechado o "Ativar áudio" não está à vista: o clique no PiP é o gesto que destrava o autoplay
+    if (audioPlaybackBlocked) void playRemoteAudio();
   });
   useEffect(() => {
     const syncPlayer = videoRef.current;
@@ -1125,12 +1130,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const leaveVideoFullscreen = () => setPlayerFullscreen(false);
     const enterPictureInPicture = () => setPictureInPicture(true);
     const leavePictureInPicture = () => setPictureInPicture(false);
+    const enterStreamPictureInPicture = () => { setPictureInPicture(true); setStreamPictureInPicture(true); };
+    const leaveStreamPictureInPicture = () => { setPictureInPicture(false); setStreamPictureInPicture(false); };
     document.addEventListener("fullscreenchange", updateFullscreen);
     document.addEventListener("webkitfullscreenchange", updateFullscreen);
     syncPlayer?.addEventListener("enterpictureinpicture", enterPictureInPicture);
     syncPlayer?.addEventListener("leavepictureinpicture", leavePictureInPicture);
-    streamPlayer?.addEventListener("enterpictureinpicture", enterPictureInPicture);
-    streamPlayer?.addEventListener("leavepictureinpicture", leavePictureInPicture);
+    streamPlayer?.addEventListener("enterpictureinpicture", enterStreamPictureInPicture);
+    streamPlayer?.addEventListener("leavepictureinpicture", leaveStreamPictureInPicture);
     syncPlayer?.addEventListener("webkitbeginfullscreen", enterVideoFullscreen);
     syncPlayer?.addEventListener("webkitendfullscreen", leaveVideoFullscreen);
     streamPlayer?.addEventListener("webkitbeginfullscreen", enterVideoFullscreen);
@@ -1140,8 +1147,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       document.removeEventListener("webkitfullscreenchange", updateFullscreen);
       syncPlayer?.removeEventListener("enterpictureinpicture", enterPictureInPicture);
       syncPlayer?.removeEventListener("leavepictureinpicture", leavePictureInPicture);
-      streamPlayer?.removeEventListener("enterpictureinpicture", enterPictureInPicture);
-      streamPlayer?.removeEventListener("leavepictureinpicture", leavePictureInPicture);
+      streamPlayer?.removeEventListener("enterpictureinpicture", enterStreamPictureInPicture);
+      streamPlayer?.removeEventListener("leavepictureinpicture", leaveStreamPictureInPicture);
       syncPlayer?.removeEventListener("webkitbeginfullscreen", enterVideoFullscreen);
       syncPlayer?.removeEventListener("webkitendfullscreen", leaveVideoFullscreen);
       streamPlayer?.removeEventListener("webkitbeginfullscreen", enterVideoFullscreen);

@@ -445,7 +445,9 @@ criado/solto por `syncScreenAudios`/`attachScreenAudio` em `room-client.tsx`);
 os `<video>` são sempre mudos, então a mesma tela nunca toca duas vezes, esteja
 ampliada, na grade, em outra janela ou no miniplayer. "Sendo vista" =
 `audibleScreenIds`: a ampliada, todas as assistidas na grade, as abertas em
-outra janela e a do miniplayer. O volume é por transmissão (pessoa+tipo,
+outra janela, a do miniplayer e a do Picture-in-Picture do player (2026-11-11:
+com o palco fechado ela era solta e o PiP, de vídeo sempre mudo, ficava sem som
+nenhum). O volume é por transmissão (pessoa+tipo,
 `room-client/stream-volume.ts`, chave `dispeak-stream-volumes`); sem valor
 próprio vale o volume único antigo (`dispeak-screen-volume`), que continua
 sendo o do player da sessão sincronizada.
@@ -460,7 +462,8 @@ vale para a sessão da página (chave por pessoa, sobrevive à troca SFU↔P2P e
 republicação) e **nunca é gravado**: `dispeak-stream-volumes` guarda o último
 volume audível (o 0 salvo fazia toda transmissão daquela pessoa nascer muda nas
 próximas sessões — só o PiP trazia o som). Desmutar o `<video>` do palco pelo PiP do
-navegador o devolve a mudo e ativa o áudio da transmissão (um caminho só). Só
+navegador o devolve a mudo e ativa o áudio da transmissão (um caminho só); se o
+autoplay estiver bloqueado, esse clique também destrava. Só
 `NotAllowedError` acende "Ativar áudio"; o `AbortError` da troca de `srcObject` não.
 O YouTube de quem não conduz (`controls: 0`) ganha a mesma pílula, com volume
 local pela IFrame API (`room-client/youtube-volume.ts`, `dispeak-youtube-volume`),

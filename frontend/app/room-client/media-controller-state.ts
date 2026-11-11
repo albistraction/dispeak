@@ -39,7 +39,8 @@ export function controllerActions(source: ControllerSource, env: { variant: "pla
   };
 }
 
-/** Telas remotas que tocam áudio agora: as de outra janela sempre; minimizado, só a do miniplayer; com o palco
+/** Telas remotas que tocam áudio agora: as de outra janela e a do Picture-in-Picture sempre (o PiP segue à vista com o
+ *  palco fechado e o vídeo dele é mudo — o som só pode vir do <audio> da tela); minimizado, a do miniplayer; com o palco
  *  aberto, a ampliada, a fixada no Foco (quadradinho em destaque, sem player) e todas as assistidas na grade. */
 export function audibleScreenIdsFor(state: {
   screenIds: readonly string[];
@@ -50,8 +51,10 @@ export function audibleScreenIdsFor(state: {
   selectedId: string;
   pinnedId: string;
   gridActive: boolean;
+  pictureInPictureId?: string;
 }): string[] {
   return state.screenIds.filter((id) => state.poppedOutIds.has(id)
+    || (Boolean(state.pictureInPictureId) && id === state.pictureInPictureId)
     || (state.minimized ? id === state.miniplayerSourceId
       : state.stageActive && (id === state.selectedId || id === state.pinnedId || state.gridActive)));
 }
