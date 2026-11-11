@@ -123,7 +123,7 @@ Voz e webcam em malha P2P com STUN e TURN temporário da Cloudflare, Opus em ban
 
 ### Desktop
 
-Casca WPF em volta da mesma página publicada, num WebView2. A captura nativa vira `MediaStreamTrack` real por memória compartilhada, sem base64. A interface atualiza sozinha com o deploy do frontend; o executável atualiza pelo Velopack a partir do manifesto do backend.
+Casca WPF em volta da mesma página publicada, num WebView2. Sem internet (ou com o servidor fora), a tela de início e a janela mostram o motivo e tentam de novo sozinhas, em vez da página de erro do navegador. A captura nativa vira `MediaStreamTrack` real por memória compartilhada, sem base64. A interface atualiza sozinha com o deploy do frontend; o executável atualiza pelo Velopack a partir do manifesto do backend.
 
 ## Deploy
 

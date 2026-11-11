@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { RiVolumeUpFill } from "@remixicon/react";
 import { api } from "../api-client";
+import { Skeleton } from "../ui";
 import type { InvitePreviewServer } from "../workspace-client";
 import { displayedMediaUrl } from "./media-cdn";
 
@@ -31,7 +32,7 @@ export function InviteMessageEmbed({ url, token, channelId }: { url: string; tok
   }, [token, channelId, inviteKey]);
 
   if (failed) return null;
-  if (!preview) return <div className="my-1.5 rounded-lg border border-stone-200 p-3 text-xs text-stone-400 dark:border-stone-700">Carregando convite…</div>;
+  if (!preview) return <div className="my-1.5 flex max-w-[432px] items-center gap-3 rounded-lg border border-stone-200 p-3 dark:border-stone-700" aria-busy="true"><span className="sr-only">Carregando convite</span><Skeleton className="h-12 w-12 shrink-0" /><span className="grid flex-1 gap-2"><Skeleton className="h-3.5 w-32" /><Skeleton className="h-3 w-20" /></span></div>;
 
   const voiceChannel = preview.channel;
   return (

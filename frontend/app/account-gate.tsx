@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useState, useSyncExternalStore } from "react";
 import { api, ApiError, onSessionExpired, prefetch } from "./api-client";
 import { AdminPanel } from "./features/account/admin-panel";
 import { sessionHintCookie } from "./landing/landing-route";
-import { BrandMark, Button, FormError, TextInput } from "./ui";
+import { BrandMark, Button, FormError, ShellSkeleton, TextInput } from "./ui";
 import WorkspaceClient, { User } from "./workspace-client";
 import { readLoginTheme, subscribeTheme, type Theme } from "./workspace-client/local-preferences";
 
@@ -115,12 +115,7 @@ export default function AccountGate() {
   const heading = accountMode === "register" ? "Pedir uma conta" : accountMode === "forgot" ? "Recuperar senha" : accountMode === "reset" ? "Criar nova senha" : "Boas-vindas de volta!";
   const subheading = accountMode === "register" ? "A primeira conta criada vira administradora. As próximas só entram após aprovação." : accountMode === "forgot" ? "Informe o e-mail da sua conta. Enviaremos um link seguro para você." : accountMode === "reset" ? "Escolha uma senha nova com pelo menos 12 caracteres." : "Que bom ver você de novo por aqui!";
 
-  if (loading) return (
-    <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-stone-100 dark:bg-stone-950" data-theme={theme}>
-      <BrandMark className="h-14 w-14 animate-brand-breathe" />
-      <p className="text-sm text-stone-500 dark:text-stone-400">Consultando o servidor…</p>
-    </main>
-  );
+  if (loading) return <main data-theme={theme}><ShellSkeleton /></main>;
 
   const fieldLabel = "grid gap-1.5";
   const labelText = "text-sm font-semibold text-stone-700 dark:text-stone-200";

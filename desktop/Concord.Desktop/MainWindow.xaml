@@ -99,6 +99,25 @@
 
         <Grid Grid.Row="1">
             <wv2:WebView2 x:Name="Browser" />
+            <!-- Falta de conexão numa navegação: o WebView2 (HWND próprio, sempre por cima de
+                 conteúdo WPF) fica escondido e isto toma o lugar da página de erro do Chromium.
+                 A barra de título continua usável. Cores por tema em ShowConnectivityOverlay. -->
+            <Grid x:Name="ConnectivityOverlay" Visibility="Collapsed" Background="{DynamicResource SplashBackground}">
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="380" Margin="24">
+                    <Image x:Name="OverlayLogo" Width="64" Height="64" RenderOptions.BitmapScalingMode="HighQuality" HorizontalAlignment="Center" />
+                    <TextBlock x:Name="OverlayTitle" Margin="0,22,0,0" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
+                               FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="18" FontWeight="SemiBold"
+                               Foreground="{DynamicResource SplashText}" />
+                    <TextBlock x:Name="OverlayHint" Margin="0,8,0,0" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
+                               FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13" LineHeight="19"
+                               Foreground="{DynamicResource SplashMuted}" />
+                    <Button x:Name="OverlayRetryButton" Margin="0,20,0,0" HorizontalAlignment="Center"
+                            Style="{StaticResource ConnectivityPrimaryButton}" Content="Tentar agora" Click="OnOverlayRetryClick" />
+                    <TextBlock x:Name="OverlayCountdown" Margin="0,12,0,0" HorizontalAlignment="Center"
+                               FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="12"
+                               Foreground="{DynamicResource SplashMuted}" />
+                </StackPanel>
+            </Grid>
             <Border
                 x:Name="UpdateReadyBanner"
                 Visibility="Collapsed"

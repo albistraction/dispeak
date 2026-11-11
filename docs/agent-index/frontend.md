@@ -231,7 +231,7 @@ Desde 2026-09-10 o frontend usa Tailwind CSS no JSX (ver
 `.claude/docs/design-system.md` para tokens, tema claro/escuro e catálogo
 completo). Primitivos compartilhados vivem em `frontend/app/ui/` (`button.tsx`,
 `avatar.tsx`, `badge.tsx`, `dialog.tsx`, `field.tsx`,
-`image-crop-dialog.tsx`, `tooltip-provider.tsx`, `toast.tsx`, barrel em
+`image-crop-dialog.tsx`, `tooltip-provider.tsx`, `toast.tsx`, `skeleton.tsx`, barrel em
 `index.ts`) e devem ser
 reutilizados em vez de recriados. `frontend/app/page.tsx`
 delega o painel de administração para `frontend/app/features/account/admin-panel.tsx`
@@ -241,6 +241,11 @@ por ora, como arquivos únicos por decisão de risco: sua lógica de
 WebRTC/áudio/presença é sensível demais para fatiar sem uma bateria de testes
 comportamentais que ainda não existe — só a camada de apresentação/JSX foi
 migrada para Tailwind).
+
+`skeleton.tsx` reúne os esqueletos de carregamento (`Skeleton`, `MessageSkeleton`, `ListRowSkeleton`, `TileGridSkeleton`,
+`MemberListSkeleton`, `ChannelListSkeleton`, `ProfileCardSkeleton`, `EmojiGridSkeleton`, `ShellSkeleton` do boot) e o
+`DeferredSkeleton`/`useDelayedFlag`, que só mostram o esqueleto após 150 ms. O brilho é a classe `.skeleton` em `globals.css`
+(desligada com movimento reduzido). Larguras são fixas por índice, sem `Math.random`.
 
 `TooltipProvider`, montado uma única vez em `frontend/app/layout.tsx`, remove `title`
 nativo residual e só mostra hints visuais em elementos explicitamente

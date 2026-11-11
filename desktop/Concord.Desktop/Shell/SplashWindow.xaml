@@ -56,14 +56,25 @@
             </Border>
 
             <TextBlock x:Name="DetailText" Grid.Row="3" Margin="0,10,0,0"
-                       HorizontalAlignment="Center" TextAlignment="Center" VerticalAlignment="Top"
-                       FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="12"
+                       HorizontalAlignment="Center" TextAlignment="Center" VerticalAlignment="Top" TextWrapping="Wrap"
+                       FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="12" LineHeight="16"
                        Foreground="{DynamicResource SplashMuted}" Text="" />
 
             <TextBlock x:Name="TipText" Grid.Row="4"
                        HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
                        FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="11.5" LineHeight="16"
                        Foreground="{DynamicResource SplashMuted}" />
+
+            <!-- Falta de conexão (ShowConnectivity): ocupa o lugar da dica. -->
+            <StackPanel x:Name="OfflineActions" Grid.Row="4" Visibility="Collapsed" HorizontalAlignment="Center">
+                <TextBlock x:Name="CountdownText" HorizontalAlignment="Center" Margin="0,0,0,8"
+                           FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="11.5"
+                           Foreground="{DynamicResource SplashMuted}" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                    <Button x:Name="RetryButton" Style="{StaticResource ConnectivityPrimaryButton}" Content="Tentar agora" Click="OnRetryClick" />
+                    <Button x:Name="QuitButton" Style="{StaticResource ConnectivityGhostButton}" Content="Fechar" Margin="6,0,0,0" Click="OnQuitClick" ToolTip="Fechar o Dispeak" />
+                </StackPanel>
+            </StackPanel>
         </Grid>
     </Border>
 </Window>

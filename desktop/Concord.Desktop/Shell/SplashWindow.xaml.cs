@@ -26,6 +26,7 @@ public partial class SplashWindow : Window
         _updatedTo = updatedTo;
         InitializeComponent();
         ApplyTheme(theme);
+        _countdown = new ConnectivityCountdown(CountdownText, Dispatcher);
         Logo.Source = BrandIcon.LoadFrame(dark: theme != "light", int.MaxValue);
         if (BrandIcon.WindowIcon() is { } icon) Icon = icon;
         TipText.Text = SplashCopy.Tips[Random.Shared.Next(SplashCopy.Tips.Count)];
@@ -52,15 +53,63 @@ public partial class SplashWindow : Window
         BeginAnimation(OpacityProperty, fade);
     }
 
-    private void ApplyTheme(string theme)
+    /// <summary>"Tentar agora" na tela de falta de conexão.</summary>
+    public event EventHandler? RetryRequested;
+
+    /// <summary>"Fechar" na tela de falta de conexão: o usuário desistiu de esperar.</summary>
+    public event EventHandler? QuitRequested;
+
+    private readonly ConnectivityCountdown _countdown;
+
+    /// <summary>Sem conexão: troca a barra e a dica pelo motivo, a contagem até a próxima
+    /// tentativa automática e os botões (chamar na thread da UI).</summary>
+    public void ShowConnectivity(ConnectivityState state, TimeSpan nextRetry)
+    {
+        var (title, hint) = ConnectivityCopy.For(state);
+        StatusText.Text = title;
+        DetailText.Text = hint;
+        Track.Visibility = Visibility.Collapsed;
+        TipText.Visibility = Visibility.Collapsed;
+        OfflineActions.Visibility = Visibility.Visible;
+        RetryButton.IsEnabled = true;
+        _countdown.Start(nextRetry);
+    }
+
+    /// <summary>Nova checagem em andamento (automática ou pelo botão).</summary>
+    public void ShowConnectivityChecking()
+    {
+        if (OfflineActions.Visibility != Visibility.Visible) return; // primeira checagem: fica o "Procurando atualizações…"
+        _countdown.Stop();
+        CountdownText.Text = ConnectivityCopy.Checking;
+        RetryButton.IsEnabled = false;
+    }
+
+    /// <summary>A conexão voltou: devolve a tela ao fluxo normal de abertura.</summary>
+    public void HideConnectivity()
+    {
+        _countdown.Stop();
+        OfflineActions.Visibility = Visibility.Collapsed;
+        TipText.Visibility = Visibility.Visible;
+        Track.Visibility = Visibility.Visible;
+    }
+
+    private void OnRetryClick(object sender, RoutedEventArgs e) => RetryRequested?.Invoke(this, EventArgs.Empty);
+
+    private void OnQuitClick(object sender, RoutedEventArgs e) => QuitRequested?.Invoke(this, EventArgs.Empty);
+
+    private void ApplyTheme(string theme) => ApplyPalette(Resources, theme);
+
+    /// <summary>Cores da tela de início por tema, também usadas pela tela de falta de conexão da janela principal.</summary>
+    internal static void ApplyPalette(ResourceDictionary resources, string theme)
     {
         var light = theme == "light";
-        Resources["SplashBackground"] = Brush(light ? "#F6F7F4" : "#070709");
-        Resources["SplashBorder"] = Brush(light ? "#DCE3D8" : "#25252b");
-        Resources["SplashText"] = Brush(light ? "#263127" : "#d6d6dc");
-        Resources["SplashMuted"] = Brush(light ? "#5E6B5C" : "#9c9ca6");
-        Resources["SplashTrack"] = Brush(light ? "#E3EBE0" : "#17171b");
-        Resources["SplashAccent"] = Brush(light ? "#52694F" : "#87A97D");
+        resources["SplashBackground"] = Brush(light ? "#F6F7F4" : "#070709");
+        resources["SplashBorder"] = Brush(light ? "#DCE3D8" : "#25252b");
+        resources["SplashText"] = Brush(light ? "#263127" : "#d6d6dc");
+        resources["SplashMuted"] = Brush(light ? "#5E6B5C" : "#9c9ca6");
+        resources["SplashTrack"] = Brush(light ? "#E3EBE0" : "#17171b");
+        resources["SplashAccent"] = Brush(light ? "#52694F" : "#87A97D");
+        resources["SplashOnAccent"] = Brush(light ? "#FFFFFF" : "#070709");
     }
 
     private static SolidColorBrush Brush(string hex)

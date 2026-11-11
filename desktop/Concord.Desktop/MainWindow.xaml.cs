@@ -326,11 +326,100 @@ public partial class MainWindow : Window
 
     private void OnNavigationCompleted(object? sender, Microsoft.Web.WebView2.Core.CoreWebView2NavigationCompletedEventArgs e)
     {
-        RememberTheme();
+        if (ConnectivityPolicy.IsConnectivityFailure(e.IsSuccess, e.WebErrorStatus, e.HttpStatusCode))
+        {
+            _navigationFailures++;
+            System.Diagnostics.Debug.WriteLine($"Navegação falhou: {e.WebErrorStatus} (HTTP {e.HttpStatusCode}), {_navigationFailures}ª seguida");
+            ShowConnectivityOverlay();
+        }
+        else
+        {
+            if (e.IsSuccess) { _navigationFailures = 0; HideConnectivityOverlay(); }
+            RememberTheme(); // na página de erro do Chromium não há tema para ler
+        }
         if (_firstPageLoaded) return;
         _firstPageLoaded = true;
         FirstPageLoaded?.Invoke(this, EventArgs.Empty);
     }
+
+    private int _navigationFailures;
+    private CancellationTokenSource? _connectivityWait;
+    private ConnectivityGate? _connectivityGate;
+    private ConnectivityCountdown? _overlayCountdown;
+    private readonly HttpClient _probeHttp = new();
+
+    /// <summary>
+    /// Navegação falhou por conexão: esconde o WebView2 (a página de erro do Chromium nunca fica à
+    /// vista), mostra a tela nativa no tema da tela de início e espera a origem responder para
+    /// recarregar. Só falha de navegação chega aqui — queda de rede com a página já carregada é da
+    /// reconexão da própria página, e nada é recarregado por isso.
+    /// </summary>
+    private async void ShowConnectivityOverlay()
+    {
+        if (_connectivityWait is not null) return; // já esperando
+        var theme = SplashTheme.Load();
+        SplashWindow.ApplyPalette(Resources, theme);
+        OverlayLogo.Source = BrandIcon.LoadFrame(dark: theme != "light", int.MaxValue);
+        _overlayCountdown ??= new ConnectivityCountdown(OverlayCountdown, Dispatcher);
+        OverlayTitle.Text = ConnectivityCopy.Checking;
+        OverlayHint.Text = "";
+        OverlayCountdown.Text = "";
+        OverlayRetryButton.IsEnabled = false;
+        Browser.Visibility = Visibility.Hidden;
+        ConnectivityOverlay.Visibility = Visibility.Visible;
+
+        var (holdFirstOnline, initialFailures) = ConnectivityPolicy.NavigationRetryStart(_navigationFailures);
+        var probe = ConnectivityProbe.FromEnvironment(_probeHttp);
+        var gate = _connectivityGate = new ConnectivityGate(async ct =>
+        {
+            var state = await probe.CheckAsync(ct);
+            if (state != ConnectivityState.Online || !holdFirstOnline) return state;
+            holdFirstOnline = false;
+            return ConnectivityState.ServerDown;
+        });
+        gate.Checking += () =>
+        {
+            _overlayCountdown.Stop();
+            OverlayCountdown.Text = ConnectivityCopy.Checking;
+            OverlayRetryButton.IsEnabled = false;
+        };
+        gate.Failed += (state, delay) =>
+        {
+            (OverlayTitle.Text, OverlayHint.Text) = ConnectivityCopy.For(state);
+            OverlayRetryButton.IsEnabled = true;
+            _overlayCountdown.Start(delay);
+        };
+        var wait = _connectivityWait = new CancellationTokenSource();
+        using var watch = ConnectivityProbe.WatchNetworkChanges(() => Dispatcher.BeginInvoke(() => gate.RetryNow(networkChanged: true)));
+        try
+        {
+            await gate.WaitForOnlineAsync(wait.Token, initialFailures);
+        }
+        catch (OperationCanceledException) { return; } // página carregou por outro caminho ou janela fechando
+        finally
+        {
+            if (_connectivityWait == wait) { _connectivityWait = null; _connectivityGate = null; }
+            wait.Dispose();
+        }
+        // Recarrega com o WebView2 ainda escondido: se falhar de novo, a tela nativa continua
+        // sem piscar a página de erro; se carregar, HideConnectivityOverlay devolve a página.
+        OverlayCountdown.Text = ConnectivityCopy.Checking;
+        OverlayRetryButton.IsEnabled = false;
+        if (Browser.CoreWebView2 is not { } core) return;
+        var target = TrustedOriginPolicy.FromEnvironment().IsTrusted(core.Source) ? core.Source : DesktopEnvironment.WebUrl;
+        core.Navigate(target);
+    }
+
+    private void HideConnectivityOverlay()
+    {
+        _connectivityWait?.Cancel();
+        _overlayCountdown?.Stop();
+        if (ConnectivityOverlay.Visibility != Visibility.Visible) return;
+        ConnectivityOverlay.Visibility = Visibility.Collapsed;
+        Browser.Visibility = Visibility.Visible;
+    }
+
+    private void OnOverlayRetryClick(object sender, RoutedEventArgs e) => _connectivityGate?.RetryNow();
 
     /// <summary>Guarda o tema que a página usa para a tela de início da próxima abertura (ver <see cref="SplashTheme"/>).</summary>
     private async void RememberTheme()
@@ -361,6 +450,9 @@ public partial class MainWindow : Window
     {
         Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         _updateBannerTimer?.Stop();
+        _connectivityWait?.Cancel();
+        _overlayCountdown?.Stop();
+        _probeHttp.Dispose();
         _trayIcon?.Dispose();
         _ = _coordinator?.DisposeAsync();
         _ = _updateService?.DisposeAsync();

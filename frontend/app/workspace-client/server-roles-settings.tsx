@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { DragEvent } from "react";
 import { RiAddFill, RiArrowDownSFill, RiArrowUpSFill, RiCheckFill, RiDeleteBinFill, RiDraggable, RiGroupFill, RiPencilFill, RiPriceTag3Fill } from "@remixicon/react";
 import { api } from "../api-client";
-import { Button, FormError, IconButton, TextInput } from "../ui";
+import { Button, FormError, IconButton, ListRowSkeleton, TextInput } from "../ui";
 import { SETTINGS_FIELD_LABEL, SETTINGS_HINT } from "./settings-layer";
 import { HEX_COLOR, ROLE_COLOR_PRESETS, ROLE_NAME_MAX, dropRoleId, moveRoleId, normalizeRoleColor, sortRoles } from "./server-roles";
 import type { ServerRole } from "./types";
@@ -15,7 +15,7 @@ const draftFrom = (role?: ServerRole): RoleDraft => ({ id: role?.id ?? null, nam
 /* Seção "Cargos" das configurações do servidor: lista (ponto na cor, nome, quantos membros), criar/editar com paleta +
    hex livre e "Mostrar separadamente na lista de membros", reordenar arrastando ou pelas setas, excluir com confirmação
    na própria linha. Cada ação já salva (não usa a barra de alterações não salvas, que é só do perfil do servidor). */
-export function ServerRolesSettings({ serverId, roles, onRolesChange }: { serverId: string; roles: ServerRole[]; onRolesChange(roles: ServerRole[]): void }) {
+export function ServerRolesSettings({ serverId, roles, loading = false, onRolesChange }: { serverId: string; roles: ServerRole[]; loading?: boolean; onRolesChange(roles: ServerRole[]): void }) {
   const ordered = sortRoles(roles);
   const [draft, setDraft] = useState<RoleDraft | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState("");
@@ -88,7 +88,7 @@ export function ServerRolesSettings({ serverId, roles, onRolesChange }: { server
     <FormError>{error}</FormError>
     <section className="grid gap-2" aria-label="Cargos do servidor">
       <h2 className="text-xs font-semibold uppercase tracking-[0.02em] text-stone-500 dark:text-stone-400">Cargos — {ordered.length}</h2>
-      {ordered.length === 0 ? <div className="grid justify-items-center gap-2 rounded-lg border border-dashed border-stone-300 px-6 py-10 text-center dark:border-stone-700"><RiPriceTag3Fill className="h-8 w-8 text-stone-400" aria-hidden="true" /><b className="text-base/5 font-semibold">Nenhum cargo ainda</b><p className={SETTINGS_HINT}>Crie um cargo como “Moderação” ou “Cinéfilos” e atribua pelo perfil de cada membro.</p></div> : <ul className="grid gap-1">
+      {ordered.length === 0 && loading ? <ListRowSkeleton rows={4} size="sm" avatar="square" label="Carregando cargos" /> : ordered.length === 0 ? <div className="grid justify-items-center gap-2 rounded-lg border border-dashed border-stone-300 px-6 py-10 text-center dark:border-stone-700"><RiPriceTag3Fill className="h-8 w-8 text-stone-400" aria-hidden="true" /><b className="text-base/5 font-semibold">Nenhum cargo ainda</b><p className={SETTINGS_HINT}>Crie um cargo como “Moderação” ou “Cinéfilos” e atribua pelo perfil de cada membro.</p></div> : <ul className="grid gap-1">
         {ordered.map((role, index) => <li key={role.id} draggable={!busy} onDragStart={(event) => { setDragging(role.id); event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", role.id); }} onDragEnd={() => setDragging("")} onDragOver={(event) => { if (dragging) event.preventDefault(); }} onDrop={(event) => drop(event, role.id)} className={`group flex min-h-12 items-center gap-2 rounded-lg border px-2 transition-colors ${dragging === role.id ? "border-brand-500 opacity-60" : "border-stone-200 hover:bg-stone-50 dark:border-stone-700 dark:hover:bg-white/[0.03]"}`}>
           {confirmingDelete === role.id ? <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 py-2"><span className="min-w-0 flex-1 text-sm">Excluir o cargo <b className="font-semibold">{role.name}</b>? Ele sai de {role.memberCount} {role.memberCount === 1 ? "membro" : "membros"}.</span><Button size="sm" onClick={() => setConfirmingDelete("")} disabled={busy}>Cancelar</Button><Button size="sm" variant="danger" onClick={() => remove(role)} disabled={busy}>Excluir</Button></div> : <>
             <RiDraggable className="h-5 w-5 shrink-0 cursor-grab text-stone-400" aria-hidden="true" />

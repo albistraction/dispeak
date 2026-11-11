@@ -82,9 +82,12 @@ public partial class App : System.Windows.Application
             if (status.Stage == StartupStage.Failed) failed = true;
             _splash?.ShowStatus(status);
         });
+        using var http = new HttpClient();
+        // Sem conexão, a página nunca carregaria (e a busca de atualização só esperaria o
+        // tempo limite): a tela de início mostra o motivo e espera a origem responder.
+        if (!await WaitForConnectivityAsync(http)) return;
         try
         {
-            using var http = new HttpClient();
             var installed = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0";
             var restarting = await StartupUpdateFlow.RunAsync(
                 new UpdateHttpClient(http, BackendEndpoint.FromEnvironment(http)), new VelopackNativeUpdater(), installed, report, UpdateCheckTimeout, UpdateDownloadTimeout);
@@ -133,6 +136,48 @@ public partial class App : System.Windows.Application
         main.Show();
         await Task.Delay(FirstPageTimeout);
         Reveal();
+    }
+
+    /// <summary>
+    /// Checa a origem do frontend antes de tudo. Falhou: a tela de início mostra "sem internet"
+    /// ou "servidor fora", tenta sozinha com intervalo crescente (2 s → 30 s), na hora quando o
+    /// Windows avisa que a rede mudou ou pelo "Tentar agora", e segue a abertura normal quando
+    /// a origem responder. Falso se o usuário fechou pelo botão "Fechar".
+    /// </summary>
+    private async Task<bool> WaitForConnectivityAsync(HttpClient http)
+    {
+        if (_splash is not { } splash) return true;
+        var probe = ConnectivityProbe.FromEnvironment(http);
+        var gate = new ConnectivityGate(probe.CheckAsync);
+        using var quit = new CancellationTokenSource();
+        gate.Checking += splash.ShowConnectivityChecking;
+        gate.Failed += splash.ShowConnectivity;
+        void Retry(object? sender, EventArgs e) => gate.RetryNow();
+        void Quit(object? sender, EventArgs e) => quit.Cancel();
+        splash.RetryRequested += Retry;
+        splash.QuitRequested += Quit;
+        using var watch = ConnectivityProbe.WatchNetworkChanges(() => Dispatcher.BeginInvoke(() => gate.RetryNow(networkChanged: true)));
+        try
+        {
+            var failures = await gate.WaitForOnlineAsync(quit.Token);
+            if (failures > 0)
+            {
+                System.Diagnostics.Debug.WriteLine($"Conexão voltou depois de {failures} tentativa(s)");
+                splash.HideConnectivity();
+                splash.ShowStatus(new StartupStatus(StartupStage.Checking));
+            }
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            Shutdown();
+            return false;
+        }
+        finally
+        {
+            splash.RetryRequested -= Retry;
+            splash.QuitRequested -= Quit;
+        }
     }
 
     private void OnDispatcherUnhandledException(object sender, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e)

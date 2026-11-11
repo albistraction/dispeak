@@ -1615,7 +1615,7 @@ test("isola o seletor de emojis dos controles globais e evita popover cortado", 
   assert.match(room, /const width = Math\.min\(360, window\.innerWidth - 20\)/);
   assert.match(room, /const estimatedHeight = Math\.min\(390, window\.innerHeight - 20\)/);
   assert.match(room, /<aside className="message-reaction-picker fixed z-\[600\] w-72 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Escolher reação" style=\{\{ left: reactionPicker\.left, top: reactionPicker\.top \}\}>/);
-  assert.match(room, /<div className="h-72"><Suspense fallback=\{<div className="grid h-full place-items-center text-xs text-stone-400">Carregando emojis…<\/div>\}><CompleteEmojiPicker/);
+  assert.match(room, /<div className="h-72"><Suspense fallback=\{<EmojiGridSkeleton \/>\}><CompleteEmojiPicker/);
 
   // o isolamento "seletor de emojis vs. controles globais" era necessário
   // porque o sistema retrô tinha regras soltas em elementos nativos

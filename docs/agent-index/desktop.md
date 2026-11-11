@@ -42,6 +42,7 @@ desktop resolve isso de verdade via WASAPI process loopback.
 | Uma instância por sessão do Windows: a segunda execução acorda a primeira (inclusive da bandeja) e sai; depois de update do Velopack espera até 10 s a anterior encerrar | `desktop/Concord.Desktop/Shell/SingleInstance.cs`, ligado em `App.xaml.cs` |
 | Menu da bandeja: menu nativo do Windows (`TrackPopupMenuEx`) — o painel de ícones ocultos do Windows 11 fica aberto com ele, o que a janela WPF própria não conseguia. Identidade no cabeçalho (logo na variante do tema de apps, "Dispeak  v{versão}", clica e abre), estado (transmitindo/em execução), Abrir, Silenciar microfone e Desativar áudio com ✓, Sair. Claro/escuro seguem o tema de apps do Windows (modo escuro de menus do uxtheme) | `desktop/Concord.Desktop/Shell/TrayMenuModel.cs` (o que mostra), `Shell/NativeTrayMenu.cs` (desenho nativo), ligado em `Shell/TrayIconService.cs` |
 | Tela cheia cobre o monitor inteiro (por cima da barra de tarefas); maximizada, a margem compensa o transbordo da janela sem borda, que cortava o rodapé | `desktop/Concord.Desktop/Shell/WindowGeometry.cs`, `MainWindow.xaml.cs` (`EnterFullscreen`, `FitMaximizedContent`) |
+| Sem conexão: antes da busca de atualização, a tela de início sonda a origem do frontend (`CONCORD_WEB_URL` + `/__dispeak/config`, 5 s; sem adaptador nem tenta). Falhou: mostra "Sem conexão com a internet" ou, com o Windows dizendo que há internet (Network List Manager), "Não foi possível falar com o Dispeak", com contagem, "Tentar agora" e "Fechar"; tenta de novo em 2 s → 4 → 8 → 16 → 30 s (teto), na hora quando o Windows avisa mudança de rede (o intervalo recomeça), e segue a abertura normal quando a origem responde. Navegação do WebView2 que falha por conexão (`CannotConnect`, `HostNameNotResolved`, `Disconnected`, `Timeout`… ou HTTP 5xx) esconde o WebView2 e mostra a mesma tela na janela principal (tema da tela de início, barra de título usável) até recarregar; da segunda falha seguida em diante a recarga também recua. Queda de rede com a página já carregada não recarrega nada (é da reconexão da página) | `desktop/Concord.Desktop/Shell/ConnectivityPolicy.cs` (decisões puras, `ConnectivityGate`; `ConnectivityPolicyTests`), `Shell/ConnectivityProbe.cs` (sonda, NLM, `NetworkChange`), `Shell/ConnectivityCountdown.cs`, ligado em `App.xaml.cs` (`WaitForConnectivityAsync`) e `MainWindow.xaml.cs` (`ShowConnectivityOverlay`) |
 | Consumo do bridge no frontend (`window.dispeakDesktop`) | `frontend/app/concord-desktop.ts` |
 | Consumo do ring buffer de áudio → `MediaStreamTrack` | `frontend/app/desktop-capture-audio.ts` |
 | Consumo do buffer de vídeo → `MediaStreamTrack` | `frontend/app/desktop-capture-video.ts` |
@@ -186,7 +187,9 @@ derruba a transmissão. Ver `NativeCaptureCoordinatorTests`.
 - **App nativo, na abertura** (desde 2026-11-01): antes da janela principal, a
   tela de início (`Shell/SplashWindow.xaml`, fluxo em `Updates/StartupUpdateFlow.cs`)
   procura versão nova (até 6 s), baixa com progresso, valida o SHA-256 e instala
-  reabrindo o app — na abertura não há chamada nem captura. Sem rede, feed
+  reabrindo o app — na abertura não há chamada nem captura. Antes disso a origem
+  do frontend precisa responder (sem conexão, a tela de início espera e tenta de
+  novo; ver "Sem conexão" na tabela acima). Manifesto sem resposta, feed
   inválido ou falha, abre a versão atual. A janela principal carrega a página
   camuflada pelo DWM atrás da tela de início (o WebView2 não navega numa janela
   escondida) e aparece quando a página termina de carregar (máx. 20 s). O tema da

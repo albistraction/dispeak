@@ -1,7 +1,7 @@
 "use client";
 
 import { RiCloseFill, RiSearchFill, RiSoundModuleFill, RiVolumeMuteFill, RiVolumeUpFill } from "@remixicon/react";
-import { IconButton, TextInput } from "../ui";
+import { IconButton, TextInput, TileGridSkeleton } from "../ui";
 import { soundboardTone } from "./soundboard-tones";
 
 export type SoundboardSound = { id: string; title: string; mp3Url: string };
@@ -67,9 +67,9 @@ export function SoundboardPopover({ className, query, onQueryChange, tab, onTabC
         {error && <div className="mx-1 mt-2 rounded-lg bg-red-50 p-2 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300">{error}</div>}
         {!canPlay && sounds.length > 0 && <p className="mx-1 mt-2 rounded-lg bg-stone-100 p-2 text-center text-[11px] text-stone-500 dark:bg-white/5 dark:text-stone-400">Entre numa sala de voz para tocar sons.</p>}
         {sounds.length > 0 && <ul className="grid grid-cols-4 gap-x-1 gap-y-2 py-3" aria-label={searching ? "Resultados da busca" : "Sons em alta"}>{sounds.map((sound) => <SoundButton key={sound.id} sound={sound} playing={playingId === sound.id} disabled={!canPlay} onPlay={onPlay} />)}</ul>}
-        {!searching && tab === "trending" && trending.length === 0 && <p className={EMPTY_CLASS}>{loading ? "Carregando sons em alta…" : "Nenhum som em alta encontrado."}</p>}
+        {!searching && tab === "trending" && trending.length === 0 && (loading ? <TileGridSkeleton label="Carregando sons em alta" columns="grid-cols-4" tiles={12} tileClassName="h-[60px] !rounded-lg" className="gap-x-1 gap-y-2 py-3" /> : <p className={EMPTY_CLASS}>Nenhum som em alta encontrado.</p>)}
         {!searching && tab === "search" && <p className={EMPTY_CLASS}>Digite ao menos 2 letras para buscar.</p>}
-        {searching && loading && results.length === 0 && <p className={EMPTY_CLASS}>Buscando…</p>}
+        {searching && loading && results.length === 0 && <TileGridSkeleton label="Buscando sons" columns="grid-cols-4" tiles={8} tileClassName="h-[60px] !rounded-lg" className="py-3" />}
         {searching && !loading && results.length === 0 && !error && <p className={EMPTY_CLASS}>Nenhum som encontrado.</p>}
       </div>
       <footer className="grid shrink-0 gap-1 border-t border-stone-200 px-3 pb-2 pt-1.5 dark:border-stone-800">

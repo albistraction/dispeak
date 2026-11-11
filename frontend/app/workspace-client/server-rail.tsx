@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import { RiAddFill, RiTvFill, RiVolumeUpFill } from "@remixicon/react";
-import { Badge, BrandMark, RailButton } from "../ui";
+import { Badge, BrandMark, RailButton, Skeleton } from "../ui";
 import { profileMediaUrl } from "./media-cdn";
 import { PRESENCE_DOT_CLASS, ProfileAvatar } from "./profile-avatar";
 import type { Server } from "./types";
@@ -28,7 +28,7 @@ function PeopleStack({ people }: { people: ServerRailPerson[] }) {
 function Stat({ dotClass, value, label }: { dotClass: string; value: number | undefined; label: string }) {
   return <span className="inline-flex min-h-4 items-center text-[13px]/[1.2] whitespace-nowrap text-stone-500 dark:text-stone-400">
     <i className={`mr-1.5 h-2 w-2 shrink-0 rounded-full ${dotClass}`} aria-hidden="true" />
-    {value === undefined ? <span className="mr-1 inline-block h-[11px] w-9 animate-pulse rounded-sm bg-stone-200 dark:bg-stone-700" aria-hidden="true" /> : <b className="mr-1 font-normal tabular-nums">{numberFormat.format(value)}</b>}
+    {value === undefined ? <Skeleton className="mr-1 h-[11px] w-9 !rounded-sm" /> : <b className="mr-1 font-normal tabular-nums">{numberFormat.format(value)}</b>}
     {label}
   </span>;
 }
