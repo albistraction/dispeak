@@ -22,7 +22,7 @@
       "description": "Servidores privados e salas de texto/voz, com membros, convites, canais e seletor global em popover com avatar e menções pendentes.",
       "files": ["backend/Data/Database.Communities.cs", "backend/Endpoints/ServerEndpoints.cs", "frontend/app/workspace-client.tsx", "backend/Domain/ServerProfile.cs", "frontend/app/room-client/invite-message-embed.tsx", "frontend/app/workspace-client/create-server-dialog.tsx", "frontend/app/workspace-client/server-profile-form.tsx", "frontend/app/workspace-client/server-settings-layer.tsx", "frontend/app/workspace-client/server-rail.tsx", "frontend/app/workspace-client/member-list.tsx"],
       "symbols": [],
-      "endpoints": ["GET:/api/servers", "POST:/api/servers", "PATCH:/api/servers/{serverId}", "DELETE:/api/servers/{serverId}", "GET:/api/servers/{serverId}/members", "POST:/api/servers/{serverId}/invites", "POST:/api/invites/{token}/accept", "POST:/api/servers/{serverId}/channels", "DELETE:/api/channels/{channelId}", "GET:/api/invites/{token}/preview"],
+      "endpoints": ["GET:/api/servers", "POST:/api/servers", "PATCH:/api/servers/{serverId}", "DELETE:/api/servers/{serverId}", "GET:/api/servers/{serverId}/members", "GET:/api/servers/{serverId}/counts", "POST:/api/servers/{serverId}/invites", "POST:/api/invites/{token}/accept", "POST:/api/servers/{serverId}/channels", "DELETE:/api/channels/{channelId}", "GET:/api/invites/{token}/preview"],
       "events": [],
       "dependencies": ["AUTH", "CHAT"],
       "documentation": "docs/agent-index/frontend.md"

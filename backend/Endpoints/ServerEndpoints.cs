@@ -14,6 +14,15 @@ internal static class ServerEndpoints
             return Results.Ok(new { servers = await db.ListServersAsync(user.Id, ct) });
         });
 
+        // Cartão de hover da barra de servidores (membros/online); o cliente guarda por ~30 s, sem polling.
+        app.MapGet("/api/servers/{serverId:guid}/counts", async (Guid serverId, AppDatabase db, HttpContext context, CancellationToken ct) =>
+        {
+            var user = await CurrentUser(context, db, ct);
+            if (user is null) return Results.Unauthorized();
+            var counts = await db.GetServerCountsAsync(serverId, user.Id, ct);
+            return counts is null ? Results.NotFound(new { message = "Servidor não encontrado." }) : Results.Ok(new { counts });
+        });
+
         app.MapPost("/api/servers", async (CreateServerRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
         {
             var user = await CurrentUser(context, db, ct);

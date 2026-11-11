@@ -44,6 +44,7 @@ public sealed record ToggleMessageReactionRequest(string Kind, string Value);
 public sealed record MessageReaction(string Kind, string Value, int Count, bool ReactedByMe);
 public sealed record MessageReply(Guid Id, Guid UserId, string DisplayName, string Body, string? MediaKind);
 public sealed record CommunityChannel(Guid Id, Guid ServerId, string Name, string Kind, Guid CreatedBy, DateTimeOffset CreatedAt);
+public sealed record ServerCounts(int MemberCount, int OnlineCount);
 public sealed record CommunityServer(Guid Id, string Name, Guid OwnerId, DateTimeOffset CreatedAt, IReadOnlyList<CommunityChannel> Channels, string? Description = null, string? IconUrl = null, string? BannerUrl = null, string AccentColor = "#68806e");
 public sealed record ChannelMessage(Guid Id, Guid ChannelId, Guid UserId, string DisplayName, string Body, DateTimeOffset CreatedAt, string? MediaUrl = null, string? MediaKind = null, IReadOnlyList<MessageReaction>? Reactions = null, DateTimeOffset? EditedAt = null, MessageReply? ReplyTo = null);
 public sealed record CreateDirectConversationRequest(Guid UserId);

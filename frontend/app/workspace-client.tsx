@@ -24,7 +24,7 @@ import { MemberRolesSection } from "./workspace-client/member-roles";
 import { memberRoleColor } from "./workspace-client/server-roles";
 import { PRESENCE_DOT_CLASS, ProfileAvatar, PresenceRing } from "./workspace-client/profile-avatar";
 import { profileMediaUrl } from "./workspace-client/media-cdn";
-import { ServerRail } from "./workspace-client/server-rail";
+import { ServerRail, type ServerRailCounts, type ServerRailPerson } from "./workspace-client/server-rail";
 import { PRESENCE_LABELS, ProfileCard, formatMemberSince } from "./workspace-client/profile-card";
 import { ProfileEditor, profileDraftDirty, profileDraftFrom } from "./workspace-client/profile-editor";
 import { SETTINGS_FIELD_LABEL, SETTINGS_HINT, SettingsLayer, SettingsBlock, type SettingsSection } from "./workspace-client/settings-layer";
@@ -175,6 +175,9 @@ function ChannelCategory({ label, collapsed, onToggle, onCreate, createLabel, ch
 export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: User; onLogout: () => void; adminPanel?: React.ReactNode }) {
   const [profileUser, setProfileUser] = useState(user);
   const [servers, setServers] = useState<Server[]>([]);
+  // Cartão de hover da barra de servidores: membros/online buscados no hover e guardados por 30 s (sem polling).
+  const [serverCounts, setServerCounts] = useState<Record<string, ServerRailCounts>>({});
+  const serverCountsFetchedAtRef = useRef(new Map<string, number>());
   const [serverId, setServerId] = useState("");
   const [channelId, setChannelId] = useState("");
   const [social, setSocial] = useState<FriendOverview>(EMPTY_FRIENDS);
@@ -1043,9 +1046,19 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const serverInboxItems = useMemo(() => servers.map((item) => {
     const unread = mentionNotifications.filter((notification) => !notification.readAt && notification.sourceKind === "channel" && notification.serverId === item.id).sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt));
     const channelIds = new Set(item.channels.filter((target) => target.kind === "voice").map((target) => target.id));
-    const membersInVoice = voiceMembers.filter((member) => channelIds.has(member.channelId)).length;
-    return { server: item, pending: unread.length, preview: unread[0] ? `#${unread[0].sourceName}: ${unread[0].body}` : membersInVoice ? `${membersInVoice} pessoa${membersInVoice === 1 ? "" : "s"} em voz` : "Tudo lido" };
+    const voiceHere = voiceMembers.filter((member) => channelIds.has(member.channelId));
+    const membersInVoice = voiceHere.length;
+    const people = (list: typeof voiceHere) => [...new Map(list.map((member) => [member.userId, { userId: member.userId, displayName: member.displayName, avatarUrl: member.avatarUrl, accentColor: member.accentColor } satisfies ServerRailPerson])).values()];
+    return { server: item, inVoice: people(voiceHere), sharingScreen: people(voiceHere.filter((member) => member.screenSharing)), pending: unread.length, preview: unread[0] ? `#${unread[0].sourceName}: ${unread[0].body}` : membersInVoice ? `${membersInVoice} pessoa${membersInVoice === 1 ? "" : "s"} em voz` : "Tudo lido" };
   }), [servers, mentionNotifications, voiceMembers]);
+  function previewServerCounts(id: string) {
+    const fetchedAt = serverCountsFetchedAtRef.current.get(id);
+    if (fetchedAt !== undefined && Date.now() - fetchedAt < 30_000) return;
+    serverCountsFetchedAtRef.current.set(id, Date.now());
+    api<{ counts: ServerRailCounts }>(`/api/servers/${id}/counts`, { cache: "no-store" })
+      .then((result) => setServerCounts((current) => ({ ...current, [id]: result.counts })))
+      .catch(() => { serverCountsFetchedAtRef.current.delete(id); /* só o cartão de hover: falhou, mostra o esqueleto e tenta no próximo hover */ });
+  }
   const canManageServer = Boolean(server && (server.ownerId === user.id || user.role === "admin"));
   const serverKey = server?.id ?? "";
   // A lista de membros também alimenta os avatares do chat, então carrega a cada troca de servidor (uma chamada, não polling).
@@ -2077,7 +2090,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       <div className="relative flex min-h-0 flex-1">
         {channelDrawerOpen && <button type="button" className="fixed inset-0 z-30 bg-stone-950/40 md:hidden" aria-label="Fechar painel lateral" onClick={() => { setChannelDrawerOpen(false); setMembersOpen(false); }} />}
         <div className={`channel-list peer fixed inset-y-0 left-0 z-40 flex max-w-[calc(100vw-3rem)] shadow-2xl transition-transform md:static md:max-w-none md:translate-x-0 md:shadow-none ${channelDrawerOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"}`} id="channel-list-drawer">
-          <ServerRail items={serverInboxItems} activeServerId={workspaceMode === "servers" ? serverId : ""} homeActive={workspaceMode === "friends"} homeBadge={social.incoming.length + (privateCall?.status === "ringing" && privateCall.calleeId === user.id ? 1 : 0)} onHome={openFriendsHome} onSelect={selectServer} onCreate={openCreateServer} bottomInset={sidebarCollapsed && wideLayout ? 0 : userDockInset} footer={sidebarCollapsed ? <span className="flex flex-col items-center gap-1.5" aria-label="Controles de voz">
+          <ServerRail items={serverInboxItems} counts={serverCounts} onPreview={previewServerCounts} activeServerId={workspaceMode === "servers" ? serverId : ""} homeActive={workspaceMode === "friends"} homeBadge={social.incoming.length + (privateCall?.status === "ringing" && privateCall.calleeId === user.id ? 1 : 0)} onHome={openFriendsHome} onSelect={selectServer} onCreate={openCreateServer} bottomInset={sidebarCollapsed && wideLayout ? 0 : userDockInset} footer={sidebarCollapsed ? <span className="flex flex-col items-center gap-1.5" aria-label="Controles de voz">
               <IconButton active={micControlMuted} disabled={outputControlMuted} aria-pressed={micControlMuted} aria-label={micControlMuted ? "Ativar microfone" : "Mutar microfone"} title={micControlMuted ? "Ativar microfone" : "Mutar microfone"} onClick={toggleMicrophoneControl}>{micControlMuted ? <RiMicOffFill className="h-4 w-4" /> : <RiMicFill className="h-4 w-4" />}</IconButton>
               <IconButton active={outputControlMuted} aria-pressed={outputControlMuted} aria-label={outputControlMuted ? "Ativar som" : "Mutar som"} title={outputControlMuted ? "Ativar som" : "Mutar som"} onClick={toggleOutputControl}>{outputControlMuted ? <RiVolumeMuteFill className="h-4 w-4" /> : <RiHeadphoneFill className="h-4 w-4" />}</IconButton>
               {activeVoiceChannelId && <IconButton className="text-red-600 hover:bg-red-100 dark:hover:bg-red-950/40" aria-label={activeVoicePrivate ? "Encerrar ligação privada" : "Desconectar da sala de voz"} title={activeVoicePrivate ? "Encerrar ligação" : "Desconectar"} onClick={() => void (activeVoicePrivate ? endPrivateCall() : leaveVoice())}><RiPhoneFill className="h-4 w-4 rotate-[135deg]" /></IconButton>}

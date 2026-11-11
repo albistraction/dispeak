@@ -33,6 +33,23 @@ public sealed partial class AppDatabase
         return servers.Select(server => server with { Channels = channels.GetValueOrDefault(server.Id, []) }).ToList();
     }
 
+    /// Contagem do cartão de hover da barra de servidores: membros e quantos aparecem online (invisível/sem sessão conta como offline,
+    /// a mesma regra de effective_user_presence). Null se quem pede não é membro.
+    public async Task<ServerCounts?> GetServerCountsAsync(Guid serverId, Guid viewerId, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("""
+            SELECT count(*)::int, (count(*) FILTER (WHERE p.presence_status <> 'invisible'))::int
+            FROM server_members m JOIN effective_user_presence p ON p.user_id=m.user_id
+            WHERE m.server_id=@server AND EXISTS (SELECT 1 FROM server_members v WHERE v.server_id=@server AND v.user_id=@viewer)
+            """, connection);
+        command.Parameters.AddWithValue("server", serverId); command.Parameters.AddWithValue("viewer", viewerId);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct)) return null;
+        var members = reader.GetInt32(0);
+        return members == 0 ? null : new ServerCounts(members, reader.GetInt32(1));
+    }
+
     public async Task<IReadOnlyList<ServerMember>?> ListServerMembersAsync(Guid serverId, Guid viewerId, CancellationToken ct)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
