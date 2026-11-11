@@ -141,6 +141,19 @@ internal static class VoiceEndpoints
             return Results.Content(response.Body, "application/json", statusCode: response.StatusCode);
         }).RequireRateLimiting("sfu");
 
+        // Troca de camada do simulcast de quem assiste (CloudflareSfuSession.setPreferredLayer, ADR 0003): o cliente escolhe
+        // a camada com histerese; o SFU não troca sozinho pela estimativa de banda. Só identificadores e preferência.
+        app.MapPut("/api/calls/{roomId:guid}/sfu/sessions/{sessionId}/tracks/update", async (Guid roomId, string sessionId, JsonElement input, AppDatabase db, CloudflareSfuService sfu, SfuSessionRegistry sessions, HttpContext context, CancellationToken ct) =>
+        {
+            var user = await CurrentUser(context, db, ct);
+            if (user is null) return Results.Unauthorized();
+            if (!await db.CanAccessCallAsync(roomId, user.Id, ct)) return Results.NotFound(new { message = "Chamada não encontrada." });
+            var validation = await sessions.ValidateTrackUpdateAsync(sessionId, roomId, user.Id, input, ct);
+            if (!validation.Valid) return Results.BadRequest(new { message = validation.Error, code = validation.Code });
+            var response = await sfu.UpdateTracksAsync(sessionId, input, ct);
+            return Results.Content(response.Body, "application/json", statusCode: response.StatusCode);
+        }).RequireRateLimiting("sfu");
+
         // O cliente fechou a sessão do Cloudflare (CloudflareSfuSession.close, melhor esforço):
         // apaga o registro no backplane em vez de deixá-lo vivo até o TTL de 6 h. Só identificadores.
         app.MapDelete("/api/calls/{roomId:guid}/sfu/sessions/{sessionId}", async (Guid roomId, string sessionId, AppDatabase db, SfuSessionRegistry sessions, HttpContext context, CancellationToken ct) =>

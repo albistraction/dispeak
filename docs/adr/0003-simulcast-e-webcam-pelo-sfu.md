@@ -99,3 +99,34 @@ Auditoria de transmissão de 2026-11-09 (resumo em
 - Atualizados: `CLAUDE.md` (resumo da stack), ARQ-02 em
   `docs/architecture/rules.md`, `docs/agent-index/media-and-webrtc.md`,
   `docs/transmissao.md`.
+
+## Adendo de 2026-11-11: quem escolhe a camada é o espectador, com histerese
+
+**Medido** (log pareado da transmissão, captura nativa do Dispeak Desktop): quem
+transmitia mandava a camada `f` estável em 1920×1032 (NVENC nas duas camadas,
+`qualityLimitationReason` "none" o tempo todo) e quem assistia recebeu a `h`
+(960×516) durante os 142 s. A assinatura pedia `preferredRid: "f"` com
+`priorityOrdering: "asciibetical"`, que deixa o SFU descer de camada pela
+própria estimativa de banda, sem histerese.
+
+**Decisão** (aprovada pelo dono):
+
+- A assinatura pede `preferredRid: "f"` com `priorityOrdering: "none"` (o SFU
+  não troca sozinho pela banda) e `ridNotAvailable: "asciibetical"` (se a `f`
+  deixar de chegar ao SFU, ele cai na `h` em vez de parar a imagem).
+- Quem desce para a `h` é o espectador (`frontend/app/room-client/sfu-layer.ts`,
+  ligado em `CloudflareSfuSession`, uma leitura por segundo): só com problema
+  sustentado na `f` (≥ 6 s com congelamento, perda > 2 %, pedido de
+  quadro-chave ou bytes sem quadro, numa janela de 10 s); volta para a `f`
+  depois de 30 s calmos na `h`; nunca duas trocas a menos de 15 s. Pedindo a
+  `f` e recebendo bem menos que a maior resolução já vista, pede a `f` de novo
+  (no máximo a cada 15 s).
+- A troca sai por `PUT /api/calls/{roomId}/sfu/sessions/{sessionId}/tracks/update`,
+  proxy autenticado para o `tracks/update` da Cloudflare, com as mesmas regras
+  da assinatura (dono da sessão, track publicada na sala) e só para track
+  remota com `mid`. Só identificadores e preferência passam pelo backend;
+  nenhuma mídia (ARQ-01 intacta).
+
+**Consequência**: quem tem download pior que a `f` recebe a `f` até o controle
+perceber o problema sustentado (até ~15 s no começo da assinatura); em troca,
+ninguém mais fica preso na `h` nem alternando a cada poucos segundos.

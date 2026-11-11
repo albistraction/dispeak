@@ -103,7 +103,10 @@ export const UPLOAD_LOW_RATIO = 0.6;
 
 export type UploadCeilingState = { ceilingKbps: number | null; changedAt: number | null; availableKbps: number | null };
 export const UPLOAD_CEILING_IDLE: UploadCeilingState = { ceilingKbps: null, changedAt: null, availableKbps: null };
-export type UploadSample = { at: number; availableKbps: number | null; sentKbps: number | null; limitation: string | null };
+/** `sentKbps`: o envio de vídeo somando TODAS as camadas do simulcast — é o que se compara com a estimativa, que cobre o
+ *  envio inteiro (antes era só a camada maior e, com a reserva "h", o controle decidia pelo número errado).
+ *  `topLayerKbps`: só a camada cheia ("f"), a única que o teto limita direto; ausente = sem simulcast, vale `sentKbps`. */
+export type UploadSample = { at: number; availableKbps: number | null; sentKbps: number | null; topLayerKbps?: number | null; limitation: string | null };
 
 const roundDown50 = (kbps: number) => Math.floor(kbps / 50) * 50;
 
@@ -116,7 +119,8 @@ export function stepUploadCeiling(state: UploadCeilingState, sample: UploadSampl
   const sinceChange = state.changedAt === null ? Infinity : at - state.changedAt;
   const current = Math.min(state.ceilingKbps ?? nominalKbps, nominalKbps);
   // "bandwidth" do WebRTC não prova nada aqui: o nosso próprio teto também o produz.
-  const limitedByOwnCeiling = state.ceilingKbps !== null && sentKbps >= state.ceilingKbps * UPLOAD_APP_LIMITED_RATIO;
+  // O teto é o maxBitrate da camada cheia: quem encosta nele é ela, não a soma com a reserva.
+  const limitedByOwnCeiling = state.ceilingKbps !== null && (sample.topLayerKbps ?? sentKbps) >= state.ceilingKbps * UPLOAD_APP_LIMITED_RATIO;
   const trusted = !limitedByOwnCeiling && sentKbps >= availableKbps * UPLOAD_TRUST_SEND_RATIO;
   const target = Math.max(Math.min(floorKbps, nominalKbps), roundDown50(availableKbps * UPLOAD_CEILING_SHARE));
   if (trusted && target < current * 0.9 && sinceChange >= PRIORITY_MIN_CHANGE_MS) return { state: { ...base, ceilingKbps: target, changedAt: at }, changed: true };

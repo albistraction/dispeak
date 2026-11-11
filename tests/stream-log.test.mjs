@@ -98,3 +98,60 @@ test("log: quadros descartados pela decifragem por motivo, e segundo com descart
   assert.match(room, /console\.warn\("Concord: trocando a chave de cifragem \(alguém saiu\)"/);
   assert.match(room, /console\.warn\("Concord: faltou a chave de cifragem de"/);
 });
+
+// Alternância de resolução para quem assiste (2026-11-11): o log separa o encoder de quem transmite (a "f" muda de
+// resolução, fResChg > 0, todos trocam juntos) do SFU escolhendo a camada (a "f" fica parada e só quem assiste muda de res).
+test("log de quem transmite: campos por camada (taxa, alvo, limitação, trocas de resolução, encoder, camada parada), upload estimado e teto", () => {
+  const report = (timestamp, f, h) => [
+    { id: "F", type: "outbound-rtp", kind: "video", rid: "f", timestamp, frameWidth: 1920, frameHeight: 1032, framesPerSecond: 60, active: true, bytesSent: f.bytes, framesEncoded: f.frames, framesSent: f.frames, targetBitrate: 7_600_000, qualityLimitationReason: "none", qualityLimitationResolutionChanges: f.resChanges, encoderImplementation: "SimulcastEncoderAdapter (NVENC, NVENC)", powerEfficientEncoder: true, packetsSent: f.frames * 10, totalPacketSendDelay: 0 },
+    { id: "H", type: "outbound-rtp", kind: "video", rid: "h", timestamp, frameWidth: 960, frameHeight: 516, framesPerSecond: 60, active: true, bytesSent: h.bytes, framesEncoded: h.frames, framesSent: h.frames, targetBitrate: 1_900_000, qualityLimitationReason: "none", qualityLimitationResolutionChanges: 0, encoderImplementation: "SimulcastEncoderAdapter (NVENC, NVENC)", powerEfficientEncoder: true },
+    { id: "T", type: "transport", selectedCandidatePairId: "P" },
+    { id: "P", type: "candidate-pair", state: "succeeded", nominated: true, availableOutgoingBitrate: 12_345_000 },
+  ];
+  const first = readStreamLogCounters(report(0, { bytes: 0, frames: 0, resChanges: 2 }, { bytes: 0, frames: 0 }), 6000);
+  assert.equal(first.layerStats.length, 2);
+  assert.equal(first.availableKbps, 12345);
+  assert.equal(first.ceilingKbps, 6000);
+  const entry = streamLogEntry(first, readStreamLogCounters(report(1000, { bytes: 950_000, frames: 60, resChanges: 3 }, { bytes: 237_500, frames: 60 }), 6000));
+  assert.equal(entry.kbps, 7600, "a linha geral continua sendo a camada maior");
+  assert.equal(entry.availKbps, 12345);
+  assert.equal(entry.ceilKbps, 6000);
+  assert.equal(entry.fRes, "1920x1032");
+  assert.equal(entry.fKbps, 7600);
+  assert.equal(entry.fTgtKbps, 7600);
+  assert.equal(entry.fEnc, 60);
+  assert.equal(entry.fLim, "none");
+  assert.equal(entry.fResChg, 1, "o encoder trocou a resolução da f neste segundo");
+  assert.equal(entry.fActive, true);
+  assert.equal(entry.fHw, true);
+  assert.equal(entry.fImpl, "SimulcastEncoderAdapter (NVENC, NVENC)");
+  assert.equal(entry.hRes, "960x516");
+  assert.equal(entry.hKbps, 1900);
+  assert.equal(entry.hTgtKbps, 1900);
+  assert.equal(entry.hResChg, 0);
+  assert.equal(entry.problem, true, "troca de resolução pelo encoder é problema");
+
+  // a "f" parou de codificar enquanto a "h" segue: camada parada aparece como 0 e o segundo vira problema
+  const stalled = streamLogEntry(
+    readStreamLogCounters(report(1000, { bytes: 950_000, frames: 60, resChanges: 3 }, { bytes: 237_500, frames: 60 })),
+    readStreamLogCounters(report(2000, { bytes: 950_000, frames: 60, resChanges: 3 }, { bytes: 475_000, frames: 120 })));
+  assert.equal(stalled.fEnc, 0);
+  assert.equal(stalled.fKbps, 0);
+  assert.equal(stalled.hEnc, 60);
+  assert.equal(stalled.ceilKbps, null, "sem teto informado = livre");
+  assert.equal(stalled.problem, true);
+});
+
+test("log de quem assiste: troca de resolução, rid quando exposto e banda de entrada estimada", () => {
+  const pair = [{ id: "T", type: "transport", selectedCandidatePairId: "P" }, { id: "P", type: "candidate-pair", state: "succeeded", nominated: true, availableIncomingBitrate: 4_000_000 }];
+  const first = readStreamLogCounters([...inbound(0), ...pair]);
+  const same = streamLogEntry(first, readStreamLogCounters([...inbound(1000, { bytesReceived: 1000, framesReceived: 30, framesDecoded: 30 }), ...pair]));
+  assert.equal(same.resChg, false);
+  assert.equal(same.rid, null, "o Chromium não expõe o rid atrás do SFU");
+  assert.equal(same.availInKbps, 4000);
+  const switched = streamLogEntry(first, readStreamLogCounters([...inbound(1000, { frameWidth: 960, frameHeight: 516, bytesReceived: 1000, framesReceived: 30, framesDecoded: 30, keyFramesDecoded: 1, rid: "h" }), ...pair]));
+  assert.equal(switched.res, "960x516");
+  assert.equal(switched.resChg, true);
+  assert.equal(switched.key, 1, "a troca de camada chega com quadro-chave");
+  assert.equal(switched.rid, "h");
+});

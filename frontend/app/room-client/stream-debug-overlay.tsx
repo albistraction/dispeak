@@ -22,6 +22,8 @@ export function StreamDebugOverlay({ track, getReport, getE2eeStats, bottleneck,
   const lastCountersRef = useRef<StreamLogCounters | null>(null);
   const readReport = useEffectEvent((target: MediaStreamTrack) => getReport(target));
   const readE2ee = useEffectEvent(() => getE2eeStats?.() ?? null);
+  // teto automático em vigor (só da minha tela) para a linha do log: o getStats não o conhece
+  const readCeiling = useEffectEvent(() => ceiling?.kbps ?? null);
   useEffect(() => {
     let active = true;
     let previous: StreamStatsSnapshot | null = null;
@@ -32,7 +34,7 @@ export function StreamDebugOverlay({ track, getReport, getE2eeStats, bottleneck,
       const report = await readReport(track).catch(() => null);
       if (!active) return;
       const snapshot = report ? readVideoStats(report.values()) : null;
-      const counters = report ? readStreamLogCounters(report.values()) : null;
+      const counters = report ? readStreamLogCounters(report.values(), readCeiling()) : null;
       if (counters) {
         const e2ee = readE2ee();
         const entry = streamLogEntry(previousCounters, counters, e2ee, previousE2ee);

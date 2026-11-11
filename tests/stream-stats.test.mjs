@@ -91,3 +91,21 @@ test("encoder: mostra se a transmissão é codificada na CPU (software) ou na pl
   assert.equal(formatEncoder("MediaFoundationVideoEncodeAccelerator", true), "MediaFoundationVideoEncodeAccelerator · hardware");
   assert.equal(formatEncoder(null, null), "—");
 });
+
+test("simulcast: envio somado das camadas e camada de cima caindo no encoder por software", async () => {
+  const { sentKbpsAllLayers, topLayerSoftwareFallback, outboundUsesHardware } = await import("../frontend/app/room-client/stream-stats.ts");
+  const first = readVideoStats(outbound(1000, 100_000, 30)), second = readVideoStats(outbound(2000, 350_000, 60));
+  assert.equal(second.bytes, 350_000, "bytes continua sendo a camada maior");
+  assert.equal(second.sentBytesAllLayers, 350_010, "a soma inclui a camada de baixo e ignora o áudio");
+  assert.equal(sentKbpsAllLayers(first, second), 2000);
+  assert.equal(sentKbpsAllLayers(second, first), null, "contador que voltou");
+  const layers = (topHw, lowHw) => [
+    { type: "outbound-rtp", kind: "video", frameWidth: 1920, powerEfficientEncoder: topHw, encoderImplementation: topHw ? "NVENC" : "OpenH264" },
+    { type: "outbound-rtp", kind: "video", frameWidth: 960, powerEfficientEncoder: lowHw, encoderImplementation: lowHw ? "NVENC" : "OpenH264" },
+  ];
+  assert.deepEqual(topLayerSoftwareFallback(layers(false, true)), { top: "OpenH264", others: ["NVENC"] });
+  assert.equal(topLayerSoftwareFallback(layers(false, false)), null, "tudo em software desde o início: nada era esperado");
+  assert.deepEqual(topLayerSoftwareFallback(layers(false, false), true), { top: "OpenH264", others: ["OpenH264"] }, "havia hardware antes nesta publicação");
+  assert.equal(topLayerSoftwareFallback(layers(true, false)), null);
+  assert.equal(outboundUsesHardware(layers(false, true)), true);
+});

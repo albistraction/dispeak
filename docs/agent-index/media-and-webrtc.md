@@ -400,9 +400,21 @@ movimento (Jogo, captura nativa, webcam; `screenIsMotion`) = metade da resoluç�
 na mesma cadência; teto barato (20–25 % da cheia) para não roubar upload da
 cheia, já que o WebRTC enche as camadas de baixo primeiro. O descritor só leva `simulcast: true` se
 o navegador manteve as duas. Quem assiste pede `preferredRid: "f"` com
-`priorityOrdering`/`ridNotAvailable: "asciibetical"`; o SFU troca de camada por
-espectador, pela estimativa de banda dele. `applyScreenEncoding` reajusta a
+`priorityOrdering: "none"` (o SFU não desce sozinho pela banda) e
+`ridNotAvailable: "asciibetical"` (cai na `h` se a `f` sumir). Quem troca de
+camada é o espectador, com histerese: `[SYMBOL:stepSfuLayer]`
+(`frontend/app/room-client/sfu-layer.ts`), uma leitura por segundo em
+`CloudflareSfuSession.pollLayerSelection`, pedido por `setPreferredLayer` →
+`PUT …/tracks/update` (adendo de 2026-11-11 ao ADR 0003; antes o SFU deixava
+o espectador na `h` com a `f` estável). `applyScreenEncoding` reajusta a
 camada `h` junto com a cheia. Desligar: `SFU_SIMULCAST_LAYERS = 1`.
+
+O log da transmissão (`stream-log.ts`, "Copiar log" no painel de depuração)
+traz campos por camada no envio (`fRes`, `fEnc`, `fKbps`, `fTgtKbps`, `fLim`,
+`fResChg`, `fActive`, `fImpl`, `fHw`, idem `h…`, mais `availKbps` e `ceilKbps`)
+e, em quem assiste, `res`, `resChg`, `key`, `rid` (quando exposto) e
+`availInKbps`. O teto pelo upload (`stepUploadCeiling`) compara a estimativa
+com o envio somado das camadas (`sentKbpsAllLayers`).
 
 ## Criptografia ponta a ponta no SFU (ADR 0004)
 

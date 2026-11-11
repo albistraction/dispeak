@@ -55,7 +55,7 @@ import { VoiceSignalConnection, type SignalConnectCallbacks, type SignalConnectD
 import { buildVoiceChain, type PackageWorklet, type SuppressorWasm, type VoiceChain } from "./room-client/voice-chain";
 import { StreamDebugOverlay } from "./room-client/stream-debug-overlay";
 import { applyOutputToElement, onOutputDeviceChange, routedOutput } from "./audio-output";
-import { STREAM_DEBUG_STORAGE_KEY, readVideoStats, type StreamStatsSnapshot } from "./room-client/stream-stats";
+import { STREAM_DEBUG_STORAGE_KEY, outboundUsesHardware, readVideoStats, sentKbpsAllLayers, topLayerSoftwareFallback, type StreamStatsSnapshot } from "./room-client/stream-stats";
 import { BOTTLENECK_NOTICE_IDLE, CAPTURE_ADAPTATION_IDLE, CAPTURE_FALLBACK_FPS, SCREEN_BOTTLENECK_LABELS, SCREEN_BOTTLENECK_NOTICES, captureFpsBetween, diagnoseScreenBottleneck, markBottleneckAnnounced, pushScreenSample, stepBottleneckNotice, stepCaptureAdaptation, type ScreenBottleneck, OUTBOUND_RECOVERY_GATE_IDLE, evaluateOutboundStall, readOutboundProbe, stepOutboundRecoveryGate, type OutboundStallState, nativeSourceExpectsMotion, type NativeCaptureReading, withSourceMinimized } from "./room-client/stream-health";
 import { StreamStallIndicator } from "./room-client/stream-stall";
 import { MediaController, type MediaVolume } from "./room-client/media-controller";
@@ -484,6 +484,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const screenHealthSamplesRef = useRef<StreamStatsSnapshot[]>([]);
   const captureAdaptationRef = useRef(CAPTURE_ADAPTATION_IDLE);
   const bottleneckNoticeRef = useRef(BOTTLENECK_NOTICE_IDLE);
+  // Vigia do encoder por publicação no SFU (checkScreenEncoderFallback): já viu hardware e já avisou a queda da camada de cima.
+  const screenEncoderWatchRef = useRef<{ publication: SfuPublication | null; sawHardware: boolean; warned: boolean }>({ publication: null, sawHardware: false, warned: false });
   // Prioridade da voz e teto pelo upload (room-client/voice-priority.ts): estado dos dois controles, a última leitura
   // (throttle de PRIORITY_SAMPLE_MS) e o aviso de upload baixo, uma vez por transmissão. Reiniciados a cada startScreenTuning.
   const voicePriorityRef = useRef(VOICE_PRIORITY_IDLE);
@@ -1820,11 +1822,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   function describeTransmission(): NonNullable<VoiceConnectionStats["transmission"]> {
-    const samples = screenHealthSamplesRef.current, first = samples[0], last = samples.at(-1);
-    const elapsedMs = first && last ? last.timestamp - first.timestamp : 0;
+    const samples = screenHealthSamplesRef.current, last = samples.at(-1);
+    const sendKbps = sentKbpsAllLayers(samples[0], last); // todas as camadas: aparece ao lado do upload estimado, que cobre o envio inteiro
     return {
       viaSfu: Boolean(screenSfuPublicationRef.current),
-      sendKbps: first && last && elapsedMs > 0 ? Math.round(((last.bytes - first.bytes) * 8) / elapsedMs) : null,
+      sendKbps: sendKbps === null ? null : Math.round(sendKbps),
       limitation: last?.qualityLimitationReason ?? null,
       availableKbps: uploadCeilingRef.current.availableKbps,
       ceilingKbps: screenCeiling?.kbps ?? null,
@@ -5288,9 +5290,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     voicePriorityRef.current = priority.state;
     let changed = priority.changed;
     if (viaSfu) {
+      // O enviado soma as camadas do simulcast: a estimativa (availableOutgoingBitrate) cobre o envio inteiro, não só a
+      // "f". A "f" sozinha (bytes da camada maior) continua decidindo se quem segura o envio é o nosso próprio teto.
       const samples = screenHealthSamplesRef.current, first = samples[0], last = samples.at(-1);
       const elapsedMs = first && last ? last.timestamp - first.timestamp : 0;
-      const ceiling = stepUploadCeiling(uploadCeilingRef.current, { at, availableKbps: readSelectedPair(stats)?.availableOutgoingKbps ?? null, sentKbps: first && last && elapsedMs > 0 ? ((last.bytes - first.bytes) * 8) / elapsedMs : null, limitation: snapshot?.qualityLimitationReason ?? null }, nominal);
+      const topLayerKbps = first && last && elapsedMs > 0 && last.bytes >= first.bytes ? ((last.bytes - first.bytes) * 8) / elapsedMs : null;
+      const ceiling = stepUploadCeiling(uploadCeilingRef.current, { at, availableKbps: readSelectedPair(stats)?.availableOutgoingKbps ?? null, sentKbps: sentKbpsAllLayers(first, last), topLayerKbps, limitation: snapshot?.qualityLimitationReason ?? null }, nominal);
       uploadCeilingRef.current = ceiling.state;
       changed ||= ceiling.changed;
       const { ceilingKbps, availableKbps } = ceiling.state;
@@ -5320,6 +5325,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (sfuSender) await applyScreenEncoding(sfuSender, 1, 0, true);
     if (sfuSender) checkScreenHealth(sfuSender, sfuReport);
     if (sfuSender && sfuReport && sfuPublication) checkOutboundStall(sfuSender, sfuReport, sfuPublication);
+    if (sfuReport && sfuPublication) checkScreenEncoderFallback(sfuReport, sfuPublication);
 
     const peerCount = screenMeshSendersRef.current.size;
     if (peerCount === 0) return;
@@ -5349,6 +5355,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (!gate.allowed) { console.warn("Concord: o SFU não confirma a transmissão, mas a última recuperação foi há pouco; aguardando a janela", publication.sessionId); return; }
     console.warn("Concord: a transmissão não está chegando ao SFU; republicando", publication.sessionId);
     beginSfuRecovery(sfu, "o SFU parou de confirmar o envio da tela");
+  }
+
+  // Só diagnóstico, sem mudar nada: com simulcast H.264 uma camada pode cair no OpenH264 enquanto a outra segue na placa
+  // de vídeo. Avisa uma vez por publicação quando a camada de cima é software e havia hardware (outra camada ou antes).
+  function checkScreenEncoderFallback(report: RTCStatsReport, publication: SfuPublication) {
+    const watch = screenEncoderWatchRef.current.publication === publication ? screenEncoderWatchRef.current : (screenEncoderWatchRef.current = { publication, sawHardware: false, warned: false });
+    if (watch.warned) return;
+    const fallback = topLayerSoftwareFallback(report.values(), watch.sawHardware);
+    if (outboundUsesHardware(report.values())) watch.sawHardware = true;
+    if (!fallback) return;
+    watch.warned = true;
+    console.warn("Concord: a camada de cima da transmissão está no encoder por software, mas havia encoder por hardware", { top: fallback.top, others: fallback.others, sessionId: publication.sessionId });
   }
 
   function startScreenTuning() {

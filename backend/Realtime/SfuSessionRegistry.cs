@@ -77,6 +77,27 @@ public sealed class SfuSessionRegistry(IVoiceRealtimeBackplane backplane)
         return ValidationResult.Ok;
     }
 
+    /// Troca de camada do simulcast numa assinatura existente (tracks/update): além das regras da
+    /// assinatura (dono da sessão, track publicada na mesma sala), só tracks remotas com o `mid` do
+    /// receptor e, se houver, um `simulcast.preferredRid` curto. Nada de publicar por este caminho.
+    public async Task<ValidationResult> ValidateTrackUpdateAsync(string ownerSessionId, Guid roomId, Guid userId, JsonElement body, CancellationToken cancellationToken)
+    {
+        var validation = await ValidateTrackRequestAsync(ownerSessionId, roomId, userId, body, cancellationToken);
+        if (!validation.Valid) return validation;
+        foreach (var track in body.GetProperty("tracks").EnumerateArray())
+        {
+            var location = track.GetProperty("location").GetString();
+            var mid = track.TryGetProperty("mid", out var midNode) && midNode.ValueKind == JsonValueKind.String ? midNode.GetString() : null;
+            if (location != "remote" || mid is null || mid.Length is < 1 or > 16)
+                return new(false, "Troca de camada inválida.", InvalidRequestCode);
+            if (!track.TryGetProperty("simulcast", out var simulcast)) continue;
+            var rid = simulcast.ValueKind == JsonValueKind.Object && simulcast.TryGetProperty("preferredRid", out var ridNode) && ridNode.ValueKind == JsonValueKind.String ? ridNode.GetString() : null;
+            if (rid is null || rid.Length is < 1 or > 16)
+                return new(false, "Troca de camada inválida.", InvalidRequestCode);
+        }
+        return ValidationResult.Ok;
+    }
+
     public Task RegisterPublishedTracksAsync(string sessionId, JsonElement body, CancellationToken cancellationToken)
     {
         if (!body.TryGetProperty("tracks", out var tracks) || tracks.ValueKind != JsonValueKind.Array) return Task.CompletedTask;

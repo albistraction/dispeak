@@ -2,6 +2,7 @@ import { ApiError, api } from "./api-client";
 import { SfuProxyError, classifySfuProxyError, rejectedRemoteTrack, classifyTransportState, evaluateFreezeSample, stillDownAfterGracePeriod, type FreezeSample } from "./room-client/sfu-recovery";
 import { offersBaselineH264, withSfuVideoTuning } from "./room-client/sfu-sdp";
 import { KEYFRAME_RESCUE_POLL_MS, stepKeyframeRescue, type KeyframeRescueState } from "./room-client/keyframe-rescue";
+import { sfuLayerIdle, stepSfuLayer, type SfuLayerRid, type SfuLayerState } from "./room-client/sfu-layer";
 import { publicStunServers } from "./room-client/rtc-config";
 import { FrameCryptor, SFU_E2EE_ENABLED, detectE2eeSupport, type E2eeKeyStore, type E2eeSupport } from "./room-client/e2ee";
 import type { SimulcastLowLayer } from "./screen-quality";
@@ -41,7 +42,12 @@ export type SfuSubscribeOptions = {
 
 /** Camadas de simulcast do SFU. A primeira é a qualidade de sempre; a outra existe só para quem não aguenta a cheia. */
 export const SFU_SIMULCAST_RIDS = ["f", "h"] as const;
-const SIMULCAST_PULL = { preferredRid: SFU_SIMULCAST_RIDS[0], priorityOrdering: "asciibetical", ridNotAvailable: "asciibetical" } as const;
+// Adendo de 2026-11-11 ao ADR 0003: priorityOrdering "none" — o SFU não desce de camada pela própria estimativa de banda
+// (com "asciibetical" quem assistia ficou 142 s na "h" com a "f" chegando estável ao SFU). Quem desce é o espectador, com
+// histerese (room-client/sfu-layer.ts, setPreferredLayer). ridNotAvailable "asciibetical": se a "f" sumir, cai na "h".
+const SIMULCAST_PULL = { preferredRid: SFU_SIMULCAST_RIDS[0], priorityOrdering: "none", ridNotAvailable: "asciibetical" } as const;
+/** Leitura da escolha de camada (room-client/sfu-layer.ts): uma por segundo. */
+const LAYER_POLL_MS = 1_000;
 
 // `connecting`/`connected` espelham o RTCPeerConnection cru. `recovering`
 // aparece enquanto o transporte está `disconnected` — pode voltar sozinho,
@@ -119,6 +125,9 @@ export class CloudflareSfuSession {
   private readonly freezeState = new Map<string, FreezeSample>();
   private rescueInterval: ReturnType<typeof setInterval> | null = null;
   private readonly rescueState = new Map<string, KeyframeRescueState>();
+  private layerInterval: ReturnType<typeof setInterval> | null = null;
+  // Assinaturas de vídeo com simulcast, pela id da faixa recebida: camada pedida (com histerese) e pedidos de quadro-chave do resgate.
+  private readonly layerSelection = new Map<string, { descriptor: SfuTrackDescriptor; state: SfuLayerState; rescues: number; busy: boolean }>();
   // Ver withHardwareH264 (room-client/sfu-sdp.ts): o perfil H.264 que usa a placa de vídeo.
   private readonly hardwareH264 = typeof RTCRtpSender !== "undefined" && typeof RTCRtpSender.getCapabilities === "function" && offersBaselineH264(RTCRtpSender.getCapabilities("video")?.codecs);
 
@@ -147,6 +156,59 @@ export class CloudflareSfuSession {
     }
     this.startFreezeWatchdog();
     if (this.cryptor) this.rescueInterval = setInterval(() => void this.pollKeyframeRescue(), KEYFRAME_RESCUE_POLL_MS);
+    this.layerInterval = setInterval(() => void this.pollLayerSelection(), LAYER_POLL_MS);
+  }
+
+  // Escolha da camada do simulcast (room-client/sfu-layer.ts): uma leitura por segundo de cada assinatura com camadas.
+  // A troca só sai com problema sustentado na "f" ou calma longa na "h"; se o pedido falhar, o estado anterior fica.
+  private async pollLayerSelection() {
+    if (this.closed || this.layerSelection.size === 0 || this.phase !== "connected") return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      // aba escondida não decodifica de verdade: recomeça a referência para o intervalo não virar "problema"
+      for (const entry of this.layerSelection.values()) entry.state = { ...entry.state, last: null };
+      return;
+    }
+    let report: RTCStatsReport;
+    try { report = await this.peer.getStats(); }
+    catch { return; }
+    const now = Date.now();
+    for (const stat of report.values()) {
+      if (stat.type !== "inbound-rtp" || stat.kind !== "video") continue;
+      const entry = this.layerSelection.get(String(stat.trackIdentifier ?? ""));
+      if (!entry || entry.busy) continue;
+      const previous = entry.state;
+      const step = stepSfuLayer(previous, {
+        at: now, framesReceived: Number(stat.framesReceived ?? 0), bytesReceived: Number(stat.bytesReceived ?? 0), packetsReceived: Number(stat.packetsReceived ?? 0),
+        packetsLost: Number(stat.packetsLost ?? 0), freezeCount: Number(stat.freezeCount ?? 0), pliCount: Number(stat.pliCount ?? 0), keyframeRescues: entry.rescues,
+        frameWidth: typeof stat.frameWidth === "number" ? stat.frameWidth : null,
+      });
+      entry.state = step.state;
+      if (!step.request) continue;
+      const rid = step.request;
+      entry.busy = true;
+      console.warn(`Concord: pedindo a camada "${rid}" da transmissão ao SFU`, step.reason);
+      void this.setPreferredLayer(entry.descriptor, rid)
+        .catch((error) => { entry.state = { ...previous, last: step.state.last }; console.warn("Concord: o SFU recusou a troca de camada", error); })
+        .finally(() => { entry.busy = false; });
+    }
+  }
+
+  /** Pede ao SFU outra camada do simulcast de uma assinatura (tracks/update, pelo proxy do backend); o SFU manda um
+   *  quadro-chave da camada nova. Sem efeito em assinatura sem camadas ou que já saiu. */
+  setPreferredLayer(descriptor: SfuTrackDescriptor, rid: SfuLayerRid): Promise<void> {
+    return this.enqueue(async () => {
+      if (this.closed || !descriptor.simulcast) return;
+      const track = this.subscribed.get(sfuTrackKey(descriptor));
+      const mid = track ? this.peer.getTransceivers().find((transceiver) => transceiver.receiver.track === track)?.mid ?? null : null;
+      if (!mid) return;
+      const response = await this.request<CloudflareNegotiationResponse>("tracks/update", "PUT", {
+        tracks: [{ location: "remote", sessionId: descriptor.sessionId, trackName: descriptor.trackName, mid, simulcast: { ...SIMULCAST_PULL, preferredRid: rid } }],
+      });
+      this.throwIfSfuError(response);
+      const failed = response.tracks?.find((item) => item.errorCode);
+      if (failed) throw new Error(failed.errorDescription || `Falha SFU: ${failed.errorCode}`);
+      await this.answerServerOffer(response);
+    });
   }
 
   // Resgate de quadro-chave (room-client/keyframe-rescue.ts): pacote perdido que o SFU não retransmite trava a imagem
@@ -169,6 +231,8 @@ export class CloudflareSfuSession {
       if (!request) continue;
       const receiver = this.peer.getReceivers().find((candidate) => candidate.track?.id === trackId);
       const sent = receiver ? this.cryptor.requestKeyFrame(receiver) : false;
+      const layer = this.layerSelection.get(trackId);
+      if (layer) layer.rescues += 1;
       console.warn("Concord: imagem travada esperando retransmissão; pedindo quadro-chave", sent ? "pedido enviado" : "sem como pedir neste navegador");
     }
     for (const trackId of [...this.rescueState.keys()]) if (!seen.has(trackId)) this.rescueState.delete(trackId);
@@ -492,6 +556,8 @@ export class CloudflareSfuSession {
         const receiver = this.peer.getTransceivers().find((transceiver) => transceiver.receiver.track === track)?.receiver;
         const jitterBufferMs = options.jitterBufferMs === undefined ? SFU_SCREEN_JITTER_BUFFER_MS : options.jitterBufferMs;
         if (receiver && jitterBufferMs !== null && "jitterBufferTarget" in receiver) receiver.jitterBufferTarget = jitterBufferMs;
+        // assinatura com camadas: começa na "f" e a escolha da camada (pollLayerSelection) passa a acompanhar
+        if (descriptor.kind === "video" && descriptor.simulcast) this.layerSelection.set(track.id, { descriptor, state: sfuLayerIdle(Date.now()), rescues: 0, busy: false });
       }
       return stream;
     });
@@ -540,7 +606,9 @@ export class CloudflareSfuSession {
   forgetSubscription(tracks: SfuTrackDescriptor[]) {
     for (const descriptor of tracks) {
       const key = sfuTrackKey(descriptor);
-      this.subscribed.get(key)?.stop();
+      const track = this.subscribed.get(key);
+      if (track) this.layerSelection.delete(track.id);
+      track?.stop();
       this.subscribed.delete(key);
     }
   }
@@ -551,6 +619,8 @@ export class CloudflareSfuSession {
     this.clearDisconnectTimer();
     if (this.freezeInterval !== null) { clearInterval(this.freezeInterval); this.freezeInterval = null; }
     if (this.rescueInterval !== null) { clearInterval(this.rescueInterval); this.rescueInterval = null; }
+    if (this.layerInterval !== null) { clearInterval(this.layerInterval); this.layerInterval = null; }
+    this.layerSelection.clear();
     this.freezeState.clear();
     this.published.clear();
     for (const track of this.subscribed.values()) track.stop();
@@ -595,7 +665,7 @@ export class CloudflareSfuSession {
     });
   }
 
-  private async request<T>(operation: "tracks" | "tracks/close" | "renegotiate", method: "POST" | "PUT", body: object) {
+  private async request<T>(operation: "tracks" | "tracks/close" | "tracks/update" | "renegotiate", method: "POST" | "PUT", body: object) {
     try {
       return await api<T>(`/api/calls/${this.roomId}/sfu/sessions/${encodeURIComponent(this.sessionId)}/${operation}`, {
         method,

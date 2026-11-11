@@ -75,6 +75,46 @@ public sealed class SfuSessionRegistryTests
         Assert.Equal("Sessão SFU inválida.", result.Error);
     }
 
+    // Troca de camada do simulcast (tracks/update): só assinatura existente (remota, com mid) a uma track da sala.
+    [Theory]
+    [InlineData("""{"tracks":[{"location":"remote","sessionId":"publisher-session","trackName":"screen-video","mid":"3","simulcast":{"preferredRid":"h","priorityOrdering":"none","ridNotAvailable":"asciibetical"}}]}""", true)]
+    [InlineData("""{"tracks":[{"location":"remote","sessionId":"publisher-session","trackName":"screen-video","simulcast":{"preferredRid":"h"}}]}""", false)]
+    [InlineData("""{"tracks":[{"location":"remote","sessionId":"publisher-session","trackName":"screen-video","mid":3,"simulcast":{"preferredRid":"h"}}]}""", false)]
+    [InlineData("""{"tracks":[{"location":"remote","sessionId":"publisher-session","trackName":"screen-video","mid":"3","simulcast":{"preferredRid":""}}]}""", false)]
+    [InlineData("""{"tracks":[{"location":"remote","sessionId":"publisher-session","trackName":"screen-video","mid":"3","simulcast":"h"}]}""", false)]
+    [InlineData("""{"tracks":[{"location":"local","trackName":"screen-video","mid":"3"}]}""", false)]
+    [InlineData("""{"tracks":[{"location":"remote","sessionId":"publisher-session","trackName":"outra-track","mid":"3","simulcast":{"preferredRid":"h"}}]}""", false)]
+    public async Task Troca_de_camada_valida_so_assinatura_remota_com_mid_e_rid(string body, bool valid)
+    {
+        var registry = new SfuSessionRegistry(new InMemoryVoiceRealtimeBackplane());
+        var room = Guid.NewGuid();
+        var viewer = Guid.NewGuid();
+        await registry.RegisterAsync("publisher-session", room, Guid.NewGuid(), CancellationToken.None);
+        await registry.RegisterAsync("viewer-session", room, viewer, CancellationToken.None);
+        await registry.RegisterPublishedTracksAsync("publisher-session", Published, CancellationToken.None);
+
+        var result = await registry.ValidateTrackUpdateAsync("viewer-session", room, viewer, Json(body), CancellationToken.None);
+
+        Assert.Equal(valid, result.Valid);
+        if (!valid) Assert.NotEqual(SfuSessionRegistry.SessionInvalidCode, result.Code);
+    }
+
+    [Fact]
+    public async Task Troca_de_camada_na_sessao_de_outra_pessoa_e_recusada()
+    {
+        var registry = new SfuSessionRegistry(new InMemoryVoiceRealtimeBackplane());
+        var room = Guid.NewGuid();
+        await registry.RegisterAsync("publisher-session", room, Guid.NewGuid(), CancellationToken.None);
+        await registry.RegisterAsync("viewer-session", room, Guid.NewGuid(), CancellationToken.None);
+        await registry.RegisterPublishedTracksAsync("publisher-session", Published, CancellationToken.None);
+        var body = Json("""{"tracks":[{"location":"remote","sessionId":"publisher-session","trackName":"screen-video","mid":"3","simulcast":{"preferredRid":"h"}}]}""");
+
+        var result = await registry.ValidateTrackUpdateAsync("viewer-session", room, Guid.NewGuid(), body, CancellationToken.None);
+
+        Assert.False(result.Valid);
+        Assert.Equal(SfuSessionRegistry.SessionInvalidCode, result.Code);
+    }
+
     /// Relógio manual: os testes de TTL avançam o tempo em vez de esperar (sem Task.Delay, determinísticos).
     private sealed class ManualTime : TimeProvider
     {

@@ -33,6 +33,9 @@ public sealed class CloudflareSfuService(
     public async Task<CloudflareSfuResult> CloseTracksAsync(string sessionId, JsonElement body, CancellationToken ct) =>
         await SendAsync(HttpMethod.Put, $"sessions/{Uri.EscapeDataString(sessionId)}/tracks/close", body, ct);
 
+    public async Task<CloudflareSfuResult> UpdateTracksAsync(string sessionId, JsonElement body, CancellationToken ct) =>
+        await SendAsync(HttpMethod.Put, $"sessions/{Uri.EscapeDataString(sessionId)}/tracks/update", body, ct);
+
     private async Task<CloudflareSfuResult> SendAsync(HttpMethod method, string relativePath, JsonElement? body, CancellationToken ct)
     {
         var appId = configuration["CLOUDFLARE_SFU_APP_ID"]?.Trim();

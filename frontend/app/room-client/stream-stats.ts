@@ -8,6 +8,9 @@ export type StreamStatsSnapshot = {
   direction: "outbound" | "inbound";
   timestamp: number;
   bytes: number;
+  /** Bytes enviados somando TODAS as camadas de vídeo (simulcast "f" + "h"); no recebimento, igual a `bytes`. É o que se
+   *  compara com availableOutgoingBitrate, que cobre o envio inteiro — `bytes` é só a camada maior. */
+  sentBytesAllLayers: number;
   frames: number;
   framesPerSecond: number | null;
   /** Quadros/s que a captura (media-source) entrega ao encoder — só no envio. Abaixo do pedido = o limite está na captura, não no WebRTC. */
@@ -47,6 +50,7 @@ export function readVideoStats(report: Iterable<RawStats>): StreamStatsSnapshot 
     .sort((left, right) => (num(right.frameWidth) ?? 0) - (num(left.frameWidth) ?? 0))[0];
   if (!rtp) return null;
   const outbound = rtp.type === "outbound-rtp";
+  const bytes = num(outbound ? rtp.bytesSent : rtp.bytesReceived) ?? 0;
   const codec = typeof rtp.codecId === "string" ? byId.get(rtp.codecId) : undefined;
   const mime = typeof codec?.mimeType === "string" ? codec.mimeType.replace(/^video\//i, "") : null;
   const remote = outbound && typeof rtp.remoteId === "string" ? byId.get(rtp.remoteId) : stats.find((stat) => stat.type === "remote-inbound-rtp" && isVideo(stat));
@@ -55,7 +59,8 @@ export function readVideoStats(report: Iterable<RawStats>): StreamStatsSnapshot 
   return {
     direction: outbound ? "outbound" : "inbound",
     timestamp: num(rtp.timestamp) ?? 0,
-    bytes: num(outbound ? rtp.bytesSent : rtp.bytesReceived) ?? 0,
+    bytes,
+    sentBytesAllLayers: outbound ? stats.filter((stat) => stat.type === "outbound-rtp" && isVideo(stat)).reduce((sum, stat) => sum + (num(stat.bytesSent) ?? 0), 0) : bytes,
     frames: num(outbound ? rtp.framesEncoded : rtp.framesDecoded) ?? 0,
     framesPerSecond: num(rtp.framesPerSecond),
     captureFps: outbound ? num(source?.framesPerSecond) : null,
@@ -83,6 +88,33 @@ export function computeStreamRates(previous: StreamStatsSnapshot | null, next: S
   const bitrateKbps = valid ? ((next.bytes - previous.bytes) * 8) / elapsedMs : null;
   const measuredFps = valid ? ((next.frames - previous.frames) * 1000) / elapsedMs : null;
   return { ...next, bitrateKbps, fps: next.framesPerSecond ?? measuredFps };
+}
+
+/** Envio de vídeo (kbps) somando as camadas, entre a primeira e a última leitura da janela; null sem intervalo ou com contador
+ *  que voltou. É o "enviado" que o teto pelo upload (stepUploadCeiling) compara com a estimativa do link, que cobre o envio
+ *  inteiro: com simulcast, a camada maior sozinha (`bytes`) subestimava o envio e decidia o teto pelo número errado. */
+export function sentKbpsAllLayers(first: StreamStatsSnapshot | undefined, last: StreamStatsSnapshot | undefined): number | null {
+  if (!first || !last || first.direction !== last.direction) return null;
+  const elapsedMs = last.timestamp - first.timestamp;
+  if (!(elapsedMs > 0) || last.sentBytesAllLayers < first.sentBytesAllLayers) return null;
+  return ((last.sentBytesAllLayers - first.sentBytesAllLayers) * 8) / elapsedMs;
+}
+
+/** Alguma camada de vídeo do envio está na placa de vídeo (powerEfficientEncoder). */
+export function outboundUsesHardware(report: Iterable<RawStats>): boolean {
+  return [...report].some((stat) => stat.type === "outbound-rtp" && isVideo(stat) && stat.powerEfficientEncoder === true);
+}
+
+/** Camada de cima (a maior resolução) codificada por software enquanto havia sinal de hardware: outra camada na placa, ou
+ *  hardware já visto nesta publicação (`sawHardware`). Só diagnóstico — o simulcast H.264 pode cair no OpenH264 numa
+ *  camada só. null = nada a apontar. */
+export function topLayerSoftwareFallback(report: Iterable<RawStats>, sawHardware = false): { top: string | null; others: (string | null)[] } | null {
+  const [top, ...others] = [...report].filter((stat) => stat.type === "outbound-rtp" && isVideo(stat))
+    .sort((left, right) => (num(right.frameWidth) ?? 0) - (num(left.frameWidth) ?? 0));
+  if (!top || top.powerEfficientEncoder !== false) return null;
+  if (!sawHardware && !others.some((stat) => stat.powerEfficientEncoder === true)) return null;
+  const implementation = (stat: RawStats) => typeof stat.encoderImplementation === "string" ? stat.encoderImplementation : null;
+  return { top: implementation(top), others: others.map(implementation) };
 }
 
 const QUALITY_LIMITATION_LABELS: Record<string, string> = { none: "nenhuma", cpu: "CPU", bandwidth: "banda", other: "outra" };

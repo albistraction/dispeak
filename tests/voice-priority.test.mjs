@@ -150,3 +150,39 @@ test("teto pelo upload: link caiu de verdade abaixo do teto ainda baixa", () => 
   assert.equal(step.changed, true);
   assert.equal(step.state.ceilingKbps, 2250);
 });
+
+// Regressão (2026-11-11): com simulcast, o "enviado" era só a camada maior (readVideoStats fica com a "f"), mas a
+// estimativa do link (availableOutgoingBitrate) cobre o envio inteiro, "h" incluída. O controle subestimava o envio,
+// não confiava na estimativa com o link cheio e, ao contrário, tentava subir o teto.
+test("teto pelo upload compara a estimativa com o envio de TODAS as camadas, e o próprio teto só com a camada cheia", async () => {
+  const { readVideoStats, sentKbpsAllLayers } = await import("../frontend/app/room-client/stream-stats.ts");
+  const report = (timestamp, fBytes, hBytes) => [
+    { id: "F", type: "outbound-rtp", kind: "video", rid: "f", timestamp, frameWidth: 1920, frameHeight: 1032, bytesSent: fBytes, framesEncoded: timestamp / 10 },
+    { id: "H", type: "outbound-rtp", kind: "video", rid: "h", timestamp, frameWidth: 960, frameHeight: 516, bytesSent: hBytes, framesEncoded: timestamp / 10 },
+  ];
+  // f a 5 200 kbps + h a 1 500 kbps = 6 700 kbps de 7 500 estimados: o link está cheio
+  const first = readVideoStats(report(1000, 0, 0)), last = readVideoStats(report(2000, 650_000, 187_500));
+  const topLayerKbps = ((last.bytes - first.bytes) * 8) / 1000;
+  assert.equal(topLayerKbps, 5200);
+  assert.equal(sentKbpsAllLayers(first, last), 6700);
+  const sample = { at: 0, availableKbps: 7500, sentKbps: sentKbpsAllLayers(first, last), topLayerKbps, limitation: "none" };
+  const step = stepUploadCeiling(UPLOAD_CEILING_IDLE, sample, 8000);
+  assert.equal(step.changed, true, "envio somado encosta na estimativa: ela vale como limite do link");
+  assert.equal(step.state.ceilingKbps, 5600, "75 % de 7 500, para baixo em 50");
+  assert.equal(stepUploadCeiling(UPLOAD_CEILING_IDLE, { ...sample, sentKbps: topLayerKbps, topLayerKbps: undefined }, 8000).changed, false, "só a camada maior (o bug) não confiava na estimativa");
+
+  // Com teto de 5 000 em vigor: f 3 000 + h 1 250 = 4 250 de 5 000 estimados. Quem limita é o link, não o teto (a f está
+  // longe dele); somar a h no "encostou no próprio teto" travaria o degrau.
+  const capped = { ceilingKbps: 5000, changedAt: -60_000, availableKbps: 5000 };
+  const down = stepUploadCeiling(capped, { at: 0, availableKbps: 5000, sentKbps: 4250, topLayerKbps: 3000, limitation: "bandwidth" }, 8000);
+  assert.equal(down.changed, true);
+  assert.equal(down.state.ceilingKbps, 3750);
+  assert.equal(stepUploadCeiling(capped, { at: 0, availableKbps: 5000, sentKbps: 4250, topLayerKbps: 4300, limitation: "bandwidth" }, 8000).state.ceilingKbps !== 3750, true, "a f encostada no teto continua sendo limite nosso");
+});
+
+test("o reajuste da tela usa o envio somado das camadas no teto pelo upload e no resumo da transmissão", async () => {
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  assert.match(room, /sentKbps: sentKbpsAllLayers\(first, last\), topLayerKbps,/);
+  assert.match(room, /const sendKbps = sentKbpsAllLayers\(samples\[0\], last\);/);
+  assert.match(room, /if \(sfuReport && sfuPublication\) checkScreenEncoderFallback\(sfuReport, sfuPublication\);/);
+});

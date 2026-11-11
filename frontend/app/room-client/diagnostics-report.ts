@@ -26,6 +26,8 @@ export type TransportSummary = {
   relayProtocol: string | null;
   rttMs: number | null;
   availableOutgoingKbps: number | null;
+  /** availableIncomingBitrate do par em uso (quem assiste); muitos navegadores não preenchem. */
+  availableIncomingKbps: number | null;
 };
 
 export type OutboundSummary = {
@@ -37,6 +39,10 @@ export type OutboundSummary = {
   fps: number | null;
   targetKbps: number | null;
   qualityLimitation: string | null;
+  /** qualityLimitationResolutionChanges: quantas vezes o próprio encoder trocou a resolução desta camada (acumulado). */
+  resolutionChanges: number | null;
+  /** false = a camada está desligada no sender (simulcast pausado). */
+  active: boolean | null;
   encoder: string | null;
   hardwareEncoder: boolean | null;
   nack: number | null;
@@ -49,6 +55,8 @@ export type OutboundSummary = {
 
 export type InboundSummary = {
   kind: string;
+  /** rid da camada recebida, quando o navegador expõe (atrás do SFU o Chromium costuma não expor). */
+  rid: string | null;
   codec: string | null;
   lossPercent: number | null;
   jitterMs: number | null;
@@ -123,6 +131,7 @@ export function summarizeConnection(report: Iterable<RawStats>): ConnectionSumma
     relayProtocol: local?.candidateType === "relay" ? str(local.relayProtocol) : null,
     rttMs: round(num(pair?.currentRoundTripTime) === null ? null : num(pair?.currentRoundTripTime)! * 1000, 0),
     availableOutgoingKbps: round(num(pair?.availableOutgoingBitrate) === null ? null : num(pair?.availableOutgoingBitrate)! / 1000, 0),
+    availableIncomingKbps: round(num(pair?.availableIncomingBitrate) === null ? null : num(pair?.availableIncomingBitrate)! / 1000, 0),
   } : null;
 
   const remoteInbound = new Map(stats.filter((stat) => stat.type === "remote-inbound-rtp").map((stat) => [stat.localId, stat]));
@@ -140,6 +149,8 @@ export function summarizeConnection(report: Iterable<RawStats>): ConnectionSumma
       fps: round(num(stat.framesPerSecond)),
       targetKbps: target === null ? null : Math.round(target / 1000),
       qualityLimitation: str(stat.qualityLimitationReason),
+      resolutionChanges: num(stat.qualityLimitationResolutionChanges),
+      active: typeof stat.active === "boolean" ? stat.active : null,
       encoder: str(stat.encoderImplementation),
       hardwareEncoder: typeof stat.powerEfficientEncoder === "boolean" ? stat.powerEfficientEncoder : null,
       nack: num(stat.nackCount),
@@ -159,6 +170,7 @@ export function summarizeConnection(report: Iterable<RawStats>): ConnectionSumma
     const concealed = num(stat.concealedSamples), samples = num(stat.totalSamplesReceived);
     return {
       kind: str(stat.kind) ?? "?",
+      rid: str(stat.rid),
       codec: codecOf(byId, stat),
       lossPercent: received + lost > 0 ? round((lost / (received + lost)) * 100) : null,
       jitterMs: jitter === null ? null : round(jitter * 1000),
@@ -201,6 +213,8 @@ export function diagnoseConnections(peers: ConnectionSummary[], sfu: (Connection
       if (out.qualityLimitation === "cpu") findings.add(`Transmissor: o encoder${out.encoder ? ` (${out.encoder})` : ""} está limitado pela CPU.`);
       if (out.qualityLimitation === "bandwidth") findings.add("Transmissor: o upload não comporta a qualidade pedida (limitação por banda).");
       if (out.kind === "video" && out.hardwareEncoder === false) findings.add(`Transmissor: vídeo codificado por software${out.encoder ? ` (${out.encoder})` : ""}.`);
+      if (out.kind === "video" && out.active === false) findings.add(`Transmissor: a camada ${out.rid ?? "de vídeo"} está desligada no envio.`);
+      if (out.kind === "video" && out.resolutionChanges !== null && out.resolutionChanges > 0) findings.add(`Transmissor: o encoder trocou a resolução${out.rid ? ` da camada ${out.rid}` : ""} ${out.resolutionChanges} vez(es) para se adaptar.`);
       if (out.remoteLossPercent !== null && out.remoteLossPercent > FINDING_LOSS_PERCENT) findings.add(`Rede: ${out.remoteLossPercent} % do que sai daqui se perde no caminho.`);
     }
     for (const input of connection.inbound) {

@@ -38,16 +38,51 @@ export type StreamLogCounters = {
   sourceFrames: number | null;
   qualityLimitation: string | null;
   layers: string | null;
+  /** Cada camada de vídeo do envio (simulcast "f"/"h"), na ordem de resolução; vazio no recebimento. */
+  layerStats: StreamLogLayer[];
+  /** availableOutgoingBitrate (out) / availableIncomingBitrate (in) do par de candidatos em uso, em kbps. */
+  availableKbps: number | null;
+  /** Teto automático da tela em vigor (prioridade da voz / upload), em kbps; null = livre (vale o teto da qualidade). Só no envio. */
+  ceilingKbps: number | null;
+  /** rid da camada recebida, se o navegador expuser no inbound-rtp (atrás do SFU o Chromium costuma não expor). */
+  rid: string | null;
+};
+
+export type StreamLogLayer = {
+  rid: string;
+  width: number | null;
+  height: number | null;
+  /** framesPerSecond do navegador */
+  fps: number | null;
+  bytes: number;
+  framesEncoded: number;
+  /** outbound-rtp.active: false = a camada está desligada no sender. */
+  active: boolean | null;
+  targetBitrate: number | null;
+  limitation: string | null;
+  /** qualityLimitationResolutionChanges: trocas de resolução feitas pela adaptação do próprio encoder (acumulado). */
+  resolutionChanges: number;
+  implementation: string | null;
+  hardware: boolean | null;
 };
 
 export type StreamLogEntry = Record<string, string | number | boolean | null> & { problem: boolean };
 
 const num = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : 0;
 const opt = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : null;
+const str = (value: unknown) => typeof value === "string" ? value : null;
 const isVideo = (stat: RawStats) => stat.kind === "video" || stat.mediaType === "video";
 
-/** Contadores da camada de maior resolução (como o painel). No envio, `layers` resume cada camada: "f 1440x900@33 h 720x450@33". */
-export function readStreamLogCounters(report: Iterable<RawStats>): StreamLogCounters | null {
+function selectedPair(stats: RawStats[], byId: Map<unknown, RawStats>): RawStats | undefined {
+  const transport = stats.find((stat) => stat.type === "transport" && typeof stat.selectedCandidatePairId === "string");
+  return (transport ? byId.get(transport.selectedCandidatePairId) : undefined)
+    ?? stats.find((stat) => stat.type === "candidate-pair" && stat.state === "succeeded" && (stat.nominated === true || stat.selected === true));
+}
+
+/** Contadores da camada de maior resolução (como o painel). No envio, `layers` resume cada camada: "f 1440x900@33 h 720x450@33",
+ *  e `layerStats` guarda os contadores de cada uma (a linha do log sai com campos por rid: fRes, fKbps, hRes…).
+ *  `ceilingKbps`: o teto automático em vigor, que não está no getStats (quem chama passa). */
+export function readStreamLogCounters(report: Iterable<RawStats>, ceilingKbps: number | null = null): StreamLogCounters | null {
   const stats = [...report];
   const byId = new Map(stats.map((stat) => [stat.id, stat]));
   const rtps = stats.filter((stat) => (stat.type === "outbound-rtp" || stat.type === "inbound-rtp") && isVideo(stat))
@@ -59,7 +94,24 @@ export function readStreamLogCounters(report: Iterable<RawStats>): StreamLogCoun
   const source = stats.find((stat) => stat.type === "media-source" && isVideo(stat));
   const implementation = out ? rtp.encoderImplementation : rtp.decoderImplementation;
   const hardware = out ? rtp.powerEfficientEncoder : rtp.powerEfficientDecoder;
-  const layers = out ? rtps.filter((stat) => stat.type === "outbound-rtp")
+  const outLayers = out ? rtps.filter((stat) => stat.type === "outbound-rtp") : [];
+  const layerStats = outLayers.map((stat, index): StreamLogLayer => ({
+    rid: str(stat.rid) ?? `l${index}`,
+    width: opt(stat.frameWidth),
+    height: opt(stat.frameHeight),
+    fps: opt(stat.framesPerSecond),
+    bytes: num(stat.bytesSent),
+    framesEncoded: num(stat.framesEncoded),
+    active: typeof stat.active === "boolean" ? stat.active : null,
+    targetBitrate: opt(stat.targetBitrate),
+    limitation: str(stat.qualityLimitationReason),
+    resolutionChanges: num(stat.qualityLimitationResolutionChanges),
+    implementation: str(stat.encoderImplementation),
+    hardware: typeof stat.powerEfficientEncoder === "boolean" ? stat.powerEfficientEncoder : null,
+  }));
+  const pair = selectedPair(stats, byId);
+  const available = opt(out ? pair?.availableOutgoingBitrate : pair?.availableIncomingBitrate);
+  const layers = out ? outLayers
     .map((stat) => `${typeof stat.rid === "string" ? stat.rid : "-"} ${opt(stat.frameWidth) ?? "?"}x${opt(stat.frameHeight) ?? "?"}@${opt(stat.framesPerSecond) ?? 0}`).join(" ") : null;
   return {
     direction: out ? "out" : "in",
@@ -91,11 +143,39 @@ export function readStreamLogCounters(report: Iterable<RawStats>): StreamLogCoun
     sourceFrames: out ? opt(source?.frames) : null,
     qualityLimitation: out && typeof rtp.qualityLimitationReason === "string" ? rtp.qualityLimitationReason : null,
     layers,
+    layerStats,
+    availableKbps: available === null ? null : Math.round(available / 1000),
+    ceilingKbps: out ? ceilingKbps : null,
+    rid: out ? null : str(rtp.rid),
   };
 }
 
 const round = (value: number, digits = 0) => { const factor = 10 ** digits; return Math.round(value * factor) / factor; };
 const perFrameMs = (seconds: number, frames: number) => frames > 0 ? round((seconds * 1000) / frames, 1) : null;
+const resolution = (counters: { width: number | null; height: number | null }) => counters.width && counters.height ? `${counters.width}x${counters.height}` : null;
+
+/** Campos por camada do envio, com o rid como prefixo: `fRes`, `fFps` (do navegador), `fEnc` (quadros codificados/s medidos —
+ *  0 com a camada parada), `fKbps`, `fTgtKbps` (targetBitrate), `fLim`, `fResChg` (trocas de resolução do encoder neste
+ *  segundo), `fActive`, `fImpl`, `fHw`; idem `h…`. Camada sem leitura anterior sai sem as taxas. */
+function layerFields(previous: StreamLogLayer[], next: StreamLogLayer[], elapsed: number): Record<string, string | number | boolean | null> {
+  const fields: Record<string, string | number | boolean | null> = {};
+  for (const layer of next) {
+    const before = previous.find((item) => item.rid === layer.rid);
+    const valid = before !== undefined && layer.bytes >= before.bytes && layer.framesEncoded >= before.framesEncoded;
+    const key = layer.rid;
+    fields[`${key}Res`] = resolution(layer);
+    fields[`${key}Fps`] = layer.fps;
+    fields[`${key}Enc`] = valid ? round((layer.framesEncoded - before.framesEncoded) / elapsed, 1) : null;
+    fields[`${key}Kbps`] = valid ? round(((layer.bytes - before.bytes) * 8) / elapsed / 1000) : null;
+    fields[`${key}TgtKbps`] = layer.targetBitrate === null ? null : round(layer.targetBitrate / 1000);
+    fields[`${key}Lim`] = layer.limitation;
+    fields[`${key}ResChg`] = before === undefined ? null : Math.max(0, layer.resolutionChanges - before.resolutionChanges);
+    fields[`${key}Active`] = layer.active;
+    fields[`${key}Impl`] = layer.implementation;
+    fields[`${key}Hw`] = layer.hardware;
+  }
+  return fields;
+}
 
 /** Uma linha do log entre duas leituras. null sem leitura anterior compatível (faixa trocada, contador que voltou). */
 export function streamLogEntry(previous: StreamLogCounters | null, next: StreamLogCounters, e2ee: E2eeCounters | null = null, previousE2ee: E2eeCounters | null = null, wallClock = Date.now()): StreamLogEntry | null {
@@ -118,7 +198,7 @@ export function streamLogEntry(previous: StreamLogCounters | null, next: StreamL
     e2eeMaxMs: e2ee?.videoMaxMs === undefined ? null : round(e2ee.videoMaxMs, 1),
     gapMaxMs: e2ee?.videoGapMaxMs === undefined ? null : round(e2ee.videoGapMaxMs),
   };
-  const common = { at: new Date(wallClock).toISOString().slice(11, 19), dir: next.direction, kbps: round((delta("bytes") * 8) / elapsed / 1000), res: next.width && next.height ? `${next.width}x${next.height}` : null };
+  const common = { at: new Date(wallClock).toISOString().slice(11, 19), dir: next.direction, kbps: round((delta("bytes") * 8) / elapsed / 1000), res: resolution(next) };
   if (next.direction === "in") {
     const emitted = delta("jitterBufferEmitted");
     const entry = {
@@ -135,11 +215,20 @@ export function streamLogEntry(previous: StreamLogCounters | null, next: StreamL
       jitterMs: next.jitterMs === null ? null : round(next.jitterMs, 1),
       bufferMs: emitted > 0 ? round((delta("jitterBufferDelay") * 1000) / emitted) : null,
       decMs: perFrameMs(delta("codecTime"), delta("framesOut")),
+      // a resolução recebida mudou neste segundo: com a "f" de quem transmite parada no mesmo instante, foi o SFU trocando de camada
+      resChg: resolution(previous) !== resolution(next),
+      rid: next.rid,
+      availInKbps: next.availableKbps,
       ...crypto,
     };
     return { ...entry, problem: entry.freeze > 0 || entry.drop > 0 || entry.lost > 0 || entry.pli > 0 || entry.e2eeNoKey + entry.e2eeInvalid + entry.e2eePlain > 0 };
   }
   const sent = delta("packetsSent");
+  const perLayer = layerFields(previous.layerStats, next.layerStats, elapsed);
+  const encoded = next.layerStats.map((layer) => perLayer[`${layer.rid}Enc`]);
+  // camada desligada, trocando de resolução pelo encoder ou parada (0 quadros/s enquanto outra codifica) também é problema
+  const layerTrouble = next.layerStats.some((layer) => layer.active === false || ((perLayer[`${layer.rid}ResChg`] as number | null) ?? 0) > 0)
+    || (encoded.includes(0) && encoded.some((value) => typeof value === "number" && value > 0));
   const entry = {
     ...common,
     cap: previous.sourceFrames === null || next.sourceFrames === null ? null : round(Math.max(0, next.sourceFrames - previous.sourceFrames) / elapsed, 1),
@@ -155,9 +244,12 @@ export function streamLogEntry(previous: StreamLogCounters | null, next: StreamL
     sendDelayMs: sent > 0 ? round((delta("packetSendDelay") * 1000) / sent, 1) : null,
     lim: next.qualityLimitation,
     layers: next.layers,
+    availKbps: next.availableKbps,
+    ceilKbps: next.ceilingKbps,
+    ...perLayer,
     ...crypto,
   };
-  return { ...entry, problem: (entry.lim !== null && entry.lim !== "none") || entry.huge > 0 || entry.pli > 0 || entry.fir > 0 || entry.e2eeNoKey + entry.e2eeInvalid > 0 };
+  return { ...entry, problem: (entry.lim !== null && entry.lim !== "none") || entry.huge > 0 || entry.pli > 0 || entry.fir > 0 || entry.e2eeNoKey + entry.e2eeInvalid > 0 || layerTrouble };
 }
 
 export const STREAM_LOG_LIMIT = 600;
