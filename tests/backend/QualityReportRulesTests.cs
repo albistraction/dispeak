@@ -1,0 +1,112 @@
+using System.Text;
+using Circulo.Api;
+using Xunit;
+
+namespace Circulo.Api.Tests;
+
+/// Relatório automático de transmissão ruim (ADR 0006): validação da parte, um e-mail por transmissão, junção das partes
+/// de quem assiste e de quem transmite, espera pelo outro lado e limite de 5 e-mails em 24 h.
+public class QualityReportRulesTests
+{
+    static readonly Guid Viewer = Guid.NewGuid();
+    static readonly Guid Sender = Guid.NewGuid();
+    static readonly DateTimeOffset Now = new(2026, 11, 11, 20, 30, 0, TimeSpan.Zero);
+
+    static QualityReportRequest Part(string role = "viewer", Guid? broadcaster = null, string? log = "{\"log\":\"dispeak-transmissao\"}\n{\"dir\":\"in\"}") =>
+        new("0f8e7d6c-1234-4abc-9def-001122334455", role, broadcaster ?? Sender, "stream-abc", "Quem assiste detectou 22 de 30 s com problema.", log);
+
+    [Fact]
+    public void Parte_valida_de_quem_assiste_e_de_quem_transmite_passa()
+    {
+        Assert.Null(QualityReportRules.Validate(Part(), Viewer));
+        Assert.Null(QualityReportRules.Validate(Part("sender"), Sender));
+    }
+
+    [Fact]
+    public void Rejeita_log_acima_de_512_KB()
+    {
+        var big = new string('x', QualityReportRules.MaxLogBytes + 1);
+        Assert.Equal("O log da transmissão passa de 512 KB.", QualityReportRules.Validate(Part(log: big), Viewer));
+        // acentos contam em bytes UTF-8, não em caracteres
+        var accented = new string('ç', QualityReportRules.MaxLogBytes / 2 + 1);
+        Assert.NotNull(QualityReportRules.Validate(Part(log: accented), Viewer));
+        Assert.Null(QualityReportRules.Validate(Part(log: new string('x', QualityReportRules.MaxLogBytes)), Viewer));
+    }
+
+    [Fact]
+    public void Rejeita_papel_trocado_identificador_estranho_e_log_vazio()
+    {
+        Assert.NotNull(QualityReportRules.Validate(Part("sender"), Viewer)); // só quem transmite manda a parte "sender"
+        Assert.NotNull(QualityReportRules.Validate(Part("viewer", Viewer), Viewer)); // quem assiste não é quem transmite
+        Assert.NotNull(QualityReportRules.Validate(Part() with { Role = "admin" }, Viewer));
+        Assert.NotNull(QualityReportRules.Validate(Part() with { ReportId = "<script>" }, Viewer));
+        Assert.NotNull(QualityReportRules.Validate(Part() with { StreamId = "a\nb" }, Viewer));
+        Assert.NotNull(QualityReportRules.Validate(Part(log: "  "), Viewer));
+        Assert.NotNull(QualityReportRules.Validate(Part() with { Summary = new string('s', 1001) }, Viewer));
+    }
+
+    [Fact]
+    public void Uma_transmissao_vira_um_relatorio_so_partes_depois_do_envio_sao_descartadas()
+    {
+        var empty = new QualityReportState(null, null, []);
+        Assert.True(QualityReportRules.AcceptPart(empty, Viewer, "viewer"));
+        var withViewer = empty with { Parts = [new QualityReportPartKey(Viewer, "viewer")] };
+        Assert.False(QualityReportRules.AcceptPart(withViewer, Viewer, "viewer")); // mesma pessoa, mesmo papel
+        Assert.True(QualityReportRules.AcceptPart(withViewer, Sender, "sender")); // o outro lado junta no mesmo relatório
+        Assert.True(QualityReportRules.AcceptPart(withViewer, Guid.NewGuid(), "viewer")); // outro espectador da mesma transmissão
+        Assert.False(QualityReportRules.AcceptPart(withViewer with { EmailedAt = Now }, Sender, "sender")); // já foi: nada de 2º e-mail
+        Assert.False(QualityReportRules.AcceptPart(withViewer with { SkippedReason = "limite diário" }, Sender, "sender"));
+        var full = new QualityReportState(null, null, Enumerable.Range(0, QualityReportRules.MaxPartsPerReport).Select(_ => new QualityReportPartKey(Guid.NewGuid(), "viewer")).ToList());
+        Assert.False(QualityReportRules.AcceptPart(full, Sender, "sender"));
+    }
+
+    [Fact]
+    public void Manda_quando_os_dois_lados_chegam_ou_depois_de_4_min_so_com_um()
+    {
+        var both = new PendingQualityReport(Guid.NewGuid(), Now.AddMinutes(-1), HasViewer: true, HasSender: true);
+        var loneFresh = new PendingQualityReport(Guid.NewGuid(), Now.AddMinutes(-2), HasViewer: true, HasSender: false);
+        var loneOld = new PendingQualityReport(Guid.NewGuid(), Now - QualityReportRules.LonePartWait, HasViewer: false, HasSender: true);
+        var plan = QualityReportRules.Plan([both, loneFresh, loneOld], emailedInWindow: 0, Now).ToDictionary(item => item.Id, item => item.Action);
+        Assert.Equal(QualityReportAction.Send, plan[both.Id]);
+        Assert.Equal(QualityReportAction.Wait, plan[loneFresh.Id]);
+        Assert.Equal(QualityReportAction.Send, plan[loneOld.Id]);
+    }
+
+    [Fact]
+    public void No_maximo_5_emails_em_24_h_o_resto_e_descartado()
+    {
+        var pending = Enumerable.Range(0, 4).Select(index => new PendingQualityReport(Guid.NewGuid(), Now.AddMinutes(-10 - index), true, true)).ToList();
+        var plan = QualityReportRules.Plan(pending, emailedInWindow: 3, Now);
+        Assert.Equal(2, plan.Count(item => item.Action == QualityReportAction.Send));
+        Assert.Equal(2, plan.Count(item => item.Action == QualityReportAction.SkipDailyLimit));
+        // os mais antigos saem primeiro
+        Assert.Equal(QualityReportAction.Send, plan.Single(item => item.Id == pending[3].Id).Action);
+        Assert.All(QualityReportRules.Plan(pending, QualityReportRules.DailyEmailLimit, Now), item => Assert.Equal(QualityReportAction.SkipDailyLimit, item.Action));
+    }
+
+    [Fact]
+    public void Email_junta_as_partes_com_resumo_em_portugues_e_logs_anexados()
+    {
+        var report = new QualityReportEmail(Guid.NewGuid(), Guid.NewGuid(), Sender, "Ana <b>", "stream-abc", Now, [
+            new QualityReportPartView(Viewer, "Bruno", "viewer", "rid-1", "Quem assiste detectou 22 de 30 s com problema: perda de pacotes acima de 2 % (22 s).", "{\"a\":1}\n{\"b\":2}\n", Now.AddMinutes(3)),
+            new QualityReportPartView(Sender, "Ana <b>", "sender", "rid-1", "Parte de quem transmite, enviada a pedido do outro lado.", "{\"c\":3}\n", Now.AddMinutes(3).AddSeconds(5)),
+        ]);
+        var (subject, html, attachments) = QualityReportRules.ComposeEmail(report);
+        Assert.StartsWith("Transmissão ruim — Ana <b>", subject);
+        Assert.Contains("Quem transmitia:</b> Ana &lt;b&gt;", html); // nome escapado no HTML
+        Assert.Contains("Quem assistia:</b> Bruno", html);
+        Assert.Contains("perda de pacotes acima de 2 %", html);
+        Assert.DoesNotContain("A parte de quem transmite não chegou", html);
+        Assert.Equal(2, attachments.Count);
+        Assert.Equal("01-espectador-Bruno.jsonl", attachments[0].FileName);
+        Assert.Equal("02-transmissor-Anab.jsonl", attachments[1].FileName);
+        Assert.Equal("{\"a\":1}\n{\"b\":2}\n", Encoding.UTF8.GetString(Convert.FromBase64String(attachments[0].Content)));
+    }
+
+    [Fact]
+    public void Email_so_com_quem_assiste_avisa_que_a_parte_de_quem_transmite_nao_chegou()
+    {
+        var report = new QualityReportEmail(Guid.NewGuid(), Guid.NewGuid(), Sender, "Ana", "s", Now, [new QualityReportPartView(Viewer, "Bruno", "viewer", "rid-1", "resumo", "{}\n", Now)]);
+        Assert.Contains("A parte de quem transmite não chegou", QualityReportRules.ComposeEmail(report).Html);
+    }
+}

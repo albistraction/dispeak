@@ -259,7 +259,12 @@ minimizou a janela; quem assiste troca o "Carregando…" por um aviso — vem do
 `sourceMinimized` do `capture.stats` nativo e é reenviado na abertura do canal),
 `sync_start`, `sync_state`, `sync_ready`, `sync_stop`, `[EVENT:e2ee_key]` (`keyId` 0–255, `key` = 16 bytes em
 base64: a chave de quem transmite pelo SFU, enviada a cada canal que abre e de novo a cada rotação) e
-`[EVENT:e2ee_key_request]` (uma faixa assinada chegou cifrada com chave desconhecida). As duas de E2EE só valem
+`[EVENT:e2ee_key_request]` (uma faixa assinada chegou cifrada com chave desconhecida), e
+`[EVENT:quality_report_request]` (`reportId`, `streamId`; relatório automático de transmissão ruim,
+[ADR 0006](../adr/0006-relatorio-automatico-de-qualidade.md)): quem detectou pede ao outro lado a parte dele do log de
+estatísticas — quem assiste manda só ao canal de quem transmite; quem transmite manda a todos e só quem assiste aquela
+tela responde. Quem desligou o relatório ignora. Vai pelo datachannel porque é 1:1 com quem transmite e já existe; o
+backend não conhece o tipo. As duas de E2EE só valem
 pelo datachannel: `handleE2eeWire` as trata antes de `handleWireMessage`, e o backend não conhece os tipos
 ([ADR 0004](../adr/0004-criptografia-ponta-a-ponta-no-sfu.md)). `media_state` ganhou `e2ee` e, nas faixas,
 `simulcast`. Detalhe completo em [media-and-webrtc.md](media-and-webrtc.md).

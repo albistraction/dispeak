@@ -90,7 +90,10 @@ export type WireMessage =
   // navegadores; o backend não conhece estes tipos e nunca os repassa). keyId 0–255, key = 16 bytes em base64.
   | { type: "e2ee_key"; keyId: number; key: string }
   // Uma faixa assinada chegou cifrada com chave desconhecida: pede de novo as chaves de quem transmite.
-  | { type: "e2ee_key_request" };
+  | { type: "e2ee_key_request" }
+  // Relatório automático de transmissão ruim (ADR 0006): quem detectou pede ao outro lado (quem transmite, ou quem assiste
+  // esta tela) a parte dele do log de estatísticas, com o mesmo reportId. Quem desligou o relatório ignora.
+  | { type: "quality_report_request"; reportId: string; streamId: string };
 
 // Assinatura mínima da IFrame Player API oficial do YouTube que este arquivo
 // realmente usa — evita depender de um pacote de tipos só para isso.
@@ -312,6 +315,8 @@ export type RoomClientProps = {
   prioritizeSpeakers?: boolean;
   /** Configurações → Voz e vídeo → "Mostrar participantes sem vídeo" (ligado por padrão): desligado, a grade só mostra telas e webcams. */
   showNonVideoParticipants?: boolean;
+  /** Configurações → Voz e vídeo → "Enviar relatório automático quando a transmissão estiver ruim" (ligado por padrão, ADR 0006). */
+  qualityReports?: boolean;
 };
 
 export type TurnConfiguration = {

@@ -39,6 +39,14 @@ public sealed record UpdateServerProfileRequest(string Name, string? Description
 public sealed record CreateChannelRequest(string Name, string Kind);
 public sealed record PostMessageRequest(string Body, string? MediaUrl = null, string? MediaKind = null, Guid? ReplyToMessageId = null);
 public sealed record BugReportRequest(string Title, string Description);
+// Relatório automático de transmissão ruim (ADR 0006): uma parte (quem assiste ou quem transmite) com o log de estatísticas.
+public sealed record QualityReportRequest(string? ReportId, string? Role, Guid BroadcasterUserId, string? StreamId, string? Summary, string? Log);
+public sealed record QualityReportPartKey(Guid AuthorId, string Role);
+public sealed record QualityReportState(DateTimeOffset? EmailedAt, string? SkippedReason, IReadOnlyCollection<QualityReportPartKey> Parts);
+public sealed record PendingQualityReport(Guid Id, DateTimeOffset CreatedAt, bool HasViewer, bool HasSender);
+public sealed record QualityReportPartView(Guid AuthorId, string AuthorName, string Role, string ClientReportId, string Summary, string Log, DateTimeOffset CreatedAt);
+public sealed record QualityReportEmail(Guid Id, Guid RoomId, Guid BroadcasterId, string BroadcasterName, string StreamId, DateTimeOffset CreatedAt, IReadOnlyList<QualityReportPartView> Parts);
+public sealed record EmailAttachment(string FileName, string Content);
 public sealed record EditMessageRequest(string Body);
 public sealed record ToggleMessageReactionRequest(string Kind, string Value);
 public sealed record MessageReaction(string Kind, string Value, int Count, bool ReactedByMe);

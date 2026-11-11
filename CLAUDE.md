@@ -41,7 +41,11 @@ que a tarefa pede.
   crie `NEXT_PUBLIC_*` nem constante de conexão avaliada no import.
 - **Origem nova (API, `wss:`, mídia) precisa entrar na CSP em `frontend/worker/index.ts`.**
   O `wss:` do backend já sai da `API_URL`; origem de terceiro ainda é manual.
-- Sem analytics, sem dependência supérflua, **sem contornar DRM**.
+- Sem analytics, sem dependência supérflua, **sem contornar DRM**. Exceção
+  única (decisão de 2026-11-11, [ADR 0006](docs/adr/0006-relatorio-automatico-de-qualidade.md)):
+  o relatório automático de transmissão ruim — só o log de estatísticas da
+  tela (nunca mídia, IP ou candidato ICE), só com problema sustentado, com aviso
+  e opt-out, para o e-mail do dono, no máximo 5 por dia.
 - **Layout de comunidade é permitido** (decisão de 2026-10-26, substitui a
   antiga proibição): barra vertical de servidores + lista de canais + chat +
   lista de membros lado a lado. O limite continua sendo propriedade

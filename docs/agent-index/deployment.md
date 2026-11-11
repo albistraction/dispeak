@@ -84,6 +84,7 @@ essa diretiva específica — nem toda diretiva tem asserção própria, ver
 | `[ENV:FRONTEND_URL]` | origens CORS permitidas (múltiplas, separadas por vírgula) | CORS bloqueia o frontend |
 | `[ENV:PUBLIC_API_URL]` | domínio público HTTPS deste backend, usado no link de e-mail | link de aprovação quebra |
 | `[ENV:RESEND_API_KEY]` / `[ENV:EMAIL_FROM]` | envio de e-mail de aprovação | e-mail não é enviado, admin aprova pelo painel |
+| `[ENV:QUALITY_REPORT_EMAIL]` | destino do relatório automático de transmissão ruim ([ADR 0006](../adr/0006-relatorio-automatico-de-qualidade.md)); vazio = `BUG_REPORT_EMAIL`. `backend/Services/QualityReportService.cs` | sem destino, os relatórios esperam no banco e nada é enviado |
 | `[ENV:CLOUDFLARE_TURN_KEY_ID]` / `[ENV:CLOUDFLARE_TURN_API_TOKEN]` | credenciais TURN | volta a STUN/P2P puro |
 | `[ENV:CLOUDFLARE_TURN_TTL_SECONDS]` | TTL das credenciais temporárias (default 3600, clamp 300-172800) | usa o default |
 | `[ENV:ICE_STUN_URLS]` | STUN devolvido junto com o TURN em `/signal-ticket` e `/ice-servers` (vírgula; só `stun:`/`stuns:`, inválidas ignoradas com aviso). `backend/Realtime/IceStunServers.cs` | `stun:stun.cloudflare.com:3478,stun:stun.l.google.com:19302` |

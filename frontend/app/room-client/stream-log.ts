@@ -1,6 +1,7 @@
 // Log da transmissão para caçar engasgo: uma linha por segundo, montada a partir de duas leituras do getStats()
 // da mesma faixa (mais os contadores do worker de E2EE). Puro, sem DOM (tests/stream-log.test.mjs). Só lê
-// estatística local; nada sai do navegador além do que a pessoa copiar e colar.
+// estatística local; sai do navegador só o que a pessoa copiar e colar e, com transmissão ruim de verdade, o relatório
+// automático (quality-report.ts, ADR 0006) — as mesmas linhas, nunca mídia, IP ou candidato ICE.
 import type { E2eeCounters } from "./e2ee";
 
 type RawStats = { type?: string; kind?: string; mediaType?: string; id?: string; [key: string]: unknown };
@@ -34,6 +35,10 @@ export type StreamLogCounters = {
   hugeFrames: number;
   retransmitted: number;
   packetsSent: number;
+  /** pacotes RTP recebidos (in); 0 no envio */
+  packetsReceived: number;
+  /** maior fractionLost (em %) que quem recebe reportou no remote-inbound-rtp de vídeo (out); null sem relatório */
+  remoteLossPct: number | null;
   packetSendDelay: number;
   sourceFrames: number | null;
   qualityLimitation: string | null;
@@ -109,6 +114,7 @@ export function readStreamLogCounters(report: Iterable<RawStats>, ceilingKbps: n
     implementation: str(stat.encoderImplementation),
     hardware: typeof stat.powerEfficientEncoder === "boolean" ? stat.powerEfficientEncoder : null,
   }));
+  const remoteLoss = out ? stats.filter((stat) => stat.type === "remote-inbound-rtp" && isVideo(stat) && opt(stat.fractionLost) !== null).map((stat) => num(stat.fractionLost)) : [];
   const pair = selectedPair(stats, byId);
   const available = opt(out ? pair?.availableOutgoingBitrate : pair?.availableIncomingBitrate);
   const layers = out ? outLayers
@@ -139,6 +145,8 @@ export function readStreamLogCounters(report: Iterable<RawStats>, ceilingKbps: n
     hugeFrames: num(rtp.hugeFramesSent),
     retransmitted: num(rtp.retransmittedPacketsSent),
     packetsSent: num(rtp.packetsSent),
+    packetsReceived: out ? 0 : num(rtp.packetsReceived),
+    remoteLossPct: remoteLoss.length ? round(Math.max(...remoteLoss) * 100, 1) : null,
     packetSendDelay: num(rtp.totalPacketSendDelay),
     sourceFrames: out ? opt(source?.frames) : null,
     qualityLimitation: out && typeof rtp.qualityLimitationReason === "string" ? rtp.qualityLimitationReason : null,
@@ -212,6 +220,8 @@ export function streamLogEntry(previous: StreamLogCounters | null, next: StreamL
       pli: delta("pli"),
       nack: delta("nack"),
       lost: delta("packetsLost"),
+      // pacotes que chegaram neste segundo: com `lost`, dá a perda em % (quality-report.ts)
+      rxPkts: delta("packetsReceived"),
       jitterMs: next.jitterMs === null ? null : round(next.jitterMs, 1),
       bufferMs: emitted > 0 ? round((delta("jitterBufferDelay") * 1000) / emitted) : null,
       decMs: perFrameMs(delta("codecTime"), delta("framesOut")),
@@ -240,6 +250,9 @@ export function streamLogEntry(previous: StreamLogCounters | null, next: StreamL
     fir: delta("fir"),
     nack: delta("nack"),
     rtx: delta("retransmitted"),
+    pkts: sent,
+    // perda reportada por quem recebe (remote-inbound-rtp.fractionLost, em %)
+    rLossPct: next.remoteLossPct,
     encMs: perFrameMs(delta("codecTime"), delta("framesIn")),
     sendDelayMs: sent > 0 ? round((delta("packetSendDelay") * 1000) / sent, 1) : null,
     lim: next.qualityLimitation,
@@ -253,6 +266,24 @@ export function streamLogEntry(previous: StreamLogCounters | null, next: StreamL
 }
 
 export const STREAM_LOG_LIMIT = 600;
+
+/** Estado de quem lê o log segundo a segundo: a leitura anterior de cada fonte (vídeo, E2EE, som da tela). */
+export type StreamLogReader = { counters: StreamLogCounters | null; e2ee: E2eeCounters | null; audio: ScreenAudioSnapshot | null };
+export const streamLogReaderIdle = (): StreamLogReader => ({ counters: null, e2ee: null, audio: null });
+
+/** Um segundo do log a partir de uma leitura nova: usado pelo painel de depuração e pelo coletor do relatório automático
+ *  (quality-report.ts), que leem do mesmo jeito. `audio` undefined = a fonte não tem som de tela (minha tela, webcam). */
+export function stepStreamLog(reader: StreamLogReader, counters: StreamLogCounters, e2ee: E2eeCounters | null, audio: ScreenAudioSnapshot | null | undefined, wallClock = Date.now()): { reader: StreamLogReader; entry: StreamLogEntry | null } {
+  const base = streamLogEntry(reader.counters, counters, e2ee, reader.e2ee, wallClock);
+  const entry = base && audio !== undefined ? { ...base, ...screenAudioFields(reader.audio, audio, reader.counters ? counters.timestamp - reader.counters.timestamp : 1000) } : base;
+  return { reader: { counters, e2ee: e2ee ? { ...e2ee } : null, audio: audio === undefined ? reader.audio : audio }, entry };
+}
+
+/** Acrescenta a linha e corta o começo além de `limit` (no lugar). */
+export function appendStreamLog(log: StreamLogEntry[], entry: StreamLogEntry, limit = STREAM_LOG_LIMIT) {
+  log.push(entry);
+  if (log.length > limit) log.splice(0, log.length - limit);
+}
 
 /** Texto para colar: cabeçalho com navegador/codec/implementação e uma linha JSON por segundo. */
 export function formatStreamLog(entries: readonly StreamLogEntry[], meta: { userAgent: string; codec: string | null; implementation: string | null; hardware: boolean | null; requestedFps: number | null }): string {

@@ -56,7 +56,8 @@ import { buildVoiceChain, type PackageWorklet, type SuppressorWasm, type VoiceCh
 import { StreamDebugOverlay } from "./room-client/stream-debug-overlay";
 import { applyOutputToElement, onOutputDeviceChange, routedOutput } from "./audio-output";
 import { STREAM_DEBUG_STORAGE_KEY, outboundUsesHardware, readVideoStats, sentKbpsAllLayers, topLayerSoftwareFallback, type StreamStatsSnapshot } from "./room-client/stream-stats";
-import { readScreenAudioInbound, type ScreenAudioSnapshot } from "./room-client/stream-log";
+import { appendStreamLog, formatStreamLog, readScreenAudioInbound, readStreamLogCounters, stepStreamLog, streamLogReaderIdle, type ScreenAudioSnapshot } from "./room-client/stream-log";
+import { QUALITY_LOG_LIMIT, QUALITY_RING_SECONDS, QUALITY_TAIL_MS, parseQualityReportRequest, qualityAnswerSummary, qualityBroadcastKey, qualityReportBody, qualitySummary, qualityWatchIdle, stepQualityWatch, viewerSeesScreen, type QualitySource } from "./room-client/quality-report";
 import { BOTTLENECK_NOTICE_IDLE, CAPTURE_ADAPTATION_IDLE, CAPTURE_FALLBACK_FPS, SCREEN_BOTTLENECK_LABELS, SCREEN_BOTTLENECK_NOTICES, captureFpsBetween, diagnoseScreenBottleneck, markBottleneckAnnounced, pushScreenSample, stepBottleneckNotice, stepCaptureAdaptation, type ScreenBottleneck, OUTBOUND_RECOVERY_GATE_IDLE, evaluateOutboundStall, readOutboundProbe, stepOutboundRecoveryGate, type OutboundStallState, nativeSourceExpectsMotion, type NativeCaptureReading, withSourceMinimized } from "./room-client/stream-health";
 import { StreamStallIndicator } from "./room-client/stream-stall";
 import { MediaController, type MediaVolume } from "./room-client/media-controller";
@@ -227,7 +228,7 @@ const callBarActionClass = (active: boolean) => `${CALL_BAR_BUTTON_CLASS} ${acti
 function playerControlsPinned(player: HTMLElement | null, popoverHost: HTMLElement | null) { const focused = document.activeElement; return Boolean(popoverHost?.childElementCount) || Boolean(player && focused && player.contains(focused) && focused.matches(":focus-visible")); }
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup, onToggleMic, onToggleOutput, audioMenu = "", onToggleAudioMenu, soundboardOpen = false, onToggleSoundboard, onFullscreenPopoverHost, onCallBarPopoverHost, onReturnToCall, soundboardVolume = DEFAULT_SOUNDBOARD_PREFS.volume, soundboardMuted = false, onSoundboardActivity, navigationSlot, headerActions, channelTopic, authorDirectory, callParticipants = EMPTY_CALL_PARTICIPANTS, onInviteToCall, onOpenParticipantMenu, onSpeakingChange, onCallConnectionStateChange, prioritizeSpeakers = false, showNonVideoParticipants = true },
+  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup, onToggleMic, onToggleOutput, audioMenu = "", onToggleAudioMenu, soundboardOpen = false, onToggleSoundboard, onFullscreenPopoverHost, onCallBarPopoverHost, onReturnToCall, soundboardVolume = DEFAULT_SOUNDBOARD_PREFS.volume, soundboardMuted = false, onSoundboardActivity, navigationSlot, headerActions, channelTopic, authorDirectory, callParticipants = EMPTY_CALL_PARTICIPANTS, onInviteToCall, onOpenParticipantMenu, onSpeakingChange, onCallConnectionStateChange, prioritizeSpeakers = false, showNonVideoParticipants = true, qualityReports: qualityReportsOn = true },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -478,6 +479,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const screenTuneTimerRef = useRef<number | null>(null);
   const screenProfileRef = useRef<ScreenQualityProfile>("clarity");
   const screenTargetFpsRef = useRef(30);
+  // Relatório automático de transmissão ruim (ADR 0006): fontes que o coletor acompanha (minha tela e a tela que assisto),
+  // transmissões que já geraram relatório nesta página e a preferência atual (lida pelo datachannel).
+  const qualitySourcesRef = useRef(new Map<string, QualitySource>());
+  const qualityReportedRef = useRef(new Set<string>());
+  const qualityReportsRef = useRef(qualityReportsOn);
   // Última codificação aplicada por sender da tela (ver applyScreenEncoding).
   const appliedScreenEncodingRef = useRef(new WeakMap<RTCRtpSender, string>());
   // Saúde da transmissão (room-client/stream-health.ts): leituras recentes do sender de vídeo, a decisão de baixar
@@ -715,7 +721,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // Fileira de membros do Foco: todos os outros, na ordem da grade, sem repetir o destaque (nem segundo <video> para a fonte ampliada).
   const callStripTiles = displayTiles.filter((tile) => tile.focusId !== selectedBroadcastId && tile.id !== pinnedTile?.id);
   const focusedStreamTrack = focusedBroadcast && selectedBroadcastId !== "sync" ? callSources.find((source) => source.id === selectedBroadcastId)?.stream?.getVideoTracks()[0] ?? null : null;
-  // Depuração da transmissão para todos (decisão do dono, 2026-11-10): só lê getStats local, nada vai ao servidor.
+  // Depuração da transmissão para todos (decisão do dono, 2026-11-10): o painel só lê getStats local, nada vai ao servidor.
+  // A exceção é o relatório automático de transmissão ruim (ADR 0006, qualityTick abaixo), com aviso e opção de desligar.
   const debugStreamTrack = focusedStreamTrack;
   const conductingSyncSession = Boolean(syncSession?.conductor);
   const selectedRemoteBroadcast = remoteBroadcasts.find((item) => item.id === selectedBroadcastId) ?? null;
@@ -1094,6 +1101,69 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     syncScreenAudios();
   });
   useEffect(() => { syncAudibleScreens(); }, [audibleScreensKey, remoteBroadcasts, streamVolumes, selectedBroadcastId, broadcastActive, callViewMinimized]);
+
+  // Relatório automático de transmissão ruim (ADR 0006, room-client/quality-report.ts): sem UI, a cada 1 s lê o log de
+  // estatísticas da minha tela (envio) e da tela remota que o player mostra (recepção), guarda os últimos 60 s e, com
+  // problema sustentado, grava mais 2 min e manda ao backend. Desligado nas configurações: não coleta, não dispara, não responde.
+  useEffect(() => { qualityReportsRef.current = qualityReportsOn; }, [qualityReportsOn]);
+  const qualityTick = useEffectEvent(async (isActive: () => boolean) => {
+    const sources = qualitySourcesRef.current;
+    const wanted = new Map<string, { direction: "in" | "out"; track: MediaStreamTrack; broadcasterUserId: string; streamId: string; senderSessionId: string; stream: MediaStream }>();
+    const screen = screenStreamRef.current, ownTrack = screen?.getVideoTracks()[0];
+    if (screenSharingRef.current && screen && ownTrack?.readyState === "live") wanted.set(`out:${user.id}:${screen.id}`, { direction: "out", track: ownTrack, broadcasterUserId: user.id, streamId: screen.id, senderSessionId: "", stream: screen });
+    const watched = remoteBroadcastsRef.current.find((item) => item.id === selectedViewRef.current && item.kind === "screen");
+    const watchedTrack = watched?.stream.getVideoTracks()[0];
+    if (watched && watchedTrack?.readyState === "live") {
+      const streamId = watched.id.slice(watched.sessionId.length + 1);
+      wanted.set(`in:${watched.userId}:${streamId}`, { direction: "in", track: watchedTrack, broadcasterUserId: watched.userId, streamId, senderSessionId: watched.sessionId, stream: watched.stream });
+    }
+    // fonte que acabou (parei de transmitir/assistir): a parte gravada sai com o que tiver
+    for (const [key, source] of sources) if (!wanted.has(key)) { sendQualityPart(source); sources.delete(key); }
+    for (const [key, item] of wanted) {
+      let source = sources.get(key);
+      if (!source) {
+        source = { direction: item.direction, trackId: item.track.id, broadcasterUserId: item.broadcasterUserId, streamId: item.streamId, senderSessionId: item.senderSessionId, roomId: activeVoiceChannelId, reader: streamLogReaderIdle(), log: [], watch: qualityWatchIdle(), recording: null, meta: { codec: null, implementation: null, hardware: null } };
+        sources.set(key, source);
+      }
+      // faixa trocada na mesma transmissão (volta ao SFU, republicação): recomeça a leitura, mantém o log
+      if (source.trackId !== item.track.id) { source.trackId = item.track.id; source.reader = streamLogReaderIdle(); }
+      const report = await getStreamTrackStats(item.track).catch(() => null);
+      const audio = item.direction === "in" ? await readScreenAudioSnapshot().catch(() => null) : undefined;
+      if (!isActive()) return;
+      const counters = report ? readStreamLogCounters(report.values(), item.direction === "out" ? screenCeiling?.kbps ?? null : null) : null;
+      const step = counters ? stepStreamLog(source.reader, counters, sfuSessionRef.current?.e2eeStats ?? null, audio) : null;
+      if (counters && step) {
+        source.meta = { codec: counters.codec, implementation: counters.implementation, hardware: counters.hardware };
+        source.reader = step.reader;
+        if (step.entry) appendStreamLog(source.log, step.entry, source.recording ? QUALITY_LOG_LIMIT : QUALITY_RING_SECONDS);
+      }
+      if (source.recording) { if (Date.now() >= source.recording.endsAt) sendQualityPart(source); continue; }
+      if (!step) continue;
+      if (qualityReportedRef.current.has(qualityBroadcastKey(source))) continue;
+      const player = streamVideoRef.current;
+      const watching = item.direction === "out" || viewerSeesScreen({
+        documentHidden: document.visibilityState === "hidden", callMinimized: callViewMinimized,
+        playerShowsSource: Boolean(player && player.srcObject === item.stream), playerHasRect: Boolean(player?.isConnected && player.getClientRects().length > 0),
+        pictureInPicture: streamPictureInPicture && Boolean(player) && document.pictureInPictureElement === player,
+      });
+      const watch = stepQualityWatch(source.watch, step.entry, { watching, requestedFps: item.direction === "out" ? screenTargetFpsRef.current : null });
+      source.watch = watch.state;
+      if (watch.finding) startQualityReport(source, qualitySummary(watch.finding, source.log), watch.finding.role);
+    }
+  });
+  // Saí da chamada (ou a sala mudou): manda o que estava gravando. Desliguei o relatório: descarta, não envia nada.
+  const flushQualitySources = useEffectEvent(() => { if (qualityReportsOn) for (const source of qualitySourcesRef.current.values()) sendQualityPart(source); qualitySourcesRef.current.clear(); });
+  useEffect(() => {
+    if (!qualityReportsOn) return;
+    if (!activeVoiceChannelId) return;
+    let active = true, busy = false;
+    const interval = window.setInterval(() => {
+      if (busy) return;
+      busy = true;
+      void qualityTick(() => active).catch((error: unknown) => console.warn("Concord: coletor do relatório de qualidade falhou neste segundo", error)).finally(() => { busy = false; });
+    }, 1000);
+    return () => { active = false; window.clearInterval(interval); flushQualitySources(); };
+  }, [qualityReportsOn, activeVoiceChannelId]);
   // Janela separada cuja fonte acabou (ou deixou de ser assistida), ou saída da chamada: fecha.
   const closeStalePopouts = useEffectEvent(() => { for (const id of popoutsToClose(streamPopouts.map((item) => item.id), liveSourceIds, isConnectedToVoice)) closeStreamPopout(id); });
   useEffect(() => { closeStalePopouts(); }, [liveSourcesKey, isConnectedToVoice, streamPopouts]);
@@ -2843,6 +2913,52 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     };
   }
 
+  // Relatório automático (ADR 0006): disparou aqui. Grava mais QUALITY_TAIL_MS e pede a parte do outro lado pelo datachannel
+  // P2P que já existe (quem assiste pede a quem transmite; quem transmite pede a todos, e só quem assiste esta tela responde).
+  function startQualityReport(source: QualitySource, summary: string, role: "viewer" | "sender") {
+    const reportId = crypto.randomUUID();
+    qualityReportedRef.current.add(qualityBroadcastKey(source));
+    source.recording = { reportId, role, roomId: source.roomId, summary, endsAt: Date.now() + QUALITY_TAIL_MS, answer: false };
+    console.warn("Concord: transmissão ruim detectada; gravando o log por mais 2 min para o relatório de qualidade", summary);
+    const message = JSON.stringify({ type: "quality_report_request", reportId, streamId: source.streamId } satisfies WireMessage);
+    const channels = source.direction === "in" ? [voiceMeshChannelsRef.current.get(source.senderSessionId)] : [...voiceMeshChannelsRef.current.values()];
+    for (const channel of channels) if (channel?.readyState === "open") channel.send(message);
+  }
+
+  // O outro lado detectou: grava a minha parte da mesma janela com o mesmo reportId. Quem desligou não responde.
+  function answerQualityReportRequest(senderSessionId: string, data: unknown) {
+    const request = parseQualityReportRequest(data);
+    if (!request || !qualityReportsRef.current) return;
+    for (const source of qualitySourcesRef.current.values()) {
+      const askedBySender = source.direction === "in" && source.senderSessionId === senderSessionId && source.streamId === request.streamId;
+      const askedByViewer = source.direction === "out" && source.streamId === request.streamId;
+      // já gravando para esta transmissão: a parte sai com o outro reportId e o backend junta pela transmissão
+      if ((!askedBySender && !askedByViewer) || source.recording) continue;
+      qualityReportedRef.current.add(qualityBroadcastKey(source));
+      source.recording = { reportId: request.reportId, role: source.direction === "in" ? "viewer" : "sender", roomId: source.roomId, summary: "", endsAt: Date.now() + QUALITY_TAIL_MS, answer: true };
+      console.debug("Concord: o outro lado pediu o log para o relatório de qualidade; gravando por mais 2 min", request.reportId);
+    }
+  }
+
+  // Manda a parte gravada (POST /api/calls/{roomId}/quality-reports) e volta a guardar só o anel de 60 s. Falha não para nada.
+  function sendQualityPart(source: QualitySource) {
+    const recording = source.recording;
+    source.recording = null;
+    if (!recording || !source.log.length || !recording.roomId) return;
+    const entries = [...source.log];
+    source.log.splice(0, Math.max(0, source.log.length - QUALITY_RING_SECONDS));
+    const requestedFps = source.direction === "out" ? screenTargetFpsRef.current : null;
+    const body = qualityReportBody({
+      reportId: recording.reportId, role: recording.role, broadcasterUserId: source.broadcasterUserId, streamId: source.streamId,
+      summary: recording.summary || qualityAnswerSummary(recording.role, entries), entries,
+      format: (lines) => formatStreamLog(lines, { userAgent: navigator.userAgent, ...source.meta, requestedFps }),
+    });
+    const roomId = recording.roomId;
+    void api<{ accepted: boolean }>(`/api/calls/${roomId}/quality-reports`, { method: "POST", body: JSON.stringify(body) })
+      .then(() => setNotice({ kind: "info", title: "Relatório de qualidade da transmissão enviado" }))
+      .catch((error: unknown) => console.warn("Concord: o relatório de qualidade da transmissão não foi enviado", error instanceof Error ? error.message : error));
+  }
+
   function detachScreenAudio(broadcastId: string) {
     const audio = screenAudiosRef.current.get(broadcastId);
     if (!audio) return;
@@ -3840,6 +3956,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         const updated: PeerInfo = { ...peer, level: data.level, muted: data.muted, outputMuted: data.outputMuted, lastSeen: new Date().toISOString() };
         voicePeerInfoBySessionRef.current.set(senderSessionId, updated);
         onVoicePresenceUpsert(voiceMemberFromPeer(updated));
+        return;
+      }
+      if (data.type === "quality_report_request") {
+        answerQualityReportRequest(senderSessionId, data);
         return;
       }
       if (data.type === "screen_source_state") {

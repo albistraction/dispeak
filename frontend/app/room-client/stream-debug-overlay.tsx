@@ -3,7 +3,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Button } from "../ui";
 import type { E2eeCounters } from "./e2ee";
-import { STREAM_LOG_LIMIT, formatStreamLog, readStreamLogCounters, screenAudioFields, streamLogEntry, type ScreenAudioSnapshot, type StreamLogCounters, type StreamLogEntry } from "./stream-log";
+import { appendStreamLog, formatStreamLog, readStreamLogCounters, stepStreamLog, streamLogReaderIdle, type ScreenAudioSnapshot, type StreamLogCounters, type StreamLogEntry } from "./stream-log";
 import { STREAM_DEBUG_POLL_MS, computeStreamRates, formatStreamStats, readVideoStats, type StreamStatsSnapshot, type StreamStatsView } from "./stream-stats";
 import { SCREEN_BOTTLENECK_LABELS, type ScreenBottleneck } from "./stream-health";
 import { formatKbps } from "./network-diagnostics";
@@ -29,9 +29,7 @@ export function StreamDebugOverlay({ track, getReport, getE2eeStats, getScreenAu
   useEffect(() => {
     let active = true;
     let previous: StreamStatsSnapshot | null = null;
-    let previousCounters: StreamLogCounters | null = null;
-    let previousE2ee: E2eeCounters | null = null;
-    let previousAudio: ScreenAudioSnapshot | null = null;
+    let reader = streamLogReaderIdle();
     logRef.current = []; // faixa nova, log novo (o contador da tela acompanha no próximo segundo)
     const tick = async () => {
       const [report, audio] = await Promise.all([readReport(track).catch(() => null), readScreenAudio()]);
@@ -39,18 +37,14 @@ export function StreamDebugOverlay({ track, getReport, getE2eeStats, getScreenAu
       const snapshot = report ? readVideoStats(report.values()) : null;
       const counters = report ? readStreamLogCounters(report.values(), readCeiling()) : null;
       if (counters) {
-        const e2ee = readE2ee();
-        const base = streamLogEntry(previousCounters, counters, e2ee, previousE2ee);
         // som da tela de outra pessoa (undefined = a fonte não tem: minha tela, webcam)
-        const entry = base && audio !== undefined ? { ...base, ...screenAudioFields(previousAudio, audio, previousCounters ? counters.timestamp - previousCounters.timestamp : 1000) } : base;
-        if (audio !== undefined) previousAudio = audio;
-        previousCounters = counters;
-        previousE2ee = e2ee ? { ...e2ee } : null;
+        const step = stepStreamLog(reader, counters, readE2ee(), audio);
+        reader = step.reader;
+        const entry = step.entry;
         lastCountersRef.current = counters;
         if (entry) {
           const log = logRef.current;
-          log.push(entry);
-          if (log.length > STREAM_LOG_LIMIT) log.splice(0, log.length - STREAM_LOG_LIMIT);
+          appendStreamLog(log, entry);
           if (entry.problem || entry.aProblem === true) console.debug("Concord: transmissão", JSON.stringify(entry));
           setLogSize({ seconds: log.length, problems: log.filter((item) => item.problem).length });
         }

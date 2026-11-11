@@ -74,6 +74,8 @@ internal static class ServiceRegistration
         builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(15));
         builder.Services.AddHostedService<VoiceSignalingHostedService>();
         builder.Services.AddHostedService<SessionCleanupService>();
+        // Relatório automático de transmissão ruim (ADR 0006): manda os relatórios prontos por e-mail, no máximo 5 em 24 h.
+        builder.Services.AddHostedService<QualityReportService>();
 
         var allowedOrigins = (builder.Configuration["FRONTEND_URL"] ?? "http://localhost:3000")
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -113,6 +115,10 @@ internal static class ServiceRegistration
             options.AddPolicy("presence", context => RateLimitPartition.GetFixedWindowLimiter(
                 context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = 240, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+            // Relatório automático de transmissão ruim: cada navegador manda poucas partes por transmissão (ADR 0006).
+            options.AddPolicy("quality-report", context => RateLimitPartition.GetFixedWindowLimiter(
+                context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(10), QueueLimit = 0 }));
             options.AddPolicy("workspace-ticket", context => RateLimitPartition.GetFixedWindowLimiter(
                 context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));

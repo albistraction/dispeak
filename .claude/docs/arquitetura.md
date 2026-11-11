@@ -458,7 +458,21 @@ descartados, congelamentos) — e calcula taxa/fps entre duas leituras.
 `getStreamTrackStats` acha a faixa na sessão do SFU
 (`CloudflareSfuSession.getTrackStats`) ou num par da malha. O botão e o
 painel existem para todos desde 2026-11-10 (antes só `user.role === "admin"`;
-decisão do dono); nada é enviado a lugar nenhum.
+decisão do dono); o painel em si não envia nada a lugar nenhum.
+
+### Relatório automático de transmissão ruim (2026-11-11, [ADR 0006](../../docs/adr/0006-relatorio-automatico-de-qualidade.md))
+
+Exceção estreita a SEC-04. Um coletor sem UI em `room-client.tsx` (`qualityTick`, 1 s, só com voz conectada e a
+preferência `dispeak-stream-quality-report` ligada) lê o mesmo log do painel (`stepStreamLog` de `stream-log.ts`) para
+a minha tela ("out") e para a tela remota que o player mostra ("in"), e guarda 60 s. A detecção é pura em
+`room-client/quality-report.ts`: ≥ 20 de 30 s com problema de rede real (perda > 2 %, NACK ≥ 3/s, PLI/resgate, bytes
+sem quadro, congelamento ou camada baixa só com perda/NACK; no envio, limitação banda/CPU com o envio < metade do que a
+fonte entrega, perda remota > 5 %, retransmissão > 5 %, banda de saída desabando com outro sinal). Tela parada não
+conta, e quem assiste só conta com a tela à vista (`viewerSeesScreen`). Ao disparar: `reportId`, mais 120 s de
+gravação, `quality_report_request` pelo datachannel ao outro lado, e `POST /api/calls/{roomId}/quality-reports`.
+O backend junta as partes por transmissão (`stream_quality_reports`, único por quem transmite + stream) e o
+`QualityReportService` manda um e-mail por transmissão (os dois lados ou 4 min só com um), no máximo 5 em 24 h
+(`QualityReportRules`), com os logs em `.jsonl`.
 
 ## Saúde da transmissão com jogo pesado (2026-10-30)
 

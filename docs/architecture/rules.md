@@ -334,6 +334,10 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
 
 ### SEC-04 · M · Sem analytics nem telemetria
 - **Escopo**: `frontend/package.json`, `frontend/app/**`.
+- **Exceção** ([ADR 0006](../adr/0006-relatorio-automatico-de-qualidade.md), 2026-11-11): o relatório
+  automático de transmissão ruim — só estatística técnica da transmissão de tela, só com problema
+  sustentado, com aviso e opção de desligar, destino só o e-mail do dono, no máximo 5 em 24 h. Nada
+  de mídia, IP ou candidato ICE; nenhum pacote de analytics.
 - **Validação**: auto (`no-analytics`).
 
 ### SEC-05 · M · Sem contorno de DRM, captcha ou detecção de automação
@@ -374,7 +378,8 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
 - **Regra**: diagnóstico é local: log estruturado no backend (BE-06), `TraceId`
   na resposta 500, `console.debug`/`console.warn` com prefixo `Concord:` no
   navegador, painéis só para administrador (`stream-debug-overlay.tsx`).
-  Nada de `console.log` esquecido, nada de envio a serviço de terceiros (SEC-04).
+  Nada de `console.log` esquecido, nada de envio a serviço de terceiros (SEC-04;
+  a única exceção é o relatório automático de transmissão ruim do ADR 0006).
 - **Validação**: parcial — auto (`no-console-log`, `no-analytics`).
 
 ## TST — Testes

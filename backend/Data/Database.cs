@@ -344,6 +344,37 @@ public sealed partial class AppDatabase : IAsyncDisposable
                 updated_at timestamptz NOT NULL DEFAULT now(),
                 PRIMARY KEY (room_id, title_id)
             )
+            """,
+            // Relatório automático de transmissão ruim (ADR 0006): um relatório por transmissão (quem transmite + id do stream
+            // dele) e as partes de quem assiste/transmite — só o log de estatísticas em texto, nunca mídia, IP ou candidato ICE.
+            // room_id é canal de voz OU conversa direta (CanAccessCallAsync), por isso sem FK. emailed_at conta o limite diário.
+            """
+            CREATE TABLE IF NOT EXISTS stream_quality_reports (
+                id uuid PRIMARY KEY,
+                room_id uuid NOT NULL,
+                broadcaster_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                stream_id varchar(128) NOT NULL,
+                created_at timestamptz NOT NULL DEFAULT now(),
+                emailed_at timestamptz NULL,
+                attempts integer NOT NULL DEFAULT 0,
+                skipped_reason varchar(120) NULL,
+                UNIQUE (broadcaster_id, stream_id)
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_stream_quality_reports_pending ON stream_quality_reports(created_at) WHERE emailed_at IS NULL AND skipped_reason IS NULL",
+            "CREATE INDEX IF NOT EXISTS idx_stream_quality_reports_emailed ON stream_quality_reports(emailed_at) WHERE emailed_at IS NOT NULL",
+            """
+            CREATE TABLE IF NOT EXISTS stream_quality_report_parts (
+                id uuid PRIMARY KEY,
+                report_id uuid NOT NULL REFERENCES stream_quality_reports(id) ON DELETE CASCADE,
+                author_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                role varchar(10) NOT NULL CHECK (role IN ('viewer', 'sender')),
+                client_report_id varchar(64) NOT NULL,
+                summary varchar(1000) NOT NULL,
+                log text NOT NULL,
+                created_at timestamptz NOT NULL DEFAULT now(),
+                UNIQUE (report_id, author_id, role)
+            )
             """
         };
         foreach (var sql in statements)

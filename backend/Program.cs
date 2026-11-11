@@ -41,6 +41,7 @@ app.MapWorkspaceEndpoints();
 app.MapAuthEndpoints();
 app.MapAdminEndpoints();
 app.MapBugReportEndpoints();
+app.MapQualityReportEndpoints();
 app.MapProfileEndpoints();
 app.MapFriendEndpoints();
 app.MapDirectEndpoints();

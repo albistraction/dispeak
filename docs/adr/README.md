@@ -27,6 +27,7 @@ Não foram reescritas como ADR para não duplicar texto; a fonte está na coluna
 | [0003](0003-simulcast-e-webcam-pelo-sfu.md) | Simulcast no SFU, webcam pelo SFU e TURN na sessão do SFU | aceita e implementada (2026-11-09) |
 | [0004](0004-criptografia-ponta-a-ponta-no-sfu.md) | Criptografia ponta a ponta da mídia que passa pelo SFU | aceita e implementada (2026-11-09) |
 | [0005](0005-codificacao-nativa-da-tela-no-desktop.md) | Codificação de vídeo nativa e sem cópia no Dispeak Desktop | aceita (2026-11-09), F0 implementada |
+| [0006](0006-relatorio-automatico-de-qualidade.md) | Relatório automático de transmissão ruim (exceção estreita a SEC-04) | aceita e implementada (2026-11-11) |
 
 ## Modelo
 
