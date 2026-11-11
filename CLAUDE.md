@@ -52,6 +52,11 @@ que a tarefa pede.
 - **Commits e PRs sem atribuição de IA**: nunca adicione `Co-Authored-By: Claude`,
   "Generated with Claude Code" ou link de sessão. O autor é só o dono do repositório
   (desativado também em `.claude/settings.json` → `attribution`).
+- **A descrição do commit é em linguagem natural, não técnica.** Ela vira a nota
+  da release que o usuário final lê (o workflow `desktop-release.yml` publica só
+  a descrição, sem o título): diga o que mudou para quem usa o app, sem nomes de
+  arquivo, classe, função, biblioteca ou jargão. Exemplo: "A chamada não
+  engasga mais ao compartilhar a tela", e não "corrige race no encoder WGC".
 - Desempenho ruim se corrige na causa (encoder por hardware, codec, bug);
   nunca reduzindo resolução, fps ou bitrate.
 
@@ -77,7 +82,8 @@ precedência em `docs/architecture/rules.md`. Em fato sobre o código, o código
 1. Identifique o módulo pela tabela de [`docs/modules/index.md`](docs/modules/index.md).
 2. Leia só a seção do documento do módulo em `docs/agent-index/`.
 3. Busque o símbolo com Grep; leia o trecho e os chamadores, não o arquivo.
-   `frontend/app/room-client.tsx` (5,8 mil linhas) e `frontend/app/workspace-client.tsx` (2,5 mil)
+   `frontend/app/room-client.tsx` e `frontend/app/workspace-client.tsx` (tamanho
+   atual na "Foto do repositório" que o hook de início de sessão injeta)
    não se leem inteiros. Exceção: mudança na conexão de voz/tela exige ler o
    caminho de conexão completo (ver o agente `dev-dispeak`, passo "Mapear").
 4. Não abra `node_modules/`, `dist/`, `.vinext/`, `bin/`, `obj/`,

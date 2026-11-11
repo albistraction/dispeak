@@ -1,6 +1,6 @@
 name: Desktop release
 
-# Publica uma versão nova do Concord Desktop no feed (albistraction/dispeak-releases)
+# Publica uma versão nova do Dispeak Desktop no feed (albistraction/dispeak-releases)
 # a cada push na main que mexe no app nativo. O backend lê o feed (DESKTOP_FEED_URL)
 # e os apps instalados atualizam sozinhos na próxima abertura.
 #
@@ -110,5 +110,31 @@ jobs:
           RELEASES_TOKEN: ${{ secrets.DESKTOP_RELEASES_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          vpk upload github --outputDir $env:RELEASES_DIR --repoUrl "https://github.com/$env:RELEASES_REPO" --token $env:RELEASES_TOKEN --tag "v$env:VERSION" --releaseName "Concord $env:VERSION" --publish true
-          "### Concord $env:VERSION publicado`n`nCommit: $env:GITHUB_SHA`n`nhttps://github.com/$env:RELEASES_REPO/releases/tag/v$env:VERSION" >> $env:GITHUB_STEP_SUMMARY
+          vpk upload github --outputDir $env:RELEASES_DIR --repoUrl "https://github.com/$env:RELEASES_REPO" --token $env:RELEASES_TOKEN --tag "v$env:VERSION" --releaseName "Dispeak $env:VERSION" --publish true
+          "### Dispeak $env:VERSION publicado`n`nCommit: $env:GITHUB_SHA`n`nhttps://github.com/$env:RELEASES_REPO/releases/tag/v$env:VERSION" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Notas da versão (a partir dos commits)
+        shell: pwsh
+        env:
+          RELEASES_TOKEN: ${{ secrets.DESKTOP_RELEASES_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # Commits deste push; sem intervalo válido (primeiro push, workflow_dispatch), só o último.
+          $range = @("-1")
+          if ($env:BEFORE -and $env:BEFORE -notmatch '^0+$') {
+            git cat-file -e "$env:BEFORE^{commit}" 2>$null
+            if ($LASTEXITCODE -eq 0) { $range = @("$env:BEFORE..$env:GITHUB_SHA") }
+          }
+          $shas = @(git log --reverse --format=%H @range)
+          $notes = foreach ($sha in $shas) {
+            $body = (git log -1 --format=%b $sha | Out-String).Trim()
+            if ($body) { $body }
+          }
+          $text = ($notes -join "`n`n").Trim()
+          if (-not $text) { $text = "Melhorias e correções gerais nesta versão." }
+          $headers = @{ Authorization = "Bearer $env:RELEASES_TOKEN"; "X-GitHub-Api-Version" = "2022-11-28" }
+          $release = Invoke-RestMethod "https://api.github.com/repos/$env:RELEASES_REPO/releases/tags/v$env:VERSION" -Headers $headers
+          $payload = @{ body = $text } | ConvertTo-Json
+          Invoke-RestMethod -Method Patch "https://api.github.com/repos/$env:RELEASES_REPO/releases/$($release.id)" -Headers $headers -Body $payload -ContentType "application/json; charset=utf-8" | Out-Null
+          "`n#### Notas`n`n$text" >> $env:GITHUB_STEP_SUMMARY
