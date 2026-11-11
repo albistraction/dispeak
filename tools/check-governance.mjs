@@ -14,7 +14,7 @@ const SOURCE_ROOTS = ["frontend/app/", "backend/", "frontend/worker/", "frontend
 const SOURCE_EXT = /\.(ts|tsx|cs|mjs)$/;
 // Resíduo do template removido em 2026-11-02; a regra ARQ-05 segue impedindo que volte.
 const TEMPLATE_RESIDUE = [];
-const KNOWN_AGENT_TOOLS = new Set(["Read", "Write", "Edit", "Glob", "Grep", "Bash", "PowerShell", "TodoWrite", "WebFetch", "WebSearch", "NotebookEdit", "Agent"]);
+const KNOWN_AGENT_TOOLS = new Set(["Read", "Write", "Edit", "Glob", "Grep", "Bash", "PowerShell", "TodoWrite", "WebFetch", "WebSearch", "NotebookEdit", "Agent", "Skill"]);
 // FE-01: exceções vigentes (ver rules.md). Arquivo novo com fetch direto falha.
 const RAW_FETCH_ALLOWED = new Set(["frontend/app/api-client.ts", "frontend/app/chat-voice-note.tsx", "frontend/app/workspace-client.tsx", "frontend/app/workspace-client/desktop-update-banner.tsx"]);
 // FE-02: débito registrado em rules.md. Corrigiu? Tire daqui.

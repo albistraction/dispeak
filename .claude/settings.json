@@ -3,5 +3,49 @@
     "commit": "",
     "pr": "",
     "sessionUrl": false
+  },
+  "permissions": {
+    "allow": [
+      "Bash(npm run lint)",
+      "Bash(npm test)",
+      "Bash(npm run test:backend)",
+      "Bash(npm run check:governance)",
+      "Bash(npm run format:check)",
+      "Bash(dotnet build:*)",
+      "Bash(dotnet test:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git ls-files:*)",
+      "Bash(git branch:*)",
+      "Bash(node .claude/hooks/:*)"
+    ],
+    "deny": [
+      "Read(./node_modules/**)",
+      "Read(./frontend/node_modules/**)",
+      "Read(./frontend/dist/**)",
+      "Read(./frontend/.vinext/**)",
+      "Read(./backend/bin/**)",
+      "Read(./backend/obj/**)",
+      "Read(./desktop/**/bin/**)",
+      "Read(./desktop/**/obj/**)",
+      "Read(./tests/**/bin/**)",
+      "Read(./tests/**/obj/**)",
+      "Read(./.claude/worktrees/**)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/session-snapshot.mjs\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
   }
 }

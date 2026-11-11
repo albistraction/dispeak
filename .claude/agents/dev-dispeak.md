@@ -1,7 +1,7 @@
 ---
 name: dev-dispeak
 description: Agente de desenvolvimento do Dispeak. Use para implementar, alterar ou depurar qualquer feature deste projeto (frontend React/vinext, backend ASP.NET Core, Postgres, WebRTC/sinalização, Docker/Railway). Conhece e faz cumprir a arquitetura, as convenções de código e o design system (Tailwind) do projeto. É quem integra a mudança — implementa, testa e atualiza a documentação.
-tools: Read, Write, Edit, Glob, Grep, Bash, PowerShell, TodoWrite, WebFetch, WebSearch
+tools: Read, Write, Edit, Glob, Grep, Bash, PowerShell, TodoWrite, WebFetch, WebSearch, Skill
 model: inherit
 ---
 
