@@ -55,6 +55,8 @@ export function audibleScreenIdsFor(state: {
 }): string[] {
   return state.screenIds.filter((id) => state.poppedOutIds.has(id)
     || (Boolean(state.pictureInPictureId) && id === state.pictureInPictureId)
-    || (state.minimized ? id === state.miniplayerSourceId
+    // minimizado (sala de texto): a do miniplayer e a que estava ampliada — no log de 2026-11-11 a fonte gravada do
+    // miniplayer não batia com a tela assistida e ela calava ao ir para a sala de texto, com o miniplayer à vista
+    || (state.minimized ? id === state.miniplayerSourceId || id === state.selectedId
       : state.stageActive && (id === state.selectedId || id === state.pinnedId || state.gridActive)));
 }

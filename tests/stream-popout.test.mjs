@@ -117,6 +117,8 @@ test("áudio: a tela no Picture-in-Picture continua tocando com o palco fechado 
   assert.deepEqual(audibleScreenIdsFor({ ...base, minimized: true, miniplayerSourceId: "a", pictureInPictureId: "c" }), ["a", "c"]);
   assert.deepEqual(audibleScreenIdsFor({ ...base, selectedId: "a", pictureInPictureId: "a" }), ["a"]);
   assert.deepEqual(audibleScreenIdsFor({ ...base, stageActive: false, pictureInPictureId: "" }), []);
+  // sala de texto (minimizado): a tela que estava ampliada segue tocando, mesmo se a fonte gravada do miniplayer for outra
+  assert.deepEqual(audibleScreenIdsFor({ ...base, minimized: true, stageActive: false, selectedId: "b", miniplayerSourceId: "outra" }), ["b"]);
 });
 
 // Regressão (2026-11-10): com o autoplay bloqueado, o "Ativar áudio" só existia no cabeçalho do palco (que some sozinho);
