@@ -25,7 +25,7 @@ export const SFU_LAYER_LOW_RES_MS = 5_000;
 export const SFU_LAYER_REASSERT_MS = 15_000;
 
 /** Uma leitura do inbound-rtp de vídeo da assinatura (contadores acumulados) e os pedidos de quadro-chave do resgate. */
-export type SfuLayerProbe = { at: number; framesReceived: number; bytesReceived: number; packetsReceived: number; packetsLost: number; freezeCount: number; pliCount: number; keyframeRescues: number; frameWidth: number | null };
+export type SfuLayerProbe = { at: number; framesReceived: number; bytesReceived: number; packetsReceived: number; packetsLost: number; nackCount?: number; freezeCount: number; pliCount: number; keyframeRescues: number; frameWidth: number | null };
 
 export type SfuLayerState = {
   preferred: SfuLayerRid;
@@ -45,13 +45,19 @@ export function sfuLayerIdle(at: number): SfuLayerState {
   return { preferred: "f", changedAt: at, trouble: [], calmSince: null, last: null, peakWidth: 0, lowSince: null, reassertedAt: Number.NEGATIVE_INFINITY };
 }
 
-/** Problema neste intervalo: congelamento, perda acima do limiar, pedido de quadro-chave (do navegador ou do resgate),
- *  ou bytes chegando sem nenhum quadro completo. Sem byte nenhum é tela parada, não problema. */
+/** Problema neste intervalo: perda acima do limiar, pedido de quadro-chave (do navegador ou do resgate), bytes chegando
+ *  sem nenhum quadro completo, ou congelamento COM sinal de rede (pacote perdido ou retransmissão pedida). Congelamento
+ *  sozinho é quem transmite mandando poucos quadros (tela parada, captura que reduziu o ritmo): o navegador conta o
+ *  intervalo longo entre quadros como congelamento, mas a camada menor não traria um quadro a mais — no log de
+ *  2026-11-11 isso derrubou para 960x386 com perda zero e a imagem nunca mais voltou ao Full HD. Sem byte nenhum é tela
+ *  parada, não problema. */
 export function sfuLayerTrouble(previous: SfuLayerProbe, next: SfuLayerProbe): boolean {
   const received = next.packetsReceived - previous.packetsReceived, lost = Math.max(0, next.packetsLost - previous.packetsLost);
   const lossy = received + lost > 0 && lost / (received + lost) > SFU_LAYER_LOSS;
   const stuck = next.bytesReceived > previous.bytesReceived && next.framesReceived <= previous.framesReceived;
-  return next.freezeCount > previous.freezeCount || lossy || next.pliCount > previous.pliCount || next.keyframeRescues > previous.keyframeRescues || stuck;
+  const networkSign = lost > 0 || (next.nackCount ?? 0) > (previous.nackCount ?? 0);
+  const frozeOnNetwork = next.freezeCount > previous.freezeCount && networkSign;
+  return frozeOnNetwork || lossy || next.pliCount > previous.pliCount || next.keyframeRescues > previous.keyframeRescues || stuck;
 }
 
 /** Um passo por leitura (~1 s). `request` = a camada a pedir agora ao SFU (null = nada); se o pedido falhar, quem chama

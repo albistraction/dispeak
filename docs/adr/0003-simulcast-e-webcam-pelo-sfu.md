@@ -116,8 +116,11 @@ própria estimativa de banda, sem histerese.
   deixar de chegar ao SFU, ele cai na `h` em vez de parar a imagem).
 - Quem desce para a `h` é o espectador (`frontend/app/room-client/sfu-layer.ts`,
   ligado em `CloudflareSfuSession`, uma leitura por segundo): só com problema
-  sustentado na `f` (≥ 6 s com congelamento, perda > 2 %, pedido de
-  quadro-chave ou bytes sem quadro, numa janela de 10 s); volta para a `f`
+  sustentado na `f` (≥ 6 s com congelamento acompanhado de perda ou NACK,
+  perda > 2 %, pedido de quadro-chave ou bytes sem quadro, numa janela de
+  10 s — congelamento sozinho é quem transmite mandando poucos quadros, tela
+  parada, e não conta: em 2026-11-11 ele derrubou o espectador para 960x386
+  com perda zero e a imagem não voltou mais); volta para a `f`
   depois de 30 s calmos na `h`; nunca duas trocas a menos de 15 s. Pedindo a
   `f` e recebendo bem menos que a maior resolução já vista, pede a `f` de novo
   (no máximo a cada 15 s).

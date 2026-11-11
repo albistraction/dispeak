@@ -406,7 +406,9 @@ camada é o espectador, com histerese: `[SYMBOL:stepSfuLayer]`
 (`frontend/app/room-client/sfu-layer.ts`), uma leitura por segundo em
 `CloudflareSfuSession.pollLayerSelection`, pedido por `setPreferredLayer` →
 `PUT …/tracks/update` (adendo de 2026-11-11 ao ADR 0003; antes o SFU deixava
-o espectador na `h` com a `f` estável). `applyScreenEncoding` reajusta a
+o espectador na `h` com a `f` estável). Congelamento só conta como problema
+com perda ou NACK no mesmo segundo (`sfuLayerTrouble`): tela parada de quem
+transmite gera "congelamento" sem rede ruim. `applyScreenEncoding` reajusta a
 camada `h` junto com a cheia. Desligar: `SFU_SIMULCAST_LAYERS = 1`.
 
 O log da transmissão (`stream-log.ts`, "Copiar log" no painel de depuração)

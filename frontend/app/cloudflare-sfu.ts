@@ -179,7 +179,7 @@ export class CloudflareSfuSession {
       const previous = entry.state;
       const step = stepSfuLayer(previous, {
         at: now, framesReceived: Number(stat.framesReceived ?? 0), bytesReceived: Number(stat.bytesReceived ?? 0), packetsReceived: Number(stat.packetsReceived ?? 0),
-        packetsLost: Number(stat.packetsLost ?? 0), freezeCount: Number(stat.freezeCount ?? 0), pliCount: Number(stat.pliCount ?? 0), keyframeRescues: entry.rescues,
+        packetsLost: Number(stat.packetsLost ?? 0), nackCount: Number(stat.nackCount ?? 0), freezeCount: Number(stat.freezeCount ?? 0), pliCount: Number(stat.pliCount ?? 0), keyframeRescues: entry.rescues,
         frameWidth: typeof stat.frameWidth === "number" ? stat.frameWidth : null,
       });
       entry.state = step.state;
