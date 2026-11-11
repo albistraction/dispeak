@@ -5,7 +5,7 @@
     xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
     xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
     Title="Dispeak" Width="1280" Height="800" MinWidth="480" MinHeight="360"
-    Background="#171815"
+    Background="#070709"
     WindowStyle="None"
     ResizeMode="CanResize"
     Icon="Assets/concord.ico">
@@ -20,7 +20,7 @@
             <Setter Property="Height" Value="36" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Foreground" Value="#e5e1d8" />
+            <Setter Property="Foreground" Value="#d6d6dc" />
             <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
             <Setter Property="FontSize" Value="10" />
             <Setter Property="shell:WindowChrome.IsHitTestVisibleInChrome" Value="True" />
@@ -32,7 +32,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bg" Property="Background" Value="#292a26" />
+                                <Setter TargetName="Bg" Property="Background" Value="#25252b" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -42,7 +42,7 @@
         <Style x:Key="NavButtonStyle" TargetType="Button" BasedOn="{StaticResource TitleBarButtonStyle}">
             <Setter Property="Width" Value="34" />
             <Setter Property="FontSize" Value="9" />
-            <Setter Property="Foreground" Value="#9a9b93" />
+            <Setter Property="Foreground" Value="#9c9ca6" />
         </Style>
         <Style x:Key="CloseButtonStyle" TargetType="Button" BasedOn="{StaticResource TitleBarButtonStyle}">
             <Setter Property="Template">
@@ -69,7 +69,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Grid x:Name="TitleBarGrid" Grid.Row="0" Background="#171815">
+        <Grid x:Name="TitleBarGrid" Grid.Row="0" Background="#070709">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
@@ -87,7 +87,7 @@
                         <ImageBrush x:Name="ServerAvatarBrush" Stretch="UniformToFill" />
                     </Border.Background>
                 </Border>
-                <TextBlock x:Name="ServerNameText" Text="Dispeak" Margin="8,0,0,0" Foreground="#e5e1d8" FontSize="12" VerticalAlignment="Center" />
+                <TextBlock x:Name="ServerNameText" Text="Dispeak" Margin="8,0,0,0" Foreground="#d6d6dc" FontSize="12" VerticalAlignment="Center" />
             </StackPanel>
 
             <StackPanel Grid.Column="2" Orientation="Horizontal">
@@ -107,10 +107,10 @@
                 Margin="0,0,0,16"
                 Padding="12,6"
                 CornerRadius="4"
-                Background="#20211e"
-                BorderBrush="#42443d"
+                Background="#0f0f12"
+                BorderBrush="#34343b"
                 BorderThickness="1">
-                <TextBlock Text="Atualização pronta — será aplicada ao fechar o Dispeak" Foreground="#e5e1d8" />
+                <TextBlock Text="Atualização pronta — será aplicada ao fechar o Dispeak" Foreground="#d6d6dc" />
             </Border>
         </Grid>
     </Grid>

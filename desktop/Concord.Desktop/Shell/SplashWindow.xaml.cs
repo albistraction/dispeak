@@ -55,11 +55,11 @@ public partial class SplashWindow : Window
     private void ApplyTheme(string theme)
     {
         var light = theme == "light";
-        Resources["SplashBackground"] = Brush(light ? "#F6F7F4" : "#171815");
-        Resources["SplashBorder"] = Brush(light ? "#DCE3D8" : "#2B2D28");
-        Resources["SplashText"] = Brush(light ? "#263127" : "#E5E1D8");
-        Resources["SplashMuted"] = Brush(light ? "#5E6B5C" : "#9A9B93");
-        Resources["SplashTrack"] = Brush(light ? "#E3EBE0" : "#2C2E29");
+        Resources["SplashBackground"] = Brush(light ? "#F6F7F4" : "#070709");
+        Resources["SplashBorder"] = Brush(light ? "#DCE3D8" : "#25252b");
+        Resources["SplashText"] = Brush(light ? "#263127" : "#d6d6dc");
+        Resources["SplashMuted"] = Brush(light ? "#5E6B5C" : "#9c9ca6");
+        Resources["SplashTrack"] = Brush(light ? "#E3EBE0" : "#17171b");
         Resources["SplashAccent"] = Brush(light ? "#52694F" : "#87A97D");
     }
 
