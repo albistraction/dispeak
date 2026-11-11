@@ -3,7 +3,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Button } from "../ui";
 import type { E2eeCounters } from "./e2ee";
-import { STREAM_LOG_LIMIT, formatStreamLog, readStreamLogCounters, streamLogEntry, type StreamLogCounters, type StreamLogEntry } from "./stream-log";
+import { STREAM_LOG_LIMIT, formatStreamLog, readStreamLogCounters, screenAudioFields, streamLogEntry, type ScreenAudioSnapshot, type StreamLogCounters, type StreamLogEntry } from "./stream-log";
 import { STREAM_DEBUG_POLL_MS, computeStreamRates, formatStreamStats, readVideoStats, type StreamStatsSnapshot, type StreamStatsView } from "./stream-stats";
 import { SCREEN_BOTTLENECK_LABELS, type ScreenBottleneck } from "./stream-health";
 import { formatKbps } from "./network-diagnostics";
@@ -13,7 +13,8 @@ import { CEILING_REASON_LABELS, type CeilingReason } from "./voice-priority";
  *  e guarda um log por segundo (stream-log.ts): os segundos com problema saem no console (Concord: transmissão) e "Copiar log" copia tudo.
  *  `bottleneck` (só quando é a minha tela): o gargalo estável que room-client calcula no reajuste da transmissão (null = nenhum).
  *  `ceiling` (idem): o teto automático de bitrate (prioridade da voz / upload) e o motivo; null = sem teto. */
-export function StreamDebugOverlay({ track, getReport, getE2eeStats, bottleneck, ceiling }: { track: MediaStreamTrack; getReport: (track: MediaStreamTrack) => Promise<RTCStatsReport | null>; getE2eeStats?: () => E2eeCounters | null; bottleneck?: ScreenBottleneck | null; ceiling?: { kbps: number; reason: CeilingReason } | null }) {
+/*  `getScreenAudio` (tela de outra pessoa): o estado do som dela por segundo — campos `a*` de cada linha do log. */
+export function StreamDebugOverlay({ track, getReport, getE2eeStats, getScreenAudio, bottleneck, ceiling }: { track: MediaStreamTrack; getReport: (track: MediaStreamTrack) => Promise<RTCStatsReport | null>; getE2eeStats?: () => E2eeCounters | null; getScreenAudio?: () => Promise<ScreenAudioSnapshot | null>; bottleneck?: ScreenBottleneck | null; ceiling?: { kbps: number; reason: CeilingReason } | null }) {
   const [view, setView] = useState<StreamStatsView | null>(null);
   const [missing, setMissing] = useState(false);
   const [logSize, setLogSize] = useState({ seconds: 0, problems: 0 });
@@ -24,20 +25,25 @@ export function StreamDebugOverlay({ track, getReport, getE2eeStats, bottleneck,
   const readE2ee = useEffectEvent(() => getE2eeStats?.() ?? null);
   // teto automático em vigor (só da minha tela) para a linha do log: o getStats não o conhece
   const readCeiling = useEffectEvent(() => ceiling?.kbps ?? null);
+  const readScreenAudio = useEffectEvent(() => getScreenAudio ? getScreenAudio().catch(() => null) : Promise.resolve(undefined));
   useEffect(() => {
     let active = true;
     let previous: StreamStatsSnapshot | null = null;
     let previousCounters: StreamLogCounters | null = null;
     let previousE2ee: E2eeCounters | null = null;
+    let previousAudio: ScreenAudioSnapshot | null = null;
     logRef.current = []; // faixa nova, log novo (o contador da tela acompanha no próximo segundo)
     const tick = async () => {
-      const report = await readReport(track).catch(() => null);
+      const [report, audio] = await Promise.all([readReport(track).catch(() => null), readScreenAudio()]);
       if (!active) return;
       const snapshot = report ? readVideoStats(report.values()) : null;
       const counters = report ? readStreamLogCounters(report.values(), readCeiling()) : null;
       if (counters) {
         const e2ee = readE2ee();
-        const entry = streamLogEntry(previousCounters, counters, e2ee, previousE2ee);
+        const base = streamLogEntry(previousCounters, counters, e2ee, previousE2ee);
+        // som da tela de outra pessoa (undefined = a fonte não tem: minha tela, webcam)
+        const entry = base && audio !== undefined ? { ...base, ...screenAudioFields(previousAudio, audio, previousCounters ? counters.timestamp - previousCounters.timestamp : 1000) } : base;
+        if (audio !== undefined) previousAudio = audio;
         previousCounters = counters;
         previousE2ee = e2ee ? { ...e2ee } : null;
         lastCountersRef.current = counters;
@@ -45,7 +51,7 @@ export function StreamDebugOverlay({ track, getReport, getE2eeStats, bottleneck,
           const log = logRef.current;
           log.push(entry);
           if (log.length > STREAM_LOG_LIMIT) log.splice(0, log.length - STREAM_LOG_LIMIT);
-          if (entry.problem) console.debug("Concord: transmissão", JSON.stringify(entry));
+          if (entry.problem || entry.aProblem === true) console.debug("Concord: transmissão", JSON.stringify(entry));
           setLogSize({ seconds: log.length, problems: log.filter((item) => item.problem).length });
         }
       }

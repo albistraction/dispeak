@@ -259,3 +259,63 @@ export function formatStreamLog(entries: readonly StreamLogEntry[], meta: { user
   const header = { log: "dispeak-transmissao", version: 1, generatedAt: new Date().toISOString(), ...meta, seconds: entries.length, problemSeconds: entries.filter((entry) => entry.problem).length };
   return [JSON.stringify(header), ...entries.map((entry) => JSON.stringify(entry))].join("\n");
 }
+
+// ── Áudio da tela assistida no log (2026-11-11: "não sai som") ─────────────────────────────────────────────────────────
+// O som da tela toca num <audio> próprio (o <video> é sempre mudo); quando ele cala, o log precisa dizer em que ponto:
+// faixa não chegou, chegou sem pacote, chegou em silêncio, o <audio> está pausado/mudo/com faixa velha, ou o autoplay
+// travou. Uma foto por segundo vinda de room-client.tsx (readScreenAudioSnapshot) mais o inbound-rtp de áudio.
+
+/** Contadores do inbound-rtp de áudio da faixa da tela. */
+export type ScreenAudioInbound = { bytes: number; packets: number; packetsLost: number; audioLevel: number | null; samples: number; concealed: number };
+
+export type ScreenAudioSnapshot = {
+  /** faixas de áudio vivas na transmissão / quantas delas estão `muted` (sem mídia chegando) */
+  tracks: number;
+  tracksMuted: number;
+  /** <audio> da tela: inexistente, sem fonte, tocando ou pausado */
+  element: "none" | "empty" | "playing" | "paused";
+  elementMuted: boolean | null;
+  elementVolume: number | null;
+  /** o srcObject do <audio> não tem as faixas vivas atuais (ficou com faixa velha) */
+  stale: boolean;
+  /** a tela está entre as que tocam som agora (audibleScreenIds) */
+  audible: boolean;
+  /** volume da transmissão escolhido no Dispeak (0 = mudo) */
+  streamVolume: number;
+  blocked: boolean;
+  /** setSinkId do <audio>: "" = saída padrão */
+  sinkId: string | null;
+  inbound: ScreenAudioInbound | null;
+};
+
+export function readScreenAudioInbound(report: Iterable<RawStats>): ScreenAudioInbound | null {
+  for (const stat of report) {
+    if (stat.type !== "inbound-rtp" || (stat.kind ?? stat.mediaType) !== "audio") continue;
+    return {
+      bytes: num(stat.bytesReceived), packets: num(stat.packetsReceived), packetsLost: num(stat.packetsLost),
+      audioLevel: typeof stat.audioLevel === "number" ? stat.audioLevel : null,
+      samples: num(stat.totalSamplesReceived), concealed: num(stat.concealedSamples),
+    };
+  }
+  return null;
+}
+
+/** Campos `a*` da linha do log. `aProblem` = a tela devia estar tocando som e algo no caminho não bate. */
+export function screenAudioFields(previous: ScreenAudioSnapshot | null, next: ScreenAudioSnapshot | null, elapsedMs: number): Record<string, string | number | boolean | null> {
+  if (!next) return { aud: "sem-tela" };
+  const seconds = elapsedMs > 0 ? elapsedMs / 1000 : 1;
+  const before = previous?.inbound ?? null, now = next.inbound;
+  const delta = (key: keyof ScreenAudioInbound) => now && before ? Math.max(0, Number(now[key] ?? 0) - Number(before[key] ?? 0)) : null;
+  const bytes = delta("bytes"), samples = delta("samples"), concealed = delta("concealed");
+  const fields: Record<string, string | number | boolean | null> = {
+    aTracks: next.tracks, aTrackMuted: next.tracksMuted, aEl: next.element, aElMuted: next.elementMuted,
+    aElVol: next.elementVolume === null ? null : Math.round(next.elementVolume * 100), aStale: next.stale, aAudible: next.audible,
+    aVol: Math.round(next.streamVolume * 100), aBlocked: next.blocked, aSink: next.sinkId === null ? null : next.sinkId === "" ? "padrão" : "outra",
+    aKbps: bytes === null ? null : Math.round((bytes * 8) / 1000 / seconds), aLost: delta("packetsLost"),
+    aLevel: now?.audioLevel === null || now?.audioLevel === undefined ? null : Math.round(now.audioLevel * 1000) / 1000,
+    aConcealPct: samples && concealed !== null ? Math.round((concealed / samples) * 100) : null,
+  };
+  const shouldPlay = next.streamVolume > 0 && next.tracks > 0;
+  fields.aProblem = shouldPlay && (!next.audible || next.element !== "playing" || next.elementMuted === true || next.stale || next.blocked || bytes === 0);
+  return fields;
+}

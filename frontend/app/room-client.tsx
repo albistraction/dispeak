@@ -56,6 +56,7 @@ import { buildVoiceChain, type PackageWorklet, type SuppressorWasm, type VoiceCh
 import { StreamDebugOverlay } from "./room-client/stream-debug-overlay";
 import { applyOutputToElement, onOutputDeviceChange, routedOutput } from "./audio-output";
 import { STREAM_DEBUG_STORAGE_KEY, outboundUsesHardware, readVideoStats, sentKbpsAllLayers, topLayerSoftwareFallback, type StreamStatsSnapshot } from "./room-client/stream-stats";
+import { readScreenAudioInbound, type ScreenAudioSnapshot } from "./room-client/stream-log";
 import { BOTTLENECK_NOTICE_IDLE, CAPTURE_ADAPTATION_IDLE, CAPTURE_FALLBACK_FPS, SCREEN_BOTTLENECK_LABELS, SCREEN_BOTTLENECK_NOTICES, captureFpsBetween, diagnoseScreenBottleneck, markBottleneckAnnounced, pushScreenSample, stepBottleneckNotice, stepCaptureAdaptation, type ScreenBottleneck, OUTBOUND_RECOVERY_GATE_IDLE, evaluateOutboundStall, readOutboundProbe, stepOutboundRecoveryGate, type OutboundStallState, nativeSourceExpectsMotion, type NativeCaptureReading, withSourceMinimized } from "./room-client/stream-health";
 import { StreamStallIndicator } from "./room-client/stream-stall";
 import { MediaController, type MediaVolume } from "./room-client/media-controller";
@@ -583,6 +584,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // o PiP aberto é o do player de transmissão: a tela dele (a selecionada) continua audível com o palco fechado (ver
   // audibleScreenIdsFor) — segue a seleção, então republicação e troca de tela com o PiP aberto não o deixam mudo
   const [streamPictureInPicture, setStreamPictureInPicture] = useState(false);
+  // no PiP, a pessoa desmutou o <video>: o som da tela sai por ele (e não pelo <audio> da tela) até mutar ou sair do PiP
+  const pipSoundOnVideoRef = useRef(false);
   // ponto na linha da barra da chamada (à direita) onde os botões da tela compartilhada entram por portal
   const [streamButtonsHost, setStreamButtonsHost] = useState<HTMLDivElement | null>(null);
   const [pictureInPictureSupported, setPictureInPictureSupported] = useState(false);
@@ -1105,17 +1108,39 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     };
   }, []);
 
-  // O <video> do palco é sempre mudo: o som da tela toca só no <audio> dela (um caminho, com o volume do Dispeak). Se a
-  // pessoa desmutar pelo Picture-in-Picture do navegador, ele volta a mudo e o pedido vira "ativar o áudio da transmissão"
-  // — antes o PiP era o único jeito de ouvir uma tela mutada, e o som saía dobrado ou fora do volume escolhido.
+  // O <video> do palco é mudo: o som da tela toca no <audio> dela (um caminho, com o volume do Dispeak). No
+  // Picture-in-Picture o botão de som do navegador mexe no <video>; antes ele voltava a mudo na hora e a pessoa via o
+  // botão "desmutar e mutar de novo" sem som nenhum (2026-11-11). Agora, no PiP, desmutar passa o som para o próprio
+  // <video> (e cala o <audio> da tela, então continua um caminho só) e mutar ali muta a transmissão. Fora do PiP, o
+  // <video> volta a mudo e o pedido vira "ativar o áudio da transmissão". Os eventos do que o próprio app muda chegam
+  // aqui também: comparar com pipSoundOnVideoRef os torna inofensivos.
   const onStreamPlayerVolumeChange = useEffectEvent(() => {
     const player = streamVideoRef.current;
-    if (!player || player.muted) return;
-    player.muted = true;
+    if (!player) return;
     const item = remoteBroadcastsRef.current.find((broadcast) => broadcast.id === selectedViewRef.current);
-    if (item?.kind === "screen" && screenAudioVolume(item) === 0) toggleStreamMute(item);
-    // com o palco fechado o "Ativar áudio" não está à vista: o clique no PiP é o gesto que destrava o autoplay
-    if (audioPlaybackBlocked) void playRemoteAudio();
+    const wantsSound = !player.muted;
+    if (!item || item.kind !== "screen") { if (wantsSound) player.muted = true; return; }
+    const inPictureInPicture = document.pictureInPictureElement === player;
+    if (!inPictureInPicture) {
+      if (!wantsSound) return;
+      player.muted = true;
+      if (screenAudioVolume(item) === 0) toggleStreamMute(item);
+      if (audioPlaybackBlocked) void playRemoteAudio();
+      return;
+    }
+    if (wantsSound === pipSoundOnVideoRef.current) return;
+    pipSoundOnVideoRef.current = wantsSound;
+    console.warn(`Concord: som da tela ${wantsSound ? "passou para o vídeo do PiP" : "mutado pelo PiP"}`, { volume: screenAudioVolume(item), audible: audibleScreenIdsRef.current.has(item.id), audioTracks: item.stream.getAudioTracks().map((track) => `${track.readyState}${track.muted ? "/muted" : ""}`) });
+    if (wantsSound ? screenAudioVolume(item) === 0 : screenAudioVolume(item) > 0) toggleStreamMute(item);
+    else attachScreenAudio(item);
+    if (wantsSound) player.volume = screenAudioVolume(item);
+  });
+  // Saiu do PiP com o som no <video>: ele volta a mudo e o <audio> da tela retoma.
+  const onStreamPictureInPictureLeave = useEffectEvent(() => {
+    if (!pipSoundOnVideoRef.current) return;
+    pipSoundOnVideoRef.current = false;
+    if (streamVideoRef.current) streamVideoRef.current.muted = true;
+    syncScreenAudios();
   });
   useEffect(() => {
     const syncPlayer = videoRef.current;
@@ -1131,7 +1156,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const enterPictureInPicture = () => setPictureInPicture(true);
     const leavePictureInPicture = () => setPictureInPicture(false);
     const enterStreamPictureInPicture = () => { setPictureInPicture(true); setStreamPictureInPicture(true); };
-    const leaveStreamPictureInPicture = () => { setPictureInPicture(false); setStreamPictureInPicture(false); };
+    const leaveStreamPictureInPicture = () => { setPictureInPicture(false); setStreamPictureInPicture(false); onStreamPictureInPictureLeave(); };
     document.addEventListener("fullscreenchange", updateFullscreen);
     document.addEventListener("webkitfullscreenchange", updateFullscreen);
     syncPlayer?.addEventListener("enterpictureinpicture", enterPictureInPicture);
@@ -2741,14 +2766,50 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       audio.srcObject = new MediaStream(tracks);
     const volume = screenAudioVolume(item);
     audio.volume = volume;
-    audio.muted = volume === 0;
+    // som passado para o <video> do PiP (onStreamPlayerVolumeChange): ele segue o volume da transmissão e o <audio> cala
+    const player = streamVideoRef.current;
+    const soundOnPlayer = pipSoundOnVideoRef.current && item.id === selectedViewRef.current && Boolean(player);
+    if (soundOnPlayer && player) {
+      player.volume = volume;
+      if (volume === 0) { pipSoundOnVideoRef.current = false; player.muted = true; }
+    }
+    audio.muted = volume === 0 || (soundOnPlayer && pipSoundOnVideoRef.current);
     if (!audio.muted && audio.paused) playScreenAudio(audio);
   }
 
   // Só bloqueio de autoplay de verdade acende o "Ativar áudio": a troca de srcObject (volta ao SFU, republicação, P2P)
   // aborta o play() anterior com AbortError, e isso não é bloqueio — o play() seguinte já está a caminho.
   function playScreenAudio(audio: HTMLAudioElement) {
-    void audio.play().then(() => setAudioPlaybackBlocked(false)).catch((error: unknown) => { if (playbackBlockedBy(error)) setAudioPlaybackBlocked(true); });
+    void audio.play().then(() => setAudioPlaybackBlocked(false)).catch((error: unknown) => {
+      console.warn("Concord: o som da tela não começou a tocar", error instanceof Error ? `${error.name}: ${error.message}` : error);
+      if (playbackBlockedBy(error)) setAudioPlaybackBlocked(true);
+    });
+  }
+
+  /** Foto do som da tela ampliada para o log da transmissão (campos a* — ver stream-log.ts). null = não é tela de outra pessoa. */
+  async function readScreenAudioSnapshot(): Promise<ScreenAudioSnapshot | null> {
+    const item = remoteBroadcastsRef.current.find((broadcast) => broadcast.id === selectedViewRef.current);
+    if (!item || item.kind !== "screen") return null;
+    const live = item.stream.getAudioTracks().filter((track) => track.readyState === "live");
+    const audio = screenAudiosRef.current.get(item.id) ?? null;
+    const source = (audio?.srcObject as MediaStream | null) ?? null;
+    const elementTrackIds = new Set((source?.getAudioTracks() ?? []).filter((track) => track.readyState === "live").map((track) => track.id));
+    let inbound = null;
+    const track = live[0];
+    if (track) {
+      const reports = [await sfuSessionRef.current?.getTrackStats(track) ?? null];
+      for (const peer of voiceMeshPeersRef.current.values()) reports.push(await peer.getStats(track).catch(() => null));
+      for (const report of reports) { inbound = report ? readScreenAudioInbound(report.values()) : null; if (inbound) break; }
+    }
+    return {
+      tracks: live.length, tracksMuted: live.filter((current) => current.muted).length,
+      element: !audio ? "none" : !source ? "empty" : audio.paused ? "paused" : "playing",
+      elementMuted: audio ? audio.muted : null, elementVolume: audio ? audio.volume : null,
+      stale: live.length > 0 && Boolean(audio) && live.some((current) => !elementTrackIds.has(current.id)),
+      audible: audibleScreenIdsRef.current.has(item.id), streamVolume: screenAudioVolume(item), blocked: audioPlaybackBlocked,
+      sinkId: audio && "sinkId" in audio ? String((audio as HTMLAudioElement & { sinkId: string }).sinkId) : null,
+      inbound,
+    };
   }
 
   function detachScreenAudio(broadcastId: string) {
@@ -6094,6 +6155,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setSelectedBroadcastId(sourceId);
     remoteScreenStreamRef.current = null;
     remoteScreenOwnerRef.current = null;
+    pipSoundOnVideoRef.current = false;
     if (streamVideoRef.current) {
       streamVideoRef.current.srcObject = stream;
       streamVideoRef.current.muted = true;
@@ -6108,6 +6170,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setSelectedBroadcastId(item.id);
     remoteScreenStreamRef.current = item.stream;
     remoteScreenOwnerRef.current = item.sessionId;
+    pipSoundOnVideoRef.current = false; // outra fonte no player: o som volta para o <audio> de cada tela
     if (streamVideoRef.current) {
       streamVideoRef.current.srcObject = item.stream;
       streamVideoRef.current.muted = true;
@@ -6804,7 +6867,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 {liveWatch.phase === "failed" && <div className="flex gap-2"><Button size="sm" variant="primary" onClick={retryLiveWatchNow}><RiRefreshFill className="h-4 w-4" /> Tentar de novo</Button><Button size="sm" className="bg-white/10 text-white hover:bg-white/20" onClick={closeBroadcastPanel}>Fechar</Button></div>}
               </div>
             </div>}
-            {streamDebug && debugStreamTrack && <StreamDebugOverlay track={debugStreamTrack} getReport={getStreamTrackStats} getE2eeStats={() => sfuSessionRef.current?.e2eeStats ?? null} bottleneck={selectedBroadcastId === "local-screen" ? screenBottleneck : undefined} ceiling={selectedBroadcastId === "local-screen" ? screenCeiling : undefined} />}
+            {streamDebug && debugStreamTrack && <StreamDebugOverlay track={debugStreamTrack} getReport={getStreamTrackStats} getE2eeStats={() => sfuSessionRef.current?.e2eeStats ?? null} getScreenAudio={selectedRemoteBroadcast?.kind === "screen" ? readScreenAudioSnapshot : undefined} bottleneck={selectedBroadcastId === "local-screen" ? screenBottleneck : undefined} ceiling={selectedBroadcastId === "local-screen" ? screenCeiling : undefined} />}
             {broadcastActive && <BrandMark className="pointer-events-none absolute bottom-16 right-4 z-[3] h-8 w-9 opacity-25" />}
             {selectedPoppedOut && <div className="stream-popped-out absolute inset-0 z-[5] grid place-items-center p-5 text-center"><div className="grid justify-items-center gap-3"><span className="grid h-14 w-14 place-items-center rounded-full bg-white/10 text-stone-100"><RiExternalLinkFill className="h-7 w-7" /></span><h2 className="text-base font-semibold text-stone-100">Assistindo em outra janela</h2><p className="max-w-xs text-sm text-stone-400">{playerLabel} está aberta numa janela separada — arraste para outro monitor ou deixe em tela cheia por lá.</p><Button size="sm" className="bg-white/10 text-white hover:bg-white/20" onClick={() => closeStreamPopout(selectedBroadcastId)}><RiPictureInPictureExitFill className="h-4 w-4" /> Trazer de volta</Button></div></div>}
             {/* Em tela cheia só o .player-shell fica visível — o painel do usuário (workspace-client.tsx)

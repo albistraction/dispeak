@@ -464,8 +464,11 @@ vale para a sessão da página (chave por pessoa, sobrevive à troca SFU↔P2P e
 republicação) e **nunca é gravado**: `dispeak-stream-volumes` guarda o último
 volume audível (o 0 salvo fazia toda transmissão daquela pessoa nascer muda nas
 próximas sessões — só o PiP trazia o som). Desmutar o `<video>` do palco pelo PiP do
-navegador o devolve a mudo e ativa o áudio da transmissão (um caminho só); se o
-autoplay estiver bloqueado, esse clique também destrava. Só
+navegador: fora do PiP ele volta a mudo e ativa o áudio da transmissão; dentro do
+PiP o som passa para o próprio `<video>` e o `<audio>` da tela cala
+(`pipSoundOnVideoRef`, sempre um caminho só), até mutar ali ou sair do PiP; se o
+autoplay estiver bloqueado, esse clique também destrava. O "Copiar log" da tela de
+outra pessoa traz o som por segundo (campos `a*`, `screenAudioFields`). Só
 `NotAllowedError` acende "Ativar áudio"; o `AbortError` da troca de `srcObject` não.
 O YouTube de quem não conduz (`controls: 0`) ganha a mesma pílula, com volume
 local pela IFrame API (`room-client/youtube-volume.ts`, `dispeak-youtube-volume`),

@@ -300,7 +300,7 @@ test("toca eventos da sala, separa a tarja e controla o volume da tela", async (
   // (2026-11-09) volume por transmissão: cada tela tem o seu (stream-volume.ts); o do player sincronizado continua único
   assert.match(room, /label: "o player sincronizado", onChange: changeScreenVolume, onToggleMute: toggleMediaAudio/);
   assert.match(room, /function streamVolumeControl\(source/);
-  assert.match(room, /audio\.volume = volume;\s*audio\.muted = volume === 0;/);
+  assert.match(room, /audio\.volume = volume;[\s\S]{0,600}?audio\.muted = volume === 0 \|\|/);
   assert.match(room, /remoteTrackStreamsRef/);
   assert.match(room, /pendingRemoteAudioTimersRef/);
   assert.match(room, /audio\.srcObject = new MediaStream\(tracks\)/);

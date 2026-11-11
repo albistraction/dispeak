@@ -76,7 +76,7 @@ test("o worker de E2EE mede o tempo por quadro de vídeo e o maior intervalo ent
   assert.match(e2ee, /const started = frameStarted\(state\);\s*const result = await decryptBytes/);
   assert.match(e2ee, /const started = frameStarted\(state\);\s*const out = await encryptBytes/);
   const overlay = await readFile(new URL("frontend/app/room-client/stream-debug-overlay.tsx", root), "utf8");
-  assert.match(overlay, /if \(entry\.problem\) console\.debug\("Concord: transmissão"/);
+  assert.match(overlay, /if \(entry\.problem \|\| entry\.aProblem === true\) console\.debug\("Concord: transmissão"/);
   assert.match(overlay, /Copiar log/);
   const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   assert.match(room, /getE2eeStats=\{\(\) => sfuSessionRef\.current\?\.e2eeStats \?\? null\}/);
@@ -154,4 +154,20 @@ test("log de quem assiste: troca de resolução, rid quando exposto e banda de e
   assert.equal(switched.resChg, true);
   assert.equal(switched.key, 1, "a troca de camada chega com quadro-chave");
   assert.equal(switched.rid, "h");
+});
+
+// 2026-11-11 ("não sai som"): o log da tela assistida diz em que ponto o som cala.
+test("áudio da tela no log: aponta o <audio> pausado, a faixa velha e o pacote que não chega", async () => {
+  const { screenAudioFields } = await import("../frontend/app/room-client/stream-log.ts");
+  const base = { tracks: 1, tracksMuted: 0, element: "playing", elementMuted: false, elementVolume: 1, stale: false, audible: true, streamVolume: 1, blocked: false, sinkId: "", inbound: { bytes: 1000, packets: 10, packetsLost: 0, audioLevel: 0.2, samples: 48_000, concealed: 0 } };
+  const next = { ...base, inbound: { ...base.inbound, bytes: 9000, packets: 60, samples: 96_000 } };
+  const ok = screenAudioFields(base, next, 1000);
+  assert.equal(ok.aProblem, false);
+  assert.equal(ok.aKbps, 64);
+  assert.equal(ok.aSink, "padrão");
+  assert.equal(screenAudioFields(base, { ...next, element: "paused" }, 1000).aProblem, true);
+  assert.equal(screenAudioFields(base, { ...next, stale: true }, 1000).aProblem, true);
+  assert.equal(screenAudioFields(base, { ...base }, 1000).aProblem, true, "nenhum byte de áudio chegou no segundo");
+  assert.equal(screenAudioFields(base, { ...next, streamVolume: 0, elementMuted: true }, 1000).aProblem, false, "mudo de propósito não é problema");
+  assert.deepEqual(screenAudioFields(null, null, 1000), { aud: "sem-tela" });
 });
