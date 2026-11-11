@@ -273,7 +273,7 @@ export type ScreenAudioSnapshot = {
   tracks: number;
   tracksMuted: number;
   /** <audio> da tela: inexistente, sem fonte, tocando ou pausado */
-  element: "none" | "empty" | "playing" | "paused";
+  element: "none" | "empty" | "playing" | "paused" | "player";
   elementMuted: boolean | null;
   elementVolume: number | null;
   /** o srcObject do <audio> não tem as faixas vivas atuais (ficou com faixa velha) */
@@ -316,6 +316,6 @@ export function screenAudioFields(previous: ScreenAudioSnapshot | null, next: Sc
     aConcealPct: samples && concealed !== null ? Math.round((concealed / samples) * 100) : null,
   };
   const shouldPlay = next.streamVolume > 0 && next.tracks > 0;
-  fields.aProblem = shouldPlay && (!next.audible || next.element !== "playing" || next.elementMuted === true || next.stale || next.blocked || bytes === 0);
+  fields.aProblem = shouldPlay && (!next.audible || (next.element !== "playing" && next.element !== "player") || next.elementMuted === true || next.stale || next.blocked || bytes === 0);
   return fields;
 }

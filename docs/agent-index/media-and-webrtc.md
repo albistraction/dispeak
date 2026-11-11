@@ -464,10 +464,12 @@ vale para a sessão da página (chave por pessoa, sobrevive à troca SFU↔P2P e
 republicação) e **nunca é gravado**: `dispeak-stream-volumes` guarda o último
 volume audível (o 0 salvo fazia toda transmissão daquela pessoa nascer muda nas
 próximas sessões — só o PiP trazia o som). Desmutar o `<video>` do palco pelo PiP do
-navegador: fora do PiP ele volta a mudo e ativa o áudio da transmissão; dentro do
-PiP o som passa para o próprio `<video>` e o `<audio>` da tela cala
-(`pipSoundOnVideoRef`, sempre um caminho só), até mutar ali ou sair do PiP; se o
-autoplay estiver bloqueado, esse clique também destrava. O "Copiar log" da tela de
+navegador vira mudo/desmudo da transmissão. Desde 2026-11-11 a tela do player
+ampliado toca pelo próprio `<video>` do player (`screenSoundOnPlayer` /
+`applyPlayerSound`), com o volume e o mudo da transmissão, e o `<audio>` separado
+fica só para as telas fora do player (no Dispeak Desktop o `<audio>` da tela
+ampliada não tocava). Sempre um caminho só por tela; se o autoplay estiver
+bloqueado, o vídeo segue mudo e "Ativar áudio" libera. O "Copiar log" da tela de
 outra pessoa traz o som por segundo (campos `a*`, `screenAudioFields`). Só
 `NotAllowedError` acende "Ativar áudio"; o `AbortError` da troca de `srcObject` não.
 O YouTube de quem não conduz (`controls: 0`) ganha a mesma pílula, com volume

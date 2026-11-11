@@ -156,18 +156,18 @@ test("tela compartilhada: sem barra do controlador, áudio na pílula com menu d
 
 // Regressão (2026-11-10, "tenho que ir para o PiP para desmutar"): desmutar pelo PiP do navegador tocava o <video> em
 // paralelo ao <audio>; agora o <video> volta a mudo e o pedido vira "ativar o áudio da transmissão".
-// 2026-11-11: no PiP, desmutar voltava a mudo na hora ("desmuto e ele muta de novo") e não saía som nenhum. Agora o som
-// passa para o <video> do PiP e o <audio> da tela cala (continua um caminho só); fora do PiP o <video> segue mudo.
-test("PiP do navegador: desmutar no PiP passa o som para o vídeo e cala o <audio> da tela, sem som dobrado", async () => {
+// 2026-11-11: no Dispeak Desktop o <audio> separado da tela ampliada não tocava (mudo e volume sem efeito; só o PiP,
+// pelo <video>, tinha som). A tela do player agora toca pelo <video> do player, com o volume e o mudo da transmissão;
+// o <audio> separado é só das telas fora do player. Sempre um caminho só por tela.
+test("tela do player toca pelo <video> dele com o volume da transmissão; o <audio> separado dela sai", async () => {
   const { readFile } = await import("node:fs/promises");
   const room = await readFile(new URL("../frontend/app/room-client.tsx", import.meta.url), "utf8");
-  // fora do PiP: o <video> volta a mudo e o pedido vira ativar o áudio da transmissão
-  assert.match(room, /if \(!inPictureInPicture\) \{\s*if \(!wantsSound\) return;\s*player\.muted = true;\s*if \(screenAudioVolume\(item\) === 0\) toggleStreamMute\(item\);/);
-  // no PiP: o som fica no <video> até mutar ou sair do PiP…
-  assert.match(room, /pipSoundOnVideoRef\.current = wantsSound;/);
-  assert.match(room, /const onStreamPictureInPictureLeave = useEffectEvent\(\(\) => \{\s*if \(!pipSoundOnVideoRef\.current\) return;\s*pipSoundOnVideoRef\.current = false;\s*if \(streamVideoRef\.current\) streamVideoRef\.current\.muted = true;/);
-  // …e o <audio> da tela cala enquanto isso (nunca os dois ao mesmo tempo)
-  assert.match(room, /audio\.muted = volume === 0 \|\| \(soundOnPlayer && pipSoundOnVideoRef\.current\);/);
+  assert.match(room, /if \(screenSoundOnPlayer\(item\)\) \{ detachScreenAudio\(item\.id\); applyPlayerSound\(item\); return; \}/);
+  assert.match(room, /function applyPlayerSound\([^)]*\) \{[\s\S]{0,300}?player\.volume = volume;\s*const mute = volume === 0;\s*if \(player\.muted !== mute\) player\.muted = mute;/);
+  // o botão de som do PiP vira mudo/desmudo da transmissão; o que o app mesmo muda já bate e não faz nada
+  assert.match(room, /if \(player\.muted === \(volume === 0\)\) return;[\s\S]{0,200}?toggleStreamMute\(item\);/);
+  // palco fechado: a tela deixa de ser ouvida e o <video> volta a mudo
+  assert.match(room, /!\(selected && screenSoundOnPlayer\(selected\)\)\) player\.muted = true;/);
   assert.match(room, /streamPlayer\?\.addEventListener\("volumechange", onStreamVolume\)/);
   // AbortError da troca de srcObject (SFU↔P2P, republicação) não acende "Ativar áudio"
   assert.match(room, /function playScreenAudio\(audio: HTMLAudioElement\) \{[\s\S]{0,400}?playbackBlockedBy\(error\)/);
