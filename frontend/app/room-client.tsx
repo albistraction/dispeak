@@ -5759,7 +5759,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       let nativeCaptureRequested = false;
       try {
         tracks.push(await createDesktopGameVideoTrack());
-        // A tela inteira usa loopback do sistema excluindo a árvore do Concord;
+        // A tela inteira usa loopback do sistema excluindo a árvore do WebView2 (vozes da chamada);
         // janela usa apenas a árvore do aplicativo selecionado.
         if (bridge.getCapabilities()?.processLoopbackSupported !== false) {
           const audioContext = new AudioContext({ sampleRate: 48000 });

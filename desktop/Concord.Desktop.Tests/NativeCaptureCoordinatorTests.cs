@@ -75,20 +75,53 @@ public class NativeCaptureCoordinatorTests
         Assert.Equal(4242, audio.StartedForProcessId);
     }
 
+    // Regressão (2026-11-11): a tela excluía a árvore inteira do Dispeak.exe, e tudo o que o app abriu ia junto — o
+    // navegador padrão aberto por um link do chat (quando ainda não estava rodando) nasce filho do Dispeak.exe e a
+    // transmissão saía sem o som dele. Só a árvore do navegador do WebView2 (as vozes da chamada) pode ficar de fora.
     [Fact]
-    public async Task StartAsync_ForScreenTarget_CapturesSystemAudioExcludingConcordTree()
+    public async Task StartAsync_ForScreenTarget_ExcludesOnlyTheWebViewBrowserTree()
     {
+        const int webViewBrowserPid = 7777;
         var audio = new FakeProcessLoopbackAudioEngine();
         var video = new FakeWindowVideoCaptureEngine();
-        var coordinator = new NativeCaptureCoordinator(() => audio, () => video, SessionId);
+        var coordinator = new NativeCaptureCoordinator(() => audio, () => video, SessionId, callAudioProcessId: webViewBrowserPid);
 
         var result = await coordinator.StartAsync(MakeTarget(kind: CaptureTargetKind.Screen), SessionId, CancellationToken.None);
 
         Assert.True(result.Success);
         Assert.True(result.AudioAvailable);
         Assert.Equal(ProcessLoopbackMode.ExcludeTargetProcessTree, audio.StartedWith?.Mode);
-        Assert.Equal(Environment.ProcessId, audio.StartedWith?.TargetProcessId);
+        Assert.Equal(webViewBrowserPid, audio.StartedWith?.TargetProcessId);
+        Assert.NotEqual(Environment.ProcessId, audio.StartedWith?.TargetProcessId);
         Assert.Equal(CaptureTargetKind.Screen, video.StartedForKind);
+    }
+
+    // Sem o PID do WebView2, a exclusão ampla (árvore do Dispeak.exe) continua: nunca retransmitir a chamada vem antes.
+    [Fact]
+    public async Task StartAsync_ForScreenTarget_WithoutWebViewBrowserPid_ExcludesTheWholeAppTree()
+    {
+        var audio = new FakeProcessLoopbackAudioEngine();
+        var video = new FakeWindowVideoCaptureEngine();
+        var coordinator = new NativeCaptureCoordinator(() => audio, () => video, SessionId);
+
+        await coordinator.StartAsync(MakeTarget(kind: CaptureTargetKind.Screen), SessionId, CancellationToken.None);
+
+        Assert.Equal(ProcessLoopbackMode.ExcludeTargetProcessTree, audio.StartedWith?.Mode);
+        Assert.Equal(Environment.ProcessId, audio.StartedWith?.TargetProcessId);
+    }
+
+    // A janela continua incluindo só o aplicativo escolhido, mesmo com o PID do WebView2 informado.
+    [Fact]
+    public async Task StartAsync_ForWindowTarget_IgnoresTheWebViewBrowserPid()
+    {
+        var audio = new FakeProcessLoopbackAudioEngine();
+        var video = new FakeWindowVideoCaptureEngine();
+        var coordinator = new NativeCaptureCoordinator(() => audio, () => video, SessionId, callAudioProcessId: 7777);
+
+        await coordinator.StartAsync(MakeTarget(pid: 4242), SessionId, CancellationToken.None);
+
+        Assert.Equal(ProcessLoopbackMode.IncludeTargetProcessTree, audio.StartedWith?.Mode);
+        Assert.Equal(4242, audio.StartedWith?.TargetProcessId);
     }
 
     [Fact]

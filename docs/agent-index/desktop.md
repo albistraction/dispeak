@@ -28,7 +28,7 @@ desktop resolve isso de verdade via WASAPI process loopback.
 | Video processor D3D11 (recorte, redução, BGRA→NV12 BT.709 limitado) | `desktop/Concord.Desktop/Capture/GpuFrameProcessor.cs` |
 | Anel de staging, prioridade de CPU/GPU e diagnóstico da captura | `desktop/Concord.Desktop/Capture/StagingRing.cs`, `Capture/Interop/CapturePriority.cs`, `Capture/CapturePipelineStats.cs` |
 | Lista de janelas capturáveis (só sessão do usuário atual) | `desktop/Concord.Desktop/Capture/ProcessEnumerator.cs` |
-| Captura de áudio WASAPI por árvore: inclui a janela; na tela exclui a árvore do Dispeak | `desktop/Concord.Desktop/Capture/WasapiProcessLoopbackEngine.cs` |
+| Captura de áudio WASAPI por árvore: inclui a janela; na tela exclui só a árvore do navegador do WebView2 (vozes da chamada) | `desktop/Concord.Desktop/Capture/WasapiProcessLoopbackEngine.cs` |
 | Vídeo: WGC isolado para janela; DXGI Desktop Duplication para monitor; escala/conversão D3D11 comum. Janela que o WGC recusa (ou Windows sem WGC): `PrintWindow(PW_RENDERFULLCONTENT)` num DIB BGRA, no ritmo do pacer com timer de alta resolução | `desktop/Concord.Desktop/Capture/WgcWindowVideoCaptureEngine.cs` (`StartGdiWindowCapture`) |
 | Windows 11 24H2+: `MinUpdateInterval` do WGC no intervalo do fps alvo e regiões sujas (`ReportOnly`); quadro sem mudança não é publicado, mudança recusada pelo pacer sai no quadro seguinte | `desktop/Concord.Desktop/Capture/WgcDirtyRegionGate.cs`, ligado em `WgcWindowVideoCaptureEngine.cs` (`TryLimitUpdatesAndReportDirtyRegions`) |
 | Encoder H.264 de hardware (ADR 0005, F0): MFT do driver no device da captura, entrada NV12 por pool de texturas GPU→GPU, Annex B com metadados; lógica pura em Annex B/configuração/pool. Ainda não entra na transmissão | `desktop/Concord.Desktop/Encoding/HardwareH264Encoder.cs`, `Encoding/H264AnnexB.cs`, `Encoding/H264EncoderSettings.cs`, `Encoding/EncoderInputPool.cs`, `Encoding/CodecApi.cs` |
@@ -170,8 +170,13 @@ dispatcher, nunca bloqueiam a thread de captura esperando a UI.
 `WasapiProcessLoopbackEngine` só ativa
 `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`. Para janela usa
 `PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE` contra o PID validado; para
-tela inteira usa `EXCLUDE_TARGET_PROCESS_TREE` contra o processo do Dispeak,
-capturando o sistema sem devolver a chamada/WebView2 para a transmissão.
+tela inteira usa `EXCLUDE_TARGET_PROCESS_TREE` contra o processo do navegador do
+WebView2 (`CoreWebView2.BrowserProcessId`, lido em `MainWindow.xaml.cs`),
+capturando o sistema sem devolver a chamada para a transmissão. Não exclui a
+árvore do Dispeak.exe: até 2026-11-11 excluía, e tudo o que o app abriu ia junto
+(o navegador padrão aberto por um link do chat, quando ainda não estava
+rodando, nasce filho do Dispeak.exe e a tela saía sem o som dele, sem aviso).
+Sem o PID do WebView2, o coordenador volta à exclusão ampla.
 `NativeCaptureCoordinator` nunca aceita um
 `processId` que não veio da última enumeração de janelas da sessão atual
 (`ProcessEnumerator`), então o JS não pode "adivinhar" um PID de outro
