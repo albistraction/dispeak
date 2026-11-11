@@ -20,7 +20,8 @@ const filledTrack = (percent: number) => ({ background: `linear-gradient(to righ
  *  popover `fixed` que se perdia dentro do destaque do Foco (`container-type:size` vira bloco de contenção).
  *  Nada aqui sai do navegador: o valor vai para o `<audio>`/player local de quem assiste. Superfície de vídeo: a pílula é
  *  escura nos dois temas; o menu flutua sobre a página e acompanha o tema. */
-export function StreamAudioControl({ volume, className = "", contextMenu = false, alwaysVisible = false }: { volume: MediaVolume | null; className?: string; contextMenu?: boolean; alwaysVisible?: boolean }) {
+/* inline: dentro da barra da chamada (sem posição absoluta, sempre à vista), ao lado dos botões da tela compartilhada. */
+export function StreamAudioControl({ volume, className = "", contextMenu = false, alwaysVisible = false, inline = false }: { volume: MediaVolume | null; className?: string; contextMenu?: boolean; alwaysVisible?: boolean; inline?: boolean }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -122,7 +123,7 @@ export function StreamAudioControl({ volume, className = "", contextMenu = false
   };
   // sem fonte com áudio (a própria tela, webcam): nada — o pai ainda existe, então os hooks acima continuam estáveis
   if (!volume) return null;
-  return <div ref={rootRef} className={`stream-audio-control pointer-events-none absolute z-[5] transition-opacity duration-200 ${visible ? "opacity-100" : "opacity-0"} ${className}`}>
+  return <div ref={rootRef} className={inline ? `stream-audio-control relative ${className}` : `stream-audio-control pointer-events-none absolute z-[5] transition-opacity duration-200 ${visible ? "opacity-100" : "opacity-0"} ${className}`}>
     <div role="group" aria-label={`Controles de áudio: ${volume.label}`} className={`flex h-8 items-center rounded-lg bg-black/70 text-stone-100 shadow-md ring-1 ring-white/10 ${visible ? "pointer-events-auto" : "pointer-events-none"}`}
       onPointerEnter={(event) => { if (event.pointerType !== "touch") setHover(true); }} onPointerLeave={() => setHover(false)} onPointerDown={(event) => { if (event.pointerType === "touch") setTouchOpen(true); }}
       onFocus={() => setFocusInside(true)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusInside(false); }}>

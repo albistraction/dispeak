@@ -130,7 +130,7 @@ test("tela compartilhada: sem barra do controlador, áudio na pílula com menu d
   const [room, grid, mini, pill] = await Promise.all(["room-client.tsx", "room-client/call-grid.tsx", "room-client/miniplayer.tsx", "room-client/stream-audio-control.tsx"].map((file) => readFile(new URL(`../frontend/app/${file}`, import.meta.url), "utf8")));
   assert.match(room, /bar=\{viewingSyncSession \? syncSession\?\.kind !== "youtube" : playerSourceKind !== "screen"\}/, "palco: tela sem barra");
   assert.match(room, /variant="popout"[^\n]*bar=\{source\.kind !== "screen"\}/, "janela separada: tela sem barra");
-  assert.match(room, /selectedRemoteBroadcast\?\.kind === "screen" && !selectedPoppedOut && <StreamAudioControl [^\n]*contextMenu/);
+  assert.match(room, /selectedRemoteBroadcast\?\.kind === "screen" && !selectedPoppedOut && \(isConnectedToVoice && !playerFullscreen && streamButtonsHost\s+\? createPortal\(<StreamAudioControl [^\n]*contextMenu alwaysVisible inline \/>, streamButtonsHost\)\s+: <StreamAudioControl [^\n]*contextMenu/);
   assert.doesNotMatch(grid, /<MediaController variant="compact"[^\n]*volume=/, "quadradinho: o volume saiu da barra compacta");
   assert.match(grid, /<StreamAudioControl volume=\{controller\.volume\}[^\n]*contextMenu/);
   assert.match(mini, /volume=\{stream \? null : volume\}/);
