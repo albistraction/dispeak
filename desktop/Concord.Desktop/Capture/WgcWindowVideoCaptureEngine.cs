@@ -540,7 +540,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
             }
             finally { loopExited.TrySetResult(); }
         })
-        { IsBackground = true, Name = "Concord: captura DXGI" };
+        { IsBackground = true, Name = "Dispeak: captura DXGI" };
         thread.Start();
         StartRateTimer();
     }

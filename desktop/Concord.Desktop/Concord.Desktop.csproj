@@ -14,9 +14,11 @@
     <TargetFramework>net8.0-windows10.0.26100.0</TargetFramework>
     <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <RootNamespace>Concord.Desktop</RootNamespace>
-    <AssemblyName>Concord.Desktop</AssemblyName>
-    <!-- Nome que o Windows mostra (Gerenciador de Tarefas, propriedades do .exe). O nome do
-         arquivo e o namespace continuam Concord.Desktop até o passo de renomear o código. -->
+    <!-- Executável Dispeak.exe (o mainExe do vpk pack em publish.ps1 acompanha). O ID do pacote Velopack
+         continua ConcordDesktop para as cópias instaladas seguirem recebendo atualização; a pasta
+         do projeto e o namespace continuam Concord.Desktop até o passo de renomear o código. -->
+    <AssemblyName>Dispeak</AssemblyName>
+    <!-- Nome que o Windows mostra (Gerenciador de Tarefas, propriedades do .exe). -->
     <Product>Dispeak</Product>
     <AssemblyTitle>Dispeak</AssemblyTitle>
     <UseWPF>true</UseWPF>

@@ -190,7 +190,7 @@ não usa o encoder nativo.
   quadros B, GOP infinito, `RequestKeyframe()` e `SetBitrate()` em execução.
   Saída: unidades de acesso Annex B com sequência, horário de captura (µs),
   IDR, largura e altura (`EncodedAccessUnit`).
-- `Encoding/EncoderProbe.cs`: `Concord.Desktop.exe --probe-encoder [luid]`
+- `Encoding/EncoderProbe.cs`: `Dispeak.exe --probe-encoder [luid]`
   roda sem janela, ativa o MFT em cada perfil (constrained baseline, main,
   high), codifica 30 quadros sintéticos por perfil e imprime uma linha de JSON.
   O app roda isso num processo filho (10 s de limite) e guarda o resultado em
@@ -207,7 +207,7 @@ não usa o encoder nativo.
 
 ```powershell
 # sonda (pipe para ver a saída de um app WinExe)
-.\Concord.Desktop.exe --probe-encoder | Write-Output
+.\Dispeak.exe --probe-encoder | Write-Output
 
 # dump: transmita uma janela ou a tela por alguns segundos e pare
 $env:CONCORD_ENCODER_DUMP = "$env:TEMP\dispeak.h264"
@@ -249,7 +249,7 @@ vpk pack `
   --packId ConcordDesktop `
   --packVersion 1.0.0 `
   --packDir publish\win-x64 `
-  --mainExe Concord.Desktop.exe `
+  --mainExe Dispeak.exe `
   --signParams "/a /fd sha256 /tr http://timestamp.digicert.com /td sha256"
 ```
 

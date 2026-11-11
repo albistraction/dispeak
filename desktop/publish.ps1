@@ -31,7 +31,7 @@ $packArgs = @(
     "--packTitle", "Dispeak",
     "--packVersion", $Version,
     "--packDir", $publishDir,
-    "--mainExe", "Concord.Desktop.exe",
+    "--mainExe", "Dispeak.exe",
     # Ícone do atalho/Setup: a escala que aparece em barra e busca claras e escuras (o Windows não troca por tema).
     "--icon", (Join-Path $project "Assets\concord-app.ico"),
     "--outputDir", $OutputDir

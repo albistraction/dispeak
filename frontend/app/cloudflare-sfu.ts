@@ -186,9 +186,9 @@ export class CloudflareSfuSession {
       if (!step.request) continue;
       const rid = step.request;
       entry.busy = true;
-      console.warn(`Concord: pedindo a camada "${rid}" da transmissão ao SFU`, step.reason);
+      console.warn(`Dispeak: pedindo a camada "${rid}" da transmissão ao SFU`, step.reason);
       void this.setPreferredLayer(entry.descriptor, rid)
-        .catch((error) => { entry.state = { ...previous, last: step.state.last }; console.warn("Concord: o SFU recusou a troca de camada", error); })
+        .catch((error) => { entry.state = { ...previous, last: step.state.last }; console.warn("Dispeak: o SFU recusou a troca de camada", error); })
         .finally(() => { entry.busy = false; });
     }
   }
@@ -233,7 +233,7 @@ export class CloudflareSfuSession {
       const sent = receiver ? this.cryptor.requestKeyFrame(receiver) : false;
       const layer = this.layerSelection.get(trackId);
       if (layer) layer.rescues += 1;
-      console.warn("Concord: imagem travada esperando retransmissão; pedindo quadro-chave", sent ? "pedido enviado" : "sem como pedir neste navegador");
+      console.warn("Dispeak: imagem travada esperando retransmissão; pedindo quadro-chave", sent ? "pedido enviado" : "sem como pedir neste navegador");
     }
     for (const trackId of [...this.rescueState.keys()]) if (!seen.has(trackId)) this.rescueState.delete(trackId);
   }
@@ -366,7 +366,7 @@ export class CloudflareSfuSession {
     const encrypt = Boolean(keys) && SFU_E2EE_ENABLED;
     const support = encrypt ? detectE2eeSupport() : null;
     if (encrypt && !support) {
-      console.warn("Concord: este navegador não cifra quadros (Encoded Transform); o SFU fica de fora e a mídia vai por P2P");
+      console.warn("Dispeak: este navegador não cifra quadros (Encoded Transform); o SFU fica de fora e a mídia vai por P2P");
       return null;
     }
     const result = await api<{ configured: boolean; sessionId?: string }>(`/api/calls/${roomId}/sfu/sessions`, { method: "POST" });
@@ -378,7 +378,7 @@ export class CloudflareSfuSession {
   updateIceServers(iceServers: RTCIceServer[]) {
     if (this.closed || !iceServers.length) return;
     try { this.peer.setConfiguration({ ...this.peer.getConfiguration(), iceServers }); }
-    catch (error) { console.warn("Concord: o navegador recusou renovar os servidores ICE do SFU", error); }
+    catch (error) { console.warn("Dispeak: o navegador recusou renovar os servidores ICE do SFU", error); }
   }
 
   publish(stream: MediaStream, options: SfuPublishOptions = {}): Promise<SfuPublication> {

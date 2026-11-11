@@ -125,9 +125,9 @@ public sealed class EncoderProbeCacheTests : IDisposable
     [Fact]
     public void ProbeInvocation_IsRecognizedOnlyAsTheFirstArgument()
     {
-        Assert.True(EncoderProbe.IsProbeInvocation(["Concord.Desktop.exe", "--probe-encoder"]));
-        Assert.False(EncoderProbe.IsProbeInvocation(["Concord.Desktop.exe"]));
-        Assert.False(EncoderProbe.IsProbeInvocation(["Concord.Desktop.exe", "--outra", "--probe-encoder"]));
+        Assert.True(EncoderProbe.IsProbeInvocation(["Dispeak.exe", "--probe-encoder"]));
+        Assert.False(EncoderProbe.IsProbeInvocation(["Dispeak.exe"]));
+        Assert.False(EncoderProbe.IsProbeInvocation(["Dispeak.exe", "--outra", "--probe-encoder"]));
         Assert.Equal(123456789L, EncoderProbe.ParseLuidArgument(["x", "--probe-encoder", "123456789"]));
         Assert.Null(EncoderProbe.ParseLuidArgument(["x", "--probe-encoder"]));
         Assert.Null(EncoderProbe.ParseLuidArgument(["x", "--probe-encoder", "abc"]));
