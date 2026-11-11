@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { RiExternalLinkFill, RiEyeOffFill, RiFullscreenExitFill, RiFullscreenFill, RiPictureInPictureFill, RiVolumeDownFill, RiVolumeMuteFill, RiVolumeUpFill } from "@remixicon/react";
 import { Button, IconButton } from "../ui";
@@ -132,6 +133,9 @@ export type MediaControllerProps = {
   /** só com bar=false: os botões saem do cabeçalho e ficam embaixo à direita, na mesma linha da pílula de áudio
    *  (StreamAudioControl, embaixo à esquerda) — o arranjo do player de transmissão do Fluxer. Usado na tela compartilhada. */
   bottomButtons?: boolean;
+  /** com bottomButtons: se houver, os botões vão por portal para este elemento (a linha da barra da chamada, à direita)
+   *  e ficam sempre à vista; sem ele (tela cheia, janela separada), ficam embaixo à direita no vídeo. */
+  buttonsHost?: HTMLElement | null;
   /** o navegador bloqueou o autoplay do áudio desta fonte: botão "Ativar áudio" sempre visível sobre ela (o clique é o
    *  gesto que destrava). Antes só existia no cabeçalho do palco, que some sozinho — o som ficava mudo sem pista. */
   onUnblockAudio?: (() => void) | null;
@@ -140,7 +144,7 @@ export type MediaControllerProps = {
 /** O controlador ÚNICO de uma transmissão: nome, volume (slider vertical), mudo, outra janela, tela cheia e parar de
  *  assistir, mais a linha do condutor da sessão. Aparece ao mexer o mouse, tocar ou focar a superfície (o elemento pai) e
  *  some após 2,8 s parado — nunca com foco de teclado dentro, popover de volume aberto ou ponteiro sobre a barra. */
-export function MediaController({ variant, label, kicker, autoHide = true, revealKey, isExternallyPinned, volume, pictureInPicture, onPopOut, fullscreen, showFullscreen = true, onFullscreenError, onStopWatching, leading, actions, footer, bar = true, bottomButtons = false, onUnblockAudio }: MediaControllerProps) {
+export function MediaController({ variant, label, kicker, autoHide = true, revealKey, isExternallyPinned, volume, pictureInPicture, onPopOut, fullscreen, showFullscreen = true, onFullscreenError, onStopWatching, leading, actions, footer, bar = true, bottomButtons = false, buttonsHost = null, onUnblockAudio }: MediaControllerProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef<number | null>(null);
   const pointerOnControlsRef = useRef(false);
@@ -237,7 +241,8 @@ export function MediaController({ variant, label, kicker, autoHide = true, revea
         <div className="ml-auto flex shrink-0 items-center gap-1.5">{buttons}</div>
       </div>
     </div>}
-    {!bar && bottomButtons && <div role="toolbar" aria-label={`Controles de ${label}`} className={`media-controller-stream-buttons absolute right-4 flex h-8 items-center gap-0.5 rounded-lg bg-black/70 shadow-md ring-1 ring-white/10 ${footer ? "bottom-[100px]" : "bottom-4"} ${visible ? controls : "pointer-events-none"}`} onPointerEnter={enterControls} onPointerLeave={leaveControls}>{buttons}</div>}
+    {!bar && bottomButtons && buttonsHost && createPortal(<div role="toolbar" aria-label={`Controles de ${label}`} className="media-controller-stream-buttons flex h-9 items-center gap-0.5 rounded-lg bg-black/70 px-0.5 shadow-md ring-1 ring-white/10">{buttons}</div>, buttonsHost)}
+    {!bar && bottomButtons && !buttonsHost && <div role="toolbar" aria-label={`Controles de ${label}`} className={`media-controller-stream-buttons absolute right-4 flex h-8 items-center gap-0.5 rounded-lg bg-black/70 shadow-md ring-1 ring-white/10 ${footer ? "bottom-[100px]" : "bottom-4"} ${visible ? controls : "pointer-events-none"}`} onPointerEnter={enterControls} onPointerLeave={leaveControls}>{buttons}</div>}
     {footer?.(visible)}
   </div></>;
 }

@@ -580,6 +580,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [miniplayerSourceId, setMiniplayerSourceId] = useState("");
   const [playerFullscreen, setPlayerFullscreen] = useState(false);
   const [pictureInPicture, setPictureInPicture] = useState(false);
+  // ponto na linha da barra da chamada (à direita) onde os botões da tela compartilhada entram por portal
+  const [streamButtonsHost, setStreamButtonsHost] = useState<HTMLDivElement | null>(null);
   const [pictureInPictureSupported, setPictureInPictureSupported] = useState(false);
   const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
   // Nível cru do medidor (0–100, a cada 80 ms): ref, não estado — nada o desenha aqui, e como estado ele re-renderizava a sala inteira 12×/s.
@@ -6841,6 +6843,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             {broadcastActive && selectedBroadcastId && !selectedPoppedOut && <MediaController variant="player" label={playerLabel} kicker={playerKicker} autoHide={playerControlsAutoHide} revealKey={`${selectedBroadcastId}:${syncSession?.id ?? ""}`} isExternallyPinned={() => Boolean(fullscreenPopoverHostRef.current?.childElementCount)}
               bar={viewingSyncSession ? syncSession?.kind !== "youtube" : playerSourceKind !== "screen"}
               bottomButtons={!viewingSyncSession && playerSourceKind === "screen"}
+              buttonsHost={isConnectedToVoice && !playerFullscreen ? streamButtonsHost : null}
               volume={viewingSyncSession && syncSession?.kind !== "youtube" && playerActions.volume ? { value: screenVolume, label: "o player sincronizado", onChange: changeScreenVolume, onToggleMute: toggleMediaAudio, onUnblock: audioPlaybackBlocked ? () => void playRemoteAudio() : null } : null}
               pictureInPicture={playerActions.pictureInPicture ? { active: pictureInPicture, supported: pictureInPictureSupported, onToggle: () => void togglePictureInPicture() } : null}
               onPopOut={playerActions.popOut ? () => openStreamPopout(selectedBroadcastId) : undefined}
@@ -6877,7 +6880,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           {!callGridActive && callStripTiles.length > 0 && <CallMembersRow tiles={callStripTiles} onSelect={selectCallTile} onStopWatching={stopWatchingBroadcast} localUserId={user.id} onParticipantMenu={onOpenParticipantMenu ? (participant, anchor) => onOpenParticipantMenu(participant.userId, participant.displayName, anchor) : undefined} />}
           {/* Host centralizado acima da barra: menus de mic/fone e soundboard abertos POR ESTA barra
               entram aqui por portal (workspace-client.tsx, origin "call"), não no painel da sidebar. */}
-          {isConnectedToVoice && !playerFullscreen && <div className={`call-controls-wrap relative shrink-0 transition-[opacity,transform] ${callStageHidden ? "pointer-events-none translate-y-3 opacity-0" : ""}`}><div ref={onCallBarPopoverHost} className="call-bar-popover-host absolute bottom-full left-1/2 z-[600] h-0 w-0" /><div className="call-controls-bar flex flex-wrap items-center justify-center gap-2 pt-1" role="toolbar" aria-label="Controles da chamada">{renderCallControls()}</div></div>}
+          {isConnectedToVoice && !playerFullscreen && <div className={`call-controls-wrap relative shrink-0 transition-[opacity,transform] ${callStageHidden ? "pointer-events-none translate-y-3 opacity-0" : ""}`}><div ref={onCallBarPopoverHost} className="call-bar-popover-host absolute bottom-full left-1/2 z-[600] h-0 w-0" /><div className="call-controls-bar flex flex-wrap items-center justify-center gap-2 pt-1" role="toolbar" aria-label="Controles da chamada">{renderCallControls()}</div><div ref={setStreamButtonsHost} className="call-stream-buttons flex justify-center pt-2 empty:hidden md:absolute md:bottom-0 md:right-3 md:top-1 md:items-center md:pt-0" /></div>}
         </section>
         <section className={`chat-terminal primary-chat flex min-h-0 flex-1 flex-col ${broadcastActive && chatOpenDuringBroadcast ? "md:h-full md:min-h-0 md:border-l md:border-stone-800" : ""}`} hidden={broadcastActive && !chatOpenDuringBroadcast}>
           <div className={`thin-scroll min-h-0 flex-1 overflow-y-auto bg-white pb-3 pt-1 dark:bg-stone-800`} ref={chatLogRef}>{visibleMessages.length === 0 && loadedMessagesEndpoint !== messageEndpoint ? <DeferredSkeleton><MessageSkeleton rows={8} /></DeferredSkeleton> : visibleMessages.length === 0 ? <div className="grid h-full place-content-center text-center text-xs text-stone-400">{messageSearch.trim() ? "Nenhuma mensagem encontrada nesta conversa." : <>Nenhuma mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}.<br />Comece a conversa desta sala.</>}</div> :

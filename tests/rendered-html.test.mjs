@@ -2314,7 +2314,9 @@ test("tela cheia com voz ganha a barra de chamada centralizada embaixo, com popo
   assert.doesNotMatch(room, /toggleCallStageFullscreen|stageFullscreen/);
   assert.match(room, /const CALL_BAR_GROUP_CLASS = "flex h-14 items-center gap-1 rounded-xl/);
   assert.match(room, /const CALL_BAR_HANGUP_CLASS = `\$\{CALL_BAR_BUTTON_CLASS\} !w-14 !rounded-full !bg-red-600/);
-  assert.match(room, /\{isConnectedToVoice && !playerFullscreen && <div className=\{`call-controls-wrap relative shrink-0 [^`]*`\}><div ref=\{onCallBarPopoverHost\} className="call-bar-popover-host absolute bottom-full left-1\/2 z-\[600\] h-0 w-0" \/><div className="call-controls-bar [^"]*" role="toolbar" aria-label="Controles da chamada">\{renderCallControls\(\)\}<\/div><\/div>\}/);
+  assert.match(room, /\{isConnectedToVoice && !playerFullscreen && <div className=\{`call-controls-wrap relative shrink-0 [^`]*`\}><div ref=\{onCallBarPopoverHost\} className="call-bar-popover-host absolute bottom-full left-1\/2 z-\[600\] h-0 w-0" \/><div className="call-controls-bar [^"]*" role="toolbar" aria-label="Controles da chamada">\{renderCallControls\(\)\}<\/div><div ref=\{setStreamButtonsHost\} className="call-stream-buttons [^"]*" \/><\/div>\}/);
+  // botões da tela compartilhada (PiP, outra janela, tela cheia) entram por portal na linha da barra, à direita
+  assert.match(room, /buttonsHost=\{isConnectedToVoice && !playerFullscreen \? streamButtonsHost : null\}/);
   assert.match(controls, /aria-pressed=\{micMuted\}.*onClick=\{\(\) => onToggleMic\?\.\(\)\}/);
   // as setas e o soundboard da barra avisam de onde veio o clique ("call"), para o menu abrir acima da barra e não na sidebar
   assert.match(controls, /aria-expanded=\{audioMenu === "mic"\} aria-label="Mais opções de microfone".*onClick=\{\(\) => onToggleAudioMenu\("mic", "call"\)\}/);
