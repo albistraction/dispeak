@@ -758,7 +758,7 @@ test("mantém as fontes independentes, elimina transmissões fantasmas e organiz
   assert.match(room, /chatMediaTab === "emoji"/);
   assert.match(room, /Buscar figurinha/);
   assert.match(room, /\+ Criar figurinha/);
-  assert.match(room, /media-picker absolute inset-x-2\.5 bottom-full z-\[400\] mb-2 flex h-96 flex-col overflow-hidden rounded-xl/);
+  assert.match(room, /media-picker absolute bottom-full right-2\.5 z-\[400\] mb-2 flex h-\[min\(690px,calc\(100dvh-180px\)\)\] w-\[min\(592px,calc\(100%-20px\)\)\] min-h-\[360px\] flex-col overflow-hidden rounded-xl/);
   assert.match(room, /<nav className="flex shrink-0 border-b border-stone-200 dark:border-stone-800" aria-label="Tipo de mídia">/);
   assert.match(room, /thin-scroll grid min-h-0 flex-1 grid-cols-4 gap-1 overflow-y-auto px-2 pb-2">/);
 });
@@ -1098,10 +1098,10 @@ test("mantém popups e modais acima do conteúdo sem cortar a sidebar", async ()
   const dialog = await readFile(new URL("frontend/app/ui/dialog.tsx", root), "utf8");
   const toast = await readFile(new URL("frontend/app/ui/toast.tsx", root), "utf8");
 
-  assert.match(room, /media-picker absolute inset-x-2\.5 bottom-full z-\[400\]/);
+  assert.match(room, /media-picker absolute bottom-full right-2\.5 z-\[400\]/);
   assert.match(room, /mention-suggestions absolute inset-x-2\.5 bottom-full z-\[400\]/);
   assert.match(workspace, /server-menu-panel absolute inset-x-2 top-full z-\[600\]/);
-  assert.match(workspace, /own-profile-popover absolute bottom-full left-2 z-\[600\]/);
+  assert.match(workspace, /own-profile-popover absolute bottom-full left-0 z-\[600\]/);
   assert.match(workspace, /notification-panel fixed inset-x-2 top-\[57px\] z-\[700\]/);
   assert.match(dialog, /fixed inset-0 z-\[1000\] flex items-center justify-center/);
   assert.match(workspace, /privateCall\?\.status === "ringing" && privateCall\.calleeId === user\.id && <Dialog open/);
@@ -1354,7 +1354,8 @@ test("preserva a foto do perfil pessoal perfeitamente circular", async () => {
   assert.match(profileAvatar, /inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full font-semibold text-white \$\{PROFILE_AVATAR_SIZES\[size\]\}/);
   for (const [, height, width] of profileAvatar.matchAll(/"h-(\d+) w-(\d+) /g)) assert.equal(height, width);
   assert.match(profileAvatar, /<img className="h-full w-full object-cover" src=\{profileMediaUrl\(url\)\} alt="" \/>/);
-  assert.match(workspace, /<PresenceRing status=\{profileUser\.presenceStatus\}><ProfileAvatar name=\{profileUser\.displayName\} url=\{profileUser\.avatarUrl\} accent=\{profileUser\.accentColor\} size="lg" className="ring-4 ring-white dark:ring-stone-900" \/><\/PresenceRing>/);
+  // o popover próprio usa o mesmo ProfileCard (avatar circular de 80) do miniperfil dos outros
+  assert.match(workspace, /<ProfileCard profile=\{profileUser\} extra=/);
 });
 
 test("abre o perfil pelo autor e persiste reações de emoji e figurinha", async () => {
@@ -1663,7 +1664,7 @@ test("segunda passada de modernização dá profundidade, espaçamento e hierarq
   // popovers com o mesmo raio generoso dos modais (rounded-xl/rounded-2xl),
   // nunca a geração anterior de cantos quase retos
   assert.match(workspace, /notification-panel fixed inset-x-2 top-\[57px\] z-\[700\] grid max-h-\[70vh\] gap-0 overflow-hidden rounded-xl[^"]*sm:left-auto sm:w-80/);
-  assert.match(workspace, /own-profile-popover absolute bottom-full left-2 z-\[600\] mb-2 w-72 overflow-hidden rounded-xl/);
+  assert.match(workspace, /own-profile-popover absolute bottom-full left-0 z-\[600\] mb-2 w-\[min\(305px,calc\(100vw-20px\)\)\] rounded-md border-\[2\.5px\]/);
   // exceção medida: o card de perfil tem 300 e raio 8 (o banner 300x105 tem raio 8 só em cima)
   assert.match(workspace, /profile-card-popover thin-scroll fixed z-\[600\] max-h-\[calc\(100vh-20px\)\] w-\[min\(305px,calc\(100vw-20px\)\)\] overflow-y-auto overflow-x-hidden rounded-md border-\[2\.5px\] /);
   assert.match(room, /message-reaction-picker fixed z-\[600\] w-72 overflow-hidden rounded-xl/);

@@ -6901,7 +6901,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           </div>}
           {/* composer: fundo opaco e sem margem negativa — sobrepor o fim da lista deixava a barra de rolagem dela aparecer ao lado da caixa */}
           <form className={`relative shrink-0 bg-white px-2 pb-2 dark:bg-stone-800 ${activeVoiceChannelId ? "pt-2" : ""}`} onSubmit={sendMessage}>
-            {chatToolsOpen && <div className="media-picker absolute inset-x-2.5 bottom-full z-[400] mb-2 flex h-96 flex-col overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Adicionar mídia à mensagem">
+            {chatToolsOpen && <div className="media-picker absolute bottom-full right-2.5 z-[400] mb-2 flex h-[min(690px,calc(100dvh-180px))] w-[min(592px,calc(100%-20px))] min-h-[360px] flex-col overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Adicionar mídia à mensagem">
               <nav className="flex shrink-0 border-b border-stone-200 dark:border-stone-800" aria-label="Tipo de mídia">
                 <button type="button" className={`flex-1 py-2 text-xs font-medium ${chatMediaTab === "gifs" ? "border-b-2 border-brand-500 text-brand-700 dark:text-brand-300" : "text-stone-500"}`} onClick={() => setChatMediaTab("gifs")}>GIFs</button>
                 <button type="button" className={`flex-1 py-2 text-xs font-medium ${chatMediaTab === "stickers" ? "border-b-2 border-brand-500 text-brand-700 dark:text-brand-300" : "text-stone-500"}`} onClick={() => setChatMediaTab("stickers")}>Figurinhas</button>
