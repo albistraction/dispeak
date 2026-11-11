@@ -17,7 +17,7 @@ function countBadge(count: number) { return count > 0 ? <Badge tone="danger">{co
    O rodapé só existe com conteúdo (controles de voz da sidebar recolhida, só no desktop) — sem ele, nenhuma linha solta. */
 export function ServerRail({ items, activeServerId, homeActive, homeBadge, onHome, onSelect, onCreate, footer, bottomInset = 0 }: { items: ServerRailItem[]; activeServerId: string; homeActive: boolean; homeBadge: number; onHome: () => void; onSelect: (server: Server) => void; onCreate: () => void; footer?: ReactNode; bottomInset?: number }) {
   return <nav className="server-rail flex h-full w-[72px] shrink-0 flex-col bg-stone-200 dark:bg-stone-950" aria-label="Servidores" style={{ paddingBottom: bottomInset }}>
-    <div className="thin-scroll flex min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto overflow-x-hidden py-3">
+    <div className="thin-scroll flex min-h-0 flex-1 flex-col items-center gap-1.5 overflow-y-auto overflow-x-hidden py-3">
       <RailButton label="Amigos e conversas" tone="image" active={homeActive} badge={countBadge(homeBadge)} onClick={onHome}><BrandMark className="h-8 w-8" /></RailButton>
       <span className="h-px w-8 shrink-0 rounded-[1px] bg-stone-300 dark:bg-stone-800" aria-hidden="true" />
       {items.map((item) => {

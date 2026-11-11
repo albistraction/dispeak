@@ -38,6 +38,8 @@ public sealed class WebViewHostService
         core.Settings.AreDevToolsEnabled = DesktopEnvironment.DevToolsEnabled;
         core.Settings.AreDefaultContextMenusEnabled = DesktopEnvironment.DevToolsEnabled;
         core.Settings.IsStatusBarEnabled = false;
+        // Sinal para o servidor do frontend: o app nunca mostra a landing pública (frontend/app/landing/landing-route.ts).
+        core.Settings.UserAgent += " DispeakDesktop";
         core.Settings.AreBrowserAcceleratorKeysEnabled = DesktopEnvironment.DevToolsEnabled;
         // Sem acesso genérico a arquivo/terminal/processo: nenhum host object é
         // registrado aqui. Toda comunicação nativa passa só pela ponte de

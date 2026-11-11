@@ -28,7 +28,9 @@ não runtime). `api<T>(path, init)`: sempre `credentials:"include"`;
 `undefined`; qualquer erro lança `ApiError(message, status)` com a mensagem
 pt-BR do backend ou um fallback.
 
-### [`frontend/app/page.tsx`](../../frontend/app/page.tsx) (115 linhas) — `[MODULE:AUTH]`
+### [`frontend/app/page.tsx`](../../frontend/app/page.tsx) e [`account-gate.tsx`](../../frontend/app/account-gate.tsx) — `[MODULE:AUTH]`
+
+`page.tsx` é server component: `shouldShowLanding` (`frontend/app/landing/landing-route.ts`) decide entre a landing pública (`landing/landing.tsx`, com `room-scene.tsx` e `landing-mount.tsx`) e o portão de conta. Landing só no `/` puro, sem cookie `circulo_session` nem marcador `dispeak-session` (gravado por `account-gate.tsx` ao confirmar sessão), sem `DispeakDesktop` no user agent (o desktop acrescenta em `WebViewHostService.cs`) e sem parâmetros; o botão Entrar leva a `/?entrar=1`. Fragmentos (`#invite=`, `#reset-password=`) e `window.chrome.webview` são tratados por `LANDING_GATE_SCRIPT` antes da primeira pintura. O restante desta seção descreve o portão (`account-gate.tsx`, ex-`page.tsx`).
 
 Portão de conta. Componente local `AdminPanel()` (não exportado, linhas
 7-40): lista pendentes (`GET /api/admin/pending`) e aprova
@@ -131,8 +133,11 @@ de 5s em `WorkspaceClient` e o heartbeat REST de 1500ms para
 **`localStorage`** (prefixo `dispeak-`): `dispeak-theme`,
 `dispeak-join-output-muted`, `dispeak-join-mic-muted`,
 `dispeak-microphone-device`, `dispeak-voice-settings`, `dispeak-stream-volumes`
-(volume por transmissão) e `dispeak-miniplayer-corner` (canto do miniplayer),
-entre outras. Até
+(volume por transmissão), `dispeak-miniplayer-corner` (canto do miniplayer) e
+`dispeak-app-preferences` (JSON das configurações de Aparência, Acessibilidade,
+Mensagens e mídia, Notificações, Privacidade, Atalhos e Avançado, normalizado em
+`workspace-client/app-preferences.ts` e lido por `useAppPreferences`; a escolha
+"Sistema" do tema apaga `dispeak-theme`), entre outras. Até
 2026-11-09 o prefixo era `concord-`: `frontend/app/legacy-storage.ts` (inline no
 `<head>`) migra essas chaves antes de qualquer leitura. Renomear chave só com
 migração (FE-06).
@@ -211,12 +216,13 @@ se a rota selecionada é P2P direta, TURN ou mista; a leitura não sai do client
 | [`media-url.ts`](../../frontend/app/media-url.ts) | resolve URL exibível (CDN R2 direto, remapeamento de URL antiga, ou proxy autenticado) | `room-client.tsx`, `workspace-client.tsx` |
 | [`overlay-utils.ts`](../../frontend/app/overlay-utils.ts) | `dismissOnBackdrop()` — fecha modal só ao clicar fora do conteúdo | `room-client.tsx`, `workspace-client.tsx` |
 | [`chat-voice-note.tsx`](../../frontend/app/chat-voice-note.tsx) | componente que toca nota de voz (busca autenticada se a URL for `/api/media/proxy`) | `room-client.tsx` |
-| [`complete-emoji-picker.tsx`](../../frontend/app/complete-emoji-picker.tsx) | wrapper pt-BR do `emoji-picker-react`, tema sincronizado, `lazy()` (code-split) | `room-client.tsx` |
+| [`complete-emoji-picker.tsx`](../../frontend/app/complete-emoji-picker.tsx) | seletor de emojis próprio (busca pt-BR, categorias, tons de pele, recentes em `dispeak-emoji-recent`, teclado), gráficos Twemoji via `@twemoji/api`, `lazy()` (code-split) | `room-client.tsx` |
+| [`room-client/emoji-picker-logic.ts`](../../frontend/app/room-client/emoji-picker-logic.ts) | lógica pura do seletor: categorias, busca sem acento, tons, recentes, movimento das setas | `complete-emoji-picker.tsx` |
 
 ## Dependências externas (frontend)
 
 `react` 19, `lucide-react` (ícones — substituiu FontAwesome/Phosphor em
-2026-09-10), `emoji-picker-react`, `@sapphi-red/web-noise-suppressor` (RNNoise
+2026-09-10), `emojibase-data` (nomes e palavras-chave pt-BR dos emojis), `@twemoji/api` (gráficos Twemoji pelo jsDelivr, já coberto pelo `img-src https:` da CSP), `@sapphi-red/web-noise-suppressor` (RNNoise
 WASM, import dinâmico dentro de `createVoiceSuppressor`).
 
 ## Estilo — Tailwind CSS (`frontend/app/ui/`)

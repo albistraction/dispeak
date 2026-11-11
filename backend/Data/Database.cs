@@ -329,7 +329,22 @@ public sealed partial class AppDatabase : IAsyncDisposable
             )
             """,
             "CREATE INDEX IF NOT EXISTS idx_server_roles_server ON server_roles(server_id, position DESC)",
-            "CREATE INDEX IF NOT EXISTS idx_server_member_roles_member ON server_member_roles(server_id, user_id)"
+            "CREATE INDEX IF NOT EXISTS idx_server_member_roles_member ON server_member_roles(server_id, user_id)",
+            // "Continuar de onde parou" do catálogo FilmesJr: um registro por sala da chamada e título. room_id é canal de
+            // voz OU conversa direta (CanAccessCallAsync), por isso sem FK; é só metadado de reprodução, nunca mídia.
+            """
+            CREATE TABLE IF NOT EXISTS filmesjr_progress (
+                room_id uuid NOT NULL,
+                title_id varchar(160) NOT NULL,
+                season_number integer NULL,
+                episode_number integer NULL,
+                position_seconds double precision NOT NULL DEFAULT 0,
+                duration_seconds double precision NULL,
+                updated_by uuid NULL REFERENCES users(id) ON DELETE SET NULL,
+                updated_at timestamptz NOT NULL DEFAULT now(),
+                PRIMARY KEY (room_id, title_id)
+            )
+            """
         };
         foreach (var sql in statements)
         {

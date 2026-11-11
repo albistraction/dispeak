@@ -12,7 +12,7 @@ const backendHostSource = async () => {
 // A CSP e a meta dispeak-config saem do process.env da REQUISIÇÃO (ADR 0002): o teste troca as variáveis entre
 // chamadas do mesmo worker buildado, o que só passa se nada ficou congelado no build.
 const RUNTIME_ENV_KEYS = ["API_URL", "MEDIA_CDN_URL", "NEXT_PUBLIC_API_URL", "NEXT_PUBLIC_MEDIA_CDN_URL"];
-async function renderWithEnv(env) {
+async function renderWithEnv(env, path = "/", extraHeaders = {}) {
   const saved = Object.fromEntries(RUNTIME_ENV_KEYS.map((key) => [key, process.env[key]]));
   for (const key of RUNTIME_ENV_KEYS) { if (key in env) process.env[key] = env[key]; else delete process.env[key]; }
   try {
@@ -20,7 +20,7 @@ async function renderWithEnv(env) {
     workerUrl.searchParams.set("test", `${process.pid}`);
     const { default: worker } = await import(workerUrl.href);
     const response = await worker.fetch(
-      new Request("http://localhost/", { headers: { accept: "text/html" } }),
+      new Request(`http://localhost${path}`, { headers: { accept: "text/html", ...extraHeaders } }),
       { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } },
       { waitUntil() {}, passThroughOnException() {} },
     );
@@ -32,8 +32,14 @@ async function renderWithEnv(env) {
 const connectSrcOf = (csp) => csp.match(/connect-src ([^;]*)/)?.[1];
 const STATIC_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https://www.youtube.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https: http:; connect-src CONNECT; object-src 'none'; frame-src https://www.youtube.com https://www.youtube-nocookie.com; base-uri 'self'; form-action 'self'";
 
-test("renders the account gate", async () => {
-  const { response, html, csp } = await renderWithEnv({ API_URL: "https://backend-concord-chat-production.up.railway.app" });
+test("renders the landing at / and the account gate at /?entrar=1", async () => {
+  const landing = await renderWithEnv({}, "/");
+  assert.match(landing.html, /Uma sala privada para assistir juntos/);
+  assert.match(landing.html, /href="\/\?entrar=1"/);
+  assert.doesNotMatch(landing.html, /Consultando o servidor/);
+  const desktop = await renderWithEnv({}, "/", { "user-agent": "Mozilla/5.0 Edg/130 DispeakDesktop" });
+  assert.doesNotMatch(desktop.html, /Uma sala privada para assistir juntos/);
+  const { response, html, csp } = await renderWithEnv({ API_URL: "https://backend-concord-chat-production.up.railway.app" }, "/?entrar=1");
   assert.equal(response.status, 200);
   assert.match(html, /Dispeak/);
   assert.match(html, /Consultando o servidor/);
@@ -76,7 +82,7 @@ test("layout entrega a configuração de runtime numa meta, por requisição", a
 });
 
 test("recuperação de senha usa token opaco, resposta não enumerável e encerra sessões antigas", async () => {
-  const account = await readFile(new URL("frontend/app/page.tsx", root), "utf8");
+  const account = await readFile(new URL("frontend/app/account-gate.tsx", root), "utf8");
   const apiClient = await readFile(new URL("frontend/app/api-client.ts", root), "utf8");
   const models = await readFile(new URL("backend/Contracts/Models.cs", root), "utf8");
   const database = await readFile(new URL("backend/Data/Database.cs", root), "utf8");
@@ -107,7 +113,7 @@ test("recuperação de senha usa token opaco, resposta não enumerável e encerr
 test("keeps provider credentials outside the app and enables screen audio", async () => {
   const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   const rtcConfig = await readFile(new URL("frontend/app/room-client/rtc-config.ts", root), "utf8");
-  const account = await readFile(new URL("frontend/app/page.tsx", root), "utf8");
+  const account = await readFile(new URL("frontend/app/account-gate.tsx", root), "utf8");
   const adminPanel = await readFile(new URL("frontend/app/features/account/admin-panel.tsx", root), "utf8");
   const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   const backend = await backendHostSource();
@@ -418,7 +424,7 @@ test("mantém servidores privados e libera chat somente depois da amizade", asyn
 });
 
 test("separa @nome imutável do nome de exibição e avisa novas solicitações", async () => {
-  const account = await readFile(new URL("frontend/app/page.tsx", root), "utf8");
+  const account = await readFile(new URL("frontend/app/account-gate.tsx", root), "utf8");
   const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   const backend = await backendHostSource();
   const database = await readFile(new URL("backend/Data/Database.cs", root), "utf8");
@@ -1179,14 +1185,15 @@ test("configurações pessoais e do servidor são camadas da mesma casca (Settin
   const serverLayer = await readFile(new URL("frontend/app/workspace-client/server-settings-layer.tsx", root), "utf8") + await readFile(new URL("frontend/app/workspace-client/server-profile-form.tsx", root), "utf8");
   const editor = await readFile(new URL("frontend/app/workspace-client/profile-editor.tsx", root), "utf8");
 
-  assert.match(workspace, /<SettingsLayer open=\{settingsOpen && Boolean\(settingsDraft\)\} user=\{profileUser\} section=\{settingsSection\} onSectionChange=\{setSettingsSection\} onEditProfile=\{openProfileEditor\} onClose=\{closeSettingsModal\}>/);
+  assert.match(workspace, /<SettingsLayer open=\{settingsOpen && Boolean\(settingsDraft\)\} user=\{profileUser\} section=\{settingsSection\} onSectionChange=\{setSettingsSection\} onEditProfile=\{openProfileEditor\} onLogout=\{onLogout\} mobileStartsOnMenu=\{settingsMobileMenu\} onClose=\{closeSettingsModal\}>/);
   assert.doesNotMatch(workspace, /title="Configurações pessoais" size="lg"/);
   // "Perfil" saiu do menu: o "Editar perfil" do cabeçalho já leva ao editor
   assert.doesNotMatch(layer, /id: "profile"|label: "Perfil"/);
-  assert.match(layer, /export type SettingsSection = "account" \| "voice" \| "appearance";/);
+  assert.match(layer, /export type SettingsSection = "account" \| "privacy" \| "appearance" \| "accessibility" \| "chat" \| "notifications" \| "voice" \| "keybinds" \| "advanced";/);
   assert.doesNotMatch(workspace, /settingsSection === "profile"|openSettings\("profile"\)/);
   assert.match(layer, /export function SettingsShell<T extends string>\(/);
-  assert.match(layer, /return <SettingsShell open=\{open\} ariaLabel="Configurações pessoais" sidebarHeader=\{header\} groups=\{SETTINGS_GROUPS\}/);
+  assert.match(layer, /const groups: SettingsShellGroup<SettingsSection>\[\] = \[\.\.\.SETTINGS_GROUPS, /);
+  assert.match(layer, /return <SettingsShell open=\{open\} ariaLabel="Configurações pessoais" sidebarHeader=\{header\} groups=\{groups\}/);
   // servidor: camada, não mais Dialog com rodapé "Salvar perfil"
   assert.doesNotMatch(workspace, /title="Configurações do servidor" size="lg"|form="server-profile-form"|Salvar perfil/);
   assert.match(workspace, /<ServerSettingsLayer open=\{serverSettingsOpen\} suspended=\{Boolean\(imageCrop\)\} server=\{server\} draft=\{serverDraft\} dirty=\{serverDraftDirty\(serverDraft, server\)\}/);
@@ -1231,27 +1238,36 @@ test("camada de configurações e editor de perfil seguem a régua medida (2026-
   const overlay = await readFile(new URL("frontend/app/overlay-utils.ts", root), "utf8");
   const css = await readFile(new URL("frontend/app/globals.css", root), "utf8");
 
-  // camada: 1360x820 a 40 de cada borda, raio 12, borda 1, fundo escurecido; tela cheia no mobile
-  assert.match(layer, /className="fixed inset-0 z-\[1000\] bg-stone-950\/55 backdrop-blur-\[2px\]" role="dialog" aria-modal="true" aria-label=\{ariaLabel\}/);
-  assert.match(layer, /settings-layer absolute inset-0 flex [^"]*sm:inset-10 sm:m-auto sm:max-h-\[820px\] sm:max-w-\[1360px\] sm:rounded-\[12px\] sm:border /);
-  // barra lateral de 253 (padding 16 0 0 12), cabeçalho com avatar 48 + "Editar perfil", busca de 38 e grupos
-  assert.match(layer, /settings-sidebar w-full shrink-0 flex-col bg-stone-100 pl-3 pt-4 sm:flex sm:w-\[253px\]/);
-  assert.match(layer, /size="lg" \/><\/PresenceRing>[\s\S]*?text-base\/5 font-semibold[\s\S]*?onClick=\{onEditProfile\}>Editar perfil <RiPencilFill/);
-  assert.match(layer, /relative mr-3 mt-4 h-\[38px\] shrink-0[\s\S]*?aria-label="Buscar nas configurações"/);
+  // camada (refeita em 2026-11-10): quase tela cheia, até 1400x960 com respiro que cresce com a tela, raio 12, borda 1,
+  // fundo escurecido separado (esmaece) e cartão que cresce de 98%; tela cheia abaixo de sm
+  assert.match(layer, /className="settings-overlay fixed inset-0 z-\[1000\] flex items-center justify-center sm:px-6 sm:py-4 lg:px-16 lg:py-6" role="dialog" aria-modal="true" aria-label=\{ariaLabel\}/);
+  assert.match(layer, /animate-settings-backdrop-in pointer-events-none absolute inset-0 bg-stone-950\/70/);
+  assert.match(layer, /settings-layer animate-settings-layer-in relative flex h-full w-full [^"]*sm:h-\[min\(960px,100%\)\] sm:max-w-\[1400px\] sm:rounded-\[12px\] sm:border /);
+  assert.match(css, /@keyframes settings-layer-in \{\s*from \{ opacity: 0; transform: scale\(\.98\); \}/);
+  assert.match(css, /\.animate-settings-layer-in, \.animate-settings-backdrop-in \{ animation: none; \}/);
+  // barra lateral de 252–300 (24% da largura), padding 16 12 0, cabeçalho com avatar + "Editar perfil", busca de 36 e grupos
+  assert.match(layer, /settings-sidebar w-full shrink-0 flex-col [^"]*bg-stone-100 px-3 pt-4 sm:flex sm:w-\[clamp\(252px,24vw,300px\)\] sm:border-r/);
+  assert.match(layer, /<\/PresenceRing>[\s\S]*?font-semibold[\s\S]*?onClick=\{onEditProfile\}>Editar perfil <RiPencilFill/);
+  assert.match(layer, /relative mt-3 mb-2\.5 h-9 shrink-0[\s\S]*?aria-label="Buscar nas configurações"/);
   assert.match(layer, /fold\(`\$\{item\.label\} \$\{item\.keywords\}`\)\.includes\(needle\)/);
-  assert.match(layer, /label: "Configurações de usuário", items: \[\r?\n\s*\{ id: "account", label: "Conta e segurança"/);
-  assert.match(layer, /label: "Experiência", items: \[\r?\n\s*\{ id: "voice", label: "Voz e vídeo"[\s\S]*?\{ id: "appearance", label: "Aparência"/);
-  assert.match(layer, /flex h-9 w-full items-center gap-2\.5 rounded-lg px-2\.5 text-left text-base\/5/);
-  assert.match(layer, /text-sm\/\[18px\] font-medium text-stone-500 dark:text-stone-400">\{group\.label\}<\/h2>/);
-  // conteúdo: título 16/20 peso 500 a 24 do topo, fechar 32x32 raio 8, corpo de até 700 com rolagem própria
-  assert.match(layer, /pl-4 pr-16 pt-6">[\s\S]*?<h1 className="truncate text-base\/5 font-medium">\{title\}<\/h1>/);
-  assert.match(layer, /title=\{SETTINGS_LABELS\[section\]\} onClose=\{onClose\}>/);
-  assert.match(layer, /<IconButton size="sm" className="absolute right-4 top-4 z-10" onClick=\{onClose\} aria-label="Fechar configurações"/);
-  assert.match(layer, /overflow-y-auto px-4 pb-10 pt-6">\s*<div className="mx-auto grid w-full max-w-\[700px\] gap-8">/);
-  assert.match(layer, /export const SETTINGS_FIELD_LABEL = "text-base\/5 font-medium/);
-  // "Sair de todos os dispositivos" mora em Conta e segurança; o tema também em Aparência (sem tirar o botão dos cabeçalhos)
+  assert.match(layer, /label: "Configurações de usuário", items: \[\r?\n\s*\{ id: "account", label: "Conta e segurança"[\s\S]*?\{ id: "privacy", label: "Privacidade"/);
+  assert.match(layer, /label: "Configurações do aplicativo", items: \[\r?\n\s*\{ id: "appearance", label: "Aparência"[\s\S]*?\{ id: "voice", label: "Voz e vídeo"[\s\S]*?\{ id: "advanced", label: "Avançado"/);
+  // itens de 34 com texto 13/18 peso 500 e ícone 20; títulos de grupo 11/16 em caixa alta; "Sair" em vermelho no fim
+  assert.match(layer, /flex min-h-\[34px\] w-full items-center gap-2 rounded-lg border border-transparent px-2\.5 py-\[5px\] text-left text-\[13px\]\/\[18px\] font-medium/);
+  assert.match(layer, /text-\[11px\]\/4 font-semibold uppercase tracking-\[0\.02em\] text-stone-500 dark:text-stone-400">\{group\.label\}<\/h2>/);
+  assert.match(layer, /label: "Sair", icon: RiLogoutBoxRFill, [^}]*danger: true, action: onLogout/);
+  // conteúdo: cabeçalho fixo de 60 com título 18/24 peso 600 e divisor, fechar 34 com a dica Esc, corpo de até 800/880
+  assert.match(layer, /<header className="flex h-\[60px\] shrink-0 items-center gap-2 border-b [^"]*">[\s\S]*?<h1 id=\{titleId\} className="min-w-0 flex-1 truncate text-lg\/6 font-semibold">\{title\}<\/h1>/);
+  assert.match(layer, />Esc<\/kbd>[\s\S]*?h-\[34px\] w-\[34px\][^"]*" onClick=\{onClose\} aria-label="Fechar configurações"/);
+  assert.match(layer, /title=\{SETTINGS_LABELS\[section\]\} mobileStartsOnMenu=\{mobileStartsOnMenu\} onClose=\{onClose\}>/);
+  assert.match(layer, /<div className="mx-auto grid w-full max-w-\[800px\] gap-0 px-4 pb-8 pt-5 md:px-8 lg:max-w-\[880px\] lg:px-12">\{children\}<\/div>/);
+  assert.match(layer, /export const SETTINGS_FIELD_LABEL = "text-\[15px\]\/5 font-medium/);
+  // seções separadas por divisor com título 18 peso 600
+  assert.match(layer, /settings-section grid gap-4 border-t border-stone-200 py-6 first:border-t-0 first:pt-0 dark:border-stone-700/);
+  // "Sair de todos os dispositivos" mora em Conta e segurança; o tema (Claro/Escuro/Sistema) em Aparência (sem tirar o botão dos cabeçalhos)
   assert.match(workspace, /settingsSection === "account" && <>[\s\S]*?Sair de todos os dispositivos/);
-  assert.match(workspace, /settingsSection === "appearance"[\s\S]*?role="radiogroup" aria-label="Tema"[\s\S]*?onClick=\{\(\) => changeTheme\(option\)\}/);
+  assert.match(workspace, /settingsSection === "appearance" && <AppearanceSettings themeChoice=\{themeChoice\} onThemeChange=\{changeTheme\} \/>/);
+  assert.match(await readFile(new URL("frontend/app/workspace-client/app-settings-sections.tsx", root), "utf8"), /role="radiogroup" aria-label="Tema"[\s\S]*?onClick=\{\(\) => onThemeChange\(option\.value\)\}/);
   assert.match(workspace, /<IconButton size="sm" onClick=\{toggleTheme\}/);
 
   // editor: camada de 1202x800, raio 16, coluna de controles de 242
@@ -1367,7 +1383,7 @@ test("abre o perfil pelo autor e persiste reações de emoji e figurinha", async
 
 test("não confunde sessão expirada com senha incorreta e oferece caminho de volta ao login", async () => {
   const apiClient = await readFile(new URL("frontend/app/api-client.ts", root), "utf8");
-  const account = await readFile(new URL("frontend/app/page.tsx", root), "utf8");
+  const account = await readFile(new URL("frontend/app/account-gate.tsx", root), "utf8");
 
   assert.match(apiClient, /"Sessão expirada\. Entre novamente\."/);
   assert.doesNotMatch(apiClient, /E-mail ou senha incorretos/);
@@ -1393,9 +1409,8 @@ test("unifica o fechamento de modais com um botão em x e moderniza o indicador 
   for (const source of [room, workspace]) assert.ok((source.match(/<Dialog /g) ?? []).length > 0, "cada arquivo precisa reaproveitar o Dialog compartilhado");
 
   assert.doesNotMatch(emojiPicker, /Theme\.AUTO/);
-  assert.match(emojiPicker, /function readAppTheme\(\)/);
-  assert.match(emojiPicker, /useState<Theme>\(\(\) => readAppTheme\(\)\)/);
-  assert.match(emojiPicker, /MutationObserver/);
+  assert.doesNotMatch(emojiPicker, /emoji-picker-react/);
+  assert.match(emojiPicker, /twemoji/);
 
   // O indicador de fala não usa mais custom property nem pulso animado em
   // keyframes — é um anel Tailwind condicional de 3 px na cor de "disponível"
@@ -1473,7 +1488,7 @@ test("força o contraste do campo de busca de emoji direto no elemento e lista m
   // contraste sozinha a partir do próprio theme prop (Theme.LIGHT/Theme.DARK,
   // lido de data-theme e atualizado por MutationObserver — ver teste acima).
   assert.doesNotMatch(picker, /!important/);
-  assert.match(picker, /theme=\{theme\}/);
+  assert.doesNotMatch(picker, /emoji-picker-react/);
 
   assert.doesNotMatch(room, /disabled=\{!activeVoiceChannelId\} onClick=\{\(\) => void copyInvite\(\)\}/);
 
@@ -1568,7 +1583,10 @@ test("oferece emojis completos, digitação efêmera, áudio compacto e perfis a
   const r2 = await readFile(new URL("backend/Integrations/CloudflareR2Service.cs", root), "utf8");
   const pkg = JSON.parse(await readFile(new URL("frontend/package.json", root), "utf8"));
 
-  assert.equal(pkg.dependencies["emoji-picker-react"], "4.19.1");
+  // seletor próprio com Twemoji: dados pt-BR do emojibase, sem emoji-picker-react
+  assert.equal(pkg.dependencies["emoji-picker-react"], undefined);
+  assert.equal(pkg.dependencies["emojibase-data"], "18.0.0");
+  assert.equal(pkg.dependencies["@twemoji/api"], "17.0.3");
   assert.match(room, /lazy\(\(\) => import\("\.\/complete-emoji-picker"\)\)/);
   assert.match(room, /audioBitsPerSecond: 24_000/);
   assert.match(room, /mediaKind: "audio"/);
@@ -1634,7 +1652,7 @@ test("segunda passada de modernização dá profundidade, espaçamento e hierarq
 
   // hierarquia tipográfica: nome do autor em destaque (semibold), timestamp claramente secundário/menor
   assert.match(room, /className="chat-message-author text-base font-semibold leading-\[22px\] hover:underline"/);
-  assert.match(room, /<span className="flex items-center gap-1\.5 text-xs text-stone-400 dark:text-stone-500"><time dateTime=\{item\.createdAt\}/);
+  assert.match(room, /<span className="flex items-center gap-1\.5 text-xs text-stone-400 dark:text-stone-500">\{!compactMessages && <time dateTime=\{item\.createdAt\}/);
 
   // estados interativos com transição e foco visível — agora centralizados:
   // um :focus-visible global em globals.css (base layer) e transition-colors
@@ -1647,7 +1665,7 @@ test("segunda passada de modernização dá profundidade, espaçamento e hierarq
   assert.match(workspace, /notification-panel fixed inset-x-2 top-\[57px\] z-\[700\] grid max-h-\[70vh\] gap-0 overflow-hidden rounded-xl[^"]*sm:left-auto sm:w-80/);
   assert.match(workspace, /own-profile-popover absolute bottom-full left-2 z-\[600\] mb-2 w-72 overflow-hidden rounded-xl/);
   // exceção medida: o card de perfil tem 300 e raio 8 (o banner 300x105 tem raio 8 só em cima)
-  assert.match(workspace, /profile-card-popover thin-scroll fixed z-\[600\] max-h-\[calc\(100vh-20px\)\] w-\[min\(300px,calc\(100vw-20px\)\)\] overflow-y-auto overflow-x-hidden rounded-lg /);
+  assert.match(workspace, /profile-card-popover thin-scroll fixed z-\[600\] max-h-\[calc\(100vh-20px\)\] w-\[min\(305px,calc\(100vw-20px\)\)\] overflow-y-auto overflow-x-hidden rounded-md border-\[2\.5px\] /);
   assert.match(room, /message-reaction-picker fixed z-\[600\] w-72 overflow-hidden rounded-xl/);
 });
 
@@ -1703,7 +1721,13 @@ test("catálogo FilmesJr usa credenciais somente no backend e convive com URL di
   assert.match(room, /api<\{ results: FilmesJrTitle\[\] \}>\(`\/api\/filmesjr\/search/);
   assert.match(room, /api<\{ results: FilmesJrTitle\[\] \}>\("\/api\/filmesjr\/featured"/);
   assert.match(room, /api<\{ title: FilmesJrTitle \}>\(`\/api\/filmesjr\/titles\//);
-  assert.match(room, /onEnded=\{playNextFilmesJrEpisode\}/);
+  // fim do episódio grava o progresso como assistido e segue para o próximo (catalog-progress.ts)
+  assert.match(room, /onEnded=\{handleSyncEnded\}/);
+  assert.match(room, /function handleSyncEnded\(\) \{\s*saveCatalogProgress\("ended"\);\s*playNextFilmesJrEpisode\(\);/);
+  // "continuar de onde parou": episódio e minuto por sala no backend — metadado, nunca a mídia
+  assert.match(program, /MapGet\("\/api\/filmesjr\/rooms\/\{roomId:guid\}\/progress\/\{titleId\}"/);
+  assert.match(program, /MapPut\("\/api\/filmesjr\/rooms\/\{roomId:guid\}\/progress\/\{titleId\}"/);
+  assert.match(room, /api<\{ progress: CatalogProgress \| null \}>\(`\/api\/filmesjr\/rooms\/\$\{roomId\}\/progress\//);
   assert.match(room, /filmesJrQueueRef\.current = \{ title, playbacks: ordered, currentIndex \}/);
   assert.match(room, /Próximo episódio: \$\{next\.label\}/);
   // abas reais (role="tablist"/role="tab"), não mais uma classe dedicada
@@ -1896,7 +1920,7 @@ test("mobile ≤760px: hambúrguer vira drawer a sidebar de canais e uma barra c
   // hoje o app usa um único tamanho Tailwind (text-sm, IconButton padrão) em
   // qualquer viewport, sem reforço extra para toque; verificado que o texto
   // da mensagem e o painel de episódios não têm mais essas regras à parte.
-  assert.match(room, /<p className="whitespace-pre-wrap break-words text-base leading-\[22px\] text-stone-800 dark:text-stone-100">\{renderMessageBody\(item\.body, user\.username\)\}/);
+  assert.match(room, /<p className="whitespace-pre-wrap break-words text-base leading-\[22px\] text-stone-800 dark:text-stone-100" style=\{preferences\.chatFontSize !== 16 \? \{ fontSize: preferences\.chatFontSize, lineHeight: 1\.375 \} : undefined\}>\{renderMessageBody\(item\.body, user\.username, preferences\.underlineLinks\)\}/);
   assert.doesNotMatch(room, /mobile-voice-status \{ display: none/);
 
   // 6. cada instância de RoomClient recebe o rótulo já resolvido (servidor/sala ou nome
@@ -1915,7 +1939,7 @@ test("chat desktop e mobile compartilham mensagens planas e uma única dock de c
 
   // mensagem "plana": sem moldura de bolha, full-width dentro do log, cor
   // de fundo só quando menciona o usuário (nunca diferenciando "mine"/"theirs")
-  assert.match(room, /<article id=\{`message-\$\{item\.id\}`\} className=\{`group relative border-l-2 py-0\.5 pl-\[70px\] pr-6 \$\{newGroup \? "mt-\[17px\]" : ""\} \$\{messageMentionsUsername\(item\.body, user\.username\) \? "border-amber-500 bg-amber-50 dark:bg-amber-950\/20" : "border-transparent hover:bg-stone-50 dark:hover:bg-stone-900\/40"\}`\}>/);
+  assert.match(room, /<article id=\{`message-\$\{item\.id\}`\} className=\{`group relative border-l-2 py-0\.5 pl-\[70px\] pr-6 \$\{newGroup \? "mt-\[17px\]" : ""\} \$\{messageMentionsUsername\(item\.body, user\.username\) \? "border-amber-500 bg-amber-50 dark:bg-amber-950\/20" : "border-transparent hover:bg-stone-50 dark:hover:bg-stone-900\/40"\}`\} style=\{newGroup && preferences\.messageGroupSpacing !== 17 \? \{ marginTop: preferences\.messageGroupSpacing \} : undefined\}>/);
 
   // dock de composição única: um <form> de rodapé com borda/fundo
   // claro+escuro definidos no próprio form (não num filho ".composer-row"
@@ -2054,7 +2078,7 @@ test("painel do usuário segue a ordem e a geometria de referência e a barra de
 
   // seção de voz, linha 1: sinal/estatísticas, texto, supressão de ruído e desconectar; linha 2: webcam, tela, sessão e soundboard
   // o rótulo vem de dockVoiceLabel (room-client/call-connection-state.ts): "Voz conectada" só com voz e presença confirmadas
-  assert.ok(isAscending(order(["Ver estatísticas da conexão", "{dockVoice.text}", "Desligar supressão de ruído", "Desconectar da sala de voz", "aria-label=\"Ações da chamada\"", "Desligar webcam", "Parar transmissão de tela", "Encerrar sessão de filme", "Sons do soundboard", "own-profile-trigger", "Mutar microfone", "Mais opções de microfone", "Mutar som", "Mais opções de áudio", "Configurações de voz"])));
+  assert.ok(isAscending(order(["Ver estatísticas da conexão", "{dockVoice.text}", "Desligar supressão de ruído", "Desconectar da sala de voz", "aria-label=\"Ações da chamada\"", "Desligar webcam", "Parar transmissão de tela", "Encerrar sessão de filme", "Sons do soundboard", "own-profile-trigger", "Mutar microfone", "Mais opções de microfone", "Mutar som", "Mais opções de áudio", "Configurações do usuário"])));
   // 159 com voz (1 + 101 com divisor + 56 + 1) e 58 sem voz: borda real, fundo neutro único (sem bg-brand-50 ao conectar)
   // o painel flutua: um tom acima das colunas atrás dele (claro: branco sobre stone-100/200; escuro: stone-800 sobre stone-900/950), com borda e sombra
   assert.match(dock, /user-dock absolute bottom-2 left-2 z-20 max-w-\[calc\(100%-16px\)\] rounded-lg border border-stone-300\/80 bg-white shadow-xl shadow-stone-900\/15 dark:border-white\/10 dark:bg-stone-800 dark:shadow-black\/50/);
@@ -2203,12 +2227,12 @@ test("régua do banner isolado: servidor 130/15, card de perfil 300/105/80@16,61
   assert.match(workspace, /const CHANNEL_BANNER_SCROLL_OFFSET = 81;/);
   assert.doesNotMatch(workspace, /channel-banner h-\[136px\]/);
 
-  // popover: 300 de largura, raio 8; banner 300x105 com raio 8 em cima; avatar 80 com anel de 6 (92) no canto 16,61; conteúdo 16 abaixo do avatar
-  assert.match(card, /popover: \{ banner: "h-\[105px\] rounded-t-lg", avatarBox: "left-\[16px\] top-\[61px\]", avatar: "3xl", avatarRing: "ring-\[6px\]", dot: "bottom-0\.5 right-0\.5 h-\[18px\] w-\[18px\] [^"]*", body: "gap-3 px-4 pb-4 pt-\[52px\]"/);
+  // popover (medido no Fluxer): moldura de 2,5 em 300 de conteúdo; banner 105; avatar 80 com anel de 3,2 no canto 10,55; conteúdo a 16 dos lados, gap 8
+  assert.match(card, /popover: \{ banner: "h-\[105px\]", avatarBox: "left-\[10px\] top-\[55px\]", avatar: "3xl", avatarRing: "ring-\[3\.2px\]", dot: "[^"]*", body: "gap-2 px-4 pb-3 pt-\[47px\]", name: "text-xl\/6 font-medium"/);
   assert.match(avatar, /"3xl": "h-20 w-20 /);
   // rola por dentro (a linha de cargos pode passar da altura da tela), mas a largura medida continua 300
-  assert.match(workspace, /profile-card-popover thin-scroll fixed z-\[600\] max-h-\[calc\(100vh-20px\)\] w-\[min\(300px,calc\(100vw-20px\)\)\] overflow-y-auto overflow-x-hidden rounded-lg [^"]*ring-1 /);
-  assert.match(workspace, /const width = Math\.min\(300, window\.innerWidth - 20\);/);
+  assert.match(workspace, /profile-card-popover thin-scroll fixed z-\[600\] max-h-\[calc\(100vh-20px\)\] w-\[min\(305px,calc\(100vw-20px\)\)\] overflow-y-auto overflow-x-hidden rounded-md border-\[2\.5px\] [^"]*dark:border-stone-700 /);
+  assert.match(workspace, /const width = Math\.min\(305, window\.innerWidth - 20\);/);
   assert.doesNotMatch(`${workspace}\n${editor}`, /max-w-\[330px\]|min\(330px/);
   // mini-card "No card de perfil" usa o mesmo ProfileCard popover de 300 (a seção "Perfil" das configurações saiu em 2026-10-28)
   assert.match(editor, /<div className="w-full max-w-\[300px\] overflow-hidden rounded-lg [^"]*"><ProfileCard profile=\{preview\} \/><\/div>/);
@@ -2223,7 +2247,7 @@ test("régua do banner isolado: servidor 130/15, card de perfil 300/105/80@16,61
   // fundo do editor no tom do painel (nunca quase preto no escuro) e "Voz e vídeo" sem subtítulo repetido
   assert.match(editor, /profile-editor relative [^"]*bg-stone-50 [^"]*dark:bg-stone-800 /);
   assert.doesNotMatch(editor, /profile-editor relative [^"]*dark:bg-stone-950/);
-  assert.match(workspace, /settingsSection === "voice" && settingsDraft && <><fieldset className="grid gap-5"><legend className="mb-3 text-sm\/\[18px\] font-medium text-stone-500 dark:text-stone-400">/);
+  assert.match(workspace, /settingsSection === "voice" && settingsDraft && <><fieldset className="grid gap-5"><legend className="float-left mb-1 w-full text-lg\/\[1\.3\] font-semibold text-stone-900 dark:text-stone-50">Dispositivos e processamento<\/legend>/);
   assert.doesNotMatch(workspace, />Voz e microfone<\/legend>/);
 });
 

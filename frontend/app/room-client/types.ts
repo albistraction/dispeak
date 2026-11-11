@@ -102,6 +102,10 @@ export type YouTubePlayerInstance = {
   pauseVideo(): void;
   seekTo(seconds: number, allowSeekAhead: boolean): void;
   setPlaybackRate(rate: number): void;
+  /** volume LOCAL do player (0–100) e mudo: nunca trafega para a sala, cada pessoa tem o seu */
+  setVolume(volume: number): void;
+  mute(): void;
+  unMute(): void;
   destroy(): void;
   getIframe(): HTMLIFrameElement;
 };

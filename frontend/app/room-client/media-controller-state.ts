@@ -18,17 +18,21 @@ export type ControllerSource = {
   hasStream: boolean;
   /** tela assinada no SFU: "Parar de assistir" solta a assinatura e volta à capa */
   stoppable?: boolean;
-  /** sessão do YouTube: o iframe tem a própria barra e o volume dele, fora do alcance da página */
+  /** sessão do YouTube: o iframe tem a própria barra só para quem conduz; quem assiste usa o volume local do Dispeak */
   youtube?: boolean;
+  /** quem conduz a sessão (no YouTube, já tem a barra e o volume do próprio player) */
+  conductor?: boolean;
 };
 
 export type ControllerActions = { volume: boolean; popOut: boolean; stopWatching: boolean; pictureInPicture: boolean };
 
-/** Volume: tela de outra pessoa e o vídeo da sessão (a webcam é muda — a voz vem pela malha — e a própria prévia não toca).
+/** Volume: tela de outra pessoa e o vídeo da sessão — no YouTube, só para quem não conduz (o condutor tem a barra do
+ *  próprio YouTube; quem assiste fica sem barra para não pausar/pular sozinho, mas o volume é local e sempre seu). A webcam é
+ *  muda (a voz vem pela malha) e a própria prévia não toca.
  *  Outra janela: qualquer fonte com MediaStream. PiP: só no player ampliado, com suporte do navegador e fora do YouTube. */
 export function controllerActions(source: ControllerSource, env: { variant: "player" | "tile" | "popout" | "mini"; popoutSupported: boolean; pictureInPictureSupported: boolean }): ControllerActions {
   return {
-    volume: source.kind === "sync" ? !source.youtube : source.kind === "screen" && !source.local && source.hasStream,
+    volume: source.kind === "sync" ? !source.youtube || !source.conductor : source.kind === "screen" && !source.local && source.hasStream,
     popOut: env.popoutSupported && env.variant !== "popout" && source.kind !== "sync" && source.hasStream,
     stopWatching: Boolean(source.stoppable) && source.kind === "screen" && !source.local,
     pictureInPicture: env.variant === "player" && env.pictureInPictureSupported && !source.youtube,

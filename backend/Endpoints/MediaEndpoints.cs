@@ -89,6 +89,27 @@ internal static class MediaEndpoints
             return title is null ? Results.NotFound(new { message = "Título indisponível no catálogo privado." }) : Results.Ok(new { title });
         }).RequireRateLimiting("media-search");
 
+        // "Continuar de onde parou": episódio e minuto por sala da chamada. Metadado de reprodução, nunca mídia; quem conduz
+        // a sessão grava a cada ~15 s e ao pausar/trocar/terminar, e quem abre o título lê para retomar.
+        app.MapGet("/api/filmesjr/rooms/{roomId:guid}/progress/{titleId}", async (Guid roomId, string titleId, AppDatabase db, HttpContext context, CancellationToken ct) =>
+        {
+            var user = await CurrentUser(context, db, ct);
+            if (user is null) return Results.Unauthorized();
+            if (FilmesJrProgressRules.Normalize(titleId, null, null, 0, null) is not { } key) return Results.BadRequest(new { message = "Identificador de título inválido." });
+            if (!await db.CanAccessCallAsync(roomId, user.Id, ct)) return Results.NotFound(new { message = "Chamada não encontrada." });
+            return Results.Ok(new { progress = await db.GetFilmesJrProgressAsync(roomId, key.TitleId, ct) });
+        }).RequireRateLimiting("media-search");
+
+        app.MapPut("/api/filmesjr/rooms/{roomId:guid}/progress/{titleId}", async (Guid roomId, string titleId, FilmesJrProgressRequest request, AppDatabase db, HttpContext context, CancellationToken ct) =>
+        {
+            var user = await CurrentUser(context, db, ct);
+            if (user is null) return Results.Unauthorized();
+            if (FilmesJrProgressRules.Normalize(titleId, request.SeasonNumber, request.EpisodeNumber, request.PositionSeconds, request.DurationSeconds) is not { } values)
+                return Results.BadRequest(new { message = "Progresso inválido: confira título, episódio e posição." });
+            if (!await db.CanAccessCallAsync(roomId, user.Id, ct)) return Results.NotFound(new { message = "Chamada não encontrada." });
+            return Results.Ok(new { progress = await db.SaveFilmesJrProgressAsync(roomId, user.Id, values, ct) });
+        }).RequireRateLimiting("media-search");
+
         app.MapPost("/api/media/upload", async (IFormFile file, AppDatabase db, CloudflareR2Service storage, HttpContext context, CancellationToken ct) =>
         {
             var user = await CurrentUser(context, db, ct);

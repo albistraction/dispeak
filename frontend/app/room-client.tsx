@@ -2,13 +2,17 @@
 
 import { FormEvent, Suspense, forwardRef, lazy, useCallback, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { RiExternalLinkFill, RiPictureInPictureExitFill, RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiArrowDownSFill, RiAttachmentFill, RiPencilFill, RiEmotionFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill, RiVideoOnFill, RiVideoOffFill, RiMovieFill, RiSoundModuleFill, RiLayoutGridFill, RiErrorWarningFill, RiLoader4Fill, RiRefreshFill, RiPulseFill, RiChat3Fill, RiUserAddFill, RiLayoutTop2Fill } from "@remixicon/react";
-import type { EmojiClickData } from "emoji-picker-react";
+import { RiExternalLinkFill, RiPictureInPictureExitFill, RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiArrowDownSFill, RiAttachmentFill, RiPencilFill, RiEmotionFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill, RiVideoOnFill, RiVideoOffFill, RiMovieFill, RiSoundModuleFill, RiLayoutGridFill, RiErrorWarningFill, RiLoader4Fill, RiRefreshFill, RiRestartFill, RiHistoryFill, RiPulseFill, RiChat3Fill, RiUserAddFill, RiLayoutTop2Fill } from "@remixicon/react";
+import type { EmojiSelection } from "./complete-emoji-picker";
 import { api, apiUrl } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
 import { useEscapeClose } from "./overlay-utils";
 import { CAMERA_MAX_BITRATE_BPS, CAMERA_MAX_FRAMERATE, SCREEN_TUNE_INTERVAL_MS, screenDegradationPreference, screenEncodingFor, screenEncodingKey, simulcastLowLayer, type ScreenQualityProfile } from "./screen-quality";
 import { Avatar, BrandMark, Button, Dialog, FormError, IconButton, Select, TextInput, Toast, useNotice } from "./ui";
+import { AnimatedImage } from "./ui/animated-image";
+import { RiFileCopyFill } from "@remixicon/react";
+import { convertEmoticons, formatClockTime, readAppPreferences } from "./workspace-client/app-preferences";
+import { useAppPreferences } from "./workspace-client/use-app-preferences";
 import { SYNC_HEARTBEAT_MS, catalogDurationSeconds, correctionFor, expectedPosition, extractYouTubeVideoId, formatPosition, normalizeCatalogPlaybacks, normalizeMediaUrl, sameCatalogPlayback, shouldReloadSyncMedia } from "./playback-sync";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
 import { captureFpsCeiling, displayAudioConstraints, displayVideoConstraints, shareAudioIncludesCallVoices, type BrowserCaptureFps } from "./screen-capture";
@@ -35,6 +39,8 @@ import { E2EE_ROTATION_DELAY_MS, E2eeKeyStore, encodeKeyMessage, parseKeyMessage
 import { buildDiagnosticsReport, type DiagnosticsReport } from "./room-client/diagnostics-report";
 import { displayedMediaUrl, mediaCdnUrl } from "./room-client/media-cdn";
 import { CatalogArtwork, catalogEpisodeCode, catalogEpisodeName, catalogTitleName, catalogTitleTags, catalogTitleYear } from "./room-client/catalog";
+import { DEFAULT_YOUTUBE_VOLUME, YOUTUBE_VOLUME_STORAGE_KEY, parseYoutubeVolume, serializeYoutubeVolume, toggledYoutubeVolume, youtubePlayerCommand, youtubeSliderValue, youtubeVolumeFromSlider, type YoutubeVolume } from "./room-client/youtube-volume";
+import { catalogProgressBody, catalogResumeLabel, catalogResumePlan, shouldSaveCatalogProgress, type CatalogProgress, type CatalogSaveReason } from "./room-client/catalog-progress";
 import { formatMessageDay, messageDayKey, messageMentionsUsername, renderMessageBody } from "./room-client/message-helpers";
 import { startsMessageGroup } from "./room-client/message-grouping";
 import { InviteMessageEmbed, extractInviteLink } from "./room-client/invite-message-embed";
@@ -53,11 +59,12 @@ import { STREAM_DEBUG_STORAGE_KEY, readVideoStats, type StreamStatsSnapshot } fr
 import { BOTTLENECK_NOTICE_IDLE, CAPTURE_ADAPTATION_IDLE, CAPTURE_FALLBACK_FPS, SCREEN_BOTTLENECK_LABELS, SCREEN_BOTTLENECK_NOTICES, captureFpsBetween, diagnoseScreenBottleneck, markBottleneckAnnounced, pushScreenSample, stepBottleneckNotice, stepCaptureAdaptation, type ScreenBottleneck, OUTBOUND_RECOVERY_GATE_IDLE, evaluateOutboundStall, readOutboundProbe, stepOutboundRecoveryGate, type OutboundStallState, nativeSourceExpectsMotion, type NativeCaptureReading, withSourceMinimized } from "./room-client/stream-health";
 import { StreamStallIndicator } from "./room-client/stream-stall";
 import { MediaController, type MediaVolume } from "./room-client/media-controller";
+import { StreamAudioControl } from "./room-client/stream-audio-control";
 import { audibleScreenIdsFor, controllerActions } from "./room-client/media-controller-state";
 import { Miniplayer } from "./room-client/miniplayer";
 import { StreamPopoutWindow } from "./room-client/stream-popout-window";
 import { miniplayerSourceFor, popoutFeatures, popoutWindowName, popoutsToClose, screensToStopWatching, type PopoutScreen } from "./room-client/stream-popout";
-import { STREAM_VOLUMES_STORAGE_KEY, clampVolume, defaultStreamVolumeFrom, parseStreamVolumes, serializeStreamVolumes, streamVolumeKey, streamVolumeOf, toggledStreamVolume, withStreamVolume, type StreamVolumes } from "./room-client/stream-volume";
+import { STREAM_VOLUMES_STORAGE_KEY, clampVolume, defaultStreamVolumeFrom, parseStreamVolumes, playbackBlockedBy, serializeStreamVolumes, streamVolumeKey, streamVolumeOf, toggledStreamVolume, withStreamVolume, type StreamVolumes } from "./room-client/stream-volume";
 import { audioCountersDelta, lossPercentBetween, lowUploadNotice, median, readInboundAudio, readOutboundVideoBytes, readSelectedPair, summarizeUploadTest, worstRoute, type AudioCounters, type ConnectionTestResult } from "./room-client/network-diagnostics";
 import { PRIORITY_SAMPLE_MS, UPLOAD_CEILING_IDLE, UPLOAD_LOW_RATIO, VOICE_PRIORITY_IDLE, effectiveScreenKbps, screenCeilingReason, stepUploadCeiling, stepVoicePriority, uploadSaturationSuspected, type CeilingReason } from "./room-client/voice-priority";
 import type { VoiceGateNode } from "./room-client/voice-gate-worklet";
@@ -501,6 +508,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const syncHeartbeatRef = useRef<number | null>(null);
   const syncHeartbeatTickRef = useRef(0);
   const filmesJrQueueRef = useRef<FilmesJrQueue | null>(null);
+  // "Continuar de onde parou" (room-client/catalog-progress.ts): sala/título/episódio que o condutor está gravando,
+  // o minuto a buscar quando o vídeo carregar e o progresso salvo de cada título aberto nesta sala.
+  const catalogProgressRef = useRef<{ roomId: string; titleId: string; playback: FilmesJrPlayback; lastSavedAt: number; finished: boolean } | null>(null);
+  const catalogResumeSeekRef = useRef(0);
+  const catalogProgressRequestRef = useRef("");
+  const catalogSavedProgressRef = useRef(new Map<string, CatalogProgress | null>());
   const syncAutoplayRef = useRef(false);
   const lastSyncRef = useRef<{ position: number; paused: boolean; at: number } | null>(null);
   const youtubeContainerRef = useRef<HTMLDivElement>(null);
@@ -556,6 +569,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [screenVolume, setScreenVolume] = useState(1);
   const [screenHasAudio, setScreenHasAudio] = useState(false);
   const [streamVolumes, setStreamVolumes] = useState<StreamVolumes>({});
+  // Volume LOCAL do YouTube de quem não conduz (room-client/youtube-volume.ts): nunca vai para a sala.
+  const [youtubeVolume, setYoutubeVolume] = useState<YoutubeVolume>(DEFAULT_YOUTUBE_VOLUME);
+  const youtubeVolumeRef = useRef<YoutubeVolume>(DEFAULT_YOUTUBE_VOLUME);
   const [streamPopouts, setStreamPopouts] = useState<ReadonlyArray<{ id: string; win: Window }>>([]);
   // Fora da sala de voz assistindo algo: o palco some e a fonte continua no miniplayer.
   const [callViewMinimized, setCallViewMinimized] = useState(false);
@@ -598,9 +614,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [stickerName, setStickerName] = useState("");
   const [stickerUrl, setStickerUrl] = useState("");
   const [mediaUploading, setMediaUploading] = useState(false);
+  const [attachDragging, setAttachDragging] = useState(false);
+  const attachDragDepthRef = useRef(0);
   const [recordingAudio, setRecordingAudio] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [typingUsers, setTypingUsers] = useState<{ userId: string; displayName: string }[]>([]);
+  // Configurações → Aparência/Acessibilidade/Mensagens e mídia/Privacidade/Avançado (workspace-client/app-preferences.ts)
+  const preferences = useAppPreferences();
+  const compactMessages = preferences.messageDisplay === "compact";
   const [notice, setNotice, dismissNotice] = useNotice();
   const [vote, setVote] = useState<VoteState | null>(null);
   const [, setPlaybackPaused] = useState(false);
@@ -618,6 +639,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [filmesJrResults, setFilmesJrResults] = useState<FilmesJrTitle[]>([]);
   const [filmesJrSelected, setFilmesJrSelected] = useState<FilmesJrTitle | null>(null);
   const [filmesJrSelectedSeason, setFilmesJrSelectedSeason] = useState<number | null>(null);
+  const [filmesJrSelectedProgress, setFilmesJrSelectedProgress] = useState<CatalogProgress | null>(null);
+  const [catalogResumeHint, setCatalogResumeHint] = useState<{ label: string; sessionId: string } | null>(null);
   const [filmesJrEpisodesOpen, setFilmesJrEpisodesOpen] = useState(false);
   const [filmesJrEpisodesSeason, setFilmesJrEpisodesSeason] = useState<number | null>(null);
   const [filmesJrSearching, setFilmesJrSearching] = useState(false);
@@ -703,7 +726,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const audibleScreenIds = audibleScreenIdsFor({ screenIds: remoteBroadcasts.filter((item) => item.kind === "screen").map((item) => item.id), poppedOutIds, minimized: callViewMinimized, miniplayerSourceId, stageActive: broadcastActive, selectedId: selectedBroadcastId, pinnedId: pinnedTile?.kind === "stream" ? pinnedTile.id : "", gridActive: callGridActive });
   const audibleScreensKey = audibleScreenIds.join("|");
   const playerSourceKind = viewingSyncSession ? "sync" : selectedRemoteBroadcast?.kind ?? (selectedBroadcastId === "local-camera" ? "camera" : "screen");
-  const playerActions = controllerActions({ kind: playerSourceKind, local: selectedBroadcastId === "local-screen" || selectedBroadcastId === "local-camera", hasStream: liveSourceIds.has(selectedBroadcastId), stoppable: Boolean(selectedRemoteBroadcast) && announcedScreens.some((item) => item.id === selectedBroadcastId), youtube: viewingSyncSession && syncSession?.kind === "youtube" }, { variant: "player", popoutSupported: true, pictureInPictureSupported: true });
+  const playerActions = controllerActions({ kind: playerSourceKind, local: selectedBroadcastId === "local-screen" || selectedBroadcastId === "local-camera", hasStream: liveSourceIds.has(selectedBroadcastId), stoppable: Boolean(selectedRemoteBroadcast) && announcedScreens.some((item) => item.id === selectedBroadcastId), youtube: viewingSyncSession && syncSession?.kind === "youtube", conductor: Boolean(syncSession?.conductor) }, { variant: "player", popoutSupported: true, pictureInPictureSupported: true });
   const playerLabel = viewingSyncSession && syncSession ? syncSession.mediaTitle : selectedRemoteBroadcast?.displayName ?? user.displayName;
   const playerKicker = viewingSyncSession ? "Sessão sincronizada" : playerSourceKind === "camera" ? "Webcam ao vivo" : "Transmissão ao vivo";
   const voiceSuppressionLabel = voiceSuppressionMode === "loading" ? "Carregando…" : voiceSuppressionMode === "studio" ? "Estúdio (sem processamento)" : NOISE_SUPPRESSOR_LABELS[voiceSuppressionMode];
@@ -735,6 +758,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       .filter((item) => filmesJrActiveSeason === null || item.seasonNumber === filmesJrActiveSeason)
     : [];
   const filmesJrLeadPlayback = filmesJrVisiblePlaybacks[0] ?? filmesJrSelected?.playbacks[0] ?? null;
+  // Progresso salvo da sala: o botão principal retoma o episódio e o minuto (ou o próximo episódio, se esse terminou).
+  const filmesJrResumePlan = filmesJrSelected && filmesJrSelectedProgress ? catalogResumePlan(normalizeCatalogPlaybacks(filmesJrSelected.playbacks), filmesJrSelectedProgress) : null;
   const filmesJrSelectedYear = filmesJrSelected ? catalogTitleYear(filmesJrSelected) : null;
   const filmesJrSelectedTags = filmesJrSelected ? catalogTitleTags(filmesJrSelected) : [];
 
@@ -754,6 +779,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     try { savedStreamVolumes = parseStreamVolumes(localStorage.getItem(STREAM_VOLUMES_STORAGE_KEY)); } catch { /* armazenamento bloqueado: começa com o padrão */ }
     streamVolumesRef.current = savedStreamVolumes;
     setStreamVolumes(savedStreamVolumes);
+    let savedYoutubeVolume = DEFAULT_YOUTUBE_VOLUME;
+    try { savedYoutubeVolume = parseYoutubeVolume(localStorage.getItem(YOUTUBE_VOLUME_STORAGE_KEY)); } catch { /* armazenamento bloqueado: começa em 100% */ }
+    youtubeVolumeRef.current = savedYoutubeVolume;
+    setYoutubeVolume(savedYoutubeVolume);
     const savedProfile = localStorage.getItem("dispeak-screen-profile");
     if (savedProfile === "clarity" || savedProfile === "game") {
       screenProfileRef.current = savedProfile;
@@ -1045,6 +1074,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // A fonte do miniplayer terminou: ele fecha (e com ele o que ficou aberto escondido).
   const closeVanishedMiniplayer = useEffectEvent(() => { if (callViewMinimized && miniplayerSourceId && !miniplayerAvailable) closeMiniplayer(); });
   useEffect(() => { closeVanishedMiniplayer(); }, [callViewMinimized, miniplayerSourceId, miniplayerAvailable]);
+  // A dica "Continuando de T2:E5 · 23:41" some sozinha depois de 12 s.
+  useEffect(() => {
+    if (!catalogResumeHint) return;
+    const timer = window.setTimeout(() => setCatalogResumeHint((current) => current === catalogResumeHint ? null : current), 12_000);
+    return () => window.clearTimeout(timer);
+  }, [catalogResumeHint]);
   useEffect(() => {
     const audios = screenAudiosRef.current;
     const popouts = popoutWindowsRef.current;
@@ -1060,9 +1095,21 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     };
   }, []);
 
+  // O <video> do palco é sempre mudo: o som da tela toca só no <audio> dela (um caminho, com o volume do Dispeak). Se a
+  // pessoa desmutar pelo Picture-in-Picture do navegador, ele volta a mudo e o pedido vira "ativar o áudio da transmissão"
+  // — antes o PiP era o único jeito de ouvir uma tela mutada, e o som saía dobrado ou fora do volume escolhido.
+  const onStreamPlayerVolumeChange = useEffectEvent(() => {
+    const player = streamVideoRef.current;
+    if (!player || player.muted) return;
+    player.muted = true;
+    const item = remoteBroadcastsRef.current.find((broadcast) => broadcast.id === selectedViewRef.current);
+    if (item?.kind === "screen" && screenAudioVolume(item) === 0) toggleStreamMute(item);
+  });
   useEffect(() => {
     const syncPlayer = videoRef.current;
     const streamPlayer = streamVideoRef.current;
+    const onStreamVolume = () => onStreamPlayerVolumeChange();
+    streamPlayer?.addEventListener("volumechange", onStreamVolume);
     setPictureInPictureSupported(Boolean(document.pictureInPictureEnabled && ((syncPlayer && typeof syncPlayer.requestPictureInPicture === "function") || (streamPlayer && typeof streamPlayer.requestPictureInPicture === "function"))));
     const fullscreenDocument = document as WebkitFullscreenDocument;
     // Só o player ampliado conta: um quadradinho da grade em tela cheia cuida da própria (MediaController).
@@ -1092,6 +1139,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       syncPlayer?.removeEventListener("webkitendfullscreen", leaveVideoFullscreen);
       streamPlayer?.removeEventListener("webkitbeginfullscreen", enterVideoFullscreen);
       streamPlayer?.removeEventListener("webkitendfullscreen", leaveVideoFullscreen);
+      streamPlayer?.removeEventListener("volumechange", onStreamVolume);
     };
   }, []);
   useEffect(() => () => { if (stageIdleTimerRef.current !== null) window.clearTimeout(stageIdleTimerRef.current); }, []);
@@ -2596,7 +2644,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const receivedBroadcast = {
         id: broadcastId,
         sessionId: targetSessionId,
-        userId: peerInfo?.userId ?? targetSessionId,
+        // sem o peer na lista ainda, o anúncio do SFU diz quem é: o volume/mudo da tela é por pessoa e precisa da mesma chave nas duas rotas
+        userId: peerInfo?.userId ?? [...sfuAnnouncedRef.current.values()].find((item) => item.senderSessionId === targetSessionId)?.senderUserId ?? targetSessionId,
         displayName: announcement?.displayName ?? peerInfo?.displayName ?? "Participante",
         kind,
         stream,
@@ -2670,8 +2719,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // Toca de novo depois de ir para a saída escolhida: o play() de antes do setSinkId pode ficar na saída errada (ou calado).
       const created = audio;
       void applyOutputToElement(created).then(() => {
-        if (screenAudiosRef.current.get(item.id) === created && created.srcObject && !created.muted && created.paused)
-          void created.play().then(() => setAudioPlaybackBlocked(false)).catch(() => setAudioPlaybackBlocked(true));
+        if (screenAudiosRef.current.get(item.id) === created && created.srcObject && !created.muted && created.paused) playScreenAudio(created);
       });
     }
     const currentTracks = (audio.srcObject as MediaStream | null)?.getAudioTracks() ?? [];
@@ -2680,7 +2728,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const volume = screenAudioVolume(item);
     audio.volume = volume;
     audio.muted = volume === 0;
-    if (!audio.muted && audio.paused) void audio.play().then(() => setAudioPlaybackBlocked(false)).catch(() => setAudioPlaybackBlocked(true));
+    if (!audio.muted && audio.paused) playScreenAudio(audio);
+  }
+
+  // Só bloqueio de autoplay de verdade acende o "Ativar áudio": a troca de srcObject (volta ao SFU, republicação, P2P)
+  // aborta o play() anterior com AbortError, e isso não é bloqueio — o play() seguinte já está a caminho.
+  function playScreenAudio(audio: HTMLAudioElement) {
+    void audio.play().then(() => setAudioPlaybackBlocked(false)).catch((error: unknown) => { if (playbackBlockedBy(error)) setAudioPlaybackBlocked(true); });
   }
 
   function detachScreenAudio(broadcastId: string) {
@@ -2704,7 +2758,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const volumes = withStreamVolume(streamVolumesRef.current, key, next);
     streamVolumesRef.current = volumes;
     setStreamVolumes(volumes);
-    try { localStorage.setItem(STREAM_VOLUMES_STORAGE_KEY, serializeStreamVolumes(volumes)); } catch { /* armazenamento bloqueado: vale só nesta aba */ }
+    // o mudo vale para esta sessão; no armazenamento fica o volume de antes (ver stream-volume.ts)
+    try { localStorage.setItem(STREAM_VOLUMES_STORAGE_KEY, serializeStreamVolumes(volumes, rememberedStreamVolumesRef.current)); } catch { /* armazenamento bloqueado: vale só nesta aba */ }
     for (const item of remoteBroadcastsRef.current) if (streamVolumeKey(item) === key && audibleScreenIdsRef.current.has(item.id)) attachScreenAudio(item);
   }
 
@@ -4492,6 +4547,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   function startSyncSessionWithOptions(rawUrl: string, preferredTitle?: string, options?: { keepCatalogQueue?: boolean; autoplay?: boolean }) {
     if (!options?.keepCatalogQueue) {
+      saveCatalogProgress("switch");
+      catalogProgressRef.current = null;
+      catalogResumeSeekRef.current = 0;
+      setCatalogResumeHint(null);
       filmesJrQueueRef.current = null;
       setFilmesJrEpisodesOpen(false);
     }
@@ -4525,10 +4584,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const result = await api<{ title: FilmesJrTitle }>(`/api/filmesjr/titles/${encodeURIComponent(title.id)}`);
       setFilmesJrSelected(result.title);
       setFilmesJrSelectedSeason(result.title.playbacks.find((item) => item.seasonNumber !== null && item.seasonNumber !== undefined)?.seasonNumber ?? null);
+      void loadCatalogProgress(result.title);
     } catch (caught) {
       if (title.playbacks.length) {
         setFilmesJrSelected(title);
         setFilmesJrSelectedSeason(title.playbacks.find((item) => item.seasonNumber !== null && item.seasonNumber !== undefined)?.seasonNumber ?? null);
+        void loadCatalogProgress(title);
       }
       else setFilmesJrSearchError(caught instanceof Error ? caught.message : "Não foi possível abrir esse título.");
     } finally {
@@ -4536,16 +4597,77 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }
   }
 
-  function startFilmesJrPlayback(title: FilmesJrTitle, playback: FilmesJrPlayback, useBackup = false) {
+  // Progresso salvo desta sala para o título aberto: escolhe a temporada do episódio a retomar. Sem sala de voz ou com
+  // o backend fora, o título abre do começo, como antes (falha em fundo: sem toast).
+  async function loadCatalogProgress(title: FilmesJrTitle) {
+    setFilmesJrSelectedProgress(null);
+    catalogProgressRequestRef.current = title.id;
+    const roomId = activeVoiceChannelId;
+    if (!roomId) return;
+    try {
+      const result = await api<{ progress: CatalogProgress | null }>(`/api/filmesjr/rooms/${roomId}/progress/${encodeURIComponent(title.id)}`);
+      catalogSavedProgressRef.current.set(`${roomId}:${title.id}`, result.progress);
+      if (catalogProgressRequestRef.current !== title.id) return;
+      setFilmesJrSelectedProgress(result.progress);
+      const plan = result.progress ? catalogResumePlan(normalizeCatalogPlaybacks(title.playbacks), result.progress) : null;
+      if (plan && plan.playback.seasonNumber !== null && plan.playback.seasonNumber !== undefined) setFilmesJrSelectedSeason(plan.playback.seasonNumber);
+    } catch { /* progresso é conveniência: sem ele o título abre do começo */ }
+  }
+
+  // Grava episódio e minuto de quem conduz (só metadado; o vídeo nunca passa pelo backend). Tique a cada 15 s;
+  // pausa, troca, fim e saída gravam na hora (shouldSaveCatalogProgress).
+  function saveCatalogProgress(reason: CatalogSaveReason) {
+    const target = catalogProgressRef.current;
+    const player = videoRef.current;
+    if (!target || !player || !syncSessionRef.current?.conductor) return;
+    const duration = Number.isFinite(player.duration) && player.duration > 0 ? player.duration : null;
+    const position = reason === "ended" && duration ? duration : player.currentTime;
+    if (target.finished && reason !== "ended") return;
+    const now = Date.now();
+    if (!shouldSaveCatalogProgress({ lastSavedAt: target.lastSavedAt, now, reason, positionSeconds: position })) return;
+    target.lastSavedAt = now;
+    if (reason === "ended") target.finished = true;
+    const body = catalogProgressBody(target.playback, position, duration);
+    const progress: CatalogProgress = { titleId: target.titleId, ...body };
+    catalogSavedProgressRef.current.set(`${target.roomId}:${target.titleId}`, progress);
+    void api<{ progress: CatalogProgress }>(`/api/filmesjr/rooms/${target.roomId}/progress/${encodeURIComponent(target.titleId)}`, { method: "PUT", body: JSON.stringify(body) })
+      .catch(() => undefined); // melhor esforço: o próximo tique grava de novo
+  }
+
+  /** `startAt` = segundos a retomar; sem ele, retoma sozinho se for o episódio salvo e ainda não terminado. */
+  function startFilmesJrPlayback(title: FilmesJrTitle, playback: FilmesJrPlayback, useBackup = false, startAt?: number) {
     const url = useBackup ? playback.backupUrl : playback.url;
     if (!url) { setNotice("Essa fonte alternativa não está disponível."); return; }
+    saveCatalogProgress("switch");
     const ordered = normalizeCatalogPlaybacks(title.playbacks);
     const currentIndex = Math.max(0, ordered.findIndex((item) => sameCatalogPlayback(item, playback)));
     filmesJrQueueRef.current = { title, playbacks: ordered, currentIndex };
     setFilmesJrEpisodesOpen(false);
     setFilmesJrEpisodesSeason(playback.seasonNumber ?? null);
+    const roomId = activeVoiceChannelId;
+    let resumeAt = startAt ?? 0;
+    if (startAt === undefined && roomId) {
+      const saved = catalogSavedProgressRef.current.get(`${roomId}:${title.id}`);
+      const plan = saved ? catalogResumePlan(ordered, saved) : null;
+      if (plan?.resumed && sameCatalogPlayback(plan.playback, ordered[currentIndex])) resumeAt = plan.positionSeconds;
+    }
     const suffix = title.isSeries ? ` — ${playback.label}` : "";
     startSyncSessionWithOptions(url, `${title.name}${suffix}`, { keepCatalogQueue: true, autoplay: true });
+    catalogProgressRef.current = roomId ? { roomId, titleId: title.id, playback: ordered[currentIndex] ?? playback, lastSavedAt: Date.now(), finished: false } : null;
+    catalogResumeSeekRef.current = resumeAt;
+    const session = syncSessionRef.current;
+    setCatalogResumeHint(resumeAt > 0 && session ? { label: catalogResumeLabel(playback, resumeAt, title.isSeries), sessionId: session.id } : null);
+  }
+
+  // "Começar do início" da dica de retomada: volta a 0 para todos e o próximo tique grava.
+  function restartCatalogPlayback() {
+    catalogResumeSeekRef.current = 0;
+    setCatalogResumeHint(null);
+    const player = videoRef.current;
+    if (!player || !syncSessionRef.current?.conductor) return;
+    player.currentTime = 0;
+    setSyncPosition(0);
+    announceSyncNow();
   }
 
   function toggleFilmesJrEpisodes() {
@@ -4565,6 +4687,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }
     startFilmesJrPlayback(queue.title, next);
     setNotice(`Próximo episódio: ${next.label}`);
+  }
+
+  function handleSyncEnded() {
+    saveCatalogProgress("ended");
+    playNextFilmesJrEpisode();
   }
 
   function handleSyncCanPlay() {
@@ -4599,6 +4726,24 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     return promise;
   }
 
+  function applyYoutubeVolume(player: YouTubePlayerInstance | null = youtubePlayerRef.current) {
+    if (!player) return;
+    const command = youtubePlayerCommand(youtubeVolumeRef.current);
+    try { player.setVolume(command.volume); if (command.muted) player.mute(); else player.unMute(); } catch { /* iframe ainda carregando: o onReady aplica */ }
+  }
+
+  function commitYoutubeVolume(next: YoutubeVolume) {
+    youtubeVolumeRef.current = next;
+    setYoutubeVolume(next);
+    try { localStorage.setItem(YOUTUBE_VOLUME_STORAGE_KEY, serializeYoutubeVolume(next)); } catch { /* armazenamento bloqueado: vale só nesta aba */ }
+    applyYoutubeVolume();
+  }
+
+  /** Controle de volume do YouTube para quem não conduz: local, sem sinalização e sem tocar na sincronia. */
+  function youtubeVolumeControl(): MediaVolume {
+    return { value: youtubeSliderValue(youtubeVolume), label: "o vídeo do YouTube", onChange: (value) => commitYoutubeVolume(youtubeVolumeFromSlider(youtubeVolumeRef.current, value)), onToggleMute: () => commitYoutubeVolume(toggledYoutubeVolume(youtubeVolumeRef.current)) };
+  }
+
   function destroyYoutubePlayer() {
     stopYoutubeFollowerCorrection();
     if (youtubePlayerRef.current) { try { youtubePlayerRef.current.destroy(); } catch { /* iframe já pode ter sumido do DOM */ } }
@@ -4631,6 +4776,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           // iframe que a API gerou, igual ao resto do player (absolute inset-0).
           const iframe = event.target.getIframe?.();
           if (iframe) { iframe.style.position = "absolute"; iframe.style.inset = "0"; iframe.style.width = "100%"; iframe.style.height = "100%"; }
+          // volume local salvo desta pessoa (o player nasce em 100% e sem mudo a cada sessão/recarga)
+          applyYoutubeVolume(event.target);
           if (!conductor) startYoutubeFollowerCorrection(); else applyPendingYoutubeState();
         },
         onStateChange: (event: { data: YouTubePlayerState }) => {
@@ -4647,6 +4794,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   function startYoutubeSync(rawUrl: string) {
     const videoId = extractYouTubeVideoId(rawUrl);
     if (!videoId) { setNotice("Não reconheci esse link como um vídeo do YouTube."); return; }
+    saveCatalogProgress("switch");
+    catalogProgressRef.current = null;
+    catalogResumeSeekRef.current = 0;
+    setCatalogResumeHint(null);
     filmesJrQueueRef.current = null;
     setFilmesJrEpisodesOpen(false);
     syncAutoplayRef.current = false;
@@ -4687,6 +4838,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   function stopSyncSession(broadcast = true) {
     const session = syncSessionRef.current;
     stopSyncHeartbeat();
+    saveCatalogProgress("leave");
+    catalogProgressRef.current = null;
+    catalogResumeSeekRef.current = 0;
+    setCatalogResumeHint(null);
     if (session && broadcast && session.conductor) { broadcastWire({ type: "sync_stop", id: session.id }); announceSyncStateOverSignaling(false, session); }
     syncSessionRef.current = null;
     filmesJrQueueRef.current = null;
@@ -4734,6 +4889,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (!player) return;
       setSyncPosition(player.currentTime);
       broadcastWire({ type: "sync_state", id: session.id, positionSeconds: player.currentTime, paused: player.paused });
+      if (!player.paused) saveCatalogProgress("tick");
       if (alsoOverSignaling) announceSyncStateOverSignaling(true, session, player.currentTime, player.paused);
     };
     beat();
@@ -4861,7 +5017,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (!syncSessionRef.current) return;
     setSyncPlayerPaused(true);
     const session = syncSessionRef.current;
-    if (session?.conductor) announceSyncNow();
+    if (session?.conductor) { announceSyncNow(); saveCatalogProgress("pause"); }
     else if (lastSyncRef.current && !lastSyncRef.current.paused)
       window.setTimeout(applyPendingSyncState, 0);
   }
@@ -4876,6 +5032,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (!syncSessionRef.current) return;
     const duration = videoRef.current?.duration ?? 0;
     if (Number.isFinite(duration) && duration > 0) setSyncDuration(duration);
+    // Continuar de onde parou: o condutor pula para o minuto salvo assim que o vídeo conhece a duração; os outros seguem pelo heartbeat.
+    const resumeAt = catalogResumeSeekRef.current;
+    const player = videoRef.current;
+    if (resumeAt > 0 && player && syncSessionRef.current.conductor) { catalogResumeSeekRef.current = 0; player.currentTime = Number.isFinite(duration) && duration > 0 ? Math.min(resumeAt, Math.max(0, duration - 5)) : resumeAt; setSyncPosition(player.currentTime); announceSyncNow(); }
     applyPendingSyncState();
   }
 
@@ -6189,6 +6349,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       void api(typingEndpoint, { method: "DELETE" }).catch(() => undefined);
       return;
     }
+    if (!readAppPreferences().sendTypingIndicator) return;
     if (Date.now() - lastTypingTouchRef.current > 1000) {
       lastTypingTouchRef.current = Date.now();
       void api(typingEndpoint, { method: "POST" }).catch(() => undefined);
@@ -6196,7 +6357,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     typingStopTimerRef.current = window.setTimeout(() => void api(typingEndpoint, { method: "DELETE" }).catch(() => undefined), 1800);
   }
 
-  function addEmoji(emoji: EmojiClickData) {
+  function addEmoji(emoji: EmojiSelection) {
     setMessage((current) => `${current}${emoji.emoji}`);
     window.setTimeout(() => messageInputRef.current?.focus(), 0);
   }
@@ -6301,7 +6462,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   async function sendMessage(event: FormEvent) {
     event.preventDefault();
-    const text = message.trim();
+    const typed = message.trim();
+    const text = readAppPreferences().convertEmoticons ? convertEmoticons(typed) : typed;
     let attachment = mediaUrl.trim();
     if (!text && !attachment) return;
     try {
@@ -6461,6 +6623,42 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     } finally { setMediaUploading(false); }
   }
 
+  /* Colar (Ctrl+V) ou arrastar imagem para o chat segue o mesmo caminho do botão de anexo: uploadMedia(..., "message"). */
+  function attachDroppedFiles(files: FileList | File[] | null | undefined) {
+    const file = files?.[0];
+    if (!file || recordingAudio || mediaUploading) return;
+    if (!["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"].includes(file.type)) { setNotice({ kind: "error", title: "Só dá para anexar imagem PNG, JPG, GIF, WebP ou AVIF." }); return; }
+    void uploadMedia(file, "message");
+  }
+
+  function hasDraggedFiles(event: React.DragEvent) { return Array.from(event.dataTransfer?.types ?? []).includes("Files"); }
+
+  function handleChatDragEnter(event: React.DragEvent) {
+    if (!hasDraggedFiles(event)) return;
+    attachDragDepthRef.current += 1;
+    setAttachDragging(true);
+  }
+
+  function handleChatDragLeave(event: React.DragEvent) {
+    if (!hasDraggedFiles(event)) return;
+    attachDragDepthRef.current = Math.max(0, attachDragDepthRef.current - 1);
+    if (attachDragDepthRef.current === 0) setAttachDragging(false);
+  }
+
+  function handleChatDrop(event: React.DragEvent) {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    attachDragDepthRef.current = 0;
+    setAttachDragging(false);
+    attachDroppedFiles(event.dataTransfer.files);
+  }
+
+  function handleComposerPaste(event: React.ClipboardEvent<HTMLInputElement>) {
+    if (event.clipboardData.files.length === 0 || event.clipboardData.getData("text/plain")) return;
+    event.preventDefault();
+    attachDroppedFiles(event.clipboardData.files);
+  }
+
   async function persistMediaUrl(url: string) {
     if (persistedMediaUrlsRef.current.has(url) || (mediaCdnUrl() && url.startsWith(`${mediaCdnUrl()}/`))) return url;
     const result = await api<{ media: { url: string; contentType: string; size: number } }>("/api/media/import", { method: "POST", body: JSON.stringify({ url }) });
@@ -6469,7 +6667,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   return (
-    <div className="chat-first-shell relative flex h-full min-h-0 flex-col overflow-hidden">
+    <div className="chat-first-shell relative flex h-full min-h-0 flex-col overflow-hidden" onDragEnter={handleChatDragEnter} onDragLeave={handleChatDragLeave} onDragOver={(event) => { if (hasDraggedFiles(event)) event.preventDefault(); }} onDrop={handleChatDrop}>
+      {attachDragging && <div className="pointer-events-none absolute inset-0 z-[500] grid place-items-center bg-white/90 p-6 dark:bg-stone-900/90" aria-hidden="true"><div className="grid w-full max-w-sm justify-items-center gap-2 rounded-2xl border-2 border-dashed border-brand-500 px-6 py-10 text-center"><RiAttachmentFill className="h-8 w-8 text-brand-600 dark:text-brand-300" /><b className="text-base font-semibold text-stone-900 dark:text-stone-50">Solte para anexar</b><small className="text-sm text-stone-500 dark:text-stone-400">Imagem PNG, JPG, GIF, WebP ou AVIF.</small></div></div>}
       {/* cabeçalho em 49px (48 + borda), padding 8 8 8 16 — mesma régua do cabeçalho da coluna de canais */}
       {messageScope === "direct" ? <section className="flex h-[49px] shrink-0 items-center gap-3 border-b border-stone-200 bg-white py-2 pl-4 pr-2 leading-5 shadow-sm dark:border-stone-900 dark:bg-stone-800" aria-label={`Cabeçalho da conversa com ${directPeerName ?? channel.name}`} hidden={broadcastActive}>
         {navigationSlot}
@@ -6553,7 +6752,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               onLoadedMetadata={handleSyncMetadata}
               onDurationChange={handleSyncMetadata}
               onCanPlay={handleSyncCanPlay}
-              onEnded={playNextFilmesJrEpisode}
+              onEnded={handleSyncEnded}
               onError={() => { if (syncSessionRef.current) { syncMediaRef.current = null; setSyncMedia(null); setNotice("Esse endereço não pôde ser reproduzido. Use uma URL direta de vídeo compatível com o navegador."); } }}
             >
               {/* O conteúdo é tela compartilhada ou mídia remota, então não há legenda para embutir. */}
@@ -6585,6 +6784,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 soundboard do workspace entram por portal no host abaixo, dentro da tela cheia:
                 um portal para document.body ficaria por baixo dela. */}
             {viewingSyncSession && syncSession?.conductor && syncMedia && syncPlayerPaused && <button type="button" className="absolute left-1/2 top-1/2 z-[5] grid h-16 w-16 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-white/25 bg-black/70 text-white backdrop-blur hover:bg-brand-600" onClick={() => void toggleConductorPlayback()} aria-label="Reproduzir para todos" data-tooltip="Reproduzir para todos"><RiPlayFill className="h-6 w-6" /></button>}
+            {viewingSyncSession && syncSession?.conductor && catalogResumeHint?.sessionId === syncSession.id && <div role="status" className="catalog-resume-hint absolute left-1/2 top-16 z-[6] flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-xl border border-white/10 bg-stone-950/85 py-1 pl-3 pr-1 text-xs text-stone-100 shadow-lg shadow-black/40"><RiHistoryFill className="h-4 w-4 shrink-0 text-brand-300" aria-hidden="true" /><span className="min-w-0 truncate">Continuando de <b className="font-semibold tabular-nums">{catalogResumeHint.label}</b></span><Button size="sm" className="shrink-0 bg-white/10 text-white hover:bg-white/20" onClick={restartCatalogPlayback}><RiRestartFill className="h-3.5 w-3.5" />Começar do início</Button><IconButton size="sm" className="!text-stone-100 hover:!bg-white/10" onClick={() => setCatalogResumeHint(null)} aria-label="Fechar aviso de retomada" title="Fechar"><RiCloseFill className="h-4 w-4" /></IconButton></div>}
             {viewingSyncSession && syncSession?.conductor && filmesJrQueue && hasFilmesJrEpisodeList && filmesJrEpisodesOpen && <div className="absolute inset-0 z-[6] flex justify-end bg-black/50" onPointerDown={(event) => { if (event.target === event.currentTarget) setFilmesJrEpisodesOpen(false); }}>
               <aside className="thin-scroll flex h-full w-full max-w-sm flex-col overflow-y-auto bg-stone-900 text-stone-100" id="filmesjr-player-episodes" aria-label={`Episódios de ${catalogTitleName(filmesJrQueue.title)}`}>
                 <header className="flex items-center justify-between border-b border-white/10 p-3.5">
@@ -6618,8 +6818,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 onMobileVoiceHangup), nunca um segundo estado de mute. Os menus de dispositivo e o soundboard do workspace entram
                 por portal no host do rodapé, dentro da tela cheia: um portal para document.body ficaria por baixo dela. */}
             {broadcastActive && selectedBroadcastId && !selectedPoppedOut && <MediaController variant="player" label={playerLabel} kicker={playerKicker} autoHide={playerControlsAutoHide} revealKey={`${selectedBroadcastId}:${syncSession?.id ?? ""}`} isExternallyPinned={() => Boolean(fullscreenPopoverHostRef.current?.childElementCount)}
-              bar={!(viewingSyncSession && syncSession?.kind === "youtube")}
-              volume={viewingSyncSession ? (playerActions.volume ? { value: screenVolume, label: "o player sincronizado", onChange: changeScreenVolume, onToggleMute: toggleMediaAudio, onUnblock: audioPlaybackBlocked ? () => void playRemoteAudio() : null } : null) : selectedRemoteBroadcast && showViewerControls ? streamVolumeControl({ ...selectedRemoteBroadcast, local: false }) : null}
+              bar={viewingSyncSession ? syncSession?.kind !== "youtube" : playerSourceKind !== "screen"}
+              volume={viewingSyncSession && syncSession?.kind !== "youtube" && playerActions.volume ? { value: screenVolume, label: "o player sincronizado", onChange: changeScreenVolume, onToggleMute: toggleMediaAudio, onUnblock: audioPlaybackBlocked ? () => void playRemoteAudio() : null } : null}
               pictureInPicture={playerActions.pictureInPicture ? { active: pictureInPicture, supported: pictureInPictureSupported, onToggle: () => void togglePictureInPicture() } : null}
               onPopOut={playerActions.popOut ? () => openStreamPopout(selectedBroadcastId) : undefined}
               fullscreen={{ active: playerFullscreen, onToggle: () => void togglePlayerFullscreen() }}
@@ -6638,6 +6838,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                   {renderCallControls()}
                 </div>
               </div> : undefined} />}
+            {/* Áudio da tela de outra pessoa e do YouTube de quem não conduz: pílula com alto-falante + slider (botão direito na
+                tela abre o menu de áudio), no lugar do volume da barra — ver room-client/stream-audio-control.tsx. */}
+            {broadcastActive && showViewerControls && selectedRemoteBroadcast?.kind === "screen" && !selectedPoppedOut && <StreamAudioControl key={`audio:${selectedRemoteBroadcast.id}`} volume={streamVolumeControl({ ...selectedRemoteBroadcast, local: false })} className={fullscreenCallBar ? "bottom-[100px] left-4" : "bottom-4 left-4"} contextMenu />}
+            {broadcastActive && viewingSyncSession && syncSession?.kind === "youtube" && playerActions.volume && <StreamAudioControl key={`audio:youtube:${syncSession.id}`} volume={youtubeVolumeControl()} className={fullscreenCallBar ? "bottom-[100px] left-4" : "bottom-4 left-4"} alwaysVisible />}
           </div>
           <div className="flex min-h-[30px] items-center justify-between gap-3.5 rounded-lg bg-stone-900 px-3 py-1.5 text-[10px] text-stone-400" hidden={callGridActive || Boolean(pinnedTile)}>
             <div className="truncate font-mono">{viewingSyncSession && syncSession ? <>{syncSession.kind === "youtube" ? "Player oficial do YouTube" : "URL direta"} • mídia não passa pelo Dispeak{syncSession.conductor && ` • ${Object.keys(syncReady).length} conectado(s)`}</> : selectedBroadcastId === "local-screen" ? <>Transmissão local • até Full HD/{screenTargetFpsRef.current} fps • áudio {screenHasAudio ? "ligado" : "indisponível/desligado"}{screenBottleneck && <span className="text-amber-300"> • gargalo: {SCREEN_BOTTLENECK_LABELS[screenBottleneck]}</span>}</> : "Transmissão selecionada"}</div>
@@ -6663,31 +6867,32 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             const openAuthor = (target: HTMLElement) => { const box = target.getBoundingClientRect(); onOpenProfile?.(item.userId, { left: box.left, right: box.right, top: box.top, bottom: box.bottom }); };
             return <li key={item.id}>
             {(index === 0 || messageDayKey(visibleMessages[index - 1].createdAt) !== messageDayKey(item.createdAt)) && <div className="mx-4 mb-1 mt-6 flex items-center gap-3 text-xs font-semibold text-stone-500 dark:text-stone-400" role="separator"><span className="h-px flex-1 bg-stone-200 dark:bg-stone-700" />{formatMessageDay(item.createdAt)}<span className="h-px flex-1 bg-stone-200 dark:bg-stone-700" /></div>}
-            <article id={`message-${item.id}`} className={`group relative border-l-2 py-0.5 pl-[70px] pr-6 ${newGroup ? "mt-[17px]" : ""} ${messageMentionsUsername(item.body, user.username) ? "border-amber-500 bg-amber-50 dark:bg-amber-950/20" : "border-transparent hover:bg-stone-50 dark:hover:bg-stone-900/40"}`}>
+            <article id={`message-${item.id}`} className={`group relative border-l-2 py-0.5 pl-[70px] pr-6 ${newGroup ? "mt-[17px]" : ""} ${messageMentionsUsername(item.body, user.username) ? "border-amber-500 bg-amber-50 dark:bg-amber-950/20" : "border-transparent hover:bg-stone-50 dark:hover:bg-stone-900/40"}`} style={newGroup && preferences.messageGroupSpacing !== 17 ? { marginTop: preferences.messageGroupSpacing } : undefined}>
               <nav className="absolute -top-3.5 right-2 z-10 hidden items-center gap-0.5 rounded-lg border border-stone-200 bg-white p-0.5 shadow-md group-hover:flex dark:border-stone-700 dark:bg-stone-800" aria-label={`Ações da mensagem de ${item.displayName}`}>
                 {QUICK_REACTIONS.map((emoji) => <button type="button" className="rounded-md px-1.5 py-1 text-sm hover:bg-stone-100 dark:hover:bg-white/10" key={emoji} onClick={() => void toggleMessageReaction(item.id, "emoji", emoji)} aria-label={`Reagir com ${emoji}`}>{emoji}</button>)}
                 <IconButton size="sm" onClick={(event) => openReactionPicker(item.id, event.currentTarget)} aria-label="Mais reações" title="Mais reações"><RiEmotionFill className="h-3.5 w-3.5" /></IconButton>
                 <IconButton size="sm" onClick={() => startReply(item)} aria-label="Responder" title="Responder"><RiReplyFill className="h-3.5 w-3.5" /></IconButton>
                 {item.userId === user.id && Boolean(item.body) && <IconButton size="sm" onClick={() => startEditing(item)} aria-label="Editar mensagem" title="Editar mensagem"><RiPencilFill className="h-3.5 w-3.5" /></IconButton>}
+                {preferences.developerMode && <IconButton size="sm" onClick={() => void navigator.clipboard.writeText(item.id).then(() => setNotice("ID da mensagem copiado."), () => setNotice("Não foi possível copiar o ID da mensagem."))} aria-label="Copiar ID da mensagem" title="Copiar ID da mensagem"><RiFileCopyFill className="h-3.5 w-3.5" /></IconButton>}
               </nav>
-              {/* faixa de 72px (2 de borda + 70): avatar 40 a 16 da borda, ou o horário no hover nas continuações */}
-              {newGroup ? <button type="button" className={`absolute left-[14px] block rounded-full ${item.replyTo ? "top-7" : "top-1"}`} onClick={(event) => openAuthor(event.currentTarget)} aria-label={`Ver perfil de ${item.displayName}`}><Avatar name={item.displayName} url={author?.avatarUrl ? displayedMediaUrl(author.avatarUrl) : null} accent={author?.accentColor} className="!ring-0" /></button> : <time dateTime={item.createdAt} className="invisible absolute left-0 top-0.5 w-[70px] text-center text-[11px] leading-[22px] text-stone-400 group-hover:visible group-focus-within:visible dark:text-stone-500" data-tooltip={new Date(item.createdAt).toLocaleString("pt-BR")}>{new Date(item.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time>}
+              {/* faixa de 72px (2 de borda + 70): avatar 40 a 16 da borda, ou o horário no hover nas continuações; no modo compacto não há avatar e o horário da primeira do grupo fica sempre visível */}
+              {newGroup && !compactMessages ? <button type="button" className={`absolute left-[14px] block rounded-full ${item.replyTo ? "top-7" : "top-1"}`} onClick={(event) => openAuthor(event.currentTarget)} aria-label={`Ver perfil de ${item.displayName}`}><Avatar name={item.displayName} url={author?.avatarUrl ? displayedMediaUrl(author.avatarUrl) : null} accent={author?.accentColor} className="!ring-0" /></button> : <time dateTime={item.createdAt} className={`${newGroup ? "" : "invisible"} absolute left-0 top-0.5 w-[70px] text-center text-[11px] leading-[22px] text-stone-400 group-hover:visible group-focus-within:visible dark:text-stone-500`} data-tooltip={new Date(item.createdAt).toLocaleString("pt-BR")}>{formatClockTime(item.createdAt, preferences.use24HourClock)}</time>}
               <div className="min-w-0">
               {item.replyTo && <button type="button" className="relative mb-1 ml-1 flex max-w-[calc(100%-0.25rem)] items-center gap-1.5 overflow-hidden py-0.5 pl-6 text-left text-xs text-stone-500 before:absolute before:left-0 before:top-1/2 before:h-[calc(100%+0.35rem)] before:w-4 before:rounded-tl-md before:border-l-2 before:border-t-2 before:border-stone-300 hover:text-stone-700 hover:before:border-brand-500 dark:text-stone-400 dark:before:border-stone-600 dark:hover:text-stone-200" onClick={() => focusReferencedMessage(item.replyTo!.id)}><b className="shrink-0 font-semibold text-stone-700 dark:text-stone-200">{item.replyTo.displayName}</b><span className="truncate">{item.replyTo.body || (item.replyTo.mediaKind === "sticker" ? "Figurinha" : "Mídia")}</span></button>}
-              {newGroup && <header className="flex items-baseline gap-2">
+              {newGroup && <header className={`flex items-baseline gap-2 ${compactMessages && item.body && editingMessage?.id !== item.id ? "float-left mr-1.5" : ""}`}>
                 <button type="button" className="chat-message-author text-base font-semibold leading-[22px] hover:underline" style={author?.roleColor ? { color: author.roleColor } : undefined} onClick={(event) => openAuthor(event.currentTarget)}>{item.displayName}</button>
-                <span className="flex items-center gap-1.5 text-xs text-stone-400 dark:text-stone-500"><time dateTime={item.createdAt} data-tooltip={new Date(item.createdAt).toLocaleString("pt-BR")}>{new Date(item.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time>{item.editedAt && <small data-tooltip={new Date(item.editedAt).toLocaleString("pt-BR")}>(editada)</small>}</span>
+                <span className="flex items-center gap-1.5 text-xs text-stone-400 dark:text-stone-500">{!compactMessages && <time dateTime={item.createdAt} data-tooltip={new Date(item.createdAt).toLocaleString("pt-BR")}>{formatClockTime(item.createdAt, preferences.use24HourClock)}</time>}{item.editedAt && <small data-tooltip={new Date(item.editedAt).toLocaleString("pt-BR")}>(editada)</small>}</span>
               </header>}
-              {editingMessage?.id === item.id ? <form className="flex items-center gap-2" onSubmit={saveEditedMessage}><TextInput className="flex-1" value={editBody} onChange={(event) => setEditBody(event.target.value)} maxLength={1000} onKeyDown={(event) => { if (event.key === "Escape") cancelEditing(); }} aria-label="Editar mensagem" /><span className="flex shrink-0 items-center gap-1.5 text-[10px] text-stone-400"><button type="button" onClick={cancelEditing}>Cancelar</button><Button size="sm" variant="primary" type="submit" disabled={!editBody.trim()}>Salvar</Button></span></form> : item.body && <p className="whitespace-pre-wrap break-words text-base leading-[22px] text-stone-800 dark:text-stone-100">{renderMessageBody(item.body, user.username)}{!newGroup && item.editedAt && <small className="ml-1 text-[11px] text-stone-400" data-tooltip={new Date(item.editedAt).toLocaleString("pt-BR")}>(editada)</small>}</p>}
-              {editingMessage?.id !== item.id && item.body && extractInviteLink(item.body) && (() => { const invite = extractInviteLink(item.body)!; return <InviteMessageEmbed key={invite.token} url={invite.url} token={invite.token} channelId={invite.channelId} />; })()}
-              {item.mediaUrl && (item.mediaKind === "audio" ? <div className="mt-1.5 flex items-center gap-2"><RiMicFill className="h-4 w-4 text-stone-400" /><ChatVoiceNote url={displayedMediaUrl(item.mediaUrl)} label={`Mensagem de voz de ${item.displayName}`} /></div> : <a className="mt-1.5 block w-fit max-w-[min(460px,85%)] overflow-hidden rounded-lg border border-stone-200 dark:border-stone-700" href={displayedMediaUrl(item.mediaUrl)} target="_blank" rel="noreferrer"><img className={item.mediaKind === "sticker" ? "h-32 w-32 object-contain" : "max-h-[330px] max-w-full object-contain"} src={displayedMediaUrl(item.mediaUrl)} alt={item.mediaKind === "sticker" ? "Figurinha enviada" : "Imagem enviada no chat"} loading="lazy" /></a>)}
-              {Boolean(item.reactions?.length) && <div className="mt-1.5 flex flex-wrap gap-1" aria-label="Reações à mensagem">{item.reactions?.map((reaction) => <button type="button" key={`${reaction.kind}-${reaction.value}`} className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${reaction.reactedByMe ? "border-brand-400 bg-brand-100 dark:bg-brand-900/40" : "border-stone-200 hover:bg-stone-100 dark:border-stone-700 dark:hover:bg-white/5"}`} onClick={() => void toggleMessageReaction(item.id, reaction.kind, reaction.value)} data-tooltip={reaction.reactedByMe ? "Remover sua reação" : "Adicionar esta reação"}>{reaction.kind === "sticker" ? <img className="h-4 w-4 object-contain" src={displayedMediaUrl(reaction.value)} alt="Figurinha" /> : <span>{reaction.value}</span>}<b>{reaction.count}</b></button>)}</div>}
+              {editingMessage?.id === item.id ? <form className="flex items-center gap-2" onSubmit={saveEditedMessage}><TextInput className="flex-1" value={editBody} onChange={(event) => setEditBody(event.target.value)} maxLength={1000} onKeyDown={(event) => { if (event.key === "Escape") cancelEditing(); }} aria-label="Editar mensagem" /><span className="flex shrink-0 items-center gap-1.5 text-[10px] text-stone-400"><button type="button" onClick={cancelEditing}>Cancelar</button><Button size="sm" variant="primary" type="submit" disabled={!editBody.trim()}>Salvar</Button></span></form> : item.body && <p className="whitespace-pre-wrap break-words text-base leading-[22px] text-stone-800 dark:text-stone-100" style={preferences.chatFontSize !== 16 ? { fontSize: preferences.chatFontSize, lineHeight: 1.375 } : undefined}>{renderMessageBody(item.body, user.username, preferences.underlineLinks)}{!newGroup && item.editedAt && <small className="ml-1 text-[11px] text-stone-400" data-tooltip={new Date(item.editedAt).toLocaleString("pt-BR")}>(editada)</small>}</p>}
+              {preferences.showEmbeds && editingMessage?.id !== item.id && item.body && extractInviteLink(item.body) && (() => { const invite = extractInviteLink(item.body)!; return <InviteMessageEmbed key={invite.token} url={invite.url} token={invite.token} channelId={invite.channelId} />; })()}
+              {item.mediaUrl && (item.mediaKind === "audio" ? <div className="mt-1.5 flex items-center gap-2"><RiMicFill className="h-4 w-4 text-stone-400" /><ChatVoiceNote url={displayedMediaUrl(item.mediaUrl)} label={`Mensagem de voz de ${item.displayName}`} /></div> : !preferences.showInlineMedia ? <a className="mt-1 inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 underline-offset-2 hover:underline dark:text-brand-300" href={displayedMediaUrl(item.mediaUrl)} target="_blank" rel="noreferrer"><RiExternalLinkFill className="h-4 w-4" />{item.mediaKind === "sticker" ? "Abrir figurinha" : item.mediaKind === "gif" ? "Abrir GIF" : "Abrir imagem"}</a> : <a className="mt-1.5 block w-fit max-w-[min(460px,85%)] overflow-hidden rounded-lg border border-stone-200 dark:border-stone-700" href={displayedMediaUrl(item.mediaUrl)} target="_blank" rel="noreferrer"><AnimatedImage className={item.mediaKind === "sticker" ? "h-32 w-32 object-contain" : "max-h-[330px] max-w-full object-contain"} src={displayedMediaUrl(item.mediaUrl)} alt={item.mediaKind === "sticker" ? "Figurinha enviada" : "Imagem enviada no chat"} loading="lazy" animation={item.mediaKind === "gif" ? (preferences.gifAutoplay ? "always" : "hover") : item.mediaKind === "sticker" ? preferences.stickerAnimation : "always"} badge={item.mediaKind === "gif" ? "GIF" : undefined} /></a>)}
+              {preferences.showReactions && Boolean(item.reactions?.length) && <div className="mt-1.5 flex flex-wrap gap-1" aria-label="Reações à mensagem">{item.reactions?.map((reaction) => <button type="button" key={`${reaction.kind}-${reaction.value}`} className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${reaction.reactedByMe ? "border-brand-400 bg-brand-100 dark:bg-brand-900/40" : "border-stone-200 hover:bg-stone-100 dark:border-stone-700 dark:hover:bg-white/5"}`} onClick={() => void toggleMessageReaction(item.id, reaction.kind, reaction.value)} data-tooltip={reaction.reactedByMe ? "Remover sua reação" : "Adicionar esta reação"}>{reaction.kind === "sticker" ? <img className="h-4 w-4 object-contain" src={displayedMediaUrl(reaction.value)} alt="Figurinha" /> : <span>{reaction.value}</span>}<b>{reaction.count}</b></button>)}</div>}
               </div>
             </article>
           </li>; })}</ol>}</div>
           {reactionPicker && <aside className="message-reaction-picker fixed z-[600] w-72 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Escolher reação" style={{ left: reactionPicker.left, top: reactionPicker.top }}>
             <header className="flex items-center border-b border-stone-200 dark:border-stone-800"><button type="button" className={`flex-1 px-3 py-2 text-xs font-medium ${reactionTab === "emoji" ? "border-b-2 border-brand-500 text-brand-700 dark:text-brand-300" : "text-stone-500"}`} onClick={() => setReactionTab("emoji")}>Emoji</button><button type="button" className={`flex-1 px-3 py-2 text-xs font-medium ${reactionTab === "sticker" ? "border-b-2 border-brand-500 text-brand-700 dark:text-brand-300" : "text-stone-500"}`} onClick={() => setReactionTab("sticker")}>Figurinhas</button><IconButton size="sm" className="mr-1" onClick={closeReactionPicker} aria-label="Fechar"><RiCloseFill className="h-3.5 w-3.5" /></IconButton></header>
-            {reactionTab === "emoji" ? <div className="h-72"><Suspense fallback={<div className="grid h-full place-items-center text-xs text-stone-400">Carregando emojis…</div>}><CompleteEmojiPicker onSelect={(emoji) => void toggleMessageReaction(reactionPicker.messageId, "emoji", emoji.emoji, true)} /></Suspense></div> : <div className="grid max-h-72 grid-cols-4 gap-1 overflow-y-auto p-2">{stickers.map((sticker) => <button type="button" className="aspect-square rounded-lg p-1.5 hover:bg-stone-100 dark:hover:bg-white/5" key={sticker.id} onClick={() => void toggleMessageReaction(reactionPicker.messageId, "sticker", sticker.url, true)}><img className="h-full w-full object-contain" src={displayedMediaUrl(sticker.url)} alt={sticker.name} /></button>)}{stickers.length === 0 && <p className="col-span-4 p-3 text-center text-xs text-stone-400">Crie uma figurinha no botão de mídia para reagir com ela.</p>}</div>}
+            {reactionTab === "emoji" ? <div className="h-72"><Suspense fallback={<div className="grid h-full place-items-center text-xs text-stone-400">Carregando emojis…</div>}><CompleteEmojiPicker onSelect={(emoji) => void toggleMessageReaction(reactionPicker.messageId, "emoji", emoji.emoji, true)} onClose={closeReactionPicker} /></Suspense></div> : <div className="grid max-h-72 grid-cols-4 gap-1 overflow-y-auto p-2">{stickers.map((sticker) => <button type="button" className="aspect-square rounded-lg p-1.5 hover:bg-stone-100 dark:hover:bg-white/5" key={sticker.id} onClick={() => void toggleMessageReaction(reactionPicker.messageId, "sticker", sticker.url, true)}><img className="h-full w-full object-contain" src={displayedMediaUrl(sticker.url)} alt={sticker.name} /></button>)}{stickers.length === 0 && <p className="col-span-4 p-3 text-center text-xs text-stone-400">Crie uma figurinha no botão de mídia para reagir com ela.</p>}</div>}
           </aside>}
           {activeVoiceChannelId && <div className="mobile-voice-status flex items-center gap-2 border-t border-stone-200 bg-brand-50 px-3 py-2 dark:border-stone-800 dark:bg-brand-950/20">
             <RiPhoneFill className="h-4 w-4 text-brand-600" />
@@ -6703,7 +6908,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 <button type="button" className={`flex-1 py-2 text-xs font-medium ${chatMediaTab === "emoji" ? "border-b-2 border-brand-500 text-brand-700 dark:text-brand-300" : "text-stone-500"}`} onClick={() => setChatMediaTab("emoji")}>Emoji</button>
               </nav>
               {chatMediaTab === "stickers" && <label className="relative m-2 shrink-0"><RiSearchFill className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" /><span className="visually-hidden">Buscar</span><TextInput className="pl-8" value={mediaSearch} onChange={(event) => setMediaSearch(event.target.value)} placeholder="Buscar figurinha" /></label>}
-              {chatMediaTab === "emoji" && <div className="min-h-0 flex-1" aria-label="Emojis"><Suspense fallback={<div className="grid h-full place-items-center text-xs text-stone-400">Carregando emojis…</div>}><CompleteEmojiPicker onSelect={addEmoji} /></Suspense></div>}
+              {chatMediaTab === "emoji" && <div className="min-h-0 flex-1" aria-label="Emojis"><Suspense fallback={<div className="grid h-full place-items-center text-xs text-stone-400">Carregando emojis…</div>}><CompleteEmojiPicker onSelect={addEmoji} onClose={() => setChatToolsOpen(false)} /></Suspense></div>}
               {chatMediaTab === "stickers" && <div className="flex min-h-0 flex-1 flex-col">
                 <header className="flex items-center justify-between px-2.5 pb-1.5 text-xs"><b>Suas figurinhas</b><button type="button" className="font-medium text-brand-600 dark:text-brand-300" onClick={() => setStickerComposerOpen((open) => !open)}>{stickerComposerOpen ? "Cancelar" : "+ Criar figurinha"}</button></header>
                 {stickerComposerOpen && <div className="grid gap-2 px-2.5 pb-2.5">
@@ -6737,9 +6942,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             {replyingTo && <div className="mb-1.5 flex items-center gap-2 rounded-lg bg-stone-100 px-2.5 py-1.5 text-xs dark:bg-white/5"><RiReplyFill className="h-3.5 w-3.5 shrink-0 text-stone-400" /><span className="min-w-0 flex-1"><small className="block text-stone-400">Respondendo a</small><b>{replyingTo.displayName}</b> <em className="not-italic text-stone-500">{replyingTo.body || (replyingTo.mediaKind === "sticker" ? "Figurinha" : "Mídia")}</em></span><IconButton size="sm" onClick={() => setReplyingTo(null)} aria-label="Cancelar resposta" title="Cancelar resposta"><RiCloseFill className="h-3.5 w-3.5" /></IconButton></div>}
             {mediaUrl && <div className="mb-1.5 flex items-center gap-2 rounded-lg bg-stone-100 px-2.5 py-1.5 text-xs dark:bg-white/5"><ImageIcon className="h-3.5 w-3.5 text-stone-400" /><span className="flex-1">Imagem pronta para enviar</span><IconButton size="sm" onClick={() => setMediaUrl("")} aria-label="Remover imagem" title="Remover imagem"><RiCloseFill className="h-3.5 w-3.5" /></IconButton></div>}
             {mentionQuery !== null && <div className="mention-suggestions absolute inset-x-2.5 bottom-full z-[400] mb-2 max-h-56 overflow-y-auto rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="listbox" aria-label="Pessoas para mencionar">{mentionCandidates.length > 0 ? mentionCandidates.map((candidate) => <button type="button" className="flex w-full items-center gap-2.5 px-3 py-2 text-left hover:bg-stone-100 dark:hover:bg-white/5" role="option" aria-selected="false" key={candidate.id} onClick={() => insertMention(candidate)}><span className="grid h-7 w-7 shrink-0 place-items-center overflow-hidden rounded-full bg-brand-500 text-[10px] font-semibold text-white">{candidate.avatarUrl ? <img className="h-full w-full object-cover" src={displayedMediaUrl(candidate.avatarUrl)} alt="" /> : candidate.displayName.slice(0, 2).toUpperCase()}</span><span><b className="block text-xs">{candidate.displayName}</b><small className="text-[11px] text-stone-400">@{candidate.username}</small></span></button>) : <small className="block px-3 py-2 text-xs text-stone-400">Nenhuma pessoa encontrada com @{mentionQuery}</small>}</div>}
-            {typingUsers.length > 0 && <div className="mb-1 flex w-fit items-center gap-1.5 rounded-md bg-white/90 px-1.5 text-[11px] text-stone-400 dark:bg-stone-800/90"><i className="flex gap-0.5"><span className="h-1 w-1 animate-bounce rounded-full bg-stone-400" /><span className="h-1 w-1 animate-bounce rounded-full bg-stone-400 [animation-delay:.1s]" /><span className="h-1 w-1 animate-bounce rounded-full bg-stone-400 [animation-delay:.2s]" /></i><b className="text-stone-600 dark:text-stone-300">{typingUsers.length === 1 ? typingUsers[0].displayName : `${typingUsers.slice(0, 2).map((person) => person.displayName).join(" e ")}${typingUsers.length > 2 ? ` e mais ${typingUsers.length - 2}` : ""}`}</b> {typingUsers.length === 1 ? "está digitando" : "estão digitando"}</div>}
+            {preferences.showTypingIndicator && typingUsers.length > 0 && <div className="mb-1 flex w-fit items-center gap-1.5 rounded-md bg-white/90 px-1.5 text-[11px] text-stone-400 dark:bg-stone-800/90"><i className="flex gap-0.5"><span className="h-1 w-1 animate-bounce rounded-full bg-stone-400" /><span className="h-1 w-1 animate-bounce rounded-full bg-stone-400 [animation-delay:.1s]" /><span className="h-1 w-1 animate-bounce rounded-full bg-stone-400 [animation-delay:.2s]" /></i><b className="text-stone-600 dark:text-stone-300">{typingUsers.length === 1 ? typingUsers[0].displayName : `${typingUsers.slice(0, 2).map((person) => person.displayName).join(" e ")}${typingUsers.length > 2 ? ` e mais ${typingUsers.length - 2}` : ""}`}</b> {typingUsers.length === 1 ? "está digitando" : "estão digitando"}</div>}
             {recordingAudio && <div className="mb-1.5 flex items-center gap-2 rounded-lg bg-red-50 px-2.5 py-1.5 text-xs dark:bg-red-950/30"><i className="h-2 w-2 animate-pulse rounded-full bg-red-500" /><b>Gravando voz</b><time className="font-mono">{Math.floor(recordingSeconds / 60)}:{String(recordingSeconds % 60).padStart(2, "0")}</time><small className="text-stone-400">Opus 24 kbps</small><button type="button" className="ml-auto" onClick={() => stopAudioRecording(true)}>Cancelar</button><Button size="sm" variant="danger" onClick={() => stopAudioRecording(false)}><RiStopFill className="h-3 w-3" /> Enviar</Button></div>}
-            <div className="flex min-h-14 items-center rounded-lg bg-stone-100 pr-[13px] dark:bg-stone-900/70"><label className="ml-3 grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-lg text-stone-500 hover:bg-stone-200 hover:text-stone-700 dark:text-stone-400 dark:hover:bg-white/10 dark:hover:text-stone-200" aria-label="Anexar imagem" data-tooltip="Anexar imagem"><RiAttachmentFill className="h-5 w-5" /><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading || recordingAudio} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "message"); event.currentTarget.value = ""; }} /></label><TextInput className="min-w-0 flex-1 !border-0 !bg-transparent !py-[17px] !pl-5 !pr-1.5 !text-base !leading-[22px] !outline-none" ref={messageInputRef} id="chat-input" value={message} onChange={(event) => changeMessage(event.target.value)} placeholder={messageScope === "direct" ? `Conversar com ${channel.name}` : `Conversar em #${channel.name}`} aria-label={messageScope === "direct" ? `Mensagem para ${channel.name}` : `Mensagem em #${channel.name}`} maxLength={1000} disabled={recordingAudio} /><span className="composer-actions flex shrink-0 items-center gap-2"><IconButton active={chatToolsOpen} aria-expanded={chatToolsOpen} aria-label="Abrir GIFs, figurinhas e emojis" title="GIFs, figurinhas e emojis" onClick={toggleMediaPicker} size="sm">{chatToolsOpen ? <RiCloseFill className="h-5 w-5" /> : <RiEmotionFill className="h-5 w-5" />}</IconButton><IconButton active={recordingAudio} className={recordingAudio ? "text-red-600" : ""} disabled={mediaUploading} onClick={() => recordingAudio ? stopAudioRecording(false) : void startAudioRecording()} aria-label={recordingAudio ? "Parar e enviar gravação" : "Gravar mensagem de voz"} title={recordingAudio ? "Parar e enviar" : "Gravar mensagem de voz"} size="sm">{recordingAudio ? <RiStopFill className="h-5 w-5" /> : <RiMicFill className="h-5 w-5" />}</IconButton></span></div>
+            <div className="flex min-h-14 items-center rounded-lg bg-stone-100 pr-[13px] dark:bg-stone-900/70"><label className="ml-3 grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-lg text-stone-500 hover:bg-stone-200 hover:text-stone-700 dark:text-stone-400 dark:hover:bg-white/10 dark:hover:text-stone-200" aria-label="Anexar imagem" data-tooltip="Anexar imagem"><RiAttachmentFill className="h-5 w-5" /><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading || recordingAudio} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "message"); event.currentTarget.value = ""; }} /></label><TextInput className="min-w-0 flex-1 !border-0 !bg-transparent !py-[17px] !pl-5 !pr-1.5 !text-base !leading-[22px] !outline-none" ref={messageInputRef} id="chat-input" value={message} onChange={(event) => changeMessage(event.target.value)} onPaste={handleComposerPaste} placeholder={messageScope === "direct" ? `Conversar com ${channel.name}` : `Conversar em #${channel.name}`} aria-label={messageScope === "direct" ? `Mensagem para ${channel.name}` : `Mensagem em #${channel.name}`} maxLength={1000} disabled={recordingAudio} /><span className="composer-actions flex shrink-0 items-center gap-2"><IconButton active={chatToolsOpen} aria-expanded={chatToolsOpen} aria-label="Abrir GIFs, figurinhas e emojis" title="GIFs, figurinhas e emojis" onClick={toggleMediaPicker} size="sm">{chatToolsOpen ? <RiCloseFill className="h-5 w-5" /> : <RiEmotionFill className="h-5 w-5" />}</IconButton><IconButton active={recordingAudio} className={recordingAudio ? "text-red-600" : ""} disabled={mediaUploading} onClick={() => recordingAudio ? stopAudioRecording(false) : void startAudioRecording()} aria-label={recordingAudio ? "Parar e enviar gravação" : "Gravar mensagem de voz"} title={recordingAudio ? "Parar e enviar" : "Gravar mensagem de voz"} size="sm">{recordingAudio ? <RiStopFill className="h-5 w-5" /> : <RiMicFill className="h-5 w-5" />}</IconButton></span></div>
           </form>
         </section>
       </main>
@@ -6757,9 +6962,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         return <StreamPopoutWindow key={id} win={win} title={label} onClosed={() => closeStreamPopout(id, false)}>
           <div className="stream-popout relative h-full w-full bg-black" role="region" aria-label={label}>
             <CallStreamVideo stream={source.stream} fit="contain" stallName={source.kind === "screen" && !source.local ? source.displayName : undefined} sourceMinimized={source.sourceMinimized} />
-            <MediaController variant="popout" label={source.displayName} kicker={source.kind === "screen" ? "Transmissão ao vivo" : "Webcam ao vivo"} volume={streamVolumeControl(source)} onFullscreenError={notifyFullscreenFailure}
+            <MediaController variant="popout" label={source.displayName} kicker={source.kind === "screen" ? "Transmissão ao vivo" : "Webcam ao vivo"} bar={source.kind !== "screen"} onFullscreenError={notifyFullscreenFailure}
               onStopWatching={source.kind === "screen" && !source.local && announcedScreens.some((item) => item.id === id) ? () => stopWatchingBroadcast(id) : undefined}
               actions={<IconButton size="sm" className="!text-stone-100 hover:!bg-white/10" onClick={() => closeStreamPopout(id)} aria-label={`Trazer ${source.displayName} de volta para a chamada`} title="Trazer de volta para a chamada"><RiPictureInPictureExitFill className="h-4 w-4" /></IconButton>} />
+            <StreamAudioControl volume={streamVolumeControl(source)} className="bottom-4 left-4" contextMenu />
           </div>
         </StreamPopoutWindow>;
       })}
@@ -6770,7 +6976,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         stallName={miniplayerSource?.kind === "screen" && !miniplayerSource.local ? miniplayerSource.displayName : undefined}
         sourceMinimized={miniplayerSource?.sourceMinimized}
         syncTitle={syncSession?.mediaTitle}
-        volume={miniplayerSource ? streamVolumeControl(miniplayerSource) : syncSession?.kind === "youtube" ? null : { value: screenVolume, label: "o player sincronizado", onChange: changeScreenVolume, onToggleMute: toggleMediaAudio, onUnblock: audioPlaybackBlocked ? () => void playRemoteAudio() : null }}
+        volume={miniplayerSource ? streamVolumeControl(miniplayerSource) : syncSession?.kind === "youtube" ? (syncSession.conductor ? null : youtubeVolumeControl()) : { value: screenVolume, label: "o player sincronizado", onChange: changeScreenVolume, onToggleMute: toggleMediaAudio, onUnblock: audioPlaybackBlocked ? () => void playRemoteAudio() : null }}
         onPopOut={miniplayerSource ? () => openStreamPopout(miniplayerSource.id) : undefined}
         onReturn={() => onReturnToCall?.()}
         onClose={closeMiniplayer} />}
@@ -6796,8 +7002,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                     {filmesJrSelectedTags.map((tag) => <span className="rounded-full bg-stone-100 px-2 py-0.5 dark:bg-white/5" key={tag}>{tag}</span>)}
                   </div>
                   {filmesJrLeadPlayback && <div className="flex flex-wrap items-center gap-3">
-                    <Button variant="primary" onClick={() => startFilmesJrPlayback(filmesJrSelected, filmesJrLeadPlayback)}><RiPlayFill className="h-4 w-4" /> {filmesJrSelected.isSeries ? `Assistir T${filmesJrLeadPlayback.seasonNumber ?? 1}E${filmesJrLeadPlayback.episodeNumber ?? 1}` : "Assistir agora"}</Button>
-                    <span className="text-xs text-stone-500 dark:text-stone-400"><b className="mr-1 text-stone-700 dark:text-stone-200">Reprodução contínua</b>O próximo episódio começa automaticamente.</span>
+                    {filmesJrResumePlan && filmesJrResumePlan.reason !== "start" ? <>
+                      <Button variant="primary" onClick={() => startFilmesJrPlayback(filmesJrSelected, filmesJrResumePlan.playback, false, filmesJrResumePlan.positionSeconds)}><RiPlayFill className="h-4 w-4" /> {filmesJrResumePlan.resumed ? `Continuar ${catalogResumeLabel(filmesJrResumePlan.playback, filmesJrResumePlan.positionSeconds, filmesJrSelected.isSeries)}` : filmesJrResumePlan.reason === "next-episode" ? `Próximo: T${filmesJrResumePlan.playback.seasonNumber ?? 1}E${filmesJrResumePlan.playback.episodeNumber ?? 1}` : "Assistir de novo"}</Button>
+                      {filmesJrResumePlan.resumed && <Button onClick={() => startFilmesJrPlayback(filmesJrSelected, filmesJrResumePlan.playback, false, 0)}><RiRestartFill className="h-4 w-4" /> Começar do início</Button>}
+                      <span className="text-xs text-stone-500 dark:text-stone-400"><b className="mr-1 text-stone-700 dark:text-stone-200">{filmesJrResumePlan.resumed ? "Continua de onde a sala parou." : filmesJrResumePlan.reason === "next-episode" ? "O episódio anterior terminou." : "Vocês já terminaram."}</b>{filmesJrSelected.isSeries ? "O próximo episódio começa automaticamente." : ""}</span>
+                    </> : <>
+                      <Button variant="primary" onClick={() => startFilmesJrPlayback(filmesJrSelected, filmesJrResumePlan?.playback ?? filmesJrLeadPlayback, false, 0)}><RiPlayFill className="h-4 w-4" /> {filmesJrSelected.isSeries ? `Assistir T${(filmesJrResumePlan?.playback ?? filmesJrLeadPlayback).seasonNumber ?? 1}E${(filmesJrResumePlan?.playback ?? filmesJrLeadPlayback).episodeNumber ?? 1}` : "Assistir agora"}</Button>
+                      <span className="text-xs text-stone-500 dark:text-stone-400"><b className="mr-1 text-stone-700 dark:text-stone-200">Reprodução contínua</b>O próximo episódio começa automaticamente.</span>
+                    </>}
                   </div>}
                   {filmesJrSelected.description && <p className="text-sm text-stone-600 dark:text-stone-300">{filmesJrSelected.description}</p>}
                   <div className="flex items-center justify-between gap-2">

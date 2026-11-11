@@ -7,6 +7,7 @@ import { Avatar, Button } from "../ui";
 import { MediaController, type MediaVolume } from "./media-controller";
 import { displayedMediaUrl } from "./media-cdn";
 import { StreamStallIndicator } from "./stream-stall";
+import { StreamAudioControl } from "./stream-audio-control";
 import { CALL_GRID_ASPECT, clampMembersRowHeight, defaultMembersRowHeight, fitCallGrid, membersRowBounds, membersRowKeyHeight, tileBackgroundColor, type CallGridParticipant, type CallGridTile } from "./call-grid-layout";
 
 /** `stallName` (tela de outra pessoa sendo assistida): mostra o carregando/"travou" quando os quadros param de chegar,
@@ -41,7 +42,8 @@ export type TileStreamController = { volume?: MediaVolume | null; onPopOut?(): v
 /** Um quadradinho 16:9 da chamada: participante (avatar ou webcam), transmissão de tela/webcam ou a sessão sincronizada. `avatarSize` acompanha o tamanho do quadradinho.
  *  Com `onSelect`, o quadradinho inteiro é um botão (Enter/Espaço também): fixa no Foco — ou solta, quando `selected` (é o destaque).
  *  Com `onParticipantMenu`, o hover mostra o "⋯" no canto superior direito (volume por pessoa), irmão do botão de ampliar — nunca um botão dentro de outro.
- *  Com `controller` (transmissão tocando), o MediaController compacto aparece no hover/foco; em tela cheia o quadradinho é só o player. */
+ *  Com `controller` (transmissão tocando), o MediaController compacto aparece no hover/foco (outra janela, tela cheia, parar) e o áudio
+ *  da tela fica na pílula StreamAudioControl (alto-falante + slider, botão direito abre o menu de áudio); em tela cheia o quadradinho é só o player. */
 export function CallTile({ tile, onSelect, selected = false, avatarSize = "xl", className = "", onParticipantMenu, onStopWatching, controller }: { tile: CallGridTile; onSelect?(tile: CallGridTile): void; selected?: boolean; avatarSize?: "md" | "lg" | "xl"; className?: string; onParticipantMenu?(participant: CallGridParticipant, anchor: Anchor): void; onStopWatching?(focusId: string): void; controller?: TileStreamController | null }) {
   const speaking = tile.kind === "participant" && tile.participant.speaking;
   const playingSound = tile.kind === "participant" && Boolean(tile.participant.playingSound);
@@ -77,7 +79,9 @@ export function CallTile({ tile, onSelect, selected = false, avatarSize = "xl", 
   return <div className={shell} data-speaking={speaking || undefined} style={avatarOnly && tile.kind === "participant" ? { backgroundColor: tileBackgroundColor(tile.participant.accentColor) } : undefined} role={onSelect ? undefined : menuParticipant ? "group" : "img"} aria-label={onSelect ? undefined : `${label}${presence}`}>
     {body}
     {onSelect && <button type="button" className="call-tile-focus absolute inset-0 z-[1] rounded-lg group-[:fullscreen]:pointer-events-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-400" aria-label={`${selectVerb} ${label}${presence}`} aria-pressed={selected} onClick={() => onSelect(tile)} />}
-    {live && !poppedOut && controller && <MediaController variant="compact" label={streamLabel} volume={controller.volume} onPopOut={controller.onPopOut} onFullscreenError={controller.onFullscreenError} onStopWatching={stoppable ? () => onStopWatching?.(tile.focusId) : undefined} />}
+    {live && !poppedOut && controller && <MediaController variant="compact" label={streamLabel} onPopOut={controller.onPopOut} onFullscreenError={controller.onFullscreenError} onStopWatching={stoppable ? () => onStopWatching?.(tile.focusId) : undefined} />}
+    {/* áudio da tela: pílula no canto superior direito + menu no botão direito (no lugar do volume da barra) */}
+    {live && !poppedOut && controller?.volume && <StreamAudioControl volume={controller.volume} className="right-2 top-2" contextMenu />}
     {menuParticipant && <button type="button" className="call-tile-menu absolute right-2 top-2 z-[2] grid h-8 w-8 place-items-center rounded-full bg-black/60 text-white opacity-0 transition-opacity hover:bg-black/80 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-brand-400 group-hover:opacity-100" aria-label={`Mais opções de ${menuParticipant.displayName}`} title="Mais opções" onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); onParticipantMenu?.(menuParticipant, { left: box.left, right: box.right, top: box.top, bottom: box.bottom }); }}><RiMoreFill className="h-5 w-5" /></button>}
   </div>;
 }

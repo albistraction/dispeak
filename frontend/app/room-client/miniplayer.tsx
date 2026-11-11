@@ -7,6 +7,7 @@ import { RiArrowLeftUpFill, RiCloseFill, RiDraggable, RiMovieFill } from "@remix
 import { IconButton } from "../ui";
 import { CallStreamVideo } from "./call-grid";
 import { MEDIA_BUTTON_CLASS, MediaController, type MediaVolume } from "./media-controller";
+import { StreamAudioControl } from "./stream-audio-control";
 import { MINIPLAYER_CORNER_KEY, clampMiniplayer, cornerFromKey, cornerPosition, isDrag, miniplayerSize, nearestCorner, parseMiniplayerCorner, type MiniplayerCorner, type Point } from "./miniplayer-position";
 
 function readCorner() { try { return parseMiniplayerCorner(localStorage.getItem(MINIPLAYER_CORNER_KEY)); } catch { return parseMiniplayerCorner(null); } }
@@ -32,7 +33,7 @@ export function Miniplayer({ label, kicker, stream, stallName, sourceMinimized, 
   }, []);
   const remember = (next: MiniplayerCorner) => { setCorner(next); try { localStorage.setItem(MINIPLAYER_CORNER_KEY, next); } catch { /* armazenamento bloqueado: vale só nesta aba */ } };
   const startDrag = (event: ReactPointerEvent<HTMLElement>) => {
-    if (event.button !== 0 || (event.target as HTMLElement).closest("button, [role=slider]")) return;
+    if (event.button !== 0 || (event.target as HTMLElement).closest("button, input, [role=slider]")) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     dragRef.current = { pointerId: event.pointerId, start: { x: event.clientX, y: event.clientY }, origin: position, moved: false };
   };
@@ -55,7 +56,9 @@ export function Miniplayer({ label, kicker, stream, stallName, sourceMinimized, 
   return createPortal(<section className={`miniplayer fixed z-[550] touch-none select-none overflow-hidden rounded-xl border border-stone-300 bg-stone-950 shadow-2xl shadow-black/40 dark:border-white/10 ${dragPosition ? "cursor-grabbing" : "cursor-grab transition-[left,top] duration-200"}`} style={{ left: position.x, top: position.y, width: size.width, height: size.height }} aria-label={`Miniplayer — ${label}`}
     onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}>
     {stream ? <CallStreamVideo stream={stream} fit="contain" stallName={stallName} sourceMinimized={sourceMinimized} /> : <span className="absolute inset-0 grid place-content-center justify-items-center gap-2 px-4 text-center text-stone-100"><span className="grid h-10 w-10 place-items-center rounded-full border border-white/20 bg-black/40"><RiMovieFill className="h-5 w-5" /></span><b className="line-clamp-2 max-w-full text-sm font-semibold">{syncTitle ?? label}</b><small className="text-xs text-stone-400">A sessão continua tocando</small></span>}
-    <MediaController variant="compact" label={label} volume={volume} onPopOut={onPopOut} showFullscreen={false} actions={<>
+    {/* tela de outra pessoa: o áudio é a pílula (como no palco e na grade); a sessão sincronizada segue no volume do controlador */}
+    {stream && volume && <StreamAudioControl volume={volume} className="bottom-2 left-2" contextMenu />}
+    <MediaController variant="compact" label={label} volume={stream ? null : volume} onPopOut={onPopOut} showFullscreen={false} actions={<>
       <IconButton size="sm" className={MEDIA_BUTTON_CLASS} onClick={onReturn} aria-label="Voltar para a chamada" title="Voltar para a chamada"><RiArrowLeftUpFill className="h-4 w-4" /></IconButton>
       <IconButton size="sm" className={MEDIA_BUTTON_CLASS} onClick={onClose} aria-label={`Fechar miniplayer de ${label}`} title="Fechar miniplayer (continua na chamada)"><RiCloseFill className="h-4 w-4" /></IconButton>
     </>} />

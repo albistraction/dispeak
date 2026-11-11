@@ -22,13 +22,18 @@ function browserStorage(): StorageLike | null {
 function read(storage: StorageLike | null, key: string): string | null {
   try { return storage?.getItem(key) ?? null; } catch { return null; /* idem */ }
 }
-const prefersDarkScheme = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches;
+export const prefersDarkScheme = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches;
 
 /** Tema salvo; sem escolha salva, segue o esquema de cor do sistema. */
 export function resolveTheme(saved: string | null, prefersDark: boolean): Theme {
   return saved === "dark" || saved === "light" ? saved : prefersDark ? "dark" : "light";
 }
 export const readTheme = (storage = browserStorage(), prefersDark = prefersDarkScheme()) => resolveTheme(read(storage, THEME_KEY), prefersDark);
+/** Escolha de tema das configurações: "system" quando não há tema salvo (a chave ausente já segue o sistema). */
+export function readThemeChoice(storage = browserStorage()): Theme | "system" {
+  const saved = read(storage, THEME_KEY);
+  return saved === "dark" || saved === "light" ? saved : "system";
+}
 /** Tela de login: sem escolha salva, abre escura (independe do sistema); uma escolha salva continua valendo. */
 export const readLoginTheme = (storage = browserStorage()) => resolveTheme(read(storage, THEME_KEY), true);
 

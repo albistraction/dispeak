@@ -8,3 +8,4 @@ export { Toast, useNotice, type Notice, type NoticeInput, type NoticeKind } from
 export { RailButton } from "./rail-button";
 export { BrandMark } from "./brand-mark";
 export { TooltipProvider } from "./tooltip-provider";
+export { AnimatedImage, type ImageAnimation } from "./animated-image";

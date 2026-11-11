@@ -1,5 +1,8 @@
 /* Volume local por transmissão: cada tela assistida tem o próprio volume (0–1), lembrado por pessoa+tipo
-   (o id da transmissão muda a cada nova captura). Só o espectador ouve a diferença; nada sai do navegador. */
+   (o id da transmissão muda a cada nova captura). Só o espectador ouve a diferença; nada sai do navegador.
+   O MUDO vale para a sessão da página (sobrevive à troca SFU↔P2P e à republicação, que mantêm a pessoa), mas nunca é
+   gravado: no armazenamento fica o último volume audível. Antes o 0 ficava salvo e toda transmissão daquela pessoa,
+   dias depois, nascia muda — com o único aviso numa barra que some sozinha; só o PiP do navegador trazia o som. */
 
 export const STREAM_VOLUMES_STORAGE_KEY = "dispeak-stream-volumes";
 export const STREAM_VOLUMES_LIMIT = 64;
@@ -21,13 +24,22 @@ export function parseStreamVolumes(raw: string | null): StreamVolumes {
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
     const entries = Object.entries(parsed as Record<string, unknown>)
-      .filter((entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1]) && entry[1] >= 0 && entry[1] <= 1 && entry[0].length > 0 && entry[0].length <= 128)
+      // 0 é mudo salvo por versões antigas: descartado, a tela volta no volume padrão (ver o comentário do topo)
+      .filter((entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1]) && entry[1] > 0 && entry[1] <= 1 && entry[0].length > 0 && entry[0].length <= 128)
       .slice(-STREAM_VOLUMES_LIMIT);
     return Object.fromEntries(entries);
   } catch { return {}; }
 }
 
-export const serializeStreamVolumes = (volumes: StreamVolumes) => JSON.stringify(volumes);
+/** O que vai para o localStorage: telas mutadas gravam o volume de antes do mudo (ou nada, sem lembrança). */
+export function serializeStreamVolumes(volumes: StreamVolumes, remembered?: ReadonlyMap<string, number>) {
+  const entries = Object.entries(volumes).flatMap(([key, value]): Array<[string, number]> => {
+    if (value > 0) return [[key, value]];
+    const before = remembered?.get(key);
+    return typeof before === "number" && Number.isFinite(before) && before > 0 ? [[key, tidy(before)]] : [];
+  });
+  return JSON.stringify(Object.fromEntries(entries));
+}
 
 /** Volume com que uma tela nova nasce. Vem do volume salvo do player de sessão ("dispeak-screen-volume"), mas
     mudo ali (filme mutado) não pode virar mudo para toda transmissão: 0, vazio ou lixo nascem em 100%. */
@@ -70,3 +82,15 @@ export function volumeFromPointer(clientY: number, track: { top: number; height:
 }
 
 export const volumePercent = (value: number) => Math.round(clampVolume(value) * 100);
+
+/** Menu de contexto do áudio da transmissão (botão direito na tela): abre no ponteiro, mas nunca sai da janela —
+ *  sem espaço embaixo, abre para cima; sem espaço à direita, encosta na borda. */
+export function contextMenuPosition(point: { x: number; y: number }, size: { width: number; height: number }, viewport: { width: number; height: number }, margin = 8) {
+  const left = Math.max(margin, Math.min(point.x, viewport.width - size.width - margin));
+  const top = point.y + size.height > viewport.height - margin ? Math.max(margin, point.y - size.height) : Math.max(margin, point.y);
+  return { left, top };
+}
+
+/** Falha do play() que é bloqueio de autoplay (precisa de um clique em "Ativar áudio"). AbortError é só a troca de
+ *  srcObject no meio do play (volta ao SFU, republicação, troca de faixa) — não pode acender o "Ativar áudio" à toa. */
+export const playbackBlockedBy = (error: unknown) => Boolean(error && typeof error === "object" && (error as { name?: unknown }).name === "NotAllowedError");

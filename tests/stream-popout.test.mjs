@@ -78,7 +78,9 @@ test("controlador de mídia: cada fonte ganha só os botões que fazem sentido",
   assert.deepEqual(controllerActions({ kind: "camera", local: false, hasStream: true }, env), { volume: false, popOut: true, stopWatching: false, pictureInPicture: true }, "a webcam é muda: a voz vem pela malha");
   assert.deepEqual(controllerActions({ kind: "screen", local: true, hasStream: true, stoppable: true }, env), { volume: false, popOut: true, stopWatching: false, pictureInPicture: true }, "a própria tela não toca nem se deixa de assistir");
   assert.deepEqual(controllerActions({ kind: "sync", local: false, hasStream: false }, env), { volume: true, popOut: false, stopWatching: false, pictureInPicture: true });
-  assert.deepEqual(controllerActions({ kind: "sync", local: false, hasStream: false, youtube: true }, env), { volume: false, popOut: false, stopWatching: false, pictureInPicture: false });
+  assert.deepEqual(controllerActions({ kind: "sync", local: false, hasStream: false, youtube: true, conductor: true }, env), { volume: false, popOut: false, stopWatching: false, pictureInPicture: false }, "quem conduz usa a barra do próprio YouTube");
+  // Regressão (2026-11-10): quem não conduz o YouTube (controls: 0) ficava sem nenhum controle de volume.
+  assert.deepEqual(controllerActions({ kind: "sync", local: false, hasStream: false, youtube: true, conductor: false }, env), { volume: true, popOut: false, stopWatching: false, pictureInPicture: false }, "quem assiste o YouTube controla o próprio volume");
   assert.equal(controllerActions({ kind: "screen", local: false, hasStream: true }, { ...env, variant: "popout" }).popOut, false, "dentro da janela separada não se abre outra");
   assert.equal(controllerActions({ kind: "screen", local: false, hasStream: true }, { ...env, variant: "tile" }).pictureInPicture, false);
   assert.equal(controllerActions({ kind: "screen", local: false, hasStream: true }, { ...env, popoutSupported: false }).popOut, false);
@@ -119,4 +121,39 @@ test("áudio bloqueado: o controlador de cada fonte mostra Ativar áudio, ligado
   assert.match(controller, /const unblockAudio = onUnblockAudio \?\? volume\?\.onUnblock \?\? null;/);
   assert.match(controller, /onClick=\{unblockAudio\}>.*Ativar áudio<\/Button>/s);
   assert.match(room, /onToggleMute: \(\) => toggleStreamMute\(source\), onUnblock: audioPlaybackBlocked \? \(\) => void playRemoteAudio\(\) : null/);
+});
+
+// 2026-11-10 (pedido do dono): na transmissão de tela não existe mais a barra do controlador; o áudio é a pílula
+// StreamAudioControl (alto-falante + slider, botão direito abre o menu de áudio), como no Fluxer.
+test("tela compartilhada: sem barra do controlador, áudio na pílula com menu de contexto", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const [room, grid, mini, pill] = await Promise.all(["room-client.tsx", "room-client/call-grid.tsx", "room-client/miniplayer.tsx", "room-client/stream-audio-control.tsx"].map((file) => readFile(new URL(`../frontend/app/${file}`, import.meta.url), "utf8")));
+  assert.match(room, /bar=\{viewingSyncSession \? syncSession\?\.kind !== "youtube" : playerSourceKind !== "screen"\}/, "palco: tela sem barra");
+  assert.match(room, /variant="popout"[^\n]*bar=\{source\.kind !== "screen"\}/, "janela separada: tela sem barra");
+  assert.match(room, /selectedRemoteBroadcast\?\.kind === "screen" && !selectedPoppedOut && <StreamAudioControl [^\n]*contextMenu/);
+  assert.doesNotMatch(grid, /<MediaController variant="compact"[^\n]*volume=/, "quadradinho: o volume saiu da barra compacta");
+  assert.match(grid, /<StreamAudioControl volume=\{controller\.volume\}[^\n]*contextMenu/);
+  assert.match(mini, /volume=\{stream \? null : volume\}/);
+  // menu acessível: item marcável e slider rotulado, aberto também pelo teclado
+  assert.match(pill, /role="menuitemcheckbox" aria-checked=\{muted\}/);
+  assert.match(pill, /event\.key === "ContextMenu" \|\| \(event\.key === "F10" && event\.shiftKey\)/);
+  assert.match(pill, /surface\.addEventListener\("contextmenu", onContext\)/);
+  // mudo e bloqueio ficam sempre à vista (antes o aviso sumia com a barra)
+  assert.match(pill, /const visible = alwaysVisible \|\| active \|\| hover \|\| focusInside \|\| muted \|\| blocked/);
+  // o menu nunca é um popover `fixed` dentro do destaque do Foco: vai por portal para o <body>
+  assert.match(pill, /createPortal\(<div ref=\{menuRef\}/);
+});
+
+// Regressão (2026-11-10, "tenho que ir para o PiP para desmutar"): desmutar pelo PiP do navegador tocava o <video> em
+// paralelo ao <audio>; agora o <video> volta a mudo e o pedido vira "ativar o áudio da transmissão".
+test("PiP do navegador: desmutar o <video> do palco ativa o áudio da transmissão, sem som dobrado", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const room = await readFile(new URL("../frontend/app/room-client.tsx", import.meta.url), "utf8");
+  assert.match(room, /const onStreamPlayerVolumeChange = useEffectEvent\(\(\) => \{\s*const player = streamVideoRef\.current;\s*if \(!player \|\| player\.muted\) return;\s*player\.muted = true;/);
+  assert.match(room, /if \(item\?\.kind === "screen" && screenAudioVolume\(item\) === 0\) toggleStreamMute\(item\);/);
+  assert.match(room, /streamPlayer\?\.addEventListener\("volumechange", onStreamVolume\)/);
+  // AbortError da troca de srcObject (SFU↔P2P, republicação) não acende "Ativar áudio"
+  assert.match(room, /function playScreenAudio\(audio: HTMLAudioElement\) \{[^\n]*\n[^\n]*playbackBlockedBy\(error\)/);
+  // o mudo vale para a sessão; o armazenamento guarda o volume de antes
+  assert.match(room, /serializeStreamVolumes\(volumes, rememberedStreamVolumesRef\.current\)/);
 });

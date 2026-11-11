@@ -91,3 +91,5 @@ public sealed record SignalTicketRequest(string? Platform = null);
 
 public sealed record FrontendVersionInfo(string Version, string? Commit, DateTimeOffset? BuiltAt);
 public sealed record DesktopUpdateManifest(string Version, string MinimumVersion, string DownloadUrl, string Sha256, bool Mandatory, DateTimeOffset PublishedAt, string? FeedUrl = null);
+public sealed record FilmesJrProgressRequest(int? SeasonNumber, int? EpisodeNumber, double PositionSeconds, double? DurationSeconds = null);
+public sealed record FilmesJrProgress(string TitleId, int? SeasonNumber, int? EpisodeNumber, double PositionSeconds, double? DurationSeconds, DateTimeOffset UpdatedAt);

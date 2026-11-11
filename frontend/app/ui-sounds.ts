@@ -44,6 +44,10 @@ export function configureUiSoundsOutput(route: (context: AudioContext) => UiSoun
   sharedOutput = sharedContext && sharedContext.state !== "closed" ? route(sharedContext) : null;
 }
 
+// Volume por som (Configurações → Notificações, app-preferences.ts), injetado pelo workspace pelo mesmo motivo da saída.
+let soundGain: (sound: UiSound) => number = () => 1;
+export function configureUiSoundsGain(gain: (sound: UiSound) => number) { soundGain = gain; }
+
 export function primeUiSounds() {
   if (typeof window === "undefined") return null;
   try {
@@ -56,6 +60,9 @@ export function primeUiSounds() {
 }
 
 export function playUiSound(sound: UiSound) {
+  // Configurações → Notificações: grupo desligado não toca; o volume geral escala o pico de cada tom
+  const level = soundGain(sound);
+  if (level <= 0) return;
   const context = primeUiSounds();
   if (!context) return;
 
@@ -71,7 +78,7 @@ export function playUiSound(sound: UiSound) {
     oscillator.type = profile.wave;
     oscillator.frequency.setValueAtTime(frequency, toneStart);
     gain.gain.setValueAtTime(0.0001, toneStart);
-    gain.gain.exponentialRampToValueAtTime(profile.volume, toneStart + 0.012);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, profile.volume * level), toneStart + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.0001, toneEnd);
     oscillator.connect(gain).connect(sharedOutput?.node ?? context.destination);
     oscillator.start(toneStart);

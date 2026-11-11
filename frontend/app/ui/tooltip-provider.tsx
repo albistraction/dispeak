@@ -11,6 +11,7 @@ type TooltipState = {
 
 const TOOLTIP_SELECTOR = "[data-tooltip]";
 const TOOLTIP_DELAY_MS = 180;
+const RAIL_TOOLTIP_DELAY_MS = 60;
 
 function tooltipText(element: HTMLElement) {
   return element.dataset.tooltip?.trim() || "";
@@ -66,7 +67,7 @@ export function TooltipProvider() {
         setTooltip({ text, ...tooltipPosition(element, text) });
       };
       if (immediate) reveal();
-      else timerRef.current = window.setTimeout(reveal, TOOLTIP_DELAY_MS);
+      else timerRef.current = window.setTimeout(reveal, element.dataset.tooltipSide === "right" ? RAIL_TOOLTIP_DELAY_MS : TOOLTIP_DELAY_MS);
     }
 
     function handlePointerOver(event: PointerEvent) {

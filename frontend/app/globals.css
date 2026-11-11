@@ -58,6 +58,23 @@
   html:where([data-theme="dark"]) {
     color-scheme: dark;
   }
+  /* Escala neutra do tema escuro, quase preta, sobrescrita só sob [data-theme="dark"] (o claro continua nos
+     valores padrão do Tailwind). Camadas por elevação: 950 trilho de servidores e campos fundos, 900 barra
+     lateral e cartões, 800 área do chat, 700 bordas e superfícies em hover, 600 bordas fortes. Texto (50-400)
+     passa de 4,5:1 sobre 800 e 900; stone-500 serve para texto secundário (5:1 sobre 800). */
+  [data-theme="dark"] {
+    --color-stone-50: #f4f4f6;
+    --color-stone-100: #e9e9ed;
+    --color-stone-200: #d6d6dc;
+    --color-stone-300: #bdbdc5;
+    --color-stone-400: #9c9ca6;
+    --color-stone-500: #84848f;
+    --color-stone-600: #34343b;
+    --color-stone-700: #25252b;
+    --color-stone-800: #17171b;
+    --color-stone-900: #0f0f12;
+    --color-stone-950: #070709;
+  }
   body {
     min-width: 320px;
     font-family: var(--font-sans);
@@ -72,6 +89,9 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition-duration: .001ms !important; animation-duration: .001ms !important; }
   }
+  /* Configurações → Acessibilidade → "Reduzir movimento": o mesmo corte, escolhido no app (atributo no <html>,
+     escrito pelo workspace-client.tsx) e não só pelo sistema. */
+  :root[data-reduce-motion="on"] *, :root[data-reduce-motion="on"] *::before, :root[data-reduce-motion="on"] *::after { transition-duration: .001ms !important; animation-duration: .001ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
 }
 
 @layer components {
@@ -174,6 +194,22 @@
     .animate-toast-in { animation: none; }
   }
 
+  /* Camada de configurações (workspace-client/settings-layer.tsx): o cartão cresce de 98% e aparece em 140 ms,
+     o fundo só esmaece. Sem deslocamento: abrir configurações não é navegação. */
+  @keyframes settings-layer-in {
+    from { opacity: 0; transform: scale(.98); }
+    to { opacity: 1; transform: scale(1); }
+  }
+  @keyframes settings-backdrop-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  .animate-settings-layer-in { animation: settings-layer-in 140ms cubic-bezier(.2, .7, .2, 1) both; }
+  .animate-settings-backdrop-in { animation: settings-backdrop-in 140ms ease-out both; }
+  @media (prefers-reduced-motion: reduce) {
+    .animate-settings-layer-in, .animate-settings-backdrop-in { animation: none; }
+  }
+
   /* Corridinha de pernas curtas do inseto na animação de fechar o modal de
      bug report — leve esquisha/balanço, não só uma translação reta. */
   @keyframes bug-scurry {
@@ -274,4 +310,21 @@
 
 @media print {
   html { display: none; }
+}
+
+/* Landing pública (app/landing): hero (pernas que se desenham e pacotes de voz) e maquete da sala. Estado estático
+   legível por padrão; o movimento só entra com prefers-reduced-motion: no-preference. */
+.lp-flow { stroke-dasharray: 2 18; stroke-linecap: butt; opacity: .85; }
+.lp-speak { opacity: 0; }
+.lp-speak[data-first] { opacity: 1; }
+.lp-progress { transform: scaleX(.42); transform-origin: left center; transform-box: fill-box; }
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes lp-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+  @keyframes lp-flow { to { stroke-dashoffset: -20; } }
+  @keyframes lp-speak { 0%, 30%, 100% { opacity: 0; transform: scale(.94); } 6%, 24% { opacity: 1; transform: scale(1); } }
+  @keyframes lp-progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+  .lp-draw { stroke-dasharray: 1; animation: lp-draw 1.2s cubic-bezier(.2, .7, .2, 1) backwards; }
+  .lp-flow { animation: lp-flow 1.6s linear infinite; }
+  .lp-speak { animation: lp-speak 7.2s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
+  .lp-progress { animation: lp-progress 16s linear infinite; }
 }

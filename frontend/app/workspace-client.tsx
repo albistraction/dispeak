@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { FormEvent, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { RiBugFill, RiNotificationFill, RiChat3Fill, RiCheckboxCircleFill, RiCastFill, RiHeadphoneFill, RiMicFill, RiMicOffFill, RiArrowDownSFill, RiArrowRightSFill, RiPhoneFill, RiPlayFill, RiSendPlaneFill, RiVolumeUpFill, RiVolumeMuteFill, RiDeleteBinFill } from "@remixicon/react";
 import { RiFileCopyFill, RiPencilFill, RiGroupFill, RiMoonFill, RiLogoutBoxRFill, RiMenuFill, RiMore2Fill, RiMovieFill, RiAddFill, RiSearchFill, RiSettings3Fill, RiVoiceprintFill, RiSunFill, RiSignalTowerFill, RiSoundModuleFill, RiUserAddFill, RiVideoOnFill, RiVideoOffFill, RiCloseFill, RiSidebarFoldFill, RiSidebarUnfoldFill, RiHashtag, RiArrowDownSLine, RiCheckFill, RiForbidFill } from "@remixicon/react";
@@ -13,7 +13,7 @@ import { extractYouTubeVideoId } from "./playback-sync";
 import { computeBackoffDelayMs } from "./room-client/connection-recovery";
 import RoomClient, { type RoomClientHandle, type VoiceConnectionStats } from "./room-client";
 import { CALL_CONNECTION_IDLE, dockVoiceLabel, screenBadge, type CallConnectionState } from "./room-client/call-connection-state";
-import { configureUiSoundsOutput, playUiSound, primeUiSounds } from "./ui-sounds";
+import { configureUiSoundsGain, configureUiSoundsOutput, playUiSound, primeUiSounds } from "./ui-sounds";
 import { OUTPUT_DEVICE_STORAGE_KEY, applyOutputToElement, outputDeviceOptions, resolveOutputDevice, routedOutput, setOutputDeviceId, supportsOutputSelection, type OutputDeviceOption } from "./audio-output";
 import { Badge, Button, Dialog, FormError, IconButton, ImageCropDialog, InlineLabel, Select, TextInput, Toast, useNotice, type CropKind } from "./ui";
 import { DEFAULT_VOICE_SETTINGS, normalizeVoiceSettings, NOISE_SUPPRESSOR_DESCRIPTIONS, NOISE_SUPPRESSOR_LABELS, NOISE_SUPPRESSOR_ORDER, NOISE_SUPPRESSOR_SHORT_LABELS, VOICE_PROCESSING_MODE_DESCRIPTIONS, VOICE_PROCESSING_MODE_LABELS, VOICE_PROCESSING_MODE_ORDER, detectSuppressorSupport, supportedSuppressors, type NoiseSuppressor, type VoiceSettings } from "./voice-settings";
@@ -27,7 +27,11 @@ import { profileMediaUrl } from "./workspace-client/media-cdn";
 import { ServerRail } from "./workspace-client/server-rail";
 import { PRESENCE_LABELS, ProfileCard, formatMemberSince } from "./workspace-client/profile-card";
 import { ProfileEditor, profileDraftDirty, profileDraftFrom } from "./workspace-client/profile-editor";
-import { SETTINGS_FIELD_LABEL, SETTINGS_HINT, SettingsLayer, type SettingsSection } from "./workspace-client/settings-layer";
+import { SETTINGS_FIELD_LABEL, SETTINGS_HINT, SettingsLayer, SettingsBlock, type SettingsSection } from "./workspace-client/settings-layer";
+import { AccessibilitySettings, AdvancedSettings, AppearanceSettings, ChatSettings, KeybindSettings, NotificationSettings, PrivacySettings } from "./workspace-client/app-settings-sections";
+import { matchShortcut, readAppPreferences, uiSoundGain, type ThemeChoice } from "./workspace-client/app-preferences";
+import { useAppPreferences } from "./workspace-client/use-app-preferences";
+import { friendRequestNotificationContent, incomingCallNotificationContent, mentionNotificationContent, readNotificationPermission, shouldShowSystemNotification, showSystemNotification } from "./workspace-client/system-notifications";
 import { ServerSettingsLayer, serverDraftDirty, serverDraftFrom, type ServerDraft } from "./workspace-client/server-settings-layer";
 import { emptyServerDraft } from "./workspace-client/server-profile-form";
 import { CreateServerDialog } from "./workspace-client/create-server-dialog";
@@ -36,12 +40,16 @@ import type { CallGridParticipant } from "./room-client/call-grid-layout";
 import { CONNECTION_QUALITY_ICON, CONNECTION_QUALITY_TEXT, ConnectionStatsPopover, PING_HISTORY_MS, connectionQuality, type PingSample } from "./workspace-client/connection-stats-popover";
 import { SoundboardPopover, type SoundboardSound } from "./workspace-client/soundboard-popover";
 import { readSoundboardPrefs, writeSoundboardPrefs, type SoundboardPrefs } from "./room-client/soundboard";
-import { JOIN_MIC_MUTED_KEY, readChannelListWidth, readJoinMuted, readMasterVolume, readMemberVolumes, readMicGain, readMicrophoneDevice, readSidebarCollapsed, readTheme } from "./workspace-client/local-preferences";
+import { JOIN_MIC_MUTED_KEY, readChannelListWidth, readJoinMuted, readMasterVolume, readMemberVolumes, readMicGain, readMicrophoneDevice, readSidebarCollapsed, prefersDarkScheme, readThemeChoice, subscribeTheme } from "./workspace-client/local-preferences";
 import type { PopoverOrigin } from "./room-client/types";
 import { callStartedAtByChannel, createRevisionTracker, createVoiceRosterStore, deriveVisibleMembers, hasAnyActiveSession, isStaleRevision, recordAppliedRevision, reconcileVoiceRosterSnapshot, removeVoiceSession, resetRevisions, sessionKeyFor, upsertVoiceSession, voicePresenceLeavePath } from "./workspace-client/voice-roster";
 
 // Os sons da interface tocam na saída de áudio escolhida (app/audio-output.ts).
 configureUiSoundsOutput(routedOutput);
+// Configurações → Notificações: grupos de som desligados e volume geral dos sons (app-preferences.ts).
+configureUiSoundsGain((sound) => uiSoundGain(sound, readAppPreferences()));
+/** Notificação do sistema se a preferência, a permissão e o estado da janela deixarem (system-notifications.ts). */
+const systemNotificationAllowed = () => shouldShowSystemNotification({ enabled: readAppPreferences().desktopNotifications, permission: readNotificationPermission(), visible: document.visibilityState === "visible", focused: document.hasFocus() });
 
 export type { InvitePreviewChannel, InvitePreviewServer, User, VoiceMember } from "./workspace-client/types";
 
@@ -303,6 +311,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     onLogout();
   }
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("voice");
+  const [settingsMobileMenu, setSettingsMobileMenu] = useState(false);
   const [profileEditorOpen, setProfileEditorOpen] = useState(false);
   const [profileSaving, setProfileSaving] = useState(false);
   const settingsDirtyRef = useRef(false);
@@ -316,7 +325,10 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [profileUploading, setProfileUploading] = useState<ProfileAssetTarget | null>(null);
   const [imageCrop, setImageCrop] = useState<{ file: File; target: ProfileAssetTarget } | null>(null);
   const [settingsSaving, setSettingsSaving] = useState(false);
-  const [theme, setTheme] = useState<"light" | "dark">(readTheme);
+  const [themeChoice, setThemeChoice] = useState<ThemeChoice>(readThemeChoice);
+  const systemPrefersDark = useSyncExternalStore(subscribeTheme, prefersDarkScheme, () => false);
+  const theme: "light" | "dark" = themeChoice === "system" ? (systemPrefersDark ? "dark" : "light") : themeChoice;
+  const appPreferences = useAppPreferences();
   const [channelListWidth, setChannelListWidth] = useState(() => readChannelListWidth(CHANNEL_LIST_WIDTH_KEY, CHANNEL_LIST_MIN_WIDTH, CHANNEL_LIST_MAX_WIDTH, CHANNEL_LIST_DEFAULT_WIDTH));
   const channelListWidthRef = useRef(channelListWidth);
   const userDockRef = useRef<HTMLElement>(null);
@@ -349,7 +361,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
 
   function applySocialOverview(overview: FriendOverview) {
     const previous = incomingRequestIdsRef.current;
-    if (previous && overview.incoming.some((request) => !previous.has(request.id))) playUiSound("message");
+    const fresh = previous ? overview.incoming.filter((request) => !previous.has(request.id)) : [];
+    if (fresh.length) playUiSound("message");
+    if (fresh.length && systemNotificationAllowed()) for (const request of fresh.slice(0, 3)) showSystemNotification(friendRequestNotificationContent(request), openFriendsHome);
     incomingRequestIdsRef.current = new Set(overview.incoming.map((request) => request.id));
     setSocial(overview);
   }
@@ -357,7 +371,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   function applyMentionNotifications(notifications: MentionNotification[]) {
     const unread = notifications.filter((item) => !item.readAt);
     const previous = unreadMentionIdsRef.current;
-    if (previous && unread.some((item) => !previous.has(item.id))) playUiSound("message");
+    const fresh = previous ? unread.filter((item) => !previous.has(item.id)) : [];
+    if (fresh.length) playUiSound("message");
+    if (fresh.length && systemNotificationAllowed()) for (const item of fresh.slice(0, 3)) showSystemNotification(mentionNotificationContent(item, readAppPreferences().notificationPreview), () => void openMentionNotification(item));
     unreadMentionIdsRef.current = new Set(unread.map((item) => item.id));
     setMentionNotifications(notifications);
   }
@@ -444,6 +460,28 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
        escopo [data-theme] usado pelas variantes dark: do Tailwind */
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
+  useEffect(() => {
+    /* Configurações → Acessibilidade → "Reduzir movimento": no <html> pelo mesmo motivo do tema (portais) */
+    if (appPreferences.reduceMotion) document.documentElement.setAttribute("data-reduce-motion", "on");
+    else document.documentElement.removeAttribute("data-reduce-motion");
+    return () => document.documentElement.removeAttribute("data-reduce-motion");
+  }, [appPreferences.reduceMotion]);
+  /* Atalhos globais (Configurações → Atalhos de teclado; tabela em app-preferences.ts). Fase de captura: valem com o foco
+     em campo de texto e antes dos handlers dos componentes. */
+  const onGlobalShortcut = useEffectEvent((event: KeyboardEvent) => {
+    const shortcut = matchShortcut(event);
+    if (!shortcut) return;
+    event.preventDefault();
+    if (shortcut === "toggle-mic") toggleMicrophoneControl();
+    else if (shortcut === "toggle-output") toggleOutputControl();
+    else if (!settingsOpen) void openSettings(settingsSection, true);
+  });
+  useEffect(() => {
+    if (!appPreferences.keyboardShortcuts) return;
+    const onKeyDown = (event: KeyboardEvent) => onGlobalShortcut(event);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [appPreferences.keyboardShortcuts]);
   useEffect(() => {
     const query = window.matchMedia(WIDE_LAYOUT_QUERY);
     const onChange = () => setWideLayout(query.matches);
@@ -752,6 +790,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   useEffect(() => {
     if (!privateCall || privateCall.status !== "ringing") return;
     const sound = privateCall.calleeId === user.id ? "call-ring" : "call-outgoing";
+    if (sound === "call-ring" && systemNotificationAllowed()) showSystemNotification(incomingCallNotificationContent(privateCall));
     playUiSound(sound);
     const interval = window.setInterval(() => playUiSound(sound), 3200);
     return () => window.clearInterval(interval);
@@ -1174,9 +1213,11 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     return preferred;
   }
 
-  async function openSettings(section: SettingsSection = "voice") {
+  /* `menu`: no celular a camada abre na lista de seções (engrenagem do painel); com seção pedida, direto nela */
+  async function openSettings(section: SettingsSection = "voice", menu = false) {
     setError("");
     setSettingsSection(section);
+    setSettingsMobileMenu(menu);
     settingsDirtyRef.current = false;
     setSettingsDraft({ ...voiceSettings });
     setSettingsOpen(true);
@@ -1425,7 +1466,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       : null;
     const resolvedAnchor = anchor ?? activeTrigger;
     if (resolvedAnchor) {
-      const width = Math.min(300, window.innerWidth - 20);
+      const width = Math.min(305, window.innerWidth - 20);
       const height = 435;
       setProfileAnchor({
         left: Math.max(10, Math.min(resolvedAnchor.left, window.innerWidth - width - 10)),
@@ -1961,9 +2002,10 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     window.setTimeout(() => setProfileIdCopied(false), 1800);
   }
 
-  function changeTheme(next: "light" | "dark") {
-    setTheme(next);
-    localStorage.setItem("dispeak-theme", next);
+  /* "system" apaga a escolha salva: a chave ausente já segue o sistema (readTheme, script da landing) */
+  function changeTheme(next: ThemeChoice) {
+    setThemeChoice(next);
+    try { if (next === "system") localStorage.removeItem("dispeak-theme"); else localStorage.setItem("dispeak-theme", next); } catch { /* armazenamento bloqueado: vale só nesta sessão */ }
   }
   function toggleTheme() { changeTheme(theme === "dark" ? "light" : "dark"); }
 
@@ -2051,6 +2093,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                 {canManageServer && <button type="button" role="menuitem" className={SERVER_MENU_ITEM} onClick={() => { setServerMenuOpen(false); openServerSettings(); }}><RiSettings3Fill className="h-4 w-4 shrink-0" /><span className="flex-1">Configurações do servidor</span></button>}
                 <button type="button" role="menuitem" className={SERVER_MENU_ITEM} onClick={() => { setServerMenuOpen(false); setDialog("text"); }}><RiHashtag className="h-4 w-4 shrink-0" /><span className="flex-1">Criar sala de texto</span></button>
                 <button type="button" role="menuitem" className={SERVER_MENU_ITEM} onClick={() => { setServerMenuOpen(false); setDialog("voice"); }}><RiVolumeUpFill className="h-4 w-4 shrink-0" /><span className="flex-1">Criar sala de voz</span></button>
+                {appPreferences.developerMode && <button type="button" role="menuitem" className={SERVER_MENU_ITEM} onClick={() => { setServerMenuOpen(false); void navigator.clipboard.writeText(server.id).then(() => setNotice("ID do servidor copiado."), () => setNotice("Não foi possível copiar o ID.")); }}><RiFileCopyFill className="h-4 w-4 shrink-0" /><span className="flex-1">Copiar ID do servidor</span></button>}
                 {server.ownerId === user.id && <><span className="my-1 h-px bg-stone-200 dark:bg-stone-800" aria-hidden="true" /><button type="button" role="menuitem" className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-red-600 hover:bg-red-600 hover:text-white dark:text-red-400 dark:hover:bg-red-600 dark:hover:text-white" onClick={() => { setServerMenuOpen(false); setError(""); setDeleteTarget({ kind: "server", id: server.id, name: server.name }); }}><RiDeleteBinFill className="h-4 w-4 shrink-0" /><span className="flex-1">Remover servidor</span></button></>}
               </div>}
             </header>
@@ -2181,7 +2224,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                   <IconButton size="sm" className={`${DOCK_SPLIT_MAIN_CLASS} ${outputControlMuted ? DOCK_DANGER_ICON_CLASS : ""}`} aria-pressed={outputControlMuted} aria-label={outputControlMuted ? "Ativar som" : "Mutar som"} title={activeVoiceChannelId ? (outputControlMuted ? "Ativar som" : "Mutar som e microfone") : (outputControlMuted ? "Entrar com som mudo" : "Entrar com som e microfone mudos")} onClick={toggleOutputControl}>{outputControlMuted ? <RiVolumeMuteFill className="h-5 w-5" /> : <RiHeadphoneFill className="h-5 w-5" />}</IconButton>
                   <IconButton size="sm" className={DOCK_SPLIT_CARET_CLASS} aria-expanded={quickAudioMenu === "output"} aria-label="Mais opções de áudio" title="Mais opções de áudio" onClick={() => toggleQuickAudioMenu("output")}><RiArrowDownSFill className="h-4 w-4" /></IconButton>
                   </span>
-                  <IconButton size="sm" className={DOCK_ICON_CLASS} aria-label="Configurações de voz" title="Configurações de voz" onClick={() => void openSettings()}><RiSettings3Fill className="h-5 w-5" /></IconButton>
+                  <IconButton size="sm" className={DOCK_ICON_CLASS} aria-label="Configurações do usuário" title="Configurações do usuário" onClick={() => void openSettings(settingsSection, true)}><RiSettings3Fill className="h-5 w-5" /></IconButton>
                 </div>
               </div>
             {connectionStatsOpen && <ConnectionStatsPopover stats={connectionStats} loading={connectionStatsLoading} samples={pingSamples} now={pingSamples.at(-1)?.at ?? 0} onClose={() => setConnectionStatsOpen(false)} onRetry={() => activeRoomRef.current?.retryVoiceConnection()} onRunTest={() => activeRoomRef.current?.runConnectionTest()} onCopyDiagnostics={() => activeRoomRef.current?.getDiagnosticsReport().then((report) => JSON.stringify(report, null, 2))} />}
@@ -2344,27 +2387,27 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
         </form>
       </Dialog>
       <CreateServerDialog open={dialog === "server"} draft={newServerDraft} uploading={profileUploading === "new-server-icon" ? "server-icon" : profileUploading === "new-server-banner" ? "server-banner" : null} creating={creatingServer} error={error} onDraftChange={(patch) => setNewServerDraft((current) => ({ ...current, ...patch }))} onPickAsset={(file, kind) => prepareProfileAsset(file, kind === "server-icon" ? "new-server-icon" : "new-server-banner")} onSubmit={() => void createServer()} onClose={() => { setDialog(null); setError(""); }} />
-      <SettingsLayer open={settingsOpen && Boolean(settingsDraft)} user={profileUser} section={settingsSection} onSectionChange={setSettingsSection} onEditProfile={openProfileEditor} onClose={closeSettingsModal}>
+      <SettingsLayer open={settingsOpen && Boolean(settingsDraft)} user={profileUser} section={settingsSection} onSectionChange={setSettingsSection} onEditProfile={openProfileEditor} onLogout={onLogout} mobileStartsOnMenu={settingsMobileMenu} onClose={closeSettingsModal}>
         {settingsSection === "account" && <>
-          <section className="grid gap-4 rounded-lg border border-stone-200 p-4 dark:border-stone-700">
+          <SettingsBlock title="Conta" description="Para mudar nome de exibição, avatar, banner e bio, use “Editar perfil” no topo do menu.">
+            <div className="grid gap-4 rounded-lg border border-stone-200 p-4 dark:border-stone-700">
             <div className="grid gap-1"><h2 className={SETTINGS_FIELD_LABEL}>Nome de usuário</h2><p className={SETTINGS_HINT}>@{profileUser.username}</p></div>
             <div className="grid gap-1"><h2 className={SETTINGS_FIELD_LABEL}>E-mail</h2><p className={SETTINGS_HINT}>{profileUser.email}</p></div>
             {formatMemberSince(profileUser.createdAt) && <div className="grid gap-1"><h2 className={SETTINGS_FIELD_LABEL}>Membro desde</h2><p className={SETTINGS_HINT}>{formatMemberSince(profileUser.createdAt)}</p></div>}
-          </section>
-          <section className="grid gap-2 border-t border-stone-200 pt-6 dark:border-stone-700">
-            <h2 className={SETTINGS_FIELD_LABEL}>Segurança</h2>
-            <p className={SETTINGS_HINT}>Encerra a sessão em todos os aparelhos onde você está logado, inclusive este.</p>
+            </div>
+          </SettingsBlock>
+          <SettingsBlock title="Segurança" description="Encerra a sessão em todos os aparelhos onde você está logado, inclusive este.">
             <Button type="button" variant={logoutAllConfirming ? "danger" : "secondary"} className="w-fit" onClick={() => void logoutAllDevices()}>{logoutAllConfirming ? "Clique de novo para confirmar" : "Sair de todos os dispositivos"}</Button>
-          </section>
+          </SettingsBlock>
         </>}
-        {settingsSection === "appearance" && <section className="grid gap-3">
-          <h2 className={SETTINGS_FIELD_LABEL}>Tema</h2>
-          <p className={SETTINGS_HINT}>O botão de tema nos cabeçalhos continua alternando entre os dois.</p>
-          <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="Tema">
-            {(["light", "dark"] as const).map((option) => <button type="button" role="radio" aria-checked={theme === option} key={option} className={`flex h-[72px] items-center gap-3 rounded-lg border-2 px-4 text-left text-base/5 font-medium transition-colors ${theme === option ? "border-brand-500 bg-brand-50 text-brand-800 dark:bg-brand-900/30 dark:text-brand-100" : "border-stone-200 text-stone-700 hover:bg-stone-100 dark:border-stone-700 dark:text-stone-200 dark:hover:bg-white/5"}`} onClick={() => changeTheme(option)}>{option === "light" ? <RiSunFill className="h-5 w-5" /> : <RiMoonFill className="h-5 w-5" />}{option === "light" ? "Claro" : "Escuro"}</button>)}
-          </div>
-        </section>}
-        {settingsSection === "voice" && settingsDraft && <><fieldset className="grid gap-5"><legend className="mb-3 text-sm/[18px] font-medium text-stone-500 dark:text-stone-400">Entrada de áudio</legend>
+        {settingsSection === "appearance" && <AppearanceSettings themeChoice={themeChoice} onThemeChange={changeTheme} />}
+        {settingsSection === "accessibility" && <AccessibilitySettings />}
+        {settingsSection === "chat" && <ChatSettings />}
+        {settingsSection === "notifications" && <NotificationSettings />}
+        {settingsSection === "privacy" && <PrivacySettings />}
+        {settingsSection === "keybinds" && <KeybindSettings />}
+        {settingsSection === "advanced" && <AdvancedSettings userId={profileUser.id} />}
+        {settingsSection === "voice" && settingsDraft && <><fieldset className="grid gap-5"><legend className="float-left mb-1 w-full text-lg/[1.3] font-semibold text-stone-900 dark:text-stone-50">Dispositivos e processamento</legend>
           <label className={`grid gap-2 ${SETTINGS_FIELD_LABEL}`}>Microfone<Select value={selectedMicrophone} onChange={(event) => { settingsDirtyRef.current = true; if (activeVoiceChannelId) void changeMicrophone(event.target.value); else setSelectedMicrophone(event.target.value); }}>{microphones.length ? microphones.map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>) : <option value="">padrão do sistema</option>}</Select></label>
           {outputSelectable ? <label className={`grid gap-2 ${SETTINGS_FIELD_LABEL}`}>Saída de áudio<Select value={selectedOutput} onChange={(event) => { settingsDirtyRef.current = true; changeOutputDevice(event.target.value); }}><option value="">Padrão do sistema</option>{outputDevices.filter((item) => item.deviceId !== "default").map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label}</option>)}</Select><small className="text-sm font-normal text-stone-400">Vozes, transmissões, sessão, soundboard e sons do Dispeak tocam aqui.</small></label>
             : <p className={SETTINGS_HINT}>Seu navegador não permite escolher a saída de áudio.</p>}
@@ -2401,11 +2444,11 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             </div>}
           </div>}
         </fieldset>
-        <fieldset className="grid gap-2 border-t border-stone-200 pt-6 dark:border-stone-700"><legend className="mb-3 text-base/5 font-medium">Ao entrar em uma chamada</legend>
+        <fieldset className="mt-6 grid gap-2 border-t border-stone-200 pt-6 dark:border-stone-700"><legend className="float-left mb-1 w-full text-lg/[1.3] font-semibold text-stone-900 dark:text-stone-50 !mb-2">Ao entrar em uma chamada</legend>
           <InlineLabel className="!text-sm"><input type="checkbox" className="accent-brand-500" checked={joinMicMuted} disabled={joinOutputMuted} onChange={(event) => updateJoinMicMuted(event.target.checked)} /> Entrar com microfone mudo</InlineLabel>
           <InlineLabel className="!text-sm"><input type="checkbox" className="accent-brand-500" checked={joinOutputMuted} onChange={(event) => { if (event.target.checked) updateJoinMicMuted(true); updateJoinOutputMuted(event.target.checked); }} /> Entrar sem ouvir áudio</InlineLabel>
         </fieldset>
-        <fieldset className="call-grid-settings grid gap-4 border-t border-stone-200 pt-6 dark:border-stone-700"><legend className="mb-3 text-base/5 font-medium">Grade da chamada</legend>
+        <fieldset className="call-grid-settings mt-6 grid gap-4 border-t border-stone-200 pt-6 dark:border-stone-700"><legend className="float-left mb-1 w-full text-lg/[1.3] font-semibold text-stone-900 dark:text-stone-50">Grade da chamada</legend>
           {([
             { id: "call-prioritize-speakers", label: "Priorizar quem está falando", hint: "Quem transmite a tela ou está falando (ou falou nos últimos segundos) sobe para o começo da grade e da fileira de membros.", checked: callPrioritizeSpeakers, onChange: updateCallPrioritizeSpeakers },
             { id: "call-show-non-video", label: "Mostrar participantes sem vídeo", hint: "Desligado, a grade mostra só as telas transmitidas e as webcams ligadas.", checked: callShowNonVideo, onChange: updateCallShowNonVideo },
@@ -2449,7 +2492,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           </div>}
         </div>}
       </Dialog>
-      {profileView && <aside className="profile-card-popover thin-scroll fixed z-[600] max-h-[calc(100vh-20px)] w-[min(300px,calc(100vw-20px))] overflow-y-auto overflow-x-hidden rounded-lg bg-white shadow-2xl ring-1 ring-stone-200 dark:bg-stone-900 dark:ring-stone-700" role="dialog" aria-label={`Perfil de ${profileView.displayName}`} style={profileAnchor ? { left: profileAnchor.left, top: profileAnchor.top } : undefined}>
+      {profileView && <aside className="profile-card-popover thin-scroll fixed z-[600] max-h-[calc(100vh-20px)] w-[min(305px,calc(100vw-20px))] overflow-y-auto overflow-x-hidden rounded-md border-[2.5px] border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label={`Perfil de ${profileView.displayName}`} style={profileAnchor ? { left: profileAnchor.left, top: profileAnchor.top } : undefined}>
         <button className="absolute right-2 top-2 z-10 rounded-full bg-black/30 p-1.5 text-white hover:bg-black/50" onClick={() => { setProfileView(null); setProfileAnchor(null); }} aria-label="Fechar perfil"><RiCloseFill className="h-3.5 w-3.5" /></button>
         {(() => {
           /* "Cargos" só no contexto de um servidor em que a pessoa é membro */

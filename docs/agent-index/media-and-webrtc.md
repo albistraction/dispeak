@@ -438,6 +438,22 @@ outra janela e a do miniplayer. O volume é por transmissão (pessoa+tipo,
 próprio vale o volume único antigo (`dispeak-screen-volume`), que continua
 sendo o do player da sessão sincronizada.
 
+Controle de áudio da tela (2026-11-10, como no Fluxer): a barra do controlador
+não existe mais na transmissão de tela (palco, janela separada); o áudio é a pílula
+`room-client/stream-audio-control.tsx` — alto-falante + slider horizontal que abre
+no hover/foco/toque, sempre visível quando a tela está muda ou o autoplay foi
+bloqueado ("Ativar áudio"), e menu de contexto (botão direito na tela, tecla Menu
+ou Shift+F10) com "Mutar transmissão" e o volume, por portal no `<body>`. O mudo
+vale para a sessão da página (chave por pessoa, sobrevive à troca SFU↔P2P e à
+republicação) e **nunca é gravado**: `dispeak-stream-volumes` guarda o último
+volume audível (o 0 salvo fazia toda transmissão daquela pessoa nascer muda nas
+próximas sessões — só o PiP trazia o som). Desmutar o `<video>` do palco pelo PiP do
+navegador o devolve a mudo e ativa o áudio da transmissão (um caminho só). Só
+`NotAllowedError` acende "Ativar áudio"; o `AbortError` da troca de `srcObject` não.
+O YouTube de quem não conduz (`controls: 0`) ganha a mesma pílula, com volume
+local pela IFrame API (`room-client/youtube-volume.ts`, `dispeak-youtube-volume`),
+sem sinalização.
+
 ## Assistir várias transmissões, outra janela e miniplayer (2026-11-09)
 
 Apresentação só — nenhum caminho novo de rede ou mídia (ARQ-01 intacto; trava
@@ -705,9 +721,19 @@ outros participantes; nenhum byte do vídeo passa pelo backend ou pelo
 WebRTC. O Bearer da FilmesJr nunca é enviado. Portanto a URL de reprodução
 precisa funcionar diretamente ou ser assinada pela API de origem.
 
+Continuar de onde parou (2026-11-10): a API FilmesJr não expõe histórico por
+usuário (a conta é única, do backend), então o Dispeak guarda o progresso por sala
+da chamada em `filmesjr_progress` (`GET`/`PUT /api/filmesjr/rooms/{roomId}/progress/{titleId}`).
+Quem conduz grava episódio e minuto a cada 15 s tocando e na hora ao pausar, trocar
+de episódio, terminar ou sair (`room-client/catalog-progress.ts`); abrir o título
+escolhe a temporada e o botão vira "Continuar T2:E5 · 23:41" (ou o próximo
+episódio, se passou de 95%; filme terminado recomeça), com "Começar do início"; no
+player aparece a dica "Continuando de …" por 12 s. É metadado de reprodução, nunca
+mídia. Testes: `tests/catalog-progress.test.mjs`, `tests/backend/FilmesJrProgressRulesTests.cs`.
+
 ## Testes
 
-Assistir/controlador/outra janela/miniplayer: `tests/stream-volume.test.mjs`,
+Assistir/controlador/outra janela/miniplayer: `tests/stream-volume.test.mjs`, `tests/youtube-volume.test.mjs`,
 `tests/miniplayer-position.test.mjs`, `tests/stream-popout.test.mjs` (inclui as
 regras do controlador e a trava "nenhum caminho novo de mídia"),
 `tests/player-fullscreen.test.mjs` ("tela cheia é sempre de um player só") e
