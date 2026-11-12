@@ -390,7 +390,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         var stride = pixels.Length / height;
 
         if (IsLikelyBlankFrame(pixels.Span, width, height, stride)) _consecutiveBlankFrames++; else _consecutiveBlankFrames = 0;
-        if (_consecutiveBlankFrames == BlankFrameThresholdToFlagProtected)
+        if (BlankStreakMeansProtected())
         {
             StoppedUnexpectedly?.Invoke(this, WindowCaptureStopReason.ProtectedContent);
             return;
@@ -913,7 +913,7 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
 
         var blank = frame.Format == CapturedPixelFormat.Nv12 ? IsLikelyBlankLuma(pixels.Span, width, height, stride) : IsLikelyBlankFrame(pixels.Span, width, height, stride);
         if (blank) { _consecutiveBlankFrames++; } else { _consecutiveBlankFrames = 0; }
-        if (_consecutiveBlankFrames == BlankFrameThresholdToFlagProtected)
+        if (BlankStreakMeansProtected())
         {
             StoppedUnexpectedly?.Invoke(this, WindowCaptureStopReason.ProtectedContent);
             return;
@@ -1092,6 +1092,24 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
         return (newWidth, newHeight, resized);
     }
 
+    /// <summary>Chegou a ~0,5 s de quadros de cor sólida: só encerra como "conteúdo protegido" se o Windows confirma
+    /// que a janela pediu exclusão da captura (<c>GetWindowDisplayAffinity</c>). Quadro preto sozinho não prova
+    /// nada: cena escura, fade ou pausa no preto de um filme no VLC em tela cheia dão exatamente isso, e
+    /// derrubavam a transmissão com "o conteúdo está protegido". Sem a confirmação, segue transmitindo o preto
+    /// (é o que está na tela) e só registra no diagnóstico.</summary>
+    private bool BlankStreakMeansProtected()
+    {
+        if (_consecutiveBlankFrames != BlankFrameThresholdToFlagProtected) return false;
+        var window = _targetWindow != IntPtr.Zero ? _targetWindow : _hwnd;
+        uint? affinity = window != IntPtr.Zero && NativeMethods.GetWindowDisplayAffinity(window, out var value) ? value : null;
+        if (IsCaptureExcludedAffinity(affinity)) return true;
+        Diagnostic?.Invoke(this, $"quadros de cor sólida por ~0,5 s sem exclusão de captura (afinidade={affinity?.ToString() ?? "?"}): segue transmitindo");
+        return false;
+    }
+
+    /// <summary>A janela pediu ao Windows para sair preta na captura: WDA_MONITOR (1) ou WDA_EXCLUDEFROMCAPTURE (0x11).</summary>
+    internal static bool IsCaptureExcludedAffinity(uint? affinity) => affinity is 0x1 or 0x11;
+
     /// <summary>Heurística: um quadro onde todo pixel é idêntico ao primeiro por vários quadros seguidos
     /// normalmente significa que o Windows está entregando preto/branco de propósito (conteúdo protegido),
     /// não que o jogo realmente está exibindo uma cor sólida por meio segundo inteiro.</summary>
@@ -1184,6 +1202,9 @@ public sealed class WgcWindowVideoCaptureEngine : IWindowVideoCaptureEngine
 
         [DllImport("user32.dll")]
         public static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetWindowDisplayAffinity(IntPtr hWnd, out uint pdwAffinity);
 
         public const int SW_RESTORE = 9; // volta ao tamanho de antes de minimizar (inclusive maximizada)
 

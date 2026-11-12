@@ -62,4 +62,16 @@ public class WgcBlankFrameHeuristicTests
         frame[5 * stride + 3 * 4 + 1] = 200; // um pixel verde de verdade no meio
         Assert.False(WgcWindowVideoCaptureEngine.IsLikelyBlankFrame(frame, width, height, stride));
     }
+
+    // Regressão: cena escura/pausa no preto do VLC em tela cheia dava ~0,5 s de quadro sólido e derrubava a
+    // transmissão como "conteúdo protegido". Só a exclusão de captura pedida pela janela confirma proteção.
+    [Theory]
+    [InlineData(0x1u, true)]   // WDA_MONITOR
+    [InlineData(0x11u, true)]  // WDA_EXCLUDEFROMCAPTURE
+    [InlineData(0x0u, false)]  // WDA_NONE: janela comum (VLC) mostrando preto
+    [InlineData(null, false)]  // tela inteira / afinidade desconhecida
+    public void ProtectedOnlyWhenWindowExcludesCapture(uint? affinity, bool expected)
+    {
+        Assert.Equal(expected, WgcWindowVideoCaptureEngine.IsCaptureExcludedAffinity(affinity));
+    }
 }
