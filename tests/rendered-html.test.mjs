@@ -383,7 +383,9 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.match(room, /windowAudio: shareAudio \? "window" : "exclude"/);
   assert.match(room, /stoppedBroadcastsRef\.current\.add\(broadcastId\)/);
   assert.match(room, /item\.stream\.active \|\| item\.stream\.getVideoTracks\(\)\.every/);
-  assert.match(room, /previousKey\.startsWith\(`\$\{senderSessionId\}:`\)/);
+  // a substituição (mesma pessoa OU mesma sessão) mora no mapa único de anúncios (room-client/screen-announcements.ts)
+  assert.match(room, /announcementsRef\.current\.announce\(\{ id: key, sessionId: senderSessionId, userId: senderUserId/);
+  assert.match(await readFile(new URL("frontend/app/room-client/screen-announcements.ts", root), "utf8"), /item\.userId === incoming\.userId \|\| item\.sessionId === incoming\.sessionId/);
   assert.match(room, /removeRemoteBroadcastsByOwner\(senderSessionId, data\.kind, data\.streamId\)/);
   // Esta garantia checava o auto-select antigo ("se nada estiver selecionado,
   // escolhe a primeira transmissão sozinho"). Esse comportamento foi removido

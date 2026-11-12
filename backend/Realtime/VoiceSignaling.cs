@@ -436,16 +436,16 @@ public sealed class VoiceSignalingRegistry
     // sinalização em si (esse sim agora tem roster/presença "quente"
     // globais via backplane, ver RunAsync/RouteSignalAsync). Ver
     // docs/agent-index/unresolved.md para o registro explícito dessa lacuna.
-    public bool UpdatePresence(Guid channelId, Guid userId, int level, bool muted, bool outputMuted, bool screenSharing = false, bool syncSession = false, bool syncSessionConductor = false)
+    /// RT-01: atualiza só a sessão informada (e só se for desta conta). Antes atualizava TODAS as sessões do usuário
+    /// na sala: a aba que entrava (sem tela) zerava o `screenSharing` da outra aba que transmitia. Sem `sessionId`
+    /// (a aba ainda não tem sessão de voz quando registra a entrada) não mexe na presença quente — quem manda nela
+    /// é o `presence_update` do próprio WebSocket.
+    public bool UpdatePresence(Guid channelId, Guid userId, Guid? sessionId, int level, bool muted, bool outputMuted, bool screenSharing = false, bool syncSession = false, bool syncSessionConductor = false)
     {
-        if (!_rooms.TryGetValue(channelId, out var room)) return false;
-        var updated = false;
-        foreach (var client in room.Values.Where(client => client.UserId == userId && client.Socket.State == WebSocketState.Open))
-        {
-            client.UpdatePresence(level, muted, outputMuted, screenSharing, syncSession, syncSessionConductor);
-            updated = true;
-        }
-        return updated;
+        if (sessionId is not { } id || !_rooms.TryGetValue(channelId, out var room) || !room.TryGetValue(id, out var client)) return false;
+        if (client.UserId != userId || client.Socket.State != WebSocketState.Open) return false;
+        client.UpdatePresence(level, muted, outputMuted, screenSharing, syncSession, syncSessionConductor);
+        return true;
     }
 
     /// RT-01: a saída de UMA aba/dispositivo (beacon de `pagehide`, `DELETE
@@ -573,6 +573,10 @@ public sealed class VoiceSignalingRegistry
         return RunAsync(channelId, ticket, socket, cancellationToken);
     }
 
+    /// Seam só para teste: a presença local de UMA sessão (ListPresence agrega por usuário e esconde as demais).
+    internal VoicePresence? Test_SessionSnapshot(Guid channelId, Guid sessionId) =>
+        _rooms.TryGetValue(channelId, out var room) && room.TryGetValue(sessionId, out var client) ? client.Snapshot(channelId) : null;
+
     private object BuildPeerInfo(string type, Client peer, Guid channelId)
     {
         var presence = SnapshotOf(peer, channelId);
@@ -590,7 +594,24 @@ public sealed class VoiceSignalingRegistry
             joinedAt = presence.JoinedAt,
             callStartedAt = presence.CallStartedAt,
             lastSeen = presence.LastSeen,
+            screenSharing = presence.ScreenSharing,
+            media = Array.Empty<object>(),
         };
+    }
+
+    /// Anúncio de tela/webcam guardado no registro da sessão, no formato que o cliente aplica como um
+    /// `sfu_media_state` ativo (`signal_ready.peers[].media`). O cliente trata a lista como a verdade do SFU.
+    private static object[] MediaSnapshot(VoiceSessionRecord record) =>
+        new[] { record.ScreenAnnouncement, record.CameraAnnouncement }.OfType<VoiceMediaAnnouncement>()
+            .Select(announcement => (Announcement: announcement, Tracks: ParseTracks(announcement.SfuTracksJson)))
+            .Where(entry => entry.Tracks is not null)
+            .Select(entry => (object)new { kind = entry.Announcement.Kind, streamId = entry.Announcement.StreamId, sfuSessionId = entry.Announcement.SfuSessionId, sfuTracks = entry.Tracks, e2ee = entry.Announcement.E2ee })
+            .ToArray();
+
+    private static JsonElement? ParseTracks(string json)
+    {
+        try { using var document = JsonDocument.Parse(json); return document.RootElement.ValueKind == JsonValueKind.Array ? document.RootElement.Clone() : null; }
+        catch (JsonException) { return null; }
     }
 
     private static object BuildPeerInfoFromRecord(string type, VoiceSessionRecord record)
@@ -743,6 +764,9 @@ public sealed class VoiceSignalingRegistry
                 joinedAt = peer.JoinedAt,
                 callStartedAt,
                 lastSeen = peer.LastSeen,
+                screenSharing = peer.ScreenSharing,
+                // Fonte da verdade dos anúncios do SFU: o cliente substitui os que tinha por esta lista (com ou sem retomada).
+                media = MediaSnapshot(peer),
             }),
             syncState,
         }, cancellationToken);
@@ -1123,6 +1147,8 @@ public sealed class VoiceSignalingRegistry
         client.LingerCts = cts;
         var grace = EffectiveLingerGrace;
         logger.LogInformation("Sinalização: {UserId} caiu da sala {ChannelId} (sessão {SessionId}); aguardando reconexão por {Grace}s", client.UserId, channelId, client.SessionId, grace.TotalSeconds);
+        // Lido antes: MarkSessionLingeringAsync apaga os anúncios guardados (só esta instância, dona da sessão, escreve nela).
+        var beforeLinger = await _backplane.GetSessionAsync(channelId, client.SessionId, CancellationToken.None);
         var lingering = await _backplane.MarkSessionLingeringAsync(channelId, client.SessionId, _instanceId, client.Generation, grace, CancellationToken.None);
         if (lingering is null)
         {
@@ -1152,6 +1178,7 @@ public sealed class VoiceSignalingRegistry
             await RemoveDefinitivelyAsync(channelId, room, client, CancellationToken.None, lingering.Generation);
             return;
         }
+        await AnnounceLingeringMediaStopAsync(channelId, client, beforeLinger);
         _ = Task.Delay(grace, cts.Token).ContinueWith(async task =>
         {
             if (task.IsCanceled) return; // retomado (mesma instância) ou transferido (outra instância) dentro da janela
@@ -1159,6 +1186,19 @@ public sealed class VoiceSignalingRegistry
             if (client.TransferredAway) return;
             await RemoveDefinitivelyAsync(channelId, room, client, CancellationToken.None, lingering.Generation);
         }, TaskScheduler.Default);
+    }
+
+    /// Saída abrupta (crash, app morto, rede): a capa "Assistir" e o "Ao vivo" saíam só no fim dos 75 s do linger.
+    /// Publica `media_stop` (reason "linger") do anúncio guardado — quem assiste tira a capa, mas mantém o que já assiste
+    /// (a mídia segue pelo SFU) — e tira a tela da presença. Se a sessão retomar, quem transmite reanuncia.
+    private async Task AnnounceLingeringMediaStopAsync(Guid channelId, Client client, VoiceSessionRecord? beforeLinger)
+    {
+        foreach (var announcement in new[] { beforeLinger?.ScreenAnnouncement, beforeLinger?.CameraAnnouncement }.OfType<VoiceMediaAnnouncement>())
+            await BroadcastToRoomAsync(channelId, client.SessionId, new { type = "media_stop", senderSessionId = client.SessionId, kind = announcement.Kind, streamId = announcement.StreamId, reason = "linger" }, CancellationToken.None);
+        if (!client.ScreenSharing) return;
+        client.UpdatePresence(0, client.Muted, client.OutputMuted, false, client.SyncSession, client.SyncSessionConductor);
+        if (client.TryClaimGlobalBroadcast(GlobalSpeakingLevelThreshold))
+            RosterChanged?.Invoke(RosterChange(VoiceRosterChangeKind.Updated, SnapshotOf(client, channelId), channelId));
     }
 
     private async Task RouteSignalAsync(Guid channelId, ConcurrentDictionary<Guid, Client> room, Client sender, string raw, bool rosterActive, CancellationToken cancellationToken)
@@ -1224,6 +1264,8 @@ public sealed class VoiceSignalingRegistry
             if (kind is not ("screen" or "camera") || string.IsNullOrWhiteSpace(streamId) || streamId.Length > 180) return;
             var update = new { type = "media_stop", senderSessionId = sender.SessionId, kind, streamId };
             await BroadcastToRoomAsync(channelId, sender.SessionId, update, cancellationToken);
+            // Só apaga o anúncio guardado se for deste stream: a parada de um ID antigo não leva a transmissão atual.
+            await _backplane.SetSessionMediaAnnouncementAsync(channelId, sender.SessionId, _instanceId, sender.Generation, kind, null, streamId, SessionLeaseTtl, cancellationToken);
             return;
         }
         if (type == "sfu_media_state")
@@ -1273,6 +1315,9 @@ public sealed class VoiceSignalingRegistry
                 e2ee,
             };
             await BroadcastToRoomAsync(channelId, sender.SessionId, update, cancellationToken);
+            // Fonte da verdade (ARQ-08): o anúncio vigente fica no registro da sessão e sai em signal_ready/peer_joined.
+            var announcement = active && sfuSessionId is not null && tracks is { } validTracks ? new VoiceMediaAnnouncement(kind, streamId, sfuSessionId, validTracks.GetRawText(), e2ee) : null;
+            await _backplane.SetSessionMediaAnnouncementAsync(channelId, sender.SessionId, _instanceId, sender.Generation, kind, announcement, announcement is null ? streamId : null, SessionLeaseTtl, cancellationToken);
             return;
         }
         if (type == "sync_state")

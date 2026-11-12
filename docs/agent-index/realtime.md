@@ -235,13 +235,14 @@ Cliente↔servidor, JSON, campo `type` discrimina (ver
 
 | Direção | Tipo | Campos | Roteamento |
 |---|---|---|---|
-| servidor→cliente | `[EVENT:signal_ready]` | `sessionId, peers[]` | só para quem acabou de entrar |
-| servidor→cliente | `[EVENT:peer_joined]` | `sessionId` | broadcast para a sala, exceto o remetente |
+| servidor→cliente | `[EVENT:signal_ready]` | `sessionId, peers[]` (cada par com `screenSharing` e `media[]` = anúncio de tela/webcam guardado: `kind, streamId, sfuSessionId, sfuTracks, e2ee`) | só para quem acabou de entrar; `media` é a fonte da verdade (ver "Anúncio de tela") |
+| servidor→cliente | `[EVENT:peer_joined]` | `sessionId`, `screenSharing`, `media[]` | broadcast para a sala, exceto o remetente |
 | servidor→cliente | `[EVENT:peer_left]` | `sessionId` | broadcast para a sala |
 | cliente→servidor→cliente | `[EVENT:presence_update]` | `level, muted, outputMuted` | servidor rebroadcast como `presence_state` para toda a sala exceto o remetente |
 | servidor→cliente | `[EVENT:presence_state]` | `sessionId, level, muted, outputMuted` | — |
 | cliente→servidor→par | `[EVENT:offer]` / `[EVENT:answer]` | `description, targetSessionId` | roteado 1:1, servidor anexa `senderSessionId` |
 | cliente→servidor→par | `[EVENT:ice_candidate]` | `candidate, targetSessionId` | roteado 1:1 |
+| cliente→servidor→sala | `[EVENT:media_stop]` | `kind (screen|camera), streamId`; o servidor anexa `senderSessionId` e, no linger, `reason: "linger"` | fim de uma tela/webcam; apaga o anúncio guardado só se for do mesmo stream. Também é a resposta de quem transmite a um pedido de stream que não é o atual. O backend publica sozinho (`reason: "linger"`) quando o socket de quem transmite cai |
 | cliente→servidor→sala | `[EVENT:sfu_media_state]` | `kind (screen|camera),active,streamId,sfuSessionId,sfuTracks[] (cada uma com simulcast?),e2ee` | anuncia/encerra tela ou webcam pelo SFU (webcam desde o [ADR 0003](../adr/0003-simulcast-e-webcam-pelo-sfu.md)); `e2ee: true` = os quadros vêm cifrados ([ADR 0004](../adr/0004-criptografia-ponta-a-ponta-no-sfu.md)) — só a flag, a chave nunca passa pelo backend; servidor anexa identidade do remetente |
 | cliente→servidor→sala | `[EVENT:sync_state]` | `active,version,id?,mediaUrl?,mediaTitle?,kind?,positionSeconds?,paused?` | início/fim (não heartbeat) da sessão sincronizada; servidor cacheia por sala e replica em `signal_ready`; `version` deduplica mensagem atrasada |
 | cliente→servidor | `[EVENT:heartbeat]` | — | renova o lease de 30s da sessão **e** o `LastSeen` local (`Client.Touch()`) usado por `ListPresence()`; não é retransmitido para a sala |
@@ -274,6 +275,35 @@ um datachannel direto existir. Ao receber `peer_joined`, o transmissor
 reenvia o estado atual, garantindo que quem entra depois assine a mesma
 publicação sem reiniciá-la. `media_state` permanece no datachannel para o
 fallback mesh e compatibilidade durante atualização de clientes.
+
+### Anúncio de tela: fonte da verdade no backend (2026-11-12)
+
+Corrige as "transmissões fantasmas" (decisão em `.claude/docs/arquitetura.md`,
+"Transmissões fantasmas"). No backend (`[SYMBOL:VoiceMediaAnnouncement]`,
+`IVoiceRealtimeBackplane.SetSessionMediaAnnouncementAsync`):
+
+- `sfu_media_state` ativo grava o anúncio no registro da sessão (um por
+  `kind`); inativo e `media_stop` limpam só se o `streamId` bater.
+- `presence_update` com `screenSharing: false` limpa o anúncio de tela no
+  mesmo passo atômico da presença (memória e Lua).
+- `MarkSessionLingeringAsync` limpa os anúncios e o `ScreenSharing`;
+  `BeginLingerOrRemoveAsync` publica `media_stop` (`reason: "linger"`) do que
+  estava guardado e um `RosterChanged(Updated)` sem tela para a sidebar.
+- `POST /api/voice/{channelId}/presence` só mexe na presença quente da sessão
+  de `?sessionId=` (RT-01); sem ela, em nenhuma.
+
+No cliente (`frontend/app/room-client/screen-announcements.ts`, um mapa só):
+`signal_ready` aplica `peers[].media` como `sfu_media_state` e descarta o que
+o snapshot desmente (sessão ausente, stream diferente, tela pela malha de quem
+diz não transmitir); `presence_state` com `screenSharing: false` apaga as
+telas daquela sessão; `media_stop` com `reason: "linger"` só tira a capa do que
+não está sendo assistido; numa retomada, quem transmite reanuncia tela e webcam
+do SFU. Quem transmite responde `media_stop` a `sfu_republish_request` ou
+`request_mesh_fallback` de stream que não é o atual (no máximo um por stream a
+cada 3 s); quem espera o "Assistir" falha na hora. A conversão do
+`sfu_media_state` preserva `e2ee`; anúncio sem o campo exige quadro cifrado.
+Testes: `tests/screen-announcements.test.mjs` e os cinco testes de
+"Transmissões fantasmas" em `tests/backend/VoiceSignalingConcurrencyTests.cs`.
 
 ## Presença
 

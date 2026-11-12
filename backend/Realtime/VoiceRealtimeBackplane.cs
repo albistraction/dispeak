@@ -77,7 +77,15 @@ public sealed record VoiceSessionRecord(
     DateTimeOffset LastSeen,
     string State,
     DateTimeOffset ExpiresAt,
-    long Generation);
+    long Generation,
+    VoiceMediaAnnouncement? ScreenAnnouncement = null,
+    VoiceMediaAnnouncement? CameraAnnouncement = null);
+
+/// Anúncio atual de tela/webcam pelo SFU de uma sessão (último `sfu_media_state` ativo) — só identificadores
+/// opacos que já passavam pelo backend e a flag de E2EE (ADR 0004); nunca SDP, chave ou mídia. É a fonte da verdade
+/// que `signal_ready`/`peer_joined` entregam: limpa no `media_stop`, na presença sem tela, no linger e na remoção.
+/// `SfuTracksJson` é o array de faixas já validado, guardado como texto (o `cjson` do Redis não distingue array vazio).
+public sealed record VoiceMediaAnnouncement(string Kind, string StreamId, string SfuSessionId, string SfuTracksJson, bool E2ee);
 
 /// Ticket opaco armazenado no backplane — permite que uma réplica diferente
 /// da que emitiu o ticket o consuma (`TryConsumeTicketAsync` é atômico e de
@@ -121,7 +129,11 @@ public interface IVoiceRealtimeBackplane
     Task RegisterSessionAsync(VoiceSessionRecord record, TimeSpan ttl, CancellationToken cancellationToken);
     Task<bool> RenewSessionAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, TimeSpan ttl, CancellationToken cancellationToken);
     Task<bool> UpdateSessionPresenceAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, bool muted, bool outputMuted, bool screenSharing, bool syncSession, bool syncSessionConductor, TimeSpan ttl, CancellationToken cancellationToken);
+    /// Também apaga os anúncios de tela/webcam e o `ScreenSharing`: a sala é avisada (`media_stop`) e quem retomar reanuncia.
     Task<VoiceSessionRecord?> MarkSessionLingeringAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, TimeSpan ttl, CancellationToken cancellationToken);
+    /// Grava (`announcement` não nulo) ou limpa o anúncio de `kind` ("screen"/"camera") da sessão ativa. A limpeza
+    /// com `clearOnlyStreamId` só apaga se o anúncio guardado for daquele stream (a parada de um ID antigo não leva o atual).
+    Task<bool> SetSessionMediaAnnouncementAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, string kind, VoiceMediaAnnouncement? announcement, string? clearOnlyStreamId, TimeSpan ttl, CancellationToken cancellationToken);
     /// Remoção CONDICIONAL — só remove se `expectedInstanceId`/`expectedGeneration`
     /// ainda baterem (nunca um `TryRemove` cego: uma rotina antiga de limpeza
     /// não pode apagar uma sessão que já foi transferida/retomada por outra
@@ -516,11 +528,21 @@ public sealed class InMemoryVoiceRealtimeBackplane(VoiceBackplaneStore? store = 
         Task.FromResult(_store.RenewSession(roomId, sessionId, expectedInstanceId, expectedGeneration, ttl));
     public Task<bool> UpdateSessionPresenceAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, bool muted, bool outputMuted, bool screenSharing, bool syncSession, bool syncSessionConductor, TimeSpan ttl, CancellationToken cancellationToken)
     {
-        var updated = _store.UpdateSessionState(roomId, sessionId, expectedInstanceId, expectedGeneration, "active", record => record with { Muted = muted, OutputMuted = outputMuted, ScreenSharing = screenSharing, SyncSession = syncSession, SyncSessionConductor = syncSessionConductor, LastSeen = DateTimeOffset.UtcNow }, ttl);
+        // Presença sem tela é a palavra da própria sessão: o anúncio de tela guardado sai junto (mesmo passo atômico).
+        var updated = _store.UpdateSessionState(roomId, sessionId, expectedInstanceId, expectedGeneration, "active", record => record with { Muted = muted, OutputMuted = outputMuted, ScreenSharing = screenSharing, SyncSession = syncSession, SyncSessionConductor = syncSessionConductor, LastSeen = DateTimeOffset.UtcNow, ScreenAnnouncement = screenSharing ? record.ScreenAnnouncement : null }, ttl);
         return Task.FromResult(updated is not null);
     }
     public Task<VoiceSessionRecord?> MarkSessionLingeringAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, TimeSpan ttl, CancellationToken cancellationToken) =>
-        Task.FromResult(_store.UpdateSessionState(roomId, sessionId, expectedInstanceId, expectedGeneration, "active", record => record with { State = "lingering" }, ttl));
+        Task.FromResult(_store.UpdateSessionState(roomId, sessionId, expectedInstanceId, expectedGeneration, "active", record => record with { State = "lingering", ScreenSharing = false, ScreenAnnouncement = null, CameraAnnouncement = null }, ttl));
+    public Task<bool> SetSessionMediaAnnouncementAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, string kind, VoiceMediaAnnouncement? announcement, string? clearOnlyStreamId, TimeSpan ttl, CancellationToken cancellationToken)
+    {
+        static VoiceMediaAnnouncement? Next(VoiceMediaAnnouncement? current, VoiceMediaAnnouncement? announcement, string? clearOnlyStreamId) =>
+            announcement ?? (clearOnlyStreamId is null || current?.StreamId == clearOnlyStreamId ? null : current);
+        var updated = _store.UpdateSessionState(roomId, sessionId, expectedInstanceId, expectedGeneration, "active", record => kind == "camera"
+            ? record with { CameraAnnouncement = Next(record.CameraAnnouncement, announcement, clearOnlyStreamId) }
+            : record with { ScreenAnnouncement = Next(record.ScreenAnnouncement, announcement, clearOnlyStreamId) }, ttl);
+        return Task.FromResult(updated is not null);
+    }
     public Task<bool> TryRemoveSessionAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, CancellationToken cancellationToken) =>
         Task.FromResult(_store.TryRemoveSession(sessionId, expectedInstanceId, expectedGeneration));
     public Task<VoiceSessionRecord?> GetSessionAsync(Guid roomId, Guid sessionId, CancellationToken cancellationToken) => Task.FromResult(_store.GetSession(sessionId));
@@ -673,7 +695,28 @@ public sealed class RedisVoiceRealtimeBackplane : IVoiceRealtimeBackplane, IDisp
         rec.LastSeen = ARGV[8]
         rec.ExpiresAt = ARGV[9]
         rec.SyncSessionConductor = ARGV[11] == '1'
+        if ARGV[6] ~= '1' then rec.ScreenAnnouncement = cjson.null end
         redis.call('SET', KEYS[1], cjson.encode(rec), 'EX', ARGV[10])
+        return 1
+        """;
+
+    // Lua: grava/limpa o anúncio de tela ou webcam da sessão ativa (ver VoiceMediaAnnouncement). KEYS[1] sessão;
+    // ARGV[4] campo ("ScreenAnnouncement"/"CameraAnnouncement", escolhido no C#, nunca entrada do cliente); ARGV[5]
+    // anúncio em JSON ou vazio para limpar; ARGV[6] streamId exigido na limpeza (vazio = qualquer um).
+    private const string SetMediaAnnouncementScript = """
+        local raw = redis.call('GET', KEYS[1])
+        if not raw then return 0 end
+        local rec = cjson.decode(raw)
+        if rec.RoomId ~= ARGV[1] or rec.InstanceId ~= ARGV[2] or tostring(rec.Generation) ~= ARGV[3] or rec.State ~= 'active' then return 0 end
+        local field = ARGV[4]
+        if ARGV[5] ~= '' then
+            rec[field] = cjson.decode(ARGV[5])
+        else
+            local current = rec[field]
+            if ARGV[6] == '' or (type(current) == 'table' and current.StreamId == ARGV[6]) then rec[field] = cjson.null end
+        end
+        rec.ExpiresAt = ARGV[7]
+        redis.call('SET', KEYS[1], cjson.encode(rec), 'EX', ARGV[8])
         return 1
         """;
 
@@ -683,6 +726,9 @@ public sealed class RedisVoiceRealtimeBackplane : IVoiceRealtimeBackplane, IDisp
         local rec = cjson.decode(raw)
         if rec.RoomId ~= ARGV[1] or rec.InstanceId ~= ARGV[2] or tostring(rec.Generation) ~= ARGV[3] or rec.State ~= 'active' then return false end
         rec.State = 'lingering'
+        rec.ScreenSharing = false
+        rec.ScreenAnnouncement = cjson.null
+        rec.CameraAnnouncement = cjson.null
         rec.ExpiresAt = ARGV[4]
         local encoded = cjson.encode(rec)
         redis.call('SET', KEYS[1], encoded, 'PX', ARGV[5])
@@ -897,6 +943,18 @@ public sealed class RedisVoiceRealtimeBackplane : IVoiceRealtimeBackplane, IDisp
             [SessionKeyPrefix + sessionId.ToString("N")],
             [roomId.ToString(), expectedInstanceId, expectedGeneration.ToString(), expiresAt.ToString("O"), Math.Max(1L, (long)ttl.TotalMilliseconds)]);
         return DeserializeScriptResult<VoiceSessionRecord>(result);
+    }
+
+    public async Task<bool> SetSessionMediaAnnouncementAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, string kind, VoiceMediaAnnouncement? announcement, string? clearOnlyStreamId, TimeSpan ttl, CancellationToken cancellationToken)
+    {
+        var db = _connection.GetDatabase();
+        var now = DateTimeOffset.UtcNow;
+        var field = kind == "camera" ? nameof(VoiceSessionRecord.CameraAnnouncement) : nameof(VoiceSessionRecord.ScreenAnnouncement);
+        var json = announcement is null ? "" : JsonSerializer.Serialize(announcement, WireOptions);
+        var result = await db.ScriptEvaluateAsync(SetMediaAnnouncementScript,
+            [SessionKeyPrefix + sessionId.ToString("N")],
+            [roomId.ToString(), expectedInstanceId, expectedGeneration.ToString(), field, json, clearOnlyStreamId ?? "", now.Add(ttl).ToString("O"), (long)ttl.TotalSeconds]);
+        return (long)result == 1;
     }
 
     public async Task<bool> TryRemoveSessionAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, CancellationToken cancellationToken)

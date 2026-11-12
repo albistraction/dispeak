@@ -70,14 +70,14 @@ import { STREAM_VOLUMES_STORAGE_KEY, clampVolume, defaultStreamVolumeFrom, parse
 import { audioCountersDelta, lossPercentBetween, lowUploadNotice, median, readInboundAudio, readOutboundVideoBytes, readSelectedPair, summarizeUploadTest, worstRoute, type AudioCounters, type ConnectionTestResult } from "./room-client/network-diagnostics";
 import { PRIORITY_SAMPLE_MS, UPLOAD_CEILING_IDLE, UPLOAD_LOW_RATIO, VOICE_PRIORITY_IDLE, effectiveScreenKbps, screenCeilingReason, stepUploadCeiling, stepVoicePriority, uploadSaturationSuspected, type CeilingReason } from "./room-client/voice-priority";
 import type { VoiceGateNode } from "./room-client/voice-gate-worklet";
-import { LIVE_WATCH_ATTEMPT_MS, LIVE_WATCH_IDLE, liveWatchDescription, liveWatchTimedOut, liveWatchTitle, matchLiveWatch, retryLiveWatch, startLiveWatch, type LiveWatchState } from "./room-client/live-watch";
+import { LIVE_WATCH_ATTEMPT_MS, LIVE_WATCH_IDLE, liveWatchDescription, liveWatchEnded, liveWatchTimedOut, liveWatchTitle, matchLiveWatch, retryLiveWatch, screenSourceGone, startLiveWatch, type LiveWatchState } from "./room-client/live-watch";
+import { MediaAnnouncements, announcementId, isWatchableScreen, requiresEncryption, safeSfuTracks, streamRequestAnswer, wireFromSfuMediaState, wireFromSnapshotMedia, type MediaAnnouncement } from "./room-client/screen-announcements";
 
 export type { RoomClientHandle, VoiceConnectionStats } from "./room-client/types";
 
 const QUICK_REACTIONS = ["❤️", "😂", "👍"] as const;
 const EMPTY_MEMBER_VOLUMES: Record<string, number> = {};
 const EMPTY_CALL_PARTICIPANTS: CallGridParticipant[] = [];
-type AnnouncedScreen = { id: string; sessionId: string; userId: string; streamId: string; displayName: string; tracks: SfuTrackDescriptor[] };
 /** Leitura de fala de uma fonte de áudio ("local" = o que sai do meu microfone; senão, a sessão remota). */
 type SpeakingProbe = { stream: MediaStream; source: MediaStreamAudioSourceNode; analyser: AnalyserNode; samples: Float32Array<ArrayBuffer>; state: SpeakingState; boost: PlaybackBoostState; userId: string; reported: boolean };
 const GIF_DISCOVERY_TERMS = ["GIFs em alta", "hello", "lol", "love", "happy birthday"];
@@ -395,11 +395,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const e2eeRotationTimerRef = useRef<number | null>(null);
   // Transmissões assinadas cujo dono anunciou E2EE (broadcastId → true): quadro em claro nelas é descartado.
   const sfuBroadcastE2eeRef = useRef(new Map<string, boolean>());
-  const mediaAnnouncementsRef = useRef(new Map<string, { kind: "screen" | "camera"; displayName: string }>());
-  // Telas anunciadas pelo SFU com as faixas para assinar. Entrar na sala não
-  // baixa a transmissão de ninguém: a assinatura só acontece quando a pessoa clica em Assistir.
-  const announcedScreensRef = useRef(new Map<string, AnnouncedScreen>());
-  const [announcedScreens, setAnnouncedScreens] = useState<AnnouncedScreen[]>([]);
+  // Anúncios de tela/webcam de cada sessão, numa estrutura só (screen-announcements.ts): a capa "Assistir" é a tela
+  // anunciada no SFU com faixas. Entrar na sala não baixa a transmissão de ninguém: a assinatura só acontece quando a
+  // pessoa clica em Assistir. O backend é a fonte da verdade (snapshot em signal_ready).
+  const announcementsRef = useRef(new MediaAnnouncements());
+  const [announcedScreens, setAnnouncedScreens] = useState<MediaAnnouncement[]>([]);
+  // Última resposta "essa transmissão acabou" por streamId (um espectador insistindo não vira enxurrada de media_stop).
+  const endedStreamAnsweredAtRef = useRef(new Map<string, number>());
   const pendingIceRef = useRef(new Map<string, RTCIceCandidateInit[]>());
   const iceRestartTimersRef = useRef(new Map<string, number>());
   const iceRestartAttemptsRef = useRef(new Map<string, number>());
@@ -2065,6 +2067,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // privada, que não passa pelo hub de workspace.
       callStartedAt: peer.callStartedAt ?? null,
       lastSeen: peer.lastSeen ?? now,
+      screenSharing: typeof peer.screenSharing === "boolean" ? peer.screenSharing : undefined,
     };
   }
 
@@ -2162,6 +2165,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // sessão local (numa retomada rápida, o datachannel que nunca caiu já
       // conhece o estado certo — não sobrescreve com um snapshot possivelmente
       // mais velho).
+      // Retomada de quem transmite: ao entrar em linger o backend avisou a sala (media_stop) e limpou o anúncio
+      // guardado; reanuncia o que ainda está publicado no SFU.
+      if (isResume) reannounceSfuMedia();
+      // Anúncios de tela/webcam: o snapshot do backend é a fonte da verdade, com ou sem retomada (ARQ-08).
+      applyMediaSnapshot(data.peers);
       if (data.syncState && !syncSessionRef.current) {
         handleWireMessage(JSON.stringify({
           type: "sync_start",
@@ -2181,6 +2189,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       onVoicePresenceUpsert(voiceMemberFromPeer(data));
       playUiSound("voice-enter");
       updatePeerStatus();
+      for (const media of data.media ?? []) handleWireMessage(JSON.stringify(wireFromSnapshotMedia(media, data.displayName) satisfies WireMessage), data.sessionId);
       const publication = screenSfuPublicationRef.current;
       const stream = screenStreamRef.current;
       if (publication && stream) sendSfuMediaState(true, stream.id, publication);
@@ -2211,6 +2220,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (data.type === "presence_state") {
       voicePeerInfoBySessionRef.current.set(data.sessionId, data);
       onVoicePresenceUpsert(voiceMemberFromPeer(data));
+      // Quem transmite liga screenSharingRef ANTES de publicar e desliga ANTES do media_stop: presença sem tela é a
+      // palavra da própria sessão (RT-01: só ela). Chega a cada ~80 ms, então só age se houver algo a apagar.
+      if (data.screenSharing === false && (announcementsRef.current.ofSession(data.sessionId, "screen").length || remoteBroadcastsRef.current.some((item) => item.sessionId === data.sessionId && item.kind === "screen"))) {
+        removeRemoteBroadcastsByOwner(data.sessionId, "screen");
+        endLiveWatchIfScreenGone(data.userId);
+      }
       return;
     }
     if (data.type === "peer_left") {
@@ -2226,20 +2241,17 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       return;
     }
     if (data.type === "media_stop") {
-      removeRemoteBroadcastsByOwner(data.senderSessionId, data.kind, data.streamId);
+      const userId = voicePeerInfoBySessionRef.current.get(data.senderSessionId)?.userId;
+      const item = announcementsRef.current.get(announcementId(data.senderSessionId, data.streamId));
+      // O WebSocket de quem transmite caiu (linger): a capa sai na hora, mas o que eu já assisto continua — a mídia
+      // segue pelo SFU, a retomada reanuncia e, se a sessão não voltar, o peer_left limpa.
+      if (data.reason === "linger") { if (item) forgetAnnouncement(item); }
+      else removeRemoteBroadcastsByOwner(data.senderSessionId, data.kind, data.streamId);
+      if (userId && data.kind === "screen") endLiveWatchIfScreenGone(userId, data.reason !== "linger");
       return;
     }
     if (data.type === "sfu_media_state") {
-      handleWireMessage(JSON.stringify({
-        type: "media_state",
-        kind: data.kind,
-        active: data.active,
-        streamId: data.streamId,
-        displayName: data.displayName,
-        transport: "sfu",
-        sfuSessionId: data.sfuSessionId ?? undefined,
-        sfuTracks: data.sfuTracks ?? undefined,
-      } satisfies WireMessage), data.senderSessionId);
+      handleWireMessage(JSON.stringify(wireFromSfuMediaState(data) satisfies WireMessage), data.senderSessionId);
       return;
     }
     if (data.type === "sync_state") {
@@ -2733,7 +2745,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
     if (isScreenStream) {
       const peerInfo = voicePeerInfoBySessionRef.current.get(targetSessionId);
-      const announcement = mediaAnnouncementsRef.current.get(`${targetSessionId}:${stream.id}`);
+      const announcement = announcementsRef.current.get(announcementId(targetSessionId, stream.id));
       const kind = announcement?.kind ?? "screen";
       const broadcastId = `${targetSessionId}:${stream.id}`;
       if (stoppedBroadcastsRef.current.has(broadcastId)) return;
@@ -3118,13 +3130,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     screenMeshSendersRef.current.delete(sessionId);
     screenMeshBridgeSessionsRef.current.delete(sessionId);
     cameraMeshSendersRef.current.delete(sessionId);
-    for (const key of mediaAnnouncementsRef.current.keys()) if (key.startsWith(`${sessionId}:`)) mediaAnnouncementsRef.current.delete(key);
     const removedSelection = selectedViewRef.current.startsWith(`${sessionId}:`);
     // Um par que cai (ou fecha a aba) nunca manda media_state:false — sem isso
     // a faixa remota some da malha mas fica sem stop() explícito, e a matriz
     // pode reter o último quadro enquanto o navegador não libera a track.
     for (const item of remoteBroadcastsRef.current) if (item.sessionId === sessionId) discardRemoteBroadcastResources(item);
-    forgetAnnouncedScreens((item) => item.sessionId === sessionId);
+    if (announcementsRef.current.removeSession(sessionId).length) commitAnnouncedScreens();
     const remainingBroadcasts = remoteBroadcastsRef.current.filter((item) => item.sessionId !== sessionId);
     commitRemoteBroadcasts(remainingBroadcasts);
     pendingIceRef.current.delete(sessionId);
@@ -3177,8 +3188,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     voiceMeshPeersRef.current.clear();
     voiceMeshChannelsRef.current.clear();
     voicePeerInfoBySessionRef.current.clear();
-    mediaAnnouncementsRef.current.clear();
-    forgetAnnouncedScreens(() => true);
+    announcementsRef.current.clear();
+    endedStreamAnsweredAtRef.current.clear();
+    commitAnnouncedScreens();
     stoppedBroadcastsRef.current.clear();
     // A sessão SFU fecha abaixo: a webcam que ia por ela volta para a malha (createVoiceMeshPeer a adiciona aos pares novos).
     cameraSfuPublicationRef.current = null;
@@ -3249,6 +3261,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (!state.active) return { type: "media_stop", kind: "screen", streamId: state.streamId };
     return { type: "sfu_media_state", kind: "screen", active: true, streamId: state.streamId, sfuSessionId: state.publication.sessionId, sfuTracks: state.publication.tracks, e2ee: state.publication.e2ee === true };
   }
+
+  // A presença com a tela sai na hora da mudança, sem depender do medidor do microfone (sem microfone ele nem roda):
+  // quem assiste e o backend usam `screenSharing` para derrubar anúncio fantasma.
+  function sendScreenPresence() { if (localSessionIdRef.current) sendSignal(buildPresenceIntent(), "presence", buildPresenceIntent); }
 
   function sendSfuMediaState(active: boolean, streamId: string, publication?: SfuPublication) {
     if (active && publication) screenSignalStateRef.current = { active: true, streamId, publication };
@@ -3576,7 +3592,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // antigas), só reanuncia a atual; se for sobre a vigente, recria a sessão e republica.
   function handleSfuRepublishRequest(streamId: string, sfuSessionId: string | null) {
     const stream = screenStreamRef.current;
-    if (!stream || !screenSharingRef.current || stream.id !== streamId) return;
+    const answer = streamRequestAnswer({ streamId, screenStreamId: stream?.id ?? null, screenSharing: screenSharingRef.current, cameraStreamId: cameraStreamRef.current?.id ?? null });
+    if (answer === "ended") { answerEndedStream(streamId); return; }
+    if (answer !== "screen" || !stream) return;
     const publication = screenSfuPublicationRef.current;
     if (publication && sfuSessionId && publication.sessionId !== sfuSessionId) { sendSfuMediaState(true, stream.id, publication); return; }
     const now = Date.now();
@@ -3738,7 +3756,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           // (a tela anunciada volta para a capa "Assistir transmissão").
           settleRecoveryPromise(null);
           for (const [broadcastId] of broadcastsToResubscribe) {
-            if (announcedScreensRef.current.has(broadcastId)) stopWatchingBroadcast(broadcastId);
+            if (isWatchableScreen(announcementsRef.current.get(broadcastId))) stopWatchingBroadcast(broadcastId);
             else if (remoteBroadcastsRef.current.some((item) => item.id === broadcastId)) removeRemoteBroadcast(broadcastId);
           }
           if (stillPublishing() && streamToRepublish) {
@@ -3799,7 +3817,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         senderSessionId,
         // A webcam é conversa: sem o buffer de 1 s da tela, que é live.
         jitterBufferMs: kind === "camera" ? null : undefined,
-        requireEncrypted: sfuBroadcastE2eeRef.current.get(broadcastId) === true,
+        // ADR 0004: sem um "e2ee: false" explícito, exige quadro cifrado (nunca assistir pelo SFU em claro)
+        requireEncrypted: requiresEncryption(sfuBroadcastE2eeRef.current.get(broadcastId)),
       });
       if (stoppedBroadcastsRef.current.has(broadcastId)) {
         sfu.forgetSubscription(tracks);
@@ -3999,6 +4018,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           addCameraTrackToMeshPeer(senderSessionId, peer, camera);
           void renegotiatePeer(senderSessionId);
         }
+        // Pedido de algo que já acabou: avisa (media_stop) em vez de deixar o espectador esperando 24 s.
+        if (streamRequestAnswer({ streamId: data.streamId, screenStreamId: screen?.id ?? null, screenSharing: screenSharingRef.current, cameraStreamId: camera?.id ?? null }) === "ended") answerEndedStream(data.streamId);
         return;
       }
       if (data.type === "release_mesh_fallback") {
@@ -4074,43 +4095,33 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         return;
       }
       if (data.type === "media_state") {
-        const key = `${senderSessionId}:${data.streamId}`;
+        const key = announcementId(senderSessionId, data.streamId);
         if (data.active) {
           stoppedBroadcastsRef.current.delete(key);
           const senderUserId = voicePeerInfoBySessionRef.current.get(senderSessionId)?.userId ?? senderSessionId;
           let replacesSelected = false;
-          for (const [previousKey, announcement] of mediaAnnouncementsRef.current) {
-            const previousSessionId = previousKey.slice(0, previousKey.indexOf(":"));
-            const previousUserId = voicePeerInfoBySessionRef.current.get(previousSessionId)?.userId;
-            if (previousKey !== key && announcement.kind === data.kind && (previousUserId === senderUserId || previousKey.startsWith(`${senderSessionId}:`))) {
-              if (selectedViewRef.current === previousKey) replacesSelected = true;
-              mediaAnnouncementsRef.current.delete(previousKey);
-              forgetAnnouncedScreens((item) => item.id === previousKey);
-              stoppedBroadcastsRef.current.add(previousKey);
-            }
+          const sfu = data.transport === "sfu";
+          const safeTracks = sfu ? safeSfuTracks(data.sfuSessionId, data.sfuTracks) : [];
+          const replaced = announcementsRef.current.announce({ id: key, sessionId: senderSessionId, userId: senderUserId, streamId: data.streamId, kind: data.kind, displayName: data.displayName, transport: sfu && safeTracks.length ? "sfu" : "mesh", tracks: safeTracks, requireEncrypted: requiresEncryption(data.e2ee) });
+          for (const previous of replaced) {
+            if (selectedViewRef.current === previous.id) replacesSelected = true;
+            stoppedBroadcastsRef.current.add(previous.id);
           }
+          if (replaced.length || data.kind === "screen") commitAnnouncedScreens();
           const superseded = remoteBroadcastsRef.current.filter((item) => item.id !== key && item.userId === senderUserId && item.kind === data.kind);
           if (superseded.some((item) => item.id === selectedViewRef.current)) replacesSelected = true;
           for (const item of superseded) discardRemoteBroadcastResources(item);
           const remaining = remoteBroadcastsRef.current.filter((item) => !superseded.some((old) => old.id === item.id));
           commitRemoteBroadcasts(remaining);
           if (replacesSelected) { selectedViewRef.current = key; setSelectedBroadcastId(key); }
-          mediaAnnouncementsRef.current.set(key, { kind: data.kind, displayName: data.displayName });
-          if (data.transport === "sfu" && data.sfuSessionId && data.sfuTracks?.length) {
-            const safeTracks: SfuTrackDescriptor[] = data.sfuTracks.filter((track) =>
-              track.sessionId === data.sfuSessionId &&
-              (track.kind === "audio" || track.kind === "video") &&
-              track.trackName.length > 0,
-            ).map((track) => ({ sessionId: track.sessionId, trackName: track.trackName, kind: track.kind, ...(track.simulcast === true ? { simulcast: true } : {}) }));
+          if (sfu && data.sfuSessionId && data.sfuTracks?.length) {
             if (!safeTracks.length) return;
             if (data.kind === "screen") {
-              announcedScreensRef.current.set(key, { id: key, sessionId: senderSessionId, userId: senderUserId, streamId: data.streamId, displayName: data.displayName, tracks: safeTracks });
-              commitAnnouncedScreens();
               // Assina sozinho só quem já assistia essa pessoa (republicação ou nova tela dela) ou pediu para assistir.
               const keepsWatching = superseded.length > 0 || replacesSelected || remoteBroadcastsRef.current.some((item) => item.id === key);
               if (!keepsWatching && !liveWatchWaitsFor(senderUserId)) return;
             }
-            void subscribeSfuBroadcast(senderSessionId, senderUserId, data.streamId, data.kind, data.displayName, safeTracks, data.e2ee === true);
+            void subscribeSfuBroadcast(senderSessionId, senderUserId, data.streamId, data.kind, data.displayName, safeTracks, requiresEncryption(data.e2ee));
             return;
           }
           // A webcam de quem transmitia pelo SFU voltou para a malha (queda da sessão dele): solta a assinatura velha;
@@ -5786,6 +5797,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     try {
       screenStreamRef.current = stream;
       screenSharingRef.current = true;
+      sendScreenPresence();
       setScreenSharing(true);
       setScreenHasAudio(stream.getAudioTracks().length > 0);
       applyScreenContentHints(stream);
@@ -5927,6 +5939,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   async function publishCapturedScreenStream(stream: MediaStream, readyNotice: string) {
     screenStreamRef.current = stream;
     screenSharingRef.current = true;
+    sendScreenPresence();
     setScreenSharing(true);
     setScreenHasAudio(stream.getAudioTracks().length > 0);
     applyScreenContentHints(stream);
@@ -5980,6 +5993,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     screenStreamRef.current = null;
     setScreenSharing(false);
     screenSharingRef.current = false;
+    sendScreenPresence(); // antes do media_stop: quem assiste pode confiar na presença sem tela (presence_state)
     broadcastWire({ type: "screen_state", active: false });
     if (nativeSourceMinimizedRef.current) {
       nativeSourceMinimizedRef.current = false;
@@ -6167,12 +6181,57 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   function cancelLiveWatch() { if (liveWatchRef.current.phase !== "idle") setLiveWatch(LIVE_WATCH_IDLE); }
 
-  function commitAnnouncedScreens() { setAnnouncedScreens([...announcedScreensRef.current.values()]); }
+  function commitAnnouncedScreens() { setAnnouncedScreens(announcementsRef.current.watchableScreens()); }
 
-  function forgetAnnouncedScreens(matches: (item: AnnouncedScreen) => boolean) {
-    let changed = false;
-    for (const [id, item] of announcedScreensRef.current) if (matches(item)) { announcedScreensRef.current.delete(id); changed = true; }
-    if (changed) commitAnnouncedScreens();
+  // Tira só o anúncio (e a capa) de algo que não estou assistindo — snapshot do backend que o desmente, linger de
+  // quem transmite. O que já assisto só sai por parada explícita, peer_left ou fim da faixa.
+  function forgetAnnouncement(item: MediaAnnouncement) {
+    if (remoteBroadcastsRef.current.some((broadcast) => broadcast.id === item.id)) return;
+    announcementsRef.current.stop(item.id);
+    stoppedBroadcastsRef.current.add(item.id);
+    commitAnnouncedScreens();
+  }
+
+  // signal_ready (com ou sem retomada) e o anúncio guardado no registro de cada sessão: o que o backend tem entra (o
+  // mesmo caminho de um sfu_media_state, inclusive a substituição); o que ele desmente sai.
+  function applyMediaSnapshot(peers: PeerInfo[]) {
+    for (const peer of peers) for (const media of peer.media ?? []) handleWireMessage(JSON.stringify(wireFromSnapshotMedia(media, peer.displayName) satisfies WireMessage), peer.sessionId);
+    for (const item of announcementsRef.current.staleAfterSnapshot(peers)) forgetAnnouncement(item);
+    const state = liveWatchRef.current;
+    if (state.phase === "connecting" && state.request.kind === "screen") endLiveWatchIfScreenGone(state.request.userId);
+  }
+
+  // Quem transmite retomou a sessão: o anúncio guardado no backend foi limpo ao entrar em linger.
+  function reannounceSfuMedia() {
+    const screen = screenStreamRef.current;
+    const screenPublication = screenSfuPublicationRef.current;
+    if (screen && screenPublication && screenSharingRef.current) sendSfuMediaState(true, screen.id, screenPublication);
+    const camera = cameraStreamRef.current;
+    if (camera && cameraSfuPublicationRef.current) announceCamera(camera);
+  }
+
+  // Quem transmite recebeu pedido de um streamId que não é o atual (republicação, cópia P2P): reanuncia a tela atual,
+  // se houver, e diz à sala que aquele acabou. Sem isso o espectador esperava as duas tentativas de 12 s.
+  function answerEndedStream(streamId: string) {
+    const now = Date.now();
+    if (now - (endedStreamAnsweredAtRef.current.get(streamId) ?? -Infinity) < 3_000) return;
+    endedStreamAnsweredAtRef.current.set(streamId, now);
+    console.warn("Concord: pedido de uma transmissão que já acabou; avisando a sala", streamId);
+    const screen = screenStreamRef.current;
+    const publication = screenSfuPublicationRef.current;
+    if (screen && publication && screenSharingRef.current) sendSfuMediaState(true, screen.id, publication);
+    sendSignal({ type: "media_stop", kind: "screen", streamId });
+  }
+
+  // "Assistir" de uma tela que não existe mais (parada explícita, ou todas as sessões da pessoa sem tela): erro na hora.
+  function endLiveWatchIfScreenGone(userId: string, stopped = false) {
+    const state = liveWatchRef.current;
+    if (state.phase !== "connecting" || state.request.kind !== "screen" || state.request.userId !== userId || userId === user.id) return false;
+    if (fulfillPendingLiveWatch()) return false;
+    const presence = [...voicePeerInfoBySessionRef.current.values()].filter((peer) => peer.userId === userId).map((peer) => peer.screenSharing);
+    if (!screenSourceGone({ announced: announcementsRef.current.ofUser(userId, "screen").length > 0, receiving: remoteBroadcastsRef.current.some((item) => item.userId === userId && item.kind === "screen"), stopped, presence })) return false;
+    setLiveWatch(liveWatchEnded(state));
+    return true;
   }
 
   function liveWatchWaitsFor(userId: string) {
@@ -6182,9 +6241,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   // Clicou em Assistir: só agora assina no SFU a tela anunciada dessa pessoa.
   function subscribeAnnouncedScreen(userId: string) {
-    for (const item of announcedScreensRef.current.values())
+    for (const item of announcementsRef.current.watchableScreens())
       if (item.userId === userId && !remoteBroadcastsRef.current.some((broadcast) => broadcast.id === item.id))
-        void subscribeSfuBroadcast(item.sessionId, item.userId, item.streamId, "screen", item.displayName, item.tracks);
+        void subscribeSfuBroadcast(item.sessionId, item.userId, item.streamId, "screen", item.displayName, item.tracks, item.requireEncrypted);
   }
 
   // Parar de assistir: fecha a assinatura no SFU (para de baixar o vídeo e o áudio) e a tela volta
@@ -6193,7 +6252,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (selectedViewRef.current === broadcastId) selectFallbackSource();
     const item = remoteBroadcastsRef.current.find((broadcast) => broadcast.id === broadcastId);
     const tracks = sfuRemoteTracksRef.current.get(broadcastId);
-    if (!item || !tracks || !announcedScreensRef.current.has(broadcastId)) return;
+    if (!item || !tracks || !isWatchableScreen(announcementsRef.current.get(broadcastId))) return;
     sfuRemoteTracksRef.current.delete(broadcastId);
     commitRemoteBroadcasts(remoteBroadcastsRef.current.filter((broadcast) => broadcast.id !== broadcastId));
     item.stream.getTracks().forEach((track) => track.stop());
@@ -6205,7 +6264,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   // Fechar o palco/o miniplayer: as telas abertas em outra janela continuam (a janela tem o próprio "Parar de assistir").
   function stopWatchingAllScreens() {
-    const watched = remoteBroadcastsRef.current.filter((item) => announcedScreensRef.current.has(item.id)).map((item) => item.id);
+    const watched = remoteBroadcastsRef.current.filter((item) => isWatchableScreen(announcementsRef.current.get(item.id))).map((item) => item.id);
     for (const id of screensToStopWatching(watched, openPopoutIds())) stopWatchingBroadcast(id);
   }
 
@@ -6242,23 +6301,22 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   function requestLiveWatchMedia(state: LiveWatchState) {
     if (state.phase !== "connecting" || state.request.kind !== "screen") return;
     subscribeAnnouncedScreen(state.request.userId);
-    for (const [sessionId, info] of voicePeerInfoBySessionRef.current) {
-      if (info.userId !== state.request.userId) continue;
-      for (const [key, announcement] of mediaAnnouncementsRef.current)
-        if (key.startsWith(`${sessionId}:`) && announcement.kind === "screen") requestScreenMeshFallback(sessionId, key.slice(sessionId.length + 1));
-    }
+    for (const item of announcementsRef.current.ofUser(state.request.userId, "screen"))
+      if (voicePeerInfoBySessionRef.current.has(item.sessionId)) requestScreenMeshFallback(item.sessionId, item.streamId);
   }
 
   function requestLiveWatch(userId: string, kind: "screen" | "camera" | "sync") {
     setLiveSourcePickerOpen(false);
     setPinnedTileId("");
     setLiveWatch(startLiveWatch({ userId, kind }, Date.now()));
-    if (!fulfillPendingLiveWatch() && kind === "screen") subscribeAnnouncedScreen(userId);
+    if (!fulfillPendingLiveWatch() && kind === "screen" && !endLiveWatchIfScreenGone(userId)) subscribeAnnouncedScreen(userId);
   }
 
   function retryLiveWatchNow() {
     setLiveWatch(retryLiveWatch(liveWatchRef.current, Date.now()));
-    if (!fulfillPendingLiveWatch()) requestLiveWatchMedia(liveWatchRef.current);
+    const state = liveWatchRef.current;
+    if (fulfillPendingLiveWatch() || (state.phase === "connecting" && state.request.kind === "screen" && endLiveWatchIfScreenGone(state.request.userId))) return;
+    requestLiveWatchMedia(state);
   }
 
   // O <video> remoto às vezes recusa o play() logo depois de trocar o
@@ -6347,7 +6405,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (removed) discardRemoteBroadcastResources(removed);
     else {
       stoppedBroadcastsRef.current.add(broadcastId);
-      mediaAnnouncementsRef.current.delete(broadcastId);
+      if (announcementsRef.current.stop(broadcastId)) commitAnnouncedScreens();
       remoteTrackStreamsRef.current.delete(broadcastId);
       const sfuTracks = sfuRemoteTracksRef.current.get(broadcastId);
       if (sfuTracks) sfuSessionRef.current?.forgetSubscription(sfuTracks);
@@ -6364,8 +6422,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     // ter sido anunciada pelo DataChannel. Nesse caso ela só vale para o ID
     // antigo; sem anúncio mais novo, removemos também qualquer faixa congelada
     // do mesmo participante/tipo, mesmo que o navegador tenha trocado o ID.
-    const hasNewerAnnouncement = Boolean(exactId) && [...mediaAnnouncementsRef.current]
-      .some(([id, announcement]) => id !== exactId && id.startsWith(`${sessionId}:`) && announcement.kind === kind);
+    const hasNewerAnnouncement = Boolean(exactId) && announcementsRef.current.hasOther(sessionId, kind, exactId);
     const removeEveryOwnedTrack = !exactId || !hasNewerAnnouncement;
     const removedIds = new Set(
       remoteBroadcastsRef.current
@@ -6373,15 +6430,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         .map((item) => item.id),
     );
     if (exactId) removedIds.add(exactId);
-    for (const [id, announcement] of mediaAnnouncementsRef.current)
-      if (id === exactId || (removeEveryOwnedTrack && id.startsWith(`${sessionId}:`) && announcement.kind === kind)) removedIds.add(id);
+    for (const item of announcementsRef.current.ofSession(sessionId, kind))
+      if (item.id === exactId || removeEveryOwnedTrack) removedIds.add(item.id);
 
     for (const item of remoteBroadcastsRef.current)
       if (removedIds.has(item.id)) discardRemoteBroadcastResources(item);
-    forgetAnnouncedScreens((item) => removedIds.has(item.id));
+    if (announcementsRef.current.removeWhere((item) => removedIds.has(item.id)).length) commitAnnouncedScreens();
     for (const id of removedIds) {
       stoppedBroadcastsRef.current.add(id);
-      mediaAnnouncementsRef.current.delete(id);
       remoteTrackStreamsRef.current.delete(id);
       const sfuTracks = sfuRemoteTracksRef.current.get(id);
       if (sfuTracks) sfuSessionRef.current?.forgetSubscription(sfuTracks);
@@ -6397,8 +6453,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   function discardRemoteBroadcastResources(item: RemoteBroadcast) {
     stoppedBroadcastsRef.current.add(item.id);
-    mediaAnnouncementsRef.current.delete(item.id);
-    forgetAnnouncedScreens((announced) => announced.id === item.id);
+    if (announcementsRef.current.stop(item.id)) commitAnnouncedScreens();
     remoteTrackStreamsRef.current.delete(item.id);
     remoteScreenStreamIdsRef.current.delete(item.stream.id);
     const sfuTracks = sfuRemoteTracksRef.current.get(item.id);
@@ -6507,8 +6562,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }
     const remote = remoteBroadcastsRef.current.find((item) => item.id === focusId);
     if (remote) { selectBroadcast(remote); return; }
-    const announced = announcedScreensRef.current.get(focusId);
-    if (announced) requestLiveWatch(announced.userId, "screen");
+    const announced = announcementsRef.current.get(focusId);
+    if (isWatchableScreen(announced)) requestLiveWatch(announced.userId, "screen");
   }
 
   async function applyPlaybackState(paused: boolean, broadcast = true) {

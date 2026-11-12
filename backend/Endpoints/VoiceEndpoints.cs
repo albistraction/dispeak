@@ -193,13 +193,14 @@ internal static class VoiceEndpoints
             return Results.Ok(new { members = payload });
         });
 
-        app.MapPost("/api/voice/{channelId:guid}/presence", async (Guid channelId, VoicePresenceRequest input, AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>
+        // `?sessionId=` opcional: a presença quente só muda para essa sessão de voz (RT-01).
+        app.MapPost("/api/voice/{channelId:guid}/presence", async (Guid channelId, Guid? sessionId, VoicePresenceRequest input, AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>
         {
             var user = await CurrentUser(context, db, ct);
             if (user is null) return Results.Unauthorized();
             if (!await db.UpsertVoicePresenceAsync(channelId, user.Id, input.Level, input.Muted, input.OutputMuted, input.ScreenSharing, input.SyncSession, input.SyncSessionConductor, ct))
                 return Results.NotFound(new { message = "Sala de voz não encontrada." });
-            signaling.UpdatePresence(channelId, user.Id, input.Level, input.Muted, input.OutputMuted, input.ScreenSharing, input.SyncSession, input.SyncSessionConductor);
+            signaling.UpdatePresence(channelId, user.Id, sessionId, input.Level, input.Muted, input.OutputMuted, input.ScreenSharing, input.SyncSession, input.SyncSessionConductor);
             return Results.Ok(new { joined = true });
         });
 

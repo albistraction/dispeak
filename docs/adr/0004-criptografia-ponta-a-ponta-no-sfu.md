@@ -61,7 +61,9 @@ o TURN, quando usado, só repassa pacotes cifrados.
   (`request_mesh_fallback`).
 - **Compatibilidade na implantação**: o anúncio de mídia leva `e2ee: true`.
   Quadro sem trailer de quem não anunciou E2EE (cliente antigo) passa em claro,
-  como antes.
+  como antes. Desde 2026-11-12 só um `e2ee: false` **explícito** conta como "não
+  anunciou": anúncio sem o campo (ou que o perdeu no caminho, como a conversão
+  do `sfu_media_state` do WebSocket fazia) exige quadro cifrado.
 
 ## Consequências
 

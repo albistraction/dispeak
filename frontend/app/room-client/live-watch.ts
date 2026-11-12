@@ -10,7 +10,7 @@ export type LiveWatchRequest = { userId: string; kind: LiveWatchKind };
 export type LiveWatchState =
   | { phase: "idle" }
   | { phase: "connecting"; request: LiveWatchRequest; startedAt: number; attempt: number }
-  | { phase: "failed"; request: LiveWatchRequest; attempt: number };
+  | { phase: "failed"; request: LiveWatchRequest; attempt: number; reason?: "ended" };
 
 export const LIVE_WATCH_IDLE: LiveWatchState = { phase: "idle" };
 /** Espera por tentativa — cobre entrar na voz, ICE e a assinatura no SFU com folga. */
@@ -29,6 +29,20 @@ export function liveWatchTimedOut(state: LiveWatchState, now: number): LiveWatch
   if (state.phase !== "connecting") return { next: state, action: "none" };
   if (state.attempt >= LIVE_WATCH_MAX_ATTEMPTS) return { next: { phase: "failed", request: state.request, attempt: state.attempt }, action: "fail" };
   return { next: { phase: "connecting", request: state.request, startedAt: now, attempt: state.attempt + 1 }, action: "retry" };
+}
+
+/** Quem transmite confirmou que a transmissão acabou (`media_stop`, presença sem tela, snapshot do backend):
+ * erro NA HORA, sem esperar as duas tentativas de 12 s. */
+export function liveWatchEnded(state: LiveWatchState): LiveWatchState {
+  return state.phase === "idle" ? state : { phase: "failed", request: state.request, attempt: state.attempt, reason: "ended" };
+}
+
+/** A tela pedida não existe mais: nenhum anúncio, nada chegando, e ou houve parada explícita ou todas as sessões
+ * conhecidas da pessoa dizem não transmitir. Sem sessão conhecida (ainda entrando na voz) continua esperando. */
+export function screenSourceGone(input: { announced: boolean; receiving: boolean; stopped?: boolean; presence: readonly (boolean | null | undefined)[] }): boolean {
+  if (input.announced || input.receiving) return false;
+  if (input.stopped) return true;
+  return input.presence.length > 0 && input.presence.every((sharing) => sharing === false);
 }
 
 /** "Tentar de novo" depois do erro recomeça a contagem do zero. */
@@ -57,11 +71,12 @@ export function matchLiveWatch(request: LiveWatchRequest, sources: LiveWatchSour
 export function liveWatchTitle(state: LiveWatchState): string {
   if (state.phase === "idle") return "";
   const what = state.request.kind === "sync" ? "a sessão sincronizada" : state.request.kind === "camera" ? "a webcam" : "a transmissão";
-  if (state.phase === "failed") return `Não foi possível abrir ${what}`;
+  if (state.phase === "failed") return state.reason === "ended" ? "A transmissão acabou" : `Não foi possível abrir ${what}`;
   return state.request.kind === "sync" ? "Conectando à sessão sincronizada…" : state.request.kind === "camera" ? "Conectando à webcam…" : "Conectando à transmissão…";
 }
 
 export function liveWatchDescription(state: LiveWatchState, displayName: string): string {
+  if (state.phase === "failed" && state.reason === "ended") return `${displayName || "Essa pessoa"} não está mais transmitindo a tela.`;
   if (state.phase === "failed") return `${displayName ? `A mídia de ${displayName}` : "A mídia"} não chegou. Talvez a transmissão tenha acabado ou a conexão esteja instável.`;
   if (state.phase === "connecting") return state.attempt > 1 ? "Está demorando mais que o normal. Pedindo a mídia de novo…" : displayName ? `Abrindo o que ${displayName} está mostrando.` : "Abrindo a mídia ao vivo.";
   return "";

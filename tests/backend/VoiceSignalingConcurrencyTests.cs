@@ -502,4 +502,178 @@ public class VoiceSignalingConcurrencyTests
         cts.Cancel();
         await Task.WhenAny(Task.WhenAll(publisherRun, viewerRun), Task.Delay(1000));
     }
+
+    // ---- Transmissões fantasmas: o backend é a fonte da verdade do anúncio de tela (ARQ-08) ----
+
+    private const string ScreenAnnounce = """{"type":"sfu_media_state","kind":"screen","active":true,"streamId":"tela-1","sfuSessionId":"sfu-a","e2ee":true,"sfuTracks":[{"sessionId":"sfu-a","trackName":"v","kind":"video"}]}""";
+
+    private static JsonElement? FindMessage(ControllableWebSocket socket, string type, Func<JsonElement, bool>? where = null)
+    {
+        lock (socket.SentMessages)
+            foreach (var message in socket.SentMessages)
+            {
+                var root = JsonDocument.Parse(message).RootElement;
+                if (root.GetProperty("type").GetString() == type && (where?.Invoke(root) ?? true)) return root.Clone();
+            }
+        return null;
+    }
+
+    private static Guid SessionIdOf(ControllableWebSocket socket) => Guid.Parse(FindMessage(socket, "signal_ready")!.Value.GetProperty("sessionId").GetString()!);
+
+    private static JsonElement PeerIn(JsonElement signalReady, Guid sessionId) =>
+        signalReady.GetProperty("peers").EnumerateArray().Single(peer => peer.GetProperty("sessionId").GetGuid() == sessionId);
+
+    private static async Task<(ControllableWebSocket Socket, Task Run, Guid SessionId)> JoinAsync(VoiceSignalingRegistry registry, Guid roomId, AppUser user, CancellationToken token)
+    {
+        var socket = new ControllableWebSocket();
+        var run = registry.Test_RunSessionAsync(roomId, user.Id, user.DisplayName, socket, token);
+        await WaitUntilAsync(() => FindMessage(socket, "signal_ready") is not null);
+        return (socket, run, SessionIdOf(socket));
+    }
+
+    // Reprodução do relato: o WebSocket de quem assiste está em retomada quando quem transmite para a tela. O
+    // media_stop não chega a ninguém com socket fechado; antes, o signal_ready da retomada não trazia a mídia de
+    // cada par e a capa "Assistir" ficava até quem transmitia sair ou retransmitir.
+    [Fact]
+    public async Task Parada_perdida_durante_a_retomada_some_no_signal_ready_de_quem_assiste()
+    {
+        var backplane = new InMemoryVoiceRealtimeBackplane(new VoiceBackplaneStore());
+        var registry = new VoiceSignalingRegistry(NullLogger<VoiceSignalingRegistry>.Instance, backplane, "instance-a") { LingerGraceOverrideForTests = TimeSpan.FromMinutes(5) };
+        var roomId = Guid.NewGuid();
+        var publisher = Usuario("Ana");
+        var viewer = Usuario("Bia");
+        using var cts = new CancellationTokenSource();
+        var a = await JoinAsync(registry, roomId, publisher, cts.Token);
+        var b = await JoinAsync(registry, roomId, viewer, cts.Token);
+        a.Socket.Enqueue(ScreenAnnounce);
+        await WaitUntilAsync(() => FindMessage(b.Socket, "sfu_media_state") is not null);
+
+        b.Socket.Drop();
+        await WaitUntilAsync(() => backplane.GetSessionAsync(roomId, b.SessionId, CancellationToken.None).Result?.State == "lingering");
+        a.Socket.Enqueue("""{"type":"media_stop","kind":"screen","streamId":"tela-1"}""");
+        await Task.Delay(80);
+
+        var ticket = await registry.CreateTicketAsync(roomId, viewer, b.SessionId, CancellationToken.None);
+        Assert.Equal(b.SessionId, ticket.SessionId);
+        var resumed = new ControllableWebSocket();
+        var resumedRun = registry.Test_ResumeSessionAsync(roomId, b.SessionId, viewer.Id, viewer.DisplayName, resumed, cts.Token);
+        await WaitUntilAsync(() => FindMessage(resumed, "signal_ready") is not null);
+        var peer = PeerIn(FindMessage(resumed, "signal_ready")!.Value, a.SessionId);
+        Assert.True(peer.TryGetProperty("media", out var media), "signal_ready precisa trazer o anúncio de cada par");
+        Assert.Empty(media.EnumerateArray());
+
+        cts.Cancel();
+        await Task.WhenAny(Task.WhenAll(a.Run, b.Run, resumedRun), Task.Delay(1000));
+    }
+
+    [Fact]
+    public async Task Quem_entra_depois_recebe_o_anuncio_de_tela_no_snapshot_com_a_flag_e2ee()
+    {
+        var registry = new VoiceSignalingRegistry(NullLogger<VoiceSignalingRegistry>.Instance);
+        var roomId = Guid.NewGuid();
+        using var cts = new CancellationTokenSource();
+        var a = await JoinAsync(registry, roomId, Usuario("Ana"), cts.Token);
+        a.Socket.Enqueue("""{"type":"presence_update","level":0,"muted":false,"outputMuted":false,"screenSharing":true}""");
+        a.Socket.Enqueue(ScreenAnnounce);
+        await Task.Delay(80);
+        var c = await JoinAsync(registry, roomId, Usuario("Caio"), cts.Token);
+
+        var peer = PeerIn(FindMessage(c.Socket, "signal_ready")!.Value, a.SessionId);
+        Assert.True(peer.GetProperty("screenSharing").GetBoolean());
+        var media = Assert.Single(peer.GetProperty("media").EnumerateArray());
+        Assert.Equal("screen", media.GetProperty("kind").GetString());
+        Assert.Equal("tela-1", media.GetProperty("streamId").GetString());
+        Assert.Equal("sfu-a", media.GetProperty("sfuSessionId").GetString());
+        Assert.True(media.GetProperty("e2ee").GetBoolean());
+        Assert.Equal("v", media.GetProperty("sfuTracks")[0].GetProperty("trackName").GetString());
+
+        cts.Cancel();
+        await Task.WhenAny(Task.WhenAll(a.Run, c.Run), Task.Delay(1000));
+    }
+
+    // Saída abrupta de quem transmite: antes a capa e o "Ao vivo" ficavam os 75 s inteiros do linger.
+    [Fact]
+    public async Task Quem_transmite_entra_em_linger_e_a_sala_recebe_media_stop_na_hora()
+    {
+        var backplane = new InMemoryVoiceRealtimeBackplane(new VoiceBackplaneStore());
+        var registry = new VoiceSignalingRegistry(NullLogger<VoiceSignalingRegistry>.Instance, backplane, "instance-a") { LingerGraceOverrideForTests = TimeSpan.FromMinutes(5) };
+        var roomId = Guid.NewGuid();
+        using var cts = new CancellationTokenSource();
+        var a = await JoinAsync(registry, roomId, Usuario("Ana"), cts.Token);
+        var b = await JoinAsync(registry, roomId, Usuario("Bia"), cts.Token);
+        var updates = new List<VoiceRosterChange>();
+        a.Socket.Enqueue("""{"type":"presence_update","level":0,"muted":false,"outputMuted":false,"screenSharing":true}""");
+        a.Socket.Enqueue(ScreenAnnounce);
+        await WaitUntilAsync(() => FindMessage(b.Socket, "sfu_media_state") is not null);
+        await Task.Delay(30);
+        registry.RosterChanged += change => { lock (updates) updates.Add(change); };
+
+        a.Socket.Drop();
+        await WaitUntilAsync(() => FindMessage(b.Socket, "media_stop") is not null);
+        var stop = FindMessage(b.Socket, "media_stop")!.Value;
+        Assert.Equal(a.SessionId, stop.GetProperty("senderSessionId").GetGuid());
+        Assert.Equal("tela-1", stop.GetProperty("streamId").GetString());
+        Assert.Equal("linger", stop.GetProperty("reason").GetString());
+        lock (b.Socket.SentMessages) Assert.DoesNotContain(b.Socket.SentMessages, message => message.Contains("peer_left", StringComparison.Ordinal));
+        var record = await backplane.GetSessionAsync(roomId, a.SessionId, CancellationToken.None);
+        Assert.Equal("lingering", record!.State);
+        Assert.Null(record.ScreenAnnouncement);
+        Assert.False(record.ScreenSharing);
+        // a sidebar dos outros perde o "Ao vivo" sem esperar o fim do linger
+        await WaitUntilAsync(() => { lock (updates) return updates.Any(change => change.Kind == VoiceRosterChangeKind.Updated && change.Presence.SessionId == a.SessionId && !change.Presence.ScreenSharing); });
+
+        cts.Cancel();
+        await Task.WhenAny(Task.WhenAll(a.Run, b.Run), Task.Delay(1000));
+    }
+
+    [Fact]
+    public async Task Presenca_sem_tela_limpa_o_anuncio_guardado_e_parada_de_stream_antigo_nao_leva_o_atual()
+    {
+        var backplane = new InMemoryVoiceRealtimeBackplane(new VoiceBackplaneStore());
+        var registry = new VoiceSignalingRegistry(NullLogger<VoiceSignalingRegistry>.Instance, backplane, "instance-a");
+        var roomId = Guid.NewGuid();
+        using var cts = new CancellationTokenSource();
+        var a = await JoinAsync(registry, roomId, Usuario("Ana"), cts.Token);
+        VoiceMediaAnnouncement? Stored() => backplane.GetSessionAsync(roomId, a.SessionId, CancellationToken.None).Result?.ScreenAnnouncement;
+
+        a.Socket.Enqueue("""{"type":"presence_update","level":0,"muted":false,"outputMuted":false,"screenSharing":true}""");
+        a.Socket.Enqueue(ScreenAnnounce);
+        await WaitUntilAsync(() => Stored() is not null);
+        a.Socket.Enqueue("""{"type":"media_stop","kind":"screen","streamId":"tela-velha"}""");
+        a.Socket.Enqueue("""{"type":"presence_update","level":5,"muted":false,"outputMuted":false,"screenSharing":true}""");
+        await Task.Delay(80);
+        Assert.Equal("tela-1", Stored()?.StreamId);
+
+        a.Socket.Enqueue("""{"type":"presence_update","level":0,"muted":false,"outputMuted":false,"screenSharing":false}""");
+        await WaitUntilAsync(() => Stored() is null);
+
+        cts.Cancel();
+        await Task.WhenAny(a.Run, Task.Delay(1000));
+    }
+
+    // RT-01: POST /api/voice/{id}/presence atualizava todas as sessões do usuário na sala — a aba que entrava (sem
+    // tela) apagava o screenSharing da outra aba que transmitia.
+    [Fact]
+    public async Task Presenca_REST_atualiza_so_a_sessao_informada()
+    {
+        var registry = new VoiceSignalingRegistry(NullLogger<VoiceSignalingRegistry>.Instance);
+        var roomId = Guid.NewGuid();
+        var user = Usuario("Ana");
+        using var cts = new CancellationTokenSource();
+        var first = await JoinAsync(registry, roomId, user, cts.Token);
+        var second = await JoinAsync(registry, roomId, user, cts.Token);
+        first.Socket.Enqueue("""{"type":"presence_update","level":0,"muted":false,"outputMuted":false,"screenSharing":true}""");
+        await WaitUntilAsync(() => registry.Test_SessionSnapshot(roomId, first.SessionId)?.ScreenSharing == true);
+
+        Assert.True(registry.UpdatePresence(roomId, user.Id, second.SessionId, 0, true, false, screenSharing: false));
+        Assert.True(registry.Test_SessionSnapshot(roomId, first.SessionId)!.ScreenSharing);
+        Assert.False(registry.Test_SessionSnapshot(roomId, first.SessionId)!.Muted);
+        Assert.True(registry.Test_SessionSnapshot(roomId, second.SessionId)!.Muted);
+        Assert.False(registry.UpdatePresence(roomId, user.Id, null, 0, true, false), "sem sessão não mexe em nenhuma");
+        Assert.False(registry.UpdatePresence(roomId, Guid.NewGuid(), first.SessionId, 0, true, false), "sessão de outra conta");
+        Assert.True(registry.Test_SessionSnapshot(roomId, first.SessionId)!.ScreenSharing);
+
+        cts.Cancel();
+        await Task.WhenAny(Task.WhenAll(first.Run, second.Run), Task.Delay(1000));
+    }
 }

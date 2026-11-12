@@ -374,6 +374,32 @@ Causas do "às vezes demora/às vezes não abre", corrigidas:
 4. `streamVideoRef.play()` rejeitado logo depois de trocar o `srcObject`
    ficava em preto: `playStreamVideo` tenta de novo no `loadeddata`.
 
+### Transmissões fantasmas (2026-11-12)
+
+Capa "Assistir"/"Ao vivo" de quem já não transmitia: clicar dava as duas
+esperas de 12 s e "A mídia não chegou". O anúncio de tela era um evento
+pontual sem reconciliação (`media_stop` perdido por quem estava com o socket
+em retomada nunca era corrigido), quem transmitia ficava calado diante de um
+pedido de stream antigo, a saída abrupta segurava a capa pelos 75 s do linger
+e o cliente tinha dois mapas de anúncio paralelos. Decisão:
+
+- **O backend é a fonte da verdade do anúncio** (ARQ-08): o último
+  `sfu_media_state` ativo de cada sessão fica no registro do backplane
+  (`VoiceMediaAnnouncement`: ids opacos e a flag de E2EE, nunca mídia, SDP ou
+  chave). Limpa no `media_stop` do mesmo stream, na presença sem tela, no
+  linger e na remoção; sai em `signal_ready.peers[].media` e
+  `peer_joined.media`, e o cliente **substitui** os anúncios pelo snapshot
+  (com ou sem retomada).
+- Linger publica `media_stop` com `reason: "linger"` (a capa sai na hora; o que
+  já é assistido continua) e quem transmite reanuncia ao retomar.
+- Quem transmite responde a um pedido (`sfu_republish_request`,
+  `request_mesh_fallback`) de stream que não é o atual com `media_stop`; quem
+  assiste falha o "Assistir" na hora (`liveWatchEnded`).
+- Um mapa só no cliente (`frontend/app/room-client/screen-announcements.ts`).
+- ADR 0004 apertado: anúncio sem o campo `e2ee` exige quadro cifrado; só um
+  `e2ee: false` explícito assina em claro. A conversão do WebSocket descartava
+  a flag. Contrato em [realtime.md](../../docs/agent-index/realtime.md#anúncio-de-tela-fonte-da-verdade-no-backend-2026-11-12).
+
 ## Grade da chamada: Grade e Foco (2026-10-30)
 
 Comportamento da grade do Fluxer (AGPL-3.0) **reimplementado** no Dispeak —

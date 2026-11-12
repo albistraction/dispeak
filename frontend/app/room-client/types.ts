@@ -9,6 +9,7 @@ import type { ConnectionTestResult, RouteType } from "./network-diagnostics";
 import type { DiagnosticsReport } from "./diagnostics-report";
 import type { CeilingReason } from "./voice-priority";
 import type { CallConnectionState } from "./call-connection-state";
+import type { SnapshotMedia } from "./screen-announcements";
 
 export type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
 export type MessageReaction = { kind: "emoji" | "sticker"; value: string; count: number; reactedByMe: boolean };
@@ -24,7 +25,9 @@ export type SyncSourceTab = "catalog" | "youtube" | "url";
 export type MentionCandidate = { id: string; displayName: string; username: string; avatarUrl?: string | null };
 export type ChatMediaTab = "gifs" | "stickers" | "emoji";
 
-export type PeerInfo = { sessionId: string; userId: string; displayName: string; avatarUrl?: string | null; accentColor?: string; level?: number; muted?: boolean; outputMuted?: boolean; joinedAt?: string; callStartedAt?: string | null; lastSeen?: string };
+/** `screenSharing` vem do backend (presence_state, signal_ready, peer_joined); `media` é o anúncio de tela/webcam pelo SFU guardado
+ * no registro da sessão (signal_ready/peer_joined) — a fonte da verdade que substitui os anúncios locais (screen-announcements.ts). */
+export type PeerInfo = { sessionId: string; userId: string; displayName: string; avatarUrl?: string | null; accentColor?: string; level?: number; muted?: boolean; outputMuted?: boolean; joinedAt?: string; callStartedAt?: string | null; lastSeen?: string; screenSharing?: boolean; media?: SnapshotMedia[] | null };
 /** Payload authoritativo de início de sessão sincronizada — o mesmo shape trafega em `signal_ready.syncState` e em `SignalMessage["sync_state"].payload`.
  * `epoch` muda sempre que uma sessão nova começa ou o condutor troca — nunca reaproveitado.
  * `revision` é monotônica DENTRO do mesmo epoch; o backend rejeita revision menor que a já aplicada e qualquer mensagem de quem não é o condutor daquele epoch. */
@@ -34,7 +37,8 @@ export type SignalMessage =
   | ({ type: "peer_joined" } & PeerInfo)
   | { type: "peer_left"; sessionId: string; userId: string }
   | ({ type: "presence_state" } & PeerInfo)
-  | { type: "media_stop"; senderSessionId: string; kind: "screen" | "camera"; streamId: string }
+  // reason "linger": o backend avisa que o WebSocket de quem transmite caiu (a capa sai; o que já é assistido continua).
+  | { type: "media_stop"; senderSessionId: string; kind: "screen" | "camera"; streamId: string; reason?: "linger" }
   | { type: "sfu_media_state"; senderSessionId: string; senderUserId: string; displayName: string; kind: "screen" | "camera"; active: boolean; streamId: string; sfuSessionId?: string | null; sfuTracks?: SfuTrackDescriptor[] | null; e2ee?: boolean | null }
   // Plano de controle confiável pelo WebSocket para a sessão sincronizada
   // (início/fim apenas — a posição a cada heartbeat continua só no
