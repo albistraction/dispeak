@@ -111,7 +111,9 @@ export function dockVoiceLabel(state: CallConnectionState): { text: string; tone
   if (phase === "recovering") return { text: "Reconectando…", tone: "warning" };
   if (phase === "connecting") return { text: "Conectando…", tone: "warning" };
   if (phase === "offline-retrying") return { text: "Sem conexão — tentando de novo", tone: "danger" };
-  return { text: "Voz desconectada", tone: "danger" };
+  // "idle" com o dock à vista (ele só aparece com uma sala de voz ativa) é o instante entre o clique em entrar e a sala
+  // começar a conectar: antes saía "Voz desconectada" em vermelho por um momento a cada entrada.
+  return { text: "Conectando…", tone: "warning" };
 }
 
 /** Selo da minha transmissão; null sem transmissão (nem falha recente). */

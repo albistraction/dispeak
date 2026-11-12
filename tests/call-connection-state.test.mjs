@@ -45,6 +45,12 @@ test("cada fase da voz tem um rótulo em pt-BR, sem tirar a pessoa da chamada", 
   assert.equal(dockVoiceLabel(offline).tone, "danger");
 });
 
+// Regressão: ao entrar na chamada o dock aparece antes de a sala começar a conectar (estado "idle") e piscava
+// "Voz desconectada" em vermelho até ficar verde.
+test("entrando na chamada (ainda idle) o dock diz Conectando… em amarelo, nunca vermelho", () => {
+  assert.deepEqual(dockVoiceLabel(CALL_CONNECTION_IDLE), { text: "Conectando…", tone: "warning" });
+});
+
 // Depois do teardown de 60 s a voz fica em offline-retrying — nunca num
 // "failed" silencioso que só um clique manual tiraria.
 test("sinalização 'failed' (teardown) vira offline-retrying, não falha definitiva", () => {
