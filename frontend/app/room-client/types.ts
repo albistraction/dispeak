@@ -97,7 +97,8 @@ export type WireMessage =
   | { type: "e2ee_key_request" }
   // Relatório automático de transmissão ruim (ADR 0006): quem detectou pede ao outro lado (quem transmite, ou quem assiste
   // esta tela) a parte dele do log de estatísticas, com o mesmo reportId. Quem desligou o relatório ignora.
-  | { type: "quality_report_request"; reportId: string; streamId: string };
+  // `kind` "watch_failed" (2026-11-12): quem assiste clicou em Assistir e a tela nunca abriu; ausente = "quality".
+  | { type: "quality_report_request"; reportId: string; streamId: string; kind?: "quality" | "watch_failed" };
 
 // Assinatura mínima da IFrame Player API oficial do YouTube que este arquivo
 // realmente usa — evita depender de um pacote de tipos só para isso.

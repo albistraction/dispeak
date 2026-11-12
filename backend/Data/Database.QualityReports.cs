@@ -12,7 +12,7 @@ public sealed partial class AppDatabase
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
         await using (var create = new NpgsqlCommand("""
-            INSERT INTO stream_quality_reports (id, room_id, broadcaster_id, stream_id) VALUES (@id, @room, @broadcaster, @stream)
+            INSERT INTO stream_quality_reports (id, room_id, broadcaster_id, stream_id, kind) VALUES (@id, @room, @broadcaster, @stream, @kind)
             ON CONFLICT (broadcaster_id, stream_id) DO NOTHING
             """, connection, transaction))
         {
@@ -20,6 +20,7 @@ public sealed partial class AppDatabase
             create.Parameters.AddWithValue("room", roomId);
             create.Parameters.AddWithValue("broadcaster", input.BroadcasterUserId);
             create.Parameters.AddWithValue("stream", input.StreamId!);
+            create.Parameters.AddWithValue("kind", QualityReportRules.KindOf(input));
             await create.ExecuteNonQueryAsync(ct);
         }
         Guid reportId; DateTimeOffset? emailedAt; string? skipped;
@@ -105,13 +106,13 @@ public sealed partial class AppDatabase
         var emails = new List<QualityReportEmail>();
         foreach (var id in send)
         {
-            Guid room = Guid.Empty, broadcaster = Guid.Empty; string broadcasterName = "", stream = ""; DateTimeOffset created = now;
-            await using (var head = new NpgsqlCommand("SELECT r.room_id, r.broadcaster_id, u.display_name, r.stream_id, r.created_at FROM stream_quality_reports r JOIN users u ON u.id=r.broadcaster_id WHERE r.id=@id", connection, transaction))
+            Guid room = Guid.Empty, broadcaster = Guid.Empty; string broadcasterName = "", stream = "", kind = QualityReportRules.KindQuality; DateTimeOffset created = now;
+            await using (var head = new NpgsqlCommand("SELECT r.room_id, r.broadcaster_id, u.display_name, r.stream_id, r.created_at, r.kind FROM stream_quality_reports r JOIN users u ON u.id=r.broadcaster_id WHERE r.id=@id", connection, transaction))
             {
                 head.Parameters.AddWithValue("id", id);
                 await using var reader = await head.ExecuteReaderAsync(ct);
                 if (!await reader.ReadAsync(ct)) continue;
-                room = reader.GetGuid(0); broadcaster = reader.GetGuid(1); broadcasterName = reader.GetString(2); stream = reader.GetString(3); created = reader.GetFieldValue<DateTimeOffset>(4);
+                room = reader.GetGuid(0); broadcaster = reader.GetGuid(1); broadcasterName = reader.GetString(2); stream = reader.GetString(3); created = reader.GetFieldValue<DateTimeOffset>(4); kind = reader.GetString(5);
             }
             var parts = new List<QualityReportPartView>();
             await using (var body = new NpgsqlCommand("""
@@ -123,7 +124,7 @@ public sealed partial class AppDatabase
                 await using var reader = await body.ExecuteReaderAsync(ct);
                 while (await reader.ReadAsync(ct)) parts.Add(new QualityReportPartView(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetString(5), reader.GetFieldValue<DateTimeOffset>(6)));
             }
-            emails.Add(new QualityReportEmail(id, room, broadcaster, broadcasterName, stream, created, parts));
+            emails.Add(new QualityReportEmail(id, room, broadcaster, broadcasterName, stream, created, parts, kind));
         }
         await transaction.CommitAsync(ct);
         return (emails, skip.Length);

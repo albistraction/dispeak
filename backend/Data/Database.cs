@@ -375,7 +375,10 @@ public sealed partial class AppDatabase : IAsyncDisposable
                 created_at timestamptz NOT NULL DEFAULT now(),
                 UNIQUE (report_id, author_id, role)
             )
-            """
+            """,
+            // ADR 0006, extensão de 2026-11-12: "clicou em Assistir e a transmissão nunca abriu" usa as mesmas tabelas (e o
+            // mesmo limite de 5 e-mails/dia); kind diz qual dos dois casos o relatório é. Linhas antigas = "quality".
+            "ALTER TABLE stream_quality_reports ADD COLUMN IF NOT EXISTS kind varchar(20) NOT NULL DEFAULT 'quality'"
         };
         foreach (var sql in statements)
         {

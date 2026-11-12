@@ -56,8 +56,9 @@ import { buildVoiceChain, type PackageWorklet, type SuppressorWasm, type VoiceCh
 import { StreamDebugOverlay } from "./room-client/stream-debug-overlay";
 import { applyOutputToElement, onOutputDeviceChange, routedOutput } from "./audio-output";
 import { STREAM_DEBUG_STORAGE_KEY, outboundUsesHardware, readVideoStats, sentKbpsAllLayers, topLayerSoftwareFallback, type StreamStatsSnapshot } from "./room-client/stream-stats";
-import { appendStreamLog, formatStreamLog, readScreenAudioInbound, readStreamLogCounters, stepStreamLog, streamLogReaderIdle, type ScreenAudioSnapshot } from "./room-client/stream-log";
-import { QUALITY_LOG_LIMIT, QUALITY_RING_SECONDS, QUALITY_TAIL_MS, parseQualityReportRequest, qualityAnswerSummary, qualityBroadcastKey, qualityReportBody, qualitySummary, qualityWatchIdle, stepQualityWatch, viewerSeesScreen, type QualitySource } from "./room-client/quality-report";
+import { appendStreamLog, formatStreamLog, readScreenAudioInbound, readStreamLogCounters, stepStreamLog, streamLogReaderIdle, type ScreenAudioSnapshot, type StreamLogEntry } from "./room-client/stream-log";
+import { appendWatchLog, sanitizeDiagnosticError, selectedPairType, senderWatchEntry, senderWatchSummary, watchFailureReportable, watchFailureSummary, watchLogEntry, watchReportStreamId, type SenderWatchSnapshot, type WatchProbe } from "./room-client/watch-report";
+import { QUALITY_LOG_LIMIT, QUALITY_RING_SECONDS, QUALITY_TAIL_MS, parseQualityReportRequest, qualityAnswerSummary, qualityBroadcastKey, qualityReportBody, qualitySummary, qualityWatchIdle, stepQualityWatch, viewerSeesScreen, type QualityReportBody, type QualitySource } from "./room-client/quality-report";
 import { BOTTLENECK_NOTICE_IDLE, CAPTURE_ADAPTATION_IDLE, CAPTURE_FALLBACK_FPS, SCREEN_BOTTLENECK_LABELS, SCREEN_BOTTLENECK_NOTICES, captureFpsBetween, diagnoseScreenBottleneck, markBottleneckAnnounced, pushScreenSample, stepBottleneckNotice, stepCaptureAdaptation, type ScreenBottleneck, OUTBOUND_RECOVERY_GATE_IDLE, evaluateOutboundStall, readOutboundProbe, stepOutboundRecoveryGate, type OutboundStallState, nativeSourceExpectsMotion, type NativeCaptureReading, withSourceMinimized } from "./room-client/stream-health";
 import { StreamStallIndicator } from "./room-client/stream-stall";
 import { MediaController, type MediaVolume } from "./room-client/media-controller";
@@ -486,6 +487,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const qualitySourcesRef = useRef(new Map<string, QualitySource>());
   const qualityReportedRef = useRef(new Set<string>());
   const qualityReportsRef = useRef(qualityReportsOn);
+  // "Clicou em Assistir e nunca abriu" (ADR 0006, 2026-11-12, watch-report.ts): o log de diagnóstico do "Conectando…" da
+  // tela pedida, o estado da assinatura no SFU de cada transmissão de tela e a chave estável desta página (sem anúncio).
+  const watchDiagRef = useRef<{ userId: string; startedAt: number; log: StreamLogEntry[] } | null>(null);
+  const watchSubscribeRef = useRef(new Map<string, { phase: string; error: string | null; tries: number }>());
+  const watchPageKeyRef = useRef("");
   // Última codificação aplicada por sender da tela (ver applyScreenEncoding).
   const appliedScreenEncodingRef = useRef(new WeakMap<RTCRtpSender, string>());
   // Saúde da transmissão (room-client/stream-health.ts): leituras recentes do sender de vídeo, a decisão de baixar
@@ -1107,7 +1113,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // Relatório automático de transmissão ruim (ADR 0006, room-client/quality-report.ts): sem UI, a cada 1 s lê o log de
   // estatísticas da minha tela (envio) e da tela remota que o player mostra (recepção), guarda os últimos 60 s e, com
   // problema sustentado, grava mais 2 min e manda ao backend. Desligado nas configurações: não coleta, não dispara, não responde.
-  useEffect(() => { qualityReportsRef.current = qualityReportsOn; }, [qualityReportsOn]);
+  useEffect(() => { qualityReportsRef.current = qualityReportsOn; if (!qualityReportsOn) watchDiagRef.current = null; }, [qualityReportsOn]);
   const qualityTick = useEffectEvent(async (isActive: () => boolean) => {
     const sources = qualitySourcesRef.current;
     const wanted = new Map<string, { direction: "in" | "out"; track: MediaStreamTrack; broadcasterUserId: string; streamId: string; senderSessionId: string; stream: MediaStream }>();
@@ -1166,6 +1172,60 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }, 1000);
     return () => { active = false; window.clearInterval(interval); flushQualitySources(); };
   }, [qualityReportsOn, activeVoiceChannelId]);
+  // "Clicou em Assistir e nunca abriu" (ADR 0006, extensão de 2026-11-12, room-client/watch-report.ts): enquanto o pedido de
+  // Assistir uma TELA de outra pessoa está em "Conectando…", uma linha de diagnóstico por segundo (só estados e números).
+  // Terminou em erro que não é "a transmissão acabou": a parte de quem assiste vai ao backend e a de quem transmite é
+  // pedida pelo datachannel. Desligado nas configurações: não coleta nem envia.
+  const watchProbeTick = useEffectEvent(async (isActive: () => boolean) => {
+    const state = liveWatchRef.current;
+    if (!qualityReportsOn || state.phase !== "connecting" || state.request.kind !== "screen" || state.request.userId === user.id) return;
+    let diag = watchDiagRef.current;
+    // pedido novo (outra pessoa, ou primeira tentativa de um novo clique/"Tentar de novo"): log do zero
+    if (!diag || diag.userId !== state.request.userId || (state.attempt === 1 && diag.startedAt !== state.startedAt)) diag = watchDiagRef.current = { userId: state.request.userId, startedAt: state.startedAt, log: [] };
+    const entry = await probeLiveWatch(state.request.userId, diag.startedAt, state.attempt);
+    if (isActive() && watchDiagRef.current === diag) appendWatchLog(diag.log, entry);
+  });
+  useEffect(() => {
+    if (!qualityReportsOn || liveWatch.phase !== "connecting" || liveWatch.request.kind !== "screen") return;
+    let active = true, busy = false;
+    const interval = window.setInterval(() => {
+      if (busy) return;
+      busy = true;
+      void watchProbeTick(() => active).catch((error: unknown) => console.warn("Concord: diagnóstico do Assistir falhou neste segundo", error)).finally(() => { busy = false; });
+    }, 1000);
+    return () => { active = false; window.clearInterval(interval); };
+  }, [qualityReportsOn, liveWatch]);
+  const reportWatchFailure = useEffectEvent(async (state: LiveWatchState) => {
+    if (state.phase !== "failed") return;
+    const announced = announcementsRef.current.ofUser(state.request.userId, "screen");
+    const announcement = announced.find((item) => item.transport === "sfu") ?? announced[0];
+    if (!watchPageKeyRef.current) watchPageKeyRef.current = crypto.randomUUID().slice(0, 8);
+    const streamId = watchReportStreamId(announcement?.streamId, watchPageKeyRef.current);
+    const key = qualityBroadcastKey({ broadcasterUserId: state.request.userId, streamId });
+    const diag = watchDiagRef.current;
+    watchDiagRef.current = null;
+    if (!watchFailureReportable(state, { enabled: qualityReportsOn, localUserId: user.id, alreadyReported: qualityReportedRef.current.has(key) })) return;
+    qualityReportedRef.current.add(key);
+    const startedAt = diag && diag.userId === state.request.userId ? diag.startedAt : Date.now();
+    const log = diag && diag.userId === state.request.userId ? diag.log : [];
+    appendWatchLog(log, await probeLiveWatch(state.request.userId, startedAt, state.attempt));
+    const reportId = crypto.randomUUID();
+    console.warn("Concord: a transmissão não abriu; enviando o diagnóstico do Assistir no relatório de qualidade", state.request.userId, streamId);
+    // a parte de quem transmite: pelo datachannel de cada sessão dela; a resposta pode nunca vir (o backend espera 4 min e manda só esta)
+    const message = JSON.stringify({ type: "quality_report_request", reportId, streamId, kind: "watch_failed" } satisfies WireMessage);
+    for (const peer of voicePeerInfoBySessionRef.current.values()) {
+      const channel = peer.userId === state.request.userId ? voiceMeshChannelsRef.current.get(peer.sessionId) : undefined;
+      if (channel?.readyState === "open") channel.send(message);
+    }
+    postQualityPart(activeVoiceChannelId || callRoomId, qualityReportBody({
+      reportId, role: "viewer", broadcasterUserId: state.request.userId, streamId, kind: "watch_failed", summary: watchFailureSummary(log), entries: log,
+      format: (lines) => formatStreamLog(lines, { userAgent: navigator.userAgent, codec: null, implementation: null, hardware: null, requestedFps: null }),
+    }));
+  });
+  useEffect(() => {
+    if (liveWatch.phase === "failed") void reportWatchFailure(liveWatch).catch((error: unknown) => console.warn("Concord: o diagnóstico do Assistir não foi enviado", error));
+    else if (liveWatch.phase === "idle") watchDiagRef.current = null;
+  }, [liveWatch]);
   // Janela separada cuja fonte acabou (ou deixou de ser assistida), ou saída da chamada: fecha.
   const closeStalePopouts = useEffectEvent(() => { for (const id of popoutsToClose(streamPopouts.map((item) => item.id), liveSourceIds, isConnectedToVoice)) closeStreamPopout(id); });
   useEffect(() => { closeStalePopouts(); }, [liveSourcesKey, isConnectedToVoice, streamPopouts]);
@@ -2941,6 +3001,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   function answerQualityReportRequest(senderSessionId: string, data: unknown) {
     const request = parseQualityReportRequest(data);
     if (!request || !qualityReportsRef.current) return;
+    if (request.kind === "watch_failed") { answerWatchFailedRequest(request); return; }
     for (const source of qualitySourcesRef.current.values()) {
       const askedBySender = source.direction === "in" && source.senderSessionId === senderSessionId && source.streamId === request.streamId;
       const askedByViewer = source.direction === "out" && source.streamId === request.streamId;
@@ -2950,6 +3011,62 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       source.recording = { reportId: request.reportId, role: source.direction === "in" ? "viewer" : "sender", roomId: source.roomId, summary: "", endsAt: Date.now() + QUALITY_TAIL_MS, answer: true };
       console.debug("Concord: o outro lado pediu o log para o relatório de qualidade; gravando por mais 2 min", request.reportId);
     }
+  }
+
+  // Alguém clicou em Assistir a minha tela e ela não abriu (watch-report.ts): manda já (o problema já passou) o anel "out"
+  // da tela que estou enviando, se houver, mais uma foto do meu lado — transmitindo, anúncio, publicação no SFU, e2ee.
+  // Uma resposta por transmissão nesta página (vários espectadores pedindo não viram vários envios).
+  function answerWatchFailedRequest(request: { reportId: string; streamId: string }) {
+    const key = qualityBroadcastKey({ broadcasterUserId: user.id, streamId: request.streamId });
+    if (qualityReportedRef.current.has(key)) return;
+    qualityReportedRef.current.add(key);
+    const publication = screenSfuPublicationRef.current, signal = screenSignalStateRef.current;
+    const snapshot: SenderWatchSnapshot = {
+      now: Date.now(), sharing: screenSharingRef.current && Boolean(screenStreamRef.current), announcing: signal?.active === true,
+      announcedStreamMatches: signal?.active === true && signal.streamId === request.streamId, sfuPublished: Boolean(publication),
+      sfuSession: sfuSessionRef.current?.connectionPhase ?? null, recovering: screenRecoveringRef.current, meshBridge: screenMeshBridgeRef.current,
+      e2ee: publication?.e2ee === true, meshViewers: screenMeshSendersRef.current.size,
+    };
+    const out = [...qualitySourcesRef.current.values()].find((source) => source.direction === "out");
+    const outbound = out ? [...out.log] : [];
+    const requestedFps = screenTargetFpsRef.current;
+    console.debug("Concord: quem assiste não conseguiu abrir a minha tela; mandando a minha parte do diagnóstico", request.reportId);
+    postQualityPart(out?.roomId || activeVoiceChannelId, qualityReportBody({
+      reportId: request.reportId, role: "sender", broadcasterUserId: user.id, streamId: request.streamId, kind: "watch_failed",
+      summary: senderWatchSummary(snapshot, outbound.length), entries: [...outbound, senderWatchEntry(snapshot)],
+      format: (lines) => formatStreamLog(lines, { userAgent: navigator.userAgent, ...(out?.meta ?? { codec: null, implementation: null, hardware: null }), requestedFps }),
+    }));
+  }
+
+  // Foto de um segundo do "Conectando…" de quem assiste (watch-report.ts): presença, anúncio, malha com quem transmite,
+  // assinatura no SFU. Só estados e números; do par de candidatos, só o tipo.
+  async function probeLiveWatch(userId: string, startedAt: number, attempt: number) {
+    const sessions = [...voicePeerInfoBySessionRef.current.values()].filter((peer) => peer.userId === userId);
+    const announced = announcementsRef.current.ofUser(userId, "screen");
+    const announcement = announced.find((item) => item.transport === "sfu") ?? announced[0];
+    const sessionId = announcement?.sessionId ?? sessions[0]?.sessionId ?? "";
+    const pc = voiceMeshPeersRef.current.get(sessionId);
+    const stats = pc && pc.connectionState === "connected" ? await pc.getStats().catch(() => null) : null;
+    const subscribe = announcement ? watchSubscribeRef.current.get(announcement.id) : undefined;
+    const socket = signalSocketRef.current;
+    const probe: WatchProbe = {
+      now: Date.now(), startedAt, attempt, voiceJoined: Boolean(activeVoiceChannelId), signalReady: presenceConfirmedRef.current, wsOpen: socket?.readyState === WebSocket.OPEN,
+      sessions: sessions.length, sessionsSharing: sessions.filter((peer) => peer.screenSharing === true).length,
+      announced: Boolean(announcement), transport: announcement?.transport ?? null, e2ee: announcement ? announcement.requireEncrypted : null, sfuTracks: announcement?.tracks.length ?? 0,
+      pc: pc?.connectionState ?? null, ice: pc?.iceConnectionState ?? null, dc: voiceMeshChannelsRef.current.get(sessionId)?.readyState ?? null, pair: stats ? selectedPairType(stats.values()) : null,
+      sfuSession: sfuSessionRef.current?.connectionPhase ?? null, subscribe: subscribe?.phase ?? null, subscribeError: subscribe?.error ?? null, subscribeTries: subscribe?.tries ?? 0,
+      meshFallback: announcement ? sfuReturnRef.current.has(announcement.id) : false, receiving: remoteBroadcastsRef.current.some((item) => item.userId === userId && item.kind === "screen"),
+    };
+    return watchLogEntry(probe);
+  }
+
+  // Estado da assinatura no SFU de cada transmissão de tela, só para o diagnóstico do Assistir (não decide nada).
+  function markWatchSubscribe(broadcastId: string, kind: "screen" | "camera", phase: string, error?: unknown) {
+    if (kind !== "screen") return;
+    const map = watchSubscribeRef.current, previous = map.get(broadcastId);
+    map.delete(broadcastId);
+    map.set(broadcastId, { phase, error: error === undefined ? previous?.error ?? null : sanitizeDiagnosticError(error), tries: (previous?.tries ?? 0) + (phase === "subscribing" ? 1 : 0) });
+    if (map.size > 32) map.delete(map.keys().next().value as string);
   }
 
   // Manda a parte gravada (POST /api/calls/{roomId}/quality-reports) e volta a guardar só o anel de 60 s. Falha não para nada.
@@ -2965,7 +3082,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       summary: recording.summary || qualityAnswerSummary(recording.role, entries), entries,
       format: (lines) => formatStreamLog(lines, { userAgent: navigator.userAgent, ...source.meta, requestedFps }),
     });
-    const roomId = recording.roomId;
+    postQualityPart(recording.roomId, body);
+  }
+
+  function postQualityPart(roomId: string, body: QualityReportBody) {
+    if (!roomId) return;
     void api<{ accepted: boolean }>(`/api/calls/${roomId}/quality-reports`, { method: "POST", body: JSON.stringify(body) })
       .then(() => setNotice({ kind: "info", title: "Relatório de qualidade da transmissão enviado" }))
       .catch((error: unknown) => console.warn("Concord: o relatório de qualidade da transmissão não foi enviado", error instanceof Error ? error.message : error));
@@ -3803,8 +3924,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const alreadySubscribedToTheseTracks = existingBroadcast && sameSfuTracks(sfuRemoteTracksRef.current.get(broadcastId), tracks);
     if (alreadySubscribedToTheseTracks) { if (returning) cancelSfuReturn(broadcastId); return; }
     sfuPendingBroadcastsRef.current.add(broadcastId);
+    markWatchSubscribe(broadcastId, kind, "opening-session");
     const sfu = await ensureSfuSession();
     if (!sfu) {
+      markWatchSubscribe(broadcastId, kind, "no-session");
       sfuPendingBroadcastsRef.current.delete(broadcastId);
       if (returning) { scheduleSfuReturn(broadcastId); return; }
       requestScreenMeshFallback(senderSessionId, streamId);
@@ -3813,6 +3936,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }
     try {
       // Já no P2P (volta ao SFU): uma falha aqui não pede P2P de novo, só agenda a próxima tentativa.
+      markWatchSubscribe(broadcastId, kind, "subscribing");
       const stream = await subscribeSfuTracksWithRetry(sfu, tracks, () => { if (!returning) requestScreenMeshFallback(senderSessionId, streamId); }, {
         senderSessionId,
         // A webcam é conversa: sem o buffer de 1 s da tela, que é live.
@@ -3820,6 +3944,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         // ADR 0004: sem um "e2ee: false" explícito, exige quadro cifrado (nunca assistir pelo SFU em claro)
         requireEncrypted: requiresEncryption(sfuBroadcastE2eeRef.current.get(broadcastId)),
       });
+      markWatchSubscribe(broadcastId, kind, "subscribed");
       if (stoppedBroadcastsRef.current.has(broadcastId)) {
         sfu.forgetSubscription(tracks);
         return;
@@ -3866,6 +3991,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // track/transmissão específica (ex.: o remetente parou antes da
       // assinatura completar) — recriar a sessão inteira não ia resolver.
       console.warn("Concord: falha ao assinar transmissão pelo SFU", broadcastId, error);
+      markWatchSubscribe(broadcastId, kind, "failed", error);
       // O fallback por P2P já foi pedido logo na primeira falha (ver
       // onFirstFailure em subscribeSfuTracksWithRetry) — não espera as
       // tentativas restantes esgotarem para o espectador ter imagem.

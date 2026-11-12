@@ -95,7 +95,7 @@ dotnet test desktop/Concord.Desktop.Tests   # desktop, só Windows
 - **Mídia ao vivo fora do servidor.** Microfone, webcam, tela e áudio da tela nunca são vistos nem persistidos pelo backend. Só anexos publicados (imagem, GIF, figurinha, nota de voz) e sons do soundboard passam por ele, rumo ao R2 ([ADR 0001](docs/adr/0001-audio-fora-da-chamada.md)).
 - **Conexão é configuração de runtime.** Nenhuma URL de backend, STUN/TURN ou ticket fica no bundle: o frontend lê `API_URL` a cada requisição e o desktop pergunta ao frontend ([ADR 0002](docs/adr/0002-configuracao-de-conexao-em-runtime.md)).
 - **Desempenho se corrige na causa.** Encoder por hardware, codec, bug — nunca baixando resolução, fps ou bitrate.
-- **Sem DRM contornado, sem analytics, sem dependência supérflua.** A única exceção é o relatório automático de transmissão ruim: só estatística técnica, com aviso e opção de desligar ([ADR 0006](docs/adr/0006-relatorio-automatico-de-qualidade.md)).
+- **Sem DRM contornado, sem analytics, sem dependência supérflua.** A única exceção é o relatório automático de transmissão ruim (e, desde 2026-11-12, de transmissão de tela que não abriu ao clicar em Assistir): só estatística técnica, com aviso e opção de desligar ([ADR 0006](docs/adr/0006-relatorio-automatico-de-qualidade.md)).
 - **Implementação própria.** Ícones Remix Icon, tokens e tema claro/escuro do projeto; nenhum código, asset, fonte ou cor de marca de terceiros.
 
 ## Arquitetura

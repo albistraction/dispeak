@@ -132,7 +132,7 @@ test("preferência: ligada por padrão, só \"0\" desliga, chave dispeak-", () =
 });
 
 test("pedido pelo datachannel: só reportId e streamId válidos", () => {
-  assert.deepEqual(parseQualityReportRequest({ type: "quality_report_request", reportId: "0f8e7d6c-1234-4abc-9def-001122334455", streamId: "abc" }), { reportId: "0f8e7d6c-1234-4abc-9def-001122334455", streamId: "abc" });
+  assert.deepEqual(parseQualityReportRequest({ type: "quality_report_request", reportId: "0f8e7d6c-1234-4abc-9def-001122334455", streamId: "abc" }), { reportId: "0f8e7d6c-1234-4abc-9def-001122334455", streamId: "abc", kind: "quality" });
   assert.equal(parseQualityReportRequest({ type: "quality_report_request", reportId: "<script>", streamId: "abc" }), null);
   assert.equal(parseQualityReportRequest({ type: "quality_report_request", reportId: "0f8e7d6c-1234", streamId: "" }), null);
   assert.equal(parseQualityReportRequest({ type: "vote", reportId: "0f8e7d6c-1234", streamId: "abc" }), null);
@@ -144,7 +144,8 @@ test("corpo do relatório: só o log de estatísticas, cortado pelo começo até
   assert.ok(body.log.length <= QUALITY_LOG_MAX_CHARS);
   assert.equal(body.summary.length, 1000);
   assert.match(body.log.split("\n").at(-1), /"at":"1999"/, "fica o fim (o momento do problema)");
-  assert.deepEqual(Object.keys(body).sort(), ["broadcasterUserId", "log", "reportId", "role", "streamId", "summary"]);
+  assert.deepEqual(Object.keys(body).sort(), ["broadcasterUserId", "kind", "log", "reportId", "role", "streamId", "summary"]);
+  assert.equal(body.kind, "quality", "sem kind = transmissão ruim");
 });
 
 test("coletor em room-client: opt-out respeitado, pedido pelo datachannel, envio por api() e aviso discreto", async () => {

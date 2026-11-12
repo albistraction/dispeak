@@ -104,6 +104,47 @@ public class QualityReportRulesTests
     }
 
     [Fact]
+    public void Tipo_do_relatorio_ausente_e_transmissao_ruim_e_so_aceita_quality_ou_watch_failed()
+    {
+        Assert.Equal(QualityReportRules.KindQuality, QualityReportRules.KindOf(Part()));
+        Assert.Equal(QualityReportRules.KindQuality, QualityReportRules.KindOf(Part() with { Kind = "" }));
+        Assert.Equal(QualityReportRules.KindWatchFailed, QualityReportRules.KindOf(Part() with { Kind = "watch_failed" }));
+        Assert.Null(QualityReportRules.Validate(Part() with { Kind = "quality" }, Viewer));
+        Assert.Null(QualityReportRules.Validate(Part() with { Kind = "watch_failed" }, Viewer));
+        Assert.Null(QualityReportRules.Validate(Part("sender") with { Kind = "watch_failed" }, Sender));
+        Assert.Equal("Tipo de relatório inválido: use quality ou watch_failed.", QualityReportRules.Validate(Part() with { Kind = "analytics" }, Viewer));
+        Assert.NotNull(QualityReportRules.Validate(Part() with { Kind = "WATCH_FAILED" }, Viewer));
+        // a chave estável de quem assiste sem anúncio (sem-anuncio-<página>) é um streamId válido
+        Assert.Null(QualityReportRules.Validate(Part() with { Kind = "watch_failed", StreamId = "sem-anuncio-0f8e7d6c" }, Viewer));
+    }
+
+    [Fact]
+    public void Email_de_quem_nao_conseguiu_assistir_tem_assunto_e_titulo_proprios()
+    {
+        var report = new QualityReportEmail(Guid.NewGuid(), Guid.NewGuid(), Sender, "Ana", "stream-abc", Now, [
+            new QualityReportPartView(Viewer, "Bruno", "viewer", "rid-2", "Quem assiste clicou em Assistir e a transmissão não abriu.", "{\"dir\":\"watch\"}\n", Now),
+        ], QualityReportRules.KindWatchFailed);
+        var (subject, html, attachments) = QualityReportRules.ComposeEmail(report);
+        Assert.StartsWith("Não conseguiu assistir — Ana", subject);
+        Assert.DoesNotContain("Transmissão ruim", subject);
+        Assert.Contains("não conseguiu assistir à transmissão", html);
+        Assert.Contains("o canal P2P com quem assistia não estava aberto", html);
+        Assert.Single(attachments);
+        // relatório sem tipo continua sendo o de transmissão ruim
+        Assert.StartsWith("Transmissão ruim — Ana", QualityReportRules.ComposeEmail(report with { Kind = QualityReportRules.KindQuality }).Subject);
+    }
+
+    [Fact]
+    public void Nao_conseguiu_assistir_divide_o_limite_diario_e_nunca_gera_segundo_email_da_mesma_transmissao()
+    {
+        // o limite é contado sobre a mesma tabela: 5 e-mails de qualquer tipo em 24 h esgotam também os de "não conseguiu assistir"
+        var pending = new[] { new PendingQualityReport(Guid.NewGuid(), Now.AddMinutes(-5), true, true) };
+        Assert.Equal(QualityReportAction.SkipDailyLimit, QualityReportRules.Plan(pending, QualityReportRules.DailyEmailLimit, Now).Single().Action);
+        var emailed = new QualityReportState(Now, null, [new QualityReportPartKey(Viewer, "viewer")]);
+        Assert.False(QualityReportRules.AcceptPart(emailed, Sender, "sender"));
+    }
+
+    [Fact]
     public void Email_so_com_quem_assiste_avisa_que_a_parte_de_quem_transmite_nao_chegou()
     {
         var report = new QualityReportEmail(Guid.NewGuid(), Guid.NewGuid(), Sender, "Ana", "s", Now, [new QualityReportPartView(Viewer, "Bruno", "viewer", "rid-1", "resumo", "{}\n", Now)]);

@@ -5,6 +5,7 @@
 // som, IP ou candidato ICE. Mesma filosofia de sfuLayerTrouble (sfu-layer.ts): tela parada de quem transmite gera
 // "congelamento" e poucos quadros sem rede ruim nenhuma, e isso não é problema. Puro, sem DOM: tests/quality-report.test.mjs.
 import type { StreamLogEntry, StreamLogReader } from "./stream-log";
+import type { QualityReportKind } from "./watch-report";
 
 /** Configurações → Voz e vídeo → "Enviar relatório automático quando a transmissão estiver ruim" (ligado por padrão). */
 export const QUALITY_REPORT_STORAGE_KEY = "dispeak-stream-quality-report";
@@ -103,7 +104,7 @@ export function viewerSeesScreen(view: { documentHidden: boolean; callMinimized:
 }
 
 /** Gravação em curso de um relatório: a parte sai em `endsAt` (ou antes, se a fonte acabar). `answer` = a pedido do outro lado. */
-export type QualityRecording = { reportId: string; role: QualityRole; roomId: string; summary: string; endsAt: number; answer: boolean };
+export type QualityRecording = { reportId: string; role: QualityRole; roomId: string; summary: string; endsAt: number; answer: boolean; kind?: QualityReportKind };
 
 /** Uma fonte que o coletor acompanha: a tela que eu transmito ("out") ou a que assisto ("in"). A chave da transmissão é
  *  quem transmite + id do stream dele (`broadcasterUserId:streamId`), a mesma dos dois lados e do backend. */
@@ -176,22 +177,25 @@ export function qualityAnswerSummary(role: QualityRole, entries: readonly Stream
   return `Parte de ${role === "viewer" ? "quem assiste" : "quem transmite"}, enviada a pedido do outro lado. ${qualityKeyNumbers(entries)}.`;
 }
 
-export type QualityReportBody = { reportId: string; role: QualityRole; broadcasterUserId: string; streamId: string; summary: string; log: string };
+/** `kind`: "quality" (transmissão ruim) ou "watch_failed" (clicou em Assistir e não abriu, watch-report.ts). */
+export type QualityReportBody = { reportId: string; role: QualityRole; broadcasterUserId: string; streamId: string; summary: string; log: string; kind: QualityReportKind };
 
 /** Corpo do POST /api/calls/{roomId}/quality-reports: o log no formato do "Copiar log" (`format` = formatStreamLog com o
  *  cabeçalho de quem envia), cortado pelo começo até caber. */
-export function qualityReportBody(input: Omit<QualityReportBody, "log"> & { entries: readonly StreamLogEntry[]; format: (entries: readonly StreamLogEntry[]) => string }): QualityReportBody {
+export function qualityReportBody(input: Omit<QualityReportBody, "log" | "kind"> & { kind?: QualityReportKind; entries: readonly StreamLogEntry[]; format: (entries: readonly StreamLogEntry[]) => string }): QualityReportBody {
   let entries = input.entries;
   let log = input.format(entries);
   while (log.length > QUALITY_LOG_MAX_CHARS && entries.length > 1) { entries = entries.slice(Math.ceil(entries.length / 10)); log = input.format(entries); }
-  return { reportId: input.reportId, role: input.role, broadcasterUserId: input.broadcasterUserId, streamId: input.streamId, summary: input.summary.slice(0, 1000), log };
+  return { reportId: input.reportId, role: input.role, broadcasterUserId: input.broadcasterUserId, streamId: input.streamId, summary: input.summary.slice(0, 1000), log, kind: input.kind ?? "quality" };
 }
 
-/** Mensagem do datachannel que pede a parte do outro lado; null se não for uma válida. */
-export function parseQualityReportRequest(data: unknown): { reportId: string; streamId: string } | null {
-  const value = data as { type?: unknown; reportId?: unknown; streamId?: unknown } | null;
+/** Mensagem do datachannel que pede a parte do outro lado; null se não for uma válida. `kind` ausente (cliente antigo) =
+ *  "quality"; "watch_failed" = quem assiste não conseguiu abrir a transmissão e pede a foto de quem transmite. */
+export function parseQualityReportRequest(data: unknown): { reportId: string; streamId: string; kind: QualityReportKind } | null {
+  const value = data as { type?: unknown; reportId?: unknown; streamId?: unknown; kind?: unknown } | null;
   if (!value || value.type !== "quality_report_request") return null;
   if (typeof value.reportId !== "string" || !/^[A-Za-z0-9-]{8,64}$/.test(value.reportId)) return null;
   if (typeof value.streamId !== "string" || !value.streamId || value.streamId.length > 128) return null;
-  return { reportId: value.reportId, streamId: value.streamId };
+  if (value.kind !== undefined && value.kind !== "quality" && value.kind !== "watch_failed") return null;
+  return { reportId: value.reportId, streamId: value.streamId, kind: value.kind === "watch_failed" ? "watch_failed" : "quality" };
 }

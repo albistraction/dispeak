@@ -25,6 +25,13 @@ public static partial class QualityReportRules
     /// Falha do Resend: tenta de novo na próxima varredura, até este número de vezes.
     public const int MaxSendAttempts = 3;
 
+    /// Os dois casos do relatório (ADR 0006): transmissão ruim e, desde 2026-11-12, "clicou em Assistir e nunca abriu".
+    /// Ausente no corpo (cliente antigo) = transmissão ruim. O primeiro a criar o relatório da transmissão decide o caso.
+    public const string KindQuality = "quality";
+    public const string KindWatchFailed = "watch_failed";
+
+    public static string KindOf(QualityReportRequest input) => string.IsNullOrEmpty(input.Kind) ? KindQuality : input.Kind;
+
     [GeneratedRegex("^[A-Za-z0-9-]{8,64}$")]
     private static partial Regex ReportIdPattern();
 
@@ -33,6 +40,7 @@ public static partial class QualityReportRules
     {
         if (input.ReportId is null || !ReportIdPattern().IsMatch(input.ReportId)) return "Identificador do relatório inválido.";
         if (input.Role is not ("viewer" or "sender")) return "Papel inválido: use viewer ou sender.";
+        if (KindOf(input) is not (KindQuality or KindWatchFailed)) return "Tipo de relatório inválido: use quality ou watch_failed.";
         if (input.BroadcasterUserId == Guid.Empty) return "Informe quem transmitia.";
         if (input.Role == "sender" && input.BroadcasterUserId != authorId) return "Só quem transmite envia a parte de quem transmite.";
         if (input.Role == "viewer" && input.BroadcasterUserId == authorId) return "Quem assiste não pode ser quem transmite.";
@@ -79,16 +87,19 @@ public static partial class QualityReportRules
     public static (string Subject, string Html, IReadOnlyList<EmailAttachment> Attachments) ComposeEmail(QualityReportEmail report)
     {
         var viewers = report.Parts.Where(part => part.Role == "viewer").Select(part => part.AuthorName).Distinct().ToList();
-        var subject = $"Transmissão ruim — {report.BroadcasterName} ({report.CreatedAt:dd/MM HH:mm} UTC)";
+        var watchFailed = report.Kind == KindWatchFailed;
+        var subject = $"{(watchFailed ? "Não conseguiu assistir" : "Transmissão ruim")} — {report.BroadcasterName} ({report.CreatedAt:dd/MM HH:mm} UTC)";
         var html = new StringBuilder();
-        html.Append("<h2>Relatório automático de transmissão ruim</h2>");
+        html.Append(watchFailed ? "<h2>Relatório automático: não conseguiu assistir à transmissão</h2><p>Alguém clicou em Assistir e a tela nunca abriu (o erro não foi \"a transmissão acabou\").</p>" : "<h2>Relatório automático de transmissão ruim</h2>");
         html.Append($"<p><b>Quem transmitia:</b> {WebUtility.HtmlEncode(report.BroadcasterName)} (id {report.BroadcasterId})<br>");
         html.Append($"<b>Quem assistia:</b> {(viewers.Count == 0 ? "nenhuma parte de quem assiste chegou" : WebUtility.HtmlEncode(string.Join(", ", viewers)))}<br>");
         html.Append($"<b>Quando:</b> {report.CreatedAt:yyyy-MM-dd HH:mm:ss} UTC<br><b>Chamada:</b> {report.RoomId}<br><b>Transmissão:</b> {WebUtility.HtmlEncode(report.StreamId)}</p>");
-        if (!report.Parts.Any(part => part.Role == "sender")) html.Append("<p><i>A parte de quem transmite não chegou (desligou o relatório, saiu ou o navegador fechou).</i></p>");
+        if (!report.Parts.Any(part => part.Role == "sender")) html.Append(watchFailed ? "<p><i>A parte de quem transmite não chegou (desligou o relatório, saiu, o navegador fechou ou o canal P2P com quem assistia não estava aberto).</i></p>" : "<p><i>A parte de quem transmite não chegou (desligou o relatório, saiu ou o navegador fechou).</i></p>");
         foreach (var part in report.Parts.OrderBy(item => item.CreatedAt))
             html.Append($"<h3>{WebUtility.HtmlEncode(part.AuthorName)} — {RoleLabel(part.Role)}</h3><p>{WebUtility.HtmlEncode(part.Summary)}</p><p style=\"color:#666\">Relatório {WebUtility.HtmlEncode(part.ClientReportId)} · recebido {part.CreatedAt:HH:mm:ss} UTC · {part.Log.Count(ch => ch == '\n')} linhas</p>");
-        html.Append("<hr><p style=\"color:#666\">Só estatísticas técnicas da transmissão de tela (ADR 0006): nada de imagem, som, IP ou candidato ICE. Logs anexados em .jsonl (uma linha JSON por segundo, o mesmo formato do \"Copiar log\" do painel de depuração).</p>");
+        html.Append(watchFailed
+            ? "<hr><p style=\"color:#666\">Só estados e números técnicos da conexão (ADR 0006, extensão de 2026-11-12): nada de imagem, som, IP, candidato ICE (só o tipo do par), SDP ou token. Logs anexados em .jsonl: o de quem assiste tem uma linha \"watch\" por segundo do \"Conectando…\"; o de quem transmite, o log de envio da tela (se havia) e uma linha \"sender-state\".</p>"
+            : "<hr><p style=\"color:#666\">Só estatísticas técnicas da transmissão de tela (ADR 0006): nada de imagem, som, IP ou candidato ICE. Logs anexados em .jsonl (uma linha JSON por segundo, o mesmo formato do \"Copiar log\" do painel de depuração).</p>");
         var attachments = report.Parts.OrderBy(item => item.CreatedAt).Select((part, index) => new EmailAttachment(
             $"{index + 1:00}-{(part.Role == "sender" ? "transmissor" : "espectador")}-{FileSafe(part.AuthorName)}.jsonl",
             Convert.ToBase64String(Encoding.UTF8.GetBytes(part.Log)))).ToList();

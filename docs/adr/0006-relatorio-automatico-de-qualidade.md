@@ -1,6 +1,6 @@
 # 0006 — Relatório automático de transmissão ruim
 
-- Status: aceita e implementada (decisão do dono em 2026-11-11)
+- Status: aceita e implementada (decisão do dono em 2026-11-11; extensão em 2026-11-12)
 - Data: 2026-11-11
 - Decidido por: dono do projeto
 - Regras afetadas: SEC-04 (ganha uma exceção estreita), OBS-02, ARQ-01 (sem mudança: nada de mídia vai ao backend)
@@ -71,3 +71,36 @@ Opção 3, com escopo estreito:
   e-mail) — necessário para cruzar os dois lados — e nada além de números.
 - Reverter: desligar o coletor (remover o efeito em `room-client.tsx`) e a rota;
   as tabelas ficam inertes.
+
+## Extensão de 2026-11-12 — "clicou em Assistir e nunca abriu" (decisão do dono)
+
+O dono aprovou (2026-11-12, resposta "sim") estender o relatório ao caso em que alguém clica em **Assistir** numa
+transmissão de **tela** e ela nunca abre: a máquina de `frontend/app/room-client/live-watch.ts` chega a
+`phase: "failed"` **sem** `reason: "ended"` e a pessoa vê "A mídia de fulano não chegou…". Sem o diagnóstico dos dois
+lados no momento, não há como saber em que ponto o caminho parou (voz, anúncio, malha P2P, sessão SFU, assinatura).
+
+- **Gatilho**: só `request.kind === "screen"` de outra pessoa (webcam e sessão sincronizada ficam de fora), erro que
+  não é "a transmissão acabou" (`watchFailureReportable` em `frontend/app/room-client/watch-report.ts`, testada em
+  `tests/watch-report.test.mjs`). No máximo 1 relatório por (quem transmite + transmissão) por página.
+- **Quem assiste** guarda, enquanto o pedido está em "Conectando…", uma linha JSONL por segundo (`dir: "watch"`) e
+  na falha manda a parte `viewer` pela mesma rota (`POST /api/calls/{roomId}/quality-reports`, `kind: "watch_failed"`).
+  Campos: `at`, `t` (s desde o clique), `attempt`, `voice` (entrou na voz), `ready` (sinalização confirmada),
+  `ws` (WebSocket aberto), `sessions`/`sharing` (sessões conhecidas de quem transmite e quantas dizem transmitir),
+  `announced`, `transport` (mesh/sfu), `e2ee` (anúncio exige quadro cifrado), `sfuTracks` (quantidade), `pc`
+  (connectionState), `ice` (iceConnectionState), `dc` (readyState do datachannel), `pair` (só o **tipo** do par
+  escolhido, ex. `relay/host`), `sfu` (fase da sessão SFU), `sub` (fase da assinatura), `subErr` (mensagem de erro
+  com URL, IP e identificadores longos trocados por marcadores, até 160 caracteres), `subTries`, `mesh` (pediu a
+  cópia P2P), `rx` (o vídeo chegou), `problem`. A chave da transmissão é o `streamId` anunciado ou, sem anúncio,
+  `sem-anuncio-<chave aleatória da página>`.
+- **Quem transmite** recebe o pedido pelo datachannel (`quality_report_request` com `kind: "watch_failed"`, só se o
+  canal estiver aberto — a resposta pode nunca vir, e a espera de 4 min do backend cobre isso) e responde **na hora**
+  com o anel "out" da tela que envia (as mesmas linhas de estatística da decisão original), se houver, mais uma linha
+  `dir: "sender-state"`: `sharing`, `announcing`, `sameStream` (o anúncio é da transmissão pedida), `sfuPublished`,
+  `sfu` (fase da sessão SFU), `recovering`, `meshBridge`, `e2ee`, `meshViewers` (quantidade).
+- **Nunca**: imagem, som, quadro, IP, endereço ou porta de candidato ICE, SDP, ticket ou token.
+- **Mesmo opt-out, aviso e limites**: `dispeak-stream-quality-report` desligado = nada é coletado, nada dispara e
+  pedido não tem resposta; mesmo toast; o limite de 5 e-mails em 24 h é contado na mesma tabela e **compartilhado** com
+  os de transmissão ruim; uma transmissão nunca gera um segundo e-mail (`UNIQUE(broadcaster_id, stream_id)`).
+- **E-mail**: a coluna `stream_quality_reports.kind` (`quality` | `watch_failed`, padrão `quality`; o primeiro a
+  criar o relatório decide) muda o assunto para "Não conseguiu assistir — {quem transmite}" e o título do corpo.
+- Reverter: remover em `room-client.tsx` os efeitos do diagnóstico do "Assistir" e o ramo `watch_failed` de `answerQualityReportRequest`; a coluna fica inerte.

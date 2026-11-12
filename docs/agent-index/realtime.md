@@ -264,7 +264,10 @@ base64: a chave de quem transmite pelo SFU, enviada a cada canal que abre e de n
 `[EVENT:quality_report_request]` (`reportId`, `streamId`; relatório automático de transmissão ruim,
 [ADR 0006](../adr/0006-relatorio-automatico-de-qualidade.md)): quem detectou pede ao outro lado a parte dele do log de
 estatísticas — quem assiste manda só ao canal de quem transmite; quem transmite manda a todos e só quem assiste aquela
-tela responde. Quem desligou o relatório ignora. Vai pelo datachannel porque é 1:1 com quem transmite e já existe; o
+tela responde. Quem desligou o relatório ignora. Desde 2026-11-12 leva `kind` opcional (`"quality"` quando ausente,
+ou `"watch_failed"`): quem clicou em Assistir uma tela e ela nunca abriu pede a quem transmite a parte dele, que responde
+na hora com o anel "out" da tela (se houver) e uma linha `sender-state` (transmitindo, anúncio, publicação no SFU,
+e2ee), usando o `streamId` do pedido (`frontend/app/room-client/watch-report.ts`). Vai pelo datachannel porque é 1:1 com quem transmite e já existe; o
 backend não conhece o tipo. As duas de E2EE só valem
 pelo datachannel: `handleE2eeWire` as trata antes de `handleWireMessage`, e o backend não conhece os tipos
 ([ADR 0004](../adr/0004-criptografia-ponta-a-ponta-no-sfu.md)). `media_state` ganhou `e2ee` e, nas faixas,

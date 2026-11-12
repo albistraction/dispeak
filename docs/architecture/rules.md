@@ -337,7 +337,10 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
 - **Exceção** ([ADR 0006](../adr/0006-relatorio-automatico-de-qualidade.md), 2026-11-11): o relatório
   automático de transmissão ruim — só estatística técnica da transmissão de tela, só com problema
   sustentado, com aviso e opção de desligar, destino só o e-mail do dono, no máximo 5 em 24 h. Nada
-  de mídia, IP ou candidato ICE; nenhum pacote de analytics.
+  de mídia, IP ou candidato ICE; nenhum pacote de analytics. Desde 2026-11-12 (mesmo ADR) cobre
+  também a falha ao abrir uma transmissão de tela (Assistir terminou em erro que não é "a
+  transmissão acabou"): só estados e números da conexão (nada de SDP, token ou endereço; do par de
+  candidatos, só o tipo), mesmo aviso, opt-out e limite de 5 e-mails/24 h compartilhado.
 - **Validação**: auto (`no-analytics`).
 
 ### SEC-05 · M · Sem contorno de DRM, captcha ou detecção de automação
