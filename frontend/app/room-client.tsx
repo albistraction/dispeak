@@ -7219,9 +7219,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const pasted = event.clipboardData.getData("text/plain");
     // texto longo demais para o campo: vira mensagem.txt na fila (o campo cortaria e perderia as quebras de linha)
     if (pasted && pasteBecomesFile(message, pasted)) { event.preventDefault(); addPendingAttachment(textAttachmentFile(pasted), "text"); return; }
-    if (event.clipboardData.files.length === 0 || pasted) return;
+    // alguns apps (navegador "copiar imagem", recorte do Windows) só expõem a imagem em `items`, não em `files`
+    const files = event.clipboardData.files.length > 0
+      ? Array.from(event.clipboardData.files)
+      : Array.from(event.clipboardData.items ?? []).filter((item) => item.kind === "file").map((item) => item.getAsFile()).filter((file): file is File => file !== null);
+    if (files.length === 0 || pasted) return;
     event.preventDefault();
-    attachDroppedFiles(event.clipboardData.files);
+    attachDroppedFiles(files);
   }
 
   async function persistMediaUrl(url: string) {
