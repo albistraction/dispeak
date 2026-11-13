@@ -28,10 +28,10 @@ test("lista de membros vira gaveta antes de espremer o chat; janela mínima do a
   assert.ok(minWidth > 0 && minWidth < 768);
 });
 
-test("botão Baixar o app no topo da barra de servidores, com o instalador do manifesto e fora do app desktop", async () => {
+test("botão Baixar o app por último na barra de servidores, com o instalador do manifesto e fora do app desktop", async () => {
   const [rail, workspace] = await Promise.all([read("frontend/app/workspace-client/server-rail.tsx"), read("frontend/app/workspace-client.tsx")]);
-  // antes do botão de Amigos (o primeiro ícone da barra)
-  assert.ok(rail.indexOf('label="Baixar o app"') > 0 && rail.indexOf('label="Baixar o app"') < rail.indexOf('label="Amigos e conversas"'));
+  // o último botão da barra, depois de "Criar servidor"
+  assert.ok(rail.indexOf('label="Criar servidor"') > 0 && rail.indexOf('label="Baixar o app"') > rail.indexOf('label="Criar servidor"'));
   assert.match(rail, /window\.open\(downloadUrl, "_blank", "noopener"\)/);
   // URL resolvida em runtime pelo backend (DESKTOP_FEED_URL), nunca fixa no frontend
   assert.match(workspace, /if \(isConcordDesktop\(\)\) return;\s*let active = true;\s*api<\{ downloadUrl\?: string \}>\("\/api\/desktop\/manifest"\)/);
