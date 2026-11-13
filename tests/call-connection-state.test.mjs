@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CALL_CONNECTION_IDLE, SCREEN_RECOVERY_BACKOFF, SESSION_LOST_LONG_RETRY_MS, SESSION_LOST_REPEAT_WINDOW_MS, VOICE_RECONNECT_BACKOFF, deriveCallConnectionState, deriveVoicePhase, dockVoiceLabel, sameCallConnectionState, screenBadge, screenPublishStillCurrent, screenRepublishStep, sessionLostRetry } from "../frontend/app/room-client/call-connection-state.ts";
+import { CALL_CONNECTION_IDLE, SCREEN_RECOVERY_BACKOFF, SESSION_LOST_LONG_RETRY_MS, SESSION_LOST_REPEAT_WINDOW_MS, VOICE_RECONNECT_BACKOFF, deriveCallConnectionState, deriveVoicePhase, dockVoiceLabel, dockVoiceQuality, sameCallConnectionState, screenBadge, screenPublishStillCurrent, screenRepublishStep, sessionLostRetry } from "../frontend/app/room-client/call-connection-state.ts";
 import { computeBackoffDelayMs } from "../frontend/app/room-client/connection-recovery.ts";
 
 function inputs(overrides = {}) {
@@ -148,4 +148,19 @@ test("tentativa de publicar a tela só vale se continuar a vigente depois de cad
   assert.equal(screenPublishStillCurrent({ ...ok, sessionRecovering: true, ownedByRecovery: true }), true);
   assert.equal(screenPublishStillCurrent({ ...ok, sessionStillCurrent: false }), false, "a sessão trocou no meio");
   assert.equal(screenPublishStillCurrent({ ...ok, sameStream: false }), false, "a tela parou ou é outra captura");
+});
+
+// Regressão: a primeira amostra de ping sai no clique em entrar, com a malha ainda "offline"; quando a voz conectava,
+// "Voz conectada" ficava vermelho até a amostra seguinte (5 s depois) e só então verde.
+test("Voz conectada não fica vermelho por uma amostra de ping medida antes de conectar", () => {
+  assert.equal(dockVoiceQuality("good", { status: "offline", quality: "poor" }), "good");
+  assert.equal(dockVoiceQuality("good", { status: "connecting", quality: "fair" }), "good");
+  assert.equal(dockVoiceQuality("good", { status: null, quality: "good" }), "good");
+  assert.equal(dockVoiceQuality("good", undefined), "good");
+  // medida já conectada: o ping ruim de verdade continua aparecendo
+  assert.equal(dockVoiceQuality("good", { status: "connected", quality: "poor" }), "poor");
+  assert.equal(dockVoiceQuality("good", { status: "degraded", quality: "fair" }), "fair");
+  // fora de conectada, manda o tom do estado
+  assert.equal(dockVoiceQuality("warning", { status: "connected", quality: "good" }), "fair");
+  assert.equal(dockVoiceQuality("danger", { status: "connected", quality: "good" }), "poor");
 });

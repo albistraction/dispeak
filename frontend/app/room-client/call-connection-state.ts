@@ -116,6 +116,19 @@ export function dockVoiceLabel(state: CallConnectionState): { text: string; tone
   return { text: "Conectando…", tone: "warning" };
 }
 
+export type DockQuality = "good" | "fair" | "poor";
+type DockPingSample = { status?: string | null; quality: DockQuality };
+
+/** Cor do rótulo do dock. Fora de "Voz conectada", manda o tom do estado. Conectada, vale o ping, mas só de uma amostra
+ *  medida COM a voz conectada: a primeira amostra sai no clique em entrar, com a malha ainda "offline", e pintava
+ *  "Voz conectada" de vermelho até a amostra seguinte (5 s depois). */
+export function dockVoiceQuality(tone: ConnectionTone, sample: DockPingSample | undefined): DockQuality {
+  if (tone === "warning") return "fair";
+  if (tone === "danger") return "poor";
+  if (!sample || (sample.status !== "connected" && sample.status !== "degraded")) return "good";
+  return sample.quality;
+}
+
 /** Selo da minha transmissão; null sem transmissão (nem falha recente). */
 export function screenBadge(state: CallConnectionState): { text: string; tone: "live" | "warning" | "failed"; title: string } | null {
   switch (state.screen.phase) {
