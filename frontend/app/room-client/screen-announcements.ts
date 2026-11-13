@@ -65,6 +65,15 @@ export function streamRequestAnswer(input: { streamId: string; screenStreamId: s
   return "ended";
 }
 
+/** Ordem de reprodução do snapshot (`signal_ready`): a sessão MAIS NOVA de cada pessoa por último. `announce` troca o
+ * anúncio de outra sessão da mesma pessoa, então quem vem depois vence. Na ordem do backend (sem garantia), uma sessão
+ * antiga ainda no registro (F5, aba velha, socket meio aberto) podia vencer a viva; quando ela saía, o anúncio ia junto
+ * e o Assistir ficava sem tela (2026-11-13, relatório "sem-anuncio"). Sem horário = mais antiga. Não muda a entrada. */
+export function snapshotReplayOrder<T extends { joinedAt?: string | null }>(peers: readonly T[]): T[] {
+  const at = (peer: T) => { const value = peer.joinedAt ? Date.parse(peer.joinedAt) : Number.NaN; return Number.isFinite(value) ? value : Number.NEGATIVE_INFINITY; };
+  return peers.map((peer, index) => ({ peer, index })).sort((a, b) => at(a.peer) - at(b.peer) || a.index - b.index).map((item) => item.peer);
+}
+
 export class MediaAnnouncements {
   #items = new Map<string, MediaAnnouncement>();
 

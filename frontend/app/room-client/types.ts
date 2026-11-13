@@ -101,7 +101,11 @@ export type WireMessage =
   | { type: "quality_report_request"; reportId: string; streamId: string; kind?: "quality" | "watch_failed" }
   // Quem está assistindo (2026-11-12, room-client/stream-viewers.ts): a lista inteira dos streamIds das telas que o
   // remetente tem abertas agora, a cada mudança e a cada canal que abre. Só presença; o backend não conhece o tipo.
-  | { type: "watch_state"; streams: string[] };
+  | { type: "watch_state"; streams: string[] }
+  // Quem quer assistir perdeu o anúncio da tela de alguém que ainda diz transmitir (2026-11-13: uma sessão antiga da
+  // mesma pessoa o substituiu e saiu, e nada o reenviava): pede de novo. Quem transmite responde com o `media_state`
+  // da tela atual, o mesmo de quando o canal abre. Só identificadores; cliente antigo ignora.
+  | { type: "media_state_request" };
 
 // Assinatura mínima da IFrame Player API oficial do YouTube que este arquivo
 // realmente usa — evita depender de um pacote de tipos só para isso.

@@ -1314,10 +1314,12 @@ public sealed class VoiceSignalingRegistry
                 sfuTracks = tracks,
                 e2ee,
             };
-            await BroadcastToRoomAsync(channelId, sender.SessionId, update, cancellationToken);
             // Fonte da verdade (ARQ-08): o anúncio vigente fica no registro da sessão e sai em signal_ready/peer_joined.
+            // Guarda ANTES de avisar a sala: com a ordem inversa, quem retomava exatamente nesse instante recebia o aviso
+            // e depois um snapshot sem ele, que o apagava (e nada o reenviava).
             var announcement = active && sfuSessionId is not null && tracks is { } validTracks ? new VoiceMediaAnnouncement(kind, streamId, sfuSessionId, validTracks.GetRawText(), e2ee) : null;
             await _backplane.SetSessionMediaAnnouncementAsync(channelId, sender.SessionId, _instanceId, sender.Generation, kind, announcement, announcement is null ? streamId : null, SessionLeaseTtl, cancellationToken);
+            await BroadcastToRoomAsync(channelId, sender.SessionId, update, cancellationToken);
             return;
         }
         if (type == "sync_state")

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { MediaAnnouncements, announcementId, isWatchableScreen, requiresEncryption, safeSfuTracks, streamRequestAnswer, wireFromSfuMediaState, wireFromSnapshotMedia } from "../frontend/app/room-client/screen-announcements.ts";
+import { MediaAnnouncements, announcementId, isWatchableScreen, requiresEncryption, safeSfuTracks, snapshotReplayOrder, streamRequestAnswer, wireFromSfuMediaState, wireFromSnapshotMedia } from "../frontend/app/room-client/screen-announcements.ts";
 import { LIVE_WATCH_IDLE, liveWatchDescription, liveWatchEnded, liveWatchTitle, screenSourceGone, startLiveWatch } from "../frontend/app/room-client/live-watch.ts";
 
 const track = (sessionId, trackName = "v", kind = "video") => ({ sessionId, trackName, kind });
@@ -97,4 +97,29 @@ test("Assistir falha NA HORA quando a transmissão acabou, sem as duas esperas d
   assert.equal(screenSourceGone({ announced: false, receiving: false, presence: [] }), false, "ainda entrando na voz: espera");
   assert.equal(screenSourceGone({ announced: true, receiving: false, stopped: true, presence: [false] }), false, "outra tela da pessoa ainda anunciada");
   assert.equal(screenSourceGone({ announced: false, receiving: false, presence: [false, undefined] }), false);
+});
+
+// Regressão (2026-11-13, relatório "sem-anuncio"): uma sessão antiga de quem transmite (F5, aba velha) ainda no snapshot
+// do signal_ready vencia a viva quando vinha depois; ao sair, levava o anúncio junto e o Assistir ficava sem tela.
+test("snapshot: a sessão mais nova de cada pessoa vence; a antiga saindo não leva o anúncio da viva", () => {
+  const ghost = { sessionId: "ghost", joinedAt: "2026-11-13T13:00:00.000Z" };
+  const live = { sessionId: "live", joinedAt: "2026-11-13T13:30:00.000Z" };
+  // o backend mandou a viva primeiro: a reprodução precisa pôr a antiga antes
+  assert.deepEqual(snapshotReplayOrder([live, ghost]).map((peer) => peer.sessionId), ["ghost", "live"]);
+  // sem horário conta como mais antiga; empate mantém a ordem recebida; não muda a entrada
+  const noTime = { sessionId: "old" };
+  const input = [live, noTime, ghost];
+  assert.deepEqual(snapshotReplayOrder(input).map((peer) => peer.sessionId), ["old", "ghost", "live"]);
+  assert.deepEqual(input.map((peer) => peer.sessionId), ["live", "old", "ghost"]);
+
+  const announcements = new MediaAnnouncements();
+  for (const peer of snapshotReplayOrder([live, ghost])) announcements.announce(sfuScreen(peer.sessionId, "bonnie", "S"));
+  announcements.removeSession("ghost");
+  assert.deepEqual(announcements.ofUser("bonnie", "screen").map((item) => item.sessionId), ["live"]);
+});
+
+test("Assistir sem o anúncio pede de novo pela malha, e quem transmite responde com a tela atual", () => {
+  assert.match(room, /function requestMissingScreenAnnouncement\(userId: string\) \{\s*if \(announcementsRef\.current\.ofUser\(userId, "screen"\)\.length\) return;/);
+  assert.match(room, /if \(data\.type === "media_state_request"\) \{\s*const screenState = screenSharingRef\.current \? currentScreenMediaState\(\) : null;/);
+  assert.match(room, /for \(const peer of snapshotReplayOrder\(peers\)\)/);
 });

@@ -135,3 +135,12 @@ test("room-client: opt-out, só tela, pedido ao transmissor pelo datachannel e e
   const module = await readFile(new URL("frontend/app/room-client/watch-report.ts", root), "utf8");
   assert.doesNotMatch(module, /\.address|ipAddress|\.sdp|localDescription|remoteDescription|\.candidate\b|ticket|token:/, "nada de IP, SDP, candidato ou token");
 });
+
+// Regressão (2026-11-13): a parte de quem assiste nunca chegava. O POST saía depois dos envios pelo datachannel, e um
+// canal "open" de uma sessão antiga de quem transmite lança no send — a exceção pulava o POST.
+test("a parte de quem assiste sai antes do pedido pelo datachannel, e um canal ruim não derruba os outros", async () => {
+  const source = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const body = source.slice(source.indexOf("const reportWatchFailure = useEffectEvent"), source.indexOf("const reportWatchFailure = useEffectEvent") + 3000);
+  assert.ok(body.indexOf("postQualityPart(") > 0 && body.indexOf("postQualityPart(") < body.indexOf("sendToUserChannels("));
+  assert.match(source, /try \{ channel\.send\(message\); sent \+= 1; \}\s*catch \(error\)/);
+});

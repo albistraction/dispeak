@@ -12,7 +12,7 @@ test("tela anunciada pelo SFU só é assinada por quem pediu para assistir", asy
   const room = await read("frontend/app/room-client.tsx");
   // anúncios num mapa único (screen-announcements.ts): a tela entra nele antes e só assina quem já assistia ou pediu
   assert.match(room, /const replaced = announcementsRef\.current\.announce\(\{ id: key,[\s\S]*?if \(data\.kind === "screen"\) \{\s*\/\/ Assina sozinho[\s\S]*?if \(!keepsWatching && !liveWatchWaitsFor\(senderUserId\)\) return;\s*\}\s*void subscribeSfuBroadcast\(/);
-  assert.match(room, /if \(!fulfillPendingLiveWatch\(\) && kind === "screen" && !endLiveWatchIfScreenGone\(userId\)\) subscribeAnnouncedScreen\(userId\);/, "Assistir assina a tela anunciada (ou falha na hora se ela acabou)");
+  assert.match(room, /if \(!fulfillPendingLiveWatch\(\) && kind === "screen" && !endLiveWatchIfScreenGone\(userId\)\) \{\s*requestMissingScreenAnnouncement\(userId\);\s*subscribeAnnouncedScreen\(userId\);/, "Assistir assina a tela anunciada (pedindo o anúncio se ele se perdeu, ou falha na hora se ela acabou)");
   assert.match(room, /const announced = announcementsRef\.current\.get\(focusId\);\s*if \(isWatchableScreen\(announced\)\) requestLiveWatch\(announced\.userId, "screen"\);/, "clicar na capa da grade pede para assistir");
   // o Foco sem nada fixado pode escolher uma tela não assistida, mas só como capa: nada é assinado até clicar
   assert.match(room, /if \(tile\.kind === "stream" && !tile\.source\.stream\) \{ setCallGrid\(true\); setPinnedTileId\(tile\.id\); return; \}/);

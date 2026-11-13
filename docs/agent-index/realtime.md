@@ -265,6 +265,9 @@ base64: a chave de quem transmite pelo SFU, enviada a cada canal que abre e de n
 enviado a cada mudança e a cada canal que abre, apagado com o par em `removeVoicePeer`; quem transmite toca o som de
 "começou a assistir") alimenta o olho com o número de quem assiste no quadradinho e no cabeçalho do palco
 (`frontend/app/room-client/stream-viewers.ts`) — só presença, o backend não conhece o tipo e nenhuma mídia muda de caminho, e
+`[EVENT:media_state_request]` (2026-11-13, sem campos: quem clicou em Assistir não tem o anúncio da tela de
+quem ainda diz transmitir, e quem transmite responde com o `media_state` da tela atual, o mesmo de quando o canal abre;
+a sessão mais nova de cada pessoa vence no snapshot do `signal_ready`, `snapshotReplayOrder` em `screen-announcements.ts`), e
 `[EVENT:quality_report_request]` (`reportId`, `streamId`; relatório automático de transmissão ruim,
 [ADR 0006](../adr/0006-relatorio-automatico-de-qualidade.md)): quem detectou pede ao outro lado a parte dele do log de
 estatísticas — quem assiste manda só ao canal de quem transmite; quem transmite manda a todos e só quem assiste aquela

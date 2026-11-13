@@ -95,7 +95,10 @@ test("log: quadros descartados pela decifragem por motivo, e segundo com descart
   assert.equal(entry.e2eePlain, 0);
   assert.equal(entry.problem, true);
   const room = readFileSync(new URL("frontend/app/room-client.tsx", root), "utf8");
-  assert.match(room, /console\.warn\("Concord: trocando a chave de cifragem \(alguém saiu\)"/);
+  assert.match(room, /console\.warn\(`Concord: trocando a chave de cifragem \(saiu: \$\{whoLeft\}\)`/);
+  // regressão: uma sessão antiga (F5, aba velha, app reiniciado) encerrada pelo servidor não toca "saiu"
+  assert.match(room, /if \(personLeft\) playUiSound\("user-leave"\);/);
+  assert.doesNotMatch(room, /\n\s*playUiSound\("user-leave"\);/);
   assert.match(room, /console\.warn\("Concord: faltou a chave de cifragem de"/);
 });
 

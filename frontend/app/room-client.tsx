@@ -76,7 +76,7 @@ import { audioCountersDelta, lossPercentBetween, lowUploadNotice, median, readIn
 import { PRIORITY_SAMPLE_MS, UPLOAD_CEILING_IDLE, UPLOAD_LOW_RATIO, VOICE_PRIORITY_IDLE, effectiveScreenKbps, screenCeilingReason, stepUploadCeiling, stepVoicePriority, uploadSaturationSuspected, type CeilingReason } from "./room-client/voice-priority";
 import type { VoiceGateNode } from "./room-client/voice-gate-worklet";
 import { LIVE_WATCH_ATTEMPT_MS, LIVE_WATCH_IDLE, liveWatchDescription, liveWatchEnded, liveWatchTimedOut, liveWatchTitle, matchLiveWatch, retryLiveWatch, screenSourceGone, startLiveWatch, type LiveWatchState } from "./room-client/live-watch";
-import { MediaAnnouncements, announcementId, isWatchableScreen, requiresEncryption, safeSfuTracks, streamRequestAnswer, wireFromSfuMediaState, wireFromSnapshotMedia, type MediaAnnouncement } from "./room-client/screen-announcements";
+import { MediaAnnouncements, announcementId, isWatchableScreen, requiresEncryption, safeSfuTracks, snapshotReplayOrder, streamRequestAnswer, wireFromSfuMediaState, wireFromSnapshotMedia, type MediaAnnouncement } from "./room-client/screen-announcements";
 
 export type { RoomClientHandle, VoiceConnectionStats } from "./room-client/types";
 
@@ -1252,16 +1252,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     appendWatchLog(log, await probeLiveWatch(state.request.userId, startedAt, state.attempt));
     const reportId = crypto.randomUUID();
     console.warn("Concord: a transmissão não abriu; enviando o diagnóstico do Assistir no relatório de qualidade", state.request.userId, streamId);
-    // a parte de quem transmite: pelo datachannel de cada sessão dela; a resposta pode nunca vir (o backend espera 4 min e manda só esta)
-    const message = JSON.stringify({ type: "quality_report_request", reportId, streamId, kind: "watch_failed" } satisfies WireMessage);
-    for (const peer of voicePeerInfoBySessionRef.current.values()) {
-      const channel = peer.userId === state.request.userId ? voiceMeshChannelsRef.current.get(peer.sessionId) : undefined;
-      if (channel?.readyState === "open") channel.send(message);
-    }
+    // A MINHA parte vai primeiro: antes ela saía depois dos envios pelo datachannel, e um canal de uma sessão antiga de quem
+    // transmite ("open" com o transporte morto) lança no send, pulava o POST e o relatório chegava só com a outra parte.
     postQualityPart(activeVoiceChannelId || callRoomId, qualityReportBody({
       reportId, role: "viewer", broadcasterUserId: state.request.userId, streamId, kind: "watch_failed", summary: watchFailureSummary(log), entries: log,
       format: (lines) => formatStreamLog(lines, { userAgent: navigator.userAgent, codec: null, implementation: null, hardware: null, requestedFps: null }),
     }));
+    // a parte de quem transmite: pelo datachannel de cada sessão dela; a resposta pode nunca vir (o backend espera 4 min e manda só esta)
+    const message = JSON.stringify({ type: "quality_report_request", reportId, streamId, kind: "watch_failed" } satisfies WireMessage);
+    sendToUserChannels(state.request.userId, message);
   });
   useEffect(() => {
     if (liveWatch.phase === "failed") void reportWatchFailure(liveWatch).catch((error: unknown) => console.warn("Concord: o diagnóstico do Assistir não foi enviado", error));
@@ -2333,11 +2332,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const departed = voicePeerInfoBySessionRef.current.get(data.sessionId);
       voicePeerInfoBySessionRef.current.delete(data.sessionId);
       const userId = departed?.userId ?? data.userId;
+      const personLeft = Boolean(userId) && userId !== user.id && ![...voicePeerInfoBySessionRef.current.values()].some((peer) => peer.userId === userId);
       if (![...voicePeerInfoBySessionRef.current.values()].some((peer) => peer.userId === userId)) onVoicePresenceRemove(userId, data.sessionId);
-      playUiSound("user-leave");
+      // Só toca "saiu" quando a PESSOA saiu de vez: uma sessão antiga (F5, aba velha, app reiniciado) encerrada pelo
+      // servidor, ou outra sessão minha, não é ninguém saindo — antes tocava o som e confundia ("mas eu não saí").
+      if (personLeft) playUiSound("user-leave");
       removeVoicePeer(data.sessionId);
       e2eeKeysRef.current?.dropSender(data.sessionId);
-      rotateE2eeKey();
+      rotateE2eeKey(`sessão ${data.sessionId}${personLeft ? "" : departed ? ", sessão antiga de quem continua na chamada" : ", desconhecida por esta página"}`);
       updatePeerStatus();
       return;
     }
@@ -2718,6 +2720,24 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     return peer;
   }
 
+  // O anúncio da minha tela atual pela malha (canal abrindo, ou `media_state_request` de quem perdeu o anúncio).
+  function currentScreenMediaState(): WireMessage | null {
+    const screen = screenStreamRef.current;
+    if (!screen) return null;
+    const publication = screenSfuPublicationRef.current;
+    return {
+      type: "media_state",
+      kind: "screen",
+      active: true,
+      streamId: screen.id,
+      displayName: user.displayName,
+      transport: publication ? "sfu" : "mesh",
+      sfuSessionId: publication?.sessionId,
+      sfuTracks: publication?.tracks,
+      e2ee: publication?.e2ee === true,
+    };
+  }
+
   function ensureControlChannel(targetSessionId: string, peer: RTCPeerConnection) {
     if (voiceMeshChannelsRef.current.has(targetSessionId)) return;
     bindControlChannel(targetSessionId, peer.createDataChannel("concord-control", { ordered: true }));
@@ -2735,20 +2755,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (watchedScreensRef.current.length) dataChannel.send(JSON.stringify({ type: "watch_state", streams: watchedScreensRef.current } satisfies WireMessage));
       dataChannel.send(JSON.stringify({ type: "screen_state", active: screenSharingRef.current } satisfies WireMessage));
       if (screenSharingRef.current && nativeSourceMinimizedRef.current) dataChannel.send(JSON.stringify({ type: "screen_source_state", minimized: true } satisfies WireMessage));
-      if (screenStreamRef.current) {
-        const publication = screenSfuPublicationRef.current;
-        dataChannel.send(JSON.stringify({
-          type: "media_state",
-          kind: "screen",
-          active: true,
-          streamId: screenStreamRef.current.id,
-          displayName: user.displayName,
-          transport: publication ? "sfu" : "mesh",
-          sfuSessionId: publication?.sessionId,
-          sfuTracks: publication?.tracks,
-          e2ee: publication?.e2ee === true,
-        } satisfies WireMessage));
-      }
+      const screenState = currentScreenMediaState();
+      if (screenState) dataChannel.send(JSON.stringify(screenState));
       if (cameraStreamRef.current) dataChannel.send(JSON.stringify(cameraMediaState(cameraStreamRef.current) satisfies WireMessage));
       // Quem entra no meio da transmissão oferece somente as faixas que já
       // conhece. Uma resposta WebRTC não pode inventar a seção de vídeo; assim
@@ -3126,6 +3134,19 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       format: (lines) => formatStreamLog(lines, { userAgent: navigator.userAgent, ...source.meta, requestedFps }),
     });
     postQualityPart(recording.roomId, body);
+  }
+
+  // Manda pelo datachannel de cada sessão de uma pessoa. Um canal "open" de uma sessão antiga (transporte morto) lança
+  // OperationError no send: um canal ruim não pode impedir os outros nem quem chamou de seguir. Devolve quantos saíram.
+  function sendToUserChannels(userId: string, message: string) {
+    let sent = 0;
+    for (const peer of voicePeerInfoBySessionRef.current.values()) {
+      const channel = peer.userId === userId ? voiceMeshChannelsRef.current.get(peer.sessionId) : undefined;
+      if (channel?.readyState !== "open") continue;
+      try { channel.send(message); sent += 1; }
+      catch (error) { console.warn("Concord: canal de controle aberto, mas o envio falhou (sessão antiga?)", peer.sessionId, error instanceof Error ? error.name : error); }
+    }
+    return sent;
   }
 
   function postQualityPart(roomId: string, body: QualityReportBody) {
@@ -3544,9 +3565,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   // Alguém saiu da chamada: chave nova para quem ficou, e só passa a cifrar com ela depois de
   // E2EE_ROTATION_DELAY_MS (tempo de chegar a todos). Quem saiu não decifra o que vem depois.
-  function rotateE2eeKey() {
+  function rotateE2eeKey(whoLeft: string) {
     const next = e2eeKeys().beginRotation();
-    console.warn("Concord: trocando a chave de cifragem (alguém saiu)", `id ${next.keyId}`);
+    console.warn(`Concord: trocando a chave de cifragem (saiu: ${whoLeft})`, `id ${next.keyId}`);
     const message = JSON.stringify(encodeKeyMessage(next) satisfies WireMessage);
     voiceMeshChannelsRef.current.forEach((dataChannel) => { if (dataChannel.readyState === "open") dataChannel.send(message); });
     if (e2eeRotationTimerRef.current !== null) window.clearTimeout(e2eeRotationTimerRef.current);
@@ -4176,6 +4197,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       }
       if (data.type === "quality_report_request") {
         answerQualityReportRequest(senderSessionId, data);
+        return;
+      }
+      if (data.type === "media_state_request") {
+        const screenState = screenSharingRef.current ? currentScreenMediaState() : null;
+        const channel = voiceMeshChannelsRef.current.get(senderSessionId);
+        if (screenState && channel?.readyState === "open") {
+          try { channel.send(JSON.stringify(screenState)); } catch { /* canal morreu entre o pedido e a resposta: quem pediu tenta de novo */ }
+        }
         return;
       }
       if (data.type === "watch_state") {
@@ -6399,7 +6428,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // signal_ready (com ou sem retomada) e o anúncio guardado no registro de cada sessão: o que o backend tem entra (o
   // mesmo caminho de um sfu_media_state, inclusive a substituição); o que ele desmente sai.
   function applyMediaSnapshot(peers: PeerInfo[]) {
-    for (const peer of peers) for (const media of peer.media ?? []) handleWireMessage(JSON.stringify(wireFromSnapshotMedia(media, peer.displayName) satisfies WireMessage), peer.sessionId);
+    for (const peer of snapshotReplayOrder(peers)) for (const media of peer.media ?? []) handleWireMessage(JSON.stringify(wireFromSnapshotMedia(media, peer.displayName) satisfies WireMessage), peer.sessionId);
     for (const item of announcementsRef.current.staleAfterSnapshot(peers)) forgetAnnouncement(item);
     const state = liveWatchRef.current;
     if (state.phase === "connecting" && state.request.kind === "screen") endLiveWatchIfScreenGone(state.request.userId);
@@ -6504,6 +6533,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // (o mesmo fallback de quando a assinatura no SFU falha).
   function requestLiveWatchMedia(state: LiveWatchState) {
     if (state.phase !== "connecting" || state.request.kind !== "screen") return;
+    requestMissingScreenAnnouncement(state.request.userId);
     subscribeAnnouncedScreen(state.request.userId);
     for (const item of announcementsRef.current.ofUser(state.request.userId, "screen"))
       if (voicePeerInfoBySessionRef.current.has(item.sessionId)) requestScreenMeshFallback(item.sessionId, item.streamId);
@@ -6513,7 +6543,18 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setLiveSourcePickerOpen(false);
     setPinnedTileId("");
     setLiveWatch(startLiveWatch({ userId, kind }, Date.now()));
-    if (!fulfillPendingLiveWatch() && kind === "screen" && !endLiveWatchIfScreenGone(userId)) subscribeAnnouncedScreen(userId);
+    if (!fulfillPendingLiveWatch() && kind === "screen" && !endLiveWatchIfScreenGone(userId)) {
+      requestMissingScreenAnnouncement(userId);
+      subscribeAnnouncedScreen(userId);
+    }
+  }
+
+  // A pessoa diz transmitir, mas não tenho o anúncio da tela dela (ex.: o de uma sessão antiga dela o substituiu e saiu):
+  // pede de novo pela malha. A resposta (`media_state`) assina sozinha, porque o Assistir está esperando por ela.
+  function requestMissingScreenAnnouncement(userId: string) {
+    if (announcementsRef.current.ofUser(userId, "screen").length) return;
+    const sent = sendToUserChannels(userId, JSON.stringify({ type: "media_state_request" } satisfies WireMessage));
+    console.warn("Concord: sem o anúncio da tela de quem transmite; pedindo de novo pela malha", userId, `canais ${sent}`);
   }
 
   function retryLiveWatchNow() {
