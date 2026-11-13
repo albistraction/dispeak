@@ -13,7 +13,7 @@ import { extractYouTubeVideoId } from "./playback-sync";
 import { computeBackoffDelayMs } from "./room-client/connection-recovery";
 import { QUALITY_REPORT_STORAGE_KEY, qualityReportsEnabled } from "./room-client/quality-report";
 import RoomClient, { type RoomClientHandle, type VoiceConnectionStats } from "./room-client";
-import { CALL_CONNECTION_IDLE, dockVoiceLabel, screenBadge, type CallConnectionState } from "./room-client/call-connection-state";
+import { CALL_CONNECTION_IDLE, dockVoiceLabel, dockVoiceQuality, screenBadge, type CallConnectionState } from "./room-client/call-connection-state";
 import { callConnectionSound, configureUiSoundsGain, configureUiSoundsOutput, playUiSound, primeUiSounds } from "./ui-sounds";
 import { OUTPUT_DEVICE_STORAGE_KEY, applyOutputToElement, outputDeviceOptions, resolveOutputDevice, routedOutput, setOutputDeviceId, supportsOutputSelection, type OutputDeviceOption } from "./audio-output";
 import { Badge, Button, ChannelListSkeleton, DeferredSkeleton, Dialog, FormError, IconButton, ImageCropDialog, InlineLabel, ListRowSkeleton, MemberListSkeleton, MessageSkeleton, ProfileCardSkeleton, Select, Skeleton, TextInput, Toast, useNotice, type CropKind } from "./ui";
@@ -269,8 +269,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   }, [callConnection.voice.phase, activeVoiceChannelId, activeVoicePrivate]);
   const dockVoice = dockVoiceLabel(callConnection);
   const dockStreamBadge = screenBadge(callConnection);
-  // Fora de "conectada", o tom do estado manda na cor; conectada, vale o ping (como antes).
-  const dockQuality = dockVoice.tone === "good" ? voiceQuality : dockVoice.tone === "warning" ? "fair" : "poor";
+  // Fora de "conectada", o tom do estado manda na cor; conectada, vale o ping de uma amostra medida já conectada.
+  const lastPingSample = pingSamples.at(-1);
+  const dockQuality = dockVoiceQuality(dockVoice.tone, lastPingSample && { status: lastPingSample.status, quality: voiceQuality });
   const [soundboardOpen, setSoundboardOpen] = useState(false);
   const [soundboardTab, setSoundboardTab] = useState<"search" | "trending">("trending");
   const [soundboardQuery, setSoundboardQuery] = useState("");
@@ -959,7 +960,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     void refresh();
     const interval = window.setInterval(refresh, connectionStatsOpen ? 2000 : 5000);
     return () => { active = false; window.clearInterval(interval); };
-  }, [connectionStatsOpen, activeVoiceChannelId, activeVoicePrivate]);
+    // a fase da voz entra nas dependências para medir de novo assim que conecta (ou cai), sem esperar o próximo ciclo
+  }, [connectionStatsOpen, activeVoiceChannelId, activeVoicePrivate, callConnection.voice.phase]);
   const toggleConnectionStats = () => { setQuickAudioMenu(""); setConnectionStatsOpen((current) => { const next = !current; if (next) { setConnectionStats(null); setConnectionStatsLoading(true); } return next; }); };
   useEffect(() => { micTestActiveRef.current = micTestActive; }, [micTestActive]);
   // Sair do menu do microfone encerra o teste. Ajuste de estado durante o render quando o menu muda (padrão "ajustar
