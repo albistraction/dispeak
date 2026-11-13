@@ -16,7 +16,10 @@ export const APP_PREFERENCES_EVENT = "dispeak-app-preferences-change";
 export type ThemeChoice = Theme | "system";
 export type MessageDisplay = "cozy" | "compact";
 export type StickerAnimation = "always" | "hover" | "never";
+/** Grupos antigos (até 2026-11-12) de "Sons do aplicativo": só lidos para migrar a escolha salva para os sons individuais. */
 export type UiSoundGroup = "voice" | "stream" | "mute" | "message" | "call" | "bug";
+/** Cada som tem o próprio interruptor (como na aba de notificações do Fluxer); os três do inseto ficam num só. */
+export type UiSoundToggle = Exclude<UiSound, "bug-scurry" | "bug-squash" | "bug-unsquash"> | "bug";
 
 export type AppPreferences = {
   chatFontSize: number;
@@ -36,14 +39,31 @@ export type AppPreferences = {
   desktopNotifications: boolean;
   notificationPreview: boolean;
   uiSoundVolume: number;
-  uiSounds: Record<UiSoundGroup, boolean>;
+  uiSounds: Record<UiSoundToggle, boolean>;
   keyboardShortcuts: boolean;
   developerMode: boolean;
 };
 
 export const CHAT_FONT_SIZES = [12, 14, 15, 16, 18, 20] as const;
 export const MESSAGE_GROUP_SPACINGS = [0, 4, 8, 17, 24] as const;
-export const UI_SOUND_GROUPS: UiSoundGroup[] = ["message", "call", "voice", "mute", "stream", "bug"];
+/** Ordem e seções da lista em Configurações → Notificações. */
+export const UI_SOUND_SECTIONS: { title: string; toggles: UiSoundToggle[] }[] = [
+  { title: "Mensagens", toggles: ["message", "message-direct", "mention"] },
+  { title: "Voz", toggles: ["voice-enter", "voice-leave", "user-join", "user-leave", "mic-mute", "mic-unmute", "audio-mute", "audio-unmute"] },
+  { title: "Transmissões", toggles: ["stream-start", "stream-stop", "viewer-join", "viewer-leave"] },
+  { title: "Chamadas", toggles: ["call-ring", "call-outgoing", "call-connected", "call-disconnected"] },
+  { title: "Outros", toggles: ["bug"] },
+];
+export const UI_SOUND_TOGGLES: UiSoundToggle[] = UI_SOUND_SECTIONS.flatMap((section) => section.toggles);
+/** Grupo antigo de cada interruptor: quem tinha desligado "Ligações" continua sem os sons de ligação. */
+const LEGACY_GROUP_OF: Record<UiSoundToggle, UiSoundGroup> = {
+  "message": "message", "message-direct": "message", "mention": "message",
+  "voice-enter": "voice", "voice-leave": "voice", "user-join": "voice", "user-leave": "voice",
+  "mic-mute": "mute", "mic-unmute": "mute", "audio-mute": "mute", "audio-unmute": "mute",
+  "stream-start": "stream", "stream-stop": "stream", "viewer-join": "stream", "viewer-leave": "stream",
+  "call-ring": "call", "call-outgoing": "call", "call-connected": "call", "call-disconnected": "call",
+  "bug": "bug",
+};
 
 export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   chatFontSize: 16,
@@ -63,18 +83,15 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   desktopNotifications: false,
   notificationPreview: true,
   uiSoundVolume: 100,
-  uiSounds: { voice: true, stream: true, mute: true, message: true, call: true, bug: true },
+  uiSounds: Object.fromEntries(UI_SOUND_TOGGLES.map((toggle) => [toggle, true])) as Record<UiSoundToggle, boolean>,
   keyboardShortcuts: true,
   developerMode: false,
 };
 
-/** De qual grupo de "Sons do aplicativo" cada som faz parte. */
-export const UI_SOUND_GROUP_OF: Record<UiSound, UiSoundGroup> = {
-  "voice-enter": "voice", "voice-leave": "voice", "stream-start": "stream",
-  "mic-mute": "mute", "mic-unmute": "mute", "audio-mute": "mute", "audio-unmute": "mute",
-  "message": "message", "call-ring": "call", "call-outgoing": "call",
-  "bug-scurry": "bug", "bug-squash": "bug", "bug-unsquash": "bug",
-};
+/** Qual interruptor de "Sons do aplicativo" liga cada som. */
+export function uiSoundToggleOf(sound: UiSound): UiSoundToggle {
+  return sound === "bug-scurry" || sound === "bug-squash" || sound === "bug-unsquash" ? "bug" : sound;
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const pickBoolean = (value: unknown, fallback: boolean) => typeof value === "boolean" ? value : fallback;
@@ -104,7 +121,8 @@ export function normalizeAppPreferences(raw: unknown): AppPreferences {
     desktopNotifications: pickBoolean(source.desktopNotifications, defaults.desktopNotifications),
     notificationPreview: pickBoolean(source.notificationPreview, defaults.notificationPreview),
     uiSoundVolume: Number.isFinite(volume) && source.uiSoundVolume !== null && source.uiSoundVolume !== "" ? Math.round(Math.min(100, Math.max(0, volume))) : defaults.uiSoundVolume,
-    uiSounds: Object.fromEntries(UI_SOUND_GROUPS.map((group) => [group, pickBoolean(sounds[group], defaults.uiSounds[group])])) as Record<UiSoundGroup, boolean>,
+    // interruptor individual salvo > grupo antigo salvo (migração) > padrão
+    uiSounds: Object.fromEntries(UI_SOUND_TOGGLES.map((toggle) => [toggle, pickBoolean(sounds[toggle], pickBoolean(sounds[LEGACY_GROUP_OF[toggle]], defaults.uiSounds[toggle]))])) as Record<UiSoundToggle, boolean>,
     keyboardShortcuts: pickBoolean(source.keyboardShortcuts, defaults.keyboardShortcuts),
     developerMode: pickBoolean(source.developerMode, defaults.developerMode),
   };
@@ -153,9 +171,9 @@ export function subscribeAppPreferences(onChange: () => void): () => void {
   return () => { window.removeEventListener("storage", onStorage); window.removeEventListener(APP_PREFERENCES_EVENT, onChange); };
 }
 
-/** Volume final de um som da interface (0 quando o grupo está desligado). */
+/** Volume final de um som da interface (0 quando o interruptor dele está desligado). */
 export function uiSoundGain(sound: UiSound, preferences: AppPreferences): number {
-  return preferences.uiSounds[UI_SOUND_GROUP_OF[sound]] ? preferences.uiSoundVolume / 100 : 0;
+  return preferences.uiSounds[uiSoundToggleOf(sound)] ? preferences.uiSoundVolume / 100 : 0;
 }
 
 /* Emoticons de texto viram emoji ao enviar. Só trocam palavras inteiras (separadas por espaço), então "http://",

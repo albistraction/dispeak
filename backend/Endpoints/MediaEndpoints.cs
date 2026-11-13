@@ -117,7 +117,7 @@ internal static class MediaEndpoints
             if (!storage.IsConfigured) return Results.Json(new { message = "Armazenamento R2 ainda não configurado no backend." }, statusCode: StatusCodes.Status503ServiceUnavailable);
             var stored = await storage.UploadAsync(user.Id, file, ct);
             return stored is null
-                ? Results.BadRequest(new { message = "Arquivo inválido. Use imagem ou áudio WebM/Ogg com até 8 MB." })
+                ? Results.BadRequest(new { message = "Arquivo inválido. Use imagem ou áudio WebM/Ogg com até 8 MB, ou texto .txt com até 1 MB." })
                 : Results.Ok(new { media = stored });
         }).DisableAntiforgery().RequireRateLimiting("media-upload");
 

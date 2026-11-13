@@ -22,18 +22,20 @@ public sealed partial class AppDatabase
         var conversations = new List<DirectConversation>();
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
         await using var command = new NpgsqlCommand("""
-            SELECT c.id,other_user.id,other_user.display_name,c.created_at,other_user.avatar_url,other_user.bio,other_user.accent_color
+            SELECT c.id,other_user.id,other_user.display_name,c.created_at,other_user.avatar_url,other_user.bio,other_user.accent_color,last_message.created_at
             FROM direct_conversations c
             JOIN direct_participants mine ON mine.conversation_id=c.id AND mine.user_id=@user
             JOIN direct_participants other ON other.conversation_id=c.id AND other.user_id<>@user
             JOIN users other_user ON other_user.id=other.user_id AND other_user.status='approved'
+            -- última mensagem pelo índice idx_direct_messages_conversation (conversation_id, created_at DESC): uma leitura por conversa
+            LEFT JOIN LATERAL (SELECT m.created_at FROM direct_messages m WHERE m.conversation_id=c.id ORDER BY m.created_at DESC LIMIT 1) last_message ON true
             WHERE EXISTS(SELECT 1 FROM friend_requests f WHERE f.status='accepted'
               AND ((f.sender_id=@user AND f.receiver_id=other.user_id) OR (f.receiver_id=@user AND f.sender_id=other.user_id)))
-            ORDER BY c.created_at
+            ORDER BY COALESCE(last_message.created_at, c.created_at) DESC, c.id
             """, connection);
         command.Parameters.AddWithValue("user", userId);
         await using var reader = await command.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct)) conversations.Add(new(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetFieldValue<DateTimeOffset>(3), reader.IsDBNull(4) ? null : reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetString(5), reader.GetString(6)));
+        while (await reader.ReadAsync(ct)) conversations.Add(new(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetFieldValue<DateTimeOffset>(3), reader.IsDBNull(4) ? null : reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetString(5), reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetFieldValue<DateTimeOffset>(7)));
         return conversations;
     }
 
@@ -73,6 +75,18 @@ public sealed partial class AppDatabase
         fetch.Parameters.AddWithValue("other", otherUserId);
         await using var reader = await fetch.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? new(conversationId.Value, reader.GetGuid(0), reader.GetString(1), DateTimeOffset.UtcNow, reader.IsDBNull(2) ? null : reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetString(4)) : null;
+    }
+
+    /// Quem participa da conversa: recebe o aviso `direct_message` do hub de workspace (reordena a lista de conversas).
+    public async Task<IReadOnlyList<Guid>> ListDirectParticipantIdsAsync(Guid conversationId, CancellationToken ct)
+    {
+        var participants = new List<Guid>();
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("SELECT user_id FROM direct_participants WHERE conversation_id=@conversation", connection);
+        command.Parameters.AddWithValue("conversation", conversationId);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct)) participants.Add(reader.GetGuid(0));
+        return participants;
     }
 
     public async Task<bool> CanAccessCallAsync(Guid roomId, Guid userId, CancellationToken ct)

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { RiCheckFill, RiComputerFill, RiFileCopyFill, RiMoonFill, RiPlayFill, RiRestartFill, RiSunFill } from "@remixicon/react";
 import { Button, IconButton } from "../ui";
 import { playUiSound, primeUiSounds, type UiSound } from "../ui-sounds";
-import { BUILT_IN_SHORTCUTS, CHAT_FONT_SIZES, KEYBOARD_SHORTCUTS, MESSAGE_GROUP_SPACINGS, UI_SOUND_GROUPS, convertEmoticons, formatClockTime, resetAppPreferences, updateAppPreferences, type AppPreferences, type StickerAnimation, type ThemeChoice, type UiSoundGroup } from "./app-preferences";
+import { BUILT_IN_SHORTCUTS, CHAT_FONT_SIZES, KEYBOARD_SHORTCUTS, MESSAGE_GROUP_SPACINGS, UI_SOUND_SECTIONS, UI_SOUND_TOGGLES, convertEmoticons, formatClockTime, resetAppPreferences, updateAppPreferences, type AppPreferences, type StickerAnimation, type ThemeChoice, type UiSoundToggle } from "./app-preferences";
 import { Keycap, SETTINGS_FIELD_LABEL, SETTINGS_HINT, SettingsBlock, SettingsChoice, SettingsStepSlider, SettingsSwitchRow } from "./settings-layer";
 import { readNotificationPermission, showSystemNotification, type NotificationPermissionState } from "./system-notifications";
 import { useAppPreferences } from "./use-app-preferences";
@@ -103,14 +103,29 @@ export function ChatSettings() {
   </>;
 }
 
-const SOUND_GROUP_LABELS: Record<UiSoundGroup, { label: string; hint: string; sample: UiSound }> = {
-  message: { label: "Mensagens e menções", hint: "Menção nova, mensagem nova na conversa aberta e pedido de amizade.", sample: "message" },
-  call: { label: "Ligações", hint: "Toque de ligação recebida e o retorno enquanto você liga.", sample: "call-ring" },
-  voice: { label: "Entrar e sair da voz", hint: "Quando você ou alguém entra ou sai da sala de voz.", sample: "voice-enter" },
-  mute: { label: "Microfone e som", hint: "Ao mutar ou ativar o microfone e o som.", sample: "mic-mute" },
-  stream: { label: "Transmissões", hint: "Quando uma transmissão de tela começa.", sample: "stream-start" },
-  bug: { label: "Inseto do “Reportar um bug”", hint: "Os efeitos da animação ao enviar um relato.", sample: "bug-squash" },
+const SOUND_LABELS: Record<UiSoundToggle, { label: string; hint: string; sample: UiSound }> = {
+  "message": { label: "Mensagem num canal", hint: "Mensagem nova na sala aberta e pedido de amizade.", sample: "message" },
+  "message-direct": { label: "Mensagem direta", hint: "Alguém escreveu para você numa conversa privada.", sample: "message-direct" },
+  "mention": { label: "Menção", hint: "Alguém mencionou você com @.", sample: "mention" },
+  "voice-enter": { label: "Você entrou na voz", hint: "Ao entrar numa sala de voz ou ligação.", sample: "voice-enter" },
+  "voice-leave": { label: "Você saiu da voz", hint: "Ao sair da sala de voz ou encerrar a ligação.", sample: "voice-leave" },
+  "user-join": { label: "Alguém entrou na voz", hint: "Outra pessoa entrou na sala em que você está.", sample: "user-join" },
+  "user-leave": { label: "Alguém saiu da voz", hint: "Outra pessoa saiu da sala em que você está.", sample: "user-leave" },
+  "mic-mute": { label: "Microfone mutado", hint: "Ao desligar o seu microfone.", sample: "mic-mute" },
+  "mic-unmute": { label: "Microfone ativado", hint: "Ao ligar o seu microfone de novo.", sample: "mic-unmute" },
+  "audio-mute": { label: "Som desligado", hint: "Ao ensurdecer (parar de ouvir a chamada).", sample: "audio-mute" },
+  "audio-unmute": { label: "Som ligado", hint: "Ao voltar a ouvir a chamada.", sample: "audio-unmute" },
+  "stream-start": { label: "Transmissão começou", hint: "Você ou alguém da sala começou a mostrar a tela.", sample: "stream-start" },
+  "stream-stop": { label: "Transmissão terminou", hint: "Você parou de mostrar a tela.", sample: "stream-stop" },
+  "viewer-join": { label: "Alguém começou a assistir", hint: "Uma pessoa abriu a sua transmissão.", sample: "viewer-join" },
+  "viewer-leave": { label: "Alguém parou de assistir", hint: "Uma pessoa fechou a sua transmissão.", sample: "viewer-leave" },
+  "call-ring": { label: "Ligação recebida", hint: "O toque enquanto alguém liga para você.", sample: "call-ring" },
+  "call-outgoing": { label: "Chamando", hint: "O retorno enquanto você espera a outra pessoa atender.", sample: "call-outgoing" },
+  "call-connected": { label: "Chamada conectada", hint: "A ligação privada foi atendida, ou a voz voltou depois de cair.", sample: "call-connected" },
+  "call-disconnected": { label: "Chamada caiu", hint: "A conexão da voz caiu e o Dispeak está tentando voltar.", sample: "call-disconnected" },
+  "bug": { label: "Inseto do “Reportar um bug”", hint: "Os efeitos da animação ao enviar um relato.", sample: "bug-squash" },
 };
+const allSounds = (on: boolean) => Object.fromEntries(UI_SOUND_TOGGLES.map((toggle) => [toggle, on])) as AppPreferences["uiSounds"];
 
 export function NotificationSettings() {
   const preferences = useAppPreferences();
@@ -133,13 +148,20 @@ export function NotificationSettings() {
         <span className="flex items-baseline justify-between gap-3"><label htmlFor="pref-ui-sound-volume" className={SETTINGS_FIELD_LABEL}>Volume dos sons</label><b className="text-sm font-semibold tabular-nums text-stone-700 dark:text-stone-200">{preferences.uiSoundVolume}%</b></span>
         <input id="pref-ui-sound-volume" className="range-slider text-brand-500" type="range" min={0} max={100} step={5} value={preferences.uiSoundVolume} onChange={(event) => set({ uiSoundVolume: Number(event.target.value) })} onPointerUp={() => { primeUiSounds(); playUiSound("message"); }} />
       </div>
-      <ul className="grid divide-y divide-stone-200 rounded-lg border border-stone-200 dark:divide-stone-700 dark:border-stone-700">
-        {UI_SOUND_GROUPS.map((group) => { const meta = SOUND_GROUP_LABELS[group]; return <li key={group} className="flex items-center gap-3 px-3 py-2.5">
-          <span className="grid min-w-0 flex-1 gap-0.5"><span id={`pref-sound-${group}-label`} className="text-sm font-medium text-stone-800 dark:text-stone-100">{meta.label}</span><small className="text-xs text-stone-500 dark:text-stone-400">{meta.hint}</small></span>
-          <IconButton size="sm" disabled={!preferences.uiSounds[group] || preferences.uiSoundVolume === 0} onClick={() => { primeUiSounds(); playUiSound(meta.sample); }} aria-label={`Ouvir: ${meta.label}`} title="Ouvir"><RiPlayFill className="h-4 w-4" /></IconButton>
-          <button type="button" role="switch" aria-checked={preferences.uiSounds[group]} aria-labelledby={`pref-sound-${group}-label`} className={`relative h-6 w-10 shrink-0 rounded-full transition-colors ${preferences.uiSounds[group] ? "bg-brand-500" : "bg-stone-300 dark:bg-stone-600"}`} onClick={() => set({ uiSounds: { ...preferences.uiSounds, [group]: !preferences.uiSounds[group] } })}><i className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-[left] ${preferences.uiSounds[group] ? "left-[18px]" : "left-0.5"}`} aria-hidden="true" /></button>
-        </li>; })}
-      </ul>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <small className={SETTINGS_HINT}>{UI_SOUND_TOGGLES.filter((toggle) => preferences.uiSounds[toggle]).length} de {UI_SOUND_TOGGLES.length} sons ligados</small>
+        <span className="flex gap-2"><Button size="sm" onClick={() => set({ uiSounds: allSounds(true) })}>Ligar todos</Button><Button size="sm" onClick={() => set({ uiSounds: allSounds(false) })}>Desligar todos</Button></span>
+      </div>
+      {UI_SOUND_SECTIONS.map((section) => <section key={section.title} className="grid gap-1.5" aria-label={`Sons: ${section.title}`}>
+        <h4 className="text-xs font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">{section.title}</h4>
+        <ul className="grid divide-y divide-stone-200 rounded-lg border border-stone-200 dark:divide-stone-700 dark:border-stone-700">
+          {section.toggles.map((toggle) => { const meta = SOUND_LABELS[toggle]; const on = preferences.uiSounds[toggle]; return <li key={toggle} className="flex items-center gap-3 px-3 py-2.5">
+            <span className="grid min-w-0 flex-1 gap-0.5"><span id={`pref-sound-${toggle}-label`} className="text-sm font-medium text-stone-800 dark:text-stone-100">{meta.label}</span><small className="text-xs text-stone-500 dark:text-stone-400">{meta.hint}</small></span>
+            <IconButton size="sm" disabled={!on || preferences.uiSoundVolume === 0} onClick={() => { primeUiSounds(); playUiSound(meta.sample); }} aria-label={`Ouvir: ${meta.label}`} title="Ouvir"><RiPlayFill className="h-4 w-4" /></IconButton>
+            <button type="button" role="switch" aria-checked={on} aria-labelledby={`pref-sound-${toggle}-label`} className={`relative h-6 w-10 shrink-0 rounded-full transition-colors ${on ? "bg-brand-500" : "bg-stone-300 dark:bg-stone-600"}`} onClick={() => set({ uiSounds: { ...preferences.uiSounds, [toggle]: !on } })}><i className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-[left] ${on ? "left-[18px]" : "left-0.5"}`} aria-hidden="true" /></button>
+          </li>; })}
+        </ul>
+      </section>)}
     </SettingsBlock>
   </>;
 }

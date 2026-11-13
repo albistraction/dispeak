@@ -261,6 +261,10 @@ minimizou a janela; quem assiste troca o "Carregando…" por um aviso — vem do
 `sync_start`, `sync_state`, `sync_ready`, `sync_stop`, `[EVENT:e2ee_key]` (`keyId` 0–255, `key` = 16 bytes em
 base64: a chave de quem transmite pelo SFU, enviada a cada canal que abre e de novo a cada rotação) e
 `[EVENT:e2ee_key_request]` (uma faixa assinada chegou cifrada com chave desconhecida), e
+`[EVENT:watch_state]` (2026-11-12, `streams`: a lista inteira dos streamIds das telas que o remetente tem abertas;
+enviado a cada mudança e a cada canal que abre, apagado com o par em `removeVoicePeer`; quem transmite toca o som de
+"começou a assistir") alimenta o olho com o número de quem assiste no quadradinho e no cabeçalho do palco
+(`frontend/app/room-client/stream-viewers.ts`) — só presença, o backend não conhece o tipo e nenhuma mídia muda de caminho, e
 `[EVENT:quality_report_request]` (`reportId`, `streamId`; relatório automático de transmissão ruim,
 [ADR 0006](../adr/0006-relatorio-automatico-de-qualidade.md)): quem detectou pede ao outro lado a parte dele do log de
 estatísticas — quem assiste manda só ao canal de quem transmite; quem transmite manda a todos e só quem assiste aquela
@@ -447,7 +451,11 @@ maioria carrega só o `type` — `call_changed`, `social_changed`,
 — e o cliente decide qual REST já existente refazer
 (`refreshCall`/`refreshSocial`/`refreshMembers`/`refreshMentions`; `roles_changed`
 só refaz os membros se for do servidor aberto, `frontend/app/workspace-client.tsx:630`). Só
-`voice_roster_changed` carrega o dado (`{kind: "joined"|"updated"|"left",
+`voice_roster_changed` e `[EVENT:direct_message]` carregam dado. `direct_message` (2026-11-12,
+`backend/Endpoints/DirectEndpoints.cs`, a cada mensagem direta nova, para os dois participantes — inclusive quem
+enviou, nas outras abas) leva só `{conversationId, messageId, userId, createdAt}`, nunca o texto: o cliente sobe a
+conversa no topo da lista (`frontend/app/workspace-client/direct-order.ts`), recarrega a lista se a conversa for
+desconhecida e toca o som de mensagem direta quando não é a conversa aberta. `voice_roster_changed` carrega (`{kind: "joined"|"updated"|"left",
 revision: number, rosterEpoch: string, member: VoiceMember}`), porque a origem
 (`VoiceSignalingRegistry.RosterChanged`) já tem o snapshot em mãos e o
 cliente já tinha `upsertRealtimePresence`/`removeRealtimePresence` prontos

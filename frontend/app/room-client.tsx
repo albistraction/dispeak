@@ -10,7 +10,11 @@ import { useEscapeClose } from "./overlay-utils";
 import { CAMERA_MAX_BITRATE_BPS, CAMERA_MAX_FRAMERATE, SCREEN_TUNE_INTERVAL_MS, screenDegradationPreference, screenEncodingFor, screenEncodingKey, simulcastLowLayer, type ScreenQualityProfile } from "./screen-quality";
 import { Avatar, BrandMark, Button, DeferredSkeleton, Dialog, EmojiGridSkeleton, FormError, IconButton, MessageSkeleton, Select, TextInput, TileGridSkeleton, Toast, useNotice } from "./ui";
 import { AnimatedImage } from "./ui/animated-image";
-import { RiFileCopyFill } from "@remixicon/react";
+import { RiFileCopyFill, RiFileTextFill } from "@remixicon/react";
+import { MAX_PENDING_ATTACHMENTS, MAX_TEXT_ATTACHMENT_BYTES, createAttachmentPreview, formatAttachmentSize, isAttachableImage, isTextFile, mediaKindLabel, messageBecomesFile, outgoingMediaKind, pasteBecomesFile, planOutgoingMessages, remainingChars, revokeAttachmentPreview, textAttachmentFile, type OutgoingMedia, type PendingAttachmentKind } from "./room-client/composer-attachments";
+import { TextAttachmentCard } from "./room-client/text-attachment";
+import { EMPTY_SCREEN_WATCHERS, applyWatchState, dropWatcherSession, normalizeWatchState, shouldAnnounceViewer, streamIdOfBroadcast, streamViewers, viewerChanges, watchedScreenStreamIds, type ScreenWatchers, type StreamViewer } from "./room-client/stream-viewers";
+import { StreamViewersBadge } from "./room-client/stream-viewers-badge";
 import { convertEmoticons, formatClockTime, readAppPreferences } from "./workspace-client/app-preferences";
 import { useAppPreferences } from "./workspace-client/use-app-preferences";
 import { SYNC_HEARTBEAT_MS, catalogDurationSeconds, correctionFor, expectedPosition, extractYouTubeVideoId, formatPosition, normalizeCatalogPlaybacks, normalizeMediaUrl, sameCatalogPlayback, shouldReloadSyncMedia } from "./playback-sync";
@@ -80,6 +84,9 @@ const QUICK_REACTIONS = ["❤️", "😂", "👍"] as const;
 const EMPTY_MEMBER_VOLUMES: Record<string, number> = {};
 const EMPTY_CALL_PARTICIPANTS: CallGridParticipant[] = [];
 /** Leitura de fala de uma fonte de áudio ("local" = o que sai do meu microfone; senão, a sessão remota). */
+/** Anexo na fila do campo de mensagem (composer-attachments.ts): `url` existe só depois do upload ao R2. */
+type PendingAttachment = { id: string; kind: PendingAttachmentKind; name: string; size: number; previewUrl: string | null; status: "uploading" | "ready" | "failed"; url: string | null };
+
 type SpeakingProbe = { stream: MediaStream; source: MediaStreamAudioSourceNode; analyser: AnalyserNode; samples: Float32Array<ArrayBuffer>; state: SpeakingState; boost: PlaybackBoostState; userId: string; reported: boolean };
 const GIF_DISCOVERY_TERMS = ["GIFs em alta", "hello", "lol", "love", "happy birthday"];
 const GIF_FAVORITES_KEY = "dispeak-gif-favorites";
@@ -575,6 +582,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [cameraStarting, setCameraStarting] = useState(false);
   const [, setReceivingScreen] = useState(false);
   const [remoteBroadcasts, setRemoteBroadcasts] = useState<RemoteBroadcast[]>([]);
+  // Quem assiste cada tela (stream-viewers.ts): `watch_state` de cada par pelo datachannel, por sessão. O ref espelha o
+  // estado para o diff síncrono do som; o que eu assisto vai em watchedScreensRef (reenviado a cada canal que abre).
+  const [screenWatchers, setScreenWatchers] = useState<ScreenWatchers>(EMPTY_SCREEN_WATCHERS);
+  const screenWatchersRef = useRef<ScreenWatchers>(EMPTY_SCREEN_WATCHERS);
+  const watchedScreensRef = useRef<string[]>([]);
+  const viewerDroppedAtRef = useRef(new Map<string, number>());
   // Sessões cuja janela transmitida pelo app desktop está minimizada (screen_source_state).
   const [minimizedScreenSessions, setMinimizedScreenSessions] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedBroadcastId, setSelectedBroadcastId] = useState("");
@@ -635,7 +648,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [gifError, setGifError] = useState("");
   const [gifSubTab, setGifSubTab] = useState<"discover" | "favorites">("discover");
   const [gifFavorites, setGifFavorites] = useState<GifResult[]>(() => { try { return JSON.parse(localStorage.getItem(GIF_FAVORITES_KEY) ?? "[]"); } catch { return []; } });
-  const [mediaUrl, setMediaUrl] = useState("");
+  // Anexos esperando o envio (composer-attachments.ts): cada um sobe ao R2 assim que entra na fila; a prévia de imagem é uma
+  // URL de objeto local, revogada ao remover, ao enviar, ao trocar de conversa e ao desmontar.
+  const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
+  const attachmentPreviewUrlsRef = useRef(new Set<string>());
+  // ids na fila, atualizado na hora (o limite de anexos não pode esperar o setState de vários arquivos soltos juntos)
+  const pendingAttachmentIdsRef = useRef(new Set<string>());
+  const [sendingMessage, setSendingMessage] = useState(false);
   const [stickers, setStickers] = useState<UserSticker[]>([]);
   const [stickerName, setStickerName] = useState("");
   const [stickerUrl, setStickerUrl] = useState("");
@@ -687,6 +706,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const messageEndpoint = messageScope === "direct" ? `/api/direct/${channel.id}/messages` : `/api/channels/${channel.id}/messages`;
   const typingEndpoint = `${messageEndpoint.replace(/\/messages$/, "")}/typing`;
   const mentionEndpoint = messageScope === "direct" ? `/api/direct/${channel.id}/mentions` : `/api/channels/${channel.id}/mentions`;
+  // Trocou de conversa (ou desmontou): a fila de anexos é desta conversa — some, e as prévias locais são liberadas.
+  useEffect(() => {
+    const previews = attachmentPreviewUrlsRef.current;
+    const pendingIds = pendingAttachmentIdsRef.current;
+    return () => { previews.forEach((url) => revokeAttachmentPreview(url)); previews.clear(); pendingIds.clear(); setPendingAttachments([]); };
+  }, [messageEndpoint]);
   const connected = peerStatus === "connected";
   // Mídia disponível não significa mídia aberta: entrar na voz mantém o chat
   // intacto. O player só ocupa a sala depois que o usuário escolhe uma fonte.
@@ -698,13 +723,17 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   );
   // Quadradinhos da chamada (room-client/call-grid.tsx): sessão, telas/webcams e uma vaga por participante.
   const callSources: CallGridSource[] = [];
-  if (screenStreamRef.current) callSources.push({ id: "local-screen", userId: user.id, displayName: user.displayName, kind: "screen", stream: screenStreamRef.current, local: true });
+  // Plateia de cada tela (stream-viewers.ts): pares que avisaram pelo datachannel + eu, quando também assisto.
+  const selfViewer: StreamViewer = { userId: user.id, displayName: user.displayName, avatarUrl: user.avatarUrl, accentColor: user.accentColor };
+  const lookupViewer = (userId: string): StreamViewer | undefined => { const person = callParticipants.find((item) => item.userId === userId); return person && { userId, displayName: person.displayName, avatarUrl: person.avatarUrl, accentColor: person.accentColor }; };
+  const viewersOf = (streamId: string, ownerUserId: string, watching: boolean) => streamViewers(screenWatchers, streamId, { ownerUserId, self: watching ? selfViewer : null, lookup: lookupViewer });
+  if (screenStreamRef.current) callSources.push({ id: "local-screen", userId: user.id, displayName: user.displayName, kind: "screen", stream: screenStreamRef.current, local: true, viewers: viewersOf(screenStreamRef.current.id, user.id, false) });
   if (cameraStreamRef.current) callSources.push({ id: "local-camera", userId: user.id, displayName: user.displayName, kind: "camera", stream: cameraStreamRef.current, local: true });
-  for (const item of remoteBroadcasts) callSources.push({ id: item.id, userId: item.userId, displayName: item.displayName, kind: item.kind, stream: item.stream, local: false, sourceMinimized: item.kind === "screen" && minimizedScreenSessions.has(item.sessionId) });
+  for (const item of remoteBroadcasts) callSources.push({ id: item.id, userId: item.userId, displayName: item.displayName, kind: item.kind, stream: item.stream, local: false, sourceMinimized: item.kind === "screen" && minimizedScreenSessions.has(item.sessionId), viewers: item.kind === "screen" ? viewersOf(streamIdOfBroadcast(item.id), item.userId, true) : undefined });
   // Só o que está tocando conta para esconder cabeçalho e barra; a tela ainda não assistida é uma capa parada.
   const liveCallSourceCount = callSources.length;
   const unwatchedScreens = announcedScreens.filter((item) => !remoteBroadcasts.some((broadcast) => broadcast.id === item.id));
-  for (const item of unwatchedScreens) callSources.push({ id: item.id, userId: item.userId, displayName: item.displayName, kind: "screen", stream: null, local: false });
+  for (const item of unwatchedScreens) callSources.push({ id: item.id, userId: item.userId, displayName: item.displayName, kind: "screen", stream: null, local: false, viewers: viewersOf(streamIdOfBroadcast(item.id), item.userId, false) });
   const callTiles = buildCallTiles(isConnectedToVoice ? callParticipants : EMPTY_CALL_PARTICIPANTS, callSources, syncSession ? syncSession.mediaTitle : null);
   // Ordem da grade e da fileira (call-grid-layout.ts): telas primeiro, depois participantes; "Priorizar quem está falando" e
   // "Mostrar participantes sem vídeo" vêm das configurações de Voz e vídeo. Quem falou por último fica em ref (destaque padrão do Foco).
@@ -734,6 +763,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const debugStreamTrack = focusedStreamTrack;
   const conductingSyncSession = Boolean(syncSession?.conductor);
   const selectedRemoteBroadcast = remoteBroadcasts.find((item) => item.id === selectedBroadcastId) ?? null;
+  // Tela em destaque (player ampliado ou quadradinho fixado): a plateia dela vai também para o cabeçalho do palco.
+  const focusedScreenSource = pinnedTile?.kind === "stream" ? pinnedTile.source : callSources.find((source) => source.id === selectedBroadcastId) ?? null;
+  const focusedScreenViewers = focusedScreenSource?.kind === "screen" ? focusedScreenSource.viewers ?? [] : [];
   const viewingSyncSession = Boolean(syncSession && selectedBroadcastId === "sync");
   const viewingRemoteBroadcast = Boolean(selectedRemoteBroadcast);
   const watchingBroadcast = viewingSyncSession || viewingRemoteBroadcast;
@@ -861,7 +893,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         if (!active) return;
         failures = 0;
         const known = knownMessageIdsRef.current;
-        if (known && result.messages.some((item) => !known.has(item.id) && item.userId !== user.id)) playUiSound("message");
+        // menção a mim toca "mention" pelo workspace (notificação); aqui só a mensagem comum da conversa aberta
+        if (known && result.messages.some((item) => !known.has(item.id) && item.userId !== user.id && !messageMentionsUsername(item.body, user.username))) playUiSound(messageScope === "direct" ? "message-direct" : "message");
         knownMessageIdsRef.current = new Set(result.messages.map((item) => item.id));
         setMessages(result.messages);
       } catch { failures += 1; }
@@ -1078,6 +1111,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   useEffect(() => { localStorage.setItem(GIF_FAVORITES_KEY, JSON.stringify(gifFavorites)); }, [gifFavorites]);
 
   useEffect(() => { remoteBroadcastsRef.current = remoteBroadcasts; }, [remoteBroadcasts]);
+  // Abri ou fechei uma tela (inclusive em outra janela ou no miniplayer): conto aos pares. Só presença, nunca mídia.
+  const watchedScreensKey = watchedScreenStreamIds(remoteBroadcasts).join("\n");
+  useEffect(() => {
+    const streams = watchedScreensKey ? watchedScreensKey.split("\n") : [];
+    if (streams.join("\n") === watchedScreensRef.current.join("\n")) return;
+    watchedScreensRef.current = streams;
+    broadcastWire({ type: "watch_state", streams });
+  }, [watchedScreensKey]);
   // Quem pediu para assistir uma tela já abre a sessão no SFU enquanto a malha
   // ainda negocia — antes ela só começava depois do anúncio pelo DataChannel,
   // somando a criação da sessão ao atraso de abrir a transmissão.
@@ -2247,7 +2288,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (data.type === "peer_joined") {
       voicePeerInfoBySessionRef.current.set(data.sessionId, data);
       onVoicePresenceUpsert(voiceMemberFromPeer(data));
-      playUiSound("voice-enter");
+      playUiSound("user-join");
       updatePeerStatus();
       for (const media of data.media ?? []) handleWireMessage(JSON.stringify(wireFromSnapshotMedia(media, data.displayName) satisfies WireMessage), data.sessionId);
       const publication = screenSfuPublicationRef.current;
@@ -2293,7 +2334,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       voicePeerInfoBySessionRef.current.delete(data.sessionId);
       const userId = departed?.userId ?? data.userId;
       if (![...voicePeerInfoBySessionRef.current.values()].some((peer) => peer.userId === userId)) onVoicePresenceRemove(userId, data.sessionId);
-      playUiSound("voice-leave");
+      playUiSound("user-leave");
       removeVoicePeer(data.sessionId);
       e2eeKeysRef.current?.dropSender(data.sessionId);
       rotateE2eeKey();
@@ -2690,6 +2731,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // não pode ser mascarado por este canal em particular ter aberto bem.
       updatePeerStatus();
       sendE2eeKeys(dataChannel);
+      // quem entra depois (ou o par recriado) fica sabendo na hora quais telas eu estou assistindo
+      if (watchedScreensRef.current.length) dataChannel.send(JSON.stringify({ type: "watch_state", streams: watchedScreensRef.current } satisfies WireMessage));
       dataChannel.send(JSON.stringify({ type: "screen_state", active: screenSharingRef.current } satisfies WireMessage));
       if (screenSharingRef.current && nativeSourceMinimizedRef.current) dataChannel.send(JSON.stringify({ type: "screen_source_state", minimized: true } satisfies WireMessage));
       if (screenStreamRef.current) {
@@ -3212,6 +3255,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   function removeVoicePeer(sessionId: string, options?: { preserveIceRestartState?: boolean }) {
     setMinimizedScreenSessions((current) => withSourceMinimized(current, sessionId, false));
+    // saiu da contagem de quem assiste; sem som de "parou de assistir" (pode ser só o par sendo recriado)
+    if (screenWatchersRef.current[sessionId]) {
+      const mine = screenStreamRef.current?.id;
+      if (mine && screenWatchersRef.current[sessionId].streams.includes(mine)) viewerDroppedAtRef.current.set(sessionId, Date.now());
+      commitScreenWatchers(dropWatcherSession(screenWatchersRef.current, sessionId));
+    }
     const restartTimer = iceRestartTimersRef.current.get(sessionId);
     if (restartTimer !== undefined) window.clearTimeout(restartTimer);
     iceRestartTimersRef.current.delete(sessionId);
@@ -3341,6 +3390,28 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     // peers=[] + "idle" como "offline" — uma única fonte de verdade, nunca um
     // set direto aqui.
     updatePeerStatus();
+  }
+
+  function commitScreenWatchers(next: ScreenWatchers) {
+    if (next === screenWatchersRef.current) return;
+    screenWatchersRef.current = next;
+    setScreenWatchers(next);
+  }
+
+  // `watch_state` de um par: atualiza a plateia e, se for a MINHA tela, toca entrou/saiu (ui-sounds.ts).
+  function applyRemoteWatchState(sessionId: string, userId: string, streams: string[]) {
+    const before = screenWatchersRef.current;
+    const after = applyWatchState(before, sessionId, userId, streams);
+    if (after === before) return;
+    const mine = screenSharingRef.current ? screenStreamRef.current?.id : undefined;
+    if (mine) {
+      const { joined, left } = viewerChanges(before, after, mine);
+      const now = Date.now();
+      if (joined.some((joinedSession) => shouldAnnounceViewer(viewerDroppedAtRef.current.get(joinedSession), now))) playUiSound("viewer-join");
+      else if (left.length) playUiSound("viewer-leave");
+      for (const joinedSession of joined) viewerDroppedAtRef.current.delete(joinedSession);
+    }
+    commitScreenWatchers(after);
   }
 
   function broadcastWire(message: WireMessage) {
@@ -4105,6 +4176,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       }
       if (data.type === "quality_report_request") {
         answerQualityReportRequest(senderSessionId, data);
+        return;
+      }
+      if (data.type === "watch_state") {
+        const streams = normalizeWatchState(data.streams);
+        const peer = voicePeerInfoBySessionRef.current.get(senderSessionId);
+        if (streams && peer) applyRemoteWatchState(senderSessionId, peer.userId, streams);
         return;
       }
       if (data.type === "screen_source_state") {
@@ -5962,6 +6039,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   async function stopSharing() {
     await stopCurrentScreen(true);
+    playUiSound("stream-stop");
     setNotice("Transmissão encerrada.");
   }
 
@@ -6899,23 +6977,70 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
 
   async function sendMessage(event: FormEvent) {
     event.preventDefault();
+    if (sendingMessage) return;
     const typed = message.trim();
-    const text = readAppPreferences().convertEmoticons ? convertEmoticons(typed) : typed;
-    let attachment = mediaUrl.trim();
-    if (!text && !attachment) return;
+    let text = readAppPreferences().convertEmoticons ? convertEmoticons(typed) : typed;
+    if (pendingAttachments.some((item) => item.status === "uploading")) { setNotice("Espere os anexos terminarem de carregar…"); return; }
+    const ready = pendingAttachments.filter((item): item is PendingAttachment & { url: string } => item.status === "ready" && Boolean(item.url));
+    if (!text && !ready.length) return;
+    setSendingMessage(true);
     try {
-      if (attachment) attachment = await persistMediaUrl(attachment);
-      const result = await api<{ message: ChatMessage }>(messageEndpoint, { method: "POST", body: JSON.stringify({ body: text, mediaUrl: attachment || null, mediaKind: attachment ? (/\.gif(?:$|\?)/i.test(attachment) ? "gif" : "image") : null, replyToMessageId: replyingTo?.id ?? null }) });
-      knownMessageIdsRef.current?.add(result.message.id);
-      setMessages((current) => [...current.filter((item) => item.id !== result.message.id), result.message]);
+      const media: OutgoingMedia[] = ready.map((item) => ({ url: item.url, mediaKind: outgoingMediaKind(item.kind, item.url) }));
+      // acima do limite o texto vai como mensagem.txt em vez de ser recusado (como no Discord/Fluxer)
+      if (messageBecomesFile(text)) { media.push({ url: await uploadChatFile(textAttachmentFile(text)), mediaKind: "file" }); text = ""; }
+      let replyTo = replyingTo?.id ?? null;
+      for (const outgoing of planOutgoingMessages(text, media)) {
+        const result = await api<{ message: ChatMessage }>(messageEndpoint, { method: "POST", body: JSON.stringify({ ...outgoing, replyToMessageId: replyTo }) });
+        replyTo = null;
+        knownMessageIdsRef.current?.add(result.message.id);
+        setMessages((current) => [...current.filter((item) => item.id !== result.message.id), result.message]);
+        // enviado: o anexo sai da fila na hora (falha no meio deixa só o que faltou para tentar de novo)
+        const sent = ready.find((item) => item.url === outgoing.mediaUrl);
+        if (sent) removePendingAttachment(sent.id);
+      }
       setMessage("");
       void api(typingEndpoint, { method: "DELETE" }).catch(() => undefined);
       setMentionQuery(null);
       setMentionCandidates([]);
-      setMediaUrl("");
       setReplyingTo(null);
       closeMediaPicker();
-    } catch { setNotice("Não foi possível enviar a mensagem ao servidor."); }
+    } catch (caught) { setNotice({ kind: "error", title: caught instanceof Error && caught.message ? caught.message : "Não foi possível enviar a mensagem ao servidor." }); }
+    finally { setSendingMessage(false); }
+  }
+
+  async function uploadChatFile(file: File) {
+    const form = new FormData();
+    form.append("file", file);
+    const result = await api<{ media: { url: string; contentType: string; size: number } }>("/api/media/upload", { method: "POST", body: form });
+    persistedMediaUrlsRef.current.add(result.media.url);
+    return result.media.url;
+  }
+
+  /* Põe um arquivo na fila de anexos e já sobe ao R2; a miniatura aparece na hora com o carregando por cima. */
+  function addPendingAttachment(file: File, kind: PendingAttachmentKind) {
+    if (kind === "text" && file.size > MAX_TEXT_ATTACHMENT_BYTES) { setNotice({ kind: "error", title: "O texto passa de 1 MB.", description: "Divida em partes menores para enviar." }); return; }
+    if (pendingAttachmentIdsRef.current.size >= MAX_PENDING_ATTACHMENTS) { setNotice({ kind: "error", title: `Dá para anexar até ${MAX_PENDING_ATTACHMENTS} arquivos por vez.` }); return; }
+    const id = crypto.randomUUID();
+    pendingAttachmentIdsRef.current.add(id);
+    const previewUrl = kind === "image" ? createAttachmentPreview(file) : null;
+    if (previewUrl) attachmentPreviewUrlsRef.current.add(previewUrl);
+    setPendingAttachments((current) => [...current, { id, kind, name: file.name || (kind === "text" ? "mensagem.txt" : "imagem"), size: file.size, previewUrl, status: "uploading", url: null }]);
+    void uploadChatFile(file).then(
+      (url) => setPendingAttachments((current) => current.map((item) => item.id === id ? { ...item, status: "ready", url } : item)),
+      (caught) => {
+        setPendingAttachments((current) => current.map((item) => item.id === id ? { ...item, status: "failed" } : item));
+        setNotice({ kind: "error", title: caught instanceof Error ? caught.message : "Não foi possível enviar o arquivo." });
+      },
+    );
+  }
+
+  function removePendingAttachment(id: string) {
+    pendingAttachmentIdsRef.current.delete(id);
+    setPendingAttachments((current) => {
+      const removed = current.find((item) => item.id === id);
+      if (removed?.previewUrl) { revokeAttachmentPreview(removed.previewUrl); attachmentPreviewUrlsRef.current.delete(removed.previewUrl); }
+      return current.filter((item) => item.id !== id);
+    });
   }
 
   function clearRecordingResources() {
@@ -7053,19 +7178,19 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const result = await api<{ media: { url: string; contentType: string; size: number } }>("/api/media/upload", { method: "POST", body: form });
       persistedMediaUrlsRef.current.add(result.media.url);
       if (target === "sticker") setStickerUrl(result.media.url);
-      else setMediaUrl(result.media.url);
       setNotice("Arquivo salvo no armazenamento CDN do Dispeak.");
     } catch (caught) {
       setNotice({ kind: "error", title: caught instanceof Error ? caught.message : "Não foi possível enviar o arquivo." });
     } finally { setMediaUploading(false); }
   }
 
-  /* Colar (Ctrl+V) ou arrastar imagem para o chat segue o mesmo caminho do botão de anexo: uploadMedia(..., "message"). */
+  /* Colar (Ctrl+V), arrastar ou escolher arquivos: todas as imagens (e .txt) entram na fila de anexos com prévia. */
   function attachDroppedFiles(files: FileList | File[] | null | undefined) {
-    const file = files?.[0];
-    if (!file || recordingAudio || mediaUploading) return;
-    if (!["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"].includes(file.type)) { setNotice({ kind: "error", title: "Só dá para anexar imagem PNG, JPG, GIF, WebP ou AVIF." }); return; }
-    void uploadMedia(file, "message");
+    const list = Array.from(files ?? []);
+    if (!list.length || recordingAudio) return;
+    const accepted = list.filter((file) => isAttachableImage(file) || isTextFile(file));
+    for (const file of accepted) addPendingAttachment(file, isAttachableImage(file) ? "image" : "text");
+    if (accepted.length < list.length) setNotice({ kind: "error", title: "Só dá para anexar imagem PNG, JPG, GIF, WebP ou AVIF, ou texto .txt." });
   }
 
   function hasDraggedFiles(event: React.DragEvent) { return Array.from(event.dataTransfer?.types ?? []).includes("Files"); }
@@ -7091,7 +7216,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   function handleComposerPaste(event: React.ClipboardEvent<HTMLInputElement>) {
-    if (event.clipboardData.files.length === 0 || event.clipboardData.getData("text/plain")) return;
+    const pasted = event.clipboardData.getData("text/plain");
+    // texto longo demais para o campo: vira mensagem.txt na fila (o campo cortaria e perderia as quebras de linha)
+    if (pasted && pasteBecomesFile(message, pasted)) { event.preventDefault(); addPendingAttachment(textAttachmentFile(pasted), "text"); return; }
+    if (event.clipboardData.files.length === 0 || pasted) return;
     event.preventDefault();
     attachDroppedFiles(event.clipboardData.files);
   }
@@ -7161,6 +7289,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             <h2 className="min-w-0 truncate text-base font-semibold leading-5 text-white">{messageScope === "direct" ? directPeerName ?? channel.name : channel.name}</h2>
             <span className="hidden h-5 w-px shrink-0 bg-white/20 md:block" aria-hidden="true" />
             <p className="hidden min-w-0 truncate text-sm text-stone-400 md:block">{callGridActive ? `${callParticipants.length} ${callParticipants.length === 1 ? "pessoa" : "pessoas"} na chamada` : pinnedTile ? (pinnedTile.kind === "participant" ? `${pinnedTile.participant.displayName} em destaque` : pinnedTile.kind === "stream" ? `${pinnedTile.source.displayName} — tela` : "Sessão sincronizada") : viewingSyncSession ? (syncSession?.conductor ? "Sessão sincronizada · você conduz" : "Sessão sincronizada") : selectedRemoteBroadcast ? `${selectedRemoteBroadcast.displayName} — ${selectedRemoteBroadcast.kind === "screen" ? "tela" : "webcam"}` : "Transmissão ao vivo"}</p>
+            {!callGridActive && <StreamViewersBadge viewers={focusedScreenViewers} className="shrink-0" />}
             <div className="ml-auto flex shrink-0 items-center gap-2">
               {audioPlaybackBlocked && <Button size="sm" variant="primary" onClick={() => void playRemoteAudio()}>Ativar áudio</Button>}
               {focusedStreamTrack !== null && <IconButton size="sm" active={streamDebug} className={STAGE_HEADER_BUTTON_CLASS} onClick={toggleStreamDebug} aria-pressed={streamDebug} aria-label={streamDebug ? "Ocultar depuração da transmissão" : "Mostrar depuração da transmissão"} title="Depuração da transmissão"><RiPulseFill className="h-5 w-5" /></IconButton>}
@@ -7298,11 +7427,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               entram aqui por portal (workspace-client.tsx, origin "call"), não no painel da sidebar. */}
           {isConnectedToVoice && !playerFullscreen && <div className={`call-controls-wrap relative shrink-0 transition-[opacity,transform] ${callStageHidden ? "pointer-events-none translate-y-3 opacity-0" : ""}`}><div ref={onCallBarPopoverHost} className="call-bar-popover-host absolute bottom-full left-1/2 z-[600] h-0 w-0" /><div className="call-controls-bar flex flex-wrap items-center justify-center gap-2 pt-1" role="toolbar" aria-label="Controles da chamada">{renderCallControls()}</div><div ref={setStreamButtonsHost} className="call-stream-buttons flex items-center justify-center gap-2 pt-2 empty:hidden md:absolute md:bottom-0 md:right-3 md:top-1 md:pt-0" /></div>}
         </section>
-        <section className={`chat-terminal primary-chat flex min-h-0 flex-1 flex-col ${broadcastActive && chatOpenDuringBroadcast ? "md:h-full md:min-h-0 md:border-l md:border-stone-800" : ""}`} hidden={broadcastActive && !chatOpenDuringBroadcast}>
-          <div className={`thin-scroll min-h-0 flex-1 overflow-y-auto bg-white pb-3 pt-1 dark:bg-stone-800`} ref={chatLogRef}>{visibleMessages.length === 0 && loadedMessagesEndpoint !== messageEndpoint ? <DeferredSkeleton><MessageSkeleton rows={8} /></DeferredSkeleton> : visibleMessages.length === 0 ? <div className="grid h-full place-content-center text-center text-xs text-stone-400">{messageSearch.trim() ? "Nenhuma mensagem encontrada nesta conversa." : <>Nenhuma mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}.<br />Comece a conversa desta sala.</>}</div> :
+        <section className={`chat-terminal primary-chat flex min-h-0 flex-1 flex-col min-w-0 ${broadcastActive && chatOpenDuringBroadcast ? "md:h-full md:min-h-0 md:border-l md:border-stone-800" : ""}`} hidden={broadcastActive && !chatOpenDuringBroadcast}>
+          <div className={`thin-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden min-w-0 bg-white pb-3 pt-1 dark:bg-stone-800`} ref={chatLogRef}>{visibleMessages.length === 0 && loadedMessagesEndpoint !== messageEndpoint ? <DeferredSkeleton><MessageSkeleton rows={8} /></DeferredSkeleton> : visibleMessages.length === 0 ? <div className="grid h-full place-content-center text-center text-xs text-stone-400">{messageSearch.trim() ? "Nenhuma mensagem encontrada nesta conversa." : <>Nenhuma mensagem em {messageScope === "direct" ? channel.name : `#${channel.name}`}.<br />Comece a conversa desta sala.</>}</div> :
             // a lista rola por teclado: precisa entrar na ordem de Tab mesmo sem ser um widget interativo
             // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
-            <ol className="grid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-500" tabIndex={0} aria-label={messageScope === "direct" ? `Mensagens com ${directPeerName ?? channel.name}` : `Mensagens em ${channel.name}`}>{visibleMessages.map((item, index) => {
+            <ol className="grid grid-cols-[minmax(0,1fr)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-500" tabIndex={0} aria-label={messageScope === "direct" ? `Mensagens com ${directPeerName ?? channel.name}` : `Mensagens em ${channel.name}`}>{visibleMessages.map((item, index) => {
             const newGroup = startsMessageGroup(visibleMessages[index - 1], item);
             const author = authorDirectory?.get(item.userId) ?? (item.userId === user.id ? { avatarUrl: user.avatarUrl, accentColor: user.accentColor } : undefined);
             const openAuthor = (target: HTMLElement) => { const box = target.getBoundingClientRect(); onOpenProfile?.(item.userId, { left: box.left, right: box.right, top: box.top, bottom: box.bottom }); };
@@ -7319,14 +7448,14 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               {/* faixa de 72px (2 de borda + 70): avatar 40 a 16 da borda, ou o horário no hover nas continuações; no modo compacto não há avatar e o horário da primeira do grupo fica sempre visível */}
               {newGroup && !compactMessages ? <button type="button" className={`absolute left-[14px] block rounded-full ${item.replyTo ? "top-7" : "top-1"}`} onClick={(event) => openAuthor(event.currentTarget)} aria-label={`Ver perfil de ${item.displayName}`}><Avatar name={item.displayName} url={author?.avatarUrl ? displayedMediaUrl(author.avatarUrl) : null} accent={author?.accentColor} className="!ring-0" /></button> : <time dateTime={item.createdAt} className={`${newGroup ? "" : "invisible"} absolute left-0 top-0.5 w-[70px] text-center text-[11px] leading-[22px] text-stone-400 group-hover:visible group-focus-within:visible dark:text-stone-500`} data-tooltip={new Date(item.createdAt).toLocaleString("pt-BR")}>{formatClockTime(item.createdAt, preferences.use24HourClock)}</time>}
               <div className="min-w-0">
-              {item.replyTo && <button type="button" className="relative mb-1 ml-1 flex max-w-[calc(100%-0.25rem)] items-center gap-1.5 overflow-hidden py-0.5 pl-6 text-left text-xs text-stone-500 before:absolute before:left-0 before:top-1/2 before:h-[calc(100%+0.35rem)] before:w-4 before:rounded-tl-md before:border-l-2 before:border-t-2 before:border-stone-300 hover:text-stone-700 hover:before:border-brand-500 dark:text-stone-400 dark:before:border-stone-600 dark:hover:text-stone-200" onClick={() => focusReferencedMessage(item.replyTo!.id)}><b className="shrink-0 font-semibold text-stone-700 dark:text-stone-200">{item.replyTo.displayName}</b><span className="truncate">{item.replyTo.body || (item.replyTo.mediaKind === "sticker" ? "Figurinha" : "Mídia")}</span></button>}
+              {item.replyTo && <button type="button" className="relative mb-1 ml-1 flex max-w-[calc(100%-0.25rem)] items-center gap-1.5 overflow-hidden py-0.5 pl-6 text-left text-xs text-stone-500 before:absolute before:left-0 before:top-1/2 before:h-[calc(100%+0.35rem)] before:w-4 before:rounded-tl-md before:border-l-2 before:border-t-2 before:border-stone-300 hover:text-stone-700 hover:before:border-brand-500 dark:text-stone-400 dark:before:border-stone-600 dark:hover:text-stone-200" onClick={() => focusReferencedMessage(item.replyTo!.id)}><b className="shrink-0 font-semibold text-stone-700 dark:text-stone-200">{item.replyTo.displayName}</b><span className="truncate">{item.replyTo.body || mediaKindLabel(item.replyTo.mediaKind)}</span></button>}
               {newGroup && <header className={`flex items-baseline gap-2 ${compactMessages && item.body && editingMessage?.id !== item.id ? "float-left mr-1.5" : ""}`}>
                 <button type="button" className="chat-message-author text-base font-semibold leading-[22px] hover:underline" style={author?.roleColor ? { color: author.roleColor } : undefined} onClick={(event) => openAuthor(event.currentTarget)}>{item.displayName}</button>
                 <span className="flex items-center gap-1.5 text-xs text-stone-400 dark:text-stone-500">{!compactMessages && <time dateTime={item.createdAt} data-tooltip={new Date(item.createdAt).toLocaleString("pt-BR")}>{formatClockTime(item.createdAt, preferences.use24HourClock)}</time>}{item.editedAt && <small data-tooltip={new Date(item.editedAt).toLocaleString("pt-BR")}>(editada)</small>}</span>
               </header>}
-              {editingMessage?.id === item.id ? <form className="flex items-center gap-2" onSubmit={saveEditedMessage}><TextInput className="flex-1" value={editBody} onChange={(event) => setEditBody(event.target.value)} maxLength={1000} onKeyDown={(event) => { if (event.key === "Escape") cancelEditing(); }} aria-label="Editar mensagem" /><span className="flex shrink-0 items-center gap-1.5 text-[10px] text-stone-400"><button type="button" onClick={cancelEditing}>Cancelar</button><Button size="sm" variant="primary" type="submit" disabled={!editBody.trim()}>Salvar</Button></span></form> : item.body && <p className="whitespace-pre-wrap break-words text-base leading-[22px] text-stone-800 dark:text-stone-100" style={preferences.chatFontSize !== 16 ? { fontSize: preferences.chatFontSize, lineHeight: 1.375 } : undefined}>{renderMessageBody(item.body, user.username, preferences.underlineLinks)}{!newGroup && item.editedAt && <small className="ml-1 text-[11px] text-stone-400" data-tooltip={new Date(item.editedAt).toLocaleString("pt-BR")}>(editada)</small>}</p>}
+              {editingMessage?.id === item.id ? <form className="flex items-center gap-2" onSubmit={saveEditedMessage}><TextInput className="min-w-0 flex-1" value={editBody} onChange={(event) => setEditBody(event.target.value)} maxLength={1000} onKeyDown={(event) => { if (event.key === "Escape") cancelEditing(); }} aria-label="Editar mensagem" /><span className="flex shrink-0 items-center gap-1.5 text-[10px] text-stone-400"><button type="button" onClick={cancelEditing}>Cancelar</button><Button size="sm" variant="primary" type="submit" disabled={!editBody.trim()}>Salvar</Button></span></form> : item.body && <p className="whitespace-pre-wrap break-words text-base leading-[22px] text-stone-800 dark:text-stone-100" style={preferences.chatFontSize !== 16 ? { fontSize: preferences.chatFontSize, lineHeight: 1.375 } : undefined}>{renderMessageBody(item.body, user.username, preferences.underlineLinks)}{!newGroup && item.editedAt && <small className="ml-1 text-[11px] text-stone-400" data-tooltip={new Date(item.editedAt).toLocaleString("pt-BR")}>(editada)</small>}</p>}
               {preferences.showEmbeds && editingMessage?.id !== item.id && item.body && extractInviteLink(item.body) && (() => { const invite = extractInviteLink(item.body)!; return <InviteMessageEmbed key={invite.token} url={invite.url} token={invite.token} channelId={invite.channelId} />; })()}
-              {item.mediaUrl && (item.mediaKind === "audio" ? <div className="mt-1.5 flex items-center gap-2"><RiMicFill className="h-4 w-4 text-stone-400" /><ChatVoiceNote url={displayedMediaUrl(item.mediaUrl)} label={`Mensagem de voz de ${item.displayName}`} /></div> : !preferences.showInlineMedia ? <a className="mt-1 inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 underline-offset-2 hover:underline dark:text-brand-300" href={displayedMediaUrl(item.mediaUrl)} target="_blank" rel="noreferrer"><RiExternalLinkFill className="h-4 w-4" />{item.mediaKind === "sticker" ? "Abrir figurinha" : item.mediaKind === "gif" ? "Abrir GIF" : "Abrir imagem"}</a> : <a className="mt-1.5 block w-fit max-w-[min(460px,85%)] overflow-hidden rounded-lg border border-stone-200 dark:border-stone-700" href={displayedMediaUrl(item.mediaUrl)} target="_blank" rel="noreferrer"><AnimatedImage className={item.mediaKind === "sticker" ? "h-32 w-32 object-contain" : "max-h-[330px] max-w-full object-contain"} src={displayedMediaUrl(item.mediaUrl)} alt={item.mediaKind === "sticker" ? "Figurinha enviada" : "Imagem enviada no chat"} loading="lazy" animation={item.mediaKind === "gif" ? (preferences.gifAutoplay ? "always" : "hover") : item.mediaKind === "sticker" ? preferences.stickerAnimation : "always"} badge={item.mediaKind === "gif" ? "GIF" : undefined} /></a>)}
+              {item.mediaUrl && (item.mediaKind === "file" ? <TextAttachmentCard url={displayedMediaUrl(item.mediaUrl)} label={`mensagem.txt de ${item.displayName}`} /> : item.mediaKind === "audio" ? <div className="mt-1.5 flex items-center gap-2"><RiMicFill className="h-4 w-4 text-stone-400" /><ChatVoiceNote url={displayedMediaUrl(item.mediaUrl)} label={`Mensagem de voz de ${item.displayName}`} /></div> : !preferences.showInlineMedia ? <a className="mt-1 inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 underline-offset-2 hover:underline dark:text-brand-300" href={displayedMediaUrl(item.mediaUrl)} target="_blank" rel="noreferrer"><RiExternalLinkFill className="h-4 w-4" />{item.mediaKind === "sticker" ? "Abrir figurinha" : item.mediaKind === "gif" ? "Abrir GIF" : "Abrir imagem"}</a> : <a className="mt-1.5 block w-fit max-w-[min(460px,85%)] overflow-hidden rounded-lg border border-stone-200 dark:border-stone-700" href={displayedMediaUrl(item.mediaUrl)} target="_blank" rel="noreferrer"><AnimatedImage className={item.mediaKind === "sticker" ? "h-32 w-32 object-contain" : "max-h-[330px] max-w-full object-contain"} src={displayedMediaUrl(item.mediaUrl)} alt={item.mediaKind === "sticker" ? "Figurinha enviada" : "Imagem enviada no chat"} loading="lazy" animation={item.mediaKind === "gif" ? (preferences.gifAutoplay ? "always" : "hover") : item.mediaKind === "sticker" ? preferences.stickerAnimation : "always"} badge={item.mediaKind === "gif" ? "GIF" : undefined} /></a>)}
               {preferences.showReactions && Boolean(item.reactions?.length) && <div className="mt-1.5 flex flex-wrap gap-1" aria-label="Reações à mensagem">{item.reactions?.map((reaction) => <button type="button" key={`${reaction.kind}-${reaction.value}`} className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${reaction.reactedByMe ? "border-brand-400 bg-brand-100 dark:bg-brand-900/40" : "border-stone-200 hover:bg-stone-100 dark:border-stone-700 dark:hover:bg-white/5"}`} onClick={() => void toggleMessageReaction(item.id, reaction.kind, reaction.value)} data-tooltip={reaction.reactedByMe ? "Remover sua reação" : "Adicionar esta reação"}>{reaction.kind === "sticker" ? <img className="h-4 w-4 object-contain" src={displayedMediaUrl(reaction.value)} alt="Figurinha" /> : <span>{reaction.value}</span>}<b>{reaction.count}</b></button>)}</div>}
               </div>
             </article>
@@ -7380,12 +7509,20 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               </div>}
               {mediaUploading && <small className="border-t border-stone-200 px-2.5 py-1.5 text-[10px] text-stone-400 dark:border-stone-800">Salvando no armazenamento privado do Dispeak…</small>}
             </div>}
-            {replyingTo && <div className="mb-1.5 flex items-center gap-2 rounded-lg bg-stone-100 px-2.5 py-1.5 text-xs dark:bg-white/5"><RiReplyFill className="h-3.5 w-3.5 shrink-0 text-stone-400" /><span className="min-w-0 flex-1"><small className="block text-stone-400">Respondendo a</small><b>{replyingTo.displayName}</b> <em className="not-italic text-stone-500">{replyingTo.body || (replyingTo.mediaKind === "sticker" ? "Figurinha" : "Mídia")}</em></span><IconButton size="sm" onClick={() => setReplyingTo(null)} aria-label="Cancelar resposta" title="Cancelar resposta"><RiCloseFill className="h-3.5 w-3.5" /></IconButton></div>}
-            {mediaUrl && <div className="mb-1.5 flex items-center gap-2 rounded-lg bg-stone-100 px-2.5 py-1.5 text-xs dark:bg-white/5"><ImageIcon className="h-3.5 w-3.5 text-stone-400" /><span className="flex-1">Imagem pronta para enviar</span><IconButton size="sm" onClick={() => setMediaUrl("")} aria-label="Remover imagem" title="Remover imagem"><RiCloseFill className="h-3.5 w-3.5" /></IconButton></div>}
+            {replyingTo && <div className="mb-1.5 flex items-center gap-2 rounded-lg bg-stone-100 px-2.5 py-1.5 text-xs dark:bg-white/5"><RiReplyFill className="h-3.5 w-3.5 shrink-0 text-stone-400" /><span className="min-w-0 flex-1"><small className="block text-stone-400">Respondendo a</small><b>{replyingTo.displayName}</b> <em className="not-italic text-stone-500">{replyingTo.body || mediaKindLabel(replyingTo.mediaKind)}</em></span><IconButton size="sm" onClick={() => setReplyingTo(null)} aria-label="Cancelar resposta" title="Cancelar resposta"><RiCloseFill className="h-3.5 w-3.5" /></IconButton></div>}
+            {pendingAttachments.length > 0 && <ul className="composer-attachments thin-scroll mb-1.5 flex gap-2.5 overflow-x-auto rounded-lg bg-stone-100 p-2.5 pt-3 dark:bg-white/5" aria-label="Anexos prontos para enviar">
+              {pendingAttachments.map((item) => <li key={item.id} className="relative shrink-0">
+                {item.kind === "image" && item.previewUrl ? <img className="h-24 w-24 rounded-md border border-stone-200 object-cover dark:border-stone-700" src={item.previewUrl} alt={`Prévia de ${item.name}`} /> : <div className="grid h-24 w-40 content-center gap-1 rounded-md border border-stone-200 bg-white p-2.5 dark:border-stone-700 dark:bg-stone-800"><RiFileTextFill className="h-6 w-6 text-brand-600 dark:text-brand-300" aria-hidden="true" /><b className="truncate text-xs font-semibold text-stone-800 dark:text-stone-100">{item.name}</b><small className="text-[11px] text-stone-500 dark:text-stone-400">Texto · {formatAttachmentSize(item.size)}</small></div>}
+                {item.status === "uploading" && <span className="absolute inset-0 grid place-items-center rounded-md bg-stone-950/45 text-white" role="status" aria-label={`Carregando ${item.name}`}><RiLoader4Fill className="h-6 w-6 animate-spin" /></span>}
+                {item.status === "failed" && <span className="absolute inset-x-0 bottom-0 rounded-b-md bg-red-600 px-1.5 py-0.5 text-center text-[11px] font-semibold text-white" role="alert">Falhou</span>}
+                <button type="button" className="absolute -right-2 -top-2 grid h-6 w-6 place-items-center rounded-full border border-stone-200 bg-white text-stone-600 shadow-sm hover:bg-red-600 hover:text-white focus-visible:outline-2 focus-visible:outline-brand-500 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-300 dark:hover:bg-red-600 dark:hover:text-white" onClick={() => removePendingAttachment(item.id)} aria-label={`Remover ${item.name}`} data-tooltip="Remover"><RiCloseFill className="h-3.5 w-3.5" /></button>
+              </li>)}
+            </ul>}
+            {remainingChars(message) !== null && <small className={`mb-1 block text-right text-xs tabular-nums ${messageBecomesFile(message) ? "text-amber-700 dark:text-amber-300" : "text-stone-500 dark:text-stone-400"}`} aria-live="polite">{messageBecomesFile(message) ? `Passou ${-(remainingChars(message) ?? 0)} caracteres do limite: vai como mensagem.txt` : `${remainingChars(message)} caracteres restantes`}</small>}
             {mentionQuery !== null && <div className="mention-suggestions absolute inset-x-2.5 bottom-full z-[400] mb-2 max-h-56 overflow-y-auto rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="listbox" aria-label="Pessoas para mencionar">{mentionCandidates.length > 0 ? mentionCandidates.map((candidate) => <button type="button" className="flex w-full items-center gap-2.5 px-3 py-2 text-left hover:bg-stone-100 dark:hover:bg-white/5" role="option" aria-selected="false" key={candidate.id} onClick={() => insertMention(candidate)}><span className="grid h-7 w-7 shrink-0 place-items-center overflow-hidden rounded-full bg-brand-500 text-[10px] font-semibold text-white">{candidate.avatarUrl ? <img className="h-full w-full object-cover" src={displayedMediaUrl(candidate.avatarUrl)} alt="" /> : candidate.displayName.slice(0, 2).toUpperCase()}</span><span><b className="block text-xs">{candidate.displayName}</b><small className="text-[11px] text-stone-400">@{candidate.username}</small></span></button>) : <small className="block px-3 py-2 text-xs text-stone-400">Nenhuma pessoa encontrada com @{mentionQuery}</small>}</div>}
             {preferences.showTypingIndicator && typingUsers.length > 0 && <div className="mb-1 flex w-fit items-center gap-1.5 rounded-md bg-white/90 px-1.5 text-[11px] text-stone-400 dark:bg-stone-800/90"><i className="flex gap-0.5"><span className="h-1 w-1 animate-bounce rounded-full bg-stone-400" /><span className="h-1 w-1 animate-bounce rounded-full bg-stone-400 [animation-delay:.1s]" /><span className="h-1 w-1 animate-bounce rounded-full bg-stone-400 [animation-delay:.2s]" /></i><b className="text-stone-600 dark:text-stone-300">{typingUsers.length === 1 ? typingUsers[0].displayName : `${typingUsers.slice(0, 2).map((person) => person.displayName).join(" e ")}${typingUsers.length > 2 ? ` e mais ${typingUsers.length - 2}` : ""}`}</b> {typingUsers.length === 1 ? "está digitando" : "estão digitando"}</div>}
             {recordingAudio && <div className="mb-1.5 flex items-center gap-2 rounded-lg bg-red-50 px-2.5 py-1.5 text-xs dark:bg-red-950/30"><i className="h-2 w-2 animate-pulse rounded-full bg-red-500" /><b>Gravando voz</b><time className="font-mono">{Math.floor(recordingSeconds / 60)}:{String(recordingSeconds % 60).padStart(2, "0")}</time><small className="text-stone-400">Opus 24 kbps</small><button type="button" className="ml-auto" onClick={() => stopAudioRecording(true)}>Cancelar</button><Button size="sm" variant="danger" onClick={() => stopAudioRecording(false)}><RiStopFill className="h-3 w-3" /> Enviar</Button></div>}
-            <div className="flex min-h-14 items-center rounded-lg bg-stone-100 pr-[13px] dark:bg-stone-900/70"><label className="ml-3 grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-lg text-stone-500 hover:bg-stone-200 hover:text-stone-700 dark:text-stone-400 dark:hover:bg-white/10 dark:hover:text-stone-200" aria-label="Anexar imagem" data-tooltip="Anexar imagem"><RiAttachmentFill className="h-5 w-5" /><input className="visually-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={mediaUploading || recordingAudio} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadMedia(file, "message"); event.currentTarget.value = ""; }} /></label><TextInput className="min-w-0 flex-1 !border-0 !bg-transparent !py-[17px] !pl-5 !pr-1.5 !text-base !leading-[22px] !outline-none" ref={messageInputRef} id="chat-input" value={message} onChange={(event) => changeMessage(event.target.value)} onPaste={handleComposerPaste} placeholder={messageScope === "direct" ? `Conversar com ${channel.name}` : `Conversar em #${channel.name}`} aria-label={messageScope === "direct" ? `Mensagem para ${channel.name}` : `Mensagem em #${channel.name}`} maxLength={1000} disabled={recordingAudio} /><span className="composer-actions flex shrink-0 items-center gap-2"><IconButton active={chatToolsOpen} aria-expanded={chatToolsOpen} aria-label="Abrir GIFs, figurinhas e emojis" title="GIFs, figurinhas e emojis" onClick={toggleMediaPicker} size="sm">{chatToolsOpen ? <RiCloseFill className="h-5 w-5" /> : <RiEmotionFill className="h-5 w-5" />}</IconButton><IconButton active={recordingAudio} className={recordingAudio ? "text-red-600" : ""} disabled={mediaUploading} onClick={() => recordingAudio ? stopAudioRecording(false) : void startAudioRecording()} aria-label={recordingAudio ? "Parar e enviar gravação" : "Gravar mensagem de voz"} title={recordingAudio ? "Parar e enviar" : "Gravar mensagem de voz"} size="sm">{recordingAudio ? <RiStopFill className="h-5 w-5" /> : <RiMicFill className="h-5 w-5" />}</IconButton></span></div>
+            <div className="flex min-h-14 items-center rounded-lg bg-stone-100 pr-[13px] dark:bg-stone-900/70"><label className="ml-3 grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-lg text-stone-500 hover:bg-stone-200 hover:text-stone-700 dark:text-stone-400 dark:hover:bg-white/10 dark:hover:text-stone-200" aria-label="Anexar imagem" data-tooltip="Anexar imagem"><RiAttachmentFill className="h-5 w-5" /><input className="visually-hidden" type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,image/avif,text/plain,.txt" disabled={recordingAudio} onChange={(event) => { attachDroppedFiles(event.target.files); event.currentTarget.value = ""; }} /></label><TextInput className="min-w-0 flex-1 !border-0 !bg-transparent !py-[17px] !pl-5 !pr-1.5 !text-base !leading-[22px] !outline-none" ref={messageInputRef} id="chat-input" value={message} onChange={(event) => changeMessage(event.target.value)} onPaste={handleComposerPaste} placeholder={messageScope === "direct" ? `Conversar com ${channel.name}` : `Conversar em #${channel.name}`} aria-label={messageScope === "direct" ? `Mensagem para ${channel.name}` : `Mensagem em #${channel.name}`} disabled={recordingAudio} /><span className="composer-actions flex shrink-0 items-center gap-2"><IconButton active={chatToolsOpen} aria-expanded={chatToolsOpen} aria-label="Abrir GIFs, figurinhas e emojis" title="GIFs, figurinhas e emojis" onClick={toggleMediaPicker} size="sm">{chatToolsOpen ? <RiCloseFill className="h-5 w-5" /> : <RiEmotionFill className="h-5 w-5" />}</IconButton><IconButton active={recordingAudio} className={recordingAudio ? "text-red-600" : ""} disabled={mediaUploading} onClick={() => recordingAudio ? stopAudioRecording(false) : void startAudioRecording()} aria-label={recordingAudio ? "Parar e enviar gravação" : "Gravar mensagem de voz"} title={recordingAudio ? "Parar e enviar" : "Gravar mensagem de voz"} size="sm">{recordingAudio ? <RiStopFill className="h-5 w-5" /> : <RiMicFill className="h-5 w-5" />}</IconButton></span></div>
           </form>
         </section>
       </main>

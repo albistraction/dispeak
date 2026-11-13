@@ -27,9 +27,12 @@ internal static class EndpointSupport
         var body = input.Body?.Trim() ?? "";
         var mediaUrl = string.IsNullOrWhiteSpace(input.MediaUrl) ? null : input.MediaUrl.Trim();
         var mediaKind = string.IsNullOrWhiteSpace(input.MediaKind) ? null : input.MediaKind.Trim().ToLowerInvariant();
-        if (body.Length > 1000) return (body, mediaUrl, mediaKind, "A mensagem pode ter no máximo 1000 caracteres.");
-        if (mediaUrl is not null && (!ValidMediaUrl(mediaUrl) || mediaKind is not ("image" or "gif" or "sticker" or "audio")))
-            return (body, mediaUrl, mediaKind, "Mídia inválida. Use uma URL HTTPS de imagem, GIF, figurinha ou áudio.");
+        if (body.Length > ChatAttachmentRules.MaxMessageChars) return (body, mediaUrl, mediaKind, $"A mensagem pode ter no máximo {ChatAttachmentRules.MaxMessageChars} caracteres.");
+        if (mediaUrl is not null && (!ValidMediaUrl(mediaUrl) || mediaKind is not ("image" or "gif" or "sticker" or "audio" or "file")))
+            return (body, mediaUrl, mediaKind, "Mídia inválida. Use uma URL HTTPS de imagem, GIF, figurinha, áudio ou texto.");
+        // "file" = mensagem longa enviada como mensagem.txt (ChatAttachmentRules): só o .txt do upload.
+        if (mediaUrl is not null && mediaKind == "file" && !ChatAttachmentRules.IsTextAttachmentUrl(mediaUrl))
+            return (body, mediaUrl, mediaKind, "Arquivo inválido. Só dá para anexar texto .txt.");
         if (body.Length == 0 && mediaUrl is null) return (body, mediaUrl, mediaKind, "Digite uma mensagem ou escolha uma mídia.");
         return (body, mediaUrl, mediaKind, null);
     }

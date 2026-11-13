@@ -19,7 +19,7 @@ objeto nomeado (nunca array na raiz); erro sempre
 | GET | `[ENDPOINT:GET:/health]` | não | — | — | `{status}` | SystemEndpoints.cs | healthcheck de deploy (Railway/Docker), não chamado pelo app |
 | GET | `[ENDPOINT:GET:/health/ready]` | não | — | — | 200 `{status:"ready"}`; 503 `{status:"draining"}` durante o graceful shutdown; 503 `{status:"degraded",reason}` se `REDIS_REQUIRED=true` e o backplane caiu | SystemEndpoints.cs | readiness do balanceador; separado do liveness para não receber tráfego novo enquanto drena o WS. Não chamado pelo app |
 | GET | `[ENDPOINT:GET:/api/app-version]` | não | — | — | `FrontendVersionInfo{version,commit,builtAt}` de `FRONTEND_VERSION`/`FRONTEND_COMMIT`/`FRONTEND_BUILT_AT` | SystemEndpoints.cs | `desktop/Concord.Desktop/Updates/DesktopUpdateService.cs` (recarrega o WebView2 quando sai build novo do frontend) |
-| GET | `[ENDPOINT:GET:/api/desktop/manifest]` | não | — | — | manifesto Velopack montado de `DESKTOP_FEED_URL`; 404 `{message}` se nada foi publicado | SystemEndpoints.cs | `frontend/app/workspace-client/desktop-update-banner.tsx` (fetch direto, sem cookie), `DesktopUpdateService.cs` |
+| GET | `[ENDPOINT:GET:/api/desktop/manifest]` | não | — | — | manifesto Velopack montado de `DESKTOP_FEED_URL`; 404 `{message}` se nada foi publicado | SystemEndpoints.cs | `frontend/app/workspace-client/desktop-update-banner.tsx` (fetch direto, sem cookie), `frontend/app/workspace-client.tsx` (botão "Baixar o app" da barra de servidores, fora do app desktop), `DesktopUpdateService.cs` |
 | GET | `[ENDPOINT:GET:/api/media/proxy]` | sim | — | query `url` | binário (imagem) | MediaEndpoints.cs | `frontend/app/media-url.ts` (`displayedMediaUrl`), `frontend/app/chat-voice-note.tsx` |
 | GET | `[ENDPOINT:GET:/api/gifs/search]` | sim | `media-search` | query `q`, `pos` | `GiphyGifSearch{results,next}` | MediaEndpoints.cs | `frontend/app/room-client.tsx` (busca de GIF no chat) |
 | GET | `[ENDPOINT:GET:/api/gifs/featured]` | sim | `media-search` | — | idem | MediaEndpoints.cs | `frontend/app/room-client.tsx` |
@@ -31,7 +31,7 @@ objeto nomeado (nunca array na raiz); erro sempre
 | GET | `[ENDPOINT:GET:/api/filmesjr/titles/{id}]` | sim | `media-search` | id interno UUID ou externalId | `{title: FilmesJrTitle}`; consulta primeiro o detalhe ao vivo e, para UUID não encontrado, recua ao catálogo persistido | MediaEndpoints.cs | `frontend/app/room-client.tsx` (filme/temporadas/episódios) |
 | GET | `[ENDPOINT:GET:/api/filmesjr/rooms/{roomId:guid}/progress/{titleId}]` | sim | `media-search` | sala da chamada (canal de voz ou conversa direta, `CanAccessCallAsync` → 404) + id do título | `{progress}` (`FilmesJrProgress` ou `null`) (temporada, episódio, posição e duração em segundos, updatedAt) | MediaEndpoints.cs | `frontend/app/room-client.tsx` (continuar de onde a sala parou ao abrir o título) |
 | PUT | `[ENDPOINT:PUT:/api/filmesjr/rooms/{roomId:guid}/progress/{titleId}]` | sim | `media-search` | `FilmesJrProgressRequest{seasonNumber?, episodeNumber?, positionSeconds, durationSeconds?}` validado por `FilmesJrProgressRules` (400 em pt-BR) | `{progress}`; upsert por sala+título, o último a gravar vence | MediaEndpoints.cs | `frontend/app/room-client.tsx` (quem conduz grava a cada ~15 s e ao pausar/trocar/terminar; só metadado, nunca mídia) |
-| POST | `[ENDPOINT:POST:/api/media/upload]` | sim | `media-upload` | multipart `IFormFile` | `{media: StoredMedia}` | MediaEndpoints.cs | `frontend/app/room-client.tsx` (anexo de chat), `frontend/app/workspace-client.tsx` (avatar/banner/ícone de servidor) |
+| POST | `[ENDPOINT:POST:/api/media/upload]` | sim | `media-upload` | multipart `IFormFile` | `{media: StoredMedia}`; imagem/áudio pela assinatura, ou texto UTF-8 até 1 MB gravado como `mensagem.txt` (`text/plain`, download) | MediaEndpoints.cs | `frontend/app/room-client.tsx` (anexo de chat, fila do campo e `mensagem.txt`), `frontend/app/workspace-client.tsx` (avatar/banner/ícone de servidor) |
 | POST | `[ENDPOINT:POST:/api/media/import]` | sim | `media-upload` | `ImportMediaRequest{Url}` | `{media}` | MediaEndpoints.cs | `frontend/app/room-client.tsx` (colar link vira figurinha/imagem) |
 
 ## Sinalização de voz e chamada (WebRTC)
@@ -105,10 +105,10 @@ até a primeira resposta.
 
 | Método | Rota | Auth | Request | Response | Consumidor |
 |---|---|---|---|---|---|
-| GET | `[ENDPOINT:GET:/api/direct]` | sim | — | `{conversations[]}` | `frontend/app/workspace-client.tsx`, chamado junto de `/api/friends` (mesmo gatilho `social_changed`) |
+| GET | `[ENDPOINT:GET:/api/direct]` | sim | — | `{conversations[]}` (cada uma com `lastMessageAt`, ordenadas pela mensagem mais recente; desde 2026-11-12) | `frontend/app/workspace-client.tsx`, chamado junto de `/api/friends` (mesmo gatilho `social_changed`) |
 | POST | `[ENDPOINT:POST:/api/direct]` | sim | `{UserId}` | `{conversation}` (exige amizade) | `frontend/app/workspace-client.tsx` (`startDirect`); empurra `social_changed` |
 | GET | `[ENDPOINT:GET:/api/direct/{conversationId}/messages]` | sim | — | `{messages[]}` | `frontend/app/room-client.tsx` (`messageScope="direct"`) |
-| POST | `[ENDPOINT:POST:/api/direct/{conversationId}/messages]` | sim | `PostMessageRequest` | 201 `{message}` | `frontend/app/room-client.tsx`; empurra `mention_changed` a quem foi @mencionado |
+| POST | `[ENDPOINT:POST:/api/direct/{conversationId}/messages]` | sim | `PostMessageRequest` | 201 `{message}` | `frontend/app/room-client.tsx`; empurra `mention_changed` a quem foi @mencionado e `direct_message` aos dois participantes; `mediaKind: "file"` só com URL `.txt` (mensagem longa, `ChatAttachmentRules`) |
 | GET/POST/DELETE | `[ENDPOINT:GET:/api/direct/{conversationId}/typing]` | sim | — | `{users[]}` | `frontend/app/room-client.tsx` — confirmado por grep (`typingEndpoint`) |
 | PATCH | `[ENDPOINT:PATCH:/api/direct/{conversationId}/messages/{messageId}]` | sim | `{Body}` | `{message}` | `frontend/app/room-client.tsx` |
 | POST | `[ENDPOINT:POST:/api/direct/{conversationId}/messages/{id}/reactions]` | sim | `ToggleMessageReactionRequest{Kind,Value}` | `{reactions[]}` | `frontend/app/room-client.tsx` — confirmado por grep |

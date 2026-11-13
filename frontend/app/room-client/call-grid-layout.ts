@@ -2,6 +2,8 @@
 // transmissões). Fica fora de call-grid.tsx para ser testável sem React/DOM —
 // ver tests/call-grid-layout.test.mjs.
 
+import type { StreamViewer } from "./stream-viewers";
+
 export const CALL_GRID_GAP = 8;
 export const CALL_GRID_ASPECT = 16 / 9;
 
@@ -65,7 +67,8 @@ export const callStageAutoHides = (sourceCount: number) => sourceCount > 0;
 export type CallGridParticipant ={ userId: string; displayName: string; avatarUrl?: string | null; accentColor?: string; speaking: boolean; muted: boolean; deafened: boolean; /** tocando um som do soundboard agora (anel azul, vence o de fala) */ playingSound?: boolean };
 /** `stream` nulo = tela anunciada que esta pessoa ainda não está assistindo (capa com "Assistir", nada baixado). */
 /** `sourceMinimized`: tela remota de alguém que minimizou a janela transmitida no app desktop. */
-export type CallGridSource = { id: string; userId: string; displayName: string; kind: "screen" | "camera"; stream: MediaStream | null; local: boolean; sourceMinimized?: boolean };
+/** `viewers` (só tela): quem está assistindo agora (stream-viewers.ts) — o olho com o número no quadradinho. */
+export type CallGridSource = { id: string; userId: string; displayName: string; kind: "screen" | "camera"; stream: MediaStream | null; local: boolean; sourceMinimized?: boolean; viewers?: readonly StreamViewer[] };
 /** `focusId` é o mesmo id que o player usa (`selectedBroadcastId`); `null` = quadradinho só de presença, sem nada para ampliar. */
 export type CallGridTile =
   | { kind: "participant"; id: string; focusId: string | null; participant: CallGridParticipant; camera: CallGridSource | null }

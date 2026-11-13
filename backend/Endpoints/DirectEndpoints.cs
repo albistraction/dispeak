@@ -81,7 +81,12 @@ internal static class DirectEndpoints
             var validation = ValidateMessage(input);
             if (validation.Error is not null) return Results.BadRequest(new { message = validation.Error });
             var message = await db.CreateDirectMessageAsync(conversationId, user.Id, validation.Body, validation.MediaUrl, validation.MediaKind, input.ReplyToMessageId, ct);
-            if (message is not null) await realtime.PushToUsersAsync(await db.CreateDirectMentionsAsync(message.Id, user.Id, ExtractMentionUsernames(message.Body), ct), "mention_changed");
+            if (message is not null)
+            {
+                await realtime.PushToUsersAsync(await db.CreateDirectMentionsAsync(message.Id, user.Id, ExtractMentionUsernames(message.Body), ct), "mention_changed");
+                // Os dois lados (inclusive quem enviou, em outras abas) sobem a conversa para o topo da lista; só ids e hora, nunca o texto.
+                await realtime.PushToUsersAsync(await db.ListDirectParticipantIdsAsync(conversationId, ct), "direct_message", new { conversationId, messageId = message.Id, userId = user.Id, createdAt = message.CreatedAt });
+            }
             return message is null ? Results.NotFound() : Results.Created($"/api/direct/{conversationId}/messages/{message.Id}", new { message });
         });
 

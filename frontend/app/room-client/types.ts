@@ -13,8 +13,8 @@ import type { SnapshotMedia } from "./screen-announcements";
 
 export type Channel = { id: string; serverId: string; name: string; kind: "text" | "voice"; createdBy: string; createdAt: string };
 export type MessageReaction = { kind: "emoji" | "sticker"; value: string; count: number; reactedByMe: boolean };
-export type MessageReply = { id: string; userId: string; displayName: string; body: string; mediaKind?: "image" | "gif" | "sticker" | "audio" | null };
-export type ChatMessage = { id: string; channelId?: string; conversationId?: string; userId: string; displayName: string; body: string; createdAt: string; mediaUrl?: string | null; mediaKind?: "image" | "gif" | "sticker" | "audio" | null; reactions?: MessageReaction[] | null; editedAt?: string | null; replyTo?: MessageReply | null };
+export type MessageReply = { id: string; userId: string; displayName: string; body: string; mediaKind?: "image" | "gif" | "sticker" | "audio" | "file" | null };
+export type ChatMessage = { id: string; channelId?: string; conversationId?: string; userId: string; displayName: string; body: string; createdAt: string; mediaUrl?: string | null; mediaKind?: "image" | "gif" | "sticker" | "audio" | "file" | null; reactions?: MessageReaction[] | null; editedAt?: string | null; replyTo?: MessageReply | null };
 export type UserSticker = { id: string; userId: string; name: string; url: string; createdAt: string };
 export type GifResult = { id: string; url: string; previewUrl: string; description: string };
 export type YouTubeVideo = { videoId: string; title: string; channelTitle: string; thumbnailUrl: string };
@@ -98,7 +98,10 @@ export type WireMessage =
   // Relatório automático de transmissão ruim (ADR 0006): quem detectou pede ao outro lado (quem transmite, ou quem assiste
   // esta tela) a parte dele do log de estatísticas, com o mesmo reportId. Quem desligou o relatório ignora.
   // `kind` "watch_failed" (2026-11-12): quem assiste clicou em Assistir e a tela nunca abriu; ausente = "quality".
-  | { type: "quality_report_request"; reportId: string; streamId: string; kind?: "quality" | "watch_failed" };
+  | { type: "quality_report_request"; reportId: string; streamId: string; kind?: "quality" | "watch_failed" }
+  // Quem está assistindo (2026-11-12, room-client/stream-viewers.ts): a lista inteira dos streamIds das telas que o
+  // remetente tem abertas agora, a cada mudança e a cada canal que abre. Só presença; o backend não conhece o tipo.
+  | { type: "watch_state"; streams: string[] };
 
 // Assinatura mínima da IFrame Player API oficial do YouTube que este arquivo
 // realmente usa — evita depender de um pacote de tipos só para isso.

@@ -40,13 +40,17 @@ public sealed class CloudflareR2Service : IDisposable
         await using var input = file.OpenReadStream();
         using var buffer = new MemoryStream((int)file.Length);
         await input.CopyToAsync(buffer, ct);
-        return await UploadBytesAsync(userId, buffer.ToArray(), ct);
+        var bytes = buffer.ToArray();
+        // Mensagem longa vira mensagem.txt (ChatAttachmentRules): texto não tem assinatura binária; o que não é imagem nem
+        // áudio só entra se o próprio conteúdo passar no UTF-8 estrito (nunca pelo tipo declarado pelo navegador).
+        var text = Detect(bytes) is null && ChatAttachmentRules.IsAcceptableText(bytes);
+        return await UploadBytesAsync(userId, bytes, ct, text);
     }
 
-    public async Task<StoredMedia?> UploadBytesAsync(Guid userId, byte[] bytes, CancellationToken ct)
+    public async Task<StoredMedia?> UploadBytesAsync(Guid userId, byte[] bytes, CancellationToken ct, bool allowText = false)
     {
         if (!IsConfigured || bytes.Length is <= 0 or > MaxBytes) return null;
-        var detected = Detect(bytes);
+        var detected = Detect(bytes) ?? (allowText ? ("txt", ChatAttachmentRules.TextContentType) : null);
         if (detected is null) return null;
 
         var key = $"concord/{userId:N}/{DateTimeOffset.UtcNow:yyyy/MM}/{Guid.NewGuid():N}.{detected.Value.Extension}";
@@ -61,6 +65,8 @@ public sealed class CloudflareR2Service : IDisposable
             DisableDefaultChecksumValidation = true,
         };
         request.Headers.CacheControl = "public, max-age=31536000, immutable";
+        // Texto baixa com o nome que a pessoa viu no chat, nunca é aberto como página.
+        if (detected.Value.Extension == "txt") request.Headers.ContentDisposition = "attachment; filename=\"mensagem.txt\"";
         await _client!.PutObjectAsync(request, ct);
         return new($"{_publicUrl}/{key}", detected.Value.ContentType, bytes.LongLength);
     }

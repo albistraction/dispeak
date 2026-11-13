@@ -888,14 +888,15 @@ test("persiste imagens, GIFs e figurinhas no Cloudflare R2 sem expor segredos", 
   assert.match(program, /api\/media\/import/);
   assert.match(program, /CurrentUser/);
   assert.match(room, /new FormData\(\)/);
-  assert.match(room, /persistMediaUrl\(attachment\)/);
+  // anexos do chat (imagem colada/arrastada/escolhida e mensagem.txt) sobem pelo mesmo upload ao R2 (composer-attachments.ts)
+  assert.match(room, /void uploadChatFile\(file\)\.then\(/);
   assert.match(room, /persistMediaUrl\(stickerUrl\.trim\(\)\)/);
   assert.match(room, /persistMediaUrl\(sticker\.url\)/);
   assert.match(room, /Buscar no Giphy/);
   assert.match(roomTypes, /ChatMediaTab = "gifs" \| "stickers" \| "emoji"/);
   assert.match(room, /<form className=\{`relative shrink-0 bg-white px-2 pb-2 dark:bg-stone-800 \$\{activeVoiceChannelId \? "pt-2" : ""\}`\} onSubmit=\{sendMessage\}>/);
-  assert.match(room, /uploadMedia\(file, "message"\)/);
-  assert.match(room, /Imagem pronta para enviar/);
+  assert.match(room, /uploadMedia\(file, "sticker"\)/);
+  assert.match(room, /aria-label="Anexos prontos para enviar"/);
   assert.match(room, /GIF_DISCOVERY_TERMS/);
   assert.match(room, /api\/gifs\/featured/);
   assert.match(mediaCdn, /getRuntimeConfig\(\)\.mediaCdnUrl/);
@@ -979,7 +980,7 @@ test("mantém o compositor visível, organiza mídia no dock e oferece tema e da
 
   assert.match(room, /messageDayKey\(visibleMessages\[index - 1\]\.createdAt\) !== messageDayKey\(item\.createdAt\)/);
   assert.match(room, /formatMessageDay\(item\.createdAt\)/);
-  assert.match(room, /playUiSound\("message"\)/);
+  assert.match(room, /playUiSound\(messageScope === "direct" \? "message-direct" : "message"\)/);
   assert.match(roomTypes, /toggleScreenShare\(\): void/);
   assert.match(roomTypes, /toggleSyncSession\(\): void/);
   assert.match(workspace, /aria-label="Ações da chamada"/);

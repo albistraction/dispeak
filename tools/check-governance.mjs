@@ -16,7 +16,7 @@ const SOURCE_EXT = /\.(ts|tsx|cs|mjs)$/;
 const TEMPLATE_RESIDUE = [];
 const KNOWN_AGENT_TOOLS = new Set(["Read", "Write", "Edit", "Glob", "Grep", "Bash", "PowerShell", "TodoWrite", "WebFetch", "WebSearch", "NotebookEdit", "Agent", "Skill"]);
 // FE-01: exceções vigentes (ver rules.md). Arquivo novo com fetch direto falha.
-const RAW_FETCH_ALLOWED = new Set(["frontend/app/api-client.ts", "frontend/app/chat-voice-note.tsx", "frontend/app/workspace-client.tsx", "frontend/app/workspace-client/desktop-update-banner.tsx"]);
+const RAW_FETCH_ALLOWED = new Set(["frontend/app/api-client.ts", "frontend/app/chat-voice-note.tsx", "frontend/app/workspace-client.tsx", "frontend/app/workspace-client/desktop-update-banner.tsx", "frontend/app/room-client/text-attachment.tsx"]);
 // FE-02: débito registrado em rules.md. Corrigiu? Tire daqui.
 // débito de FE-02 quitado em 2026-11-01 (catalog.tsx e invite-message-embed.tsx ganharam "use client"); exceção nova entra aqui e em rules.md
 const USE_CLIENT_DEBT = new Set([]);

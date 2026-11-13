@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { APP_PREFERENCES_KEY, DEFAULT_APP_PREFERENCES, KEYBOARD_SHORTCUTS, UI_SOUND_GROUP_OF, convertEmoticons, formatClockTime, matchShortcut, normalizeAppPreferences, parseAppPreferences, readAppPreferences, uiSoundGain, updateAppPreferences } from "../frontend/app/workspace-client/app-preferences.ts";
+import { APP_PREFERENCES_KEY, DEFAULT_APP_PREFERENCES, KEYBOARD_SHORTCUTS, UI_SOUND_TOGGLES, convertEmoticons, formatClockTime, matchShortcut, normalizeAppPreferences, parseAppPreferences, readAppPreferences, uiSoundGain, uiSoundToggleOf, updateAppPreferences } from "../frontend/app/workspace-client/app-preferences.ts";
 import { UI_SOUND_PROFILES } from "../frontend/app/ui-sounds.ts";
 import { readThemeChoice } from "../frontend/app/workspace-client/local-preferences.ts";
 
@@ -34,8 +34,11 @@ test("cada campo é validado sozinho: inválido cai no padrão, desconhecido som
   assert.equal(value.gifAutoplay, true);
   assert.equal(value.stickerAnimation, "hover");
   assert.equal(value.uiSoundVolume, 100);
-  assert.equal(value.uiSounds.call, false);
-  assert.equal(value.uiSounds.voice, true);
+  // grupos antigos (até 2026-11-12) migram para os interruptores individuais; inválido cai no padrão
+  assert.equal(value.uiSounds["call-ring"], false);
+  assert.equal(value.uiSounds["call-disconnected"], false);
+  assert.equal(value.uiSounds["voice-enter"], true);
+  assert.equal("call" in value.uiSounds, false);
   assert.equal(value.developerMode, true);
   assert.equal("extra" in value, false);
   assert.equal(normalizeAppPreferences({ uiSoundVolume: -5 }).uiSoundVolume, 0);
@@ -56,10 +59,15 @@ test("updateAppPreferences grava o JSON completo na chave dispeak-* e a leitura 
   assert.doesNotThrow(() => updateAppPreferences({ reduceMotion: true }, broken));
 });
 
-test("sons: todo som tem grupo, grupo desligado silencia e o volume geral escala", () => {
-  for (const sound of Object.keys(UI_SOUND_PROFILES)) assert.ok(UI_SOUND_GROUP_OF[sound], `${sound} sem grupo`);
-  const preferences = normalizeAppPreferences({ uiSoundVolume: 40, uiSounds: { call: false } });
+test("sons: cada som tem o próprio interruptor, desligado silencia e o volume geral escala", () => {
+  for (const sound of Object.keys(UI_SOUND_PROFILES)) assert.ok(UI_SOUND_TOGGLES.includes(uiSoundToggleOf(sound)), `${sound} sem interruptor`);
+  assert.equal(uiSoundToggleOf("bug-squash"), "bug");
+  for (const toggle of UI_SOUND_TOGGLES) assert.equal(DEFAULT_APP_PREFERENCES.uiSounds[toggle], true, `${toggle} começa ligado`);
+  const preferences = normalizeAppPreferences({ uiSoundVolume: 40, uiSounds: { call: false, "mic-mute": false, "call-outgoing": true } });
   assert.equal(uiSoundGain("call-ring", preferences), 0);
+  assert.equal(uiSoundGain("call-outgoing", preferences), 0.4, "o interruptor individual vence o grupo antigo");
+  assert.equal(uiSoundGain("mic-mute", preferences), 0);
+  assert.equal(uiSoundGain("mic-unmute", preferences), 0.4, "desligar um som não leva o par junto");
   assert.equal(uiSoundGain("message", preferences), 0.4);
   assert.equal(uiSoundGain("voice-enter", DEFAULT_APP_PREFERENCES), 1);
 });

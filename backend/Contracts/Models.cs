@@ -56,7 +56,9 @@ public sealed record ServerCounts(int MemberCount, int OnlineCount);
 public sealed record CommunityServer(Guid Id, string Name, Guid OwnerId, DateTimeOffset CreatedAt, IReadOnlyList<CommunityChannel> Channels, string? Description = null, string? IconUrl = null, string? BannerUrl = null, string AccentColor = "#68806e");
 public sealed record ChannelMessage(Guid Id, Guid ChannelId, Guid UserId, string DisplayName, string Body, DateTimeOffset CreatedAt, string? MediaUrl = null, string? MediaKind = null, IReadOnlyList<MessageReaction>? Reactions = null, DateTimeOffset? EditedAt = null, MessageReply? ReplyTo = null);
 public sealed record CreateDirectConversationRequest(Guid UserId);
-public sealed record DirectConversation(Guid Id, Guid OtherUserId, string OtherDisplayName, DateTimeOffset CreatedAt, string? OtherAvatarUrl = null, string? OtherBio = null, string AccentColor = "#68806e");
+// LastMessageAt (2026-11-12): hora da última mensagem da conversa (null = nenhuma); a lista de conversas diretas
+// ordena por ela, a mais recente primeiro.
+public sealed record DirectConversation(Guid Id, Guid OtherUserId, string OtherDisplayName, DateTimeOffset CreatedAt, string? OtherAvatarUrl = null, string? OtherBio = null, string AccentColor = "#68806e", DateTimeOffset? LastMessageAt = null);
 public sealed record CreateFriendRequest(Guid UserId);
 public sealed record FriendSummary(Guid Id, string DisplayName, string Username, string? AvatarUrl, string? Bio, string AccentColor, string PresenceStatus);
 public sealed record FriendRequestSummary(Guid Id, Guid UserId, string DisplayName, string Username, string? AvatarUrl, DateTimeOffset CreatedAt);
