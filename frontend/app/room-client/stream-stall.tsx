@@ -6,7 +6,7 @@ import { streamMinimizedMessage, streamStallMessage, streamStallPhase, type Stre
 
 const STALL_CHECK_MS = 250;
 
-/** Fase do vídeo de uma transmissão remota pelo requestVideoFrameCallback: sem quadro novo por mais de 700 ms = "loading", por mais de 4 s = "stalled".
+/** Fase do vídeo de uma transmissão remota pelo requestVideoFrameCallback: sem quadro novo por mais de 1,5 s = "loading" (a captura parada do navegador manda 1 quadro/s), por mais de 4 s = "stalled".
  *  Só mede com `stream` (assistindo), aba visível e vídeo tocando; sem requestVideoFrameCallback fica sempre "playing". O estado muda só na troca de fase. */
 function useVideoStall(videoRef: RefObject<HTMLVideoElement | null>, stream: MediaStream | null): StreamStallPhase {
   // A fase vale para o stream em que foi medida: trocar de transmissão volta a "playing" sem setState no efeito.

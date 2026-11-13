@@ -539,7 +539,7 @@ não aponta isso — o encoder não é o limite. Tudo no cliente, sem servidor.
   do player na própria tela e linha "Gargalo" no painel de depuração.
 - **Quem assiste** (`room-client/stream-stall.tsx`): `requestVideoFrameCallback`
   no vídeo da tela remota (tile da grade e tela em foco); sem quadro novo
-  por mais de 700 ms → carregando por cima da imagem; mais de 4 s → "A
+  por mais de 1,5 s → carregando por cima da imagem (imagem parada chega a 1 quadro/s); mais de 4 s → "A
   transmissão travou — aguardando imagem de {nome}". Some no quadro
   seguinte. Só mede com a transmissão sendo assistida, aba visível e vídeo
   tocando; o estado fica no próprio indicador (a sala não re-renderiza).

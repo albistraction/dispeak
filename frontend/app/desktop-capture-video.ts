@@ -149,8 +149,8 @@ export function slotStillHolds(view: DataView, layout: SlottedVideoFrameLayout, 
 /**
  * Janela parada (página do navegador sem mudar, texto, menu): a captura do Windows só
  * entrega quadro quando o conteúdo muda, e sem quadro quem assiste via "Carregando…"
- * (STREAM_STALL_LOADING_MS, 700 ms) com a conexão perfeita. Enquanto a fonte está parada,
- * o último quadro é reenviado a cada IDLE_REPEAT_MS — com folga sob os 700 ms. Quadro
+ * (STREAM_STALL_LOADING_MS, 1,5 s) com a conexão perfeita. Enquanto a fonte está parada,
+ * o último quadro é reenviado a cada IDLE_REPEAT_MS — com folga sob esse limite. Quadro
  * idêntico custa poucos bytes ao encoder e ainda deixa ele refinar a nitidez da imagem parada.
  */
 export const IDLE_REPEAT_MS = 250;

@@ -103,7 +103,7 @@ BGRA), então **publique o frontend antes do app desktop**. Do lado JS, o áudio
 partir dos bytes NV12 (dois planos em `layout`, `colorSpace` BT.709 limitado)
 ou BGRA (`alpha: "discard"`), conforme o formato do slot (`nativeVideoFrameInit`).
 Com a fonte parada (janela sem mudar: o WGC só entrega quadro quando o conteúdo muda), o último
-quadro é reenviado a cada `IDLE_REPEAT_MS` (250 ms), abaixo dos 700 ms em que quem assiste
+quadro é reenviado a cada `IDLE_REPEAT_MS` (250 ms), abaixo dos 1,5 s em que quem assiste
 mostraria "Carregando…" (`STREAM_STALL_LOADING_MS`). Janela minimizada é outro caso: o
 `capture.stats` leva `sourceMinimized` (`IsIconic` da janela alvo, a cada ~1 s), a página
 avisa a sala por `screen_source_state` e quem assiste vê "{nome} minimizou a janela

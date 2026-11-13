@@ -106,8 +106,10 @@ export function markBottleneckAnnounced(state: BottleneckNoticeState, kind: Scre
   return { ...state, announcedAt: { ...state.announcedAt, [kind]: now } };
 }
 
-/** Quem assiste: sem quadro novo por mais que isto = "carregando"; mais que STREAM_STALL_FROZEN_MS = travou. */
-export const STREAM_STALL_LOADING_MS = 700;
+/** Quem assiste: sem quadro novo por mais que isto = "carregando"; mais que STREAM_STALL_FROZEN_MS = travou.
+ *  Acima de 1 s de propósito (2026-11-13): com a imagem parada (vídeo pausado na tela transmitida) o navegador de quem
+ *  transmite manda só 1 quadro por segundo, e com 700 ms o "carregando" piscava a cada segundo com a conexão perfeita. */
+export const STREAM_STALL_LOADING_MS = 1_500;
 export const STREAM_STALL_FROZEN_MS = 4000;
 export type StreamStallPhase = "playing" | "loading" | "stalled";
 

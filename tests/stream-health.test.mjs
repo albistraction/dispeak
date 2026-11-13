@@ -105,9 +105,11 @@ test("aviso de gargalo: só depois de persistir, só quando muda e sem repetir o
   assert.equal(SCREEN_BOTTLENECK_NOTICES.network.title, "Sua internet não está dando conta da transmissão.");
 });
 
-test("quem assiste: sem quadro novo > 700 ms = carregando; > 4 s = travou, com o nome de quem transmite", () => {
+test("quem assiste: sem quadro novo > 1,5 s = carregando; > 4 s = travou, com o nome de quem transmite", () => {
   assert.equal(streamStallPhase(500), "playing");
-  assert.equal(streamStallPhase(701), "loading");
+  // imagem parada (vídeo pausado na tela transmitida): o navegador manda 1 quadro/s e isso não é carregando (2026-11-13)
+  assert.equal(streamStallPhase(1_100), "playing");
+  assert.equal(streamStallPhase(1_501), "loading");
   assert.equal(streamStallPhase(4001), "stalled");
   assert.equal(streamStallMessage("Ana"), "A transmissão travou — aguardando imagem de Ana");
   assert.equal(streamStallMessage(" "), "A transmissão travou — aguardando imagem");
