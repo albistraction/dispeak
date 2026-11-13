@@ -3867,7 +3867,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     // que a tentativa anterior já teria zerado.
     const streamToRepublish = screenSharingRef.current ? screenStreamRef.current : null;
     const publishing = screenWantsSfu(streamToRepublish);
-    const broadcastsToResubscribe = [...sfuRemoteTracksRef.current.entries()];
+    // Quem e o quê estava sendo assistido, guardado ANTES de fechar a sessão morta: no Firefox fechar a conexão
+    // encerra as faixas recebidas (evento "ended"), o que tira a transmissão da grade antes da reassinatura, e ela
+    // não voltava nunca — a sessão nova ficava "conectando" sem assinatura nenhuma (log de 2026-11-13).
+    const broadcastsToResubscribe = [...sfuRemoteTracksRef.current.entries()].map(([broadcastId, tracks]) => {
+      const watched = remoteBroadcastsRef.current.find((item) => item.id === broadcastId);
+      return { broadcastId, tracks, watched: watched ? { userId: watched.userId, kind: watched.kind, displayName: watched.displayName } : null };
+    });
     // A webcam não espera a recuperação: volta para a malha na hora (quem assiste troca pelo anúncio novo).
     const cameraToMove = cameraSfuPublicationRef.current ? cameraStreamRef.current : null;
     if (cameraToMove) void publishCameraToMesh(cameraToMove).catch((error) => console.warn("Concord: falha ao levar a webcam para a malha", error));
@@ -3951,12 +3957,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           // Reassinatura das transmissões alheias, uma a uma e fora da unidade da
           // recuperação: uma falha aqui é tratada por subscribeSfuBroadcast (pedido
           // de republicação, fallback P2P), nunca desfaz a minha republicação.
-          for (const [broadcastId, tracks] of broadcastsToResubscribe) {
+          for (const { broadcastId, tracks, watched } of broadcastsToResubscribe) {
             const separatorIndex = broadcastId.indexOf(":");
             const senderSessionId = broadcastId.slice(0, separatorIndex);
             const streamId = broadcastId.slice(separatorIndex + 1);
             const peerInfo = voicePeerInfoBySessionRef.current.get(senderSessionId);
-            const existing = remoteBroadcastsRef.current.find((item) => item.id === broadcastId);
+            // A transmissão pode ter saído da grade só porque a sessão morta encerrou as faixas (Firefox): vale o que
+            // era assistido no começo da queda, desde que a pessoa não tenha parado de assistir nem a pessoa saído.
+            const inGrid = remoteBroadcastsRef.current.find((item) => item.id === broadcastId);
+            const existing = inGrid ?? (peerInfo ? watched : null);
             if (!existing || stoppedBroadcastsRef.current.has(broadcastId)) continue;
             sfuRemoteTracksRef.current.delete(broadcastId); // força a assinatura nova (as faixas antigas morreram com a sessão)
             void subscribeSfuBroadcast(senderSessionId, existing.userId, streamId, existing.kind, peerInfo?.displayName ?? existing.displayName, tracks);
@@ -3968,7 +3977,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           // assinatura cria outra) e remove cards de espectador que nunca foram reassinados
           // (a tela anunciada volta para a capa "Assistir transmissão").
           settleRecoveryPromise(null);
-          for (const [broadcastId] of broadcastsToResubscribe) {
+          for (const { broadcastId } of broadcastsToResubscribe) {
             if (isWatchableScreen(announcementsRef.current.get(broadcastId))) stopWatchingBroadcast(broadcastId);
             else if (remoteBroadcastsRef.current.some((item) => item.id === broadcastId)) removeRemoteBroadcast(broadcastId);
           }

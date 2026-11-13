@@ -60,3 +60,11 @@ test("quem assiste pelo SFU segura 1 s de buffer no vídeo e no áudio da tela",
   const room = await read("frontend/app/room-client.tsx");
   assert.match(room, /jitterBufferMs: kind === "camera" \? null : undefined/);
 });
+
+// Firefox: fechar a sessão SFU morta encerra as faixas recebidas ("ended") e tirava a transmissão da grade antes da
+// reassinatura; a sessão nova ficava "conectando" sem assinatura e a tela nunca voltava (log de 2026-11-13).
+test("recuperação do SFU reassina o que era assistido mesmo se a faixa encerrada tirou a transmissão da grade", async () => {
+  const room = await read("frontend/app/room-client.tsx");
+  assert.match(room, /const broadcastsToResubscribe = \[\.\.\.sfuRemoteTracksRef\.current\.entries\(\)\]\.map\(\(\[broadcastId, tracks\]\) => \{\s*const watched = remoteBroadcastsRef\.current\.find/, "guarda quem era assistido antes de fechar a sessão morta");
+  assert.match(room, /const existing = inGrid \?\? \(peerInfo \? watched : null\);\s*if \(!existing \|\| stoppedBroadcastsRef\.current\.has\(broadcastId\)\) continue;/, "reassina pelo que foi guardado, se a pessoa ainda está na chamada e ninguém parou de assistir");
+});
