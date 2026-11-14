@@ -66,7 +66,22 @@ public static class WindowGeometry
         return DwmSetWindowAttribute(hwnd, DwmwaCloak, ref value, sizeof(int)) == 0;
     }
 
+    /// <summary>
+    /// Cantos arredondados do Windows 11 para a janela sem moldura (com <c>WindowStyle="None"</c> o DWM a deixa
+    /// quadrada). O próprio Windows tira o arredondamento da janela maximizada; em tela cheia quem tira é o chamador
+    /// (<paramref name="rounded"/> false). No Windows 10 o atributo não existe: devolve false e nada muda.
+    /// </summary>
+    public static bool SetRoundedCorners(IntPtr hwnd, bool rounded)
+    {
+        if (hwnd == IntPtr.Zero) return false;
+        var value = rounded ? DwmwcpRound : DwmwcpDoNotRound;
+        return DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, ref value, sizeof(int)) == 0;
+    }
+
     private const int DwmwaCloak = 13;
+    private const int DwmwaWindowCornerPreference = 33;
+    private const int DwmwcpDoNotRound = 1;
+    private const int DwmwcpRound = 2;
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);

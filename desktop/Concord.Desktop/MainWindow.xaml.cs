@@ -57,6 +57,7 @@ public partial class MainWindow : Window
         // Maximizada e arrastada para outro monitor (ou com a escala trocada), o transbordo muda.
         SizeChanged += (_, _) => FitMaximizedContent();
         DpiChanged += (_, _) => FitMaximizedContent();
+        SourceInitialized += (_, _) => WindowGeometry.SetRoundedCorners(new WindowInteropHelper(this).Handle, rounded: true);
         Closing += OnClosingAttempt;
         Closed += OnClosed;
     }
@@ -229,6 +230,7 @@ public partial class MainWindow : Window
         RootGrid.Margin = new Thickness(0);
 
         var hwnd = new WindowInteropHelper(this).Handle;
+        WindowGeometry.SetRoundedCorners(hwnd, rounded: false); // tela cheia cobre o monitor: canto arredondado deixaria a área de trabalho aparecer
         if (WindowGeometry.MonitorOf(hwnd) is { } screen) WindowGeometry.MoveTo(hwnd, screen.Monitor);
         else WindowState = WindowState.Maximized; // sem informação do monitor: melhor que nada
     }
@@ -237,6 +239,7 @@ public partial class MainWindow : Window
     {
         if (!_isFullscreen) return;
         _isFullscreen = false;
+        WindowGeometry.SetRoundedCorners(new WindowInteropHelper(this).Handle, rounded: true);
         TitleBarGrid.Visibility = Visibility.Visible;
         TitleBarRow.Height = new GridLength(36);
         ResizeMode = _preFullscreenResizeMode;
