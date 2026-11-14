@@ -7,6 +7,7 @@ import type { EmojiSelection } from "./complete-emoji-picker";
 import { api, apiUrl } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
 import { useEscapeClose } from "./overlay-utils";
+import { StageMenu } from "./room-client/stage-menu";
 import { CAMERA_MAX_BITRATE_BPS, CAMERA_MAX_FRAMERATE, SCREEN_TUNE_INTERVAL_MS, screenDegradationPreference, screenEncodingFor, screenEncodingKey, simulcastLowLayer, type ScreenQualityProfile } from "./screen-quality";
 import { Avatar, BrandMark, Button, DeferredSkeleton, Dialog, EmojiGridSkeleton, FormError, IconButton, MessageSkeleton, Select, TextInput, TileGridSkeleton, Toast, useNotice } from "./ui";
 import { AnimatedImage } from "./ui/animated-image";
@@ -54,7 +55,7 @@ import { CallGrid, CallMembersRow, CallStreamVideo, CallTile, type TileStreamCon
 import { CALL_STAGE_IDLE_MS, arrangeCallTiles, buildCallTiles, callStageAutoHides, pickDefaultFocusTile, type CallGridParticipant, type CallGridSource, type CallGridTile } from "./room-client/call-grid-layout";
 import { useCallSpeakerRanks } from "./room-client/use-call-speaker-ranks";
 import { ScreenShareDialog } from "./room-client/screen-share-dialog";
-import { aggregateCallStatus, computeBackoffDelayMs, decideOfferCollision, decideSessionResumption, iceCandidateMatchesRemoteDescription, iceRouteIsStable, isPolitePeer, perPeerStatus, shouldForceRelay, shouldTeardownAfterSignalingLoss, type SignalingPhase } from "./room-client/connection-recovery";
+import { aggregateCallStatus, computeBackoffDelayMs, decideOfferCollision, decideSessionResumption, iceCandidateMatchesRemoteDescription, iceRouteIsStable, isPolitePeer, offerComesFromNewConnection, offerResendDelayMs, offerRestartsIce, perPeerStatus, shouldForceRelay, shouldTeardownAfterSignalingLoss, type SignalingPhase } from "./room-client/connection-recovery";
 import { VoiceSignalConnection, type SignalConnectCallbacks, type SignalConnectDeps, type SignalSocketLike } from "./room-client/voice-signal-connection";
 import { buildVoiceChain, type PackageWorklet, type SuppressorWasm, type VoiceChain } from "./room-client/voice-chain";
 import { StreamDebugOverlay } from "./room-client/stream-debug-overlay";
@@ -236,7 +237,7 @@ const callBarActionClass = (active: boolean) => `${CALL_BAR_BUTTON_CLASS} ${acti
 function playerControlsPinned(player: HTMLElement | null, popoverHost: HTMLElement | null) { const focused = document.activeElement; return Boolean(popoverHost?.childElementCount) || Boolean(player && focused && player.contains(focused) && focused.matches(":focus-visible")); }
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, channel, activeVoiceChannelId, callRoomId = channel.id, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup, onToggleMic, onToggleOutput, audioMenu = "", onToggleAudioMenu, soundboardOpen = false, onToggleSoundboard, onFullscreenPopoverHost, onCallBarPopoverHost, onReturnToCall, soundboardVolume = DEFAULT_SOUNDBOARD_PREFS.volume, soundboardMuted = false, onSoundboardActivity, navigationSlot, headerActions, channelTopic, authorDirectory, callParticipants = EMPTY_CALL_PARTICIPANTS, onInviteToCall, onOpenParticipantMenu, onSpeakingChange, onCallConnectionStateChange, prioritizeSpeakers = false, showNonVideoParticipants = true, qualityReports: qualityReportsOn = true },
+  { user, channel, activeVoiceChannelId, callRoomId = channel.id, stageMenuItems, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup, onToggleMic, onToggleOutput, audioMenu = "", onToggleAudioMenu, soundboardOpen = false, onToggleSoundboard, onFullscreenPopoverHost, onCallBarPopoverHost, onReturnToCall, soundboardVolume = DEFAULT_SOUNDBOARD_PREFS.volume, soundboardMuted = false, onSoundboardActivity, navigationSlot, headerActions, channelTopic, authorDirectory, callParticipants = EMPTY_CALL_PARTICIPANTS, onInviteToCall, onOpenParticipantMenu, onSpeakingChange, onCallConnectionStateChange, prioritizeSpeakers = false, showNonVideoParticipants = true, qualityReports: qualityReportsOn = true },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -418,6 +419,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // app/room-client/connection-recovery.ts (iceRouteIsStable).
   const iceStableSinceRef = useRef(new Map<string, number>());
   const connectivityWatchdogTimersRef = useRef(new Map<string, number>());
+  // Oferta enviada ainda sem resposta, por par: timer do reenvio (ver offerResendDelayMs).
+  const offerResendRef = useRef(new Map<string, number>());
   // Dá uma folga antes de refletir um estado "problemático" no peerStatus
   // visível (sidebar/roster) — ver PEER_STATUS_SETTLE_MS: um "disconnected"
   // de um único tick que se autorrecupera não deveria piscar o participante.
@@ -1765,7 +1768,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         // Só avisa uma vez por episódio de queda — tentativas de reconexão
         // que falham de novo não devem reempilhar a mesma notificação.
         if (sessionLost?.repeated) setNotice({ kind: "warning", title: "Sua conexão com a sala está caindo seguido.", description: "Vamos tentar de novo em cerca de um minuto, sem sair da chamada. Se o Dispeak estiver minimizado na bandeja, abra a janela.", action: { label: "Tentar agora", onClick: () => manualRetryRef.current?.() } });
-        else if (firstDropOfEpisode || sessionLost) setNotice(info.code === SERVER_DRAINING_CLOSE_CODE ? "O servidor foi atualizado. Reconectando a chamada…" : sessionLost ? "Sua conexão com a sala expirou. Entrando de novo…" : "A sinalização caiu. Reconectando a chamada (o áudio continua)…");
+        // Queda comum (rede oscilou, deploy do servidor): o áudio continua e a sinalização volta sozinha; o dock mostra
+        // "Reconectando…" e nenhum aviso sobe. Só a sessão expirada avisa, porque aí a pessoa sai e entra de novo.
+        else if (sessionLost) setNotice("Sua conexão com a sala expirou. Entrando de novo…");
         scheduleReconnect(fastRetryMs);
       },
     };
@@ -2252,6 +2257,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         const iceState = existingPeer.iceConnectionState;
         if (existingPeer.signalingState === "have-local-offer" && existingPeer.localDescription?.type === "offer") {
           sendSignal({ type: "offer", targetSessionId: peer.sessionId, description: existingPeer.localDescription });
+          armOfferResend(peer.sessionId);
           armConnectivityWatchdog(peer.sessionId, PEER_CONNECTIVITY_WATCHDOG_MS);
         } else if (pendingRenegotiationRef.current.has(peer.sessionId) && existingPeer.signalingState === "stable") {
           pendingRenegotiationRef.current.delete(peer.sessionId);
@@ -2391,7 +2397,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     // ressuscitar um RTCPeerConnection fantasma. O roster reconciliado por
     // signal_ready/peer_joined é a autoridade sobre quem ainda pertence à sala.
     if (!voicePeerInfoBySessionRef.current.has(data.senderSessionId)) return;
-    const peer = createVoiceMeshPeer(data.senderSessionId);
+    let peer = createVoiceMeshPeer(data.senderSessionId);
     if (data.type === "ice_candidate") {
       // Candidato relacionado a uma oferta que decidimos ignorar de propósito
       // (colisão, lado "não educado") — o outro lado vai reenviar tudo de
@@ -2421,6 +2427,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // "have-local-offer" — porque `makingOffer` também cobre a janela entre
       // criar a oferta e `setLocalDescription` resolver, antes do
       // signalingState mudar.
+      // O outro lado recriou a conexão dele do zero: a daqui ficou órfã. Recria na hora e responde pela nova, em vez
+      // de falhar ao aplicar a oferta e esperar o watchdog (ver offerComesFromNewConnection).
+      if (offerComesFromNewConnection(peer.remoteDescription?.sdp, data.description?.sdp)) {
+        console.debug("Concord: o par recriou a conexão; recriando a daqui para responder", data.senderSessionId);
+        removeVoicePeer(data.senderSessionId, { preserveIceRestartState: true });
+        peer = createVoiceMeshPeer(data.senderSessionId);
+        if (shouldForceRelay(iceRestartAttemptsRef.current.get(data.senderSessionId) ?? 0, ICE_RELAY_FALLBACK_ATTEMPTS)) peer.setConfiguration({ ...rtcConfigRef.current, iceTransportPolicy: "relay" });
+      }
+      const remoteRestartsIce = offerRestartsIce(peer.remoteDescription?.sdp, data.description?.sdp);
       const { ignoreOffer: ignoreThisOffer, shouldRollback } = decideOfferCollision({
         polite: isPolitePeer(localSessionIdRef.current, data.senderSessionId),
         makingOffer: makingOfferRef.current.get(data.senderSessionId) ?? false,
@@ -2437,6 +2452,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         if (answer.sdp) answer.sdp = tuneOpusSdp(answer.sdp);
         await peer.setLocalDescription(answer);
         sendSignal({ type: "answer", targetSessionId: data.senderSessionId, description: peer.localDescription });
+        // O outro lado já está refazendo a rota: o reinício daqui deixa de ser o próximo passo e vira a reserva.
+        if (remoteRestartsIce) deferIceRestart(data.senderSessionId, peer);
         updatePeerStatus();
       } catch (error) {
         console.warn("Concord: falha ao responder oferta recebida", data.senderSessionId, error);
@@ -2485,7 +2502,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       await peer.setLocalDescription(offer);
       const sent = sendSignal({ type: "offer", targetSessionId, description: peer.localDescription });
       if (!sent) pendingRenegotiationRef.current.add(targetSessionId);
-      else armConnectivityWatchdog(targetSessionId, PEER_CONNECTIVITY_WATCHDOG_MS);
+      else { armOfferResend(targetSessionId); armConnectivityWatchdog(targetSessionId, PEER_CONNECTIVITY_WATCHDOG_MS); }
     } catch (error) {
       console.warn("Concord: falha ao criar/enviar oferta inicial", targetSessionId, error);
       pendingRenegotiationRef.current.add(targetSessionId); // tenta de novo quando o par estabilizar
@@ -2517,6 +2534,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (offer.sdp) offer.sdp = tuneOpusSdp(offer.sdp);
       await peer.setLocalDescription(offer);
       if (!sendSignal({ type: "offer", targetSessionId, description: peer.localDescription })) pendingRenegotiationRef.current.add(targetSessionId);
+      else armOfferResend(targetSessionId);
     } catch (error) {
       console.warn("Concord: falha ao renegociar oferta local", targetSessionId, error);
       pendingRenegotiationRef.current.add(targetSessionId); // tenta de novo quando voltar a estabilizar
@@ -2529,7 +2547,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const peer = voiceMeshPeersRef.current.get(targetSessionId);
     const localSessionId = localSessionIdRef.current;
     if (!peer || !localSessionId) return;
-    if (peer.signalingState !== "stable" || makingOfferRef.current.get(targetSessionId) || signalSocketRef.current?.readyState !== WebSocket.OPEN) return;
+    // Sem socket, o próximo signal_ready reinicia o ICE dos pares parados. Com outra negociação em voo, tenta de novo
+    // logo: antes desistia aqui e, como o estado do ICE não muda mais sozinho, o par ficava mudo até o fim da chamada.
+    if (signalSocketRef.current?.readyState !== WebSocket.OPEN) return;
+    if (peer.signalingState !== "stable" || makingOfferRef.current.get(targetSessionId)) { retryIceRestartSoon(targetSessionId, peer); return; }
 
     const attempts = (iceRestartAttemptsRef.current.get(targetSessionId) ?? 0) + 1;
     iceRestartAttemptsRef.current.set(targetSessionId, attempts);
@@ -2559,14 +2580,58 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         return;
       }
       updatePeerStatus();
-      setNotice(forcingRelay ? "A conexão direta falhou várias vezes; estabilizando pelo servidor de relay…" : "A rota P2P mudou. Reconectando o áudio e a transmissão…");
+      // Sem aviso na tela: a rota se refaz sozinha e o dock já mostra "Conexão instável" enquanto isso.
+      console.debug(forcingRelay ? "Concord: rota direta falhou várias vezes; reiniciando o ICE só pelo relay" : "Concord: rota P2P mudou; reiniciando o ICE", targetSessionId);
+      armOfferResend(targetSessionId);
       armConnectivityWatchdog(targetSessionId, ICE_RESTART_CONNECTIVITY_WATCHDOG_MS);
     } catch (error) {
       console.warn("Concord: ICE restart falhou ao criar/enviar oferta", targetSessionId, error);
       updatePeerStatus();
+      retryIceRestartSoon(targetSessionId, peer);
     } finally {
       makingOfferRef.current.set(targetSessionId, false);
     }
+  }
+
+  // Reinício de ICE que não pôde sair agora (outra negociação em voo, ou a oferta falhou): tenta de novo enquanto a
+  // rota continuar parada. Usa o mesmo timer por par de handleIceConnectionState, então nunca há dois agendados.
+  function retryIceRestartSoon(targetSessionId: string, peer: RTCPeerConnection, delayMs = 1_500) {
+    const previous = iceRestartTimersRef.current.get(targetSessionId);
+    if (previous !== undefined) window.clearTimeout(previous);
+    iceRestartTimersRef.current.set(targetSessionId, window.setTimeout(() => {
+      iceRestartTimersRef.current.delete(targetSessionId);
+      if (voiceMeshPeersRef.current.get(targetSessionId) !== peer) return;
+      if (peer.iceConnectionState === "disconnected" || peer.iceConnectionState === "failed") void restartIcePeer(targetSessionId);
+    }, delayMs));
+  }
+
+  // O outro lado mandou uma oferta que já reinicia o ICE. Se este lado tinha o próprio reinício agendado, ele espera a
+  // rota nova ter chance de fechar e só age se ela não fechar.
+  function deferIceRestart(targetSessionId: string, peer: RTCPeerConnection) {
+    if (!iceRestartTimersRef.current.has(targetSessionId)) return;
+    retryIceRestartSoon(targetSessionId, peer, ICE_RESTART_CONNECTIVITY_WATCHDOG_MS);
+  }
+
+  // Toda oferta enviada ganha um vigia: sem resposta, é reenviada (a mesma descrição local) até a negociação fechar.
+  // Ver offerResendDelayMs em connection-recovery.ts.
+  function armOfferResend(targetSessionId: string, resends = 0) {
+    clearOfferResend(targetSessionId);
+    offerResendRef.current.set(targetSessionId, window.setTimeout(() => {
+      offerResendRef.current.delete(targetSessionId);
+      const peer = voiceMeshPeersRef.current.get(targetSessionId);
+      if (!peer || peer.signalingState !== "have-local-offer" || peer.localDescription?.type !== "offer") return;
+      // Sem socket, o signal_ready reenvia esta mesma oferta (e arma o vigia de novo).
+      if (!sendSignal({ type: "offer", targetSessionId, description: peer.localDescription })) return;
+      console.debug("Concord: oferta sem resposta; reenviada", targetSessionId, resends + 1);
+      armOfferResend(targetSessionId, resends + 1);
+    }, offerResendDelayMs(resends)));
+  }
+
+  function clearOfferResend(targetSessionId: string) {
+    const timer = offerResendRef.current.get(targetSessionId);
+    if (timer === undefined) return;
+    window.clearTimeout(timer);
+    offerResendRef.current.delete(targetSessionId);
   }
 
   // Se um par não voltar a "connected" dentro do prazo depois de uma oferta
@@ -2715,6 +2780,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // descartados silenciosamente por um booleano persistente, não pela
       // colisão em si.
       ignoreOfferRef.current.delete(targetSessionId);
+      clearOfferResend(targetSessionId);
       if (pendingRenegotiationRef.current.delete(targetSessionId)) void renegotiatePeer(targetSessionId);
     };
     return peer;
@@ -3301,6 +3367,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     isSettingRemoteAnswerPendingRef.current.delete(sessionId);
     pendingRenegotiationRef.current.delete(sessionId);
     clearConnectivityWatchdog(sessionId);
+    clearOfferResend(sessionId);
     clearPeerStatusSettleTimer(sessionId);
     voiceMeshChannelsRef.current.get(sessionId)?.close();
     voiceMeshChannelsRef.current.delete(sessionId);
@@ -3726,7 +3793,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const opening = !screenMeshBridgeRef.current;
     screenMeshBridgeRef.current = true;
     screenMeshBridgeStreamIdRef.current = stream.id;
-    if (opening) { console.warn("Concord: abrindo a ponte P2P da tela (o SFU não está entregando a minha publicação)"); setNotice("A transmissão vai direto por P2P enquanto o servidor de transmissão não volta…"); }
+    if (opening) { console.warn("Concord: abrindo a ponte P2P da tela (o SFU não está entregando a minha publicação)"); }
     void publishScreenToMesh(stream, { bridge: true }).catch((error) => console.warn("Concord: falha ao abrir a ponte P2P da tela", error)).finally(() => publishCallConnectionState());
   }
 
@@ -3838,7 +3905,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     try {
       const transport = await publishScreenTransport(stream);
       if (localSessionIdRef.current !== voiceSessionId) return;
-      if (transport === "sfu") setNotice("A sessão da chamada mudou; sua transmissão foi republicada.");
+      if (transport === "sfu") console.debug("Concord: sessão de voz nova; a tela foi republicada");
     } catch (error) {
       if (localSessionIdRef.current !== voiceSessionId) return;
       console.warn("Concord: falha ao republicar a tela depois de uma sessão nova", error);
@@ -3887,7 +3954,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       screenRecoveringRef.current = true;
       screenRecoveryStartedAtRef.current ??= Date.now();
     }
-    setNotice("Recuperando a transmissão de tela…");
+    // Sem aviso: o selo da transmissão ("Recuperando") e a capa de quem assiste já contam o que está acontecendo.
     publishCallConnectionState();
 
     // Coordena com ensureSfuSession(): enquanto a recuperação está em
@@ -4032,7 +4099,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       sfuPendingBroadcastsRef.current.delete(broadcastId);
       if (returning) { scheduleSfuReturn(broadcastId); return; }
       requestScreenMeshFallback(senderSessionId, streamId);
-      setNotice("A transmissão usa SFU, mas este cliente não conseguiu abrir a rota da Cloudflare — pedindo a tela direto por P2P.");
+      console.warn("Concord: sem sessão SFU para assistir; pedindo a tela direto por P2P", broadcastId);
       return;
     }
     try {
@@ -4112,9 +4179,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (returning) scheduleSfuReturn(broadcastId);
       if (failure === "remote-track-unavailable") {
         requestSfuRepublish(senderSessionId, streamId, tracks[0]?.sessionId ?? null);
-        setNotice(`A transmissão de ${displayName} sumiu do servidor de transmissão — pedindo para ela ser republicada.`);
+        console.warn("Concord: a transmissão sumiu do SFU; pedindo a republicação", broadcastId);
       } else if (sfuSessionRef.current === sfu && (failure === "session-invalid" || sfu.connectionPhase === "failed")) beginSfuRecovery(sfu, failure === "session-invalid" ? "sessão SFU inválida" : "transporte do SFU falhou");
-      else if (!returning) setNotice(`O SFU falhou ao assinar a transmissão de ${displayName} — pedindo direto por P2P.`);
+      else if (!returning) console.warn("Concord: o SFU falhou ao assinar a transmissão; pedindo direto por P2P", broadcastId);
     } finally {
       sfuPendingBroadcastsRef.current.delete(broadcastId);
     }
@@ -5910,7 +5977,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           if (sfuSessionRef.current === sfu) { sfuSessionRef.current = null; sfuPhaseRef.current = null; }
         }
         console.warn("Concord: a publicação da tela no SFU falhou; ponte P2P enquanto tenta de novo", error);
-        setNotice("O SFU não respondeu; a transmissão vai direto por P2P enquanto tentamos de novo.");
       }
     }
 
@@ -5969,9 +6035,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     primeUiSounds();
     setShareCaptureError("");
     if (!isConnectedToVoice) { setNotice("Entre em uma sala de voz antes de transmitir."); return; }
-    if (signalSocketRef.current?.readyState !== WebSocket.OPEN) {
+    // Só barra quem ainda não entrou de fato (nenhuma sessão confirmada). Com a chamada de pé e a sinalização
+    // reconectando, a transmissão começa assim mesmo: os anúncios ficam na fila e saem no próximo signal_ready.
+    if (!localSessionIdRef.current) {
       setShareModal(false);
-      setNotice("Aguarde a conexão WebSocket da sala antes de transmitir.");
+      setNotice("A chamada ainda está conectando. Tente transmitir de novo em instantes.");
       return;
     }
 
@@ -6123,9 +6191,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const bridge = ensureConcordDesktopBridge();
       if (!bridge) return;
       if (!isConnectedToVoice) { setNotice("Entre em uma sala de voz antes de transmitir."); return; }
-      if (signalSocketRef.current?.readyState !== WebSocket.OPEN) {
+      if (!localSessionIdRef.current) { // ver shareScreen: só barra quem ainda não entrou de fato
         setShareModal(false);
-        setNotice("Aguarde a conexão WebSocket da sala antes de transmitir.");
+        setNotice("A chamada ainda está conectando. Tente transmitir de novo em instantes.");
         return;
       }
 
@@ -6193,7 +6261,8 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setPlaybackPaused(false);
     playUiSound("stream-start");
     setShareModal(false);
-    setNotice(`${readyNotice} · ${transport === "sfu" ? "SFU: um único envio" : "P2P fallback"}`);
+    console.debug("Concord: transmissão de tela no ar", transport);
+    setNotice(readyNotice);
   }
 
   async function stopCurrentScreen(renegotiate: boolean) {
@@ -7346,14 +7415,16 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             {!callGridActive && <StreamViewersBadge viewers={focusedScreenViewers} className="shrink-0" />}
             <div className="ml-auto flex shrink-0 items-center gap-2">
               {audioPlaybackBlocked && <Button size="sm" variant="primary" onClick={() => void playRemoteAudio()}>Ativar áudio</Button>}
-              {focusedStreamTrack !== null && <IconButton size="sm" active={streamDebug} className={STAGE_HEADER_BUTTON_CLASS} onClick={toggleStreamDebug} aria-pressed={streamDebug} aria-label={streamDebug ? "Ocultar depuração da transmissão" : "Mostrar depuração da transmissão"} title="Depuração da transmissão"><RiPulseFill className="h-5 w-5" /></IconButton>}
               {(focusedBroadcast || pinnedTile) && callTiles.length > 1 && <IconButton size="sm" className={STAGE_HEADER_BUTTON_CLASS} onClick={showCallGrid} aria-label="Ver em grade" title="Ver em grade (Esc)"><RiLayoutGridFill className="h-5 w-5" /></IconButton>}
               {callGridActive && callTiles.length > 1 && <IconButton size="sm" className={STAGE_HEADER_BUTTON_CLASS} onClick={enterCallFocus} aria-label="Modo foco" title="Modo foco: um em destaque e os outros embaixo"><RiLayoutTop2Fill className="h-5 w-5" /></IconButton>}
-              {onInviteToCall && <IconButton size="sm" className={STAGE_HEADER_BUTTON_CLASS} onClick={onInviteToCall} aria-label="Convidar para a sala de voz" title="Convidar para a sala de voz"><RiUserAddFill className="h-5 w-5" /></IconButton>}
-              {onOpenMembers && <IconButton size="sm" active={membersPanelOpen} className={STAGE_HEADER_BUTTON_CLASS} onClick={onOpenMembers} aria-expanded={membersPanelOpen} aria-controls="server-members-panel" aria-label="Ver membros do servidor" title="Membros do servidor"><RiGroupFill className="h-5 w-5" /></IconButton>}
               <IconButton size="sm" active={chatOpenDuringBroadcast} className={STAGE_HEADER_BUTTON_CLASS} aria-pressed={chatOpenDuringBroadcast} onClick={() => setChatOpenDuringBroadcast((open) => !open)} aria-label={chatOpenDuringBroadcast ? "Ocultar chat" : "Abrir chat"} title={chatOpenDuringBroadcast ? "Ocultar chat" : "Abrir chat"}><RiChat3Fill className="h-5 w-5" /></IconButton>
               <IconButton size="sm" className={STAGE_HEADER_BUTTON_CLASS} onClick={closeBroadcastPanel} aria-label={callGridActive || pinnedTile ? "Fechar grade da chamada" : "Fechar player ao vivo"} title={callGridActive || pinnedTile ? "Fechar grade e voltar ao chat" : "Fechar player e voltar ao chat"}><RiCloseFill className="h-5 w-5" /></IconButton>
-              <span className="stage-header-actions hidden items-center gap-2 border-l border-white/15 pl-2 sm:flex [&_button]:!text-stone-300 [&_button:hover]:!bg-white/10 [&_button:hover]:!text-white">{headerActions}</span>
+              <StageMenu triggerClassName={STAGE_HEADER_BUTTON_CLASS} items={[
+                ...(onInviteToCall ? [{ id: "invite", label: "Convidar para a sala de voz", icon: <RiUserAddFill />, onSelect: onInviteToCall }] : []),
+                ...(onOpenMembers ? [{ id: "members", label: "Membros do servidor", icon: <RiGroupFill />, checked: membersPanelOpen, onSelect: onOpenMembers }] : []),
+                ...(focusedStreamTrack !== null ? [{ id: "stream-debug", label: "Depuração da transmissão", icon: <RiPulseFill />, checked: streamDebug, onSelect: toggleStreamDebug }] : []),
+                ...(stageMenuItems ?? []),
+              ]} />
             </div>
           </header>
           <div ref={playerShellRef} className="player-shell relative min-h-[340px] flex-1 overflow-hidden rounded-xl bg-black" hidden={callGridActive}>

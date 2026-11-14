@@ -470,7 +470,7 @@ test("reportar bug, notificações e tema ficam na ponta direita de todo cabeça
   assert.match(workspace, /<h1 className="shrink-0 text-base font-medium leading-5">Amigos<\/h1>[\s\S]*?Adicionar amigo<\/button>\s*<\/div>\s*\{headerActions\}<\/header>/);
   assert.match(workspace, /<b className="text-base font-semibold md:hidden">Dispeak<\/b>\{headerActions\}<\/header>/);
   // canal, conversa privada e o cabeçalho sobreposto ao palco da chamada (que esconde o normal)
-  assert.equal((room.match(/\{headerActions\}/g) ?? []).length, 3);
+  assert.equal((room.match(/\{headerActions\}/g) ?? []).length, 2);
   // o rodapé da ServerRail só guarda os controles de voz da sidebar recolhida
   const railFooter = workspace.match(/<ServerRail [\s\S]*?: undefined\} \/>/)?.[0] ?? "";
   assert.ok(railFooter.includes("Controles de voz"));
@@ -1245,7 +1245,7 @@ test("camada de configurações e editor de perfil seguem a régua medida (2026-
   // fundo escurecido separado (esmaece) e cartão que cresce de 98%; tela cheia abaixo de sm
   assert.match(layer, /className="settings-overlay fixed inset-0 z-\[1000\] flex items-center justify-center sm:px-6 sm:py-4 lg:px-16 lg:py-6" role="dialog" aria-modal="true" aria-label=\{ariaLabel\}/);
   assert.match(layer, /animate-settings-backdrop-in pointer-events-none absolute inset-0 bg-stone-950\/70/);
-  assert.match(layer, /settings-layer animate-settings-layer-in relative flex h-full w-full [^"]*sm:h-\[min\(960px,100%\)\] sm:max-w-\[1400px\] sm:rounded-\[12px\] sm:border /);
+  assert.match(layer, /settings-layer animate-settings-layer-in relative flex h-full w-full [^"]*sm:h-\[min\(960px,100%\)\] sm:max-w-\[1400px\] sm:rounded-2xl sm:border /);
   assert.match(css, /@keyframes settings-layer-in \{\s*from \{ opacity: 0; transform: scale\(\.98\); \}/);
   assert.match(css, /\.animate-settings-layer-in, \.animate-settings-backdrop-in \{ animation: none; \}/);
   // barra lateral de 252–300 (24% da largura), padding 16 12 0, cabeçalho com avatar + "Editar perfil", busca de 36 e grupos
@@ -1529,7 +1529,7 @@ test("moderniza upload de avatar/banner e move membros para a barra do canal", a
   assert.match(workspace, /membersPanelOpen=\{membersOpen\}/);
   // membros não tem mais classe dedicada — é o IconButton compartilhado
   // (usa a prop `active`) dentro do cabeçalho da própria sala/canal de voz
-  assert.match(room, /\{onOpenMembers && <IconButton active=\{membersPanelOpen\} onClick=\{onOpenMembers\} aria-expanded=\{membersPanelOpen\} aria-controls="server-members-panel" aria-label="Ver membros do servidor" title="Membros do servidor" size="sm"><RiGroupFill className="h-5 w-5" \/>/);
+  assert.ok(room.includes("{ id: \"members\", label: \"Membros do servidor\", icon: <RiGroupFill />, checked: membersPanelOpen, onSelect: onOpenMembers }"));
   assert.doesNotMatch(workspace, /className="server-switcher-actions"/);
 
   // votação de pausa também reaproveita o <Button> compartilhado em vez de uma classe própria
@@ -2129,7 +2129,7 @@ test("modais seguem a régua de geometria da referência sem herdar as cores del
 
   // camada externa com 56/24 de respiro; cartão de raio 12 e borda 1 com par escuro; larguras 444/576/680
   assert.match(dialog, /fixed inset-0 z-\[1000\] flex items-center justify-center bg-stone-950\/55 px-6 py-14/);
-  assert.match(dialog, /rounded-\[12px\] border border-stone-200 bg-white shadow-2xl dark:border-stone-800 dark:bg-stone-900/);
+  assert.match(dialog, /rounded-2xl border border-stone-200 bg-white shadow-2xl dark:border-stone-800 dark:bg-stone-900/);
   assert.match(dialog, /sm: "max-w-\[444px\]", md: "max-w-\[576px\]", lg: "max-w-\[680px\]"/);
   // cabeçalho 24 16 0 sem borda inferior, título 24\/32 bold centralizado, descrição 16\/20
   assert.match(dialog, /<header className="shrink-0 rounded-t-\[12px\] px-4 pt-6 text-center">/);
@@ -2137,7 +2137,7 @@ test("modais seguem a régua de geometria da referência sem herdar as cores del
   assert.match(dialog, /\{description && <div className="mt-2 px-4 text-base\/5 font-normal /);
   assert.doesNotMatch(dialog, /<header[^>]*border-b/);
   // fechar 32x32 com ícone 24, a 12 do topo e 16 da direita, raio 4
-  assert.match(dialog, /absolute right-4 top-3 inline-flex h-8 w-8 items-center justify-center rounded-\[4px\]/);
+  assert.match(dialog, /absolute right-4 top-3 inline-flex h-8 w-8 items-center justify-center rounded-md/);
   // corpo 8 8 8 24 (lista) ou 16 24 (formulário); rodapé 16 24 com ações à direita e gap 8
   assert.match(dialog, /list: "py-2 pl-6 pr-2", form: "px-6 py-4"/);
   assert.match(dialog, /<footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 rounded-b-\[12px\] px-6 py-4">/);
@@ -2486,7 +2486,7 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   assert.match(workspace, /onOpenParticipantMenu=\{openParticipantMenu\}/);
   // palco: cabeçalho sobreposto com convidar e o chat como painel lateral; o cabeçalho normal some
   assert.match(room, /<header className=\{`call-stage-header absolute inset-x-0 top-0 z-\[8\] flex h-12/);
-  assert.match(room, /aria-label="Convidar para a sala de voz"/);
+  assert.ok(room.includes("{ id: \"invite\", label: \"Convidar para a sala de voz\", icon: <RiUserAddFill />, onSelect: onInviteToCall }"));
   assert.match(room, /hidden=\{broadcastActive\}>/);
   assert.match(grid, /<li key=\{tile\.id\} className="shrink-0" style=\{\{ width: tileWidth, height \}\}><CallTile tile=\{tile\} onSelect=\{onSelect\} onStopWatching=\{onStopWatching\} avatarSize="md"/);
   // voltar para a grade: botão no cabeçalho e Esc (fora da tela cheia e de campos de texto)
@@ -2519,7 +2519,7 @@ test("cargos de servidor, lista de membros e sair ao lado do tema (2026-10-30)",
   assert.match(workspace, /<RiMoonFill className="h-5 w-5" \/>\}<\/IconButton>\s*\{\/\*[^*]*\*\/\}\s*<IconButton size="sm" className="logout-trigger [^"]*" onClick=\{onLogout\} aria-label="Sair" title="Sair"><RiLogoutBoxRFill className="h-5 w-5" \/><\/IconButton>/);
   // lista: título 12 caixa alta com padding 24 8 4 16, linha de 42 com raio 4, offline a 35% sem ponto, nome na cor do cargo
   assert.match(memberList, /pb-1 pl-4 pr-2 pt-6 text-xs font-semibold uppercase leading-4 tracking-\[0\.02em\]/);
-  assert.match(memberList, /flex h-\[42px\] w-full items-center gap-3 rounded-\[4px\]/);
+  assert.match(memberList, /flex h-\[42px\] w-full items-center gap-3 rounded-md/);
   assert.match(memberList, /online \? "" : "opacity-35/);
   assert.match(memberList, /\{online && <i className=\{`absolute -bottom-0\.5 -right-0\.5 h-3\.5 w-3\.5 rounded-full ring-\[3px\] ring-stone-100/);
   assert.match(memberList, /style=\{color \? \{ color \} : undefined\}/);

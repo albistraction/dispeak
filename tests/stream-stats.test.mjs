@@ -60,10 +60,10 @@ test("sem leitura anterior, contador que voltou ou relatório sem vídeo: nada i
 test("o painel de depuração da transmissão existe para todos e só lê estatísticas locais", async () => {
   const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   assert.match(room, /\{streamDebug && debugStreamTrack && <StreamDebugOverlay/);
-  assert.match(room, /\{focusedStreamTrack !== null && <IconButton/);
+  assert.ok(room.includes("focusedStreamTrack !== null ? [{ id: \"stream-debug\""));
   assert.doesNotMatch(room, /isAdmin && streamDebug/);
   assert.doesNotMatch(room, /Depuração \(só administradores\)/);
-  assert.match(room, /aria-label=\{streamDebug \? "Ocultar depuração da transmissão" : "Mostrar depuração da transmissão"\}/);
+  assert.ok(room.includes("{ id: \"stream-debug\", label: \"Depuração da transmissão\", icon: <RiPulseFill />, checked: streamDebug, onSelect: toggleStreamDebug }"));
   const overlay = await readFile(new URL("frontend/app/room-client/stream-debug-overlay.tsx", root), "utf8");
   assert.match(overlay, /window\.setInterval\(tick, STREAM_DEBUG_POLL_MS\)/);
   assert.match(overlay, /let active = true;/);

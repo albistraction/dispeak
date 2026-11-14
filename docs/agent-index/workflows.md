@@ -108,7 +108,7 @@ offline após 90 segundos sem heartbeat.
 
 ## Compartilhamento de tela `[MODULE:SCREEN_SHARE]`
 
-1. Exige estar em sala de voz com WebSocket aberto.
+1. Exige estar em sala de voz com a sessão confirmada (a sinalização pode estar reconectando).
 2. `getDisplayMedia` → `applyScreenContentHints` → `addTrack` em cada peer
    → `renegotiatePeer` em todos → anúncio `media_state{kind:"screen",
    active:true}` pelo datachannel.

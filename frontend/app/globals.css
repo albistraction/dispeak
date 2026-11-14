@@ -37,6 +37,13 @@
   --font-display: "Iowan Old Style", "Palatino Linotype", Georgia, "Times New Roman", serif;
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 
+  /* Escala de raio do Dispeak: um passo acima da padrão do Tailwind, para campos, botões, cartões e popovers
+     lerem mais macios. Todo rounded-md/lg/xl/2xl do app passa por aqui; não use valores soltos (rounded-[Npx]). */
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
+
   --color-brand-50: #f3f6f2;
   --color-brand-100: #e3ebe0;
   --color-brand-200: #c8d8c2;

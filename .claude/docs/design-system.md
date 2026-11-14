@@ -130,10 +130,8 @@ Dispeak (`brand-*`, `stone-*`), `lucide-react` e tema claro/escuro reais.
   `gap-2.5`, `p-3`, `p-3.5`, `p-4`, `p-5`) — os valores mais usados no app já
   convergem para esses múltiplos; não invente valores arbitrários como
   `p-[13px]` sem necessidade real.
-- **Raio**: `rounded-md` (campos), `rounded-lg` (botões e itens de lista em
-  modal), `rounded-[12px]` (modais), `rounded-xl`/`rounded-2xl` (cartões e painéis), `rounded-full` apenas para avatares, indicadores,
-  badges e filtros que sejam semanticamente pílulas. Evite repetir cápsulas em
-  navegação, canais e ações comuns: a silhueta mais contida é parte da identidade.
+- **Raio** (2026-11-14, escala em `@theme` de `globals.css`: `--radius-md` 8px, `-lg` 12px, `-xl` 16px, `-2xl` 20px, um passo acima da padrão do Tailwind): `rounded-md` (campos, linhas de lista e abas), `rounded-lg` (botões e itens de menu), `rounded-xl`/`rounded-2xl` (cartões, painéis, popovers e modais), `rounded-full` apenas para avatares, indicadores, badges e filtros que sejam semanticamente pílulas. Nada de `rounded-[Npx]` solto: mexa na escala, não no componente. No shell, a área de conteúdo (`community-content`) tem o canto superior esquerdo `md:rounded-tl-2xl` sobre o fundo da lista de canais.
+- **Cabeçalho do palco da chamada**: só o que se usa o tempo todo fica solto (ativar áudio quando bloqueado, ver em grade/modo foco, chat, fechar); o resto mora no menu "Mais opções" (`room-client/stage-menu.tsx`): convidar, membros, depuração, reportar bug, notificações, tema e sair.
 - **Elevação**: `shadow-sm` (controles), `shadow-md`/`shadow-lg` (popovers
   ancorados), `shadow-2xl` (modais e painéis flutuantes) — nunca empilhe
   `box-shadow` custom fora dessas classes.

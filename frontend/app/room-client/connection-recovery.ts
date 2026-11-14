@@ -177,3 +177,44 @@ export function perPeerStatus(peer: PeerConnectionSnapshot): "connecting" | "con
   if (peer.connection === "disconnected" || peer.ice === "disconnected" || peer.ice === "failed") return "recovering";
   return "connecting";
 }
+
+const sdpAttributeValues = (sdp: string | null | undefined, attribute: string): Set<string> =>
+  new Set([...(sdp ?? "").matchAll(new RegExp(`^a=${attribute}:([^\r\n]+)$`, "gm"))].map((match) => match[1].trim().toLowerCase()).filter(Boolean));
+
+const shareNothing = (left: Set<string>, right: Set<string>) => left.size > 0 && right.size > 0 && ![...right].some((value) => left.has(value));
+
+/**
+ * A oferta recebida veio de um RTCPeerConnection NOVO do outro lado (ele
+ * recriou a conexão do zero — watchdog, recarregou a malha): o certificado
+ * DTLS (`a=fingerprint`) não tem nada em comum com o da descrição remota que
+ * já tínhamos. A conexão antiga daqui ficou órfã; responder por ela falhava
+ * (ou deixava a mídia muda) e só o watchdog de 15 s desfazia o nó — e então
+ * era a vez de este lado recriar e o outro falhar. Quem recebe recria a
+ * própria conexão na hora e responde pela nova: converge numa ida e volta.
+ * Sem fingerprint em algum dos lados, não conclui nada (false).
+ */
+export function offerComesFromNewConnection(currentRemoteSdp: string | null | undefined, offerSdp: string | null | undefined): boolean {
+  return shareNothing(sdpAttributeValues(currentRemoteSdp, "fingerprint"), sdpAttributeValues(offerSdp, "fingerprint"));
+}
+
+/**
+ * A oferta recebida reinicia o ICE (credenciais `a=ice-ufrag` todas novas em
+ * relação à descrição remota atual). Quando o outro lado já está refazendo a
+ * rota, este lado adia o próprio reinício: dois reinícios cruzados, um logo
+ * depois do outro, só recomeçam a coleta de candidatos e atrasam a volta do áudio.
+ */
+export function offerRestartsIce(currentRemoteSdp: string | null | undefined, offerSdp: string | null | undefined): boolean {
+  return shareNothing(sdpAttributeValues(currentRemoteSdp, "ice-ufrag"), sdpAttributeValues(offerSdp, "ice-ufrag"));
+}
+
+/**
+ * Oferta sem resposta: o backend só entrega sinalização a um socket aberto,
+ * então uma oferta (ou a resposta dela) enviada enquanto o outro lado
+ * reconectava o WebSocket se perde. Sem reenviar, a conexão ficava em
+ * `have-local-offer` para sempre: tela/webcam nunca chegavam àquele par, o
+ * reinício de ICE desistia (exige `stable`) e o lado "não educado" passava a
+ * ignorar toda oferta recebida. Espera 4 s, 8 s e depois 15 s entre reenvios.
+ */
+export function offerResendDelayMs(resends: number): number {
+  return Math.min(15_000, 4_000 * 2 ** Math.max(0, resends));
+}

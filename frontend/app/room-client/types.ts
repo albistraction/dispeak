@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { StageMenuItem } from "./stage-menu";
 import type { SfuTrackDescriptor } from "../cloudflare-sfu";
 import type { VoiceSettings } from "../voice-settings";
 import type { User, VoiceMember } from "../workspace-client";
@@ -309,6 +310,8 @@ export type RoomClientProps = {
   navigationSlot?: ReactNode;
   /** Ações globais (notificações, tema) que o workspace pendura na ponta direita do cabeçalho — canal e conversa privada. */
   headerActions?: ReactNode;
+  /** Versão em menu das ações globais (bug, notificações, tema, sair) para o cabeçalho do palco da chamada, que não tem espaço para quatro ícones soltos. */
+  stageMenuItems?: StageMenuItem[];
   /** Linha secundária do cabeçalho do canal (o modelo de dados não tem tópico por canal — o workspace monta um resumo). */
   channelTopic?: string;
   /** Avatar/cor por userId para o cabeçalho dos grupos de mensagens — ChatMessage não carrega avatar, então o workspace junta o que já conhece (membros, amigos, você). */

@@ -141,7 +141,7 @@ diferentes (ver ADR 0003).
 
 ## Compartilhamento de tela
 
-`shareScreen()`: exige estar na sala de voz **e** WebSocket aberto.
+`shareScreen()`: exige estar na sala de voz com a sessão já confirmada (a sinalização pode estar reconectando).
 `getDisplayMedia` com opções extra não padronizadas
 (`monitorTypeSurfaces`, `preferCurrentTab`, `selfBrowserSurface`,
 `surfaceSwitching`, `systemAudio`, `windowAudio` — tipo local
@@ -557,6 +557,32 @@ Resumo do lado WebRTC:
   `signalReadySinceRef`/`onPhaseChange` e `iceRouteIsStable` em
   `connection-recovery.ts` (mesma função usada para a janela de estabilidade
   do ICE).
+
+- **Negociação que não fica presa (2026-11-14)**, funções puras em
+  `connection-recovery.ts`:
+  - `armOfferResend`/`offerResendDelayMs`: toda oferta enviada (inicial,
+    renegociação, reinício de ICE, reenvio do `signal_ready`) ganha um vigia.
+    O backend só entrega sinalização a socket aberto, então oferta ou resposta
+    enviada enquanto o outro lado reconectava se perdia e o par ficava em
+    `have-local-offer` para sempre. Sem resposta em 4 s / 8 s / 15 s, a mesma
+    descrição local é reenviada; `stable` ou a remoção do par desarmam.
+  - `restartIcePeer` não desiste mais em silêncio com outra negociação em voo
+    ou quando a oferta falha: `retryIceRestartSoon` tenta de novo enquanto o
+    ICE continuar parado.
+  - `offerRestartsIce` + `deferIceRestart`: se o outro lado já mandou a oferta
+    que reinicia o ICE, o reinício daqui vira reserva (10 s) em vez de sair
+    2,5 s depois e recomeçar a coleta.
+  - `offerComesFromNewConnection`: oferta com certificado DTLS diferente da
+    descrição remota atual significa que o par recriou a conexão; este lado
+    recria a dele na hora e responde pela nova (antes falhava e esperava o
+    watchdog de 15 s, depois invertia os papéis).
+- **Sem aviso para o que se resolve sozinho**: reinício de ICE, queda curta da
+  sinalização, recuperação do SFU e troca SFU↔P2P só vão para o console e para
+  o dock/selo. Toast fica para o que exige ação ou mudou algo para a pessoa
+  (sessão expirada, mais de 1 min sem conexão, transmissão que caiu de vez).
+- `shareScreen`/`startDesktopGameCapture` só recusam sem sessão confirmada
+  (`localSessionIdRef` vazio); com a sinalização reconectando a transmissão
+  começa e os anúncios saem da `SignalIntentQueue` no próximo `signal_ready`.
 
 ## STUN e TURN
 

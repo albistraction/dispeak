@@ -64,7 +64,7 @@ export function SettingsShell<T extends string>({ open, suspended = false, ariaL
   return (
     <div className="settings-overlay fixed inset-0 z-[1000] flex items-center justify-center sm:px-6 sm:py-4 lg:px-16 lg:py-6" role="dialog" aria-modal="true" aria-label={ariaLabel} onPointerDown={(event: ReactPointerEvent<HTMLDivElement>) => dismissOnBackdrop(event, onClose)}>
       <div className="animate-settings-backdrop-in pointer-events-none absolute inset-0 bg-stone-950/70 backdrop-blur-[2px]" aria-hidden="true" />
-      <section ref={layerRef} tabIndex={-1} className="settings-layer animate-settings-layer-in relative flex h-full w-full overflow-hidden bg-white text-stone-900 outline-none sm:h-[min(960px,100%)] sm:max-w-[1400px] sm:rounded-[12px] sm:border sm:border-stone-200 sm:shadow-2xl dark:bg-stone-800 dark:text-stone-100 sm:dark:border-stone-700">
+      <section ref={layerRef} tabIndex={-1} className="settings-layer animate-settings-layer-in relative flex h-full w-full overflow-hidden bg-white text-stone-900 outline-none sm:h-[min(960px,100%)] sm:max-w-[1400px] sm:rounded-2xl sm:border sm:border-stone-200 sm:shadow-2xl dark:bg-stone-800 dark:text-stone-100 sm:dark:border-stone-700">
         <aside className={`settings-sidebar w-full shrink-0 flex-col border-stone-200 bg-stone-100 px-3 pt-4 sm:flex sm:w-[clamp(252px,24vw,300px)] sm:border-r dark:border-stone-700 dark:bg-stone-900 ${mobilePane === "menu" ? "flex" : "hidden"}`} aria-label="Menu das configurações">
           <div className="flex items-start gap-2">
             <div className="min-w-0 flex-1">{sidebarHeader}</div>

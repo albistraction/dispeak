@@ -8,6 +8,9 @@ import {
   iceCandidateMatchesRemoteDescription,
   iceRouteIsStable,
   isPolitePeer,
+  offerComesFromNewConnection,
+  offerResendDelayMs,
+  offerRestartsIce,
   perPeerStatus,
   shouldForceRelay,
   shouldTeardownAfterSignalingLoss,
@@ -149,4 +152,42 @@ test("decideSessionResumption: nunca compara contra o candidato do ticket desta 
   assert.equal(decideSessionResumption(confirmedFromPreviousAttempt, ticketPromisedForThisAttempt), true);
   const ticketPromisedAfterVagaExpirou = "session-new";
   assert.equal(decideSessionResumption(confirmedFromPreviousAttempt, ticketPromisedAfterVagaExpirou), false);
+});
+
+const sdpWith = (fingerprint, ufrag) => [
+  "v=0",
+  "m=audio 9 UDP/TLS/RTP/SAVPF 111",
+  `a=ice-ufrag:${ufrag}`,
+  `a=fingerprint:sha-256 ${fingerprint}`,
+  "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
+  `a=ice-ufrag:${ufrag}`,
+  `a=fingerprint:sha-256 ${fingerprint}`,
+  "",
+].join("\r\n");
+
+test("offerComesFromNewConnection: certificado DTLS trocado = o par recriou a conexão", () => {
+  assert.equal(offerComesFromNewConnection(sdpWith("AA:BB", "u1"), sdpWith("CC:DD", "u2")), true);
+});
+
+test("offerComesFromNewConnection: renegociação e reinício de ICE da mesma conexão não contam", () => {
+  assert.equal(offerComesFromNewConnection(sdpWith("AA:BB", "u1"), sdpWith("AA:BB", "u1")), false);
+  assert.equal(offerComesFromNewConnection(sdpWith("AA:BB", "u1"), sdpWith("aa:bb", "u2")), false);
+});
+
+test("offerComesFromNewConnection: sem descrição anterior ou sem fingerprint não conclui nada", () => {
+  assert.equal(offerComesFromNewConnection(null, sdpWith("AA:BB", "u1")), false);
+  assert.equal(offerComesFromNewConnection(undefined, sdpWith("AA:BB", "u1")), false);
+  assert.equal(offerComesFromNewConnection(sdpWith("AA:BB", "u1"), "v=0\r\n"), false);
+  assert.equal(offerComesFromNewConnection(sdpWith("AA:BB", "u1"), undefined), false);
+});
+
+test("offerRestartsIce: só credenciais ICE todas novas contam como reinício", () => {
+  assert.equal(offerRestartsIce(sdpWith("AA:BB", "u1"), sdpWith("AA:BB", "u2")), true);
+  assert.equal(offerRestartsIce(sdpWith("AA:BB", "u1"), sdpWith("AA:BB", "u1")), false);
+  assert.equal(offerRestartsIce(null, sdpWith("AA:BB", "u1")), false);
+});
+
+test("offerResendDelayMs: 4 s, 8 s e teto de 15 s, nunca abaixo do primeiro passo", () => {
+  assert.deepEqual([0, 1, 2, 3, 10].map(offerResendDelayMs), [4000, 8000, 15000, 15000, 15000]);
+  assert.equal(offerResendDelayMs(-3), 4000);
 });

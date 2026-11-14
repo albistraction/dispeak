@@ -28,13 +28,13 @@ export function Dialog({ open, onClose, title, description, footer, children, cl
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-stone-950/55 px-6 py-14 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-labelledby={title ? titleId : labelledBy} onPointerDown={(event: ReactPointerEvent<HTMLDivElement>) => dismissOnBackdrop(event, onClose)}>
-      <section className={`relative flex max-h-full w-full flex-col overflow-hidden rounded-[12px] border border-stone-200 bg-white shadow-2xl dark:border-stone-800 dark:bg-stone-900 ${className || DIALOG_WIDTHS[size]}`}>
+      <section className={`relative flex max-h-full w-full flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl dark:border-stone-800 dark:bg-stone-900 ${className || DIALOG_WIDTHS[size]}`}>
         {title && <header className="shrink-0 rounded-t-[12px] px-4 pt-6 text-center">
           <h1 id={titleId} className="px-8 text-2xl/8 font-bold text-stone-900 dark:text-stone-50">{title}</h1>
           {description && <div className="mt-2 px-4 text-base/5 font-normal text-stone-500 dark:text-stone-400">{description}</div>}
         </header>}
         {headerStart && <div className="absolute left-4 top-3">{headerStart}</div>}
-        <button type="button" className="absolute right-4 top-3 inline-flex h-8 w-8 items-center justify-center rounded-[4px] text-stone-500 transition-colors hover:bg-stone-100 hover:text-stone-800 disabled:opacity-40 dark:text-stone-400 dark:hover:bg-white/10 dark:hover:text-stone-100" onClick={onClose} disabled={closeDisabled} aria-label="Fechar" data-tooltip="Fechar"><RiCloseFill className="h-6 w-6" /></button>
+        <button type="button" className="absolute right-4 top-3 inline-flex h-8 w-8 items-center justify-center rounded-md text-stone-500 transition-colors hover:bg-stone-100 hover:text-stone-800 disabled:opacity-40 dark:text-stone-400 dark:hover:bg-white/10 dark:hover:text-stone-100" onClick={onClose} disabled={closeDisabled} aria-label="Fechar" data-tooltip="Fechar"><RiCloseFill className="h-6 w-6" /></button>
         <div className={`thin-scroll min-h-0 flex-1 overflow-y-auto ${DIALOG_BODIES[body]} ${title ? "" : "mt-12"}`}>{children}</div>
         {footer && <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 rounded-b-[12px] px-6 py-4">{footer}</footer>}
       </section>
