@@ -37,12 +37,13 @@
   --font-display: "Iowan Old Style", "Palatino Linotype", Georgia, "Times New Roman", serif;
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 
-  /* Escala de raio do Dispeak: um passo acima da padrão do Tailwind, para campos, botões, cartões e popovers
-     lerem mais macios. Todo rounded-md/lg/xl/2xl do app passa por aqui; não use valores soltos (rounded-[Npx]). */
-  --radius-md: 0.5rem;
-  --radius-lg: 0.75rem;
-  --radius-xl: 1rem;
-  --radius-2xl: 1.25rem;
+  /* Escala de raio do Dispeak: um pouco acima da padrão do Tailwind (meio passo), para campos, botões, cartões e
+     popovers lerem mais macios. Todo rounded-md/lg/xl/2xl do app passa por aqui; não use valores soltos
+     (rounded-[Npx]). O palco da chamada fica na escala padrão (ver .call-stage em @layer components). */
+  --radius-md: 0.4375rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.875rem;
+  --radius-2xl: 1.125rem;
 
   --color-brand-50: #f3f6f2;
   --color-brand-100: #e3ebe0;
@@ -102,6 +103,14 @@
 }
 
 @layer components {
+  /* A grade da chamada não acompanha o arredondamento extra do app: quadradinhos de vídeo e a barra da chamada
+     ficam com os raios padrão do Tailwind (pedido do dono, 2026-11-14). */
+  .call-stage {
+    --radius-md: 0.375rem;
+    --radius-lg: 0.5rem;
+    --radius-xl: 0.75rem;
+    --radius-2xl: 1rem;
+  }
   /* Mantém o workspace colado à viewport visual. Em navegadores mobile,
      100vh pode ignorar a barra dinâmica e deixar uma faixa sob o compositor. */
   .community-shell {

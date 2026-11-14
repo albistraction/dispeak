@@ -2343,7 +2343,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
         >
           {sidebarCollapsed ? <RiSidebarUnfoldFill className="h-3.5 w-3.5" /> : <RiSidebarFoldFill className="h-3.5 w-3.5" />}
         </button>
-        <section className="community-content relative flex min-w-0 flex-1 flex-col overflow-hidden md:rounded-tl-2xl bg-white dark:bg-stone-800">
+        <section className="community-content relative flex min-w-0 flex-1 flex-col overflow-hidden md:rounded-tl-2xl md:has-[.call-stage:not([hidden])]:rounded-none bg-white dark:bg-stone-800">
           {directChannel && <div style={{ display: workspaceMode === "friends" ? undefined : "none" }} className="flex h-full min-h-0 flex-col overflow-hidden">
             {privateCall?.conversationId === directChannel.id && <section className="grid shrink-0 gap-3 border-b border-stone-200 bg-stone-900 p-4 text-white dark:border-stone-800" aria-live="polite">
               <div className="flex items-center justify-between gap-3"><span className="grid gap-0.5"><small className="text-[10px] uppercase tracking-wide text-stone-300">Ligação privada</small><b className="text-sm">{privateCall.status === "ringing" ? (privateCall.callerId === user.id ? `Ligando para ${privateCallOtherName}…` : `${privateCallOtherName} está ligando…`) : `Em ligação com ${privateCallOtherName}`}</b></span><span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold tracking-wide ${privateCall.status === "ringing" ? "bg-amber-500/20 text-amber-300" : "bg-brand-500/20 text-brand-300"}`}>{privateCall.status === "ringing" ? "CHAMANDO" : "CONECTADA"}</span></div>
