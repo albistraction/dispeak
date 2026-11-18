@@ -345,19 +345,28 @@
   html { display: none; }
 }
 
-/* Landing pública (app/landing): hero (pernas que se desenham e pacotes de voz) e maquete da sala. Estado estático
-   legível por padrão; o movimento só entra com prefers-reduced-motion: no-preference. */
-.lp-flow { stroke-dasharray: 2 18; stroke-linecap: butt; opacity: .85; }
-.lp-speak { opacity: 0; }
-.lp-speak[data-first] { opacity: 1; }
-.lp-progress { transform: scaleX(.42); transform-origin: left center; transform-box: fill-box; }
+/* Landing pública (app/landing/room-scene.tsx): a sala pausa o vídeo por votação, uma vez, ao carregar. O HTML é o
+   estado final (pausado, três votos, mensagem enviada); cada animação parte do estado anterior com fill backwards e
+   só entra com prefers-reduced-motion: no-preference. Linha do tempo: mensagem 1,2s · votação 2,2s · votos 2,9s e
+   3,5s · pausa 4,2s. */
+.lp-progress { transform: scaleX(.61); transform-origin: left center; }
+.lp-speak, .lp-asking { opacity: 0; }
+.lp-glow { opacity: .55; }
 @media (prefers-reduced-motion: no-preference) {
-  @keyframes lp-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
-  @keyframes lp-flow { to { stroke-dashoffset: -20; } }
-  @keyframes lp-speak { 0%, 30%, 100% { opacity: 0; transform: scale(.94); } 6%, 24% { opacity: 1; transform: scale(1); } }
-  @keyframes lp-progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
-  .lp-draw { stroke-dasharray: 1; animation: lp-draw 1.2s cubic-bezier(.2, .7, .2, 1) backwards; }
-  .lp-flow { animation: lp-flow 1.6s linear infinite; }
-  .lp-speak { animation: lp-speak 7.2s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
-  .lp-progress { animation: lp-progress 16s linear infinite; }
+  @keyframes lp-progress { from { transform: scaleX(.58); } }
+  @keyframes lp-enter { from { opacity: 0; transform: translateY(8px); } }
+  @keyframes lp-fade-in { from { opacity: 0; } }
+  @keyframes lp-vote-in { from { background-color: transparent; } }
+  @keyframes lp-hold { 0%, 85% { opacity: 1; } 100% { opacity: 0; } }
+  @keyframes lp-speak { 0%, 100% { opacity: 0; } 12%, 80% { opacity: 1; } }
+  @keyframes lp-glow { from { opacity: 1; } }
+  .lp-progress { animation: lp-progress 4.2s linear backwards; }
+  .lp-msg { animation: lp-enter .45s cubic-bezier(.2, .7, .2, 1) 1.2s backwards; }
+  .lp-speak { animation: lp-speak 2s ease-in-out .9s; }
+  .lp-vote { animation: lp-enter .45s cubic-bezier(.2, .7, .2, 1) 2.2s backwards; }
+  .lp-vote-2 { animation: lp-vote-in .2s ease-out 2.9s backwards; }
+  .lp-vote-3 { animation: lp-vote-in .2s ease-out 3.5s backwards; }
+  .lp-asking { animation: lp-hold 2.2s linear 2.2s backwards; }
+  .lp-paused, .lp-dim { animation: lp-fade-in .4s ease-out 4.2s backwards; }
+  .lp-glow { animation: lp-glow .8s ease-out 4.2s backwards; }
 }
