@@ -30,11 +30,11 @@ test("lista de membros vira gaveta antes de espremer o chat; janela mínima do a
 
 test("botão Baixar o app por último na barra de servidores, com o link do manifesto para o sistema e fora do app desktop", async () => {
   const [rail, workspace] = await Promise.all([read("frontend/app/workspace-client/server-rail.tsx"), read("frontend/app/workspace-client.tsx")]);
-  // o último botão da barra, depois de "Criar servidor"; rótulo e link vêm de pickDesktopDownload (Windows ou Linux)
-  assert.ok(rail.indexOf('label="Criar servidor"') > 0 && rail.indexOf("label={download.label}") > rail.indexOf('label="Criar servidor"'));
-  assert.match(rail, /window\.open\(download\.url, "_blank", "noopener"\)/);
+  // o último botão da barra, depois de "Criar servidor"; abre o modal com Windows e Linux (desktopDownloadOptions)
+  assert.ok(rail.indexOf('label="Criar servidor"') > 0 && rail.indexOf('label="Baixar o app"') > rail.indexOf('label="Criar servidor"'));
+  assert.match(rail, /label="Baixar o app" tone="brand" className="server-rail-download" onClick=\{onDownload\}/);
   // URL resolvida em runtime pelo backend (DESKTOP_FEED_URL), nunca fixa no frontend; sem sistema com app, nem consulta
   assert.match(workspace, /if \(isConcordDesktop\(\)\) return;[\s\S]{0,300}if \(!platform\) return;\s*let active = true;\s*api<\{ downloadUrl\?: string; linuxDownloadUrl\?: string \| null \}>\("\/api\/desktop\/manifest"\)/);
-  assert.match(workspace, /download=\{desktopDownload\}/);
+  assert.match(workspace, /onDownload=\{desktopDownload \? \(\) => setDesktopDownloadOpen\(true\) : undefined\}/);
   assert.doesNotMatch(rail + workspace, /github\.com\/[^"]*releases/);
 });

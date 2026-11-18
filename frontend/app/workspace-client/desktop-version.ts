@@ -21,7 +21,9 @@ export function isNewerVersion(candidate: string, installed: string): boolean {
 }
 
 export type DesktopPlatform = "windows" | "linux";
-export type DesktopDownload = { platform: DesktopPlatform; url: string; label: string };
+export type DesktopDownload = { platform: DesktopPlatform; url: string };
+/** Opções do modal "Baixar o Dispeak": a do sistema detectado vem primeiro e é a recomendada. */
+export type DesktopDownloadChoice = { recommended: DesktopPlatform; options: DesktopDownload[] };
 
 /**
  * Sistema de quem abriu o site, para o botão "Baixar o app": só Windows e Linux têm
@@ -36,9 +38,11 @@ export function detectDesktopPlatform(platform: string, userAgent: string): Desk
   return null;
 }
 
-/** Link e rótulo do botão para o sistema detectado; sem link https para ele, sem botão. */
-export function pickDesktopDownload(manifest: { downloadUrl?: string; linuxDownloadUrl?: string | null }, platform: DesktopPlatform | null): DesktopDownload | null {
-  const url = platform === "windows" ? manifest.downloadUrl : platform === "linux" ? manifest.linuxDownloadUrl : undefined;
-  if (!platform || !url?.startsWith("https://")) return null;
-  return { platform, url, label: platform === "windows" ? "Baixar o app para Windows" : "Baixar o app para Linux" };
+/** Links https do manifesto, o do sistema detectado primeiro. Sem link para o sistema detectado, sem botão. */
+export function desktopDownloadOptions(manifest: { downloadUrl?: string; linuxDownloadUrl?: string | null }, platform: DesktopPlatform | null): DesktopDownloadChoice | null {
+  const all: DesktopDownload[] = [];
+  if (manifest.downloadUrl?.startsWith("https://")) all.push({ platform: "windows", url: manifest.downloadUrl });
+  if (manifest.linuxDownloadUrl?.startsWith("https://")) all.push({ platform: "linux", url: manifest.linuxDownloadUrl });
+  if (!platform || !all.some((option) => option.platform === platform)) return null;
+  return { recommended: platform, options: [...all.filter((o) => o.platform === platform), ...all.filter((o) => o.platform !== platform)] };
 }

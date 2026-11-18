@@ -6,7 +6,6 @@ import { Badge, BrandMark, RailButton, Skeleton } from "../ui";
 import { profileMediaUrl } from "./media-cdn";
 import { PRESENCE_DOT_CLASS, ProfileAvatar } from "./profile-avatar";
 import type { Server } from "./types";
-import type { DesktopDownload } from "./desktop-version";
 
 export type ServerRailPerson = { userId: string; displayName: string; avatarUrl?: string | null; accentColor?: string };
 export type ServerRailCounts = { memberCount: number; onlineCount: number };
@@ -54,9 +53,9 @@ function ServerCard({ item, counts }: { item: ServerRailItem; counts?: ServerRai
    trocador suspenso. Só apresenta — a troca, a criação e os contadores continuam em workspace-client.tsx.
    bottomInset reserva a faixa coberta pelo painel do usuário flutuante: a rolagem dos ícones termina onde ela começa.
    O rodapé só existe com conteúdo (controles de voz da sidebar recolhida, só no desktop) — sem ele, nenhuma linha solta.
-   `download` (instalador do Windows ou pacote do Linux, conforme o sistema, do manifesto do backend): último botão,
-   depois de "Criar servidor"; ausente no próprio app desktop, no Mac e no celular. */
-export function ServerRail({ items, counts = {}, onPreview, activeServerId, homeActive, homeBadge, onHome, onSelect, onCreate, footer, bottomInset = 0, download = null }: { items: ServerRailItem[]; counts?: Record<string, ServerRailCounts>; onPreview?: (serverId: string) => void; activeServerId: string; homeActive: boolean; homeBadge: number; onHome: () => void; onSelect: (server: Server) => void; onCreate: () => void; footer?: ReactNode; bottomInset?: number; download?: DesktopDownload | null }) {
+   `onDownload` (abre o modal "Baixar o Dispeak" com Windows e Linux): último botão, depois de "Criar servidor";
+   ausente no próprio app desktop, no Mac e no celular. */
+export function ServerRail({ items, counts = {}, onPreview, activeServerId, homeActive, homeBadge, onHome, onSelect, onCreate, footer, bottomInset = 0, onDownload }: { items: ServerRailItem[]; counts?: Record<string, ServerRailCounts>; onPreview?: (serverId: string) => void; activeServerId: string; homeActive: boolean; homeBadge: number; onHome: () => void; onSelect: (server: Server) => void; onCreate: () => void; footer?: ReactNode; bottomInset?: number; onDownload?: () => void }) {
   return <nav className="server-rail flex h-full w-[72px] shrink-0 flex-col bg-stone-200 dark:bg-stone-950" aria-label="Servidores" style={{ paddingBottom: bottomInset }}>
     <div className="thin-scroll flex min-h-0 flex-1 flex-col items-center gap-1.5 overflow-y-auto overflow-x-hidden py-3">
       <RailButton label="Amigos e conversas" tone="image" active={homeActive} badge={countBadge(homeBadge)} onClick={onHome}><BrandMark className="h-8 w-8" /></RailButton>
@@ -67,7 +66,7 @@ export function ServerRail({ items, counts = {}, onPreview, activeServerId, home
         return <RailButton key={item.server.id} label={label} tone={item.server.iconUrl ? "image" : "neutral"} active={active} unread={item.pending > 0} badge={countBadge(item.pending)} card={<ServerCard item={item} counts={counts[item.server.id]} />} onPreview={() => onPreview?.(item.server.id)} onClick={() => onSelect(item.server)}>{item.server.iconUrl ? <img src={profileMediaUrl(item.server.iconUrl)} alt="" className="h-full w-full object-cover" /> : <span aria-hidden="true">{serverInitials(item.server.name)}</span>}</RailButton>;
       })}
       <RailButton label="Criar servidor" tone="brand" onClick={onCreate}><RiAddFill className="h-5 w-5" /></RailButton>
-      {download && <RailButton label={download.label} tone="brand" className="server-rail-download" onClick={() => window.open(download.url, "_blank", "noopener")}><RiDownloadFill className="h-5 w-5" /></RailButton>}
+      {onDownload && <RailButton label="Baixar o app" tone="brand" className="server-rail-download" onClick={onDownload}><RiDownloadFill className="h-5 w-5" /></RailButton>}
     </div>
     {footer && <div className="server-rail-footer hidden shrink-0 flex-col items-center gap-1.5 border-t border-stone-300/70 py-2.5 md:flex dark:border-stone-800">{footer}</div>}
   </nav>;

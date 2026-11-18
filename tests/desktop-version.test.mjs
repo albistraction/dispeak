@@ -40,12 +40,12 @@ test("botão Baixar o app: Windows e Linux têm app; Android, ChromeOS, Mac e iP
   assert.equal(detectDesktopPlatform("", ""), null);
 });
 
-test("botão Baixar o app: link do sistema detectado, só https", async () => {
-  const { pickDesktopDownload } = await import("../frontend/app/workspace-client/desktop-version.ts");
-  const manifest = { downloadUrl: "https://feed/ConcordDesktop-win-Setup.exe", linuxDownloadUrl: "https://feed/Dispeak-linux-x86_64.tar.gz" };
-  assert.deepEqual(pickDesktopDownload(manifest, "windows"), { platform: "windows", url: manifest.downloadUrl, label: "Baixar o app para Windows" });
-  assert.deepEqual(pickDesktopDownload(manifest, "linux"), { platform: "linux", url: manifest.linuxDownloadUrl, label: "Baixar o app para Linux" });
-  assert.equal(pickDesktopDownload(manifest, null), null);
-  assert.equal(pickDesktopDownload({ downloadUrl: manifest.downloadUrl }, "linux"), null); // backend antigo, sem link do Linux
-  assert.equal(pickDesktopDownload({ downloadUrl: "http://feed/x.exe" }, "windows"), null);
+test("modal Baixar o Dispeak: as duas opções, a do sistema detectado primeiro, só https", async () => {
+  const { desktopDownloadOptions } = await import("../frontend/app/workspace-client/desktop-version.ts");
+  const win = "https://feed/ConcordDesktop-win-Setup.exe", linux = "https://feed/Dispeak-linux-x86_64.tar.gz";
+  assert.deepEqual(desktopDownloadOptions({ downloadUrl: win, linuxDownloadUrl: linux }, "windows"), { recommended: "windows", options: [{ platform: "windows", url: win }, { platform: "linux", url: linux }] });
+  assert.deepEqual(desktopDownloadOptions({ downloadUrl: win, linuxDownloadUrl: linux }, "linux"), { recommended: "linux", options: [{ platform: "linux", url: linux }, { platform: "windows", url: win }] });
+  assert.equal(desktopDownloadOptions({ downloadUrl: win, linuxDownloadUrl: linux }, null), null); // Mac/celular: sem botão
+  assert.equal(desktopDownloadOptions({ downloadUrl: win }, "linux"), null); // backend antigo, sem link do Linux
+  assert.deepEqual(desktopDownloadOptions({ downloadUrl: win, linuxDownloadUrl: "http://feed/x.tar.gz" }, "windows"), { recommended: "windows", options: [{ platform: "windows", url: win }] });
 });
