@@ -11,20 +11,20 @@ type Tab = { id: string; icon: RemixiconComponentType; label: string; title: str
 const tabs: Tab[] = [
   {
     id: "voz", icon: RiMicFill, label: "Voz", title: "Voz direta entre vocês",
-    text: "A conversa vai de computador para computador, sem passar pelo servidor. Quem fala aparece destacado na hora.",
-    points: ["Supressão de ruído que roda no seu navegador, com o perfil Forte para ambiente barulhento", "Mutar e ensurdecer com um clique", "Entra e sai da chamada sem derrubar ninguém"],
+    text: "Entre na sala e comece a falar, sem ligar nem marcar nada. Dá para ver na hora quem está falando.",
+    points: ["Tira o barulho de fundo, como ventilador, teclado e cachorro latindo", "Mutar e ensurdecer com um clique", "Entre e saia quando quiser, sem atrapalhar ninguém"],
     mock: <VoiceMock />,
   },
   {
     id: "tela", icon: RiTvFill, label: "Tela", title: "Compartilhe a tela com o som",
-    text: "Mostre a tela inteira ou só a janela de um programa. No app de Windows, o áudio do jogo vai junto e a placa de vídeo faz o trabalho pesado.",
-    points: ["Os quadros saem cifrados do seu computador", "Cada um escolhe se quer assistir", "Webcam ao lado da tela, se quiser"],
+    text: "Mostre a tela inteira ou só a janela de um programa. No app de Windows, o som do jogo vai junto, sem pesar no computador.",
+    points: ["Só a sua turma consegue ver", "Cada um escolhe se quer assistir", "Webcam ao lado da tela, se quiser"],
     mock: <ScreenMock />,
   },
   {
     id: "video", icon: RiPlayListFill, label: "Vídeo junto", title: "O vídeo no mesmo ponto para todos",
-    text: "Coloque um vídeo do YouTube ou do catálogo da sala e ele toca sincronizado para todo mundo. Ninguém fica dois minutos atrás.",
-    points: ["Catálogo de vídeos da sala, além do YouTube", "Avançar e voltar vale para todos", "Volume de cada um fica com cada um"],
+    text: "Coloque um vídeo do YouTube ou da sala e ele toca no mesmo momento para todo mundo. Ninguém fica dois minutos atrás.",
+    points: ["Vídeos do YouTube ou guardados na própria sala", "Avançar e voltar vale para todos", "Cada um ajusta o próprio volume"],
     mock: <SyncMock />,
   },
   {
@@ -36,7 +36,7 @@ const tabs: Tab[] = [
   {
     id: "chat", icon: RiChat3Fill, label: "Chat", title: "O chat fica ao lado da chamada",
     text: "Canais de texto com imagens, GIFs, figurinhas e notas de voz. A conversa continua depois que a chamada acaba.",
-    points: ["Canais por assunto em cada servidor", "Notas de voz gravadas no próprio chat", "Soundboard para a sala inteira ouvir"],
+    points: ["Uma sala de texto para cada assunto", "Notas de voz gravadas no próprio chat", "Soundboard para a sala inteira ouvir"],
     mock: <ChatMock />,
   },
 ];

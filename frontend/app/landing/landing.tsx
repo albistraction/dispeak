@@ -14,24 +14,24 @@ const frame = "mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8";
 const muted = "text-stone-600 dark:text-stone-300";
 
 const highlights: { icon: RemixiconComponentType; title: string; text: string }[] = [
-  { icon: RiShieldUserFill, title: "Tela cifrada", text: "de ponta a ponta" },
-  { icon: RiVoiceprintFill, title: "Voz direta", text: "sem servidor no meio" },
-  { icon: RiEyeOffFill, title: "Zero analytics", text: "nem anúncio" },
+  { icon: RiShieldUserFill, title: "Só a sua turma vê", text: "o que você mostra na tela" },
+  { icon: RiVoiceprintFill, title: "Conversa privada", text: "a gente não escuta nem grava" },
+  { icon: RiEyeOffFill, title: "Sem anúncio", text: "e sem ninguém te espionando" },
 ];
 
 const audiences: { icon: RemixiconComponentType; title: string; text: string }[] = [
   { icon: RiMovieFill, title: "Para assistir junto", text: "Vídeo no mesmo ponto para todo mundo e pausa só quando a sala vota." },
-  { icon: RiCastFill, title: "Para mostrar o jogo", text: "O app de Windows transmite a janela do jogo com o som dela, pela placa de vídeo." },
-  { icon: RiGroupFill, title: "Para a turma conversar", text: "Canais de texto e de voz num servidor só de vocês, com tudo guardado." },
+  { icon: RiCastFill, title: "Para mostrar o jogo", text: "No Windows, mostre só a janela do jogo, com o som dele, sem travar a partida." },
+  { icon: RiGroupFill, title: "Para a turma conversar", text: "Um espaço só de vocês, com salas para conversar por texto e por voz." },
   { icon: RiServerFill, title: "Para quem administra", text: "A primeira conta cuida do Dispeak. As próximas entram depois de aprovadas." },
 ];
 
 const features: { icon: RemixiconComponentType; title: string; text: string }[] = [
   { icon: RiSoundModuleFill, title: "Soundboard", text: "Clipes curtos que tocam para a sala inteira, no canal de voz." },
-  { icon: RiVideoOnFill, title: "Webcam", text: "Liga a câmera ao lado da tela compartilhada, com a mesma cifra." },
-  { icon: RiLinksFill, title: "Convite por link", text: "Mande um link e a pessoa cai direto no servidor certo." },
+  { icon: RiVideoOnFill, title: "Webcam", text: "Ligue a câmera para a turma te ver enquanto conversa." },
+  { icon: RiLinksFill, title: "Convite por link", text: "Mande um link e a pessoa já entra no lugar certo." },
   { icon: RiUserAddFill, title: "Lista de amigos", text: "Veja quem está online e chame para a sala." },
-  { icon: RiComputerFill, title: "Windows e Linux", text: "Apps para os dois sistemas; no Windows ele se atualiza sozinho." },
+  { icon: RiComputerFill, title: "Windows e Linux", text: "Tem app para os dois. No Windows, ele se atualiza sozinho." },
   { icon: RiMoonFill, title: "Claro ou escuro", text: "O tema segue o seu sistema, ou o que você escolher." },
 ];
 
@@ -60,7 +60,7 @@ export function Landing() {
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-[38rem] bg-gradient-to-b from-stone-100 to-transparent dark:from-stone-950" />
           <div className={`${frame} relative pt-16 text-center sm:pt-24`}>
             <h1 className="mx-auto max-w-4xl text-balance text-5xl font-extrabold leading-[1.02] tracking-[-0.035em] sm:text-7xl lg:text-[5.25rem]">Sua sala. Sua turma. Ninguém de fora.</h1>
-            <p className={`mx-auto mt-6 max-w-2xl text-lg leading-relaxed sm:text-xl ${muted}`}>Voz, tela compartilhada e vídeo sincronizado para um grupo pequeno de amigos. A conversa vai direta entre vocês, e a tela sai cifrada do seu computador.</p>
+            <p className={`mx-auto mt-6 max-w-2xl text-lg leading-relaxed sm:text-xl ${muted}`}>Converse, mostre sua tela e assista vídeos junto com seus amigos, como se estivessem no mesmo sofá. Só entra quem vocês deixarem.</p>
             <div className="mt-9"><LandingDownload /></div>
             <div className="mt-16 sm:mt-20"><RoomScene /></div>
             <ul className="mx-auto mt-10 grid max-w-3xl grid-cols-3 gap-4 sm:gap-8">
@@ -111,11 +111,11 @@ export function Landing() {
           <div className="mx-auto max-w-7xl overflow-hidden rounded-2xl bg-stone-100 px-6 py-16 sm:px-14 sm:py-20 dark:bg-stone-950 dark:ring-1 dark:ring-stone-700">
             <div className="grid gap-10 lg:grid-cols-2 lg:items-center">
               <div>
-                <h2 id="privacidade-titulo" className="text-4xl font-extrabold tracking-tight sm:text-5xl">O servidor não vê a sua mídia.</h2>
-                <p className="mt-5 text-lg leading-relaxed text-stone-600 dark:text-stone-300">O Dispeak guarda contas, servidores e conversas. Voz, webcam e tela não passam por ele, e os quadros da transmissão são cifrados no seu navegador antes de sair. Sem analytics, sem anúncio.</p>
+                <h2 id="privacidade-titulo" className="text-4xl font-extrabold tracking-tight sm:text-5xl">O que é de vocês fica entre vocês.</h2>
+                <p className="mt-5 text-lg leading-relaxed text-stone-600 dark:text-stone-300">Ninguém além da sua turma ouve a conversa nem vê o que você mostra na tela, nem mesmo a gente. Não tem anúncio e ninguém fica olhando o que você faz.</p>
               </div>
               <ul className="grid gap-3 text-stone-800 dark:text-stone-200">
-                {["Voz de computador para computador", "Tela e webcam cifradas antes de sair", "Ninguém entra sem aprovação", "Nada de rastreamento"].map((item) => (
+                {["A gente não escuta suas conversas", "Ninguém de fora vê sua tela ou sua câmera", "Gente nova só entra com aprovação", "Sem anúncio e sem espionagem"].map((item) => (
                   <li key={item} className="flex items-center gap-3 rounded-lg bg-white px-4 py-3.5 font-medium dark:bg-white/5"><RiShieldUserFill className="h-5 w-5 shrink-0 text-brand-500 dark:text-brand-300" aria-hidden />{item}</li>
                 ))}
               </ul>
