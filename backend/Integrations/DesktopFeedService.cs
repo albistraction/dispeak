@@ -11,6 +11,9 @@ namespace Circulo.Api;
 public sealed class DesktopFeedService(HttpClient client, IConfiguration config, ILogger<DesktopFeedService> logger)
 {
     private const string SetupFileName = "ConcordDesktop-win-Setup.exe";
+    // App Linux (ADR 0007): o workflow desktop-release.yml anexa à mesma release
+    // uma cópia com este nome fixo, para o link de "latest" nunca mudar.
+    private const string LinuxArchiveFileName = "Dispeak-linux-x86_64.tar.gz";
     private static readonly TimeSpan CacheDuration = TimeSpan.FromMinutes(5);
     private readonly SemaphoreSlim _gate = new(1, 1);
     private (DesktopUpdateManifest? Manifest, DateTimeOffset FetchedAt)? _cache;
@@ -76,6 +79,7 @@ public sealed class DesktopFeedService(HttpClient client, IConfiguration config,
             chosen.Sha256,
             Mandatory: mandatory,
             PublishedAt: DateTimeOffset.UtcNow,
-            FeedUrl: feedUrl);
+            FeedUrl: feedUrl,
+            LinuxDownloadUrl: feedUrl + LinuxArchiveFileName);
     }
 }

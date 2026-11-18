@@ -31,6 +31,7 @@ public class DesktopFeedServiceTests
         Assert.Equal("BBB", manifest.Sha256);
         Assert.Equal(Feed + "ConcordDesktop-win-Setup.exe", manifest.DownloadUrl);
         Assert.Equal(Feed, manifest.FeedUrl);
+        Assert.Equal(Feed + "Dispeak-linux-x86_64.tar.gz", manifest.LinuxDownloadUrl);
         Assert.False(manifest.Mandatory);
     }
 

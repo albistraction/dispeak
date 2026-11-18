@@ -8,6 +8,7 @@ import { api, apiUrl, prefetch } from "./api-client";
 import { BugReportWidget, type BugReportHandle } from "./bug-report";
 import { ensureConcordDesktopBridge, isConcordDesktop, type TrayAudioAction } from "./concord-desktop";
 import { DesktopUpdateBanner } from "./workspace-client/desktop-update-banner";
+import { detectDesktopPlatform, pickDesktopDownload, type DesktopDownload } from "./workspace-client/desktop-version";
 import { useEscapeClose } from "./overlay-utils";
 import { extractYouTubeVideoId } from "./playback-sync";
 import { computeBackoffDelayMs } from "./room-client/connection-recovery";
@@ -187,13 +188,17 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [channelId, setChannelId] = useState("");
   const [social, setSocial] = useState<FriendOverview>(EMPTY_FRIENDS);
   const [directConversations, setDirectConversations] = useState<DirectConversation[]>([]);
-  // Instalador do app Windows para o botão "Baixar o app" da barra de servidores: o mesmo manifesto (DESKTOP_FEED_URL no
-  // backend) que a faixa de atualização usa. Dentro do próprio app desktop (WebView2) o botão não existe.
-  const [desktopDownloadUrl, setDesktopDownloadUrl] = useState<string | null>(null);
+  // Botão "Baixar o app" da barra de servidores: instalador do Windows ou pacote do Linux, conforme o sistema de quem
+  // abriu o site (Mac e celular ficam sem botão), do mesmo manifesto (DESKTOP_FEED_URL no backend) que a faixa de
+  // atualização usa. Dentro do próprio app desktop (WebView2) o botão não existe.
+  const [desktopDownload, setDesktopDownload] = useState<DesktopDownload | null>(null);
   useEffect(() => {
     if (isConcordDesktop()) return;
+    const navigatorWithHints = navigator as Navigator & { userAgentData?: { platform?: string } };
+    const platform = detectDesktopPlatform(navigatorWithHints.userAgentData?.platform || navigator.platform || "", navigator.userAgent);
+    if (!platform) return;
     let active = true;
-    api<{ downloadUrl?: string }>("/api/desktop/manifest").then((manifest) => { if (active && manifest.downloadUrl?.startsWith("https://")) setDesktopDownloadUrl(manifest.downloadUrl); }).catch(() => undefined /* sem versão publicada (404) ou backend fora: sem botão */);
+    api<{ downloadUrl?: string; linuxDownloadUrl?: string | null }>("/api/desktop/manifest").then((manifest) => { if (active) setDesktopDownload(pickDesktopDownload(manifest, platform)); }).catch(() => undefined /* sem versão publicada (404) ou backend fora: sem botão */);
     return () => { active = false; };
   }, []);
   const [directId, setDirectId] = useState("");
@@ -2146,7 +2151,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       <div className="relative flex min-h-0 flex-1 bg-stone-100 dark:bg-stone-900">
         {channelDrawerOpen && <button type="button" className="fixed inset-0 z-30 bg-stone-950/40 md:hidden" aria-label="Fechar painel lateral" onClick={() => { setChannelDrawerOpen(false); setMembersOpen(false); }} />}
         <div className={`channel-list peer fixed inset-y-0 left-0 z-40 flex max-w-[calc(100vw-3rem)] shadow-2xl transition-transform md:static md:max-w-none md:translate-x-0 md:shadow-none ${channelDrawerOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"}`} id="channel-list-drawer">
-          <ServerRail items={serverInboxItems} counts={serverCounts} onPreview={previewServerCounts} activeServerId={workspaceMode === "servers" ? serverId : ""} homeActive={workspaceMode === "friends"} homeBadge={social.incoming.length + (privateCall?.status === "ringing" && privateCall.calleeId === user.id ? 1 : 0)} onHome={openFriendsHome} onSelect={selectServer} onCreate={openCreateServer} downloadUrl={desktopDownloadUrl} bottomInset={sidebarCollapsed && wideLayout ? 0 : userDockInset} footer={sidebarCollapsed ? <span className="flex flex-col items-center gap-1.5" aria-label="Controles de voz">
+          <ServerRail items={serverInboxItems} counts={serverCounts} onPreview={previewServerCounts} activeServerId={workspaceMode === "servers" ? serverId : ""} homeActive={workspaceMode === "friends"} homeBadge={social.incoming.length + (privateCall?.status === "ringing" && privateCall.calleeId === user.id ? 1 : 0)} onHome={openFriendsHome} onSelect={selectServer} onCreate={openCreateServer} download={desktopDownload} bottomInset={sidebarCollapsed && wideLayout ? 0 : userDockInset} footer={sidebarCollapsed ? <span className="flex flex-col items-center gap-1.5" aria-label="Controles de voz">
               <IconButton active={micControlMuted} disabled={outputControlMuted} aria-pressed={micControlMuted} aria-label={micControlMuted ? "Ativar microfone" : "Mutar microfone"} title={micControlMuted ? "Ativar microfone" : "Mutar microfone"} onClick={toggleMicrophoneControl}>{micControlMuted ? <RiMicOffFill className="h-4 w-4" /> : <RiMicFill className="h-4 w-4" />}</IconButton>
               <IconButton active={outputControlMuted} aria-pressed={outputControlMuted} aria-label={outputControlMuted ? "Ativar som" : "Mutar som"} title={outputControlMuted ? "Ativar som" : "Mutar som"} onClick={toggleOutputControl}>{outputControlMuted ? <RiVolumeMuteFill className="h-4 w-4" /> : <RiHeadphoneFill className="h-4 w-4" />}</IconButton>
               {activeVoiceChannelId && <IconButton className="text-red-600 hover:bg-red-100 dark:hover:bg-red-950/40" aria-label={activeVoicePrivate ? "Encerrar ligação privada" : "Desconectar da sala de voz"} title={activeVoicePrivate ? "Encerrar ligação" : "Desconectar"} onClick={() => void (activeVoicePrivate ? endPrivateCall() : leaveVoice())}><RiPhoneFill className="h-4 w-4 rotate-[135deg]" /></IconButton>}

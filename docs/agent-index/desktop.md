@@ -58,7 +58,7 @@ desktop resolve isso de verdade via WASAPI process loopback.
 | Consumo do ring buffer de áudio → `MediaStreamTrack` | `frontend/app/desktop-capture-audio.ts` |
 | Consumo do buffer de vídeo → `MediaStreamTrack` | `frontend/app/desktop-capture-video.ts` |
 | Ligação no modal de transmissão ("Capturar jogo") | `frontend/app/room-client.tsx` (`startDesktopGameCapture`, `publishCapturedScreenStream`) |
-| Manifesto de versão do frontend/app nativo | `backend/Endpoints/SystemEndpoints.cs` (`GET /api/app-version`, `GET /api/desktop/manifest`) |
+| Manifesto de versão do frontend/app nativo; `linuxDownloadUrl` aponta para o pacote Linux de nome fixo da última release, e o botão "Baixar o app" do site escolhe Windows ou Linux pelo sistema (Mac e celular sem botão) | `backend/Endpoints/SystemEndpoints.cs` (`GET /api/app-version`, `GET /api/desktop/manifest`), `backend/Integrations/DesktopFeedService.cs`, `frontend/app/workspace-client/desktop-version.ts` (`detectDesktopPlatform`, `pickDesktopDownload`) |
 
 ## Protocolo de mensagens
 

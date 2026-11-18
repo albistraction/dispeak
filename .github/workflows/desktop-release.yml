@@ -186,6 +186,9 @@ jobs:
           install -m644 desktop-linux/packaging/dispeak.desktop desktop-linux/packaging/dispeak.png "out/$name/"
           tar -C out -czf "out/$name.tar.gz" "$name"
           (cd out && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+          # Cópia com nome fixo: o botão "Baixar o app" do site aponta para
+          # releases/latest/download/Dispeak-linux-x86_64.tar.gz (DesktopFeedService).
+          cp "out/$name.tar.gz" out/Dispeak-linux-x86_64.tar.gz
           echo "file=out/$name.tar.gz" >> "$GITHUB_OUTPUT"
 
       - name: Anexar à release
@@ -193,5 +196,5 @@ jobs:
           GH_TOKEN: ${{ secrets.DESKTOP_RELEASES_TOKEN }}
           FILE: ${{ steps.package.outputs.file }}
         run: |
-          gh release upload "v$VERSION" "$FILE" "$FILE.sha256" --repo "$RELEASES_REPO" --clobber
+          gh release upload "v$VERSION" "$FILE" "$FILE.sha256" out/Dispeak-linux-x86_64.tar.gz --repo "$RELEASES_REPO" --clobber
           echo "### Linux anexado a v$VERSION: $(basename "$FILE")" >> "$GITHUB_STEP_SUMMARY"

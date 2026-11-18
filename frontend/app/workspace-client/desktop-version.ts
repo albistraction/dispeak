@@ -19,3 +19,26 @@ export function isNewerVersion(candidate: string, installed: string): boolean {
   }
   return false;
 }
+
+export type DesktopPlatform = "windows" | "linux";
+export type DesktopDownload = { platform: DesktopPlatform; url: string; label: string };
+
+/**
+ * Sistema de quem abriu o site, para o botão "Baixar o app": só Windows e Linux têm
+ * app. Android e ChromeOS também se dizem Linux e ficam de fora, como Mac e iPhone.
+ * `platform` é `navigator.userAgentData.platform` (ou `navigator.platform`).
+ */
+export function detectDesktopPlatform(platform: string, userAgent: string): DesktopPlatform | null {
+  const text = `${platform} ${userAgent}`;
+  if (/android|cros|chrome os|iphone|ipad/i.test(text)) return null;
+  if (/^win/i.test(platform.trim()) || /windows/i.test(userAgent)) return "windows";
+  if (/linux/i.test(text)) return "linux";
+  return null;
+}
+
+/** Link e rótulo do botão para o sistema detectado; sem link https para ele, sem botão. */
+export function pickDesktopDownload(manifest: { downloadUrl?: string; linuxDownloadUrl?: string | null }, platform: DesktopPlatform | null): DesktopDownload | null {
+  const url = platform === "windows" ? manifest.downloadUrl : platform === "linux" ? manifest.linuxDownloadUrl : undefined;
+  if (!platform || !url?.startsWith("https://")) return null;
+  return { platform, url, label: platform === "windows" ? "Baixar o app para Windows" : "Baixar o app para Linux" };
+}
