@@ -1,0 +1,23 @@
+[package]
+name = "dispeak-linux"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "Dispeak Desktop para Linux: casca em volta do frontend web, num Chromium em modo app"
+publish = false
+
+[[bin]]
+name = "dispeak"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+url = "2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+lto = true
+strip = true
+codegen-units = 1

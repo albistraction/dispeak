@@ -8,6 +8,7 @@ flowchart TB
   subgraph client["Dispositivo do participante"]
     spa["SPA React 19 / vinext<br/>app/"]
     desk["Dispeak Desktop<br/>WPF + WebView2<br/>desktop/"]
+    deskl["Dispeak Desktop Linux<br/>Rust + Chromium (DevTools)<br/>desktop-linux/"]
   end
   edge["Cloudflare Worker<br/>worker/index.ts<br/>(HTML, assets, CSP)"]
   api["Backend ASP.NET Core 10<br/>backend/ (Circulo.Api)<br/>Railway"]
@@ -20,6 +21,7 @@ flowchart TB
 
   edge -- "HTTPS: página e bundle" --> spa
   desk -- "hospeda a SPA;<br/>ponte chrome.webview" --- spa
+  deskl -- "abre a SPA num Chromium;<br/>sem ponte na F1" --- spa
   spa -- "HTTPS JSON + cookie circulo_session" --> api
   spa -- "WSS /ws/calls/{roomId}<br/>WSS /ws/workspace (ticket)" --> api
   api -- "Npgsql (SQL cru)" --> pg

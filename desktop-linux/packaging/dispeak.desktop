@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Dispeak
+Comment=Assistir junto, com voz e chat
+Exec=dispeak
+Icon=dispeak
+Terminal=false
+Categories=Network;Chat;AudioVideo;
+StartupWMClass=Dispeak
+StartupNotify=true

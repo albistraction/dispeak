@@ -5,6 +5,16 @@ Velopack) — casca em volta da mesma interface publicada no Railway, nunca uma
 cópia dela. Ver também [`desktop/README.md`](../../desktop/README.md) para
 como rodar/empacotar/publicar.
 
+> **Linux**: o cliente Linux é outro código, em Rust, em
+> [`desktop-linux/`](../../desktop-linux/README.md)
+> ([ADR 0007](../adr/0007-desktop-linux-em-rust.md)). Na F1 ele abre a mesma
+> página num Chromium em modo app e aplica pelo DevTools (pipe, sem porta) as
+> mesmas regras deste documento: origem confiável exata, navegação de fora no
+> navegador padrão (só `http`/`https`), só popout `about:blank`, microfone e
+> câmera só para a origem confiável, instância única. **Não expõe
+> `window.chrome.webview`**: o protocolo de mensagens abaixo não existe lá
+> ainda, e a página se comporta como a web (a tela sai pelo portal do Wayland).
+
 ## Por que existe
 
 Nenhum navegador oferece "capture só o áudio deste processo" de forma

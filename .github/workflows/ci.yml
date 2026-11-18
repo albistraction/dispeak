@@ -60,3 +60,15 @@ jobs:
       - run: dotnet format desktop/Concord.Desktop/Concord.Desktop.csproj --verify-no-changes
       - run: dotnet format desktop/Concord.Desktop.Tests/Concord.Desktop.Tests.csproj --verify-no-changes
       - run: dotnet test desktop/Concord.Desktop.Tests
+
+  desktop-linux:
+    name: Desktop Linux (Rust test + build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop-linux
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test
+      - run: cargo build --release

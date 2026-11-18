@@ -5,7 +5,8 @@ de pausa. Frontend React 19 + vinext (Vite + RSC) + Tailwind 4 publicado como
 Cloudflare Worker; backend ASP.NET Core 10 minimal API (`Circulo.Api`, Npgsql
 cru); PostgreSQL 17; voz em malha WebRTC P2P, tela e webcam pelo Cloudflare
 Realtime SFU (simulcast, quadros cifrados ponta a ponta) com fallback mesh;
-cliente Windows em WPF + WebView2 (`desktop/`). Guia de transmissão:
+cliente Windows em WPF + WebView2 (`desktop/`) e cliente Linux em Rust
+sobre Chromium (`desktop-linux/`, [ADR 0007](docs/adr/0007-desktop-linux-em-rust.md)). Guia de transmissão:
 [`docs/transmissao.md`](docs/transmissao.md).
 
 Este arquivo é um **índice**. O detalhe está nos documentos linkados: abra só o

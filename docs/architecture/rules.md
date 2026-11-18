@@ -426,8 +426,10 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
 ## DSK — Desktop
 
 ### DSK-01 · M · O desktop é casca da web
-- **Escopo**: `desktop/**`.
-- **Regra**: a UI vem do frontend web no WebView2; o código nativo só faz
+- **Escopo**: `desktop/**`, `desktop-linux/**`.
+- **Regra**: a UI vem do frontend web no WebView2 (Windows) ou num Chromium
+  em modo app controlado pelo DevTools (Linux, desde 2026-11-17,
+  [ADR 0007](../adr/0007-desktop-linux-em-rust.md)); o código nativo só faz
   captura (WASAPI/WGC), codificação de vídeo da transmissão (desde 2026-11-09,
   [ADR 0005](../adr/0005-codificacao-nativa-da-tela-no-desktop.md)), ponte,
   bandeja e atualização. WebRTC, sinalização, SFU e E2EE continuam na web.
