@@ -34,11 +34,11 @@ const STATIC_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-
 
 test("renders the landing at / and the account gate at /?entrar=1", async () => {
   const landing = await renderWithEnv({}, "/");
-  assert.match(landing.html, /Uma sala privada para assistir juntos/);
+  assert.match(landing.html, /Sua sala. Sua turma. Ninguém de fora./);
   assert.match(landing.html, /href="\/\?entrar=1"/);
   assert.doesNotMatch(landing.html, /Consultando o servidor/);
   const desktop = await renderWithEnv({}, "/", { "user-agent": "Mozilla/5.0 Edg/130 DispeakDesktop" });
-  assert.doesNotMatch(desktop.html, /Uma sala privada para assistir juntos/);
+  assert.doesNotMatch(desktop.html, /Sua sala. Sua turma. Ninguém de fora./);
   const { response, html, csp } = await renderWithEnv({ API_URL: "https://backend-concord-chat-production.up.railway.app" }, "/?entrar=1");
   assert.equal(response.status, 200);
   assert.match(html, /Dispeak/);

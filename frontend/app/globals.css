@@ -345,28 +345,9 @@
   html { display: none; }
 }
 
-/* Landing pública (app/landing/room-scene.tsx): a sala pausa o vídeo por votação, uma vez, ao carregar. O HTML é o
-   estado final (pausado, três votos, mensagem enviada); cada animação parte do estado anterior com fill backwards e
-   só entra com prefers-reduced-motion: no-preference. Linha do tempo: mensagem 1,2s · votação 2,2s · votos 2,9s e
-   3,5s · pausa 4,2s. */
-.lp-progress { transform: scaleX(.61); transform-origin: left center; }
-.lp-speak, .lp-asking { opacity: 0; }
-.lp-glow { opacity: .55; }
+/* Landing pública (app/landing): o único movimento é o anel de quem está falando nas maquetes da chamada. Parado,
+   ele fica aceso; pulsa só com prefers-reduced-motion: no-preference. */
 @media (prefers-reduced-motion: no-preference) {
-  @keyframes lp-progress { from { transform: scaleX(.58); } }
-  @keyframes lp-enter { from { opacity: 0; transform: translateY(8px); } }
-  @keyframes lp-fade-in { from { opacity: 0; } }
-  @keyframes lp-vote-in { from { background-color: transparent; } }
-  @keyframes lp-hold { 0%, 85% { opacity: 1; } 100% { opacity: 0; } }
-  @keyframes lp-speak { 0%, 100% { opacity: 0; } 12%, 80% { opacity: 1; } }
-  @keyframes lp-glow { from { opacity: 1; } }
-  .lp-progress { animation: lp-progress 4.2s linear backwards; }
-  .lp-msg { animation: lp-enter .45s cubic-bezier(.2, .7, .2, 1) 1.2s backwards; }
-  .lp-speak { animation: lp-speak 2s ease-in-out .9s; }
-  .lp-vote { animation: lp-enter .45s cubic-bezier(.2, .7, .2, 1) 2.2s backwards; }
-  .lp-vote-2 { animation: lp-vote-in .2s ease-out 2.9s backwards; }
-  .lp-vote-3 { animation: lp-vote-in .2s ease-out 3.5s backwards; }
-  .lp-asking { animation: lp-hold 2.2s linear 2.2s backwards; }
-  .lp-paused, .lp-dim { animation: lp-fade-in .4s ease-out 4.2s backwards; }
-  .lp-glow { animation: lp-glow .8s ease-out 4.2s backwards; }
+  @keyframes lp-speak { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+  .lp-speak { animation: lp-speak 1.6s ease-in-out infinite; }
 }

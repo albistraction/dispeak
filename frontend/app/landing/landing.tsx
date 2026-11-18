@@ -1,90 +1,143 @@
 import type { RemixiconComponentType } from "@remixicon/react";
-import { RiChat3Fill, RiComputerFill, RiMicFill, RiPauseFill, RiPlayListFill, RiShieldUserFill, RiSoundModuleFill, RiTvFill } from "@remixicon/react";
+import { RiCastFill, RiComputerFill, RiEyeOffFill, RiGroupFill, RiLinksFill, RiMoonFill, RiMovieFill, RiServerFill, RiShieldUserFill, RiSoundModuleFill, RiUserAddFill, RiVideoOnFill, RiVoiceprintFill } from "@remixicon/react";
 import { BrandMark } from "../ui/brand-mark";
 import { ENTER_PARAM, LANDING_GATE_SCRIPT } from "./landing-route";
+import { LandingDownload } from "./landing-download";
 import { LandingMount } from "./landing-mount";
 import { RoomScene } from "./room-scene";
+import { Showcase } from "./showcase";
 
-/* Landing pública de "/" (visitante sem sessão, fora do app desktop). Server component: sem estado. O único movimento
-   é o da maquete da sala no hero (room-scene.tsx); o resto da página é tipografia e lista. */
+/* Landing pública de "/" (visitante sem sessão, fora do app desktop). Server component; as partes com estado são
+   LandingDownload (manifesto do app) e Showcase (abas). Cores do produto: neutros stone, verde só em destaque. */
 const enterHref = `/?${ENTER_PARAM}=1`;
-const frame = "mx-auto max-w-6xl px-4 sm:px-6 lg:px-10";
-const enterButton = "inline-flex items-center justify-center whitespace-nowrap rounded-lg bg-brand-600 font-semibold text-white transition-colors hover:bg-brand-700 active:bg-brand-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 dark:bg-brand-300 dark:text-brand-950 dark:hover:bg-brand-200 dark:active:bg-brand-100";
+const frame = "mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8";
+const muted = "text-stone-600 dark:text-stone-300";
 
-const features: { icon: RemixiconComponentType; term: string; text: string }[] = [
-  { icon: RiMicFill, term: "Voz direta", text: "A conversa vai de navegador para navegador, sem passar pelo servidor. Quem está falando aparece destacado." },
-  { icon: RiTvFill, term: "Tela com áudio", text: "Compartilhe a tela inteira ou a janela de um programa, com o som dela. Os quadros saem cifrados do seu navegador." },
-  { icon: RiPlayListFill, term: "Vídeo no mesmo ponto", text: "Vídeos do YouTube e do catálogo tocam sincronizados para todo mundo da sala." },
-  { icon: RiPauseFill, term: "Pausa por votação", text: "Quem quer parar abre uma votação, e a sala decide junto." },
-  { icon: RiChat3Fill, term: "Chat ao lado da chamada", text: "Mensagens, imagens, GIFs, figurinhas e notas de voz ficam nos canais do servidor." },
-  { icon: RiSoundModuleFill, term: "Soundboard", text: "Clipes curtos que tocam para a sala inteira, no canal de voz." },
-  { icon: RiComputerFill, term: "Apps para Windows e Linux", text: "No Windows, o app transmite a janela de um jogo junto com o áudio dele, usando a placa de vídeo." },
-  { icon: RiShieldUserFill, term: "Entrada aprovada", text: "A primeira conta administra o Dispeak. As próximas entram depois de aprovadas." },
+const highlights: { icon: RemixiconComponentType; title: string; text: string }[] = [
+  { icon: RiShieldUserFill, title: "Tela cifrada", text: "de ponta a ponta" },
+  { icon: RiVoiceprintFill, title: "Voz direta", text: "sem servidor no meio" },
+  { icon: RiEyeOffFill, title: "Zero analytics", text: "nem anúncio" },
+];
+
+const audiences: { icon: RemixiconComponentType; title: string; text: string }[] = [
+  { icon: RiMovieFill, title: "Para assistir junto", text: "Vídeo no mesmo ponto para todo mundo e pausa só quando a sala vota." },
+  { icon: RiCastFill, title: "Para mostrar o jogo", text: "O app de Windows transmite a janela do jogo com o som dela, pela placa de vídeo." },
+  { icon: RiGroupFill, title: "Para a turma conversar", text: "Canais de texto e de voz num servidor só de vocês, com tudo guardado." },
+  { icon: RiServerFill, title: "Para quem administra", text: "A primeira conta cuida do Dispeak. As próximas entram depois de aprovadas." },
+];
+
+const features: { icon: RemixiconComponentType; title: string; text: string }[] = [
+  { icon: RiSoundModuleFill, title: "Soundboard", text: "Clipes curtos que tocam para a sala inteira, no canal de voz." },
+  { icon: RiVideoOnFill, title: "Webcam", text: "Liga a câmera ao lado da tela compartilhada, com a mesma cifra." },
+  { icon: RiLinksFill, title: "Convite por link", text: "Mande um link e a pessoa cai direto no servidor certo." },
+  { icon: RiUserAddFill, title: "Lista de amigos", text: "Veja quem está online e chame para a sala." },
+  { icon: RiComputerFill, title: "Windows e Linux", text: "Apps para os dois sistemas; no Windows ele se atualiza sozinho." },
+  { icon: RiMoonFill, title: "Claro ou escuro", text: "O tema segue o seu sistema, ou o que você escolher." },
 ];
 
 export function Landing() {
   return (
-    <div suppressHydrationWarning className="min-h-screen overflow-x-clip bg-brand-50 text-brand-950 dark:bg-brand-950 dark:text-brand-50">
+    <div suppressHydrationWarning className="min-h-screen overflow-x-clip bg-white text-stone-900 dark:bg-stone-900 dark:text-stone-50">
       {/* o splash do layout cobriria a landing até o JS carregar; aqui o HTML já é o conteúdo */}
       <style>{"#boot-splash{display:none}"}</style>
       <script dangerouslySetInnerHTML={{ __html: LANDING_GATE_SCRIPT }} />
       <LandingMount />
 
-      <header className={`${frame} flex h-16 items-center justify-between sm:h-20`}>
-        <span className="flex items-center gap-2.5"><BrandMark className="h-8 w-[42px]" /><b className="font-display text-2xl font-bold tracking-tight">Dispeak</b></span>
-        <a href={enterHref} className="rounded-lg px-3 py-2 text-sm font-semibold text-brand-800 transition-colors hover:bg-brand-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-brand-200 dark:hover:bg-brand-900">Entrar</a>
+      <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-white/85 backdrop-blur dark:border-stone-700/60 dark:bg-stone-900/85">
+        <div className={`${frame} flex h-16 items-center gap-8`}>
+          <a href="#topo" className="flex items-center gap-2.5 rounded-lg focus-visible:outline-2 focus-visible:outline-brand-500"><BrandMark className="h-7 w-9" /><b className="font-display text-xl font-bold tracking-tight">Dispeak</b></a>
+          <nav aria-label="Seções" className="hidden gap-6 text-sm font-medium text-stone-600 md:flex dark:text-stone-300">
+            <a href="#recursos" className="hover:text-stone-900 dark:hover:text-white">Recursos</a>
+            <a href="#privacidade" className="hover:text-stone-900 dark:hover:text-white">Privacidade</a>
+            <a href="#baixar" className="hover:text-stone-900 dark:hover:text-white">Baixar</a>
+          </nav>
+          <a href={enterHref} className="ml-auto inline-flex h-9 items-center rounded-lg bg-stone-100 px-4 text-sm font-semibold text-stone-800 transition-colors hover:bg-stone-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 dark:bg-stone-800 dark:text-stone-100 dark:hover:bg-stone-700">Entrar</a>
+        </div>
       </header>
 
-      <main>
-        <section className={`${frame} pb-20 pt-10 sm:pt-16 lg:pb-28`}>
-          <div className="grid gap-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:items-end lg:gap-16">
-            <h1 className="max-w-[11ch] text-balance font-display text-[3.25rem] font-bold leading-[0.98] tracking-[-0.025em] sm:text-7xl lg:text-[5.75rem]">Uma sala privada para assistir juntos.</h1>
-            <div className="flex max-w-md flex-col items-start gap-6 lg:pb-3">
-              <p className="text-lg leading-relaxed text-brand-800 dark:text-brand-200">Voz, chat, tela compartilhada e vídeos sincronizados para um grupo pequeno de amigos. Ninguém de fora entra sem aprovação.</p>
-              <a href={enterHref} className={`${enterButton} h-12 px-7 text-base`}>Entrar no Dispeak</a>
-            </div>
-          </div>
-          <div className="mt-14 sm:mt-20">
-            <RoomScene />
-          </div>
-        </section>
-
-        <section aria-labelledby="sala" className="border-t border-brand-200 dark:border-brand-800">
-          <div className={`${frame} grid gap-10 py-20 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-16 lg:py-28`}>
-            <div>
-              <h2 id="sala" className="max-w-[12ch] font-display text-4xl font-bold leading-[1.05] tracking-tight sm:text-5xl lg:sticky lg:top-10">O que cabe numa sessão</h2>
-            </div>
-            <dl className="grid gap-x-12 gap-y-10 sm:grid-cols-2">
-              {features.map(({ icon: Icon, term, text }) => (
-                <div key={term} className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-x-4">
-                  <span className="grid h-10 w-10 place-items-center rounded-xl bg-brand-100 text-brand-600 dark:bg-brand-900 dark:text-brand-300"><Icon className="h-5 w-5" /></span>
-                  <dt className="self-center text-lg font-semibold leading-snug">{term}</dt>
-                  <dd className="col-start-2 mt-1.5 max-w-[42ch] leading-relaxed text-brand-800 dark:text-brand-200">{text}</dd>
-                </div>
+      <main id="topo">
+        <section className="relative">
+          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-[38rem] bg-gradient-to-b from-stone-100 to-transparent dark:from-stone-950" />
+          <div className={`${frame} relative pt-16 text-center sm:pt-24`}>
+            <h1 className="mx-auto max-w-4xl text-balance text-5xl font-extrabold leading-[1.02] tracking-[-0.035em] sm:text-7xl lg:text-[5.25rem]">Sua sala. Sua turma. Ninguém de fora.</h1>
+            <p className={`mx-auto mt-6 max-w-2xl text-lg leading-relaxed sm:text-xl ${muted}`}>Voz, tela compartilhada e vídeo sincronizado para um grupo pequeno de amigos. A conversa vai direta entre vocês, e a tela sai cifrada do seu computador.</p>
+            <div className="mt-9"><LandingDownload /></div>
+            <div className="mt-16 sm:mt-20"><RoomScene /></div>
+            <ul className="mx-auto mt-10 grid max-w-3xl grid-cols-3 gap-4 sm:gap-8">
+              {highlights.map(({ icon: Icon, title, text }) => (
+                <li key={title} className="flex flex-col items-center gap-1.5 sm:flex-row sm:justify-center sm:gap-3 sm:text-left">
+                  <Icon className="h-6 w-6 shrink-0 text-brand-500 dark:text-brand-300" aria-hidden />
+                  <span className="text-sm leading-tight"><b className="block font-semibold">{title}</b><span className="text-stone-500 dark:text-stone-400">{text}</span></span>
+                </li>
               ))}
-            </dl>
+            </ul>
           </div>
         </section>
 
-        <section aria-labelledby="privacidade" className="bg-brand-100 dark:bg-brand-900">
-          <div className={`${frame} py-20 lg:py-28`}>
-            <h2 id="privacidade" className="max-w-[18ch] text-balance font-display text-4xl font-bold leading-[1.05] tracking-tight sm:text-6xl">O servidor não vê a sua mídia.</h2>
-            <p className="mt-8 max-w-[58ch] text-lg leading-relaxed text-brand-800 sm:text-xl dark:text-brand-200">O Dispeak guarda contas, servidores e conversas. Voz, webcam e tela não passam por ele, e os quadros da transmissão são cifrados no seu navegador antes de sair. Não há analytics.</p>
+        <section aria-labelledby="para-quem" className={`${frame} py-24 sm:py-32`}>
+          <h2 id="para-quem" className="text-center text-3xl font-extrabold tracking-tight sm:text-5xl">Feito para grupos pequenos</h2>
+          <ul className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {audiences.map(({ icon: Icon, title, text }) => (
+              <li key={title} className="rounded-xl border border-stone-200 p-6 dark:border-stone-700">
+                <span className="grid h-11 w-11 place-items-center rounded-lg bg-brand-500 text-white dark:bg-brand-400 dark:text-stone-950"><Icon className="h-5 w-5" aria-hidden /></span>
+                <h3 className="mt-5 text-lg font-bold">{title}</h3>
+                <p className={`mt-2 leading-relaxed ${muted}`}>{text}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section id="recursos" aria-labelledby="recursos-titulo" className="scroll-mt-16 bg-stone-50 py-24 sm:py-32 dark:bg-stone-950">
+          <div className={frame}>
+            <h2 id="recursos-titulo" className="text-center text-3xl font-extrabold tracking-tight sm:text-5xl">Tudo o que acontece na sala</h2>
+            <p className={`mx-auto mt-4 max-w-xl text-center text-lg ${muted}`}>Escolha uma parte para ver como funciona.</p>
+            <div className="mt-12"><Showcase /></div>
           </div>
         </section>
 
-        <section aria-labelledby="entrar" className={`${frame} flex flex-col items-start gap-8 py-20 lg:flex-row lg:items-end lg:justify-between lg:py-24`}>
-          <div>
-            <h2 id="entrar" className="font-display text-4xl font-bold tracking-tight sm:text-5xl">A sala está montada.</h2>
-            <p className="mt-4 max-w-[48ch] leading-relaxed text-brand-800 dark:text-brand-200">Entre com a sua conta ou crie uma nova. Contas novas ficam esperando a aprovação da administração.</p>
+        <section aria-labelledby="mais" className={`${frame} py-24 sm:py-32`}>
+          <h2 id="mais" className="text-center text-3xl font-extrabold tracking-tight sm:text-5xl">E ainda vem junto</h2>
+          <dl className="mt-14 grid gap-x-10 gap-y-10 sm:grid-cols-2 lg:grid-cols-3">
+            {features.map(({ icon: Icon, title, text }) => (
+              <div key={title} className="flex gap-4">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-stone-100 text-brand-600 dark:bg-stone-800 dark:text-brand-300"><Icon className="h-5 w-5" aria-hidden /></span>
+                <div><dt className="font-bold">{title}</dt><dd className={`mt-1 leading-relaxed ${muted}`}>{text}</dd></div>
+              </div>
+            ))}
+          </dl>
+        </section>
+
+        <section id="privacidade" aria-labelledby="privacidade-titulo" className="scroll-mt-16 px-4 sm:px-6 lg:px-8">
+          <div className="mx-auto max-w-7xl overflow-hidden rounded-2xl bg-stone-100 px-6 py-16 sm:px-14 sm:py-20 dark:bg-stone-950 dark:ring-1 dark:ring-stone-700">
+            <div className="grid gap-10 lg:grid-cols-2 lg:items-center">
+              <div>
+                <h2 id="privacidade-titulo" className="text-4xl font-extrabold tracking-tight sm:text-5xl">O servidor não vê a sua mídia.</h2>
+                <p className="mt-5 text-lg leading-relaxed text-stone-600 dark:text-stone-300">O Dispeak guarda contas, servidores e conversas. Voz, webcam e tela não passam por ele, e os quadros da transmissão são cifrados no seu navegador antes de sair. Sem analytics, sem anúncio.</p>
+              </div>
+              <ul className="grid gap-3 text-stone-800 dark:text-stone-200">
+                {["Voz de computador para computador", "Tela e webcam cifradas antes de sair", "Ninguém entra sem aprovação", "Nada de rastreamento"].map((item) => (
+                  <li key={item} className="flex items-center gap-3 rounded-lg bg-white px-4 py-3.5 font-medium dark:bg-white/5"><RiShieldUserFill className="h-5 w-5 shrink-0 text-brand-500 dark:text-brand-300" aria-hidden />{item}</li>
+                ))}
+              </ul>
+            </div>
           </div>
-          <a href={enterHref} className={`${enterButton} h-12 px-7 text-base`}>Entrar no Dispeak</a>
+        </section>
+
+        <section id="baixar" aria-labelledby="baixar-titulo" className={`${frame} scroll-mt-16 py-24 text-center sm:py-32`}>
+          <h2 id="baixar-titulo" className="text-4xl font-extrabold tracking-tight sm:text-6xl">Chame a turma.</h2>
+          <p className={`mx-auto mt-5 max-w-xl text-lg ${muted}`}>Baixe o app ou entre pelo navegador. Contas novas entram depois que a administração aprova.</p>
+          <div className="mt-9"><LandingDownload /></div>
         </section>
       </main>
 
-      <footer className="border-t border-brand-200 dark:border-brand-800">
-        <div className={`${frame} flex items-center gap-2.5 py-8 text-sm text-brand-700 dark:text-brand-300`}>
-          <BrandMark className="h-6 w-8" /><span>Dispeak</span>
+      <footer className="border-t border-stone-200 dark:border-stone-700">
+        <div className={`${frame} flex flex-col items-start justify-between gap-4 py-10 text-sm text-stone-500 sm:flex-row sm:items-center dark:text-stone-400`}>
+          <span className="flex items-center gap-2.5"><BrandMark className="h-6 w-8" /><b className="font-display text-base font-bold text-stone-800 dark:text-stone-100">Dispeak</b></span>
+          <nav aria-label="Rodapé" className="flex gap-6">
+            <a href="#recursos" className="hover:text-stone-900 dark:hover:text-white">Recursos</a>
+            <a href="#privacidade" className="hover:text-stone-900 dark:hover:text-white">Privacidade</a>
+            <a href={enterHref} className="hover:text-stone-900 dark:hover:text-white">Entrar</a>
+          </nav>
         </div>
       </footer>
     </div>
