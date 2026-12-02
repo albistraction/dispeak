@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { VoiceSignalConnection, SIGNAL_SOCKET_CLOSED, SIGNAL_SOCKET_OPEN, SIGNAL_SOCKET_CONNECTING } from "../frontend/app/room-client/voice-signal-connection.ts";
+import { VoiceSignalConnection, SIGNAL_LOCAL_CLOSE_CODES, SIGNAL_SOCKET_CLOSED, SIGNAL_SOCKET_OPEN, SIGNAL_SOCKET_CONNECTING } from "../frontend/app/room-client/voice-signal-connection.ts";
 
 // Timers falsos e determinísticos: em vez de depender de temporizadores reais
 // (lento e propenso a flakiness), cada `setTimeout`/`setInterval` fica
@@ -269,4 +269,146 @@ test("sessão nova (sessionId de ticket diferente do confirmado) fecha o socket 
   connection.connect(deps, {});
   await Promise.resolve();
   assert.equal(sockets.length, 1);
+});
+
+// ── Persistência da conexão (2026-12-02, "preso em Reconectando, só F5 resolve") ──────────────────────────────────────
+const settle = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
+
+test("onTicket que lança não deixa a conexão presa: falha avisada e o próximo connect() abre uma época nova", async () => {
+  const clock = fakeClock();
+  let ticketCalls = 0;
+  const deps = baseDeps(clock, { fetchTicket: async () => { ticketCalls += 1; return { ticket: "t", sessionId: "session-1" }; } });
+  const failures = [];
+  let throwOnTicket = true;
+  const callbacks = {
+    onTicket: () => { if (throwOnTicket) throw new Error("setConfiguration recusou"); },
+    onTicketFailed: (error, epoch) => failures.push({ message: error.message, epoch }),
+  };
+  const connection = new VoiceSignalConnection();
+  connection.connect(deps, callbacks);
+  await settle();
+  assert.equal(connection.isConnecting, false, "antes ficava true para sempre e todo connect() virava no-op");
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0].message, "setConfiguration recusou");
+  const firstEpoch = connection.epoch;
+  throwOnTicket = false;
+  connection.connect(deps, callbacks);
+  await settle();
+  assert.equal(ticketCalls, 2);
+  assert.ok(connection.epoch > firstEpoch);
+  assert.equal(connection.phase, "opening-socket");
+});
+
+test("createSocket que lança (URL inválida, CSP) também vira falha de ticket e libera a próxima tentativa", async () => {
+  const clock = fakeClock();
+  let fail = true;
+  const sockets = [];
+  const deps = baseDeps(clock, { createSocket: () => { if (fail) throw new Error("SyntaxError"); const socket = fakeSocket(); sockets.push(socket); return socket; } });
+  const failures = [];
+  const connection = new VoiceSignalConnection();
+  connection.connect(deps, { onTicketFailed: (error) => failures.push(error.message) });
+  await settle();
+  assert.deepEqual(failures, ["SyntaxError"]);
+  assert.equal(connection.isConnecting, false);
+  assert.equal(connection.socket, null);
+  fail = false;
+  connection.connect(deps, {});
+  await settle();
+  assert.equal(sockets.length, 1);
+});
+
+// Socket com o TCP morto: close() só leva a CLOSING e o onclose nunca chega.
+function deadSocket() {
+  const socket = fakeSocket();
+  socket.close = function close(code, reason) { this.readyState = 2; this.closeCalls = (this.closeCalls ?? 0) + 1; this.lastClose = { code, reason }; };
+  return socket;
+}
+
+test("liveness: socket que fica CLOSING sem onclose é abandonado na hora e connect() cria outro", async () => {
+  const clock = fakeClock();
+  const sockets = [];
+  const deps = baseDeps(clock, { createSocket: () => { const socket = deadSocket(); sockets.push(socket); return socket; }, livenessStaleMs: 35_000, livenessCheckIntervalMs: 5_000 });
+  const closes = [];
+  const connection = new VoiceSignalConnection();
+  const callbacks = { onSocketClose: (info, epoch, ready) => closes.push({ code: info.code, ready }) };
+  connection.connect(deps, callbacks);
+  await settle();
+  sockets[0].open();
+  connection.confirmReady(connection.epoch);
+  clock.advanceNow(40_000);
+  clock.fireAllIntervals();
+  assert.equal(sockets[0].readyState, 2, "o close() de melhor esforço foi chamado");
+  assert.deepEqual(closes, [{ code: SIGNAL_LOCAL_CLOSE_CODES.liveness, ready: true }], "onSocketClose dispara sem esperar o onclose do navegador");
+  assert.equal(connection.socket, null);
+  connection.connect(deps, callbacks);
+  await settle();
+  assert.equal(sockets.length, 2, "antes, connect() ficava no-op até o onclose que nunca vinha");
+});
+
+test("signal_ready que não chega abandona o socket (código local) em vez de esperar o onclose", async () => {
+  const clock = fakeClock();
+  const sockets = [];
+  const deps = baseDeps(clock, { createSocket: () => { const socket = deadSocket(); sockets.push(socket); return socket; } });
+  const closes = [];
+  const connection = new VoiceSignalConnection();
+  connection.connect(deps, { onSocketClose: (info) => closes.push(info.code) });
+  await settle();
+  sockets[0].open();
+  clock.fireAllTimeouts();
+  assert.deepEqual(closes, [SIGNAL_LOCAL_CLOSE_CODES.signalReady]);
+  assert.equal(sockets[0].lastClose.code, SIGNAL_LOCAL_CLOSE_CODES.signalReady, "4900+: o backend trata como queda (linger), não como saída");
+  connection.connect(deps, {});
+  await settle();
+  assert.equal(sockets.length, 2);
+});
+
+test("socket preso em CLOSING (onclose perdido) é abandonado pelo próximo connect()", async () => {
+  const clock = fakeClock();
+  const sockets = [];
+  const deps = baseDeps(clock, { createSocket: () => { const socket = deadSocket(); sockets.push(socket); return socket; } });
+  const closes = [];
+  const connection = new VoiceSignalConnection();
+  const callbacks = { onSocketClose: (info) => closes.push(info.code) };
+  connection.connect(deps, callbacks);
+  await settle();
+  sockets[0].open();
+  sockets[0].readyState = 2; // o navegador começou a fechar e nunca terminou
+  connection.connect(deps, callbacks);
+  await settle();
+  assert.deepEqual(closes, [SIGNAL_LOCAL_CLOSE_CODES.stuckClosing]);
+  assert.equal(sockets.length, 2);
+});
+
+test("signal_ready confirmado na chegada (antes da fila) não sofre o prazo de 8 s, e a confirmação repetida é no-op", async () => {
+  const clock = fakeClock();
+  const socket = fakeSocket();
+  const deps = baseDeps(clock, { createSocket: () => socket });
+  const phases = [];
+  const timeouts = [];
+  const connection = new VoiceSignalConnection();
+  connection.connect(deps, { onPhaseChange: (phase) => phases.push(phase), onSignalReadyTimeout: (epoch) => timeouts.push(epoch) });
+  await settle();
+  socket.open();
+  const epoch = connection.epoch;
+  assert.equal(connection.confirmReady(epoch), true, "chegada do signal_ready");
+  // A fila ainda está presa num item anterior: o prazo de 8 s passaria aqui.
+  clock.fireAllTimeouts();
+  assert.deepEqual(timeouts, []);
+  assert.equal(socket.closed, null);
+  assert.equal(connection.confirmReady(epoch), true, "o processamento na fila confirma de novo");
+  assert.equal(phases.filter((phase) => phase === "ready").length, 1, "a segunda confirmação não reemite a fase nem reinicia o liveness");
+});
+
+test("epochBase: a conexão que substitui outra continua a numeração (mensagem atrasada da antiga nunca bate)", async () => {
+  const clock = fakeClock();
+  const old = new VoiceSignalConnection();
+  old.connect(baseDeps(clock), {});
+  await settle();
+  const oldEpoch = old.epoch;
+  old.dispose(SIGNAL_LOCAL_CLOSE_CODES.watchdogReset, "reinício local");
+  const next = new VoiceSignalConnection(old.epoch + 1);
+  next.connect(baseDeps(clock), {});
+  await settle();
+  assert.ok(next.epoch > oldEpoch);
+  assert.equal(next.isCurrentEpoch(oldEpoch), false);
 });

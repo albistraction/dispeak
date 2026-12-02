@@ -218,6 +218,7 @@ public sealed class VoiceSignalingRegistry
             changed |= Interlocked.Exchange(ref _globalSpeaking, speaking) != speaking;
             return changed;
         }
+        public int Level => Volatile.Read(ref _level);
         public bool Muted => Volatile.Read(ref _muted) == 1;
         public bool OutputMuted => Volatile.Read(ref _outputMuted) == 1;
         public bool ScreenSharing => Volatile.Read(ref _screenSharing) == 1;
@@ -309,6 +310,9 @@ public sealed class VoiceSignalingRegistry
 
     public bool IsDraining => _draining;
 
+    /// Contadores do ciclo de vida das sessões nesta instância (monitoramento, ver SignalingMetrics).
+    public SignalingMetrics Metrics { get; } = new();
+
     /// Assinado por Program.cs para alimentar WorkspaceRealtimeRegistry (a
     /// presença de voz da sidebar, fora da sala ativa do usuário) sem
     /// reintroduzir polling. Local ao processo, deliberadamente — não passa
@@ -376,7 +380,10 @@ public sealed class VoiceSignalingRegistry
                     && matching.RoomId == channelId
                     && matching.UserId == user.Id
                     && matching.State is "active" or "claimed")
+                {
+                    Metrics.Increment(SignalingMetrics.Events.TicketRetryResume);
                     return new SignalingTicket(string.Empty, candidate, RetryResume: true);
+                }
 
                 // A sessão pode ter mudado de active para lingering entre o
                 // primeiro CAS e a leitura acima. Tenta reivindicar uma vez
@@ -391,7 +398,7 @@ public sealed class VoiceSignalingRegistry
                         sessionId = candidate;
                         isResume = true;
                     }
-                    else return new SignalingTicket(string.Empty, candidate, RetryResume: true);
+                    else { Metrics.Increment(SignalingMetrics.Events.TicketRetryResume); return new SignalingTicket(string.Empty, candidate, RetryResume: true); }
                 }
                 else sessionId = Guid.NewGuid();
             }
@@ -406,7 +413,44 @@ public sealed class VoiceSignalingRegistry
         // não só a que o emitiu. O token em si nunca é logado (só o
         // sessionId/channelId, que não são segredo).
         await _backplane.StoreTicketAsync(token, ticket, TimeSpan.FromSeconds(TicketTtlSeconds), cancellationToken);
+        Metrics.Increment(SignalingMetrics.Events.TicketIssued);
         return new SignalingTicket(token, sessionId);
+    }
+
+    /// Retrato desta instância para o monitoramento (painel do administrador e resumo periódico do log): só estados e
+    /// idades das sessões FISICAMENTE conectadas aqui, nunca IP, SDP, candidato ICE ou token. "Tela sem anúncio" =
+    /// presença diz transmitindo tela, mas o roster global não guarda anúncio de tela pelo SFU — normal por alguns
+    /// segundos no início ou no fallback P2P, suspeito quando persiste (é o "Ao vivo" fantasma).
+    public async Task<SignalingHealthSnapshot> HealthSnapshotAsync(CancellationToken cancellationToken)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var sessions = new List<SignalingSessionHealth>();
+        foreach (var (channelId, room) in _rooms)
+        {
+            IReadOnlyList<VoiceSessionRecord> records;
+            try { records = await _backplane.GetRoomSessionsAsync(channelId, cancellationToken); }
+            catch (Exception error) when (error is not OperationCanceledException) { records = []; }
+            var bySession = records.ToDictionary(record => record.SessionId);
+            foreach (var client in room.Values)
+            {
+                bySession.TryGetValue(client.SessionId, out var record);
+                var state = client.Linger is not null && client.Socket.State != WebSocketState.Open ? "lingering"
+                    : client.Socket.State == WebSocketState.Open ? "open" : "closing";
+                sessions.Add(new SignalingSessionHealth(
+                    channelId, client.SessionId, client.UserId, client.Platform, state, record?.State ?? "missing",
+                    (long)(now - client.JoinedAt).TotalSeconds,
+                    Math.Max(0, (now.ToUnixTimeMilliseconds() - client.LastSeen) / 1000),
+                    client.ScreenSharing, record?.ScreenAnnouncement is not null, record?.CameraAnnouncement is not null,
+                    client.SyncSession && client.SyncSessionConductor));
+            }
+        }
+        return new SignalingHealthSnapshot(
+            _instanceId, Metrics.StartedAt, _draining,
+            sessions.Count(item => item.State == "open"),
+            sessions.Count(item => item.State == "lingering"),
+            sessions.Count(item => item.State == "open" && item.ScreenSharing),
+            sessions.Count(item => item.State == "open" && item.ScreenSharing && !item.ScreenAnnounced),
+            Metrics.Snapshot(), sessions);
     }
 
     public IReadOnlyList<VoicePresence> ListPresence()
@@ -662,10 +706,12 @@ public sealed class VoiceSignalingRegistry
                 try { rebound.PreviousSocket.Abort(); }
                 catch (ObjectDisposedException) { }
                 logger.LogInformation("Sinalização: {UserId} retomou a sessão {SessionId} na sala {ChannelId} sem reconstruir a malha (mesma instância)", ticket.UserId, ticket.SessionId, channelId);
+                Metrics.Increment(SignalingMetrics.Events.ResumedLocal);
             }
             else
             {
                 logger.LogInformation("Sinalização: a reserva da sessão {SessionId} expirou antes da retomada local", ticket.SessionId);
+                Metrics.Increment(SignalingMetrics.Events.ResumeExpired);
                 if (socket.State == WebSocketState.Open) await socket.CloseOutputAsync((WebSocketCloseStatus)4010, "Retomada expirada", CancellationToken.None);
                 return;
             }
@@ -694,10 +740,12 @@ public sealed class VoiceSignalingRegistry
                 var payload = JsonSerializer.SerializeToElement(new { oldInstanceId = previousOwner.InstanceId });
                 await _backplane.PublishEventAsync(BuildEnvelope("session_transfer_away", channelId, null, ticket.SessionId, payload), cancellationToken);
                 logger.LogInformation("Sinalização: {UserId} retomou a sessão {SessionId} na sala {ChannelId} vindo de outra instância", ticket.UserId, ticket.SessionId, channelId);
+                Metrics.Increment(SignalingMetrics.Events.ResumedTransfer);
             }
             else
             {
                 logger.LogInformation("Sinalização: a reserva da sessão {SessionId} expirou antes da transferência", ticket.SessionId);
+                Metrics.Increment(SignalingMetrics.Events.ResumeExpired);
                 if (socket.State == WebSocketState.Open) await socket.CloseOutputAsync((WebSocketCloseStatus)4010, "Retomada expirada", CancellationToken.None);
                 return;
             }
@@ -714,6 +762,7 @@ public sealed class VoiceSignalingRegistry
             room[current.SessionId] = current;
             await RegisterFreshSessionAsync(channelId, current, cancellationToken);
             logger.LogInformation("Sinalização: {UserId} entrou na sala {ChannelId} (sessão {SessionId})", ticket.UserId, channelId, ticket.SessionId);
+            Metrics.Increment(SignalingMetrics.Events.Joined);
             current.TryClaimGlobalBroadcast(GlobalSpeakingLevelThreshold); // fixa a baseline antes do primeiro presence_update
             // Lido já aqui (e reaproveitado no signal_ready abaixo) para o
             // Joined sair com o callStartedAt certo: sala vazia = chamada nova.
@@ -872,6 +921,7 @@ public sealed class VoiceSignalingRegistry
                         // rosterActive=false: o socket vive, mas o servidor não
                         // conseguiu confirmar a presença no roster global agora
                         // (o cliente mostra "Conexão instável", não "conectada").
+                        Metrics.Increment(SignalingMetrics.Events.RosterUnconfirmed);
                         await SendAsync(current, new { type = "heartbeat_ack", rosterActive = false }, cancellationToken);
                     }
                 }
@@ -880,9 +930,10 @@ public sealed class VoiceSignalingRegistry
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             logger.LogInformation("WebSocket WebRTC cancelado pelo transporte para {UserId} na sala {ChannelId}; estado={SocketState}", ticket.UserId, channelId, socket.State);
+            Metrics.Increment(SignalingMetrics.Events.SocketCancelled);
         }
-        catch (WebSocketException error) { logger.LogInformation(error, "WebSocket WebRTC encerrado de forma anormal para {UserId}", ticket.UserId); }
-        catch (JsonException error) { logger.LogInformation(error, "Sinalização WebRTC inválida de {UserId}", ticket.UserId); }
+        catch (WebSocketException error) { logger.LogInformation(error, "WebSocket WebRTC encerrado de forma anormal para {UserId}", ticket.UserId); Metrics.Increment(SignalingMetrics.Events.SocketAbnormal); }
+        catch (JsonException error) { logger.LogInformation(error, "Sinalização WebRTC inválida de {UserId}", ticket.UserId); Metrics.Increment(SignalingMetrics.Events.InvalidMessage); }
         finally
         {
             leaseKeeperCts.Cancel();
@@ -918,6 +969,7 @@ public sealed class VoiceSignalingRegistry
             else if (closedCleanly || current.LeftExplicitly)
             {
                 logger.LogInformation("Sinalização: {UserId} saiu da sala {ChannelId} (sessão {SessionId})", current.UserId, channelId, current.SessionId);
+                Metrics.Increment(current.LeftExplicitly ? SignalingMetrics.Events.LeftExplicit : SignalingMetrics.Events.LeftClean);
                 await RemoveDefinitivelyAsync(channelId, room, current, cancellationToken);
             }
             else
@@ -978,6 +1030,7 @@ public sealed class VoiceSignalingRegistry
     private async Task CloseAsSessionLostAsync(Guid channelId, Client current, WebSocket socket, LeaseWatch watch)
     {
         if (!watch.TryMarkLost()) return;
+        Metrics.Increment(SignalingMetrics.Events.SessionLost);
         logger.LogInformation("Sinalização: o registro da sessão {SessionId} de {UserId} na sala {ChannelId} sumiu do roster global; fechando com {Code} para o cliente entrar de novo", current.SessionId, current.UserId, channelId, SessionLostCloseCode);
         try
         {
@@ -1134,6 +1187,7 @@ public sealed class VoiceSignalingRegistry
             if (_rooms.TryGetValue(channelId, out var room))
                 await RemoveDefinitivelyAsync(channelId, room, client, cancellationToken);
             logger.LogInformation("Sinalização: {UserId} foi desconectado da sala {ChannelId} (sessão {SessionId}) por conectar em outra plataforma", client.UserId, channelId, client.SessionId);
+            Metrics.Increment(SignalingMetrics.Events.EvictedOtherPlatform);
         }
     }
 
@@ -1147,6 +1201,7 @@ public sealed class VoiceSignalingRegistry
         client.LingerCts = cts;
         var grace = EffectiveLingerGrace;
         logger.LogInformation("Sinalização: {UserId} caiu da sala {ChannelId} (sessão {SessionId}); aguardando reconexão por {Grace}s", client.UserId, channelId, client.SessionId, grace.TotalSeconds);
+        Metrics.Increment(SignalingMetrics.Events.LingerStarted);
         // Lido antes: MarkSessionLingeringAsync apaga os anúncios guardados (só esta instância, dona da sessão, escreve nela).
         var beforeLinger = await _backplane.GetSessionAsync(channelId, client.SessionId, CancellationToken.None);
         var lingering = await _backplane.MarkSessionLingeringAsync(channelId, client.SessionId, _instanceId, client.Generation, grace, CancellationToken.None);
@@ -1184,6 +1239,7 @@ public sealed class VoiceSignalingRegistry
             if (task.IsCanceled) return; // retomado (mesma instância) ou transferido (outra instância) dentro da janela
             if (!episode.TryEnd()) return; // a saída explícita da aba já removeu
             if (client.TransferredAway) return;
+            Metrics.Increment(SignalingMetrics.Events.LingerExpired);
             await RemoveDefinitivelyAsync(channelId, room, client, CancellationToken.None, lingering.Generation);
         }, TaskScheduler.Default);
     }
@@ -1195,10 +1251,56 @@ public sealed class VoiceSignalingRegistry
     {
         foreach (var announcement in new[] { beforeLinger?.ScreenAnnouncement, beforeLinger?.CameraAnnouncement }.OfType<VoiceMediaAnnouncement>())
             await BroadcastToRoomAsync(channelId, client.SessionId, new { type = "media_stop", senderSessionId = client.SessionId, kind = announcement.Kind, streamId = announcement.StreamId, reason = "linger" }, CancellationToken.None);
-        if (!client.ScreenSharing) return;
-        client.UpdatePresence(0, client.Muted, client.OutputMuted, false, client.SyncSession, client.SyncSessionConductor);
+        // Tela E sessão sincronizada: quem caiu não está apresentando nada (o "Ao vivo" do condutor ficava os 75 s).
+        if (!client.ScreenSharing && !client.SyncSession && !client.SyncSessionConductor) return;
+        client.UpdatePresence(0, client.Muted, client.OutputMuted, false, false, false);
         if (client.TryClaimGlobalBroadcast(GlobalSpeakingLevelThreshold))
             RosterChanged?.Invoke(RosterChange(VoiceRosterChangeKind.Updated, SnapshotOf(client, channelId), channelId));
+    }
+
+    /// `heartbeat.media = { screenSharing, syncSession, syncSessionConductor }`: só vale com os três booleanos.
+    internal static bool TryReadHeartbeatMedia(JsonElement root, out bool screenSharing, out bool syncSession, out bool syncSessionConductor)
+    {
+        screenSharing = syncSession = syncSessionConductor = false;
+        if (!root.TryGetProperty("media", out var media) || media.ValueKind != JsonValueKind.Object) return false;
+        static bool? Flag(JsonElement owner, string name) =>
+            owner.TryGetProperty(name, out var element) && element.ValueKind is JsonValueKind.True or JsonValueKind.False ? element.GetBoolean() : null;
+        if (Flag(media, "screenSharing") is not { } screen || Flag(media, "syncSession") is not { } sync || Flag(media, "syncSessionConductor") is not { } conductor) return false;
+        (screenSharing, syncSession, syncSessionConductor) = (screen, sync, conductor);
+        return true;
+    }
+
+    /// Aplica a presença declarada pela própria sessão: memória, roster global, `presence_state` para a sala e, se o que
+    /// a sidebar mostra mudou, `Updated` para o hub de workspace. Usado pelo `presence_update` e pela reafirmação do heartbeat.
+    private async Task ApplyPresenceAsync(Guid channelId, Client sender, int level, bool muted, bool outputMuted, bool screenSharing, bool syncSession, bool syncSessionConductor, CancellationToken cancellationToken)
+    {
+        sender.UpdatePresence(level, muted, outputMuted, screenSharing, syncSession, syncSessionConductor);
+        // Presença "quente" replicada no roster global — não fica mais
+        // isolada por processo: qualquer instância que consultar o
+        // roster (ex.: outro participante entrando agora) vê o estado atual.
+        await _backplane.UpdateSessionPresenceAsync(channelId, sender.SessionId, _instanceId, sender.Generation, muted, outputMuted, screenSharing, syncSession, syncSessionConductor, SessionLeaseTtl, cancellationToken);
+        var presence = sender.Snapshot(channelId);
+        var update = new
+        {
+            type = "presence_state",
+            sessionId = sender.SessionId,
+            userId = sender.UserId,
+            displayName = sender.DisplayName,
+            level = presence.Level,
+            muted = presence.Muted,
+            outputMuted = presence.OutputMuted,
+            screenSharing = presence.ScreenSharing,
+            syncSession = presence.SyncSession,
+            syncSessionConductor = presence.SyncSessionConductor,
+            avatarUrl = presence.AvatarUrl,
+            accentColor = presence.AccentColor,
+            joinedAt = presence.JoinedAt,
+            callStartedAt = CallStartedAtFor(channelId),
+            lastSeen = presence.LastSeen,
+        };
+        await BroadcastToRoomAsync(channelId, sender.SessionId, update, cancellationToken);
+        if (sender.TryClaimGlobalBroadcast(GlobalSpeakingLevelThreshold))
+            RosterChanged?.Invoke(RosterChange(VoiceRosterChangeKind.Updated, SnapshotOf(sender, channelId), channelId));
     }
 
     private async Task RouteSignalAsync(Guid channelId, ConcurrentDictionary<Guid, Client> room, Client sender, string raw, bool rosterActive, CancellationToken cancellationToken)
@@ -1214,33 +1316,7 @@ public sealed class VoiceSignalingRegistry
             var screenSharing = root.TryGetProperty("screenSharing", out var screenSharingElement) && screenSharingElement.ValueKind is JsonValueKind.True or JsonValueKind.False && screenSharingElement.GetBoolean();
             var syncSession = root.TryGetProperty("syncSession", out var syncSessionElement) && syncSessionElement.ValueKind is JsonValueKind.True or JsonValueKind.False && syncSessionElement.GetBoolean();
             var syncSessionConductor = root.TryGetProperty("syncSessionConductor", out var syncSessionConductorElement) && syncSessionConductorElement.ValueKind is JsonValueKind.True or JsonValueKind.False && syncSessionConductorElement.GetBoolean();
-            sender.UpdatePresence(level, muted, outputMuted, screenSharing, syncSession, syncSessionConductor);
-            // Presença "quente" replicada no roster global — não fica mais
-            // isolada por processo: qualquer instância que consultar o
-            // roster (ex.: outro participante entrando agora) vê o estado atual.
-            await _backplane.UpdateSessionPresenceAsync(channelId, sender.SessionId, _instanceId, sender.Generation, muted, outputMuted, screenSharing, syncSession, syncSessionConductor, SessionLeaseTtl, cancellationToken);
-            var presence = sender.Snapshot(channelId);
-            var update = new
-            {
-                type = "presence_state",
-                sessionId = sender.SessionId,
-                userId = sender.UserId,
-                displayName = sender.DisplayName,
-                level = presence.Level,
-                muted = presence.Muted,
-                outputMuted = presence.OutputMuted,
-                screenSharing = presence.ScreenSharing,
-                syncSession = presence.SyncSession,
-                syncSessionConductor = presence.SyncSessionConductor,
-                avatarUrl = presence.AvatarUrl,
-                accentColor = presence.AccentColor,
-                joinedAt = presence.JoinedAt,
-                callStartedAt = CallStartedAtFor(channelId),
-                lastSeen = presence.LastSeen,
-            };
-            await BroadcastToRoomAsync(channelId, sender.SessionId, update, cancellationToken);
-            if (sender.TryClaimGlobalBroadcast(GlobalSpeakingLevelThreshold))
-                RosterChanged?.Invoke(RosterChange(VoiceRosterChangeKind.Updated, SnapshotOf(sender, channelId), channelId));
+            await ApplyPresenceAsync(channelId, sender, level, muted, outputMuted, screenSharing, syncSession, syncSessionConductor, cancellationToken);
             return;
         }
         if (type == "heartbeat")
@@ -1252,6 +1328,21 @@ public sealed class VoiceSignalingRegistry
             // nada) sem depender só do timeout nativo do navegador — mesmo
             // padrão já usado por WorkspaceRealtimeRegistry.
             sender.Touch();
+            // Reafirmação do que a sessão apresenta (`media`, 2026-12-02): o bit de tela/sessão sincronizada só mudava
+            // numa transição, e uma transição perdida (socket meio-aberto, aviso nunca enviado, aba sem microfone e
+            // portanto sem presence_update) deixava o "Ao vivo" fantasma para sempre. A cada 10 s o cliente manda o
+            // estado verdadeiro; divergência é aplicada como um presence_update (sem mexer em nível/mudo). Cliente
+            // antigo não manda o campo e nada muda.
+            if (TryReadHeartbeatMedia(root, out var screenNow, out var syncNow, out var conductorNow)
+                && (screenNow != sender.ScreenSharing || syncNow != sender.SyncSession || conductorNow != sender.SyncSessionConductor))
+            {
+                if ((sender.ScreenSharing && !screenNow) || (sender.SyncSessionConductor && !conductorNow))
+                {
+                    Metrics.Increment(SignalingMetrics.Events.GhostScreenCleared);
+                    logger.LogInformation("Sinalização: o heartbeat de {UserId} (sessão {SessionId}) corrigiu um \"Ao vivo\" que não existia mais (tela {Screen}→{ScreenNow}, condutor {Conductor}→{ConductorNow})", sender.UserId, sender.SessionId, sender.ScreenSharing, screenNow, sender.SyncSessionConductor, conductorNow);
+                }
+                await ApplyPresenceAsync(channelId, sender, sender.Level, sender.Muted, sender.OutputMuted, screenNow, syncNow, conductorNow, cancellationToken);
+            }
             // rosterActive: o lease global foi renovado agora (presença confirmada
             // pelo servidor). Cliente antigo ignora o campo.
             await SendAsync(sender, new { type = "heartbeat_ack", rosterActive }, cancellationToken);

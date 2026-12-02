@@ -245,7 +245,7 @@ Cliente↔servidor, JSON, campo `type` discrimina (ver
 | cliente→servidor→sala | `[EVENT:media_stop]` | `kind (screen|camera), streamId`; o servidor anexa `senderSessionId` e, no linger, `reason: "linger"` | fim de uma tela/webcam; apaga o anúncio guardado só se for do mesmo stream. Também é a resposta de quem transmite a um pedido de stream que não é o atual. O backend publica sozinho (`reason: "linger"`) quando o socket de quem transmite cai |
 | cliente→servidor→sala | `[EVENT:sfu_media_state]` | `kind (screen|camera),active,streamId,sfuSessionId,sfuTracks[] (cada uma com simulcast?),e2ee` | anuncia/encerra tela ou webcam pelo SFU (webcam desde o [ADR 0003](../adr/0003-simulcast-e-webcam-pelo-sfu.md)); `e2ee: true` = os quadros vêm cifrados ([ADR 0004](../adr/0004-criptografia-ponta-a-ponta-no-sfu.md)) — só a flag, a chave nunca passa pelo backend; servidor anexa identidade do remetente |
 | cliente→servidor→sala | `[EVENT:sync_state]` | `active,version,id?,mediaUrl?,mediaTitle?,kind?,positionSeconds?,paused?` | início/fim (não heartbeat) da sessão sincronizada; servidor cacheia por sala e replica em `signal_ready`; `version` deduplica mensagem atrasada |
-| cliente→servidor | `[EVENT:heartbeat]` | — | renova o lease de 30s da sessão **e** o `LastSeen` local (`Client.Touch()`) usado por `ListPresence()`; não é retransmitido para a sala |
+| cliente→servidor | `[EVENT:heartbeat]` | `media?: {screenSharing, syncSession, syncSessionConductor}` (desde 2026-12-02; só vale com os três booleanos, senão é ignorado) | renova o lease de 30s da sessão **e** o `LastSeen` local (`Client.Touch()`) usado por `ListPresence()`; não é retransmitido para a sala. `media` é o estado VERDADEIRO de quem envia (`buildSignalHeartbeat` em `frontend/app/room-client/media-presence.ts`: tela = intenção + faixa de vídeo `live`): se divergir do guardado, o backend aplica como um `presence_update` sem mexer em nível/mudo (manda `presence_state` à sala e `Updated` à sidebar); igual = nada. Fecha o selo "Ao vivo" fantasma de qualquer transição perdida, com ou sem microfone. No mesmo tick o cliente para a transmissão se a intenção diz que transmite e a faixa já acabou |
 | servidor→cliente | `[EVENT:heartbeat_ack]` | `rosterActive` (bool, desde 2026-11-01) | resposta direta ao heartbeat acima — o cliente usa isto (mais qualquer outra mensagem) como sinal de vida para o watchdog de liveness pós-`ready` (ver "Reconexão"); `rosterActive: true` = o lease global foi renovado agora (presença confirmada pelo servidor), `false` = o socket vive mas o roster não confirmou (falha transitória do backplane) e o dock mostra "Conexão instável". Cliente antigo ignora o campo |
 | cliente→servidor→par | `[EVENT:sfu_republish_request]` | `targetSessionId, streamId, sfuSessionId?` | 1:1 como `offer`; o servidor anexa `senderSessionId`. Quem assiste recebeu "Track remota indisponível" (o registro SFU de quem transmite sumiu do proxy) e pede a republicação; quem transmite reanuncia a publicação atual (pedido sobre outra `sfuSessionId`) ou recupera a sessão SFU e republica. Cooldown de 8 s nos dois lados — ver [media-and-webrtc.md](media-and-webrtc.md#persistência-da-transmissão-2026-11-01) |
 | servidor→cliente | `[EVENT:server_draining]` | — | broadcast para toda a sala pouco antes de um graceful shutdown fechar o socket com o código 4009 |
@@ -698,6 +698,65 @@ Uma mensagem que lança erro (síncrono ou de uma rejeição assíncrona real, e
 próximas. Limite de itens pendentes (`maxPending`) descarta com aviso em vez
 de crescer sem fim; a fila é descartada (`dispose()`) ao trocar de sala/sair
 da chamada.
+
+### Persistência da conexão (2026-12-02, "preso em Reconectando, só F5 resolve")
+
+Causas corrigidas na raiz (testes em `tests/async-message-queue.test.mjs`,
+`tests/voice-signal-connection.test.mjs`, `tests/connection-recovery.test.mjs`,
+`tests/realtime-resilience.test.mjs`):
+
+- **Fila com prazo por item.** Fechar um `RTCPeerConnection` com
+  `createOffer`/`setLocalDescription`/`setRemoteDescription` pendente deixa a
+  promise pendente para sempre; a fila esperava sem prazo, morria, e o próximo
+  `signal_ready` nunca era processado (o `lastActivityAt` era atualizado antes
+  da fila, então o liveness não percebia). Agora `AsyncSerialQueue` tem
+  `itemTimeoutMs` (`SIGNAL_QUEUE_ITEM_TIMEOUT_MS`, 10 s): o item vencido é
+  avisado (`Concord:` + contador no relatório de conexão) e a fila segue;
+  `isStale` descarta itens de uma época que já não vale.
+- **`signal_ready` confirmado na chegada.** `onMessage` chama
+  `connection.confirmReady(epoch)` antes de empurrar para a fila, então o prazo
+  de 8 s nunca vence por causa de um item lento na frente. FE-07 continua:
+  "conectado" só depois de um `signal_ready` de verdade; a reconciliação da
+  malha segue na fila, em ordem, e o `confirmReady` repetido é no-op.
+- **Tentativa que lança não trava.** Uma exceção em `onTicket` (ex.:
+  `setConfiguration` recusando a configuração ICE) ou em `createSocket`
+  deixava `connecting = true` para sempre. Agora vira `onTicketFailed`; e
+  `installIceConfiguration`/`forceRelayConfiguration` têm try/catch por par.
+- **Socket abandonado, não esperado.** Os prazos de liveness, de
+  `signal_ready` e de abertura soltam os handlers, chamam `close()` de melhor
+  esforço e disparam `onSocketClose` na hora com um código local
+  (`SIGNAL_LOCAL_CLOSE_CODES`: 4900 liveness, 4901 signal_ready, 4902
+  abertura, 4903 socket preso fechando, 4905 reinício do vigia). Com o TCP
+  morto o `onclose` levava ~1 min ou nunca vinha, e `online`/`visibilitychange`/
+  `pageshow` eram engolidos porque `connect()` só aceitava socket `CLOSED`;
+  agora `connect()` também abandona um socket preso em `CLOSING`. O backend
+  trata 4900+ como queda (linger), não como saída.
+- **Falha do ticket classificada** (`classifyTicketFailure` em
+  `connection-recovery.ts`): 401 → sai da chamada pedindo login; 403/404 → sai
+  como no 4004; 409/429 → respeita `retryAfterMs`/`Retry-After` (lido em
+  `ApiError.retryAfterMs`); 409 de retomada depois do linger (75 s) → entra com
+  sessão nova; o resto segue o backoff.
+- **4010 "Retomada expirada" → sessão nova** (`closeCodeForcesFreshSession`,
+  igual ao 4012); antes repetia o mesmo `resumeSessionId` para sempre.
+  `getResumeSessionId` usa `resumeSessionIdFor`.
+- **Vigia de chamada presa** (`shouldHardResetVoice`, a cada
+  `STUCK_VOICE_CHECK_MS` = 5 s e nos eventos `online`, `visibilitychange`,
+  `pageshow`, `focus` e `resume` do Page Lifecycle): fora de "connected" há
+  mais de 90 s, ou conectada sem presença confirmada há mais de 60 s → refaz
+  tudo com sessão nova (conexão e fila novas, `closeVoiceMesh({ keepSignalIntents: true })`,
+  `forceFreshSessionRef`); a mesma fase de tentativa há mais de 30 s → troca só
+  a conexão, mantendo a retomada (sessão nova só depois do linger). Nunca sem
+  rede, e no máximo uma vez a cada 90 s. O microfone continua; a tela ainda
+  capturada é republicada pelo caminho de sessão nova do `signal_ready`
+  (`localSessionIdRef` fica como "a última confirmada" justamente para isso).
+- **Relatório de conexão presa** (`frontend/app/room-client/connection-report.ts`,
+  ADR 0006 extensão de 2026-12-02): `observeConnectionEpisode` registra o
+  episódio (fase, tentativa, `readyState`, código e motivo do fechamento,
+  status do ticket, retomada, itens vencidos da fila, reinício, pares por
+  estado, visibilidade, `navigator.onLine`) e, quando a chamada volta, manda
+  uma vez se durou ≥ 45 s ou exigiu reinício (`kind: "connection"`, mesmo
+  opt-out `dispeak-stream-quality-report`, toast "Relatório de conexão
+  enviado"). Nunca IP, candidato ICE, SDP, token ou URL.
 
 ## Ciclo de vida da página (BFCache, aba oculta)
 

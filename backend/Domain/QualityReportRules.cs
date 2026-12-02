@@ -29,6 +29,9 @@ public static partial class QualityReportRules
     /// Ausente no corpo (cliente antigo) = transmissão ruim. O primeiro a criar o relatório da transmissão decide o caso.
     public const string KindQuality = "quality";
     public const string KindWatchFailed = "watch_failed";
+    /// Desde 2026-12-02 (mesmo ADR): a chamada da própria pessoa ficou presa sem conexão. Uma parte só (`sender`, a própria
+    /// pessoa), sai na próxima varredura e tem limite diário PRÓPRIO, para não tirar a vez dos relatórios de transmissão.
+    public const string KindConnection = "connection";
 
     public static string KindOf(QualityReportRequest input) => string.IsNullOrEmpty(input.Kind) ? KindQuality : input.Kind;
 
@@ -40,7 +43,8 @@ public static partial class QualityReportRules
     {
         if (input.ReportId is null || !ReportIdPattern().IsMatch(input.ReportId)) return "Identificador do relatório inválido.";
         if (input.Role is not ("viewer" or "sender")) return "Papel inválido: use viewer ou sender.";
-        if (KindOf(input) is not (KindQuality or KindWatchFailed)) return "Tipo de relatório inválido: use quality ou watch_failed.";
+        if (KindOf(input) is not (KindQuality or KindWatchFailed or KindConnection)) return "Tipo de relatório inválido: use quality, watch_failed ou connection.";
+        if (KindOf(input) == KindConnection && (input.Role != "sender" || input.BroadcasterUserId != authorId)) return "O relatório de conexão é só da própria pessoa.";
         if (input.BroadcasterUserId == Guid.Empty) return "Informe quem transmitia.";
         if (input.Role == "sender" && input.BroadcasterUserId != authorId) return "Só quem transmite envia a parte de quem transmite.";
         if (input.Role == "viewer" && input.BroadcasterUserId == authorId) return "Quem assiste não pode ser quem transmite.";
@@ -60,19 +64,39 @@ public static partial class QualityReportRules
 
     /// Decide cada relatório pendente: pronto = os dois lados chegaram, ou só um e já passou LonePartWait. Pronto e dentro
     /// do limite diário = manda; pronto e acima = descarta (só aviso no log). Os mais antigos primeiro.
-    public static IReadOnlyList<(Guid Id, QualityReportAction Action)> Plan(IEnumerable<PendingQualityReport> pending, int emailedInWindow, DateTimeOffset now)
+    /// `emailedInWindow` conta só os de transmissão (quality + watch_failed); `emailedConnectionInWindow`, os de conexão —
+    /// cada família tem os seus DailyEmailLimit. O de conexão tem uma parte só e está pronto assim que chega.
+    public static IReadOnlyList<(Guid Id, QualityReportAction Action)> Plan(IEnumerable<PendingQualityReport> pending, int emailedInWindow, DateTimeOffset now, int emailedConnectionInWindow = 0)
     {
         var sent = emailedInWindow;
+        var sentConnection = emailedConnectionInWindow;
         var plan = new List<(Guid, QualityReportAction)>();
         foreach (var report in pending.OrderBy(item => item.CreatedAt))
         {
-            var ready = (report.HasViewer && report.HasSender) || now - report.CreatedAt >= LonePartWait;
+            var connection = report.Kind == KindConnection;
+            var ready = connection ? report.HasSender : (report.HasViewer && report.HasSender) || now - report.CreatedAt >= LonePartWait;
             if (!ready) { plan.Add((report.Id, QualityReportAction.Wait)); continue; }
-            if (sent >= DailyEmailLimit) { plan.Add((report.Id, QualityReportAction.SkipDailyLimit)); continue; }
-            sent++;
+            if ((connection ? sentConnection : sent) >= DailyEmailLimit) { plan.Add((report.Id, QualityReportAction.SkipDailyLimit)); continue; }
+            if (connection) sentConnection++; else sent++;
             plan.Add((report.Id, QualityReportAction.Send));
         }
         return plan;
+    }
+
+    /// E-mail do relatório de conexão presa: a linha do tempo da reconexão de uma pessoa, anexada como .jsonl.
+    static (string Subject, string Html, IReadOnlyList<EmailAttachment> Attachments) ComposeConnectionEmail(QualityReportEmail report)
+    {
+        var subject = $"Chamada presa reconectando — {report.BroadcasterName} ({report.CreatedAt:dd/MM HH:mm} UTC)";
+        var html = new StringBuilder();
+        html.Append("<h2>Relatório automático: chamada presa sem conexão</h2><p>A chamada desta pessoa ficou sem se conectar de novo por tempo demais (ou o app precisou refazer a conexão do zero).</p>");
+        html.Append($"<p><b>Quem:</b> {WebUtility.HtmlEncode(report.BroadcasterName)} (id {report.BroadcasterId})<br><b>Quando:</b> {report.CreatedAt:yyyy-MM-dd HH:mm:ss} UTC<br><b>Chamada:</b> {report.RoomId}<br><b>Episódio:</b> {WebUtility.HtmlEncode(report.StreamId)}</p>");
+        foreach (var part in report.Parts.OrderBy(item => item.CreatedAt))
+            html.Append($"<p>{WebUtility.HtmlEncode(part.Summary)}</p><p style=\"color:#666\">Relatório {WebUtility.HtmlEncode(part.ClientReportId)} · recebido {part.CreatedAt:HH:mm:ss} UTC · {part.Log.Count(ch => ch == '\n')} linhas</p>");
+        html.Append("<hr><p style=\"color:#666\">Só estados e números da conexão (ADR 0006, extensão de 2026-12-02): fases da reconexão, códigos de fechamento, status HTTP do pedido de entrada, tentativas, estado dos pares (só contagem e estado), visibilidade da página e se o navegador dizia estar on-line. Nada de imagem, som, IP, candidato ICE, SDP ou token.</p>");
+        var attachments = report.Parts.OrderBy(item => item.CreatedAt).Select((part, index) => new EmailAttachment(
+            $"{index + 1:00}-conexao-{FileSafe(part.AuthorName)}.jsonl",
+            Convert.ToBase64String(Encoding.UTF8.GetBytes(part.Log)))).ToList();
+        return (subject, html.ToString(), attachments);
     }
 
     static string RoleLabel(string role) => role == "sender" ? "quem transmite" : "quem assiste";
@@ -87,6 +111,7 @@ public static partial class QualityReportRules
     public static (string Subject, string Html, IReadOnlyList<EmailAttachment> Attachments) ComposeEmail(QualityReportEmail report)
     {
         var viewers = report.Parts.Where(part => part.Role == "viewer").Select(part => part.AuthorName).Distinct().ToList();
+        if (report.Kind == KindConnection) return ComposeConnectionEmail(report);
         var watchFailed = report.Kind == KindWatchFailed;
         var subject = $"{(watchFailed ? "Não conseguiu assistir" : "Transmissão ruim")} — {report.BroadcasterName} ({report.CreatedAt:dd/MM HH:mm} UTC)";
         var html = new StringBuilder();

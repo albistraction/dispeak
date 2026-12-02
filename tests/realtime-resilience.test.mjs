@@ -44,8 +44,8 @@ test("polling do chat é single-flight e recua durante 502", async () => {
 test("connectSocket usa a máquina de conexão por época em vez de checar só signalSocketRef", async () => {
   const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
 
-  assert.match(room, /import \{ VoiceSignalConnection, type SignalConnectCallbacks, type SignalConnectDeps, type SignalSocketLike \} from "\.\/room-client\/voice-signal-connection"/);
-  assert.match(room, /const connection = new VoiceSignalConnection<\{ ticket: string; sessionId: string \} & TurnConfiguration>\(\)/);
+  assert.match(room, /import \{ VoiceSignalConnection, SIGNAL_LOCAL_CLOSE_CODES, type SignalConnectCallbacks, type SignalConnectDeps, type SignalSocketLike \} from "\.\/room-client\/voice-signal-connection"/);
+  assert.match(room, /let connection = new VoiceSignalConnection<\{ ticket: string; sessionId: string \} & TurnConfiguration>\(\)/);
   assert.match(room, /voiceSignalConnectionRef\.current = connection/);
 
   // Bug real corrigido: NUNCA mais grava o sessionId do TICKET (candidato)
@@ -256,8 +256,10 @@ test("lease perdido (4012) fecha o socket no backend e o cliente entra de novo s
   assert.match(backend, /if \(!renewed && await _backplane\.GetSessionAsync\(/);
   assert.match(backend, /type = "heartbeat_ack", rosterActive/);
   assert.match(room, /const SESSION_LOST_CLOSE_CODE = 4012;/);
-  assert.match(room, /if \(info\.code === SESSION_LOST_CLOSE_CODE\) forceFreshSessionRef\.current = true;/);
-  assert.match(room, /getResumeSessionId: \(\) => signalingPhaseRef\.current === "recovering" && !forceFreshSessionRef\.current \? localSessionIdRef\.current : ""/);
+  // 4012 e 4010 (retomada expirada) forçam sessão nova; o comportamento está em connection-recovery.test.mjs
+  // (closeCodeForcesFreshSession, resumeSessionIdFor) — aqui só a ligação no room-client.
+  assert.match(room, /if \(closeCodeForcesFreshSession\(info\.code\)\) \{\s*forceFreshSessionRef\.current = true;/);
+  assert.match(room, /getResumeSessionId: \(\) => resumeSessionIdFor\(\{ signalingPhase: signalingPhaseRef\.current, forceFreshSession: forceFreshSessionRef\.current, confirmedSessionId: localSessionIdRef\.current \}\)/);
 });
 
 test("signal_ready decide a retomada ANTES de reenviar intenções e republica a tela numa sessão nova", async () => {
@@ -354,4 +356,16 @@ test("4012 repetido não vira laço e o servidor renova o lease com o socket abe
   assert.match(backend, /var leaseKeeper = KeepLeaseWhileOpenAsync\(/);
   assert.match(backend, /private async Task KeepLeaseWhileOpenAsync\(/);
   assert.match(program, /KeepAliveTimeout = TimeSpan\.FromSeconds\(20\)/, "socket meio-aberto é derrubado: 'aberto' quer dizer vivo");
+});
+
+// Regressão (2026-12-02): o 4010 "Retomada expirada" caía no caminho genérico e a próxima tentativa repetia o MESMO
+// resumeSessionId para sempre. Executa a mesma decisão que o room-client usa (closeCodeForcesFreshSession → forceFresh).
+test("4010 faz o próximo resumeSessionId ser vazio (entra como sessão nova)", async () => {
+  const { closeCodeForcesFreshSession, resumeSessionIdFor } = await import("../frontend/app/room-client/connection-recovery.ts");
+  let forceFreshSession = false;
+  const onClose = (code) => { if (closeCodeForcesFreshSession(code)) forceFreshSession = true; };
+  onClose(1006);
+  assert.equal(resumeSessionIdFor({ signalingPhase: "recovering", forceFreshSession, confirmedSessionId: "sessao-antiga" }), "sessao-antiga", "queda comum: retoma");
+  onClose(4010);
+  assert.equal(resumeSessionIdFor({ signalingPhase: "recovering", forceFreshSession, confirmedSessionId: "sessao-antiga" }), "");
 });

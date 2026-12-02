@@ -104,3 +104,27 @@ lados no momento, não há como saber em que ponto o caminho parou (voz, anúnci
 - **E-mail**: a coluna `stream_quality_reports.kind` (`quality` | `watch_failed`, padrão `quality`; o primeiro a
   criar o relatório decide) muda o assunto para "Não conseguiu assistir — {quem transmite}" e o título do corpo.
 - Reverter: remover em `room-client.tsx` os efeitos do diagnóstico do "Assistir" e o ramo `watch_failed` de `answerQualityReportRequest`; a coluna fica inerte.
+
+## Extensão de 2026-12-02 — "chamada presa reconectando" e monitoramento da sinalização (pedido do dono)
+
+O dono pediu (2026-12-02: "preparar o produto para monitoramento de transmissão e chamadas para resolver o problema"
+de pessoas presas em "Reconectando" e do "Ao vivo" fantasma). Duas peças, nenhuma com mídia, IP, candidato ICE, SDP ou
+token:
+
+- **Relatório de conexão presa** (`kind: "connection"`): quando a chamada da própria pessoa fica sem conexão confirmada
+  por tempo demais (episódio ≥ 45 s sem voltar, ou quando o cliente precisa refazer a conexão do zero), o navegador
+  manda, **depois que a rede volta**, a linha do tempo do episódio pela mesma rota
+  (`POST /api/calls/{roomId}/quality-reports`, `role: "sender"`, `broadcasterUserId` = a própria pessoa,
+  `streamId: "conexao-<chave aleatória do episódio>"`). Conteúdo: fases da reconexão e o tempo em cada uma, tentativas,
+  códigos de fechamento do WebSocket e o motivo local, status HTTP do pedido de entrada, resultado da retomada
+  (retomou/sessão nova/expirada), estados dos pares WebRTC (só contagem por estado), se o watchdog refez a conexão,
+  visibilidade da página e `navigator.onLine`. Mesmo opt-out (`dispeak-stream-quality-report`), mesmo toast. Uma parte
+  só, sai na varredura seguinte, com **limite próprio de 5 e-mails em 24 h** (não disputa com os de transmissão). Todo
+  relatório recebido também conta no contador `connection_report` e vira uma linha de aviso no log, mesmo além do limite.
+- **Contadores da sinalização** (`backend/Realtime/SignalingMetrics.cs`): eventos do ciclo de vida da sessão de voz
+  nesta instância (entradas, retomadas, retomadas expiradas, linger iniciado/expirado, sessão perdida, saídas, socket
+  anormal, presença não confirmada, "Ao vivo" corrigido pelo heartbeat). Resumidos no log a cada 5 min e expostos ao
+  administrador em `GET /api/admin/realtime` com o retrato das sessões conectadas (estado, idade, plataforma, se
+  transmite e se há anúncio). Ficam no processo: nada sai para terceiros.
+- Reverter: tirar o envio do relatório de conexão do cliente e o ramo `connection` de `QualityReportRules`; os
+  contadores são só memória do processo.

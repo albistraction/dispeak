@@ -341,7 +341,10 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
   de mídia, IP ou candidato ICE; nenhum pacote de analytics. Desde 2026-11-12 (mesmo ADR) cobre
   também a falha ao abrir uma transmissão de tela (Assistir terminou em erro que não é "a
   transmissão acabou"): só estados e números da conexão (nada de SDP, token ou endereço; do par de
-  candidatos, só o tipo), mesmo aviso, opt-out e limite de 5 e-mails/24 h compartilhado.
+  candidatos, só o tipo), mesmo aviso, opt-out e limite de 5 e-mails/24 h compartilhado. Desde
+  2026-12-02 (mesmo ADR) cobre também a chamada presa sem conexão: só a linha do tempo da reconexão
+  da própria pessoa (fases, códigos, tentativas, estados), mesmo aviso e opt-out, limite próprio de
+  5 e-mails/24 h.
 - **Validação**: auto (`no-analytics`).
 
 ### SEC-05 · M · Sem contorno de DRM, captcha ou detecção de automação

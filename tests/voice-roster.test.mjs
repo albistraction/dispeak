@@ -232,3 +232,21 @@ test("revisões de épocas intercaladas não se apagam", () => {
   assert.equal(isStaleRevision(tracker, "channel-1", 41, "A"), false);
   assert.equal(isStaleRevision(tracker, "channel-1", 2, "B"), false);
 });
+
+// Regressão (2026-12-02, selo "Ao vivo" fantasma): o snapshot gravava cada membro com receivedAt = now, sobrescrevendo
+// um push MAIS NOVO da mesma sessão que chegou durante o GET (ex.: parou de transmitir).
+test("push screenSharing:false depois de fetchStartedAt não é sobrescrito pelo snapshot (mais velho) com true", () => {
+  const store = createVoiceRosterStore();
+  const fetchStartedAt = 1_000;
+  upsertVoiceSession(store, member({ screenSharing: false }), 1_500); // voice_roster_changed durante o GET
+  reconcileVoiceRosterSnapshot(store, [member({ screenSharing: true })], { now: 2_000, fetchStartedAt, isRecentlyDeparted: () => false });
+  assert.equal(deriveVisibleMembers(store)[0].screenSharing, false);
+});
+
+test("snapshot grava os membros com a idade do dado (fetchStartedAt), não com a hora da resposta", () => {
+  const store = createVoiceRosterStore();
+  upsertVoiceSession(store, member({ screenSharing: true }), 10);
+  reconcileVoiceRosterSnapshot(store, [member({ screenSharing: false })], { now: 2_000, fetchStartedAt: 1_000, isRecentlyDeparted: () => false });
+  assert.equal(deriveVisibleMembers(store)[0].screenSharing, false, "dado antigo (antes do GET) é atualizado pelo snapshot");
+  assert.equal(store.get("user-a").get("session-1").receivedAt, 1_000);
+});

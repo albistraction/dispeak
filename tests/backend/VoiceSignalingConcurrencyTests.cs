@@ -626,6 +626,69 @@ public class VoiceSignalingConcurrencyTests
         await Task.WhenAny(Task.WhenAll(a.Run, b.Run), Task.Delay(1000));
     }
 
+    // "Ao vivo" fantasma (2026-12-02): o aviso de que a tela parou se perdeu (ou nunca saiu, aba sem microfone). O
+    // heartbeat de 10 s reafirma o estado verdadeiro e o backend corrige a sala e a sidebar.
+    [Fact]
+    public async Task Heartbeat_com_estado_de_midia_corrige_ao_vivo_que_nao_existe_mais()
+    {
+        var backplane = new InMemoryVoiceRealtimeBackplane(new VoiceBackplaneStore());
+        var registry = new VoiceSignalingRegistry(NullLogger<VoiceSignalingRegistry>.Instance, backplane, "instance-a");
+        var roomId = Guid.NewGuid();
+        using var cts = new CancellationTokenSource();
+        var a = await JoinAsync(registry, roomId, Usuario("Ana"), cts.Token);
+        var b = await JoinAsync(registry, roomId, Usuario("Bia"), cts.Token);
+        a.Socket.Enqueue("""{"type":"presence_update","level":0,"muted":true,"outputMuted":false,"screenSharing":true,"syncSession":true,"syncSessionConductor":true}""");
+        await WaitUntilAsync(() => backplane.GetSessionAsync(roomId, a.SessionId, CancellationToken.None).Result?.ScreenSharing == true);
+        var updates = new List<VoiceRosterChange>();
+        registry.RosterChanged += change => { lock (updates) updates.Add(change); };
+
+        a.Socket.Enqueue("""{"type":"heartbeat","media":{"screenSharing":false,"syncSession":false,"syncSessionConductor":false}}""");
+
+        await WaitUntilAsync(() => { lock (updates) return updates.Any(change => change.Presence.SessionId == a.SessionId && !change.Presence.ScreenSharing && !change.Presence.SyncSessionConductor); });
+        var record = await backplane.GetSessionAsync(roomId, a.SessionId, CancellationToken.None);
+        Assert.False(record!.ScreenSharing);
+        Assert.False(record.SyncSessionConductor);
+        Assert.True(record.Muted); // reafirmação não mexe em mudo
+        Assert.NotNull(FindMessage(b.Socket, "presence_state", root => root.GetProperty("sessionId").GetGuid() == a.SessionId && !root.GetProperty("screenSharing").GetBoolean()));
+        Assert.Equal(1, registry.Metrics.Get(SignalingMetrics.Events.GhostScreenCleared));
+
+        // Heartbeat igual ao estado (ou sem o campo, cliente antigo) não gera evento nenhum.
+        lock (updates) updates.Clear();
+        a.Socket.Enqueue("""{"type":"heartbeat","media":{"screenSharing":false,"syncSession":false,"syncSessionConductor":false}}""");
+        a.Socket.Enqueue("""{"type":"heartbeat"}""");
+        await Task.Delay(80);
+        lock (updates) Assert.Empty(updates);
+
+        cts.Cancel();
+        await Task.WhenAny(Task.WhenAll(a.Run, b.Run), Task.Delay(1000));
+    }
+
+    // O condutor da sessão sincronizada cai: o "Ao vivo" dele ficava os 75 s do linger (só a tela era limpa).
+    [Fact]
+    public async Task Condutor_em_linger_perde_o_ao_vivo_da_sessao_sincronizada_na_hora()
+    {
+        var backplane = new InMemoryVoiceRealtimeBackplane(new VoiceBackplaneStore());
+        var registry = new VoiceSignalingRegistry(NullLogger<VoiceSignalingRegistry>.Instance, backplane, "instance-a") { LingerGraceOverrideForTests = TimeSpan.FromMinutes(5) };
+        var roomId = Guid.NewGuid();
+        using var cts = new CancellationTokenSource();
+        var a = await JoinAsync(registry, roomId, Usuario("Ana"), cts.Token);
+        a.Socket.Enqueue("""{"type":"presence_update","level":0,"muted":false,"outputMuted":false,"screenSharing":false,"syncSession":true,"syncSessionConductor":true}""");
+        await WaitUntilAsync(() => backplane.GetSessionAsync(roomId, a.SessionId, CancellationToken.None).Result?.SyncSessionConductor == true);
+        var updates = new List<VoiceRosterChange>();
+        registry.RosterChanged += change => { lock (updates) updates.Add(change); };
+
+        a.Socket.Drop();
+
+        await WaitUntilAsync(() => { lock (updates) return updates.Any(change => change.Kind == VoiceRosterChangeKind.Updated && change.Presence.SessionId == a.SessionId && !change.Presence.SyncSessionConductor && !change.Presence.SyncSession); });
+        var record = await backplane.GetSessionAsync(roomId, a.SessionId, CancellationToken.None);
+        Assert.Equal("lingering", record!.State);
+        Assert.False(record.SyncSession);
+        Assert.False(record.SyncSessionConductor);
+
+        cts.Cancel();
+        await Task.WhenAny(a.Run, Task.Delay(1000));
+    }
+
     [Fact]
     public async Task Presenca_sem_tela_limpa_o_anuncio_guardado_e_parada_de_stream_antigo_nao_leva_o_atual()
     {

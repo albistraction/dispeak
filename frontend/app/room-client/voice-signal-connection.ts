@@ -28,6 +28,16 @@
 //    a identidade do socket (e a época) ANTES de repassar qualquer callback —
 //    uma mensagem que chegasse atrasada num socket já trocado nunca chega a
 //    entrar na fila de processamento (AsyncSerialQueue) do chamador.
+// 4. (2026-12-02, "preso em Reconectando") Uma exceção em `onTicket` (ex.:
+//    `RTCPeerConnection.setConfiguration` recusando a configuração) ou em
+//    `createSocket` deixava `connecting = true` para sempre e todo `connect()`
+//    seguinte virava no-op. Agora a tentativa é encerrada como falha de ticket.
+// 5. Os prazos de liveness, de signal_ready e de abertura chamavam `close()` e
+//    esperavam o `onclose`; com o TCP morto ele leva ~1 min ou nunca vem, e
+//    `connect()` só aceita outra tentativa sem socket vivo. Agora o socket é
+//    ABANDONADO: handlers soltos, `close()` de melhor esforço e `onSocketClose`
+//    disparado na hora com um código local (SIGNAL_LOCAL_CLOSE_CODES). Um
+//    socket preso em CLOSING também é abandonado pelo próximo `connect()`.
 export type SignalPhase = "idle" | "fetching-ticket" | "opening-socket" | "awaiting-signal-ready" | "ready";
 
 export type SignalSocketLike = {
@@ -47,6 +57,10 @@ export const SIGNAL_SOCKET_CONNECTING = 0;
 export const SIGNAL_SOCKET_OPEN = 1;
 export const SIGNAL_SOCKET_CLOSING = 2;
 export const SIGNAL_SOCKET_CLOSED = 3;
+
+/** Códigos de fechamento decididos AQUI (o socket foi abandonado sem esperar o `onclose` do navegador). Faixa 4900+, que
+ *  o backend nunca usa; aparecem também no relatório de conexão (connection-report.ts). */
+export const SIGNAL_LOCAL_CLOSE_CODES = { liveness: 4900, signalReady: 4901, socketOpen: 4902, stuckClosing: 4903, watchdogReset: 4905 } as const;
 
 export type SignalConnectDeps<TTicket> = {
   /** Lido no INÍCIO de cada tentativa — deve refletir a última sessão CONFIRMADA (signal_ready), nunca a candidata de uma tentativa anterior ainda não confirmada. */
@@ -85,8 +99,8 @@ export type SignalConnectCallbacks<TTicket> = {
 };
 
 export class VoiceSignalConnection<TTicket> {
-  private epochCounter = 0;
-  private currentEpochValue = 0;
+  private epochCounter: number;
+  private currentEpochValue: number;
   private connecting = false;
   private currentSocket: SignalSocketLike | null = null;
   private ticketAbort: AbortController | null = null;
@@ -99,6 +113,13 @@ export class VoiceSignalConnection<TTicket> {
   private readyThisAttempt = false;
   private deps: SignalConnectDeps<TTicket> | null = null;
   private callbacks: SignalConnectCallbacks<TTicket> = {};
+
+  /** `epochBase`: a conexão que substitui outra (reinício do watchdog) continua a numeração, para uma mensagem atrasada
+   *  da conexão antiga nunca bater com a época de uma tentativa da nova. */
+  constructor(epochBase = 0) {
+    this.epochCounter = epochBase;
+    this.currentEpochValue = epochBase;
+  }
 
   get phase(): SignalPhase { return this.phaseValue; }
   get epoch(): number { return this.currentEpochValue; }
@@ -124,6 +145,9 @@ export class VoiceSignalConnection<TTicket> {
   connect(deps: SignalConnectDeps<TTicket>, callbacks: SignalConnectCallbacks<TTicket> = {}): void {
     this.deps = deps;
     this.callbacks = callbacks;
+    if (this.disposed || this.connecting) return;
+    // Preso fechando (o `onclose` não veio): abandona e segue com a tentativa nova (bug #5 no cabeçalho).
+    if (this.currentSocket && this.currentSocket.readyState === SIGNAL_SOCKET_CLOSING) this.abandonSocket(this.currentSocket, this.currentEpochValue, SIGNAL_LOCAL_CLOSE_CODES.stuckClosing, "socket preso fechando");
     if (this.disposed || this.connecting) return;
     if (this.currentSocket && this.currentSocket.readyState !== SIGNAL_SOCKET_CLOSED) return;
     this.connecting = true;
@@ -153,19 +177,29 @@ export class VoiceSignalConnection<TTicket> {
     }
     if (this.ticketAbort === controller) this.ticketAbort = null;
     if (!this.isCurrentEpoch(epoch)) return; // ticket de época antiga — ignorado
-    const candidateSessionId = deps.getTicketSessionId(ticket);
-    this.callbacks.onTicket?.(ticket, candidateSessionId, epoch);
-    if (!this.isCurrentEpoch(epoch)) return;
-
-    this.setPhase("opening-socket", epoch);
-    const socket = deps.createSocket(ticket);
+    let socket: SignalSocketLike;
+    try {
+      const candidateSessionId = deps.getTicketSessionId(ticket);
+      this.callbacks.onTicket?.(ticket, candidateSessionId, epoch);
+      if (!this.isCurrentEpoch(epoch)) return;
+      this.setPhase("opening-socket", epoch);
+      socket = deps.createSocket(ticket);
+    } catch (error) {
+      // Bug #4: nunca deixa `connecting` preso. A tentativa vira uma falha de ticket comum (quem chama reagenda).
+      if (!this.isCurrentEpoch(epoch)) return;
+      this.connecting = false;
+      this.currentSocket = null;
+      this.setPhase("idle", epoch);
+      this.callbacks.onTicketFailed?.(error, epoch);
+      return;
+    }
     this.currentSocket = socket;
     this.connecting = false; // a partir daqui, `currentSocket` já garante o single-flight sozinho
 
     this.socketOpenTimer = deps.setTimeout(() => {
       this.socketOpenTimer = null;
       if (this.currentSocket !== socket || !this.isCurrentEpoch(epoch)) return;
-      if (socket.readyState !== SIGNAL_SOCKET_OPEN) socket.close();
+      if (socket.readyState !== SIGNAL_SOCKET_OPEN) this.abandonSocket(socket, epoch, SIGNAL_LOCAL_CLOSE_CODES.socketOpen, "socket não abriu a tempo");
     }, deps.socketOpenTimeoutMs);
 
     const isCurrentSocket = () => this.currentSocket === socket && this.isCurrentEpoch(epoch);
@@ -181,7 +215,7 @@ export class VoiceSignalConnection<TTicket> {
         this.signalReadyTimer = null;
         if (!isCurrentSocket() || this.readyThisAttempt) return;
         this.callbacks.onSignalReadyTimeout?.(epoch);
-        socket.close();
+        this.abandonSocket(socket, epoch, SIGNAL_LOCAL_CLOSE_CODES.signalReady, "signal_ready não chegou");
       }, deps.signalReadyTimeoutMs);
       this.callbacks.onSocketOpen?.(socket, epoch);
     };
@@ -196,15 +230,35 @@ export class VoiceSignalConnection<TTicket> {
     };
     socket.onclose = (event) => {
       if (this.currentSocket !== socket) return; // já substituído — este onclose é de uma tentativa velha
-      this.currentSocket = null;
-      this.connecting = false;
-      if (this.socketOpenTimer !== null) { deps.clearTimeout(this.socketOpenTimer); this.socketOpenTimer = null; }
-      if (this.signalReadyTimer !== null) { deps.clearTimeout(this.signalReadyTimer); this.signalReadyTimer = null; }
-      this.stopLiveness();
-      const wasReady = this.readyThisAttempt;
-      if (this.isCurrentEpoch(epoch)) this.setPhase("idle", epoch);
-      this.callbacks.onSocketClose?.({ code: event.code, reason: event.reason }, epoch, wasReady);
+      this.finishSocket(epoch, { code: event.code, reason: event.reason });
     };
+  }
+
+  private finishSocket(epoch: number, info: { code: number; reason?: string }): void {
+    this.currentSocket = null;
+    this.connecting = false;
+    if (this.deps) {
+      if (this.socketOpenTimer !== null) this.deps.clearTimeout(this.socketOpenTimer);
+      if (this.signalReadyTimer !== null) this.deps.clearTimeout(this.signalReadyTimer);
+    }
+    this.socketOpenTimer = null;
+    this.signalReadyTimer = null;
+    this.stopLiveness();
+    const wasReady = this.readyThisAttempt;
+    if (this.isCurrentEpoch(epoch)) this.setPhase("idle", epoch);
+    this.callbacks.onSocketClose?.(info, epoch, wasReady);
+  }
+
+  /** Bug #5: solta o socket sem esperar o `onclose` do navegador (que pode nunca vir com o TCP morto) e avisa o fechamento na hora. */
+  private abandonSocket(socket: SignalSocketLike, epoch: number, code: number, reason: string): void {
+    if (this.currentSocket !== socket) return;
+    socket.onopen = null;
+    socket.onmessage = null;
+    socket.onerror = null;
+    socket.onclose = null;
+    // 4900+: o backend trata como queda (linger), nunca como saída definitiva; a retomada continua possível.
+    try { if (socket.readyState === SIGNAL_SOCKET_OPEN) socket.close(code, reason); else socket.close(); } catch { /* melhor esforço: o socket já está sendo descartado */ }
+    this.finishSocket(epoch, { code, reason });
   }
 
   /**
@@ -218,6 +272,9 @@ export class VoiceSignalConnection<TTicket> {
    */
   confirmReady(epoch: number): boolean {
     if (!this.isCurrentEpoch(epoch)) return false;
+    // Idempotente: o room-client confirma na CHEGADA do signal_ready (antes da fila, para o prazo de 8 s nunca vencer por
+    // causa de um item lento na frente) e de novo ao processá-lo. A segunda chamada não reinicia nada.
+    if (this.readyThisAttempt && this.phaseValue === "ready") return true;
     this.readyThisAttempt = true;
     if (this.signalReadyTimer !== null && this.deps) { this.deps.clearTimeout(this.signalReadyTimer); this.signalReadyTimer = null; }
     this.phaseValue = "ready";
@@ -236,7 +293,7 @@ export class VoiceSignalConnection<TTicket> {
       const now = deps.now?.() ?? Date.now();
       if (now - this.lastActivityAt >= (deps.livenessStaleMs ?? Infinity)) {
         this.callbacks.onLivenessTimeout?.(epoch);
-        socket.close();
+        this.abandonSocket(socket, epoch, SIGNAL_LOCAL_CLOSE_CODES.liveness, "sem atividade");
       }
     }, checkMs);
   }
@@ -259,7 +316,7 @@ export class VoiceSignalConnection<TTicket> {
    * montagem/tentativa de sala, como já é o padrão do efeito em
    * room-client.tsx.
    */
-  dispose(): void {
+  dispose(code = 1000, reason = "saindo da sala"): void {
     this.disposed = true;
     this.epochCounter += 1;
     this.currentEpochValue = this.epochCounter;
@@ -280,8 +337,9 @@ export class VoiceSignalConnection<TTicket> {
       socket.onmessage = null;
       socket.onerror = null;
       socket.onclose = null;
-      if (socket.readyState === SIGNAL_SOCKET_OPEN) socket.close(1000, "saindo da sala");
-      else socket.close();
+      // 1000 = saída definitiva (o backend não linga a vaga). O reinício do watchdog passa um código 4900+ quando quer
+      // preservar a retomada.
+      try { if (socket.readyState === SIGNAL_SOCKET_OPEN) socket.close(code, reason); else socket.close(); } catch { /* melhor esforço */ }
     }
   }
 }

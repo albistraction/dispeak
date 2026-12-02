@@ -112,7 +112,7 @@ test("ping ao servidor é um eco leve pela sinalização, sem tocar o backplane 
   assert.ok(backend.indexOf("TryReadPing(rawMessage") < backend.indexOf("await _backplane.RenewSessionAsync(channelId, current.SessionId"));
   assert.match(client, /type: "ping", id/);
   // o pong é respondido antes da fila serializada de mensagens (uma oferta em processamento não infla o ping)
-  assert.match(client, /parsed\.type === "pong"[\s\S]{0,120}inboundSignalQueue\.push/);
+  assert.match(client, /parsed\.type === "pong"\) \{ signalPingsRef\.current\.get\(parsed\.id\)\?\.\(\); return; \}[\s\S]{0,700}inboundSignalQueue\.push/);
 });
 
 test("o teste de upload vai para o SFU (WebRTC), nunca para o backend", async () => {

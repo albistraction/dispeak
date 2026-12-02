@@ -9,7 +9,8 @@ import type { StreamLogEntry } from "./stream-log";
 
 type RawStats = { type?: string; id?: string; [key: string]: unknown };
 
-export type QualityReportKind = "quality" | "watch_failed";
+/** "connection" (2026-12-02): a chamada da própria pessoa ficou presa sem conexão (connection-report.ts). */
+export type QualityReportKind = "quality" | "watch_failed" | "connection";
 /** Linhas guardadas do "Conectando…" (2 tentativas de 12 s = ~24 linhas; folga para o "Tentar de novo"). */
 export const WATCH_LOG_LIMIT = 90;
 /** Teto da mensagem de erro da assinatura no SFU no log. */

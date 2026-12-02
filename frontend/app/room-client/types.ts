@@ -28,7 +28,7 @@ export type ChatMediaTab = "gifs" | "stickers" | "emoji";
 
 /** `screenSharing` vem do backend (presence_state, signal_ready, peer_joined); `media` é o anúncio de tela/webcam pelo SFU guardado
  * no registro da sessão (signal_ready/peer_joined) — a fonte da verdade que substitui os anúncios locais (screen-announcements.ts). */
-export type PeerInfo = { sessionId: string; userId: string; displayName: string; avatarUrl?: string | null; accentColor?: string; level?: number; muted?: boolean; outputMuted?: boolean; joinedAt?: string; callStartedAt?: string | null; lastSeen?: string; screenSharing?: boolean; media?: SnapshotMedia[] | null };
+export type PeerInfo = { sessionId: string; userId: string; displayName: string; avatarUrl?: string | null; accentColor?: string; level?: number; muted?: boolean; outputMuted?: boolean; joinedAt?: string; callStartedAt?: string | null; lastSeen?: string; screenSharing?: boolean; syncSession?: boolean; syncSessionConductor?: boolean; media?: SnapshotMedia[] | null };
 /** Payload authoritativo de início de sessão sincronizada — o mesmo shape trafega em `signal_ready.syncState` e em `SignalMessage["sync_state"].payload`.
  * `epoch` muda sempre que uma sessão nova começa ou o condutor troca — nunca reaproveitado.
  * `revision` é monotônica DENTRO do mesmo epoch; o backend rejeita revision menor que a já aplicada e qualquer mensagem de quem não é o condutor daquele epoch. */

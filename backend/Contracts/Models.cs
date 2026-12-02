@@ -43,7 +43,7 @@ public sealed record BugReportRequest(string Title, string Description);
 public sealed record QualityReportRequest(string? ReportId, string? Role, Guid BroadcasterUserId, string? StreamId, string? Summary, string? Log, string? Kind = null);
 public sealed record QualityReportPartKey(Guid AuthorId, string Role);
 public sealed record QualityReportState(DateTimeOffset? EmailedAt, string? SkippedReason, IReadOnlyCollection<QualityReportPartKey> Parts);
-public sealed record PendingQualityReport(Guid Id, DateTimeOffset CreatedAt, bool HasViewer, bool HasSender);
+public sealed record PendingQualityReport(Guid Id, DateTimeOffset CreatedAt, bool HasViewer, bool HasSender, string Kind = QualityReportRules.KindQuality);
 public sealed record QualityReportPartView(Guid AuthorId, string AuthorName, string Role, string ClientReportId, string Summary, string Log, DateTimeOffset CreatedAt);
 public sealed record QualityReportEmail(Guid Id, Guid RoomId, Guid BroadcasterId, string BroadcasterName, string StreamId, DateTimeOffset CreatedAt, IReadOnlyList<QualityReportPartView> Parts, string Kind = QualityReportRules.KindQuality);
 public sealed record EmailAttachment(string FileName, string Content);

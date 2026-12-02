@@ -76,6 +76,7 @@ internal static class ServiceRegistration
         builder.Services.AddHostedService<SessionCleanupService>();
         // Relatório automático de transmissão ruim (ADR 0006): manda os relatórios prontos por e-mail, no máximo 5 em 24 h.
         builder.Services.AddHostedService<QualityReportService>();
+        builder.Services.AddHostedService<SignalingMetricsReporter>();
 
         var allowedOrigins = (builder.Configuration["FRONTEND_URL"] ?? "http://localhost:3000")
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);

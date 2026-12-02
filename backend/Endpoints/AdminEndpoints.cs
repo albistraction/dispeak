@@ -2,7 +2,7 @@ using static Circulo.Api.EndpointSupport;
 
 namespace Circulo.Api;
 
-// Aprovação de contas pendentes.
+// Aprovação de contas pendentes e monitoramento da sinalização.
 internal static class AdminEndpoints
 {
     public static WebApplication MapAdminEndpoints(this WebApplication app)
@@ -12,6 +12,17 @@ internal static class AdminEndpoints
             var admin = await CurrentUser(context, db, ct);
             if (admin?.Role != "admin") return Results.Forbid();
             return Results.Ok(new { users = (await db.ListPendingAsync(ct)).Select(PublicUser) });
+        });
+
+        // Monitoramento de chamadas e transmissões (só administrador): contadores do ciclo de vida das sessões e o
+        // retrato das sessões conectadas a ESTA instância. Só estados, idades e ids internos — nada de IP, SDP,
+        // candidato ICE ou token (OBS-02).
+        app.MapGet("/api/admin/realtime", async (AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>
+        {
+            var admin = await CurrentUser(context, db, ct);
+            if (admin is null) return Results.Unauthorized();
+            if (admin.Role != "admin") return Results.Forbid();
+            return Results.Ok(new { realtime = await signaling.HealthSnapshotAsync(ct) });
         });
 
         app.MapPost("/api/admin/approve", async (ApproveRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>

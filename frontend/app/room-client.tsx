@@ -4,7 +4,7 @@ import { FormEvent, Suspense, forwardRef, lazy, useCallback, useEffect, useEffec
 import { createPortal } from "react-dom";
 import { RiExternalLinkFill, RiPictureInPictureExitFill, RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiArrowDownSFill, RiAttachmentFill, RiPencilFill, RiEmotionFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill, RiVideoOnFill, RiVideoOffFill, RiMovieFill, RiSoundModuleFill, RiLayoutGridFill, RiErrorWarningFill, RiLoader4Fill, RiRefreshFill, RiRestartFill, RiHistoryFill, RiPulseFill, RiChat3Fill, RiUserAddFill, RiLayoutTop2Fill } from "@remixicon/react";
 import type { EmojiSelection } from "./complete-emoji-picker";
-import { api, apiUrl } from "./api-client";
+import { ApiError, api, apiUrl } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
 import { useEscapeClose } from "./overlay-utils";
 import { StageMenu } from "./room-client/stage-menu";
@@ -55,8 +55,10 @@ import { CallGrid, CallMembersRow, CallStreamVideo, CallTile, type TileStreamCon
 import { CALL_STAGE_IDLE_MS, arrangeCallTiles, buildCallTiles, callStageAutoHides, pickDefaultFocusTile, type CallGridParticipant, type CallGridSource, type CallGridTile } from "./room-client/call-grid-layout";
 import { useCallSpeakerRanks } from "./room-client/use-call-speaker-ranks";
 import { ScreenShareDialog } from "./room-client/screen-share-dialog";
-import { aggregateCallStatus, computeBackoffDelayMs, decideOfferCollision, decideSessionResumption, iceCandidateMatchesRemoteDescription, iceRouteIsStable, isPolitePeer, offerComesFromNewConnection, offerResendDelayMs, offerRestartsIce, perPeerStatus, shouldForceRelay, shouldTeardownAfterSignalingLoss, type SignalingPhase } from "./room-client/connection-recovery";
-import { VoiceSignalConnection, type SignalConnectCallbacks, type SignalConnectDeps, type SignalSocketLike } from "./room-client/voice-signal-connection";
+import { aggregateCallStatus, classifyTicketFailure, closeCodeForcesFreshSession, computeBackoffDelayMs, decideOfferCollision, decideSessionResumption, iceCandidateMatchesRemoteDescription, iceRouteIsStable, isPolitePeer, offerComesFromNewConnection, offerResendDelayMs, offerRestartsIce, perPeerStatus, resumeSessionIdFor, shouldForceRelay, shouldHardResetVoice, shouldTeardownAfterSignalingLoss, type SignalingPhase } from "./room-client/connection-recovery";
+import { VoiceSignalConnection, SIGNAL_LOCAL_CLOSE_CODES, type SignalConnectCallbacks, type SignalConnectDeps, type SignalSocketLike } from "./room-client/voice-signal-connection";
+import { buildSignalHeartbeat, mediaPresence, screenLivenessAction, type ScreenTrackState } from "./room-client/media-presence";
+import { appendConnectionLog, connectionEpisodeReportable, connectionEpisodeSummary, connectionLogEntry, connectionReportStreamId, formatConnectionLog, startConnectionEpisode, type ConnectionEpisode, type ConnectionResume } from "./room-client/connection-report";
 import { buildVoiceChain, type PackageWorklet, type SuppressorWasm, type VoiceChain } from "./room-client/voice-chain";
 import { StreamDebugOverlay } from "./room-client/stream-debug-overlay";
 import { applyOutputToElement, onOutputDeviceChange, routedOutput } from "./audio-output";
@@ -125,6 +127,11 @@ const SOCKET_OPEN_TIMEOUT_MS = 10_000;
 // em "awaiting-signal-ready" para sempre. Fecha só ESTA tentativa e deixa o
 // backoff normal reconectar (ver VoiceSignalConnection.onSignalReadyTimeout).
 const SIGNAL_READY_TIMEOUT_MS = 8_000;
+// Prazo de cada mensagem na fila de sinalização (AsyncSerialQueue.itemTimeoutMs): uma promise do WebRTC que nunca
+// resolve (par fechado no meio da negociação) não pode mais travar a fila e a chamada inteira.
+const SIGNAL_QUEUE_ITEM_TIMEOUT_MS = 10_000;
+// Vigia de chamada presa (shouldHardResetVoice em connection-recovery.ts).
+const STUCK_VOICE_CHECK_MS = 5_000;
 // O edge do Railway pode encerrar um WebSocket ocioso antes do primeiro
 // heartbeat antigo de 10s (em produção os 1006 apareciam ~7s após ready).
 // Envia um frame imediatamente e mantém tráfego de aplicação a cada 5s;
@@ -391,6 +398,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const offlineRetryingRef = useRef(false);
   const nextReconnectAtRef = useRef<number | null>(null);
   const forceFreshSessionRef = useRef(false);
+  // Relatório de conexão presa (connection-report.ts, ADR 0006 extensão de 2026-12-02): o episódio em curso e o último
+  // de cada coisa que a linha do tempo registra (preenchidos pelos callbacks da conexão no efeito de voz).
+  const connectionEpisodeRef = useRef<ConnectionEpisode | null>(null);
+  const connectionDiagRef = useRef<{ attempt: number; closeCode: number | null; closeReason: string | null; ticketStatus: number | null; resume: ConnectionResume; queueTimeouts: number; hardReset: boolean }>({ attempt: 0, closeCode: null, closeReason: null, ticketStatus: null, resume: null, queueTimeouts: 0, hardReset: false });
   const callConnectionRef = useRef<CallConnectionState>(CALL_CONNECTION_IDLE);
   const onCallConnectionStateChangeRef = useRef(onCallConnectionStateChange);
   const sfuRemoteTracksRef = useRef(new Map<string, SfuTrackDescriptor[]>());
@@ -1425,21 +1436,34 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     // filtra por socket/época no recebimento — isto é uma segunda linha de
     // defesa contra uma mensagem processada tardiamente, depois de uma
     // tentativa mais nova já ter começado, confirmar algo que não devia).
-    const inboundSignalQueue = new AsyncSerialQueue<{ message: SignalMessage; epoch: number }>(
+    // Prazo por item (SIGNAL_QUEUE_ITEM_TIMEOUT_MS): um handler preso numa promise do WebRTC que nunca resolve (par
+    // fechado no meio de createOffer/setRemoteDescription) não pode matar a fila — antes, o próximo signal_ready nunca
+    // era processado e a chamada ficava em "Reconectando…" até o F5. Itens de uma época que já não vale são descartados.
+    const createInboundSignalQueue = () => new AsyncSerialQueue<{ message: SignalMessage; epoch: number }>(
       ({ message, epoch }) => handleSignalMessage(message, epoch),
       {
         maxPending: 300,
+        itemTimeoutMs: SIGNAL_QUEUE_ITEM_TIMEOUT_MS,
+        isStale: (item) => !connection.isCurrentEpoch((item as { epoch: number }).epoch),
+        onTimeout: (item) => {
+          connectionDiagRef.current.queueTimeouts += 1;
+          console.warn("Concord: mensagem de sinalização passou do prazo; a fila seguiu sem ela", (item as { message: SignalMessage }).message.type);
+        },
         onDropped: () => { if (active) setNotice("A sinalização recebeu mensagens demais de uma vez; algumas foram descartadas."); },
         onError: (error, item) => console.warn("Concord: falha ao processar mensagem de sinalização", item, error),
       },
     );
+    let inboundSignalQueue = createInboundSignalQueue();
 
     // Máquina de conexão (época monotônica + trava de tentativa única) — ver
     // app/room-client/voice-signal-connection.ts. `voiceSignalConnectionRef`
     // permite a `handleSignalMessage` (definida fora deste efeito) confirmar
-    // um `signal_ready` só se a época dele ainda for a vigente.
-    const connection = new VoiceSignalConnection<{ ticket: string; sessionId: string } & TurnConfiguration>();
+    // um `signal_ready` só se a época dele ainda for a vigente. `let`: o vigia
+    // de chamada presa (hardResetVoice) troca a conexão inteira por uma nova.
+    let connection = new VoiceSignalConnection<{ ticket: string; sessionId: string } & TurnConfiguration>();
     voiceSignalConnectionRef.current = connection;
+    connectionDiagRef.current = { attempt: 0, closeCode: null, closeReason: null, ticketStatus: null, resume: null, queueTimeouts: 0, hardReset: false };
+    connectionEpisodeRef.current = null;
 
     const clearMeshTeardownTimer = () => {
       if (meshTeardownTimerRef.current === null) return;
@@ -1470,6 +1494,19 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       updatePeerStatus();
     };
 
+    // Saída definitiva decidida pelo servidor (sala removida 4004, acesso perdido 403/404, login expirado 401): nunca
+    // reconecta — fica igual a desligar, com o motivo no aviso.
+    const leaveVoiceDefinitively = (message: string) => {
+      signalingPhaseRef.current = "failed";
+      localSessionIdRef.current = "";
+      clearMeshTeardownTimer();
+      signalingDisconnectedAtRef.current = null;
+      connectionEpisodeRef.current = null; // sair não é "voltou": o episódio não vira relatório
+      closeVoiceMesh();
+      setNotice(message);
+      onVoiceChannelUnavailable();
+    };
+
     const armMeshTeardownTimer = () => {
       if (meshTeardownTimerRef.current !== null) return;
       meshTeardownTimerRef.current = window.setTimeout(() => {
@@ -1495,8 +1532,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         // Um par já forçado a "relay" (ver ICE_RELAY_FALLBACK_ATTEMPTS) não pode
         // voltar a "all" só porque as credenciais TURN foram renovadas — isso
         // desfaria o fallback bem na hora em que ele está tentando estabilizar.
-        const forcedRelay = peer.getConfiguration().iceTransportPolicy === "relay";
-        peer.setConfiguration(forcedRelay ? { ...nextConfig, iceTransportPolicy: "relay" } : nextConfig);
+        // Por par e com try/catch (como cloudflare-sfu.ts): um par que recusa a configuração (fechado, ou o navegador
+        // não aceita trocar algo) não pode derrubar a tentativa de conexão inteira — isto roda dentro de onTicket.
+        try {
+          const forcedRelay = peer.getConfiguration().iceTransportPolicy === "relay";
+          peer.setConfiguration(forcedRelay ? { ...nextConfig, iceTransportPolicy: "relay" } : nextConfig);
+        } catch (error) { console.warn("Concord: o par recusou a configuração ICE renovada", sessionId, error); continue; }
         if (peer.iceConnectionState === "failed" || peer.iceConnectionState === "disconnected") void restartIcePeer(sessionId);
       }
       // O SFU usa o mesmo TURN (sfuIceServers): renova junto, senão a alocação dele expira com a credencial antiga.
@@ -1534,6 +1575,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // Sem teto de tentativas: a voz só para de tentar quando a pessoa sai.
       const delay = fastRetryMs ?? computeBackoffDelayMs(reconnectAttempt, VOICE_RECONNECT_BACKOFF);
       reconnectAttempt += 1;
+      connectionDiagRef.current.attempt = reconnectAttempt;
       nextReconnectAtRef.current = Date.now() + delay;
       updatePeerStatus(); // aggregateCallStatus já preserva "recovering" sozinho quando é o caso
       reconnectTimer = window.setTimeout(() => {
@@ -1556,16 +1598,28 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       nextReconnectAtRef.current = null;
       connection.connect(connectionDeps, connectionCallbacks);
     };
-    const handleOnline = () => nudgeReconnect();
-    const handleVisibilityOrResume = () => { if (document.visibilityState === "visible") nudgeReconnect(); };
+    // Também passa pelo vigia de chamada presa na hora: voltar da suspensão (Page Lifecycle "resume"), da aba escondida
+    // ou da rede caída é justamente quando uma transição perdida aparece. Antes, com um socket preso fechando, estes
+    // eventos eram engolidos (connect() virava no-op); agora o socket preso é abandonado por connect() mesmo.
+    const handleOnline = () => { nudgeReconnect(); checkStuckVoice(); };
+    const handleVisibilityOrResume = () => { if (document.visibilityState === "visible") { nudgeReconnect(); checkStuckVoice(); } };
     window.addEventListener("online", handleOnline);
     document.addEventListener("visibilitychange", handleVisibilityOrResume);
     window.addEventListener("pageshow", handleVisibilityOrResume);
+    window.addEventListener("focus", handleVisibilityOrResume);
+    document.addEventListener("resume", handleVisibilityOrResume);
 
     const startSignalHeartbeat = (socket: SignalSocketLike) => {
       if (signalHeartbeatTimer !== null) window.clearInterval(signalHeartbeatTimer);
+      // Leva o retrato VERDADEIRO da mídia (tela viva, sessão sincronizada): o backend corrige o selo "Ao vivo" se
+      // alguma transição se perdeu, com ou sem microfone. No mesmo tick, intenção de transmitir com a faixa já
+      // encerrada = para a transmissão (o `ended` pode ter se perdido).
       const sendHeartbeat = () => {
-        if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "heartbeat" }));
+        if (screenLivenessAction({ sharing: screenSharingRef.current, videoTrack: localScreenTrackState() }) === "parar") {
+          console.warn("Concord: a faixa da tela acabou sem aviso; encerrando a transmissão");
+          void stopSharing();
+        }
+        if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(buildSignalHeartbeat(localMediaPresence())));
       };
       // Não deixa uma janela ociosa entre o upgrade e o primeiro tick — foi
       // justamente nela que o edge encerrava a conexão com 1006.
@@ -1588,7 +1642,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // handleSignalMessage, nunca por aqui — ver decideSessionResumption).
       // Depois de um 4012 (lease perdido) a sessão antiga já saiu do roster:
       // a próxima entrada é uma sessão NOVA, sem resumeSessionId.
-      getResumeSessionId: () => signalingPhaseRef.current === "recovering" && !forceFreshSessionRef.current ? localSessionIdRef.current : "",
+      getResumeSessionId: () => resumeSessionIdFor({ signalingPhase: signalingPhaseRef.current, forceFreshSession: forceFreshSessionRef.current, confirmedSessionId: localSessionIdRef.current }),
       fetchTicket: async (resumeSessionId, signal) => {
         const query = resumeSessionId ? `?resumeSessionId=${encodeURIComponent(resumeSessionId)}` : "";
         // Timeout próprio (independente do timeout de abertura do socket):
@@ -1668,6 +1722,21 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       onTicketFailed: (error, epoch) => {
         if (!active) return;
         console.debug(`Concord: sinalização época=${epoch} falhou ao buscar ticket`, error);
+        const status = error instanceof ApiError ? error.status : null;
+        connectionDiagRef.current.ticketStatus = status ?? 0;
+        // Nem toda falha é "tenta de novo": login expirado e sala inacessível deixavam a pessoa em "Reconectando…"
+        // para sempre; o 409 da sessão anterior encerrando tem prazo próprio (classifyTicketFailure).
+        const decision = classifyTicketFailure({
+          status, retryAfterMs: error instanceof ApiError ? error.retryAfterMs : null,
+          resuming: signalingPhaseRef.current === "recovering" && Boolean(localSessionIdRef.current) && !forceFreshSessionRef.current,
+          sinceDropMs: signalingDisconnectedAtRef.current === null ? null : Date.now() - signalingDisconnectedAtRef.current,
+        });
+        if (decision.action === "login") { leaveVoiceDefinitively("Sua sessão expirou. Entre de novo para voltar à chamada."); return; }
+        if (decision.action === "leave") { leaveVoiceDefinitively("Esta chamada não está mais disponível para você."); return; }
+        if (decision.action === "fresh") {
+          console.warn("Concord: a retomada da sessão não vai mais acontecer; entrando com sessão nova");
+          forceFreshSessionRef.current = true;
+        }
         // Fora da janela de 60 s o dock já diz "Sem conexão — tentando de novo": sem toast a cada tentativa.
         if (!localSessionIdRef.current) { if (!offlineRetryingRef.current) setNotice(error instanceof Error ? `${error.message} Tentando novamente…` : "Não foi possível abrir a sinalização. Tentando novamente…"); }
         else {
@@ -1676,7 +1745,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           updatePeerStatus();
           armMeshTeardownTimer();
         }
-        scheduleReconnect();
+        scheduleReconnect(decision.delayMs);
       },
       onSocketOpen: (socket) => {
         if (!active) return;
@@ -1690,6 +1759,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         catch { if (active) setNotice("A chamada recebeu uma mensagem de sinalização inválida."); return; }
         // fora da fila serializada: uma oferta sendo processada não pode inflar o ping ao servidor
         if (parsed.type === "pong") { signalPingsRef.current.get(parsed.id)?.(); return; }
+        // signal_ready confirmado NA CHEGADA (FE-07 continua: "conectado" só depois de um signal_ready de verdade):
+        // um item lento na frente da fila não pode fazer o prazo de 8 s vencer e derrubar uma tentativa já aceita. A
+        // reconciliação da malha segue na fila, em ordem; lá o confirmReady repetido é no-op.
+        if (parsed.type === "signal_ready") connection.confirmReady(epoch);
         inboundSignalQueue.push({ message: parsed, epoch });
       },
       onSocketError: () => { if (active) updatePeerStatus(); },
@@ -1705,16 +1778,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         stopSignalHeartbeat();
         signalSocketRef.current = null;
         presenceConfirmedRef.current = false;
+        connectionDiagRef.current.closeCode = info.code;
+        connectionDiagRef.current.closeReason = info.reason || null;
 
         if (info.code === 4004) {
           // Sala removida pelo backend: definitivo, nunca reconecta.
-          signalingPhaseRef.current = "failed";
-          localSessionIdRef.current = "";
-          clearMeshTeardownTimer();
-          signalingDisconnectedAtRef.current = null;
-          closeVoiceMesh();
-          setNotice("Esta sala de voz foi removida.");
-          onVoiceChannelUnavailable();
+          leaveVoiceDefinitively("Esta sala de voz foi removida.");
           return;
         }
 
@@ -1744,10 +1813,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           if (sessionLost.repeated) sessionFlappingUntilRef.current = Date.now() + SESSION_LOST_REPEAT_WINDOW_MS;
         }
         const fastRetryMs = info.code === SERVER_DRAINING_CLOSE_CODE ? 300 + Math.round(Math.random() * 900) : sessionLost?.delayMs;
-        // Lease perdido: o servidor já tirou esta sessão do roster e avisou a
-        // sala. A próxima tentativa entra como sessão nova (sem resumeSessionId);
-        // signal_ready com sessionId novo reconstrói a malha e republica a tela.
-        if (info.code === SESSION_LOST_CLOSE_CODE) forceFreshSessionRef.current = true;
+        // Lease perdido (4012) ou retomada expirada (4010): o servidor já tirou
+        // esta sessão do roster. A próxima tentativa entra como sessão nova (sem
+        // resumeSessionId); signal_ready com sessionId novo reconstrói a malha e
+        // republica a tela. Antes o 4010 caía no caminho genérico e repetia a
+        // mesma retomada expirada para sempre.
+        if (closeCodeForcesFreshSession(info.code)) {
+          forceFreshSessionRef.current = true;
+          if (info.code === 4010) connectionDiagRef.current.resume = "expired";
+        }
 
         // localSessionIdRef só é preenchida por um signal_ready CONFIRMADO
         // (handleSignalMessage) — vazia aqui significa que esta montagem
@@ -1782,10 +1856,68 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       reconnectAttempt = 0;
       nudgeReconnect();
     };
+
+    // Vigia de chamada presa (shouldHardResetVoice): último recurso para nenhuma transição perdida deixar a pessoa em
+    // "Reconectando…"/"Sem conexão" até o F5. Roda a cada 5 s e nos eventos de volta (online, aba visível, foco,
+    // "resume"). Reinício "fresh" = sessão nova (só depois do linger de 75 s, para não competir com uma retomada
+    // legítima); senão só troca a conexão e a fila, mantendo a retomada. O microfone continua; a tela, se ainda
+    // capturada, é republicada pelo caminho de sessão nova do signal_ready (localSessionIdRef é mantida de propósito
+    // como "a última confirmada": é ela que faz o signal_ready com sessionId novo reconstruir a malha e republicar).
+    let notConnectedSince: number | null = null;
+    let unconfirmedSince: number | null = null;
+    let watchedAttemptPhase = connection.phase;
+    let attemptPhaseSince: number | null = Date.now();
+    let lastHardResetAt: number | null = null;
+    const hardResetVoice = (decision: NonNullable<ReturnType<typeof shouldHardResetVoice>>) => {
+      lastHardResetAt = Date.now();
+      connectionDiagRef.current.hardReset = true;
+      console.warn(`Concord: chamada presa (${decision.reason}); refazendo a conexão ${decision.fresh ? "do zero, com sessão nova" : "mantendo a retomada"}`);
+      if (reconnectTimer !== null) { window.clearTimeout(reconnectTimer); reconnectTimer = null; }
+      nextReconnectAtRef.current = null;
+      stopSignalHeartbeat();
+      signalSocketRef.current = null;
+      presenceConfirmedRef.current = false;
+      inboundSignalQueue.dispose();
+      const previous = connection;
+      // fresh: 1000 = saída definitiva no backend (os outros recebem peer_left na hora); senão 4905 = queda (linger).
+      previous.dispose(decision.fresh ? 1000 : SIGNAL_LOCAL_CLOSE_CODES.watchdogReset, "reinício local");
+      connection = new VoiceSignalConnection<{ ticket: string; sessionId: string } & TurnConfiguration>(previous.epoch + 1);
+      voiceSignalConnectionRef.current = connection;
+      inboundSignalQueue = createInboundSignalQueue();
+      watchedAttemptPhase = connection.phase;
+      attemptPhaseSince = Date.now();
+      if (decision.fresh) {
+        forceFreshSessionRef.current = true;
+        closeVoiceMesh({ keepSignalIntents: true });
+      }
+      if (localSessionIdRef.current) {
+        if (signalingDisconnectedAtRef.current === null) signalingDisconnectedAtRef.current = Date.now();
+        signalingPhaseRef.current = "recovering";
+      } else signalingPhaseRef.current = "connecting";
+      updatePeerStatus();
+      connection.connect(connectionDeps, connectionCallbacks);
+    };
+    const checkStuckVoice = () => {
+      if (!active) return;
+      const now = Date.now();
+      const phase = signalingPhaseRef.current;
+      notConnectedSince = phase === "connected" ? null : notConnectedSince ?? now;
+      unconfirmedSince = phase === "connected" && !presenceConfirmedRef.current ? unconfirmedSince ?? now : null;
+      if (connection.phase !== watchedAttemptPhase) { watchedAttemptPhase = connection.phase; attemptPhaseSince = now; }
+      observeConnectionEpisode();
+      const decision = shouldHardResetVoice({ now, inVoice: true, online: navigator.onLine, signalingPhase: phase, notConnectedSince, attemptPhase: connection.phase, attemptPhaseSince, unconfirmedSince, lastResetAt: lastHardResetAt });
+      if (decision) hardResetVoice(decision);
+    };
+    const stuckVoiceTimer = window.setInterval(checkStuckVoice, STUCK_VOICE_CHECK_MS);
+
     connection.connect(connectionDeps, connectionCallbacks);
 
     return () => {
       manualRetryRef.current = null;
+      window.clearInterval(stuckVoiceTimer);
+      window.removeEventListener("focus", handleVisibilityOrResume);
+      document.removeEventListener("resume", handleVisibilityOrResume);
+      connectionEpisodeRef.current = null; // saída: o episódio em curso nunca vira relatório
       // Desmonte do efeito = saída manual desta sala de voz (usuário desligou,
       // trocou de canal, ou o componente inteiro desmontou) — o único outro
       // lugar que ainda faz teardown completo é teardownAfterSignalingLoss,
@@ -2173,6 +2305,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       callStartedAt: peer.callStartedAt ?? null,
       lastSeen: peer.lastSeen ?? now,
       screenSharing: typeof peer.screenSharing === "boolean" ? peer.screenSharing : undefined,
+      // Antes descartados: o `??` de upsertRealtimePresence congelava o último valor e o selo da sessão sincronizada
+      // não apagava. Só repassa quando o backend mandou booleano (payload antigo continua preservando o anterior).
+      syncSession: typeof peer.syncSession === "boolean" ? peer.syncSession : undefined,
+      syncSessionConductor: typeof peer.syncSessionConductor === "boolean" ? peer.syncSessionConductor : undefined,
     };
   }
 
@@ -2191,6 +2327,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       // depois da decisão, nunca no momento em que o ticket é aceito.
       const previousConfirmedSessionId = localSessionIdRef.current;
       const isResume = decideSessionResumption(previousConfirmedSessionId, data.sessionId);
+      connectionDiagRef.current.resume = isResume ? "resumed" : "new"; // relatório de conexão (um "expired" anterior já ficou nas linhas)
       forceFreshSessionRef.current = false;
       presenceConfirmedRef.current = true;
       everConfirmedRef.current = true;
@@ -2433,7 +2570,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         console.debug("Concord: o par recriou a conexão; recriando a daqui para responder", data.senderSessionId);
         removeVoicePeer(data.senderSessionId, { preserveIceRestartState: true });
         peer = createVoiceMeshPeer(data.senderSessionId);
-        if (shouldForceRelay(iceRestartAttemptsRef.current.get(data.senderSessionId) ?? 0, ICE_RELAY_FALLBACK_ATTEMPTS)) peer.setConfiguration({ ...rtcConfigRef.current, iceTransportPolicy: "relay" });
+        if (shouldForceRelay(iceRestartAttemptsRef.current.get(data.senderSessionId) ?? 0, ICE_RELAY_FALLBACK_ATTEMPTS)) forceRelayConfiguration(data.senderSessionId, peer);
       }
       const remoteRestartsIce = offerRestartsIce(peer.remoteDescription?.sdp, data.description?.sdp);
       const { ignoreOffer: ignoreThisOffer, shouldRollback } = decideOfferCollision({
@@ -2476,6 +2613,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         isSettingRemoteAnswerPendingRef.current.set(data.senderSessionId, false);
       }
     }
+  }
+
+  // Força o relay num par. setConfiguration lança em par fechado (ou se o navegador recusar a troca): sem o try/catch, a
+  // exceção escapava do handler da fila de sinalização ou do watchdog e deixava a negociação pela metade.
+  function forceRelayConfiguration(sessionId: string, peer: RTCPeerConnection) {
+    try { peer.setConfiguration({ ...rtcConfigRef.current, iceTransportPolicy: "relay" }); }
+    catch (error) { console.warn("Concord: o par recusou a troca para relay", sessionId, error); }
   }
 
   async function flushPendingIce(sessionId: string, peer: RTCPeerConnection) {
@@ -2555,7 +2699,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const attempts = (iceRestartAttemptsRef.current.get(targetSessionId) ?? 0) + 1;
     iceRestartAttemptsRef.current.set(targetSessionId, attempts);
     const forcingRelay = shouldForceRelay(attempts, ICE_RELAY_FALLBACK_ATTEMPTS) && peer.getConfiguration().iceTransportPolicy !== "relay";
-    if (forcingRelay) peer.setConfiguration({ ...rtcConfigRef.current, iceTransportPolicy: "relay" });
+    if (forcingRelay) forceRelayConfiguration(targetSessionId, peer);
 
     // O canal de controle (chat/voto/sincronia) roda sobre o mesmo DTLS/SCTP do
     // ICE: quando o ICE cai de vez ("failed"), o navegador fecha o datachannel
@@ -2674,7 +2818,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       removeVoicePeer(targetSessionId, { preserveIceRestartState: true });
       if (stillWanted && signalSocketRef.current?.readyState === WebSocket.OPEN) {
         const nextPeer = createVoiceMeshPeer(targetSessionId);
-        if (shouldForceRelay(attempts, ICE_RELAY_FALLBACK_ATTEMPTS)) nextPeer.setConfiguration({ ...rtcConfigRef.current, iceTransportPolicy: "relay" });
+        if (shouldForceRelay(attempts, ICE_RELAY_FALLBACK_ATTEMPTS)) forceRelayConfiguration(targetSessionId, nextPeer);
         void offerToPeer(targetSessionId);
       }
     }, timeoutMs);
@@ -3215,11 +3359,45 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     return sent;
   }
 
-  function postQualityPart(roomId: string, body: QualityReportBody) {
+  function postQualityPart(roomId: string, body: QualityReportBody, sentTitle = "Relatório de qualidade da transmissão enviado") {
     if (!roomId) return;
     void api<{ accepted: boolean }>(`/api/calls/${roomId}/quality-reports`, { method: "POST", body: JSON.stringify(body) })
-      .then(() => setNotice({ kind: "info", title: "Relatório de qualidade da transmissão enviado" }))
-      .catch((error: unknown) => console.warn("Concord: o relatório de qualidade da transmissão não foi enviado", error instanceof Error ? error.message : error));
+      .then(() => setNotice({ kind: "info", title: sentTitle }))
+      .catch((error: unknown) => console.warn("Concord: o relatório automático não foi enviado", error instanceof Error ? error.message : error));
+  }
+
+  // Relatório de conexão presa (connection-report.ts): um episódio começa quando a chamada deixa de estar conectada
+  // com presença confirmada e termina quando volta. Chamado a cada mudança de estado (publishCallConnectionState) e
+  // pelo vigia de 5 s. Só estados e números: nunca IP, candidato ICE, SDP, token ou URL. Sair da chamada descarta.
+  function observeConnectionEpisode() {
+    const connection = voiceSignalConnectionRef.current;
+    if (!connection) { connectionEpisodeRef.current = null; return; }
+    const now = Date.now();
+    const healthy = signalingPhaseRef.current === "connected" && presenceConfirmedRef.current;
+    let episode = connectionEpisodeRef.current;
+    const diag = connectionDiagRef.current;
+    if (!episode) {
+      if (healthy || !activeVoiceChannelId) return;
+      episode = startConnectionEpisode(now, crypto.randomUUID().replace(/-/g, "").slice(0, 16), activeVoiceChannelId);
+      connectionEpisodeRef.current = episode;
+      // O código do fechamento que abriu o episódio fica; o resto recomeça.
+      Object.assign(diag, { ticketStatus: null, resume: null, queueTimeouts: 0, hardReset: false });
+    }
+    const peers: Record<string, number> = {};
+    for (const peer of voiceMeshPeersRef.current.values()) peers[peer.connectionState] = (peers[peer.connectionState] ?? 0) + 1;
+    appendConnectionLog(episode, connectionLogEntry(episode, {
+      now, phase: connection.phase, signaling: signalingPhaseRef.current, attempt: diag.attempt, ws: connection.socket?.readyState ?? null,
+      closeCode: diag.closeCode, closeReason: diag.closeReason, ticketStatus: diag.ticketStatus, resume: diag.resume, queueTimeouts: diag.queueTimeouts,
+      hardReset: diag.hardReset, presenceConfirmed: presenceConfirmedRef.current, peers, visible: document.visibilityState === "visible", online: navigator.onLine,
+    }), now);
+    if (!healthy) return;
+    connectionEpisodeRef.current = null;
+    if (!connectionEpisodeReportable({ startedAt: episode.startedAt, endedAt: now, hardReset: episode.hardReset, enabled: qualityReportsRef.current, alreadyReported: false })) return;
+    console.warn("Concord: a chamada ficou presa sem conexão e voltou; enviando o relatório de conexão", Math.round((now - episode.startedAt) / 1000), "s");
+    postQualityPart(episode.roomId, qualityReportBody({
+      reportId: crypto.randomUUID(), role: "sender", broadcasterUserId: user.id, streamId: connectionReportStreamId(episode.key), kind: "connection",
+      summary: connectionEpisodeSummary(episode, now), entries: episode.log, format: (lines) => formatConnectionLog(lines, { userAgent: navigator.userAgent }),
+    }), "Relatório de conexão enviado");
   }
 
   function detachScreenAudio(broadcastId: string) {
@@ -3315,6 +3493,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         error: screenErrorRef.current,
       },
     });
+    observeConnectionEpisode();
     if (sameCallConnectionState(callConnectionRef.current, next)) return;
     callConnectionRef.current = next;
     onCallConnectionStateChangeRef.current?.(next);
@@ -3517,7 +3696,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // e perecível: reenviar 0 num reenvio tardio é inofensivo (o próximo tick
   // do medidor de nível corrige em menos de 100ms).
   function buildPresenceIntent(): object {
-    return { type: "presence_update", level: 0, muted: micMutedRef.current, outputMuted: outputMutedRef.current, screenSharing: screenSharingRef.current, syncSession: Boolean(syncSessionRef.current), syncSessionConductor: Boolean(syncSessionRef.current?.conductor) };
+    return { type: "presence_update", level: 0, muted: micMutedRef.current, outputMuted: outputMutedRef.current, ...localMediaPresence() };
   }
 
   // A malha P2P entrega o nível de fala quase instantaneamente e não depende
@@ -3527,7 +3706,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     broadcastWire({ type: "voice_activity", level, muted, outputMuted });
     // screenSharing/syncSession vão só pro backend (signal-ready/presence), nunca pela
     // malha P2P: servem só pra quem NÃO está na chamada ver o indicador na sidebar.
-    sendSignal({ type: "presence_update", level, muted, outputMuted, screenSharing: screenSharingRef.current, syncSession: Boolean(syncSessionRef.current), syncSessionConductor: Boolean(syncSessionRef.current?.conductor) }, "presence", buildPresenceIntent);
+    sendSignal({ type: "presence_update", level, muted, outputMuted, ...localMediaPresence() }, "presence", buildPresenceIntent);
   }
 
   // Reconstrói o anúncio de tela via SFU a partir do estado ao vivo — usado
@@ -3542,9 +3721,33 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     return { type: "sfu_media_state", kind: "screen", active: true, streamId: state.streamId, sfuSessionId: state.publication.sessionId, sfuTracks: state.publication.tracks, e2ee: state.publication.e2ee === true };
   }
 
-  // A presença com a tela sai na hora da mudança, sem depender do medidor do microfone (sem microfone ele nem roda):
-  // quem assiste e o backend usam `screenSharing` para derrubar anúncio fantasma.
-  function sendScreenPresence() { if (localSessionIdRef.current) sendSignal(buildPresenceIntent(), "presence", buildPresenceIntent); }
+  // A presença com a mídia (tela, sessão sincronizada) sai na hora da mudança, sem depender do medidor do microfone (sem
+  // microfone ele nem roda): quem assiste, a sidebar e o backend usam esses bits para o selo "Ao vivo".
+  function sendMediaPresence() { if (localSessionIdRef.current) sendSignal(buildPresenceIntent(), "presence", buildPresenceIntent); }
+
+  function localScreenTrackState(): ScreenTrackState {
+    const state = screenStreamRef.current?.getVideoTracks()[0]?.readyState;
+    return state === "live" || state === "ended" ? state : null;
+  }
+
+  // Verdade local única (media-presence.ts): transmitindo = intenção ligada E faixa de vídeo viva.
+  function localMediaPresence() {
+    return mediaPresence({ sharing: screenSharingRef.current, videoTrack: localScreenTrackState(), syncSession: syncSessionRef.current });
+  }
+
+  // `ended` da faixa da tela: ligado logo ao guardar o stream, antes de qualquer await da publicação.
+  function watchScreenTrackEnd(stream: MediaStream) {
+    stream.getVideoTracks()[0]?.addEventListener("ended", () => { if (screenSharingRef.current && screenStreamRef.current === stream) void stopSharing(); });
+  }
+
+  // Depois do await da publicação: a captura já foi parada (por `ended`, botão ou vigia) ou a faixa morreu sem o evento.
+  function screenTrackEndedDuringPublish(stream: MediaStream) {
+    if (screenStreamRef.current !== stream) return true;
+    if (screenLivenessAction({ sharing: screenSharingRef.current, videoTrack: localScreenTrackState() }) !== "parar") return false;
+    console.warn("Concord: a faixa da tela acabou durante a publicação; encerrando a transmissão");
+    void stopSharing();
+    return true;
+  }
 
   function sendSfuMediaState(active: boolean, streamId: string, publication?: SfuPublication) {
     if (active && publication) screenSignalStateRef.current = { active: true, streamId, publication };
@@ -4378,6 +4581,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         const nextSession: SyncSession = { id: data.id, conductor: false, mediaUrl: data.mediaUrl, mediaTitle: data.mediaTitle, kind };
         syncSessionRef.current = nextSession;
         setSyncSession(nextSession);
+        sendMediaPresence(); // selo "Ao vivo" da sessão sincronizada: sai na hora, sem depender do medidor do microfone
         setSyncPlayerPaused(data.paused);
         setSyncUrl(data.mediaUrl);
         const shouldSelectSync = selectedViewRef.current === "sync";
@@ -5117,6 +5321,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const session: SyncSession = { id: crypto.randomUUID(), conductor: true, mediaUrl: chosen.url, mediaTitle: chosen.title, kind: "video" };
     syncSessionRef.current = session;
     setSyncSession(session);
+    sendMediaPresence(); // selo "Ao vivo" da sessão sincronizada: sai na hora, sem depender do medidor do microfone
     selectSyncView();
     setSyncReady({});
     const player = videoRef.current;
@@ -5370,6 +5575,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const session: SyncSession = { id: crypto.randomUUID(), conductor: true, mediaUrl: chosen.url, mediaTitle: chosen.title, kind: "youtube" };
     syncSessionRef.current = session;
     setSyncSession(session);
+    sendMediaPresence(); // selo "Ao vivo" da sessão sincronizada: sai na hora, sem depender do medidor do microfone
     selectSyncView();
     setSyncReady({});
     broadcastWire({ type: "sync_start", id: session.id, mediaUrl: session.mediaUrl, mediaTitle: session.mediaTitle, positionSeconds: 0, paused: true, kind: "youtube" });
@@ -5406,6 +5612,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     setFilmesJrEpisodesSeason(null);
     syncAutoplayRef.current = false;
     setSyncSession(null);
+    sendMediaPresence(); // selo "Ao vivo" da sessão sincronizada: sai na hora, sem depender do medidor do microfone
     setSyncReady({});
     setSyncPosition(0);
     setSyncDuration(0);
@@ -6106,7 +6313,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     try {
       screenStreamRef.current = stream;
       screenSharingRef.current = true;
-      sendScreenPresence();
+      // Ligado ANTES de qualquer await: parar pelo botão do navegador durante a publicação no SFU (segundos) perdia o
+      // evento e deixava o selo "Ao vivo" ligado para sempre.
+      watchScreenTrackEnd(stream);
+      sendMediaPresence();
       setScreenSharing(true);
       setScreenHasAudio(stream.getAudioTracks().length > 0);
       applyScreenContentHints(stream);
@@ -6114,12 +6324,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       const transport = await publishScreenTransport(stream);
       // Parada no meio da publicação: nada de UI de "tela ativa" para uma captura já encerrada.
       if (transport === "superseded" && screenStreamRef.current !== stream) return;
+      if (screenTrackEndedDuringPublish(stream)) return;
 
       if (!selectedViewRef.current && !callGridOpenRef.current) selectLocalBroadcast(stream, "local-screen");
       setPlaybackPaused(false);
       playUiSound("stream-start");
       setShareModal(false);
-      stream.getVideoTracks()[0]?.addEventListener("ended", () => { if (screenSharingRef.current) void stopSharing(); });
       const hasAudio = stream.getAudioTracks().length > 0;
       const callVoicesIncluded = hasAudio && shareAudioIncludesCallVoices(displaySurface);
       const profileLabel = screenProfileRef.current === "game" ? "perfil Jogo" : "Máxima nitidez";
@@ -6249,13 +6459,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   async function publishCapturedScreenStream(stream: MediaStream, readyNotice: string) {
     screenStreamRef.current = stream;
     screenSharingRef.current = true;
-    sendScreenPresence();
+    watchScreenTrackEnd(stream); // a captura nativa nunca ligava o `ended`: a faixa morria e o selo ficava
+    sendMediaPresence();
     setScreenSharing(true);
     setScreenHasAudio(stream.getAudioTracks().length > 0);
     applyScreenContentHints(stream);
     broadcastWire({ type: "screen_state", active: true });
     const transport = await publishScreenTransport(stream);
     if (transport === "superseded" && screenStreamRef.current !== stream) return;
+    if (screenTrackEndedDuringPublish(stream)) return;
 
     if (!selectedViewRef.current && !callGridOpenRef.current) selectLocalBroadcast(stream, "local-screen");
     setPlaybackPaused(false);
@@ -6281,7 +6493,15 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     screenTransportStartingRef.current = false;
     outboundStallRef.current = null;
     outboundRecoveryGateRef.current = OUTBOUND_RECOVERY_GATE_IDLE;
-    const streamId = screenStreamRef.current?.id ?? "";
+    const stoppingStream = screenStreamRef.current;
+    const streamId = stoppingStream?.id ?? "";
+    // Selo "Ao vivo" fantasma: a intenção cai e a presença sem tela sai ANTES dos awaits abaixo (parar a captura nativa,
+    // desanunciar no SFU), que podem levar segundos ou nunca voltar. Zerar o stream aqui também faz uma segunda parada
+    // concorrente (botão + `ended` + vigia do heartbeat) virar no-op pela guarda do início.
+    screenStreamRef.current = null;
+    screenSharingRef.current = false;
+    setScreenSharing(false);
+    sendMediaPresence(); // antes do media_stop: quem assiste pode confiar na presença sem tela (presence_state)
     stopScreenTuning();
     if (desktopGameCaptureActiveRef.current) {
       desktopGameCaptureActiveRef.current = false;
@@ -6300,11 +6520,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (senders.audio) peer.removeTrack(senders.audio);
     }
     screenMeshSendersRef.current.clear();
-    screenStreamRef.current?.getTracks().forEach((track) => track.stop());
-    screenStreamRef.current = null;
-    setScreenSharing(false);
-    screenSharingRef.current = false;
-    sendScreenPresence(); // antes do media_stop: quem assiste pode confiar na presença sem tela (presence_state)
+    stoppingStream?.getTracks().forEach((track) => track.stop());
     broadcastWire({ type: "screen_state", active: false });
     if (nativeSourceMinimizedRef.current) {
       nativeSourceMinimizedRef.current = false;

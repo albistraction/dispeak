@@ -14,6 +14,11 @@ import {
   perPeerStatus,
   shouldForceRelay,
   shouldTeardownAfterSignalingLoss,
+  classifyTicketFailure,
+  closeCodeForcesFreshSession,
+  resumeSessionIdFor,
+  shouldHardResetVoice,
+  HARD_RESET_COOLDOWN_MS,
 } from "../frontend/app/room-client/connection-recovery.ts";
 
 test("isPolitePeer é determinístico e simétrico entre os dois lados", () => {
@@ -190,4 +195,53 @@ test("offerRestartsIce: só credenciais ICE todas novas contam como reinício", 
 test("offerResendDelayMs: 4 s, 8 s e teto de 15 s, nunca abaixo do primeiro passo", () => {
   assert.deepEqual([0, 1, 2, 3, 10].map(offerResendDelayMs), [4000, 8000, 15000, 15000, 15000]);
   assert.equal(offerResendDelayMs(-3), 4000);
+});
+
+// ── Persistência da conexão (2026-12-02, "preso em Reconectando") ─────────────────────────────────────────────────────
+test("classifyTicketFailure: cada status vira a ação certa (tabela)", () => {
+  const cases = [
+    [{ status: 401, resuming: true, sinceDropMs: 5_000 }, { action: "login" }],
+    [{ status: 403, resuming: false, sinceDropMs: null }, { action: "leave" }],
+    [{ status: 404, resuming: true, sinceDropMs: 5_000 }, { action: "leave" }],
+    [{ status: 409, retryAfterMs: 1_000, resuming: true, sinceDropMs: 10_000 }, { action: "retry", delayMs: 1_000 }],
+    [{ status: 409, resuming: true, sinceDropMs: 10_000 }, { action: "retry", delayMs: 1_000 }],
+    [{ status: 409, retryAfterMs: 2_500, resuming: true, sinceDropMs: 80_000 }, { action: "fresh", delayMs: 2_500 }],
+    [{ status: 409, resuming: false, sinceDropMs: 80_000 }, { action: "retry", delayMs: 1_000 }],
+    [{ status: 429, retryAfterMs: 7_000, resuming: false, sinceDropMs: null }, { action: "retry", delayMs: 7_000 }],
+    [{ status: 429, resuming: false, sinceDropMs: null }, { action: "retry", delayMs: 5_000 }],
+    [{ status: 429, retryAfterMs: 600_000, resuming: false, sinceDropMs: null }, { action: "retry", delayMs: 60_000 }],
+    [{ status: 502, resuming: true, sinceDropMs: 1_000 }, { action: "retry" }],
+    [{ status: null, resuming: true, sinceDropMs: 1_000 }, { action: "retry" }],
+  ];
+  for (const [input, expected] of cases) assert.deepEqual(classifyTicketFailure(input), expected, JSON.stringify(input));
+});
+
+test("4010 (retomada expirada) e 4012 forçam sessão nova; o resto mantém a retomada", () => {
+  assert.equal(closeCodeForcesFreshSession(4010), true);
+  assert.equal(closeCodeForcesFreshSession(4012), true);
+  for (const code of [1000, 1006, 4009, 4900, 4901]) assert.equal(closeCodeForcesFreshSession(code), false, String(code));
+  assert.equal(resumeSessionIdFor({ signalingPhase: "recovering", forceFreshSession: false, confirmedSessionId: "s-1" }), "s-1");
+  assert.equal(resumeSessionIdFor({ signalingPhase: "recovering", forceFreshSession: true, confirmedSessionId: "s-1" }), "");
+  assert.equal(resumeSessionIdFor({ signalingPhase: "connecting", forceFreshSession: false, confirmedSessionId: "s-1" }), "");
+});
+
+test("shouldHardResetVoice: tabela de quando o vigia refaz a conexão", () => {
+  const base = { now: 1_000_000, inVoice: true, online: true, signalingPhase: "recovering", notConnectedSince: null, attemptPhase: "idle", attemptPhaseSince: null, unconfirmedSince: null, lastResetAt: null };
+  const cases = [
+    ["fora da chamada", { inVoice: false, notConnectedSince: 0 }, null],
+    ["sem rede", { online: false, notConnectedSince: 0 }, null],
+    ["queda curta (dentro do linger)", { notConnectedSince: 1_000_000 - 70_000 }, null],
+    ["fora de connected há mais de 90 s", { notConnectedSince: 1_000_000 - 91_000 }, { reason: "not-connected", fresh: true }],
+    ["fase failed também conta", { signalingPhase: "failed", notConnectedSince: 1_000_000 - 120_000 }, { reason: "not-connected", fresh: true }],
+    ["tentativa presa há 31 s, ainda dentro do linger", { notConnectedSince: 1_000_000 - 40_000, attemptPhase: "fetching-ticket", attemptPhaseSince: 1_000_000 - 31_000 }, { reason: "stuck-attempt", fresh: false }],
+    ["tentativa presa depois do linger", { notConnectedSince: 1_000_000 - 80_000, attemptPhase: "awaiting-signal-ready", attemptPhaseSince: 1_000_000 - 31_000 }, { reason: "stuck-attempt", fresh: true }],
+    ["tentativa andando (fase recente)", { notConnectedSince: 1_000_000 - 40_000, attemptPhase: "opening-socket", attemptPhaseSince: 1_000_000 - 5_000 }, null],
+    ["esperando o backoff (idle) não é tentativa presa", { notConnectedSince: 1_000_000 - 40_000, attemptPhase: "idle", attemptPhaseSince: 1_000_000 - 60_000 }, null],
+    ["conectada sem presença há 61 s", { signalingPhase: "connected", attemptPhase: "ready", unconfirmedSince: 1_000_000 - 61_000 }, { reason: "unconfirmed", fresh: true }],
+    ["conectada sem presença há 30 s", { signalingPhase: "connected", attemptPhase: "ready", unconfirmedSince: 1_000_000 - 30_000 }, null],
+    ["conectada e confirmada", { signalingPhase: "connected", attemptPhase: "ready" }, null],
+    ["logo depois de outro reinício", { notConnectedSince: 0, lastResetAt: 1_000_000 - HARD_RESET_COOLDOWN_MS + 1 }, null],
+    ["passado o intervalo mínimo", { notConnectedSince: 0, lastResetAt: 1_000_000 - HARD_RESET_COOLDOWN_MS }, { reason: "not-connected", fresh: true }],
+  ];
+  for (const [label, overrides, expected] of cases) assert.deepEqual(shouldHardResetVoice({ ...base, ...overrides }), expected, label);
 });

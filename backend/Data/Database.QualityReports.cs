@@ -69,25 +69,29 @@ public sealed partial class AppDatabase
         await using var transaction = await connection.BeginTransactionAsync(ct);
         await using (var lockCommand = new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtext('dispeak-quality-report'))", connection, transaction))
             await lockCommand.ExecuteNonQueryAsync(ct);
-        int emailed;
-        await using (var count = new NpgsqlCommand("SELECT count(*) FROM stream_quality_reports WHERE emailed_at > @since", connection, transaction))
+        int emailed, emailedConnection;
+        await using (var count = new NpgsqlCommand("SELECT count(*) FILTER (WHERE kind <> @connection), count(*) FILTER (WHERE kind = @connection) FROM stream_quality_reports WHERE emailed_at > @since", connection, transaction))
         {
             count.Parameters.AddWithValue("since", now - QualityReportRules.DailyWindow);
-            emailed = Convert.ToInt32(await count.ExecuteScalarAsync(ct) ?? 0);
+            count.Parameters.AddWithValue("connection", QualityReportRules.KindConnection);
+            await using var reader = await count.ExecuteReaderAsync(ct);
+            await reader.ReadAsync(ct);
+            emailed = Convert.ToInt32(reader.GetInt64(0));
+            emailedConnection = Convert.ToInt32(reader.GetInt64(1));
         }
         var pending = new List<PendingQualityReport>();
         await using (var list = new NpgsqlCommand("""
-            SELECT r.id, r.created_at, bool_or(p.role='viewer'), bool_or(p.role='sender')
+            SELECT r.id, r.created_at, bool_or(p.role='viewer'), bool_or(p.role='sender'), r.kind
             FROM stream_quality_reports r JOIN stream_quality_report_parts p ON p.report_id=r.id
             WHERE r.emailed_at IS NULL AND r.skipped_reason IS NULL AND r.attempts < @max
-            GROUP BY r.id, r.created_at
+            GROUP BY r.id, r.created_at, r.kind
             """, connection, transaction))
         {
             list.Parameters.AddWithValue("max", QualityReportRules.MaxSendAttempts);
             await using var reader = await list.ExecuteReaderAsync(ct);
-            while (await reader.ReadAsync(ct)) pending.Add(new PendingQualityReport(reader.GetGuid(0), reader.GetFieldValue<DateTimeOffset>(1), reader.GetBoolean(2), reader.GetBoolean(3)));
+            while (await reader.ReadAsync(ct)) pending.Add(new PendingQualityReport(reader.GetGuid(0), reader.GetFieldValue<DateTimeOffset>(1), reader.GetBoolean(2), reader.GetBoolean(3), reader.GetString(4)));
         }
-        var plan = QualityReportRules.Plan(pending, emailed, now);
+        var plan = QualityReportRules.Plan(pending, emailed, now, emailedConnection);
         var send = plan.Where(item => item.Action == QualityReportAction.Send).Select(item => item.Id).ToArray();
         var skip = plan.Where(item => item.Action == QualityReportAction.SkipDailyLimit).Select(item => item.Id).ToArray();
         if (send.Length > 0)

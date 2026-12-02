@@ -365,6 +365,31 @@ expõe a camada da tela (`idle|starting|live|recovering|mesh-fallback|stopped`)
 e o dock mostra o selo ("Ao vivo", "Recuperando", "Ao vivo · P2P", "Falhou") —
 ver [realtime.md](realtime.md#reconexão).
 
+### Selo "Ao vivo" ao lado do nome (fantasma corrigido em 2026-12-02)
+
+A sidebar mostra o selo quando `member.screenSharing` ou `syncSession && syncSessionConductor`
+(local: `mediaState.screen`/`mediaState.movie && movieConductor`). Ele ficava ligado depois do fim
+da transmissão por transições perdidas; agora:
+
+- A verdade local é **intenção + faixa viva** (`screenIsLive`/`screenLivenessAction` em
+  `frontend/app/room-client/media-presence.ts`); `presence_update` e `heartbeat` usam
+  `localMediaPresence()`.
+- O `ended` da faixa da tela é ligado (`watchScreenTrackEnd`) logo ao guardar o stream, antes de
+  qualquer `await` da publicação, em `shareScreen` e em `publishCapturedScreenStream` (a captura
+  nativa do desktop nem ligava). Depois do `await`, `screenTrackEndedDuringPublish` para se a faixa
+  já tiver morrido.
+- `stopCurrentScreen` zera o stream, a intenção e manda a presença sem tela **antes** dos `await`
+  (parar a captura nativa, desanunciar no SFU); uma segunda parada concorrente vira no-op.
+- Início, fim e troca de condutor da sessão sincronizada mandam a presença na hora
+  (`sendMediaPresence`), sem depender do medidor do microfone.
+- O `heartbeat` da sinalização (5 s) leva `media` com o estado verdadeiro; o backend corrige a
+  divergência (ver [realtime.md](realtime.md#formato-das-mensagens)). No mesmo tick, intenção com
+  faixa encerrada para a transmissão.
+- `voiceMemberFromPeer` repassa `syncSession`/`syncSessionConductor` do `presence_state` (antes o
+  `??` de `upsertRealtimePresence` congelava o último valor), e `reconcileVoiceRosterSnapshot`
+  (`frontend/app/workspace-client/voice-roster.ts`) não sobrescreve mais um push da mesma sessão que
+  chegou durante o GET: os membros do snapshot entram com `receivedAt = fetchStartedAt`.
+
 ### Falha ao assinar UMA transmissão (`subscribeSfuBroadcast`)
 
 `CloudflareSfuSession.subscribe()` espera a track remota aparecer via

@@ -85,6 +85,29 @@ public class QualityReportRulesTests
     }
 
     [Fact]
+    public void Relatorio_de_conexao_sai_na_hora_com_limite_proprio_e_so_da_propria_pessoa()
+    {
+        var connection = new PendingQualityReport(Guid.NewGuid(), Now, HasViewer: false, HasSender: true, QualityReportRules.KindConnection);
+        var quality = new PendingQualityReport(Guid.NewGuid(), Now.AddMinutes(-1), HasViewer: true, HasSender: true);
+        // limite de transmissão esgotado não segura o de conexão (e vice-versa)
+        var plan = QualityReportRules.Plan([connection, quality], QualityReportRules.DailyEmailLimit, Now, emailedConnectionInWindow: 0).ToDictionary(item => item.Id, item => item.Action);
+        Assert.Equal(QualityReportAction.Send, plan[connection.Id]);
+        Assert.Equal(QualityReportAction.SkipDailyLimit, plan[quality.Id]);
+        Assert.Equal(QualityReportAction.SkipDailyLimit, QualityReportRules.Plan([connection], 0, Now, QualityReportRules.DailyEmailLimit).Single().Action);
+
+        var own = new QualityReportRequest("conexao-12345678", "sender", Sender, "conexao-abcdef", "presa 95 s", "{\"at\":1}\n", QualityReportRules.KindConnection);
+        Assert.Null(QualityReportRules.Validate(own, Sender));
+        Assert.NotNull(QualityReportRules.Validate(own, Guid.NewGuid())); // não relata a conexão de outra pessoa
+        Assert.NotNull(QualityReportRules.Validate(own with { Role = "viewer", BroadcasterUserId = Guid.NewGuid() }, Sender));
+
+        var (subject, html, attachments) = QualityReportRules.ComposeEmail(new QualityReportEmail(Guid.NewGuid(), Guid.NewGuid(), Sender, "Ana", "conexao-abcdef", Now,
+            [new QualityReportPartView(Sender, "Ana", "sender", "conexao-12345678", "presa 95 s", "{\"at\":1}\n", Now)], QualityReportRules.KindConnection));
+        Assert.StartsWith("Chamada presa reconectando — Ana", subject);
+        Assert.Contains("presa 95 s", html);
+        Assert.EndsWith(".jsonl", Assert.Single(attachments).FileName);
+    }
+
+    [Fact]
     public void Email_junta_as_partes_com_resumo_em_portugues_e_logs_anexados()
     {
         var report = new QualityReportEmail(Guid.NewGuid(), Guid.NewGuid(), Sender, "Ana <b>", "stream-abc", Now, [
@@ -104,7 +127,7 @@ public class QualityReportRulesTests
     }
 
     [Fact]
-    public void Tipo_do_relatorio_ausente_e_transmissao_ruim_e_so_aceita_quality_ou_watch_failed()
+    public void Tipo_do_relatorio_ausente_e_transmissao_ruim_e_so_aceita_os_tres_tipos()
     {
         Assert.Equal(QualityReportRules.KindQuality, QualityReportRules.KindOf(Part()));
         Assert.Equal(QualityReportRules.KindQuality, QualityReportRules.KindOf(Part() with { Kind = "" }));
@@ -112,7 +135,7 @@ public class QualityReportRulesTests
         Assert.Null(QualityReportRules.Validate(Part() with { Kind = "quality" }, Viewer));
         Assert.Null(QualityReportRules.Validate(Part() with { Kind = "watch_failed" }, Viewer));
         Assert.Null(QualityReportRules.Validate(Part("sender") with { Kind = "watch_failed" }, Sender));
-        Assert.Equal("Tipo de relatório inválido: use quality ou watch_failed.", QualityReportRules.Validate(Part() with { Kind = "analytics" }, Viewer));
+        Assert.Equal("Tipo de relatório inválido: use quality, watch_failed ou connection.", QualityReportRules.Validate(Part() with { Kind = "analytics" }, Viewer));
         Assert.NotNull(QualityReportRules.Validate(Part() with { Kind = "WATCH_FAILED" }, Viewer));
         // a chave estável de quem assiste sem anúncio (sem-anuncio-<página>) é um streamId válido
         Assert.Null(QualityReportRules.Validate(Part() with { Kind = "watch_failed", StreamId = "sem-anuncio-0f8e7d6c" }, Viewer));

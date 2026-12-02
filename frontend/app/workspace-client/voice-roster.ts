@@ -113,7 +113,13 @@ export function reconcileVoiceRosterSnapshot(store: VoiceRosterStore, snapshotMe
   }
   for (const member of snapshotMembers) {
     if (options.isRecentlyDeparted(member.userId)) continue;
-    upsertVoiceSession(store, member, options.now);
+    // A mesma sessão já recebeu um push DEPOIS de a busca começar (ex.: voice_roster_changed com screenSharing:false
+    // chegando durante o GET): o snapshot é mais velho e não pode sobrescrevê-lo — era um caminho do "Ao vivo" fantasma.
+    const existing = store.get(member.userId)?.get(sessionKeyFor(member.sessionId));
+    if (existing && existing.receivedAt >= options.fetchStartedAt) continue;
+    // Gravado com o instante em que a busca COMEÇOU (a idade real do dado), nunca com `now`: um push que chegou durante
+    // o GET continua mais novo que o snapshot para qualquer reconciliação seguinte.
+    upsertVoiceSession(store, member, options.fetchStartedAt);
   }
 }
 

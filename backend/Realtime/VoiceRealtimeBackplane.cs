@@ -533,7 +533,7 @@ public sealed class InMemoryVoiceRealtimeBackplane(VoiceBackplaneStore? store = 
         return Task.FromResult(updated is not null);
     }
     public Task<VoiceSessionRecord?> MarkSessionLingeringAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, TimeSpan ttl, CancellationToken cancellationToken) =>
-        Task.FromResult(_store.UpdateSessionState(roomId, sessionId, expectedInstanceId, expectedGeneration, "active", record => record with { State = "lingering", ScreenSharing = false, ScreenAnnouncement = null, CameraAnnouncement = null }, ttl));
+        Task.FromResult(_store.UpdateSessionState(roomId, sessionId, expectedInstanceId, expectedGeneration, "active", record => record with { State = "lingering", ScreenSharing = false, SyncSession = false, SyncSessionConductor = false, ScreenAnnouncement = null, CameraAnnouncement = null }, ttl));
     public Task<bool> SetSessionMediaAnnouncementAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, string kind, VoiceMediaAnnouncement? announcement, string? clearOnlyStreamId, TimeSpan ttl, CancellationToken cancellationToken)
     {
         static VoiceMediaAnnouncement? Next(VoiceMediaAnnouncement? current, VoiceMediaAnnouncement? announcement, string? clearOnlyStreamId) =>
@@ -727,6 +727,8 @@ public sealed class RedisVoiceRealtimeBackplane : IVoiceRealtimeBackplane, IDisp
         if rec.RoomId ~= ARGV[1] or rec.InstanceId ~= ARGV[2] or tostring(rec.Generation) ~= ARGV[3] or rec.State ~= 'active' then return false end
         rec.State = 'lingering'
         rec.ScreenSharing = false
+        rec.SyncSession = false
+        rec.SyncSessionConductor = false
         rec.ScreenAnnouncement = cjson.null
         rec.CameraAnnouncement = cjson.null
         rec.ExpiresAt = ARGV[4]

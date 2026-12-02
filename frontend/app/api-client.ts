@@ -10,7 +10,8 @@ export function onSessionExpired(handler: (() => void) | null) { sessionExpiredH
 
 export class ApiError extends Error {
   /* `code`: identificador estável que o backend manda junto da mensagem pt-BR quando o cliente precisa decidir algo por ele (ex.: sfu_session_invalid) */
-  constructor(message: string, public status: number, public code?: string) { super(message); }
+  /* `retryAfterMs`: prazo pedido pelo backend (corpo `retryAfterMs` ou cabeçalho Retry-After) num 409/429 */
+  constructor(message: string, public status: number, public code?: string, public retryAfterMs?: number) { super(message); }
 }
 
 /* Coalesce de GETs em voo: page.tsx dispara essas rotas assim que monta (em paralelo
@@ -31,6 +32,12 @@ export function prefetch<T>(path: string): Promise<T> {
   return pending;
 }
 
+function retryAfterMsOf(bodyValue: unknown, header: string | null): number | undefined {
+  if (typeof bodyValue === "number" && Number.isFinite(bodyValue) && bodyValue >= 0) return bodyValue;
+  const seconds = header === null ? Number.NaN : Number(header);
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : undefined;
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const isFormData = init?.body instanceof FormData;
   const response = await fetch(`${apiUrl()}${path}`, {
@@ -44,7 +51,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     if (response.status === 401 && isMutation && !SESSION_EXEMPT_PATHS.has(path)) sessionExpiredHandler?.();
     // errorDescription: corpo de erro da Cloudflare repassado pelo proxy do SFU — antes virava o genérico abaixo e o
     // diagnóstico não dizia o que a Cloudflare recusou.
-    throw new ApiError(body.message ?? body.errorDescription ?? (response.status === 401 ? "Sessão expirada. Entre novamente." : "Não foi possível concluir a operação."), response.status, typeof body.code === "string" ? body.code : undefined);
+    throw new ApiError(body.message ?? body.errorDescription ?? (response.status === 401 ? "Sessão expirada. Entre novamente." : "Não foi possível concluir a operação."), response.status, typeof body.code === "string" ? body.code : undefined, retryAfterMsOf(body.retryAfterMs, response.headers.get("Retry-After")));
   }
   return response.status === 204 ? (undefined as T) : response.json();
 }

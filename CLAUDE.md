@@ -49,7 +49,9 @@ que a tarefa pede.
   e opt-out, para o e-mail do dono, no máximo 5 por dia. Desde 2026-11-12 cobre
   também a falha ao abrir uma transmissão de tela (clicou em Assistir e nunca
   abriu): só estados e números da conexão dos dois lados, mesmo aviso, opt-out
-  e limite compartilhado.
+  e limite compartilhado. Desde 2026-12-02 cobre a chamada presa reconectando
+  (linha do tempo da reconexão da própria pessoa, mesmo aviso e opt-out, limite
+  próprio de 5/dia); o backend tem contadores da sinalização para o administrador.
 - **Layout de comunidade é permitido** (decisão de 2026-10-26, substitui a
   antiga proibição): barra vertical de servidores + lista de canais + chat +
   lista de membros lado a lado. O limite continua sendo propriedade

@@ -218,3 +218,93 @@ export function offerRestartsIce(currentRemoteSdp: string | null | undefined, of
 export function offerResendDelayMs(resends: number): number {
   return Math.min(15_000, 4_000 * 2 ** Math.max(0, resends));
 }
+
+// ── Persistência da conexão (2026-12-02, "preso em Reconectando, só F5 resolve") ───────────────────────────────────────
+
+/** O backend segura a vaga de uma sessão que caiu por este tempo (linger) antes de avisar a sala que ela saiu. */
+export const VOICE_LINGER_MS = 75_000;
+/** Códigos de fechamento do backend depois dos quais a próxima entrada é uma sessão NOVA (sem resumeSessionId):
+ *  4012 = lease perdido (a sessão já saiu do roster); 4010 = retomada expirada (a vaga não existe mais). */
+export const FRESH_SESSION_CLOSE_CODES: ReadonlySet<number> = new Set([4010, 4012]);
+export function closeCodeForcesFreshSession(code: number): boolean { return FRESH_SESSION_CLOSE_CODES.has(code); }
+
+/** Qual sessão pedir para retomar no próximo ticket: só numa recuperação, só a última CONFIRMADA e nunca depois de um
+ *  código que expirou a vaga (closeCodeForcesFreshSession). */
+export function resumeSessionIdFor(input: { signalingPhase: SignalingPhase; forceFreshSession: boolean; confirmedSessionId: string }): string {
+  return input.signalingPhase === "recovering" && !input.forceFreshSession ? input.confirmedSessionId : "";
+}
+
+export type TicketFailureAction =
+  /** tenta de novo; `delayMs` ausente = backoff normal */
+  | { action: "retry"; delayMs?: number }
+  /** a retomada não vai mais acontecer: entra como sessão nova */
+  | { action: "fresh"; delayMs: number }
+  /** sessão de login expirou: para de tentar e pede para entrar de novo */
+  | { action: "login" }
+  /** a sala não existe mais ou a pessoa perdeu o acesso: sai da chamada (como o 4004) */
+  | { action: "leave" };
+
+/**
+ * O que fazer quando o pedido do ticket de sinalização falha. Antes, toda falha caía no mesmo backoff: um 401 (login
+ * expirado) ou um 403/404 (sala removida, acesso perdido) deixava a pessoa em "Reconectando…" para sempre, e o 409 de
+ * "a sessão anterior ainda está encerrando" ignorava o prazo que o backend mandava. `status` null = erro de rede/timeout.
+ * `sinceDropMs`: tempo desde a queda da sinalização (null = não é uma recuperação). Um 409 de retomada depois do linger
+ * (VOICE_LINGER_MS) não vai mais se resolver sozinho: a vaga já foi liberada; entra como sessão nova.
+ */
+export function classifyTicketFailure(input: { status: number | null; retryAfterMs?: number | null; resuming: boolean; sinceDropMs: number | null }): TicketFailureAction {
+  const hint = typeof input.retryAfterMs === "number" && Number.isFinite(input.retryAfterMs) && input.retryAfterMs > 0 ? Math.min(60_000, input.retryAfterMs) : null;
+  if (input.status === 401) return { action: "login" };
+  if (input.status === 403 || input.status === 404) return { action: "leave" };
+  if (input.status === 409) {
+    if (input.resuming && input.sinceDropMs !== null && input.sinceDropMs > VOICE_LINGER_MS) return { action: "fresh", delayMs: hint ?? 1_000 };
+    return { action: "retry", delayMs: hint ?? 1_000 };
+  }
+  if (input.status === 429) return { action: "retry", delayMs: hint ?? 5_000 };
+  return { action: "retry" };
+}
+
+/** Prazos do vigia de "chamada presa" (ver shouldHardResetVoice). */
+export const HARD_RESET_NOT_CONNECTED_MS = 90_000;
+export const HARD_RESET_STUCK_ATTEMPT_MS = 30_000;
+export const HARD_RESET_UNCONFIRMED_MS = 60_000;
+/** Intervalo mínimo entre dois reinícios, para o vigia nunca virar um laço (sem rede, cada um só recomeçaria a espera). */
+export const HARD_RESET_COOLDOWN_MS = 90_000;
+
+export type HardResetInput = {
+  now: number;
+  inVoice: boolean;
+  /** navigator.onLine: sem rede, refazer a conexão não adianta (o evento "online" chama o vigia de novo) */
+  online: boolean;
+  signalingPhase: SignalingPhase;
+  /** desde quando a sinalização não está "connected" (null = está) */
+  notConnectedSince: number | null;
+  /** fase da tentativa atual (voice-signal-connection.ts) e desde quando está nela */
+  attemptPhase: "idle" | "fetching-ticket" | "opening-socket" | "awaiting-signal-ready" | "ready";
+  attemptPhaseSince: number | null;
+  /** conectada, mas o roster ainda não confirmou a presença (heartbeat_ack rosterActive=false), desde quando */
+  unconfirmedSince: number | null;
+  lastResetAt: number | null;
+};
+
+export type HardResetDecision = { reason: "not-connected" | "stuck-attempt" | "unconfirmed"; fresh: boolean } | null;
+
+/**
+ * Vigia de último recurso da chamada. As correções de causa (fila com prazo, socket abandonado, falha de ticket
+ * classificada) devem resolver sozinhas; isto só existe para nenhuma transição perdida deixar a pessoa presa até o F5.
+ * - "not-connected": fora de "connected" há mais de 90 s (acima do linger de 75 s, então nunca compete com uma
+ *   retomada legítima) → recomeça do zero com sessão nova.
+ * - "unconfirmed": conectada há mais de 60 s sem o roster confirmar a presença → sessão nova.
+ * - "stuck-attempt": a MESMA fase de tentativa (buscando ticket, abrindo socket, esperando signal_ready) há mais de 30 s,
+ *   quando cada uma tem prazo próprio de 8–10 s → só troca a conexão, mantendo a retomada (fresh=false), a menos que já
+ *   tenha passado do linger.
+ */
+export function shouldHardResetVoice(input: HardResetInput): HardResetDecision {
+  if (!input.inVoice || !input.online) return null;
+  if (input.lastResetAt !== null && input.now - input.lastResetAt < HARD_RESET_COOLDOWN_MS) return null;
+  const downMs = input.notConnectedSince === null ? 0 : input.now - input.notConnectedSince;
+  if (input.signalingPhase !== "connected" && downMs > HARD_RESET_NOT_CONNECTED_MS) return { reason: "not-connected", fresh: true };
+  if (input.signalingPhase === "connected" && input.unconfirmedSince !== null && input.now - input.unconfirmedSince > HARD_RESET_UNCONFIRMED_MS) return { reason: "unconfirmed", fresh: true };
+  const attempting = input.attemptPhase === "fetching-ticket" || input.attemptPhase === "opening-socket" || input.attemptPhase === "awaiting-signal-ready";
+  if (input.signalingPhase !== "connected" && attempting && input.attemptPhaseSince !== null && input.now - input.attemptPhaseSince > HARD_RESET_STUCK_ATTEMPT_MS) return { reason: "stuck-attempt", fresh: downMs > VOICE_LINGER_MS };
+  return null;
+}
