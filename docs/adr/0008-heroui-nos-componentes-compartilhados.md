@@ -53,8 +53,12 @@ Alternativa 2, em fases:
   reexportados por `ui/`.
 
 A HeroUI entra só por `frontend/app/ui/` (UI-02 continua: tela não importa
-`@heroui/react` direto). Ícones seguem Remix Icon (UI-03). Cores, fonte e raio
-são os tokens do Dispeak, não os padrões da HeroUI.
+`@heroui/react` direto). Ícones seguem Remix Icon (UI-03).
+
+**Revisão de 2026-12-02 (pedido do dono):** o remapeamento para os tokens do
+Dispeak foi retirado. Os componentes de `ui/` usam a aparência da própria HeroUI
+(cores, acento azul, raios, sombras, tamanhos e espaçamentos), que segue o mesmo
+`data-theme` claro/escuro do app. O restante das telas continua nos tokens do Dispeak.
 
 ## Consequências
 

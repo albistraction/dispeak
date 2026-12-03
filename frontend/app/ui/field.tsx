@@ -6,12 +6,12 @@ import type { InputHTMLAttributes, LabelHTMLAttributes, ReactNode, TextareaHTMLA
 
 /* Campos sobre o Input/TextArea/Select da HeroUI (ADR 0008). Input e TextArea aceitam os atributos nativos —
  * `onChange` continua recebendo o evento. */
-const controlClass = "w-full text-sm";
+const controlClass = "w-full";
 
 export function Field({ label, hint, children, className = "" }: { label?: ReactNode; hint?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <label className={`grid gap-1.5 text-xs font-semibold text-muted ${className}`}>
-      {label && <span className="text-foreground/80">{label}{hint && <small className="ml-1 font-normal text-muted">{hint}</small>}</span>}
+    <label className={`flex flex-col gap-1 ${className}`}>
+      {label && <span className="text-sm font-medium text-foreground">{label}{hint && <small className="ml-1 font-normal text-muted">{hint}</small>}</span>}
       {children}
     </label>
   );
@@ -43,7 +43,7 @@ export function Select({ value, onChange, children, className = "", disabled, "a
     onChange={(key) => onChange?.({ target: { value: key === null ? "" : String(key) } })}
     isDisabled={disabled}
     disabledKeys={options.filter((option) => option.disabled).map((option) => option.id)}
-    className={`w-full text-sm ${className}`}
+    className={`w-full ${className}`}
   >
     <HeroSelect.Trigger><HeroSelect.Value /><HeroSelect.Indicator /></HeroSelect.Trigger>
     <HeroSelect.Popover>
@@ -56,7 +56,8 @@ export function Select({ value, onChange, children, className = "", disabled, "a
 
 export function FormError({ children }: { children: ReactNode }) {
   if (!children) return null;
-  return <Alert status="danger" className="px-3 py-2 text-xs font-medium">
+  return <Alert status="danger">
+    <Alert.Indicator />
     <Alert.Content><Alert.Description>{children}</Alert.Description></Alert.Content>
   </Alert>;
 }
@@ -65,5 +66,5 @@ export function FormError({ children }: { children: ReactNode }) {
  * direto no chamador; o jsx-a11y não enxerga isso estaticamente aqui. */
 export function InlineLabel(props: LabelHTMLAttributes<HTMLLabelElement>) {
   // eslint-disable-next-line jsx-a11y/label-has-associated-control
-  return <label {...props} className={`flex items-center gap-2 text-xs font-medium text-muted ${props.className ?? ""}`} />;
+  return <label {...props} className={`flex items-center gap-2 text-sm text-foreground ${props.className ?? ""}`} />;
 }

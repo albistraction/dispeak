@@ -50,9 +50,9 @@ test("um único componente de aviso para o app inteiro: topo, role=status, fecha
   assert.match(toast, /new ToastQueue\(\{ maxVisibleToasts: 1 \}\)/);
   assert.match(toast, /timeout: 0,/);
   assert.match(toast, /return \(\) => \{ replaced = true; queue\.close\(id\); \};/);
-  // cor da superfície vem dos tokens do Dispeak nos dois temas, nunca a branca no escuro
+  // tema da própria HeroUI (ADR 0008), que acompanha o data-theme do app nos dois temas
   const css = await readFile(new URL("frontend/app/globals.css", root), "utf8");
-  assert.match(css, /\[data-theme="dark"\] \{[^}]*--overlay: var\(--color-stone-900\);/);
+  assert.match(css, /@import "@heroui\/styles";/);
   for (const file of ["frontend/app/room-client.tsx", "frontend/app/workspace-client.tsx", "frontend/app/bug-report.tsx"]) {
     const source = await readFile(new URL(file, root), "utf8");
     assert.match(source, /const \[notice, setNotice, dismissNotice\] = useNotice\(\);/, file);

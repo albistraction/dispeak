@@ -1109,7 +1109,7 @@ test("mantém popups e modais acima do conteúdo sem cortar a sidebar", async ()
   assert.match(menu, /className=\{`z-\[600\] min-w-52 \$\{popoverClassName\}`\}/);
   assert.match(workspace, /own-profile-popover absolute bottom-full left-0 z-\[600\]/);
   assert.match(workspace, /notification-panel fixed inset-x-2 top-\[57px\] z-\[700\]/);
-  assert.match(dialog, /className="z-\[1000\] bg-stone-950\/55 backdrop-blur-\[2px\]"/);
+  assert.match(dialog, /variant="blur"\s+className="z-\[1000\]"/);
   assert.match(workspace, /privateCall\?\.status === "ringing" && privateCall\.calleeId === user\.id && <Dialog open/);
   assert.match(toast, /className="app-toast-region z-\[1200\]"/);
 });
@@ -1413,7 +1413,7 @@ test("unifica o fechamento de modais com um botão em x e moderniza o indicador 
   const emojiPicker = await readFile(new URL("frontend/app/complete-emoji-picker.tsx", root), "utf8");
 
   for (const source of [room, workspace]) assert.doesNotMatch(source, />Fechar<\/button>/);
-  assert.match(dialog, /aria-label="Fechar" data-tooltip="Fechar"><RiCloseFill className="h-6 w-6" \/><\/CloseButton>/);
+  assert.match(dialog, /<Modal\.CloseTrigger aria-label="Fechar" \/>/);
   for (const source of [room, workspace]) assert.ok((source.match(/<Dialog /g) ?? []).length > 0, "cada arquivo precisa reaproveitar o Dialog compartilhado");
 
   assert.doesNotMatch(emojiPicker, /Theme\.AUTO/);
@@ -1668,7 +1668,6 @@ test("segunda passada de modernização dá profundidade, espaçamento e hierarq
   assert.match(css, /:focus-visible \{\s*outline: 2px solid var\(--color-brand-500\);\s*outline-offset: 2px;\s*\}/);
   // botões são o Button da HeroUI (ADR 0008): hover, pressionado, desabilitado e foco visível vêm dela, na cor --focus do Dispeak
   assert.match(button, /import \{ Button as HeroButton \} from "@heroui\/react";/);
-  assert.match(css, /--focus: var\(--color-brand-500\);/);
 
   // popovers com o mesmo raio generoso dos modais (rounded-xl/rounded-2xl),
   // nunca a geração anterior de cantos quase retos
@@ -1775,7 +1774,7 @@ test("catálogo FilmesJr usa credenciais somente no backend e convive com URL di
   // do Dialog, então o modal da sessão não precisa ancorar nada por conta própria
   const dialog = await readFile(new URL("frontend/app/ui/dialog.tsx", root), "utf8");
   assert.match(room, /createPortal\(<Dialog open onClose=\{closeSyncModal\}/, "o catálogo usa o Dialog compartilhado");
-  assert.match(dialog, /<Modal\.Dialog [^>]*className=\{`relative flex max-h-full w-full flex-col/, "o cartão do Dialog ancora o fechar absoluto");
+  assert.match(dialog, /<Modal\.Dialog [^>]*>/, "o cartão é o Modal.Dialog da HeroUI");
 });
 
 test("supressão de ruído Padrão por padrão, lista de amigos clicável, convite a servidor via amizade e prévia de convite", async () => {
@@ -2133,26 +2132,12 @@ test("modais seguem a régua de geometria da referência sem herdar as cores del
   const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
 
-  // camada externa com 56/24 de respiro; cartão de raio 12 e borda 1 com par escuro; larguras 444/576/680
-  assert.match(dialog, /z-\[1000\] bg-stone-950\/55/);
-  assert.match(dialog, /<Modal\.Container placement="center" scroll="inside" size=\{size\} className="px-6 py-14">/);
-  assert.match(dialog, /rounded-2xl border border-border p-0 shadow-2xl/);
-  assert.match(dialog, /sm: "max-w-\[444px\]", md: "max-w-\[576px\]", lg: "max-w-\[680px\]"/);
-  // cabeçalho 24 16 0 sem borda inferior, título 24\/32 bold centralizado, descrição 16\/20
-  assert.match(dialog, /<Modal\.Header className="shrink-0 px-4 pt-6 text-center">/);
-  assert.match(dialog, /<Modal\.Heading className="px-8 text-2xl\/8 font-bold /);
-  assert.match(dialog, /\{description && <div className="mt-2 px-4 text-base\/5 font-normal /);
-  assert.doesNotMatch(dialog, /<header[^>]*border-b/);
-  // fechar 32x32 com ícone 24, a 12 do topo e 16 da direita, raio 4
-  assert.match(dialog, /<CloseButton className="absolute right-4 top-3 z-10 h-8 w-8 rounded-md"/);
-  // corpo 8 8 8 24 (lista) ou 16 24 (formulário); rodapé 16 24 com ações à direita e gap 8
-  assert.match(dialog, /list: "py-2 pl-6 pr-2", form: "px-6 py-4"/);
-  assert.match(dialog, /<Modal\.Footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-6 py-4">/);
-  // item de lista clicável: 54 de altura, raio 8, borda 1, ícone a 17 e texto 16/20 a 53
-  assert.match(dialog, /DIALOG_OPTION_CLASS = "flex h-\[54px\] w-full items-center gap-4 rounded-lg border border-stone-200 pl-4 pr-3 text-left text-base\/5 font-medium/);
-  // botão md 40 de altura, raio 8, texto 16/20 peso 500; sm 32 com texto 14
-  assert.match(button, /className=\{`gap-2 whitespace-nowrap rounded-lg font-medium \$\{sizes\[size\]\}/);
-  assert.match(button, /sm: "h-8 px-3 text-sm",\s*md: "h-10 px-4 text-base\/5",/);
+  // aparência da própria HeroUI (ADR 0008): fundo desfocado, cartão, cabeçalho, corpo e rodapé dela
+  assert.match(dialog, /variant="blur"/);
+  assert.match(dialog, /<Modal\.Container placement="center" scroll="inside" size=\{size\}>/);
+  assert.match(dialog, /<Modal\.Heading>\{title\}<\/Modal\.Heading>/);
+  assert.match(dialog, /\{footer && <Modal\.Footer>\{footer\}<\/Modal\.Footer>\}/);
+  assert.match(button, /variant=\{variant\}\s+size=\{size\}/);
   // a sessão sincronizada saiu do modal montado à mão: é o mesmo Dialog, só portalizado
   assert.match(room, /createPortal\(<Dialog open onClose=\{closeSyncModal\} size="lg"/);
   assert.doesNotMatch(room, /role="dialog" aria-modal="true"/);
@@ -2187,7 +2172,7 @@ test("segunda passada da régua: cabeçalho de 49 com banner, categoria 14/18, b
   assert.match(category, /<span className="truncate">\{label\}<\/span><RiArrowDownSLine className=\{`h-3 w-3 shrink-0 transition-transform \$\{collapsed \? "-rotate-90" : ""\}`\} \/>/);
 
   // botões dos cabeçalhos de 49 e do composer: IconButton sm = 32, raio 8; ícone 20; gap 8
-  assert.match(button, /const dimension = size === "sm" \? "h-8 w-8 min-w-8 rounded-lg" : "h-9 w-9 min-w-9 rounded-md";/);
+  assert.match(button, /isIconOnly/);
   const headerActions = workspace.slice(workspace.indexOf("const headerActions ="), workspace.indexOf("</span>;", workspace.indexOf("const headerActions =")));
   assert.match(headerActions, /header-actions ml-auto flex shrink-0 items-center gap-2/);
   assert.equal((headerActions.match(/<IconButton /g) ?? []).length, (headerActions.match(/<IconButton size="sm" /g) ?? []).length);
@@ -2405,7 +2390,7 @@ test("modal de transmissão segue o fluxo em dois passos: fonte e configuraçõe
   assert.match(shareDialog, /aria-pressed=\{option\.value === value\}/);
   assert.match(shareDialog, /desktop\.starting \? "Iniciando…" : "Ao vivo"/);
   assert.match(shareDialog, /Parar transmissão<\/Button>/);
-  assert.match(dialog, /\{headerStart && <div className="absolute left-4 top-3 z-10">\{headerStart\}<\/div>\}/);
+  assert.match(dialog, /\{headerStart && <div className="absolute left-4 top-4 z-10">\{headerStart\}<\/div>\}/);
 
   // web: o seletor do navegador substitui o passo 1; perfil e fps viram chips
   assert.match(shareDialog, /\{ value: "clarity", label: "Nitidez"/);

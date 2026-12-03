@@ -1,6 +1,6 @@
 "use client";
 
-import { Dropdown } from "@heroui/react";
+import { Chip, Dropdown, Label } from "@heroui/react";
 import { useRef } from "react";
 import type { ReactNode } from "react";
 
@@ -39,11 +39,11 @@ export function Menu({ label, items, trigger, triggerLabel, triggerClassName = "
         if (item && triggerRef.current) item.onSelect({ currentTarget: triggerRef.current });
       }}>
         {groups.map((group, index) => <Dropdown.Section key={group[0].id} className={index > 0 ? "mt-1 border-t border-border pt-1" : ""}>
-          {group.map((item) => <Dropdown.Item key={item.id} id={item.id} textValue={item.label} variant={item.danger ? "danger" : "default"} className="gap-2.5 text-sm font-medium">
-            {item.icon && <span className="grid h-5 w-5 shrink-0 place-items-center [&>svg]:h-4 [&>svg]:w-4" aria-hidden="true">{item.icon}</span>}
-            <span className="min-w-0 flex-1 truncate">{item.label}</span>
-            {item.badge ? <span className="rounded-full bg-danger px-1.5 text-[10px] font-bold leading-4 text-danger-foreground">{item.badge > 99 ? "99+" : item.badge}</span> : null}
-            {item.checked && <span className="h-2 w-2 shrink-0 rounded-full bg-accent" aria-label="ativo" />}
+          {group.map((item) => <Dropdown.Item key={item.id} id={item.id} textValue={item.label} variant={item.danger ? "danger" : "default"}>
+            {item.icon && <span className="grid size-4 shrink-0 place-items-center [&>svg]:size-4" aria-hidden="true">{item.icon}</span>}
+            <Label className="flex-1">{item.label}</Label>
+            {item.badge ? <Chip color="danger" size="sm">{item.badge > 99 ? "99+" : item.badge}</Chip> : null}
+            {item.checked && <span className="size-2 shrink-0 rounded-full bg-accent" aria-label="ativo" />}
           </Dropdown.Item>)}
         </Dropdown.Section>)}
       </Dropdown.Menu>

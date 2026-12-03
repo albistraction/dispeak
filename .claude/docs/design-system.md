@@ -165,9 +165,8 @@ Antes de escrever markup novo, procure aqui. Não crie um botão/input/modal
 
 Desde 2026-12-02 ([ADR 0008](../../docs/adr/0008-heroui-nos-componentes-compartilhados.md))
 estes componentes são construídos sobre a **HeroUI v3** (`@heroui/react`, React Aria):
-foco, teclado e leitor de tela vêm dela; cor, raio e fonte continuam nos tokens do
-Dispeak (as variáveis da HeroUI são remapeadas em `frontend/app/globals.css`, claro e
-escuro). Telas nunca importam `@heroui/*` direto (checagem `heroui-in-ui`): se faltar
+foco, teclado e leitor de tela vêm dela, e também a aparência (cores, acento azul,
+raios, sombras e tamanhos da HeroUI, sem remapeamento; o tema segue o `data-theme` do app). Telas nunca importam `@heroui/*` direto (checagem `heroui-in-ui`): se faltar
 um componente, ele entra aqui primeiro. A documentação da HeroUI chega ao agente pelo
 servidor MCP `heroui-react` (`.mcp.json`).
 

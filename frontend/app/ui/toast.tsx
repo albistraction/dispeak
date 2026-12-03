@@ -2,22 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Toast as HeroToast, ToastQueue } from "@heroui/react";
-import { RiAlertFill, RiCheckboxCircleFill, RiErrorWarningFill, RiInformationFill } from "@remixicon/react";
-import { Spinner } from "./spinner";
-import { NOTICE_DURATION_MS, toNotice, type Notice, type NoticeInput, type NoticeKind } from "./notice";
+import { NOTICE_DURATION_MS, toNotice, type Notice, type NoticeInput } from "./notice";
 
 export type { Notice, NoticeInput, NoticeKind } from "./notice";
 
 const KIND_VARIANT = { info: "accent", loading: "accent", success: "success", warning: "warning", error: "danger" } as const;
-
-function NoticeIcon({ kind }: { kind: NoticeKind }) {
-  const className = "h-5 w-5";
-  if (kind === "loading") return <Spinner size="sm" />;
-  if (kind === "success") return <RiCheckboxCircleFill className={className} />;
-  if (kind === "warning") return <RiAlertFill className={className} />;
-  if (kind === "error") return <RiErrorWarningFill className={className} />;
-  return <RiInformationFill className={className} />;
-}
 
 /** Estado do aviso de uma tela: `setNotice("…")` (ou `{ kind, title, description, action }`) mostra, some sozinho conforme o tipo (o de carregamento fica até ser trocado). */
 export function useNotice(): [Notice | null, (input: NoticeInput) => void, () => void] {
@@ -34,8 +23,8 @@ export function useNotice(): [Notice | null, (input: NoticeInput) => void, () =>
   return [notice, setNotice, dismissNotice];
 }
 
-/** O único aviso do app, sobre o Toast da HeroUI (ADR 0008): no topo, centralizado, acima de tudo (z 1200), com ícone
- * Remix por tipo, ação opcional e fechar. Quem manda no tempo de vida é o useNotice: o toast da HeroUI não expira
+/** O único aviso do app: o Toast da HeroUI com a aparência dela (ADR 0008), no topo, centralizado, acima de tudo
+ * (z 1200), com o ícone do tipo, ação opcional e fechar. Quem manda no tempo de vida é o useNotice: o toast da HeroUI não expira
  * sozinho (timeout 0) e é fechado quando o aviso troca ou some. */
 export function Toast({ notice, onDismiss }: { notice: Notice | null; onDismiss: () => void }) {
   /* fila própria de cada tela que mostra aviso (workspace e sala ficam montadas juntas): a global repetiria o aviso */
@@ -50,7 +39,7 @@ export function Toast({ notice, onDismiss }: { notice: Notice | null; onDismiss:
       title: notice.title,
       description: notice.description,
       variant: KIND_VARIANT[notice.kind],
-      indicator: <NoticeIcon kind={notice.kind} />,
+      isLoading: notice.kind === "loading",
       actionProps: notice.action ? { children: notice.action.label, onPress: () => { notice.action?.onClick(); dismissRef.current(); } } : undefined,
     }, {
       timeout: 0,
