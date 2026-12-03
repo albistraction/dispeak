@@ -32,7 +32,7 @@ export function ProfileCard({ profile, size = "popover", editing, actions, extra
   const geometry = PROFILE_CARD_SIZES[size];
   const memberSince = formatMemberSince(profile.createdAt);
   return <article className="profile-card relative bg-white dark:bg-stone-900">
-    <div className={`${geometry.banner} bg-cover bg-center`} style={{ backgroundColor: profile.accentColor ?? "#1a76cb", backgroundImage: profile.bannerUrl ? `linear-gradient(90deg,rgba(22,23,20,.22),rgba(22,23,20,.08)),url(${profileMediaUrl(profile.bannerUrl)})` : undefined }} />
+    <div className={`${geometry.banner} bg-cover bg-center`} style={{ backgroundColor: profile.accentColor ?? "#68806e", backgroundImage: profile.bannerUrl ? `linear-gradient(90deg,rgba(22,23,20,.22),rgba(22,23,20,.08)),url(${profileMediaUrl(profile.bannerUrl)})` : undefined }} />
     <span className={`absolute ${geometry.avatarBox} inline-flex rounded-full`}>
       <ProfileAvatar name={profile.displayName || "Você"} url={profile.avatarUrl} accent={profile.accentColor} size={geometry.avatar} className={`${geometry.avatarRing} ring-white dark:ring-stone-900`} />
       <i className={`absolute ${geometry.dot} rounded-full ring-white dark:ring-stone-900 ${PRESENCE_DOT_CLASS[profile.presenceStatus]}`} aria-hidden="true" />

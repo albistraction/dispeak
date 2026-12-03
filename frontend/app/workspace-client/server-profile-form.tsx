@@ -9,7 +9,7 @@ import { SETTINGS_FIELD_LABEL, SETTINGS_HINT } from "./settings-layer";
 export type ServerDraft = { name: string; description: string; iconUrl: string; bannerUrl: string; accentColor: string };
 export type ServerAssetKind = "server-icon" | "server-banner";
 
-export const SERVER_DEFAULT_ACCENT = "#1a76cb";
+export const SERVER_DEFAULT_ACCENT = "#68806e";
 export const emptyServerDraft = (): ServerDraft => ({ name: "", description: "", iconUrl: "", bannerUrl: "", accentColor: SERVER_DEFAULT_ACCENT });
 
 const ASSET_ACCEPT = "image/png,image/jpeg,image/gif,image/webp,image/avif";

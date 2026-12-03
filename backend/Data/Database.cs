@@ -384,7 +384,13 @@ public sealed partial class AppDatabase : IAsyncDisposable
             "ALTER TABLE users ALTER COLUMN accent_color SET DEFAULT '#1a76cb'",
             "ALTER TABLE community_servers ALTER COLUMN accent_color SET DEFAULT '#1a76cb'",
             "UPDATE users SET accent_color='#1a76cb' WHERE accent_color='#68806e'",
-            "UPDATE community_servers SET accent_color='#1a76cb' WHERE accent_color='#68806e'"
+            "UPDATE community_servers SET accent_color='#1a76cb' WHERE accent_color='#68806e'",
+            // 2026-12-03: o azul cobalto foi desfeito a pedido do dono; o padrão volta a ser o verde-sálvia (#68806e).
+            // Quem foi movido para o azul pela linha acima volta ao verde; cor escolhida fica.
+            "ALTER TABLE users ALTER COLUMN accent_color SET DEFAULT '#68806e'",
+            "ALTER TABLE community_servers ALTER COLUMN accent_color SET DEFAULT '#68806e'",
+            "UPDATE users SET accent_color='#68806e' WHERE accent_color='#1a76cb'",
+            "UPDATE community_servers SET accent_color='#68806e' WHERE accent_color='#1a76cb'"
         };
         foreach (var sql in statements)
         {

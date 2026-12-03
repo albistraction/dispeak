@@ -44,7 +44,7 @@ function MessagePreview({ preferences }: { preferences: AppPreferences }) {
       {lines.map((line) => <p key={line} className="text-stone-800 dark:text-stone-100" style={textStyle}>{line}</p>)}
     </div>;
   return <div className="rounded-lg border border-stone-200 bg-white py-3 pr-3 dark:border-stone-700 dark:bg-stone-800" aria-label="Prévia das mensagens" role="img">
-    {message("Marina", "#1a76cb", "M", ["Começa às nove, alguém traz pipoca?", "Eu deixo a sala de voz aberta."], true)}
+    {message("Marina", "#68806e", "M", ["Começa às nove, alguém traz pipoca?", "Eu deixo a sala de voz aberta."], true)}
     {message("Caio", "#8a6f4e", "C", ["Fechado. Chego cinco minutos antes."], false)}
   </div>;
 }

@@ -45,17 +45,17 @@
   --radius-xl: 0.875rem;
   --radius-2xl: 1.125rem;
 
-  --color-brand-50: #f1f8ff;
-  --color-brand-100: #e0eeff;
-  --color-brand-200: #c4dfff;
-  --color-brand-300: #99c8fd;
-  --color-brand-400: #61a9f6;
-  --color-brand-500: #1a76cb;
-  --color-brand-600: #0f63ad;
-  --color-brand-700: #0b5699;
-  --color-brand-800: #074075;
-  --color-brand-900: #092c4f;
-  --color-brand-950: #05172a;
+  --color-brand-50: #f3f6f2;
+  --color-brand-100: #e3ebe0;
+  --color-brand-200: #c8d8c2;
+  --color-brand-300: #a7c09e;
+  --color-brand-400: #87a97d;
+  --color-brand-500: #68806e;
+  --color-brand-600: #52694f;
+  --color-brand-700: #415340;
+  --color-brand-800: #334233;
+  --color-brand-900: #263127;
+  --color-brand-950: #161c17;
 }
 
 /* Entradas curtas de modal e popover: aparecem em vez de "piscar" no lugar (desligadas por motion-safe e pelo

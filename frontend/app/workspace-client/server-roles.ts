@@ -4,7 +4,7 @@
 import type { PresenceStatus, ServerMember, ServerRole } from "./types";
 
 /** Paleta própria do Concord para cargos (sem cor de marca de terceiros); a última opção do seletor é a cor livre em hex. */
-export const ROLE_COLOR_PRESETS = ["#1a76cb", "#7a6a58", "#2b9bd1", "#3b82c4", "#5b7fa6", "#c2a14a", "#d9822b", "#c0533a", "#c94f6d", "#a05a8c", "#8a7f72", "#5c6b73"] as const;
+export const ROLE_COLOR_PRESETS = ["#68806e", "#3f9d7a", "#2f8f9d", "#3b82c4", "#5b7fa6", "#c2a14a", "#d9822b", "#c0533a", "#c94f6d", "#a05a8c", "#8a7f72", "#5c6b73"] as const;
 export const ROLE_NAME_MAX = 32;
 
 export const HEX_COLOR = /^#[0-9a-f]{6}$/i;

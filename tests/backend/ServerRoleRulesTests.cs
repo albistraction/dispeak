@@ -40,12 +40,12 @@ public class ServerRoleRulesTests
     }
 
     [Theory]
-    [InlineData("", "#1a76cb")]
+    [InlineData("", "#68806e")]
     [InlineData("   ", null)]
     [InlineData("Linha\nquebrada", null)]
     [InlineData("Cinema", "vermelho")]
     [InlineData("Cinema", "#fff")]
-    [InlineData("Cinema", "1a76cb")]
+    [InlineData("Cinema", "68806e")]
     public void Rejeita_nome_vazio_ou_com_controle_e_cor_que_nao_e_hex_de_6(string name, string? color)
     {
         Assert.Null(ServerRoleRules.Normalize(name, color, false));
@@ -93,7 +93,7 @@ public class ServerRoleRulesTests
         Assert.False(request.Hoist);
         var reorder = System.Text.Json.JsonSerializer.Deserialize<ReorderServerRolesRequest>("{\"roleIds\":[\"" + Owner + "\"]}", options);
         Assert.Equal([Owner], reorder!.RoleIds);
-        var member = new ServerMember(Member, "Ana", "ana", null, "#1a76cb", "online", false, DateTimeOffset.UnixEpoch, []);
+        var member = new ServerMember(Member, "Ana", "ana", null, "#68806e", "online", false, DateTimeOffset.UnixEpoch, []);
         Assert.Contains("\"roleIds\":[]", System.Text.Json.JsonSerializer.Serialize(member, options));
     }
 }

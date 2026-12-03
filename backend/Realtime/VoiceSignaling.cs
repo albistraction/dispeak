@@ -603,7 +603,7 @@ public sealed class VoiceSignalingRegistry
     internal async Task<Guid> Test_RunSessionAsync(Guid channelId, Guid userId, string displayName, WebSocket socket, CancellationToken cancellationToken, string platform = "web")
     {
         var sessionId = Guid.NewGuid();
-        var ticket = new VoiceTicketRecord(channelId, sessionId, false, userId, displayName, null, "#1a76cb", DateTimeOffset.UtcNow.AddSeconds(TicketTtlSeconds), platform);
+        var ticket = new VoiceTicketRecord(channelId, sessionId, false, userId, displayName, null, "#68806e", DateTimeOffset.UtcNow.AddSeconds(TicketTtlSeconds), platform);
         await RunAsync(channelId, ticket, socket, cancellationToken);
         return sessionId;
     }
@@ -613,7 +613,7 @@ public sealed class VoiceSignalingRegistry
     /// — usa um ticket com `IsResume=true` para o mesmo `sessionId`.
     internal Task Test_ResumeSessionAsync(Guid channelId, Guid sessionId, Guid userId, string displayName, WebSocket socket, CancellationToken cancellationToken)
     {
-        var ticket = new VoiceTicketRecord(channelId, sessionId, true, userId, displayName, null, "#1a76cb", DateTimeOffset.UtcNow.AddSeconds(TicketTtlSeconds));
+        var ticket = new VoiceTicketRecord(channelId, sessionId, true, userId, displayName, null, "#68806e", DateTimeOffset.UtcNow.AddSeconds(TicketTtlSeconds));
         return RunAsync(channelId, ticket, socket, cancellationToken);
     }
 

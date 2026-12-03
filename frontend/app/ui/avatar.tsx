@@ -6,7 +6,7 @@ export function Avatar({ name, url, accent, size = "md", className = "" }: { nam
   return (
     <span
       className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full font-semibold text-white ${SIZES[size]} ${className}`}
-      style={{ background: accent || "#1a76cb" }}
+      style={{ background: accent || "#68806e" }}
     >
       {url ? <img className="h-full w-full object-cover" src={url} alt="" /> : <span>{name.slice(0, 2).toUpperCase()}</span>}
     </span>

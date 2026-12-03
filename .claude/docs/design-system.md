@@ -105,17 +105,14 @@ Dispeak (`brand-*`, `stone-*`), `lucide-react` e tema claro/escuro reais.
   --font-display: ui-sans-serif, system-ui, "Segoe UI Variable Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 
-  --color-brand-50 … --color-brand-950;  /* azul cobalto, ancorado em #1a76cb (brand-500) */
+  --color-brand-50 … --color-brand-950;  /* escala sage/verde-mineral, ancorada em #68806e (brand-500) */
 }
 ```
 
-- **Marca**: azul cobalto (`brand-500 = #1a76cb`, 4,7:1 com texto branco), a
-  mesma cor usada como `accentColor` padrão de usuários/servidores no backend e
-  no frontend. Desde 2026-12-02 **não há verde na interface web** (pedido do dono):
-  o antigo verde-sálvia `#68806e` saiu da marca, do logo, do padrão de perfil e
-  das semânticas; perfis e servidores que estavam no verde padrão migram no boot.
-  Nada de violeta/índigo na marca (perto demais da cor de outro produto, UI-08).
-  Os ícones do app desktop ainda são os verdes antigos.
+- **Marca**: verde-mineral (`brand-500 = #68806e`), a mesma cor usada como
+  `accentColor` padrão de usuários/servidores no backend e no frontend. O azul
+  cobalto de 2026-12-02 foi desfeito em 2026-12-03 a pedido do dono (a migração
+  no boot devolve ao verde quem tinha sido movido para o azul padrão).
 - **Neutros**: a escala `stone` do app, redefinida em `globals.css` nos dois
   temas: no claro, cinza frio levemente azulado (o stone bege padrão do Tailwind
   deixava a interface com cara de papel); no escuro, quase preto. Não introduza
@@ -124,7 +121,7 @@ Dispeak (`brand-*`, `stone-*`), `lucide-react` e tema claro/escuro reais.
   topo e sombra curta; secundário como superfície elevada com borda fina;
   campos com sombra interna e halo de foco; modais com fundo desfocado e entrada
   curta (`dispeak-fade-in`/`dispeak-pop-in`). Nada de placa chapada.
-- **Semânticas pontuais**: `brand` (conectado/sucesso/voz ativa — sem verde), `amber`
+- **Semânticas pontuais**: `emerald` (conectado/sucesso/voz ativa), `amber`
   (aviso/ausente), `red` (erro/mutado/perigo), `sky` (alguém tocando um som
   do soundboard — anel azul da grade e da sidebar) — classes Tailwind padrão,
   sem tokens próprios. A única paleta decorativa é a dos botões do soundboard
@@ -198,7 +195,7 @@ mesmo `<Toast>` de `frontend/app/ui/toast.tsx`; nenhuma tela monta barra própri
 - **Ícone por tipo** (Remix preenchido, 20, num círculo de 32 tingido):
   informação `RiInformationFill` e carregando `RiLoader4Fill` girando (só
   com `motion-safe`) em `brand`; sucesso `RiCheckboxCircleFill` em
-  `brand`; aviso `RiAlertFill` em `amber`; erro `RiErrorWarningFill` em
+  `emerald`; aviso `RiAlertFill` em `amber`; erro `RiErrorWarningFill` em
   `red` — tons `100`/`700` no claro e `900/50`/`300` no escuro.
 - **Texto**: título 14/20 semibold; descrição opcional 14/20 atenuada.
 - **Ações**: botão opcional (`Button sm secondary`, fecha o aviso depois de

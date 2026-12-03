@@ -2298,7 +2298,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       muted: peer.muted ?? false,
       outputMuted: peer.outputMuted ?? false,
       avatarUrl: peer.avatarUrl ?? null,
-      accentColor: peer.accentColor ?? "#1a76cb",
+      accentColor: peer.accentColor ?? "#68806e",
       joinedAt: peer.joinedAt ?? now,
       // Tempo DA CHAMADA (igual para todos) — é a única fonte dele na ligação
       // privada, que não passa pelo hub de workspace.

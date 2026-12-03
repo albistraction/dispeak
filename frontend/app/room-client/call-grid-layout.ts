@@ -55,7 +55,7 @@ export function fitCallGrid(count: number, width: number, height: number, minWid
 /** Fundo sólido do quadradinho de quem aparece só com avatar: a cor de destaque da pessoa escurecida (35% por padrão),
  *  para o avatar e a pílula de nome contrastarem. Cor inválida cai na da marca. */
 export function tileBackgroundColor(accent?: string | null, darken = 0.35): string {
-  const hex = /^#([0-9a-f]{6})$/i.exec(accent?.trim() ?? "")?.[1] ?? "1a76cb";
+  const hex = /^#([0-9a-f]{6})$/i.exec(accent?.trim() ?? "")?.[1] ?? "68806e";
   const channel = (offset: number) => Math.round(parseInt(hex.slice(offset, offset + 2), 16) * (1 - Math.min(1, Math.max(0, darken)))).toString(16).padStart(2, "0");
   return `#${channel(0)}${channel(2)}${channel(4)}`;
 }
