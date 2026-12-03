@@ -7,7 +7,7 @@ const root = new URL("../", import.meta.url);
 test("mantém interações de volume dentro dos popovers de áudio", async () => {
   const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
 
-  assert.match(workspace, /memberVolumeMenu && <PopoverSurface className="member-context-menu /);
+  assert.match(workspace, /memberVolumeMenu && <div className="member-context-menu /);
   assert.match(workspace, /memberVolumeMenu && !target\.closest\("\.member-context-menu"\)/);
   // classe com posição variável (sidebar ou centralizado acima da barra da chamada), mas sempre os mesmos dois menus
   assert.equal(workspace.match(/className=\{`voice-quick-menu absolute bottom-full \$\{dockPopoverPlacement\} /g)?.length, 2);
@@ -42,7 +42,7 @@ test("substitui title nativo por hints globais do Concord", async () => {
   assert.match(provider, /position|style=\{\{ left: tooltip\.x, top: tooltip\.y/);
   assert.match(provider, /new MutationObserver/);
   assert.equal(buttons.match(/data-tooltip=\{title\}/g)?.length, 1);
-  assert.match(buttons, /data-tooltip=\{disabled \? title : undefined\}/);
+  assert.match(buttons, /data-tooltip=\{buttonProps\.disabled \? title : undefined\}/);
   assert.match(layout, /<TooltipProvider \/>/);
   // a lista recolhida só de ícones (que precisava do nome em hint) saiu com o layout de comunidade: recolher esconde a
   // lista inteira e os canais sempre mostram o nome em texto, então o hint de nome deixou de existir de propósito

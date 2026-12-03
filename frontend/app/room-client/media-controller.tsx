@@ -46,6 +46,7 @@ export function VolumeControl({ volume, onOpenChange }: { volume: MediaVolume; o
   const wrapRef = useRef<HTMLSpanElement>(null);
   const trackRef = useRef<HTMLSpanElement>(null);
   const closeTimerRef = useRef<number | null>(null);
+  const touchToggleRef = useRef(false);
   const draggingRef = useRef(false);
   const sliderId = useId();
   const percent = volumePercent(volume.value);
@@ -82,7 +83,8 @@ export function VolumeControl({ volume, onOpenChange }: { volume: MediaVolume; o
   return <span ref={wrapRef} className="media-volume relative flex" onPointerEnter={(event) => { if (event.pointerType !== "touch") open(); }} onPointerLeave={(event) => { if (event.pointerType !== "touch") scheduleClose(); }} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) scheduleClose(); }}>
     <IconButton size="sm" active={muted} className={MEDIA_BUTTON_CLASS} aria-controls={sliderId} aria-label={muted ? `Ativar áudio de ${volume.label}` : `Mutar ${volume.label}`} title={muted ? "Ativar áudio" : "Mutar"}
       onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) open(); }}
-      onClick={(event) => { if (event.pointerType === "touch") { if (anchor) setAnchor(null); else open(); return; } volume.onToggleMute(); }}
+      onPointerDown={(event) => { if (event.pointerType === "touch") { touchToggleRef.current = true; if (anchor) setAnchor(null); else open(); } }}
+      onClick={() => { if (touchToggleRef.current) { touchToggleRef.current = false; return; } volume.onToggleMute(); }}
       onKeyDown={(event) => { if (event.key === "ArrowUp" && !anchor) { event.preventDefault(); open(); } }}><Icon className="h-4 w-4" /></IconButton>
     {anchor && <span className="media-volume-popover pointer-events-auto fixed z-[600] grid w-11 justify-items-center gap-2 rounded-xl border border-white/10 bg-stone-900 px-1.5 pb-2 pt-3 text-stone-100 shadow-lg shadow-black/40" style={{ left: anchor.left, top: anchor.top, transform: "translate(-50%, -100%)" }} onPointerEnter={cancelClose}>
       {/* slider de janela do WAI-ARIA: vertical, setas/PageUp/PageDown/Home/End, arrastar na trilha */}

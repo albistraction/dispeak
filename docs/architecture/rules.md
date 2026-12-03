@@ -195,10 +195,8 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
 ### UI-02 · M · Componentes compartilhados em `frontend/app/ui/`
 - **Escopo**: `frontend/app/**`.
 - **Regra**: botão, diálogo, campo, avatar, badge, toast e tooltip vêm de `frontend/app/ui/`
-  (exportados por `frontend/app/ui/index.ts`). Não recrie localmente. Desde 2026-12-02
-  ([ADR 0008](../adr/0008-heroui-nos-componentes-compartilhados.md)) esses componentes são
-  construídos sobre a HeroUI v3; `@heroui/*` e `react-aria*` só são importados dentro de `frontend/app/ui/`.
-- **Validação**: humana; o import fora de `ui/` é automático (`heroui-in-ui`).
+  (exportados por `frontend/app/ui/index.ts`). Não recrie localmente.
+- **Validação**: humana.
 
 ### UI-03 · M · Ícones só do Remix Icon
 - **Escopo**: `frontend/app/**`, `frontend/package.json`.

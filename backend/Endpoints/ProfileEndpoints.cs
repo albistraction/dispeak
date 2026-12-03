@@ -28,7 +28,7 @@ internal static class ProfileEndpoints
             var bio = CleanOptional(input.Bio);
             var avatar = CleanOptional(input.AvatarUrl);
             var banner = CleanOptional(input.BannerUrl);
-            var accent = ValidAccent(input.AccentColor) ? input.AccentColor!.ToLowerInvariant() : "#68806e";
+            var accent = ValidAccent(input.AccentColor) ? input.AccentColor!.ToLowerInvariant() : "#1a76cb";
             if (name.Length is < 2 or > 80 || (bio?.Length ?? 0) > 280 || !ValidOptionalMediaUrl(avatar) || !ValidOptionalMediaUrl(banner))
                 return Results.BadRequest(new { message = "Os dados do perfil são inválidos." });
             var updated = await db.UpdateProfileAsync(user.Id, name, bio, avatar, banner, accent, ct);

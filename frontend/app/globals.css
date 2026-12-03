@@ -1,6 +1,4 @@
 @import "tailwindcss";
-/* HeroUI v3 (ADR 0008): os componentes de app/ui/ usam o tema da própria HeroUI (cores, raios, sombras), que segue o mesmo data-theme do app. */
-@import "@heroui/styles";
 
 @keyframes concord-tooltip-enter {
   from { opacity: 0; scale: .96; }
@@ -36,7 +34,7 @@
 
 @theme {
   --font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --font-display: "Iowan Old Style", "Palatino Linotype", Georgia, "Times New Roman", serif;
+  --font-display: ui-sans-serif, system-ui, "Segoe UI Variable Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 
   /* Escala de raio do Dispeak: um pouco acima da padrão do Tailwind (meio passo), para campos, botões, cartões e
@@ -47,18 +45,23 @@
   --radius-xl: 0.875rem;
   --radius-2xl: 1.125rem;
 
-  --color-brand-50: #f3f6f2;
-  --color-brand-100: #e3ebe0;
-  --color-brand-200: #c8d8c2;
-  --color-brand-300: #a7c09e;
-  --color-brand-400: #87a97d;
-  --color-brand-500: #68806e;
-  --color-brand-600: #52694f;
-  --color-brand-700: #415340;
-  --color-brand-800: #334233;
-  --color-brand-900: #263127;
-  --color-brand-950: #161c17;
+  --color-brand-50: #f1f8ff;
+  --color-brand-100: #e0eeff;
+  --color-brand-200: #c4dfff;
+  --color-brand-300: #99c8fd;
+  --color-brand-400: #61a9f6;
+  --color-brand-500: #1a76cb;
+  --color-brand-600: #0f63ad;
+  --color-brand-700: #0b5699;
+  --color-brand-800: #074075;
+  --color-brand-900: #092c4f;
+  --color-brand-950: #05172a;
 }
+
+/* Entradas curtas de modal e popover: aparecem em vez de "piscar" no lugar (desligadas por motion-safe e pelo
+   "Reduzir movimento"). */
+@keyframes dispeak-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes dispeak-pop-in { from { opacity: 0; transform: translateY(6px) scale(.97); } to { opacity: 1; transform: none; } }
 
 @layer base {
   html {
@@ -67,6 +70,21 @@
   }
   html:where([data-theme="dark"]) {
     color-scheme: dark;
+  }
+  /* Escala neutra do tema claro: cinza frio levemente azulado, no lugar do stone bege do Tailwind (que deixava a
+     interface com cara de papel). Mesma ordem de uso do escuro: 50 fundo, 100-200 superfícies e bordas, 900 texto. */
+  :root, [data-theme="light"] {
+    --color-stone-50: #f8f9fb;
+    --color-stone-100: #f0f2f5;
+    --color-stone-200: #e1e4ea;
+    --color-stone-300: #cbd0d9;
+    --color-stone-400: #9aa1ae;
+    --color-stone-500: #697080;
+    --color-stone-600: #4b5260;
+    --color-stone-700: #363b46;
+    --color-stone-800: #232731;
+    --color-stone-900: #151821;
+    --color-stone-950: #0b0d13;
   }
   /* Escala neutra do tema escuro, quase preta, sobrescrita só sob [data-theme="dark"] (o claro continua nos
      valores padrão do Tailwind). Camadas por elevação: 950 trilho de servidores e campos fundos, 900 barra

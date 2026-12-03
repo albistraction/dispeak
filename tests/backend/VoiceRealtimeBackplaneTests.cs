@@ -8,7 +8,7 @@ namespace Circulo.Api.Tests;
 public class VoiceRealtimeBackplaneTests
 {
     private static VoiceSessionRecord Session(Guid roomId, Guid sessionId, Guid userId, string instanceId, string state = "active", long generation = 0) =>
-        new(roomId, sessionId, userId, instanceId, "Pessoa", null, "#68806e", false, false, false, false, false,
+        new(roomId, sessionId, userId, instanceId, "Pessoa", null, "#1a76cb", false, false, false, false, false,
             DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, state, DateTimeOffset.UtcNow.AddMinutes(1), generation);
 
     [Fact]

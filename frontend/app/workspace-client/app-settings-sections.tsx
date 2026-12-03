@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { RiCheckFill, RiComputerFill, RiFileCopyFill, RiMoonFill, RiPlayFill, RiRestartFill, RiSunFill } from "@remixicon/react";
-import { Button, IconButton, Switch } from "../ui";
+import { Button, IconButton } from "../ui";
 import { playUiSound, primeUiSounds, type UiSound } from "../ui-sounds";
 import { BUILT_IN_SHORTCUTS, CHAT_FONT_SIZES, KEYBOARD_SHORTCUTS, MESSAGE_GROUP_SPACINGS, UI_SOUND_SECTIONS, UI_SOUND_TOGGLES, convertEmoticons, formatClockTime, resetAppPreferences, updateAppPreferences, type AppPreferences, type StickerAnimation, type ThemeChoice, type UiSoundToggle } from "./app-preferences";
 import { Keycap, SETTINGS_FIELD_LABEL, SETTINGS_HINT, SettingsBlock, SettingsChoice, SettingsStepSlider, SettingsSwitchRow } from "./settings-layer";
@@ -44,7 +44,7 @@ function MessagePreview({ preferences }: { preferences: AppPreferences }) {
       {lines.map((line) => <p key={line} className="text-stone-800 dark:text-stone-100" style={textStyle}>{line}</p>)}
     </div>;
   return <div className="rounded-lg border border-stone-200 bg-white py-3 pr-3 dark:border-stone-700 dark:bg-stone-800" aria-label="Prévia das mensagens" role="img">
-    {message("Marina", "#68806e", "M", ["Começa às nove, alguém traz pipoca?", "Eu deixo a sala de voz aberta."], true)}
+    {message("Marina", "#1a76cb", "M", ["Começa às nove, alguém traz pipoca?", "Eu deixo a sala de voz aberta."], true)}
     {message("Caio", "#8a6f4e", "C", ["Fechado. Chego cinco minutos antes."], false)}
   </div>;
 }
@@ -158,7 +158,7 @@ export function NotificationSettings() {
           {section.toggles.map((toggle) => { const meta = SOUND_LABELS[toggle]; const on = preferences.uiSounds[toggle]; return <li key={toggle} className="flex items-center gap-3 px-3 py-2.5">
             <span className="grid min-w-0 flex-1 gap-0.5"><span id={`pref-sound-${toggle}-label`} className="text-sm font-medium text-stone-800 dark:text-stone-100">{meta.label}</span><small className="text-xs text-stone-500 dark:text-stone-400">{meta.hint}</small></span>
             <IconButton size="sm" disabled={!on || preferences.uiSoundVolume === 0} onClick={() => { primeUiSounds(); playUiSound(meta.sample); }} aria-label={`Ouvir: ${meta.label}`} title="Ouvir"><RiPlayFill className="h-4 w-4" /></IconButton>
-            <Switch checked={on} labelledBy={`pref-sound-${toggle}-label`} onChange={(next) => set({ uiSounds: { ...preferences.uiSounds, [toggle]: next } })} />
+            <button type="button" role="switch" aria-checked={on} aria-labelledby={`pref-sound-${toggle}-label`} className={`relative h-6 w-10 shrink-0 rounded-full transition-colors ${on ? "bg-brand-500" : "bg-stone-300 dark:bg-stone-600"}`} onClick={() => set({ uiSounds: { ...preferences.uiSounds, [toggle]: !on } })}><i className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-[left] ${on ? "left-[18px]" : "left-0.5"}`} aria-hidden="true" /></button>
           </li>; })}
         </ul>
       </section>)}

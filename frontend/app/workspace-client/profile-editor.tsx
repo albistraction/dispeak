@@ -13,7 +13,7 @@ import type { User } from "./types";
 export type ProfileDraft = { displayName: string; bio: string; avatarUrl: string; bannerUrl: string; accentColor: string };
 export type ProfileAssetKind = "avatar" | "banner";
 
-export const profileDraftFrom = (user: User): ProfileDraft => ({ displayName: user.displayName, bio: user.bio ?? "", avatarUrl: user.avatarUrl ?? "", bannerUrl: user.bannerUrl ?? "", accentColor: user.accentColor ?? "#68806e" });
+export const profileDraftFrom = (user: User): ProfileDraft => ({ displayName: user.displayName, bio: user.bio ?? "", avatarUrl: user.avatarUrl ?? "", bannerUrl: user.bannerUrl ?? "", accentColor: user.accentColor ?? "#1a76cb" });
 export const profileDraftDirty = (draft: ProfileDraft, user: User) => { const saved = profileDraftFrom(user); return (Object.keys(saved) as (keyof ProfileDraft)[]).some((key) => draft[key] !== saved[key]); };
 
 const ASSET_ACCEPT = "image/png,image/jpeg,image/gif,image/webp,image/avif";

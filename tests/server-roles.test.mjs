@@ -10,7 +10,7 @@ test("sortRoles: posição maior primeiro", () => {
 });
 
 test("memberRoleColor: cor do cargo mais alto que tem cor", () => {
-  const roles = [role("mod", 5, { color: null }), role("dj", 3, { color: "#C0533A" }), role("vip", 1, { color: "#3f9d7a" })];
+  const roles = [role("mod", 5, { color: null }), role("dj", 3, { color: "#C0533A" }), role("vip", 1, { color: "#2b9bd1" })];
   assert.equal(memberRoleColor(member("u", "Ana", "online", ["vip", "dj", "mod"]), roles), "#c0533a");
   assert.equal(memberRoleColor(member("u", "Ana", "online", ["mod"]), roles), null);
   assert.equal(memberRoleColor(member("u", "Ana", "online", ["sumiu"]), roles), null);

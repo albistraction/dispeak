@@ -80,7 +80,7 @@ test("tileBackgroundColor: cor de destaque escurecida e fallback da marca", asyn
   const { tileBackgroundColor, callStageAutoHides } = await import("../frontend/app/room-client/call-grid-layout.ts");
   assert.equal(tileBackgroundColor("#ffffff"), "#a6a6a6");
   assert.equal(tileBackgroundColor("#FFFFFF", 0), "#ffffff");
-  assert.equal(tileBackgroundColor("roxo"), tileBackgroundColor("#68806e"));
+  assert.equal(tileBackgroundColor("roxo"), tileBackgroundColor("#1a76cb"));
   assert.equal(callStageAutoHides(0), false);
   assert.equal(callStageAutoHides(1), true);
 });

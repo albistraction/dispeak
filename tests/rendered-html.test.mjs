@@ -130,7 +130,7 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(shareDialog, /grid grid-cols-2 gap-x-2 gap-y-3 sm:grid-cols-3">\s*\{desktop\.sources\.map/);
   assert.match(room, /source\.kind === desktopTab/);
   assert.match(room, /sources: desktopFilteredSources, tab: desktopTab/);
-  assert.match(shareDialog, /<Tabs label="Tipo de fonte" /);
+  assert.match(shareDialog, /role="tablist" aria-label="Tipo de fonte"/);
   assert.match(shareDialog, /\[\{ value: 480, label: "480p" \}, \{ value: 720, label: "720p" \}, \{ value: 1080, label: "1080p" \}\]/);
   assert.match(shareDialog, /<SourceThumbnail source=\{selected\} className="w-full shrink-0 sm:w-64" \/>/);
   assert.match(room, /ensureConcordDesktopBridge/);
@@ -147,8 +147,7 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(workspace, /<ServerRail items=\{serverInboxItems\}/);
   assert.match(workspace, /server-menu-trigger/);
   assert.match(workspace, /serverInboxItems/);
-  // menu do servidor é o Menu compartilhado (Dropdown da HeroUI, ADR 0008): aria-haspopup/expanded vêm dele
-  assert.match(workspace, /<Menu label=\{`Ações de \$\{server\.name\}`\} isOpen=\{serverMenuOpen\}/);
+  assert.match(workspace, /aria-controls="server-menu-panel"/);
   assert.match(workspace, /function selectServer\(target: Server\) \{[\s\S]*?setWorkspaceMode\("servers"\);[\s\S]*?setDirectId\(""\);/);
   assert.match(workspace, /serverMenuOpen && !target\.closest\("\.server-menu-panel, \.server-menu-trigger"\)/);
   assert.match(workspace, /Criar sala/);
@@ -468,7 +467,7 @@ test("reportar bug, notificações e tema ficam na ponta direita de todo cabeça
   // canal e conversa privada (RoomClient) + Amigos + estado vazio sem servidor
   assert.equal((workspace.match(/headerActions=\{headerActions\}/g) ?? []).length, 2);
   // a barra de Amigos ganhou abas, mas as ações continuam na ponta direita dela
-  assert.match(workspace, /<h1 className="shrink-0 text-base font-medium leading-5">Amigos<\/h1>[\s\S]*?Adicionar amigo<\/Button>\s*<\/div>\s*\{headerActions\}<\/header>/);
+  assert.match(workspace, /<h1 className="shrink-0 text-base font-medium leading-5">Amigos<\/h1>[\s\S]*?Adicionar amigo<\/button>\s*<\/div>\s*\{headerActions\}<\/header>/);
   assert.match(workspace, /<b className="text-base font-semibold md:hidden">Dispeak<\/b>\{headerActions\}<\/header>/);
   // canal, conversa privada e o cabeçalho sobreposto ao palco da chamada (que esconde o normal)
   assert.equal((room.match(/\{headerActions\}/g) ?? []).length, 2);
@@ -1101,17 +1100,15 @@ test("mantém popups e modais acima do conteúdo sem cortar a sidebar", async ()
   const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   const dialog = await readFile(new URL("frontend/app/ui/dialog.tsx", root), "utf8");
   const toast = await readFile(new URL("frontend/app/ui/toast.tsx", root), "utf8");
-  const menu = await readFile(new URL("frontend/app/ui/menu.tsx", root), "utf8");
 
   assert.match(room, /media-picker absolute bottom-full right-2\.5 z-\[400\]/);
   assert.match(room, /mention-suggestions absolute inset-x-2\.5 bottom-full z-\[400\]/);
-  assert.match(workspace, /popoverClassName="server-menu-panel w-\[var\(--trigger-width\)\]"/);
-  assert.match(menu, /className=\{`z-\[600\] min-w-52 \$\{popoverClassName\}`\}/);
+  assert.match(workspace, /server-menu-panel absolute inset-x-2 top-full z-\[600\]/);
   assert.match(workspace, /own-profile-popover absolute bottom-full left-0 z-\[600\]/);
   assert.match(workspace, /notification-panel fixed inset-x-2 top-\[57px\] z-\[700\]/);
-  assert.match(dialog, /variant="blur"\s+className="z-\[1000\]"/);
+  assert.match(dialog, /fixed inset-0 z-\[1000\] flex items-center justify-center/);
   assert.match(workspace, /privateCall\?\.status === "ringing" && privateCall\.calleeId === user\.id && <Dialog open/);
-  assert.match(toast, /className="app-toast-region z-\[1200\]"/);
+  assert.match(toast, /pointer-events-none fixed inset-x-0 top-3 z-\[1200\]/);
 });
 
 test("usa um único cabeçalho de sala com ícone contextual", async () => {
@@ -1336,8 +1333,7 @@ test("fecha sobreposições fora do conteúdo e reinicia a busca de mídia", asy
   const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
   const dialog = await readFile(new URL("frontend/app/ui/dialog.tsx", root), "utf8");
 
-  assert.match(dialog, /isDismissable=\{!closeDisabled\}/);
-  assert.match(dialog, /onOpenChange=\{\(next\) => \{ if \(!next && !closeDisabled\) onClose\(\); \}\}/);
+  assert.match(dialog, /onPointerDown=\{\(event: ReactPointerEvent<HTMLDivElement>\) => dismissOnBackdrop\(event, onClose\)\}/);
   for (const source of [room, workspace]) assert.ok((source.match(/<Dialog /g) ?? []).length > 0, "cada arquivo precisa usar o Dialog compartilhado para seus modais");
   assert.match(room, /function closeMediaPicker\(\)/);
   assert.match(room, /setMediaSearch\(""\)/);
@@ -1413,7 +1409,7 @@ test("unifica o fechamento de modais com um botão em x e moderniza o indicador 
   const emojiPicker = await readFile(new URL("frontend/app/complete-emoji-picker.tsx", root), "utf8");
 
   for (const source of [room, workspace]) assert.doesNotMatch(source, />Fechar<\/button>/);
-  assert.match(dialog, /<Modal\.CloseTrigger aria-label="Fechar" \/>/);
+  assert.match(dialog, /aria-label="Fechar" data-tooltip="Fechar"><RiCloseFill className="h-6 w-6" \/><\/button>/);
   for (const source of [room, workspace]) assert.ok((source.match(/<Dialog /g) ?? []).length > 0, "cada arquivo precisa reaproveitar o Dialog compartilhado");
 
   assert.doesNotMatch(emojiPicker, /Theme\.AUTO/);
@@ -1545,12 +1541,12 @@ test("moderniza upload de avatar/banner e move membros para a barra do canal", a
   // criar servidor abre o modal com o perfil completo (create-server-dialog.tsx) por openCreateServer
   assert.match(workspace, /function openCreateServer\(\) \{ setServerMenuOpen\(false\); setError\(""\); setNewServerDraft\(emptyServerDraft\(\)\); setDialog\("server"\); \}/);
   assert.match(workspace, /onCreate=\{openCreateServer\}/);
-  assert.match(workspace, /\.\.\.\(server\.ownerId === user\.id \? \[\{ id: "delete", label: "Remover servidor", icon: <RiDeleteBinFill \/>, danger: true, separatorBefore: true, onSelect: \(\) => \{ setError\(""\); setDeleteTarget\(\{ kind: "server", id: server\.id, name: server\.name \}\); \} \}\] : \[\]\)/);
+  assert.match(workspace, /\{server\.ownerId === user\.id && <><span className="my-1 h-px bg-stone-200 dark:bg-stone-800" aria-hidden="true" \/><button type="button" role="menuitem"[^>]*onClick=\{\(\) => \{ setServerMenuOpen\(false\); setError\(""\); setDeleteTarget\(\{ kind: "server", id: server\.id, name: server\.name \}\); \}\}>/);
   assert.match(workspace, /onDelete=\{server\.ownerId === user\.id \? requestServerDeletionFromSettings : undefined\}/);
 
   // configurações do servidor só abrem para quem pode gerenciar (dono ou admin)
   assert.match(workspace, /const canManageServer = Boolean\(server && \(server\.ownerId === user\.id \|\| user\.role === "admin"\)\);/);
-  assert.match(workspace, /\.\.\.\(canManageServer \? \[\{ id: "settings", label: "Configurações do servidor", icon: <RiSettings3Fill \/>, onSelect: \(\) => openServerSettings\(\) \}\] : \[\]\)/);
+  assert.match(workspace, /\{canManageServer && <button type="button" role="menuitem" className=\{SERVER_MENU_ITEM\} onClick=\{\(\) => \{ setServerMenuOpen\(false\); openServerSettings\(\); \}\}>/);
 });
 
 test("mostra ações no hover e persiste edição e resposta", async () => {
@@ -1606,7 +1602,7 @@ test("oferece emojis completos, digitação efêmera, áudio compacto e perfis a
   // o toggle de tema não tem mais classe própria — é o IconButton compartilhado
   assert.match(workspace, /<IconButton size="sm" onClick=\{toggleTheme\} aria-label=\{isDark \? "Usar tema claro" : "Usar tema escuro"\}/);
   // o título do servidor virou o gatilho do menu do servidor; "Configurações do servidor" só aparece para quem gerencia
-  assert.match(workspace, /\.\.\.\(canManageServer \? \[\{ id: "settings", label: "Configurações do servidor", icon: <RiSettings3Fill \/>, onSelect: \(\) => openServerSettings\(\) \}\] : \[\]\)/);
+  assert.match(workspace, /\{canManageServer && <button type="button" role="menuitem" className=\{SERVER_MENU_ITEM\} onClick=\{\(\) => \{ setServerMenuOpen\(false\); openServerSettings\(\); \}\}>/);
 });
 
 test("isola o seletor de emojis dos controles globais e evita popover cortado", async () => {
@@ -1621,7 +1617,7 @@ test("isola o seletor de emojis dos controles globais e evita popover cortado", 
   // fixo (w-72/h-72), não mais um CSS min() dinâmico.
   assert.match(room, /const width = Math\.min\(360, window\.innerWidth - 20\)/);
   assert.match(room, /const estimatedHeight = Math\.min\(390, window\.innerHeight - 20\)/);
-  assert.match(room, /<PopoverSurface className="message-reaction-picker fixed z-\[600\] w-72 overflow-hidden rounded-xl border shadow-2xl" role="dialog" aria-label="Escolher reação" style=\{\{ left: reactionPicker\.left, top: reactionPicker\.top \}\}>/);
+  assert.match(room, /<aside className="message-reaction-picker fixed z-\[600\] w-72 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Escolher reação" style=\{\{ left: reactionPicker\.left, top: reactionPicker\.top \}\}>/);
   assert.match(room, /<div className="h-72"><Suspense fallback=\{<EmojiGridSkeleton \/>\}><CompleteEmojiPicker/);
 
   // o isolamento "seletor de emojis vs. controles globais" era necessário
@@ -1666,8 +1662,9 @@ test("segunda passada de modernização dá profundidade, espaçamento e hierarq
   // um :focus-visible global em globals.css (base layer) e transition-colors
   // + focus-visible:outline-* diretamente nos componentes de app/ui/button.tsx
   assert.match(css, /:focus-visible \{\s*outline: 2px solid var\(--color-brand-500\);\s*outline-offset: 2px;\s*\}/);
-  // botões são o Button da HeroUI (ADR 0008): hover, pressionado, desabilitado e foco visível vêm dela, na cor --focus do Dispeak
-  assert.match(button, /import \{ Button as HeroButton \} from "@heroui\/react";/);
+  assert.match(button, /active:translate-y-px disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500/);
+  // botões com volume (gradiente + brilho no topo), não placa chapada
+  assert.match(button, /primary: "bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-\[inset_0_1px_0/);
 
   // popovers com o mesmo raio generoso dos modais (rounded-xl/rounded-2xl),
   // nunca a geração anterior de cantos quase retos
@@ -1740,7 +1737,7 @@ test("catálogo FilmesJr usa credenciais somente no backend e convive com URL di
   assert.match(room, /filmesJrQueueRef\.current = \{ title, playbacks: ordered, currentIndex \}/);
   assert.match(room, /Próximo episódio: \$\{next\.label\}/);
   // abas reais (role="tablist"/role="tab"), não mais uma classe dedicada
-  assert.match(room, /<Tabs label="Fonte da sessão sincronizada" [^>]*items=\{SYNC_SOURCE_TABS\}/, "fontes alternativas devem ocupar abas em vez de blocos empilhados");
+  assert.match(room, /<div className="mb-4 flex gap-1\.5" role="tablist" aria-label="Fonte da sessão sincronizada">/, "fontes alternativas devem ocupar abas em vez de blocos empilhados");
   assert.match(room, /catalogEpisodeName\(playback, index\)/, "episódios devem receber nomes legíveis");
   assert.match(catalog, /function CatalogArtwork/, "capas devem trocar automaticamente para uma fonte alternativa");
   assert.match(catalog, /src=\{displayedMediaUrl\(source\)\}/, "imagens externas do catálogo devem passar pelo proxy autenticado");
@@ -1774,7 +1771,7 @@ test("catálogo FilmesJr usa credenciais somente no backend e convive com URL di
   // do Dialog, então o modal da sessão não precisa ancorar nada por conta própria
   const dialog = await readFile(new URL("frontend/app/ui/dialog.tsx", root), "utf8");
   assert.match(room, /createPortal\(<Dialog open onClose=\{closeSyncModal\}/, "o catálogo usa o Dialog compartilhado");
-  assert.match(dialog, /<Modal\.Dialog [^>]*>/, "o cartão é o Modal.Dialog da HeroUI");
+  assert.match(dialog, /<section className=\{`relative flex max-h-full w-full flex-col/, "o cartão do Dialog ancora o fechar absoluto");
 });
 
 test("supressão de ruído Padrão por padrão, lista de amigos clicável, convite a servidor via amizade e prévia de convite", async () => {
@@ -1824,11 +1821,11 @@ test("tela de Amigos em largura cheia (abas, busca, ativo agora) e gate com hold
 
   // 1. abas da tela de Amigos: Disponível / Todos / Pendente / Bloqueado + "Adicionar amigo" como aba de marca
   assert.match(workspace, /const \[friendsTab, setFriendsTab\] = useState<"online" \| "all" \| "pending" \| "blocked" \| "add">\("online"\)/);
-  // abas da HeroUI (ADR 0008) pelo Tabs compartilhado; "Adicionar amigo" é uma ação de marca ao lado, não uma aba
-  assert.match(workspace, /<Tabs label="Filtrar amigos" /);
-  assert.match(workspace, /items=\{\[\{ id: "online", label: "Disponível" \}, \{ id: "all", label: "Todos" \}, \{ id: "pending", label: <>Pendente/);
-  assert.match(workspace, /Pendente\{social\.incoming\.length > 0 && <Badge tone="danger">/);
-  assert.match(workspace, /<Button size="sm" variant=\{friendsTab === "add" \? "ghost" : "primary"\}[^>]*aria-pressed=\{friendsTab === "add"\}[^\n]*?>Adicionar amigo<\/Button>/);
+  assert.match(workspace, /role="tablist" aria-label="Filtrar amigos"/);
+  assert.match(workspace, /\[\["online", "Disponível"\], \["all", "Todos"\], \["pending", "Pendente"\], \["blocked", "Bloqueado"\]\] as const\)\.map/);
+  assert.match(workspace, /tab === "pending" && social\.incoming\.length > 0 && <Badge tone="danger">/);
+  assert.match(workspace, /role="tab" aria-selected=\{friendsTab === "add"\}[^>]*"bg-brand-500 text-white hover:bg-brand-600"[^>]*>/);
+  assert.match(workspace, />Adicionar amigo<\/button>/);
   // painel de adicionar: um passo só (busca o @nome e já manda o pedido), botão dentro do campo
   assert.match(workspace, /async function submitAddFriend\(event: FormEvent<HTMLFormElement>\)/);
   assert.match(workspace, /Enviar pedido de amizade/);
@@ -1836,7 +1833,7 @@ test("tela de Amigos em largura cheia (abas, busca, ativo agora) e gate com hold
   assert.match(workspace, /const FRIEND_ROW_CLASS = "group mx-2\.5 flex h-\[62px\][^"]*border-t/);
   assert.match(workspace, /const FRIEND_ACTION_CLASS = "grid h-9 w-9 place-items-center rounded-full/);
   assert.match(workspace, /aria-label=\{.Aceitar \$\{request\.displayName\}.\}/);
-  assert.match(workspace, /\{ id: "call", label: "Iniciar chamada de voz", icon: <RiPhoneFill \/>, disabled: Boolean\(privateCall\), onSelect: \(\) => void callFriend\(friend\) \}/);
+  assert.match(workspace, /onClick=\{\(\) => void callFriend\(friend\)\}><RiPhoneFill[^>]*\/><span className="flex-1">Iniciar chamada de voz/);
   // "Disponível" reaproveita presenceStatus === "online", já que o Concord não tem conceito de offline real
   assert.match(workspace, /social\.friends\.filter\(\(friend\) => friend\.presenceStatus === "online"\)/);
 
@@ -2013,7 +2010,7 @@ test("soundboard: popover no padrão (Soundboard + fechar), botões redondos por
   const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
 
   // mesma superfície do popover de estatísticas da conexão, nos dois temas, com título e fechar
-  assert.match(popover, /<PopoverSurface className=\{`soundboard-popover absolute bottom-full z-\[600\][^"`]*rounded-lg border text-stone-900 shadow-2xl dark:text-stone-100/);
+  assert.match(popover, /soundboard-popover absolute bottom-full z-\[600\][^"`]*rounded-lg border border-stone-200 bg-white text-stone-900 shadow-2xl dark:border-stone-700 dark:bg-stone-900 dark:text-stone-100/);
   assert.match(popover, /role="dialog" aria-label="Soundboard"/);
   assert.match(popover, /<b className="flex-1 text-sm font-semibold">Soundboard<\/b>/);
   assert.match(popover, /aria-label="Fechar soundboard"/);
@@ -2132,12 +2129,25 @@ test("modais seguem a régua de geometria da referência sem herdar as cores del
   const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
 
-  // aparência da própria HeroUI (ADR 0008): fundo desfocado, cartão, cabeçalho, corpo e rodapé dela
-  assert.match(dialog, /variant="blur"/);
-  assert.match(dialog, /<Modal\.Container placement="center" scroll="inside" size=\{size\}>/);
-  assert.match(dialog, /<Modal\.Heading>\{title\}<\/Modal\.Heading>/);
-  assert.match(dialog, /\{footer && <Modal\.Footer>\{footer\}<\/Modal\.Footer>\}/);
-  assert.match(button, /variant=\{variant\}\s+size=\{size\}/);
+  // camada externa com 56/24 de respiro; cartão de raio 12 e borda 1 com par escuro; larguras 444/576/680
+  assert.match(dialog, /fixed inset-0 z-\[1000\] flex items-center justify-center bg-stone-950\/50 px-6 py-14 backdrop-blur-\[6px\]/);
+  assert.match(dialog, /rounded-2xl border border-stone-200\/80 bg-white shadow-\[[^\]]+\] motion-safe:animate-\[dispeak-pop-in[^\]]*\] dark:border-white\/\[0\.08\] dark:bg-stone-900/);
+  assert.match(dialog, /sm: "max-w-\[444px\]", md: "max-w-\[576px\]", lg: "max-w-\[680px\]"/);
+  // cabeçalho 24 16 0 sem borda inferior, título 24\/32 bold centralizado, descrição 16\/20
+  assert.match(dialog, /<header className="shrink-0 rounded-t-\[12px\] px-4 pt-6 text-center">/);
+  assert.match(dialog, /<h1 id=\{titleId\} className="px-8 text-2xl\/8 font-bold /);
+  assert.match(dialog, /\{description && <div className="mt-2 px-4 text-base\/5 font-normal /);
+  assert.doesNotMatch(dialog, /<header[^>]*border-b/);
+  // fechar 32x32 com ícone 24, a 12 do topo e 16 da direita, raio 4
+  assert.match(dialog, /absolute right-4 top-3 inline-flex h-8 w-8 items-center justify-center rounded-md/);
+  // corpo 8 8 8 24 (lista) ou 16 24 (formulário); rodapé 16 24 com ações à direita e gap 8
+  assert.match(dialog, /list: "py-2 pl-6 pr-2", form: "px-6 py-4"/);
+  assert.match(dialog, /<footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 rounded-b-\[12px\] px-6 py-4">/);
+  // item de lista clicável: 54 de altura, raio 8, borda 1, ícone a 17 e texto 16/20 a 53
+  assert.match(dialog, /DIALOG_OPTION_CLASS = "flex h-\[54px\] w-full items-center gap-4 rounded-lg border border-stone-200 pl-4 pr-3 text-left text-base\/5 font-medium/);
+  // botão md 40 de altura, raio 8, texto 16/20 peso 500; sm 32 com texto 14
+  assert.match(button, /inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg font-medium/);
+  assert.match(button, /sm: "h-8 px-3 text-sm",\s*md: "h-10 px-4 text-base\/5",/);
   // a sessão sincronizada saiu do modal montado à mão: é o mesmo Dialog, só portalizado
   assert.match(room, /createPortal\(<Dialog open onClose=\{closeSyncModal\} size="lg"/);
   assert.doesNotMatch(room, /role="dialog" aria-modal="true"/);
@@ -2160,7 +2170,7 @@ test("segunda passada da régua: cabeçalho de 49 com banner, categoria 14/18, b
   assert.match(channelHeader, /channelBanner \? `absolute inset-x-0 top-0 z-10/);
   assert.doesNotMatch(workspace, /server-menu-trigger[^"]*\$\{server\.bannerUrl \? "h-20/);
   assert.doesNotMatch(workspace, /server\?\.bannerUrl \? "" : "h-\[49px\] p-2"/);
-  assert.match(workspace, /triggerClassName=\{`server-menu-trigger flex h-8 w-full items-center gap-2 rounded-lg px-2 /);
+  assert.match(workspace, /className=\{`server-menu-trigger flex h-8 w-full items-center gap-2 rounded-lg px-2 /);
   assert.match(workspace, /\{channelBanner && <li aria-hidden="true" className="channel-banner h-\[130px\] [^"]*" style=\{\{ backgroundImage: `linear-gradient\(180deg,rgba\(24,25,22,\.72\)/);
   assert.match(workspace, /onScroll=\{\(event\) => setChannelBannerScrolled\(event\.currentTarget\.scrollTop > CHANNEL_BANNER_SCROLL_OFFSET\)\}/);
   assert.match(workspace, /const CHANNEL_BANNER_SCROLL_OFFSET = 81;/);
@@ -2172,7 +2182,7 @@ test("segunda passada da régua: cabeçalho de 49 com banner, categoria 14/18, b
   assert.match(category, /<span className="truncate">\{label\}<\/span><RiArrowDownSLine className=\{`h-3 w-3 shrink-0 transition-transform \$\{collapsed \? "-rotate-90" : ""\}`\} \/>/);
 
   // botões dos cabeçalhos de 49 e do composer: IconButton sm = 32, raio 8; ícone 20; gap 8
-  assert.match(button, /isIconOnly/);
+  assert.match(button, /const dimension = size === "sm" \? "h-8 w-8 rounded-lg" : "h-9 w-9 rounded-md";/);
   const headerActions = workspace.slice(workspace.indexOf("const headerActions ="), workspace.indexOf("</span>;", workspace.indexOf("const headerActions =")));
   assert.match(headerActions, /header-actions ml-auto flex shrink-0 items-center gap-2/);
   assert.equal((headerActions.match(/<IconButton /g) ?? []).length, (headerActions.match(/<IconButton size="sm" /g) ?? []).length);
@@ -2227,7 +2237,7 @@ test("régua do banner isolado: servidor 130/15, card de perfil 300/105/80@16,61
   assert.match(card, /popover: \{ banner: "h-\[105px\]", avatarBox: "left-\[10px\] top-\[55px\]", avatar: "3xl", avatarRing: "ring-\[3\.2px\]", dot: "[^"]*", body: "gap-2 px-4 pb-3 pt-\[47px\]", name: "text-xl\/6 font-medium"/);
   assert.match(avatar, /"3xl": "h-20 w-20 /);
   // rola por dentro (a linha de cargos pode passar da altura da tela), mas a largura medida continua 300
-  assert.match(workspace, /profile-card-popover thin-scroll fixed z-\[600\] max-h-\[calc\(100vh-20px\)\] w-\[min\(305px,calc\(100vw-20px\)\)\] overflow-y-auto overflow-x-hidden rounded-md border-\[2\.5px\] shadow-2xl"/);
+  assert.match(workspace, /profile-card-popover thin-scroll fixed z-\[600\] max-h-\[calc\(100vh-20px\)\] w-\[min\(305px,calc\(100vw-20px\)\)\] overflow-y-auto overflow-x-hidden rounded-md border-\[2\.5px\] [^"]*dark:border-stone-700 /);
   assert.match(workspace, /const width = Math\.min\(305, window\.innerWidth - 20\);/);
   assert.doesNotMatch(`${workspace}\n${editor}`, /max-w-\[330px\]|min\(330px/);
   // mini-card "No card de perfil" usa o mesmo ProfileCard popover de 300 (a seção "Perfil" das configurações saiu em 2026-10-28)
@@ -2346,8 +2356,8 @@ test("tela cheia com voz ganha a barra de chamada centralizada embaixo, com popo
   assert.match(workspace, /const dockPopoverPlacement = popoverHost \? "left-1\/2 -translate-x-1\/2" : "left-2";/);
   assert.match(workspace, /function toggleQuickAudioMenu\(kind: "mic" \| "output", origin: PopoverOrigin = "dock"\)/);
   assert.match(workspace, /function toggleSoundboardPanel\(origin: PopoverOrigin = "dock"\)/);
-  assert.match(workspace, /\{quickAudioMenu === "mic" && dockPopover\(<PopoverSurface className=\{`voice-quick-menu absolute bottom-full \$\{dockPopoverPlacement\}/);
-  assert.match(workspace, /\{quickAudioMenu === "output" && dockPopover\(<PopoverSurface className=\{`voice-quick-menu absolute bottom-full \$\{dockPopoverPlacement\}/);
+  assert.match(workspace, /\{quickAudioMenu === "mic" && dockPopover\(<div className=\{`voice-quick-menu absolute bottom-full \$\{dockPopoverPlacement\}/);
+  assert.match(workspace, /\{quickAudioMenu === "output" && dockPopover\(<div className=\{`voice-quick-menu absolute bottom-full \$\{dockPopoverPlacement\}/);
   assert.match(workspace, /\{soundboardOpen && dockPopover\(<SoundboardPopover className=\{dockPopoverPlacement\}/);
   assert.doesNotMatch(workspace, /createPortal\([^)]*document\.body/);
   // fechar ao clicar fora continua por classe, independente de onde o portal colocou o popover
@@ -2374,7 +2384,7 @@ test("modal de transmissão segue o fluxo em dois passos: fonte e configuraçõe
   // passo 1 (desktop): abas Aplicativos/Telas, atualizar e grade que avança ao clicar
   assert.match(shareDialog, /title="Compartilhar tela"/);
   assert.match(shareDialog, /\[\{ value: "window", label: "Aplicativos" \}, \{ value: "screen", label: "Telas" \}\]/);
-  assert.match(shareDialog, /value=\{desktop\.tab\} onChange=\{desktop\.onTabChange\}/);
+  assert.match(shareDialog, /role="tab" aria-selected=\{desktop\.tab === tab\.value\}/);
   assert.match(shareDialog, /aria-label="Atualizar lista"/);
   assert.match(shareDialog, /aria-label=\{`Transmitir \$\{source\.processName\}/);
   assert.match(shareDialog, /onClick=\{\(\) => \{ desktop\.onSelect\(key\); setStep\("settings"\); \}\}/);
@@ -2390,7 +2400,7 @@ test("modal de transmissão segue o fluxo em dois passos: fonte e configuraçõe
   assert.match(shareDialog, /aria-pressed=\{option\.value === value\}/);
   assert.match(shareDialog, /desktop\.starting \? "Iniciando…" : "Ao vivo"/);
   assert.match(shareDialog, /Parar transmissão<\/Button>/);
-  assert.match(dialog, /\{headerStart && <div className="absolute left-4 top-4 z-10">\{headerStart\}<\/div>\}/);
+  assert.match(dialog, /\{headerStart && <div className="absolute left-4 top-3">\{headerStart\}<\/div>\}/);
 
   // web: o seletor do navegador substitui o passo 1; perfil e fps viram chips
   assert.match(shareDialog, /\{ value: "clarity", label: "Nitidez"/);
@@ -2522,7 +2532,7 @@ test("cargos de servidor, lista de membros e sair ao lado do tema (2026-10-30)",
   assert.match(workspace, /canManage=\{canManageServer\}/);
   // configurações: criar/editar/reordenar/excluir com confirmação, interruptor de separar na lista
   assert.match(settings, /Mostrar separadamente na lista de membros/);
-  assert.match(settings, /<Switch checked=\{draft\.hoist\} labelledBy="role-hoist-label"/);
+  assert.match(settings, /role="switch" aria-checked=\{draft\.hoist\}/);
   assert.match(settings, /\/api\/servers\/\$\{serverId\}\/roles\/order/);
   assert.match(settings, /Excluir o cargo <b/);
   // chat: nome do autor na cor do cargo mais alto

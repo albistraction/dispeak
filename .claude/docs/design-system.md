@@ -102,21 +102,29 @@ Dispeak (`brand-*`, `stone-*`), `lucide-react` e tema claro/escuro reais.
 
 @theme {
   --font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --font-display: "Iowan Old Style", "Palatino Linotype", Georgia, "Times New Roman", serif;
+  --font-display: ui-sans-serif, system-ui, "Segoe UI Variable Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 
-  --color-brand-50 … --color-brand-950;  /* escala sage/verde-mineral, ancorada em #68806e (brand-500) */
+  --color-brand-50 … --color-brand-950;  /* azul cobalto, ancorado em #1a76cb (brand-500) */
 }
 ```
 
-- **Marca**: verde-mineral (`brand-500 = #68806e`), a mesma cor usada como
-  `accentColor` padrão de usuários/servidores em todo o backend e frontend
-  (não mude esse hex — dezenas de lugares em `room-client.tsx` e
-  `workspace-client.tsx` usam `"#68806e"` como fallback literal).
-- **Neutros**: paleta `stone` nativa do Tailwind (`stone-50` … `stone-950`)
-  para superfícies, texto e bordas. Não introduza `gray`/`zinc`/`slate` — um
-  único neutro por consistência.
-- **Semânticas pontuais**: `emerald` (conectado/sucesso/voz ativa), `amber`
+- **Marca**: azul cobalto (`brand-500 = #1a76cb`, 4,7:1 com texto branco), a
+  mesma cor usada como `accentColor` padrão de usuários/servidores no backend e
+  no frontend. Desde 2026-12-02 **não há verde na interface web** (pedido do dono):
+  o antigo verde-sálvia `#68806e` saiu da marca, do logo, do padrão de perfil e
+  das semânticas; perfis e servidores que estavam no verde padrão migram no boot.
+  Nada de violeta/índigo na marca (perto demais da cor de outro produto, UI-08).
+  Os ícones do app desktop ainda são os verdes antigos.
+- **Neutros**: a escala `stone` do app, redefinida em `globals.css` nos dois
+  temas: no claro, cinza frio levemente azulado (o stone bege padrão do Tailwind
+  deixava a interface com cara de papel); no escuro, quase preto. Não introduza
+  `gray`/`zinc`/`slate` — um único neutro por consistência.
+- **Volume**: botões primário/perigo com gradiente vertical, brilho de 1px no
+  topo e sombra curta; secundário como superfície elevada com borda fina;
+  campos com sombra interna e halo de foco; modais com fundo desfocado e entrada
+  curta (`dispeak-fade-in`/`dispeak-pop-in`). Nada de placa chapada.
+- **Semânticas pontuais**: `brand` (conectado/sucesso/voz ativa — sem verde), `amber`
   (aviso/ausente), `red` (erro/mutado/perigo), `sky` (alguém tocando um som
   do soundboard — anel azul da grade e da sidebar) — classes Tailwind padrão,
   sem tokens próprios. A única paleta decorativa é a dos botões do soundboard
@@ -132,7 +140,6 @@ Dispeak (`brand-*`, `stone-*`), `lucide-react` e tema claro/escuro reais.
   `p-[13px]` sem necessidade real.
 - **Raio** (2026-11-14, escala em `@theme` de `globals.css`: `--radius-md` 7px, `-lg` 10px, `-xl` 14px, `-2xl` 18px, meio passo acima da padrão do Tailwind; dentro de `.call-stage` valem os raios padrão; a área de conteúdo do shell (chat, Amigos, chamada) tem cantos retos): `rounded-md` (campos, linhas de lista e abas), `rounded-lg` (botões e itens de menu), `rounded-xl`/`rounded-2xl` (cartões, painéis, popovers e modais), `rounded-full` apenas para avatares, indicadores, badges e filtros que sejam semanticamente pílulas. Nada de `rounded-[Npx]` solto: mexa na escala, não no componente. No shell, a área de conteúdo (`community-content`) tem o canto superior esquerdo `md:rounded-tl-2xl` sobre o fundo da lista de canais.
 - **Cabeçalho do palco da chamada**: só o que se usa o tempo todo fica solto (ativar áudio quando bloqueado, ver em grade/modo foco, chat, fechar); o resto mora no menu "Mais opções" (`room-client/stage-menu.tsx`): convidar, membros, depuração, reportar bug, notificações, tema e sair.
-
 - **Elevação**: `shadow-sm` (controles), `shadow-md`/`shadow-lg` (popovers
   ancorados), `shadow-2xl` (modais e painéis flutuantes) — nunca empilhe
   `box-shadow` custom fora dessas classes.
@@ -161,14 +168,7 @@ visual, inclusive no WebView2 do app desktop (que herda o mesmo bundle).
 ## Componentes compartilhados — `frontend/app/ui/`
 
 Antes de escrever markup novo, procure aqui. Não crie um botão/input/modal
-"local" quando um destes já resolve.
-
-Desde 2026-12-02 ([ADR 0008](../../docs/adr/0008-heroui-nos-componentes-compartilhados.md))
-estes componentes são construídos sobre a **HeroUI v3** (`@heroui/react`, React Aria):
-foco, teclado e leitor de tela vêm dela, e também a aparência (cores, acento azul,
-raios, sombras e tamanhos da HeroUI, sem remapeamento; o tema segue o `data-theme` do app). Telas nunca importam `@heroui/*` direto (checagem `heroui-in-ui`): se faltar
-um componente, ele entra aqui primeiro. A documentação da HeroUI chega ao agente pelo
-servidor MCP `heroui-react` (`.mcp.json`).
+"local" quando um destes já resolve:
 
 | Arquivo | Exporta | Uso |
 |---|---|---|
@@ -177,12 +177,6 @@ servidor MCP `heroui-react` (`.mcp.json`).
 | `badge.tsx` | `Badge` | Contador circular/pílula (`tone`: `brand`/`danger`/`neutral`) — menções, pendências, participantes. |
 | `dialog.tsx` | `Dialog`, `DIALOG_OPTION_CLASS` | Modal centralizado padrão: backdrop com blur, cartão de raio 12 com borda, cabeçalho centralizado (`title` + `description`), corpo (`body`), rodapé de ações (`footer`), fechar no canto, fecha ao clicar fora (`dismissOnBackdrop`) — ver "Régua de geometria dos modais". Combine com `useEscapeClose` (em `frontend/app/overlay-utils.ts`) no componente pai para Esc — `Dialog` não decide sozinho quando Esc é seguro (confirmações destrutivas e ligações recebidas não fecham por Esc, ver `convencoes.md`). |
 | `field.tsx` | `Field`, `TextInput`, `TextArea`, `Select`, `FormError`, `InlineLabel` | Controles de formulário com borda/foco consistentes. `TextInput` encaminha `ref` (necessário para o input de mensagem e de edição). `FormError` já decide não renderizar nada quando vazio. |
-| `switch.tsx` | `Switch` | Interruptor (Switch da HeroUI) com rótulo visível fora, ligado por `labelledBy`; `onChange(next)` recebe o booleano. |
-| `checkbox.tsx` | `Checkbox` | Caixa de seleção (Checkbox da HeroUI); o texto em `children` é o rótulo clicável; `tooltip` vira `data-tooltip`. |
-| `spinner.tsx` | `Spinner` | Indicador de carregamento (Spinner da HeroUI) na cor do texto em volta; decorativo. |
-| `tabs.tsx` | `Tabs` | Barra de abas (Tabs da HeroUI): `items`, `value`, `onChange`; o conteúdo da aba escolhida fica com quem chama. |
-| `menu.tsx` | `Menu`, `MenuItem` | Menu de ações (Dropdown da HeroUI): `items` com `onSelect`, `danger`, `disabled`, `badge`, `checked`, `separatorBefore`; `isOpen`/`onOpenChange` opcionais. `StageMenu` é este menu. |
-| `popover-surface.tsx` | `PopoverSurface` | Caixa de popover (Surface da HeroUI) com fundo e borda do tema; posição e fechamento ficam com o popover. Use em todo popover novo, exceto os desenhados sobre vídeo (sempre escuros). |
 | `toast.tsx` + `notice.ts` | `Toast`, `useNotice` | **O único aviso do app** (2026-10-29; substituiu a pílula branca do rodapé). `const [notice, setNotice, dismissNotice] = useNotice()` + `<Toast notice={notice} onDismiss={dismissNotice} />`. `setNotice("…")` continua aceitando só o texto (o tipo sai do texto: reticências no fim = carregando, "Não foi possível…"/"falhou" = erro, "caiu"/"bloqueou"/"indisponível" = aviso, "copiado"/"enviado"/"salvo" = sucesso, senão informação; texto com mais de uma frase vira título + descrição sem mudar palavra) ou `{ kind, title, description, action }` — erro de `catch` passa `kind: "error"` explícito. Ver "Aviso (toast)" abaixo. |
 
 `jsx-a11y` não enxerga automaticamente que `TextInput`/`TextArea`/`Select`
@@ -204,7 +198,7 @@ mesmo `<Toast>` de `frontend/app/ui/toast.tsx`; nenhuma tela monta barra própri
 - **Ícone por tipo** (Remix preenchido, 20, num círculo de 32 tingido):
   informação `RiInformationFill` e carregando `RiLoader4Fill` girando (só
   com `motion-safe`) em `brand`; sucesso `RiCheckboxCircleFill` em
-  `emerald`; aviso `RiAlertFill` em `amber`; erro `RiErrorWarningFill` em
+  `brand`; aviso `RiAlertFill` em `amber`; erro `RiErrorWarningFill` em
   `red` — tons `100`/`700` no claro e `900/50`/`300` no escuro.
 - **Texto**: título 14/20 semibold; descrição opcional 14/20 atenuada.
 - **Ações**: botão opcional (`Button sm secondary`, fecha o aviso depois de

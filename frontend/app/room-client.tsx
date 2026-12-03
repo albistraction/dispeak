@@ -2,14 +2,14 @@
 
 import { FormEvent, Suspense, forwardRef, lazy, useCallback, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { RiExternalLinkFill, RiPictureInPictureExitFill, RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiArrowDownSFill, RiAttachmentFill, RiPencilFill, RiEmotionFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill, RiVideoOnFill, RiVideoOffFill, RiMovieFill, RiSoundModuleFill, RiLayoutGridFill, RiErrorWarningFill, RiRefreshFill, RiRestartFill, RiHistoryFill, RiPulseFill, RiChat3Fill, RiUserAddFill, RiLayoutTop2Fill } from "@remixicon/react";
+import { RiExternalLinkFill, RiPictureInPictureExitFill, RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiArrowDownSFill, RiAttachmentFill, RiPencilFill, RiEmotionFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill, RiVideoOnFill, RiVideoOffFill, RiMovieFill, RiSoundModuleFill, RiLayoutGridFill, RiErrorWarningFill, RiLoader4Fill, RiRefreshFill, RiRestartFill, RiHistoryFill, RiPulseFill, RiChat3Fill, RiUserAddFill, RiLayoutTop2Fill } from "@remixicon/react";
 import type { EmojiSelection } from "./complete-emoji-picker";
 import { ApiError, api, apiUrl } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
 import { useEscapeClose } from "./overlay-utils";
 import { StageMenu } from "./room-client/stage-menu";
 import { CAMERA_MAX_BITRATE_BPS, CAMERA_MAX_FRAMERATE, SCREEN_TUNE_INTERVAL_MS, screenDegradationPreference, screenEncodingFor, screenEncodingKey, simulcastLowLayer, type ScreenQualityProfile } from "./screen-quality";
-import { Avatar, BrandMark, Button, DeferredSkeleton, Dialog, EmojiGridSkeleton, FormError, IconButton, MessageSkeleton, PopoverSurface, Select, Spinner, Tabs, TextInput, TileGridSkeleton, Toast, useNotice } from "./ui";
+import { Avatar, BrandMark, Button, DeferredSkeleton, Dialog, EmojiGridSkeleton, FormError, IconButton, MessageSkeleton, Select, TextInput, TileGridSkeleton, Toast, useNotice } from "./ui";
 import { AnimatedImage } from "./ui/animated-image";
 import { RiFileCopyFill, RiFileTextFill } from "@remixicon/react";
 import { MAX_PENDING_ATTACHMENTS, MAX_TEXT_ATTACHMENT_BYTES, createAttachmentPreview, formatAttachmentSize, isAttachableImage, isTextFile, mediaKindLabel, messageBecomesFile, outgoingMediaKind, pasteBecomesFile, planOutgoingMessages, remainingChars, revokeAttachmentPreview, textAttachmentFile, type OutgoingMedia, type PendingAttachmentKind } from "./room-client/composer-attachments";
@@ -80,8 +80,6 @@ import { PRIORITY_SAMPLE_MS, UPLOAD_CEILING_IDLE, UPLOAD_LOW_RATIO, VOICE_PRIORI
 import type { VoiceGateNode } from "./room-client/voice-gate-worklet";
 import { LIVE_WATCH_ATTEMPT_MS, LIVE_WATCH_IDLE, liveWatchDescription, liveWatchEnded, liveWatchTimedOut, liveWatchTitle, matchLiveWatch, retryLiveWatch, screenSourceGone, startLiveWatch, type LiveWatchState } from "./room-client/live-watch";
 import { MediaAnnouncements, announcementId, isWatchableScreen, requiresEncryption, safeSfuTracks, snapshotReplayOrder, streamRequestAnswer, wireFromSfuMediaState, wireFromSnapshotMedia, type MediaAnnouncement } from "./room-client/screen-announcements";
-
-const SYNC_SOURCE_TABS = [{ id: "catalog", label: "Catálogo" }, { id: "youtube", label: "YouTube" }, { id: "url", label: "Link direto" }] as const;
 
 export type { RoomClientHandle, VoiceConnectionStats } from "./room-client/types";
 
@@ -2300,7 +2298,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       muted: peer.muted ?? false,
       outputMuted: peer.outputMuted ?? false,
       avatarUrl: peer.avatarUrl ?? null,
-      accentColor: peer.accentColor ?? "#68806e",
+      accentColor: peer.accentColor ?? "#1a76cb",
       joinedAt: peer.joinedAt ?? now,
       // Tempo DA CHAMADA (igual para todos) — é a única fonte dele na ligação
       // privada, que não passa pelo hub de workspace.
@@ -7598,7 +7596,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           {headerActions}
         </div>
       </section>}
-      {liveSourcePickerOpen && <PopoverSurface className="live-source-picker absolute right-3 top-16 z-[600] w-[min(340px,calc(100vw-20px))] overflow-hidden rounded-2xl border shadow-2xl" role="dialog" aria-label="Fontes ao vivo nesta sala">
+      {liveSourcePickerOpen && <aside className="live-source-picker absolute right-3 top-16 z-[600] w-[min(340px,calc(100vw-20px))] overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Fontes ao vivo nesta sala">
         <header className="relative overflow-hidden bg-brand-700 px-4 py-3 text-white">
           <div className="absolute inset-0 bg-gradient-to-r from-black/5 to-black/40" />
           <span className="relative"><small className="block text-[10px] font-bold uppercase tracking-[0.16em] text-white/70">Ao vivo nesta sala</small><b className="text-sm">Escolha o que assistir</b></span>
@@ -7618,7 +7616,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           </section>)}
           {isConnectedToVoice && callTiles.length > 0 && <Button size="sm" variant="secondary" className="w-full" onClick={() => { setCallGrid(true); setLiveSourcePickerOpen(false); }}><RiLayoutGridFill className="h-3.5 w-3.5" /> Ver tudo em grade</Button>}
         </div>
-      </PopoverSurface>}
+      </aside>}
       <main className={`chat-first-content flex min-h-0 flex-1 flex-col overflow-hidden ${broadcastActive ? "has-broadcast" : ""} ${broadcastActive && chatOpenDuringBroadcast ? "md:grid md:grid-cols-[minmax(0,1fr)_360px] md:grid-rows-1" : ""}`} id="top" aria-label={messageScope === "direct" ? `Conversa com ${directPeerName ?? channel.name}` : `Sala ${channel.name}`}>
         {/* Palco da chamada: escuro nos dois temas (é superfície de vídeo), cabeçalho sobreposto no topo
             (ícone + nome da sala; à direita convidar, membros, chat como painel lateral de 360 e fechar), grade centralizada
@@ -7677,7 +7675,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             {!selectedBroadcastId && !liveWatchActive && !pinnedTile && <div className="absolute inset-0 grid place-items-center gap-2 p-5 text-center text-stone-400"><span className="text-3xl">▶</span><h1 className="text-base font-semibold text-stone-200">Escolha o que assistir</h1><p className="text-xs">A sessão e as transmissões continuam disponíveis abaixo.</p></div>}
             {liveWatchActive && <div className="live-watch-status absolute inset-0 z-[5] grid place-items-center p-5" role={liveWatch.phase === "failed" ? "alert" : "status"} aria-live="polite">
               <div className="grid max-w-sm justify-items-center gap-3 text-center">
-                <span className={`grid h-14 w-14 place-items-center rounded-full ${liveWatch.phase === "failed" ? "bg-red-500/15 text-red-400" : "bg-white/10 text-brand-300"}`}>{liveWatch.phase === "failed" ? <RiErrorWarningFill className="h-7 w-7" /> : <Spinner size="lg" />}</span>
+                <span className={`grid h-14 w-14 place-items-center rounded-full ${liveWatch.phase === "failed" ? "bg-red-500/15 text-red-400" : "bg-white/10 text-brand-300"}`}>{liveWatch.phase === "failed" ? <RiErrorWarningFill className="h-7 w-7" /> : <RiLoader4Fill className="h-7 w-7 animate-spin" />}</span>
                 <h2 className="text-base font-semibold text-stone-100">{liveWatchTitle(liveWatch)}</h2>
                 <p className="text-sm text-stone-400">{liveWatchDescription(liveWatch, liveWatchName)}</p>
                 {liveWatch.phase === "failed" && <div className="flex gap-2"><Button size="sm" variant="primary" onClick={retryLiveWatchNow}><RiRefreshFill className="h-4 w-4" /> Tentar de novo</Button><Button size="sm" className="bg-white/10 text-white hover:bg-white/20" onClick={closeBroadcastPanel}>Fechar</Button></div>}
@@ -7803,10 +7801,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               </div>
             </article>
           </li>; })}</ol>}</div>
-          {reactionPicker && <PopoverSurface className="message-reaction-picker fixed z-[600] w-72 overflow-hidden rounded-xl border shadow-2xl" role="dialog" aria-label="Escolher reação" style={{ left: reactionPicker.left, top: reactionPicker.top }}>
+          {reactionPicker && <aside className="message-reaction-picker fixed z-[600] w-72 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Escolher reação" style={{ left: reactionPicker.left, top: reactionPicker.top }}>
             <header className="flex items-center border-b border-stone-200 dark:border-stone-800"><button type="button" className={`flex-1 px-3 py-2 text-xs font-medium ${reactionTab === "emoji" ? "border-b-2 border-brand-500 text-brand-700 dark:text-brand-300" : "text-stone-500"}`} onClick={() => setReactionTab("emoji")}>Emoji</button><button type="button" className={`flex-1 px-3 py-2 text-xs font-medium ${reactionTab === "sticker" ? "border-b-2 border-brand-500 text-brand-700 dark:text-brand-300" : "text-stone-500"}`} onClick={() => setReactionTab("sticker")}>Figurinhas</button><IconButton size="sm" className="mr-1" onClick={closeReactionPicker} aria-label="Fechar"><RiCloseFill className="h-3.5 w-3.5" /></IconButton></header>
             {reactionTab === "emoji" ? <div className="h-72"><Suspense fallback={<EmojiGridSkeleton />}><CompleteEmojiPicker onSelect={(emoji) => void toggleMessageReaction(reactionPicker.messageId, "emoji", emoji.emoji, true)} onClose={closeReactionPicker} /></Suspense></div> : <div className="grid max-h-72 grid-cols-4 gap-1 overflow-y-auto p-2">{stickers.map((sticker) => <button type="button" className="aspect-square rounded-lg p-1.5 hover:bg-stone-100 dark:hover:bg-white/5" key={sticker.id} onClick={() => void toggleMessageReaction(reactionPicker.messageId, "sticker", sticker.url, true)}><img className="h-full w-full object-contain" src={displayedMediaUrl(sticker.url)} alt={sticker.name} /></button>)}{stickers.length === 0 && <p className="col-span-4 p-3 text-center text-xs text-stone-400">Crie uma figurinha no botão de mídia para reagir com ela.</p>}</div>}
-          </PopoverSurface>}
+          </aside>}
           {activeVoiceChannelId && <div className="mobile-voice-status flex items-center gap-2 border-t border-stone-200 bg-brand-50 px-3 py-2 dark:border-stone-800 dark:bg-brand-950/20">
             <RiPhoneFill className="h-4 w-4 text-brand-600" />
             <span className="min-w-0 flex-1 text-xs"><b className="block text-brand-700 dark:text-brand-300">Voz conectada</b><small className="block truncate text-stone-500 dark:text-stone-400">{mobileVoiceLabel}</small></span>
@@ -7814,7 +7812,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           </div>}
           {/* composer: fundo opaco e sem margem negativa — sobrepor o fim da lista deixava a barra de rolagem dela aparecer ao lado da caixa */}
           <form className={`relative shrink-0 bg-white px-2 pb-2 dark:bg-stone-800 ${activeVoiceChannelId ? "pt-2" : ""}`} onSubmit={sendMessage}>
-            {chatToolsOpen && <PopoverSurface className="media-picker absolute bottom-full right-2.5 z-[400] mb-2 flex h-[min(690px,calc(100dvh-180px))] w-[min(592px,calc(100%-20px))] min-h-[360px] flex-col overflow-hidden rounded-xl border shadow-2xl" role="dialog" aria-label="Adicionar mídia à mensagem">
+            {chatToolsOpen && <div className="media-picker absolute bottom-full right-2.5 z-[400] mb-2 flex h-[min(690px,calc(100dvh-180px))] w-[min(592px,calc(100%-20px))] min-h-[360px] flex-col overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Adicionar mídia à mensagem">
               <nav className="flex shrink-0 border-b border-stone-200 dark:border-stone-800" aria-label="Tipo de mídia">
                 <button type="button" className={`flex-1 py-2 text-xs font-medium ${chatMediaTab === "gifs" ? "border-b-2 border-brand-500 text-brand-700 dark:text-brand-300" : "text-stone-500"}`} onClick={() => setChatMediaTab("gifs")}>GIFs</button>
                 <button type="button" className={`flex-1 py-2 text-xs font-medium ${chatMediaTab === "stickers" ? "border-b-2 border-brand-500 text-brand-700 dark:text-brand-300" : "text-stone-500"}`} onClick={() => setChatMediaTab("stickers")}>Figurinhas</button>
@@ -7851,12 +7849,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 <footer className="flex shrink-0 items-center justify-between border-t border-stone-200 px-2.5 py-1.5 text-[10px] text-stone-400 dark:border-stone-800"><small>Powered by GIPHY</small>{gifResults.length > 0 && gifNext && <button type="button" className="font-medium text-brand-600 dark:text-brand-300" disabled={gifLoading} onClick={() => void loadMoreGifs()}>{gifLoading ? "Carregando…" : "Mais GIFs"}</button>}</footer>
               </div>}
               {mediaUploading && <small className="border-t border-stone-200 px-2.5 py-1.5 text-[10px] text-stone-400 dark:border-stone-800">Salvando no armazenamento privado do Dispeak…</small>}
-            </PopoverSurface>}
+            </div>}
             {replyingTo && <div className="mb-1.5 flex items-center gap-2 rounded-lg bg-stone-100 px-2.5 py-1.5 text-xs dark:bg-white/5"><RiReplyFill className="h-3.5 w-3.5 shrink-0 text-stone-400" /><span className="min-w-0 flex-1"><small className="block text-stone-400">Respondendo a</small><b>{replyingTo.displayName}</b> <em className="not-italic text-stone-500">{replyingTo.body || mediaKindLabel(replyingTo.mediaKind)}</em></span><IconButton size="sm" onClick={() => setReplyingTo(null)} aria-label="Cancelar resposta" title="Cancelar resposta"><RiCloseFill className="h-3.5 w-3.5" /></IconButton></div>}
             {pendingAttachments.length > 0 && <ul className="composer-attachments thin-scroll mb-1.5 flex gap-2.5 overflow-x-auto rounded-lg bg-stone-100 p-2.5 pt-3 dark:bg-white/5" aria-label="Anexos prontos para enviar">
               {pendingAttachments.map((item) => <li key={item.id} className="relative shrink-0">
                 {item.kind === "image" && item.previewUrl ? <img className="h-24 w-24 rounded-md border border-stone-200 object-cover dark:border-stone-700" src={item.previewUrl} alt={`Prévia de ${item.name}`} /> : <div className="grid h-24 w-40 content-center gap-1 rounded-md border border-stone-200 bg-white p-2.5 dark:border-stone-700 dark:bg-stone-800"><RiFileTextFill className="h-6 w-6 text-brand-600 dark:text-brand-300" aria-hidden="true" /><b className="truncate text-xs font-semibold text-stone-800 dark:text-stone-100">{item.name}</b><small className="text-[11px] text-stone-500 dark:text-stone-400">Texto · {formatAttachmentSize(item.size)}</small></div>}
-                {item.status === "uploading" && <span className="absolute inset-0 grid place-items-center rounded-md bg-stone-950/45 text-white" role="status" aria-label={`Carregando ${item.name}`}><Spinner size="lg" /></span>}
+                {item.status === "uploading" && <span className="absolute inset-0 grid place-items-center rounded-md bg-stone-950/45 text-white" role="status" aria-label={`Carregando ${item.name}`}><RiLoader4Fill className="h-6 w-6 animate-spin" /></span>}
                 {item.status === "failed" && <span className="absolute inset-x-0 bottom-0 rounded-b-md bg-red-600 px-1.5 py-0.5 text-center text-[11px] font-semibold text-white" role="alert">Falhou</span>}
                 <button type="button" className="absolute -right-2 -top-2 grid h-6 w-6 place-items-center rounded-full border border-stone-200 bg-white text-stone-600 shadow-sm hover:bg-red-600 hover:text-white focus-visible:outline-2 focus-visible:outline-brand-500 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-300 dark:hover:bg-red-600 dark:hover:text-white" onClick={() => removePendingAttachment(item.id)} aria-label={`Remover ${item.name}`} data-tooltip="Remover"><RiCloseFill className="h-3.5 w-3.5" /></button>
               </li>)}
@@ -7904,8 +7902,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       <ScreenShareDialog open={shareModal} onClose={() => { setShareCaptureError(""); setShareModal(false); }} channelName={channel.name} error={shareCaptureError} desktop={isConcordDesktop() ? { sources: desktopFilteredSources, tab: desktopTab, onTabChange: (tab) => { setDesktopTab(tab); setDesktopSelectedKey(null); }, loading: desktopSourcesLoading, onRefresh: () => void refreshDesktopCaptureSources(), diagnostic: desktopDiagnostic, selectedKey: desktopSelectedKey, selectedSource: desktopSelectedSource, sourceKey: desktopSourceKey, onSelect: setDesktopSelectedKey, quality: desktopQuality, onQuality: setDesktopQuality, fps: desktopFps, onFps: setDesktopFps, captureState: desktopCaptureState, starting: desktopCaptureStarting, onStart: () => { if (desktopSelectedSource) void startDesktopGameCapture(desktopSelectedSource, desktopQuality, desktopFps); }, onStop: () => void stopCurrentScreen(true), onBrowserFallback: () => void shareScreen() } : null} web={{ profile: shareProfile, onProfile: (profile) => { setShareCaptureError(""); changeShareProfile(profile); }, fps: browserCaptureFps, onFps: setBrowserCaptureFps, audio: shareAudio, onAudio: (audio) => { setShareCaptureError(""); setShareAudio(audio); }, onShare: () => void shareScreen() }} />
       {syncModal && typeof document !== "undefined" && createPortal(<Dialog open onClose={closeSyncModal} size="lg" labelledBy={filmesJrSelected ? "filmesjr-title" : undefined} title={syncSession && !syncSession.conductor ? "Recarregar player sincronizado" : filmesJrSelected ? catalogTitleName(filmesJrSelected) : "Escolher o que assistir"} description={syncSession && !syncSession.conductor ? <>O condutor compartilhou <b className="font-semibold text-stone-800 dark:text-stone-100">{syncSession.mediaTitle}</b>. {syncSession.kind === "youtube" ? "O Dispeak reabre o player oficial do YouTube e sincroniza posição, play e pausa." : "O Dispeak carrega esse endereço diretamente no seu navegador e sincroniza somente posição, play e pausa."}</> : filmesJrSelected ? undefined : "Escolha um filme, uma série, um vídeo do YouTube ou um link direto para assistir com a sala."} footer={syncSession && !syncSession.conductor ? <Button className="w-full" variant="primary" type="submit" form="sync-reload-form">Recarregar player</Button> : undefined}>
             {syncSession && !syncSession.conductor ? null : <>
-              {!filmesJrSelected && <div className="mb-4">
-                <Tabs label="Fonte da sessão sincronizada" variant="primary" className="w-full" items={SYNC_SOURCE_TABS} value={syncSourceTab} onChange={setSyncSourceTab} />
+              {!filmesJrSelected && <div className="mb-4 flex gap-1.5" role="tablist" aria-label="Fonte da sessão sincronizada">
+                <button type="button" role="tab" aria-selected={syncSourceTab === "catalog"} className={`flex-1 rounded-lg py-2 text-xs font-medium ${syncSourceTab === "catalog" ? "bg-brand-500 text-white" : "bg-stone-100 dark:bg-white/5"}`} onClick={() => setSyncSourceTab("catalog")}>Catálogo</button>
+                <button type="button" role="tab" aria-selected={syncSourceTab === "youtube"} className={`flex-1 rounded-lg py-2 text-xs font-medium ${syncSourceTab === "youtube" ? "bg-brand-500 text-white" : "bg-stone-100 dark:bg-white/5"}`} onClick={() => setSyncSourceTab("youtube")}>YouTube</button>
+                <button type="button" role="tab" aria-selected={syncSourceTab === "url"} className={`flex-1 rounded-lg py-2 text-xs font-medium ${syncSourceTab === "url" ? "bg-brand-500 text-white" : "bg-stone-100 dark:bg-white/5"}`} onClick={() => setSyncSourceTab("url")}>Link direto</button>
               </div>}
 
               {(syncSourceTab === "catalog" || filmesJrSelected) && <section aria-labelledby="filmesjr-title">

@@ -14,7 +14,7 @@ import type { Server, ServerRole } from "./types";
 export type { ServerAssetKind, ServerDraft } from "./server-profile-form";
 type ServerSettingsSection = "profile" | "roles" | "delete";
 
-export const serverDraftFrom = (server: Server): ServerDraft => ({ name: server.name, description: server.description ?? "", iconUrl: server.iconUrl ?? "", bannerUrl: server.bannerUrl ?? "", accentColor: server.accentColor ?? "#68806e" });
+export const serverDraftFrom = (server: Server): ServerDraft => ({ name: server.name, description: server.description ?? "", iconUrl: server.iconUrl ?? "", bannerUrl: server.bannerUrl ?? "", accentColor: server.accentColor ?? "#1a76cb" });
 export const serverDraftDirty = (draft: ServerDraft, server: Server) => { const saved = serverDraftFrom(server); return (Object.keys(saved) as (keyof ServerDraft)[]).some((key) => draft[key] !== saved[key]); };
 
 /* Configurações do servidor: a mesma casca das configurações pessoais (1360x820, barra lateral de 253, corpo de até 700).

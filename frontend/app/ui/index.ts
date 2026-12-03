@@ -8,11 +8,5 @@ export { Toast, useNotice, type Notice, type NoticeInput, type NoticeKind } from
 export { RailButton } from "./rail-button";
 export { BrandMark } from "./brand-mark";
 export { TooltipProvider } from "./tooltip-provider";
-export { Switch } from "./switch";
-export { Checkbox } from "./checkbox";
-export { Spinner } from "./spinner";
-export { Tabs } from "./tabs";
-export { Menu, type MenuItem } from "./menu";
-export { PopoverSurface } from "./popover-surface";
 export { AnimatedImage, type ImageAnimation } from "./animated-image";
 export { Skeleton, SkeletonRegion, DeferredSkeleton, useDelayedFlag, MessageSkeleton, ListRowSkeleton, TileGridSkeleton, MemberListSkeleton, ChannelListSkeleton, ProfileCardSkeleton, ShellSkeleton, EmojiGridSkeleton } from "./skeleton";

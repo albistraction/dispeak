@@ -30,7 +30,7 @@ test("sensibilidade: interruptor automático, controle 0–100 e medidor ao vivo
   const room = await source("frontend/app/room-client.tsx");
   const types = await source("frontend/app/room-client/types.ts");
   assert.match(workspace, /Determinar sensibilidade automaticamente/);
-  assert.match(workspace, /<Switch checked=\{settingsDraft\.autoSensitivity\} labelledBy="voice-auto-sensitivity-label"/);
+  assert.match(workspace, /role="switch" aria-checked=\{settingsDraft\.autoSensitivity\}/);
   assert.match(workspace, /type="range" min=\{0\} max=\{100\} value=\{settingsDraft\.sensitivity\}/);
   assert.match(workspace, /role="meter" aria-label="Nível do microfone em relação à sensibilidade"/);
   assert.match(workspace, /setGateMeter\(level \? \{ level: gateThresholdToSensitivity\(level\.rms\) \} : null\);/);

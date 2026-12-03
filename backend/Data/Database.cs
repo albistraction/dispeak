@@ -378,7 +378,13 @@ public sealed partial class AppDatabase : IAsyncDisposable
             """,
             // ADR 0006, extensão de 2026-11-12: "clicou em Assistir e a transmissão nunca abriu" usa as mesmas tabelas (e o
             // mesmo limite de 5 e-mails/dia); kind diz qual dos dois casos o relatório é. Linhas antigas = "quality".
-            "ALTER TABLE stream_quality_reports ADD COLUMN IF NOT EXISTS kind varchar(20) NOT NULL DEFAULT 'quality'"
+            "ALTER TABLE stream_quality_reports ADD COLUMN IF NOT EXISTS kind varchar(20) NOT NULL DEFAULT 'quality'",
+            // 2026-12-02: a cor padrão deixou de ser o verde-sálvia (#68806e) e passou a ser o azul cobalto do Dispeak.
+            // Quem ainda estava no verde padrão (nunca escolheu cor) passa para o novo padrão; cor escolhida fica.
+            "ALTER TABLE users ALTER COLUMN accent_color SET DEFAULT '#1a76cb'",
+            "ALTER TABLE community_servers ALTER COLUMN accent_color SET DEFAULT '#1a76cb'",
+            "UPDATE users SET accent_color='#1a76cb' WHERE accent_color='#68806e'",
+            "UPDATE community_servers SET accent_color='#1a76cb' WHERE accent_color='#68806e'"
         };
         foreach (var sql in statements)
         {

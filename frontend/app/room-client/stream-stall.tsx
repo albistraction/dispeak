@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useState, type RefObject } from "react";
-import { RiWindow2Fill } from "@remixicon/react";
-import { Spinner } from "../ui";
+import { RiLoader4Fill, RiWindow2Fill } from "@remixicon/react";
 import { streamMinimizedMessage, streamStallMessage, streamStallPhase, type StreamStallPhase } from "./stream-health";
 
 const STALL_CHECK_MS = 250;
@@ -49,7 +48,7 @@ export function StreamStallIndicator({ videoRef, stream, displayName, sourceMini
   const stalled = phase === "stalled";
   return <div className={`stream-stall pointer-events-none absolute inset-0 grid place-items-center p-3 ${stalled ? "bg-black/50" : "bg-black/20"}`} data-phase={phase} role={stalled ? "status" : undefined} aria-live={stalled ? "polite" : undefined}>
     <div className={`grid max-w-[min(22rem,100%)] justify-items-center text-center ${compact ? "gap-1.5" : "gap-2.5"}`}>
-      <span className={`grid place-items-center rounded-full bg-black/60 text-brand-300 ${compact ? "h-8 w-8" : "h-12 w-12"}`} aria-hidden="true"><Spinner size={compact ? "md" : "lg"} /></span>
+      <span className={`grid place-items-center rounded-full bg-black/60 text-brand-300 ${compact ? "h-8 w-8" : "h-12 w-12"}`} aria-hidden="true"><RiLoader4Fill className={`${compact ? "h-5 w-5" : "h-7 w-7"} motion-safe:animate-spin`} /></span>
       {stalled ? <p className={`rounded-md bg-black/60 font-medium text-stone-100 ${compact ? "line-clamp-2 px-2 py-0.5 text-[11px] leading-4" : "px-3 py-1.5 text-sm"}`}>{streamStallMessage(displayName)}</p>
         : <span className={`sr-only rounded-md bg-black/60 font-medium text-stone-100 motion-reduce:not-sr-only ${compact ? "px-2 py-0.5 text-[11px] leading-4" : "px-3 py-1.5 text-sm"}`}>Carregando…</span>}
     </div>

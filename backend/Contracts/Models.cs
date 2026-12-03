@@ -16,7 +16,7 @@ public sealed record AppUser(
     string? AvatarUrl = null,
     string? BannerUrl = null,
     string? Bio = null,
-    string AccentColor = "#68806e",
+    string AccentColor = "#1a76cb",
     string Username = "",
     string PresenceStatus = "online"
 );
@@ -53,12 +53,12 @@ public sealed record MessageReaction(string Kind, string Value, int Count, bool 
 public sealed record MessageReply(Guid Id, Guid UserId, string DisplayName, string Body, string? MediaKind);
 public sealed record CommunityChannel(Guid Id, Guid ServerId, string Name, string Kind, Guid CreatedBy, DateTimeOffset CreatedAt);
 public sealed record ServerCounts(int MemberCount, int OnlineCount);
-public sealed record CommunityServer(Guid Id, string Name, Guid OwnerId, DateTimeOffset CreatedAt, IReadOnlyList<CommunityChannel> Channels, string? Description = null, string? IconUrl = null, string? BannerUrl = null, string AccentColor = "#68806e");
+public sealed record CommunityServer(Guid Id, string Name, Guid OwnerId, DateTimeOffset CreatedAt, IReadOnlyList<CommunityChannel> Channels, string? Description = null, string? IconUrl = null, string? BannerUrl = null, string AccentColor = "#1a76cb");
 public sealed record ChannelMessage(Guid Id, Guid ChannelId, Guid UserId, string DisplayName, string Body, DateTimeOffset CreatedAt, string? MediaUrl = null, string? MediaKind = null, IReadOnlyList<MessageReaction>? Reactions = null, DateTimeOffset? EditedAt = null, MessageReply? ReplyTo = null);
 public sealed record CreateDirectConversationRequest(Guid UserId);
 // LastMessageAt (2026-11-12): hora da última mensagem da conversa (null = nenhuma); a lista de conversas diretas
 // ordena por ela, a mais recente primeiro.
-public sealed record DirectConversation(Guid Id, Guid OtherUserId, string OtherDisplayName, DateTimeOffset CreatedAt, string? OtherAvatarUrl = null, string? OtherBio = null, string AccentColor = "#68806e", DateTimeOffset? LastMessageAt = null);
+public sealed record DirectConversation(Guid Id, Guid OtherUserId, string OtherDisplayName, DateTimeOffset CreatedAt, string? OtherAvatarUrl = null, string? OtherBio = null, string AccentColor = "#1a76cb", DateTimeOffset? LastMessageAt = null);
 public sealed record CreateFriendRequest(Guid UserId);
 public sealed record FriendSummary(Guid Id, string DisplayName, string Username, string? AvatarUrl, string? Bio, string AccentColor, string PresenceStatus);
 public sealed record FriendRequestSummary(Guid Id, Guid UserId, string DisplayName, string Username, string? AvatarUrl, DateTimeOffset CreatedAt);
@@ -92,7 +92,7 @@ public sealed record VoicePresenceRequest(int Level, bool Muted, bool OutputMute
 // de 0 para 1 participante) — igual para todos, não o JoinedAt de quem está
 // sendo descrito. Nulo quando a origem não sabe (linha fria do Postgres);
 // VoiceRosterBridge.WithCallStartedAt completa pelo menor JoinedAt do canal.
-public sealed record VoicePresence(Guid ChannelId, Guid UserId, string DisplayName, int Level, bool Muted, bool OutputMuted, DateTimeOffset JoinedAt, DateTimeOffset LastSeen, string? AvatarUrl = null, string AccentColor = "#68806e", bool ScreenSharing = false, bool SyncSession = false, bool SyncSessionConductor = false, Guid SessionId = default, DateTimeOffset? CallStartedAt = null);
+public sealed record VoicePresence(Guid ChannelId, Guid UserId, string DisplayName, int Level, bool Muted, bool OutputMuted, DateTimeOffset JoinedAt, DateTimeOffset LastSeen, string? AvatarUrl = null, string AccentColor = "#1a76cb", bool ScreenSharing = false, bool SyncSession = false, bool SyncSessionConductor = false, Guid SessionId = default, DateTimeOffset? CallStartedAt = null);
 
 // Corpo opcional do POST .../signal-ticket — "desktop" ou "web" (ver
 // app/concord-desktop.ts isConcordDesktop()); ausente/nulo/qualquer outro

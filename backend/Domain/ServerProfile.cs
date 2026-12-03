@@ -7,7 +7,7 @@ public sealed record ServerProfileValues(string Name, string? Description, strin
 
 public static class ServerProfileRules
 {
-    public const string DefaultAccent = "#68806e";
+    public const string DefaultAccent = "#1a76cb";
 
     public static bool ValidMediaUrl(string? raw) => Uri.TryCreate(raw, UriKind.Absolute, out var uri)
         && uri.Scheme == Uri.UriSchemeHttps && raw!.Length <= 2048;

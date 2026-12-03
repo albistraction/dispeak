@@ -10,7 +10,7 @@ public class VoiceRosterBridgeTests
         new(Guid.NewGuid(), nome, $"{nome.ToLowerInvariant()}@exemplo.com", "member", "approved", DateTimeOffset.UtcNow);
 
     private static VoicePresence Presenca(Guid channelId, Guid userId, Guid sessionId, string displayName = "Fulano") =>
-        new(channelId, userId, displayName, 0, false, false, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null, "#68806e", false, false, false, sessionId);
+        new(channelId, userId, displayName, 0, false, false, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null, "#1a76cb", false, false, false, sessionId);
 
     private static async Task WaitUntilAsync(Func<bool> predicate, int timeoutMs = 2000)
     {

@@ -21,7 +21,7 @@ internal static class ServerRoleEndpoints
             if (user is null) return Results.Unauthorized();
             if (await RequireRoleManager(serverId, user, db, ct) is { } denied) return denied;
             var values = ServerRoleRules.Normalize(input.Name, input.Color, input.Hoist);
-            if (values is null) return Results.BadRequest(new { message = "O cargo precisa de um nome de 1 a 32 caracteres e, se tiver cor, um hexadecimal como #68806e." });
+            if (values is null) return Results.BadRequest(new { message = "O cargo precisa de um nome de 1 a 32 caracteres e, se tiver cor, um hexadecimal como #1a76cb." });
             if ((await db.ListServerRolesAsync(serverId, ct)).Count >= ServerRoleRules.MaxRolesPerServer) return Results.BadRequest(new { message = $"Um servidor pode ter até {ServerRoleRules.MaxRolesPerServer} cargos." });
             var role = await db.CreateServerRoleAsync(serverId, values, ct);
             await NotifyRolesChanged(serverId, db, realtime, ct);
@@ -46,7 +46,7 @@ internal static class ServerRoleEndpoints
             if (user is null) return Results.Unauthorized();
             if (await RequireRoleManager(serverId, user, db, ct) is { } denied) return denied;
             var values = ServerRoleRules.Normalize(input.Name, input.Color, input.Hoist);
-            if (values is null) return Results.BadRequest(new { message = "O cargo precisa de um nome de 1 a 32 caracteres e, se tiver cor, um hexadecimal como #68806e." });
+            if (values is null) return Results.BadRequest(new { message = "O cargo precisa de um nome de 1 a 32 caracteres e, se tiver cor, um hexadecimal como #1a76cb." });
             var role = await db.UpdateServerRoleAsync(serverId, roleId, values, ct);
             if (role is null) return Results.NotFound(new { message = "Cargo não encontrado." });
             await NotifyRolesChanged(serverId, db, realtime, ct);

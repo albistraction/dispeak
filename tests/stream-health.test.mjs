@@ -132,7 +132,7 @@ test("room-client: a saúde da transmissão roda no reajuste, baixa a captura um
   assert.match(stall, /requestVideoFrameCallback/);
   assert.match(stall, /video\.cancelVideoFrameCallback\(handle\)/);
   assert.match(stall, /let active = true;/);
-  assert.match(stall, /<Spinner size=\{compact \? "md" : "lg"\} \/>/);
+  assert.match(stall, /motion-safe:animate-spin/);
   assert.match(stall, /motion-reduce:not-sr-only/);
 });
 
