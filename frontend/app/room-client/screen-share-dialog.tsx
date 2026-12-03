@@ -2,11 +2,10 @@
 
 import { RiArrowLeftFill, RiBroadcastFill, RiComputerFill, RiRefreshFill, RiStopFill, RiVolumeUpFill, RiWindowFill } from "@remixicon/react";
 import { useId, useState } from "react";
-import type { KeyboardEvent } from "react";
 import type { CaptureSource, CaptureState } from "../concord-desktop";
 import type { BrowserCaptureFps } from "../screen-capture";
 import type { ScreenQualityProfile } from "../screen-quality";
-import { Button, Dialog, IconButton, InlineLabel } from "../ui";
+import { Button, Checkbox, Dialog, IconButton, Tabs } from "../ui";
 
 export type DesktopTab = "screen" | "window";
 export type DesktopQuality = 480 | 720 | 1080;
@@ -61,14 +60,6 @@ function DesktopShareDialog({ onClose, channelName, error, desktop }: ScreenShar
   const selected = desktop.selectedSource;
   const settings = step === "settings" && selected !== null;
   const capturing = desktop.captureState?.state === "Capturing";
-  const tabId = (tab: DesktopTab) => `${baseId}-tab-${tab}`;
-  function switchTabByKey(event: KeyboardEvent<HTMLButtonElement>) {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    event.preventDefault();
-    const next = desktop.tab === "window" ? "screen" : "window";
-    desktop.onTabChange(next);
-    document.getElementById(tabId(next))?.focus();
-  }
   const status = <>
     {capturing && desktop.captureState?.audioAvailable !== false && <small className="text-xs text-stone-500 dark:text-stone-400">Transmitindo — nível de áudio: {Math.round((desktop.captureState?.audioLevel ?? 0) * 100)}%</small>}
     {capturing && desktop.captureState?.audioAvailable === false && desktop.captureState.reason && <p className="rounded-lg bg-amber-50 p-2.5 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-200" role="status">{desktop.captureState.reason}</p>}
@@ -114,12 +105,12 @@ function DesktopShareDialog({ onClose, channelName, error, desktop }: ScreenShar
     <Dialog open onClose={onClose} size="lg" title="Compartilhar tela" footer={footer}>
       <div className="grid gap-3">
         <div className="flex items-end gap-4 border-b border-stone-200 dark:border-stone-800">
-          <div className="flex gap-5" role="tablist" aria-label="Tipo de fonte">
-            {DESKTOP_TABS.map((tab) => <button key={tab.value} id={tabId(tab.value)} type="button" role="tab" aria-selected={desktop.tab === tab.value} aria-controls={`${baseId}-panel`} tabIndex={desktop.tab === tab.value ? 0 : -1} className={`-mb-px h-9 border-b-2 px-0.5 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 ${desktop.tab === tab.value ? "border-brand-500 text-stone-900 dark:text-stone-50" : "border-transparent text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-100"}`} onClick={() => desktop.onTabChange(tab.value)} onKeyDown={switchTabByKey}>{tab.label}</button>)}
+          <div className="flex">
+            <Tabs label="Tipo de fonte" items={DESKTOP_TABS.map((tab) => ({ id: tab.value, label: tab.label }))} value={desktop.tab} onChange={desktop.onTabChange} />
           </div>
           <IconButton size="sm" className="mb-0.5 ml-auto" aria-label="Atualizar lista" title="Atualizar lista" disabled={desktop.loading} onClick={desktop.onRefresh}><RiRefreshFill className={`h-4 w-4 ${desktop.loading ? "animate-spin motion-reduce:animate-none" : ""}`} /></IconButton>
         </div>
-        <div id={`${baseId}-panel`} role="tabpanel" aria-labelledby={tabId(desktop.tab)} aria-busy={desktop.loading} className="thin-scroll -mx-1.5 grid max-h-[min(52vh,26rem)] gap-2 overflow-y-auto px-1.5 py-1">
+        <div aria-busy={desktop.loading} className="thin-scroll -mx-1.5 grid max-h-[min(52vh,26rem)] gap-2 overflow-y-auto px-1.5 py-1">
           {desktop.sources.length === 0 && !desktop.loading && <p className="grid justify-items-center gap-2 rounded-lg bg-stone-100 px-4 py-8 text-center text-sm text-stone-500 dark:bg-white/5 dark:text-stone-400"><SourceKindIcon kind={desktop.tab} className="h-6 w-6 text-stone-400 dark:text-stone-500" /><span>Nenhuma {desktop.tab === "screen" ? "tela" : "janela"} encontrada.{desktop.tab === "window" && " Abra o app que quer transmitir e"} Clique em Atualizar lista.</span></p>}
           {desktop.sources.length === 0 && !desktop.loading && desktop.diagnostic && <p className={ALERT_CLASS} role="alert">Diagnóstico: {desktop.diagnostic}</p>}
           {desktop.sources.length === 0 && desktop.loading && <p className="py-8 text-center text-sm text-stone-500 dark:text-stone-400">Procurando {desktop.tab === "screen" ? "telas" : "janelas"}…</p>}
@@ -157,7 +148,7 @@ function WebShareDialog({ onClose, channelName, error, web }: ScreenShareDialogP
           </div>
           <small className="text-xs text-stone-500 dark:text-stone-400"><b className="font-semibold text-stone-700 dark:text-stone-200">{PROFILE_OPTIONS.find((option) => option.value === web.profile)?.hint}.</b> {profileHint}{web.fps === 60 && " 60 FPS exige mais do computador."}</small>
         </section>
-        <InlineLabel className="items-start gap-3 rounded-lg border border-stone-200 p-3 text-sm dark:border-stone-800"><input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-brand-500" checked={web.audio} onChange={(event) => web.onAudio(event.target.checked)} /><span className="grid gap-0.5"><b className="font-semibold text-stone-800 dark:text-stone-100">Transmitir o som também</b><small className="text-xs font-normal text-stone-500 dark:text-stone-400">Quem assiste ouve o áudio do que você escolher (vídeo, jogo, aba). Em janela ou tela inteira as vozes desta chamada vão junto: use fone, ou compartilhe só a aba.</small></span></InlineLabel>
+        <Checkbox className="items-start gap-3 rounded-lg border border-border p-3 text-sm" checked={web.audio} onChange={web.onAudio}><span className="grid gap-0.5"><b className="font-semibold text-stone-800 dark:text-stone-100">Transmitir o som também</b><small className="text-xs font-normal text-stone-500 dark:text-stone-400">Quem assiste ouve o áudio do que você escolher (vídeo, jogo, aba). Em janela ou tela inteira as vozes desta chamada vão junto: use fone, ou compartilhe só a aba.</small></span></Checkbox>
         {web.profile === "game" && <small className="rounded-lg bg-amber-50 p-2.5 text-xs text-amber-800 dark:bg-amber-950/20 dark:text-amber-200"><b>Jogo fora do navegador:</b> tente primeiro a <b>janela do jogo</b>; o Dispeak pedirá apenas o áudio dela. Se o navegador não oferecer essa faixa, <b>Tela inteira</b> é o fallback, mas inclui outros apps de chamada e todos os sons do Windows.</small>}
         {error && <p className={ALERT_CLASS} role="alert">{error}</p>}
       </div>

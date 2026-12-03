@@ -29,6 +29,7 @@ Não foram reescritas como ADR para não duplicar texto; a fonte está na coluna
 | [0005](0005-codificacao-nativa-da-tela-no-desktop.md) | Codificação de vídeo nativa e sem cópia no Dispeak Desktop | aceita (2026-11-09), F0 implementada |
 | [0006](0006-relatorio-automatico-de-qualidade.md) | Relatório automático de transmissão ruim (exceção estreita a SEC-04) | aceita e implementada (2026-11-11) |
 | [0007](0007-desktop-linux-em-rust.md) | Dispeak Desktop para Linux em Rust (Chromium controlado por DevTools) | aceita (2026-11-17), F1 escrita, sem build no Linux ainda |
+| [0008](0008-heroui-nos-componentes-compartilhados.md) | HeroUI v3 como base dos componentes compartilhados | aceita e implementada (2026-12-02), F1 e F2 |
 
 ## Modelo
 

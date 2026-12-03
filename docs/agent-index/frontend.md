@@ -230,9 +230,10 @@ WASM, import dinâmico dentro de `createVoiceSuppressor`).
 Desde 2026-09-10 o frontend usa Tailwind CSS no JSX (ver
 `.claude/docs/design-system.md` para tokens, tema claro/escuro e catálogo
 completo). Primitivos compartilhados vivem em `frontend/app/ui/` (`button.tsx`,
-`avatar.tsx`, `badge.tsx`, `dialog.tsx`, `field.tsx`,
-`image-crop-dialog.tsx`, `tooltip-provider.tsx`, `toast.tsx`, `skeleton.tsx`, barrel em
-`index.ts`) e devem ser
+`avatar.tsx`, `badge.tsx`, `dialog.tsx`, `field.tsx`, `switch.tsx`, `checkbox.tsx`,
+`spinner.tsx`, `tabs.tsx`, `image-crop-dialog.tsx`, `tooltip-provider.tsx`, `toast.tsx`,
+`skeleton.tsx`, barrel em `index.ts`; desde 2026-12-02 construídos sobre a HeroUI v3,
+[ADR 0008](../adr/0008-heroui-nos-componentes-compartilhados.md)) e devem ser
 reutilizados em vez de recriados. `frontend/app/page.tsx`
 delega o painel de administração para `frontend/app/features/account/admin-panel.tsx`
 — primeiro uso do padrão `frontend/app/features/<área>/` sugerido para extrações

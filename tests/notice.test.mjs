@@ -44,11 +44,15 @@ test("só o carregamento fica até ser trocado; erro fica mais que informação"
 
 test("um único componente de aviso para o app inteiro: topo, role=status, fechar, tema claro e escuro", async () => {
   const toast = await readFile(new URL("frontend/app/ui/toast.tsx", root), "utf8");
-  assert.match(toast, /fixed inset-x-0 top-3 z-\[1200\]/);
-  assert.match(toast, /role="status" aria-live=\{notice\?\.kind === "error" \? "assertive" : "polite"\}/);
-  assert.match(toast, /aria-label="Fechar aviso"/);
-  assert.match(toast, /bg-white[^"]*dark:bg-stone-900/);
-  assert.doesNotMatch(toast, /dark:bg-stone-100/, "a barra branca no tema escuro saiu");
+  // desde o ADR 0008 o cartão é o Toast da HeroUI (região com role/aria-live e fechar próprios), no topo, z 1200,
+  // fila própria por tela e sem expirar sozinho: quem manda no tempo é o useNotice
+  assert.match(toast, /<HeroToast\.Provider placement="top" queue=\{queue\} className="app-toast-region z-\[1200\]" \/>/);
+  assert.match(toast, /new ToastQueue\(\{ maxVisibleToasts: 1 \}\)/);
+  assert.match(toast, /timeout: 0,/);
+  assert.match(toast, /return \(\) => \{ replaced = true; queue\.close\(id\); \};/);
+  // cor da superfície vem dos tokens do Dispeak nos dois temas, nunca a branca no escuro
+  const css = await readFile(new URL("frontend/app/globals.css", root), "utf8");
+  assert.match(css, /\[data-theme="dark"\] \{[^}]*--overlay: var\(--color-stone-900\);/);
   for (const file of ["frontend/app/room-client.tsx", "frontend/app/workspace-client.tsx", "frontend/app/bug-report.tsx"]) {
     const source = await readFile(new URL(file, root), "utf8");
     assert.match(source, /const \[notice, setNotice, dismissNotice\] = useNotice\(\);/, file);

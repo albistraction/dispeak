@@ -5,7 +5,7 @@ import { RiAlertFill, RiCloseFill, RiFileCopyFill, RiSpeedUpFill } from "@remixi
 import type { VoiceConnectionStats } from "../room-client";
 import { QUALITY_LIMITATION_TEXT, ROUTE_TYPE_LABELS, connectionTestAdvice, formatKbps, linkQuality, pingSpreadMessage, sortPeersByQuality, summarizeVoiceRtt, type ConnectionTestResult, type LinkQuality } from "../room-client/network-diagnostics";
 import { CEILING_REASON_LABELS } from "../room-client/voice-priority";
-import { Button } from "../ui";
+import { Button, PopoverSurface } from "../ui";
 
 /** Uma amostra do ping da chamada (`latencyMs` nulo = sem medida naquele instante). */
 export type PingSample = { at: number; latencyMs: number | null; packetLossPercent: number | null; status?: VoiceConnectionStats["status"] | null };
@@ -104,7 +104,7 @@ export function ConnectionStatsPopover({ stats, loading, samples, now, onClose, 
   const spread = pingSpreadMessage(peers);
   const transmission = stats?.transmission ?? null;
   return (
-    <div className="connection-stats-popover absolute bottom-full left-2 z-[600] mb-2 max-h-[calc(100dvh-7rem)] w-80 max-w-[calc(100vw-5.5rem)] overflow-y-auto overscroll-contain rounded-lg border border-stone-200 bg-white text-stone-900 shadow-2xl dark:border-stone-700 dark:bg-stone-900 dark:text-stone-100" role="dialog" aria-label="Estatísticas da conexão">
+    <PopoverSurface className="connection-stats-popover absolute bottom-full left-2 z-[600] mb-2 max-h-[calc(100dvh-7rem)] w-80 max-w-[calc(100vw-5.5rem)] overflow-y-auto overscroll-contain rounded-lg border text-stone-900 shadow-2xl dark:text-stone-100" role="dialog" aria-label="Estatísticas da conexão">
       <header className="flex items-center justify-between px-4 pb-1 pt-3">
         <b className={`text-sm font-semibold ${statusTone}`}>{loading && !stats ? "Medindo conexão…" : `Voz ${STATUS_LABELS[stats?.status ?? "waiting"].toLowerCase()}`}</b>
         <button type="button" onClick={onClose} aria-label="Fechar estatísticas" className="grid h-6 w-6 place-items-center rounded text-stone-400 hover:bg-stone-100 hover:text-stone-700 dark:hover:bg-white/5 dark:hover:text-stone-200"><RiCloseFill className="h-4 w-4" /></button>
@@ -152,7 +152,7 @@ export function ConnectionStatsPopover({ stats, loading, samples, now, onClose, 
       <ConnectionTestPanel onRunTest={onRunTest} />
       <DiagnosticsCopyPanel onCopy={onCopyDiagnostics} />
       {stats?.status === "failed" && <div className="border-t border-stone-200 px-4 py-3 dark:border-stone-800"><Button size="sm" className="w-full" onClick={onRetry}>Tentar novamente</Button></div>}
-    </div>
+    </PopoverSurface>
   );
 }
 

@@ -1,39 +1,69 @@
 "use client";
 
-import { forwardRef } from "react";
-import type { InputHTMLAttributes, LabelHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
+import { Alert, Input, ListBox, Select as HeroSelect, TextArea as HeroTextArea } from "@heroui/react";
+import { Children, forwardRef, isValidElement } from "react";
+import type { InputHTMLAttributes, LabelHTMLAttributes, ReactNode, TextareaHTMLAttributes } from "react";
 
-const controlClass = "w-full rounded-md border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 placeholder:text-stone-400 focus-visible:border-brand-500 dark:border-stone-700 dark:bg-stone-950 dark:text-stone-100 dark:placeholder:text-stone-500";
+/* Campos sobre o Input/TextArea/Select da HeroUI (ADR 0008). Input e TextArea aceitam os atributos nativos —
+ * `onChange` continua recebendo o evento. */
+const controlClass = "w-full text-sm";
 
 export function Field({ label, hint, children, className = "" }: { label?: ReactNode; hint?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <label className={`grid gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300 ${className}`}>
-      {label && <span>{label}{hint && <small className="ml-1 font-normal text-stone-400">{hint}</small>}</span>}
+    <label className={`grid gap-1.5 text-xs font-semibold text-muted ${className}`}>
+      {label && <span className="text-foreground/80">{label}{hint && <small className="ml-1 font-normal text-muted">{hint}</small>}</span>}
       {children}
     </label>
   );
 }
 
 export const TextInput = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function TextInput(props, ref) {
-  return <input {...props} ref={ref} className={`${controlClass} ${props.className ?? ""}`} />;
+  return <Input {...props} ref={ref} fullWidth className={`${controlClass} ${props.className ?? ""}`} />;
 });
 
 export function TextArea(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return <textarea {...props} className={`${controlClass} resize-none ${props.className ?? ""}`} />;
+  return <HeroTextArea {...props} fullWidth className={`${controlClass} resize-none ${props.className ?? ""}`} />;
 }
 
-export function Select(props: SelectHTMLAttributes<HTMLSelectElement>) {
-  return <select {...props} className={`${controlClass} ${props.className ?? ""}`} />;
+type OptionProps = { value?: string | number; children?: ReactNode; disabled?: boolean };
+
+function optionText(label: ReactNode): string {
+  return Children.toArray(label).map((part) => typeof part === "string" || typeof part === "number" ? String(part) : "").join("");
+}
+
+/** Lista de escolha sobre o Select da HeroUI (lista com teclado e busca por digitação). Quem chama continua escrevendo
+ * `<option value>` como filhos e lendo `event.target.value` no `onChange`. */
+export function Select({ value, onChange, children, className = "", disabled, "aria-label": ariaLabel }: { value?: string | number; onChange?(event: { target: { value: string } }): void; children?: ReactNode; className?: string; disabled?: boolean; "aria-label"?: string }) {
+  const options = Children.toArray(children).flatMap((child) => isValidElement<OptionProps>(child) && child.type === "option"
+    ? [{ id: String(child.props.value ?? ""), label: child.props.children, disabled: Boolean(child.props.disabled) }]
+    : []);
+  return <HeroSelect
+    aria-label={ariaLabel}
+    value={value === undefined ? null : String(value)}
+    onChange={(key) => onChange?.({ target: { value: key === null ? "" : String(key) } })}
+    isDisabled={disabled}
+    disabledKeys={options.filter((option) => option.disabled).map((option) => option.id)}
+    className={`w-full text-sm ${className}`}
+  >
+    <HeroSelect.Trigger><HeroSelect.Value /><HeroSelect.Indicator /></HeroSelect.Trigger>
+    <HeroSelect.Popover>
+      <ListBox>
+        {options.map((option) => <ListBox.Item key={option.id} id={option.id} textValue={optionText(option.label)}>{option.label}<ListBox.ItemIndicator /></ListBox.Item>)}
+      </ListBox>
+    </HeroSelect.Popover>
+  </HeroSelect>;
 }
 
 export function FormError({ children }: { children: ReactNode }) {
   if (!children) return null;
-  return <p className="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:bg-red-950/40 dark:text-red-300">{children}</p>;
+  return <Alert status="danger" className="px-3 py-2 text-xs font-medium">
+    <Alert.Content><Alert.Description>{children}</Alert.Description></Alert.Content>
+  </Alert>;
 }
 
 /** Envelope genérico de `<label>` — sempre usado com um `<input>` como filho
  * direto no chamador; o jsx-a11y não enxerga isso estaticamente aqui. */
 export function InlineLabel(props: LabelHTMLAttributes<HTMLLabelElement>) {
   // eslint-disable-next-line jsx-a11y/label-has-associated-control
-  return <label {...props} className={`flex items-center gap-2 text-xs font-medium text-stone-600 dark:text-stone-300 ${props.className ?? ""}`} />;
+  return <label {...props} className={`flex items-center gap-2 text-xs font-medium text-muted ${props.className ?? ""}`} />;
 }

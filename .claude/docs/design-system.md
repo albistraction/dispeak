@@ -131,7 +131,8 @@ Dispeak (`brand-*`, `stone-*`), `lucide-react` e tema claro/escuro reais.
   convergem para esses múltiplos; não invente valores arbitrários como
   `p-[13px]` sem necessidade real.
 - **Raio** (2026-11-14, escala em `@theme` de `globals.css`: `--radius-md` 7px, `-lg` 10px, `-xl` 14px, `-2xl` 18px, meio passo acima da padrão do Tailwind; dentro de `.call-stage` valem os raios padrão; a área de conteúdo do shell (chat, Amigos, chamada) tem cantos retos): `rounded-md` (campos, linhas de lista e abas), `rounded-lg` (botões e itens de menu), `rounded-xl`/`rounded-2xl` (cartões, painéis, popovers e modais), `rounded-full` apenas para avatares, indicadores, badges e filtros que sejam semanticamente pílulas. Nada de `rounded-[Npx]` solto: mexa na escala, não no componente. No shell, a área de conteúdo (`community-content`) tem o canto superior esquerdo `md:rounded-tl-2xl` sobre o fundo da lista de canais.
-- **Cabeçalho do palco da chamada**: só o que se usa o tempo todo fica solto (ativar áudio quando bloqueado, ver em grade/modo foco, chat, fechar); o resto mora no menu "Mais opções" (`room-client/stage-menu.tsx`): convidar, membros, depuração, reportar bug, notificações, tema e sair.
+- **Cabeçalho do palco da chamada**: só o que se usa o tempo todo fica solto (ativar áudio quando bloqueado, ver em grade/modo foco, chat, fechar); o resto mora no menu "Mais opções" (`room-client/stage-menu.tsx`): convidar, membros, depuração, reportar bug, notificações, tema e sair.
+
 - **Elevação**: `shadow-sm` (controles), `shadow-md`/`shadow-lg` (popovers
   ancorados), `shadow-2xl` (modais e painéis flutuantes) — nunca empilhe
   `box-shadow` custom fora dessas classes.
@@ -160,7 +161,15 @@ visual, inclusive no WebView2 do app desktop (que herda o mesmo bundle).
 ## Componentes compartilhados — `frontend/app/ui/`
 
 Antes de escrever markup novo, procure aqui. Não crie um botão/input/modal
-"local" quando um destes já resolve:
+"local" quando um destes já resolve.
+
+Desde 2026-12-02 ([ADR 0008](../../docs/adr/0008-heroui-nos-componentes-compartilhados.md))
+estes componentes são construídos sobre a **HeroUI v3** (`@heroui/react`, React Aria):
+foco, teclado e leitor de tela vêm dela; cor, raio e fonte continuam nos tokens do
+Dispeak (as variáveis da HeroUI são remapeadas em `frontend/app/globals.css`, claro e
+escuro). Telas nunca importam `@heroui/*` direto (checagem `heroui-in-ui`): se faltar
+um componente, ele entra aqui primeiro. A documentação da HeroUI chega ao agente pelo
+servidor MCP `heroui-react` (`.mcp.json`).
 
 | Arquivo | Exporta | Uso |
 |---|---|---|
@@ -169,6 +178,12 @@ Antes de escrever markup novo, procure aqui. Não crie um botão/input/modal
 | `badge.tsx` | `Badge` | Contador circular/pílula (`tone`: `brand`/`danger`/`neutral`) — menções, pendências, participantes. |
 | `dialog.tsx` | `Dialog`, `DIALOG_OPTION_CLASS` | Modal centralizado padrão: backdrop com blur, cartão de raio 12 com borda, cabeçalho centralizado (`title` + `description`), corpo (`body`), rodapé de ações (`footer`), fechar no canto, fecha ao clicar fora (`dismissOnBackdrop`) — ver "Régua de geometria dos modais". Combine com `useEscapeClose` (em `frontend/app/overlay-utils.ts`) no componente pai para Esc — `Dialog` não decide sozinho quando Esc é seguro (confirmações destrutivas e ligações recebidas não fecham por Esc, ver `convencoes.md`). |
 | `field.tsx` | `Field`, `TextInput`, `TextArea`, `Select`, `FormError`, `InlineLabel` | Controles de formulário com borda/foco consistentes. `TextInput` encaminha `ref` (necessário para o input de mensagem e de edição). `FormError` já decide não renderizar nada quando vazio. |
+| `switch.tsx` | `Switch` | Interruptor (Switch da HeroUI) com rótulo visível fora, ligado por `labelledBy`; `onChange(next)` recebe o booleano. |
+| `checkbox.tsx` | `Checkbox` | Caixa de seleção (Checkbox da HeroUI); o texto em `children` é o rótulo clicável; `tooltip` vira `data-tooltip`. |
+| `spinner.tsx` | `Spinner` | Indicador de carregamento (Spinner da HeroUI) na cor do texto em volta; decorativo. |
+| `tabs.tsx` | `Tabs` | Barra de abas (Tabs da HeroUI): `items`, `value`, `onChange`; o conteúdo da aba escolhida fica com quem chama. |
+| `menu.tsx` | `Menu`, `MenuItem` | Menu de ações (Dropdown da HeroUI): `items` com `onSelect`, `danger`, `disabled`, `badge`, `checked`, `separatorBefore`; `isOpen`/`onOpenChange` opcionais. `StageMenu` é este menu. |
+| `popover-surface.tsx` | `PopoverSurface` | Caixa de popover (Surface da HeroUI) com fundo e borda do tema; posição e fechamento ficam com o popover. Use em todo popover novo, exceto os desenhados sobre vídeo (sempre escuros). |
 | `toast.tsx` + `notice.ts` | `Toast`, `useNotice` | **O único aviso do app** (2026-10-29; substituiu a pílula branca do rodapé). `const [notice, setNotice, dismissNotice] = useNotice()` + `<Toast notice={notice} onDismiss={dismissNotice} />`. `setNotice("…")` continua aceitando só o texto (o tipo sai do texto: reticências no fim = carregando, "Não foi possível…"/"falhou" = erro, "caiu"/"bloqueou"/"indisponível" = aviso, "copiado"/"enviado"/"salvo" = sucesso, senão informação; texto com mais de uma frase vira título + descrição sem mudar palavra) ou `{ kind, title, description, action }` — erro de `catch` passa `kind: "error"` explícito. Ver "Aviso (toast)" abaixo. |
 
 `jsx-a11y` não enxerga automaticamente que `TextInput`/`TextArea`/`Select`

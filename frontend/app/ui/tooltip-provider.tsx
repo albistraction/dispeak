@@ -1,11 +1,10 @@
 "use client";
 
+import { Tooltip as HeroTooltip } from "@heroui/react";
 import { useEffect, useRef, useState } from "react";
 
 type TooltipState = {
   text: string;
-  x: number;
-  y: number;
   side: "top" | "bottom" | "right";
 };
 
@@ -24,21 +23,19 @@ function suppressNativeTitle(element: HTMLElement) {
   element.removeAttribute("title");
 }
 
-function tooltipPosition(element: HTMLElement, text: string): Omit<TooltipState, "text"> {
-  const rect = element.getBoundingClientRect();
+/** Lado do balão (a posição exata é calculada pela HeroUI, ancorada no elemento). */
+function tooltipSide(element: HTMLElement): TooltipState["side"] {
   /* barra vertical de servidores: o rótulo sai pela direita, nunca por cima do ícone vizinho */
-  if (element.dataset.tooltipSide === "right") return { x: rect.right + 12, y: rect.top + rect.height / 2, side: "right" };
-  const estimatedWidth = Math.min(288, Math.max(72, text.length * 7 + 24));
-  const safeHalfWidth = Math.min(estimatedWidth / 2, Math.max(36, window.innerWidth / 2 - 8));
-  const x = Math.min(window.innerWidth - safeHalfWidth, Math.max(safeHalfWidth, rect.left + rect.width / 2));
-  const side = rect.top >= 72 ? "top" : "bottom";
-  return { x, y: side === "top" ? rect.top - 10 : rect.bottom + 10, side };
+  if (element.dataset.tooltipSide === "right") return "right";
+  return element.getBoundingClientRect().top >= 72 ? "top" : "bottom";
 }
 
 export function TooltipProvider() {
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
   const timerRef = useRef<number | null>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
+  /* âncora do balão visível: o elemento que estava sob o ponteiro/foco quando o balão apareceu */
+  const anchorRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     function clearTimer() {
@@ -64,7 +61,8 @@ export function TooltipProvider() {
       triggerRef.current = element;
       const reveal = () => {
         if (triggerRef.current !== element || !element.isConnected) return;
-        setTooltip({ text, ...tooltipPosition(element, text) });
+        anchorRef.current = element;
+        setTooltip({ text, side: tooltipSide(element) });
       };
       if (immediate) reveal();
       else timerRef.current = window.setTimeout(reveal, element.dataset.tooltipSide === "right" ? RAIL_TOOLTIP_DELAY_MS : TOOLTIP_DELAY_MS);
@@ -129,14 +127,15 @@ export function TooltipProvider() {
   }, []);
 
   if (!tooltip) return null;
-  const above = tooltip.side === "top";
-  const right = tooltip.side === "right";
-  return <div
-    className="concord-tooltip pointer-events-none fixed z-[2147483000] max-w-[min(18rem,calc(100vw-1rem))] rounded-lg border border-stone-700/80 bg-stone-950 px-3 py-2 text-center text-xs font-semibold leading-snug text-stone-50 shadow-xl shadow-black/20 dark:border-stone-300/70 dark:bg-stone-100 dark:text-stone-950"
-    role="tooltip"
-    style={{ left: tooltip.x, top: tooltip.y, transform: right ? "translate(0, -50%)" : above ? "translate(-50%, -100%)" : "translate(-50%, 0)" }}
+  /* Balão da HeroUI (ADR 0008) em modo avulso: aberto por este provedor, ancorado no elemento com data-tooltip. */
+  return <HeroTooltip.Content
+    triggerRef={anchorRef}
+    isOpen
+    showArrow
+    placement={tooltip.side}
+    className="concord-tooltip pointer-events-none z-[2147483000] max-w-[min(18rem,calc(100vw-1rem))] text-center text-xs font-semibold leading-snug"
   >
+    <HeroTooltip.Arrow />
     {tooltip.text}
-    <i className={`absolute h-2 w-2 rotate-45 border-stone-700/80 bg-stone-950 dark:border-stone-300/70 dark:bg-stone-100 ${right ? "-left-1 top-1/2 -translate-y-1/2 border-b border-l" : above ? "-bottom-1 left-1/2 -translate-x-1/2 border-b border-r" : "-top-1 left-1/2 -translate-x-1/2 border-l border-t"}`} aria-hidden="true" />
-  </div>;
+  </HeroTooltip.Content>;
 }

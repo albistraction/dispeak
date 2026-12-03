@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { DragEvent } from "react";
 import { RiAddFill, RiArrowDownSFill, RiArrowUpSFill, RiCheckFill, RiDeleteBinFill, RiDraggable, RiGroupFill, RiPencilFill, RiPriceTag3Fill } from "@remixicon/react";
 import { api } from "../api-client";
-import { Button, FormError, IconButton, ListRowSkeleton, TextInput } from "../ui";
+import { Button, FormError, IconButton, ListRowSkeleton, Switch, TextInput } from "../ui";
 import { SETTINGS_FIELD_LABEL, SETTINGS_HINT } from "./settings-layer";
 import { HEX_COLOR, ROLE_COLOR_PRESETS, ROLE_NAME_MAX, dropRoleId, moveRoleId, normalizeRoleColor, sortRoles } from "./server-roles";
 import type { ServerRole } from "./types";
@@ -81,7 +81,7 @@ export function ServerRolesSettings({ serverId, roles, loading = false, onRolesC
       </fieldset>
       <div className="flex items-center justify-between gap-4 border-t border-stone-200 pt-4 dark:border-stone-700">
         <span className="grid gap-1"><span id="role-hoist-label" className={SETTINGS_FIELD_LABEL}>Mostrar separadamente na lista de membros</span><small className={SETTINGS_HINT}>Quem tem este cargo e está disponível aparece num grupo próprio.</small></span>
-        <button type="button" role="switch" aria-checked={draft.hoist} aria-labelledby="role-hoist-label" className={`relative h-6 w-10 shrink-0 rounded-full transition-colors ${draft.hoist ? "bg-brand-500" : "bg-stone-300 dark:bg-stone-600"}`} onClick={() => setDraft({ ...draft, hoist: !draft.hoist })}><i className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-[left] ${draft.hoist ? "left-[18px]" : "left-0.5"}`} aria-hidden="true" /></button>
+        <Switch checked={draft.hoist} labelledBy="role-hoist-label" onChange={(next) => setDraft({ ...draft, hoist: next })} />
       </div>
       <div className="flex justify-end gap-2"><Button size="sm" onClick={() => setDraft(null)} disabled={busy}>Cancelar</Button><Button size="sm" variant="primary" type="submit" disabled={!draftValid || busy}>{busy ? "Salvando…" : draft.id ? "Salvar cargo" : "Criar cargo"}</Button></div>
     </form>}

@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { RiArrowDownSFill, RiArrowUpSFill, RiDownloadFill, RiFileTextFill, RiLoader4Fill } from "@remixicon/react";
-import { Button } from "../ui";
+import { RiArrowDownSFill, RiArrowUpSFill, RiDownloadFill, RiFileTextFill } from "@remixicon/react";
+import { Button, Spinner } from "../ui";
 import { LONG_MESSAGE_FILE_NAME, formatAttachmentSize } from "./composer-attachments";
 
 /** Quanto do texto a prévia mostra (o arquivo pode ter até 1 MB; baixar é o caminho para o resto). */
@@ -38,6 +38,6 @@ export function TextAttachmentCard({ url, label }: { url: string; label: string 
     {open && (text !== null
       ? <pre className="thin-scroll max-h-80 overflow-auto rounded-md bg-white p-2.5 font-mono text-xs leading-5 whitespace-pre-wrap wrap-anywhere text-stone-800 dark:bg-stone-950 dark:text-stone-200">{text.length > PREVIEW_CHARS ? `${text.slice(0, PREVIEW_CHARS)}\n…` : text}</pre>
       : loaded ? <small className="text-xs text-stone-500 dark:text-stone-400">Não foi possível mostrar a prévia aqui. Use o botão de baixar para abrir o arquivo.</small>
-      : <small className="flex items-center gap-1.5 text-xs text-stone-500 dark:text-stone-400"><RiLoader4Fill className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />Carregando a prévia…</small>)}
+      : <small className="flex items-center gap-1.5 text-xs text-stone-500 dark:text-stone-400"><Spinner size="sm" />Carregando a prévia…</small>)}
   </div>;
 }

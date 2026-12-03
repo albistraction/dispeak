@@ -4,7 +4,7 @@ import { useId, useRef, useState } from "react";
 import type { ComponentType, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { RiArrowLeftSFill, RiChat3Fill, RiCloseFill, RiCodeSSlashFill, RiEyeOffFill, RiKeyboardBoxFill, RiLogoutBoxRFill, RiMicFill, RiNotification3Fill, RiOpenArmFill, RiPaletteFill, RiPencilFill, RiSearchFill, RiShieldUserFill } from "@remixicon/react";
 import { dismissOnBackdrop, useFocusTrap } from "../overlay-utils";
-import { IconButton } from "../ui";
+import { IconButton, Switch } from "../ui";
 import { PresenceRing, ProfileAvatar } from "./profile-avatar";
 import type { User } from "./types";
 
@@ -116,9 +116,9 @@ export function SettingsBlock({ title, description, actions, children }: { title
   </section>;
 }
 
-/** Interruptor de 40x24 (o mesmo dos cargos e da sensibilidade automática). */
+/** Interruptor das configurações: o Switch compartilhado (HeroUI, ADR 0008). */
 export function SettingsSwitch({ checked, disabled, labelledBy, onChange }: { checked: boolean; disabled?: boolean; labelledBy: string; onChange(next: boolean): void }) {
-  return <button type="button" role="switch" aria-checked={checked} aria-labelledby={labelledBy} disabled={disabled} className={`relative h-6 w-10 shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${checked ? "bg-brand-500" : "bg-stone-300 dark:bg-stone-600"}`} onClick={() => onChange(!checked)}><i className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-[left] ${checked ? "left-[18px]" : "left-0.5"}`} aria-hidden="true" /></button>;
+  return <Switch checked={checked} disabled={disabled} labelledBy={labelledBy} onChange={onChange} />;
 }
 
 export function SettingsSwitchRow({ id, label, hint, checked, disabled, onChange }: { id: string; label: string; hint?: ReactNode; checked: boolean; disabled?: boolean; onChange(next: boolean): void }) {

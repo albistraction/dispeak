@@ -1,7 +1,7 @@
 "use client";
 
 import { RiCloseFill, RiSearchFill, RiSoundModuleFill, RiVolumeMuteFill, RiVolumeUpFill } from "@remixicon/react";
-import { IconButton, TextInput, TileGridSkeleton } from "../ui";
+import { IconButton, PopoverSurface, TextInput, TileGridSkeleton } from "../ui";
 import { soundboardTone } from "./soundboard-tones";
 
 export type SoundboardSound = { id: string; title: string; mp3Url: string };
@@ -52,7 +52,7 @@ export function SoundboardPopover({ className, query, onQueryChange, tab, onTabC
   const sounds = searching ? results : tab === "trending" ? trending : [];
   const percent = Math.round(volume * 100);
   return (
-    <div className={`soundboard-popover absolute bottom-full z-[600] mb-2 flex h-[26rem] max-h-[calc(100vh-7rem)] w-[22rem] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-lg border border-stone-200 bg-white text-stone-900 shadow-2xl dark:border-stone-700 dark:bg-stone-900 dark:text-stone-100 ${className}`} role="dialog" aria-label="Soundboard">
+    <PopoverSurface className={`soundboard-popover absolute bottom-full z-[600] mb-2 flex h-[26rem] max-h-[calc(100vh-7rem)] w-[22rem] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-lg border text-stone-900 shadow-2xl dark:text-stone-100 ${className}`} role="dialog" aria-label="Soundboard">
       <header className="flex items-center gap-2 px-4 pb-1 pt-3">
         <RiSoundModuleFill className="h-4 w-4 shrink-0 text-brand-600 dark:text-brand-300" aria-hidden="true" />
         <b className="flex-1 text-sm font-semibold">Soundboard</b>
@@ -81,6 +81,6 @@ export function SoundboardPopover({ className, query, onQueryChange, tab, onTabC
         {muted && <small className="text-[10px] text-stone-500 dark:text-stone-400">Você não ouve os sons; os outros continuam ouvindo os que você tocar.</small>}
         <small className="text-[10px] text-stone-400 dark:text-stone-500">Sons via MyInstants (não oficial)</small>
       </footer>
-    </div>
+    </PopoverSurface>
   );
 }
