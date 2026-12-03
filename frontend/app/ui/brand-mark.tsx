@@ -4,7 +4,7 @@
    Segue o tema da página ([data-theme]). Sem hook: também serve no layout (server component). */
 export function BrandMark({ className = "" }: { className?: string }) {
   return <>
-    <img src="/concord-mark.png" alt="" className={`object-contain dark:hidden ${className}`} />
-    <img src="/concord-mark-dark.png" alt="" className={`hidden object-contain dark:block ${className}`} />
+    <img src="/concord-mark.png?v=2" alt="" className={`object-contain dark:hidden ${className}`} />
+    <img src="/concord-mark-dark.png?v=2" alt="" className={`hidden object-contain dark:block ${className}`} />
   </>;
 }

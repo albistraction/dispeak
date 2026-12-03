@@ -37,7 +37,7 @@ export function readNotificationPermission(): NotificationPermissionState {
 /** Mostra a notificação; clicar traz a janela de volta e roda `onClick`. Falha silenciosa: é um extra, não o aviso principal. */
 export function showSystemNotification(content: SystemNotificationContent, onClick?: () => void): void {
   try {
-    const notification = new Notification(content.title, { body: content.body, tag: content.tag, icon: "/apple-touch-icon.png" });
+    const notification = new Notification(content.title, { body: content.body, tag: content.tag, icon: "/apple-touch-icon.png?v=2" });
     notification.onclick = () => { window.focus(); notification.close(); onClick?.(); };
   } catch { /* navegador recusou (ex.: exige service worker no Android): o som e o sino continuam avisando */ }
 }
