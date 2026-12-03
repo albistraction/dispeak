@@ -127,15 +127,19 @@ export function TooltipProvider() {
   }, []);
 
   if (!tooltip) return null;
-  /* Balão da HeroUI (ADR 0008) em modo avulso: aberto por este provedor, ancorado no elemento com data-tooltip. */
-  return <HeroTooltip.Content
-    triggerRef={anchorRef}
-    isOpen
-    showArrow
-    placement={tooltip.side}
-    className="concord-tooltip pointer-events-none z-[2147483000] max-w-[min(18rem,calc(100vw-1rem))] text-center text-xs font-semibold leading-snug"
-  >
-    <HeroTooltip.Arrow />
-    {tooltip.text}
-  </HeroTooltip.Content>;
+  /* Balão da HeroUI (ADR 0008), aberto por este provedor e ancorado no elemento com data-tooltip. A raiz
+   * (TooltipTrigger) é obrigatória mesmo sem gatilho próprio: o conteúdo lê o estado de abertura dela e, sem
+   * a raiz, quebra no primeiro hover ("can't access property isOpen"). */
+  return <HeroTooltip isOpen delay={0} closeDelay={0}>
+    <HeroTooltip.Content
+      triggerRef={anchorRef}
+      isOpen
+      showArrow
+      placement={tooltip.side}
+      className="concord-tooltip pointer-events-none z-[2147483000] max-w-[min(18rem,calc(100vw-1rem))] text-center text-xs font-semibold leading-snug"
+    >
+      <HeroTooltip.Arrow />
+      {tooltip.text}
+    </HeroTooltip.Content>
+  </HeroTooltip>;
 }
