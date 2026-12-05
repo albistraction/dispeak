@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { RiCloseFill, RiDownloadFill, RiExternalLinkFill, RiLoader4Fill } from "@remixicon/react";
+import { apiUrl } from "../api-client";
 import { dismissOnBackdrop, useFocusTrap } from "../overlay-utils";
 
 /** O que o visualizador mostra: imagem/GIF/figurinha do chat ou o `mensagem.txt` de uma mensagem longa. */
@@ -27,8 +28,21 @@ export function chatImageViewerMedia(kind: "image" | "gif" | "sticker" | "audio"
 /** Quanto do texto o visualizador desenha (o arquivo pode ter até 1 MB; baixar é o caminho para o resto). */
 const VIEWER_TEXT_CHARS = 200_000;
 
-/** Mídia pelo proxy autenticado leva o cookie; CDN público não (credenciais quebrariam o CORS dele). */
-const mediaCredentials = (url: string): RequestCredentials => (url.includes("/api/media/proxy?") ? "include" : "omit");
+const PROXY_MARK = "/api/media/proxy?";
+
+/** Busca um arquivo do chat. Mídia pelo proxy autenticado leva o cookie; CDN público vai sem credenciais e, se ele
+ *  recusar a leitura (o bucket público do R2 não manda CORS), tenta de novo pelo proxy do backend, que lê o mesmo arquivo. */
+async function fetchChatMedia(url: string): Promise<Response> {
+  if (url.includes(PROXY_MARK)) return okOrThrow(await fetch(url, { credentials: "include" }));
+  try { return okOrThrow(await fetch(url, { credentials: "omit" })); }
+  catch { /* CDN sem CORS ou fora do ar: o proxy do backend é a segunda via */ }
+  return okOrThrow(await fetch(`${apiUrl().replace(/\/$/, "")}${PROXY_MARK}url=${encodeURIComponent(url)}`, { credentials: "include" }));
+}
+
+function okOrThrow(response: Response) {
+  if (!response.ok) throw new Error("Arquivo indisponível");
+  return response;
+}
 
 /** Texto de um anexo do chat, buscado só quando `enabled`. `null` enquanto carrega; `{ error }` se o CDN recusar (sem CORS, fora do ar). */
 export function useAttachmentText(url: string, enabled: boolean) {
@@ -37,11 +51,8 @@ export function useAttachmentText(url: string, enabled: boolean) {
   useEffect(() => {
     if (!enabled || loaded) return;
     let active = true;
-    // arquivo do chat no CDN/proxy de mídia (não é a API: api() prefixaria o backend e mandaria Content-Type JSON)
-    void fetch(url, { credentials: mediaCredentials(url) }).then((response) => {
-      if (!response.ok) throw new Error("Arquivo indisponível");
-      return response.text();
-    }).then((text) => { if (active) setResult({ url, text }); })
+    // arquivo do chat no CDN/proxy de mídia (não é a API JSON: api() mandaria Content-Type JSON e trataria o corpo como JSON)
+    void fetchChatMedia(url).then((response) => response.text()).then((text) => { if (active) setResult({ url, text }); })
       .catch(() => { if (active) setResult({ url, error: true }); /* sobra o abrir no navegador */ });
     return () => { active = false; };
   }, [enabled, loaded, url]);
@@ -49,11 +60,10 @@ export function useAttachmentText(url: string, enabled: boolean) {
 }
 
 /** Baixa o arquivo com o nome certo. O atributo `download` é ignorado entre origens (CDN), então baixa como blob;
- *  se o CDN não deixar ler, abre no navegador como antes. */
+ *  se nem o CDN nem o proxy entregarem, abre no navegador como antes. */
 export async function downloadMedia(url: string, name: string) {
   try {
-    const response = await fetch(url, { credentials: mediaCredentials(url) });
-    if (!response.ok) throw new Error("Arquivo indisponível");
+    const response = await fetchChatMedia(url);
     const objectUrl = URL.createObjectURL(await response.blob());
     const link = document.createElement("a");
     link.href = objectUrl;

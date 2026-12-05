@@ -20,7 +20,11 @@ public sealed class MediaProxyService(HttpClient client)
         if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaxBytes) return null;
         var contentType = response.Content.Headers.ContentType?.MediaType ?? "";
         // audio/mpeg: o soundboard do MyInstants serve clipes .mp3, identificados com esse content-type.
-        if (contentType.ToLowerInvariant() is not ("image/png" or "image/jpeg" or "image/gif" or "image/webp" or "image/avif" or "audio/webm" or "audio/ogg" or "audio/mpeg")) return null;
+        // text/plain: só o `mensagem.txt` do chat (caminho .txt, até 1 MB), para o visualizador ler quando o CDN não manda CORS.
+        var isTextAttachment = contentType.Equals("text/plain", StringComparison.OrdinalIgnoreCase) && ChatAttachmentRules.IsTextAttachmentUrl(rawUrl);
+        if (!isTextAttachment && contentType.ToLowerInvariant() is not ("image/png" or "image/jpeg" or "image/gif" or "image/webp" or "image/avif" or "audio/webm" or "audio/ogg" or "audio/mpeg")) return null;
+        var limit = isTextAttachment ? ChatAttachmentRules.MaxTextBytes : MaxBytes;
+        if (response.Content.Headers.ContentLength > limit) return null;
         await using var source = await response.Content.ReadAsStreamAsync(ct);
         using var target = new MemoryStream();
         var buffer = new byte[32 * 1024];
@@ -28,10 +32,10 @@ public sealed class MediaProxyService(HttpClient client)
         {
             var read = await source.ReadAsync(buffer, ct);
             if (read == 0) break;
-            if (target.Length + read > MaxBytes) return null;
+            if (target.Length + read > limit) return null;
             await target.WriteAsync(buffer.AsMemory(0, read), ct);
         }
-        return new(target.ToArray(), contentType);
+        return new(target.ToArray(), isTextAttachment ? ChatAttachmentRules.TextContentType : contentType);
     }
 
     private static bool IsPrivate(IPAddress address)

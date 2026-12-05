@@ -63,6 +63,11 @@ test("o campo de mensagem usa a fila de anexos com prévia, X e URLs de objeto r
   assert.match(room, /removed\?\.previewUrl\) \{ revokeAttachmentPreview\(removed\.previewUrl\)/);
   assert.match(room, /aria-label=\{`Remover \$\{item\.name\}`\}/);
   assert.match(room, /item\.mediaKind === "file" \? <TextAttachmentCard/);
+  // o visualizador lê o .txt no CDN e, se o CDN não mandar CORS, pelo proxy do backend (que aceita só .txt como texto)
+  const viewer = await readFile(new URL("../frontend/app/room-client/media-viewer.tsx", import.meta.url), "utf8");
+  assert.match(viewer, /catch \{ \/\* CDN sem CORS[^]*?\$\{PROXY_MARK\}url=\$\{encodeURIComponent\(url\)\}/);
+  const proxy = await readFile(new URL("../backend/Integrations/MediaProxyService.cs", import.meta.url), "utf8");
+  assert.match(proxy, /"text\/plain", StringComparison\.OrdinalIgnoreCase\) && ChatAttachmentRules\.IsTextAttachmentUrl\(rawUrl\)/);
   // o anexo sobe pelo mesmo upload de sempre (R2 pelo backend, ADR 0001)
   assert.match(room, /api<\{ media: \{ url: string; contentType: string; size: number \} \}>\("\/api\/media\/upload", \{ method: "POST", body: form \}\);\n?\r?\n?\s*persistedMediaUrlsRef\.current\.add\(result\.media\.url\);\r?\n\s*return result\.media\.url;/);
 });
