@@ -185,14 +185,14 @@ function CompletionPanel({ title, body, action, actionLabel }: { title: string; 
   );
 }
 
-/* Fundo do login: as três pernas da marca ampliadas, convergindo da esquerda para trás do cartão.
-   Mesma geometria do logo (coordenadas do PNG da marca), tons da marca em baixo contraste. */
+/* Fundo do login: as três barras da marca ampliadas, subindo da esquerda para trás do cartão.
+   Mesma geometria do logo (BrandMark), tons da marca em baixo contraste. */
 function ConvergingLegs() {
   return (
-    <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="60 180 1320 720" preserveAspectRatio="xMinYMid slice" aria-hidden="true">
-      <polygon className="fill-brand-200/70 dark:fill-brand-900/70" points="90,810 637,382 703,382 873,212 1358,212 1207,353 896,354 702,497" />
-      <polygon className="fill-brand-300/50 dark:fill-brand-900" points="90,810 746,582 937,454 1351,454 1191,593 921,593 735,709" />
-      <polygon className="fill-brand-400/40 dark:fill-black/40" points="90,810 764,782 951,689 1314,689 1170,814 934,815 732,881" />
+    <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="35 80 125 70" preserveAspectRatio="xMinYMid slice" aria-hidden="true">
+      <path className="fill-brand-200/70 dark:fill-brand-900/70" d="M90.9 84H114Q103.4 88 97.8 96.5L65 146.5H39.8Z" />
+      <path className="fill-brand-300/50 dark:fill-brand-900" d="M113 104H134.9Q123.9 108 118.9 115.5L98.4 146.5H73.7Z" />
+      <path className="fill-brand-400/40 dark:fill-black/40" d="M132.1 125H153Q143.1 129 138.5 136.5L132.3 146.5H107.5Z" />
     </svg>
   );
 }

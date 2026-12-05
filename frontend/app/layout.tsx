@@ -18,9 +18,9 @@ export async function generateMetadata(): Promise<Metadata> {
     // favicon.ico (16/32/48) cobre todos, inclusive quem só pede /favicon.ico; o SVG troca a
     // variante pelo tema do navegador onde há suporte; apple-touch-icon é o da tela inicial do iOS.
     icons: {
-      icon: [{ url: "/favicon.ico?v=2", sizes: "48x48" }, { url: "/icon.svg?v=2", type: "image/svg+xml" }],
-      shortcut: "/favicon.ico?v=2",
-      apple: { url: "/apple-touch-icon.png?v=2", sizes: "180x180" },
+      icon: [{ url: "/favicon.ico?v=12", sizes: "48x48" }, { url: "/icon.svg?v=12", type: "image/svg+xml" }],
+      shortcut: "/favicon.ico?v=12",
+      apple: { url: "/apple-touch-icon.png?v=12", sizes: "180x180" },
     },
     openGraph: { title, description, type: "website", locale: "pt_BR" },
     twitter: { card: "summary_large_image", title, description },
@@ -41,8 +41,8 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         <div id="boot-splash" className="boot-splash" aria-hidden="true">
           {/* Antes do JS não existe [data-theme]: a variante segue prefers-color-scheme, como o fundo do splash. */}
           <picture>
-            <source srcSet="/concord-mark-dark.png?v=2" media="(prefers-color-scheme: dark)" />
-            <img src="/concord-mark.png?v=2" alt="" className="h-14 w-14 animate-brand-breathe object-contain" />
+            <source srcSet="/concord-mark-dark.png?v=12" media="(prefers-color-scheme: dark)" />
+            <img src="/concord-mark.png?v=12" alt="" className="h-14 w-14 animate-brand-breathe object-contain" />
           </picture>
         </div>
         {children}

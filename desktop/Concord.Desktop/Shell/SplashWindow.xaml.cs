@@ -123,12 +123,10 @@ public partial class SplashWindow : Window
     {
         if (!_animate) return;
         var ease = new SineEase { EasingMode = EasingMode.EaseInOut };
-        var halo = new DoubleAnimation(0.82, 1.0, TimeSpan.FromMilliseconds(1100)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = ease };
-        HaloScale.BeginAnimation(ScaleTransform.ScaleXProperty, halo);
-        HaloScale.BeginAnimation(ScaleTransform.ScaleYProperty, halo);
-        var logo = new DoubleAnimation(1.0, 1.04, TimeSpan.FromMilliseconds(1100)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = ease };
+        var logo = new DoubleAnimation(0.95, 1.04, TimeSpan.FromMilliseconds(1000)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = ease };
         LogoScale.BeginAnimation(ScaleTransform.ScaleXProperty, logo);
         LogoScale.BeginAnimation(ScaleTransform.ScaleYProperty, logo);
+        Logo.BeginAnimation(OpacityProperty, new DoubleAnimation(0.7, 1.0, TimeSpan.FromMilliseconds(1000)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = ease });
     }
 
     private void SetIndeterminate(bool on)

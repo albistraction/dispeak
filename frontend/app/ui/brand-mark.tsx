@@ -1,10 +1,9 @@
-/* Logo do Concord. A perninha de baixo é tinta quase preta (#2A2A25): no stone-800 do tema escuro
-   ela some e o logo parece ter só duas. No escuro entra public/concord-mark-dark.png, a mesma escala
-   de verde-oliva subida de tom (a de baixo continua a mais escura, só que visível).
-   Segue o tema da página ([data-theme]). Sem hook: também serve no layout (server component). */
+/* Logo do Concord: três barras inclinadas em degrau, com a curva no topo, nos três tons de verde-oliva. A mais escura
+   (#2A2A25) some no stone-800 do tema escuro; ali entra public/concord-mark-dark.png, a mesma escala
+   subida de tom. Segue o tema da página ([data-theme]). Sem hook: também serve no layout (server component). */
 export function BrandMark({ className = "" }: { className?: string }) {
   return <>
-    <img src="/concord-mark.png?v=2" alt="" className={`object-contain dark:hidden ${className}`} />
-    <img src="/concord-mark-dark.png?v=2" alt="" className={`hidden object-contain dark:block ${className}`} />
+    <img src="/concord-mark.png?v=12" alt="" className={`object-contain dark:hidden ${className}`} />
+    <img src="/concord-mark-dark.png?v=12" alt="" className={`hidden object-contain dark:block ${className}`} />
   </>;
 }

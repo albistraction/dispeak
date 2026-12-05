@@ -36,16 +36,16 @@ test("ícones da aba e da tela inicial existem e são quadrados", async () => {
   assert.match(svg, /@media \(prefers-color-scheme: dark\)/);
   assert.equal((svg.match(/href="data:image\/png;base64,/g) ?? []).length, 2, "variante clara e escura embutidas");
   const layout = (await read("frontend/app/layout.tsx")).toString("utf8");
-  for (const path of ["/favicon.ico", "/icon.svg", "/apple-touch-icon.png"]) assert.ok(layout.includes(`"${path}?v=2"`), `${path} declarado no layout`);
+  for (const path of ["/favicon.ico", "/icon.svg", "/apple-touch-icon.png"]) assert.ok(layout.includes(`"${path}?v=12"`), `${path} declarado no layout`);
 });
 
 test("variante escura do logo tem o mesmo tamanho e entra onde o fundo é escuro", async () => {
   assert.deepEqual(pngSize(await read("frontend/public/concord-mark-dark.png")), pngSize(await read("frontend/public/concord-mark.png")));
   const mark = (await read("frontend/app/ui/brand-mark.tsx")).toString("utf8");
-  assert.match(mark, /src="\/concord-mark\.png\?v=2"[^>]*dark:hidden/);
-  assert.match(mark, /src="\/concord-mark-dark\.png\?v=2"[^>]*hidden object-contain dark:block/);
+  assert.match(mark, /src="\/concord-mark\.png\?v=12"[^>]*dark:hidden/);
+  assert.match(mark, /src="\/concord-mark-dark\.png\?v=12"[^>]*hidden object-contain dark:block/);
   const layout = (await read("frontend/app/layout.tsx")).toString("utf8");
-  assert.match(layout, /<source srcSet="\/concord-mark-dark\.png\?v=2" media="\(prefers-color-scheme: dark\)" \/>/);
+  assert.match(layout, /<source srcSet="\/concord-mark-dark\.png\?v=12" media="\(prefers-color-scheme: dark\)" \/>/);
 });
 
 test("todo logo da web passa pelo BrandMark (mesma variante por tema em todo lugar)", async () => {
