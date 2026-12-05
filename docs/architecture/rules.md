@@ -123,7 +123,7 @@ Uma regra marcada "humana" **não** é garantida por estar escrita aqui.
 - **Exceções vigentes**: `frontend/app/chat-voice-note.tsx` (blob de áudio),
   `frontend/app/workspace-client.tsx` (beacons `keepalive` de saída),
   `frontend/app/workspace-client/desktop-update-banner.tsx` (manifesto sem cookie),
-  `frontend/app/room-client/text-attachment.tsx` (prévia do `mensagem.txt` no CDN de mídia, fora da API).
+  `frontend/app/room-client/media-viewer.tsx` (visualizador e download do `mensagem.txt` e das imagens no CDN de mídia, fora da API).
 
 ### FE-02 · M · Componente com hook é client component
 - **Escopo**: `frontend/app/**/*.tsx`.
