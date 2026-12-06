@@ -107,6 +107,23 @@ internal static class ServerEndpoints
             }
         });
 
+        // Sair do servidor: só a própria filiação; quem fica recebe members_changed para atualizar a lista de membros.
+        app.MapPost("/api/servers/{serverId:guid}/leave", async (Guid serverId, AppDatabase db, WorkspaceRealtimeRegistry realtime, HttpContext context, CancellationToken ct) =>
+        {
+            var user = await CurrentUser(context, db, ct);
+            if (user is null) return Results.Unauthorized();
+            switch (await db.LeaveServerAsync(serverId, user.Id, ct))
+            {
+                case LeaveServerResult.NotMember:
+                    return Results.NotFound(new { message = "Servidor não encontrado." });
+                case LeaveServerResult.Owner:
+                    return Results.Conflict(new { message = "O dono não pode sair do próprio servidor. Exclua o servidor se não quiser mais mantê-lo." });
+            }
+            var memberIds = await db.ListServerMemberUserIdsAsync(serverId, ct);
+            await realtime.PushToUsersAsync(memberIds, "members_changed", new { serverId });
+            return Results.NoContent();
+        });
+
         app.MapDelete("/api/servers/{serverId:guid}", async (Guid serverId, AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>
         {
             var user = await CurrentUser(context, db, ct);

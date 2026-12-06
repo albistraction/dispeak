@@ -153,7 +153,7 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(workspace, /Criar sala/);
   assert.match(workspace, /Salas de texto/);
   assert.match(workspace, /Salas de voz/);
-  assert.match(workspace, /deleteTarget\.kind === "server" \? "Remover servidor\?" : deleteTarget\.kind === "channel" \? "Remover sala\?" : "Desfazer amizade\?"/);
+  assert.match(workspace, /deleteTarget\.kind === "server" \? "Remover servidor\?" : deleteTarget\.kind === "leave-server" \? "Sair do servidor\?" : deleteTarget\.kind === "channel" \? "Remover sala\?" : "Desfazer amizade\?"/);
   assert.match(workspace, /Remover sala de texto/);
   assert.match(workspace, /Remover sala de voz/);
   assert.match(workspace, /Remover definitivamente/);
