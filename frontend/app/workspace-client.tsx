@@ -37,6 +37,7 @@ import { AccessibilitySettings, AdvancedSettings, AppearanceSettings, ChatSettin
 import { matchShortcut, readAppPreferences, uiSoundGain, type ThemeChoice } from "./workspace-client/app-preferences";
 import { useAppPreferences } from "./workspace-client/use-app-preferences";
 import { friendRequestNotificationContent, incomingCallNotificationContent, mentionNotificationContent, readNotificationPermission, shouldShowSystemNotification, showSystemNotification } from "./workspace-client/system-notifications";
+import { canLeaveServer, serverHasChannel, serversAfterRemoval } from "./workspace-client/server-membership";
 import { ServerSettingsLayer, serverDraftDirty, serverDraftFrom, type ServerDraft } from "./workspace-client/server-settings-layer";
 import { emptyServerDraft } from "./workspace-client/server-profile-form";
 import { CreateServerDialog } from "./workspace-client/create-server-dialog";
@@ -1195,15 +1196,15 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     setDeleting(true);
     setError("");
     try {
-      if (deleteTarget.kind === "server") {
-        const removed = servers.find((item) => item.id === deleteTarget.id);
-        if (removed?.channels.some((item) => item.id === activeVoiceChannelId)) await leaveVoice();
-        await api<void>(`/api/servers/${deleteTarget.id}`, { method: "DELETE" });
-        const remaining = servers.filter((item) => item.id !== deleteTarget.id);
-        const nextServer = remaining[0] ?? null;
-        setServers(remaining);
-        setServerId(nextServer?.id ?? "");
-        setChannelId(nextServer?.channels[0]?.id ?? "");
+      if (deleteTarget.kind === "server" || deleteTarget.kind === "leave-server") {
+        if (serverHasChannel(servers.find((item) => item.id === deleteTarget.id), activeVoiceChannelId)) await leaveVoice();
+        if (deleteTarget.kind === "server") await api<void>(`/api/servers/${deleteTarget.id}`, { method: "DELETE" });
+        else await api<void>(`/api/servers/${deleteTarget.id}/leave`, { method: "POST" });
+        const next = serversAfterRemoval(servers, deleteTarget.id);
+        setServers(next.remaining);
+        setServerId(next.nextServerId);
+        setChannelId(next.nextChannelId);
+        if (deleteTarget.kind === "leave-server") setNotice(`Você saiu de ${deleteTarget.name}.`);
       } else if (deleteTarget.kind === "channel") {
         if (activeVoiceChannelId === deleteTarget.id) await leaveVoice();
         await api<void>(`/api/channels/${deleteTarget.id}`, { method: "DELETE" });
@@ -2172,6 +2173,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                 <button type="button" role="menuitem" className={SERVER_MENU_ITEM} onClick={() => { setServerMenuOpen(false); setDialog("voice"); }}><RiVolumeUpFill className="h-4 w-4 shrink-0" /><span className="flex-1">Criar sala de voz</span></button>
                 {appPreferences.developerMode && <button type="button" role="menuitem" className={SERVER_MENU_ITEM} onClick={() => { setServerMenuOpen(false); void navigator.clipboard.writeText(server.id).then(() => setNotice("ID do servidor copiado."), () => setNotice("Não foi possível copiar o ID.")); }}><RiFileCopyFill className="h-4 w-4 shrink-0" /><span className="flex-1">Copiar ID do servidor</span></button>}
                 {server.ownerId === user.id && <><span className="my-1 h-px bg-stone-200 dark:bg-stone-800" aria-hidden="true" /><button type="button" role="menuitem" className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-red-600 hover:bg-red-600 hover:text-white dark:text-red-400 dark:hover:bg-red-600 dark:hover:text-white" onClick={() => { setServerMenuOpen(false); setError(""); setDeleteTarget({ kind: "server", id: server.id, name: server.name }); }}><RiDeleteBinFill className="h-4 w-4 shrink-0" /><span className="flex-1">Remover servidor</span></button></>}
+                {canLeaveServer(server, user.id) && <><span className="my-1 h-px bg-stone-200 dark:bg-stone-800" aria-hidden="true" /><button type="button" role="menuitem" className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-red-600 hover:bg-red-600 hover:text-white dark:text-red-400 dark:hover:bg-red-600 dark:hover:text-white" onClick={() => { setServerMenuOpen(false); setError(""); setDeleteTarget({ kind: "leave-server", id: server.id, name: server.name }); }}><RiLogoutBoxRFill className="h-4 w-4 shrink-0" /><span className="flex-1">Sair do servidor</span></button></>}
               </div>}
             </header>
             <ul className="thin-scroll min-h-0 flex-1 overflow-y-auto pb-3" aria-label={workspaceMode === "friends" ? "Conversas" : server ? `Salas de ${server.name}` : "Salas"} onScroll={(event) => setChannelBannerScrolled(event.currentTarget.scrollTop > CHANNEL_BANNER_SCROLL_OFFSET)}>
@@ -2584,9 +2586,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           return <ProfileCard profile={profileView} extra={serverMember && <MemberRolesSection key={serverMember.id} member={serverMember} roles={serverRoles} canManage={canManageServer} busy={roleAssignBusy} onAssign={(roleId) => void changeMemberRole(serverMember.id, roleId, true)} onUnassign={(roleId) => void changeMemberRole(serverMember.id, roleId, false)} />} />;
         })()}
       </aside>}
-      <Dialog open={Boolean(deleteTarget)} onClose={closeDeleteModal} closeDisabled={deleting} title={deleteTarget ? (deleteTarget.kind === "server" ? "Remover servidor?" : deleteTarget.kind === "channel" ? "Remover sala?" : "Desfazer amizade?") : "Confirmar remoção"} description={deleteTarget && <><b className="font-semibold text-stone-800 dark:text-stone-100">{deleteTarget.name}</b>{deleteTarget.kind === "friend" ? " deixará de ser seu amigo." : " será removido permanentemente."}</>} footer={deleteTarget && <><Button disabled={deleting} onClick={closeDeleteModal}>Cancelar</Button><Button variant="danger" disabled={deleting} onClick={() => void confirmDeletion()}>{deleting ? "Removendo…" : deleteTarget.kind === "friend" ? "Desfazer amizade" : "Remover definitivamente"}</Button></>}>
+      <Dialog open={Boolean(deleteTarget)} onClose={closeDeleteModal} closeDisabled={deleting} title={deleteTarget ? (deleteTarget.kind === "server" ? "Remover servidor?" : deleteTarget.kind === "leave-server" ? "Sair do servidor?" : deleteTarget.kind === "channel" ? "Remover sala?" : "Desfazer amizade?") : "Confirmar remoção"} description={deleteTarget && (deleteTarget.kind === "leave-server" ? <>Você deixará de participar de <b className="font-semibold text-stone-800 dark:text-stone-100">{deleteTarget.name}</b>.</> : <><b className="font-semibold text-stone-800 dark:text-stone-100">{deleteTarget.name}</b>{deleteTarget.kind === "friend" ? " deixará de ser seu amigo." : " será removido permanentemente."}</>)} footer={deleteTarget && <><Button disabled={deleting} onClick={closeDeleteModal}>Cancelar</Button><Button variant="danger" disabled={deleting} onClick={() => void confirmDeletion()}>{deleting ? (deleteTarget.kind === "leave-server" ? "Saindo…" : "Removendo…") : deleteTarget.kind === "friend" ? "Desfazer amizade" : deleteTarget.kind === "leave-server" ? "Sair do servidor" : "Remover definitivamente"}</Button></>}>
         {deleteTarget && <div className="grid gap-3 text-center">
-          <p className="text-sm text-stone-500 dark:text-stone-400">{deleteTarget.kind === "server" ? "Todas as salas, mensagens e chamadas deste servidor também serão apagadas." : deleteTarget.kind === "channel" ? `As mensagens${deleteTarget.channelKind === "voice" ? " e a chamada ativa" : ""} desta sala também serão apagadas.` : "Vocês podem voltar a ser amigos depois, mas o pedido precisa ser enviado de novo. As conversas privadas continuam disponíveis."}</p>
+          <p className="text-sm text-stone-500 dark:text-stone-400">{deleteTarget.kind === "leave-server" ? "Para voltar, você vai precisar de um novo convite. Suas mensagens continuam no servidor." : deleteTarget.kind === "server" ? "Todas as salas, mensagens e chamadas deste servidor também serão apagadas." : deleteTarget.kind === "channel" ? `As mensagens${deleteTarget.channelKind === "voice" ? " e a chamada ativa" : ""} desta sala também serão apagadas.` : "Vocês podem voltar a ser amigos depois, mas o pedido precisa ser enviado de novo. As conversas privadas continuam disponíveis."}</p>
           <FormError>{error}</FormError>
         </div>}
       </Dialog>

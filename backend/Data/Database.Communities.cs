@@ -140,6 +140,31 @@ public sealed partial class AppDatabase
         return channelIds;
     }
 
+    // "Sair do servidor": apaga só a própria filiação (os cargos do membro caem
+    // pelo ON DELETE CASCADE de server_member_roles). O dono não sai — o
+    // servidor ficaria sem dono; para ele o caminho é excluir o servidor.
+    public async Task<LeaveServerResult> LeaveServerAsync(Guid serverId, Guid userId, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("""
+            WITH target AS (
+                SELECT s.owner_id FROM community_servers s
+                JOIN server_members m ON m.server_id=s.id AND m.user_id=@user
+                WHERE s.id=@server
+            ), removed AS (
+                DELETE FROM server_members m USING target t
+                WHERE m.server_id=@server AND m.user_id=@user AND t.owner_id<>@user
+                RETURNING m.user_id
+            )
+            SELECT (SELECT owner_id FROM target), EXISTS(SELECT 1 FROM removed)
+            """, connection);
+        command.Parameters.AddWithValue("server", serverId);
+        command.Parameters.AddWithValue("user", userId);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct) || reader.IsDBNull(0)) return LeaveServerResult.NotMember;
+        return reader.GetBoolean(1) ? LeaveServerResult.Left : LeaveServerResult.Owner;
+    }
+
     public async Task<bool> DeleteChannelAsync(Guid channelId, Guid userId, bool isAdmin, CancellationToken ct)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(ct);

@@ -25,5 +25,6 @@ export type InvitePreviewServer = { id: string; name: string; description?: stri
 export type PendingInvite = { token: string; server: InvitePreviewServer };
 export type DeleteTarget =
   | { kind: "server"; id: string; name: string }
+  | { kind: "leave-server"; id: string; name: string }
   | { kind: "channel"; id: string; serverId: string; name: string; channelKind: "text" | "voice" }
   | { kind: "friend"; id: string; name: string };
