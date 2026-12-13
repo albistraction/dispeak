@@ -1,0 +1,62 @@
+# SisFlow · base de conhecimento
+# - push na main: espelha docs/kb/ no SisFlow (busca, editor, páginas públicas). Sem IA.
+# - pull request (opcional, liga com a variável SISFLOW_KB_AI=true): a IA atualiza a documentação afetada pelo PR.
+# Segredos: SISFLOW_TOKEN (token sfa_ da Esteira de IA → Tokens) e, para a IA, ANTHROPIC_API_KEY. Variável: SISFLOW_URL.
+name: SisFlow KB
+
+on:
+  push:
+    branches: [main, master]
+    paths: ["docs/kb/**", ".sisflow/**"]
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+jobs:
+  publish:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Espelhar a documentação no SisFlow
+        run: node .sisflow/kb/sync.mjs
+        env:
+          SISFLOW_URL: ${{ vars.SISFLOW_URL }}
+          SISFLOW_TOKEN: ${{ secrets.SISFLOW_TOKEN }}
+
+  update:
+    # Só PRs do próprio repositório: PR de fork não recebe segredos nem escreve na branch.
+    if: github.event_name == 'pull_request' && vars.SISFLOW_KB_AI == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
+      - name: Atualizar a documentação afetada pelo PR
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            Atualize a base de conhecimento em docs/kb/ para refletir este pull request.
+            O padrão de escrita está em .sisflow/kb/template/ (ou no modelo citado em .sisflow/kb.yml).
+            1. Veja o que mudou: git diff origin/${{ github.base_ref }}...HEAD
+            2. Ache os documentos afetados (módulos cujo "covers" em .sisflow/kb.yml casa com os arquivos, fluxos que citam esses arquivos, tabelas).
+            3. Atualize só esses documentos, mantendo o que pessoas escreveram; acrescente uma linha no Histórico do módulo.
+            4. Comece pelo negócio, código só como referência (arquivo:linha), não invente; dúvidas em "Perguntas em aberto".
+            Se nada da documentação precisa mudar, não altere arquivos.
+          claude_args: --allowedTools "Read,Edit,Write,Glob,Grep,Bash(git diff:*),Bash(git log:*)"
+      - name: Commit da documentação
+        run: |
+          if [ -n "$(git status --porcelain -- docs/kb)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add docs/kb
+            git commit -m "docs(kb): atualiza documentação [skip kb]"
+            git push
+          fi

@@ -1,0 +1,17 @@
+# Base de conhecimento do projeto (SisFlow). Lido pelo sisflow-agent, pelas esteiras e pela Action.
+template: sisflow/padrao@1
+root: docs/kb
+# projectId: <uuid>   # opcional: o projeto no SisFlow (padrão: o projeto ligado ao repositório)
+
+# Módulos: área do sistema → globs do código. Liga um PR aos documentos que ele afeta.
+modules: {}
+#  faturamento:
+#    covers: ["src/**/faturamento/**", "src/**/billing/**"]
+
+# Fontes do schema do banco (uma ou várias por banco). Veja docs/kb/SPEC.md no SisFlow.
+databases: {}
+#  principal:
+#    engine: postgres
+#    sources:
+#      - { type: migrations, tool: flyway, path: src/main/resources/db/migration }
+#      - { type: custom, adapter: .sisflow/kb/adapters/meu-formato, input: "estrutura/**/*.xml" }
