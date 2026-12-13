@@ -4,14 +4,239 @@ root: docs/kb
 # projectId: <uuid>   # opcional: o projeto no SisFlow (padrão: o projeto ligado ao repositório)
 
 # Módulos: área do sistema → globs do código. Liga um PR aos documentos que ele afeta.
-modules: {}
-#  faturamento:
-#    covers: ["src/**/faturamento/**", "src/**/billing/**"]
+# Mantenha em sincronia com o frontmatter "covers" de docs/kb/modules/<id>.md.
+modules:
+  contas:
+    covers:
+      - backend/Endpoints/AuthEndpoints.cs
+      - backend/Endpoints/AdminEndpoints.cs
+      - backend/Endpoints/ProfileEndpoints.cs
+      - backend/Services/PasswordHasher.cs
+      - backend/Services/SessionCleanupService.cs
+      - frontend/app/page.tsx
+      - frontend/app/account-gate.tsx
+      - frontend/app/features/account/**
+      - frontend/app/workspace-client/profile-*.tsx
+      - tests/backend/PasswordHasherTests.cs
+      - tests/image-crop-dialog.test.mjs
+  comunidades:
+    covers:
+      - backend/Endpoints/ServerEndpoints.cs
+      - backend/Endpoints/ChannelEndpoints.cs
+      - backend/Endpoints/ServerRoleEndpoints.cs
+      - backend/Data/Database.Communities.cs
+      - backend/Data/Database.Roles.cs
+      - backend/Domain/ServerProfile.cs
+      - backend/Domain/ServerRoles.cs
+      - frontend/app/workspace-client.tsx
+      - frontend/app/workspace-client/server-*.tsx
+      - frontend/app/workspace-client/server-*.ts
+      - frontend/app/workspace-client/create-server-dialog.tsx
+      - frontend/app/workspace-client/member-*.tsx
+      - frontend/app/room-client/invite-message-embed.tsx
+      - tests/create-server.test.mjs
+      - tests/server-membership.test.mjs
+      - tests/server-roles.test.mjs
+      - tests/backend/ServerProfileRulesTests.cs
+      - tests/backend/ServerRoleRulesTests.cs
+  chat:
+    covers:
+      - backend/Endpoints/NotificationEndpoints.cs
+      - backend/Endpoints/StickerEndpoints.cs
+      - backend/Data/Database.Notifications.cs
+      - backend/Data/Database.Reactions.cs
+      - backend/Domain/ChatAttachmentRules.cs
+      - backend/Realtime/ChatTypingRegistry.cs
+      - frontend/app/room-client.tsx
+      - frontend/app/chat-voice-note.tsx
+      - frontend/app/complete-emoji-picker.tsx
+      - frontend/app/room-client/composer-attachments.ts
+      - frontend/app/room-client/message-*.ts
+      - frontend/app/room-client/message-*.tsx
+      - frontend/app/room-client/text-attachment.tsx
+      - frontend/app/room-client/media-viewer.tsx
+      - frontend/app/room-client/emoji-picker-logic.ts
+      - frontend/app/room-client/async-message-queue.ts
+      - tests/chat-layout.test.mjs
+      - tests/composer-attachments.test.mjs
+      - tests/async-message-queue.test.mjs
+  social:
+    covers:
+      - backend/Endpoints/FriendEndpoints.cs
+      - backend/Endpoints/DirectEndpoints.cs
+      - backend/Data/Database.Social.cs
+      - backend/Data/Database.Direct.cs
+      - frontend/app/workspace-client/direct-order.ts
+      - tests/direct-order.test.mjs
+  voz:
+    covers:
+      - backend/Endpoints/VoiceEndpoints.cs
+      - backend/Realtime/VoiceSignaling.cs
+      - backend/Realtime/VoiceRosterBridge.cs
+      - backend/Realtime/VoiceRealtimeBackplane.cs
+      - backend/Realtime/SignalingMetrics.cs
+      - backend/Realtime/IceStunServers.cs
+      - backend/Integrations/CloudflareTurnService.cs
+      - frontend/app/room-client.tsx
+      - frontend/app/voice-*.ts
+      - frontend/app/audio-output.ts
+      - frontend/app/ui-sounds.ts
+      - frontend/app/room-client/voice-*.ts
+      - frontend/app/room-client/call-*.ts
+      - frontend/app/room-client/call-grid.tsx
+      - frontend/app/room-client/connection-*.ts
+      - frontend/app/room-client/network-diagnostics.ts
+      - frontend/app/room-client/diagnostics-report.ts
+      - frontend/app/room-client/rtc-config.ts
+      - frontend/app/room-client/signal-intent-queue.ts
+      - frontend/app/room-client/media-presence.ts
+      - frontend/app/room-client/use-call-speaker-ranks.ts
+      - frontend/app/workspace-client/voice-roster.ts
+      - frontend/app/workspace-client/call-timer.tsx
+      - frontend/app/workspace-client/connection-stats-popover.tsx
+      - tests/voice-*.test.mjs
+      - tests/call-*.test.mjs
+      - tests/connection-*.test.mjs
+      - tests/network-diagnostics.test.mjs
+      - tests/media-presence.test.mjs
+      - tests/rtc-config.test.mjs
+      - tests/backend/VoiceSignaling*Tests.cs
+      - tests/backend/VoiceRosterBridgeTests.cs
+      - tests/backend/SignalingMetricsTests.cs
+  transmissao:
+    covers:
+      - backend/Integrations/CloudflareSfuService.cs
+      - backend/Realtime/SfuSessionRegistry.cs
+      - backend/Endpoints/QualityReportEndpoints.cs
+      - backend/Services/QualityReportService.cs
+      - backend/Data/Database.QualityReports.cs
+      - backend/Domain/QualityReportRules.cs
+      - frontend/app/cloudflare-sfu.ts
+      - frontend/app/screen-*.ts
+      - frontend/app/room-client/sfu-*.ts
+      - frontend/app/room-client/stream-*.ts
+      - frontend/app/room-client/stream-*.tsx
+      - frontend/app/room-client/e2ee.ts
+      - frontend/app/room-client/keyframe-rescue.ts
+      - frontend/app/room-client/live-watch.ts
+      - frontend/app/room-client/screen-*.ts
+      - frontend/app/room-client/screen-share-dialog.tsx
+      - frontend/app/room-client/media-tile.tsx
+      - frontend/app/room-client/source-tile.tsx
+      - frontend/app/room-client/stage-menu.tsx
+      - frontend/app/room-client/miniplayer*.ts
+      - frontend/app/room-client/miniplayer.tsx
+      - frontend/app/room-client/quality-report.ts
+      - frontend/app/room-client/watch-report.ts
+      - tests/sfu-*.test.mjs
+      - tests/stream-*.test.mjs
+      - tests/screen-*.test.mjs
+      - tests/e2ee.test.mjs
+      - tests/live-watch.test.mjs
+      - tests/keyframe-rescue.test.mjs
+      - tests/quality-report.test.mjs
+      - tests/watch-report.test.mjs
+      - tests/backend/CloudflareSfuServiceTests.cs
+      - tests/backend/QualityReportRulesTests.cs
+  assistir-junto:
+    covers:
+      - frontend/app/playback-sync.ts
+      - frontend/app/room-client/catalog.tsx
+      - frontend/app/room-client/catalog-progress.ts
+      - frontend/app/room-client/media-controller*.ts
+      - frontend/app/room-client/media-controller.tsx
+      - frontend/app/room-client/youtube-volume.ts
+      - frontend/app/room-client/concord-events.ts
+      - backend/Integrations/FilmesJrCatalogService.cs
+      - backend/Integrations/YouTubeSearchService.cs
+      - backend/Data/Database.FilmesJr.cs
+      - backend/Domain/FilmesJrProgress.cs
+      - tests/playback-sync.test.mjs
+      - tests/watch-on-demand.test.mjs
+      - tests/catalog-progress.test.mjs
+      - tests/youtube-volume.test.mjs
+      - tests/player-fullscreen.test.mjs
+      - tests/concord-events.test.mjs
+      - tests/backend/FilmesJrCatalogServiceTests.cs
+  midia:
+    covers:
+      - backend/Endpoints/MediaEndpoints.cs
+      - backend/Integrations/CloudflareR2Service.cs
+      - backend/Integrations/MediaProxyService.cs
+      - backend/Integrations/GiphyGifService.cs
+      - backend/Integrations/MyInstantsService.cs
+      - frontend/app/media-url.ts
+      - frontend/app/room-client/media-cdn.ts
+      - frontend/app/room-client/soundboard.ts
+      - frontend/app/workspace-client/media-cdn.ts
+      - frontend/app/workspace-client/soundboard-*.ts
+      - frontend/app/workspace-client/soundboard-popover.tsx
+      - tests/media-url.test.mjs
+      - tests/soundboard.test.mjs
+      - tests/backend/MyInstantsServiceTests.cs
+  desktop:
+    covers:
+      - desktop/**
+      - desktop-linux/**
+      - frontend/app/concord-desktop.ts
+      - frontend/app/desktop-capture-*.ts
+      - frontend/app/workspace-client/desktop-*.ts
+      - frontend/app/workspace-client/desktop-*.tsx
+      - frontend/app/landing/landing-download.tsx
+      - backend/Integrations/DesktopFeedService.cs
+      - tests/desktop-*.test.mjs
+      - tests/backend/DesktopFeedServiceTests.cs
+  plataforma:
+    covers:
+      - frontend/worker/**
+      - frontend/app/layout.tsx
+      - frontend/app/runtime-config.ts
+      - frontend/app/api-client.ts
+      - frontend/app/legacy-storage.ts
+      - frontend/app/overlay-utils.ts
+      - frontend/app/bug-report.tsx
+      - frontend/app/landing/**
+      - frontend/app/ui/**
+      - frontend/app/globals.css
+      - frontend/app/workspace-client/app-*.ts
+      - frontend/app/workspace-client/app-settings-sections.tsx
+      - frontend/app/workspace-client/local-preferences.ts
+      - frontend/app/workspace-client/use-app-preferences.ts
+      - frontend/app/workspace-client/settings-layer.tsx
+      - frontend/app/workspace-client/system-notifications.ts
+      - backend/Program.cs
+      - backend/Configuration/**
+      - backend/Contracts/**
+      - backend/Endpoints/EndpointSupport.cs
+      - backend/Endpoints/SystemEndpoints.cs
+      - backend/Endpoints/WorkspaceEndpoints.cs
+      - backend/Endpoints/BugReportEndpoints.cs
+      - backend/Realtime/WorkspaceRealtime.cs
+      - backend/Integrations/EmailSender.cs
+      - backend/Data/Database.cs
+      - docker-compose.yml
+      - railway.toml
+      - backend/railway.toml
+      - tests/runtime-config.test.mjs
+      - tests/rendered-html.test.mjs
+      - tests/realtime-resilience.test.mjs
+      - tests/bug-report.test.mjs
+      - tests/landing-route.test.mjs
+      - tests/worker-version.test.mjs
+      - tests/app-preferences.test.mjs
+      - tests/local-preferences.test.mjs
+      - tests/governance.test.mjs
 
-# Fontes do schema do banco (uma ou várias por banco). Veja docs/kb/SPEC.md no SisFlow.
-databases: {}
-#  principal:
-#    engine: postgres
-#    sources:
-#      - { type: migrations, tool: flyway, path: src/main/resources/db/migration }
-#      - { type: custom, adapter: .sisflow/kb/adapters/meu-formato, input: "estrutura/**/*.xml" }
+# Fontes do schema do banco. Não há migrations em arquivo nem ORM: o schema inteiro é
+# DDL PostgreSQL dentro de strings C# em AppDatabase.InitializeAsync (backend/Data/Database.cs,
+# linhas 16-400), executado a cada subida do backend, append-only (regra DB-01).
+# Dicionário existente, escrito à mão: docs/agent-index/database.md.
+# Regerar o schema canônico e enviar:
+#   node .sisflow/kb/adapters/csharp-inline-ddl/extract.mjs   → .sisflow/kb/schema/principal.json
+#   sisflow-agent kb validate .sisflow/kb/schema/principal.json && sisflow-agent kb schema push .sisflow/kb/schema/principal.json
+databases:
+  principal:
+    engine: postgres
+    schema: .sisflow/kb/schema/principal.json
+    sources:
+      - { type: custom, adapter: .sisflow/kb/adapters/csharp-inline-ddl, input: "backend/Data/Database.cs" }

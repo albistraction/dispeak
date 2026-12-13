@@ -1,0 +1,3170 @@
+{
+  "specVersion": "sisflow.kb.schema/1",
+  "source": {
+    "adapter": "csharp-inline-ddl@1",
+    "generatedAt": "2026-12-03T08:26:42-03:00",
+    "commit": "376fc2d068fa21316a071ec79200cb5297751d92",
+    "inputs": [
+      {
+        "path": "backend/Data/Database.cs",
+        "sha256": "eb28f212ed28032599196465c4263d32f5a02bb88c333816b76b3f9cac3a3282"
+      }
+    ],
+    "x-statements": 88,
+    "x-dataBackfills": [
+      {
+        "line": 42,
+        "kind": "WITH"
+      },
+      {
+        "line": 100,
+        "kind": "INSERT"
+      },
+      {
+        "line": 165,
+        "kind": "INSERT"
+      },
+      {
+        "line": 386,
+        "kind": "UPDATE"
+      },
+      {
+        "line": 387,
+        "kind": "UPDATE"
+      },
+      {
+        "line": 392,
+        "kind": "UPDATE"
+      },
+      {
+        "line": 393,
+        "kind": "UPDATE"
+      }
+    ]
+  },
+  "databases": [
+    {
+      "name": "principal",
+      "engine": "postgres",
+      "description": "Banco único do Dispeak (PostgreSQL 17). Criado e evoluído por AppDatabase.InitializeAsync na subida do backend, só acrescentando comandos (append-only).",
+      "modules": [
+        {
+          "id": "contas",
+          "name": "Contas e acesso"
+        },
+        {
+          "id": "comunidades",
+          "name": "Comunidades"
+        },
+        {
+          "id": "chat",
+          "name": "Chat"
+        },
+        {
+          "id": "social",
+          "name": "Social"
+        },
+        {
+          "id": "voz",
+          "name": "Voz"
+        },
+        {
+          "id": "assistir-junto",
+          "name": "Assistir junto"
+        },
+        {
+          "id": "transmissao",
+          "name": "Transmissão"
+        }
+      ],
+      "tables": [
+        {
+          "name": "users",
+          "schema": "public",
+          "columns": [
+            {
+              "name": "id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 23
+              }
+            },
+            {
+              "name": "display_name",
+              "type": "varchar(80)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 24
+              }
+            },
+            {
+              "name": "email",
+              "type": "varchar(320)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 25
+              },
+              "sensitive": true
+            },
+            {
+              "name": "password_hash",
+              "type": "bytea",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 26
+              },
+              "sensitive": true
+            },
+            {
+              "name": "password_salt",
+              "type": "bytea",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 27
+              },
+              "sensitive": true
+            },
+            {
+              "name": "password_iterations",
+              "type": "integer",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 28
+              }
+            },
+            {
+              "name": "role",
+              "type": "varchar(20)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 29
+              },
+              "domain": "users.role"
+            },
+            {
+              "name": "status",
+              "type": "varchar(20)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 30
+              },
+              "domain": "users.status"
+            },
+            {
+              "name": "created_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 31
+              }
+            },
+            {
+              "name": "approved_at",
+              "type": "timestamptz",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 32
+              }
+            },
+            {
+              "name": "avatar_url",
+              "type": "varchar(2048)",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 35
+              }
+            },
+            {
+              "name": "banner_url",
+              "type": "varchar(2048)",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 36
+              }
+            },
+            {
+              "name": "bio",
+              "type": "varchar(280)",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 37
+              }
+            },
+            {
+              "name": "accent_color",
+              "type": "varchar(7)",
+              "nullable": false,
+              "default": "'#68806e'",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 38
+              }
+            },
+            {
+              "name": "username",
+              "type": "varchar(32)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 39
+              }
+            },
+            {
+              "name": "presence_status",
+              "type": "varchar(20)",
+              "nullable": false,
+              "default": "'online'",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 40
+              },
+              "domain": "users.presence_status"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "users_email_key",
+              "columns": [
+                "email"
+              ],
+              "unique": true
+            },
+            {
+              "name": "idx_users_username_unique",
+              "columns": [
+                "lower(username)"
+              ],
+              "unique": true
+            },
+            {
+              "name": "idx_users_status",
+              "columns": [
+                "status"
+              ]
+            }
+          ],
+          "checks": [
+            {
+              "expression": "role IN ('admin','member')"
+            },
+            {
+              "expression": "status IN ('approved','pending','disabled')"
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 22
+          },
+          "module": "contas",
+          "primaryKey": [
+            "id"
+          ]
+        },
+        {
+          "name": "sessions",
+          "schema": "public",
+          "columns": [
+            {
+              "name": "token_hash",
+              "type": "char(64)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 60
+              },
+              "sensitive": true
+            },
+            {
+              "name": "user_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 61
+              }
+            },
+            {
+              "name": "expires_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 62
+              }
+            },
+            {
+              "name": "created_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 63
+              }
+            }
+          ],
+          "foreignKeys": [
+            {
+              "columns": [
+                "user_id"
+              ],
+              "references": {
+                "table": "users",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "idx_sessions_user_id",
+              "columns": [
+                "user_id"
+              ]
+            },
+            {
+              "name": "idx_sessions_expires_at",
+              "columns": [
+                "expires_at"
+              ]
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 59
+          },
+          "module": "contas",
+          "primaryKey": [
+            "token_hash"
+          ]
+        },
+        {
+          "name": "approval_tokens",
+          "schema": "public",
+          "columns": [
+            {
+              "name": "token_hash",
+              "type": "char(64)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 68
+              },
+              "sensitive": true
+            },
+            {
+              "name": "user_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 69
+              }
+            },
+            {
+              "name": "expires_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 70
+              }
+            },
+            {
+              "name": "used_at",
+              "type": "timestamptz",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 71
+              }
+            },
+            {
+              "name": "created_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 72
+              }
+            }
+          ],
+          "foreignKeys": [
+            {
+              "columns": [
+                "user_id"
+              ],
+              "references": {
+                "table": "users",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "idx_approval_tokens_user_id",
+              "columns": [
+                "user_id"
+              ]
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 67
+          },
+          "module": "contas",
+          "primaryKey": [
+            "token_hash"
+          ]
+        },
+        {
+          "name": "community_servers",
+          "schema": "public",
+          "columns": [
+            {
+              "name": "id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 82
+              }
+            },
+            {
+              "name": "name",
+              "type": "varchar(60)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 83
+              }
+            },
+            {
+              "name": "owner_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 84
+              }
+            },
+            {
+              "name": "created_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 85
+              }
+            },
+            {
+              "name": "description",
+              "type": "varchar(280)",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 88
+              }
+            },
+            {
+              "name": "icon_url",
+              "type": "varchar(2048)",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 89
+              }
+            },
+            {
+              "name": "banner_url",
+              "type": "varchar(2048)",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 90
+              }
+            },
+            {
+              "name": "accent_color",
+              "type": "varchar(7)",
+              "nullable": false,
+              "default": "'#68806e'",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 91
+              }
+            }
+          ],
+          "foreignKeys": [
+            {
+              "columns": [
+                "owner_id"
+              ],
+              "references": {
+                "table": "users",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 81
+          },
+          "module": "comunidades",
+          "primaryKey": [
+            "id"
+          ]
+        },
+        {
+          "name": "server_members",
+          "schema": "public",
+          "columns": [
+            {
+              "name": "server_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 94
+              }
+            },
+            {
+              "name": "user_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 95
+              }
+            },
+            {
+              "name": "joined_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 96
+              }
+            }
+          ],
+          "foreignKeys": [
+            {
+              "columns": [
+                "server_id"
+              ],
+              "references": {
+                "table": "community_servers",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            },
+            {
+              "columns": [
+                "user_id"
+              ],
+              "references": {
+                "table": "users",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "idx_server_members_user",
+              "columns": [
+                "user_id",
+                "joined_at"
+              ]
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 93
+          },
+          "module": "comunidades",
+          "primaryKey": [
+            "server_id",
+            "user_id"
+          ]
+        },
+        {
+          "name": "server_invites",
+          "schema": "public",
+          "columns": [
+            {
+              "name": "token_hash",
+              "type": "char(64)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 103
+              },
+              "sensitive": true
+            },
+            {
+              "name": "server_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 104
+              }
+            },
+            {
+              "name": "created_by",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 105
+              }
+            },
+            {
+              "name": "expires_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 106
+              }
+            },
+            {
+              "name": "created_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 107
+              }
+            }
+          ],
+          "foreignKeys": [
+            {
+              "columns": [
+                "server_id"
+              ],
+              "references": {
+                "table": "community_servers",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            },
+            {
+              "columns": [
+                "created_by"
+              ],
+              "references": {
+                "table": "users",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "idx_server_invites_server",
+              "columns": [
+                "server_id",
+                "expires_at"
+              ]
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 102
+          },
+          "module": "comunidades",
+          "primaryKey": [
+            "token_hash"
+          ]
+        },
+        {
+          "name": "community_channels",
+          "schema": "public",
+          "columns": [
+            {
+              "name": "id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 112
+              }
+            },
+            {
+              "name": "server_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 113
+              }
+            },
+            {
+              "name": "name",
+              "type": "varchar(60)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 114
+              }
+            },
+            {
+              "name": "kind",
+              "type": "varchar(10)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 115
+              },
+              "domain": "community_channels.kind"
+            },
+            {
+              "name": "created_by",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 116
+              }
+            },
+            {
+              "name": "created_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 117
+              }
+            }
+          ],
+          "foreignKeys": [
+            {
+              "columns": [
+                "server_id"
+              ],
+              "references": {
+                "table": "community_servers",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            },
+            {
+              "columns": [
+                "created_by"
+              ],
+              "references": {
+                "table": "users",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "community_channels_server_id_name_kind_key",
+              "columns": [
+                "server_id",
+                "name",
+                "kind"
+              ],
+              "unique": true
+            },
+            {
+              "name": "idx_channels_server",
+              "columns": [
+                "server_id",
+                "created_at"
+              ]
+            }
+          ],
+          "checks": [
+            {
+              "expression": "kind IN ('text','voice')"
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 111
+          },
+          "module": "comunidades",
+          "primaryKey": [
+            "id"
+          ]
+        },
+        {
+          "name": "channel_messages",
+          "schema": "public",
+          "columns": [
+            {
+              "name": "id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 123
+              }
+            },
+            {
+              "name": "channel_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 124
+              }
+            },
+            {
+              "name": "user_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 125
+              }
+            },
+            {
+              "name": "body",
+              "type": "varchar(1000)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 126
+              }
+            },
+            {
+              "name": "media_url",
+              "type": "varchar(2048)",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 127
+              }
+            },
+            {
+              "name": "media_kind",
+              "type": "varchar(20)",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 128
+              },
+              "domain": "message.media_kind"
+            },
+            {
+              "name": "edited_at",
+              "type": "timestamptz",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 129
+              }
+            },
+            {
+              "name": "reply_to_message_id",
+              "type": "uuid",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 130
+              }
+            },
+            {
+              "name": "created_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 131
+              }
+            }
+          ],
+          "foreignKeys": [
+            {
+              "columns": [
+                "channel_id"
+              ],
+              "references": {
+                "table": "community_channels",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            },
+            {
+              "columns": [
+                "user_id"
+              ],
+              "references": {
+                "table": "users",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            },
+            {
+              "columns": [
+                "reply_to_message_id"
+              ],
+              "references": {
+                "table": "channel_messages",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "set null"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "idx_messages_channel",
+              "columns": [
+                "channel_id",
+                "created_at DESC"
+              ]
+            },
+            {
+              "name": "idx_messages_reply",
+              "columns": [
+                "reply_to_message_id"
+              ],
+              "x-where": "reply_to_message_id IS NOT NULL"
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 122
+          },
+          "module": "chat",
+          "primaryKey": [
+            "id"
+          ]
+        },
+        {
+          "name": "direct_conversations",
+          "schema": "public",
+          "columns": [
+            {
+              "name": "id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 140
+              }
+            },
+            {
+              "name": "created_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 141
+              }
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 139
+          },
+          "module": "social",
+          "primaryKey": [
+            "id"
+          ]
+        },
+        {
+          "name": "friend_requests",
+          "schema": "public",
+          "columns": [
+            {
+              "name": "id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 146
+              }
+            },
+            {
+              "name": "sender_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 147
+              }
+            },
+            {
+              "name": "receiver_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 148
+              }
+            },
+            {
+              "name": "status",
+              "type": "varchar(20)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 149
+              },
+              "domain": "friend_requests.status"
+            },
+            {
+              "name": "created_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 150
+              }
+            },
+            {
+              "name": "responded_at",
+              "type": "timestamptz",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 151
+              }
+            }
+          ],
+          "foreignKeys": [
+            {
+              "columns": [
+                "sender_id"
+              ],
+              "references": {
+                "table": "users",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            },
+            {
+              "columns": [
+                "receiver_id"
+              ],
+              "references": {
+                "table": "users",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "idx_friend_pair",
+              "columns": [
+                "LEAST(sender_id::text,receiver_id::text)",
+                "GREATEST(sender_id::text,receiver_id::text)"
+              ],
+              "unique": true,
+              "x-where": "status IN ('pending','accepted')"
+            },
+            {
+              "name": "idx_friend_requests_receiver",
+              "columns": [
+                "receiver_id",
+                "status",
+                "created_at"
+              ]
+            }
+          ],
+          "checks": [
+            {
+              "expression": "status IN ('pending','accepted','rejected')"
+            },
+            {
+              "expression": "sender_id <> receiver_id"
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 145
+          },
+          "module": "social",
+          "primaryKey": [
+            "id"
+          ]
+        },
+        {
+          "name": "direct_participants",
+          "schema": "public",
+          "columns": [
+            {
+              "name": "conversation_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 158
+              }
+            },
+            {
+              "name": "user_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 159
+              }
+            },
+            {
+              "name": "joined_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 160
+              }
+            }
+          ],
+          "foreignKeys": [
+            {
+              "columns": [
+                "conversation_id"
+              ],
+              "references": {
+                "table": "direct_conversations",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            },
+            {
+              "columns": [
+                "user_id"
+              ],
+              "references": {
+                "table": "users",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "idx_direct_participant_user",
+              "columns": [
+                "user_id",
+                "joined_at"
+              ]
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 157
+          },
+          "module": "social",
+          "primaryKey": [
+            "conversation_id",
+            "user_id"
+          ]
+        },
+        {
+          "name": "direct_messages",
+          "schema": "public",
+          "columns": [
+            {
+              "name": "id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 172
+              }
+            },
+            {
+              "name": "conversation_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 173
+              }
+            },
+            {
+              "name": "user_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 174
+              }
+            },
+            {
+              "name": "body",
+              "type": "varchar(1000)",
+              "nullable": false,
+              "default": "''",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 175
+              }
+            },
+            {
+              "name": "media_url",
+              "type": "varchar(2048)",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 176
+              }
+            },
+            {
+              "name": "media_kind",
+              "type": "varchar(20)",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 177
+              },
+              "domain": "message.media_kind"
+            },
+            {
+              "name": "edited_at",
+              "type": "timestamptz",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 178
+              }
+            },
+            {
+              "name": "reply_to_message_id",
+              "type": "uuid",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 179
+              }
+            },
+            {
+              "name": "created_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 180
+              }
+            }
+          ],
+          "foreignKeys": [
+            {
+              "columns": [
+                "conversation_id"
+              ],
+              "references": {
+                "table": "direct_conversations",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            },
+            {
+              "columns": [
+                "user_id"
+              ],
+              "references": {
+                "table": "users",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            },
+            {
+              "columns": [
+                "reply_to_message_id"
+              ],
+              "references": {
+                "table": "direct_messages",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "set null"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "idx_direct_messages_conversation",
+              "columns": [
+                "conversation_id",
+                "created_at DESC"
+              ]
+            },
+            {
+              "name": "idx_direct_messages_reply",
+              "columns": [
+                "reply_to_message_id"
+              ],
+              "x-where": "reply_to_message_id IS NOT NULL"
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 171
+          },
+          "module": "social",
+          "primaryKey": [
+            "id"
+          ]
+        },
+        {
+          "name": "chat_mentions",
+          "schema": "public",
+          "columns": [
+            {
+              "name": "id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 187
+              }
+            },
+            {
+              "name": "recipient_user_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 188
+              }
+            },
+            {
+              "name": "sender_user_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 189
+              }
+            },
+            {
+              "name": "channel_message_id",
+              "type": "uuid",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 190
+              }
+            },
+            {
+              "name": "direct_message_id",
+              "type": "uuid",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 191
+              }
+            },
+            {
+              "name": "created_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 192
+              }
+            },
+            {
+              "name": "read_at",
+              "type": "timestamptz",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 193
+              }
+            }
+          ],
+          "foreignKeys": [
+            {
+              "columns": [
+                "recipient_user_id"
+              ],
+              "references": {
+                "table": "users",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            },
+            {
+              "columns": [
+                "sender_user_id"
+              ],
+              "references": {
+                "table": "users",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            },
+            {
+              "columns": [
+                "channel_message_id"
+              ],
+              "references": {
+                "table": "channel_messages",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            },
+            {
+              "columns": [
+                "direct_message_id"
+              ],
+              "references": {
+                "table": "direct_messages",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "chat_mentions_recipient_user_id_channel_message_id_key",
+              "columns": [
+                "recipient_user_id",
+                "channel_message_id"
+              ],
+              "unique": true
+            },
+            {
+              "name": "chat_mentions_recipient_user_id_direct_message_id_key",
+              "columns": [
+                "recipient_user_id",
+                "direct_message_id"
+              ],
+              "unique": true
+            },
+            {
+              "name": "idx_chat_mentions_recipient",
+              "columns": [
+                "recipient_user_id",
+                "read_at",
+                "created_at DESC"
+              ]
+            }
+          ],
+          "checks": [
+            {
+              "expression": "num_nonnulls(channel_message_id, direct_message_id) = 1"
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 186
+          },
+          "module": "chat",
+          "primaryKey": [
+            "id"
+          ]
+        },
+        {
+          "name": "private_calls",
+          "schema": "public",
+          "columns": [
+            {
+              "name": "id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 201
+              }
+            },
+            {
+              "name": "conversation_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 202
+              }
+            },
+            {
+              "name": "caller_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 203
+              }
+            },
+            {
+              "name": "callee_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 204
+              }
+            },
+            {
+              "name": "status",
+              "type": "varchar(20)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 205
+              },
+              "domain": "private_calls.status"
+            },
+            {
+              "name": "created_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 206
+              }
+            },
+            {
+              "name": "answered_at",
+              "type": "timestamptz",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 207
+              }
+            },
+            {
+              "name": "ended_at",
+              "type": "timestamptz",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 208
+              }
+            }
+          ],
+          "foreignKeys": [
+            {
+              "columns": [
+                "conversation_id"
+              ],
+              "references": {
+                "table": "direct_conversations",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            },
+            {
+              "columns": [
+                "caller_id"
+              ],
+              "references": {
+                "table": "users",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            },
+            {
+              "columns": [
+                "callee_id"
+              ],
+              "references": {
+                "table": "users",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "idx_private_calls_participants",
+              "columns": [
+                "caller_id",
+                "callee_id",
+                "status",
+                "created_at DESC"
+              ]
+            }
+          ],
+          "checks": [
+            {
+              "expression": "status IN ('ringing','accepted','rejected','ended')"
+            },
+            {
+              "expression": "caller_id <> callee_id"
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 200
+          },
+          "module": "social",
+          "primaryKey": [
+            "id"
+          ]
+        },
+        {
+          "name": "user_stickers",
+          "schema": "public",
+          "columns": [
+            {
+              "name": "id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 214
+              }
+            },
+            {
+              "name": "user_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 215
+              }
+            },
+            {
+              "name": "name",
+              "type": "varchar(60)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 216
+              }
+            },
+            {
+              "name": "url",
+              "type": "varchar(2048)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 217
+              }
+            },
+            {
+              "name": "created_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 218
+              }
+            }
+          ],
+          "foreignKeys": [
+            {
+              "columns": [
+                "user_id"
+              ],
+              "references": {
+                "table": "users",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "idx_user_stickers_user",
+              "columns": [
+                "user_id",
+                "created_at"
+              ]
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 213
+          },
+          "module": "chat",
+          "primaryKey": [
+            "id"
+          ]
+        },
+        {
+          "name": "message_reactions",
+          "schema": "public",
+          "columns": [
+            {
+              "name": "id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 223
+              }
+            },
+            {
+              "name": "channel_message_id",
+              "type": "uuid",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 224
+              }
+            },
+            {
+              "name": "direct_message_id",
+              "type": "uuid",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 225
+              }
+            },
+            {
+              "name": "user_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 226
+              }
+            },
+            {
+              "name": "kind",
+              "type": "varchar(10)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 227
+              },
+              "domain": "message_reactions.kind"
+            },
+            {
+              "name": "value",
+              "type": "varchar(2048)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 228
+              }
+            },
+            {
+              "name": "created_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 229
+              }
+            }
+          ],
+          "foreignKeys": [
+            {
+              "columns": [
+                "channel_message_id"
+              ],
+              "references": {
+                "table": "channel_messages",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            },
+            {
+              "columns": [
+                "direct_message_id"
+              ],
+              "references": {
+                "table": "direct_messages",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            },
+            {
+              "columns": [
+                "user_id"
+              ],
+              "references": {
+                "table": "users",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "message_reactions_user_id_channel_message_id_kind_value_key",
+              "columns": [
+                "user_id",
+                "channel_message_id",
+                "kind",
+                "value"
+              ],
+              "unique": true
+            },
+            {
+              "name": "message_reactions_user_id_direct_message_id_kind_value_key",
+              "columns": [
+                "user_id",
+                "direct_message_id",
+                "kind",
+                "value"
+              ],
+              "unique": true
+            },
+            {
+              "name": "idx_reactions_channel_message",
+              "columns": [
+                "channel_message_id",
+                "created_at"
+              ],
+              "x-where": "channel_message_id IS NOT NULL"
+            },
+            {
+              "name": "idx_reactions_direct_message",
+              "columns": [
+                "direct_message_id",
+                "created_at"
+              ],
+              "x-where": "direct_message_id IS NOT NULL"
+            }
+          ],
+          "checks": [
+            {
+              "expression": "kind IN ('emoji','sticker')"
+            },
+            {
+              "expression": "num_nonnulls(channel_message_id, direct_message_id) = 1"
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 222
+          },
+          "module": "chat",
+          "primaryKey": [
+            "id"
+          ]
+        },
+        {
+          "name": "voice_presence",
+          "schema": "public",
+          "columns": [
+            {
+              "name": "user_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 237
+              }
+            },
+            {
+              "name": "channel_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 238
+              }
+            },
+            {
+              "name": "level",
+              "type": "smallint",
+              "nullable": false,
+              "default": "0",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 239
+              }
+            },
+            {
+              "name": "muted",
+              "type": "boolean",
+              "nullable": false,
+              "default": "false",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 240
+              }
+            },
+            {
+              "name": "output_muted",
+              "type": "boolean",
+              "nullable": false,
+              "default": "false",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 241
+              }
+            },
+            {
+              "name": "screen_sharing",
+              "type": "boolean",
+              "nullable": false,
+              "default": "false",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 242
+              }
+            },
+            {
+              "name": "sync_session",
+              "type": "boolean",
+              "nullable": false,
+              "default": "false",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 243
+              }
+            },
+            {
+              "name": "sync_session_conductor",
+              "type": "boolean",
+              "nullable": false,
+              "default": "false",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 244
+              }
+            },
+            {
+              "name": "joined_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 245
+              }
+            },
+            {
+              "name": "last_seen",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 246
+              }
+            }
+          ],
+          "foreignKeys": [
+            {
+              "columns": [
+                "user_id"
+              ],
+              "references": {
+                "table": "users",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            },
+            {
+              "columns": [
+                "channel_id"
+              ],
+              "references": {
+                "table": "community_channels",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "idx_voice_presence_channel",
+              "columns": [
+                "channel_id",
+                "last_seen DESC"
+              ]
+            }
+          ],
+          "checks": [
+            {
+              "expression": "level BETWEEN 0 AND 100"
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 236
+          },
+          "module": "voz",
+          "primaryKey": [
+            "user_id"
+          ]
+        },
+        {
+          "name": "user_presence_sessions",
+          "schema": "public",
+          "columns": [
+            {
+              "name": "session_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 270
+              }
+            },
+            {
+              "name": "user_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 271
+              }
+            },
+            {
+              "name": "last_activity_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 272
+              }
+            },
+            {
+              "name": "last_seen",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 273
+              }
+            },
+            {
+              "name": "created_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 274
+              }
+            }
+          ],
+          "foreignKeys": [
+            {
+              "columns": [
+                "user_id"
+              ],
+              "references": {
+                "table": "users",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "idx_user_presence_sessions_user",
+              "columns": [
+                "user_id",
+                "last_seen DESC"
+              ]
+            },
+            {
+              "name": "idx_user_presence_sessions_expiry",
+              "columns": [
+                "last_seen"
+              ]
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 269
+          },
+          "module": "contas",
+          "primaryKey": [
+            "session_id"
+          ]
+        },
+        {
+          "name": "password_reset_tokens",
+          "schema": "public",
+          "columns": [
+            {
+              "name": "token_hash",
+              "type": "char(64)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 301
+              },
+              "sensitive": true
+            },
+            {
+              "name": "user_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 302
+              }
+            },
+            {
+              "name": "expires_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 303
+              }
+            },
+            {
+              "name": "used_at",
+              "type": "timestamptz",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 304
+              }
+            },
+            {
+              "name": "created_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 305
+              }
+            }
+          ],
+          "foreignKeys": [
+            {
+              "columns": [
+                "user_id"
+              ],
+              "references": {
+                "table": "users",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "idx_password_reset_tokens_user",
+              "columns": [
+                "user_id",
+                "created_at DESC"
+              ]
+            },
+            {
+              "name": "idx_password_reset_tokens_expiry",
+              "columns": [
+                "expires_at"
+              ]
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 300
+          },
+          "module": "contas",
+          "primaryKey": [
+            "token_hash"
+          ]
+        },
+        {
+          "name": "server_roles",
+          "schema": "public",
+          "columns": [
+            {
+              "name": "id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 312
+              }
+            },
+            {
+              "name": "server_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 313
+              }
+            },
+            {
+              "name": "name",
+              "type": "varchar(32)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 314
+              }
+            },
+            {
+              "name": "color",
+              "type": "varchar(7)",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 315
+              }
+            },
+            {
+              "name": "position",
+              "type": "integer",
+              "nullable": false,
+              "default": "0",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 316
+              }
+            },
+            {
+              "name": "hoist",
+              "type": "boolean",
+              "nullable": false,
+              "default": "false",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 317
+              }
+            },
+            {
+              "name": "created_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 318
+              }
+            }
+          ],
+          "foreignKeys": [
+            {
+              "columns": [
+                "server_id"
+              ],
+              "references": {
+                "table": "community_servers",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "idx_server_roles_server",
+              "columns": [
+                "server_id",
+                "position DESC"
+              ]
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 311
+          },
+          "module": "comunidades",
+          "primaryKey": [
+            "id"
+          ]
+        },
+        {
+          "name": "server_member_roles",
+          "schema": "public",
+          "columns": [
+            {
+              "name": "server_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 323
+              }
+            },
+            {
+              "name": "user_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 324
+              }
+            },
+            {
+              "name": "role_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 325
+              }
+            },
+            {
+              "name": "assigned_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 326
+              }
+            }
+          ],
+          "foreignKeys": [
+            {
+              "columns": [
+                "role_id"
+              ],
+              "references": {
+                "table": "server_roles",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            },
+            {
+              "columns": [
+                "server_id",
+                "user_id"
+              ],
+              "references": {
+                "table": "server_members",
+                "columns": [
+                  "server_id",
+                  "user_id"
+                ]
+              },
+              "onDelete": "cascade"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "idx_server_member_roles_member",
+              "columns": [
+                "server_id",
+                "user_id"
+              ]
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 322
+          },
+          "module": "comunidades",
+          "primaryKey": [
+            "role_id",
+            "user_id"
+          ]
+        },
+        {
+          "name": "filmesjr_progress",
+          "schema": "public",
+          "columns": [
+            {
+              "name": "room_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 337
+              }
+            },
+            {
+              "name": "title_id",
+              "type": "varchar(160)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 338
+              }
+            },
+            {
+              "name": "season_number",
+              "type": "integer",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 339
+              }
+            },
+            {
+              "name": "episode_number",
+              "type": "integer",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 340
+              }
+            },
+            {
+              "name": "position_seconds",
+              "type": "double precision",
+              "nullable": false,
+              "default": "0",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 341
+              }
+            },
+            {
+              "name": "duration_seconds",
+              "type": "double precision",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 342
+              }
+            },
+            {
+              "name": "updated_by",
+              "type": "uuid",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 343
+              }
+            },
+            {
+              "name": "updated_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 344
+              }
+            }
+          ],
+          "foreignKeys": [
+            {
+              "columns": [
+                "updated_by"
+              ],
+              "references": {
+                "table": "users",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "set null"
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 336
+          },
+          "module": "assistir-junto",
+          "primaryKey": [
+            "room_id",
+            "title_id"
+          ]
+        },
+        {
+          "name": "stream_quality_reports",
+          "schema": "public",
+          "columns": [
+            {
+              "name": "id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 353
+              }
+            },
+            {
+              "name": "room_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 354
+              }
+            },
+            {
+              "name": "broadcaster_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 355
+              }
+            },
+            {
+              "name": "stream_id",
+              "type": "varchar(128)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 356
+              }
+            },
+            {
+              "name": "created_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 357
+              }
+            },
+            {
+              "name": "emailed_at",
+              "type": "timestamptz",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 358
+              }
+            },
+            {
+              "name": "attempts",
+              "type": "integer",
+              "nullable": false,
+              "default": "0",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 359
+              }
+            },
+            {
+              "name": "skipped_reason",
+              "type": "varchar(120)",
+              "nullable": true,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 360
+              }
+            },
+            {
+              "name": "kind",
+              "type": "varchar(20)",
+              "nullable": false,
+              "default": "'quality'",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 381
+              },
+              "domain": "stream_quality_reports.kind"
+            }
+          ],
+          "foreignKeys": [
+            {
+              "columns": [
+                "broadcaster_id"
+              ],
+              "references": {
+                "table": "users",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "stream_quality_reports_broadcaster_id_stream_id_key",
+              "columns": [
+                "broadcaster_id",
+                "stream_id"
+              ],
+              "unique": true
+            },
+            {
+              "name": "idx_stream_quality_reports_pending",
+              "columns": [
+                "created_at"
+              ],
+              "x-where": "emailed_at IS NULL AND skipped_reason IS NULL"
+            },
+            {
+              "name": "idx_stream_quality_reports_emailed",
+              "columns": [
+                "emailed_at"
+              ],
+              "x-where": "emailed_at IS NOT NULL"
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 352
+          },
+          "module": "transmissao",
+          "primaryKey": [
+            "id"
+          ]
+        },
+        {
+          "name": "stream_quality_report_parts",
+          "schema": "public",
+          "columns": [
+            {
+              "name": "id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 368
+              }
+            },
+            {
+              "name": "report_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 369
+              }
+            },
+            {
+              "name": "author_id",
+              "type": "uuid",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 370
+              }
+            },
+            {
+              "name": "role",
+              "type": "varchar(10)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 371
+              },
+              "domain": "stream_quality_report_parts.role"
+            },
+            {
+              "name": "client_report_id",
+              "type": "varchar(64)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 372
+              }
+            },
+            {
+              "name": "summary",
+              "type": "varchar(1000)",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 373
+              }
+            },
+            {
+              "name": "log",
+              "type": "text",
+              "nullable": false,
+              "default": null,
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 374
+              }
+            },
+            {
+              "name": "created_at",
+              "type": "timestamptz",
+              "nullable": false,
+              "default": "now()",
+              "origin": {
+                "file": "backend/Data/Database.cs",
+                "line": 375
+              }
+            }
+          ],
+          "foreignKeys": [
+            {
+              "columns": [
+                "report_id"
+              ],
+              "references": {
+                "table": "stream_quality_reports",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            },
+            {
+              "columns": [
+                "author_id"
+              ],
+              "references": {
+                "table": "users",
+                "columns": [
+                  "id"
+                ]
+              },
+              "onDelete": "cascade"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "stream_quality_report_parts_report_id_author_id_role_key",
+              "columns": [
+                "report_id",
+                "author_id",
+                "role"
+              ],
+              "unique": true
+            }
+          ],
+          "checks": [
+            {
+              "expression": "role IN ('viewer', 'sender')"
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 367
+          },
+          "module": "transmissao",
+          "primaryKey": [
+            "id"
+          ]
+        }
+      ],
+      "views": [
+        {
+          "name": "effective_user_presence",
+          "schema": "public",
+          "definition": "SELECT u.id AS user_id,\n  CASE\n    WHEN u.presence_status='invisible' THEN 'invisible'\n    WHEN NOT EXISTS (\n      SELECT 1 FROM user_presence_sessions ps\n      WHERE ps.user_id=u.id AND ps.last_seen >= now() - interval '90 seconds'\n    ) THEN 'invisible'\n    WHEN u.presence_status IN ('away','busy','do_not_disturb') THEN u.presence_status\n    WHEN EXISTS (\n      SELECT 1 FROM user_presence_sessions ps\n      WHERE ps.user_id=u.id\n        AND ps.last_seen >= now() - interval '90 seconds'\n        AND ps.last_activity_at >= now() - interval '5 minutes'\n    ) THEN 'online'\n    ELSE 'away'\n  END AS presence_status\nFROM users u",
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 280
+          },
+          "module": "contas"
+        }
+      ],
+      "domains": [
+        {
+          "id": "users.role",
+          "values": [
+            {
+              "code": "admin",
+              "label": "Administrador: aprova cadastros e administra o sistema"
+            },
+            {
+              "code": "member",
+              "label": "Membro comum"
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 22
+          }
+        },
+        {
+          "id": "users.status",
+          "values": [
+            {
+              "code": "approved",
+              "label": "Aprovada: pode entrar"
+            },
+            {
+              "code": "pending",
+              "label": "Pendente: esperando aprovação de um administrador"
+            },
+            {
+              "code": "disabled",
+              "label": "Desativada: não pode entrar"
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 22
+          }
+        },
+        {
+          "id": "community_channels.kind",
+          "values": [
+            {
+              "code": "text",
+              "label": "Canal de texto (chat)"
+            },
+            {
+              "code": "voice",
+              "label": "Canal de voz (chamada)"
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 111
+          }
+        },
+        {
+          "id": "friend_requests.status",
+          "values": [
+            {
+              "code": "pending",
+              "label": "Pedido enviado, sem resposta"
+            },
+            {
+              "code": "accepted",
+              "label": "Aceito: as duas pessoas são amigas"
+            },
+            {
+              "code": "rejected",
+              "label": "Recusado"
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 145
+          }
+        },
+        {
+          "id": "private_calls.status",
+          "values": [
+            {
+              "code": "ringing",
+              "label": "Tocando, esperando resposta"
+            },
+            {
+              "code": "accepted",
+              "label": "Atendida"
+            },
+            {
+              "code": "rejected",
+              "label": "Recusada"
+            },
+            {
+              "code": "ended",
+              "label": "Encerrada"
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 200
+          }
+        },
+        {
+          "id": "message_reactions.kind",
+          "values": [
+            {
+              "code": "emoji",
+              "label": "Reação com emoji (value = o emoji)"
+            },
+            {
+              "code": "sticker",
+              "label": "Reação com figurinha (value = URL da figurinha)"
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 222
+          }
+        },
+        {
+          "id": "stream_quality_report_parts.role",
+          "values": [
+            {
+              "code": "viewer",
+              "label": "Parte enviada por quem assistia"
+            },
+            {
+              "code": "sender",
+              "label": "Parte enviada por quem transmitia (ou pela própria pessoa, no caso connection)"
+            }
+          ],
+          "origin": {
+            "file": "backend/Data/Database.cs",
+            "line": 367
+          }
+        },
+        {
+          "id": "users.presence_status",
+          "values": [
+            {
+              "code": "online",
+              "label": "Online"
+            },
+            {
+              "code": "away",
+              "label": "Ausente"
+            },
+            {
+              "code": "busy",
+              "label": "Ocupado"
+            },
+            {
+              "code": "do_not_disturb",
+              "label": "Não incomodar"
+            },
+            {
+              "code": "invisible",
+              "label": "Invisível (aparece offline)"
+            }
+          ],
+          "origin": {
+            "file": "backend/Endpoints/ProfileEndpoints.cs",
+            "line": 43
+          },
+          "x-enforcedBy": "application"
+        },
+        {
+          "id": "message.media_kind",
+          "label": "Tipo de anexo da mensagem",
+          "values": [
+            {
+              "code": "image",
+              "label": "Imagem"
+            },
+            {
+              "code": "gif",
+              "label": "GIF"
+            },
+            {
+              "code": "sticker",
+              "label": "Figurinha"
+            },
+            {
+              "code": "audio",
+              "label": "Nota de voz"
+            },
+            {
+              "code": "file",
+              "label": "Texto longo enviado como mensagem.txt"
+            }
+          ],
+          "origin": {
+            "file": "backend/Endpoints/EndpointSupport.cs",
+            "line": 31
+          },
+          "x-enforcedBy": "application"
+        },
+        {
+          "id": "stream_quality_reports.kind",
+          "values": [
+            {
+              "code": "quality",
+              "label": "Transmissão travou de forma sustentada"
+            },
+            {
+              "code": "watch_failed",
+              "label": "Clicou em Assistir e a transmissão nunca abriu (desde 2026-11-12)"
+            },
+            {
+              "code": "connection",
+              "label": "A chamada da própria pessoa ficou presa sem conexão (desde 2026-12-02)"
+            }
+          ],
+          "origin": {
+            "file": "backend/Domain/QualityReportRules.cs",
+            "line": 30
+          },
+          "x-enforcedBy": "application"
+        }
+      ]
+    }
+  ]
+}
