@@ -13,31 +13,41 @@ Uma linha por link de convite para um servidor. Vale 7 dias e pode ser usado por
 <!-- kb:gen:begin -->
 **Chave:** `token_hash` · **Módulo:** [Comunidades](README.md) · **Banco:** [principal](../README.md)
 
+## Ligações
+
+```mermaid
+flowchart LR
+  server_invites["server_invites"]
+  community_servers["community_servers"]
+  users["users"]
+  server_invites -->|"server_id"| community_servers
+  server_invites -->|"created_by"| users
+  classDef focus stroke-width:3px
+  class server_invites focus
+```
+
+| Ligação | Tabela | Pelo campo | Em palavras |
+|---|---|---|---|
+| pertence a | [community_servers](community_servers.md) | `server_id` | Cada registro de server_invites aponta para um registro de community_servers. Um registro de community_servers pode ter vários de server_invites. |
+| pertence a | [users](../contas/users.md) | `created_by` | Cada registro de server_invites aponta para um registro de users. Um registro de users pode ter vários de server_invites. |
+
 ## Colunas
 <!-- kb:audience technical -->
 
-| Coluna | Tipo | Significado | Regras |
+| Coluna | Tipo | Obrigatória | Detalhes |
 |---|---|---|---|
-| token_hash | char(64), obrigatório | 🔒  | chave |
-| server_id | uuid, obrigatório |  | → [community_servers](community_servers.md) |
-| created_by | uuid, obrigatório |  | → [users](../contas/users.md) |
-| expires_at | timestamptz, obrigatório |  |  |
-| created_at | timestamptz, obrigatório |  | padrão `now()` |
-
-## Relacionamentos
-
-- → [community_servers](community_servers.md) por `server_id`
-- → [users](../contas/users.md) por `created_by`
+| `token_hash` | char(64) | sim | 🔒 sensível · 🔑 chave primária |
+| `server_id` | uuid | sim | liga com [community_servers](community_servers.md) |
+| `created_by` | uuid | sim | liga com [users](../contas/users.md) |
+| `expires_at` | timestamptz | sim |  |
+| `created_at` | timestamptz | sim | padrão `now()` |
 
 ## Índices
 <!-- kb:audience technical -->
 
 - `idx_server_invites_server` (server_id, expires_at)
 
-<details><summary>Origem</summary>
-
-`backend/Data/Database.cs:102`
-</details>
+_Origem:_ `backend/Data/Database.cs:102`
 <!-- kb:gen:end -->
 
 ## Quem usa

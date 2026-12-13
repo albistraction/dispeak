@@ -13,19 +13,30 @@ Uma linha por login ativo (um navegador ou app conectado). Nasce no login, vale 
 <!-- kb:gen:begin -->
 **Chave:** `token_hash` · **Módulo:** [Contas e acesso](README.md) · **Banco:** [principal](../README.md)
 
+## Ligações
+
+```mermaid
+flowchart LR
+  sessions["sessions"]
+  users["users"]
+  sessions -->|"user_id"| users
+  classDef focus stroke-width:3px
+  class sessions focus
+```
+
+| Ligação | Tabela | Pelo campo | Em palavras |
+|---|---|---|---|
+| pertence a | [users](users.md) | `user_id` | Cada registro de sessions aponta para um registro de users. Um registro de users pode ter vários de sessions. |
+
 ## Colunas
 <!-- kb:audience technical -->
 
-| Coluna | Tipo | Significado | Regras |
+| Coluna | Tipo | Obrigatória | Detalhes |
 |---|---|---|---|
-| token_hash | char(64), obrigatório | 🔒  | chave |
-| user_id | uuid, obrigatório |  | → [users](users.md) |
-| expires_at | timestamptz, obrigatório |  |  |
-| created_at | timestamptz, obrigatório |  | padrão `now()` |
-
-## Relacionamentos
-
-- → [users](users.md) por `user_id`
+| `token_hash` | char(64) | sim | 🔒 sensível · 🔑 chave primária |
+| `user_id` | uuid | sim | liga com [users](users.md) |
+| `expires_at` | timestamptz | sim |  |
+| `created_at` | timestamptz | sim | padrão `now()` |
 
 ## Índices
 <!-- kb:audience technical -->
@@ -33,10 +44,7 @@ Uma linha por login ativo (um navegador ou app conectado). Nasce no login, vale 
 - `idx_sessions_user_id` (user_id)
 - `idx_sessions_expires_at` (expires_at)
 
-<details><summary>Origem</summary>
-
-`backend/Data/Database.cs:59`
-</details>
+_Origem:_ `backend/Data/Database.cs:59`
 <!-- kb:gen:end -->
 
 ## Quem usa

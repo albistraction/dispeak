@@ -10,22 +10,17 @@ _Para que serve este grupo de tabelas, em uma ou duas frases._
 <!-- kb:gen:begin -->
 ## Diagrama
 
+Cada seta vai de quem aponta para quem é apontado ("pertence a"), com o campo que faz a ligação. Tabelas tracejadas são de outros módulos.
+
 ```mermaid
-erDiagram
-  users ||--o{ voice_presence : "user_id"
-  community_channels ||--o{ voice_presence : "channel_id"
-  voice_presence {
-    uuid user_id PK
-    uuid channel_id FK
-  }
-  users {
-    uuid id PK
-  }
-  community_channels {
-    uuid id PK
-    uuid server_id FK
-    uuid created_by FK
-  }
+flowchart LR
+  voice_presence["voice_presence"]
+  users["users"]
+  community_channels["community_channels"]
+  voice_presence -->|"user_id"| users
+  voice_presence -->|"channel_id"| community_channels
+  classDef other stroke-dasharray:4 3,opacity:0.75
+  class users,community_channels other
 ```
 
 ## Tabelas
@@ -33,4 +28,11 @@ erDiagram
 | Tabela | O que é |
 |---|---|
 | [voice_presence](voice_presence.md) |  |
+
+## Ligações
+
+| Tabela | Ligação | Com | Pelo campo | Em palavras |
+|---|---|---|---|---|
+| [voice_presence](voice_presence.md) | pertence a | [users](../contas/users.md) | `user_id` | Cada registro de voice_presence aponta para um registro de users. Um registro de users pode ter vários de voice_presence. |
+| [voice_presence](voice_presence.md) | pertence a | [community_channels](../comunidades/community_channels.md) | `channel_id` | Cada registro de voice_presence aponta para um registro de community_channels. Um registro de community_channels pode ter vários de voice_presence. |
 <!-- kb:gen:end -->

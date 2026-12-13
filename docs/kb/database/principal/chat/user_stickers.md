@@ -13,30 +13,38 @@ Uma linha por figurinha que a pessoa guardou para usar no chat e nas reações; 
 <!-- kb:gen:begin -->
 **Chave:** `id` · **Módulo:** [Chat](README.md) · **Banco:** [principal](../README.md)
 
+## Ligações
+
+```mermaid
+flowchart LR
+  user_stickers["user_stickers"]
+  users["users"]
+  user_stickers -->|"user_id"| users
+  classDef focus stroke-width:3px
+  class user_stickers focus
+```
+
+| Ligação | Tabela | Pelo campo | Em palavras |
+|---|---|---|---|
+| pertence a | [users](../contas/users.md) | `user_id` | Cada registro de user_stickers aponta para um registro de users. Um registro de users pode ter vários de user_stickers. |
+
 ## Colunas
 <!-- kb:audience technical -->
 
-| Coluna | Tipo | Significado | Regras |
+| Coluna | Tipo | Obrigatória | Detalhes |
 |---|---|---|---|
-| id | uuid, obrigatório |  | chave |
-| user_id | uuid, obrigatório |  | → [users](../contas/users.md) |
-| name | varchar(60), obrigatório |  |  |
-| url | varchar(2048), obrigatório |  |  |
-| created_at | timestamptz, obrigatório |  | padrão `now()` |
-
-## Relacionamentos
-
-- → [users](../contas/users.md) por `user_id`
+| `id` | uuid | sim | 🔑 chave primária |
+| `user_id` | uuid | sim | liga com [users](../contas/users.md) |
+| `name` | varchar(60) | sim |  |
+| `url` | varchar(2048) | sim |  |
+| `created_at` | timestamptz | sim | padrão `now()` |
 
 ## Índices
 <!-- kb:audience technical -->
 
 - `idx_user_stickers_user` (user_id, created_at)
 
-<details><summary>Origem</summary>
-
-`backend/Data/Database.cs:213`
-</details>
+_Origem:_ `backend/Data/Database.cs:213`
 <!-- kb:gen:end -->
 
 ## Quem usa

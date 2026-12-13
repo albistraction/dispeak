@@ -13,53 +13,105 @@ Uma linha por pessoa cadastrada no Dispeak. Nasce no cadastro como pendente (a p
 <!-- kb:gen:begin -->
 **Chave:** `id` · **Módulo:** [Contas e acesso](README.md) · **Banco:** [principal](../README.md)
 
+## Ligações
+
+```mermaid
+flowchart LR
+  users["users"]
+  sessions["sessions"]
+  approval_tokens["approval_tokens"]
+  community_servers["community_servers"]
+  server_members["server_members"]
+  server_invites["server_invites"]
+  community_channels["community_channels"]
+  channel_messages["channel_messages"]
+  friend_requests["friend_requests"]
+  direct_participants["direct_participants"]
+  direct_messages["direct_messages"]
+  chat_mentions["chat_mentions"]
+  private_calls["private_calls"]
+  user_stickers["user_stickers"]
+  message_reactions["message_reactions"]
+  voice_presence["voice_presence"]
+  user_presence_sessions["user_presence_sessions"]
+  password_reset_tokens["password_reset_tokens"]
+  filmesjr_progress["filmesjr_progress"]
+  stream_quality_reports["stream_quality_reports"]
+  stream_quality_report_parts["stream_quality_report_parts"]
+  sessions -->|"user_id"| users
+  approval_tokens -->|"user_id"| users
+  community_servers -->|"owner_id"| users
+  server_members -->|"user_id"| users
+  server_invites -->|"created_by"| users
+  community_channels -->|"created_by"| users
+  channel_messages -->|"user_id"| users
+  friend_requests -->|"sender_id"| users
+  friend_requests -->|"receiver_id"| users
+  direct_participants -->|"user_id"| users
+  direct_messages -->|"user_id"| users
+  chat_mentions -->|"recipient_user_id"| users
+  chat_mentions -->|"sender_user_id"| users
+  private_calls -->|"caller_id"| users
+  private_calls -->|"callee_id"| users
+  user_stickers -->|"user_id"| users
+  message_reactions -->|"user_id"| users
+  voice_presence -->|"user_id"| users
+  user_presence_sessions -->|"user_id"| users
+  password_reset_tokens -->|"user_id"| users
+  filmesjr_progress -->|"updated_by"| users
+  stream_quality_reports -->|"broadcaster_id"| users
+  stream_quality_report_parts -->|"author_id"| users
+  classDef focus stroke-width:3px
+  class users focus
+```
+
+| Ligação | Tabela | Pelo campo | Em palavras |
+|---|---|---|---|
+| tem vários | [sessions](sessions.md) | `user_id` | Um registro de users pode ter vários registros de sessions ligados a ele. |
+| tem vários | [approval_tokens](approval_tokens.md) | `user_id` | Um registro de users pode ter vários registros de approval_tokens ligados a ele. |
+| tem vários | [community_servers](../comunidades/community_servers.md) | `owner_id` | Um registro de users pode ter vários registros de community_servers ligados a ele. |
+| tem vários | [server_members](../comunidades/server_members.md) | `user_id` | Um registro de users pode ter vários registros de server_members ligados a ele. |
+| tem vários | [server_invites](../comunidades/server_invites.md) | `created_by` | Um registro de users pode ter vários registros de server_invites ligados a ele. |
+| tem vários | [community_channels](../comunidades/community_channels.md) | `created_by` | Um registro de users pode ter vários registros de community_channels ligados a ele. |
+| tem vários | [channel_messages](../chat/channel_messages.md) | `user_id` | Um registro de users pode ter vários registros de channel_messages ligados a ele. |
+| tem vários | [friend_requests](../social/friend_requests.md) | `sender_id` | Um registro de users pode ter vários registros de friend_requests ligados a ele. |
+| tem vários | [friend_requests](../social/friend_requests.md) | `receiver_id` | Um registro de users pode ter vários registros de friend_requests ligados a ele. |
+| tem vários | [direct_participants](../social/direct_participants.md) | `user_id` | Um registro de users pode ter vários registros de direct_participants ligados a ele. |
+| tem vários | [direct_messages](../social/direct_messages.md) | `user_id` | Um registro de users pode ter vários registros de direct_messages ligados a ele. |
+| tem vários | [chat_mentions](../chat/chat_mentions.md) | `recipient_user_id` | Um registro de users pode ter vários registros de chat_mentions ligados a ele. |
+| tem vários | [chat_mentions](../chat/chat_mentions.md) | `sender_user_id` | Um registro de users pode ter vários registros de chat_mentions ligados a ele. |
+| tem vários | [private_calls](../social/private_calls.md) | `caller_id` | Um registro de users pode ter vários registros de private_calls ligados a ele. |
+| tem vários | [private_calls](../social/private_calls.md) | `callee_id` | Um registro de users pode ter vários registros de private_calls ligados a ele. |
+| tem vários | [user_stickers](../chat/user_stickers.md) | `user_id` | Um registro de users pode ter vários registros de user_stickers ligados a ele. |
+| tem vários | [message_reactions](../chat/message_reactions.md) | `user_id` | Um registro de users pode ter vários registros de message_reactions ligados a ele. |
+| tem vários | [voice_presence](../voz/voice_presence.md) | `user_id` | Um registro de users pode ter vários registros de voice_presence ligados a ele. |
+| tem vários | [user_presence_sessions](user_presence_sessions.md) | `user_id` | Um registro de users pode ter vários registros de user_presence_sessions ligados a ele. |
+| tem vários | [password_reset_tokens](password_reset_tokens.md) | `user_id` | Um registro de users pode ter vários registros de password_reset_tokens ligados a ele. |
+| tem vários | [filmesjr_progress](../assistir-junto/filmesjr_progress.md) | `updated_by` | Um registro de users pode ter vários registros de filmesjr_progress ligados a ele. |
+| tem vários | [stream_quality_reports](../transmissao/stream_quality_reports.md) | `broadcaster_id` | Um registro de users pode ter vários registros de stream_quality_reports ligados a ele. |
+| tem vários | [stream_quality_report_parts](../transmissao/stream_quality_report_parts.md) | `author_id` | Um registro de users pode ter vários registros de stream_quality_report_parts ligados a ele. |
+
 ## Colunas
 <!-- kb:audience technical -->
 
-| Coluna | Tipo | Significado | Regras |
+| Coluna | Tipo | Obrigatória | Detalhes |
 |---|---|---|---|
-| id | uuid, obrigatório |  | chave |
-| display_name | varchar(80), obrigatório |  |  |
-| email | varchar(320), obrigatório | 🔒  |  |
-| password_hash | bytea, obrigatório | 🔒  |  |
-| password_salt | bytea, obrigatório | 🔒  |  |
-| password_iterations | integer, obrigatório |  |  |
-| role | varchar(20), obrigatório |  | `admin` Administrador: aprova cadastros e administra o sistema · `member` Membro comum |
-| status | varchar(20), obrigatório |  | `approved` Aprovada: pode entrar · `pending` Pendente: esperando aprovação de um administrador · `disabled` Desativada: não pode entrar |
-| created_at | timestamptz, obrigatório |  | padrão `now()` |
-| approved_at | timestamptz |  |  |
-| avatar_url | varchar(2048) |  |  |
-| banner_url | varchar(2048) |  |  |
-| bio | varchar(280) |  |  |
-| accent_color | varchar(7), obrigatório |  | padrão `'#68806e'` |
-| username | varchar(32), obrigatório |  |  |
-| presence_status | varchar(20), obrigatório |  | padrão `'online'` · `online` Online · `away` Ausente · `busy` Ocupado · `do_not_disturb` Não incomodar · `invisible` Invisível (aparece offline) |
-
-## Relacionamentos
-
-- ← [sessions](sessions.md) aponta para esta tabela por `user_id`
-- ← [approval_tokens](approval_tokens.md) aponta para esta tabela por `user_id`
-- ← [community_servers](../comunidades/community_servers.md) aponta para esta tabela por `owner_id`
-- ← [server_members](../comunidades/server_members.md) aponta para esta tabela por `user_id`
-- ← [server_invites](../comunidades/server_invites.md) aponta para esta tabela por `created_by`
-- ← [community_channels](../comunidades/community_channels.md) aponta para esta tabela por `created_by`
-- ← [channel_messages](../chat/channel_messages.md) aponta para esta tabela por `user_id`
-- ← [friend_requests](../social/friend_requests.md) aponta para esta tabela por `sender_id`
-- ← [friend_requests](../social/friend_requests.md) aponta para esta tabela por `receiver_id`
-- ← [direct_participants](../social/direct_participants.md) aponta para esta tabela por `user_id`
-- ← [direct_messages](../social/direct_messages.md) aponta para esta tabela por `user_id`
-- ← [chat_mentions](../chat/chat_mentions.md) aponta para esta tabela por `recipient_user_id`
-- ← [chat_mentions](../chat/chat_mentions.md) aponta para esta tabela por `sender_user_id`
-- ← [private_calls](../social/private_calls.md) aponta para esta tabela por `caller_id`
-- ← [private_calls](../social/private_calls.md) aponta para esta tabela por `callee_id`
-- ← [user_stickers](../chat/user_stickers.md) aponta para esta tabela por `user_id`
-- ← [message_reactions](../chat/message_reactions.md) aponta para esta tabela por `user_id`
-- ← [voice_presence](../voz/voice_presence.md) aponta para esta tabela por `user_id`
-- ← [user_presence_sessions](user_presence_sessions.md) aponta para esta tabela por `user_id`
-- ← [password_reset_tokens](password_reset_tokens.md) aponta para esta tabela por `user_id`
-- ← [filmesjr_progress](../assistir-junto/filmesjr_progress.md) aponta para esta tabela por `updated_by`
-- ← [stream_quality_reports](../transmissao/stream_quality_reports.md) aponta para esta tabela por `broadcaster_id`
-- ← [stream_quality_report_parts](../transmissao/stream_quality_report_parts.md) aponta para esta tabela por `author_id`
+| `id` | uuid | sim | 🔑 chave primária |
+| `display_name` | varchar(80) | sim |  |
+| `email` | varchar(320) | sim | 🔒 sensível |
+| `password_hash` | bytea | sim | 🔒 sensível |
+| `password_salt` | bytea | sim | 🔒 sensível |
+| `password_iterations` | integer | sim |  |
+| `role` | varchar(20) | sim | `admin` Administrador: aprova cadastros e administra o sistema · `member` Membro comum |
+| `status` | varchar(20) | sim | `approved` Aprovada: pode entrar · `pending` Pendente: esperando aprovação de um administrador · `disabled` Desativada: não pode entrar |
+| `created_at` | timestamptz | sim | padrão `now()` |
+| `approved_at` | timestamptz | não |  |
+| `avatar_url` | varchar(2048) | não |  |
+| `banner_url` | varchar(2048) | não |  |
+| `bio` | varchar(280) | não |  |
+| `accent_color` | varchar(7) | sim | padrão `'#68806e'` |
+| `username` | varchar(32) | sim |  |
+| `presence_status` | varchar(20) | sim | padrão `'online'` · `online` Online · `away` Ausente · `busy` Ocupado · `do_not_disturb` Não incomodar · `invisible` Invisível (aparece offline) |
 
 ## Índices
 <!-- kb:audience technical -->
@@ -68,10 +120,7 @@ Uma linha por pessoa cadastrada no Dispeak. Nasce no cadastro como pendente (a p
 - `idx_users_username_unique` (lower(username)) · único
 - `idx_users_status` (status)
 
-<details><summary>Origem</summary>
-
-`backend/Data/Database.cs:22`
-</details>
+_Origem:_ `backend/Data/Database.cs:22`
 <!-- kb:gen:end -->
 
 ## Quem usa

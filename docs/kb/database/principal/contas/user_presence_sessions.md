@@ -13,20 +13,31 @@ Uma linha por aba ou aparelho aberto de uma pessoa, usada para calcular se ela e
 <!-- kb:gen:begin -->
 **Chave:** `session_id` · **Módulo:** [Contas e acesso](README.md) · **Banco:** [principal](../README.md)
 
+## Ligações
+
+```mermaid
+flowchart LR
+  user_presence_sessions["user_presence_sessions"]
+  users["users"]
+  user_presence_sessions -->|"user_id"| users
+  classDef focus stroke-width:3px
+  class user_presence_sessions focus
+```
+
+| Ligação | Tabela | Pelo campo | Em palavras |
+|---|---|---|---|
+| pertence a | [users](users.md) | `user_id` | Cada registro de user_presence_sessions aponta para um registro de users. Um registro de users pode ter vários de user_presence_sessions. |
+
 ## Colunas
 <!-- kb:audience technical -->
 
-| Coluna | Tipo | Significado | Regras |
+| Coluna | Tipo | Obrigatória | Detalhes |
 |---|---|---|---|
-| session_id | uuid, obrigatório |  | chave |
-| user_id | uuid, obrigatório |  | → [users](users.md) |
-| last_activity_at | timestamptz, obrigatório |  |  |
-| last_seen | timestamptz, obrigatório |  | padrão `now()` |
-| created_at | timestamptz, obrigatório |  | padrão `now()` |
-
-## Relacionamentos
-
-- → [users](users.md) por `user_id`
+| `session_id` | uuid | sim | 🔑 chave primária |
+| `user_id` | uuid | sim | liga com [users](users.md) |
+| `last_activity_at` | timestamptz | sim |  |
+| `last_seen` | timestamptz | sim | padrão `now()` |
+| `created_at` | timestamptz | sim | padrão `now()` |
 
 ## Índices
 <!-- kb:audience technical -->
@@ -34,10 +45,7 @@ Uma linha por aba ou aparelho aberto de uma pessoa, usada para calcular se ela e
 - `idx_user_presence_sessions_user` (user_id, last_seen DESC)
 - `idx_user_presence_sessions_expiry` (last_seen)
 
-<details><summary>Origem</summary>
-
-`backend/Data/Database.cs:269`
-</details>
+_Origem:_ `backend/Data/Database.cs:269`
 <!-- kb:gen:end -->
 
 ## Quem usa

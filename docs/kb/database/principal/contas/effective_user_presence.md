@@ -28,8 +28,6 @@ A cada leitura: é uma view (consulta salva), sem gatilho nem horário. Quem con
 ## Definição
 <!-- kb:audience technical -->
 
-<details><summary>SQL</summary>
-
 ```sql
 SELECT u.id AS user_id,
   CASE
@@ -49,5 +47,4 @@ SELECT u.id AS user_id,
   END AS presence_status
 FROM users u
 ```
-</details>
 <!-- kb:gen:end -->

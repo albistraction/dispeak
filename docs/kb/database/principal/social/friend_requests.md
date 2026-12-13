@@ -13,22 +13,34 @@ Uma linha por pedido de amizade. Nasce pendente; aceito, vira a própria amizade
 <!-- kb:gen:begin -->
 **Chave:** `id` · **Módulo:** [Social](README.md) · **Banco:** [principal](../README.md)
 
+## Ligações
+
+```mermaid
+flowchart LR
+  friend_requests["friend_requests"]
+  users["users"]
+  friend_requests -->|"sender_id"| users
+  friend_requests -->|"receiver_id"| users
+  classDef focus stroke-width:3px
+  class friend_requests focus
+```
+
+| Ligação | Tabela | Pelo campo | Em palavras |
+|---|---|---|---|
+| pertence a | [users](../contas/users.md) | `sender_id` | Cada registro de friend_requests aponta para um registro de users. Um registro de users pode ter vários de friend_requests. |
+| pertence a | [users](../contas/users.md) | `receiver_id` | Cada registro de friend_requests aponta para um registro de users. Um registro de users pode ter vários de friend_requests. |
+
 ## Colunas
 <!-- kb:audience technical -->
 
-| Coluna | Tipo | Significado | Regras |
+| Coluna | Tipo | Obrigatória | Detalhes |
 |---|---|---|---|
-| id | uuid, obrigatório |  | chave |
-| sender_id | uuid, obrigatório |  | → [users](../contas/users.md) |
-| receiver_id | uuid, obrigatório |  | → [users](../contas/users.md) |
-| status | varchar(20), obrigatório |  | `pending` Pedido enviado, sem resposta · `accepted` Aceito: as duas pessoas são amigas · `rejected` Recusado |
-| created_at | timestamptz, obrigatório |  | padrão `now()` |
-| responded_at | timestamptz |  |  |
-
-## Relacionamentos
-
-- → [users](../contas/users.md) por `sender_id`
-- → [users](../contas/users.md) por `receiver_id`
+| `id` | uuid | sim | 🔑 chave primária |
+| `sender_id` | uuid | sim | liga com [users](../contas/users.md) |
+| `receiver_id` | uuid | sim | liga com [users](../contas/users.md) |
+| `status` | varchar(20) | sim | `pending` Pedido enviado, sem resposta · `accepted` Aceito: as duas pessoas são amigas · `rejected` Recusado |
+| `created_at` | timestamptz | sim | padrão `now()` |
+| `responded_at` | timestamptz | não |  |
 
 ## Índices
 <!-- kb:audience technical -->
@@ -36,10 +48,7 @@ Uma linha por pedido de amizade. Nasce pendente; aceito, vira a própria amizade
 - `idx_friend_pair` (LEAST(sender_id::text,receiver_id::text), GREATEST(sender_id::text,receiver_id::text)) · único
 - `idx_friend_requests_receiver` (receiver_id, status, created_at)
 
-<details><summary>Origem</summary>
-
-`backend/Data/Database.cs:145`
-</details>
+_Origem:_ `backend/Data/Database.cs:145`
 <!-- kb:gen:end -->
 
 ## Quem usa

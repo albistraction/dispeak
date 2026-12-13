@@ -13,24 +13,36 @@ Uma linha por conversa direta entre duas pessoas. Nasce na primeira vez que uma 
 <!-- kb:gen:begin -->
 **Chave:** `id` · **Módulo:** [Social](README.md) · **Banco:** [principal](../README.md)
 
+## Ligações
+
+```mermaid
+flowchart LR
+  direct_conversations["direct_conversations"]
+  direct_participants["direct_participants"]
+  direct_messages["direct_messages"]
+  private_calls["private_calls"]
+  direct_participants -->|"conversation_id"| direct_conversations
+  direct_messages -->|"conversation_id"| direct_conversations
+  private_calls -->|"conversation_id"| direct_conversations
+  classDef focus stroke-width:3px
+  class direct_conversations focus
+```
+
+| Ligação | Tabela | Pelo campo | Em palavras |
+|---|---|---|---|
+| tem vários | [direct_participants](direct_participants.md) | `conversation_id` | Um registro de direct_conversations pode ter vários registros de direct_participants ligados a ele. |
+| tem vários | [direct_messages](direct_messages.md) | `conversation_id` | Um registro de direct_conversations pode ter vários registros de direct_messages ligados a ele. |
+| tem vários | [private_calls](private_calls.md) | `conversation_id` | Um registro de direct_conversations pode ter vários registros de private_calls ligados a ele. |
+
 ## Colunas
 <!-- kb:audience technical -->
 
-| Coluna | Tipo | Significado | Regras |
+| Coluna | Tipo | Obrigatória | Detalhes |
 |---|---|---|---|
-| id | uuid, obrigatório |  | chave |
-| created_at | timestamptz, obrigatório |  | padrão `now()` |
+| `id` | uuid | sim | 🔑 chave primária |
+| `created_at` | timestamptz | sim | padrão `now()` |
 
-## Relacionamentos
-
-- ← [direct_participants](direct_participants.md) aponta para esta tabela por `conversation_id`
-- ← [direct_messages](direct_messages.md) aponta para esta tabela por `conversation_id`
-- ← [private_calls](private_calls.md) aponta para esta tabela por `conversation_id`
-
-<details><summary>Origem</summary>
-
-`backend/Data/Database.cs:139`
-</details>
+_Origem:_ `backend/Data/Database.cs:139`
 <!-- kb:gen:end -->
 
 ## Quem usa

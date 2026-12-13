@@ -13,25 +13,38 @@ Uma linha por relatório automático de problema: transmissão que travou, trans
 <!-- kb:gen:begin -->
 **Chave:** `id` · **Módulo:** [Transmissão](README.md) · **Banco:** [principal](../README.md)
 
+## Ligações
+
+```mermaid
+flowchart LR
+  stream_quality_reports["stream_quality_reports"]
+  users["users"]
+  stream_quality_report_parts["stream_quality_report_parts"]
+  stream_quality_reports -->|"broadcaster_id"| users
+  stream_quality_report_parts -->|"report_id"| stream_quality_reports
+  classDef focus stroke-width:3px
+  class stream_quality_reports focus
+```
+
+| Ligação | Tabela | Pelo campo | Em palavras |
+|---|---|---|---|
+| pertence a | [users](../contas/users.md) | `broadcaster_id` | Cada registro de stream_quality_reports aponta para um registro de users. Um registro de users pode ter vários de stream_quality_reports. |
+| tem vários | [stream_quality_report_parts](stream_quality_report_parts.md) | `report_id` | Um registro de stream_quality_reports pode ter vários registros de stream_quality_report_parts ligados a ele. |
+
 ## Colunas
 <!-- kb:audience technical -->
 
-| Coluna | Tipo | Significado | Regras |
+| Coluna | Tipo | Obrigatória | Detalhes |
 |---|---|---|---|
-| id | uuid, obrigatório |  | chave |
-| room_id | uuid, obrigatório |  |  |
-| broadcaster_id | uuid, obrigatório |  | → [users](../contas/users.md) |
-| stream_id | varchar(128), obrigatório |  |  |
-| created_at | timestamptz, obrigatório |  | padrão `now()` |
-| emailed_at | timestamptz |  |  |
-| attempts | integer, obrigatório |  | padrão `0` |
-| skipped_reason | varchar(120) |  |  |
-| kind | varchar(20), obrigatório |  | padrão `'quality'` · `quality` Transmissão travou de forma sustentada · `watch_failed` Clicou em Assistir e a transmissão nunca abriu (desde 2026-11-12) · `connection` A chamada da própria pessoa ficou presa sem conexão (desde 2026-12-02) |
-
-## Relacionamentos
-
-- → [users](../contas/users.md) por `broadcaster_id`
-- ← [stream_quality_report_parts](stream_quality_report_parts.md) aponta para esta tabela por `report_id`
+| `id` | uuid | sim | 🔑 chave primária |
+| `room_id` | uuid | sim |  |
+| `broadcaster_id` | uuid | sim | liga com [users](../contas/users.md) |
+| `stream_id` | varchar(128) | sim |  |
+| `created_at` | timestamptz | sim | padrão `now()` |
+| `emailed_at` | timestamptz | não |  |
+| `attempts` | integer | sim | padrão `0` |
+| `skipped_reason` | varchar(120) | não |  |
+| `kind` | varchar(20) | sim | padrão `'quality'` · `quality` Transmissão travou de forma sustentada · `watch_failed` Clicou em Assistir e a transmissão nunca abriu (desde 2026-11-12) · `connection` A chamada da própria pessoa ficou presa sem conexão (desde 2026-12-02) |
 
 ## Índices
 <!-- kb:audience technical -->
@@ -40,10 +53,7 @@ Uma linha por relatório automático de problema: transmissão que travou, trans
 - `idx_stream_quality_reports_pending` (created_at)
 - `idx_stream_quality_reports_emailed` (emailed_at)
 
-<details><summary>Origem</summary>
-
-`backend/Data/Database.cs:352`
-</details>
+_Origem:_ `backend/Data/Database.cs:352`
 <!-- kb:gen:end -->
 
 ## Quem usa
