@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { LEGACY_STORAGE_MIGRATION_SCRIPT } from "./legacy-storage";
 import { configFromEnv, RUNTIME_CONFIG_META, serializeRuntimeConfig } from "./runtime-config";
 import { TooltipProvider } from "./ui/tooltip-provider";
@@ -9,8 +10,14 @@ import "./globals.css";
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata(): Promise<Metadata> {
-  const title = "Dispeak — voz, tela e conversa entre amigos";
-  const description = "Sala privada sem analytics, com voz WebRTC, chat P2P, votação de pausa e compartilhamento 1080p a 30 fps com áudio.";
+  const title = "Dispeak: assista junto com seus amigos, conversando por voz";
+  const description = "Sala privada para grupos pequenos, com voz, chat, tela compartilhada e o vídeo no mesmo ponto para todos. A pausa é votada pela sala. Sem anúncio e sem analytics.";
+  /* Prévia de compartilhamento: captura real da landing (public/og.png, 1200×630). URL absoluta a partir do host da
+     requisição, porque os leitores de prévia não resolvem caminho relativo. */
+  const headerStore = await headers();
+  const host = headerStore.get("x-forwarded-host") ?? headerStore.get("host");
+  const proto = headerStore.get("x-forwarded-proto") ?? (host?.startsWith("localhost") ? "http" : "https");
+  const ogImage = host ? `${proto}://${host}/og.png` : "/og.png";
   return {
     title,
     description,
@@ -22,8 +29,8 @@ export async function generateMetadata(): Promise<Metadata> {
       shortcut: "/favicon.ico?v=12",
       apple: { url: "/apple-touch-icon.png?v=12", sizes: "180x180" },
     },
-    openGraph: { title, description, type: "website", locale: "pt_BR" },
-    twitter: { card: "summary_large_image", title, description },
+    openGraph: { title, description, type: "website", locale: "pt_BR", images: [{ url: ogImage, width: 1200, height: 630, alt: "A landing do Dispeak com a demonstração da votação de pausa" }] },
+    twitter: { card: "summary_large_image", title, description, images: [ogImage] },
   };
 }
 
@@ -31,6 +38,10 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="pt-BR">
       <head>
+        {/* Cor da barra do navegador no celular: o fundo da página em cada tema (stone-50 / stone-900). */}
+        <meta name="theme-color" content="#f8fbf9" media="(prefers-color-scheme: light)" />
+        <meta name="theme-color" content="#121613" media="(prefers-color-scheme: dark)" />
+        <link rel="preload" href="/fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
         <meta name={RUNTIME_CONFIG_META} content={serializeRuntimeConfig(configFromEnv(process.env))} />
         {/* Antes de qualquer JS do cliente: preferências "concord-*" da marca antiga viram "dispeak-*" (app/legacy-storage.ts). */}
         <script dangerouslySetInnerHTML={{ __html: LEGACY_STORAGE_MIGRATION_SCRIPT }} />

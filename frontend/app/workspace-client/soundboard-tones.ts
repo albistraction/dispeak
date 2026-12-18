@@ -7,10 +7,10 @@
     violeta/índigo, para nunca encostar em cor de marca de terceiros. */
 export const SOUNDBOARD_TONES = [
   "from-brand-200 via-brand-500 to-brand-800 shadow-brand-900/40",
-  "from-red-300 via-red-500 to-red-800 shadow-red-900/40",
-  "from-amber-200 via-amber-400 to-amber-700 shadow-amber-900/40",
-  "from-emerald-200 via-emerald-500 to-emerald-800 shadow-emerald-900/40",
-  "from-sky-200 via-sky-500 to-sky-800 shadow-sky-900/40",
+  "from-danger-300 via-danger-500 to-danger-800 shadow-danger-900/40",
+  "from-warn-200 via-warn-400 to-warn-700 shadow-warn-900/40",
+  "from-brand-200 via-brand-500 to-brand-800 shadow-brand-900/40",
+  "from-sound-200 via-sound-500 to-sound-800 shadow-sound-900/40",
   "from-orange-200 via-orange-500 to-orange-800 shadow-orange-900/40",
   "from-pink-200 via-pink-500 to-pink-800 shadow-pink-900/40",
   "from-teal-200 via-teal-500 to-teal-800 shadow-teal-900/40",

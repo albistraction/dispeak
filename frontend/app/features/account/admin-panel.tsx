@@ -22,17 +22,17 @@ export function AdminPanel() {
     try {
       await api("/api/admin/approve", { method: "POST", body: JSON.stringify({ userId }) });
       setUsers((current) => current.filter((user) => user.id !== userId));
-      setMessage("Conta aprovada.");
+      setMessage("Conta aprovada. A pessoa já pode entrar.");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Falha ao aprovar."); }
   }
 
   return (
     <div className="border-b border-stone-200 bg-stone-100 px-4 py-1.5 text-xs dark:border-stone-800 dark:bg-stone-900">
-      <button type="button" className="flex w-full items-center gap-2 font-medium text-stone-700 dark:text-stone-300" onClick={() => setOpen((current) => !current)} aria-expanded={open}>
-        <i className={`h-1.5 w-1.5 rounded-full ${users.length ? "bg-amber-500" : "bg-brand-500"}`} aria-hidden="true" />
+      <button type="button" className="flex min-h-8 w-full items-center gap-2 font-medium text-stone-700 dark:text-stone-300" onClick={() => setOpen((current) => !current)} aria-expanded={open}>
+        <i className={`h-1.5 w-1.5 rounded-full ${users.length ? "bg-warn-500" : "bg-brand-500"}`} aria-hidden="true" />
         <span>Administração</span>
-        <span className="text-stone-400">{users.length} pedido(s) pendente(s)</span>
-        <span className="ml-auto text-[11px] text-brand-700 dark:text-brand-300">{open ? "Ocultar" : "Ver"}</span>
+        <span className="tabular-nums text-stone-500 dark:text-stone-400">{users.length === 0 ? "nenhum cadastro esperando aprovação" : users.length === 1 ? "1 cadastro esperando aprovação" : `${users.length} cadastros esperando aprovação`}</span>
+        <span className="ml-auto text-xs text-brand-700 dark:text-brand-300">{open ? "Ocultar cadastros" : "Ver cadastros"}</span>
       </button>
       {open && <div className="mt-2 grid gap-2">
         {message && <p className="text-stone-600 dark:text-stone-300">{message}</p>}

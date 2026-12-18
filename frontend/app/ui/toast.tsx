@@ -7,15 +7,13 @@ import { NOTICE_DURATION_MS, toNotice, type Notice, type NoticeInput, type Notic
 
 export type { Notice, NoticeInput, NoticeKind } from "./notice";
 
+/* Só o ícone carrega a cor do tipo (sem círculo tingido nem faixa na borda do cartão); o texto diz o que houve. */
 const KIND_ICON: Record<NoticeKind, string> = {
-  info: "bg-brand-100 text-brand-700 dark:bg-brand-900/60 dark:text-brand-200",
-  loading: "bg-brand-100 text-brand-700 dark:bg-brand-900/60 dark:text-brand-200",
-  success: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300",
-  warning: "bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300",
-  error: "bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300",
-};
-const KIND_EDGE: Record<NoticeKind, string> = {
-  info: "before:bg-brand-500", loading: "before:bg-brand-500", success: "before:bg-emerald-500", warning: "before:bg-amber-500", error: "before:bg-red-500",
+  info: "text-stone-500 dark:text-stone-400",
+  loading: "text-brand-600 dark:text-brand-300",
+  success: "text-brand-600 dark:text-brand-300",
+  warning: "text-warn-600 dark:text-warn-300",
+  error: "text-danger-600 dark:text-danger-400",
 };
 
 function NoticeIcon({ kind }: { kind: NoticeKind }) {
@@ -46,8 +44,8 @@ export function useNotice(): [Notice | null, (input: NoticeInput) => void, () =>
 export function Toast({ notice, onDismiss }: { notice: Notice | null; onDismiss: () => void }) {
   return (
     <div className="app-toast-region pointer-events-none fixed inset-x-0 top-3 z-[1200] flex justify-center px-4" role="status" aria-live={notice?.kind === "error" ? "assertive" : "polite"} aria-atomic="true">
-      {notice && <div key={`${notice.kind}:${notice.title}`} className={`app-toast pointer-events-auto relative flex w-[min(28rem,calc(100vw-2rem))] items-start gap-3 overflow-hidden rounded-xl border border-stone-200 bg-white py-3 pl-4 pr-2 text-stone-900 shadow-2xl before:absolute before:inset-y-0 before:left-0 before:w-1 animate-toast-in dark:border-stone-700 dark:bg-stone-900 dark:text-stone-50 ${KIND_EDGE[notice.kind]}`} data-kind={notice.kind}>
-        <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full ${KIND_ICON[notice.kind]}`} aria-hidden="true"><NoticeIcon kind={notice.kind} /></span>
+      {notice && <div key={`${notice.kind}:${notice.title}`} className={`app-toast pointer-events-auto relative flex w-full max-w-md items-start gap-3 overflow-hidden rounded-xl border border-stone-200 bg-white py-3 pl-3 pr-2 text-stone-900 shadow-lg shadow-stone-900/10 animate-toast-in dark:border-stone-700 dark:bg-stone-900 dark:text-stone-50`} data-kind={notice.kind}>
+        <span className={`grid h-8 w-8 shrink-0 place-items-center ${KIND_ICON[notice.kind]}`} aria-hidden="true"><NoticeIcon kind={notice.kind} /></span>
         <div className="min-w-0 flex-1 py-1.5">
           <p className="text-sm font-semibold leading-5">{notice.title}</p>
           {notice.description && <p className="mt-0.5 text-sm leading-5 text-stone-600 dark:text-stone-400">{notice.description}</p>}

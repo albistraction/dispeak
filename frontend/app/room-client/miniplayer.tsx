@@ -53,7 +53,7 @@ export function Miniplayer({ label, kicker, stream, stallName, sourceMinimized, 
     if (drag.moved && dragPosition) remember(nearestCorner(dragPosition, size, viewport));
     setDragPosition(null);
   };
-  return createPortal(<section className={`miniplayer fixed z-[550] touch-none select-none overflow-hidden rounded-xl border border-stone-300 bg-stone-950 shadow-2xl shadow-black/40 dark:border-white/10 ${dragPosition ? "cursor-grabbing" : "cursor-grab transition-[left,top] duration-200"}`} style={{ left: position.x, top: position.y, width: size.width, height: size.height }} aria-label={`Miniplayer — ${label}`}
+  return createPortal(<section className={`miniplayer fixed z-[550] touch-none select-none overflow-hidden rounded-xl border border-stone-300 bg-stone-950 shadow-2xl shadow-black/40 dark:border-white/10 ${dragPosition ? "cursor-grabbing" : "cursor-grab transition-[translate] duration-300 ease-in-out"}`} style={{ left: 0, top: 0, translate: `${position.x}px ${position.y}px`, width: size.width, height: size.height }} aria-label={`Miniplayer — ${label}`}
     onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}>
     {stream ? <CallStreamVideo stream={stream} fit="contain" stallName={stallName} sourceMinimized={sourceMinimized} /> : <span className="absolute inset-0 grid place-content-center justify-items-center gap-2 px-4 text-center text-stone-100"><span className="grid h-10 w-10 place-items-center rounded-full border border-white/20 bg-black/40"><RiMovieFill className="h-5 w-5" /></span><b className="line-clamp-2 max-w-full text-sm font-semibold">{syncTitle ?? label}</b><small className="text-xs text-stone-400">A sessão continua tocando</small></span>}
     {/* tela de outra pessoa: o áudio é a pílula (como no palco e na grade); a sessão sincronizada segue no volume do controlador */}
@@ -62,10 +62,10 @@ export function Miniplayer({ label, kicker, stream, stallName, sourceMinimized, 
       <IconButton size="sm" className={MEDIA_BUTTON_CLASS} onClick={onReturn} aria-label="Voltar para a chamada" title="Voltar para a chamada"><RiArrowLeftUpFill className="h-4 w-4" /></IconButton>
       <IconButton size="sm" className={MEDIA_BUTTON_CLASS} onClick={onClose} aria-label={`Fechar miniplayer de ${label}`} title="Fechar miniplayer (continua na chamada)"><RiCloseFill className="h-4 w-4" /></IconButton>
     </>} />
-    <span className="pointer-events-none absolute inset-x-0 top-0 z-[2] flex items-center gap-1.5 bg-gradient-to-b from-black/75 to-transparent px-2 pb-4 pt-1.5 text-stone-100">
+    <span className="pointer-events-none absolute inset-x-0 top-0 z-[2] flex items-center gap-1.5 bg-gradient-to-b from-black/75 via-black/35 to-transparent px-2 pb-4 pt-1.5 text-stone-100">
       {/* alça de teclado: as setas levam o miniplayer ao canto vizinho */}
       <button type="button" className="miniplayer-handle pointer-events-auto grid h-6 w-6 shrink-0 place-items-center rounded-md text-stone-300 hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-brand-400" aria-label={`Mover miniplayer (setas mudam de canto; agora: ${corner === "top-left" ? "superior esquerdo" : corner === "top-right" ? "superior direito" : corner === "bottom-left" ? "inferior esquerdo" : "inferior direito"})`} title="Arraste ou use as setas para mudar de canto" onKeyDown={(event) => { const next = cornerFromKey(corner, event.key); if (!next) return; event.preventDefault(); remember(next); }}><RiDraggable className="h-4 w-4" /></button>
-      <span className="grid min-w-0 leading-tight"><small className="text-[10px] font-bold uppercase tracking-wide text-brand-300">{kicker}</small><b className="truncate text-xs font-semibold">{label}</b></span>
+      <span className="grid min-w-0 leading-tight"><small className="text-xs font-bold text-brand-300">{kicker}</small><b className="truncate text-xs font-semibold">{label}</b></span>
     </span>
   </section>, document.body);
 }

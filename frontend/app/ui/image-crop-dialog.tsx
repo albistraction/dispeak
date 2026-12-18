@@ -107,14 +107,14 @@ export function ImageCropDialog({ file, kind, onCancel, onConfirm }: { file: Fil
         <canvas ref={canvasRef} width={size.width} height={size.height} className={`h-full w-full touch-none object-cover ${ready ? "cursor-grab active:cursor-grabbing" : "opacity-40"}`} onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={() => { dragRef.current = null; }} onPointerCancel={() => { dragRef.current = null; }} aria-label="Prévia do enquadramento" />
       </div>
       {!ready && !loadError && <p className="text-center text-xs text-stone-400">Preparando imagem…</p>}
-      {loadError && <p className="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:bg-red-950/40 dark:text-red-300">{loadError}</p>}
+      {loadError && <p className="rounded-lg bg-danger-50 px-3 py-2 text-xs font-medium text-danger-700 dark:bg-danger-950/40 dark:text-danger-300">{loadError}</p>}
       <section className="grid gap-3 rounded-xl bg-stone-100 p-3.5 dark:bg-white/5" aria-label="Controles de enquadramento">
         <div className="grid gap-1.5 text-xs font-medium text-stone-600 dark:text-stone-300"><span className="flex justify-between"><label htmlFor="image-crop-zoom">Zoom</label><b>{Math.round(zoom * 100)}%</b></span><input id="image-crop-zoom" className="range-slider w-full text-brand-500" type="range" min={100} max={300} value={Math.round(zoom * 100)} onChange={(event) => setZoom(Number(event.target.value) / 100)} /></div>
         <div className="grid grid-cols-2 gap-3">
-          <label className="grid gap-1 text-[11px] text-stone-500 dark:text-stone-400">Horizontal<input className="range-slider w-full text-brand-500" type="range" min={-100} max={100} value={Math.round(positionX * 100)} onChange={(event) => setPositionX(Number(event.target.value) / 100)} /></label>
-          <label className="grid gap-1 text-[11px] text-stone-500 dark:text-stone-400">Vertical<input className="range-slider w-full text-brand-500" type="range" min={-100} max={100} value={Math.round(positionY * 100)} onChange={(event) => setPositionY(Number(event.target.value) / 100)} /></label>
+          <label className="grid gap-1 text-xs text-stone-500 dark:text-stone-400">Horizontal<input className="range-slider w-full text-brand-500" type="range" min={-100} max={100} value={Math.round(positionX * 100)} onChange={(event) => setPositionX(Number(event.target.value) / 100)} /></label>
+          <label className="grid gap-1 text-xs text-stone-500 dark:text-stone-400">Vertical<input className="range-slider w-full text-brand-500" type="range" min={-100} max={100} value={Math.round(positionY * 100)} onChange={(event) => setPositionY(Number(event.target.value) / 100)} /></label>
         </div>
-        {file.type === "image/gif" && <small className="text-amber-700 dark:text-amber-300">O recorte usa o primeiro quadro do GIF.</small>}
+        {file.type === "image/gif" && <small className="text-warn-700 dark:text-warn-300">O recorte usa o primeiro quadro do GIF.</small>}
       </section>
     </div>
   </Dialog>;

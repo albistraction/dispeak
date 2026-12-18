@@ -14,7 +14,7 @@ type Anchor = { left: number; right: number; top: number; bottom: number };
    Offline fica a 35% e sem ponto. */
 export function MemberList({ members, roles, activityFor, onOpenProfile }: { members: ServerMember[]; roles: ServerRole[]; activityFor(member: ServerMember): string; onOpenProfile(member: ServerMember, anchor: Anchor): void }) {
   return <>{groupMembersForList(members, roles).map((group) => <section key={group.key} aria-label={`${group.label} — ${group.members.length}`}>
-    <h2 className="member-group-title truncate pb-1 pl-4 pr-2 pt-6 text-xs font-semibold uppercase leading-4 tracking-[0.02em] text-stone-500 dark:text-stone-400">{group.label} — {group.members.length}</h2>
+    <h2 className="member-group-title truncate pb-1 pl-4 pr-2 pt-6 text-xs font-semibold leading-4 text-stone-500 dark:text-stone-400">{group.label}<span className="ml-1.5 font-normal tabular-nums text-stone-400 dark:text-stone-500">{group.members.length}</span></h2>
     <ul>{group.members.map((member) => {
       const online = isMemberOnline(member.presenceStatus);
       const activity = activityFor(member);
@@ -26,7 +26,7 @@ export function MemberList({ members, roles, activityFor, onOpenProfile }: { mem
             {online && <i className={`absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full ring-[3px] ring-stone-100 transition-shadow group-hover:ring-stone-200 dark:ring-stone-900 dark:group-hover:ring-stone-800 ${PRESENCE_DOT_CLASS[member.presenceStatus]}`} aria-hidden="true" />}
           </span>
           <span className="min-w-0 flex-1">
-            <span className="flex min-w-0 items-center gap-1"><b className={`truncate text-base font-medium leading-5 ${color ? "" : "text-stone-700 group-hover:text-stone-900 dark:text-stone-300 dark:group-hover:text-stone-100"}`} style={color ? { color } : undefined}>{member.displayName}</b>{member.isOwner && <RiVipCrownFill className="h-3.5 w-3.5 shrink-0 text-amber-500 dark:text-amber-400" aria-label="Dono do servidor" />}</span>
+            <span className="flex min-w-0 items-center gap-1"><b className={`truncate text-base font-medium leading-5 ${color ? "" : "text-stone-700 group-hover:text-stone-900 dark:text-stone-300 dark:group-hover:text-stone-100"}`} style={color ? { color } : undefined}>{member.displayName}</b>{member.isOwner && <RiVipCrownFill className="h-3.5 w-3.5 shrink-0 text-warn-500 dark:text-warn-400" aria-label="Dono do servidor" />}</span>
             {activity && <small className="flex min-w-0 items-center gap-1 text-xs leading-4 text-stone-500 dark:text-stone-400"><RiVolumeUpFill className="h-3 w-3 shrink-0" aria-hidden="true" /><span className="truncate">{activity}</span></small>}
           </span>
         </button>

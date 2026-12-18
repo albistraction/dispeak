@@ -145,7 +145,7 @@ export function ProfileCardSkeleton({ label = "Carregando perfil" }: { label?: s
 /** Casca do app inteira, para o boot: trilho de servidores, salas, chat, membros e o dock do usuário. */
 export function ShellSkeleton({ label = "Consultando o servidor…" }: { label?: string }) {
   return (
-    <div className="flex h-screen min-h-0 w-full overflow-hidden bg-stone-100 text-stone-900 dark:bg-stone-950 dark:text-stone-100" aria-busy="true">
+    <div className="flex h-svh min-h-0 w-full overflow-hidden bg-stone-100 text-stone-900 dark:bg-stone-950 dark:text-stone-100" aria-busy="true">
       <span className="sr-only" role="status">{label}</span>
       <div className="flex min-h-0 w-full" aria-hidden="true">
         <div className="hidden w-[72px] shrink-0 flex-col items-center gap-2 bg-stone-200/70 py-3 sm:flex dark:bg-stone-950">

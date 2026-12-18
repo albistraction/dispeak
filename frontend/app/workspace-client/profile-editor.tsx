@@ -25,7 +25,7 @@ const ASSET_BLOCK = "relative grid h-[100px] w-[100px] cursor-pointer place-item
 export function UnsavedChangesBar({ shakeKey, saving, disabled, contained = false, onReset, onSave }: { shakeKey: number; saving: boolean; disabled?: boolean; contained?: boolean; onReset(): void; onSave(): void }) {
   const [alerting, setAlerting] = useState(true);
   const alert = shakeKey > 0 && alerting;
-  return <div className={`unsaved-changes-bar ${contained ? "absolute" : "fixed lg:absolute"} inset-x-4 bottom-4 z-20 mx-auto flex max-w-[700px] flex-wrap items-center gap-3 rounded-lg border px-4 py-2.5 shadow-2xl ${shakeKey > 0 ? "animate-unsaved-shake" : ""} ${alert ? "border-red-600 bg-red-600 text-white" : "border-stone-200 bg-white text-stone-800 dark:border-stone-700 dark:bg-stone-950 dark:text-stone-100"}`} role="status" aria-live="polite" onAnimationEnd={() => setAlerting(false)}>
+  return <div className={`unsaved-changes-bar ${contained ? "absolute" : "fixed lg:absolute"} inset-x-4 bottom-4 z-20 mx-auto flex max-w-[700px] flex-wrap items-center gap-3 rounded-lg border px-4 py-2.5 shadow-2xl ${shakeKey > 0 ? "animate-unsaved-shake" : ""} ${alert ? "border-danger-600 bg-danger-600 text-white" : "border-stone-200 bg-white text-stone-800 dark:border-stone-700 dark:bg-stone-950 dark:text-stone-100"}`} role="status" aria-live="polite" onAnimationEnd={() => setAlerting(false)}>
     <p className="min-w-0 flex-1 text-sm/5 font-medium">Cuidado — você tem alterações não salvas!</p>
     <button type="button" className={`h-8 rounded-lg px-3 text-sm font-medium underline-offset-2 hover:underline disabled:opacity-45 ${alert ? "text-white" : "text-stone-600 dark:text-stone-300"}`} onClick={onReset} disabled={saving}>Redefinir</button>
     <Button size="sm" variant="primary" onClick={onSave} disabled={saving || disabled}>{saving ? "Salvando…" : "Salvar alterações"}</Button>
@@ -56,7 +56,7 @@ export function ProfileEditor({ open, suspended = false, user, draft, dirty, sav
           {uploading === kind && <span className="absolute inset-0 grid place-items-center bg-stone-950/55 text-xs font-medium text-white">Enviando…</span>}
           <input className="visually-hidden" type="file" accept={ASSET_ACCEPT} aria-label={url ? `Trocar ${label.toLowerCase()}` : `Enviar ${label.toLowerCase()}`} disabled={Boolean(uploading)} onChange={(event) => { const file = event.target.files?.[0]; if (file) onPickAsset(file, kind); event.currentTarget.value = ""; }} />
         </label>
-        {url && <button type="button" className="absolute right-1 top-1 grid h-6 w-6 place-items-center rounded-md bg-stone-950/60 text-white hover:bg-red-600" onClick={() => onRemoveAsset(kind)} aria-label={`Remover ${label.toLowerCase()}`} data-tooltip={`Remover ${label.toLowerCase()}`}><RiDeleteBinFill className="h-3.5 w-3.5" /></button>}
+        {url && <button type="button" className="absolute right-1 top-1 grid h-6 w-6 place-items-center rounded-md bg-stone-950/60 text-white hover:bg-danger-600" onClick={() => onRemoveAsset(kind)} aria-label={`Remover ${label.toLowerCase()}`} data-tooltip={`Remover ${label.toLowerCase()}`}><RiDeleteBinFill className="h-3.5 w-3.5" /></button>}
       </div>
     </section>;
   };

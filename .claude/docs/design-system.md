@@ -57,11 +57,11 @@ escala do Tailwind não bate com essa régua, e as asserções em
 | Popover "Conexão de voz" (2026-10-31) | ancorado na doca (`absolute bottom-full left-2`, `z-[600]`), 320 de largura (`w-80`, limitado pela viewport) e altura limitada com rolagem própria; mesma superfície do soundboard (raio 8, borda, `shadow-2xl`, `bg-white dark:bg-stone-900`). Gráfico de 5 min e o trio ping médio/último/perda em 14; frase de 12 dizendo se o ping alto é com uma pessoa ou com todo mundo, na cor de qualidade. Seções separadas por `border-t` com título 11 semibold caixa alta `stone-500`/`stone-400`: "Latência" (Voz (P2P), Transmissão (SFU), Servidor), "Por pessoa" (nome 14 + rota 12 atenuada à esquerda, ping 14 semibold na cor de qualidade + perda/jitter 12 à direita; pior primeiro), "Sua transmissão" (só transmitindo; aviso de saturação em caixa `amber-50`/`amber-950/30` com `RiAlertFill`), detalhes, e o "Testar conexão" (`Button sm` largura total com `RiSpeedUpFill`, barra de progresso de 4 `brand-500`/`brand-400` sobre `stone-200`/`stone-800`, resultado com a frase principal na cor do tom e dicas em lista). Cores de qualidade = `CONNECTION_QUALITY_TEXT` (brand/amber/red, sempre com par `dark:`) | `workspace-client/connection-stats-popover.tsx`, `room-client/network-diagnostics.ts` |
 | Barra de controles da chamada | embaixo da grade/do player, fora da tela cheia: os mesmos controles da barra de tela cheia (`renderCallControls`), em pílulas de 56 (`CALL_BAR_GROUP_CLASS`, raio 12, padding 4) com botões de 48 raio 8 e desconectar vermelho redondo (`!rounded-full`, 56×48); tela cheia de 48 na ponta direita (some abaixo de `sm`): com fonte ampliada é a tela cheia do player, na grade o palco inteiro entra em tela cheia (`stageFullscreen`, a barra normal continua embaixo); some com o palco ocioso (ver "Palco da chamada"). Tem host de popover próprio (`call-bar-popover-host`, `h-0 w-0` em `left-1/2` acima da barra): menus de mic/fone e soundboard abertos POR ELA (origem `"call"`) entram nele por portal, centralizados (`left-1/2 -translate-x-1/2`); abertos pelo painel do usuário (origem `"dock"`, padrão) continuam ancorados na sidebar (`left-2`). Tela cheia vence sempre | `call-controls-bar`, `dockPopover`/`dockPopoverPlacement` |
 | Soundboard | popover de 352 × 416 (`w-[22rem] h-[26rem]`, limitado pela viewport), mesma superfície do de estatísticas da conexão (raio 8, borda, `shadow-2xl`, `bg-white dark:bg-stone-900`); cabeçalho "Soundboard" 14 semibold + fechar 24; busca, abas "Em alta"/"Buscar" em pílula; grade de 4 colunas de botões "instantâneos": esfera de 56 com `bg-radial` na cor do som (paleta própria em `soundboard-tones.ts`, escolhida por hash estável do id — sem violeta/índigo), brilho no topo, `shadow-md` colorida e `inset-shadow`, afunda 2 px no clique e ganha anel `sky-400` com `animate-ping` enquanto toca; nome embaixo em 11, até 2 linhas. Rodapé: alto-falante (silenciar efeitos, vermelho quando mudo) + `range-slider` de volume + porcentagem, e a atribuição ao MyInstants. A esfera é um objeto colorido igual nos dois temas; o entorno segue o tema | `workspace-client/soundboard-popover.tsx` |
-| Lista de membros (2026-10-30) | coluna de 240 (`lg:w-60`), cabeçalho 49. Grupos: cargos com "mostrar separadamente" na ordem de posição (cada pessoa disponível só no seu cargo separado mais alto), depois "Disponível", depois "Offline" (offline nunca é separado por cargo) — `groupMembersForList`. Título do grupo 12/16 semibold caixa alta, tracking 0.02em, padding 24 8 4 16, texto "NOME — N". Linha de 42, margem lateral 8, raio 4, fundo no hover; avatar 32 com o ponto de status de 14 sobre o canto inferior direito e anel de 3 na cor da coluna (`stone-100`/`stone-900`, acompanha o hover); nome 16 peso 500 na cor do cargo mais alto que tem cor (`memberRoleColor`, senão `stone-700`/`stone-300`), truncado, coroa `amber` para o dono; embaixo, 12 atenuado, a atividade (sala de voz deste servidor / "Transmitindo em …") quando houver. Offline a 35% e sem ponto. Clique abre o cartão de perfil como antes | `workspace-client/member-list.tsx`, `server-roles.ts` |
+| Lista de membros (2026-10-30) | coluna de 240 (`lg:w-60`), cabeçalho 49. Grupos: cargos com "mostrar separadamente" na ordem de posição (cada pessoa disponível só no seu cargo separado mais alto), depois "Disponível", depois "Offline" (offline nunca é separado por cargo) — `groupMembersForList`. Título do grupo 12/16 semibold em caixa normal, padding 24 8 4 16, nome + contagem atenuada ("Disponível 4"). Linha de 42, margem lateral 8, raio 4, fundo no hover; avatar 32 com o ponto de status de 14 sobre o canto inferior direito e anel de 3 na cor da coluna (`stone-100`/`stone-900`, acompanha o hover); nome 16 peso 500 na cor do cargo mais alto que tem cor (`memberRoleColor`, senão `stone-700`/`stone-300`), truncado, coroa `amber` para o dono; embaixo, 12 atenuado, a atividade (sala de voz deste servidor / "Transmitindo em …") quando houver. Offline a 35% e sem ponto. Clique abre o cartão de perfil como antes | `workspace-client/member-list.tsx`, `server-roles.ts` |
 | Cargos no cartão de perfil | seção "Cargos" (rótulo 12/16) no fim do cartão, só no contexto do servidor e se a pessoa tem cargo ou quem olha gerencia: pílulas de 24, raio 4, `stone-100`/`white/7`, ponto de 12 na cor do cargo (sem cor = `stone-400`); para dono/admin o ponto vira o × no hover e há um "+" de 24 que abre, dentro do cartão, a busca dos cargos que faltam (lista de 32 por linha). O cartão rola por dentro (`max-h` da tela) | `workspace-client/member-roles.tsx` |
 | Configurações → Cargos | item "Cargos" na barra das configurações do servidor (dono ou admin). Topo: texto de ajuda + "Criar cargo" primário. Editor em cartão `stone-50`/`stone-900`: nome (até 32), cor com "Sem cor", cor livre (`input type=color` num bloco de 66×50) + paleta própria de 12 (`ROLE_COLOR_PRESETS`, sem o blurple) e campo hex; interruptor "Mostrar separadamente na lista de membros" (`role="switch"`, 40×24). Lista: linhas de ≥ 48, raio 8, borda; alça de arrastar, ponto, nome na cor, quantos membros, subir/descer, editar e excluir — excluir confirma na própria linha. Cada ação já salva (a barra de alterações não salvas é só do perfil) | `workspace-client/server-roles-settings.tsx` |
 | Configurações → Voz e vídeo / menu do microfone (2026-10-30) | depois de microfone/saída/volume da chamada: "Volume de entrada" (`range-slider` 0–200%), "Modo de processamento" (Voz/Estúdio/Personalizado em `grid-cols-3`, chips de 32 raio 8, escolhido `brand-500` com texto branco, descrição 14 atenuada), "Supressão de ruído" (mesmos chips, só os supressores que o navegador roda; desabilitados no Estúdio), eco/AGC em checkbox (eco travado fora do Personalizado, ambos fora no Estúdio, com `title` explicando), interruptor "Determinar sensibilidade automaticamente" (`role="switch"` 40×24, igual ao dos cargos) e, desligado, o controle "Sensibilidade de entrada" 0–100 com o medidor ao vivo embaixo (trilho de 8, `stone-200`/`stone-700`, barra `brand-500`/`brand-400` acima do limiar e `amber-500`/`amber-400` abaixo, marcador de 2 `stone-900`/`stone-50` na posição do controle, `role="meter"`). Menu rápido do microfone: os supressores em grade de 3 colunas de chips de 11 px, raio 6 (`rounded-md`), rótulo curto ("Navegador") | `workspace-client.tsx` |
-| Tela de Amigos (2026-10-30) | barra de 49: ícone + "Amigos", divisor vertical de 1×24, abas de 32 (raio 4, gap 16, ativa `stone-200`/`white/10`) "Disponível", "Todos", "Pendente" (com `Badge` de pedidos), "Bloqueado" e a aba-botão de marca "Adicionar amigo" (`brand-500`; selecionada vira texto `brand`). Lista: busca a 30 das bordas, título "DISPONÍVEL — N" 12 caixa alta, linhas de 62 com divisor em cima (some no hover dela e da de baixo), avatar 32 com ponto, nome 16 semibold + @usuário só no hover, status/atividade 14 embaixo; ações redondas de 36 (mensagem; "⋯" com "Iniciar chamada de voz" e "Remover amizade") que clareiam no hover da linha; pendentes recebidos com aceitar/recusar. "Adicionar amigo": título em caixa alta, ajuda e campo de 52 com o botão "Enviar pedido de amizade" dentro (um passo: busca o @nome e já envia); borda vermelha no erro, verde no sucesso. "Bloqueado" é só estado vazio (não há bloqueio no backend). Coluna "Ativo agora" de 360 só a partir de 1200 de largura: cartões raio 8 com o amigo e a sala (botão "Entrar"/"Abrir") ou a ligação; vazio = "Está tranquilo por enquanto…" | `workspace-client.tsx` (`FRIENDS_TAB_CLASS`, `FRIEND_ROW_CLASS`, `FRIEND_ACTION_CLASS`) |
+| Tela de Amigos (2026-10-30) | barra de 49: ícone + "Amigos", divisor vertical de 1×24, abas de 32 (raio 4, gap 16, ativa `stone-200`/`white/10`) "Disponível", "Todos", "Pendente" (com `Badge` de pedidos), "Bloqueado" e a aba-botão de marca "Adicionar amigo" (`brand-500`; selecionada vira texto `brand`). Lista: busca a 30 das bordas, título "Disponíveis 4" 12 em caixa normal (contagem atenuada), linhas de 62 com divisor em cima (some no hover dela e da de baixo), avatar 32 com ponto, nome 16 semibold + @usuário só no hover, status/atividade 14 embaixo; ações redondas de 36 (mensagem; "⋯" com "Iniciar chamada de voz" e "Remover amizade") que clareiam no hover da linha; pendentes recebidos com aceitar/recusar. "Adicionar amigo": título em caixa alta, ajuda e campo de 52 com o botão "Enviar pedido de amizade" dentro (um passo: busca o @nome e já envia); borda vermelha no erro, verde no sucesso. "Bloqueado" é só estado vazio (não há bloqueio no backend). Coluna "Ativo agora" de 360 só a partir de 1200 de largura: cartões raio 8 com o amigo e a sala (botão "Entrar"/"Abrir") ou a ligação; vazio = "Está tranquilo por enquanto…" | `workspace-client.tsx` (`FRIENDS_TAB_CLASS`, `FRIEND_ROW_CLASS`, `FRIEND_ACTION_CLASS`) |
 | Palco da chamada (2026-10-30) | o painel de mídia (`broadcast-panel call-stage`, `bg-stone-950` nos dois temas) esconde o cabeçalho branco do canal e ganha um cabeçalho de 48 sobreposto (gradiente `black/75` → transparente): ícone 20 + nome 16 semibold, divisor e resumo ("N pessoas na chamada", transmissão vista); à direita botões de 32 claros (`STAGE_HEADER_BUTTON_CLASS`): depuração (admin), ver em grade, convidar para a sala, membros, chat (abre o chat como painel lateral de 360, `aria-pressed`), fechar e as ações globais (`headerActions`, recoloridas para o escuro). Conteúdo começa a 56 do topo. Com transmissão/webcam na tela, cabeçalho e barra somem depois de 3 s sem mexer o mouse (`CALL_STAGE_IDLE_MS`), nunca com foco de teclado ou menu aberto no host da barra. Sozinho na chamada: o próprio quadradinho + um quadradinho tracejado "Convide amigos" (com "Convidar") | `room-client.tsx`, `call-grid-layout.ts` |
 
 ### Régua de geometria dos modais (2026-10-26)
@@ -92,54 +92,79 @@ borda `stone-200`/`stone-800`, backdrop `stone-950/55` com blur leve).
 
 Limite de propriedade intelectual (inegociável): nada de código, CSS, ícones,
 logo, sons, fonte ou cor de marca de outro produto (UI-08). Use os tokens do
-Dispeak (`brand-*`, `stone-*`), `lucide-react` e tema claro/escuro reais.
+Dispeak (`brand-*`, `stone-*`), `@remixicon/react` e tema claro/escuro reais.
 
-## Tokens (`frontend/app/globals.css`)
+## Tokens (`frontend/app/globals.css`) — sistema de 2026-12-18
+
+Redesenho de 2026-12-18 (regras de `.claude/rules/ui-ux.md` e skill `ui-craft`, com este documento vencendo
+onde houver conflito). Cinco cores com nome, todas no matiz da marca:
+
+| Nome | Claro | Escuro | Papel |
+|---|---|---|---|
+| Sálvia | `#68806e` (`brand-500`) | `#87a97d` (`brand-400`) | O único destaque: anel de quem fala, seleção, foco, marca. Fundo de botão com texto branco usa `brand-600` (5,9:1); o 500 com branco não passa AA |
+| Tinta | `#151a16` (`stone-900`) | `#f3f6f4` (`stone-50`) | Texto |
+| Sala | `#f8fbf9` (`stone-50`) | `#121613` (`stone-900`) | Fundo da página e do app (também `theme-color`) |
+| Parede | `#e2e8e4` (`stone-200`) | `#282d29` (`stone-700`) | Bordas e superfícies elevadas |
+| Tela | `#0b0e0c` / `#0c0f0d` (`stone-950`) | igual | Superfície de vídeo, escura nos dois temas |
 
 ```css
-@import "tailwindcss";
-@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
-
 @theme {
-  --font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --font-display: ui-sans-serif, system-ui, "Segoe UI Variable Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-
-  --color-brand-50 … --color-brand-950;  /* escala sage/verde-mineral, ancorada em #68806e (brand-500) */
+  --font-sans: "Atkinson Hyperlegible Next", ui-sans-serif, system-ui, …;
+  --font-display: var(--font-sans);           /* uma família só */
+  --font-mono: ui-monospace, …;               /* só código de verdade */
+  --radius-md: .375rem; --radius-lg: .5rem; --radius-xl: .75rem; --radius-2xl: 1rem;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);            /* entrar / sair */
+  --ease-in-out: cubic-bezier(0.645, 0.045, 0.355, 1);   /* mover */
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);         /* gaveta */
+  --color-brand-50 … 950;                     /* sálvia, ancorada em #68806e */
+  --color-danger-* / --color-warn-* / --color-sound-*;   /* semânticas em OKLCH */
 }
+:root { --dur-instant: 100ms; --dur-fast: 160ms; --dur-base: 220ms; --dur-slow: 300ms; }
+@custom-variant hover (&:hover { @media (hover: hover) and (pointer: fine) { @slot; } });
 ```
 
-- **Marca**: verde-mineral (`brand-500 = #68806e`), a mesma cor usada como
+- **Marca**: sálvia (`brand-500 = #68806e`), a mesma cor usada como
   `accentColor` padrão de usuários/servidores no backend e no frontend. O azul
-  cobalto de 2026-12-02 foi desfeito em 2026-12-03 a pedido do dono (a migração
-  no boot devolve ao verde quem tinha sido movido para o azul padrão).
-- **Neutros**: a escala `stone` do app, redefinida em `globals.css` nos dois
-  temas: no claro, cinza frio levemente azulado (o stone bege padrão do Tailwind
-  deixava a interface com cara de papel); no escuro, quase preto. Não introduza
-  `gray`/`zinc`/`slate` — um único neutro por consistência.
-- **Volume**: botões primário/perigo com gradiente vertical, brilho de 1px no
-  topo e sombra curta; secundário como superfície elevada com borda fina;
-  campos com sombra interna e halo de foco; modais com fundo desfocado e entrada
-  curta (`dispeak-fade-in`/`dispeak-pop-in`). Nada de placa chapada.
-- **Semânticas pontuais**: `emerald` (conectado/sucesso/voz ativa), `amber`
-  (aviso/ausente), `red` (erro/mutado/perigo), `sky` (alguém tocando um som
-  do soundboard — anel azul da grade e da sidebar) — classes Tailwind padrão,
-  sem tokens próprios. A única paleta decorativa é a dos botões do soundboard
-  (`SOUNDBOARD_TONES`), fechada e sem violeta/índigo.
-- **Tipografia**: `font-sans` (padrão, quase toda a UI) e `font-display`
-  (serif, reservado para títulos grandes do portão de conta — ver
-  `frontend/app/page.tsx`). Escala de texto: `text-[10px]`/`text-xs` para metadados e
-  rótulos, `text-sm` para corpo/controles, `text-base`/`text-lg`/`text-xl`
-  para títulos de tela e modal.
+  cobalto de 2026-12-02 foi desfeito em 2026-12-03 a pedido do dono. Sálvia é
+  destaque, nunca fundo de página inteira (landing rejeitada em 2026-11-18).
+- **Neutros**: a escala `stone` é redefinida em `globals.css` nos dois temas,
+  tingida com o matiz da sálvia (OKLCH h 152,7, croma ≤ 0,013): lê como cinza,
+  não como verde. Antes o claro era azulado e o escuro violeta, fora do matiz.
+  Não introduza `gray`/`zinc`/`slate`.
+- **Volume** (2026-12-18): botão primário/perigo com preenchimento sólido
+  (`brand-600`/`danger-600`), brilho de 1 px no topo e sombra curta tingida
+  com o próprio matiz (`color-mix`), sem gradiente; secundário como superfície
+  elevada com borda fina; campos com sombra interna e halo de foco. Nada de
+  placa chapada, nada de glow.
+- **Semânticas**: tokens próprios em OKLCH com croma contido — `danger`
+  (erro/mutado/perigo), `warn` (aviso/ausente/instável), `sound` (alguém
+  tocando um som do soundboard). Conectado/sucesso/voz ativa é a própria
+  `brand`. Não use `red`/`amber`/`sky`/`emerald` stock. A única paleta
+  decorativa é a dos botões do soundboard (`SOUNDBOARD_TONES`).
+- **Tipografia**: Atkinson Hyperlegible Next (OFL 1.1, variável 200–800),
+  servida de `frontend/public/fonts/` (subconjunto latino, cobre todo o pt-BR;
+  licença ao lado; pré-carregada no `layout.tsx`; sem CDN). Uma família: título
+  grande ganha peso 700–800 e tracking negativo, não outra fonte. O zero da
+  fonte é cortado de propósito (legibilidade). Mono só em código de verdade
+  (hex de cor, comando de instalação, depuração, `mensagem.txt`); cronômetro e
+  tempo de mídia usam a sans com `tabular-nums`. Escala: `text-xs` (12) é o
+  mínimo, `text-sm` corpo de controles, `text-base` texto de mensagem,
+  `text-lg`+ títulos. Nada abaixo de 12 px (exceto iniciais no avatar de 24).
+- **Rótulos**: sempre em caixa normal, sem tracking aberto. Título de grupo com
+  contagem: nome + número atenuado em `tabular-nums` ("Disponível 4"), nunca
+  "NOME — N". Plural escrito por extenso ("1 cadastro", "3 cadastros"), nunca
+  "pedido(s)".
 - **Espaçamento**: siga a escala padrão do Tailwind (`gap-1.5`, `gap-2`,
   `gap-2.5`, `p-3`, `p-3.5`, `p-4`, `p-5`) — os valores mais usados no app já
   convergem para esses múltiplos; não invente valores arbitrários como
   `p-[13px]` sem necessidade real.
-- **Raio** (2026-11-14, escala em `@theme` de `globals.css`: `--radius-md` 7px, `-lg` 10px, `-xl` 14px, `-2xl` 18px, meio passo acima da padrão do Tailwind; dentro de `.call-stage` valem os raios padrão; a área de conteúdo do shell (chat, Amigos, chamada) tem cantos retos): `rounded-md` (campos, linhas de lista e abas), `rounded-lg` (botões e itens de menu), `rounded-xl`/`rounded-2xl` (cartões, painéis, popovers e modais), `rounded-full` apenas para avatares, indicadores, badges e filtros que sejam semanticamente pílulas. Nada de `rounded-[Npx]` solto: mexa na escala, não no componente. No shell, a área de conteúdo (`community-content`) tem o canto superior esquerdo `md:rounded-tl-2xl` sobre o fundo da lista de canais.
+- **Raio por hierarquia** (2026-12-18, coincide com a escala padrão do Tailwind, então o palco da chamada não tem mais escala própria): `rounded-md` 6 (chips, tags, abas pequenas), `rounded-lg` 8 (botões, campos, linhas de lista, itens de menu), `rounded-xl` 12 (popovers, menus, cartões), `rounded-2xl` 16 (modais e camadas). `rounded-full` só em avatar, ponto de status, contador e o desligar da chamada; chip/filtro em pílula só quando for de fato um chip. Nada de `rounded-[Npx]` solto. No shell, a área de conteúdo (`community-content`) tem o canto superior esquerdo `md:rounded-tl-2xl` sobre o fundo da lista de canais.
+- **Movimento** (2026-12-18): anime só `transform`/`scale`/`translate`, `opacity` e `filter` (exceção: `stroke-dashoffset` do check desenhado). Entrar/sair com `--ease-out`, mover com `--ease-in-out`, nunca ease-in; 100/160/220/300 ms. Botões `active:scale-[0.97]` em 100 ms. Menus e popovers: `animate-menu-in` (95% → 100%, 220 ms) com `origin-*` apontando para o gatilho (`origin-bottom-left` na doca, `origin-top-right` no cabeçalho); as entradas animam a propriedade `scale`, não `transform`, para não brigar com o posicionamento. Interruptores movem o knob com `translate-x-4`, barras de progresso e medidores com `scaleX` + `origin-left`, o indicador da barra de servidores com `scale-y`, o miniplayer com `translate`. Hover só com ponteiro fino (variante `hover` redefinida). Tudo some com `prefers-reduced-motion` e com "Reduzir movimento". Frequência de uso decide o capricho: o dia a dia só tem press e troca de cor; o raro e importante (pausa votada na demonstração, bug achatado) ganha mais.
 - **Cabeçalho do palco da chamada**: só o que se usa o tempo todo fica solto (ativar áudio quando bloqueado, ver em grade/modo foco, chat, fechar); o resto mora no menu "Mais opções" (`room-client/stage-menu.tsx`): convidar, membros, depuração, reportar bug, notificações, tema e sair.
 - **Elevação**: `shadow-sm` (controles), `shadow-md`/`shadow-lg` (popovers
-  ancorados), `shadow-2xl` (modais e painéis flutuantes) — nunca empilhe
-  `box-shadow` custom fora dessas classes.
+  ancorados), `shadow-2xl` (modais e painéis flutuantes). Sombra custom só
+  tingida com o matiz (`color-mix(in oklab, var(--color-stone-900) N%, transparent)`),
+  nunca preto puro sobre cor.
 
 ## Tema claro/escuro
 
@@ -191,12 +216,12 @@ mesmo `<Toast>` de `frontend/app/ui/toast.tsx`; nenhuma tela monta barra própri
   ele não briga com o composer, o painel do usuário nem a barra da chamada.
 - **Cartão**: `rounded-xl`, borda 1, `shadow-2xl`, `bg-white
   dark:bg-stone-900` (texto `stone-900`/`stone-50`) — os dois temas com a
-  mesma hierarquia. Faixa de 4 px na borda esquerda na cor do tipo.
-- **Ícone por tipo** (Remix preenchido, 20, num círculo de 32 tingido):
-  informação `RiInformationFill` e carregando `RiLoader4Fill` girando (só
-  com `motion-safe`) em `brand`; sucesso `RiCheckboxCircleFill` em
-  `emerald`; aviso `RiAlertFill` em `amber`; erro `RiErrorWarningFill` em
-  `red` — tons `100`/`700` no claro e `900/50`/`300` no escuro.
+  mesma hierarquia. Sem faixa colorida na borda (2026-12-18).
+- **Ícone por tipo** (Remix preenchido, 20, sem círculo tingido; só o ícone
+  carrega a cor): informação `RiInformationFill` em `stone`; carregando
+  `RiLoader4Fill` girando (só com `motion-safe`) e sucesso
+  `RiCheckboxCircleFill` em `brand`; aviso `RiAlertFill` em `warn`; erro
+  `RiErrorWarningFill` em `danger`.
 - **Texto**: título 14/20 semibold; descrição opcional 14/20 atenuada.
 - **Ações**: botão opcional (`Button sm secondary`, fecha o aviso depois de
   agir) e fechar (`IconButton sm`, "Fechar aviso").
@@ -205,8 +230,8 @@ mesmo `<Toast>` de `frontend/app/ui/toast.tsx`; nenhuma tela monta barra própri
   não ficar preso).
 - **Acessibilidade**: a região é sempre montada com `role="status"`,
   `aria-live` `polite` (`assertive` para erro) e `aria-atomic`.
-- **Entrada**: `animate-toast-in` (desce 8 px e aparece em 180 ms; nada com
-  `prefers-reduced-motion`).
+- **Entrada**: `animate-toast-in` (desce 8 px e aparece em 220 ms, `--ease-out`;
+  nada com `prefers-reduced-motion`).
 
 Estado de carregamento de uma superfície (ex.: player abrindo uma
 transmissão) não é toast: fica na própria superfície — ver o "Conectando à
@@ -235,10 +260,24 @@ Nunca desenhe SVG manualmente.
 
 ## Catálogo de superfícies
 
-- **Portão de conta** (`frontend/app/page.tsx`): cartão dividido em duas colunas em
-  telas largas (mensagem de marca à esquerda em `bg-brand-700`, formulário à
-  direita), empilha em uma coluna em telas estreitas. Usa `Button`,
-  `TextInput`, `FormError`.
+- **Landing** (`frontend/app/landing/`, 2026-12-18): fundo `stone-50`/`stone-900`
+  (nunca sálvia de fundo), tudo alinhado à esquerda numa moldura `max-w-6xl`.
+  Título que diz o que o Dispeak faz ("Assista junto com seus amigos,
+  conversando por voz."), um parágrafo e **um** botão principal
+  (`LandingDownload`: "Baixar para Windows/Linux" quando há versão publicada,
+  com "ou abrir no navegador" como link; senão "Abrir no navegador"). O único
+  momento com cor e movimento é `PauseDemo`, rotulada "Demonstração com dados
+  fictícios": pedir pausa, votos em sequência e "Pausado para todos em
+  0:42:17" com o check desenhado. Depois, duas seções de texto com título à
+  esquerda (o que passa pelo servidor; onde usar). Sem grade de recursos com
+  ícone, sem faixa de números, sem depoimento, sem pílula acima do título.
+  Prévia de compartilhamento: `public/og.png` (1200×630, captura real).
+- **Portão de conta** (`frontend/app/account-gate.tsx`, 2026-12-18): mesmo
+  fundo e cabeçalho com logo da landing; cartão único de 420, título à
+  esquerda que diz a ação ("Entrar no Dispeak", "Pedir uma conta"), botão
+  que nomeia o resultado e troca o rótulo durante a espera ("Entrando…",
+  "Enviando pedido…"); links de texto sublinhados com alvo de 44. Sem desenho
+  de fundo. Usa `Button`, `TextInput`, `FormError`.
 - **Casca do workspace** (`workspace-client.tsx`): cabeçalho fixo de 56px
   (`h-14`) com logo, trocador de servidores/amigos, notificações, tema e
   sair; corpo em `flex` (lista de canais + conteúdo); dock de voz no rodapé
@@ -290,6 +329,10 @@ Nunca desenhe SVG manualmente.
 - [ ] Validei viewport estreita (o composer e os controles de voz nunca
       exigem scroll da página para serem alcançados) e o comportamento sem
       hover (o app roda também no WebView2 do Dispeak Desktop).
+- [ ] Nada de caixa alta com tracking, eyebrow, gradiente decorativo, glow, ícone em quadradinho colorido nem faixa colorida na borda.
+- [ ] Animei só transform/scale/opacity/filter, com os tokens de easing e duração; menu com `origin-*` no gatilho.
+- [ ] Alvos de toque ≥ 44 px (ícone-botão já expande a área com `::before`); texto ≥ 12 px; números que mudam com `tabular-nums`.
+- [ ] Estado vazio dá um ponto de partida; carregamento com esqueleto na forma do conteúdo.
 - [ ] Rodei `npm run lint` e, quando a mudança justificar, `npm test`.
 
 ## Débito conhecido (não introduzido por esta migração)

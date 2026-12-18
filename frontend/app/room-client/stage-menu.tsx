@@ -62,14 +62,14 @@ export function StageMenu({ items, triggerClassName }: { items: StageMenuItem[];
   }
 
   return <span ref={rootRef} className="relative">
-    <IconButton size="sm" className={`${triggerClassName ?? ""} aria-expanded:!bg-white/15 aria-expanded:!text-white`} onClick={() => setOpen((current) => !current)} aria-haspopup="menu" aria-expanded={open} aria-label={pendingCount > 0 ? `Mais opções (${pendingCount} notificações)` : "Mais opções"} title="Mais opções"><RiMore2Fill className="h-5 w-5" />{pendingCount > 0 && <span className="absolute right-0.5 top-0.5 h-2 w-2 rounded-full bg-red-500 ring-2 ring-stone-950" aria-hidden="true" />}</IconButton>
+    <IconButton size="sm" className={`${triggerClassName ?? ""} aria-expanded:!bg-white/15 aria-expanded:!text-white`} onClick={() => setOpen((current) => !current)} aria-haspopup="menu" aria-expanded={open} aria-label={pendingCount > 0 ? `Mais opções (${pendingCount} notificações)` : "Mais opções"} title="Mais opções"><RiMore2Fill className="h-5 w-5" />{pendingCount > 0 && <span className="absolute right-0.5 top-0.5 h-2 w-2 rounded-full bg-danger-500 ring-2 ring-stone-950" aria-hidden="true" />}</IconButton>
     {open && <div ref={menuRef} role="menu" tabIndex={-1} aria-label="Mais opções" onKeyDown={moveFocus} className="absolute right-0 top-full z-[20] mt-2 grid w-60 gap-0.5 rounded-xl border border-stone-200 bg-white p-1.5 text-stone-800 shadow-2xl dark:border-stone-700 dark:bg-stone-900 dark:text-stone-100">
       {items.map((item) => <div key={item.id} className="contents">
         {item.separatorBefore && <hr className="my-1 border-stone-200 dark:border-stone-700" />}
-        <button type="button" role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={item.checked} className={`${ITEM} ${item.danger ? "!text-red-600 dark:!text-red-400" : ""}`} onClick={(event) => { item.onSelect(event); setOpen(false); }}>
+        <button type="button" role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={item.checked} className={`${ITEM} ${item.danger ? "!text-danger-600 dark:!text-danger-400" : ""}`} onClick={(event) => { item.onSelect(event); setOpen(false); }}>
           <span className="grid h-5 w-5 shrink-0 place-items-center [&>svg]:h-5 [&>svg]:w-5">{item.icon}</span>
           <span className="min-w-0 flex-1 truncate">{item.label}</span>
-          {item.badge ? <span className="rounded-full bg-red-600 px-1.5 text-[10px] font-bold leading-4 text-white">{item.badge > 99 ? "99+" : item.badge}</span> : null}
+          {item.badge ? <span className="rounded-full bg-danger-600 px-1.5 text-xs font-bold leading-4 text-white">{item.badge > 99 ? "99+" : item.badge}</span> : null}
           {item.checked && <span className="h-2 w-2 shrink-0 rounded-full bg-brand-500" aria-hidden="true" />}
         </button>
       </div>)}

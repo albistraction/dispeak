@@ -18,8 +18,8 @@ export type DesktopShareControls = { sources: CaptureSource[]; tab: DesktopTab; 
 export type WebShareControls = { profile: ScreenQualityProfile; onProfile(profile: ScreenQualityProfile): void; fps: BrowserCaptureFps; onFps(fps: BrowserCaptureFps): void; audio: boolean; onAudio(audio: boolean): void; onShare(): void };
 type ScreenShareDialogProps = { open: boolean; onClose(): void; channelName: string; error: string; desktop: DesktopShareControls | null; web: WebShareControls };
 
-const SECTION_LABEL = "text-xs font-bold uppercase tracking-wide text-stone-500 dark:text-stone-400";
-const ALERT_CLASS = "rounded-lg bg-red-50 p-2.5 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300";
+const SECTION_LABEL = "text-xs font-bold text-stone-500 dark:text-stone-400";
+const ALERT_CLASS = "rounded-lg bg-danger-50 p-2.5 text-xs text-danger-700 dark:bg-danger-950/30 dark:text-danger-300";
 const DESKTOP_TABS: readonly { value: DesktopTab; label: string }[] = [{ value: "window", label: "Aplicativos" }, { value: "screen", label: "Telas" }];
 const QUALITY_OPTIONS: readonly { value: DesktopQuality; label: string }[] = [{ value: 480, label: "480p" }, { value: 720, label: "720p" }, { value: 1080, label: "1080p" }];
 const DESKTOP_FPS_OPTIONS: readonly { value: DesktopFps; label: string }[] = [{ value: 15, label: "15 FPS" }, { value: 30, label: "30 FPS" }, { value: 60, label: "60 FPS" }];
@@ -71,7 +71,7 @@ function DesktopShareDialog({ onClose, channelName, error, desktop }: ScreenShar
   }
   const status = <>
     {capturing && desktop.captureState?.audioAvailable !== false && <small className="text-xs text-stone-500 dark:text-stone-400">Transmitindo — nível de áudio: {Math.round((desktop.captureState?.audioLevel ?? 0) * 100)}%</small>}
-    {capturing && desktop.captureState?.audioAvailable === false && desktop.captureState.reason && <p className="rounded-lg bg-amber-50 p-2.5 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-200" role="status">{desktop.captureState.reason}</p>}
+    {capturing && desktop.captureState?.audioAvailable === false && desktop.captureState.reason && <p className="rounded-lg bg-warn-50 p-2.5 text-xs text-warn-800 dark:bg-warn-950/30 dark:text-warn-200" role="status">{desktop.captureState.reason}</p>}
     {desktop.captureState?.state === "Failed" && <p className={ALERT_CLASS} role="alert">{desktop.captureState.reason}</p>}
     {error && <p className={ALERT_CLASS} role="alert">{error}</p>}
   </>;
@@ -158,7 +158,7 @@ function WebShareDialog({ onClose, channelName, error, web }: ScreenShareDialogP
           <small className="text-xs text-stone-500 dark:text-stone-400"><b className="font-semibold text-stone-700 dark:text-stone-200">{PROFILE_OPTIONS.find((option) => option.value === web.profile)?.hint}.</b> {profileHint}{web.fps === 60 && " 60 FPS exige mais do computador."}</small>
         </section>
         <InlineLabel className="items-start gap-3 rounded-lg border border-stone-200 p-3 text-sm dark:border-stone-800"><input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-brand-500" checked={web.audio} onChange={(event) => web.onAudio(event.target.checked)} /><span className="grid gap-0.5"><b className="font-semibold text-stone-800 dark:text-stone-100">Transmitir o som também</b><small className="text-xs font-normal text-stone-500 dark:text-stone-400">Quem assiste ouve o áudio do que você escolher (vídeo, jogo, aba). Em janela ou tela inteira as vozes desta chamada vão junto: use fone, ou compartilhe só a aba.</small></span></InlineLabel>
-        {web.profile === "game" && <small className="rounded-lg bg-amber-50 p-2.5 text-xs text-amber-800 dark:bg-amber-950/20 dark:text-amber-200"><b>Jogo fora do navegador:</b> tente primeiro a <b>janela do jogo</b>; o Dispeak pedirá apenas o áudio dela. Se o navegador não oferecer essa faixa, <b>Tela inteira</b> é o fallback, mas inclui outros apps de chamada e todos os sons do Windows.</small>}
+        {web.profile === "game" && <small className="rounded-lg bg-warn-50 p-2.5 text-xs text-warn-800 dark:bg-warn-950/20 dark:text-warn-200"><b>Jogo fora do navegador:</b> tente primeiro a <b>janela do jogo</b>; o Dispeak pedirá apenas o áudio dela. Se o navegador não oferecer essa faixa, <b>Tela inteira</b> é o fallback, mas inclui outros apps de chamada e todos os sons do Windows.</small>}
         {error && <p className={ALERT_CLASS} role="alert">{error}</p>}
       </div>
     </Dialog>

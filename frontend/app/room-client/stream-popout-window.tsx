@@ -21,7 +21,7 @@ function preparePopoutDocument(win: Window, title: string) {
     if (node instanceof HTMLLinkElement) copy.setAttribute("href", node.href);
     doc.head.appendChild(copy);
   }
-  doc.body.className = "m-0 h-screen overflow-hidden bg-stone-950 text-stone-100 antialiased";
+  doc.body.className = "m-0 h-svh overflow-hidden bg-stone-950 text-stone-100 antialiased";
   const container = doc.createElement("div");
   container.className = "h-full w-full";
   container.setAttribute("data-dispeak-popout-root", "");

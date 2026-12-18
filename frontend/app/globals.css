@@ -1,27 +1,49 @@
 @import "tailwindcss";
 
+/* Fonte do Dispeak: Atkinson Hyperlegible Next (OFL 1.1, licença em public/fonts), variável 200–800, servida pelo
+   próprio frontend (sem CDN de fonte; o default-src 'self' da CSP já cobre). Subconjunto latino: todos os acentos
+   do pt-BR estão em U+00C0–U+00FF. */
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 800;
+  src: url("/fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  font-style: italic;
+  font-display: swap;
+  font-weight: 200 800;
+  src: url("/fonts/atkinson-hyperlegible-next-latin-wght-italic.woff2") format("woff2");
+}
+
+/* Hover só onde existe ponteiro fino de verdade: no toque, o hover "gruda" depois do toque. O hover: padrão do
+   Tailwind 4 só checa (hover: hover). */
+@custom-variant hover (&:hover { @media (hover: hover) and (pointer: fine) { @slot; } });
+
 @keyframes concord-tooltip-enter {
   from { opacity: 0; scale: .96; }
   to { opacity: 1; scale: 1; }
 }
 
 .concord-tooltip {
-  animation: concord-tooltip-enter 120ms ease-out both;
+  animation: concord-tooltip-enter var(--dur-fast) var(--ease-out) both;
   transform-origin: center;
 }
 
 .player-shell:fullscreen {
-  width: 100vw;
-  height: 100vh;
-  min-height: 100vh;
+  width: 100%;
+  height: 100%;
+  min-height: 100%;
   border-radius: 0;
   background: #000;
 }
 
 .player-shell:-webkit-full-screen {
-  width: 100vw;
-  height: 100vh;
-  min-height: 100vh;
+  width: 100%;
+  height: 100%;
+  min-height: 100%;
   border-radius: 0;
   background: #000;
 }
@@ -33,18 +55,28 @@
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 @theme {
-  --font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --font-display: ui-sans-serif, system-ui, "Segoe UI Variable Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-sans: "Atkinson Hyperlegible Next", ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  /* Uma família só: título grande ganha peso e tamanho, não outra fonte. */
+  --font-display: var(--font-sans);
+  /* Mono só para código de verdade (convite, ID, depuração). Número que muda usa tabular-nums na sans. */
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 
-  /* Escala de raio do Dispeak: um pouco acima da padrão do Tailwind (meio passo), para campos, botões, cartões e
-     popovers lerem mais macios. Todo rounded-md/lg/xl/2xl do app passa por aqui; não use valores soltos
-     (rounded-[Npx]). O palco da chamada fica na escala padrão (ver .call-stage em @layer components). */
-  --radius-md: 0.4375rem;
-  --radius-lg: 0.625rem;
-  --radius-xl: 0.875rem;
-  --radius-2xl: 1.125rem;
+  /* Raio por hierarquia (2026-12-18): 6 chip/tag, 8 controle (botão, campo, linha de lista), 12 popover/menu/cartão,
+     16 modal e camadas. rounded-full só em avatar, ponto de status, contador e o desligar da chamada.
+     Coincide com a escala padrão do Tailwind, então o palco da chamada não precisa mais de escala própria. */
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.75rem;
+  --radius-2xl: 1rem;
 
+  /* Movimento: ease-out para entrar/sair, ease-in-out para mover, drawer para gaveta. Nunca ease-in. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.645, 0.045, 0.355, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* Sálvia: a única cor de destaque (#68806e, a mesma do accentColor padrão do backend). Texto branco só sobre 600+
+     (5,9:1); o 500 é destaque, anel e marca, não fundo de texto. */
   --color-brand-50: #f3f6f2;
   --color-brand-100: #e3ebe0;
   --color-brand-200: #c8d8c2;
@@ -56,52 +88,99 @@
   --color-brand-800: #334233;
   --color-brand-900: #263127;
   --color-brand-950: #161c17;
+
+  /* Semânticas (OKLCH, croma contido para conviver com a sálvia): danger = erro/mutado/perigo, warn = aviso/instável,
+     sound = alguém tocando um som do soundboard. "Conectado/sucesso" é a própria sálvia (brand). Não use red/amber/
+     sky/emerald stock. */
+  --color-danger-50: #fff0ed;
+  --color-danger-100: #ffe0da;
+  --color-danger-200: #ffc3b9;
+  --color-danger-300: #ff9b8e;
+  --color-danger-400: #ff7266;
+  --color-danger-500: #e74f46;
+  --color-danger-600: #c73833;
+  --color-danger-700: #a22523;
+  --color-danger-800: #7e1917;
+  --color-danger-900: #600f0e;
+  --color-danger-950: #3d0505;
+  --color-warn-50: #fff5e7;
+  --color-warn-100: #ffe9cf;
+  --color-warn-200: #fad3a4;
+  --color-warn-300: #eeb56c;
+  --color-warn-400: #d9952f;
+  --color-warn-500: #c17800;
+  --color-warn-600: #a56100;
+  --color-warn-700: #854b00;
+  --color-warn-800: #673800;
+  --color-warn-900: #4e2900;
+  --color-warn-950: #311700;
+  --color-sound-50: #ecf9ff;
+  --color-sound-100: #d9f1fe;
+  --color-sound-200: #b7e2f9;
+  --color-sound-300: #89cbed;
+  --color-sound-400: #5cb0d9;
+  --color-sound-500: #3496c2;
+  --color-sound-600: #1c7da5;
+  --color-sound-700: #086386;
+  --color-sound-800: #014c68;
+  --color-sound-900: #00384e;
+  --color-sound-950: #002231;
 }
 
-/* Entradas curtas de modal e popover: aparecem em vez de "piscar" no lugar (desligadas por motion-safe e pelo
-   "Reduzir movimento"). */
+/* Durações (fora do @theme porque o Tailwind já aceita duration-100/160/220/300 direto). */
+:root {
+  --dur-instant: 100ms; /* press, troca de cor */
+  --dur-fast: 160ms;    /* hover, tooltip, select */
+  --dur-base: 220ms;    /* popover, menu, toast */
+  --dur-slow: 300ms;    /* modal, troca de layout: teto da UI comum */
+}
+
+/* Entradas de modal, popover e menu: partem de scale(.95)+opacity 0, ease-out, e crescem da origem do gatilho
+   (quem anima define transform-origin; padrão é o centro). Desligadas por motion-safe e pelo "Reduzir movimento". */
 @keyframes dispeak-fade-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes dispeak-pop-in { from { opacity: 0; transform: translateY(6px) scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes dispeak-pop-in { from { opacity: 0; scale: .95; } to { opacity: 1; scale: 1; } }
 
 @layer base {
   html {
     color-scheme: light;
     -webkit-text-size-adjust: 100%;
+    font-synthesis-weight: none;
+    text-rendering: optimizeLegibility;
   }
   html:where([data-theme="dark"]) {
     color-scheme: dark;
+    -webkit-font-smoothing: antialiased;
   }
-  /* Escala neutra do tema claro: cinza frio levemente azulado, no lugar do stone bege do Tailwind (que deixava a
-     interface com cara de papel). Mesma ordem de uso do escuro: 50 fundo, 100-200 superfícies e bordas, 900 texto. */
+  /* Neutros tingidos com o matiz da sálvia (OKLCH h 152.7, croma ≤ 0,013): leem como cinza, nunca como verde
+     (2026-12-18; antes o claro era azulado e o escuro violeta, fora do matiz da marca). 50 fundo, 100–200
+     superfícies e bordas, 900 texto. */
   :root, [data-theme="light"] {
-    --color-stone-50: #f8f9fb;
-    --color-stone-100: #f0f2f5;
-    --color-stone-200: #e1e4ea;
-    --color-stone-300: #cbd0d9;
-    --color-stone-400: #9aa1ae;
-    --color-stone-500: #697080;
-    --color-stone-600: #4b5260;
-    --color-stone-700: #363b46;
-    --color-stone-800: #232731;
-    --color-stone-900: #151821;
-    --color-stone-950: #0b0d13;
+    --color-stone-50: #f8fbf9;
+    --color-stone-100: #f1f5f1;
+    --color-stone-200: #e2e8e4;
+    --color-stone-300: #d0d6d1;
+    --color-stone-400: #9fa7a1;
+    --color-stone-500: #6f7771;
+    --color-stone-600: #505752;
+    --color-stone-700: #3c413d;
+    --color-stone-800: #252a26;
+    --color-stone-900: #151a16;
+    --color-stone-950: #0b0e0c;
   }
-  /* Escala neutra do tema escuro, quase preta, sobrescrita só sob [data-theme="dark"] (o claro continua nos
-     valores padrão do Tailwind). Camadas por elevação: 950 trilho de servidores e campos fundos, 900 barra
-     lateral e cartões, 800 área do chat, 700 bordas e superfícies em hover, 600 bordas fortes. Texto (50-400)
-     passa de 4,5:1 sobre 800 e 900; stone-500 serve para texto secundário (5:1 sobre 800). */
+  /* Escuro por elevação: 950 trilho de servidores e campos fundos, 900 barra lateral e cartões, 800 área do chat,
+     700 bordas e hover, 600 bordas fortes. Texto 50–400 passa de 4,5:1 sobre 800/900; 500 é o secundário. */
   [data-theme="dark"] {
-    --color-stone-50: #f4f4f6;
-    --color-stone-100: #e9e9ed;
-    --color-stone-200: #d6d6dc;
-    --color-stone-300: #bdbdc5;
-    --color-stone-400: #9c9ca6;
-    --color-stone-500: #84848f;
-    --color-stone-600: #34343b;
-    --color-stone-700: #25252b;
-    --color-stone-800: #17171b;
-    --color-stone-900: #0f0f12;
-    --color-stone-950: #070709;
+    --color-stone-50: #f3f6f4;
+    --color-stone-100: #e5e9e6;
+    --color-stone-200: #d1d5d2;
+    --color-stone-300: #babfbb;
+    --color-stone-400: #9ea39f;
+    --color-stone-500: #888e89;
+    --color-stone-600: #393f3b;
+    --color-stone-700: #282d29;
+    --color-stone-800: #191d1a;
+    --color-stone-900: #121613;
+    --color-stone-950: #0c0f0d;
   }
   body {
     min-width: 320px;
@@ -115,7 +194,7 @@
     outline-offset: 2px;
   }
   @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { transition-duration: .001ms !important; animation-duration: .001ms !important; }
+    *, *::before, *::after { transition-duration: .001ms !important; animation-duration: .001ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
   }
   /* Configurações → Acessibilidade → "Reduzir movimento": o mesmo corte, escolhido no app (atributo no <html>,
      escrito pelo workspace-client.tsx) e não só pelo sistema. */
@@ -123,18 +202,10 @@
 }
 
 @layer components {
-  /* A grade da chamada não acompanha o arredondamento extra do app: quadradinhos de vídeo e a barra da chamada
-     ficam com os raios padrão do Tailwind (pedido do dono, 2026-11-14). */
-  .call-stage {
-    --radius-md: 0.375rem;
-    --radius-lg: 0.5rem;
-    --radius-xl: 0.75rem;
-    --radius-2xl: 1rem;
-  }
   /* Mantém o workspace colado à viewport visual. Em navegadores mobile,
      100vh pode ignorar a barra dinâmica e deixar uma faixa sob o compositor. */
   .community-shell {
-    height: 100vh;
+    height: 100svh;
     overflow: hidden;
   }
   @supports (height: 100dvh) {
@@ -144,14 +215,14 @@
   /* Scrollbars finos e discretos — usados em listas de canais, chat e catálogo */
   .thin-scroll {
     scrollbar-width: thin;
-    scrollbar-color: var(--color-brand-300) transparent;
+    scrollbar-color: var(--color-stone-300) transparent;
   }
   .dark .thin-scroll, [data-theme="dark"] .thin-scroll {
-    scrollbar-color: var(--color-brand-700) transparent;
+    scrollbar-color: var(--color-stone-600) transparent;
   }
   .thin-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
-  .thin-scroll::-webkit-scrollbar-thumb { background: var(--color-brand-300); border-radius: 999px; }
-  [data-theme="dark"] .thin-scroll::-webkit-scrollbar-thumb { background: var(--color-brand-700); }
+  .thin-scroll::-webkit-scrollbar-thumb { background: var(--color-stone-300); border-radius: 999px; }
+  [data-theme="dark"] .thin-scroll::-webkit-scrollbar-thumb { background: var(--color-stone-600); }
   .thin-scroll::-webkit-scrollbar-track { background: transparent; }
 
   /* Slider nativo (volume, ganho de microfone, barra de progresso do player) */
@@ -195,8 +266,8 @@
 
   /* Logo "respirando" — usado na tela de carregamento inicial */
   @keyframes brand-breathe {
-    0%, 100% { transform: scale(1); opacity: .78; }
-    50% { transform: scale(1.08); opacity: 1; }
+    0%, 100% { opacity: .55; }
+    50% { opacity: 1; }
   }
   .animate-brand-breathe {
     animation: brand-breathe 1.8s ease-in-out infinite;
@@ -207,20 +278,22 @@
 
   /* Esqueleto de carregamento (ui/skeleton.tsx): brilho suave que atravessa o bloco; a cor de base vem das classes stone-*. */
   @keyframes skeleton-sheen {
-    from { background-position: 200% 0; }
-    to { background-position: -100% 0; }
+    from { transform: translateX(-100%); }
+    to { transform: translateX(100%); }
   }
-  .skeleton {
-    background-image: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / .55) 50%, transparent 70%);
-    background-size: 200% 100%;
-    background-repeat: no-repeat;
-    animation: skeleton-sheen 1.6s ease-in-out infinite;
+  .skeleton { position: relative; overflow: hidden; isolation: isolate; }
+  .skeleton::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(100deg, transparent 20%, rgb(255 255 255 / .5) 50%, transparent 80%);
+    animation: skeleton-sheen 1.6s var(--ease-in-out) infinite;
   }
-  [data-theme="dark"] .skeleton { background-image: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / .06) 50%, transparent 70%); }
+  [data-theme="dark"] .skeleton::after { background: linear-gradient(100deg, transparent 20%, rgb(255 255 255 / .05) 50%, transparent 80%); }
   @media (prefers-reduced-motion: reduce) {
-    .skeleton { animation: none; background-image: none; }
+    .skeleton::after { display: none; }
   }
-  :root[data-reduce-motion="on"] .skeleton { animation: none; background-image: none; }
+  :root[data-reduce-motion="on"] .skeleton::after { display: none; }
 
   /* Barra de alterações não salvas: tremor curto quando alguém tenta fechar com rascunho pendente */
   @keyframes unsaved-shake {
@@ -229,7 +302,7 @@
     40%, 80% { transform: translateX(6px); }
   }
   .animate-unsaved-shake {
-    animation: unsaved-shake 320ms ease-in-out both;
+    animation: unsaved-shake var(--dur-slow) var(--ease-in-out) both;
   }
   @media (prefers-reduced-motion: reduce) {
     .animate-unsaved-shake { animation: none; }
@@ -241,7 +314,7 @@
     to { opacity: 1; transform: translateY(0); }
   }
   .animate-toast-in {
-    animation: toast-in 180ms ease-out both;
+    animation: toast-in var(--dur-base) var(--ease-out) both;
   }
   @media (prefers-reduced-motion: reduce) {
     .animate-toast-in { animation: none; }
@@ -250,15 +323,15 @@
   /* Camada de configurações (workspace-client/settings-layer.tsx): o cartão cresce de 98% e aparece em 140 ms,
      o fundo só esmaece. Sem deslocamento: abrir configurações não é navegação. */
   @keyframes settings-layer-in {
-    from { opacity: 0; transform: scale(.98); }
+    from { opacity: 0; transform: scale(.97); }
     to { opacity: 1; transform: scale(1); }
   }
   @keyframes settings-backdrop-in {
     from { opacity: 0; }
     to { opacity: 1; }
   }
-  .animate-settings-layer-in { animation: settings-layer-in 140ms cubic-bezier(.2, .7, .2, 1) both; }
-  .animate-settings-backdrop-in { animation: settings-backdrop-in 140ms ease-out both; }
+  .animate-settings-layer-in { animation: settings-layer-in var(--dur-base) var(--ease-out) both; }
+  .animate-settings-backdrop-in { animation: settings-backdrop-in var(--dur-fast) var(--ease-out) both; }
   @media (prefers-reduced-motion: reduce) {
     .animate-settings-layer-in, .animate-settings-backdrop-in { animation: none; }
   }
@@ -282,7 +355,7 @@
   .bug-runner {
     position: fixed;
     transform: translate(-50%, -50%);
-    transition: left .65s ease-in-out, top .65s ease-in-out;
+    transition: translate 450ms var(--ease-in-out);
   }
 
   /* Segunda versão da animação de "reportado com sucesso": a primeira (um
@@ -365,9 +438,37 @@
   html { display: none; }
 }
 
-/* Landing pública (app/landing): o único movimento é o anel de quem está falando nas maquetes da chamada. Parado,
-   ele fica aceso; pulsa só com prefers-reduced-motion: no-preference. */
+
+/* Menus e popovers ancorados (2026-12-18): crescem do gatilho. Animam a propriedade scale (não transform), para não
+   brigar com o transform/translate de posicionamento de quem já usa. Quem usa põe a origem junto (origin-bottom-left na
+   doca, origin-top-right num menu à direita do cabeçalho…). Entrada de 95% → 100% em 220 ms, ease-out; o fechar é
+   imediato (menu usado o tempo todo não espera animação de saída). */
+@keyframes menu-in {
+  from { opacity: 0; scale: .95; }
+  to { opacity: 1; scale: 1; }
+}
+@layer utilities {
+  .animate-menu-in { animation: menu-in var(--dur-base) var(--ease-out) both; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-menu-in { animation: none; }
+}
+
+/* Demonstração da landing (app/landing/pause-demo.tsx): o check se desenha (stroke-dashoffset 1 → 0); no estado
+   final o círculo fecha primeiro e o check vem 120 ms depois. Sem movimento: aparece pronto. */
+@keyframes demo-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+.demo-check, .demo-ring { stroke-dasharray: 1; stroke-dashoffset: 0; }
 @media (prefers-reduced-motion: no-preference) {
-  @keyframes lp-speak { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-  .lp-speak { animation: lp-speak 1.6s ease-in-out infinite; }
+  :root:not([data-reduce-motion="on"]) .demo-ring { animation: demo-draw var(--dur-slow) var(--ease-out) both; }
+  :root:not([data-reduce-motion="on"]) .demo-check { animation: demo-draw var(--dur-base) var(--ease-out) both; }
+  :root:not([data-reduce-motion="on"]) .demo-check-late { animation-delay: 120ms; }
+}
+
+/* "Fulano está digitando": três pontos que acendem em sequência (só opacidade), enquanto o estado é real. Sem pulo. */
+@keyframes typing-dot { 0%, 100% { opacity: .3; } 40% { opacity: 1; } }
+@layer utilities {
+  .animate-typing-dot { animation: typing-dot 1.2s var(--ease-in-out) infinite; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-typing-dot { animation: none; opacity: .7; }
 }

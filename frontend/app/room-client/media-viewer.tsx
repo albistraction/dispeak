@@ -89,7 +89,7 @@ export function MediaViewer({ media, onClose }: { media: ViewerMedia | null; onC
   if (!media || typeof document === "undefined") return null;
 
   return createPortal(
-    <div ref={layerRef} tabIndex={-1} className="fixed inset-0 z-[1100] flex flex-col bg-stone-950/85 outline-none backdrop-blur-[6px] motion-safe:animate-[dispeak-fade-in_140ms_ease-out]" role="dialog" aria-modal="true" aria-label={media.name}
+    <div ref={layerRef} tabIndex={-1} className="fixed inset-0 z-[1100] flex flex-col bg-stone-950/85 outline-none backdrop-blur-[6px] motion-safe:animate-[dispeak-fade-in_160ms_var(--ease-out)]" role="dialog" aria-modal="true" aria-label={media.name}
       onPointerDown={(event: ReactPointerEvent<HTMLDivElement>) => dismissOnBackdrop(event, close)}>
       <header className="flex shrink-0 items-center gap-2 px-4 py-3" onPointerDown={(event: ReactPointerEvent<HTMLElement>) => dismissOnBackdrop(event, close)}>
         <b className="min-w-0 flex-1 truncate text-sm font-semibold text-stone-100">{media.name}</b>
@@ -100,7 +100,7 @@ export function MediaViewer({ media, onClose }: { media: ViewerMedia | null; onC
       <div className="flex min-h-0 flex-1 items-center justify-center px-6 pb-6" onPointerDown={(event: ReactPointerEvent<HTMLDivElement>) => dismissOnBackdrop(event, close)}>
         {media.kind === "image"
           // eslint-disable-next-line @next/next/no-img-element -- mídia do chat vem do CDN/proxy em runtime
-          ? <img className="max-h-full max-w-full rounded-md object-contain shadow-[0_24px_64px_-12px_rgb(0_0_0/0.7)] motion-safe:animate-[dispeak-pop-in_180ms_cubic-bezier(0.2,0.9,0.3,1.1)]" src={media.url} alt={media.alt} />
+          ? <img className="max-h-full max-w-full rounded-md object-contain shadow-[0_24px_64px_-12px_rgb(0_0_0/0.7)] motion-safe:animate-[dispeak-pop-in_220ms_var(--ease-out)]" src={media.url} alt={media.alt} />
           : <section className="flex h-full w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-stone-200 bg-white shadow-[0_24px_64px_-12px_rgb(0_0_0/0.7)] dark:border-white/[0.08] dark:bg-stone-900">
             {text && "text" in text
               ? <pre className="thin-scroll min-h-0 flex-1 overflow-auto p-5 font-mono text-sm leading-6 whitespace-pre-wrap wrap-anywhere text-stone-800 dark:text-stone-200">{text.text.length > VIEWER_TEXT_CHARS ? `${text.text.slice(0, VIEWER_TEXT_CHARS)}\n…` : text.text}</pre>

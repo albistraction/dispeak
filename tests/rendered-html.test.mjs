@@ -34,7 +34,8 @@ const STATIC_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-
 
 test("renders the landing at / and the account gate at /?entrar=1", async () => {
   const landing = await renderWithEnv({}, "/");
-  assert.match(landing.html, /Sua sala. Sua turma. Ninguém de fora./);
+  assert.match(landing.html, /Assista junto com seus amigos, conversando por voz./);
+  assert.match(landing.html, /Demonstração com dados fictícios/);
   assert.match(landing.html, /href="\/\?entrar=1"/);
   assert.doesNotMatch(landing.html, /Consultando o servidor/);
   const desktop = await renderWithEnv({}, "/", { "user-agent": "Mozilla/5.0 Edg/130 DispeakDesktop" });
@@ -476,7 +477,7 @@ test("reportar bug, notificações e tema ficam na ponta direita de todo cabeça
   assert.ok(railFooter.includes("Controles de voz"));
   assert.doesNotMatch(railFooter, /notification-bell|toggleTheme/);
   // painel abre ancorado no canto superior direito, logo abaixo do cabeçalho de 49px
-  assert.match(workspace, /notification-panel fixed inset-x-2 top-\[57px\][^"]*max-h-\[70vh\][^"]*sm:left-auto sm:w-80/);
+  assert.match(workspace, /notification-panel fixed inset-x-2 top-\[57px\][^"]*max-h-\[70svh\][^"]*sm:left-auto sm:w-80/);
   assert.doesNotMatch(workspace, /notification-panel fixed bottom-3/);
   assert.match(workspace, /\.notification-panel, \.notification-bell/);
 });
@@ -958,7 +959,7 @@ test("orienta sobre áudio de jogos ao transmitir tela", async () => {
   // que guia/janela específica para trazer o áudio de jogos
   assert.match(screenCapture, /\.\.\.\(game \? \{ displaySurface: "window" \} : \{\}\)/);
   const shareDialog = await readFile(new URL("frontend/app/room-client/screen-share-dialog.tsx", root), "utf8");
-  assert.match(shareDialog, /web\.profile === "game" && <small className="rounded-lg bg-amber-50 p-2\.5 text-xs text-amber-800 dark:bg-amber-950\/20 dark:text-amber-200"><b>Jogo fora do navegador:<\/b>/);
+  assert.match(shareDialog, /web\.profile === "game" && <small className="rounded-lg bg-warn-50 p-2\.5 text-xs text-warn-800 dark:bg-warn-950\/20 dark:text-warn-200"><b>Jogo fora do navegador:<\/b>/);
   assert.match(shareDialog, /Tela inteira<\/b> é o fallback, mas inclui outros apps de chamada/);
 
   // o aviso de falta de áudio fica específico quando a captura foi por
@@ -1166,7 +1167,7 @@ test("mantém ações de canais consistentes e mostra apenas conversas privadas 
   // da linha (group-hover:grid), neutros e do mesmo tamanho; o remover só fica
   // vermelho no hover do próprio botão, sem fundo vermelho — sem CSS solto.
   assert.match(workspace, /const CHANNEL_ACTION_BASE = "hidden h-6 w-6 shrink-0 place-items-center rounded-md text-stone-500 transition-colors group-hover:grid group-focus-within:grid dark:text-stone-400";/);
-  assert.match(workspace, /const CHANNEL_DELETE_ACTION_CLASS = `\$\{CHANNEL_ACTION_BASE\} hover:text-red-600 dark:hover:text-red-400`;/);
+  assert.match(workspace, /const CHANNEL_DELETE_ACTION_CLASS = `\$\{CHANNEL_ACTION_BASE\} hover:text-danger-600 dark:hover:text-danger-400`;/);
   assert.doesNotMatch(workspace, /CHANNEL_ACTION_BASE = "[^"]*(bg-red|text-red)/);
   assert.match(workspace, /className=\{CHANNEL_ACTION_CLASS\} onClick=\{\(\) => void copyInviteLink\(item\.id\)\}/);
   assert.equal((workspace.match(/className=\{CHANNEL_DELETE_ACTION_CLASS\} onClick=\{\(\) => requestChannelDeletion\(item\)\}/g) ?? []).length, 2);
@@ -1246,7 +1247,7 @@ test("camada de configurações e editor de perfil seguem a régua medida (2026-
   assert.match(layer, /className="settings-overlay fixed inset-0 z-\[1000\] flex items-center justify-center sm:px-6 sm:py-4 lg:px-16 lg:py-6" role="dialog" aria-modal="true" aria-label=\{ariaLabel\}/);
   assert.match(layer, /animate-settings-backdrop-in pointer-events-none absolute inset-0 bg-stone-950\/70/);
   assert.match(layer, /settings-layer animate-settings-layer-in relative flex h-full w-full [^"]*sm:h-\[min\(960px,100%\)\] sm:max-w-\[1400px\] sm:rounded-2xl sm:border /);
-  assert.match(css, /@keyframes settings-layer-in \{\s*from \{ opacity: 0; transform: scale\(\.98\); \}/);
+  assert.match(css, /@keyframes settings-layer-in \{\s*from \{ opacity: 0; transform: scale\(\.97\); \}/);
   assert.match(css, /\.animate-settings-layer-in, \.animate-settings-backdrop-in \{ animation: none; \}/);
   // barra lateral de 252–300 (24% da largura), padding 16 12 0, cabeçalho com avatar + "Editar perfil", busca de 36 e grupos
   assert.match(layer, /settings-sidebar w-full shrink-0 flex-col [^"]*bg-stone-100 px-3 pt-4 sm:flex sm:w-\[clamp\(252px,24vw,300px\)\] sm:border-r/);
@@ -1257,7 +1258,7 @@ test("camada de configurações e editor de perfil seguem a régua medida (2026-
   assert.match(layer, /label: "Configurações do aplicativo", items: \[\r?\n\s*\{ id: "appearance", label: "Aparência"[\s\S]*?\{ id: "voice", label: "Voz e vídeo"[\s\S]*?\{ id: "advanced", label: "Avançado"/);
   // itens de 34 com texto 13/18 peso 500 e ícone 20; títulos de grupo 11/16 em caixa alta; "Sair" em vermelho no fim
   assert.match(layer, /flex min-h-\[34px\] w-full items-center gap-2 rounded-lg border border-transparent px-2\.5 py-\[5px\] text-left text-\[13px\]\/\[18px\] font-medium/);
-  assert.match(layer, /text-\[11px\]\/4 font-semibold uppercase tracking-\[0\.02em\] text-stone-500 dark:text-stone-400">\{group\.label\}<\/h2>/);
+  assert.match(layer, /text-xs\/4 font-semibold text-stone-500 dark:text-stone-400">\{group\.label\}<\/h2>/);
   assert.match(layer, /label: "Sair", icon: RiLogoutBoxRFill, [^}]*danger: true, action: onLogout/);
   // conteúdo: cabeçalho fixo de 60 com título 18/24 peso 600 e divisor, fechar 34 com a dica Esc, corpo de até 800/880
   assert.match(layer, /<header className="flex h-\[60px\] shrink-0 items-center gap-2 border-b [^"]*">[\s\S]*?<h1 id=\{titleId\} className="min-w-0 flex-1 truncate text-lg\/6 font-semibold">\{title\}<\/h1>/);
@@ -1617,7 +1618,7 @@ test("isola o seletor de emojis dos controles globais e evita popover cortado", 
   // fixo (w-72/h-72), não mais um CSS min() dinâmico.
   assert.match(room, /const width = Math\.min\(360, window\.innerWidth - 20\)/);
   assert.match(room, /const estimatedHeight = Math\.min\(390, window\.innerHeight - 20\)/);
-  assert.match(room, /<aside className="message-reaction-picker fixed z-\[600\] w-72 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Escolher reação" style=\{\{ left: reactionPicker\.left, top: reactionPicker\.top \}\}>/);
+  assert.match(room, /<aside className="message-reaction-picker fixed z-\[600\] animate-menu-in origin-bottom-left w-72 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Escolher reação" style=\{\{ left: reactionPicker\.left, top: reactionPicker\.top \}\}>/);
   assert.match(room, /<div className="h-72"><Suspense fallback=\{<EmojiGridSkeleton \/>\}><CompleteEmojiPicker/);
 
   // o isolamento "seletor de emojis vs. controles globais" era necessário
@@ -1662,17 +1663,17 @@ test("segunda passada de modernização dá profundidade, espaçamento e hierarq
   // um :focus-visible global em globals.css (base layer) e transition-colors
   // + focus-visible:outline-* diretamente nos componentes de app/ui/button.tsx
   assert.match(css, /:focus-visible \{\s*outline: 2px solid var\(--color-brand-500\);\s*outline-offset: 2px;\s*\}/);
-  assert.match(button, /active:translate-y-px disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500/);
-  // botões com volume (gradiente + brilho no topo), não placa chapada
-  assert.match(button, /primary: "bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-\[inset_0_1px_0/);
+  assert.match(button, /active:scale-\[0\.97\] disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500/);
+  // botões com volume (preenchimento sólido + brilho no topo + sombra tingida), sem gradiente (2026-12-18)
+  assert.match(button, /primary: "bg-brand-600 text-white shadow-\[inset_0_1px_0/);
 
   // popovers com o mesmo raio generoso dos modais (rounded-xl/rounded-2xl),
   // nunca a geração anterior de cantos quase retos
-  assert.match(workspace, /notification-panel fixed inset-x-2 top-\[57px\] z-\[700\] grid max-h-\[70vh\] gap-0 overflow-hidden rounded-xl[^"]*sm:left-auto sm:w-80/);
-  assert.match(workspace, /own-profile-popover absolute bottom-full left-0 z-\[600\] mb-2 w-\[min\(305px,calc\(100vw-20px\)\)\] rounded-md border-\[2\.5px\]/);
+  assert.match(workspace, /notification-panel fixed inset-x-2 top-\[57px\] z-\[700\] animate-menu-in origin-top-right grid max-h-\[70svh\] gap-0 overflow-hidden rounded-xl[^"]*sm:left-auto sm:w-80/);
+  assert.match(workspace, /own-profile-popover absolute bottom-full left-0 z-\[600\] animate-menu-in origin-bottom-left mb-2 w-\[min\(305px,calc\(100vw-20px\)\)\] rounded-md border-\[2\.5px\]/);
   // exceção medida: o card de perfil tem 300 e raio 8 (o banner 300x105 tem raio 8 só em cima)
-  assert.match(workspace, /profile-card-popover thin-scroll fixed z-\[600\] max-h-\[calc\(100vh-20px\)\] w-\[min\(305px,calc\(100vw-20px\)\)\] overflow-y-auto overflow-x-hidden rounded-md border-\[2\.5px\] /);
-  assert.match(room, /message-reaction-picker fixed z-\[600\] w-72 overflow-hidden rounded-xl/);
+  assert.match(workspace, /profile-card-popover thin-scroll fixed z-\[600\] animate-menu-in origin-top-left max-h-\[calc\(100dvh-20px\)\] w-\[min\(305px,calc\(100vw-20px\)\)\] overflow-y-auto overflow-x-hidden rounded-md border-\[2\.5px\] /);
+  assert.match(room, /message-reaction-picker fixed z-\[600\] animate-menu-in origin-bottom-left w-72 overflow-hidden rounded-xl/);
 });
 
 test("busca vídeos do YouTube por dentro do Concord, com debounce e degradação graciosa sem a chave", async () => {
@@ -1945,7 +1946,7 @@ test("chat desktop e mobile compartilham mensagens planas e uma única dock de c
 
   // mensagem "plana": sem moldura de bolha, full-width dentro do log, cor
   // de fundo só quando menciona o usuário (nunca diferenciando "mine"/"theirs")
-  assert.match(room, /<article id=\{`message-\$\{item\.id\}`\} className=\{`group relative border-l-2 py-0\.5 pl-\[70px\] pr-6 \$\{newGroup \? "mt-\[17px\]" : ""\} \$\{messageMentionsUsername\(item\.body, user\.username\) \? "border-amber-500 bg-amber-50 dark:bg-amber-950\/20" : "border-transparent hover:bg-stone-50 dark:hover:bg-stone-900\/40"\}`\} style=\{newGroup && preferences\.messageGroupSpacing !== 17 \? \{ marginTop: preferences\.messageGroupSpacing \} : undefined\}>/);
+  assert.match(room, /<article id=\{`message-\$\{item\.id\}`\} className=\{`group relative border-l-2 py-0\.5 pl-\[70px\] pr-6 \$\{newGroup \? "mt-\[17px\]" : ""\} \$\{messageMentionsUsername\(item\.body, user\.username\) \? "border-warn-500 bg-warn-50 dark:bg-warn-950\/20" : "border-transparent hover:bg-stone-50 dark:hover:bg-stone-900\/40"\}`\} style=\{newGroup && preferences\.messageGroupSpacing !== 17 \? \{ marginTop: preferences\.messageGroupSpacing \} : undefined\}>/);
 
   // dock de composição única: um <form> de rodapé com borda/fundo
   // claro+escuro definidos no próprio form (não num filho ".composer-row"
@@ -1953,7 +1954,7 @@ test("chat desktop e mobile compartilham mensagens planas e uma única dock de c
   assert.match(room, /<form className=\{`relative shrink-0 bg-white px-2 pb-2 dark:bg-stone-800 \$\{activeVoiceChannelId \? "pt-2" : ""\}`\} onSubmit=\{sendMessage\}>/);
   assert.match(room, /<div className="flex min-h-14 items-center rounded-lg bg-stone-100 pr-\[13px\] dark:bg-stone-900\/70"><label className="[^"]*cursor-pointer[^"]*" aria-label="Anexar imagem"/);
   assert.match(room, /<TextInput className="min-w-0 flex-1 [^"]*" ref=\{messageInputRef\} id="chat-input"/);
-  assert.match(room, /<IconButton active=\{recordingAudio\} className=\{recordingAudio \? "text-red-600" : ""\} disabled=\{mediaUploading\} onClick=\{\(\) => recordingAudio \? stopAudioRecording\(false\) : void startAudioRecording\(\)\}/);
+  assert.match(room, /<IconButton active=\{recordingAudio\} className=\{recordingAudio \? "text-danger-600" : ""\} disabled=\{mediaUploading\} onClick=\{\(\) => recordingAudio \? stopAudioRecording\(false\) : void startAudioRecording\(\)\}/);
 });
 
 test("soundboard: o botão só existe durante chamada ativa e o som é evento na malha, tocado por cada um com volume/mudo locais", async () => {
@@ -2017,13 +2018,13 @@ test("soundboard: popover no padrão (Soundboard + fechar), botões redondos por
   // botão "instantâneo": esfera de 56 com gradiente radial na cor do som, afunda ao clicar, anel azul pulsante tocando
   assert.match(popover, /h-14 w-14 overflow-hidden rounded-full bg-radial-\[at_35%_28%\] \$\{soundboardTone\(sound\.id \|\| sound\.title\)\}/);
   assert.match(popover, /group-active:translate-y-0\.5 group-active:shadow-sm/);
-  assert.match(popover, /animate-ping rounded-full ring-2 ring-sky-400\/70/);
+  assert.match(popover, /animate-ping rounded-full ring-2 ring-sound-400\/70/);
   assert.match(popover, /line-clamp-2/);
   assert.match(popover, /aria-label=\{`Tocar \$\{sound\.title\}`\}/);
   // busca, abas e estados vazios continuam
   assert.match(popover, /placeholder="Buscar som no MyInstants…"/);
   assert.match(popover, />Em alta</);
-  assert.match(popover, /Nenhum som encontrado\./);
+  assert.match(popover, /Nenhum som com esse nome\. Tente outra palavra\./);
   assert.match(popover, /Digite ao menos 2 letras para buscar\./);
   // controle local: alto-falante (mudo) + range-slider de volume
   assert.match(popover, /aria-label=\{muted \? "Ativar efeitos sonoros" : "Silenciar efeitos sonoros"\}/);
@@ -2130,16 +2131,16 @@ test("modais seguem a régua de geometria da referência sem herdar as cores del
   const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
 
   // camada externa com 56/24 de respiro; cartão de raio 12 e borda 1 com par escuro; larguras 444/576/680
-  assert.match(dialog, /fixed inset-0 z-\[1000\] flex items-center justify-center bg-stone-950\/50 px-6 py-14 backdrop-blur-\[6px\]/);
-  assert.match(dialog, /rounded-2xl border border-stone-200\/80 bg-white shadow-\[[^\]]+\] motion-safe:animate-\[dispeak-pop-in[^\]]*\] dark:border-white\/\[0\.08\] dark:bg-stone-900/);
+  assert.match(dialog, /fixed inset-0 z-\[1000\] flex items-center justify-center bg-stone-950\/55 px-6 py-14 motion-safe:animate/);
+  assert.match(dialog, /rounded-2xl border border-stone-200 bg-white shadow-\[[^\]]+\] motion-safe:animate-\[dispeak-pop-in[^\]]*\] dark:border-white\/\[0\.08\] dark:bg-stone-900/);
   assert.match(dialog, /sm: "max-w-\[444px\]", md: "max-w-\[576px\]", lg: "max-w-\[680px\]"/);
   // cabeçalho 24 16 0 sem borda inferior, título 24\/32 bold centralizado, descrição 16\/20
   assert.match(dialog, /<header className="shrink-0 rounded-t-\[12px\] px-4 pt-6 text-center">/);
-  assert.match(dialog, /<h1 id=\{titleId\} className="px-8 text-2xl\/8 font-bold /);
+  assert.match(dialog, /<h1 id=\{titleId\} className="text-balance px-8 text-2xl\/8 font-bold /);
   assert.match(dialog, /\{description && <div className="mt-2 px-4 text-base\/5 font-normal /);
   assert.doesNotMatch(dialog, /<header[^>]*border-b/);
   // fechar 32x32 com ícone 24, a 12 do topo e 16 da direita, raio 4
-  assert.match(dialog, /absolute right-4 top-3 inline-flex h-8 w-8 items-center justify-center rounded-md/);
+  assert.match(dialog, /absolute right-4 top-3 inline-flex h-8 w-8 items-center justify-center rounded-lg/);
   // corpo 8 8 8 24 (lista) ou 16 24 (formulário); rodapé 16 24 com ações à direita e gap 8
   assert.match(dialog, /list: "py-2 pl-6 pr-2", form: "px-6 py-4"/);
   assert.match(dialog, /<footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 rounded-b-\[12px\] px-6 py-4">/);
@@ -2182,7 +2183,7 @@ test("segunda passada da régua: cabeçalho de 49 com banner, categoria 14/18, b
   assert.match(category, /<span className="truncate">\{label\}<\/span><RiArrowDownSLine className=\{`h-3 w-3 shrink-0 transition-transform \$\{collapsed \? "-rotate-90" : ""\}`\} \/>/);
 
   // botões dos cabeçalhos de 49 e do composer: IconButton sm = 32, raio 8; ícone 20; gap 8
-  assert.match(button, /const dimension = size === "sm" \? "h-8 w-8 rounded-lg" : "h-9 w-9 rounded-md";/);
+  assert.match(button, /const dimension = size === "sm" \? "h-8 w-8 rounded-lg before:-inset-1\.5" : "h-9 w-9 rounded-lg before:-inset-1";/);
   const headerActions = workspace.slice(workspace.indexOf("const headerActions ="), workspace.indexOf("</span>;", workspace.indexOf("const headerActions =")));
   assert.match(headerActions, /header-actions ml-auto flex shrink-0 items-center gap-2/);
   assert.equal((headerActions.match(/<IconButton /g) ?? []).length, (headerActions.match(/<IconButton size="sm" /g) ?? []).length);
@@ -2237,7 +2238,7 @@ test("régua do banner isolado: servidor 130/15, card de perfil 300/105/80@16,61
   assert.match(card, /popover: \{ banner: "h-\[105px\]", avatarBox: "left-\[10px\] top-\[55px\]", avatar: "3xl", avatarRing: "ring-\[3\.2px\]", dot: "[^"]*", body: "gap-2 px-4 pb-3 pt-\[47px\]", name: "text-xl\/6 font-medium"/);
   assert.match(avatar, /"3xl": "h-20 w-20 /);
   // rola por dentro (a linha de cargos pode passar da altura da tela), mas a largura medida continua 300
-  assert.match(workspace, /profile-card-popover thin-scroll fixed z-\[600\] max-h-\[calc\(100vh-20px\)\] w-\[min\(305px,calc\(100vw-20px\)\)\] overflow-y-auto overflow-x-hidden rounded-md border-\[2\.5px\] [^"]*dark:border-stone-700 /);
+  assert.match(workspace, /profile-card-popover thin-scroll fixed z-\[600\] animate-menu-in origin-top-left max-h-\[calc\(100dvh-20px\)\] w-\[min\(305px,calc\(100vw-20px\)\)\] overflow-y-auto overflow-x-hidden rounded-md border-\[2\.5px\] [^"]*dark:border-stone-700 /);
   assert.match(workspace, /const width = Math\.min\(305, window\.innerWidth - 20\);/);
   assert.doesNotMatch(`${workspace}\n${editor}`, /max-w-\[330px\]|min\(330px/);
   // mini-card "No card de perfil" usa o mesmo ProfileCard popover de 300 (a seção "Perfil" das configurações saiu em 2026-10-28)
@@ -2282,7 +2283,7 @@ test("cronômetro é da CHAMADA, ao lado da sala de voz, e não da pessoa na lin
   assert.match(room, /callStartedAt: peer\.callStartedAt \?\? null,/);
 
   // mono pequeno na cor de "conectado" com par claro/escuro, e um único tique de 1s compartilhado
-  assert.match(timer, /font-mono text-xs tabular-nums text-brand-600 dark:text-brand-300/);
+  assert.match(timer, /text-xs font-medium tabular-nums text-brand-600 dark:text-brand-300/);
   assert.equal((timer.match(/setInterval\(/g) ?? []).length, 1);
   assert.match(timer, /if \(callClockInterval === null\) callClockInterval = window\.setInterval\(/);
   assert.match(timer, /if \(callClockListeners\.size === 0 && callClockInterval !== null\) \{ window\.clearInterval\(callClockInterval\); callClockInterval = null; \}/);
@@ -2318,7 +2319,7 @@ test("tela cheia com voz ganha a barra de chamada centralizada embaixo, com popo
   assert.match(room, /callStageHidden \? "pointer-events-none translate-y-3 opacity-0" : ""/);
   assert.doesNotMatch(room, /toggleCallStageFullscreen|stageFullscreen/);
   assert.match(room, /const CALL_BAR_GROUP_CLASS = "flex h-14 items-center gap-1 rounded-xl/);
-  assert.match(room, /const CALL_BAR_HANGUP_CLASS = `\$\{CALL_BAR_BUTTON_CLASS\} !w-14 !rounded-full !bg-red-600/);
+  assert.match(room, /const CALL_BAR_HANGUP_CLASS = `\$\{CALL_BAR_BUTTON_CLASS\} !w-14 !rounded-full !bg-danger-600/);
   assert.match(room, /\{isConnectedToVoice && !playerFullscreen && <div className=\{`call-controls-wrap relative shrink-0 [^`]*`\}><div ref=\{onCallBarPopoverHost\} className="call-bar-popover-host absolute bottom-full left-1\/2 z-\[600\] h-0 w-0" \/><div className="call-controls-bar [^"]*" role="toolbar" aria-label="Controles da chamada">\{renderCallControls\(\)\}<\/div><div ref=\{setStreamButtonsHost\} className="call-stream-buttons [^"]*" \/><\/div>\}/);
   // botões da tela compartilhada (PiP, outra janela, tela cheia) entram por portal na linha da barra, à direita
   assert.match(room, /buttonsHost=\{isConnectedToVoice && !playerFullscreen \? streamButtonsHost : null\}/);
@@ -2338,7 +2339,7 @@ test("tela cheia com voz ganha a barra de chamada centralizada embaixo, com popo
   assert.match(shell, /isExternallyPinned=\{\(\) => Boolean\(fullscreenPopoverHostRef\.current\?\.childElementCount\)\}/);
   // régua: 48 de altura, raio 8, ícone 24; mutado = ícone vermelho
   assert.match(room, /const CALL_BAR_BUTTON_CLASS = "!h-12 !w-12 !rounded-lg/);
-  assert.match(room, /const CALL_BAR_MUTED_CLASS = "!text-red-400";/);
+  assert.match(room, /const CALL_BAR_MUTED_CLASS = "!text-danger-400";/);
   // a pílula antiga do canto superior direito não volta
   assert.doesNotMatch(room, /aria-label="Controles de voz em tela cheia"/);
   assert.doesNotMatch(room, /playerFullscreen && isConnectedToVoice && <div className=\{`absolute right-3\.5 top-3\.5/);
@@ -2452,10 +2453,10 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   assert.match(grid, /data-speaking=\{speaking \|\| undefined\}/);
   // tocando som do soundboard: anel azul, distinto do de fala e com prioridade sobre ele, e anunciado no rótulo
   assert.match(layout, /playingSound\?: boolean/);
-  assert.match(grid, /transition-shadow duration-200 \$\{playingSound \? "ring-\[3px\] ring-sky-400" : speaking \? "ring-\[3px\] ring-brand-400"/);
+  assert.match(grid, /transition-shadow duration-200 \$\{playingSound \? "ring-\[3px\] ring-sound-400" : speaking \? "ring-\[3px\] ring-brand-400"/);
   assert.match(grid, /\$\{playingSound \? ", tocando som" : ""\}/);
   assert.match(workspace, /playingSound: soundboardPlayingIds\.includes\(member\.userId\)/);
-  assert.match(workspace, /memberPlayingSound \? "ring-2 ring-sky-400 ring-offset-2 ring-offset-stone-100 dark:ring-offset-stone-900" : memberSpeaking/);
+  assert.match(workspace, /memberPlayingSound \? "ring-2 ring-sound-400 ring-offset-2 ring-offset-stone-100 dark:ring-offset-stone-900" : memberSpeaking/);
   assert.match(workspace, /speaking: speakingUserIds\.includes\(member\.userId\) && !member\.muted && !member\.outputMuted/);
   assert.doesNotMatch(grid, /#(?:23a55a|3ba55c|5865f2)/i);
   assert.match(grid, />Ao vivo</);
@@ -2520,7 +2521,7 @@ test("cargos de servidor, lista de membros e sair ao lado do tema (2026-10-30)",
   // sair: mesmo IconButton de 32 dos headerActions, logo depois do tema, chamando o logout existente
   assert.match(workspace, /<RiMoonFill className="h-5 w-5" \/>\}<\/IconButton>\s*\{\/\*[^*]*\*\/\}\s*<IconButton size="sm" className="logout-trigger [^"]*" onClick=\{onLogout\} aria-label="Sair" title="Sair"><RiLogoutBoxRFill className="h-5 w-5" \/><\/IconButton>/);
   // lista: título 12 caixa alta com padding 24 8 4 16, linha de 42 com raio 4, offline a 35% sem ponto, nome na cor do cargo
-  assert.match(memberList, /pb-1 pl-4 pr-2 pt-6 text-xs font-semibold uppercase leading-4 tracking-\[0\.02em\]/);
+  assert.match(memberList, /pb-1 pl-4 pr-2 pt-6 text-xs font-semibold leading-4 text-stone-500/);
   assert.match(memberList, /flex h-\[42px\] w-full items-center gap-3 rounded-md/);
   assert.match(memberList, /online \? "" : "opacity-35/);
   assert.match(memberList, /\{online && <i className=\{`absolute -bottom-0\.5 -right-0\.5 h-3\.5 w-3\.5 rounded-full ring-\[3px\] ring-stone-100/);

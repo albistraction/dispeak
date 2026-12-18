@@ -37,7 +37,7 @@ function MessagePreview({ preferences }: { preferences: AppPreferences }) {
   const textStyle = { fontSize: preferences.chatFontSize, lineHeight: 1.375 };
   const author = (name: string, color: string) => <b className="font-semibold" style={{ color }}>{name}</b>;
   const message = (name: string, color: string, initial: string, lines: string[], first: boolean) => compact
-    ? <div style={{ marginTop: first ? 0 : preferences.messageGroupSpacing }}>{lines.map((line, index) => <p key={line} className="flex gap-2 text-stone-800 dark:text-stone-100" style={textStyle}><time className="w-14 shrink-0 pt-0.5 text-right text-[11px] text-stone-400 dark:text-stone-500">{time}</time><span className="min-w-0">{index === 0 && <>{author(name, color)} </>}{line}</span></p>)}</div>
+    ? <div style={{ marginTop: first ? 0 : preferences.messageGroupSpacing }}>{lines.map((line, index) => <p key={line} className="flex gap-2 text-stone-800 dark:text-stone-100" style={textStyle}><time className="w-14 shrink-0 pt-0.5 text-right text-xs text-stone-400 dark:text-stone-500">{time}</time><span className="min-w-0">{index === 0 && <>{author(name, color)} </>}{line}</span></p>)}</div>
     : <div className="relative pl-14" style={{ marginTop: first ? 0 : preferences.messageGroupSpacing }}>
       <span className="absolute left-2 top-0.5 grid h-10 w-10 place-items-center rounded-full text-sm font-semibold text-white" style={{ background: color }} aria-hidden="true">{initial}</span>
       <p className="flex items-baseline gap-2" style={textStyle}>{author(name, color)}<time className="text-xs text-stone-400 dark:text-stone-500">{time}</time></p>
@@ -153,12 +153,12 @@ export function NotificationSettings() {
         <span className="flex gap-2"><Button size="sm" onClick={() => set({ uiSounds: allSounds(true) })}>Ligar todos</Button><Button size="sm" onClick={() => set({ uiSounds: allSounds(false) })}>Desligar todos</Button></span>
       </div>
       {UI_SOUND_SECTIONS.map((section) => <section key={section.title} className="grid gap-1.5" aria-label={`Sons: ${section.title}`}>
-        <h4 className="text-xs font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">{section.title}</h4>
+        <h4 className="text-xs font-semibold text-stone-500 dark:text-stone-400">{section.title}</h4>
         <ul className="grid divide-y divide-stone-200 rounded-lg border border-stone-200 dark:divide-stone-700 dark:border-stone-700">
           {section.toggles.map((toggle) => { const meta = SOUND_LABELS[toggle]; const on = preferences.uiSounds[toggle]; return <li key={toggle} className="flex items-center gap-3 px-3 py-2.5">
             <span className="grid min-w-0 flex-1 gap-0.5"><span id={`pref-sound-${toggle}-label`} className="text-sm font-medium text-stone-800 dark:text-stone-100">{meta.label}</span><small className="text-xs text-stone-500 dark:text-stone-400">{meta.hint}</small></span>
             <IconButton size="sm" disabled={!on || preferences.uiSoundVolume === 0} onClick={() => { primeUiSounds(); playUiSound(meta.sample); }} aria-label={`Ouvir: ${meta.label}`} title="Ouvir"><RiPlayFill className="h-4 w-4" /></IconButton>
-            <button type="button" role="switch" aria-checked={on} aria-labelledby={`pref-sound-${toggle}-label`} className={`relative h-6 w-10 shrink-0 rounded-full transition-colors ${on ? "bg-brand-500" : "bg-stone-300 dark:bg-stone-600"}`} onClick={() => set({ uiSounds: { ...preferences.uiSounds, [toggle]: !on } })}><i className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-[left] ${on ? "left-[18px]" : "left-0.5"}`} aria-hidden="true" /></button>
+            <button type="button" role="switch" aria-checked={on} aria-labelledby={`pref-sound-${toggle}-label`} className={`relative h-6 w-10 shrink-0 rounded-full transition-colors ${on ? "bg-brand-500" : "bg-stone-300 dark:bg-stone-600"}`} onClick={() => set({ uiSounds: { ...preferences.uiSounds, [toggle]: !on } })}><i className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-sm left-0.5 transition-transform duration-160 ease-in-out ${on ? "translate-x-4" : ""}`} aria-hidden="true" /></button>
           </li>; })}
         </ul>
       </section>)}

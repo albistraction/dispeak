@@ -26,15 +26,15 @@ export function connectionQuality(sample: PingSample | undefined): ConnectionQua
 /** Cor do ícone de sinal e do rótulo "Voz conectada" por qualidade (tokens do Concord). */
 export const CONNECTION_QUALITY_TEXT: Record<ConnectionQuality, string> = {
   good: "text-brand-700 dark:text-brand-300",
-  fair: "text-amber-600 dark:text-amber-400",
-  poor: "text-red-600 dark:text-red-400",
+  fair: "text-warn-600 dark:text-warn-400",
+  poor: "text-danger-600 dark:text-danger-400",
 };
 
 /** Mesmas cores com `!`, para vencer a cor padrão do IconButton da doca. */
 export const CONNECTION_QUALITY_ICON: Record<ConnectionQuality, string> = {
   good: "!text-brand-600 dark:!text-brand-300",
-  fair: "!text-amber-600 dark:!text-amber-400",
-  poor: "!text-red-600 dark:!text-red-400",
+  fair: "!text-warn-600 dark:!text-warn-400",
+  poor: "!text-danger-600 dark:!text-danger-400",
 };
 
 /** Janela do gráfico: os últimos 5 minutos. */
@@ -77,7 +77,7 @@ function PingChart({ samples, now }: { samples: PingSample[]; now: number }) {
     <svg className="block h-auto w-full" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Histórico de ping dos últimos 5 minutos, escala até ${max} ms`}>
       {[max, max / 2, 0].map((value) => <g key={value}>
         <line x1={LEFT} x2={W} y1={y(value)} y2={y(value)} className="stroke-stone-200 dark:stroke-white/10" strokeWidth="1" strokeDasharray={value ? "3 3" : undefined} />
-        <text x={LEFT - 6} y={y(value)} dy="0.32em" textAnchor="end" className="fill-stone-400 text-[10px] tabular-nums dark:fill-stone-500">{value} ms</text>
+        <text x={LEFT - 6} y={y(value)} dy="0.32em" textAnchor="end" className="fill-stone-400 text-xs tabular-nums dark:fill-stone-500">{value} ms</text>
       </g>)}
       {lines.map((points, index) => <polyline key={index} points={points} fill="none" className="stroke-brand-500 dark:stroke-brand-400" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />)}
       {last && <circle cx={x(last.at)} cy={y(last.latencyMs!)} r="3" className="fill-brand-500 dark:fill-brand-400" />}
@@ -87,7 +87,7 @@ function PingChart({ samples, now }: { samples: PingSample[]; now: number }) {
 
 const ms = (value: number | null | undefined) => value == null ? "—" : `${Math.round(value)} ms`;
 const SECTION_CLASS = "border-t border-stone-200 px-4 py-2.5 text-xs/4 dark:border-stone-800";
-const SECTION_TITLE_CLASS = "mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400";
+const SECTION_TITLE_CLASS = "mb-1.5 block text-xs font-semibold text-stone-500 dark:text-stone-400";
 const ROW_CLASS = "flex justify-between gap-3";
 const LABEL_CLASS = "shrink-0 text-stone-500 dark:text-stone-400";
 
@@ -98,13 +98,13 @@ const LABEL_CLASS = "shrink-0 text-stone-500 dark:text-stone-400";
    "Testar conexão". */
 export function ConnectionStatsPopover({ stats, loading, samples, now, onClose, onRetry, onRunTest, onCopyDiagnostics }: { stats: VoiceConnectionStats | null; loading: boolean; samples: PingSample[]; now: number; onClose(): void; onRetry(): void; onRunTest(): Promise<ConnectionTestResult> | undefined; onCopyDiagnostics(): Promise<string> | undefined }) {
   const average = averagePing(samples);
-  const statusTone = stats?.status === "connected" ? "text-brand-700 dark:text-brand-300" : stats?.status === "failed" ? "text-red-600 dark:text-red-400" : "text-amber-700 dark:text-amber-300";
+  const statusTone = stats?.status === "connected" ? "text-brand-700 dark:text-brand-300" : stats?.status === "failed" ? "text-danger-600 dark:text-danger-400" : "text-warn-700 dark:text-warn-300";
   const peers = sortPeersByQuality(stats?.perPeer ?? []);
   const voice = summarizeVoiceRtt(peers);
   const spread = pingSpreadMessage(peers);
   const transmission = stats?.transmission ?? null;
   return (
-    <div className="connection-stats-popover absolute bottom-full left-2 z-[600] mb-2 max-h-[calc(100dvh-7rem)] w-80 max-w-[calc(100vw-5.5rem)] overflow-y-auto overscroll-contain rounded-lg border border-stone-200 bg-white text-stone-900 shadow-2xl dark:border-stone-700 dark:bg-stone-900 dark:text-stone-100" role="dialog" aria-label="Estatísticas da conexão">
+    <div className="connection-stats-popover absolute bottom-full left-2 z-[600] animate-menu-in origin-bottom-left mb-2 max-h-[calc(100dvh-7rem)] w-80 max-w-[calc(100vw-5.5rem)] overflow-y-auto overscroll-contain rounded-lg border border-stone-200 bg-white text-stone-900 shadow-2xl dark:border-stone-700 dark:bg-stone-900 dark:text-stone-100" role="dialog" aria-label="Estatísticas da conexão">
       <header className="flex items-center justify-between px-4 pb-1 pt-3">
         <b className={`text-sm font-semibold ${statusTone}`}>{loading && !stats ? "Medindo conexão…" : `Voz ${STATUS_LABELS[stats?.status ?? "waiting"].toLowerCase()}`}</b>
         <button type="button" onClick={onClose} aria-label="Fechar estatísticas" className="grid h-6 w-6 place-items-center rounded text-stone-400 hover:bg-stone-100 hover:text-stone-700 dark:hover:bg-white/5 dark:hover:text-stone-200"><RiCloseFill className="h-4 w-4" /></button>
@@ -136,7 +136,7 @@ export function ConnectionStatsPopover({ stats, loading, samples, now, onClose, 
       </div>}
       {transmission && <div className={SECTION_CLASS}>
         <small className={SECTION_TITLE_CLASS}>Sua transmissão</small>
-        {transmission.saturating && <p className="mb-2 flex gap-2 rounded-md bg-amber-50 p-2 text-amber-800 dark:bg-amber-950/30 dark:text-amber-200" role="alert"><RiAlertFill className="mt-px h-4 w-4 shrink-0" /><span><b className="block font-semibold">Sua transmissão pode estar saturando seu upload.</b>O ping da voz subiu enquanto você transmite. O Dispeak está baixando a taxa da tela para a voz passar na frente.</span></p>}
+        {transmission.saturating && <p className="mb-2 flex gap-2 rounded-md bg-warn-50 p-2 text-warn-800 dark:bg-warn-950/30 dark:text-warn-200" role="alert"><RiAlertFill className="mt-px h-4 w-4 shrink-0" /><span><b className="block font-semibold">Sua transmissão pode estar saturando seu upload.</b>O ping da voz subiu enquanto você transmite. O Dispeak está baixando a taxa da tela para a voz passar na frente.</span></p>}
         <dl className="grid gap-1">
           <div className={ROW_CLASS}><dt className={LABEL_CLASS}>Envio{transmission.viaSfu ? "" : " (por pessoa)"}</dt><dd className="tabular-nums">{transmission.sendKbps == null ? "—" : formatKbps(transmission.sendKbps)}</dd></div>
           <div className={ROW_CLASS}><dt className={LABEL_CLASS}>Limitação</dt><dd className="truncate">{transmission.limitation ? QUALITY_LIMITATION_TEXT[transmission.limitation] ?? transmission.limitation : "—"}</dd></div>
@@ -185,9 +185,9 @@ function ConnectionTestPanel({ onRunTest }: { onRunTest(): Promise<ConnectionTes
   return (
     <div className={SECTION_CLASS}>
       <Button size="sm" className="w-full" disabled={running} onClick={() => void run()}><RiSpeedUpFill className="h-4 w-4" />{running ? `Testando… ${Math.max(1, Math.ceil((CONNECTION_TEST_ESTIMATE_MS - elapsed) / 1000))} s` : result ? "Testar de novo" : "Testar conexão"}</Button>
-      {running && <div className="mt-2 h-1 overflow-hidden rounded-full bg-stone-200 dark:bg-stone-800" role="progressbar" aria-label="Progresso do teste de conexão" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}><div className="h-full rounded-full bg-brand-500 transition-[width] duration-200 dark:bg-brand-400" style={{ width: `${progress}%` }} /></div>}
+      {running && <div className="mt-2 h-1 overflow-hidden rounded-full bg-stone-200 dark:bg-stone-800" role="progressbar" aria-label="Progresso do teste de conexão" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}><div className="h-full origin-left rounded-full bg-brand-500 transition-transform duration-220 ease-out dark:bg-brand-400" style={{ transform: `scaleX(${progress / 100})` }} /></div>}
       {!running && !result && !failed && <p className="mt-1.5 text-stone-500 dark:text-stone-400">Mede ping, upload e rota em uns 10 s. Bom antes de transmitir; durante o teste a sua voz pode atrasar um pouco.</p>}
-      {failed && <p className="mt-1.5 text-red-600 dark:text-red-400" role="alert">Não deu para testar agora. Confira se a voz está conectada e tente de novo.</p>}
+      {failed && <p className="mt-1.5 text-danger-600 dark:text-danger-400" role="alert">Não deu para testar agora. Confira se a voz está conectada e tente de novo.</p>}
       {result && advice && <div className="mt-2" aria-live="polite">
         <b className={`block text-sm/5 font-semibold ${CONNECTION_QUALITY_TEXT[advice.tone]}`}>{advice.headline}</b>
         <dl className="mt-1.5 grid gap-1">
@@ -219,7 +219,7 @@ function DiagnosticsCopyPanel({ onCopy }: { onCopy(): Promise<string> | undefine
   return (
     <div className={SECTION_CLASS}>
       <Button size="sm" variant="ghost" className="w-full" disabled={state === "copying"} onClick={() => void copy()}><RiFileCopyFill className="h-4 w-4" />{state === "copied" ? "Diagnóstico copiado" : "Copiar diagnóstico técnico"}</Button>
-      <p className={`mt-1.5 ${state === "failed" ? "text-red-600 dark:text-red-400" : "text-stone-500 dark:text-stone-400"}`} role={state === "failed" ? "alert" : undefined}>{state === "failed" ? "Não deu para copiar. Confira se a voz está conectada e tente de novo." : "Números da conexão para anexar a um relato de problema. Sem nomes, endereços nem áudio."}</p>
+      <p className={`mt-1.5 ${state === "failed" ? "text-danger-600 dark:text-danger-400" : "text-stone-500 dark:text-stone-400"}`} role={state === "failed" ? "alert" : undefined}>{state === "failed" ? "Não deu para copiar. Confira se a voz está conectada e tente de novo." : "Números da conexão para anexar a um relato de problema. Sem nomes, endereços nem áudio."}</p>
     </div>
   );
 }

@@ -21,7 +21,7 @@ function PeopleStack({ people }: { people: ServerRailPerson[] }) {
   const rest = people.length - visible.length;
   return <span className="flex items-center">
     {visible.map((person, index) => <span key={person.userId} className={`rounded-full ring-2 ring-white dark:ring-stone-900 ${index ? "-ml-2" : ""}`}><ProfileAvatar name={person.displayName} url={person.avatarUrl} accent={person.accentColor} size="xs" className="!h-7 !w-7" /></span>)}
-    {rest > 0 && <span className="-ml-2 grid h-7 min-w-7 place-items-center rounded-full bg-stone-100 px-1.5 text-[11px] font-semibold tabular-nums text-stone-600 ring-2 ring-white dark:bg-stone-800 dark:text-stone-300 dark:ring-stone-900">+{rest}</span>}
+    {rest > 0 && <span className="-ml-2 grid h-7 min-w-7 place-items-center rounded-full bg-stone-100 px-1.5 text-xs font-semibold tabular-nums text-stone-600 ring-2 ring-white dark:bg-stone-800 dark:text-stone-300 dark:ring-stone-900">+{rest}</span>}
   </span>;
 }
 

@@ -112,38 +112,42 @@ export default function AccountGate() {
     setError("");
   }
 
-  const heading = accountMode === "register" ? "Pedir uma conta" : accountMode === "forgot" ? "Recuperar senha" : accountMode === "reset" ? "Criar nova senha" : "Boas-vindas de volta!";
-  const subheading = accountMode === "register" ? "A primeira conta criada vira administradora. As próximas só entram após aprovação." : accountMode === "forgot" ? "Informe o e-mail da sua conta. Enviaremos um link seguro para você." : accountMode === "reset" ? "Escolha uma senha nova com pelo menos 12 caracteres." : "Que bom ver você de novo por aqui!";
+  const heading = accountMode === "register" ? "Pedir uma conta" : accountMode === "forgot" ? "Recuperar senha" : accountMode === "reset" ? "Criar nova senha" : "Entrar no Dispeak";
+  const subheading = accountMode === "register" ? "A primeira conta criada vira administradora. As próximas só entram após aprovação." : accountMode === "forgot" ? "Informe o e-mail da sua conta. Enviaremos um link seguro para você." : accountMode === "reset" ? "Escolha uma senha nova com pelo menos 12 caracteres." : "Use o e-mail e a senha da sua conta.";
 
   if (loading) return <main data-theme={theme}><ShellSkeleton /></main>;
 
   const fieldLabel = "grid gap-1.5";
   const labelText = "text-sm font-semibold text-stone-700 dark:text-stone-200";
-  const fieldControl = "h-11 !rounded-md !text-base";
-  const required = <span className="ml-0.5 text-red-500" aria-hidden="true">*</span>;
-  const link = "font-semibold text-brand-600 hover:underline dark:text-brand-300";
+  const fieldControl = "h-11 !text-base";
+  const required = <span className="ml-0.5 text-danger-500" aria-hidden="true">*</span>;
+  /* Link de texto com área de toque de 44 (min-h-11) e sublinhado sempre visível: não depende só da cor. */
+  const link = "inline-flex min-h-11 items-center rounded-md font-semibold text-stone-900 underline decoration-stone-300 underline-offset-4 hover:decoration-stone-900 dark:text-stone-50 dark:decoration-stone-600 dark:hover:decoration-stone-50";
+  const busyLabel = accountMode === "register" ? "Enviando pedido…" : accountMode === "forgot" ? "Enviando link…" : accountMode === "reset" ? "Salvando…" : "Entrando…";
 
   if (!user) return (
-    <main className="relative grid min-h-screen place-items-center overflow-hidden bg-brand-50 px-4 py-24 sm:px-6 dark:bg-brand-950" data-theme={theme}>
-      <ConvergingLegs />
-      <span className="absolute left-5 top-5 flex items-center gap-2.5 sm:left-8 sm:top-7"><BrandMark className="h-10 w-[52px]" /><b className="text-3xl font-bold tracking-tight text-brand-900 dark:text-brand-50">Dispeak</b></span>
-      <div className="relative flex w-full max-w-[480px] rounded-lg bg-white p-6 shadow-[0_24px_60px_-20px_rgb(22_28_23/0.45)] sm:p-8 dark:bg-stone-900 dark:shadow-[0_24px_60px_-20px_rgb(0_0_0/0.8)]">
-        <section className="flex min-w-0 flex-1 flex-col gap-6">
-          {completion === "registration" ? <CompletionPanel title="Pedido enviado" body="O administrador recebeu seu cadastro. Depois que ele aprovar, volte aqui e entre com seu e-mail e senha." action={() => showAccountMode("login")} actionLabel="Voltar ao login" />
+    <main className="flex min-h-svh flex-col bg-stone-50 dark:bg-stone-900" data-theme={theme}>
+      <header className="mx-auto flex h-16 w-full max-w-6xl items-center px-5 sm:px-8"><span className="flex items-center gap-2.5"><BrandMark className="h-7 w-9" /><b className="text-xl font-extrabold tracking-[-0.02em] text-stone-900 dark:text-stone-50">Dispeak</b></span></header>
+      {/* Cartão alinhado à esquerda do mesmo eixo do logo no celular; centralizado só como bloco no desktop. Sem
+          desenho de fundo: a tarefa aqui é entrar. */}
+      <div className="flex flex-1 items-start justify-center px-5 pb-16 pt-6 sm:items-center sm:px-8 sm:pt-0">
+      <div className="w-full max-w-[420px] rounded-2xl border border-stone-200 bg-white p-6 shadow-[0_1px_2px_color-mix(in_oklab,var(--color-stone-900)_5%,transparent),0_24px_48px_-24px_color-mix(in_oklab,var(--color-stone-900)_20%,transparent)] motion-safe:animate-[dispeak-pop-in_220ms_var(--ease-out)] sm:p-8 dark:border-stone-700 dark:bg-stone-800 dark:shadow-none">
+        <section className="flex min-w-0 flex-col gap-6">
+          {completion === "registration" ? <CompletionPanel title="Pedido enviado" body="A administração recebeu seu pedido. Depois da aprovação, volte aqui e entre com seu e-mail e senha." action={() => showAccountMode("login")} actionLabel="Voltar ao login" />
           : completion === "recovery" ? <CompletionPanel title="Confira seu e-mail" body="Se existir uma conta aprovada com esse endereço, você receberá um link válido por 30 minutos." action={() => showAccountMode("login")} actionLabel="Voltar ao login" />
           : completion === "reset" ? <CompletionPanel title="Senha redefinida" body="Sua nova senha já está ativa. Por segurança, as sessões anteriores foram encerradas." action={() => showAccountMode("login")} actionLabel="Entrar novamente" />
           : <>
-            <div className="grid gap-1.5 text-center">
-              <h1 className="text-2xl font-bold tracking-tight text-stone-900 dark:text-stone-50">{heading}</h1>
-              <p className="text-base text-stone-500 dark:text-stone-400">{subheading}</p>
+            <div className="grid gap-1.5">
+              <h1 className="text-balance text-2xl/8 font-bold tracking-[-0.01em] text-stone-900 dark:text-stone-50">{heading}</h1>
+              <p className="text-pretty text-base text-stone-600 dark:text-stone-300">{subheading}</p>
             </div>
             <form className="grid gap-4" onSubmit={submit}>
               {accountMode === "register" && <>
                 <label className={fieldLabel}><span className={labelText}>Nome de exibição{required}</span><TextInput name="displayName" minLength={2} maxLength={80} autoComplete="name" required className={fieldControl} /></label>
-                <label className={fieldLabel}><span className={labelText}>Nome de usuário{required} <span className="font-normal text-stone-400">Seu @nome permanente</span></span>
+                <label className={fieldLabel}><span className={labelText}>Nome de usuário{required} <span className="font-normal text-stone-500 dark:text-stone-400">Seu @nome permanente</span></span>
                   {/* o @ é só um prefixo visual dentro do mesmo campo padrão — sem caixa própria */}
                   <span className="relative block">
-                    <span className="pointer-events-none absolute inset-y-0 left-3 grid place-items-center text-base font-semibold text-stone-400" aria-hidden="true">@</span>
+                    <span className="pointer-events-none absolute inset-y-0 left-3 grid place-items-center text-base font-semibold text-stone-500 dark:text-stone-400" aria-hidden="true">@</span>
                     <TextInput name="username" minLength={3} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,31}" autoComplete="username" required className={`${fieldControl} !pl-8`} />
                   </span>
                 </label>
@@ -156,9 +160,9 @@ export default function AccountGate() {
               {accountMode === "reset" && <label className={fieldLabel}><span className={labelText}>Confirmar nova senha{required}</span><TextInput name="confirmPassword" type="password" minLength={12} maxLength={128} autoComplete="new-password" required className={fieldControl} /></label>}
               <FormError>{error}</FormError>
               <div className="mt-1 grid gap-2.5">
-                <Button type="submit" variant="primary" size="md" disabled={busy} className="h-11 w-full !rounded-md !text-base">{busy ? "Aguarde…" : accountMode === "register" ? "Enviar pedido" : accountMode === "forgot" ? "Enviar link" : accountMode === "reset" ? "Salvar nova senha" : "Entrar"}</Button>
-                <p className="text-sm text-stone-500 dark:text-stone-400">
-                  {accountMode === "login" ? <>Precisa de uma conta? <button type="button" className={link} onClick={() => showAccountMode("register")}>Solicitar cadastro</button></>
+                <Button type="submit" variant="primary" size="md" disabled={busy} className="h-11 w-full !text-base">{busy ? busyLabel : accountMode === "register" ? "Enviar pedido" : accountMode === "forgot" ? "Enviar link" : accountMode === "reset" ? "Salvar nova senha" : "Entrar"}</Button>
+                <p className="flex flex-wrap items-center gap-x-1.5 text-sm text-stone-600 dark:text-stone-300">
+                  {accountMode === "login" ? <>Ainda não tem conta? <button type="button" className={link} onClick={() => showAccountMode("register")}>Pedir uma conta</button></>
                   : accountMode === "register" ? <>Já tem uma conta? <button type="button" className={link} onClick={() => showAccountMode("login")}>Entrar</button></>
                   : <button type="button" className={link} onClick={() => showAccountMode("login")}>Voltar ao login</button>}
                 </p>
@@ -166,6 +170,7 @@ export default function AccountGate() {
             </form>
           </>}
         </section>
+      </div>
       </div>
     </main>
   );
@@ -177,22 +182,11 @@ function CompletionPanel({ title, body, action, actionLabel }: { title: string; 
   return (
     <div className="grid gap-4">
       <div className="grid gap-1.5">
-        <h1 className="text-2xl font-semibold text-stone-900 dark:text-stone-50">{title}</h1>
-        <p className="text-sm text-stone-500 dark:text-stone-400">{body}</p>
+        <h1 className="text-2xl/8 font-bold text-stone-900 dark:text-stone-50">{title}</h1>
+        <p className="text-pretty text-base text-stone-600 dark:text-stone-300">{body}</p>
       </div>
       <Button variant="primary" onClick={action}>{actionLabel}</Button>
     </div>
   );
 }
 
-/* Fundo do login: as três barras da marca ampliadas, subindo da esquerda para trás do cartão.
-   Mesma geometria do logo (BrandMark), tons da marca em baixo contraste. */
-function ConvergingLegs() {
-  return (
-    <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="35 80 125 70" preserveAspectRatio="xMinYMid slice" aria-hidden="true">
-      <path className="fill-brand-200/70 dark:fill-brand-900/70" d="M90.9 84H114Q103.4 88 97.8 96.5L65 146.5H39.8Z" />
-      <path className="fill-brand-300/50 dark:fill-brand-900" d="M113 104H134.9Q123.9 108 118.9 115.5L98.4 146.5H73.7Z" />
-      <path className="fill-brand-400/40 dark:fill-black/40" d="M132.1 125H153Q143.1 129 138.5 136.5L132.3 146.5H107.5Z" />
-    </svg>
-  );
-}

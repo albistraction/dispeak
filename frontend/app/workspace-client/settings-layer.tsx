@@ -33,7 +33,7 @@ export const SETTINGS_LABELS = Object.fromEntries(SETTINGS_GROUPS.flatMap((group
 
 const fold = (value: string) => value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
 /* item do menu: mínimo de 34, raio 8, ícone 20 atenuado, texto 13/18 peso 500; o escolhido ganha fundo e texto forte */
-const settingsItemClass = (active: boolean, danger = false) => `group/item flex min-h-[34px] w-full items-center gap-2 rounded-lg border border-transparent px-2.5 py-[5px] text-left text-[13px]/[18px] font-medium focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand-500 ${danger ? "text-red-600 hover:bg-red-600/10 dark:text-red-400 dark:hover:bg-red-500/15" : active ? "bg-stone-200/80 text-stone-900 dark:bg-white/10 dark:text-white" : "text-stone-600 hover:bg-stone-200/50 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-white/5 dark:hover:text-stone-100"}`;
+const settingsItemClass = (active: boolean, danger = false) => `group/item flex min-h-[34px] w-full items-center gap-2 rounded-lg border border-transparent px-2.5 py-[5px] text-left text-[13px]/[18px] font-medium focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand-500 ${danger ? "text-danger-600 hover:bg-danger-600/10 dark:text-danger-400 dark:hover:bg-danger-500/15" : active ? "bg-stone-200/80 text-stone-900 dark:bg-white/10 dark:text-white" : "text-stone-600 hover:bg-stone-200/50 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-white/5 dark:hover:text-stone-100"}`;
 const settingsIconClass = (active: boolean, danger = false) => `h-5 w-5 shrink-0 ${danger ? "" : active ? "text-stone-700 dark:text-stone-100" : "text-stone-400 group-hover/item:text-stone-600 dark:text-stone-500 dark:group-hover/item:text-stone-300"}`;
 
 /** Rótulo de campo das seções de configuração: 15/20 peso 500. */
@@ -77,7 +77,7 @@ export function SettingsShell<T extends string>({ open, suspended = false, ariaL
           <nav className="thin-scroll -mr-2 min-h-0 flex-1 overflow-y-auto pb-4 pr-2" aria-label="Seções das configurações">
             {groups.length === 0 && <p className="px-2 py-4 text-center text-sm text-stone-500 dark:text-stone-400">Nada encontrado para “{query.trim()}”.</p>}
             {groups.map((group, index) => <section key={group.label ?? `grupo-${index}`} className={`mb-2 grid gap-[3px] ${group.label ? "" : "border-t border-stone-200 pt-2 dark:border-stone-700/70"}`}>
-              {group.label && <h2 className="truncate px-2.5 pb-[3px] pt-1 text-[11px]/4 font-semibold uppercase tracking-[0.02em] text-stone-500 dark:text-stone-400">{group.label}</h2>}
+              {group.label && <h2 className="truncate px-2.5 pb-[3px] pt-1 text-xs/4 font-semibold text-stone-500 dark:text-stone-400">{group.label}</h2>}
               <ul className="grid gap-[3px]">{group.items.map((item) => { const Icon = item.icon; const active = !item.action && section === item.id; return <li key={item.id}><button type="button" className={settingsItemClass(active, item.danger)} aria-current={active ? "page" : undefined} onClick={() => select(item)}><Icon className={settingsIconClass(active, item.danger)} /><span className="min-w-0 flex-1 truncate">{item.label}</span></button></li>; })}</ul>
             </section>)}
           </nav>
@@ -87,7 +87,7 @@ export function SettingsShell<T extends string>({ open, suspended = false, ariaL
             <IconButton size="sm" className="-ml-1 sm:hidden" onClick={() => setMobilePane("menu")} aria-label="Voltar ao menu das configurações"><RiArrowLeftSFill className="h-5 w-5" /></IconButton>
             <h1 id={titleId} className="min-w-0 flex-1 truncate text-lg/6 font-semibold">{title}</h1>
             <span className="flex shrink-0 items-center gap-2">
-              <kbd className="hidden rounded border border-stone-200 px-1.5 font-sans text-[11px]/4 font-semibold text-stone-500 md:inline-block dark:border-stone-700 dark:text-stone-400" aria-hidden="true">Esc</kbd>
+              <kbd className="hidden rounded border border-stone-200 px-1.5 font-sans text-xs/4 font-semibold text-stone-500 md:inline-block dark:border-stone-700 dark:text-stone-400" aria-hidden="true">Esc</kbd>
               <button type="button" className="grid h-[34px] w-[34px] place-items-center rounded-lg border border-transparent text-stone-500 transition-colors hover:bg-stone-100 hover:text-stone-900 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-stone-400 dark:hover:bg-white/10 dark:hover:text-stone-100" onClick={onClose} aria-label="Fechar configurações" data-tooltip="Fechar (Esc)"><RiCloseFill className="h-5 w-5" /></button>
             </span>
           </header>
@@ -118,7 +118,7 @@ export function SettingsBlock({ title, description, actions, children }: { title
 
 /** Interruptor de 40x24 (o mesmo dos cargos e da sensibilidade automática). */
 export function SettingsSwitch({ checked, disabled, labelledBy, onChange }: { checked: boolean; disabled?: boolean; labelledBy: string; onChange(next: boolean): void }) {
-  return <button type="button" role="switch" aria-checked={checked} aria-labelledby={labelledBy} disabled={disabled} className={`relative h-6 w-10 shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${checked ? "bg-brand-500" : "bg-stone-300 dark:bg-stone-600"}`} onClick={() => onChange(!checked)}><i className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-[left] ${checked ? "left-[18px]" : "left-0.5"}`} aria-hidden="true" /></button>;
+  return <button type="button" role="switch" aria-checked={checked} aria-labelledby={labelledBy} disabled={disabled} className={`relative h-6 w-10 shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${checked ? "bg-brand-500" : "bg-stone-300 dark:bg-stone-600"}`} onClick={() => onChange(!checked)}><i className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-sm left-0.5 transition-transform duration-160 ease-in-out ${checked ? "translate-x-4" : ""}`} aria-hidden="true" /></button>;
 }
 
 export function SettingsSwitchRow({ id, label, hint, checked, disabled, onChange }: { id: string; label: string; hint?: ReactNode; checked: boolean; disabled?: boolean; onChange(next: boolean): void }) {

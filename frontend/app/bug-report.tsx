@@ -173,7 +173,7 @@ export const BugReportWidget = forwardRef<BugReportHandle, { onCelebratingChange
         {dustBurst > 0 && DUST_ANGLES.map((angle) => (
           <span key={`${dustBurst}-${angle}`} aria-hidden className="bug-dust pointer-events-none z-[1301]" style={{ left: bugPos.x, top: bugPos.y, "--dust-angle": `${angle}deg` } as CSSProperties} />
         ))}
-        <div aria-hidden className="bug-runner pointer-events-none z-[1302]" style={{ left: bugPos.x, top: bugPos.y }}>
+        <div aria-hidden className="bug-runner pointer-events-none z-[1302]" style={{ left: 0, top: 0, translate: `${bugPos.x}px ${bugPos.y}px` }}>
           <RiBugFill className={`h-7 w-7 text-brand-500 drop-shadow-lg dark:text-brand-300 ${phase === "run-in" || phase === "run-out" ? "animate-bug-scurry" : ""} ${phase === "squash" ? "animate-bug-squash" : ""} ${phase === "unsquash" ? "animate-bug-unsquash" : ""} ${squashedNow && phase !== "squash" ? "scale-x-[1.85] scale-y-[.16]" : ""}`} />
         </div>
       </>, document.body)}

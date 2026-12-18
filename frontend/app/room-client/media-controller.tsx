@@ -98,7 +98,7 @@ export function VolumeControl({ volume, onOpenChange }: { volume: MediaVolume; o
         <span ref={trackRef} className="relative h-full w-1.5 overflow-hidden rounded-full bg-white/20" aria-hidden="true"><span className="absolute inset-x-0 bottom-0 rounded-full bg-brand-400" style={{ height: `${percent}%` }} /></span>
         <span className="pointer-events-none absolute left-1/2 h-3.5 w-3.5 -translate-x-1/2 translate-y-1/2 rounded-full bg-white shadow ring-2 ring-brand-400 transition-transform group-hover/slider:scale-110" style={{ bottom: `${percent}%` }} aria-hidden="true" />
       </span>
-      <span className="text-[10px] font-semibold tabular-nums text-stone-300" aria-hidden="true">{percent}%</span>
+      <span className="text-xs font-semibold tabular-nums text-stone-300" aria-hidden="true">{percent}%</span>
     </span>}
   </span>;
 }
@@ -222,7 +222,7 @@ export function MediaController({ variant, label, kicker, autoHide = true, revea
     {pictureInPicture && <IconButton size="sm" active={pictureInPicture.active} className={MEDIA_BUTTON_CLASS} disabled={!pictureInPicture.supported} onClick={pictureInPicture.onToggle} aria-label={pictureInPicture.active ? "Fechar Picture-in-Picture" : "Abrir Picture-in-Picture"} title={pictureInPicture.supported ? (pictureInPicture.active ? "Fechar Picture-in-Picture" : "Picture-in-Picture") : "Picture-in-Picture indisponível neste navegador"}><RiPictureInPictureFill className="h-4 w-4" /></IconButton>}
     {onPopOut && <IconButton size="sm" className={MEDIA_BUTTON_CLASS} onClick={onPopOut} aria-label={`Abrir ${label} em outra janela`} title="Abrir em outra janela"><RiExternalLinkFill className="h-4 w-4" /></IconButton>}
     {fullscreenButton}
-    {onStopWatching && <IconButton size="sm" className={`media-stop-watching ${MEDIA_BUTTON_CLASS} hover:!text-red-300`} onClick={onStopWatching} aria-label={`Parar de assistir ${label}`} title="Parar de assistir"><RiEyeOffFill className="h-4 w-4" /></IconButton>}
+    {onStopWatching && <IconButton size="sm" className={`media-stop-watching ${MEDIA_BUTTON_CLASS} hover:!text-danger-300`} onClick={onStopWatching} aria-label={`Parar de assistir ${label}`} title="Parar de assistir"><RiEyeOffFill className="h-4 w-4" /></IconButton>}
   </>;
 
   if (variant === "compact") return <div ref={rootRef} className={`media-controller pointer-events-none absolute inset-0 z-[3] flex items-end justify-end p-2 transition-opacity duration-200 ${visible ? "opacity-100" : "opacity-0"}`}>
@@ -231,8 +231,8 @@ export function MediaController({ variant, label, kicker, autoHide = true, revea
 
   const unblockAudio = onUnblockAudio ?? volume?.onUnblock ?? null;
   return <>{unblockAudio && <Button size="sm" variant="primary" className="media-controller-unblock absolute left-1/2 top-1/2 z-[6] -translate-x-1/2 -translate-y-1/2 shadow-lg" onClick={unblockAudio}><RiVolumeUpFill className="h-4 w-4" aria-hidden="true" />Ativar áudio</Button>}<div ref={rootRef} className={`media-controller pointer-events-none absolute inset-0 z-[4] flex flex-col justify-between text-stone-100 transition-opacity duration-200 ${visible ? "opacity-100" : "opacity-0"}`}>
-    <div className="media-controller-header flex items-start gap-3 bg-gradient-to-b from-black/70 to-transparent p-4">
-      <span className="grid min-w-0 gap-0.5">{kicker && <small className="text-[10px] font-bold uppercase tracking-wide text-brand-300">{kicker}</small>}<strong className="truncate text-base font-semibold">{label}</strong></span>
+    <div className="media-controller-header flex items-start gap-3 bg-gradient-to-b from-black/70 via-black/30 to-transparent p-4">
+      <span className="grid min-w-0 gap-0.5">{kicker && <small className="text-xs font-bold text-brand-300">{kicker}</small>}<strong className="truncate text-base font-semibold">{label}</strong></span>
       {!bar && !bottomButtons && <span className={`ml-auto flex shrink-0 items-center gap-1 rounded-lg bg-black/50 p-0.5 ${visible ? controls : "pointer-events-none"}`} onPointerEnter={enterControls} onPointerLeave={leaveControls}>{buttons}</span>}
     </div>
     {bar && <div className={`px-3.5 pb-3.5 ${footer ? "mb-[84px]" : ""}`}>

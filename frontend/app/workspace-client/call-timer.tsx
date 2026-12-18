@@ -29,5 +29,5 @@ const serverSecond = () => 0;
 export function CallTimer({ startedAt, className = "" }: { startedAt: number; className?: string }) {
   const second = useSyncExternalStore(subscribeCallClock, currentSecond, serverSecond);
   const label = second ? formatCallElapsed(second * 1000 - startedAt) : "";
-  return <time className={`shrink-0 font-mono text-xs tabular-nums text-brand-600 dark:text-brand-300 ${className}`} dateTime={new Date(startedAt).toISOString()} title="Tempo da chamada" aria-label={`Chamada em andamento há ${label}`}>{label}</time>;
+  return <time className={`shrink-0 text-xs font-medium tabular-nums text-brand-600 dark:text-brand-300 ${className}`} dateTime={new Date(startedAt).toISOString()} title="Tempo da chamada" aria-label={`Chamada em andamento há ${label}`}>{label}</time>;
 }

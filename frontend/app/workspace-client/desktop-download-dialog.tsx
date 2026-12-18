@@ -24,7 +24,7 @@ export function DesktopDownloadDialog({ open, onClose, choice }: { open: boolean
           return (
             <li key={platform} className={`rounded-xl border p-4 ${recommended ? "border-brand-500/60 bg-brand-500/5 dark:border-brand-400/50 dark:bg-brand-400/10" : "border-stone-200 dark:border-stone-700"}`}>
               <div className="flex items-start gap-4">
-                <span className="mt-0.5 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-stone-100 text-stone-700 dark:bg-stone-800 dark:text-stone-200"><Icon className="h-5 w-5" aria-hidden /></span>
+                <span className="mt-0.5 inline-flex shrink-0 text-stone-500 dark:text-stone-400"><Icon className="h-5 w-5" aria-hidden /></span>
                 <div className="min-w-0 flex-1">
                   <p className="flex flex-wrap items-center gap-2 text-base/5 font-semibold text-stone-900 dark:text-stone-50">
                     {name}
@@ -32,13 +32,13 @@ export function DesktopDownloadDialog({ open, onClose, choice }: { open: boolean
                   </p>
                   <p className="mt-1 text-sm text-stone-500 dark:text-stone-400">{detail}</p>
                 </div>
-                <Button variant={recommended ? "primary" : "secondary"} className="shrink-0" onClick={() => window.open(url, "_blank", "noopener")} aria-label={`Baixar para ${name}`}>
+                <Button variant={recommended ? "primary" : "secondary"} className="shrink-0" onClick={() => window.open(url, "_blank", "noopener")}>
                   <RiDownloadFill className="h-4 w-4" aria-hidden />
-                  Baixar
+                  Baixar para {name}
                 </Button>
               </div>
               {platform === "linux" && (
-                <div className="mt-3 sm:pl-14">
+                <div className="mt-3 sm:pl-9">
                   <p className="text-sm text-stone-500 dark:text-stone-400">Depois de baixar, no terminal:</p>
                   <pre className="thin-scroll mt-1.5 overflow-x-auto rounded-lg bg-stone-100 px-3 py-2 font-mono text-[13px]/5 text-stone-800 dark:bg-stone-950 dark:text-stone-200">{LINUX_INSTALL}</pre>
                 </div>

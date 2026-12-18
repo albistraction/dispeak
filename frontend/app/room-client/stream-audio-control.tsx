@@ -128,19 +128,19 @@ export function StreamAudioControl({ volume, className = "", contextMenu = false
       onPointerEnter={(event) => { if (event.pointerType !== "touch") setHover(true); }} onPointerLeave={() => setHover(false)} onPointerDown={(event) => { if (event.pointerType === "touch") setTouchOpen(true); }}
       onFocus={() => setFocusInside(true)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusInside(false); }}>
       {blocked ? <button type="button" className="stream-audio-unblock flex h-8 items-center gap-1.5 rounded-lg bg-brand-600 px-2.5 text-xs font-semibold text-white hover:bg-brand-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-300" onClick={() => volume.onUnblock?.()}><RiVolumeUpFill className="h-4 w-4" aria-hidden="true" />Ativar áudio</button> : <>
-        <button ref={buttonRef} type="button" className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-brand-400 ${muted ? "text-red-300" : ""}`}
+        <button ref={buttonRef} type="button" className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-brand-400 ${muted ? "text-danger-300" : ""}`}
           aria-label={muted ? `Ativar áudio de ${volume.label}` : `Mutar ${volume.label}`} aria-haspopup={contextMenu ? "menu" : undefined} aria-expanded={contextMenu ? Boolean(menu) : undefined} aria-controls={menu ? menuId : undefined}
           title={muted ? "Ativar áudio" : `Mutar${contextMenu ? " (botão direito: mais opções)" : ""}`} onClick={volume.onToggleMute} onKeyDown={onButtonKey}><Icon className="h-4 w-4" /></button>
-        <span className={`flex items-center gap-2 overflow-hidden transition-[width,padding] duration-200 ${expanded ? "w-36 pr-2.5" : "w-0"}`}>
+        <span className={`flex items-center gap-2 overflow-hidden transition-opacity duration-160 ease-out ${expanded ? "w-36 pr-2.5 opacity-100" : "w-0 opacity-0"}`}>
           <input type="range" min={0} max={100} step={5} value={percent} className="range-slider min-w-0 flex-1 text-brand-400 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-400" style={filledTrack(percent)}
             onChange={(event) => volume.onChange(Number(event.target.value) / 100)} aria-label={`Volume de ${volume.label}`} aria-valuetext={`${percent}%`} />
-          <small className="w-8 shrink-0 text-right text-[10px] font-semibold tabular-nums text-stone-300" aria-hidden="true">{percent}%</small>
+          <small className="w-8 shrink-0 text-right text-xs font-semibold tabular-nums text-stone-300" aria-hidden="true">{percent}%</small>
         </span>
       </>}
     </div>
     {menu && createPortal(<div ref={menuRef} id={menuId} role="menu" aria-label={`Controles de áudio: ${volume.label}`} tabIndex={-1} onKeyDown={onMenuKey} onContextMenu={(event) => event.preventDefault()}
       className="stream-audio-menu fixed z-[600] grid gap-0.5 rounded-xl border border-stone-200 bg-white p-1.5 text-stone-800 shadow-2xl dark:border-stone-700 dark:bg-stone-900 dark:text-stone-100" style={{ left: menu.left, top: menu.top, width: MENU_SIZE.width }}>
-      <div className="truncate px-2 pb-1 pt-0.5 text-[11px] font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">{volume.label.charAt(0).toUpperCase() + volume.label.slice(1)}</div>
+      <div className="truncate px-2 pb-1 pt-0.5 text-xs font-semibold text-stone-500 dark:text-stone-400">{volume.label.charAt(0).toUpperCase() + volume.label.slice(1)}</div>
       <button type="button" role="menuitemcheckbox" aria-checked={muted} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-stone-100 focus-visible:bg-stone-100 focus-visible:outline-2 focus-visible:outline-brand-400 dark:hover:bg-white/10 dark:focus-visible:bg-white/10" onClick={volume.onToggleMute}>
         <RiVolumeMuteFill className="h-4 w-4 shrink-0 text-stone-500 dark:text-stone-400" aria-hidden="true" /><span className="flex-1">Mutar transmissão</span>
         <span className={`grid h-4 w-4 shrink-0 place-items-center rounded border ${muted ? "border-brand-500 bg-brand-500 text-white" : "border-stone-300 dark:border-stone-600"}`} aria-hidden="true">{muted && <RiCheckFill className="h-3 w-3" />}</span>

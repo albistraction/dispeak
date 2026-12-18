@@ -24,6 +24,6 @@ export function AnimatedImage({ src, alt, animation, badge, className = "", load
   return <span className="relative inline-block max-w-full align-top" onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)} onFocus={() => setHovered(true)} onBlur={() => setHovered(false)}>
     <img className={`${className} ${playing || !frameReady ? "" : "invisible"}`} src={src} alt={alt} loading={loading} onLoad={drawFirstFrame} />
     <canvas ref={canvasRef} className={`${className} pointer-events-none absolute inset-0 h-full w-full ${playing || !frameReady ? "hidden" : ""}`} aria-hidden="true" />
-    {badge && !playing && frameReady && <b className="pointer-events-none absolute bottom-1.5 left-1.5 rounded bg-stone-950/70 px-1 text-[10px]/4 font-semibold tracking-wide text-white" aria-hidden="true">{badge}</b>}
+    {badge && !playing && frameReady && <b className="pointer-events-none absolute bottom-1.5 left-1.5 rounded bg-stone-950/70 px-1 text-xs/4 font-semibold tracking-wide text-white" aria-hidden="true">{badge}</b>}
   </span>;
 }
