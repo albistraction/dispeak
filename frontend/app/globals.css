@@ -170,17 +170,17 @@
   /* Escuro por elevação: 950 trilho de servidores e campos fundos, 900 barra lateral e cartões, 800 área do chat,
      700 bordas e hover, 600 bordas fortes. Texto 50–400 passa de 4,5:1 sobre 800/900; 500 é o secundário. */
   [data-theme="dark"] {
-    --color-stone-50: #f3f6f4;
-    --color-stone-100: #e5e9e6;
-    --color-stone-200: #d1d5d2;
-    --color-stone-300: #babfbb;
-    --color-stone-400: #9ea39f;
-    --color-stone-500: #888e89;
-    --color-stone-600: #393f3b;
-    --color-stone-700: #282d29;
-    --color-stone-800: #191d1a;
-    --color-stone-900: #121613;
-    --color-stone-950: #0c0f0d;
+    --color-stone-50: #f4f4f6;
+    --color-stone-100: #e9e9ed;
+    --color-stone-200: #d6d6dc;
+    --color-stone-300: #bdbdc5;
+    --color-stone-400: #9c9ca6;
+    --color-stone-500: #84848f;
+    --color-stone-600: #34343b;
+    --color-stone-700: #25252b;
+    --color-stone-800: #17171b;
+    --color-stone-900: #0f0f12;
+    --color-stone-950: #070709;
   }
   body {
     min-width: 320px;
