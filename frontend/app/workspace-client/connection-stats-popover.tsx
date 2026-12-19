@@ -37,6 +37,18 @@ export const CONNECTION_QUALITY_ICON: Record<ConnectionQuality, string> = {
   poor: "!text-danger-600 dark:!text-danger-400",
 };
 
+/** Quantas das quatro barras acendem por qualidade. */
+const SIGNAL_BARS_LIT: Record<ConnectionQuality, number> = { good: 4, fair: 2, poor: 1 };
+
+/** Sinal da chamada na doca: quatro barras que acendem pela qualidade, na cor do token do estado (currentColor).
+ *  As apagadas ficam no mesmo tom com pouca opacidade; a troca anima só a opacidade. */
+export function SignalBars({ quality, className = "" }: { quality: ConnectionQuality; className?: string }) {
+  const lit = SIGNAL_BARS_LIT[quality];
+  return <svg className={className} viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+    {[5, 8.5, 12, 15.5].map((height, index) => <rect key={height} x={2 + index * 4.5} y={17.5 - height} width="3" height={height} rx="1" className={`transition-opacity duration-220 ease-out ${index < lit ? "opacity-100" : "opacity-25"}`} />)}
+  </svg>;
+}
+
 /** Janela do gráfico: os últimos 5 minutos. */
 export const PING_HISTORY_MS = 5 * 60 * 1000;
 

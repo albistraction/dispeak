@@ -102,10 +102,10 @@ onde houver conflito). Cinco cores com nome, todas no matiz da marca:
 | Nome | Claro | Escuro | Papel |
 |---|---|---|---|
 | Sálvia | `#68806e` (`brand-500`) | `#87a97d` (`brand-400`) | O único destaque: anel de quem fala, seleção, foco, marca. Fundo de botão com texto branco usa `brand-600` (5,9:1); o 500 com branco não passa AA |
-| Tinta | `#151a16` (`stone-900`) | `#f4f4f6` (`stone-50`) | Texto |
-| Sala | `#f8fbf9` (`stone-50`) | `#0f0f12` (`stone-900`) | Fundo da página e do app (também `theme-color`) |
-| Parede | `#e2e8e4` (`stone-200`) | `#25252b` (`stone-700`) | Bordas e superfícies elevadas |
-| Tela | `#0b0e0c` / `#070709` (`stone-950`) | igual | Superfície de vídeo, escura nos dois temas |
+| Tinta | `#151a16` (`stone-900`) | `#f2f5f3` (`stone-50`) | Texto |
+| Sala | `#f8fbf9` (`stone-50`) | `#0e100e` (`stone-900`) | Fundo da página e do app (também `theme-color`) |
+| Parede | `#e2e8e4` (`stone-200`) | `#242624` (`stone-700`) | Bordas e superfícies elevadas |
+| Tela | `#0b0e0c` / `#060806` (`stone-950`) | igual | Superfície de vídeo, escura nos dois temas |
 
 ```css
 @theme {
@@ -129,8 +129,9 @@ onde houver conflito). Cinco cores com nome, todas no matiz da marca:
   destaque, nunca fundo de página inteira (landing rejeitada em 2026-11-18).
 - **Neutros**: a escala `stone` é redefinida em `globals.css` nos dois temas,
   no claro tingida com o matiz da sálvia (OKLCH h 152,7, croma ≤ 0,013), lendo
-  como cinza; no escuro, o quase preto neutro de antes (`#0f0f12`), mantido a
-  pedido do dono em 2026-12-18.
+  como cinza; no escuro, preto moderno: a mesma luminosidade do quase preto antigo, com o
+  tom violeta trocado por um traço de sálvia (croma ≈ 0,005), pedido do dono
+  em 2026-12-18. Não clareie nem esverdeie o escuro.
   Não introduza `gray`/`zinc`/`slate`.
 - **Volume** (2026-12-18): botão primário/perigo com preenchimento sólido
   (`brand-600`/`danger-600`), brilho de 1 px no topo e sombra curta tingida

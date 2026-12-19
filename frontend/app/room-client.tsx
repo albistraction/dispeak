@@ -7812,7 +7812,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           </aside>}
           {activeVoiceChannelId && <div className="mobile-voice-status flex items-center gap-2 border-t border-stone-200 bg-brand-50 px-3 py-2 dark:border-stone-800 dark:bg-brand-950/20">
             <RiPhoneFill className="h-4 w-4 text-brand-600" />
-            <span className="min-w-0 flex-1 text-xs"><b className="block text-brand-700 dark:text-brand-300">Voz conectada</b><small className="block truncate text-stone-500 dark:text-stone-400">{mobileVoiceLabel}</small></span>
+            <span className="min-w-0 flex-1 truncate text-sm font-semibold text-stone-800 dark:text-stone-100">{mobileVoiceLabel}</span>
             <IconButton size="sm" className="text-danger-600 hover:bg-danger-100 dark:hover:bg-danger-950/40" aria-label={mobileVoiceHangupTitle ?? "Desconectar"} title={mobileVoiceHangupTitle ?? "Desconectar"} onClick={onMobileVoiceHangup}><RiPhoneFill className="h-4 w-4 rotate-[135deg]" /></IconButton>
           </div>}
           {/* composer: fundo opaco e sem margem negativa — sobrepor o fim da lista deixava a barra de rolagem dela aparecer ao lado da caixa */}

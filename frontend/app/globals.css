@@ -170,17 +170,17 @@
   /* Escuro por elevação: 950 trilho de servidores e campos fundos, 900 barra lateral e cartões, 800 área do chat,
      700 bordas e hover, 600 bordas fortes. Texto 50–400 passa de 4,5:1 sobre 800/900; 500 é o secundário. */
   [data-theme="dark"] {
-    --color-stone-50: #f4f4f6;
-    --color-stone-100: #e9e9ed;
-    --color-stone-200: #d6d6dc;
-    --color-stone-300: #bdbdc5;
-    --color-stone-400: #9c9ca6;
-    --color-stone-500: #84848f;
-    --color-stone-600: #34343b;
-    --color-stone-700: #25252b;
-    --color-stone-800: #17171b;
-    --color-stone-900: #0f0f12;
-    --color-stone-950: #070709;
+    --color-stone-50: #f2f5f3;
+    --color-stone-100: #e8eae8;
+    --color-stone-200: #d5d7d5;
+    --color-stone-300: #bcbfbd;
+    --color-stone-400: #9b9e9c;
+    --color-stone-500: #838684;
+    --color-stone-600: #333633;
+    --color-stone-700: #242624;
+    --color-stone-800: #161816;
+    --color-stone-900: #0e100e;
+    --color-stone-950: #060806;
   }
   body {
     min-width: 320px;
@@ -471,4 +471,14 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .animate-typing-dot { animation: none; opacity: .7; }
+}
+
+/* Troca de tema como tinta (ui/theme-wipe.ts, 2026-12-18): o instantâneo novo aparece sob uma máscara radial de borda
+   macia que cresce do gatilho. Só vale durante a troca ([data-theme-wipe]); sem suporte a View Transitions, nada disso roda. */
+@property --wipe-r { syntax: "<length>"; inherits: false; initial-value: 0px; }
+html[data-theme-wipe]::view-transition-old(root),
+html[data-theme-wipe]::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+html[data-theme-wipe]::view-transition-new(root) {
+  -webkit-mask-image: radial-gradient(circle at var(--wipe-x) var(--wipe-y), #000 var(--wipe-r), transparent calc(var(--wipe-r) + 32px));
+  mask-image: radial-gradient(circle at var(--wipe-x) var(--wipe-y), #000 var(--wipe-r), transparent calc(var(--wipe-r) + 32px));
 }

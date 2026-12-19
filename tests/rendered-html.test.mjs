@@ -1933,7 +1933,7 @@ test("mobile ≤760px: hambúrguer vira drawer a sidebar de canais e uma barra c
   // 6. cada instância de RoomClient recebe o rótulo já resolvido (servidor/sala ou nome
   // da pessoa) e a função de desconectar certa — sem prop drilling de estado extra
   assert.match(workspace, /mobileVoiceLabel=\{activeVoiceLabel\} mobileVoiceHangupTitle="Encerrar ligação" onMobileVoiceHangup=\{\(\) => void endPrivateCall\(\)\}/);
-  assert.match(workspace, /mobileVoiceLabel=\{`\$\{activeVoiceServerName\} \/ \$\{activeVoiceLabel\}`\} mobileVoiceHangupTitle="Desconectar" onMobileVoiceHangup=\{\(\) => void leaveVoice\(\)\}/);
+  assert.match(workspace, /mobileVoiceLabel=\{activeVoiceLabel\} mobileVoiceHangupTitle="Desconectar" onMobileVoiceHangup=\{\(\) => void leaveVoice\(\)\}/);
 });
 
 test("chat desktop e mobile compartilham mensagens planas e uma única dock de composição", async () => {

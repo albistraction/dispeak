@@ -40,7 +40,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       <head>
         {/* Cor da barra do navegador no celular: o fundo da página em cada tema (stone-50 / stone-900). */}
         <meta name="theme-color" content="#f8fbf9" media="(prefers-color-scheme: light)" />
-        <meta name="theme-color" content="#0f0f12" media="(prefers-color-scheme: dark)" />
+        <meta name="theme-color" content="#0e100e" media="(prefers-color-scheme: dark)" />
         <link rel="preload" href="/fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
         <meta name={RUNTIME_CONFIG_META} content={serializeRuntimeConfig(configFromEnv(process.env))} />
         {/* Antes de qualquer JS do cliente: preferências "concord-*" da marca antiga viram "dispeak-*" (app/legacy-storage.ts). */}
