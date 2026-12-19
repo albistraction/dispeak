@@ -2089,9 +2089,9 @@ test("painel do usuário segue a ordem e a geometria de referência e a barra de
   // (sessão, soundboard, supressão, opções de microfone e áudio, detalhes da conexão). Fora de chamada, a linha compacta de sempre.
   assert.ok(isAscending(order(["Ver estatísticas da conexão", "dockVoice.text", "activeVoiceServerName}</span>", "Desconectar da sala de voz", "own-profile-trigger", "Configurações do usuário", "aria-label=\"Ações da chamada\"", "Mutar microfone", "Mais opções de microfone", "Mutar som", "Mais opções de áudio", "Desligar webcam", "Parar transmissão de tela", "Mais ações da chamada", "Encerrar sessão de filme", "Sons do soundboard", "Supressão de ruído", "Detalhes da conexão"])));
   // 159 com voz (1 + 101 com divisor + 56 + 1) e 58 sem voz: borda real, fundo neutro único (sem bg-brand-50 ao conectar)
-  // o painel flutua: um tom acima das colunas atrás dele (claro: branco sobre stone-100/200; escuro: stone-800 sobre stone-900/950), com borda e sombra
-  assert.match(dock, /user-dock absolute bottom-2 left-2 z-20 max-w-\[calc\(100%-16px\)\] rounded-2xl border border-stone-300\/80 bg-white shadow-xl shadow-stone-900\/15 dark:border-white\/10 dark:bg-stone-800 dark:shadow-black\/50/);
-  assert.doesNotMatch(dock.slice(0, dock.indexOf(">")), /dark:bg-stone-9[05]0/);
+  // o painel flutua com borda e sombra (claro: branco sobre stone-100/200; escuro: stone-950, o fundo do palco, sobre stone-900)
+  assert.match(dock, /user-dock absolute bottom-2 left-2 z-20 max-w-\[calc\(100%-16px\)\] rounded-2xl border border-stone-300\/80 bg-white shadow-xl shadow-stone-900\/15 dark:border-white\/10 dark:bg-stone-950 dark:shadow-black\/50/);
+  // escuro (2026-12-18): o mesmo fundo do palco da chamada (stone-950), para os botões ficarem idênticos aos da barra da chamada
   assert.doesNotMatch(dock.slice(0, dock.indexOf(">")), /bg-brand-50|activeVoiceChannelId \?/);
   assert.match(dock, /<div className="voice-dock-status grid gap-2.5 p-3">/);
   assert.match(dock, /<div className="relative flex items-center justify-between gap-2" aria-label="Ações da chamada">/);
