@@ -361,8 +361,8 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.match(workspace, /RiMicOffFill/);
   assert.match(workspace, /RiVolumeMuteFill/);
   assert.match(workspace, /RiPhoneFill className="h-4 w-4 rotate-\[135deg\]"/);
-  assert.match(workspace, /mediaState\.camera \? <RiVideoOnFill className="h-5 w-5" aria-hidden="true" \/> : <RiVideoOffFill className="h-5 w-5" aria-hidden="true" \/>/);
-  assert.match(workspace, /toggleScreenShare\(\)\}><RiCastFill className="h-5 w-5" aria-hidden="true" \/>/);
+  assert.match(workspace, /mediaState\.camera \? <RiVideoOnFill className="h-5 w-5" \/> : <RiVideoOffFill className="h-5 w-5" \/>/);
+  assert.match(workspace, /toggleScreenShare\(\)\}><RiCastFill className="h-5 w-5" \/>/);
   assert.match(workspace, /toggleSyncSession\(\); \}\}><RiMovieFill className="h-5 w-5 /);
   assert.match(workspace, /toggleQuickNoiseSuppression\(\)\}><RiVoiceprintFill className=\{`h-5 w-5 /);
   assert.doesNotMatch(workspace, /dock-mic|dock-speaker|dock-hangup/);
@@ -986,17 +986,17 @@ test("mantém o compositor visível, organiza mídia no dock e oferece tema e da
   assert.match(roomTypes, /toggleSyncSession\(\): void/);
   assert.match(workspace, /aria-label="Ações da chamada"/);
   // a seção de voz da dock só existe com chamada ativa; com a lista de canais recolhida, os controles de voz vão para o rodapé da barra de servidores
-  assert.match(workspace, /\{activeVoiceChannelId && <div className="voice-dock-status grid gap-2.5 p-3">/);
+  assert.match(workspace, /<div className="voice-dock-status grid gap-2\.5 p-3">\r?\n\s*\{activeVoiceChannelId && <div className="flex items-center gap-2">/);
   assert.match(workspace, /footer=\{sidebarCollapsed \? <span className="flex flex-col items-center gap-1\.5" aria-label="Controles de voz">/);
-  assert.match(workspace, /RiCastFill className="h-5 w-5" aria-hidden="true" \/><\/button>/);
-  assert.match(workspace, /RiVideoOnFill className="h-5 w-5" aria-hidden="true" \/> : <RiVideoOffFill className="h-5 w-5" aria-hidden="true" \/>/);
+  assert.match(workspace, /RiCastFill className="h-5 w-5" \/><\/IconButton>/);
+  assert.match(workspace, /RiVideoOnFill className="h-5 w-5" \/> : <RiVideoOffFill className="h-5 w-5" \/>/);
   assert.match(workspace, /RiMovieFill className="h-5 w-5 /);
   assert.match(workspace, /data-theme=\{theme\}/);
   assert.match(workspace, /dispeak-theme/);
   assert.match(sounds, /"message": \{ tones:/);
   assert.match(room, /chat-terminal primary-chat flex min-h-0 flex-1 flex-col[\s\S]*?ref=\{chatLogRef\}/);
   assert.match(css, /@custom-variant dark \(&:where\(\[data-theme="dark"\], \[data-theme="dark"\] \*\)\)/);
-  assert.match(workspace, /<div className="relative grid grid-cols-5 gap-2" aria-label="Ações da chamada">/);
+  assert.match(workspace, /<div className="relative flex items-center justify-between gap-2" aria-label="Ações da chamada">/);
   assert.match(room, /<form className=\{`relative shrink-0 bg-white px-2 pb-2 dark:bg-stone-800 \$\{activeVoiceChannelId \? "pt-2" : ""\}`\} onSubmit=\{sendMessage\}>/);
 });
 
@@ -1965,10 +1965,10 @@ test("soundboard: o botão só existe durante chamada ativa e o som é evento na
   const roomTypes = await readFile(new URL("frontend/app/room-client/types.ts", root), "utf8");
 
   // mesma condição que já guarda o resto do dock de voz (activeVoiceChannelId) — nunca aparece fora de uma chamada
-  const voiceDock = workspace.slice(workspace.indexOf("{activeVoiceChannelId && <div className=\"voice-dock-status"), workspace.indexOf("{/* linha do usuário"));
+  const voiceDock = workspace.slice(workspace.indexOf("<div className=\"voice-dock-status"), workspace.indexOf("{connectionStatsOpen && <ConnectionStatsPopover"));
   // o mesmo toggle serve o painel (origem "dock", padrão) e as barras de chamada (origem "call", room-client.tsx)
   // painel de voz de 2026-12-18: o soundboard entra pelo menu "Mais" do painel
-  assert.match(voiceDock, /className=\{`soundboard-trigger \$\{VOICE_MORE_ITEM\}`\} aria-expanded=\{soundboardOpen\} onClick=\{\(\) => \{ setDockMoreOpen\(false\); toggleSoundboardPanel\(\); \}\}><RiSoundModuleFill/);
+  assert.match(voiceDock, /\{activeVoiceChannelId && <>\r?\n\s*<button[^\n]*\n\s*<button type="button" role="menuitem" className=\{`soundboard-trigger \$\{VOICE_MORE_ITEM\}`\} aria-expanded=\{soundboardOpen\} onClick=\{\(\) => \{ setDockMoreOpen\(false\); toggleSoundboardPanel\(\); \}\}><RiSoundModuleFill/);
   assert.match(workspace, /function toggleSoundboardPanel\(origin: PopoverOrigin = "dock"\) \{ setQuickAudioMenu\(""\); setConnectionStatsOpen\(false\); setSoundboardTrendingError\(""\); setSoundboardOpen\(!\(soundboardOpen && popoverOrigin === origin\)\); setPopoverOrigin\(origin\); \}/);
   // atribuição ao MyInstants, exigida pelo README do projeto não-oficial
   assert.match(popover, /Sons via MyInstants \(não oficial\)/);
@@ -2051,9 +2051,8 @@ test("shell do layout de comunidade segue a régua de geometria: 72/317, cabeça
   assert.match(workspace, /new ResizeObserver\(/);
   assert.match(workspace, /bottomInset=\{sidebarCollapsed && wideLayout \? 0 : userDockInset\}/);
   assert.match(workspace, /style=\{\{ width: channelListWidth, paddingBottom: userDockInset \}\} aria-label="Canais"/);
-  // painel do usuário: section rotulada a 8/8, largura 72 + canais - 16 (373 no padrão), linha de 58 com recuo de 12 até o avatar
+  // painel do usuário: section rotulada a 8/8, largura 72 + canais - 16 (373 no padrão); conteúdo com padding de 12
   assert.match(workspace, /<section ref=\{userDockRef\} className=\{`user-dock absolute bottom-2 left-2 z-20[^`]*rounded-2xl[\s\S]*?style=\{\{ width: RAIL_WIDTH \+ channelListWidth - 16 \}\} aria-label="Painel do usuário">/);
-  assert.match(workspace, /<div className="flex h-14 items-center gap-1 px-3">/);
   // cabeçalhos de 49 (48 + borda) na coluna de canais, no canal e na lista de membros
   assert.match(workspace, /h-\[49px\] p-2/);
   assert.match(workspace, /<header className="flex h-\[49px\] shrink-0 items-center justify-between gap-2 border-b/);
@@ -2088,22 +2087,24 @@ test("painel do usuário segue a ordem e a geometria de referência e a barra de
   // o rótulo vem de dockVoiceLabel (room-client/call-connection-state.ts): "Voz conectada" só com voz e presença confirmadas
   // painel de voz (2026-12-18): estado/ping e sala, configurações e Sair; cartão da pessoa; Mudo, Áudio, Câmera, Tela e Mais
   // (sessão, soundboard, supressão, opções de microfone e áudio, detalhes da conexão). Fora de chamada, a linha compacta de sempre.
-  assert.ok(isAscending(order(["Ver estatísticas da conexão", "dockVoice.text", "Configurações do usuário", "Desconectar da sala de voz", "own-profile-trigger", "aria-label=\"Ações da chamada\"", "Mutar microfone", "Mutar som", "Desligar webcam", "Parar transmissão de tela", "Mais ações da chamada", "Encerrar sessão de filme", "Sons do soundboard", "Supressão de ruído", "Opções de microfone", "Opções de áudio", "Detalhes da conexão", "{!activeVoiceChannelId && <div className=\"flex h-14", "Mais opções de microfone", "Mais opções de áudio"])));
+  assert.ok(isAscending(order(["Ver estatísticas da conexão", "dockVoice.text", "activeVoiceServerName}</span>", "Desconectar da sala de voz", "own-profile-trigger", "Configurações do usuário", "aria-label=\"Ações da chamada\"", "Mutar microfone", "Mais opções de microfone", "Mutar som", "Mais opções de áudio", "Desligar webcam", "Parar transmissão de tela", "Mais ações da chamada", "Encerrar sessão de filme", "Sons do soundboard", "Supressão de ruído", "Detalhes da conexão"])));
   // 159 com voz (1 + 101 com divisor + 56 + 1) e 58 sem voz: borda real, fundo neutro único (sem bg-brand-50 ao conectar)
   // o painel flutua: um tom acima das colunas atrás dele (claro: branco sobre stone-100/200; escuro: stone-800 sobre stone-900/950), com borda e sombra
   assert.match(dock, /user-dock absolute bottom-2 left-2 z-20 max-w-\[calc\(100%-16px\)\] rounded-2xl border border-stone-300\/80 bg-white shadow-xl shadow-stone-900\/15 dark:border-white\/10 dark:bg-stone-800 dark:shadow-black\/50/);
   assert.doesNotMatch(dock.slice(0, dock.indexOf(">")), /dark:bg-stone-9[05]0/);
   assert.doesNotMatch(dock.slice(0, dock.indexOf(">")), /bg-brand-50|activeVoiceChannelId \?/);
   assert.match(dock, /<div className="voice-dock-status grid gap-2.5 p-3">/);
-  assert.match(dock, /<div className="relative grid grid-cols-5 gap-2" aria-label="Ações da chamada">/);
-  // mudo e sem som em perigo; câmera e tela ligadas na marca; supressão ativa é só cor de ícone no menu, não bloco cheio
-  assert.match(dock, /voiceTileClass\(micControlMuted \? "danger" : "idle"\)/);
-  assert.match(dock, /voiceTileClass\(mediaState\.camera \? "on" : "idle"\)/);
+  assert.match(dock, /<div className="relative flex items-center justify-between gap-2" aria-label="Ações da chamada">/);
+  // os botões da barra da chamada: dois grupos escuros; mudo só pinta o ícone; câmera e tela ligadas enchem de marca;
+  // supressão ativa é só cor de ícone no menu, não bloco cheio
+  assert.equal((dock.match(/<span className=\{DOCK_BAR_GROUP_CLASS\}>/g) ?? []).length, 2);
+  assert.match(workspace, /const DOCK_BAR_GROUP_CLASS = "flex items-center gap-1 rounded-xl bg-stone-900\/90 p-1 shadow-lg shadow-black\/30";/);
+  assert.match(dock, /dockBarActionClass\(mediaState\.camera\)/);
   assert.match(dock, /voiceSettings\.suppressor !== "off" \? "text-brand-600 dark:text-brand-300" : "text-stone-500 dark:text-stone-400"/);
-  // linha do usuário: nome 16/18 e status 12/13; mic e fone divididos (32 + 1 + 16), mutado em vermelho em vez de bg-brand-100
-  assert.match(dock, /<b className="block truncate text-base font-medium leading-\[18px\]">\{profileUser\.displayName\}<\/b><small className="block truncate text-xs leading-\[13px\]/);
-  assert.match(workspace, /const DOCK_SPLIT_MAIN_CLASS = "!rounded-l-lg !rounded-r-none";/);
-  assert.match(workspace, /const DOCK_SPLIT_CARET_CLASS = "voice-dock-shortcut-caret !w-4 !rounded-l-none !rounded-r-lg";/);
+  // cartão: nome 14 semibold e estado 12; mic e fone divididos (40 + 1 + 20) como na barra da chamada, mutado em vermelho
+  assert.match(dock, /<b className="block truncate text-sm font-semibold text-stone-900 dark:text-stone-50">\{profileUser\.displayName\}<\/b><small className=/);
+  assert.match(workspace, /const DOCK_SPLIT_MAIN_CLASS = `\$\{DOCK_BAR_BUTTON_CLASS\} !rounded-r-none !bg-stone-800\/90 !text-stone-100 hover:!bg-stone-700`;/);
+  assert.match(workspace, /const DOCK_SPLIT_CARET_CLASS = "voice-dock-shortcut-caret !h-10 !w-5 !rounded-l-none !rounded-r-lg /);
   assert.equal((dock.match(/<span className="flex gap-px">/g) ?? []).length, 2);
   assert.match(dock, /className=\{`\$\{DOCK_SPLIT_MAIN_CLASS\} \$\{micControlMuted \? DOCK_DANGER_ICON_CLASS : ""\}`\}/);
   assert.doesNotMatch(dock, /active=\{micControlMuted\}/);
@@ -2269,14 +2270,14 @@ test("cronômetro é da CHAMADA, ao lado da sala de voz, e não da pessoa na lin
   const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   const bridge = await readFile(new URL("backend/Realtime/VoiceRosterBridge.cs", root), "utf8");
   const signaling = await readFile(new URL("backend/Realtime/VoiceSignaling.cs", root), "utf8");
-  // a linha compacta (fora de chamada); o cartão do painel de voz diz "Em voz · microfone mudo" de propósito
-  const ownRowStart = workspace.indexOf("className=\"own-profile-trigger -ml-1");
+  // o cartão da pessoa no painel (dentro e fora de chamada)
+  const ownRowStart = workspace.indexOf("className=\"own-profile-trigger");
   const ownRow = workspace.slice(ownRowStart, workspace.indexOf("</button>", ownRowStart));
   assert.ok(ownRowStart >= 0, "faltou a linha do usuário");
 
-  // linha do usuário: só "Em voz" com o alto-falante pequeno, sem cronômetro nem tempo local de entrada
-  assert.match(ownRow, /activeVoiceChannelId \? <><RiVolumeUpFill className="mr-1 inline-block h-3 w-3 align-\[-2px\]" aria-hidden="true" \/>Em voz<\/> : PRESENCE_LABELS\[profileUser\.presenceStatus\]/);
-  assert.doesNotMatch(ownRow, /CallTimer|Em voz ·|padStart/);
+  // cartão: presença fora de chamada; "Em voz" (com o estado do microfone) em chamada; sem cronômetro nem tempo local de entrada
+  assert.match(ownRow, /\{!activeVoiceChannelId \? PRESENCE_LABELS\[profileUser\.presenceStatus\] : outputControlMuted \? "Em voz · som e microfone desligados" : micControlMuted \? "Em voz · microfone mudo" : "Em voz"\}/);
+  assert.doesNotMatch(ownRow, /CallTimer|padStart/);
   assert.doesNotMatch(workspace, /voiceElapsedSeconds|voiceJoinedAtRef/);
 
   // linha da sala de voz: cronômetro à direita do nome, a partir do callStartedAt do canal
