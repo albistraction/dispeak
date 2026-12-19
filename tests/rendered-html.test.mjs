@@ -2087,7 +2087,7 @@ test("painel do usuário segue a ordem e a geometria de referência e a barra de
   // o rótulo vem de dockVoiceLabel (room-client/call-connection-state.ts): "Voz conectada" só com voz e presença confirmadas
   // painel de voz (2026-12-18): estado/ping e sala, configurações e Sair; cartão da pessoa; Mudo, Áudio, Câmera, Tela e Mais
   // (sessão, soundboard, supressão, opções de microfone e áudio, detalhes da conexão). Fora de chamada, a linha compacta de sempre.
-  assert.ok(isAscending(order(["Ver estatísticas da conexão", "dockVoice.text", "activeVoiceServerName}</span>", "Desconectar da sala de voz", "own-profile-trigger", "Configurações do usuário", "aria-label=\"Ações da chamada\"", "Mutar microfone", "Mais opções de microfone", "Mutar som", "Mais opções de áudio", "Desligar webcam", "Parar transmissão de tela", "Mais ações da chamada", "Encerrar sessão de filme", "Sons do soundboard", "Supressão de ruído", "Detalhes da conexão"])));
+  assert.ok(isAscending(order(["Ver estatísticas da conexão", "dockVoice.text", "activeVoiceServerName}</span>", "Configurações do usuário", "Desconectar da sala de voz", "own-profile-trigger", "aria-label=\"Ações da chamada\"", "Mutar microfone", "Mais opções de microfone", "Mutar som", "Mais opções de áudio", "Desligar webcam", "Parar transmissão de tela", "Mais ações da chamada", "Encerrar sessão de filme", "Sons do soundboard", "Supressão de ruído", "Detalhes da conexão"])));
   // 159 com voz (1 + 101 com divisor + 56 + 1) e 58 sem voz: borda real, fundo neutro único (sem bg-brand-50 ao conectar)
   // o painel flutua com borda e sombra (claro: branco sobre stone-100/200; escuro: stone-950, o fundo do palco, sobre stone-900)
   assert.match(dock, /user-dock absolute bottom-2 left-2 z-20 max-w-\[calc\(100%-16px\)\] rounded-2xl border border-stone-300\/80 bg-white shadow-xl shadow-stone-900\/15 dark:border-white\/10 dark:bg-stone-950 dark:shadow-black\/50/);
@@ -2095,15 +2095,15 @@ test("painel do usuário segue a ordem e a geometria de referência e a barra de
   assert.doesNotMatch(dock.slice(0, dock.indexOf(">")), /bg-brand-50|activeVoiceChannelId \?/);
   assert.match(dock, /<div className="voice-dock-status grid gap-2.5 p-3">/);
   assert.match(dock, /<div className="relative flex items-center justify-between gap-2" aria-label="Ações da chamada">/);
-  // os botões da barra da chamada: dois grupos escuros; mudo só pinta o ícone; câmera e tela ligadas enchem de marca;
+  // os botões da barra da chamada, em cor sólida nas duas barras (com transparência, a cor dependia do fundo): dois grupos escuros; mudo só pinta o ícone; câmera e tela ligadas enchem de marca;
   // supressão ativa é só cor de ícone no menu, não bloco cheio
   assert.equal((dock.match(/<span className=\{DOCK_BAR_GROUP_CLASS\}>/g) ?? []).length, 2);
-  assert.match(workspace, /const DOCK_BAR_GROUP_CLASS = "flex items-center gap-1 rounded-xl bg-stone-900\/90 p-1 shadow-lg shadow-black\/30";/);
+  assert.match(workspace, /const DOCK_BAR_GROUP_CLASS = "flex items-center gap-1 rounded-xl bg-stone-900 p-1 shadow-lg shadow-black\/30";/);
   assert.match(dock, /dockBarActionClass\(mediaState\.camera\)/);
   assert.match(dock, /voiceSettings\.suppressor !== "off" \? "text-brand-600 dark:text-brand-300" : "text-stone-500 dark:text-stone-400"/);
   // cartão: nome 14 semibold e estado 12; mic e fone divididos (40 + 1 + 20) como na barra da chamada, mutado em vermelho
   assert.match(dock, /<b className="block truncate text-sm font-semibold text-stone-900 dark:text-stone-50">\{profileUser\.displayName\}<\/b><small className=/);
-  assert.match(workspace, /const DOCK_SPLIT_MAIN_CLASS = `\$\{DOCK_BAR_BUTTON_CLASS\} !rounded-r-none !bg-stone-800\/90 !text-stone-100 hover:!bg-stone-700`;/);
+  assert.match(workspace, /const DOCK_SPLIT_MAIN_CLASS = `\$\{DOCK_BAR_BUTTON_CLASS\} !rounded-r-none !bg-stone-800 !text-stone-100 hover:!bg-stone-700`;/);
   assert.match(workspace, /const DOCK_SPLIT_CARET_CLASS = "voice-dock-shortcut-caret !h-10 !w-5 !rounded-l-none !rounded-r-lg /);
   assert.equal((dock.match(/<span className="flex gap-px">/g) ?? []).length, 2);
   assert.match(dock, /className=\{`\$\{DOCK_SPLIT_MAIN_CLASS\} \$\{micControlMuted \? DOCK_DANGER_ICON_CLASS : ""\}`\}/);

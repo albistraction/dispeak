@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { RiBugFill, RiNotificationFill, RiChat3Fill, RiCheckboxCircleFill, RiCastFill, RiHeadphoneFill, RiMicFill, RiMicOffFill, RiArrowDownSFill, RiArrowRightSFill, RiPhoneFill, RiPlayFill, RiSendPlaneFill, RiVolumeUpFill, RiVolumeMuteFill, RiDeleteBinFill } from "@remixicon/react";
-import { RiFileCopyFill, RiPencilFill, RiGroupFill, RiMoonFill, RiLogoutBoxRFill, RiMenuFill, RiMore2Fill, RiMoreFill, RiMovieFill, RiAddFill, RiSearchFill, RiSettings3Fill, RiVoiceprintFill, RiSunFill, RiSoundModuleFill, RiUserAddFill, RiVideoOnFill, RiVideoOffFill, RiCloseFill, RiSidebarFoldFill, RiSidebarUnfoldFill, RiHashtag, RiArrowDownSLine, RiCheckFill, RiForbidFill } from "@remixicon/react";
+import { RiFileCopyFill, RiPencilFill, RiGroupFill, RiMoonFill, RiLogoutBoxRFill, RiMenuFill, RiMore2Fill, RiMovieFill, RiAddFill, RiSearchFill, RiSettings3Fill, RiVoiceprintFill, RiSunFill, RiSoundModuleFill, RiUserAddFill, RiVideoOnFill, RiVideoOffFill, RiCloseFill, RiSidebarFoldFill, RiSidebarUnfoldFill, RiHashtag, RiArrowDownSLine, RiCheckFill, RiForbidFill } from "@remixicon/react";
 import { api, apiUrl, prefetch } from "./api-client";
 import { BugReportWidget, type BugReportHandle } from "./bug-report";
 import { ensureConcordDesktopBridge, isConcordDesktop, type TrayAudioAction } from "./concord-desktop";
@@ -44,7 +44,7 @@ import { emptyServerDraft } from "./workspace-client/server-profile-form";
 import { CreateServerDialog } from "./workspace-client/create-server-dialog";
 import { CallTimer } from "./workspace-client/call-timer";
 import type { CallGridParticipant } from "./room-client/call-grid-layout";
-import { CONNECTION_QUALITY_ICON, CONNECTION_QUALITY_TEXT, ConnectionStatsPopover, SignalBars, PING_HISTORY_MS, connectionQuality, type PingSample } from "./workspace-client/connection-stats-popover";
+import { CONNECTION_QUALITY_TEXT, ConnectionStatsPopover, PING_HISTORY_MS, connectionQuality, type PingSample } from "./workspace-client/connection-stats-popover";
 import { SoundboardPopover, type SoundboardSound } from "./workspace-client/soundboard-popover";
 import { readSoundboardPrefs, writeSoundboardPrefs, type SoundboardPrefs } from "./room-client/soundboard";
 import { JOIN_MIC_MUTED_KEY, readChannelListWidth, readJoinMuted, readMasterVolume, readMemberVolumes, readMicGain, readMicrophoneDevice, readSidebarCollapsed, prefersDarkScheme, readThemeChoice, subscribeTheme } from "./workspace-client/local-preferences";
@@ -100,13 +100,12 @@ const CHANNEL_DELETE_ACTION_CLASS = `${CHANNEL_ACTION_BASE} hover:text-danger-60
 /* Painel do usuário (2026-12-18): os mesmos botões da barra da chamada (room-client.tsx, CALL_BAR_*), a 40 em vez de 48:
    grupos escuros com botões stone-800, mic e fone divididos com a seta de opções, mudo só pinta o ícone, ligado enche de marca.
    Iguais dentro e fora de chamada; fora dela, câmera e tela ficam desativadas. */
-const DOCK_BAR_GROUP_CLASS = "flex items-center gap-1 rounded-xl bg-stone-900/90 p-1 shadow-lg shadow-black/30";
+const DOCK_BAR_GROUP_CLASS = "flex items-center gap-1 rounded-xl bg-stone-900 p-1 shadow-lg shadow-black/30";
 const DOCK_BAR_BUTTON_CLASS = "!h-10 !w-10 !rounded-lg focus-visible:!outline-brand-300";
-const DOCK_SPLIT_MAIN_CLASS = `${DOCK_BAR_BUTTON_CLASS} !rounded-r-none !bg-stone-800/90 !text-stone-100 hover:!bg-stone-700`;
-const DOCK_SPLIT_CARET_CLASS = "voice-dock-shortcut-caret !h-10 !w-5 !rounded-l-none !rounded-r-lg !bg-stone-800/90 !text-stone-300 hover:!bg-stone-700 hover:!text-stone-100 focus-visible:!outline-brand-300";
+const DOCK_SPLIT_MAIN_CLASS = `${DOCK_BAR_BUTTON_CLASS} !rounded-r-none !bg-stone-800 !text-stone-100 hover:!bg-stone-700`;
+const DOCK_SPLIT_CARET_CLASS = "voice-dock-shortcut-caret !h-10 !w-5 !rounded-l-none !rounded-r-lg !bg-stone-800 !text-stone-300 hover:!bg-stone-700 hover:!text-stone-100 focus-visible:!outline-brand-300";
 const DOCK_DANGER_ICON_CLASS = "!text-danger-400";
-const dockBarActionClass = (active: boolean) => `${DOCK_BAR_BUTTON_CLASS} ${active ? "!bg-brand-500 !text-white hover:!bg-brand-600" : "!bg-stone-800/90 !text-stone-100 hover:!bg-stone-700"}`;
-const VOICE_MORE_ITEM = "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-stone-700 hover:bg-stone-100 disabled:pointer-events-none disabled:opacity-40 dark:text-stone-200 dark:hover:bg-white/5";
+const dockBarActionClass = (active: boolean) => `${DOCK_BAR_BUTTON_CLASS} ${active ? "!bg-brand-500 !text-white hover:!bg-brand-600" : "!bg-stone-800 !text-stone-100 hover:!bg-stone-700"}`;
 const VOICE_QUALITY_DOT = { good: "bg-brand-500", fair: "bg-warn-500", poor: "bg-danger-500" } as const;
 const isWideLayout = () => typeof window !== "undefined" && window.matchMedia(WIDE_LAYOUT_QUERY).matches;
 
@@ -2290,7 +2289,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             <div className="voice-dock-status grid gap-2.5 p-3">
               {activeVoiceChannelId && <div className="flex items-center gap-2">
                 <div className="min-w-0 flex-1">
-                  <button type="button" className={`voice-network-trigger flex max-w-full items-center gap-1.5 rounded text-xs leading-4 hover:underline focus-visible:underline ${CONNECTION_QUALITY_TEXT[dockQuality]}`} aria-expanded={connectionStatsOpen} aria-label="Ver estatísticas da conexão" onClick={toggleConnectionStats}>
+                  <button type="button" className={`voice-network-trigger flex max-w-full items-center gap-1.5 rounded text-xs leading-4 hover:underline focus-visible:underline ${CONNECTION_QUALITY_TEXT[dockQuality]}`} aria-expanded={connectionStatsOpen} aria-label="Ver estatísticas da conexão" data-tooltip="Detalhes da conexão" onClick={toggleConnectionStats}>
                     <i className={`h-1.5 w-1.5 shrink-0 rounded-full ${VOICE_QUALITY_DOT[dockQuality]}`} aria-hidden="true" />
                     <span className="truncate font-medium" aria-live="polite">{dockVoice.tone === "good" ? "Conectado" : dockVoice.text}</span>
                     {dockVoice.tone === "good" && lastPingSample?.latencyMs != null && <span className="shrink-0 tabular-nums text-stone-500 dark:text-stone-400">· {Math.round(lastPingSample.latencyMs)} ms</span>}
@@ -2301,6 +2300,9 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                     {dockStreamBadge && <span className="inline-flex shrink-0" data-tooltip={dockStreamBadge.title}><Badge tone={dockStreamBadge.tone === "live" ? "danger" : dockStreamBadge.tone === "warning" ? "warning" : "neutral"}>{dockStreamBadge.text}</Badge></span>}
                   </button>
                 </div>
+                {/* como no conceito: supressão e configurações ao lado do Sair */}
+                <IconButton size="sm" className={`shrink-0 bg-stone-100 dark:bg-stone-700 ${voiceSettings.suppressor !== "off" ? "!text-brand-600 dark:!text-brand-300" : ""}`} aria-pressed={voiceSettings.suppressor !== "off"} aria-label={voiceSettings.suppressor !== "off" ? "Desligar supressão de ruído" : "Ligar supressão de ruído"} title={voiceSettings.suppressor !== "off" ? "Desligar supressão de ruído" : "Ligar supressão de ruído"} onClick={() => void toggleQuickNoiseSuppression()}><RiVoiceprintFill className="h-5 w-5" /></IconButton>
+                <IconButton size="sm" className="shrink-0 bg-stone-100 dark:bg-stone-700" aria-label="Configurações do usuário" title="Configurações do usuário" onClick={() => void openSettings(settingsSection, true)}><RiSettings3Fill className="h-5 w-5" /></IconButton>
                 <Button variant="danger" size="sm" className="shrink-0" aria-label={activeVoicePrivate ? "Encerrar ligação privada" : "Desconectar da sala de voz"} onClick={() => void (activeVoicePrivate ? endPrivateCall() : leaveVoice())}><RiPhoneFill className="h-4 w-4 rotate-[135deg]" aria-hidden="true" />Sair</Button>
               </div>}
               <div className="flex items-center gap-2">
@@ -2308,7 +2310,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                   <PresenceRing status={profileUser.presenceStatus} dotClassName="dark:!ring-stone-950"><ProfileAvatar name={profileUser.displayName} url={profileUser.avatarUrl} accent={profileUser.accentColor} size="sm" /></PresenceRing>
                   <span className="min-w-0 flex-1"><b className="block truncate text-sm font-semibold text-stone-900 dark:text-stone-50">{profileUser.displayName}</b><small className={`block truncate text-xs ${activeVoiceChannelId && micControlMuted ? "text-danger-600 dark:text-danger-400" : "text-stone-500 dark:text-stone-400"}`}>{!activeVoiceChannelId ? PRESENCE_LABELS[profileUser.presenceStatus] : outputControlMuted ? "Em voz · som e microfone desligados" : micControlMuted ? "Em voz · microfone mudo" : "Em voz"}</small></span>
                 </button>
-                <IconButton size="sm" className="shrink-0 bg-stone-100 dark:bg-stone-700" aria-label="Configurações do usuário" title="Configurações do usuário" onClick={() => void openSettings(settingsSection, true)}><RiSettings3Fill className="h-5 w-5" /></IconButton>
+                {/* fora de chamada não há cabeçalho: as configurações ficam ao lado do cartão */}
+                {!activeVoiceChannelId && <><IconButton size="sm" className={`shrink-0 bg-stone-100 dark:bg-stone-700 ${voiceSettings.suppressor !== "off" ? "!text-brand-600 dark:!text-brand-300" : ""}`} aria-pressed={voiceSettings.suppressor !== "off"} aria-label={voiceSettings.suppressor !== "off" ? "Desligar supressão de ruído" : "Ligar supressão de ruído"} title={voiceSettings.suppressor !== "off" ? "Desligar supressão de ruído" : "Ligar supressão de ruído"} onClick={() => void toggleQuickNoiseSuppression()}><RiVoiceprintFill className="h-5 w-5" /></IconButton><IconButton size="sm" className="shrink-0 bg-stone-100 dark:bg-stone-700" aria-label="Configurações do usuário" title="Configurações do usuário" onClick={() => void openSettings(settingsSection, true)}><RiSettings3Fill className="h-5 w-5" /></IconButton></>}
               </div>
               <div className="relative flex items-center justify-between gap-2" aria-label="Ações da chamada">
                 <span className={DOCK_BAR_GROUP_CLASS}>
@@ -2320,23 +2323,13 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                     <IconButton className={`${DOCK_SPLIT_MAIN_CLASS} ${outputControlMuted ? DOCK_DANGER_ICON_CLASS : ""}`} aria-pressed={outputControlMuted} aria-label={outputControlMuted ? "Ativar som" : "Mutar som"} title={activeVoiceChannelId ? (outputControlMuted ? "Ativar som" : "Mutar som e microfone") : (outputControlMuted ? "Entrar com som mudo" : "Entrar com som e microfone mudos")} onClick={toggleOutputControl}>{outputControlMuted ? <RiVolumeMuteFill className="h-5 w-5" /> : <RiHeadphoneFill className="h-5 w-5" />}</IconButton>
                     <IconButton className={DOCK_SPLIT_CARET_CLASS} aria-haspopup="dialog" aria-expanded={quickAudioMenu === "output"} aria-label="Mais opções de áudio" title="Mais opções de áudio" onClick={() => toggleQuickAudioMenu("output")}><RiArrowDownSFill className="h-4 w-4" /></IconButton>
                   </span>
+                  <IconButton className={dockBarActionClass(mediaState.movie)} disabled={!syncControlsAvailable} aria-pressed={mediaState.movie} aria-label={mediaState.movie ? "Encerrar sessão de filme" : "Abrir sessão de filme"} title={syncControlsAvailable ? (mediaState.movie ? "Encerrar sessão sincronizada" : "Sessão sincronizada") : "Entre na sala exibida para abrir um filme"} onClick={() => activeRoomRef.current?.toggleSyncSession()}><RiMovieFill className="h-5 w-5" /></IconButton>
+                  <IconButton className={`soundboard-trigger ${dockBarActionClass(soundboardOpen)}`} disabled={!activeVoiceChannelId} aria-expanded={soundboardOpen} aria-label="Sons do soundboard" title={activeVoiceChannelId ? "Sons do soundboard" : "Entre em uma sala de voz para tocar sons"} onClick={() => toggleSoundboardPanel()}><RiSoundModuleFill className="h-5 w-5" /></IconButton>
                 </span>
                 <span className={DOCK_BAR_GROUP_CLASS}>
                   <IconButton className={dockBarActionClass(mediaState.camera)} disabled={!mediaControlsAvailable} aria-pressed={mediaState.camera} aria-label={mediaState.camera ? "Desligar webcam" : "Ligar webcam"} title={mediaControlsAvailable ? (mediaState.camera ? "Desligar webcam" : "Ligar webcam") : "Entre em uma sala de voz para usar a webcam"} onClick={() => activeRoomRef.current?.toggleCamera()}>{mediaState.camera ? <RiVideoOnFill className="h-5 w-5" /> : <RiVideoOffFill className="h-5 w-5" />}</IconButton>
                   <IconButton className={dockBarActionClass(mediaState.screen)} disabled={!mediaControlsAvailable} aria-pressed={mediaState.screen} aria-label={mediaState.screen ? "Parar transmissão de tela" : "Transmitir tela"} title={mediaControlsAvailable ? (mediaState.screen ? "Parar transmissão de tela" : "Transmitir tela") : "Entre em uma sala de voz para transmitir"} onClick={() => activeRoomRef.current?.toggleScreenShare()}><RiCastFill className="h-5 w-5" /></IconButton>
-                  <IconButton className={`voice-more-trigger ${dockBarActionClass(dockMoreOpen || mediaState.movie || soundboardOpen)}`} aria-expanded={dockMoreOpen} aria-haspopup="menu" aria-label="Mais ações da chamada" title="Mais ações" onClick={() => setDockMoreOpen(!dockMoreOpen)}><RiMoreFill className="h-5 w-5" /></IconButton>
                 </span>
-                {dockMoreOpen && <div className="voice-more-menu absolute bottom-full right-0 z-[600] mb-2 w-64 animate-menu-in origin-bottom-right rounded-xl border border-stone-200 bg-white p-1.5 shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="menu" aria-label="Mais ações da chamada">
-                  {activeVoiceChannelId && <>
-                  <button type="button" role="menuitemcheckbox" aria-checked={mediaState.movie} className={VOICE_MORE_ITEM} disabled={!syncControlsAvailable} onClick={() => { setDockMoreOpen(false); activeRoomRef.current?.toggleSyncSession(); }}><RiMovieFill className="h-5 w-5 text-stone-500 dark:text-stone-400" aria-hidden="true" /><span className="flex-1">{mediaState.movie ? "Encerrar sessão de filme" : "Abrir sessão de filme"}</span></button>
-                  <button type="button" role="menuitem" className={`soundboard-trigger ${VOICE_MORE_ITEM}`} aria-expanded={soundboardOpen} onClick={() => { setDockMoreOpen(false); toggleSoundboardPanel(); }}><RiSoundModuleFill className="h-5 w-5 text-stone-500 dark:text-stone-400" aria-hidden="true" /><span className="flex-1">Sons do soundboard</span></button>
-                  </>}
-                  <button type="button" role="menuitemcheckbox" aria-checked={voiceSettings.suppressor !== "off"} className={VOICE_MORE_ITEM} onClick={() => void toggleQuickNoiseSuppression()}><RiVoiceprintFill className={`h-5 w-5 ${voiceSettings.suppressor !== "off" ? "text-brand-600 dark:text-brand-300" : "text-stone-500 dark:text-stone-400"}`} aria-hidden="true" /><span className="flex-1">Supressão de ruído</span><span className="text-xs text-stone-500 dark:text-stone-400">{voiceSettings.suppressor !== "off" ? "Ligada" : "Desligada"}</span></button>
-                  {activeVoiceChannelId && <>
-                  <hr className="my-1 border-stone-200 dark:border-stone-800" />
-                  <button type="button" role="menuitem" className={`voice-network-trigger ${VOICE_MORE_ITEM}`} onClick={() => { setDockMoreOpen(false); toggleConnectionStats(); }}><SignalBars quality={dockQuality} className={`h-5 w-5 ${CONNECTION_QUALITY_ICON[dockQuality].replace(/!/g, "")}`} /><span className="flex-1">Detalhes da conexão</span></button>
-                  </>}
-                </div>}
               </div>
             </div>
             {connectionStatsOpen && <ConnectionStatsPopover stats={connectionStats} loading={connectionStatsLoading} samples={pingSamples} now={pingSamples.at(-1)?.at ?? 0} onClose={() => setConnectionStatsOpen(false)} onRetry={() => activeRoomRef.current?.retryVoiceConnection()} onRunTest={() => activeRoomRef.current?.runConnectionTest()} onCopyDiagnostics={() => activeRoomRef.current?.getDiagnosticsReport().then((report) => JSON.stringify(report, null, 2))} />}

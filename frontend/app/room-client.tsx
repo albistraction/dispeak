@@ -230,15 +230,15 @@ const SFU_SUBSCRIBE_RETRY_CAP_MS = 4_000;
 /* Barra de chamada em tela cheia: botões de 48, raio 8, ícone 24, gap 8, sobre gradiente
    escuro (fica sempre por cima de vídeo, então não segue o tema claro). Mutado = ícone vermelho. */
 const CALL_BAR_BUTTON_CLASS = "!h-12 !w-12 !rounded-lg focus-visible:!outline-brand-300";
-const CALL_BAR_SPLIT_MAIN_CLASS = `${CALL_BAR_BUTTON_CLASS} !rounded-r-none !bg-stone-800/90 !text-stone-100 hover:!bg-stone-700`;
-const CALL_BAR_SPLIT_CARET_CLASS = "voice-dock-shortcut-caret !h-12 !w-5 !rounded-l-none !rounded-r-lg !bg-stone-800/90 !text-stone-300 hover:!bg-stone-700 hover:!text-stone-100 focus-visible:!outline-brand-300";
+const CALL_BAR_SPLIT_MAIN_CLASS = `${CALL_BAR_BUTTON_CLASS} !rounded-r-none !bg-stone-800 !text-stone-100 hover:!bg-stone-700`;
+const CALL_BAR_SPLIT_CARET_CLASS = "voice-dock-shortcut-caret !h-12 !w-5 !rounded-l-none !rounded-r-lg !bg-stone-800 !text-stone-300 hover:!bg-stone-700 hover:!text-stone-100 focus-visible:!outline-brand-300";
 const CALL_BAR_MUTED_CLASS = "!text-danger-400";
 const CALL_BAR_HANGUP_CLASS = `${CALL_BAR_BUTTON_CLASS} !w-14 !rounded-full !bg-danger-600 !text-white hover:!bg-danger-700`;
 /* grupos da barra da chamada: pílulas de 56 (48 + 4 de respiro), raio 12 por fora dos botões de raio 8 */
-const CALL_BAR_GROUP_CLASS = "flex h-14 items-center gap-1 rounded-xl bg-stone-900/90 p-1 shadow-lg shadow-black/30";
+const CALL_BAR_GROUP_CLASS = "flex h-14 items-center gap-1 rounded-xl bg-stone-900 p-1 shadow-lg shadow-black/30";
 /* cabeçalho sobreposto ao palco da chamada: botões de 32 claros sobre o escuro, nos dois temas (o palco é sempre escuro) */
 const STAGE_HEADER_BUTTON_CLASS = "!text-stone-300 hover:!bg-white/10 hover:!text-white";
-const callBarActionClass = (active: boolean) => `${CALL_BAR_BUTTON_CLASS} ${active ? "!bg-brand-500 !text-white hover:!bg-brand-600" : "!bg-stone-800/90 !text-stone-100 hover:!bg-stone-700"}`;
+const callBarActionClass = (active: boolean) => `${CALL_BAR_BUTTON_CLASS} ${active ? "!bg-brand-500 !text-white hover:!bg-brand-600" : "!bg-stone-800 !text-stone-100 hover:!bg-stone-700"}`;
 
 /* Os controles do player não somem com foco de teclado dentro dele nem com um menu
    da barra de chamada aberto (os popovers do workspace entram por portal no host). */
