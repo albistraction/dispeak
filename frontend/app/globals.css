@@ -170,17 +170,17 @@
   /* Escuro por elevação: 950 trilho de servidores e campos fundos, 900 barra lateral e cartões, 800 área do chat,
      700 bordas e hover, 600 bordas fortes. Texto 50–400 passa de 4,5:1 sobre 800/900; 500 é o secundário. */
   [data-theme="dark"] {
-    --color-stone-50: #f2f5f3;
-    --color-stone-100: #e8eae8;
-    --color-stone-200: #d5d7d5;
-    --color-stone-300: #bcbfbd;
-    --color-stone-400: #9b9e9c;
-    --color-stone-500: #838684;
-    --color-stone-600: #333633;
-    --color-stone-700: #242624;
-    --color-stone-800: #161816;
-    --color-stone-900: #0e100e;
-    --color-stone-950: #060806;
+    --color-stone-50: #f4f4f4;
+    --color-stone-100: #e9e9e9;
+    --color-stone-200: #d7d7d7;
+    --color-stone-300: #bebebe;
+    --color-stone-400: #9d9d9d;
+    --color-stone-500: #858585;
+    --color-stone-600: #353535;
+    --color-stone-700: #262626;
+    --color-stone-800: #171717;
+    --color-stone-900: #0f0f0f;
+    --color-stone-950: #070707;
   }
   body {
     min-width: 320px;
@@ -476,6 +476,9 @@
 /* Troca de tema como tinta (ui/theme-wipe.ts, 2026-12-18): o instantâneo novo aparece sob uma máscara radial de borda
    macia que cresce do gatilho. Só vale durante a troca ([data-theme-wipe]); sem suporte a View Transitions, nada disso roda. */
 @property --wipe-r { syntax: "<length>"; inherits: false; initial-value: 0px; }
+/* Durante a troca, nada faz a própria transição de cor: o instantâneo novo é ao vivo, e os fades de 100–220 ms dos
+   botões e textos tremiam por baixo da tinta. */
+html[data-theme-wipe] *, html[data-theme-wipe] *::before, html[data-theme-wipe] *::after { transition: none !important; }
 html[data-theme-wipe]::view-transition-old(root),
 html[data-theme-wipe]::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 html[data-theme-wipe]::view-transition-new(root) {

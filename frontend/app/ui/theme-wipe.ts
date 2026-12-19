@@ -28,8 +28,9 @@ export function wipeTheme(origin: Element | null, next: "light" | "dark", apply:
     root.setAttribute("data-theme", next);
   });
   transition.ready.then(() => {
-    // Rápida no começo e desacelerando, como tinta que escorre e assenta. Anima só a máscara do instantâneo novo.
-    document.documentElement.animate({ "--wipe-r": ["0px", `${radius}px`] } as unknown as Keyframe[], { duration: WIPE_MS, easing: "cubic-bezier(0.23, 1, 0.32, 1)", pseudoElement: "::view-transition-new(root)" });
+    // Rápida no começo e desacelerando, como tinta que escorre e assenta. Anima só a máscara do instantâneo novo; `fill: forwards` segura a tela cheia até a transição acabar (sem ele, a
+    // máscara voltava a zero por um quadro e a tela velha piscava).
+    document.documentElement.animate({ "--wipe-r": ["0px", `${radius}px`] } as unknown as Keyframe[], { duration: WIPE_MS, easing: "cubic-bezier(0.23, 1, 0.32, 1)", fill: "forwards", pseudoElement: "::view-transition-new(root)" });
   }).catch(() => undefined);
   transition.finished.catch(() => undefined).finally(() => {
     delete root.dataset.themeWipe;
