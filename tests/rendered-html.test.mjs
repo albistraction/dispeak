@@ -986,9 +986,9 @@ test("mantém o compositor visível, organiza mídia no dock e oferece tema e da
   assert.match(roomTypes, /toggleSyncSession\(\): void/);
   assert.match(workspace, /aria-label="Ações da chamada"/);
   // a seção de voz da dock só existe com chamada ativa; com a lista de canais recolhida, os controles de voz vão para o rodapé da barra de servidores
-  assert.match(workspace, /\{activeVoiceChannelId && <div className="voice-dock-status grid gap-3 p-3">/);
+  assert.match(workspace, /\{activeVoiceChannelId && <div className="voice-dock-status grid gap-2.5 p-3">/);
   assert.match(workspace, /footer=\{sidebarCollapsed \? <span className="flex flex-col items-center gap-1\.5" aria-label="Controles de voz">/);
-  assert.match(workspace, /RiCastFill className="h-5 w-5" aria-hidden="true" \/><span className="max-w-full truncate">Tela<\/span><\/button>/);
+  assert.match(workspace, /RiCastFill className="h-5 w-5" aria-hidden="true" \/><\/button>/);
   assert.match(workspace, /RiVideoOnFill className="h-5 w-5" aria-hidden="true" \/> : <RiVideoOffFill className="h-5 w-5" aria-hidden="true" \/>/);
   assert.match(workspace, /RiMovieFill className="h-5 w-5 /);
   assert.match(workspace, /data-theme=\{theme\}/);
@@ -2094,7 +2094,7 @@ test("painel do usuário segue a ordem e a geometria de referência e a barra de
   assert.match(dock, /user-dock absolute bottom-2 left-2 z-20 max-w-\[calc\(100%-16px\)\] rounded-2xl border border-stone-300\/80 bg-white shadow-xl shadow-stone-900\/15 dark:border-white\/10 dark:bg-stone-800 dark:shadow-black\/50/);
   assert.doesNotMatch(dock.slice(0, dock.indexOf(">")), /dark:bg-stone-9[05]0/);
   assert.doesNotMatch(dock.slice(0, dock.indexOf(">")), /bg-brand-50|activeVoiceChannelId \?/);
-  assert.match(dock, /<div className="voice-dock-status grid gap-3 p-3">/);
+  assert.match(dock, /<div className="voice-dock-status grid gap-2.5 p-3">/);
   assert.match(dock, /<div className="relative grid grid-cols-5 gap-2" aria-label="Ações da chamada">/);
   // mudo e sem som em perigo; câmera e tela ligadas na marca; supressão ativa é só cor de ícone no menu, não bloco cheio
   assert.match(dock, /voiceTileClass\(micControlMuted \? "danger" : "idle"\)/);
