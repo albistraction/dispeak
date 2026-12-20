@@ -99,9 +99,10 @@ const CHANNEL_DELETE_ACTION_CLASS = `${CHANNEL_ACTION_BASE} hover:text-danger-60
 /* painel do usuário: botões de 32 com raio 8; mic e fone são divididos (32 + 1 + seta de 16) */
 /* Painel do usuário (2026-12-18): os mesmos botões da barra da chamada (room-client.tsx, CALL_BAR_*), a 40 em vez de 48:
    grupos escuros com botões stone-800, mic e fone divididos com a seta de opções, mudo só pinta o ícone, ligado enche de marca.
-   Iguais dentro e fora de chamada; fora dela, câmera e tela ficam desativadas. */
-const DOCK_BAR_GROUP_CLASS = "flex items-center gap-1 rounded-xl bg-stone-900 p-1 shadow-lg shadow-black/30";
-const DOCK_BAR_BUTTON_CLASS = "!h-10 !w-10 !rounded-lg focus-visible:!outline-brand-300";
+   Iguais dentro e fora de chamada; fora dela, câmera e tela ficam desativadas.
+   A fileira toda pede ~322px e a coluna mínima dá ~250: os botões encolhem (min-w-0 + shrink) em vez de vazar à direita. */
+const DOCK_BAR_GROUP_CLASS = "flex min-w-0 items-center gap-1 rounded-xl bg-stone-900 p-1 shadow-lg shadow-black/30";
+const DOCK_BAR_BUTTON_CLASS = "!h-10 !w-10 !min-w-0 !shrink !rounded-lg focus-visible:!outline-brand-300";
 const DOCK_SPLIT_MAIN_CLASS = `${DOCK_BAR_BUTTON_CLASS} !rounded-r-none !bg-stone-800 !text-stone-100 hover:!bg-stone-700`;
 const DOCK_SPLIT_CARET_CLASS = "voice-dock-shortcut-caret !h-10 !w-5 !rounded-l-none !rounded-r-lg !bg-stone-800 !text-stone-300 hover:!bg-stone-700 hover:!text-stone-100 focus-visible:!outline-brand-300";
 const DOCK_DANGER_ICON_CLASS = "!text-danger-400";
@@ -2265,7 +2266,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           {!sidebarCollapsed && <div className="absolute inset-y-0 right-0 hidden w-1.5 cursor-col-resize hover:bg-brand-200 md:block dark:hover:bg-brand-800" role="slider" data-channel-resizer aria-orientation="vertical" aria-label="Redimensionar lista de canais" aria-valuenow={channelListWidth} aria-valuemin={CHANNEL_LIST_MIN_WIDTH} aria-valuemax={CHANNEL_LIST_MAX_WIDTH} tabIndex={0} onPointerDown={startChannelListResize} onKeyDown={(event) => { if (event.key === "ArrowLeft") { const next = Math.max(CHANNEL_LIST_MIN_WIDTH, channelListWidthRef.current - 16); channelListWidthRef.current = next; setChannelListWidth(next); localStorage.setItem(CHANNEL_LIST_WIDTH_KEY, String(next)); } else if (event.key === "ArrowRight") { const next = Math.min(CHANNEL_LIST_MAX_WIDTH, channelListWidthRef.current + 16); channelListWidthRef.current = next; setChannelListWidth(next); localStorage.setItem(CHANNEL_LIST_WIDTH_KEY, String(next)); } }} />}
           </nav>
           {/* painel do usuário: camada flutuante sobre barra + coluna (largura 72 + canais - 16, a 8/8 do canto), não rodapé da coluna */}
-          <section ref={userDockRef} className={`user-dock absolute bottom-2 left-2 z-20 max-w-[calc(100%-16px)] rounded-2xl border border-stone-300/80 bg-white shadow-xl shadow-stone-900/15 dark:border-white/10 dark:bg-stone-950 dark:shadow-black/50 ${sidebarCollapsed ? "md:hidden" : ""}`} style={{ width: RAIL_WIDTH + channelListWidth - 16 }} aria-label="Painel do usuário">
+          <section ref={userDockRef} className={`user-dock absolute bottom-2 left-2 z-20 max-w-[calc(100%-16px)] rounded-2xl border border-stone-300/80 bg-white shadow-xl shadow-stone-900/15 dark:border-stone-700 dark:bg-stone-900 dark:shadow-black/50 ${sidebarCollapsed ? "md:hidden" : ""}`} style={{ width: RAIL_WIDTH + channelListWidth - 16 }} aria-label="Painel do usuário">
             {/* mesmo cartão (moldura 2,5 + 300 de conteúdo) do miniperfil que os outros abrem; o menu da conta entra no fim dele */}
             {ownProfileOpen && <aside className="own-profile-popover absolute bottom-full left-0 z-[600] animate-menu-in origin-bottom-left mb-2 w-[min(305px,calc(100vw-20px))] rounded-md border-[2.5px] border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900">
               <div className="thin-scroll max-h-[calc(100dvh-120px)] overflow-y-auto overflow-x-hidden rounded-[3.5px]"><ProfileCard profile={profileUser} extra={<div className="grid gap-2">
@@ -2307,19 +2308,19 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               </div>}
               <div className="flex items-center gap-2">
                 <button type="button" className="own-profile-trigger flex min-w-0 flex-1 items-center gap-2.5 rounded-lg bg-stone-100 px-2 py-1.5 text-left transition-colors duration-100 ease-out hover:bg-stone-200 dark:bg-white/[0.04] dark:hover:bg-white/[0.08]" onClick={() => { if (ownProfileOpen) setPresenceMenuOpen(false); setOwnProfileOpen(!ownProfileOpen); }} aria-expanded={ownProfileOpen} aria-label={`Seu perfil: ${profileUser.displayName}, ${activeVoiceChannelId ? `em voz${micControlMuted ? ", microfone mudo" : ""}` : PRESENCE_LABELS[profileUser.presenceStatus]}`}>
-                  <PresenceRing status={profileUser.presenceStatus} dotClassName="dark:!ring-stone-950"><ProfileAvatar name={profileUser.displayName} url={profileUser.avatarUrl} accent={profileUser.accentColor} size="sm" /></PresenceRing>
+                  <PresenceRing status={profileUser.presenceStatus} dotClassName="dark:!ring-stone-900"><ProfileAvatar name={profileUser.displayName} url={profileUser.avatarUrl} accent={profileUser.accentColor} size="sm" /></PresenceRing>
                   <span className="min-w-0 flex-1"><b className="block truncate text-sm font-semibold text-stone-900 dark:text-stone-50">{profileUser.displayName}</b><small className={`block truncate text-xs ${activeVoiceChannelId && micControlMuted ? "text-danger-600 dark:text-danger-400" : "text-stone-500 dark:text-stone-400"}`}>{!activeVoiceChannelId ? PRESENCE_LABELS[profileUser.presenceStatus] : outputControlMuted ? "Em voz · som e microfone desligados" : micControlMuted ? "Em voz · microfone mudo" : "Em voz"}</small></span>
                 </button>
                 {/* fora de chamada não há cabeçalho: as configurações ficam ao lado do cartão */}
                 {!activeVoiceChannelId && <><IconButton size="sm" className={`shrink-0 bg-stone-100 dark:bg-stone-700 ${voiceSettings.suppressor !== "off" ? "!text-brand-600 dark:!text-brand-300" : ""}`} aria-pressed={voiceSettings.suppressor !== "off"} aria-label={voiceSettings.suppressor !== "off" ? "Desligar supressão de ruído" : "Ligar supressão de ruído"} title={voiceSettings.suppressor !== "off" ? "Desligar supressão de ruído" : "Ligar supressão de ruído"} onClick={() => void toggleQuickNoiseSuppression()}><RiVoiceprintFill className="h-5 w-5" /></IconButton><IconButton size="sm" className="shrink-0 bg-stone-100 dark:bg-stone-700" aria-label="Configurações do usuário" title="Configurações do usuário" onClick={() => void openSettings(settingsSection, true)}><RiSettings3Fill className="h-5 w-5" /></IconButton></>}
               </div>
-              <div className="relative flex items-center justify-between gap-2" aria-label="Ações da chamada">
+              <div className="relative flex min-w-0 items-center justify-between gap-2" aria-label="Ações da chamada">
                 <span className={DOCK_BAR_GROUP_CLASS}>
-                  <span className="flex gap-px">
+                  <span className="flex min-w-0 gap-px">
                     <IconButton className={`${DOCK_SPLIT_MAIN_CLASS} ${micControlMuted ? DOCK_DANGER_ICON_CLASS : ""}`} disabled={outputControlMuted} aria-pressed={micControlMuted} aria-label={micControlMuted ? "Ativar microfone" : "Mutar microfone"} title={outputControlMuted ? "Ative o áudio antes de ativar o microfone" : (activeVoiceChannelId ? (micControlMuted ? "Ativar microfone" : "Mutar microfone") : (micControlMuted ? "Entrar com microfone mudo" : "Entrar com microfone ligado"))} onClick={toggleMicrophoneControl}>{micControlMuted ? <RiMicOffFill className="h-5 w-5" /> : <RiMicFill className="h-5 w-5" />}</IconButton>
                     <IconButton className={DOCK_SPLIT_CARET_CLASS} aria-haspopup="dialog" aria-expanded={quickAudioMenu === "mic"} aria-label="Mais opções de microfone" title="Mais opções de microfone" onClick={() => toggleQuickAudioMenu("mic")}><RiArrowDownSFill className="h-4 w-4" /></IconButton>
                   </span>
-                  <span className="flex gap-px">
+                  <span className="flex min-w-0 gap-px">
                     <IconButton className={`${DOCK_SPLIT_MAIN_CLASS} ${outputControlMuted ? DOCK_DANGER_ICON_CLASS : ""}`} aria-pressed={outputControlMuted} aria-label={outputControlMuted ? "Ativar som" : "Mutar som"} title={activeVoiceChannelId ? (outputControlMuted ? "Ativar som" : "Mutar som e microfone") : (outputControlMuted ? "Entrar com som mudo" : "Entrar com som e microfone mudos")} onClick={toggleOutputControl}>{outputControlMuted ? <RiVolumeMuteFill className="h-5 w-5" /> : <RiHeadphoneFill className="h-5 w-5" />}</IconButton>
                     <IconButton className={DOCK_SPLIT_CARET_CLASS} aria-haspopup="dialog" aria-expanded={quickAudioMenu === "output"} aria-label="Mais opções de áudio" title="Mais opções de áudio" onClick={() => toggleQuickAudioMenu("output")}><RiArrowDownSFill className="h-4 w-4" /></IconButton>
                   </span>
