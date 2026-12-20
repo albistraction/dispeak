@@ -2494,6 +2494,11 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   // (2026-12-20) o cartão tracejado saiu: sozinho, dois botões pequenos acima da barra (Convidar, Escolher atividade)
   assert.doesNotMatch(room, /call-invite-tile|Convide amigos/);
   assert.match(room, /\{aloneInCall && \(onInviteToCall \|\| \(isCurrentVoiceChannel && !syncSession\)\) && <div className=\{`call-empty-actions /);
+  // auto-esconder (2026-12-20): cabeçalho, botões de convite e barra deslizam juntos; no Tailwind 4 translate-y é a
+  // propriedade translate, então a transição precisa listar translate (com transform o movimento pulava)
+  assert.match(room, /const STAGE_CHROME_MOTION = "transition-\[opacity,translate\] duration-\[250ms\] ease-\[cubic-bezier\(0\.23,1,0\.32,1\)\]/);
+  assert.equal((room.match(/\$\{STAGE_CHROME_MOTION\} \$\{callStageHidden \? "pointer-events-none -?translate-y-3 opacity-0"/g) ?? []).length, 3);
+  assert.doesNotMatch(room, /transition-\[opacity,transform\] [^"`]*\$\{callStageHidden/);
   assert.match(room, /onClick=\{onInviteToCall\}><RiUserAddFill className="h-4 w-4" \/>Convidar<\/button>/);
   assert.match(grid, /className="call-tile-menu absolute right-2 top-2 /);
   assert.match(grid, /style=\{avatarOnly && tile\.kind === "participant" \? \{ backgroundColor: participantTileColor\(tile\.participant\.userId, tile\.participant\.accentColor\) }/);
