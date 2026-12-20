@@ -518,3 +518,14 @@ html[data-theme-wipe]::view-transition-new(root) {
   .call-speaking-pulse { animation: none; opacity: 0; }
 }
 :root[data-reduce-motion="on"] .call-speaking-pulse { animation: none; opacity: 0; }
+
+/* Indicador de conexão do cartão de voz: três barras que sobem e descem desencontradas (só transform). Sem movimento: barras paradas. */
+@keyframes dock-eq {
+  0%, 100% { transform: scaleY(.4); }
+  50% { transform: scaleY(1); }
+}
+.dock-eq-bar { transform-origin: bottom; animation: dock-eq 1.1s var(--ease-in-out) infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .dock-eq-bar { animation: none; }
+}
+:root[data-reduce-motion="on"] .dock-eq-bar { animation: none; }

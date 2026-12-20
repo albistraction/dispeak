@@ -11,8 +11,10 @@ test("mantém interações de volume dentro dos popovers de áudio", async () =>
   assert.match(workspace, /memberVolumeMenu && !target\.closest\("\.member-context-menu"\)/);
   // classe com posição variável (sidebar ou centralizado acima da barra da chamada), mas sempre os mesmos dois menus
   assert.equal(workspace.match(/className=\{`voice-quick-menu absolute bottom-full \$\{dockPopoverPlacement\} /g)?.length, 2);
-  assert.match(workspace, /const DOCK_SPLIT_CARET_CLASS = "voice-dock-shortcut-caret /);
-  assert.equal(workspace.match(/className=\{DOCK_SPLIT_CARET_CLASS\}/g)?.length, 2);
+  // as opções de microfone e de áudio abrem pelo menu "Mais"; os itens levam a classe que o clique-fora ignora
+  // setas do mic e do fone no cartão do painel: abrem os menus rápidos e não contam como "clique fora"
+  assert.match(workspace, /const DOCK_CARET_CLASS = `voice-dock-shortcut-caret /);
+  assert.equal(workspace.match(/className=\{`-ml-1 \$\{DOCK_CARET_CLASS\}`\}/g)?.length, 2);
   assert.match(workspace, /quickAudioMenu && !target\.closest\("\.voice-quick-menu, \.voice-dock-shortcut-caret"\)/);
 });
 
