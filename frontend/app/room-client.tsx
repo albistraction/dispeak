@@ -74,7 +74,7 @@ import { StreamAudioControl } from "./room-client/stream-audio-control";
 import { audibleScreenIdsFor, controllerActions } from "./room-client/media-controller-state";
 import { Miniplayer } from "./room-client/miniplayer";
 import { StreamPopoutWindow } from "./room-client/stream-popout-window";
-import { miniplayerSourceFor, popoutFeatures, popoutWindowName, popoutsToClose, screensToStopWatching, type PopoutScreen } from "./room-client/stream-popout";
+import { miniplayerSourceFor, popoutFeatures, popoutPictureInPictureTarget, popoutWindowName, popoutsToClose, screensToStopWatching, type PopoutScreen } from "./room-client/stream-popout";
 import { STREAM_VOLUMES_STORAGE_KEY, clampVolume, defaultStreamVolumeFrom, parseStreamVolumes, playbackBlockedBy, serializeStreamVolumes, streamVolumeKey, streamVolumeOf, toggledStreamVolume, withStreamVolume, type StreamVolumes } from "./room-client/stream-volume";
 import { audioCountersDelta, lossPercentBetween, lowUploadNotice, median, readInboundAudio, readOutboundVideoBytes, readSelectedPair, summarizeUploadTest, worstRoute, type AudioCounters, type ConnectionTestResult } from "./room-client/network-diagnostics";
 import { PRIORITY_SAMPLE_MS, UPLOAD_CEILING_IDLE, UPLOAD_LOW_RATIO, VOICE_PRIORITY_IDLE, effectiveScreenKbps, screenCeilingReason, stepUploadCeiling, stepVoicePriority, uploadSaturationSuspected, type CeilingReason } from "./room-client/voice-priority";
@@ -4795,9 +4795,21 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (existing && !existing.closed) { existing.focus(); return; }
     let win: Window | null = null;
     try { win = window.open("", popoutWindowName(sourceId), popoutFeatures(window.screen as Screen & PopoutScreen)); } catch { win = null; }
-    if (!win) { setNotice({ kind: "error", title: "Não foi possível abrir a transmissão em outra janela.", description: "O navegador bloqueou a janela. Permita pop-ups para este site e tente de novo." }); return; }
+    if (!win) { popoutFallback(sourceId); return; }
     popoutWindowsRef.current.set(sourceId, win);
     setStreamPopouts((current) => [...current.filter((item) => item.id !== sourceId), { id: sourceId, win }]);
+  }
+
+  /* A janela não abriu. No app desktop não há pop-up para liberar: o motivo fica no popout-trace.log do app e a
+     transmissão vai para o Picture-in-Picture (janela flutuante do próprio vídeo). No navegador, o bloqueador de pop-ups. */
+  function popoutFallback(sourceId: string) {
+    if (!isConcordDesktop()) { setNotice({ kind: "error", title: "Não foi possível abrir a transmissão em outra janela.", description: "O navegador bloqueou a janela. Permita pop-ups para este site e tente de novo." }); return; }
+    console.warn("Concord: a janela separada da transmissão não abriu no app; tentando Picture-in-Picture.");
+    const stream = callSources.find((item) => item.id === sourceId)?.stream ?? null;
+    const player = popoutPictureInPictureTarget(document.querySelectorAll("video"), stream);
+    const failed = () => setNotice({ kind: "error", title: "Não foi possível abrir a transmissão em outra janela.", description: "O app não conseguiu criar a janela. Use a tela cheia do player enquanto isso." });
+    if (!player || !document.pictureInPictureEnabled) { failed(); return; }
+    player.requestPictureInPicture().catch(failed);
   }
 
   // Janelas separadas abertas agora (o ref é síncrono; o estado streamPopouts só chega no próximo render).

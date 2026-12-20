@@ -74,12 +74,14 @@ public sealed class WebViewHostService
         // única exceção é a janela de transmissão (about:blank da origem confiável, por
         // gesto, com o nome do frontend): ela vira uma janela do app com WebView2 no mesmo
         // ambiente, entregue como NewWindow para a página manter o opener e desenhar nela.
-        var source = e.OriginalSourceFrameInfo?.Source ?? (sender as CoreWebView2)?.Source;
+        var source = SourceOf(e, sender as CoreWebView2);
         var decision = PopoutWindowPolicy.Decide(_originPolicy, e.Uri, source, e.Name, e.IsUserInitiated);
         if (decision != NewWindowDecision.InAppPopout || _environment is null)
         {
             e.Handled = true;
             if (decision == NewWindowDecision.External) TryOpenExternally(e.Uri);
+            else if (PopoutWindowPolicy.IsPopoutName(e.Name))
+                PopoutTrace.Write($"recusada: gesto={e.IsUserInitiated} origem confiável={_originPolicy.IsTrusted(source)} ambiente={_environment is not null}", _environment);
             return;
         }
 
@@ -94,10 +96,11 @@ public sealed class WebViewHostService
             window.Show();
             e.NewWindow = await window.InitializeAsync(_environment, _originPolicy);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // sem o WebView2 da janela, a página recebe uma janela que fecha na hora (e volta ao player
-            // da chamada); nada abre fora do controle do app
+            // sem o WebView2 da janela, a página recebe null e cai no plano B (Picture-in-Picture);
+            // nada abre fora do controle do app. O motivo fica no popout-trace.log para diagnóstico.
+            PopoutTrace.Write($"falhou ao criar a janela: {ex.GetType().Name} 0x{ex.HResult:X8} {ex.Message}", _environment);
             window?.Close();
         }
         finally
@@ -105,6 +108,15 @@ public sealed class WebViewHostService
             e.Handled = true;
             deferral.Complete();
         }
+    }
+
+    /// <summary>Frame que pediu a janela. <c>OriginalSourceFrameInfo</c> só existe em runtimes do WebView2 mais
+    /// novos: num runtime antigo a leitura lança, e aí vale a página principal (que é quem abre o popout).</summary>
+    private static string? SourceOf(CoreWebView2NewWindowRequestedEventArgs e, CoreWebView2? sender)
+    {
+        try { if (e.OriginalSourceFrameInfo?.Source is { Length: > 0 } frame) return frame; }
+        catch (Exception) { /* runtime sem a interface: usa a página principal */ }
+        return sender?.Source;
     }
 
     private void OnPermissionRequested(object? sender, CoreWebView2PermissionRequestedEventArgs e)

@@ -44,3 +44,11 @@ export function miniplayerSourceFor(state: { selected: string; syncAvailable: bo
   if (state.selected && state.liveSourceIds.has(state.selected)) return state.poppedOutIds.has(state.selected) ? "" : state.selected;
   return state.gridOpen ? state.remoteScreenIds.find((id) => !state.poppedOutIds.has(id)) ?? "" : "";
 }
+
+/** Plano B quando a janela separada não abre no app desktop: o <video> que já toca esta transmissão vai para o
+ *  Picture-in-Picture. Só um vídeo com o mesmo MediaStream e com quadro (readyState ≥ 1) serve. */
+export function popoutPictureInPictureTarget<T extends { srcObject: unknown; readyState: number; requestPictureInPicture?: unknown }>(videos: Iterable<T>, stream: unknown): T | null {
+  if (!stream) return null;
+  for (const video of videos) if (video.srcObject === stream && video.readyState >= 1 && typeof video.requestPictureInPicture === "function") return video;
+  return null;
+}

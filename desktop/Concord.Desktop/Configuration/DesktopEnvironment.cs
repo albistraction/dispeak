@@ -41,6 +41,10 @@ public static class DesktopEnvironment
 
     public static string CaptureTraceFile => Path.Combine(AppDataFolder.Root, "capture-trace.log");
 
+    /// <summary>Por que "Abrir em outra janela" de uma transmissão não abriu (motivo, versão do WebView2): só
+    /// estados, nunca mídia nem URL além de about:blank. Sempre ligado, pequeno e sem dado pessoal.</summary>
+    public static string PopoutTraceFile => Path.Combine(AppDataFolder.Root, "popout-trace.log");
+
     /// <summary>Só desenvolvimento (ADR 0005, F0): com <c>CONCORD_ENCODER_DUMP=&lt;caminho .h264&gt;</c>,
     /// uma captura com NV12 ativo também alimenta o encoder H.264 de hardware nativo e grava o
     /// bitstream Annex B bruto nesse arquivo. A transmissão não muda. Desligado por padrão.</summary>

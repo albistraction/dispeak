@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { POPOUT_NAME_PREFIX, popoutDocumentTitle, popoutEligible, popoutFeatures, popoutWindowName, popoutsToClose, miniplayerSourceFor, screensToStopWatching } from "../frontend/app/room-client/stream-popout.ts";
+import { POPOUT_NAME_PREFIX, popoutDocumentTitle, popoutEligible, popoutFeatures, popoutPictureInPictureTarget, popoutWindowName, popoutsToClose, miniplayerSourceFor, screensToStopWatching } from "../frontend/app/room-client/stream-popout.ts";
 import { audibleScreenIdsFor, controllerActions, controllerPinned, controllerVisible } from "../frontend/app/room-client/media-controller-state.ts";
 
 const root = new URL("../", import.meta.url);
@@ -175,4 +175,31 @@ test("tela do player toca pelo <video> dele com o volume da transmissão; o <aud
   assert.match(room, /function playScreenAudio\(audio: HTMLAudioElement\) \{[\s\S]{0,400}?playbackBlockedBy\(error\)/);
   // o mudo vale para a sessão; o armazenamento guarda o volume de antes
   assert.match(room, /serializeStreamVolumes\(volumes, rememberedStreamVolumesRef\.current\)/);
+});
+
+// Regressão (2026-12-20): no app desktop de algumas máquinas a janela separada não abria e a pessoa via
+// "Permita pop-ups", que não existe no app. Agora o app registra o motivo e a página cai no Picture-in-Picture.
+test("plano B do popout acha o vídeo que toca a mesma transmissão", () => {
+  const stream = {}, other = {};
+  const pip = () => undefined;
+  const loading = { srcObject: stream, readyState: 0, requestPictureInPicture: pip };
+  const wrong = { srcObject: other, readyState: 4, requestPictureInPicture: pip };
+  const ready = { srcObject: stream, readyState: 4, requestPictureInPicture: pip };
+  assert.equal(popoutPictureInPictureTarget([wrong, loading, ready], stream), ready);
+  assert.equal(popoutPictureInPictureTarget([wrong, loading], stream), null);
+  assert.equal(popoutPictureInPictureTarget([{ srcObject: stream, readyState: 4 }], stream), null);
+  assert.equal(popoutPictureInPictureTarget([ready], null), null);
+});
+
+test("popout que falha no app desktop não manda liberar pop-up e cai no Picture-in-Picture", async () => {
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  assert.match(room, /if \(!win\) \{ popoutFallback\(sourceId\); return; \}/);
+  const fallback = room.slice(room.indexOf("function popoutFallback("), room.indexOf("// Janelas separadas abertas agora"));
+  assert.match(fallback, /if \(!isConcordDesktop\(\)\) \{ setNotice\(\{[^}]*Permita pop-ups/);
+  assert.match(fallback, /player\.requestPictureInPicture\(\)\.catch\(failed\)/);
+  assert.doesNotMatch(fallback.slice(fallback.indexOf("console.warn")), /Permita pop-ups/);
+  const host = await readFile(new URL("desktop/Concord.Desktop/WebViewHost/WebViewHostService.cs", root), "utf8");
+  assert.match(host, /PopoutTrace\.Write\(\$"falhou ao criar a janela/);
+  assert.match(host, /PopoutTrace\.Write\(\$"recusada:/);
+  assert.doesNotMatch(host, /e\.OriginalSourceFrameInfo\?\.Source \?\?/);
 });
