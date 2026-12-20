@@ -507,3 +507,14 @@ html[data-theme-wipe]::view-transition-new(root) {
   -webkit-mask-image: radial-gradient(circle at var(--wipe-x) var(--wipe-y), #000 var(--wipe-r), transparent calc(var(--wipe-r) + 32px));
   mask-image: radial-gradient(circle at var(--wipe-x) var(--wipe-y), #000 var(--wipe-r), transparent calc(var(--wipe-r) + 32px));
 }
+
+/* Quem fala na chamada: um anel branco fino abre e some em volta do avatar (só transform e opacity). Sem movimento: fica o anel fixo do avatar. */
+@keyframes call-speaking-pulse {
+  from { opacity: .7; transform: scale(1); }
+  to { opacity: 0; transform: scale(1.22); }
+}
+.call-speaking-pulse { animation: call-speaking-pulse 1.4s var(--ease-out) infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .call-speaking-pulse { animation: none; opacity: 0; }
+}
+:root[data-reduce-motion="on"] .call-speaking-pulse { animation: none; opacity: 0; }

@@ -2,7 +2,7 @@
 
 import { FormEvent, type PointerEvent as ReactPointerEvent, Suspense, forwardRef, lazy, useCallback, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { RiExternalLinkFill, RiPictureInPictureExitFill, RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiArrowDownSFill, RiAttachmentFill, RiPencilFill, RiEmotionFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill, RiVideoOnFill, RiVideoOffFill, RiMovieFill, RiSoundModuleFill, RiLayoutGridFill, RiErrorWarningFill, RiLoader4Fill, RiRefreshFill, RiRestartFill, RiHistoryFill, RiPulseFill, RiChat3Fill, RiUserAddFill, RiLayoutTop2Fill } from "@remixicon/react";
+import { RiExternalLinkFill, RiPictureInPictureExitFill, RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiArrowDownSFill, RiAttachmentFill, RiPencilFill, RiEmotionFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill, RiVideoOnFill, RiVideoOffFill, RiMovieFill, RiSoundModuleFill, RiLayoutGridFill, RiErrorWarningFill, RiLoader4Fill, RiRefreshFill, RiRestartFill, RiHistoryFill, RiPulseFill, RiChat3Fill, RiUserAddFill, RiLayoutTop2Fill, RiMore2Fill, RiCollapseDiagonalFill } from "@remixicon/react";
 import type { EmojiSelection } from "./complete-emoji-picker";
 import { ApiError, api, apiUrl } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
@@ -232,18 +232,22 @@ const SFU_SUBSCRIBE_RETRY_CAP_MS = 4_000;
 /* passar o mouse: o botão sobe 2px e o ícone cresce (150ms, ease-out); mic e fone sobem inteiros com a seta, pelo slot */
 const CALL_BAR_HOVER_LIFT = "!transition-[background-color,color,translate,scale] !duration-150 !ease-out hover:enabled:-translate-y-0.5 motion-reduce:!translate-y-0";
 const CALL_BAR_SPLIT_SLOT_CLASS = "flex gap-px transition-transform duration-150 ease-out hover:-translate-y-0.5 motion-reduce:!translate-y-0";
-const CALL_BAR_BUTTON_CLASS = "!h-12 !w-12 !rounded-lg focus-visible:!outline-brand-300 [&>svg]:transition-transform [&>svg]:duration-150 [&>svg]:ease-out hover:enabled:[&>svg]:scale-110 motion-reduce:[&>svg]:!scale-100";
+const CALL_BAR_BUTTON_CLASS = "!h-12 !w-12 !rounded-lg focus-visible:!outline-white [&>svg]:transition-transform [&>svg]:duration-150 [&>svg]:ease-out hover:enabled:[&>svg]:scale-110 motion-reduce:[&>svg]:!scale-100";
 /* sem cor de texto fixa: !text-stone-100 e !text-danger-400 juntos fazem o cinza vencer e o mudo não fica vermelho */
-const CALL_BAR_SPLIT_MAIN_CLASS = `${CALL_BAR_BUTTON_CLASS} !rounded-r-none !bg-stone-800 hover:!bg-stone-700`;
-const CALL_BAR_SPLIT_CARET_CLASS = "voice-dock-shortcut-caret !h-12 !w-5 !rounded-l-none !rounded-r-lg !bg-stone-800 !text-stone-300 hover:!bg-stone-700 hover:!text-stone-100 focus-visible:!outline-brand-300";
+const CALL_BAR_SPLIT_MAIN_CLASS = `${CALL_BAR_BUTTON_CLASS} !rounded-r-none !bg-transparent hover:!bg-white/10`;
+const CALL_BAR_SPLIT_CARET_CLASS = "voice-dock-shortcut-caret !h-12 !w-5 !rounded-l-none !rounded-r-lg !bg-transparent !text-stone-400 !transition-colors !duration-150 hover:!bg-white/10 hover:!text-white focus-visible:!outline-white";
+const CALL_BAR_MENU_ITEM_CLASS = "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-stone-200 transition-colors duration-150 hover:bg-white/10 hover:text-white focus-visible:bg-white/10";
+const CALL_PILL_BUTTON_CLASS = "flex h-9 items-center gap-2 whitespace-nowrap rounded-lg bg-stone-800 px-3.5 text-sm font-medium text-white transition-colors duration-150 hover:bg-stone-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white";
 const CALL_BAR_MUTED_CLASS = "!text-danger-400";
-const CALL_BAR_IDLE_ICON_CLASS = "!text-stone-100";
-const CALL_BAR_HANGUP_CLASS = `${CALL_BAR_BUTTON_CLASS} ${CALL_BAR_HOVER_LIFT} !w-14 !rounded-full !bg-danger-600 !text-white hover:!bg-danger-700`;
-/* grupos da barra da chamada: pílulas de 56 (48 + 4 de respiro), raio 12 por fora dos botões de raio 8 */
-const CALL_BAR_GROUP_CLASS = "flex h-14 items-center gap-1 rounded-xl bg-stone-900 p-1 shadow-lg shadow-black/30";
+const CALL_BAR_IDLE_ICON_CLASS = "!text-stone-300 hover:!text-white";
+/* desligar: pílula própria, mais larga, o único vermelho cheio da barra */
+const CALL_BAR_HANGUP_CLASS = `${CALL_BAR_BUTTON_CLASS} ${CALL_BAR_HOVER_LIFT} !w-16 !rounded-xl !bg-danger-600 !text-white hover:!bg-danger-700`;
+/* grupos da barra da chamada: pílulas de 56 (48 + 4 de respiro), raio 12, preto de verdade com borda fina; o espaço entre elas (8) vem da barra */
+const CALL_BAR_GROUP_CLASS = "flex h-14 items-center gap-1 rounded-xl border border-white/10 bg-black/90 p-1 shadow-lg shadow-black/40 backdrop-blur";
 /* cabeçalho sobreposto ao palco da chamada: botões de 32 claros sobre o escuro, nos dois temas (o palco é sempre escuro) */
-const STAGE_HEADER_BUTTON_CLASS = "!text-stone-300 hover:!bg-white/10 hover:!text-white";
-const callBarActionClass = (active: boolean) => `${CALL_BAR_BUTTON_CLASS} ${CALL_BAR_HOVER_LIFT} ${active ? "!bg-brand-500 !text-white hover:!bg-brand-600" : "!bg-stone-800 !text-stone-100 hover:!bg-stone-700"}`;
+const STAGE_HEADER_BUTTON_CLASS = "!text-stone-300 !transition-colors !duration-150 hover:!bg-white/10 hover:!text-white";
+/* ativo = branco (nada de verde na chamada); inativo = cinza que clareia ao passar o mouse */
+const callBarActionClass = (active: boolean) => `${CALL_BAR_BUTTON_CLASS} ${CALL_BAR_HOVER_LIFT} ${active ? "!bg-white/15 !text-white hover:!bg-white/25" : "!bg-transparent !text-stone-300 hover:!bg-white/10 hover:!text-white"}`;
 
 /* Os controles do player não somem com foco de teclado dentro dele nem com um menu
    da barra de chamada aberto (os popovers do workspace entram por portal no host). */
@@ -259,6 +263,16 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const stageRef = useRef<HTMLElement>(null);
   const stageIdleTimerRef = useRef<number | null>(null);
   const [stageIdle, setStageIdle] = useState(false);
+  // Menu "…" da barra da chamada (soundboard e opções de áudio): fecha com Esc e com clique fora.
+  const [callMoreOpen, setCallMoreOpen] = useState(false);
+  useEffect(() => {
+    if (!callMoreOpen) return;
+    const onPointerDown = (event: PointerEvent) => { if (!(event.target instanceof Element) || !event.target.closest(".call-more-root")) setCallMoreOpen(false); };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") { event.stopPropagation(); setCallMoreOpen(false); } };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => { document.removeEventListener("pointerdown", onPointerDown); document.removeEventListener("keydown", onKeyDown, true); };
+  }, [callMoreOpen]);
   const streamVideoRef = useRef<HTMLVideoElement>(null);
   const playerShellRef = useRef<HTMLDivElement>(null);
   const fullscreenPopoverHostRef = useRef<HTMLDivElement | null>(null);
@@ -773,7 +787,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const broadcastOpen = focusedBroadcast || liveWatchActive || callGridActive || Boolean(pinnedTile);
   // Minimizado (sala de texto/Amigos), o palco não aparece: a fonte segue no miniplayer.
   const broadcastActive = broadcastOpen && !callViewMinimized;
-  // Sozinho na chamada: o próprio quadradinho e, ao lado, a dica "Convide amigos".
+  // Sozinho na chamada: o próprio quadradinho e, acima da barra, os botões Convidar e Escolher atividade.
   const aloneInCall = callGridActive && callTiles.length === 1 && callTiles[0].kind === "participant";
   const callStageHidden = stageIdle && broadcastActive;
   // Fileira de membros do Foco: todos os outros, na ordem da grade, sem repetir o destaque (nem segundo <video> para a fonte ampliada).
@@ -4749,7 +4763,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
      esconde (com ou sem transmissão), nunca com foco de teclado dentro dele ou um menu aberto (barra ou "Mais opções"). */
   function callStagePinned() {
     const stage = stageRef.current;
-    return playerControlsPinned(stage, stage?.querySelector<HTMLElement>(".call-bar-popover-host") ?? null) || Boolean(stage?.querySelector('.call-stage-header [aria-expanded="true"]'));
+    return playerControlsPinned(stage, stage?.querySelector<HTMLElement>(".call-bar-popover-host") ?? null) || Boolean(stage?.querySelector('.call-stage-header [aria-expanded="true"], .call-more-menu'));
   }
   function revealCallStage() {
     if (stageIdleTimerRef.current !== null) window.clearTimeout(stageIdleTimerRef.current);
@@ -7080,7 +7094,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         </span>
         <IconButton className={callBarActionClass(Boolean(syncSession))} disabled={!isCurrentVoiceChannel} aria-pressed={Boolean(syncSession)} aria-label={syncSession ? "Encerrar sessão de filme" : "Abrir sessão de filme"} title={isCurrentVoiceChannel ? (syncSession ? "Encerrar sessão sincronizada" : (playerFullscreen ? "Sessão sincronizada (sai da tela cheia para escolher o filme)" : "Sessão sincronizada")) : "Entre na sala exibida para abrir um filme"} onClick={() => { if (syncSessionRef.current) requestSyncSessionToggle(); else void runOutsidePlayerFullscreen(requestSyncSessionToggle); }}><RiMovieFill className="h-6 w-6" /></IconButton>
         {/* "Parar de assistir" mora no controlador da própria transmissão (MediaController), não aqui. */}
-        {onToggleSoundboard && <IconButton className={`soundboard-trigger ${callBarActionClass(soundboardOpen)}`} aria-haspopup="dialog" aria-expanded={soundboardOpen} aria-label="Sons do soundboard" title="Sons do soundboard" onClick={() => onToggleSoundboard("call")}><RiSoundModuleFill className="h-6 w-6" /></IconButton>}
+        {(onToggleSoundboard || onToggleAudioMenu) && <span className="call-more-root relative flex">
+          <IconButton className={callBarActionClass(callMoreOpen || soundboardOpen)} aria-haspopup="menu" aria-expanded={callMoreOpen} aria-label="Mais opções da chamada" title="Mais opções" onClick={() => setCallMoreOpen((open) => !open)}><RiMore2Fill className="h-6 w-6" /></IconButton>
+          {callMoreOpen && <div role="menu" aria-label="Mais opções da chamada" className="call-more-menu absolute bottom-full right-0 z-[610] mb-3 grid w-56 origin-bottom-right animate-menu-in gap-0.5 rounded-xl border border-white/10 bg-black p-1.5 shadow-2xl shadow-black/60">
+            {onToggleSoundboard && <button type="button" role="menuitem" className={`soundboard-trigger ${CALL_BAR_MENU_ITEM_CLASS}`} aria-haspopup="dialog" aria-expanded={soundboardOpen} onClick={() => { setCallMoreOpen(false); onToggleSoundboard("call"); }}><RiSoundModuleFill className="h-5 w-5 shrink-0" />Sons do soundboard</button>}
+            {onToggleAudioMenu && <button type="button" role="menuitem" className={CALL_BAR_MENU_ITEM_CLASS} aria-haspopup="dialog" onClick={() => { setCallMoreOpen(false); onToggleAudioMenu("output", "call"); }}><RiHeadphoneFill className="h-5 w-5 shrink-0" />Opções de áudio</button>}
+          </div>}
+        </span>}
       </span>
       {onMobileVoiceHangup && <><IconButton className={CALL_BAR_HANGUP_CLASS} aria-label={mobileVoiceHangupTitle ?? "Desconectar"} title={mobileVoiceHangupTitle ?? "Desconectar"} onClick={onMobileVoiceHangup}><RiPhoneFill className="h-6 w-6 rotate-[135deg]" /></IconButton></>}
     </>;
@@ -7637,7 +7657,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         {/* Palco da chamada: escuro nos dois temas (é superfície de vídeo), cabeçalho sobreposto no topo
             (ícone + nome da sala; à direita convidar, membros, chat como painel lateral de 360 e fechar), grade centralizada
             e a barra de controles embaixo. Com transmissão/webcam na tela, cabeçalho e barra somem após 3 s sem mexer o mouse. */}
-        <section ref={stageRef} className={`broadcast-panel call-stage relative flex min-h-0 flex-col gap-2 bg-stone-950 px-2 pb-2 pt-14 ${broadcastActive && chatOpenDuringBroadcast ? "flex-none md:h-full md:min-h-0" : "flex-1"}`} hidden={!broadcastActive} onPointerMove={revealCallStage} onPointerLeave={hideCallStageOnLeave} onPointerDown={revealCallStage} onFocusCapture={revealCallStage} aria-label={messageScope === "direct" ? `Chamada com ${directPeerName ?? channel.name}` : `Chamada em ${channel.name}`}>
+        <section ref={stageRef} className={`broadcast-panel call-stage relative flex min-h-0 flex-col gap-2 bg-black px-2 pb-2 pt-14 ${broadcastActive && chatOpenDuringBroadcast ? "flex-none md:h-full md:min-h-0" : "flex-1"}`} hidden={!broadcastActive} onPointerMove={revealCallStage} onPointerLeave={hideCallStageOnLeave} onPointerDown={revealCallStage} onFocusCapture={revealCallStage} aria-label={messageScope === "direct" ? `Chamada com ${directPeerName ?? channel.name}` : `Chamada em ${channel.name}`}>
           <header className={`call-stage-header absolute inset-x-0 top-0 z-[8] flex h-12 items-center gap-2 bg-gradient-to-b from-black/75 via-black/40 to-transparent pl-4 pr-2 text-stone-100 transition-opacity ${callStageHidden ? "pointer-events-none opacity-0" : "opacity-100"}`}>
             <span className={`flex shrink-0 items-center [&_button]:!text-stone-300 [&_button:hover]:!bg-white/10 [&_button:hover]:!text-white`}>{navigationSlot}</span>
             <span aria-hidden="true" className="shrink-0 text-stone-400">{messageScope === "direct" ? <RiPhoneFill className="h-5 w-5" /> : channel.kind === "text" ? <RiHashtag className="h-5 w-5" /> : <RiVolumeUpFill className="h-5 w-5" />}</span>
@@ -7650,7 +7670,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               {(focusedBroadcast || pinnedTile) && callTiles.length > 1 && <IconButton size="sm" className={STAGE_HEADER_BUTTON_CLASS} onClick={showCallGrid} aria-label="Ver em grade" title="Ver em grade (Esc)"><RiLayoutGridFill className="h-5 w-5" /></IconButton>}
               {callGridActive && callTiles.length > 1 && <IconButton size="sm" className={STAGE_HEADER_BUTTON_CLASS} onClick={enterCallFocus} aria-label="Modo foco" title="Modo foco: um em destaque e os outros embaixo"><RiLayoutTop2Fill className="h-5 w-5" /></IconButton>}
               <IconButton size="sm" active={chatOpenDuringBroadcast} className={STAGE_HEADER_BUTTON_CLASS} aria-pressed={chatOpenDuringBroadcast} onClick={() => setChatOpenDuringBroadcast((open) => !open)} aria-label={chatOpenDuringBroadcast ? "Ocultar chat" : "Abrir chat"} title={chatOpenDuringBroadcast ? "Ocultar chat" : "Abrir chat"}><RiChat3Fill className="h-5 w-5" /></IconButton>
-              <IconButton size="sm" className={STAGE_HEADER_BUTTON_CLASS} onClick={closeBroadcastPanel} aria-label={callGridActive || pinnedTile ? "Fechar grade da chamada" : "Fechar player ao vivo"} title={callGridActive || pinnedTile ? "Fechar grade e voltar ao chat" : "Fechar player e voltar ao chat"}><RiCloseFill className="h-5 w-5" /></IconButton>
+              <IconButton size="sm" className={STAGE_HEADER_BUTTON_CLASS} onClick={closeBroadcastPanel} aria-label={callGridActive || pinnedTile ? "Fechar grade da chamada" : "Fechar player ao vivo"} title={callGridActive || pinnedTile ? "Fechar painel" : "Fechar player"}><RiCollapseDiagonalFill className="h-5 w-5" /></IconButton>
               <StageMenu triggerClassName={STAGE_HEADER_BUTTON_CLASS} items={[
                 ...(onInviteToCall ? [{ id: "invite", label: "Convidar para a sala de voz", icon: <RiUserAddFill />, onSelect: onInviteToCall }] : []),
                 ...(onOpenMembers ? [{ id: "members", label: "Membros do servidor", icon: <RiGroupFill />, checked: membersPanelOpen, onSelect: onOpenMembers }] : []),
@@ -7773,12 +7793,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           <div className="flex min-h-[30px] items-center justify-between gap-3.5 rounded-lg bg-stone-900 px-3 py-1.5 text-xs text-stone-400" hidden={callGridActive || Boolean(pinnedTile)}>
             <div className="truncate">{viewingSyncSession && syncSession ? <>{syncSession.kind === "youtube" ? "Player oficial do YouTube" : "URL direta"} • mídia não passa pelo Dispeak{syncSession.conductor && ` • ${Object.keys(syncReady).length} ${Object.keys(syncReady).length === 1 ? "conectado" : "conectados"}`}</> : selectedBroadcastId === "local-screen" ? <>Transmissão local • até Full HD/{screenTargetFpsRef.current} fps • áudio {screenHasAudio ? "ligado" : "indisponível/desligado"}{screenBottleneck && <span className="text-warn-300"> • gargalo: {SCREEN_BOTTLENECK_LABELS[screenBottleneck]}</span>}</> : "Transmissão selecionada"}</div>
           </div>
-          {callGridActive && <CallGrid tiles={displayTiles} onSelect={selectCallTile} onStopWatching={stopWatchingBroadcast} controllerFor={tileController} onShowOverflow={enterCallFocus} localUserId={user.id} onParticipantMenu={onOpenParticipantMenu ? (participant, anchor) => onOpenParticipantMenu(participant.userId, participant.displayName, anchor) : undefined} trailing={aloneInCall ? <div className="call-invite-tile grid h-full w-full place-content-center justify-items-center gap-2 rounded-lg border border-dashed border-white/15 bg-white/[0.03] p-4 text-center">
-            <span className="grid h-12 w-12 place-items-center rounded-full bg-white/10 text-stone-100"><RiUserAddFill className="h-6 w-6" /></span>
-            <b className="text-sm font-semibold text-stone-100">Convide amigos</b>
-            <p className="max-w-[16rem] text-xs text-stone-400">Ninguém mais está aqui ainda. Mande o convite desta sala para alguém entrar direto nela.</p>
-            {onInviteToCall && <Button size="sm" variant="primary" onClick={onInviteToCall}><RiUserAddFill className="h-4 w-4" /> Convidar</Button>}
-          </div> : undefined} />}
+          {callGridActive && <CallGrid tiles={displayTiles} onSelect={selectCallTile} onStopWatching={stopWatchingBroadcast} controllerFor={tileController} onShowOverflow={enterCallFocus} localUserId={user.id} onParticipantMenu={onOpenParticipantMenu ? (participant, anchor) => onOpenParticipantMenu(participant.userId, participant.displayName, anchor) : undefined} />}
+          {/* sozinho na chamada: dois botões pequenos logo acima da barra, no lugar do cartão de convite */}
+          {aloneInCall && (onInviteToCall || (isCurrentVoiceChannel && !syncSession)) && <div className={`call-empty-actions flex shrink-0 flex-wrap items-center justify-center gap-2 transition-[opacity,transform] duration-150 ${callStageHidden ? "pointer-events-none translate-y-3 opacity-0" : ""}`}>
+            {onInviteToCall && <button type="button" className={CALL_PILL_BUTTON_CLASS} onClick={onInviteToCall}><RiUserAddFill className="h-4 w-4" />Convidar</button>}
+            {isCurrentVoiceChannel && !syncSession && <button type="button" className={CALL_PILL_BUTTON_CLASS} onClick={() => void runOutsidePlayerFullscreen(requestSyncSessionToggle)}><RiMovieFill className="h-4 w-4" />Escolher atividade</button>}
+          </div>}
           {!callGridActive && callStripTiles.length > 0 && <CallMembersRow tiles={callStripTiles} onSelect={selectCallTile} onStopWatching={stopWatchingBroadcast} localUserId={user.id} onParticipantMenu={onOpenParticipantMenu ? (participant, anchor) => onOpenParticipantMenu(participant.userId, participant.displayName, anchor) : undefined} />}
           {/* Host centralizado acima da barra: menus de mic/fone e soundboard abertos POR ESTA barra
               entram aqui por portal (workspace-client.tsx, origin "call"), não no painel da sidebar. */}

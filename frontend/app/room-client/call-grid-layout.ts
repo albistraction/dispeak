@@ -26,6 +26,8 @@ export function bestGridLayout(count: number, width: number, height: number, gap
 /* Grade no comportamento do Fluxer (reimplementado, nada copiado): espaço e margem encolhem com a quantidade e com a área,
    quadradinho nunca abaixo de 220 de largura — o que não cabe sai da grade e vira o contador "+K" na última vaga. */
 export const CALL_TILE_MIN_WIDTH = 220;
+/** Sozinho na chamada o quadradinho não cresce além disto: um 16:9 de tela inteira com uma pessoa só fica vazio. */
+export const CALL_SOLO_MAX_WIDTH = 720;
 
 /** Espaço entre quadradinhos pela quantidade: ≥40 → 4, ≥24 → 6, ≥12 → 8, ≥6 → 10, senão 12. */
 export function callGridGap(count: number) { return count >= 40 ? 4 : count >= 24 ? 6 : count >= 12 ? 8 : count >= 6 ? 10 : 12; }
@@ -47,7 +49,8 @@ export function fitCallGrid(count: number, width: number, height: number, minWid
   while (slots > 0 && bestGridLayout(slots, innerWidth, innerHeight, callGridGap(slots)).tileWidth < minWidth) slots--;
   if (slots < 2) slots = Math.min(count, 2);
   const gap = callGridGap(slots);
-  const layout = bestGridLayout(slots, innerWidth, innerHeight, gap);
+  const fitted = bestGridLayout(slots, innerWidth, innerHeight, gap);
+  const layout = slots === 1 && fitted.tileWidth > CALL_SOLO_MAX_WIDTH ? { ...fitted, tileWidth: CALL_SOLO_MAX_WIDTH, tileHeight: Math.floor(CALL_SOLO_MAX_WIDTH / CALL_GRID_ASPECT) } : fitted;
   const visibleCount = slots === count ? count : slots - 1;
   return { ...layout, gap, paddingX: padding.x, paddingY: padding.y, slots, visibleCount, hiddenCount: count - visibleCount };
 }
@@ -58,6 +61,21 @@ export function tileBackgroundColor(accent?: string | null, darken = 0.35): stri
   const hex = /^#([0-9a-f]{6})$/i.exec(accent?.trim() ?? "")?.[1] ?? "68806e";
   const channel = (offset: number) => Math.round(parseInt(hex.slice(offset, offset + 2), 16) * (1 - Math.min(1, Math.max(0, darken)))).toString(16).padStart(2, "0");
   return `#${channel(0)}${channel(2)}${channel(4)}`;
+}
+
+/* Tons foscos e sem verde para o fundo de quem não escolheu cor de destaque: azul acinzentado, ameixa, ferrugem, ardósia, areia. */
+export const TILE_FALLBACK_PALETTE = ["#3f4f66", "#5b3f63", "#6e4332", "#2e5266", "#6b5b43", "#63343f", "#44476b", "#70503f", "#384a5c", "#5a4552", "#4b4468", "#58525f"] as const;
+
+/** Cor estável de um usuário sem cor de destaque: hash FNV-1a do id escolhe um tom da paleta (mesmo id, mesma cor em qualquer máquina). */
+export function hashedTileColor(userId: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < userId.length; index++) { hash ^= userId.charCodeAt(index); hash = Math.imul(hash, 0x01000193) >>> 0; }
+  return TILE_FALLBACK_PALETTE[hash % TILE_FALLBACK_PALETTE.length];
+}
+
+/** Fundo do quadradinho só com avatar: a cor de destaque escurecida quando a pessoa tem uma válida; senão o tom estável do id. */
+export function participantTileColor(userId: string, accent?: string | null): string {
+  return /^#[0-9a-f]{6}$/i.test(accent?.trim() ?? "") ? tileBackgroundColor(accent) : hashedTileColor(userId);
 }
 
 /** Cabeçalho e barra da chamada somem depois de 3 s sem mexer o mouse (e na hora, quando o mouse sai do palco),

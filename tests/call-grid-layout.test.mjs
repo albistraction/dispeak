@@ -76,6 +76,28 @@ test("buildCallTiles: sem sessão nem chamada sobram só as transmissões", () =
   assert.deepEqual(tiles.map((tile) => [tile.kind, tile.focusId]), [["stream", "local-camera"]]);
 });
 
+test("hashedTileColor: estável por id, varia entre ids e sempre devolve hex da paleta sem verde", async () => {
+  const { hashedTileColor, participantTileColor, TILE_FALLBACK_PALETTE } = await import("../frontend/app/room-client/call-grid-layout.ts");
+  assert.equal(hashedTileColor("user-1"), hashedTileColor("user-1"));
+  const colors = new Set(Array.from({ length: 40 }, (_, index) => hashedTileColor(`user-${index}`)));
+  assert.ok(colors.size >= 6, "ids diferentes caem em tons diferentes");
+  for (const color of colors) { assert.match(color, /^#[0-9a-f]{6}$/); assert.ok(TILE_FALLBACK_PALETTE.includes(color)); }
+  for (const color of TILE_FALLBACK_PALETTE) {
+    const [r, g, b] = [1, 3, 5].map((offset) => parseInt(color.slice(offset, offset + 2), 16));
+    assert.ok(!(g > r && g > b), `${color} não pode ser esverdeado`);
+  }
+  assert.equal(participantTileColor("user-1", "#ffffff"), "#a6a6a6", "cor de destaque da pessoa vence");
+  assert.equal(participantTileColor("user-1", null), hashedTileColor("user-1"));
+  assert.equal(participantTileColor("user-1", "roxo"), hashedTileColor("user-1"));
+});
+
+test("fitCallGrid: sozinho o quadradinho não passa de 720 de largura", async () => {
+  const { fitCallGrid } = await import("../frontend/app/room-client/call-grid-layout.ts");
+  assert.equal(fitCallGrid(1, 2400, 1400).tileWidth, 720);
+  assert.equal(fitCallGrid(1, 600, 900).tileWidth, 584);
+  assert.ok(fitCallGrid(2, 2400, 1400).tileWidth > 720, "com duas pessoas a grade continua preenchendo o espaço");
+});
+
 test("tileBackgroundColor: cor de destaque escurecida e fallback da marca", async () => {
   const { tileBackgroundColor } = await import("../frontend/app/room-client/call-grid-layout.ts");
   assert.equal(tileBackgroundColor("#ffffff"), "#a6a6a6");
@@ -99,7 +121,7 @@ test("callGridGap e callGridPadding: espaço pela quantidade, margem pela área"
 test("fitCallGrid: desconta a margem, usa o espaço da quantidade e fica com a maior área", () => {
   const { fitCallGrid } = layoutModule;
   // 1600×900 → 1576×872 úteis; um quadradinho limitado pela altura
-  assert.deepEqual(fitCallGrid(1, 1600, 900), { columns: 1, rows: 1, tileWidth: 1550, tileHeight: 871, gap: 12, paddingX: 12, paddingY: 14, slots: 1, visibleCount: 1, hiddenCount: 0 });
+  assert.deepEqual(fitCallGrid(1, 1600, 900), { columns: 1, rows: 1, tileWidth: 720, tileHeight: 405, gap: 12, paddingX: 12, paddingY: 14, slots: 1, visibleCount: 1, hiddenCount: 0 });
   const four = fitCallGrid(4, 1600, 900);
   assert.equal(four.columns, 2);
   assert.equal(four.tileWidth, 764);

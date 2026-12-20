@@ -26,6 +26,9 @@ export function AdminPanel() {
     } catch (error) { setMessage(error instanceof Error ? error.message : "Falha ao aprovar."); }
   }
 
+  // sem cadastro esperando a faixa não ocupa espaço; aberta, fica até a pessoa fechar (a mensagem de "Conta aprovada" aparece nela)
+  if (users.length === 0 && !open) return null;
+
   return (
     <div className="border-b border-stone-200 bg-stone-100 px-4 py-1.5 text-xs dark:border-stone-800 dark:bg-stone-900">
       <button type="button" className="flex min-h-8 w-full items-center gap-2 font-medium text-stone-700 dark:text-stone-300" onClick={() => setOpen((current) => !current)} aria-expanded={open}>

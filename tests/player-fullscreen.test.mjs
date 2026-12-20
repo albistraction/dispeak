@@ -49,8 +49,8 @@ test("mostra mic/fone em tela cheia reaproveitando o mute já existente, sem can
   // O mute exibido/alternado é o mesmo estado local já usado pelo dock de
   // voz (micMuted/outputMuted, espelhados via setMuted/setOutputMuted no
   // ref) — não duplica em nova prop de estado.
-  assert.match(room, /micMuted \? CALL_BAR_MUTED_CLASS : ""\}`\} disabled=\{outputMuted\} aria-pressed=\{micMuted\}/);
-  assert.match(room, /outputMuted \? CALL_BAR_MUTED_CLASS : ""\}`\} aria-pressed=\{outputMuted\}/);
+  assert.match(room, /micMuted \? CALL_BAR_MUTED_CLASS : CALL_BAR_IDLE_ICON_CLASS\}`\} disabled=\{outputMuted\} aria-pressed=\{micMuted\}/);
+  assert.match(room, /outputMuted \? CALL_BAR_MUTED_CLASS : CALL_BAR_IDLE_ICON_CLASS\}`\} aria-pressed=\{outputMuted\}/);
   assert.match(types, /onToggleMic\?\(\): void;/);
   assert.match(types, /onToggleOutput\?\(\): void;/);
   // workspace-client.tsx passa os mesmos toggles já usados pelo dock da

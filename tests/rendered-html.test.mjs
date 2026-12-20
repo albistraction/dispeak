@@ -363,8 +363,8 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.match(workspace, /RiPhoneFill className="h-4 w-4 rotate-\[135deg\]"/);
   assert.match(workspace, /mediaState\.camera \? <RiVideoOnFill className="h-5 w-5" \/> : <RiVideoOffFill className="h-5 w-5" \/>/);
   assert.match(workspace, /toggleScreenShare\(\)\}><RiCastFill className="h-5 w-5" \/>/);
-  assert.match(workspace, /toggleSyncSession\(\); \}\}><RiMovieFill className="h-5 w-5 /);
-  assert.match(workspace, /toggleQuickNoiseSuppression\(\)\}><RiVoiceprintFill className=\{`h-5 w-5 /);
+  assert.match(workspace, /toggleSyncSession\(\)\}><RiMovieFill className="h-5 w-5" \/>/);
+  assert.match(workspace, /toggleQuickNoiseSuppression\(\)\}><RiVoiceprintFill className="h-5 w-5" \/>/);
   assert.doesNotMatch(workspace, /dock-mic|dock-speaker|dock-hangup/);
   // O badge de qualidade "HD" (ícone HdDisplay, de uma iteração intermediária
   // em Iconoir) não sobreviveu à migração final para @remixicon/react — hoje
@@ -990,13 +990,13 @@ test("mantém o compositor visível, organiza mídia no dock e oferece tema e da
   assert.match(workspace, /footer=\{sidebarCollapsed \? <span className="flex flex-col items-center gap-1\.5" aria-label="Controles de voz">/);
   assert.match(workspace, /RiCastFill className="h-5 w-5" \/><\/IconButton>/);
   assert.match(workspace, /RiVideoOnFill className="h-5 w-5" \/> : <RiVideoOffFill className="h-5 w-5" \/>/);
-  assert.match(workspace, /RiMovieFill className="h-5 w-5 /);
+  assert.match(workspace, /RiMovieFill className="h-5 w-5" \/>/);
   assert.match(workspace, /data-theme=\{theme\}/);
   assert.match(workspace, /dispeak-theme/);
   assert.match(sounds, /"message": \{ tones:/);
   assert.match(room, /chat-terminal primary-chat flex min-h-0 flex-1 flex-col[\s\S]*?ref=\{chatLogRef\}/);
   assert.match(css, /@custom-variant dark \(&:where\(\[data-theme="dark"\], \[data-theme="dark"\] \*\)\)/);
-  assert.match(workspace, /<div className="relative flex items-center justify-between gap-2" aria-label="Ações da chamada">/);
+  assert.match(workspace, /<div className="relative min-w-0" aria-label="Ações da chamada">/);
   assert.match(room, /<form className=\{`relative shrink-0 bg-white px-2 pb-2 dark:bg-stone-800 \$\{activeVoiceChannelId \? "pt-2" : ""\}`\} onSubmit=\{sendMessage\}>/);
 });
 
@@ -1967,8 +1967,8 @@ test("soundboard: o botão só existe durante chamada ativa e o som é evento na
   // mesma condição que já guarda o resto do dock de voz (activeVoiceChannelId) — nunca aparece fora de uma chamada
   const voiceDock = workspace.slice(workspace.indexOf("<div className=\"voice-dock-status"), workspace.indexOf("{connectionStatsOpen && <ConnectionStatsPopover"));
   // o mesmo toggle serve o painel (origem "dock", padrão) e as barras de chamada (origem "call", room-client.tsx)
-  // painel de voz de 2026-12-18: o soundboard entra pelo menu "Mais" do painel
-  assert.match(voiceDock, /\{activeVoiceChannelId && <>\r?\n\s*<button[^\n]*\n\s*<button type="button" role="menuitem" className=\{`soundboard-trigger \$\{VOICE_MORE_ITEM\}`\} aria-expanded=\{soundboardOpen\} onClick=\{\(\) => \{ setDockMoreOpen\(false\); toggleSoundboardPanel\(\); \}\}><RiSoundModuleFill/);
+  // painel de voz (2026-12-20): o soundboard é botão da fileira, desativado fora de chamada
+  assert.match(voiceDock, /<IconButton className=\{`soundboard-trigger \$\{dockBarActionClass\(soundboardOpen\)\}`\} disabled=\{!activeVoiceChannelId\} aria-expanded=\{soundboardOpen\}[^>]*onClick=\{\(\) => toggleSoundboardPanel\(\)\}><RiSoundModuleFill/);
   assert.match(workspace, /function toggleSoundboardPanel\(origin: PopoverOrigin = "dock"\) \{ setQuickAudioMenu\(""\); setConnectionStatsOpen\(false\); setSoundboardTrendingError\(""\); setSoundboardOpen\(!\(soundboardOpen && popoverOrigin === origin\)\); setPopoverOrigin\(origin\); \}/);
   // atribuição ao MyInstants, exigida pelo README do projeto não-oficial
   assert.match(popover, /Sons via MyInstants \(não oficial\)/);
@@ -2087,26 +2087,26 @@ test("painel do usuário segue a ordem e a geometria de referência e a barra de
   // o rótulo vem de dockVoiceLabel (room-client/call-connection-state.ts): "Voz conectada" só com voz e presença confirmadas
   // painel de voz (2026-12-18): estado/ping e sala, configurações e Sair; cartão da pessoa; Mudo, Áudio, Câmera, Tela e Mais
   // (sessão, soundboard, supressão, opções de microfone e áudio, detalhes da conexão). Fora de chamada, a linha compacta de sempre.
-  assert.ok(isAscending(order(["Ver estatísticas da conexão", "dockVoice.text", "activeVoiceServerName}</span>", "Configurações do usuário", "Desconectar da sala de voz", "own-profile-trigger", "aria-label=\"Ações da chamada\"", "Mutar microfone", "Mais opções de microfone", "Mutar som", "Mais opções de áudio", "Desligar webcam", "Parar transmissão de tela", "Mais ações da chamada", "Encerrar sessão de filme", "Sons do soundboard", "Supressão de ruído", "Detalhes da conexão"])));
+  assert.ok(isAscending(order(["Ver estatísticas da conexão", "dockVoice.text", "activeVoiceServerName}</span>", "Configurações do usuário", "Desconectar da sala de voz", "own-profile-trigger", "aria-label=\"Ações da chamada\"", "Mutar microfone", "Mais opções de microfone", "Mutar som", "Mais opções de áudio", "Desligar webcam", "Parar transmissão de tela", "Encerrar sessão de filme", "Sons do soundboard"])));
   // 159 com voz (1 + 101 com divisor + 56 + 1) e 58 sem voz: borda real, fundo neutro único (sem bg-brand-50 ao conectar)
   // o painel flutua com borda e sombra (claro: branco sobre stone-100/200; escuro: stone-950, o fundo do palco, sobre stone-900)
-  assert.match(dock, /user-dock absolute bottom-2 left-2 z-20 max-w-\[calc\(100%-16px\)\] rounded-2xl border border-stone-300\/80 bg-white shadow-xl shadow-stone-900\/15 dark:border-white\/10 dark:bg-stone-950 dark:shadow-black\/50/);
-  // escuro (2026-12-18): o mesmo fundo do palco da chamada (stone-950), para os botões ficarem idênticos aos da barra da chamada
+  assert.match(dock, /user-dock absolute bottom-2 left-2 z-20 max-w-\[calc\(100%-16px\)\] rounded-2xl border border-stone-300\/80 bg-white shadow-xl shadow-stone-900\/15 dark:border-stone-700 dark:bg-stone-900 dark:shadow-black\/50/);
+  // escuro (2026-12-20): o mesmo preto da barra lateral e dos cartões (stone-900)
   assert.doesNotMatch(dock.slice(0, dock.indexOf(">")), /bg-brand-50|activeVoiceChannelId \?/);
   assert.match(dock, /<div className="voice-dock-status grid gap-2.5 p-3">/);
-  assert.match(dock, /<div className="relative flex items-center justify-between gap-2" aria-label="Ações da chamada">/);
+  assert.match(dock, /<div className="relative min-w-0" aria-label="Ações da chamada">/);
   // os botões da barra da chamada, em cor sólida nas duas barras (com transparência, a cor dependia do fundo): dois grupos escuros; mudo só pinta o ícone; câmera e tela ligadas enchem de marca;
   // supressão ativa é só cor de ícone no menu, não bloco cheio
-  assert.equal((dock.match(/<span className=\{DOCK_BAR_GROUP_CLASS\}>/g) ?? []).length, 2);
-  assert.match(workspace, /const DOCK_BAR_GROUP_CLASS = "flex items-center gap-1 rounded-xl bg-stone-900 p-1 shadow-lg shadow-black\/30";/);
+  assert.equal((dock.match(/<span className=\{DOCK_BAR_GROUP_CLASS\}>/g) ?? []).length, 1);
+  assert.match(workspace, /const DOCK_BAR_GROUP_CLASS = "flex w-full min-w-0 items-center gap-1 rounded-xl bg-stone-900 p-1 shadow-lg shadow-black\/30";/);
   assert.match(dock, /dockBarActionClass\(mediaState\.camera\)/);
-  assert.match(dock, /voiceSettings\.suppressor !== "off" \? "text-brand-600 dark:text-brand-300" : "text-stone-500 dark:text-stone-400"/);
+  assert.match(dock, /voiceSettings\.suppressor !== "off" \? "!text-brand-600 dark:!text-brand-300" : ""/);
   // cartão: nome 14 semibold e estado 12; mic e fone divididos (40 + 1 + 20) como na barra da chamada, mutado em vermelho
   assert.match(dock, /<b className="block truncate text-sm font-semibold text-stone-900 dark:text-stone-50">\{profileUser\.displayName\}<\/b><small className=/);
-  assert.match(workspace, /const DOCK_SPLIT_MAIN_CLASS = `\$\{DOCK_BAR_BUTTON_CLASS\} !rounded-r-none !bg-stone-800 !text-stone-100 hover:!bg-stone-700`;/);
+  assert.match(workspace, /const DOCK_SPLIT_MAIN_CLASS = `\$\{DOCK_BAR_BUTTON_CLASS\} !rounded-r-none !bg-stone-800 hover:!bg-stone-700`;/);
   assert.match(workspace, /const DOCK_SPLIT_CARET_CLASS = "voice-dock-shortcut-caret !h-10 !w-5 !rounded-l-none !rounded-r-lg /);
-  assert.equal((dock.match(/<span className="flex gap-px">/g) ?? []).length, 2);
-  assert.match(dock, /className=\{`\$\{DOCK_SPLIT_MAIN_CLASS\} \$\{micControlMuted \? DOCK_DANGER_ICON_CLASS : ""\}`\}/);
+  assert.equal((dock.match(/<span className=\{DOCK_SPLIT_SLOT_CLASS\}>/g) ?? []).length, 2);
+  assert.match(dock, /className=\{`\$\{DOCK_SPLIT_MAIN_CLASS\} \$\{micControlMuted \? DOCK_DANGER_ICON_CLASS : DOCK_IDLE_ICON_CLASS\}`\}/);
   assert.doesNotMatch(dock, /active=\{micControlMuted\}/);
   // reserva da faixa: altura real - 8 (159 → 151), mínimo 50 (58 sem voz)
   assert.match(workspace, /setUserDockInset\(Math\.max\(USER_DOCK_MIN_INSET, dock\.offsetHeight - USER_DOCK_OVERLAP\)\)/);
@@ -2177,7 +2177,7 @@ test("segunda passada da régua: cabeçalho de 49 com banner, categoria 14/18, b
   assert.doesNotMatch(workspace, /server-menu-trigger[^"]*\$\{server\.bannerUrl \? "h-20/);
   assert.doesNotMatch(workspace, /server\?\.bannerUrl \? "" : "h-\[49px\] p-2"/);
   assert.match(workspace, /className=\{`server-menu-trigger flex h-8 w-full items-center gap-2 rounded-lg px-2 /);
-  assert.match(workspace, /\{channelBanner && <li aria-hidden="true" className="channel-banner h-\[130px\] [^"]*" style=\{\{ backgroundImage: `linear-gradient\(180deg,rgba\(24,25,22,\.72\)/);
+  assert.match(workspace, /\{channelBanner && <li aria-hidden="true" className="channel-banner h-\[130px\] [^"]*" style=\{\{ backgroundImage: `linear-gradient\(180deg,rgba\(0,0,0,\.6\)/);
   assert.match(workspace, /onScroll=\{\(event\) => setChannelBannerScrolled\(event\.currentTarget\.scrollTop > CHANNEL_BANNER_SCROLL_OFFSET\)\}/);
   assert.match(workspace, /const CHANNEL_BANNER_SCROLL_OFFSET = 81;/);
 
@@ -2325,7 +2325,7 @@ test("tela cheia com voz ganha a barra de chamada centralizada embaixo, com popo
   assert.match(room, /callStageHidden \? "pointer-events-none translate-y-3 opacity-0" : ""/);
   assert.doesNotMatch(room, /toggleCallStageFullscreen|stageFullscreen/);
   assert.match(room, /const CALL_BAR_GROUP_CLASS = "flex h-14 items-center gap-1 rounded-xl/);
-  assert.match(room, /const CALL_BAR_HANGUP_CLASS = `\$\{CALL_BAR_BUTTON_CLASS\} !w-14 !rounded-full !bg-danger-600/);
+  assert.match(room, /const CALL_BAR_HANGUP_CLASS = `\$\{CALL_BAR_BUTTON_CLASS\} \$\{CALL_BAR_HOVER_LIFT\} !w-16 !rounded-xl !bg-danger-600/);
   assert.match(room, /\{isConnectedToVoice && !playerFullscreen && <div className=\{`call-controls-wrap relative shrink-0 [^`]*`\}><div ref=\{onCallBarPopoverHost\} className="call-bar-popover-host absolute bottom-full left-1\/2 z-\[600\] h-0 w-0" \/><div className="call-controls-bar [^"]*" role="toolbar" aria-label="Controles da chamada">\{renderCallControls\(\)\}<\/div><div ref=\{setStreamButtonsHost\} className="call-stream-buttons [^"]*" \/><\/div>\}/);
   // botões da tela compartilhada (PiP, outra janela, tela cheia) entram por portal na linha da barra, à direita
   assert.match(room, /buttonsHost=\{isConnectedToVoice && !playerFullscreen \? streamButtonsHost : null\}/);
@@ -2337,7 +2337,9 @@ test("tela cheia com voz ganha a barra de chamada centralizada embaixo, com popo
   assert.match(controls, /aria-pressed=\{cameraSharing\}.*onClick=\{requestCameraToggle\}/);
   assert.match(controls, /aria-pressed=\{screenSharing\}.*void runOutsidePlayerFullscreen\(requestScreenShareToggle\)/);
   assert.match(controls, /aria-pressed=\{Boolean\(syncSession\)\}.*void runOutsidePlayerFullscreen\(requestSyncSessionToggle\)/);
-  assert.match(controls, /soundboard-trigger.*aria-expanded=\{soundboardOpen\}.*onClick=\{\(\) => onToggleSoundboard\("call"\)\}/);
+  // (2026-12-20) o soundboard mora no menu "…" da barra; o gatilho segue sendo .soundboard-trigger
+  assert.match(controls, /soundboard-trigger.*aria-expanded=\{soundboardOpen\}.*onToggleSoundboard\("call"\)/);
+  assert.match(controls, /aria-haspopup="menu" aria-expanded=\{callMoreOpen\} aria-label="Mais opções da chamada"/);
   assert.match(controls, /aria-label=\{mobileVoiceHangupTitle \?\? "Desconectar"\}.*onClick=\{onMobileVoiceHangup\}/);
   // (2026-11-09) sair da tela cheia é o botão de tela cheia do próprio controlador; menu aberto no host prende o controlador
   const mediaControllerSource = await readFile(new URL("frontend/app/room-client/media-controller.tsx", root), "utf8");
@@ -2360,7 +2362,7 @@ test("tela cheia com voz ganha a barra de chamada centralizada embaixo, com popo
   assert.match(types, /onToggleSoundboard\?\(origin\?: PopoverOrigin\): void;/);
   assert.match(workspace, /const popoverHost = fullscreenPopoverHost \?\? \(popoverOrigin === "call" \? callBarPopoverHost : null\);/);
   assert.match(workspace, /const dockPopover = \(node: React\.ReactNode\) => popoverHost \? createPortal\(node, popoverHost\) : node;/);
-  assert.match(workspace, /const dockPopoverPlacement = popoverHost \? "left-1\/2 -translate-x-1\/2" : "left-2";/);
+  assert.match(workspace, /const dockPopoverPlacement = popoverHost \? "left-1\/2 -translate-x-1\/2" : "left-2 !bottom-\[68px\] !mb-0";/);
   assert.match(workspace, /function toggleQuickAudioMenu\(kind: "mic" \| "output", origin: PopoverOrigin = "dock"\)/);
   assert.match(workspace, /function toggleSoundboardPanel\(origin: PopoverOrigin = "dock"\)/);
   assert.match(workspace, /\{quickAudioMenu === "mic" && dockPopover\(<div className=\{`voice-quick-menu absolute bottom-full \$\{dockPopoverPlacement\}/);
@@ -2452,14 +2454,14 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   assert.match(layout, /export function fitCallGrid\(count: number, width: number, height: number, minWidth = CALL_TILE_MIN_WIDTH\)/);
   assert.match(grid, /className="flex flex-wrap content-center justify-center" style=\{\{ gap: fit\.gap, width: fit\.columns \* fit\.tileWidth \+ \(fit\.columns - 1\) \* fit\.gap \}\}/);
   // quadradinho: rounded-lg, avatar no centro, pílula de nome, anel de fala com token da marca (nunca verde de terceiros), "Ao vivo" em tela
-  assert.match(grid, /group relative block aspect-video overflow-hidden rounded-lg/);
+  assert.match(grid, /group @container relative block aspect-video overflow-hidden rounded-\[10px\]/);
   assert.match(grid, /bg-black\/60/);
   // anel de fala de 3 px na cor de "disponível" no avatar e na borda do quadradinho (data-speaking), transição de 0,2 s
-  assert.match(grid, /className=\{`shadow-lg transition-shadow duration-200 \$\{speaking \? "ring-\[3px\] ring-brand-400" : ""\}`\}/);
+  assert.match(grid, /shadow-lg transition-shadow duration-150 \$\{speaking \? "ring-\[3px\] ring-white\/90" : ""\}`\}/);
   assert.match(grid, /data-speaking=\{speaking \|\| undefined\}/);
   // tocando som do soundboard: anel azul, distinto do de fala e com prioridade sobre ele, e anunciado no rótulo
   assert.match(layout, /playingSound\?: boolean/);
-  assert.match(grid, /transition-shadow duration-200 \$\{playingSound \? "ring-\[3px\] ring-sound-400" : speaking \? "ring-\[3px\] ring-brand-400"/);
+  assert.match(grid, /transition-shadow duration-150 \$\{playingSound \? "ring-\[3px\] ring-sound-400" : speaking && !avatarOnly \? "ring-\[3px\] ring-white\/90"/);
   assert.match(grid, /\$\{playingSound \? ", tocando som" : ""\}/);
   assert.match(workspace, /playingSound: soundboardPlayingIds\.includes\(member\.userId\)/);
   assert.match(workspace, /memberPlayingSound \? "ring-2 ring-sound-400 ring-offset-2 ring-offset-stone-100 dark:ring-offset-stone-900" : memberSpeaking/);
@@ -2469,7 +2471,7 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   // véu do hover: "Assistir" (fonte), "Destacar" (participante sem webcam) ou "Soltar" (o destaque)
   assert.match(grid, /\{selected \? <><RiUnpinFill className="h-4 w-4" \/>Soltar<\/> : avatarOnly \? <><RiPushpinFill className="h-4 w-4" \/>Destacar<\/> : "Assistir"\}/);
   assert.match(grid, /<RiMicOffFill/);
-  assert.match(grid, /bg-stone-800 dark:bg-stone-900/);
+  assert.match(grid, /const TILE_SURFACE = "bg-stone-900";/);
   // mídia só por srcObject, nada de stream novo nem backend
   assert.match(grid, /video\.srcObject = stream;/);
   assert.doesNotMatch(grid, /RTCPeerConnection|api\(|fetch\(/);
@@ -2489,9 +2491,12 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   // (2026-10-30) "⋯" por participante abre o menu de volume do workspace; sozinho na chamada, a dica "Convide amigos" ocupa uma vaga
   assert.match(room, /\{callGridActive && <CallGrid tiles=\{displayTiles\} onSelect=\{selectCallTile\} onStopWatching=\{stopWatchingBroadcast\} controllerFor=\{tileController\} onShowOverflow=\{enterCallFocus\} localUserId=\{user\.id\} onParticipantMenu=\{onOpenParticipantMenu \?/);
   assert.match(room, /const aloneInCall = callGridActive && callTiles\.length === 1 && callTiles\[0\]\.kind === "participant";/);
-  assert.match(room, /<b className="text-sm font-semibold text-stone-100">Convide amigos<\/b>/);
+  // (2026-12-20) o cartão tracejado saiu: sozinho, dois botões pequenos acima da barra (Convidar, Escolher atividade)
+  assert.doesNotMatch(room, /call-invite-tile|Convide amigos/);
+  assert.match(room, /\{aloneInCall && \(onInviteToCall \|\| \(isCurrentVoiceChannel && !syncSession\)\) && <div className=\{`call-empty-actions /);
+  assert.match(room, /onClick=\{onInviteToCall\}><RiUserAddFill className="h-4 w-4" \/>Convidar<\/button>/);
   assert.match(grid, /className="call-tile-menu absolute right-2 top-2 /);
-  assert.match(grid, /style=\{avatarOnly && tile\.kind === "participant" \? \{ backgroundColor: tileBackgroundColor\(tile\.participant\.accentColor\) \}/);
+  assert.match(grid, /style=\{avatarOnly && tile\.kind === "participant" \? \{ backgroundColor: participantTileColor\(tile\.participant\.userId, tile\.participant\.accentColor\) }/);
   assert.match(workspace, /onOpenParticipantMenu=\{openParticipantMenu\}/);
   // palco: cabeçalho sobreposto com convidar e o chat como painel lateral; o cabeçalho normal some
   assert.match(room, /<header className=\{`call-stage-header absolute inset-x-0 top-0 z-\[8\] flex h-12/);
