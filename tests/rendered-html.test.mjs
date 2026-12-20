@@ -2097,7 +2097,9 @@ test("painel do usuário segue a ordem e a geometria de referência e a barra de
   // verde da marca (2026-12-20, pedido do dono) só nos sinais de "conectado": linha da borda, barrinhas, anel de fala e
   // cronômetro; vermelho só no mudo e no hover do Sair
   assert.match(dock, /rounded-r-full bg-brand-500 [^"]*dark:bg-brand-400/);
-  assert.match(dock, /"dock-eq-bar bg-brand-600 dark:bg-brand-400"/);
+  // 2026-12-20: barras de sinal paradas; a animação em loop (dock-eq) saiu e não volta
+  assert.match(dock, /"bg-brand-600 dark:bg-brand-400"/);
+  assert.doesNotMatch(workspace + await readFile(new URL("frontend/app/globals.css", root), "utf8"), /dock-eq/);
   assert.match(dock, /traySpeaking \? "ring-brand-500 dark:ring-brand-400" : "ring-transparent"/);
   assert.doesNotMatch(dock.slice(dock.indexOf("voice-dock-status")), /emerald|green/);
   assert.match(dock, /hover:!bg-danger-600 hover:!text-white dark:hover:!bg-danger-600 dark:hover:!text-white/);

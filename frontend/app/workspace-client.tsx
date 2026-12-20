@@ -111,9 +111,9 @@ const DOCK_CARET_CLASS = `voice-dock-shortcut-caret !h-7 !w-4 !rounded-md ${DOCK
 /* fileira de mídia do cartão (em chamada): webcam, tela e soundboard, abaixo da sala, fora da linha do mic/fone */
 const dockMediaButtonClass = (active: boolean) => `!h-8 !w-full !rounded-lg !transition-[background-color,color,translate] !duration-150 !ease-out hover:enabled:-translate-y-0.5 motion-reduce:!translate-y-0 ${DOCK_ICON_POP_CLASS} ${active ? "!bg-brand-500 !text-white hover:!bg-brand-600" : "!bg-stone-100 !text-stone-600 hover:!bg-stone-200 hover:!text-stone-900 dark:!bg-white/[0.06] dark:!text-stone-300 dark:hover:!bg-white/10 dark:hover:!text-white"}`;
 const DOCK_MENU_ITEM_CLASS = "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-stone-700 transition-[background-color,color] duration-150 ease-out hover:enabled:bg-stone-100 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand-500 dark:text-stone-200 dark:hover:enabled:bg-white/[0.06]";
-/* barras do indicador: alturas de 4/8/12; paradas e cinza com a conexão ruim, senão animadas (.dock-eq-bar em globals.css) */
-const DOCK_SIGNAL_BARS = ["h-2", "h-3", "h-2"] as const;
-const DOCK_SIGNAL_BARS_POOR = ["h-1", "h-2", "h-3"] as const;
+/* barras de sinal paradas (4/8/12px, da menor para a maior): verdes com a conexão boa, cinza com a ruim. Sem
+   animação em loop: elas falam da conexão, não de quem está falando. */
+const DOCK_SIGNAL_BARS = ["h-1", "h-2", "h-3"] as const;
 const isWideLayout = () => typeof window !== "undefined" && window.matchMedia(WIDE_LAYOUT_QUERY).matches;
 
 type LiveWatchKind = "screen" | "camera" | "sync";
@@ -2301,7 +2301,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                   <div className="flex items-center gap-2 pb-3">
                     <button type="button" className="voice-network-trigger grid h-8 w-6 shrink-0 place-items-center rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500" aria-expanded={connectionStatsOpen} aria-label="Ver estatísticas da conexão" data-tooltip={`${dockVoice.text}${dockVoice.tone === "good" && lastPingSample?.latencyMs != null ? ` · ${Math.round(lastPingSample.latencyMs)} ms` : ""}`} onClick={toggleConnectionStats}>
                       <span className="flex h-3 items-end gap-0.5" aria-hidden="true">
-                        {(dockQuality === "poor" ? DOCK_SIGNAL_BARS_POOR : DOCK_SIGNAL_BARS).map((height, index) => <i className={`w-0.5 rounded-full ${height} ${dockQuality === "poor" ? "bg-stone-400 dark:bg-stone-500" : "dock-eq-bar bg-brand-600 dark:bg-brand-400"}`} style={dockQuality === "poor" ? undefined : { animationDelay: `${-index * 0.35}s` }} key={index} />)}
+                        {DOCK_SIGNAL_BARS.map((height) => <i className={`w-0.5 rounded-full ${height} ${dockQuality === "poor" ? "bg-stone-400 dark:bg-stone-500" : "bg-brand-600 dark:bg-brand-400"}`} key={height} />)}
                       </span>
                     </button>
                     <button type="button" className="min-w-0 flex-1 rounded text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500" aria-label={`Ir para ${activeVoiceLabel}${activeVoiceServerName ? ` em ${activeVoiceServerName}` : ""}`} onClick={focusActiveVoice}>
