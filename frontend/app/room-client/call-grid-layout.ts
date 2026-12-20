@@ -60,9 +60,9 @@ export function tileBackgroundColor(accent?: string | null, darken = 0.35): stri
   return `#${channel(0)}${channel(2)}${channel(4)}`;
 }
 
-/** Barra da chamada some depois de 3 s sem mexer o mouse, mas só quando há transmissão/webcam na tela. */
+/** Cabeçalho e barra da chamada somem depois de 3 s sem mexer o mouse (e na hora, quando o mouse sai do palco),
+ *  com ou sem transmissão/webcam na tela (pedido do dono, 2026-12-20). */
 export const CALL_STAGE_IDLE_MS = 3000;
-export const callStageAutoHides = (sourceCount: number) => sourceCount > 0;
 
 export type CallGridParticipant ={ userId: string; displayName: string; avatarUrl?: string | null; accentColor?: string; speaking: boolean; muted: boolean; deafened: boolean; /** tocando um som do soundboard agora (anel azul, vence o de fala) */ playingSound?: boolean };
 /** `stream` nulo = tela anunciada que esta pessoa ainda não está assistindo (capa com "Assistir", nada baixado). */

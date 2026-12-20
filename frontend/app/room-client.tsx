@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, Suspense, forwardRef, lazy, useCallback, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react";
+import { FormEvent, type PointerEvent as ReactPointerEvent, Suspense, forwardRef, lazy, useCallback, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { RiExternalLinkFill, RiPictureInPictureExitFill, RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiArrowDownSFill, RiAttachmentFill, RiPencilFill, RiEmotionFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill, RiVideoOnFill, RiVideoOffFill, RiMovieFill, RiSoundModuleFill, RiLayoutGridFill, RiErrorWarningFill, RiLoader4Fill, RiRefreshFill, RiRestartFill, RiHistoryFill, RiPulseFill, RiChat3Fill, RiUserAddFill, RiLayoutTop2Fill } from "@remixicon/react";
 import type { EmojiSelection } from "./complete-emoji-picker";
@@ -53,7 +53,7 @@ import { InviteMessageEmbed, extractInviteLink } from "./room-client/invite-mess
 import { MediaTile } from "./room-client/media-tile";
 import { SourceTile } from "./room-client/source-tile";
 import { CallGrid, CallMembersRow, CallStreamVideo, CallTile, type TileStreamController } from "./room-client/call-grid";
-import { CALL_STAGE_IDLE_MS, arrangeCallTiles, buildCallTiles, callStageAutoHides, pickDefaultFocusTile, type CallGridParticipant, type CallGridSource, type CallGridTile } from "./room-client/call-grid-layout";
+import { CALL_STAGE_IDLE_MS, arrangeCallTiles, buildCallTiles, pickDefaultFocusTile, type CallGridParticipant, type CallGridSource, type CallGridTile } from "./room-client/call-grid-layout";
 import { useCallSpeakerRanks } from "./room-client/use-call-speaker-ranks";
 import { ScreenShareDialog } from "./room-client/screen-share-dialog";
 import { aggregateCallStatus, classifyTicketFailure, closeCodeForcesFreshSession, computeBackoffDelayMs, decideOfferCollision, decideSessionResumption, iceCandidateMatchesRemoteDescription, iceRouteIsStable, isPolitePeer, offerComesFromNewConnection, offerResendDelayMs, offerRestartsIce, perPeerStatus, resumeSessionIdFor, shouldForceRelay, shouldHardResetVoice, shouldTeardownAfterSignalingLoss, type SignalingPhase } from "./room-client/connection-recovery";
@@ -753,8 +753,6 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   if (screenStreamRef.current) callSources.push({ id: "local-screen", userId: user.id, displayName: user.displayName, kind: "screen", stream: screenStreamRef.current, local: true, viewers: viewersOf(screenStreamRef.current.id, user.id, false) });
   if (cameraStreamRef.current) callSources.push({ id: "local-camera", userId: user.id, displayName: user.displayName, kind: "camera", stream: cameraStreamRef.current, local: true });
   for (const item of remoteBroadcasts) callSources.push({ id: item.id, userId: item.userId, displayName: item.displayName, kind: item.kind, stream: item.stream, local: false, sourceMinimized: item.kind === "screen" && minimizedScreenSessions.has(item.sessionId), viewers: item.kind === "screen" ? viewersOf(streamIdOfBroadcast(item.id), item.userId, true) : undefined });
-  // Só o que está tocando conta para esconder cabeçalho e barra; a tela ainda não assistida é uma capa parada.
-  const liveCallSourceCount = callSources.length;
   const unwatchedScreens = announcedScreens.filter((item) => !remoteBroadcasts.some((broadcast) => broadcast.id === item.id));
   for (const item of unwatchedScreens) callSources.push({ id: item.id, userId: item.userId, displayName: item.displayName, kind: "screen", stream: null, local: false, viewers: viewersOf(streamIdOfBroadcast(item.id), item.userId, false) });
   const callTiles = buildCallTiles(isConnectedToVoice ? callParticipants : EMPTY_CALL_PARTICIPANTS, callSources, syncSession ? syncSession.mediaTitle : null);
@@ -777,7 +775,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const broadcastActive = broadcastOpen && !callViewMinimized;
   // Sozinho na chamada: o próprio quadradinho e, ao lado, a dica "Convide amigos".
   const aloneInCall = callGridActive && callTiles.length === 1 && callTiles[0].kind === "participant";
-  const callStageHidden = stageIdle && broadcastActive && callStageAutoHides(liveCallSourceCount);
+  const callStageHidden = stageIdle && broadcastActive;
   // Fileira de membros do Foco: todos os outros, na ordem da grade, sem repetir o destaque (nem segundo <video> para a fonte ampliada).
   const callStripTiles = displayTiles.filter((tile) => tile.focusId !== selectedBroadcastId && tile.id !== pinnedTile?.id);
   const focusedStreamTrack = focusedBroadcast && selectedBroadcastId !== "sync" ? callSources.find((source) => source.id === selectedBroadcastId)?.stream?.getVideoTracks()[0] ?? null : null;
@@ -4747,18 +4745,27 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
      dela, então a barra de chamada sai da tela cheia antes de abrir um deles. */
   async function runOutsidePlayerFullscreen(action: () => void) { const fullscreenDocument = document as WebkitFullscreenDocument; if (document.fullscreenElement ?? fullscreenDocument.webkitFullscreenElement) await togglePlayerFullscreen(); action(); }
 
-  /* Palco da chamada: mexer o mouse ou focar mostra cabeçalho e barra; 3 s parado esconde, mas só com
-     transmissão/webcam na tela e nunca com foco de teclado dentro dele ou um menu aberto no host da barra. */
+  /* Palco da chamada: mexer o mouse ou focar mostra cabeçalho e barra; 3 s parado ou o mouse saindo do palco
+     esconde (com ou sem transmissão), nunca com foco de teclado dentro dele ou um menu aberto (barra ou "Mais opções"). */
+  function callStagePinned() {
+    const stage = stageRef.current;
+    return playerControlsPinned(stage, stage?.querySelector<HTMLElement>(".call-bar-popover-host") ?? null) || Boolean(stage?.querySelector('.call-stage-header [aria-expanded="true"]'));
+  }
   function revealCallStage() {
     if (stageIdleTimerRef.current !== null) window.clearTimeout(stageIdleTimerRef.current);
     stageIdleTimerRef.current = null;
     setStageIdle(false);
-    if (!callStageAutoHides(liveCallSourceCount)) return;
     stageIdleTimerRef.current = window.setTimeout(() => {
       stageIdleTimerRef.current = null;
-      const stage = stageRef.current;
-      if (!playerControlsPinned(stage, stage?.querySelector<HTMLElement>(".call-bar-popover-host") ?? null)) setStageIdle(true);
+      if (!callStagePinned()) setStageIdle(true);
     }, CALL_STAGE_IDLE_MS);
+  }
+  // só mouse: no toque o pointerleave vem logo depois de cada toque e esconderia a barra que acabou de aparecer
+  function hideCallStageOnLeave(event: ReactPointerEvent) {
+    if (event.pointerType !== "mouse") return;
+    if (stageIdleTimerRef.current !== null) window.clearTimeout(stageIdleTimerRef.current);
+    stageIdleTimerRef.current = null;
+    if (!callStagePinned()) setStageIdle(true);
   }
 
   /* Tela cheia é sempre de um player só (o ampliado, um quadradinho ou a janela separada) — o palco inteiro com
@@ -7630,7 +7637,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         {/* Palco da chamada: escuro nos dois temas (é superfície de vídeo), cabeçalho sobreposto no topo
             (ícone + nome da sala; à direita convidar, membros, chat como painel lateral de 360 e fechar), grade centralizada
             e a barra de controles embaixo. Com transmissão/webcam na tela, cabeçalho e barra somem após 3 s sem mexer o mouse. */}
-        <section ref={stageRef} className={`broadcast-panel call-stage relative flex min-h-0 flex-col gap-2 bg-stone-950 px-2 pb-2 pt-14 ${broadcastActive && chatOpenDuringBroadcast ? "flex-none md:h-full md:min-h-0" : "flex-1"}`} hidden={!broadcastActive} onPointerMove={revealCallStage} onPointerDown={revealCallStage} onFocusCapture={revealCallStage} aria-label={messageScope === "direct" ? `Chamada com ${directPeerName ?? channel.name}` : `Chamada em ${channel.name}`}>
+        <section ref={stageRef} className={`broadcast-panel call-stage relative flex min-h-0 flex-col gap-2 bg-stone-950 px-2 pb-2 pt-14 ${broadcastActive && chatOpenDuringBroadcast ? "flex-none md:h-full md:min-h-0" : "flex-1"}`} hidden={!broadcastActive} onPointerMove={revealCallStage} onPointerLeave={hideCallStageOnLeave} onPointerDown={revealCallStage} onFocusCapture={revealCallStage} aria-label={messageScope === "direct" ? `Chamada com ${directPeerName ?? channel.name}` : `Chamada em ${channel.name}`}>
           <header className={`call-stage-header absolute inset-x-0 top-0 z-[8] flex h-12 items-center gap-2 bg-gradient-to-b from-black/75 via-black/40 to-transparent pl-4 pr-2 text-stone-100 transition-opacity ${callStageHidden ? "pointer-events-none opacity-0" : "opacity-100"}`}>
             <span className={`flex shrink-0 items-center [&_button]:!text-stone-300 [&_button:hover]:!bg-white/10 [&_button:hover]:!text-white`}>{navigationSlot}</span>
             <span aria-hidden="true" className="shrink-0 text-stone-400">{messageScope === "direct" ? <RiPhoneFill className="h-5 w-5" /> : channel.kind === "text" ? <RiHashtag className="h-5 w-5" /> : <RiVolumeUpFill className="h-5 w-5" />}</span>
