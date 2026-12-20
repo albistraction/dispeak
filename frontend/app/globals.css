@@ -20,7 +20,15 @@
 
 /* Hover só onde existe ponteiro fino de verdade: no toque, o hover "gruda" depois do toque. O hover: padrão do
    Tailwind 4 só checa (hover: hover). */
-@custom-variant hover (&:hover { @media (hover: hover) and (pointer: fine) { @slot; } });
+/* Forma em bloco: a forma curta entre parênteses só aceita seletor; com @slot dentro, ela saía literal no CSS e o
+   navegador descartava todos os hover: do app (2026-12-20). */
+@custom-variant hover {
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      @slot;
+    }
+  }
+}
 
 @keyframes concord-tooltip-enter {
   from { opacity: 0; scale: .96; }
