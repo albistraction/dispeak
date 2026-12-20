@@ -308,6 +308,20 @@
     .animate-unsaved-shake { animation: none; }
   }
 
+  /* Mutar/desmutar (painel de voz e barra da chamada): o ícone novo gira de leve e assenta, para o clique ser sentido */
+  @keyframes mute-toggle {
+    0% { transform: scale(.6) rotate(-14deg); opacity: .4; }
+    60% { transform: scale(1.12) rotate(4deg); opacity: 1; }
+    100% { transform: none; opacity: 1; }
+  }
+  .animate-mute-toggle {
+    animation: mute-toggle 260ms var(--ease-out) both;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .animate-mute-toggle { animation: none; }
+  }
+  :root[data-reduce-motion="on"] .animate-mute-toggle { animation: none; }
+
   /* Entrada do aviso (app/ui/toast.tsx): desce 8 px do topo e aparece. */
   @keyframes toast-in {
     from { opacity: 0; transform: translateY(-8px); }

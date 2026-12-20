@@ -103,12 +103,16 @@ const CHANNEL_DELETE_ACTION_CLASS = `${CHANNEL_ACTION_BASE} hover:text-danger-60
    Um grupo só na largura toda, na ordem do painel antigo: microfone, áudio, webcam, tela, filme, soundboard. Os botões
    dividem o espaço (flex-1; mic e fone com a seta valem 1,5) em vez de vazar à direita na coluna mínima. */
 const DOCK_BAR_GROUP_CLASS = "flex w-full min-w-0 items-center gap-1 rounded-xl bg-stone-900 p-1 shadow-lg shadow-black/30";
-const DOCK_BAR_BUTTON_CLASS = "!h-10 !w-auto !min-w-0 !flex-1 !rounded-lg focus-visible:!outline-brand-300";
-const DOCK_SPLIT_SLOT_CLASS = "flex min-w-0 flex-[1.5] gap-px";
-const DOCK_SPLIT_MAIN_CLASS = `${DOCK_BAR_BUTTON_CLASS} !rounded-r-none !bg-stone-800 !text-stone-100 hover:!bg-stone-700`;
+/* passar o mouse: o botão sobe 2px e o ícone cresce (150ms, ease-out); mic e fone sobem inteiros com a seta, pelo slot */
+const DOCK_BAR_HOVER_LIFT = "!transition-[background-color,color,translate,scale] !duration-150 !ease-out hover:enabled:-translate-y-0.5 motion-reduce:!translate-y-0";
+const DOCK_BAR_BUTTON_CLASS = "!h-10 !w-auto !min-w-0 !flex-1 !rounded-lg focus-visible:!outline-brand-300 [&>svg]:transition-transform [&>svg]:duration-150 [&>svg]:ease-out hover:enabled:[&>svg]:scale-110 motion-reduce:[&>svg]:!scale-100";
+const DOCK_SPLIT_SLOT_CLASS = "flex min-w-0 flex-[1.5] gap-px transition-transform duration-150 ease-out hover:-translate-y-0.5 motion-reduce:!translate-y-0";
+/* sem cor de texto fixa: !text-stone-100 e !text-danger-400 juntos fazem o cinza vencer e o mudo não fica vermelho */
+const DOCK_SPLIT_MAIN_CLASS = `${DOCK_BAR_BUTTON_CLASS} !rounded-r-none !bg-stone-800 hover:!bg-stone-700`;
 const DOCK_SPLIT_CARET_CLASS = "voice-dock-shortcut-caret !h-10 !w-5 !rounded-l-none !rounded-r-lg !bg-stone-800 !text-stone-300 hover:!bg-stone-700 hover:!text-stone-100 focus-visible:!outline-brand-300";
 const DOCK_DANGER_ICON_CLASS = "!text-danger-400";
-const dockBarActionClass = (active: boolean) => `${DOCK_BAR_BUTTON_CLASS} ${active ? "!bg-brand-500 !text-white hover:!bg-brand-600" : "!bg-stone-800 !text-stone-100 hover:!bg-stone-700"}`;
+const DOCK_IDLE_ICON_CLASS = "!text-stone-100";
+const dockBarActionClass = (active: boolean) => `${DOCK_BAR_BUTTON_CLASS} ${DOCK_BAR_HOVER_LIFT} ${active ? "!bg-brand-500 !text-white hover:!bg-brand-600" : "!bg-stone-800 !text-stone-100 hover:!bg-stone-700"}`;
 const VOICE_QUALITY_DOT = { good: "bg-brand-500", fair: "bg-warn-500", poor: "bg-danger-500" } as const;
 const isWideLayout = () => typeof window !== "undefined" && window.matchMedia(WIDE_LAYOUT_QUERY).matches;
 
@@ -2320,11 +2324,11 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               <div className="relative min-w-0" aria-label="Ações da chamada">
                 <span className={DOCK_BAR_GROUP_CLASS}>
                   <span className={DOCK_SPLIT_SLOT_CLASS}>
-                    <IconButton className={`${DOCK_SPLIT_MAIN_CLASS} ${micControlMuted ? DOCK_DANGER_ICON_CLASS : ""}`} disabled={outputControlMuted} aria-pressed={micControlMuted} aria-label={micControlMuted ? "Ativar microfone" : "Mutar microfone"} title={outputControlMuted ? "Ative o áudio antes de ativar o microfone" : (activeVoiceChannelId ? (micControlMuted ? "Ativar microfone" : "Mutar microfone") : (micControlMuted ? "Entrar com microfone mudo" : "Entrar com microfone ligado"))} onClick={toggleMicrophoneControl}>{micControlMuted ? <RiMicOffFill className="h-5 w-5" /> : <RiMicFill className="h-5 w-5" />}</IconButton>
+                    <IconButton className={`${DOCK_SPLIT_MAIN_CLASS} ${micControlMuted ? DOCK_DANGER_ICON_CLASS : DOCK_IDLE_ICON_CLASS}`} disabled={outputControlMuted} aria-pressed={micControlMuted} aria-label={micControlMuted ? "Ativar microfone" : "Mutar microfone"} title={outputControlMuted ? "Ative o áudio antes de ativar o microfone" : (activeVoiceChannelId ? (micControlMuted ? "Ativar microfone" : "Mutar microfone") : (micControlMuted ? "Entrar com microfone mudo" : "Entrar com microfone ligado"))} onClick={toggleMicrophoneControl}>{micControlMuted ? <RiMicOffFill key="off" className="h-5 w-5 animate-mute-toggle" /> : <RiMicFill key="on" className="h-5 w-5 animate-mute-toggle" />}</IconButton>
                     <IconButton className={DOCK_SPLIT_CARET_CLASS} aria-haspopup="dialog" aria-expanded={quickAudioMenu === "mic"} aria-label="Mais opções de microfone" title="Mais opções de microfone" onClick={() => toggleQuickAudioMenu("mic")}><RiArrowDownSFill className="h-4 w-4" /></IconButton>
                   </span>
                   <span className={DOCK_SPLIT_SLOT_CLASS}>
-                    <IconButton className={`${DOCK_SPLIT_MAIN_CLASS} ${outputControlMuted ? DOCK_DANGER_ICON_CLASS : ""}`} aria-pressed={outputControlMuted} aria-label={outputControlMuted ? "Ativar som" : "Mutar som"} title={activeVoiceChannelId ? (outputControlMuted ? "Ativar som" : "Mutar som e microfone") : (outputControlMuted ? "Entrar com som mudo" : "Entrar com som e microfone mudos")} onClick={toggleOutputControl}>{outputControlMuted ? <RiVolumeMuteFill className="h-5 w-5" /> : <RiHeadphoneFill className="h-5 w-5" />}</IconButton>
+                    <IconButton className={`${DOCK_SPLIT_MAIN_CLASS} ${outputControlMuted ? DOCK_DANGER_ICON_CLASS : DOCK_IDLE_ICON_CLASS}`} aria-pressed={outputControlMuted} aria-label={outputControlMuted ? "Ativar som" : "Mutar som"} title={activeVoiceChannelId ? (outputControlMuted ? "Ativar som" : "Mutar som e microfone") : (outputControlMuted ? "Entrar com som mudo" : "Entrar com som e microfone mudos")} onClick={toggleOutputControl}>{outputControlMuted ? <RiVolumeMuteFill key="off" className="h-5 w-5 animate-mute-toggle" /> : <RiHeadphoneFill key="on" className="h-5 w-5 animate-mute-toggle" />}</IconButton>
                     <IconButton className={DOCK_SPLIT_CARET_CLASS} aria-haspopup="dialog" aria-expanded={quickAudioMenu === "output"} aria-label="Mais opções de áudio" title="Mais opções de áudio" onClick={() => toggleQuickAudioMenu("output")}><RiArrowDownSFill className="h-4 w-4" /></IconButton>
                   </span>
                   <IconButton className={dockBarActionClass(mediaState.camera)} disabled={!mediaControlsAvailable} aria-pressed={mediaState.camera} aria-label={mediaState.camera ? "Desligar webcam" : "Ligar webcam"} title={mediaControlsAvailable ? (mediaState.camera ? "Desligar webcam" : "Ligar webcam") : "Entre em uma sala de voz para usar a webcam"} onClick={() => activeRoomRef.current?.toggleCamera()}>{mediaState.camera ? <RiVideoOnFill className="h-5 w-5" /> : <RiVideoOffFill className="h-5 w-5" />}</IconButton>

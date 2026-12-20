@@ -229,16 +229,21 @@ const SFU_SUBSCRIBE_RETRY_CAP_MS = 4_000;
 
 /* Barra de chamada em tela cheia: botões de 48, raio 8, ícone 24, gap 8, sobre gradiente
    escuro (fica sempre por cima de vídeo, então não segue o tema claro). Mutado = ícone vermelho. */
-const CALL_BAR_BUTTON_CLASS = "!h-12 !w-12 !rounded-lg focus-visible:!outline-brand-300";
-const CALL_BAR_SPLIT_MAIN_CLASS = `${CALL_BAR_BUTTON_CLASS} !rounded-r-none !bg-stone-800 !text-stone-100 hover:!bg-stone-700`;
+/* passar o mouse: o botão sobe 2px e o ícone cresce (150ms, ease-out); mic e fone sobem inteiros com a seta, pelo slot */
+const CALL_BAR_HOVER_LIFT = "!transition-[background-color,color,translate,scale] !duration-150 !ease-out hover:enabled:-translate-y-0.5 motion-reduce:!translate-y-0";
+const CALL_BAR_SPLIT_SLOT_CLASS = "flex gap-px transition-transform duration-150 ease-out hover:-translate-y-0.5 motion-reduce:!translate-y-0";
+const CALL_BAR_BUTTON_CLASS = "!h-12 !w-12 !rounded-lg focus-visible:!outline-brand-300 [&>svg]:transition-transform [&>svg]:duration-150 [&>svg]:ease-out hover:enabled:[&>svg]:scale-110 motion-reduce:[&>svg]:!scale-100";
+/* sem cor de texto fixa: !text-stone-100 e !text-danger-400 juntos fazem o cinza vencer e o mudo não fica vermelho */
+const CALL_BAR_SPLIT_MAIN_CLASS = `${CALL_BAR_BUTTON_CLASS} !rounded-r-none !bg-stone-800 hover:!bg-stone-700`;
 const CALL_BAR_SPLIT_CARET_CLASS = "voice-dock-shortcut-caret !h-12 !w-5 !rounded-l-none !rounded-r-lg !bg-stone-800 !text-stone-300 hover:!bg-stone-700 hover:!text-stone-100 focus-visible:!outline-brand-300";
 const CALL_BAR_MUTED_CLASS = "!text-danger-400";
-const CALL_BAR_HANGUP_CLASS = `${CALL_BAR_BUTTON_CLASS} !w-14 !rounded-full !bg-danger-600 !text-white hover:!bg-danger-700`;
+const CALL_BAR_IDLE_ICON_CLASS = "!text-stone-100";
+const CALL_BAR_HANGUP_CLASS = `${CALL_BAR_BUTTON_CLASS} ${CALL_BAR_HOVER_LIFT} !w-14 !rounded-full !bg-danger-600 !text-white hover:!bg-danger-700`;
 /* grupos da barra da chamada: pílulas de 56 (48 + 4 de respiro), raio 12 por fora dos botões de raio 8 */
 const CALL_BAR_GROUP_CLASS = "flex h-14 items-center gap-1 rounded-xl bg-stone-900 p-1 shadow-lg shadow-black/30";
 /* cabeçalho sobreposto ao palco da chamada: botões de 32 claros sobre o escuro, nos dois temas (o palco é sempre escuro) */
 const STAGE_HEADER_BUTTON_CLASS = "!text-stone-300 hover:!bg-white/10 hover:!text-white";
-const callBarActionClass = (active: boolean) => `${CALL_BAR_BUTTON_CLASS} ${active ? "!bg-brand-500 !text-white hover:!bg-brand-600" : "!bg-stone-800 !text-stone-100 hover:!bg-stone-700"}`;
+const callBarActionClass = (active: boolean) => `${CALL_BAR_BUTTON_CLASS} ${CALL_BAR_HOVER_LIFT} ${active ? "!bg-brand-500 !text-white hover:!bg-brand-600" : "!bg-stone-800 !text-stone-100 hover:!bg-stone-700"}`;
 
 /* Os controles do player não somem com foco de teclado dentro dele nem com um menu
    da barra de chamada aberto (os popovers do workspace entram por portal no host). */
@@ -7050,12 +7055,12 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   function renderCallControls() {
     return <>
       <span className={CALL_BAR_GROUP_CLASS}>
-        <span className="flex gap-px">
-          <IconButton className={`${CALL_BAR_SPLIT_MAIN_CLASS} ${micMuted ? CALL_BAR_MUTED_CLASS : ""}`} disabled={outputMuted} aria-pressed={micMuted} aria-label={micMuted ? "Ativar microfone" : "Mutar microfone"} title={outputMuted ? "Ative o áudio antes de ativar o microfone" : (micMuted ? "Ativar microfone" : "Mutar microfone")} onClick={() => onToggleMic?.()}>{micMuted ? <RiMicOffFill className="h-6 w-6" /> : <RiMicFill className="h-6 w-6" />}</IconButton>
+        <span className={CALL_BAR_SPLIT_SLOT_CLASS}>
+          <IconButton className={`${CALL_BAR_SPLIT_MAIN_CLASS} ${micMuted ? CALL_BAR_MUTED_CLASS : CALL_BAR_IDLE_ICON_CLASS}`} disabled={outputMuted} aria-pressed={micMuted} aria-label={micMuted ? "Ativar microfone" : "Mutar microfone"} title={outputMuted ? "Ative o áudio antes de ativar o microfone" : (micMuted ? "Ativar microfone" : "Mutar microfone")} onClick={() => onToggleMic?.()}>{micMuted ? <RiMicOffFill key="off" className="h-6 w-6 animate-mute-toggle" /> : <RiMicFill key="on" className="h-6 w-6 animate-mute-toggle" />}</IconButton>
           {onToggleAudioMenu && <IconButton className={CALL_BAR_SPLIT_CARET_CLASS} aria-haspopup="dialog" aria-expanded={audioMenu === "mic"} aria-label="Mais opções de microfone" title="Mais opções de microfone" onClick={() => onToggleAudioMenu("mic", "call")}><RiArrowDownSFill className="h-4 w-4" /></IconButton>}
         </span>
-        <span className="flex gap-px">
-          <IconButton className={`${CALL_BAR_SPLIT_MAIN_CLASS} ${outputMuted ? CALL_BAR_MUTED_CLASS : ""}`} aria-pressed={outputMuted} aria-label={outputMuted ? "Ativar som" : "Mutar som"} title={outputMuted ? "Ativar som" : "Mutar som e microfone"} onClick={() => onToggleOutput?.()}>{outputMuted ? <RiVolumeMuteFill className="h-6 w-6" /> : <RiHeadphoneFill className="h-6 w-6" />}</IconButton>
+        <span className={CALL_BAR_SPLIT_SLOT_CLASS}>
+          <IconButton className={`${CALL_BAR_SPLIT_MAIN_CLASS} ${outputMuted ? CALL_BAR_MUTED_CLASS : CALL_BAR_IDLE_ICON_CLASS}`} aria-pressed={outputMuted} aria-label={outputMuted ? "Ativar som" : "Mutar som"} title={outputMuted ? "Ativar som" : "Mutar som e microfone"} onClick={() => onToggleOutput?.()}>{outputMuted ? <RiVolumeMuteFill key="off" className="h-6 w-6 animate-mute-toggle" /> : <RiHeadphoneFill key="on" className="h-6 w-6 animate-mute-toggle" />}</IconButton>
           {onToggleAudioMenu && <IconButton className={CALL_BAR_SPLIT_CARET_CLASS} aria-haspopup="dialog" aria-expanded={audioMenu === "output"} aria-label="Mais opções de áudio" title="Mais opções de áudio" onClick={() => onToggleAudioMenu("output", "call")}><RiArrowDownSFill className="h-4 w-4" /></IconButton>}
         </span>
         <IconButton className={callBarActionClass(cameraSharing)} disabled={cameraStarting} aria-pressed={cameraSharing} aria-label={cameraSharing ? "Desligar webcam" : "Ligar webcam"} title={cameraSharing ? "Desligar webcam" : "Ligar webcam"} onClick={requestCameraToggle}>{cameraSharing ? <RiVideoOnFill className="h-6 w-6" /> : <RiVideoOffFill className="h-6 w-6" />}</IconButton>
