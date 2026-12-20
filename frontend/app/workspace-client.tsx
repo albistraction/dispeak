@@ -100,9 +100,11 @@ const CHANNEL_DELETE_ACTION_CLASS = `${CHANNEL_ACTION_BASE} hover:text-danger-60
 /* Painel do usuário (2026-12-18): os mesmos botões da barra da chamada (room-client.tsx, CALL_BAR_*), a 40 em vez de 48:
    grupos escuros com botões stone-800, mic e fone divididos com a seta de opções, mudo só pinta o ícone, ligado enche de marca.
    Iguais dentro e fora de chamada; fora dela, câmera e tela ficam desativadas.
-   A fileira toda pede ~322px e a coluna mínima dá ~250: os botões encolhem (min-w-0 + shrink) em vez de vazar à direita. */
-const DOCK_BAR_GROUP_CLASS = "flex min-w-0 items-center gap-1 rounded-xl bg-stone-900 p-1 shadow-lg shadow-black/30";
-const DOCK_BAR_BUTTON_CLASS = "!h-10 !w-10 !min-w-0 !shrink !rounded-lg focus-visible:!outline-brand-300";
+   Um grupo só na largura toda, na ordem do painel antigo: microfone, áudio, webcam, tela, filme, soundboard. Os botões
+   dividem o espaço (flex-1; mic e fone com a seta valem 1,5) em vez de vazar à direita na coluna mínima. */
+const DOCK_BAR_GROUP_CLASS = "flex w-full min-w-0 items-center gap-1 rounded-xl bg-stone-900 p-1 shadow-lg shadow-black/30";
+const DOCK_BAR_BUTTON_CLASS = "!h-10 !w-auto !min-w-0 !flex-1 !rounded-lg focus-visible:!outline-brand-300";
+const DOCK_SPLIT_SLOT_CLASS = "flex min-w-0 flex-[1.5] gap-px";
 const DOCK_SPLIT_MAIN_CLASS = `${DOCK_BAR_BUTTON_CLASS} !rounded-r-none !bg-stone-800 !text-stone-100 hover:!bg-stone-700`;
 const DOCK_SPLIT_CARET_CLASS = "voice-dock-shortcut-caret !h-10 !w-5 !rounded-l-none !rounded-r-lg !bg-stone-800 !text-stone-300 hover:!bg-stone-700 hover:!text-stone-100 focus-visible:!outline-brand-300";
 const DOCK_DANGER_ICON_CLASS = "!text-danger-400";
@@ -1953,7 +1955,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
      barra); o que foi aberto pelo painel do usuário continua ancorado na sidebar. */
   const popoverHost = fullscreenPopoverHost ?? (popoverOrigin === "call" ? callBarPopoverHost : null);
   const dockPopover = (node: React.ReactNode) => popoverHost ? createPortal(node, popoverHost) : node;
-  const dockPopoverPlacement = popoverHost ? "left-1/2 -translate-x-1/2" : "left-2";
+  /* no painel, o menu abre logo acima da fileira de botões (12 de respiro + 48 da fileira + 8), por cima do painel */
+  const dockPopoverPlacement = popoverHost ? "left-1/2 -translate-x-1/2" : "left-2 !bottom-[68px] !mb-0";
   function changeSoundboardPrefs(next: SoundboardPrefs) { setSoundboardPrefs(next); writeSoundboardPrefs(next); }
   function markSoundboardActivity(userId: string, durationMs: number) {
     const timers = soundboardPlayingTimersRef.current;
@@ -2314,22 +2317,20 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                 {/* fora de chamada não há cabeçalho: as configurações ficam ao lado do cartão */}
                 {!activeVoiceChannelId && <><IconButton size="sm" className={`shrink-0 bg-stone-100 dark:bg-stone-700 ${voiceSettings.suppressor !== "off" ? "!text-brand-600 dark:!text-brand-300" : ""}`} aria-pressed={voiceSettings.suppressor !== "off"} aria-label={voiceSettings.suppressor !== "off" ? "Desligar supressão de ruído" : "Ligar supressão de ruído"} title={voiceSettings.suppressor !== "off" ? "Desligar supressão de ruído" : "Ligar supressão de ruído"} onClick={() => void toggleQuickNoiseSuppression()}><RiVoiceprintFill className="h-5 w-5" /></IconButton><IconButton size="sm" className="shrink-0 bg-stone-100 dark:bg-stone-700" aria-label="Configurações do usuário" title="Configurações do usuário" onClick={() => void openSettings(settingsSection, true)}><RiSettings3Fill className="h-5 w-5" /></IconButton></>}
               </div>
-              <div className="relative flex min-w-0 items-center justify-between gap-2" aria-label="Ações da chamada">
+              <div className="relative min-w-0" aria-label="Ações da chamada">
                 <span className={DOCK_BAR_GROUP_CLASS}>
-                  <span className="flex min-w-0 gap-px">
+                  <span className={DOCK_SPLIT_SLOT_CLASS}>
                     <IconButton className={`${DOCK_SPLIT_MAIN_CLASS} ${micControlMuted ? DOCK_DANGER_ICON_CLASS : ""}`} disabled={outputControlMuted} aria-pressed={micControlMuted} aria-label={micControlMuted ? "Ativar microfone" : "Mutar microfone"} title={outputControlMuted ? "Ative o áudio antes de ativar o microfone" : (activeVoiceChannelId ? (micControlMuted ? "Ativar microfone" : "Mutar microfone") : (micControlMuted ? "Entrar com microfone mudo" : "Entrar com microfone ligado"))} onClick={toggleMicrophoneControl}>{micControlMuted ? <RiMicOffFill className="h-5 w-5" /> : <RiMicFill className="h-5 w-5" />}</IconButton>
                     <IconButton className={DOCK_SPLIT_CARET_CLASS} aria-haspopup="dialog" aria-expanded={quickAudioMenu === "mic"} aria-label="Mais opções de microfone" title="Mais opções de microfone" onClick={() => toggleQuickAudioMenu("mic")}><RiArrowDownSFill className="h-4 w-4" /></IconButton>
                   </span>
-                  <span className="flex min-w-0 gap-px">
+                  <span className={DOCK_SPLIT_SLOT_CLASS}>
                     <IconButton className={`${DOCK_SPLIT_MAIN_CLASS} ${outputControlMuted ? DOCK_DANGER_ICON_CLASS : ""}`} aria-pressed={outputControlMuted} aria-label={outputControlMuted ? "Ativar som" : "Mutar som"} title={activeVoiceChannelId ? (outputControlMuted ? "Ativar som" : "Mutar som e microfone") : (outputControlMuted ? "Entrar com som mudo" : "Entrar com som e microfone mudos")} onClick={toggleOutputControl}>{outputControlMuted ? <RiVolumeMuteFill className="h-5 w-5" /> : <RiHeadphoneFill className="h-5 w-5" />}</IconButton>
                     <IconButton className={DOCK_SPLIT_CARET_CLASS} aria-haspopup="dialog" aria-expanded={quickAudioMenu === "output"} aria-label="Mais opções de áudio" title="Mais opções de áudio" onClick={() => toggleQuickAudioMenu("output")}><RiArrowDownSFill className="h-4 w-4" /></IconButton>
                   </span>
-                  <IconButton className={dockBarActionClass(mediaState.movie)} disabled={!syncControlsAvailable} aria-pressed={mediaState.movie} aria-label={mediaState.movie ? "Encerrar sessão de filme" : "Abrir sessão de filme"} title={syncControlsAvailable ? (mediaState.movie ? "Encerrar sessão sincronizada" : "Sessão sincronizada") : "Entre na sala exibida para abrir um filme"} onClick={() => activeRoomRef.current?.toggleSyncSession()}><RiMovieFill className="h-5 w-5" /></IconButton>
-                  <IconButton className={`soundboard-trigger ${dockBarActionClass(soundboardOpen)}`} disabled={!activeVoiceChannelId} aria-expanded={soundboardOpen} aria-label="Sons do soundboard" title={activeVoiceChannelId ? "Sons do soundboard" : "Entre em uma sala de voz para tocar sons"} onClick={() => toggleSoundboardPanel()}><RiSoundModuleFill className="h-5 w-5" /></IconButton>
-                </span>
-                <span className={DOCK_BAR_GROUP_CLASS}>
                   <IconButton className={dockBarActionClass(mediaState.camera)} disabled={!mediaControlsAvailable} aria-pressed={mediaState.camera} aria-label={mediaState.camera ? "Desligar webcam" : "Ligar webcam"} title={mediaControlsAvailable ? (mediaState.camera ? "Desligar webcam" : "Ligar webcam") : "Entre em uma sala de voz para usar a webcam"} onClick={() => activeRoomRef.current?.toggleCamera()}>{mediaState.camera ? <RiVideoOnFill className="h-5 w-5" /> : <RiVideoOffFill className="h-5 w-5" />}</IconButton>
                   <IconButton className={dockBarActionClass(mediaState.screen)} disabled={!mediaControlsAvailable} aria-pressed={mediaState.screen} aria-label={mediaState.screen ? "Parar transmissão de tela" : "Transmitir tela"} title={mediaControlsAvailable ? (mediaState.screen ? "Parar transmissão de tela" : "Transmitir tela") : "Entre em uma sala de voz para transmitir"} onClick={() => activeRoomRef.current?.toggleScreenShare()}><RiCastFill className="h-5 w-5" /></IconButton>
+                  <IconButton className={dockBarActionClass(mediaState.movie)} disabled={!syncControlsAvailable} aria-pressed={mediaState.movie} aria-label={mediaState.movie ? "Encerrar sessão de filme" : "Abrir sessão de filme"} title={syncControlsAvailable ? (mediaState.movie ? "Encerrar sessão sincronizada" : "Sessão sincronizada") : "Entre na sala exibida para abrir um filme"} onClick={() => activeRoomRef.current?.toggleSyncSession()}><RiMovieFill className="h-5 w-5" /></IconButton>
+                  <IconButton className={`soundboard-trigger ${dockBarActionClass(soundboardOpen)}`} disabled={!activeVoiceChannelId} aria-expanded={soundboardOpen} aria-label="Sons do soundboard" title={activeVoiceChannelId ? "Sons do soundboard" : "Entre em uma sala de voz para tocar sons"} onClick={() => toggleSoundboardPanel()}><RiSoundModuleFill className="h-5 w-5" /></IconButton>
                 </span>
               </div>
             </div>
