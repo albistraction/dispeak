@@ -111,6 +111,18 @@ const DOCK_CARET_CLASS = `voice-dock-shortcut-caret !h-7 !w-4 !rounded-md ${DOCK
 /* fileira de mídia do cartão (em chamada): webcam, tela e soundboard, abaixo da sala, fora da linha do mic/fone */
 const dockMediaButtonClass = (active: boolean) => `!h-8 !w-full !rounded-lg !transition-[background-color,color,translate] !duration-150 !ease-out hover:enabled:-translate-y-0.5 motion-reduce:!translate-y-0 ${DOCK_ICON_POP_CLASS} ${active ? "!bg-brand-500 !text-white hover:!bg-brand-600" : "!bg-stone-100 !text-stone-600 hover:!bg-stone-200 hover:!text-stone-900 dark:!bg-white/[0.06] dark:!text-stone-300 dark:hover:!bg-white/10 dark:hover:!text-white"}`;
 const DOCK_MENU_ITEM_CLASS = "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-stone-700 transition-[background-color,color] duration-150 ease-out hover:enabled:bg-stone-100 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand-500 dark:text-stone-200 dark:hover:enabled:bg-white/[0.06]";
+/* indicador de rede do cartão de voz: 4 barras de sinal (6/10/14/18px) num ladrilho de 40px. Acesas conforme a
+   conexão (boa 4, regular 3, ruim 1), verde ou vermelho; as apagadas ficam neutras. Parado: sem animação em loop. */
+const DOCK_SIGNAL_BARS = ["h-1.5", "h-2.5", "h-3.5", "h-[18px]"] as const;
+const DOCK_SIGNAL_LIT: Record<"good" | "fair" | "poor", number> = { good: 4, fair: 3, poor: 1 };
+const DOCK_SIGNAL_TILE: Record<"good" | "fair" | "poor", string> = {
+  good: "bg-brand-500/10 hover:bg-brand-500/20 dark:bg-brand-400/10 dark:hover:bg-brand-400/20",
+  fair: "bg-brand-500/10 hover:bg-brand-500/20 dark:bg-brand-400/10 dark:hover:bg-brand-400/20",
+  poor: "bg-danger-500/10 hover:bg-danger-500/20 dark:bg-danger-400/10 dark:hover:bg-danger-400/20",
+};
+const dockSignalBarClass = (quality: "good" | "fair" | "poor", index: number) => index >= DOCK_SIGNAL_LIT[quality]
+  ? "bg-stone-300 dark:bg-white/15"
+  : quality === "poor" ? "bg-danger-500 dark:bg-danger-400" : "bg-brand-500 dark:bg-brand-400";
 const isWideLayout = () => typeof window !== "undefined" && window.matchMedia(WIDE_LAYOUT_QUERY).matches;
 
 type LiveWatchKind = "screen" | "camera" | "sync";
@@ -2296,9 +2308,10 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               <div className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${activeVoiceChannelId ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`} inert={!activeVoiceChannelId}>
                 <div className="-m-1 min-h-0 overflow-hidden p-1">
                   <div className="flex items-center gap-2 pb-3">
-                    <button type="button" className="voice-network-trigger grid h-8 w-6 shrink-0 place-items-center rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500" aria-expanded={connectionStatsOpen} aria-label="Ver estatísticas da conexão" data-tooltip={`${dockVoice.text}${dockVoice.tone === "good" && lastPingSample?.latencyMs != null ? ` · ${Math.round(lastPingSample.latencyMs)} ms` : ""}`} onClick={toggleConnectionStats}>
-                      {/* alto-falante da sala de voz: verde com a conexão boa, cinza com a ruim; parado, sem animação em loop */}
-                      <RiVolumeUpFill className={`h-4 w-4 ${dockQuality === "poor" ? "text-stone-400 dark:text-stone-500" : "text-brand-600 dark:text-brand-400"}`} aria-hidden="true" />
+                    <button type="button" className={`voice-network-trigger grid h-10 w-10 shrink-0 place-items-center rounded-xl transition-[background-color] duration-150 ease-out ${DOCK_SIGNAL_TILE[dockQuality]} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500`} aria-expanded={connectionStatsOpen} aria-label="Ver estatísticas da conexão" data-tooltip={`${dockVoice.text}${dockVoice.tone === "good" && lastPingSample?.latencyMs != null ? ` · ${Math.round(lastPingSample.latencyMs)} ms` : ""}`} onClick={toggleConnectionStats}>
+                      <span className="flex h-[18px] items-end gap-[3px]" aria-hidden="true">
+                        {DOCK_SIGNAL_BARS.map((height, index) => <i className={`w-[3px] rounded-full ${height} transition-[background-color] duration-200 ease-out ${dockSignalBarClass(dockQuality, index)}`} key={height} />)}
+                      </span>
                     </button>
                     <button type="button" className="min-w-0 flex-1 rounded text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500" aria-label={`Ir para ${activeVoiceLabel}${activeVoiceServerName ? ` em ${activeVoiceServerName}` : ""}`} onClick={focusActiveVoice}>
                       <span className="flex items-center gap-2"><b className="min-w-0 truncate text-sm font-semibold text-stone-900 dark:text-white">{activeVoiceLabel}</b>{dockStreamBadge && <span className="inline-flex shrink-0" data-tooltip={dockStreamBadge.title}><Badge tone={dockStreamBadge.tone === "live" ? "danger" : dockStreamBadge.tone === "warning" ? "warning" : "neutral"}>{dockStreamBadge.text}</Badge></span>}</span>
