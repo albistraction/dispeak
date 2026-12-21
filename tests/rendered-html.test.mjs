@@ -2097,12 +2097,12 @@ test("painel do usuário segue a ordem e a geometria de referência e a barra de
   // verde da marca (2026-12-20, pedido do dono) só nos sinais de "conectado": linha da borda, barrinhas, anel de fala e
   // cronômetro; vermelho só no mudo e no hover do Sair
   assert.match(dock, /rounded-r-full bg-brand-500 [^"]*dark:bg-brand-400/);
-  // 2026-12-20: indicador de rede = ladrilho de 40px com 4 barras de sinal acesas pela qualidade (boa 4, regular 3,
+  // 2026-12-20: indicador de rede = ladrilho de 32px com 4 barras de sinal acesas pela qualidade (boa 4, regular 3,
   // ruim 1 em vermelho); parado, sem o loop antigo (dock-eq)
-  assert.match(workspace, /const DOCK_SIGNAL_BARS = \["h-1\.5", "h-2\.5", "h-3\.5", "h-\[18px\]"\] as const;/);
+  assert.match(workspace, /const DOCK_SIGNAL_BARS = \["h-1", "h-\[7px\]", "h-2\.5", "h-\[13px\]"\] as const;/);
   assert.match(workspace, /const DOCK_SIGNAL_LIT: Record<"good" \| "fair" \| "poor", number> = \{ good: 4, fair: 3, poor: 1 \};/);
-  assert.match(dock, /voice-network-trigger grid h-10 w-10 shrink-0 place-items-center rounded-xl [^`]*\$\{DOCK_SIGNAL_TILE\[dockQuality\]\}/);
-  assert.match(dock, /DOCK_SIGNAL_BARS\.map\(\(height, index\) => <i className=\{`w-\[3px\] rounded-full \$\{height\} [^`]*\$\{dockSignalBarClass\(dockQuality, index\)\}`\}/);
+  assert.match(dock, /voice-network-trigger grid h-8 w-8 shrink-0 place-items-center rounded-lg [^`]*\$\{DOCK_SIGNAL_TILE\[dockQuality\]\}/);
+  assert.match(dock, /DOCK_SIGNAL_BARS\.map\(\(height, index\) => <i className=\{`w-0\.5 rounded-full \$\{height\} [^`]*\$\{dockSignalBarClass\(dockQuality, index\)\}`\}/);
   // a marca do servidor ativo na barra de servidores usa o mesmo verde da linha do cartão de voz
   assert.match(await readFile(new URL("frontend/app/ui/rail-button.tsx", root), "utf8"), /rounded-r-full bg-brand-500 [^"`]*dark:bg-brand-400/);
   assert.doesNotMatch(workspace + await readFile(new URL("frontend/app/globals.css", root), "utf8"), /dock-eq/);
