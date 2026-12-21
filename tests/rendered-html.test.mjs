@@ -2097,8 +2097,11 @@ test("painel do usuário segue a ordem e a geometria de referência e a barra de
   // verde da marca (2026-12-20, pedido do dono) só nos sinais de "conectado": linha da borda, barrinhas, anel de fala e
   // cronômetro; vermelho só no mudo e no hover do Sair
   assert.match(dock, /rounded-r-full bg-brand-500 [^"]*dark:bg-brand-400/);
-  // 2026-12-20: barras de sinal paradas; a animação em loop (dock-eq) saiu e não volta
-  assert.match(dock, /"bg-brand-600 dark:bg-brand-400"/);
+  // 2026-12-20: o indicador da sala é um alto-falante parado (verde; cinza com a conexão ruim); sem barras nem loop
+  assert.match(dock, /<RiVolumeUpFill className=\{`h-4 w-4 \$\{dockQuality === "poor" \? "text-stone-400 dark:text-stone-500" : "text-brand-600 dark:text-brand-400"\}`\} aria-hidden="true" \/>/);
+  assert.doesNotMatch(workspace, /DOCK_SIGNAL_BARS/);
+  // a marca do servidor ativo na barra de servidores usa o mesmo verde da linha do cartão de voz
+  assert.match(await readFile(new URL("frontend/app/ui/rail-button.tsx", root), "utf8"), /rounded-r-full bg-brand-500 [^"`]*dark:bg-brand-400/);
   assert.doesNotMatch(workspace + await readFile(new URL("frontend/app/globals.css", root), "utf8"), /dock-eq/);
   assert.match(dock, /traySpeaking \? "ring-brand-500 dark:ring-brand-400" : "ring-transparent"/);
   assert.doesNotMatch(dock.slice(dock.indexOf("voice-dock-status")), /emerald|green/);
