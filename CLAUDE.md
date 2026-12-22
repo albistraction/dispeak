@@ -111,6 +111,8 @@ precedência em `docs/architecture/rules.md`. Em fato sobre o código, o código
 | Mudança de fronteira, topologia de mídia, nova dependência estrutural | skill `architecture-change` (ADR antes do código) |
 | Tela, componente, estilo ou texto da UI (sem WebRTC) | agente `frontend-dispeak` (implementa e confere por captura de tela) |
 | Diagnóstico de voz/tela/webcam/reconexão/SFU | agente `midia-webrtc` (só diagnostica; quem implementa é `dev-dispeak` ou o principal) |
+| Princípios de UI/UX, movimento e microinterações ao criar/polir tela (o design system e `.claude/rules/ui.md` vencem) | skill `ui-craft` |
+| Auditar acabamento visual e sinais de "feito por IA" antes de publicar | skill `ui-review` |
 | Revisar um diff antes de commit/PR, inclusive segurança | skill `review-change` ou agente `revisor-dispeak` para revisão independente |
 | Rota, tabela, evento, módulo ou env nova | skill `update-documentation` |
 
