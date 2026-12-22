@@ -182,7 +182,8 @@ meio-aberto; eventos de rede/retomada da página antecipam a reconexão.
 
 A maioria dos eventos (`call_changed`, `social_changed`, `members_changed`,
 `mention_changed`) carrega só o tipo — o cliente decide qual GET já
-existente refazer. Só `voice_roster_changed` carrega o dado
+existente refazer. `profile_changed` e `server_changed` trazem o perfil novo
+(aplicado por `frontend/app/workspace-client/profile-sync.ts`), e `voice_roster_changed` carrega o dado
 (`{kind, revision, member}`, com `member.sessionId` identificando a CONEXÃO,
 não só a conta), porque a origem (`VoiceSignalingRegistry.RosterChanged`) já
 tem o snapshot em mãos e o cliente já tinha `upsertRealtimePresence`/

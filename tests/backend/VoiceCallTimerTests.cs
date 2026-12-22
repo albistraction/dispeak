@@ -236,6 +236,53 @@ public class VoiceCallTimerTests
     }
 
     [Fact]
+    public async Task Trocar_o_perfil_no_meio_da_chamada_atualiza_a_sala_a_sidebar_e_quem_entra_depois()
+    {
+        var registry = new VoiceSignalingRegistry(NullLogger<VoiceSignalingRegistry>.Instance);
+        var roomId = Guid.NewGuid();
+        var (ana, bia, caio) = (Usuario("Ana"), Usuario("Bia"), Usuario("Caio"));
+        var (socketAna, socketBia, socketCaio) = (new ScriptedWebSocket(), new ScriptedWebSocket(), new ScriptedWebSocket());
+        using var cts = new CancellationTokenSource();
+        var runAna = registry.Test_RunSessionAsync(roomId, ana.Id, ana.DisplayName, socketAna, cts.Token);
+        var runBia = registry.Test_RunSessionAsync(roomId, bia.Id, bia.DisplayName, socketBia, cts.Token);
+        await WaitUntilAsync(() => registry.ListPresence().Count == 2);
+        var changes = new System.Collections.Concurrent.ConcurrentQueue<VoiceRosterChange>();
+        registry.RosterChanged += changes.Enqueue;
+
+        await registry.UpdateUserIdentityAsync(ana.Id, "Ana Nova", "/nova.png", "#112233", CancellationToken.None);
+
+        Assert.Equal(("Ana Nova", "/nova.png", "#112233"), (PresencaDe(registry, ana.Id).DisplayName, PresencaDe(registry, ana.Id).AvatarUrl, PresencaDe(registry, ana.Id).AccentColor));
+        Assert.Equal("Bia", PresencaDe(registry, bia.Id).DisplayName);
+        lock (socketBia.SentMessages) Assert.Contains(socketBia.SentMessages, text => text.Contains("presence_state") && text.Contains("/nova.png"));
+        Assert.Equal(VoiceRosterChangeKind.Updated, Assert.Single(changes).Kind);
+
+        // Mesmo perfil de novo (ex.: só a bio mudou): nenhum evento de voz.
+        await registry.UpdateUserIdentityAsync(ana.Id, "Ana Nova", "/nova.png", "#112233", CancellationToken.None);
+        Assert.Single(changes);
+
+        var runCaio = registry.Test_RunSessionAsync(roomId, caio.Id, caio.DisplayName, socketCaio, cts.Token);
+        await WaitUntilAsync(() => { lock (socketCaio.SentMessages) return socketCaio.SentMessages.Any(text => text.Contains("signal_ready")); });
+        lock (socketCaio.SentMessages) Assert.Contains(socketCaio.SentMessages, text => text.Contains("signal_ready") && text.Contains("Ana Nova"));
+
+        cts.Cancel();
+        await Task.WhenAny(Task.WhenAll(runAna, runBia, runCaio), Task.Delay(1000));
+    }
+
+    [Fact]
+    public async Task Identidade_no_backplane_vale_em_linger_e_nao_estende_o_prazo()
+    {
+        var backplane = new InMemoryVoiceRealtimeBackplane();
+        var (roomId, sessionId, agora) = (Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow);
+        await backplane.RegisterSessionAsync(new VoiceSessionRecord(roomId, sessionId, Guid.NewGuid(), "a", "Ana", "/velha.png", "#68806e", false, false, false, false, false, agora, agora, "lingering", agora, 0), TimeSpan.FromSeconds(30), CancellationToken.None);
+        var antes = await backplane.GetSessionAsync(roomId, sessionId, CancellationToken.None);
+
+        Assert.False(await backplane.UpdateSessionIdentityAsync(roomId, sessionId, "outra", "X", null, "#000000", CancellationToken.None));
+        Assert.True(await backplane.UpdateSessionIdentityAsync(roomId, sessionId, "a", "Ana Nova", null, "#112233", CancellationToken.None));
+
+        Assert.Equal(antes! with { DisplayName = "Ana Nova", AvatarUrl = null, AccentColor = "#112233" }, await backplane.GetSessionAsync(roomId, sessionId, CancellationToken.None));
+    }
+
+    [Fact]
     public void Payload_publico_do_membro_expoe_callStartedAt()
     {
         var inicio = DateTimeOffset.UtcNow.AddMinutes(-12);

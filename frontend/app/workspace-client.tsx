@@ -32,6 +32,7 @@ import { PRESENCE_DOT_CLASS, ProfileAvatar, PresenceRing } from "./workspace-cli
 import { profileMediaUrl } from "./workspace-client/media-cdn";
 import { ServerRail, type ServerRailCounts, type ServerRailPerson } from "./workspace-client/server-rail";
 import { PRESENCE_LABELS, ProfileCard, formatMemberSince } from "./workspace-client/profile-card";
+import { applyProfileToCall, applyProfileToDirect, applyProfileToMembers, applyProfileToMentions, applyProfileToSocial, applyProfileToUser, applyProfileToVoiceRoster, applyServerChange, applyServerSnapshot, parseProfileChange, parseServerChange, type ProfileChange } from "./workspace-client/profile-sync";
 import { ProfileEditor, profileDraftDirty, profileDraftFrom } from "./workspace-client/profile-editor";
 import { SETTINGS_FIELD_LABEL, SETTINGS_HINT, SettingsLayer, SettingsBlock, type SettingsSection } from "./workspace-client/settings-layer";
 import { AccessibilitySettings, AdvancedSettings, AppearanceSettings, ChatSettings, KeybindSettings, NotificationSettings, PrivacySettings } from "./workspace-client/app-settings-sections";
@@ -737,7 +738,41 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     else if (type === "mention_changed") void refreshMentions();
     else if (type === "voice_roster_changed") applyVoiceRosterChange(payload);
     else if (type === "direct_message") applyDirectMessageEvent(payload);
+    else if (type === "profile_changed") { const change = parseProfileChange(payload); if (change) applyProfileChange(change); }
+    else if (type === "server_changed") applyServerChangeEvent(payload);
   };
+  // Alguém (ou eu, em outra aba) trocou nome, foto, banner, bio ou cor: corrige cada lugar em que a pessoa aparece (profile-sync.ts).
+  function applyProfileChange(change: ProfileChange) {
+    setSocial((current) => applyProfileToSocial(current, change));
+    setDirectConversations((current) => applyProfileToDirect(current, change));
+    setMembers((current) => applyProfileToMembers(current, change));
+    setMentionNotifications((current) => applyProfileToMentions(current, change));
+    setProfileView((current) => current && applyProfileToUser(current, change));
+    setFriendSearchResult((current) => current?.id === change.userId ? { ...current, displayName: change.displayName, avatarUrl: change.avatarUrl, bio: change.bio, accentColor: change.accentColor } : current);
+    setActivityPopover((current) => current?.userId === change.userId ? { ...current, displayName: change.displayName, avatarUrl: change.avatarUrl, accentColor: change.accentColor } : current);
+    privateCallRef.current = applyProfileToCall(privateCallRef.current, change);
+    setPrivateCall((current) => applyProfileToCall(current, change));
+    if (applyProfileToVoiceRoster(voiceRosterStoreRef.current, change)) setVoiceMembers(deriveVisibleMembers(voiceRosterStoreRef.current));
+    if (change.userId !== user.id) return;
+    // Editor aberto sem alteração pendente acompanha; com rascunho em andamento, o que a pessoa digitou fica.
+    if (!profileDirty) setProfileDraft(profileDraftFrom(applyProfileToUser(profileUser, change)));
+    setProfileUser((current) => applyProfileToUser(current, change));
+  }
+  function applyServerChangeEvent(payload: unknown) {
+    const change = parseServerChange(payload);
+    if (!change) return;
+    if (server?.id === change.serverId && serverDraft && !serverDraftDirty(serverDraft, server)) setServerDraft(serverDraftFrom(applyServerChange([server], change)[0]));
+    setServers((current) => applyServerChange(current, change));
+  }
+  // Avisos de perfil perdidos durante uma queda do hub (só no resync: ao vivo o dado chega pelo evento).
+  async function refreshProfiles() {
+    try {
+      const [own, list] = await Promise.all([api<{ user: User }>("/api/profile", { cache: "no-store" }), api<{ servers: Server[] }>("/api/servers", { cache: "no-store" })]);
+      const change = parseProfileChange({ ...own.user, userId: own.user.id });
+      if (change) applyProfileChange(change);
+      setServers((current) => applyServerSnapshot(current, list.servers));
+    } catch { /* mantém o último estado; o próximo aviso ou reconexão corrige */ }
+  }
   // Mensagem direta nova (recebida ou enviada por mim, de qualquer aba): sobe a conversa na lista (direct-order.ts). Conversa
   // ainda desconhecida = lista desatualizada, recarrega. O som da conversa aberta fica com o RoomClient dela (polling).
   function applyDirectMessageEvent(payload: unknown) {
@@ -751,7 +786,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     // O snapshot REST abaixo é a nova base: revisões de antes da queda (talvez de
     // outro processo do backend) não podem descartar os próximos eventos push.
     resetRevisions(voiceRosterRevisionRef.current);
-    await Promise.all([refreshCall(), refreshSocial().catch(() => undefined), refreshMembers(), refreshMentions(), refreshVoiceRoster()]);
+    await Promise.all([refreshCall(), refreshSocial().catch(() => undefined), refreshMembers(true), refreshMentions(), refreshVoiceRoster(), refreshProfiles()]);
   };
   useEffect(() => {
     let active = true;

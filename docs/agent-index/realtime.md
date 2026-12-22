@@ -454,7 +454,7 @@ maioria carrega só o `type` — `call_changed`, `social_changed`,
 — e o cliente decide qual REST já existente refazer
 (`refreshCall`/`refreshSocial`/`refreshMembers`/`refreshMentions`; `roles_changed`
 só refaz os membros se for do servidor aberto, `frontend/app/workspace-client.tsx:630`). Só
-`voice_roster_changed` e `[EVENT:direct_message]` carregam dado. `direct_message` (2026-11-12,
+`voice_roster_changed`, `[EVENT:direct_message]` e os dois eventos de perfil (abaixo) carregam dado. `direct_message` (2026-11-12,
 `backend/Endpoints/DirectEndpoints.cs`, a cada mensagem direta nova, para os dois participantes — inclusive quem
 enviou, nas outras abas) leva só `{conversationId, messageId, userId, createdAt}`, nunca o texto: o cliente sobe a
 conversa no topo da lista (`frontend/app/workspace-client/direct-order.ts`), recarrega a lista se a conversa for
@@ -468,6 +468,16 @@ mesmo GET seria estritamente pior. `member.sessionId` identifica a CONEXÃO
 (não só a conta) — necessário para o cliente reconciliar por sessão (ver
 acima); `revision` é monotônica por canal, incrementada a cada
 Joined/Updated/Left.
+
+**Perfil ao vivo** (2026-12-22): `[EVENT:profile_changed]` (`{userId, displayName, avatarUrl, bannerUrl, bio,
+accentColor}`, de `PATCH /api/profile`) vai a colegas de servidor, amigos, pedidos pendentes e às outras abas da
+própria pessoa (`ListProfileAudienceIdsAsync`); nunca leva e-mail nem presença. `[EVENT:server_changed]` (`{serverId,
+name, description, iconUrl, bannerUrl, accentColor}`, de `PATCH /api/servers/{serverId}`) vai aos membros e ao autor.
+Os dois carregam o dado: `frontend/app/workspace-client/profile-sync.ts` corrige cada lista no lugar, sem GET. O perfil
+trocado no meio da chamada também passa por `VoiceSignalingRegistry.UpdateUserIdentityAsync` (memória, backplane,
+`presence_state` e `voice_roster_changed`); sem isso o próximo evento de voz devolvia a foto antiga. A mudança de status
+passou a enviar também `social_changed` aos amigos. Numa reconexão, `refreshProfiles` recupera avisos perdidos.
+Limitação: sessão de voz em outra réplica só se atualiza ao entrar de novo.
 
 **Origem dos eventos** — a maioria nasce direto no handler REST que já
 mutava o dado (ex.: `POST /api/friends/requests` empurra `social_changed`

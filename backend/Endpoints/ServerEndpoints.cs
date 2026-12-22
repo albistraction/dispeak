@@ -35,14 +35,17 @@ internal static class ServerEndpoints
             return Results.Created("/api/servers", new { server = await db.CreateServerAsync(profile, user.Id, ct) });
         });
 
-        app.MapPatch("/api/servers/{serverId:guid}", async (Guid serverId, UpdateServerProfileRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+        app.MapPatch("/api/servers/{serverId:guid}", async (Guid serverId, UpdateServerProfileRequest input, AppDatabase db, WorkspaceRealtimeRegistry realtime, HttpContext context, CancellationToken ct) =>
         {
             var user = await CurrentUser(context, db, ct);
             if (user is null) return Results.Unauthorized();
             var profile = ServerProfileRules.Normalize(input.Name, input.Description, input.IconUrl, input.BannerUrl, input.AccentColor);
             if (profile is null) return Results.BadRequest(new { message = "Os dados do servidor são inválidos." });
             var updated = await db.UpdateServerProfileAsync(serverId, user.Id, user.Role == "admin", profile.Name, profile.Description, profile.IconUrl, profile.BannerUrl, profile.AccentColor, ct);
-            return updated is null ? Results.Forbid() : Results.Ok(new { server = updated });
+            if (updated is null) return Results.Forbid();
+            // O próprio autor também recebe: as outras abas e aparelhos dele acompanham (um admin pode editar sem ser membro).
+            await realtime.PushToUsersAsync((await db.ListServerMemberUserIdsAsync(serverId, ct)).Append(user.Id), "server_changed", ServerChange(updated));
+            return Results.Ok(new { server = updated });
         });
 
         app.MapGet("/api/servers/{serverId:guid}/members", async (Guid serverId, AppDatabase db, HttpContext context, CancellationToken ct) =>
@@ -136,4 +139,6 @@ internal static class ServerEndpoints
 
         return app;
     }
+
+    internal static object ServerChange(CommunityServer server) => new { serverId = server.Id, name = server.Name, description = server.Description, iconUrl = server.IconUrl, bannerUrl = server.BannerUrl, accentColor = server.AccentColor };
 }

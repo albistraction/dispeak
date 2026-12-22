@@ -20,7 +20,7 @@ internal static class ProfileEndpoints
             return profile is null ? Results.NotFound() : Results.Ok(new { user = PublicProfile(profile) });
         });
 
-        app.MapPatch("/api/profile", async (UpdateProfileRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+        app.MapPatch("/api/profile", async (UpdateProfileRequest input, AppDatabase db, WorkspaceRealtimeRegistry realtime, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>
         {
             var user = await CurrentUser(context, db, ct);
             if (user is null) return Results.Unauthorized();
@@ -32,7 +32,11 @@ internal static class ProfileEndpoints
             if (name.Length is < 2 or > 80 || (bio?.Length ?? 0) > 280 || !ValidOptionalMediaUrl(avatar) || !ValidOptionalMediaUrl(banner))
                 return Results.BadRequest(new { message = "Os dados do perfil são inválidos." });
             var updated = await db.UpdateProfileAsync(user.Id, name, bio, avatar, banner, accent, ct);
-            return updated is null ? Results.NotFound() : Results.Ok(new { user = PublicUser(updated) });
+            if (updated is null) return Results.NotFound();
+            // A chamada em andamento guarda nome/foto/cor desde a entrada: sem isto, o próximo evento de voz devolveria os antigos.
+            await signaling.UpdateUserIdentityAsync(updated.Id, updated.DisplayName, updated.AvatarUrl, updated.AccentColor, ct);
+            await realtime.PushToUsersAsync(await db.ListProfileAudienceIdsAsync(updated.Id, ct), "profile_changed", ProfileChange(updated));
+            return Results.Ok(new { user = PublicUser(updated) });
         });
 
         app.MapPatch("/api/profile/status", async (UpdatePresenceStatusRequest input, AppDatabase db, WorkspaceRealtimeRegistry realtime, HttpContext context, CancellationToken ct) =>
@@ -48,6 +52,7 @@ internal static class ProfileEndpoints
             // quem compartilha servidor com este usuário — o evento é genérico e o
             // front decide se refaz o GET com base em membersOpen (ver workspace-client.tsx).
             await realtime.PushToUsersAsync(await db.ListFellowServerMemberIdsAsync(user.Id, ct), "members_changed");
+            await realtime.PushToUsersAsync(await db.ListFriendIdsAsync(user.Id, ct), "social_changed");
             return Results.Ok(new { user = PublicUser(updated) });
         });
 
@@ -74,4 +79,7 @@ internal static class ProfileEndpoints
 
         return app;
     }
+
+    // Só o que aparece no perfil: sem e-mail, papel ou presença (a presença "invisível" nunca pode sair por aqui).
+    internal static object ProfileChange(AppUser user) => new { userId = user.Id, displayName = user.DisplayName, avatarUrl = user.AvatarUrl, bannerUrl = user.BannerUrl, bio = user.Bio, accentColor = user.AccentColor };
 }

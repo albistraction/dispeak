@@ -29,6 +29,35 @@ public sealed partial class AppDatabase
         return await reader.ReadAsync(ct) ? ReadUser(reader) : null;
     }
 
+    // Quem vê este perfil em alguma tela e precisa do aviso "profile_changed": colegas de servidor, amigos e pedidos de
+    // amizade pendentes (nos dois sentidos), mais a própria pessoa (as outras abas e aparelhos dela).
+    public async Task<IReadOnlyList<Guid>> ListProfileAudienceIdsAsync(Guid userId, CancellationToken ct)
+    {
+        var ids = new List<Guid>();
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("""
+            SELECT @user
+            UNION SELECT other.user_id FROM server_members mine JOIN server_members other ON other.server_id=mine.server_id WHERE mine.user_id=@user
+            UNION SELECT receiver_id FROM friend_requests WHERE sender_id=@user AND status IN ('accepted','pending')
+            UNION SELECT sender_id FROM friend_requests WHERE receiver_id=@user AND status IN ('accepted','pending')
+            """, connection);
+        command.Parameters.AddWithValue("user", userId);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct)) ids.Add(reader.GetGuid(0));
+        return ids;
+    }
+
+    public async Task<IReadOnlyList<Guid>> ListFriendIdsAsync(Guid userId, CancellationToken ct)
+    {
+        var ids = new List<Guid>();
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("SELECT CASE WHEN sender_id=@user THEN receiver_id ELSE sender_id END FROM friend_requests WHERE status='accepted' AND (sender_id=@user OR receiver_id=@user)", connection);
+        command.Parameters.AddWithValue("user", userId);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct)) ids.Add(reader.GetGuid(0));
+        return ids;
+    }
+
     public async Task<FriendOverview> GetFriendOverviewAsync(Guid userId, CancellationToken ct)
     {
         var friends = new List<FriendSummary>();

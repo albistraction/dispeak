@@ -119,9 +119,18 @@ public sealed class VoiceSignalingRegistry
 
         public Guid SessionId { get; } = sessionId;
         public Guid UserId { get; } = userId;
-        public string DisplayName { get; } = displayName;
-        public string? AvatarUrl { get; } = avatarUrl;
-        public string AccentColor { get; } = accentColor;
+        // Os três campos trocam juntos (uma referência só): quem lê nunca vê o nome novo com a foto antiga.
+        private sealed record Identity(string DisplayName, string? AvatarUrl, string AccentColor);
+        private Identity _identity = new(displayName, avatarUrl, accentColor);
+        public string DisplayName => Volatile.Read(ref _identity).DisplayName;
+        public string? AvatarUrl => Volatile.Read(ref _identity).AvatarUrl;
+        public string AccentColor => Volatile.Read(ref _identity).AccentColor;
+        /// false = nada mudou (editar só a bio ou o banner não gera evento de voz).
+        public bool UpdateIdentity(string displayName, string? avatarUrl, string accentColor)
+        {
+            var next = new Identity(displayName, avatarUrl, accentColor);
+            return Interlocked.Exchange(ref _identity, next) != next;
+        }
         // "web" ou "desktop" — ver VoiceTicketRecord.Platform. Só usado para a
         // exclusividade cross-plataforma (EvictOtherPlatformSessionsAsync);
         // nunca para distinguir abas/dispositivos da MESMA plataforma, que
@@ -225,10 +234,14 @@ public sealed class VoiceSignalingRegistry
         public bool SyncSession => Volatile.Read(ref _syncSession) == 1;
         public bool SyncSessionConductor => Volatile.Read(ref _syncSessionConductor) == 1;
 
-        public VoicePresence Snapshot(Guid channelId) => new(
-            channelId, UserId, DisplayName, Volatile.Read(ref _level), Muted, OutputMuted,
-            DateTimeOffset.FromUnixTimeMilliseconds(_joinedAt), DateTimeOffset.FromUnixTimeMilliseconds(LastSeen),
-            AvatarUrl, AccentColor, ScreenSharing, SyncSession, SyncSessionConductor, SessionId);
+        public VoicePresence Snapshot(Guid channelId)
+        {
+            var identity = Volatile.Read(ref _identity);
+            return new(
+                channelId, UserId, identity.DisplayName, Volatile.Read(ref _level), Muted, OutputMuted,
+                DateTimeOffset.FromUnixTimeMilliseconds(_joinedAt), DateTimeOffset.FromUnixTimeMilliseconds(LastSeen),
+                identity.AvatarUrl, identity.AccentColor, ScreenSharing, SyncSession, SyncSessionConductor, SessionId);
+        }
     }
 
     // Sessões FISICAMENTE conectadas a ESTE processo (o único lugar onde um
@@ -1279,13 +1292,48 @@ public sealed class VoiceSignalingRegistry
         // isolada por processo: qualquer instância que consultar o
         // roster (ex.: outro participante entrando agora) vê o estado atual.
         await _backplane.UpdateSessionPresenceAsync(channelId, sender.SessionId, _instanceId, sender.Generation, muted, outputMuted, screenSharing, syncSession, syncSessionConductor, SessionLeaseTtl, cancellationToken);
+        await BroadcastPresenceStateAsync(channelId, sender, cancellationToken);
+        if (sender.TryClaimGlobalBroadcast(GlobalSpeakingLevelThreshold))
+            RosterChanged?.Invoke(RosterChange(VoiceRosterChangeKind.Updated, SnapshotOf(sender, channelId), channelId));
+    }
+
+    /// Perfil trocado no meio da chamada: atualiza as sessões do usuário nesta instância, o roster global (quem entrar
+    /// depois), a sala (`presence_state`) e o hub de workspace (`Updated`). Não conta como sinal de vida.
+    /// LIMITAÇÃO: sessão hospedada em outra réplica só se atualiza ao entrar de novo (mesma lacuna de LeaveSessionsAsync).
+    public async Task UpdateUserIdentityAsync(Guid userId, string displayName, string? avatarUrl, string accentColor, CancellationToken cancellationToken)
+    {
+        var sessions = _rooms
+            .SelectMany(room => room.Value.Values.Select(client => (ChannelId: room.Key, Client: client)))
+            .Where(entry => entry.Client.UserId == userId)
+            .ToArray();
+        foreach (var (channelId, client) in sessions)
+        {
+            if (!client.UpdateIdentity(displayName, avatarUrl, accentColor)) continue;
+            try
+            {
+                await _backplane.UpdateSessionIdentityAsync(channelId, client.SessionId, _instanceId, displayName, avatarUrl, accentColor, cancellationToken);
+                // Saiu ou está em linger: a memória fica certa para a retomada, mas nada é anunciado (não pode reaparecer na sala).
+                if (client.LastSeen == 0 || client.Socket.State != WebSocketState.Open) continue;
+                await BroadcastPresenceStateAsync(channelId, client, cancellationToken);
+                RosterChanged?.Invoke(RosterChange(VoiceRosterChangeKind.Updated, SnapshotOf(client, channelId), channelId));
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                // O perfil já foi salvo: uma falha do backplane não pode virar erro ao salvar.
+                logger.LogWarning(error, "Falha ao atualizar o perfil de {UserId} na sessão de voz {SessionId}", userId, client.SessionId);
+            }
+        }
+    }
+
+    private Task BroadcastPresenceStateAsync(Guid channelId, Client sender, CancellationToken cancellationToken)
+    {
         var presence = sender.Snapshot(channelId);
         var update = new
         {
             type = "presence_state",
             sessionId = sender.SessionId,
             userId = sender.UserId,
-            displayName = sender.DisplayName,
+            displayName = presence.DisplayName,
             level = presence.Level,
             muted = presence.Muted,
             outputMuted = presence.OutputMuted,
@@ -1298,9 +1346,7 @@ public sealed class VoiceSignalingRegistry
             callStartedAt = CallStartedAtFor(channelId),
             lastSeen = presence.LastSeen,
         };
-        await BroadcastToRoomAsync(channelId, sender.SessionId, update, cancellationToken);
-        if (sender.TryClaimGlobalBroadcast(GlobalSpeakingLevelThreshold))
-            RosterChanged?.Invoke(RosterChange(VoiceRosterChangeKind.Updated, SnapshotOf(sender, channelId), channelId));
+        return BroadcastToRoomAsync(channelId, sender.SessionId, update, cancellationToken);
     }
 
     private async Task RouteSignalAsync(Guid channelId, ConcurrentDictionary<Guid, Client> room, Client sender, string raw, bool rosterActive, CancellationToken cancellationToken)

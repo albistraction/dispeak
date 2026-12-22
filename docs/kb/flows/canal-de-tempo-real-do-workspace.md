@@ -71,14 +71,16 @@ A cada 15 segundos a aba manda `heartbeat` e o backend responde `heartbeat_ack`.
 
 ### 4. Receber avisos e atualizar a tela
 
-Quando uma rota do backend muda algo que interessa a outras pessoas, ela empurra um evento curto para elas. Quase todos dizem só "refaça o GET"; a presença de voz e a mensagem direta trazem o dado mínimo.
+Quando uma rota do backend muda algo que interessa a outras pessoas, ela empurra um evento curto para elas. Quase todos dizem só "refaça o GET"; a presença de voz, a mensagem direta e as mudanças de perfil trazem o dado.
 
 | Evento | Quem recebe | O que a tela faz | Emitido em |
 |---|---|---|---|
 | `call_changed` | as duas pontas de uma [chamada privada](chamada-privada.md) | recarrega a chamada ativa | `DirectEndpoints.cs:40`, `:51`, `:65` |
-| `social_changed` | envolvidos num pedido de amizade ou conversa direta nova | recarrega amigos e conversas | `FriendEndpoints.cs:21`, `:32`, `:41`; `DirectEndpoints.cs:22` |
+| `social_changed` | envolvidos num pedido de amizade ou conversa direta nova; amigos de quem mudou o status | recarrega amigos e conversas | `FriendEndpoints.cs:21`, `:32`, `:41`; `DirectEndpoints.cs:22` |
 | `members_changed` | membros do servidor | recarrega a lista de membros | `ServerEndpoints.cs:73`, `:123`; `ProfileEndpoints.cs:50` |
 | `roles_changed` | membros do servidor | recarrega membros e cargos, se for o servidor aberto | `ServerRoleEndpoints.cs:84`, `:93` |
+| `profile_changed` | colegas de servidor, amigos, pedidos pendentes e as outras abas da pessoa | troca nome, foto, banner, bio e cor onde a pessoa aparece | `ProfileEndpoints.cs` (`PATCH /api/profile`) |
+| `server_changed` | membros do servidor e quem editou | troca nome, ícone, banner, descrição e cor do servidor | `ServerEndpoints.cs` (`PATCH /api/servers/{serverId}`) |
 | `mention_changed` | quem foi mencionado | recarrega notificações, toca som e mostra notificação do sistema | `ChannelEndpoints.cs:35`, `:58`; `DirectEndpoints.cs:86`, `:112` |
 | `direct_message` | os dois participantes da conversa | sobe a conversa para o topo; toca som se não for a conversa aberta | `DirectEndpoints.cs:88` |
 | `voice_roster_changed` | membros do servidor da sala | aplica quem entrou, saiu ou mudou de estado na sala de voz | `backend/Realtime/VoiceRosterBridge.cs:56` |

@@ -129,6 +129,9 @@ public interface IVoiceRealtimeBackplane
     Task RegisterSessionAsync(VoiceSessionRecord record, TimeSpan ttl, CancellationToken cancellationToken);
     Task<bool> RenewSessionAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, TimeSpan ttl, CancellationToken cancellationToken);
     Task<bool> UpdateSessionPresenceAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, bool muted, bool outputMuted, bool screenSharing, bool syncSession, bool syncSessionConductor, TimeSpan ttl, CancellationToken cancellationToken);
+    /// Nome, foto e cor de quem trocou o perfil no meio da chamada. Vale em qualquer estado (vaga adormecida inclusive) e
+    /// não renova o prazo da sessão: trocar a foto não é sinal de vida.
+    Task<bool> UpdateSessionIdentityAsync(Guid roomId, Guid sessionId, string expectedInstanceId, string displayName, string? avatarUrl, string accentColor, CancellationToken cancellationToken);
     /// Também apaga os anúncios de tela/webcam e o `ScreenSharing`: a sala é avisada (`media_stop`) e quem retomar reanuncia.
     Task<VoiceSessionRecord?> MarkSessionLingeringAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, TimeSpan ttl, CancellationToken cancellationToken);
     /// Grava (`announcement` não nulo) ou limpa o anúncio de `kind` ("screen"/"camera") da sessão ativa. A limpeza
@@ -293,6 +296,17 @@ public sealed class VoiceBackplaneStore(TimeProvider? time = null)
     {
         if (_sessions.TryGetValue(sessionId, out var entry) && entry.ExpiresAt > DateTimeOffset.UtcNow) return entry.Value;
         return null;
+    }
+
+    public bool UpdateSessionIdentity(Guid roomId, Guid sessionId, string expectedInstanceId, string displayName, string? avatarUrl, string accentColor)
+    {
+        lock (RoomLock(sessionId))
+        {
+            if (!_sessions.TryGetValue(sessionId, out var entry) || entry.ExpiresAt <= DateTimeOffset.UtcNow) return false;
+            if (entry.Value.RoomId != roomId || entry.Value.InstanceId != expectedInstanceId) return false;
+            var updated = entry with { Value = entry.Value with { DisplayName = displayName, AvatarUrl = avatarUrl, AccentColor = accentColor } };
+            return _sessions.TryUpdate(sessionId, updated, entry); // uma remoção concorrente vence: nunca ressuscita a sessão
+        }
     }
 
     public IReadOnlyList<VoiceSessionRecord> GetRoomSessions(Guid roomId)
@@ -532,6 +546,8 @@ public sealed class InMemoryVoiceRealtimeBackplane(VoiceBackplaneStore? store = 
         var updated = _store.UpdateSessionState(roomId, sessionId, expectedInstanceId, expectedGeneration, "active", record => record with { Muted = muted, OutputMuted = outputMuted, ScreenSharing = screenSharing, SyncSession = syncSession, SyncSessionConductor = syncSessionConductor, LastSeen = DateTimeOffset.UtcNow, ScreenAnnouncement = screenSharing ? record.ScreenAnnouncement : null }, ttl);
         return Task.FromResult(updated is not null);
     }
+    public Task<bool> UpdateSessionIdentityAsync(Guid roomId, Guid sessionId, string expectedInstanceId, string displayName, string? avatarUrl, string accentColor, CancellationToken cancellationToken) =>
+        Task.FromResult(_store.UpdateSessionIdentity(roomId, sessionId, expectedInstanceId, displayName, avatarUrl, accentColor));
     public Task<VoiceSessionRecord?> MarkSessionLingeringAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, TimeSpan ttl, CancellationToken cancellationToken) =>
         Task.FromResult(_store.UpdateSessionState(roomId, sessionId, expectedInstanceId, expectedGeneration, "active", record => record with { State = "lingering", ScreenSharing = false, SyncSession = false, SyncSessionConductor = false, ScreenAnnouncement = null, CameraAnnouncement = null }, ttl));
     public Task<bool> SetSessionMediaAnnouncementAsync(Guid roomId, Guid sessionId, string expectedInstanceId, long expectedGeneration, string kind, VoiceMediaAnnouncement? announcement, string? clearOnlyStreamId, TimeSpan ttl, CancellationToken cancellationToken)
@@ -697,6 +713,19 @@ public sealed class RedisVoiceRealtimeBackplane : IVoiceRealtimeBackplane, IDisp
         rec.SyncSessionConductor = ARGV[11] == '1'
         if ARGV[6] ~= '1' then rec.ScreenAnnouncement = cjson.null end
         redis.call('SET', KEYS[1], cjson.encode(rec), 'EX', ARGV[10])
+        return 1
+        """;
+
+    // Lua: troca nome/foto/cor sem mexer no prazo (KEEPTTL). ARGV[4] vazio = sem foto.
+    private const string UpdateIdentityScript = """
+        local raw = redis.call('GET', KEYS[1])
+        if not raw then return 0 end
+        local rec = cjson.decode(raw)
+        if rec.RoomId ~= ARGV[1] or rec.InstanceId ~= ARGV[2] then return 0 end
+        rec.DisplayName = ARGV[3]
+        if ARGV[4] == '' then rec.AvatarUrl = cjson.null else rec.AvatarUrl = ARGV[4] end
+        rec.AccentColor = ARGV[5]
+        redis.call('SET', KEYS[1], cjson.encode(rec), 'KEEPTTL')
         return 1
         """;
 
@@ -934,6 +963,14 @@ public sealed class RedisVoiceRealtimeBackplane : IVoiceRealtimeBackplane, IDisp
         var result = await db.ScriptEvaluateAsync(UpdatePresenceScript,
             [SessionKeyPrefix + sessionId.ToString("N")],
             [roomId.ToString(), expectedInstanceId, expectedGeneration.ToString(), muted ? "1" : "0", outputMuted ? "1" : "0", screenSharing ? "1" : "0", syncSession ? "1" : "0", now.ToString("O"), now.Add(ttl).ToString("O"), (long)ttl.TotalSeconds, syncSessionConductor ? "1" : "0"]);
+        return (long)result == 1;
+    }
+
+    public async Task<bool> UpdateSessionIdentityAsync(Guid roomId, Guid sessionId, string expectedInstanceId, string displayName, string? avatarUrl, string accentColor, CancellationToken cancellationToken)
+    {
+        var result = await _connection.GetDatabase().ScriptEvaluateAsync(UpdateIdentityScript,
+            [SessionKeyPrefix + sessionId.ToString("N")],
+            [roomId.ToString(), expectedInstanceId, displayName, avatarUrl ?? "", accentColor]);
         return (long)result == 1;
     }
 

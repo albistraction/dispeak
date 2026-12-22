@@ -87,8 +87,8 @@ até a primeira resposta.
 |---|---|---|---|---|---|---|
 | GET | `[ENDPOINT:GET:/api/profile]` | sim | — | `{user}` | ProfileEndpoints.cs | `frontend/app/workspace-client.tsx` |
 | GET | `[ENDPOINT:GET:/api/profiles/{userId}]` | sim | — | `{user}` via `PublicProfile()` — mesmo shape de `PublicUser()` **sem `email`** (corrigido em 2026-10-15, vazava o email de qualquer usuário) | ProfileEndpoints.cs | `frontend/app/workspace-client.tsx` (`openProfile`) |
-| PATCH | `[ENDPOINT:PATCH:/api/profile]` | sim | `UpdateProfileRequest` | `{user}` | ProfileEndpoints.cs | `frontend/app/workspace-client.tsx` (`saveSettings`) |
-| PATCH | `[ENDPOINT:PATCH:/api/profile/status]` | sim | `{Status}` (online\|away\|busy\|do_not_disturb\|invisible) | `{user}` | ProfileEndpoints.cs | `frontend/app/workspace-client.tsx`; empurra `members_changed` (hub de workspace) a todo colega de servidor |
+| PATCH | `[ENDPOINT:PATCH:/api/profile]` | sim | `UpdateProfileRequest` | `{user}` | ProfileEndpoints.cs | `frontend/app/workspace-client.tsx` (`saveProfile`); empurra `profile_changed` a colegas de servidor, amigos, pedidos pendentes e à própria pessoa |
+| PATCH | `[ENDPOINT:PATCH:/api/profile/status]` | sim | `{Status}` (online\|away\|busy\|do_not_disturb\|invisible) | `{user}` | ProfileEndpoints.cs | `frontend/app/workspace-client.tsx`; empurra `members_changed` (hub de workspace) a todo colega de servidor e `social_changed` aos amigos |
 | POST | `[ENDPOINT:POST:/api/calls/{roomId}/quality-reports]` | sim | `QualityReportRequest{ReportId,Role(viewer\|sender),BroadcasterUserId,StreamId,Summary,Log,Kind?(quality\|watch_failed\|connection; ausente = quality)}` (`connection` exige `Role: sender` e `BroadcasterUserId` = quem envia; `StreamId` = `conexao-<chave do episódio>`; log ≤ 512 KB; 413 se o corpo passa do teto; rate limit `quality-report` 10/10 min) | 202 `{accepted}` (`false` = descartada: relatório da transmissão já enviado, parte repetida ou cheio); 400 validação; 404 se quem envia ou quem transmitia não tem acesso à chamada (`CanAccessCallAsync`) | QualityReportEndpoints.cs | `frontend/app/room-client.tsx` (`sendQualityPart`/`postQualityPart`, relatório automático de transmissão ruim e, com `kind: "watch_failed"`, de "clicou em Assistir e não abriu" e, com `kind: "connection"`, de chamada presa sem conexão (`observeConnectionEpisode`, `frontend/app/room-client/connection-report.ts`; uma parte só, sai na varredura seguinte, limite próprio de 5/24 h) — [ADR 0006](../adr/0006-relatorio-automatico-de-qualidade.md)); o e-mail sai pelo `QualityReportService` (assunto "Não conseguiu assistir — …" no segundo caso) |
 | POST | `[ENDPOINT:POST:/api/bug-reports]` | sim | `BugReportRequest{Title,Description}` (título 3–120, descrição 10–4000) | 200 `{message}`; 503 se `RESEND_API_KEY`/`EMAIL_FROM`/`BUG_REPORT_EMAIL` faltam; 502 se o envio falhou | BugReportEndpoints.cs | `frontend/app/bug-report.tsx` (e-mail com usuário e user-agent para `BUG_REPORT_EMAIL`) |
 
@@ -121,7 +121,7 @@ até a primeira resposta.
 |---|---|---|---|---|---|
 | GET | `[ENDPOINT:GET:/api/servers]` | sim | — | `{servers[]}` | `frontend/app/workspace-client.tsx` |
 | POST | `[ENDPOINT:POST:/api/servers]` | sim | `{Name}` (2–60) + `Description`/`IconUrl`/`BannerUrl`/`AccentColor` opcionais, validados por `ServerProfileRules` (a mesma regra do PATCH) e gravados na mesma transação | 201 `{server}`; 400 | `frontend/app/workspace-client.tsx` |
-| PATCH | `[ENDPOINT:PATCH:/api/servers/{serverId}]` | dono/admin | `UpdateServerProfileRequest` | `{server}` | `frontend/app/workspace-client.tsx` (`saveServerProfile`) |
+| PATCH | `[ENDPOINT:PATCH:/api/servers/{serverId}]` | dono/admin | `UpdateServerProfileRequest` | `{server}` | `frontend/app/workspace-client.tsx` (`saveServerProfile`); empurra `server_changed` a todo membro e ao autor |
 | DELETE | `[ENDPOINT:DELETE:/api/servers/{serverId}]` | dono/admin | — | 204 | `frontend/app/workspace-client.tsx` |
 | POST | `[ENDPOINT:POST:/api/servers/{serverId}/leave]` | membro que não é dono | — | 204 (empurra `members_changed` aos que ficam); 404 se não é membro; 409 para o dono | `frontend/app/workspace-client.tsx` (`confirmDeletion`, item "Sair do servidor" do menu do servidor) |
 | GET | `[ENDPOINT:GET:/api/servers/{serverId}/members]` | membro | — | `{members[] (cada um com roleIds), roles[]}`; 404 | `frontend/app/workspace-client.tsx` (`openMembers`; e `refreshMembers`, chamado quando o painel está aberto e chega `members_changed` do hub de workspace — não é mais poll de 4000ms) |
@@ -168,9 +168,9 @@ e [realtime.md](realtime.md#hub-de-workspace-sessão-de-usuário).
 
 Eventos servidor→cliente (`{type, payload?}`): `call_changed`, `social_changed`,
 `members_changed` (payload opcional `{serverId}`), `roles_changed` (payload
-`{serverId}`), `mention_changed`,
+`{serverId}`), `mention_changed`, `profile_changed` e `server_changed` (já trazem o perfil novo),
 `voice_roster_changed` (payload `{kind: "joined"\|"updated"\|"left", member: VoiceMember}`).
-Os quatro primeiros são só "algo mudou" — o cliente decide o refetch certo;
+Os cinco primeiros são só "algo mudou" — o cliente decide o refetch certo;
 `voice_roster_changed` já carrega o dado, reaproveitando `upsertRealtimePresence`/
 `removeRealtimePresence` (o mesmo caminho já usado pela presença P2P da sala ativa).
 
