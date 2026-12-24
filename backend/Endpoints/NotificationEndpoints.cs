@@ -20,6 +20,14 @@ internal static class NotificationEndpoints
             return await db.MarkMentionReadAsync(notificationId, user.Id, ct) ? Results.NoContent() : Results.NotFound();
         });
 
+        app.MapPost("/api/notifications/read-all", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
+        {
+            var user = await CurrentUser(context, db, ct);
+            if (user is null) return Results.Unauthorized();
+            await db.MarkAllMentionsReadAsync(user.Id, ct);
+            return Results.NoContent();
+        });
+
         return app;
     }
 }

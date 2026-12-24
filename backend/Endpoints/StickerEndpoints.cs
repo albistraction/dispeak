@@ -22,6 +22,13 @@ internal static class StickerEndpoints
             return Results.Created("/api/stickers", new { sticker = await db.CreateStickerAsync(user.Id, name, input.Url.Trim(), ct) });
         });
 
+        app.MapDelete("/api/stickers/{stickerId:guid}", async (Guid stickerId, AppDatabase db, HttpContext context, CancellationToken ct) =>
+        {
+            var user = await CurrentUser(context, db, ct);
+            if (user is null) return Results.Unauthorized();
+            return await db.DeleteStickerAsync(stickerId, user.Id, ct) ? Results.NoContent() : Results.NotFound(new { message = "Figurinha não encontrada." });
+        });
+
         return app;
     }
 }

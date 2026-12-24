@@ -74,7 +74,7 @@ test("backend avisa quem vê o perfil, sem vazar e-mail nem presença; o cliente
   const [profile, server, social, workspace] = await Promise.all(["backend/Endpoints/ProfileEndpoints.cs", "backend/Endpoints/ServerEndpoints.cs", "backend/Data/Database.Social.cs", "frontend/app/workspace-client.tsx"].map(read));
   assert.match(profile, /PushToUsersAsync\(await db\.ListProfileAudienceIdsAsync\(updated\.Id, ct\), "profile_changed", ProfileChange\(updated\)\)/);
   assert.match(profile, /signaling\.UpdateUserIdentityAsync\(/);
-  assert.match(profile, /ListFriendIdsAsync\(user\.Id, ct\), "social_changed"/);
+  assert.match(profile, /ListFriendIdsAsync\(userId, ct\), "social_changed"/);
   assert.doesNotMatch(profile.match(/object ProfileChange\(AppUser user\) => .*/)[0], /Email|PresenceStatus|Role/);
   assert.match(server, /"server_changed", ServerChange\(updated\)/);
   assert.match(social, /status IN \('accepted','pending'\)/);

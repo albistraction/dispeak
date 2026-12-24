@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canLeaveServer, serverHasChannel, serversAfterRemoval } from "../frontend/app/workspace-client/server-membership.ts";
+import { applyServerChannels, canLeaveServer, serverHasChannel, serversAfterRemoval } from "../frontend/app/workspace-client/server-membership.ts";
 
 const server = (id, ownerId, channelIds = []) => ({ id, ownerId, channels: channelIds.map((channelId) => ({ id: channelId })) });
 
@@ -25,4 +25,13 @@ test("serverHasChannel: só sai da voz se a chamada for daquele servidor", () =>
   assert.equal(serverHasChannel(server("a", "x", ["voz"]), "outra"), false);
   assert.equal(serverHasChannel(server("a", "x", ["voz"]), ""), false);
   assert.equal(serverHasChannel(undefined, "voz"), false);
+});
+
+test("salas novas entram só no servidor avisado, sem mexer no resto", () => {
+  const current = [{ id: "a", name: "A", channels: [{ id: "1" }] }, { id: "b", name: "B", channels: [{ id: "2" }] }];
+  const snapshot = [{ id: "a", channels: [] }, { id: "b", channels: [{ id: "2" }, { id: "3" }] }];
+  const next = applyServerChannels(current, snapshot, "b");
+  assert.equal(next[0], current[0]);
+  assert.deepEqual(next[1], { id: "b", name: "B", channels: [{ id: "2" }, { id: "3" }] });
+  assert.deepEqual(applyServerChannels(current, [], "b"), current);
 });

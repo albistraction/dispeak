@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { APP_PREFERENCES_KEY, DEFAULT_APP_PREFERENCES, KEYBOARD_SHORTCUTS, UI_SOUND_TOGGLES, convertEmoticons, formatClockTime, matchShortcut, normalizeAppPreferences, parseAppPreferences, readAppPreferences, uiSoundGain, uiSoundToggleOf, updateAppPreferences } from "../frontend/app/workspace-client/app-preferences.ts";
+import { APP_PREFERENCES_KEY, DEFAULT_APP_PREFERENCES, KEYBOARD_SHORTCUTS, UI_SOUND_TOGGLES, convertEmoticons, formatClockTime, formatNotificationTime, matchShortcut, normalizeAppPreferences, parseAppPreferences, readAppPreferences, uiSoundGain, uiSoundToggleOf, updateAppPreferences } from "../frontend/app/workspace-client/app-preferences.ts";
 import { UI_SOUND_PROFILES } from "../frontend/app/ui-sounds.ts";
 import { readThemeChoice } from "../frontend/app/workspace-client/local-preferences.ts";
 
@@ -128,4 +128,11 @@ test("as preferências chegam a quem consome (chat, sons, atalhos, movimento)", 
   assert.match(workspace, /document\.documentElement\.setAttribute\("data-reduce-motion", "on"\)/);
   assert.match(css, /:root\[data-reduce-motion="on"\] \*/);
   assert.match(workspace, /if \(next === "system"\) localStorage\.removeItem\("dispeak-theme"\)/);
+});
+
+test("notificação de hoje mostra a hora; de outro dia, a data", () => {
+  const now = new Date(2026, 11, 23, 23, 50);
+  assert.equal(formatNotificationTime(new Date(2026, 11, 23, 9, 5).toISOString(), true, now), "09:05");
+  assert.equal(formatNotificationTime(new Date(2026, 11, 22, 23, 59).toISOString(), true, now), "22/12");
+  assert.equal(formatNotificationTime("lixo", true, now), "");
 });

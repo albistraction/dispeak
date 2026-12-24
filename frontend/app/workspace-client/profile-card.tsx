@@ -46,10 +46,10 @@ export function ProfileCard({ profile, size = "popover", editing, actions, extra
       </div>
       {actions && <div className="flex items-center gap-2">{actions}</div>}
       <section className="grid gap-1">
-        <h3 className={SECTION_LABEL}>Sobre você</h3>
+        <h3 className={SECTION_LABEL}>{editing ? "Sobre você" : "Sobre"}</h3>
         {editing
           ? <textarea className={`-mx-1 min-h-[54px] w-full resize-none rounded-md bg-transparent px-1 ${SECTION_VALUE} outline-none placeholder:text-stone-400 hover:bg-stone-100 focus-visible:bg-stone-100 focus-visible:ring-2 focus-visible:ring-brand-500 dark:placeholder:text-stone-500 dark:hover:bg-white/5 dark:focus-visible:bg-white/5`} rows={3} maxLength={280} value={profile.bio ?? ""} onChange={(event) => editing.onBioChange(event.target.value)} aria-label="Sobre você (editar na prévia)" placeholder="Conte um pouco sobre você — jogos, filmes, o que seus amigos devem saber." />
-          : <p className={`whitespace-pre-wrap break-words ${SECTION_VALUE}`}>{profile.bio || "Este usuário ainda não escreveu uma apresentação."}</p>}
+          : <p className={`whitespace-pre-wrap break-words ${SECTION_VALUE}`}>{profile.bio || "Sem apresentação por enquanto."}</p>}
       </section>
       {memberSince && <section className="grid gap-1"><h3 className={SECTION_LABEL}>Membro desde</h3><p className={SECTION_VALUE}>{memberSince}</p></section>}
       {extra}

@@ -59,11 +59,12 @@ export function TooltipProvider() {
 
     function show(element: HTMLElement, immediate = false) {
       const text = tooltipText(element);
-      if (!text || element.getAttribute("aria-disabled") === "true") return;
+      // Painel do próprio botão já aberto: a dica cairia por cima dele.
+      if (!text || element.getAttribute("aria-disabled") === "true" || element.getAttribute("aria-expanded") === "true") return;
       clearTimer();
       triggerRef.current = element;
       const reveal = () => {
-        if (triggerRef.current !== element || !element.isConnected) return;
+        if (triggerRef.current !== element || !element.isConnected || element.getAttribute("aria-expanded") === "true") return;
         setTooltip({ text, ...tooltipPosition(element, text) });
       };
       if (immediate) reveal();
@@ -86,7 +87,8 @@ export function TooltipProvider() {
 
     function handleFocusIn(event: FocusEvent) {
       const element = findTrigger(event.target);
-      if (element) show(element, true);
+      // Só foco de teclado: o clique também foca, e a dica reaparecia logo depois de sumir.
+      if (element?.matches(":focus-visible")) show(element, true);
     }
 
     function handleFocusOut(event: FocusEvent) {

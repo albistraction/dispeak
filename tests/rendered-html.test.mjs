@@ -154,7 +154,7 @@ test("keeps provider credentials outside the app and enables screen audio", asyn
   assert.match(workspace, /Criar sala/);
   assert.match(workspace, /Salas de texto/);
   assert.match(workspace, /Salas de voz/);
-  assert.match(workspace, /deleteTarget\.kind === "server" \? "Remover servidor\?" : deleteTarget\.kind === "leave-server" \? "Sair do servidor\?" : deleteTarget\.kind === "channel" \? "Remover sala\?" : "Desfazer amizade\?"/);
+  assert.match(workspace, /deleteTarget\.kind === "server" \? "Excluir servidor\?" : deleteTarget\.kind === "leave-server" \? "Sair do servidor\?" : deleteTarget\.kind === "channel" \? "Remover sala\?" : deleteTarget\.kind === "member" \? "Remover do servidor\?" : "Desfazer amizade\?"/);
   assert.match(workspace, /Remover sala de texto/);
   assert.match(workspace, /Remover sala de voz/);
   assert.match(workspace, /Remover definitivamente/);
@@ -353,7 +353,7 @@ test("republica a tela após reconexão e remove presença abandonada", async ()
   assert.match(signaling, /AddSeconds\(-15\)/);
   assert.match(signaling, /room\.TryRemove\(client\.SessionId, out _\)/);
   assert.match(room, /chat-first-shell relative flex h-full min-h-0 flex-col overflow-hidden/);
-  assert.match(room, /<div className=\{`thin-scroll min-h-0 flex-1 overflow-y-auto [^`]*`\} ref=\{chatLogRef\}>/);
+  assert.match(room, /<div className=\{`thin-scroll min-h-0 flex-1 overflow-y-auto [^`]*`\} ref=\{chatLogRef\} onScroll=\{handleChatScroll\}>/);
   assert.match(workspace, /onClick=\{toggleMicrophoneControl\}/);
   assert.match(workspace, /onClick=\{toggleOutputControl\}/);
   assert.match(workspace, /void \(activeVoicePrivate \? endPrivateCall\(\) : leaveVoice\(\)\)/);
@@ -797,7 +797,7 @@ test("oferece múltiplas telas, webcam, conversas privadas e mídia no chat", as
   assert.match(room, /mediaKind: "sticker"/);
   assert.match(room, /complete-emoji-picker/);
   assert.match(workspace, /Chats privados/);
-  assert.match(workspace, /isCurrentCall \? \(privateCall\?\.status === "ringing" \? "chamando" : "em ligação"\) : "chat"/);
+  assert.match(workspace, /isCurrentCall && <small [^>]*>\{privateCall\?\.status === "ringing" \? "chamando" : "em ligação"\}/);
   assert.match(workspace, /connectPrivateVoice/);
   assert.match(program, /api\/calls\/\{roomId:guid\}\/signal-ticket/);
   assert.match(program, /api\/direct\/\{conversationId:guid\}\/messages/);
@@ -1026,7 +1026,10 @@ test("presença geral usa atividade real por sessão e expira sem heartbeat", as
   // "roles_changed" força o refetch mesmo com a coluna fechada (a cor do cargo também pinta o chat)
   assert.match(workspace, /async function refreshMembers\(force = false\) \{\s*if \(\(!membersOpen && !force\) \|\| !server\) return;/);
   assert.doesNotMatch(workspace, /window\.setInterval\(refresh, 4000\)/);
-  assert.match(program, /await realtime\.PushToUsersAsync\(await db\.ListFellowServerMemberIdsAsync\(user\.Id, ct\), "members_changed"\)/);
+  assert.match(program, /await realtime\.PushToUsersAsync\(await db\.ListFellowServerMemberIdsAsync\(userId, ct\), "members_changed"\)/);
+  // abrir e fechar o app avisam os outros, mas só quando a presença efetiva muda (nunca a cada batida)
+  assert.match(program, /if \(presence\.Changed\) await PushPresenceChangeAsync/);
+  assert.match(program, /await db\.LeavePresenceSessionAsync\(user\.Id, sessionId, ct\)\) await PushPresenceChangeAsync/);
   assert.match(social, /JOIN effective_user_presence p ON p\.user_id=u\.id/);
   assert.match(communities, /JOIN effective_user_presence p ON p\.user_id=u\.id/);
 });
@@ -1294,7 +1297,7 @@ test("camada de configurações e editor de perfil seguem a régua medida (2026-
   assert.match(editor, /w-full max-w-\[400px\] [^"]*rounded-t-2xl [^"]*lg:w-\[400px\]/);
   assert.match(editor, /<ProfileCard profile=\{preview\} size="preview" editing=\{/);
   // o cartão ganha a seção "Cargos" quando a pessoa é membro do servidor aberto
-  assert.match(workspace, /profile-card-popover [^>]*>[\s\S]*?<ProfileCard profile=\{profileView\} extra=\{serverMember && <MemberRolesSection /);
+  assert.match(workspace, /profile-card-popover [^>]*>[\s\S]*?<ProfileCard profile=\{profileView\} extra=\{serverMember && <div className="grid gap-3"><MemberRolesSection /);
   assert.match(card, /preview: \{ banner: "h-\[140px\] rounded-t-2xl", avatarBox: "left-\[32px\] top-\[80px\]", avatar: "4xl", avatarRing: "ring-\[9px\]"[^}]*name: "text-2xl\/8 font-semibold", handle: "text-sm\/\[18px\]" \}/);
   assert.match(card, /aria-label="Nome de exibição \(editar na prévia\)"/);
   assert.match(card, /aria-label="Sobre você \(editar na prévia\)"/);
@@ -1468,7 +1471,7 @@ test("favorita GIFs de verdade numa aba pessoal, vazia até o usuário marcar al
   const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
 
   assert.doesNotMatch(room, /GIF_DISCOVERY_TERMS = \[\s*"Favoritos"/);
-  assert.match(room, /const GIF_DISCOVERY_TERMS = \["GIFs em alta", "hello", "lol", "love", "happy birthday"\];/);
+  assert.match(room, /const GIF_DISCOVERY_TERMS = \["GIFs em alta", "Oi", "Rindo", "Amor", "Parabéns"\];/);
   assert.match(room, /const GIF_FAVORITES_KEY = "dispeak-gif-favorites";/);
   assert.match(room, /useState<GifResult\[\]>\(\(\) => \{ try \{ return JSON\.parse\(localStorage\.getItem\(GIF_FAVORITES_KEY\) \?\? "\[\]"\); \} catch \{ return \[\]; \} \}\)/);
   assert.match(room, /localStorage\.setItem\(GIF_FAVORITES_KEY, JSON\.stringify\(gifFavorites\)\)/);
@@ -1821,10 +1824,10 @@ test("tela de Amigos em largura cheia (abas, busca, ativo agora) e gate com hold
   const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
   const voiceSettings = await readFile(new URL("frontend/app/voice-settings.ts", root), "utf8");
 
-  // 1. abas da tela de Amigos: Disponível / Todos / Pendente / Bloqueado + "Adicionar amigo" como aba de marca
-  assert.match(workspace, /const \[friendsTab, setFriendsTab\] = useState<"online" \| "all" \| "pending" \| "blocked" \| "add">\("online"\)/);
+  // 1. abas da tela de Amigos: Disponível / Todos / Pendente + "Adicionar amigo" como aba de marca
+  assert.match(workspace, /const \[friendsTab, setFriendsTab\] = useState<"online" \| "all" \| "pending" \| "add">\("online"\)/);
   assert.match(workspace, /role="tablist" aria-label="Filtrar amigos"/);
-  assert.match(workspace, /\[\["online", "Disponível"\], \["all", "Todos"\], \["pending", "Pendente"\], \["blocked", "Bloqueado"\]\] as const\)\.map/);
+  assert.match(workspace, /\[\["online", "Disponível"\], \["all", "Todos"\], \["pending", "Pendente"\]\] as const\)\.map/);
   assert.match(workspace, /tab === "pending" && social\.incoming\.length > 0 && <Badge tone="danger">/);
   assert.match(workspace, /role="tab" aria-selected=\{friendsTab === "add"\}[^>]*"bg-brand-500 text-white hover:bg-brand-600"[^>]*>/);
   assert.match(workspace, />Adicionar amigo<\/button>/);
@@ -2419,7 +2422,7 @@ test("modal de transmissão segue o fluxo em dois passos: fonte e configuraçõe
   assert.match(shareDialog, /title="Configurações da transmissão" headerStart=\{<IconButton size="sm" aria-label="Voltar para as fontes"/);
   assert.match(shareDialog, />Transmitindo<\/h2>/);
   assert.match(shareDialog, />Alterar<\/Button>/);
-  assert.match(shareDialog, />Canal de voz</);
+  assert.match(shareDialog, />Sala de voz</);
   assert.match(shareDialog, /<ChipGroup label="Resolução" options=\{QUALITY_OPTIONS\} value=\{desktop\.quality\}/);
   assert.match(shareDialog, /<ChipGroup label="Taxa de quadros" options=\{DESKTOP_FPS_OPTIONS\} value=\{desktop\.fps\}/);
   assert.match(shareDialog, /aria-pressed=\{option\.value === value\}/);
@@ -2555,8 +2558,8 @@ test("cargos de servidor, lista de membros e sair ao lado do tema (2026-10-30)",
   // lista: título 12 caixa alta com padding 24 8 4 16, linha de 42 com raio 4, offline a 35% sem ponto, nome na cor do cargo
   assert.match(memberList, /pb-1 pl-4 pr-2 pt-6 text-xs font-semibold leading-4 text-stone-500/);
   assert.match(memberList, /flex h-\[42px\] w-full items-center gap-3 rounded-md/);
-  assert.match(memberList, /online \? "" : "opacity-35/);
-  assert.match(memberList, /\{online && <i className=\{`absolute -bottom-0\.5 -right-0\.5 h-3\.5 w-3\.5 rounded-full ring-\[3px\] ring-stone-100/);
+  assert.match(memberList, /online \? "" : "opacity-60/);
+  assert.match(memberList, /\{online && <i className=\{`absolute -bottom-0\.5 -right-0\.5 h-2\.5 w-2\.5 rounded-full ring-2 ring-stone-100/);
   assert.match(memberList, /style=\{color \? \{ color \} : undefined\}/);
   assert.match(workspace, /<MemberList members=\{members\} roles=\{serverRoles\}/);
   // cartão de perfil: pílulas com × e "+" só para quem gerencia

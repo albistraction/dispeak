@@ -258,6 +258,8 @@ export type RoomClientProps = {
   callRoomId?: string;
   messageScope?: "channel" | "direct";
   voiceSettings: VoiceSettings;
+  /** dono do servidor ou admin: apaga mensagem de qualquer pessoa (na conversa direta, nunca) */
+  canModerateMessages?: boolean;
   directPeerName?: string;
   directPeerId?: string;
   masterVolume?: number;

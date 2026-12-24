@@ -7,21 +7,42 @@ internal static class ChannelEndpoints
 {
     public static WebApplication MapChannelEndpoints(this WebApplication app)
     {
-        app.MapDelete("/api/channels/{channelId:guid}", async (Guid channelId, AppDatabase db, VoiceSignalingRegistry signaling, HttpContext context, CancellationToken ct) =>
+        app.MapDelete("/api/channels/{channelId:guid}", async (Guid channelId, AppDatabase db, VoiceSignalingRegistry signaling, WorkspaceRealtimeRegistry realtime, HttpContext context, CancellationToken ct) =>
         {
             var user = await CurrentUser(context, db, ct);
             if (user is null) return Results.Unauthorized();
-            if (!await db.DeleteChannelAsync(channelId, user.Id, user.Role == "admin", ct))
+            if (await db.DeleteChannelAsync(channelId, user.Id, user.Role == "admin", ct) is not { } serverId)
                 return Results.Json(new { message = "Somente quem criou a sala, o dono do servidor ou um administrador pode removê-la." }, statusCode: StatusCodes.Status403Forbidden);
             await signaling.CloseRoomAsync(channelId);
+            await realtime.PushToUsersAsync(await db.ListServerMemberUserIdsAsync(serverId, ct), "channels_changed", new { serverId = serverId });
             return Results.NoContent();
         });
 
-        app.MapGet("/api/channels/{channelId:guid}/messages", async (Guid channelId, AppDatabase db, HttpContext context, CancellationToken ct) =>
+        app.MapPatch("/api/channels/{channelId:guid}", async (Guid channelId, RenameChannelRequest input, AppDatabase db, WorkspaceRealtimeRegistry realtime, HttpContext context, CancellationToken ct) =>
         {
             var user = await CurrentUser(context, db, ct);
             if (user is null) return Results.Unauthorized();
-            var messages = await db.ListMessagesAsync(channelId, user.Id, ct);
+            var name = ChannelRules.NormalizeName(input.Name);
+            if (name is null) return Results.BadRequest(new { message = $"O nome da sala deve ter entre {ChannelRules.MinNameChars} e {ChannelRules.MaxNameChars} caracteres." });
+            try
+            {
+                var channel = await db.RenameChannelAsync(channelId, name, user.Id, user.Role == "admin", ct);
+                if (channel is null) return Results.Json(new { message = "Somente quem criou a sala, o dono do servidor ou um administrador pode renomeá-la." }, statusCode: StatusCodes.Status403Forbidden);
+                await realtime.PushToUsersAsync(await db.ListServerMemberUserIdsAsync(channel.ServerId, ct), "channels_changed", new { serverId = channel.ServerId });
+                return Results.Ok(new { channel });
+            }
+            catch (Npgsql.PostgresException error) when (error.SqlState == Npgsql.PostgresErrorCodes.UniqueViolation)
+            {
+                return Results.Conflict(new { message = "Já existe uma sala com esse nome." });
+            }
+        });
+
+        // Sem cursor: a página mais recente. Com `before` + `beforeId` (hora e id da mensagem mais antiga já carregada): a página anterior.
+        app.MapGet("/api/channels/{channelId:guid}/messages", async (Guid channelId, DateTimeOffset? before, Guid? beforeId, AppDatabase db, HttpContext context, CancellationToken ct) =>
+        {
+            var user = await CurrentUser(context, db, ct);
+            if (user is null) return Results.Unauthorized();
+            var messages = await db.ListMessagesAsync(channelId, user.Id, before, beforeId, ct);
             return messages is null ? Results.NotFound() : Results.Ok(new { messages });
         });
 
@@ -57,6 +78,17 @@ internal static class ChannelEndpoints
             await db.ClearMessageMentionsAsync(message.Id, user.Id, false, ct);
             await realtime.PushToUsersAsync(await db.CreateChannelMentionsAsync(message.Id, user.Id, ExtractMentionUsernames(message.Body), ct), "mention_changed");
             return Results.Ok(new { message });
+        });
+
+        app.MapDelete("/api/channels/{channelId:guid}/messages/{messageId:guid}", async (Guid channelId, Guid messageId, AppDatabase db, WorkspaceRealtimeRegistry realtime, HttpContext context, CancellationToken ct) =>
+        {
+            var user = await CurrentUser(context, db, ct);
+            if (user is null) return Results.Unauthorized();
+            var mentioned = await db.DeleteMessageAsync(channelId, messageId, user.Id, user.Role == "admin", ct);
+            if (mentioned is null) return Results.NotFound(new { message = "Mensagem não encontrada ou você não pode apagá-la." });
+            // A menção some junto com a mensagem: quem foi citado atualiza o sino.
+            await realtime.PushToUsersAsync(mentioned, "mention_changed");
+            return Results.NoContent();
         });
 
         app.MapPost("/api/channels/{channelId:guid}/messages/{messageId:guid}/reactions", async (Guid channelId, Guid messageId, ToggleMessageReactionRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>

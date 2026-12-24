@@ -51,33 +51,39 @@ internal static class ProfileEndpoints
             // Não sabemos qual painel de membros (se algum) está aberto do lado de
             // quem compartilha servidor com este usuário — o evento é genérico e o
             // front decide se refaz o GET com base em membersOpen (ver workspace-client.tsx).
-            await realtime.PushToUsersAsync(await db.ListFellowServerMemberIdsAsync(user.Id, ct), "members_changed");
-            await realtime.PushToUsersAsync(await db.ListFriendIdsAsync(user.Id, ct), "social_changed");
+            await PushPresenceChangeAsync(user.Id, db, realtime, ct);
             return Results.Ok(new { user = PublicUser(updated) });
         });
 
-        app.MapPost("/api/presence/heartbeat", async (PresenceHeartbeatRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+        app.MapPost("/api/presence/heartbeat", async (PresenceHeartbeatRequest input, AppDatabase db, WorkspaceRealtimeRegistry realtime, HttpContext context, CancellationToken ct) =>
         {
             var user = await CurrentUser(context, db, ct);
             if (user is null) return Results.Unauthorized();
             if (input.SessionId == Guid.Empty) return Results.BadRequest(new { message = "Sessão de presença inválida." });
             var now = DateTimeOffset.UtcNow;
             var lastActivityAt = input.LastActivityAt > now ? now : input.LastActivityAt < now.AddDays(-1) ? now.AddDays(-1) : input.LastActivityAt;
-            var presenceStatus = await db.TouchPresenceSessionAsync(user.Id, input.SessionId, lastActivityAt, ct);
-            return presenceStatus is null
-                ? Results.Conflict(new { message = "Essa sessão de presença pertence a outro usuário." })
-                : Results.Ok(new { presenceStatus });
+            var presence = await db.TouchPresenceSessionAsync(user.Id, input.SessionId, lastActivityAt, ct);
+            if (presence is null) return Results.Conflict(new { message = "Essa sessão de presença pertence a outro usuário." });
+            // Só na mudança (abriu o app, voltou de ausente): o sinal de vida é periódico e avisar sempre seria um GET por pessoa a cada batida.
+            if (presence.Changed) await PushPresenceChangeAsync(user.Id, db, realtime, ct);
+            return Results.Ok(new { presenceStatus = presence.Status });
         }).RequireRateLimiting("presence");
 
-        app.MapPost("/api/presence/leave", async (Guid sessionId, AppDatabase db, HttpContext context, CancellationToken ct) =>
+        app.MapPost("/api/presence/leave", async (Guid sessionId, AppDatabase db, WorkspaceRealtimeRegistry realtime, HttpContext context, CancellationToken ct) =>
         {
             var user = await CurrentUser(context, db, ct);
             if (user is null) return Results.Unauthorized();
-            if (sessionId != Guid.Empty) await db.LeavePresenceSessionAsync(user.Id, sessionId, ct);
+            if (sessionId != Guid.Empty && await db.LeavePresenceSessionAsync(user.Id, sessionId, ct)) await PushPresenceChangeAsync(user.Id, db, realtime, ct);
             return Results.NoContent();
         }).RequireRateLimiting("presence");
 
         return app;
+    }
+
+    private static async Task PushPresenceChangeAsync(Guid userId, AppDatabase db, WorkspaceRealtimeRegistry realtime, CancellationToken ct)
+    {
+        await realtime.PushToUsersAsync(await db.ListFellowServerMemberIdsAsync(userId, ct), "members_changed");
+        await realtime.PushToUsersAsync(await db.ListFriendIdsAsync(userId, ct), "social_changed");
     }
 
     // Só o que aparece no perfil: sem e-mail, papel ou presença (a presença "invisível" nunca pode sair por aqui).

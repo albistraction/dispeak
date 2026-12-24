@@ -4,6 +4,7 @@ public sealed record RegisterRequest(string DisplayName, string Username, string
 public sealed record LoginRequest(string Email, string Password);
 public sealed record ForgotPasswordRequest(string Email);
 public sealed record ResetPasswordRequest(string Token, string Password);
+public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
 public sealed record ApproveRequest(Guid UserId);
 
 public sealed record AppUser(
@@ -33,11 +34,15 @@ public sealed record PasswordResetDelivery(string Email, string DisplayName, str
 
 public sealed record UpdateProfileRequest(string DisplayName, string? Bio, string? AvatarUrl, string? BannerUrl, string? AccentColor);
 public sealed record UpdatePresenceStatusRequest(string Status);
+/// <summary>Presença efetiva após um sinal de vida; Changed = os outros passam a ver outro estado.</summary>
+public sealed record PresenceTouch(string Status, bool Changed);
 public sealed record PresenceHeartbeatRequest(Guid SessionId, DateTimeOffset LastActivityAt);
 public enum LeaveServerResult { NotMember, Owner, Left }
 public sealed record CreateServerRequest(string Name, string? Description = null, string? IconUrl = null, string? BannerUrl = null, string? AccentColor = null);
 public sealed record UpdateServerProfileRequest(string Name, string? Description, string? IconUrl, string? BannerUrl, string? AccentColor);
 public sealed record CreateChannelRequest(string Name, string Kind);
+public sealed record RenameChannelRequest(string Name);
+public enum RemoveMemberResult { NotAllowed, NotMember, Owner, Removed }
 public sealed record PostMessageRequest(string Body, string? MediaUrl = null, string? MediaKind = null, Guid? ReplyToMessageId = null);
 public sealed record BugReportRequest(string Title, string Description);
 // Relatório automático de transmissão ruim (ADR 0006): uma parte (quem assiste ou quem transmite) com o log de estatísticas.

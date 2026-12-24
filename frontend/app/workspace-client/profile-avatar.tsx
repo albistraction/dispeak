@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { initials } from "../ui/initials";
 import { profileMediaUrl } from "./media-cdn";
 import type { PresenceStatus } from "./types";
 
@@ -8,12 +9,12 @@ const PROFILE_AVATAR_SIZES = { xs: "h-6 w-6 text-[9px]", sm: "h-8 w-8 text-xs", 
 export function ProfileAvatar({ name, url, accent, size = "md", className = "" }: { name: string; url?: string | null; accent?: string; size?: keyof typeof PROFILE_AVATAR_SIZES; className?: string }) {
   return (
     <span className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full font-semibold text-white ${PROFILE_AVATAR_SIZES[size]} ${className}`} style={{ background: accent || "#68806e" }}>
-      {url ? <img className="h-full w-full object-cover" src={profileMediaUrl(url)} alt="" /> : <span>{name.slice(0, 2).toUpperCase()}</span>}
+      {url ? <img className="h-full w-full object-cover" src={profileMediaUrl(url)} alt="" /> : <span>{initials(name)}</span>}
     </span>
   );
 }
 
-export const PRESENCE_DOT_CLASS: Record<PresenceStatus, string> = { online: "bg-brand-500", away: "bg-warn-500", busy: "bg-danger-500", do_not_disturb: "bg-danger-600", invisible: "bg-stone-400" };
+export const PRESENCE_DOT_CLASS: Record<PresenceStatus, string> = { online: "bg-brand-500 dark:bg-brand-400", away: "bg-warn-500", busy: "bg-danger-500", do_not_disturb: "bg-danger-600", invisible: "bg-stone-400" };
 
 export function PresenceRing({ status, children, dotClassName = "" }: { status: PresenceStatus; children: ReactNode; dotClassName?: string }) {
   return <span className="relative inline-flex shrink-0">{children}<i className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white dark:ring-stone-900 ${PRESENCE_DOT_CLASS[status]} ${dotClassName}`} aria-hidden="true" /></span>;

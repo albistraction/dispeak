@@ -146,5 +146,13 @@ public sealed partial class AppDatabase
         return await command.ExecuteNonQueryAsync(ct) == 1;
     }
 
+    public async Task MarkAllMentionsReadAsync(Guid userId, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("UPDATE chat_mentions SET read_at=now() WHERE recipient_user_id=@user AND read_at IS NULL", connection);
+        command.Parameters.AddWithValue("user", userId);
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
     private static MentionCandidate ReadMentionCandidate(NpgsqlDataReader reader) => new(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3));
 }

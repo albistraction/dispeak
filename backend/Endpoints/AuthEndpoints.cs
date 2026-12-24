@@ -81,6 +81,21 @@ internal static class AuthEndpoints
                 : Results.BadRequest(new { message = "O link de recuperação é inválido, expirou ou já foi usado." });
         }).RequireRateLimiting("auth");
 
+        // Troca de senha de quem já está logado: exige a senha atual e encerra as outras sessões; esta continua.
+        app.MapPost("/api/auth/change-password", async (ChangePasswordRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+        {
+            var user = await CurrentUser(context, db, ct);
+            if (user is null) return Results.Unauthorized();
+            if (input.NewPassword is null || input.NewPassword.Length < 12 || input.NewPassword.Length > 128)
+                return Results.BadRequest(new { message = "A senha deve ter entre 12 e 128 caracteres." });
+            var stored = await db.FindByEmailAsync(user.Email, ct);
+            // 400 e não 401: a sessão é válida, só a senha digitada está errada.
+            if (stored is null || !PasswordHasher.Verify(input.CurrentPassword ?? "", stored.PasswordHash, stored.PasswordSalt, stored.PasswordIterations))
+                return Results.BadRequest(new { message = "A senha atual está incorreta." });
+            await db.ChangePasswordAsync(user.Id, input.NewPassword, context.Request.Cookies["circulo_session"]!, ct);
+            return Results.NoContent();
+        }).RequireRateLimiting("auth");
+
         app.MapPost("/api/auth/logout", async (AppDatabase db, HttpContext context, CancellationToken ct) =>
         {
             if (context.Request.Cookies.TryGetValue("circulo_session", out var token)) await db.DeleteSessionAsync(token, ct);

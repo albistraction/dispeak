@@ -654,6 +654,34 @@ public sealed partial class AppDatabase : IAsyncDisposable
         return true;
     }
 
+    // Troca a senha, encerra as outras sessões (a de `keepToken` continua) e invalida links de recuperação pendentes.
+    public async Task ChangePasswordAsync(Guid userId, string password, string keepToken, CancellationToken cancellationToken)
+    {
+        var (hash, salt, iterations) = PasswordHasher.Hash(password);
+        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await using (var update = new NpgsqlCommand("UPDATE users SET password_hash=@passwordHash,password_salt=@salt,password_iterations=@iterations WHERE id=@user", connection, transaction))
+        {
+            update.Parameters.AddWithValue("passwordHash", hash);
+            update.Parameters.AddWithValue("salt", salt);
+            update.Parameters.AddWithValue("iterations", iterations);
+            update.Parameters.AddWithValue("user", userId);
+            await update.ExecuteNonQueryAsync(cancellationToken);
+        }
+        await using (var sessions = new NpgsqlCommand("DELETE FROM sessions WHERE user_id=@user AND token_hash<>@keep", connection, transaction))
+        {
+            sessions.Parameters.AddWithValue("user", userId);
+            sessions.Parameters.AddWithValue("keep", PasswordHasher.HashToken(keepToken));
+            await sessions.ExecuteNonQueryAsync(cancellationToken);
+        }
+        await using (var invalidate = new NpgsqlCommand("UPDATE password_reset_tokens SET used_at=COALESCE(used_at,now()) WHERE user_id=@user", connection, transaction))
+        {
+            invalidate.Parameters.AddWithValue("user", userId);
+            await invalidate.ExecuteNonQueryAsync(cancellationToken);
+        }
+        await transaction.CommitAsync(cancellationToken);
+    }
+
     private static AppUser ReadUser(NpgsqlDataReader reader) => new(
         reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetFieldValue<DateTimeOffset>(5),
         reader.IsDBNull(6) ? null : reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetString(7), reader.IsDBNull(8) ? null : reader.GetString(8), reader.GetString(9), reader.GetString(10), reader.GetString(11));

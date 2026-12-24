@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { RiArrowDownSFill, RiBugFill, RiNotificationFill, RiChat3Fill, RiCheckboxCircleFill, RiCastFill, RiMoreFill, RiHeadphoneFill, RiMicFill, RiMicOffFill, RiArrowRightSFill, RiPhoneFill, RiPlayFill, RiSendPlaneFill, RiVolumeUpFill, RiVolumeMuteFill, RiDeleteBinFill } from "@remixicon/react";
-import { RiFileCopyFill, RiPencilFill, RiGroupFill, RiMoonFill, RiLogoutBoxRFill, RiMenuFill, RiMore2Fill, RiMovieFill, RiAddFill, RiSearchFill, RiSettings3Fill, RiVoiceprintFill, RiSunFill, RiSoundModuleFill, RiUserAddFill, RiVideoOnFill, RiVideoOffFill, RiCloseFill, RiSidebarFoldFill, RiSidebarUnfoldFill, RiHashtag, RiArrowDownSLine, RiCheckFill, RiForbidFill } from "@remixicon/react";
+import { RiFileCopyFill, RiPencilFill, RiGroupFill, RiMoonFill, RiLogoutBoxRFill, RiMenuFill, RiMore2Fill, RiMovieFill, RiAddFill, RiSearchFill, RiSettings3Fill, RiVoiceprintFill, RiSunFill, RiSoundModuleFill, RiUserAddFill, RiVideoOnFill, RiVideoOffFill, RiCloseFill, RiSidebarFoldFill, RiSidebarUnfoldFill, RiHashtag, RiArrowDownSLine, RiCheckFill } from "@remixicon/react";
 import { api, apiUrl, prefetch } from "./api-client";
 import { BugReportWidget, type BugReportHandle } from "./bug-report";
 import { ensureConcordDesktopBridge, isConcordDesktop, type TrayAudioAction } from "./concord-desktop";
@@ -20,6 +20,7 @@ import { CALL_CONNECTION_IDLE, dockVoiceLabel, dockVoiceQuality, screenBadge, ty
 import { callConnectionSound, configureUiSoundsGain, configureUiSoundsOutput, playUiSound, primeUiSounds } from "./ui-sounds";
 import { OUTPUT_DEVICE_STORAGE_KEY, applyOutputToElement, outputDeviceOptions, resolveOutputDevice, routedOutput, setOutputDeviceId, supportsOutputSelection, type OutputDeviceOption } from "./audio-output";
 import { Badge, Button, ChannelListSkeleton, DeferredSkeleton, Dialog, FormError, IconButton, ImageCropDialog, InlineLabel, ListRowSkeleton, MemberListSkeleton, MessageSkeleton, ProfileCardSkeleton, Select, Skeleton, TextInput, Toast, useNotice, type CropKind } from "./ui";
+import { initials } from "./ui/initials";
 import { wipeTheme } from "./ui/theme-wipe";
 import { DEFAULT_VOICE_SETTINGS, normalizeVoiceSettings, NOISE_SUPPRESSOR_DESCRIPTIONS, NOISE_SUPPRESSOR_LABELS, NOISE_SUPPRESSOR_ORDER, NOISE_SUPPRESSOR_SHORT_LABELS, VOICE_PROCESSING_MODE_DESCRIPTIONS, VOICE_PROCESSING_MODE_LABELS, VOICE_PROCESSING_MODE_ORDER, detectSuppressorSupport, supportedSuppressors, type NoiseSuppressor, type VoiceSettings } from "./voice-settings";
 import { gateThresholdToSensitivity, sensitivityToGateThreshold } from "./voice-activity";
@@ -34,12 +35,13 @@ import { ServerRail, type ServerRailCounts, type ServerRailPerson } from "./work
 import { PRESENCE_LABELS, ProfileCard, formatMemberSince } from "./workspace-client/profile-card";
 import { applyProfileToCall, applyProfileToDirect, applyProfileToMembers, applyProfileToMentions, applyProfileToSocial, applyProfileToUser, applyProfileToVoiceRoster, applyServerChange, applyServerSnapshot, parseProfileChange, parseServerChange, type ProfileChange } from "./workspace-client/profile-sync";
 import { ProfileEditor, profileDraftDirty, profileDraftFrom } from "./workspace-client/profile-editor";
+import { ChangePasswordForm } from "./workspace-client/change-password-form";
 import { SETTINGS_FIELD_LABEL, SETTINGS_HINT, SettingsLayer, SettingsBlock, type SettingsSection } from "./workspace-client/settings-layer";
 import { AccessibilitySettings, AdvancedSettings, AppearanceSettings, ChatSettings, KeybindSettings, NotificationSettings, PrivacySettings } from "./workspace-client/app-settings-sections";
-import { matchShortcut, readAppPreferences, uiSoundGain, type ThemeChoice } from "./workspace-client/app-preferences";
+import { formatNotificationTime, matchShortcut, readAppPreferences, uiSoundGain, type ThemeChoice } from "./workspace-client/app-preferences";
 import { useAppPreferences } from "./workspace-client/use-app-preferences";
 import { friendRequestNotificationContent, incomingCallNotificationContent, mentionNotificationContent, readNotificationPermission, shouldShowSystemNotification, showSystemNotification } from "./workspace-client/system-notifications";
-import { canLeaveServer, serverHasChannel, serversAfterRemoval } from "./workspace-client/server-membership";
+import { applyServerChannels, canLeaveServer, serverHasChannel, serversAfterRemoval } from "./workspace-client/server-membership";
 import { ServerSettingsLayer, serverDraftDirty, serverDraftFrom, type ServerDraft } from "./workspace-client/server-settings-layer";
 import { emptyServerDraft } from "./workspace-client/server-profile-form";
 import { CreateServerDialog } from "./workspace-client/create-server-dialog";
@@ -243,7 +245,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [friendSearchResult, setFriendSearchResult] = useState<UserSearchResult | null>(null);
   const [friendSearchStatus, setFriendSearchStatus] = useState<"idle" | "loading" | "found" | "missing">("idle");
   const [friendSearchError, setFriendSearchError] = useState("");
-  const [friendsTab, setFriendsTab] = useState<"online" | "all" | "pending" | "blocked" | "add">("online");
+  const [friendsTab, setFriendsTab] = useState<"online" | "all" | "pending" | "add">("online");
   const [friendsFilter, setFriendsFilter] = useState("");
   const [friendMenuFor, setFriendMenuFor] = useState("");
   const [memberVolumeMenu, setMemberVolumeMenu] = useState<{ userId: string; displayName: string; left: number; top: number } | null>(null);
@@ -259,6 +261,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   const [roleAssignBusy, setRoleAssignBusy] = useState(false);
   const [membersLoading, setMembersLoading] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
+  const [renameTarget, setRenameTarget] = useState<Channel | null>(null);
+  const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice, dismissNotice] = useNotice();
@@ -625,6 +629,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   useEscapeClose(dialog !== null && !imageCrop, () => { setDialog(null); setError(""); });
   useEscapeClose(Boolean(imageCrop), () => setImageCrop(null));
   useEscapeClose(peopleOpen, closePeopleModal);
+  useEscapeClose(renameTarget !== null && !renaming, () => { setRenameTarget(null); setError(""); });
   useEscapeClose(membersOpen && !wideLayout, closeMembersModal);
   useEscapeClose(pendingInvite !== null, cancelPendingInvite);
   useEffect(() => {
@@ -740,6 +745,8 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     else if (type === "direct_message") applyDirectMessageEvent(payload);
     else if (type === "profile_changed") { const change = parseProfileChange(payload); if (change) applyProfileChange(change); }
     else if (type === "server_changed") applyServerChangeEvent(payload);
+    else if (type === "channels_changed") void refreshChannels((payload as { serverId?: string } | null)?.serverId);
+    else if (type === "server_removed") void dropServer((payload as { serverId?: string } | null)?.serverId);
   };
   // Alguém (ou eu, em outra aba) trocou nome, foto, banner, bio ou cor: corrige cada lugar em que a pessoa aparece (profile-sync.ts).
   function applyProfileChange(change: ProfileChange) {
@@ -764,13 +771,34 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     if (server?.id === change.serverId && serverDraft && !serverDraftDirty(serverDraft, server)) setServerDraft(serverDraftFrom(applyServerChange([server], change)[0]));
     setServers((current) => applyServerChange(current, change));
   }
+  // Sala criada, renomeada ou removida por outra pessoa (ou por mim em outra aba).
+  async function refreshChannels(changedServerId?: string) {
+    if (!changedServerId) return;
+    try {
+      const list = await api<{ servers: Server[] }>("/api/servers", { cache: "no-store" });
+      setServers((current) => applyServerChannels(current, list.servers, changedServerId));
+    } catch { /* mantém a lista atual; o próximo aviso ou a reconexão corrige */ }
+  }
+  // Fui removido do servidor: sai da voz dele, tira da barra e avisa.
+  async function dropServer(removedId?: string) {
+    const removed = servers.find((item) => item.id === removedId);
+    if (!removed) return;
+    if (serverHasChannel(removed, activeVoiceChannelId)) await leaveVoice();
+    setServers((current) => current.filter((item) => item.id !== removed.id));
+    if (serverId === removed.id) {
+      const next = serversAfterRemoval(servers, removed.id);
+      setServerId(next.nextServerId);
+      setChannelId(next.nextChannelId);
+    }
+    setNotice(`Você foi removido do servidor ${removed.name}.`);
+  }
   // Avisos de perfil perdidos durante uma queda do hub (só no resync: ao vivo o dado chega pelo evento).
   async function refreshProfiles() {
     try {
       const [own, list] = await Promise.all([api<{ user: User }>("/api/profile", { cache: "no-store" }), api<{ servers: Server[] }>("/api/servers", { cache: "no-store" })]);
       const change = parseProfileChange({ ...own.user, userId: own.user.id });
       if (change) applyProfileChange(change);
-      setServers((current) => applyServerSnapshot(current, list.servers));
+      setServers((current) => applyServerChannels(applyServerSnapshot(current, list.servers), list.servers));
     } catch { /* mantém o último estado; o próximo aviso ou reconexão corrige */ }
   }
   // Mensagem direta nova (recebida ou enviada por mim, de qualquer aba): sobe a conversa na lista (direct-order.ts). Conversa
@@ -852,10 +880,11 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             if (nextSocket.readyState === WebSocket.OPEN && Date.now() - lastServerActivityAt >= WORKSPACE_STALE_AFTER_MS)
               nextSocket.close(4000, "heartbeat timeout");
           }, WORKSPACE_HEARTBEAT_MS);
-          // A primeira conexão da montagem não precisa de resync: load() e os
-          // efeitos de fetch inicial de cada fatia já cobrem isso. Só uma
-          // reconexão de verdade pode ter perdido eventos enquanto caiu.
+          // A primeira conexão da montagem não precisa do resync completo: load() e os
+          // efeitos de fetch inicial de cada fatia já cobrem isso. Só a presença é
+          // relida: quem entrou entre aquele GET e este socket ficaria "Offline".
           if (everConnected) void workspaceEventHandlersRef.current.resyncAll();
+          else for (const slice of ["social_changed", "members_changed"]) workspaceEventHandlersRef.current.handle(slice, null);
           everConnected = true;
         };
         nextSocket.onmessage = (event) => {
@@ -1238,6 +1267,27 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Falha ao criar sala."); }
   }
 
+  async function renameChannel(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!renameTarget || renaming) return;
+    setRenaming(true); setError("");
+    try {
+      const result = await api<{ channel: Channel }>(`/api/channels/${renameTarget.id}`, { method: "PATCH", body: JSON.stringify({ name: String(new FormData(event.currentTarget).get("name") ?? "") }) });
+      setServers((current) => current.map((item) => item.id === result.channel.serverId ? { ...item, channels: item.channels.map((other) => other.id === result.channel.id ? result.channel : other) } : item));
+      setRenameTarget(null);
+    } catch (caught) { setError(caught instanceof Error ? caught.message : "Não foi possível renomear a sala."); }
+    finally { setRenaming(false); }
+  }
+
+  async function markAllMentionsRead() {
+    try {
+      await api<void>("/api/notifications/read-all", { method: "POST" });
+      const readAt = new Date().toISOString();
+      unreadMentionIdsRef.current?.clear();
+      setMentionNotifications((current) => current.map((item) => item.readAt ? item : { ...item, readAt }));
+    } catch (caught) { setNotice({ kind: "error", title: caught instanceof Error ? caught.message : "Não foi possível marcar as menções como lidas." }); }
+  }
+
   function requestChannelDeletion(target: Channel) {
     setError("");
     setDeleteTarget({ kind: "channel", id: target.id, serverId: target.serverId, name: target.name, channelKind: target.kind });
@@ -1270,6 +1320,12 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
         const remainingChannels = currentServer?.channels.filter((item) => item.id !== deleteTarget.id) ?? [];
         setServers((current) => current.map((item) => item.id === deleteTarget.serverId ? { ...item, channels: remainingChannels } : item));
         if (channelId === deleteTarget.id) setChannelId(remainingChannels[0]?.id ?? "");
+      } else if (deleteTarget.kind === "member") {
+        await api<void>(`/api/servers/${deleteTarget.serverId}/members/${deleteTarget.id}`, { method: "DELETE" });
+        setMembers((current) => current.filter((item) => item.id !== deleteTarget.id));
+        setProfileView(null);
+        setProfileAnchor(null);
+        setNotice(`${deleteTarget.name} não faz mais parte do servidor.`);
       } else {
         await api<void>(`/api/friends/${deleteTarget.id}`, { method: "DELETE" });
         await refreshSocial();
@@ -2184,7 +2240,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
   /* reportar bug, notificações e tema na ponta direita de todo cabeçalho de 49px (canal, conversa privada, Amigos): botões de 32, raio 8, ícone 20, gap 8 */
   const headerActions = <span className="header-actions ml-auto flex shrink-0 items-center gap-2">
     <IconButton size="sm" className={`bug-report-trigger ${bugCelebrating ? "pointer-events-none opacity-0" : ""}`} onClick={(event) => bugReportRef.current?.open(event.currentTarget)} aria-label="Reportar um bug" title="Reportar um bug"><RiBugFill className="h-5 w-5" /></IconButton>
-    <IconButton size="sm" className="notification-bell relative" active={notificationsOpen} onClick={(event) => { const header = event.currentTarget.closest("section, header"); setNotificationsTop(header ? Math.round(header.getBoundingClientRect().bottom) + 8 : 57); setServerMenuOpen(false); setNotificationsOpen((current) => !current); }} aria-expanded={notificationsOpen} aria-controls="notification-panel" aria-label={notificationCount ? `${notificationCount} notificações` : "Nenhuma notificação"} title="Notificações"><RiNotificationFill className="h-5 w-5" />{notificationCount > 0 && <span className="absolute -right-0.5 -top-0.5"><Badge tone="danger">{notificationCount > 99 ? "99+" : notificationCount}</Badge></span>}</IconButton>
+    <IconButton size="sm" className="notification-bell relative" active={notificationsOpen} onClick={(event) => { const header = event.currentTarget.closest("section, header"); setNotificationsTop(header ? Math.round(header.getBoundingClientRect().bottom) + 8 : 57); setServerMenuOpen(false); setNotificationsOpen((current) => !current); }} aria-expanded={notificationsOpen} aria-controls="notification-panel" aria-label={notificationCount ? `${notificationCount} ${notificationCount === 1 ? "notificação" : "notificações"}` : "Nenhuma notificação"} title="Notificações"><RiNotificationFill className="h-5 w-5" />{notificationCount > 0 && <span className="absolute -right-0.5 -top-0.5"><Badge tone="danger">{notificationCount > 99 ? "99+" : notificationCount}</Badge></span>}</IconButton>
     <IconButton size="sm" onClick={toggleTheme} aria-label={isDark ? "Usar tema claro" : "Usar tema escuro"} title={isDark ? "Tema claro" : "Tema escuro"}>{isDark ? <RiSunFill className="h-5 w-5" /> : <RiMoonFill className="h-5 w-5" />}</IconButton>
     {/* sair fica colado à direita do tema, mesmo tamanho; direto como o "Sair" do popover do perfil (sem confirmação) */}
     <IconButton size="sm" className="logout-trigger hover:!text-danger-600 dark:hover:!text-danger-400" onClick={onLogout} aria-label="Sair" title="Sair"><RiLogoutBoxRFill className="h-5 w-5" /></IconButton>
@@ -2209,10 +2265,10 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       <DesktopUpdateBanner />
       {desktopDownload && <DesktopDownloadDialog open={desktopDownloadOpen} onClose={() => setDesktopDownloadOpen(false)} choice={desktopDownload} />}
       {notificationsOpen && <aside className="notification-panel fixed inset-x-2 top-[57px] z-[700] animate-menu-in origin-top-right grid max-h-[70svh] gap-0 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl sm:left-auto sm:w-80 dark:border-stone-700 dark:bg-stone-900" style={{ top: notificationsTop }} id="notification-panel" aria-label="Notificações">
-        <header className="flex items-center justify-between border-b border-stone-200 px-4 py-3 text-sm font-semibold dark:border-stone-800"><span className="flex items-center gap-2"><RiNotificationFill className="h-4 w-4" /> Notificações</span><button onClick={() => setNotificationsOpen(false)} aria-label="Fechar notificações" className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"><RiCloseFill className="h-4 w-4" /></button></header>
+        <header className="flex items-center justify-between border-b border-stone-200 px-4 py-3 text-sm font-semibold dark:border-stone-800"><span className="flex items-center gap-2"><RiNotificationFill className="h-4 w-4" /> Notificações</span>{unreadMentionCount > 0 && <button type="button" className="ml-auto mr-3 text-xs font-medium text-brand-600 hover:underline dark:text-brand-300" onClick={() => void markAllMentionsRead()}>Marcar como lidas</button>}<button onClick={() => setNotificationsOpen(false)} aria-label="Fechar notificações" className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"><RiCloseFill className="h-4 w-4" /></button></header>
         <div className="thin-scroll overflow-y-auto p-2">
           {notificationCount === 0 && <p className="p-3 text-xs text-stone-500 dark:text-stone-400"><b className="block text-stone-700 dark:text-stone-200">Tudo tranquilo.</b>Nenhuma menção ou solicitação pendente.</p>}
-          {mentionNotifications.length > 0 && <section><h3 className="px-2 pb-1 pt-2 text-xs font-semibold text-stone-400">Menções</h3>{mentionNotifications.map((notification) => <button key={notification.id} className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-stone-100 dark:hover:bg-white/5 ${notification.readAt ? "opacity-60" : ""}`} onClick={() => void openMentionNotification(notification)}><ProfileAvatar name={notification.senderDisplayName} url={notification.senderAvatarUrl} /><span className="min-w-0 flex-1"><b className="block text-xs">{notification.senderDisplayName} mencionou você</b><small className="block truncate text-xs text-stone-500 dark:text-stone-400">{notification.sourceKind === "channel" ? `#${notification.sourceName}` : "Conversa privada"} · {notification.body}</small></span><time className="shrink-0 text-xs text-stone-400">{new Date(notification.createdAt).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}</time></button>)}</section>}
+          {mentionNotifications.length > 0 && <section><h3 className="px-2 pb-1 pt-2 text-xs font-semibold text-stone-400">Menções</h3>{mentionNotifications.map((notification) => <button key={notification.id} className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-stone-100 dark:hover:bg-white/5 ${notification.readAt ? "opacity-60" : ""}`} onClick={() => void openMentionNotification(notification)}><ProfileAvatar name={notification.senderDisplayName} url={notification.senderAvatarUrl} /><span className="min-w-0 flex-1"><b className="block text-xs">{notification.senderDisplayName} mencionou você</b><small className="block truncate text-xs text-stone-500 dark:text-stone-400">{notification.sourceKind === "channel" ? `#${notification.sourceName}` : "Conversa privada"} · {notification.body}</small></span><time className="shrink-0 text-xs text-stone-400">{formatNotificationTime(notification.createdAt, appPreferences.use24HourClock)}</time></button>)}</section>}
           {social.incoming.length > 0 && <section><h3 className="px-2 pb-1 pt-2 text-xs font-semibold text-stone-400">Pedidos de amizade</h3>{social.incoming.map((request) => <article key={request.id} className="flex items-center gap-2.5 rounded-lg px-2 py-2"><ProfileAvatar name={request.displayName} url={request.avatarUrl} /><span className="min-w-0 flex-1"><b className="block text-xs">{request.displayName}</b><small className="block text-xs text-stone-500 dark:text-stone-400">@{request.username} quer adicionar você</small></span><IconButton size="sm" className="text-brand-600" onClick={() => void respondFriendRequest(request.id, true)} aria-label={`Aceitar ${request.displayName}`}><RiCheckboxCircleFill className="h-3.5 w-3.5" /></IconButton><IconButton size="sm" className="text-danger-600" onClick={() => void respondFriendRequest(request.id, false)} aria-label={`Recusar ${request.displayName}`}><RiCloseFill className="h-3.5 w-3.5" /></IconButton></article>)}</section>}
         </div>
       </aside>}
@@ -2236,7 +2292,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                 <button type="button" role="menuitem" className={SERVER_MENU_ITEM} onClick={() => { setServerMenuOpen(false); setDialog("text"); }}><RiHashtag className="h-4 w-4 shrink-0" /><span className="flex-1">Criar sala de texto</span></button>
                 <button type="button" role="menuitem" className={SERVER_MENU_ITEM} onClick={() => { setServerMenuOpen(false); setDialog("voice"); }}><RiVolumeUpFill className="h-4 w-4 shrink-0" /><span className="flex-1">Criar sala de voz</span></button>
                 {appPreferences.developerMode && <button type="button" role="menuitem" className={SERVER_MENU_ITEM} onClick={() => { setServerMenuOpen(false); void navigator.clipboard.writeText(server.id).then(() => setNotice("ID do servidor copiado."), () => setNotice("Não foi possível copiar o ID.")); }}><RiFileCopyFill className="h-4 w-4 shrink-0" /><span className="flex-1">Copiar ID do servidor</span></button>}
-                {server.ownerId === user.id && <><span className="my-1 h-px bg-stone-200 dark:bg-stone-800" aria-hidden="true" /><button type="button" role="menuitem" className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-danger-600 hover:bg-danger-600 hover:text-white dark:text-danger-400 dark:hover:bg-danger-600 dark:hover:text-white" onClick={() => { setServerMenuOpen(false); setError(""); setDeleteTarget({ kind: "server", id: server.id, name: server.name }); }}><RiDeleteBinFill className="h-4 w-4 shrink-0" /><span className="flex-1">Remover servidor</span></button></>}
+                {server.ownerId === user.id && <><span className="my-1 h-px bg-stone-200 dark:bg-stone-800" aria-hidden="true" /><button type="button" role="menuitem" className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-danger-600 hover:bg-danger-600 hover:text-white dark:text-danger-400 dark:hover:bg-danger-600 dark:hover:text-white" onClick={() => { setServerMenuOpen(false); setError(""); setDeleteTarget({ kind: "server", id: server.id, name: server.name }); }}><RiDeleteBinFill className="h-4 w-4 shrink-0" /><span className="flex-1">Excluir servidor</span></button></>}
                 {canLeaveServer(server, user.id) && <><span className="my-1 h-px bg-stone-200 dark:bg-stone-800" aria-hidden="true" /><button type="button" role="menuitem" className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-danger-600 hover:bg-danger-600 hover:text-white dark:text-danger-400 dark:hover:bg-danger-600 dark:hover:text-white" onClick={() => { setServerMenuOpen(false); setError(""); setDeleteTarget({ kind: "leave-server", id: server.id, name: server.name }); }}><RiLogoutBoxRFill className="h-4 w-4 shrink-0" /><span className="flex-1">Sair do servidor</span></button></>}
               </div>}
             </header>
@@ -2244,7 +2300,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
               {workspaceMode === "servers" ? <>{!booted ? <li><ChannelListSkeleton /></li> : servers.length === 0 ? <li className="grid justify-items-center gap-2.5 p-6 text-center"><p className="text-xs text-stone-500 dark:text-stone-400">Você ainda não tem um servidor.</p><Button variant="primary" onClick={openCreateServer}>Criar o primeiro</Button></li> : <>
                 {channelBanner && <li aria-hidden="true" className="channel-banner h-[130px] bg-stone-300 [&+li]:pt-[15px] bg-cover bg-center dark:bg-stone-950" style={{ backgroundImage: `linear-gradient(180deg,rgba(0,0,0,.6),rgba(0,0,0,.28) 45%,rgba(0,0,0,0) 85%),url(${profileMediaUrl(channelBanner)})` }} />}
                 <ChannelCategory label="Salas de texto" collapsed={collapsedCategories.includes("text")} onToggle={() => toggleCategory("text")} createLabel="Criar sala de texto" onCreate={() => setDialog("text")}>
-                  {grouped.text.filter((item) => !collapsedCategories.includes("text") || item.id === channel?.id).map((item) => <li className="py-px" key={item.id}><div className={channelRowClass(item.id === channel?.id)}><button type="button" className={CHANNEL_LINK_CLASS} aria-current={item.id === channel?.id ? "page" : undefined} onClick={() => selectText(item)}><RiHashtag className="h-5 w-5 shrink-0 opacity-70" /><span className="truncate">{item.name}</span></button>{(canManageServer || item.createdBy === user.id) && <button type="button" className={CHANNEL_DELETE_ACTION_CLASS} onClick={() => requestChannelDeletion(item)} aria-label={`Remover sala de texto ${item.name}`} data-tooltip="Remover sala"><RiDeleteBinFill className="h-4 w-4" /></button>}</div></li>)}
+                  {grouped.text.filter((item) => !collapsedCategories.includes("text") || item.id === channel?.id).map((item) => <li className="py-px" key={item.id}><div className={channelRowClass(item.id === channel?.id)}><button type="button" className={CHANNEL_LINK_CLASS} aria-current={item.id === channel?.id ? "page" : undefined} onClick={() => selectText(item)}><RiHashtag className="h-5 w-5 shrink-0 opacity-70" /><span className="truncate">{item.name}</span></button>{(canManageServer || item.createdBy === user.id) && <button type="button" className={CHANNEL_ACTION_CLASS} onClick={() => { setError(""); setRenameTarget(item); }} aria-label={`Renomear sala de texto ${item.name}`} data-tooltip="Renomear sala"><RiPencilFill className="h-4 w-4" /></button>}{(canManageServer || item.createdBy === user.id) && <button type="button" className={CHANNEL_DELETE_ACTION_CLASS} onClick={() => requestChannelDeletion(item)} aria-label={`Remover sala de texto ${item.name}`} data-tooltip="Remover sala"><RiDeleteBinFill className="h-4 w-4" /></button>}</div></li>)}
                 </ChannelCategory>
                 <ChannelCategory label="Salas de voz" collapsed={collapsedCategories.includes("voice")} onToggle={() => toggleCategory("voice")} createLabel="Criar sala de voz" onCreate={() => setDialog("voice")}>
                   {grouped.voice.filter((item) => !collapsedCategories.includes("voice") || item.id === channel?.id || item.id === activeVoiceChannelId).map((item) => <li className="py-px" key={item.id}>
@@ -2252,7 +2308,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                       <button type="button" className={CHANNEL_LINK_CLASS} aria-current={item.id === channel?.id ? "page" : undefined} onClick={() => void enterVoice(item)}><RiVolumeUpFill className="h-5 w-5 shrink-0 opacity-70" /><span className="truncate">{item.name}</span>{callStartsByChannel.has(item.id) && <CallTimer startedAt={callStartsByChannel.get(item.id)!} className="ml-auto pl-1" />}</button>
                       <button type="button" className={CHANNEL_ACTION_CLASS} onClick={() => selectVoiceChat(item)} aria-label={`Abrir chat da sala ${item.name}`} data-tooltip="Abrir chat da sala"><RiChat3Fill className="h-4 w-4" /></button>
                       <button type="button" className={CHANNEL_ACTION_CLASS} onClick={() => void copyInviteLink(item.id)} aria-label={`Copiar convite da sala de voz ${item.name}`} data-tooltip="Convidar para esta sala de voz"><RiUserAddFill className="h-4 w-4" /></button>
-                      {(canManageServer || item.createdBy === user.id) && <button type="button" className={CHANNEL_DELETE_ACTION_CLASS} onClick={() => requestChannelDeletion(item)} aria-label={`Remover sala de voz ${item.name}`} data-tooltip="Remover sala"><RiDeleteBinFill className="h-4 w-4" /></button>}
+                      {(canManageServer || item.createdBy === user.id) && <button type="button" className={CHANNEL_ACTION_CLASS} onClick={() => { setError(""); setRenameTarget(item); }} aria-label={`Renomear sala de voz ${item.name}`} data-tooltip="Renomear sala"><RiPencilFill className="h-4 w-4" /></button>}{(canManageServer || item.createdBy === user.id) && <button type="button" className={CHANNEL_DELETE_ACTION_CLASS} onClick={() => requestChannelDeletion(item)} aria-label={`Remover sala de voz ${item.name}`} data-tooltip="Remover sala"><RiDeleteBinFill className="h-4 w-4" /></button>}
                     </div>
                   {/* conectados: linhas de 32 começando a 36 da borda da coluna (px-2 da lista + ml-7) */}
                   <div className="ml-7 grid py-px">{voiceMembers
@@ -2310,7 +2366,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                   {social.incoming.length > 0 && <li><button type="button" className="mb-1 flex w-full items-center gap-2 rounded-md bg-brand-50 px-2.5 py-2 text-xs font-medium text-brand-700 dark:bg-brand-900/30 dark:text-brand-200" onClick={() => setNotificationsOpen(true)}><RiNotificationFill className="h-3.5 w-3.5" /> {social.incoming.length === 1 ? "1 pedido de amizade esperando resposta" : `${social.incoming.length} pedidos de amizade esperando resposta`}</button></li>}
                   {!booted && <li><ListRowSkeleton rows={4} size="sm" label="Carregando conversas" /></li>}
                   {booted && directConversations.length === 0 && <li><small className="block px-2 text-xs italic text-stone-400">Abra uma conversa pela tela Amigos para ela aparecer aqui.</small></li>}
-                  {orderedDirectConversations.filter((item) => !collapsedCategories.includes("direct") || item.id === directId).map((item) => { const isCurrentCall = privateCall?.conversationId === item.id; return <li className="py-px" key={item.id}><div className={channelRowClass(item.id === directId)}><button type="button" className="flex min-w-0 flex-1 items-center gap-2.5 px-2 py-1.5 text-left text-sm font-medium" aria-current={item.id === directId ? "page" : undefined} onClick={() => { setDirectId(item.id); setChannelId(""); setChannelDrawerOpen(false); }}><ProfileAvatar size="sm" name={item.otherDisplayName} url={item.otherAvatarUrl} accent={item.accentColor} /><span className="min-w-0 flex-1 truncate">{item.otherDisplayName}</span><small className={`text-xs font-normal ${isCurrentCall ? "text-brand-600 dark:text-brand-300" : "text-stone-400"}`}>{isCurrentCall ? (privateCall?.status === "ringing" ? "chamando" : "em ligação") : "chat"}</small></button></div></li>; })}
+                  {orderedDirectConversations.filter((item) => !collapsedCategories.includes("direct") || item.id === directId).map((item) => { const isCurrentCall = privateCall?.conversationId === item.id; return <li className="py-px" key={item.id}><div className={channelRowClass(item.id === directId)}><button type="button" className="flex min-w-0 flex-1 items-center gap-2.5 px-2 py-1.5 text-left text-sm font-medium" aria-current={item.id === directId ? "page" : undefined} onClick={() => { setDirectId(item.id); setChannelId(""); setChannelDrawerOpen(false); }}><ProfileAvatar size="sm" name={item.otherDisplayName} url={item.otherAvatarUrl} accent={item.accentColor} /><span className="min-w-0 flex-1 truncate">{item.otherDisplayName}</span>{isCurrentCall && <small className="text-xs font-normal text-brand-600 dark:text-brand-300">{privateCall?.status === "ringing" ? "chamando" : "em ligação"}</small>}</button></div></li>; })}
                 </ChannelCategory>
               </>}
             </ul>
@@ -2448,7 +2504,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             <header className="friends-header flex h-[49px] shrink-0 items-center gap-2 border-b border-stone-200 py-2 pl-4 pr-2 leading-5 shadow-sm dark:border-stone-900">{navigationButton}<RiGroupFill className="h-5 w-5 shrink-0 text-stone-400 dark:text-stone-500" /><h1 className="shrink-0 text-base font-medium leading-5">Amigos</h1>
               <span className="mx-2 h-6 w-px shrink-0 bg-stone-300 dark:bg-stone-600" aria-hidden="true" />
               <div className="thin-scroll flex min-w-0 items-center gap-4 overflow-x-auto" role="tablist" aria-label="Filtrar amigos">
-                {([["online", "Disponível"], ["all", "Todos"], ["pending", "Pendente"], ["blocked", "Bloqueado"]] as const).map(([tab, label]) => <button type="button" role="tab" key={tab} aria-selected={friendsTab === tab} className={FRIENDS_TAB_CLASS(friendsTab === tab)} onClick={() => setFriendsTab(tab)}>{label}{tab === "pending" && social.incoming.length > 0 && <Badge tone="danger">{social.incoming.length}</Badge>}</button>)}
+                {([["online", "Disponível"], ["all", "Todos"], ["pending", "Pendente"]] as const).map(([tab, label]) => <button type="button" role="tab" key={tab} aria-selected={friendsTab === tab} className={FRIENDS_TAB_CLASS(friendsTab === tab)} onClick={() => setFriendsTab(tab)}>{label}{tab === "pending" && social.incoming.length > 0 && <Badge tone="danger">{social.incoming.length}</Badge>}</button>)}
                 <button type="button" role="tab" aria-selected={friendsTab === "add"} className={`flex h-8 shrink-0 items-center rounded-md px-2 text-base font-medium transition-colors ${friendsTab === "add" ? "bg-transparent text-brand-600 dark:text-brand-300" : "bg-brand-500 text-white hover:bg-brand-600"}`} onClick={() => { setFriendsTab("add"); resetFriendFinder(); }}>Adicionar amigo</button>
               </div>
               {headerActions}</header>
@@ -2472,7 +2528,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
                 <label htmlFor="friends-filter"><RiSearchFill className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" /><span className="visually-hidden">Buscar amigos</span></label>
                 <TextInput id="friends-filter" className="pl-9" value={friendsFilter} onChange={(event) => setFriendsFilter(event.target.value)} placeholder="Buscar" autoComplete="off" />
               </form>
-              {friendsTab === "blocked" ? <FriendsEmptyState icon={<RiForbidFill className="h-10 w-10" />} title="Ninguém bloqueado" text="O Dispeak ainda não tem bloqueio. Por enquanto, desfaça a amizade em Todos." /> : friendsTab === "pending" ? <>
+              {friendsTab === "pending" ? <>
                 <h2 className="shrink-0 px-[30px] pb-2 pt-6 text-xs font-semibold leading-4 text-stone-500 dark:text-stone-400">Pendentes<span className="ml-1.5 font-normal tabular-nums text-stone-400 dark:text-stone-500">{friendsHubIncoming.length + friendsHubOutgoing.length}</span></h2>
                 {!booted ? <ListRowSkeleton className="px-5" rows={3} subtitle label="Carregando pedidos" /> : friendsHubIncoming.length === 0 && friendsHubOutgoing.length === 0 ? <FriendsEmptyState icon={<RiUserAddFill className="h-10 w-10" />} title="Nenhum pedido pendente" text="Quando alguém pedir sua amizade, o pedido aparece aqui. Você também pode procurar alguém pelo @nome." action={<Button variant="primary" size="sm" onClick={() => setFriendsTab("add")}><RiUserAddFill className="h-4 w-4" /> Adicionar amigo</Button>} /> : <ul className="thin-scroll min-h-0 flex-1 overflow-y-auto px-5 pb-4" aria-label="Pedidos pendentes">
                   {friendsHubIncoming.map((request) => <li className={FRIEND_ROW_CLASS} key={request.id}>
@@ -2516,7 +2572,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
           </div>}
           <div style={{ display: workspaceMode === "servers" ? undefined : "none" }} className="h-full min-h-0 overflow-hidden">
           {!booted && <MessageSkeleton rows={7} />}
-          {channel && server ? <RoomClient ref={roomRef} user={profileUser} channel={channel} callRoomId={channel.id} navigationSlot={navigationButton} headerActions={headerActions} stageMenuItems={stageMenuItems} channelTopic={channelTopic} authorDirectory={authorDirectory} onInviteToCall={channel.kind === "voice" && !activeVoicePrivate && channel.id === activeVoiceChannelId ? () => void copyInviteLink(channel.id) : undefined} onOpenParticipantMenu={openParticipantMenu}activeVoiceChannelId={activeVoicePrivate ? "" : activeVoiceChannelId} masterVolume={masterVolume} memberVolumes={memberVolumes} micGain={micGain} voiceSettings={voiceSettings} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onOpenMembers={() => void openMembers()} membersPanelOpen={membersOpen} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void leaveVoice(); void load(); }} onLocalVoiceActivity={handleLocalVoiceActivity} onSpeakingChange={handleSpeakingChange} onCallConnectionStateChange={setServerCallConnection} mobileVoiceLabel={activeVoiceLabel} mobileVoiceHangupTitle="Desconectar" onMobileVoiceHangup={() => void leaveVoice()} onToggleMic={toggleVoiceMute} onToggleOutput={toggleOutputMute} audioMenu={quickAudioMenu} onToggleAudioMenu={toggleQuickAudioMenu} soundboardOpen={soundboardOpen} onToggleSoundboard={toggleSoundboardPanel} onFullscreenPopoverHost={setFullscreenPopoverHost} onCallBarPopoverHost={setCallBarPopoverHost} onReturnToCall={focusActiveVoice} soundboardVolume={soundboardPrefs.volume} soundboardMuted={soundboardPrefs.muted} onSoundboardActivity={markSoundboardActivity} callParticipants={callParticipants} prioritizeSpeakers={callPrioritizeSpeakers} showNonVideoParticipants={callShowNonVideo} qualityReports={qualityReports} /> : <div className="flex h-full min-h-0 flex-col"><header className="flex h-[49px] shrink-0 items-center gap-2 border-b border-stone-200 py-2 pl-4 pr-2 shadow-sm dark:border-stone-900">{navigationButton}<b className="text-base font-semibold md:hidden">Dispeak</b>{headerActions}</header><div className="grid flex-1 place-content-center p-6 text-center"><h1 className="font-display text-xl text-stone-500 dark:text-stone-400">Crie ou entre em um servidor</h1><p className="mt-1 text-sm text-stone-400">Servidores são privados e aparecem somente para membros. Use o botão + na barra à esquerda ou abra um convite.</p></div></div>}
+          {channel && server ? <RoomClient ref={roomRef} user={profileUser} channel={channel} canModerateMessages={canManageServer} callRoomId={channel.id} navigationSlot={navigationButton} headerActions={headerActions} stageMenuItems={stageMenuItems} channelTopic={channelTopic} authorDirectory={authorDirectory} onInviteToCall={channel.kind === "voice" && !activeVoicePrivate && channel.id === activeVoiceChannelId ? () => void copyInviteLink(channel.id) : undefined} onOpenParticipantMenu={openParticipantMenu}activeVoiceChannelId={activeVoicePrivate ? "" : activeVoiceChannelId} masterVolume={masterVolume} memberVolumes={memberVolumes} micGain={micGain} voiceSettings={voiceSettings} onOpenProfile={(userId, anchor) => void openProfile(userId, anchor)} onOpenMembers={() => void openMembers()} membersPanelOpen={membersOpen} onMediaStateChange={setMediaState} onVoicePresenceUpsert={upsertRealtimePresence} onVoicePresenceRemove={removeRealtimePresence} onVoiceChannelUnavailable={() => { void leaveVoice(); void load(); }} onLocalVoiceActivity={handleLocalVoiceActivity} onSpeakingChange={handleSpeakingChange} onCallConnectionStateChange={setServerCallConnection} mobileVoiceLabel={activeVoiceLabel} mobileVoiceHangupTitle="Desconectar" onMobileVoiceHangup={() => void leaveVoice()} onToggleMic={toggleVoiceMute} onToggleOutput={toggleOutputMute} audioMenu={quickAudioMenu} onToggleAudioMenu={toggleQuickAudioMenu} soundboardOpen={soundboardOpen} onToggleSoundboard={toggleSoundboardPanel} onFullscreenPopoverHost={setFullscreenPopoverHost} onCallBarPopoverHost={setCallBarPopoverHost} onReturnToCall={focusActiveVoice} soundboardVolume={soundboardPrefs.volume} soundboardMuted={soundboardPrefs.muted} onSoundboardActivity={markSoundboardActivity} callParticipants={callParticipants} prioritizeSpeakers={callPrioritizeSpeakers} showNonVideoParticipants={callShowNonVideo} qualityReports={qualityReports} /> : <div className="flex h-full min-h-0 flex-col"><header className="flex h-[49px] shrink-0 items-center gap-2 border-b border-stone-200 py-2 pl-4 pr-2 shadow-sm dark:border-stone-900">{navigationButton}<b className="text-base font-semibold md:hidden">Dispeak</b>{headerActions}</header><div className="grid flex-1 place-content-center p-6 text-center"><h1 className="font-display text-xl text-stone-500 dark:text-stone-400">Crie ou entre em um servidor</h1><p className="mt-1 text-sm text-stone-400">Servidores são privados e aparecem somente para membros. Use o botão + na barra à esquerda ou abra um convite.</p></div></div>}
           </div>
         </section>
         {membersOpen && workspaceMode === "servers" && <button type="button" className="fixed inset-0 z-40 bg-stone-950/30 lg:hidden" aria-label="Fechar membros" onClick={closeMembersModal} />}
@@ -2532,7 +2588,7 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       </div>
       {privateCall?.status === "ringing" && privateCall.calleeId === user.id && <Dialog open onClose={() => void rejectPrivateCall()} title="Ligação recebida" description="Chamada privada" footer={<><Button className="flex-1" variant="danger" onClick={() => void rejectPrivateCall()}><RiPhoneFill className="h-4 w-4 rotate-[135deg]" /> Recusar</Button><Button className="flex-1" variant="primary" onClick={() => void acceptPrivateCall()}><RiPhoneFill className="h-4 w-4" /> Atender</Button></>}>
         <div className="grid justify-items-center gap-2 text-center">
-          <i className="grid h-16 w-16 place-items-center rounded-full bg-brand-500 text-lg font-bold text-white">{privateCall.callerDisplayName.slice(0, 2).toUpperCase()}</i>
+          <i className="grid h-16 w-16 place-items-center rounded-full bg-brand-500 text-lg font-bold text-white">{initials(privateCall.callerDisplayName)}</i>
           <b className="text-base/5 font-semibold text-stone-900 dark:text-stone-100">{privateCall.callerDisplayName}</b>
           <p className="text-sm text-stone-500 dark:text-stone-400">está ligando para você…</p>
         </div>
@@ -2540,6 +2596,12 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
       <Dialog open={dialog === "text" || dialog === "voice"} onClose={() => { setDialog(null); setError(""); }} title={`Criar sala de ${dialog === "text" ? "texto" : "voz"}`} description={`A sala aparece na lista de ${dialog === "text" ? "texto" : "voz"} do servidor.`} footer={<Button className="w-full" variant="primary" type="submit" form="create-dialog-form">Criar</Button>}>
         <form id="create-dialog-form" className="grid gap-3.5" onSubmit={createChannel}>
           <label className="grid gap-2 text-sm/[18px] font-medium text-stone-600 dark:text-stone-300">Nome da sala<TextInput name="name" minLength={2} maxLength={60} required /></label>
+          <FormError>{error}</FormError>
+        </form>
+      </Dialog>
+      <Dialog open={Boolean(renameTarget)} onClose={() => { if (!renaming) { setRenameTarget(null); setError(""); } }} closeDisabled={renaming} title="Renomear sala" footer={<><Button disabled={renaming} onClick={() => { setRenameTarget(null); setError(""); }}>Cancelar</Button><Button variant="primary" type="submit" form="rename-channel-form" disabled={renaming}>{renaming ? "Salvando…" : "Salvar"}</Button></>}>
+        <form id="rename-channel-form" className="grid gap-3.5" onSubmit={renameChannel}>
+          <label className="grid gap-2 text-sm/[18px] font-medium text-stone-600 dark:text-stone-300">Nome da sala<TextInput name="name" key={renameTarget?.id} defaultValue={renameTarget?.name} minLength={2} maxLength={60} required /></label>
           <FormError>{error}</FormError>
         </form>
       </Dialog>
@@ -2553,7 +2615,10 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
             {formatMemberSince(profileUser.createdAt) && <div className="grid gap-1"><h2 className={SETTINGS_FIELD_LABEL}>Membro desde</h2><p className={SETTINGS_HINT}>{formatMemberSince(profileUser.createdAt)}</p></div>}
             </div>
           </SettingsBlock>
-          <SettingsBlock title="Segurança" description="Encerra a sessão em todos os aparelhos onde você está logado, inclusive este.">
+          <SettingsBlock title="Senha" description="Ao alterar, os outros aparelhos saem da conta. Este continua conectado.">
+            <ChangePasswordForm email={profileUser.email} onChanged={() => setNotice("Senha alterada.")} />
+          </SettingsBlock>
+          <SettingsBlock title="Sessões" description="Encerra a sessão em todos os aparelhos onde você está logado, inclusive este.">
             <Button type="button" variant={logoutAllConfirming ? "danger" : "secondary"} className="w-fit" onClick={() => void logoutAllDevices()}>{logoutAllConfirming ? "Clique de novo para confirmar" : "Sair de todos os dispositivos"}</Button>
           </SettingsBlock>
         </>}
@@ -2661,12 +2726,12 @@ export default function WorkspaceClient({ user, onLogout, adminPanel }: { user: 
         {(() => {
           /* "Cargos" só no contexto de um servidor em que a pessoa é membro */
           const serverMember = workspaceMode === "servers" ? members.find((member) => member.id === profileView.id) : undefined;
-          return <ProfileCard profile={profileView} extra={serverMember && <MemberRolesSection key={serverMember.id} member={serverMember} roles={serverRoles} canManage={canManageServer} busy={roleAssignBusy} onAssign={(roleId) => void changeMemberRole(serverMember.id, roleId, true)} onUnassign={(roleId) => void changeMemberRole(serverMember.id, roleId, false)} />} />;
+          return <ProfileCard profile={profileView} extra={serverMember && <div className="grid gap-3"><MemberRolesSection key={serverMember.id} member={serverMember} roles={serverRoles} canManage={canManageServer} busy={roleAssignBusy} onAssign={(roleId) => void changeMemberRole(serverMember.id, roleId, true)} onUnassign={(roleId) => void changeMemberRole(serverMember.id, roleId, false)} />{canManageServer && server && !serverMember.isOwner && serverMember.id !== user.id && <Button size="sm" className="w-full !text-danger-600 dark:!text-danger-400" onClick={() => { setError(""); setDeleteTarget({ kind: "member", id: serverMember.id, serverId: server.id, name: serverMember.displayName }); }}>Remover do servidor</Button>}</div>} />;
         })()}
       </aside>}
-      <Dialog open={Boolean(deleteTarget)} onClose={closeDeleteModal} closeDisabled={deleting} title={deleteTarget ? (deleteTarget.kind === "server" ? "Remover servidor?" : deleteTarget.kind === "leave-server" ? "Sair do servidor?" : deleteTarget.kind === "channel" ? "Remover sala?" : "Desfazer amizade?") : "Confirmar remoção"} description={deleteTarget && (deleteTarget.kind === "leave-server" ? <>Você deixará de participar de <b className="font-semibold text-stone-800 dark:text-stone-100">{deleteTarget.name}</b>.</> : <><b className="font-semibold text-stone-800 dark:text-stone-100">{deleteTarget.name}</b>{deleteTarget.kind === "friend" ? " deixará de ser seu amigo." : " será removido permanentemente."}</>)} footer={deleteTarget && <><Button disabled={deleting} onClick={closeDeleteModal}>Cancelar</Button><Button variant="danger" disabled={deleting} onClick={() => void confirmDeletion()}>{deleting ? (deleteTarget.kind === "leave-server" ? "Saindo…" : "Removendo…") : deleteTarget.kind === "friend" ? "Desfazer amizade" : deleteTarget.kind === "leave-server" ? "Sair do servidor" : "Remover definitivamente"}</Button></>}>
+      <Dialog open={Boolean(deleteTarget)} onClose={closeDeleteModal} closeDisabled={deleting} title={deleteTarget ? (deleteTarget.kind === "server" ? "Excluir servidor?" : deleteTarget.kind === "leave-server" ? "Sair do servidor?" : deleteTarget.kind === "channel" ? "Remover sala?" : deleteTarget.kind === "member" ? "Remover do servidor?" : "Desfazer amizade?") : "Confirmar remoção"} description={deleteTarget && (deleteTarget.kind === "leave-server" ? <>Você deixará de participar de <b className="font-semibold text-stone-800 dark:text-stone-100">{deleteTarget.name}</b>.</> : <><b className="font-semibold text-stone-800 dark:text-stone-100">{deleteTarget.name}</b>{deleteTarget.kind === "friend" ? " deixará de ser seu amigo." : deleteTarget.kind === "member" ? ` perderá o acesso a ${server?.name ?? "este servidor"}.` : " será removido permanentemente."}</>)} footer={deleteTarget && <><Button disabled={deleting} onClick={closeDeleteModal}>Cancelar</Button><Button variant="danger" disabled={deleting} onClick={() => void confirmDeletion()}>{deleting ? (deleteTarget.kind === "leave-server" ? "Saindo…" : "Removendo…") : deleteTarget.kind === "friend" ? "Desfazer amizade" : deleteTarget.kind === "leave-server" ? "Sair do servidor" : deleteTarget.kind === "member" ? "Remover" : "Remover definitivamente"}</Button></>}>
         {deleteTarget && <div className="grid gap-3 text-center">
-          <p className="text-sm text-stone-500 dark:text-stone-400">{deleteTarget.kind === "leave-server" ? "Para voltar, você vai precisar de um novo convite. Suas mensagens continuam no servidor." : deleteTarget.kind === "server" ? "Todas as salas, mensagens e chamadas deste servidor também serão apagadas." : deleteTarget.kind === "channel" ? `As mensagens${deleteTarget.channelKind === "voice" ? " e a chamada ativa" : ""} desta sala também serão apagadas.` : "Vocês podem voltar a ser amigos depois, mas o pedido precisa ser enviado de novo. As conversas privadas continuam disponíveis."}</p>
+          <p className="text-sm text-stone-500 dark:text-stone-400">{deleteTarget.kind === "leave-server" ? "Para voltar, você vai precisar de um novo convite. Suas mensagens continuam no servidor." : deleteTarget.kind === "server" ? "Todas as salas, mensagens e chamadas deste servidor também serão apagadas." : deleteTarget.kind === "channel" ? `As mensagens${deleteTarget.channelKind === "voice" ? " e a chamada ativa" : ""} desta sala também serão apagadas.` : deleteTarget.kind === "member" ? "As mensagens continuam no servidor. Com um convite novo, a pessoa pode voltar." : "Vocês podem voltar a ser amigos depois, mas o pedido precisa ser enviado de novo. As conversas privadas continuam disponíveis."}</p>
           <FormError>{error}</FormError>
         </div>}
       </Dialog>

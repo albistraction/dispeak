@@ -75,6 +75,7 @@ até a primeira resposta.
 | POST | `[ENDPOINT:POST:/api/auth/reset-password]` | token no body | `auth` | `ResetPasswordRequest{Token,Password}` | 200 e revoga sessões, ou 400 se inválido/expirado/usado | AuthEndpoints.cs |
 | POST | `[ENDPOINT:POST:/api/auth/logout]` | não | — | — | 204 + apaga cookie | AuthEndpoints.cs |
 | POST | `[ENDPOINT:POST:/api/auth/logout-all]` | sim | `auth` | — | `{sessionsRemoved}` + apaga cookie — "sair de todos os dispositivos", apaga TODA sessão do usuário, inclusive a atual | AuthEndpoints.cs |
+| POST | `[ENDPOINT:POST:/api/auth/change-password]` | sim | `auth` | `ChangePasswordRequest{CurrentPassword,NewPassword}` | 200; encerra as OUTRAS sessões e invalida links de redefinição; 400 se a senha atual não confere ou a nova é inválida | AuthEndpoints.cs |
 | GET | `[ENDPOINT:GET:/api/auth/me]` | sim | — | — | `{user}` | AuthEndpoints.cs |
 | GET | `[ENDPOINT:GET:/api/admin/pending]` | admin | — | — | `{users[]}` | AdminEndpoints.cs |
 | POST | `[ENDPOINT:POST:/api/admin/approve]` | admin | — | `{UserId}` | `{approved:true}` | AdminEndpoints.cs |
@@ -108,10 +109,11 @@ até a primeira resposta.
 |---|---|---|---|---|---|
 | GET | `[ENDPOINT:GET:/api/direct]` | sim | — | `{conversations[]}` (cada uma com `lastMessageAt`, ordenadas pela mensagem mais recente; desde 2026-11-12) | `frontend/app/workspace-client.tsx`, chamado junto de `/api/friends` (mesmo gatilho `social_changed`) |
 | POST | `[ENDPOINT:POST:/api/direct]` | sim | `{UserId}` | `{conversation}` (exige amizade) | `frontend/app/workspace-client.tsx` (`startDirect`); empurra `social_changed` |
-| GET | `[ENDPOINT:GET:/api/direct/{conversationId}/messages]` | sim | — | `{messages[]}` | `frontend/app/room-client.tsx` (`messageScope="direct"`) |
+| GET | `[ENDPOINT:GET:/api/direct/{conversationId}/messages]` | sim | query `before`, `beforeId` (página anterior; sem elas, a mais recente) | `{messages[]}` | `frontend/app/room-client.tsx` (`messageScope="direct"`) |
 | POST | `[ENDPOINT:POST:/api/direct/{conversationId}/messages]` | sim | `PostMessageRequest` | 201 `{message}` | `frontend/app/room-client.tsx`; empurra `mention_changed` a quem foi @mencionado e `direct_message` aos dois participantes; `mediaKind: "file"` só com URL `.txt` (mensagem longa, `ChatAttachmentRules`) |
 | GET/POST/DELETE | `[ENDPOINT:GET:/api/direct/{conversationId}/typing]` | sim | — | `{users[]}` | `frontend/app/room-client.tsx` — confirmado por grep (`typingEndpoint`) |
 | PATCH | `[ENDPOINT:PATCH:/api/direct/{conversationId}/messages/{messageId}]` | sim | `{Body}` | `{message}` | `frontend/app/room-client.tsx` |
+| DELETE | `[ENDPOINT:DELETE:/api/direct/{conversationId}/messages/{messageId}]` | autor | — | 204; 404 se não existe ou não é sua | `frontend/app/room-client.tsx` |
 | POST | `[ENDPOINT:POST:/api/direct/{conversationId}/messages/{id}/reactions]` | sim | `ToggleMessageReactionRequest{Kind,Value}` | `{reactions[]}` | `frontend/app/room-client.tsx` — confirmado por grep |
 | GET | `[ENDPOINT:GET:/api/direct/{conversationId}/mentions]` | sim | query `q` | `{users[]}` | `frontend/app/room-client.tsx` — confirmado por grep (`mentionEndpoint`) |
 
@@ -124,6 +126,7 @@ até a primeira resposta.
 | PATCH | `[ENDPOINT:PATCH:/api/servers/{serverId}]` | dono/admin | `UpdateServerProfileRequest` | `{server}` | `frontend/app/workspace-client.tsx` (`saveServerProfile`); empurra `server_changed` a todo membro e ao autor |
 | DELETE | `[ENDPOINT:DELETE:/api/servers/{serverId}]` | dono/admin | — | 204 | `frontend/app/workspace-client.tsx` |
 | POST | `[ENDPOINT:POST:/api/servers/{serverId}/leave]` | membro que não é dono | — | 204 (empurra `members_changed` aos que ficam); 404 se não é membro; 409 para o dono | `frontend/app/workspace-client.tsx` (`confirmDeletion`, item "Sair do servidor" do menu do servidor) |
+| DELETE | `[ENDPOINT:DELETE:/api/servers/{serverId}/members/{memberId}]` | dono/admin | — | 204; 404 se não é membro; 409 para o dono. Empurra `server_removed` a quem saiu, `members_changed` aos demais e derruba a voz dele nesta réplica | `frontend/app/workspace-client.tsx` (cartão de perfil) |
 | GET | `[ENDPOINT:GET:/api/servers/{serverId}/members]` | membro | — | `{members[] (cada um com roleIds), roles[]}`; 404 | `frontend/app/workspace-client.tsx` (`openMembers`; e `refreshMembers`, chamado quando o painel está aberto e chega `members_changed` do hub de workspace — não é mais poll de 4000ms) |
 | GET | `[ENDPOINT:GET:/api/servers/{serverId}/counts]` | membro | — | `{counts: {memberCount, onlineCount}}` (online = presença efetiva diferente de invisível); 404 se não é membro | `frontend/app/workspace-client.tsx` (`previewServerCounts`, no hover da barra de servidores; cache de 30 s no cliente, sem polling) |
 | POST | `[ENDPOINT:POST:/api/servers/{serverId}/invites]` | membro | — | `{invite}` | `frontend/app/workspace-client.tsx` |
@@ -137,14 +140,17 @@ até a primeira resposta.
 | POST | `[ENDPOINT:POST:/api/invites/{token}/accept]` | sim | — | `{serverId}` | `frontend/app/workspace-client.tsx` (via hash `#invite=`); empurra `members_changed` a todo membro do servidor |
 | POST | `[ENDPOINT:POST:/api/servers/{serverId}/channels]` | membro | `{Name,Kind}` | 201 `{channel}`; 409 se já existe sala com esse nome e tipo | `frontend/app/workspace-client.tsx` |
 | DELETE | `[ENDPOINT:DELETE:/api/channels/{channelId}]` | criador/dono/admin | — | 204 | `frontend/app/workspace-client.tsx` |
-| GET | `[ENDPOINT:GET:/api/channels/{channelId}/messages]` | membro | — | `{messages[]}` | `frontend/app/room-client.tsx` (`messageScope="channel"`) |
+| PATCH | `[ENDPOINT:PATCH:/api/channels/{channelId}]` | criador/dono/admin | `RenameChannelRequest{Name}` | `{channel}`; 409 se o nome já existe; empurra `channels_changed` (criar e remover sala também) | `frontend/app/workspace-client.tsx` |
+| GET | `[ENDPOINT:GET:/api/channels/{channelId}/messages]` | membro | query `before`, `beforeId` (página anterior; sem elas, a mais recente) | `{messages[]}` | `frontend/app/room-client.tsx` (`messageScope="channel"`) |
 | POST | `[ENDPOINT:POST:/api/channels/{channelId}/messages]` | sim | `PostMessageRequest` | 201 `{message}` | `frontend/app/room-client.tsx`; empurra `mention_changed` a quem foi @mencionado |
 | GET/POST/DELETE | `[ENDPOINT:GET:/api/channels/{channelId}/typing]` | sim | — | `{users[]}` | `frontend/app/room-client.tsx` |
 | PATCH | `[ENDPOINT:PATCH:/api/channels/{channelId}/messages/{messageId}]` | sim | `{Body}` | `{message}` | `frontend/app/room-client.tsx` |
+| DELETE | `[ENDPOINT:DELETE:/api/channels/{channelId}/messages/{messageId}]` | autor/dono do servidor/admin | — | 204; 404 se não existe ou não pode apagar. Leva reações e menções; o anexo no R2 fica | `frontend/app/room-client.tsx` |
 | POST | `[ENDPOINT:POST:/api/channels/{channelId}/messages/{id}/reactions]` | sim | `ToggleMessageReactionRequest` | `{reactions[]}` | `frontend/app/room-client.tsx` |
 | GET | `[ENDPOINT:GET:/api/channels/{channelId}/mentions]` | sim | query `q` | `{users[]}` | `frontend/app/room-client.tsx` |
 | GET | `[ENDPOINT:GET:/api/stickers]` | sim | — | `{stickers[]}` | `frontend/app/room-client.tsx` |
 | POST | `[ENDPOINT:POST:/api/stickers]` | sim | `{Name,Url}` | 201 `{sticker}` | `frontend/app/room-client.tsx` |
+| DELETE | `[ENDPOINT:DELETE:/api/stickers/{id}]` | quem enviou | — | 204; 404 se não existe ou não é sua | `frontend/app/room-client.tsx` |
 
 ## `[MODULE:NOTIFICATIONS]` Notificações (menções)
 
@@ -152,6 +158,7 @@ até a primeira resposta.
 |---|---|---|---|---|---|
 | GET | `[ENDPOINT:GET:/api/notifications]` | sim | — | `{notifications[]}` | `frontend/app/workspace-client.tsx`, chamado no mount e ao receber `mention_changed` do hub de workspace — não é mais poll de 3000ms |
 | POST | `[ENDPOINT:POST:/api/notifications/{id}/read]` | sim | — | 204 | `frontend/app/workspace-client.tsx` |
+| POST | `[ENDPOINT:POST:/api/notifications/read-all]` | sim | — | 204 | `frontend/app/workspace-client.tsx` |
 
 ## `[MODULE:WORKSPACE]` Hub de tempo real da sessão de usuário
 
@@ -168,7 +175,7 @@ e [realtime.md](realtime.md#hub-de-workspace-sessão-de-usuário).
 
 Eventos servidor→cliente (`{type, payload?}`): `call_changed`, `social_changed`,
 `members_changed` (payload opcional `{serverId}`), `roles_changed` (payload
-`{serverId}`), `mention_changed`, `profile_changed` e `server_changed` (já trazem o perfil novo),
+`{serverId}`), `channels_changed` e `server_removed` (payload `{serverId}`), `mention_changed`, `profile_changed` e `server_changed` (já trazem o perfil novo),
 `voice_roster_changed` (payload `{kind: "joined"\|"updated"\|"left", member: VoiceMember}`).
 Os cinco primeiros são só "algo mudou" — o cliente decide o refetch certo;
 `voice_roster_changed` já carrega o dado, reaproveitando `upsertRealtimePresence`/

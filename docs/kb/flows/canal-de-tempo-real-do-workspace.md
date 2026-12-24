@@ -78,6 +78,8 @@ Quando uma rota do backend muda algo que interessa a outras pessoas, ela empurra
 | `call_changed` | as duas pontas de uma [chamada privada](chamada-privada.md) | recarrega a chamada ativa | `DirectEndpoints.cs:40`, `:51`, `:65` |
 | `social_changed` | envolvidos num pedido de amizade ou conversa direta nova; amigos de quem mudou o status | recarrega amigos e conversas | `FriendEndpoints.cs:21`, `:32`, `:41`; `DirectEndpoints.cs:22` |
 | `members_changed` | membros do servidor | recarrega a lista de membros | `ServerEndpoints.cs:73`, `:123`; `ProfileEndpoints.cs:50` |
+| `channels_changed` | membros do servidor | recarrega as salas daquele servidor | `ServerEndpoints.cs`, `ChannelEndpoints.cs` |
+| `server_removed` | quem foi removido do servidor | sai da voz e tira o servidor da barra | `ServerEndpoints.cs` |
 | `roles_changed` | membros do servidor | recarrega membros e cargos, se for o servidor aberto | `ServerRoleEndpoints.cs:84`, `:93` |
 | `profile_changed` | colegas de servidor, amigos, pedidos pendentes e as outras abas da pessoa | troca nome, foto, banner, bio e cor onde a pessoa aparece | `ProfileEndpoints.cs` (`PATCH /api/profile`) |
 | `server_changed` | membros do servidor e quem editou | troca nome, ícone, banner, descrição e cor do servidor | `ServerEndpoints.cs` (`PATCH /api/servers/{serverId}`) |

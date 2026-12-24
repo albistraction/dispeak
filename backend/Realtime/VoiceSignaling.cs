@@ -548,6 +548,30 @@ public sealed class VoiceSignalingRegistry
         }
     }
 
+    /// Tira uma pessoa das salas dadas (removida do servidor), com o mesmo 4004 da sala removida: o cliente sai da chamada
+    /// em vez de reconectar. LIMITAÇÃO: só alcança sessões desta instância (mesma lacuna de LeaveSessionsAsync); o ticket
+    /// novo já é negado porque a pessoa deixou de ser membro.
+    public async Task DisconnectUserAsync(IReadOnlyCollection<Guid> channelIds, Guid userId)
+    {
+        var targets = channelIds
+            .Select(channelId => (ChannelId: channelId, Room: _rooms.GetValueOrDefault(channelId)))
+            .Where(entry => entry.Room is not null)
+            .SelectMany(entry => entry.Room!.Values.Where(client => client.UserId == userId).Select(client => (entry.ChannelId, Room: entry.Room!, Client: client)))
+            .ToArray();
+        if (targets.Length == 0) return;
+        var sessionIds = targets.Select(target => target.Client.SessionId).ToHashSet();
+        await LeaveSessionsAsync(userId, client => sessionIds.Contains(client.SessionId));
+        foreach (var (channelId, room, client) in targets.Where(target => target.Client.Socket.State == WebSocketState.Open))
+        {
+            try { await client.Socket.CloseOutputAsync((WebSocketCloseStatus)4004, "Removido do servidor", CancellationToken.None); }
+            catch (WebSocketException) { }
+            catch (ObjectDisposedException) { }
+            finally { try { client.Socket.Abort(); } catch (ObjectDisposedException) { } }
+            await RemoveDefinitivelyAsync(channelId, room, client, CancellationToken.None);
+            logger.LogInformation("Sinalização: {UserId} foi desconectado da sala {ChannelId} (sessão {SessionId}) por ter sido removido do servidor", userId, channelId, client.SessionId);
+        }
+    }
+
     public async Task CloseRoomAsync(Guid channelId)
     {
         _callStartedAt.TryRemove(channelId, out _);

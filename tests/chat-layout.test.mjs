@@ -10,7 +10,7 @@ test("coluna de mensagens encolhe com a janela: nada de rolagem horizontal, pala
   // trilha da grade com mínimo 0: um link enorme não alarga a lista além da coluna
   assert.match(room, /<ol className="grid grid-cols-\[minmax\(0,1fr\)\] /);
   assert.match(room, /chat-terminal primary-chat flex min-h-0 flex-1 flex-col min-w-0/);
-  assert.match(room, /overflow-y-auto overflow-x-hidden min-w-0 bg-white pb-3 pt-1 dark:bg-stone-800`\} ref=\{chatLogRef\}/);
+  assert.match(room, /overflow-y-auto overflow-x-hidden min-w-0 bg-white pb-3 pt-1 \[overflow-anchor:none\] dark:bg-stone-800`\} ref=\{chatLogRef\}/);
   // com a trilha travada, break-words basta para quebrar link e palavra longa na largura da coluna
   assert.match(room, /item\.body && <p className="whitespace-pre-wrap break-words /);
   // o campo de mensagem cabe sempre: o input encolhe, as ações não

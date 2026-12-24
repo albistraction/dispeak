@@ -40,7 +40,7 @@ function ChipGroup<T extends string | number>({ label, options, value, onChange 
 }
 
 function VoiceChannelRow({ channelName }: { channelName: string }) {
-  return <section className="grid gap-1.5" aria-label="Canal de voz"><span className={SECTION_LABEL}>Canal de voz</span><div className="flex h-10 items-center gap-2 rounded-lg bg-stone-100 px-3 text-sm font-medium text-stone-800 dark:bg-white/5 dark:text-stone-100"><RiVolumeUpFill className="h-4 w-4 shrink-0 text-stone-500 dark:text-stone-400" /><span className="truncate">{channelName}</span></div></section>;
+  return <section className="grid gap-1.5" aria-label="Sala de voz"><span className={SECTION_LABEL}>Sala de voz</span><div className="flex h-10 items-center gap-2 rounded-lg bg-stone-100 px-3 text-sm font-medium text-stone-800 dark:bg-white/5 dark:text-stone-100"><RiVolumeUpFill className="h-4 w-4 shrink-0 text-stone-500 dark:text-stone-400" /><span className="truncate">{channelName}</span></div></section>;
 }
 
 function SourceKindIcon({ kind, className }: { kind: DesktopTab; className: string }) {

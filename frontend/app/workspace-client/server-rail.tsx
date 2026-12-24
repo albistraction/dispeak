@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { RiAddFill, RiDownloadFill, RiTvFill, RiVolumeUpFill } from "@remixicon/react";
 import { Badge, BrandMark, RailButton, Skeleton } from "../ui";
 import { profileMediaUrl } from "./media-cdn";
+import { initials } from "../ui/initials";
 import { PRESENCE_DOT_CLASS, ProfileAvatar } from "./profile-avatar";
 import type { Server } from "./types";
 
@@ -11,7 +12,6 @@ export type ServerRailPerson = { userId: string; displayName: string; avatarUrl?
 export type ServerRailCounts = { memberCount: number; onlineCount: number };
 export type ServerRailItem = { server: Server; pending: number; preview: string; inVoice: ServerRailPerson[]; sharingScreen: ServerRailPerson[] };
 
-function serverInitials(name: string) { return name.trim().split(/\s+/).slice(0, 2).map((word) => word[0] ?? "").join("").toUpperCase() || "?"; }
 function countBadge(count: number) { return count > 0 ? <Badge tone="danger">{count > 99 ? "99+" : count}</Badge> : undefined; }
 const numberFormat = new Intl.NumberFormat("pt-BR");
 
@@ -63,7 +63,7 @@ export function ServerRail({ items, counts = {}, onPreview, activeServerId, home
       {items.map((item) => {
         const active = item.server.id === activeServerId;
         const label = item.preview && item.preview !== "Tudo lido" ? `${item.server.name} · ${item.preview}` : item.server.name;
-        return <RailButton key={item.server.id} label={label} tone={item.server.iconUrl ? "image" : "neutral"} active={active} unread={item.pending > 0} badge={countBadge(item.pending)} card={<ServerCard item={item} counts={counts[item.server.id]} />} onPreview={() => onPreview?.(item.server.id)} onClick={() => onSelect(item.server)}>{item.server.iconUrl ? <img src={profileMediaUrl(item.server.iconUrl)} alt="" className="h-full w-full object-cover" /> : <span aria-hidden="true">{serverInitials(item.server.name)}</span>}</RailButton>;
+        return <RailButton key={item.server.id} label={label} tone={item.server.iconUrl ? "image" : "neutral"} active={active} unread={item.pending > 0} badge={countBadge(item.pending)} card={<ServerCard item={item} counts={counts[item.server.id]} />} onPreview={() => onPreview?.(item.server.id)} onClick={() => onSelect(item.server)}>{item.server.iconUrl ? <img src={profileMediaUrl(item.server.iconUrl)} alt="" className="h-full w-full object-cover" /> : <span aria-hidden="true">{initials(item.server.name)}</span>}</RailButton>;
       })}
       <RailButton label="Criar servidor" tone="brand" onClick={onCreate}><RiAddFill className="h-5 w-5" /></RailButton>
       {onDownload && <RailButton label="Baixar o app" tone="brand" className="server-rail-download" onClick={onDownload}><RiDownloadFill className="h-5 w-5" /></RailButton>}

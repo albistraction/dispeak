@@ -102,7 +102,7 @@ public sealed partial class AppDatabase
         return (bool?)await command.ExecuteScalarAsync(ct) ?? false;
     }
 
-    public async Task<IReadOnlyList<DirectMessage>?> ListDirectMessagesAsync(Guid conversationId, Guid userId, CancellationToken ct)
+    public async Task<IReadOnlyList<DirectMessage>?> ListDirectMessagesAsync(Guid conversationId, Guid userId, DateTimeOffset? before, Guid? beforeId, CancellationToken ct)
     {
         if (!await IsDirectParticipantAsync(conversationId, userId, ct)) return null;
         var messages = new List<DirectMessage>();
@@ -113,9 +113,12 @@ public sealed partial class AppDatabase
             FROM direct_messages m JOIN users u ON u.id=m.user_id
             LEFT JOIN direct_messages reply ON reply.id=m.reply_to_message_id
             LEFT JOIN users reply_user ON reply_user.id=reply.user_id
-            WHERE m.conversation_id=@conversation ORDER BY m.created_at DESC LIMIT 100
+            WHERE m.conversation_id=@conversation AND (@before IS NULL OR (m.created_at,m.id)<(@before,@beforeId))
+            ORDER BY m.created_at DESC, m.id DESC LIMIT 100
             """, connection);
         command.Parameters.AddWithValue("conversation", conversationId);
+        command.Parameters.AddWithValue("before", NpgsqlTypes.NpgsqlDbType.TimestampTz, (object?)before?.ToUniversalTime() ?? DBNull.Value);
+        command.Parameters.AddWithValue("beforeId", NpgsqlTypes.NpgsqlDbType.Uuid, beforeId ?? Guid.Empty);
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct)) messages.Add(ReadDirectMessage(reader));
         await reader.CloseAsync();
@@ -170,6 +173,25 @@ public sealed partial class AppDatabase
         command.Parameters.AddWithValue("body", body);
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? ReadDirectMessage(reader) : null;
+    }
+
+    // Conversa direta: só quem escreveu apaga. Devolve quem tinha sido mencionado ou null se não existe/não é da pessoa.
+    public async Task<IReadOnlyList<Guid>?> DeleteDirectMessageAsync(Guid conversationId, Guid messageId, Guid userId, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("""
+            WITH removed AS (
+              DELETE FROM direct_messages m
+              WHERE m.id=@message AND m.conversation_id=@conversation AND m.user_id=@user
+                AND EXISTS(SELECT 1 FROM direct_participants p WHERE p.conversation_id=m.conversation_id AND p.user_id=@user)
+              RETURNING m.id
+            )
+            SELECT ARRAY(SELECT n.recipient_user_id FROM chat_mentions n WHERE n.direct_message_id=removed.id) FROM removed
+            """, connection);
+        command.Parameters.AddWithValue("message", messageId);
+        command.Parameters.AddWithValue("conversation", conversationId);
+        command.Parameters.AddWithValue("user", userId);
+        return await command.ExecuteScalarAsync(ct) as Guid[];
     }
 
     public async Task<PrivateCall?> CreatePrivateCallAsync(Guid conversationId, Guid callerId, CancellationToken ct)
@@ -290,6 +312,15 @@ public sealed partial class AppDatabase
         command.Parameters.AddWithValue("id", sticker.Id); command.Parameters.AddWithValue("user", sticker.UserId); command.Parameters.AddWithValue("name", sticker.Name); command.Parameters.AddWithValue("url", sticker.Url); command.Parameters.AddWithValue("created", sticker.CreatedAt);
         await command.ExecuteNonQueryAsync(ct);
         return sticker;
+    }
+
+    public async Task<bool> DeleteStickerAsync(Guid stickerId, Guid userId, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("DELETE FROM user_stickers WHERE id=@id AND user_id=@user", connection);
+        command.Parameters.AddWithValue("id", stickerId);
+        command.Parameters.AddWithValue("user", userId);
+        return await command.ExecuteNonQueryAsync(ct) == 1;
     }
 
     private async Task<bool> IsDirectParticipantAsync(Guid conversationId, Guid userId, CancellationToken ct)

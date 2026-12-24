@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { RiVolumeUpFill } from "@remixicon/react";
 import { api } from "../api-client";
 import { Skeleton } from "../ui";
+import { initials } from "../ui/initials";
 import type { InvitePreviewServer } from "../workspace-client";
 import { displayedMediaUrl } from "./media-cdn";
 
@@ -38,7 +39,7 @@ export function InviteMessageEmbed({ url, token, channelId }: { url: string; tok
   return (
     <div className="my-1.5 grid max-w-sm gap-2.5 rounded-xl border border-stone-200 bg-stone-50 p-3.5 dark:border-stone-700 dark:bg-white/5">
       <div className="flex items-center gap-2.5">
-        <span className="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-full bg-brand-500 text-xs font-semibold text-white">{preview.iconUrl ? <img className="h-full w-full object-cover" src={displayedMediaUrl(preview.iconUrl)} alt="" /> : <span>{preview.name.slice(0, 2).toUpperCase()}</span>}</span>
+        <span className="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-full bg-brand-500 text-xs font-semibold text-white">{preview.iconUrl ? <img className="h-full w-full object-cover" src={displayedMediaUrl(preview.iconUrl)} alt="" /> : <span>{initials(preview.name)}</span>}</span>
         <span className="min-w-0"><b className="block truncate text-sm">{preview.name}</b><small className="block truncate text-xs text-stone-500 dark:text-stone-400">{preview.description || `${preview.memberCount} membro${preview.memberCount === 1 ? "" : "s"}`}</small></span>
       </div>
       {voiceChannel ? <div className="grid gap-1.5">

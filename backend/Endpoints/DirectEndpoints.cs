@@ -66,11 +66,12 @@ internal static class DirectEndpoints
             return Results.Ok(new { call });
         });
 
-        app.MapGet("/api/direct/{conversationId:guid}/messages", async (Guid conversationId, AppDatabase db, HttpContext context, CancellationToken ct) =>
+        // Sem cursor: a página mais recente. Com `before` + `beforeId` (hora e id da mensagem mais antiga já carregada): a página anterior.
+        app.MapGet("/api/direct/{conversationId:guid}/messages", async (Guid conversationId, DateTimeOffset? before, Guid? beforeId, AppDatabase db, HttpContext context, CancellationToken ct) =>
         {
             var user = await CurrentUser(context, db, ct);
             if (user is null) return Results.Unauthorized();
-            var messages = await db.ListDirectMessagesAsync(conversationId, user.Id, ct);
+            var messages = await db.ListDirectMessagesAsync(conversationId, user.Id, before, beforeId, ct);
             return messages is null ? Results.NotFound() : Results.Ok(new { messages });
         });
 
@@ -111,6 +112,17 @@ internal static class DirectEndpoints
             await db.ClearMessageMentionsAsync(message.Id, user.Id, true, ct);
             await realtime.PushToUsersAsync(await db.CreateDirectMentionsAsync(message.Id, user.Id, ExtractMentionUsernames(message.Body), ct), "mention_changed");
             return Results.Ok(new { message });
+        });
+
+        app.MapDelete("/api/direct/{conversationId:guid}/messages/{messageId:guid}", async (Guid conversationId, Guid messageId, AppDatabase db, WorkspaceRealtimeRegistry realtime, HttpContext context, CancellationToken ct) =>
+        {
+            var user = await CurrentUser(context, db, ct);
+            if (user is null) return Results.Unauthorized();
+            var mentioned = await db.DeleteDirectMessageAsync(conversationId, messageId, user.Id, ct);
+            if (mentioned is null) return Results.NotFound(new { message = "Mensagem não encontrada ou você não pode apagá-la." });
+            // A menção some junto com a mensagem: quem foi citado atualiza o sino.
+            await realtime.PushToUsersAsync(mentioned, "mention_changed");
+            return Results.NoContent();
         });
 
         app.MapPost("/api/direct/{conversationId:guid}/messages/{messageId:guid}/reactions", async (Guid conversationId, Guid messageId, ToggleMessageReactionRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>

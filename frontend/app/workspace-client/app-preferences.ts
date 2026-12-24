@@ -194,6 +194,13 @@ export function formatClockTime(value: string | Date, use24Hour: boolean): strin
   return date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", hour12: !use24Hour });
 }
 
+/** Quando a notificação chegou: a hora se foi hoje, senão o dia e o mês. */
+export function formatNotificationTime(value: string, use24Hour: boolean, now = new Date()): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toDateString() === now.toDateString() ? formatClockTime(date, use24Hour) : date.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+}
+
 /* Atalhos globais (Configurações → Atalhos de teclado). Ctrl+Alt em vez de Ctrl+Shift: Ctrl+Shift+M é do próprio
    navegador (troca de perfil) e não chega à página. Comparação por `code` (posição da tecla), igual em qualquer layout. */
 export type ShortcutId = "toggle-mic" | "toggle-output" | "open-settings";

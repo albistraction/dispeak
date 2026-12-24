@@ -479,6 +479,13 @@ trocado no meio da chamada também passa por `VoiceSignalingRegistry.UpdateUserI
 passou a enviar também `social_changed` aos amigos. Numa reconexão, `refreshProfiles` recupera avisos perdidos.
 Limitação: sessão de voz em outra réplica só se atualiza ao entrar de novo.
 
+**Salas, remoção e presença** (2026-12-23): `[EVENT:channels_changed]` (`{serverId}`) sai ao criar, renomear ou remover
+sala e o cliente recarrega só as salas daquele servidor (`applyServerChannels`). `[EVENT:server_removed]` (`{serverId}`)
+vai a quem foi removido por `DELETE /api/servers/{serverId}/members/{memberId}`: o cliente sai da voz e tira o servidor da
+barra; `VoiceSignalingRegistry.DisconnectUserAsync` fecha a voz com 4004, só nesta réplica. O heartbeat de presença e a
+saída (`backend/Endpoints/ProfileEndpoints.cs`) enviam `members_changed` e `social_changed` quando a presença efetiva
+MUDA. Limitação: quem cai sem avisar só aparece offline no próximo evento, porque o vencimento de 90 s não gera aviso.
+
 **Origem dos eventos** — a maioria nasce direto no handler REST que já
 mutava o dado (ex.: `POST /api/friends/requests` empurra `social_changed`
 depois de gravar o pedido). Duas exceções:

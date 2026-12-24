@@ -92,17 +92,19 @@ internal static class ServerEndpoints
             return Results.Ok(new { server = preview });
         });
 
-        app.MapPost("/api/servers/{serverId:guid}/channels", async (Guid serverId, CreateChannelRequest input, AppDatabase db, HttpContext context, CancellationToken ct) =>
+        app.MapPost("/api/servers/{serverId:guid}/channels", async (Guid serverId, CreateChannelRequest input, AppDatabase db, WorkspaceRealtimeRegistry realtime, HttpContext context, CancellationToken ct) =>
         {
             var user = await CurrentUser(context, db, ct);
             if (user is null) return Results.Unauthorized();
-            var name = input.Name?.Trim().ToLowerInvariant() ?? "";
+            var name = ChannelRules.NormalizeName(input.Name);
             var kind = input.Kind?.Trim().ToLowerInvariant() ?? "";
-            if (name.Length is < 2 or > 60 || (kind != "text" && kind != "voice")) return Results.BadRequest(new { message = "Dados da sala inválidos." });
+            if (name is null || (kind != "text" && kind != "voice")) return Results.BadRequest(new { message = "Dados da sala inválidos." });
             try
             {
                 var channel = await db.CreateChannelAsync(serverId, name, kind, user.Id, ct);
-                return channel is null ? Results.NotFound() : Results.Created($"/api/channels/{channel.Id}", new { channel });
+                if (channel is null) return Results.NotFound();
+                await realtime.PushToUsersAsync(await db.ListServerMemberUserIdsAsync(serverId, ct), "channels_changed", new { serverId = serverId });
+                return Results.Created($"/api/channels/{channel.Id}", new { channel });
             }
             catch (Npgsql.PostgresException error) when (error.SqlState == Npgsql.PostgresErrorCodes.UniqueViolation)
             {
@@ -124,6 +126,27 @@ internal static class ServerEndpoints
             }
             var memberIds = await db.ListServerMemberUserIdsAsync(serverId, ct);
             await realtime.PushToUsersAsync(memberIds, "members_changed", new { serverId });
+            return Results.NoContent();
+        });
+
+        // Remover alguém do servidor (dono ou administrador). Não é banimento: com um convite novo a pessoa volta.
+        app.MapDelete("/api/servers/{serverId:guid}/members/{memberId:guid}", async (Guid serverId, Guid memberId, AppDatabase db, VoiceSignalingRegistry signaling, WorkspaceRealtimeRegistry realtime, HttpContext context, CancellationToken ct) =>
+        {
+            var user = await CurrentUser(context, db, ct);
+            if (user is null) return Results.Unauthorized();
+            var (result, voiceChannelIds) = await db.RemoveServerMemberAsync(serverId, memberId, user.Id, user.Role == "admin", ct);
+            switch (result)
+            {
+                case RemoveMemberResult.NotAllowed:
+                    return Results.Json(new { message = "Somente o dono do servidor ou um administrador pode remover membros." }, statusCode: StatusCodes.Status403Forbidden);
+                case RemoveMemberResult.NotMember:
+                    return Results.NotFound(new { message = "Esta pessoa não faz mais parte do servidor." });
+                case RemoveMemberResult.Owner:
+                    return Results.Conflict(new { message = "O dono do servidor não pode ser removido." });
+            }
+            await signaling.DisconnectUserAsync(voiceChannelIds, memberId);
+            await realtime.PushToUserAsync(memberId, "server_removed", new { serverId });
+            await realtime.PushToUsersAsync(await db.ListServerMemberUserIdsAsync(serverId, ct), "members_changed", new { serverId });
             return Results.NoContent();
         });
 

@@ -12,6 +12,14 @@ export function serversAfterRemoval<T extends Pick<Server, "id" | "channels">>(s
   return { remaining, nextServerId: next?.id ?? "", nextChannelId: next?.channels[0]?.id ?? "" };
 }
 
+/** Sala criada, renomeada ou removida por outra pessoa: adota as salas do servidor informado; o resto da lista fica como está. */
+export function applyServerChannels<T extends Pick<Server, "id" | "channels">>(servers: readonly T[], snapshot: readonly Pick<Server, "id" | "channels">[], serverId?: string): T[] {
+  return servers.map((item) => {
+    const channels = (serverId === undefined || item.id === serverId) ? snapshot.find((other) => other.id === item.id)?.channels : undefined;
+    return channels ? { ...item, channels } : item;
+  });
+}
+
 /** A chamada ativa pertence ao servidor? Se sim, é preciso sair da voz antes de sair do servidor. */
 export const serverHasChannel = (server: Pick<Server, "channels"> | undefined, channelId: string | null | undefined) =>
   Boolean(channelId && server?.channels.some((item) => item.id === channelId));

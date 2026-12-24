@@ -143,11 +143,13 @@ public sealed partial class AppDatabase
         return await reader.ReadAsync(ct) ? ReadUser(reader) : null;
     }
 
-    public async Task<string?> TouchPresenceSessionAsync(Guid userId, Guid sessionId, DateTimeOffset lastActivityAt, CancellationToken ct)
+    /// <summary>Renova a sessão e devolve a presença efetiva, dizendo se ela mudou para quem vê; null se a sessão é de outra pessoa.</summary>
+    public async Task<PresenceTouch?> TouchPresenceSessionAsync(Guid userId, Guid sessionId, DateTimeOffset lastActivityAt, CancellationToken ct)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
         await using (var cleanup = new NpgsqlCommand("DELETE FROM user_presence_sessions WHERE last_seen < now() - interval '1 day'", connection))
             await cleanup.ExecuteNonQueryAsync(ct);
+        var before = await EffectivePresenceAsync(connection, userId, ct);
         await using (var command = new NpgsqlCommand("""
             INSERT INTO user_presence_sessions(session_id,user_id,last_activity_at,last_seen)
             SELECT @session,@user,@activity,now()
@@ -161,18 +163,27 @@ public sealed partial class AppDatabase
             command.Parameters.AddWithValue("activity", lastActivityAt);
             if (await command.ExecuteNonQueryAsync(ct) != 1) return null;
         }
+        var after = await EffectivePresenceAsync(connection, userId, ct);
+        return after is null ? null : new PresenceTouch(after, after != before);
+    }
+
+    private static async Task<string?> EffectivePresenceAsync(NpgsqlConnection connection, Guid userId, CancellationToken ct)
+    {
         await using var status = new NpgsqlCommand("SELECT presence_status FROM effective_user_presence WHERE user_id=@user", connection);
         status.Parameters.AddWithValue("user", userId);
         return await status.ExecuteScalarAsync(ct) as string;
     }
 
-    public async Task LeavePresenceSessionAsync(Guid userId, Guid sessionId, CancellationToken ct)
+    /// <summary>Encerra a sessão; true se isso mudou a presença que os outros veem (era a última aba aberta).</summary>
+    public async Task<bool> LeavePresenceSessionAsync(Guid userId, Guid sessionId, CancellationToken ct)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        var before = await EffectivePresenceAsync(connection, userId, ct);
         await using var command = new NpgsqlCommand("DELETE FROM user_presence_sessions WHERE session_id=@session AND user_id=@user", connection);
         command.Parameters.AddWithValue("session", sessionId);
         command.Parameters.AddWithValue("user", userId);
         await command.ExecuteNonQueryAsync(ct);
+        return await EffectivePresenceAsync(connection, userId, ct) != before;
     }
 
     public async Task<bool> SendFriendRequestAsync(Guid senderId, Guid receiverId, CancellationToken ct)

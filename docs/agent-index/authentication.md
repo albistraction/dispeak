@@ -116,8 +116,9 @@ registro/aprovação completo, nem para `EmailSender`. Ver
 
 - Endpoint novo que esquece de chamar `CurrentUser(...)` no início vaza
   dado — não há teste automatizado que pegue isso.
-- Não existe uma ação manual "sair de todos os dispositivos"; a redefinição de
-  senha, porém, revoga todas as sessões existentes como medida de segurança.
+- Sair de todos os aparelhos é `POST /api/auth/logout-all`; trocar a senha
+  (`POST /api/auth/change-password`) encerra as outras sessões e mantém a atual,
+  e a redefinição por e-mail revoga todas.
 - `[TABLE:sessions]` nunca é limpa por job de fundo — linhas expiradas só
   param de autenticar, continuam ocupando espaço (ver
   [unresolved.md](unresolved.md)).

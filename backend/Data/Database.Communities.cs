@@ -165,22 +165,68 @@ public sealed partial class AppDatabase
         return reader.GetBoolean(1) ? LeaveServerResult.Left : LeaveServerResult.Owner;
     }
 
-    public async Task<bool> DeleteChannelAsync(Guid channelId, Guid userId, bool isAdmin, CancellationToken ct)
+    // Devolve o servidor da sala removida (para avisar os membros) ou null sem permissão.
+    public async Task<Guid?> DeleteChannelAsync(Guid channelId, Guid userId, bool isAdmin, CancellationToken ct)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(ct);
         await using var command = new NpgsqlCommand("""
             DELETE FROM community_channels c USING community_servers s
             WHERE c.id=@channel AND c.server_id=s.id
               AND (c.created_by=@user OR s.owner_id=@user OR @admin)
-            RETURNING c.id
+            RETURNING c.server_id
             """, connection);
         command.Parameters.AddWithValue("channel", channelId);
         command.Parameters.AddWithValue("user", userId);
         command.Parameters.AddWithValue("admin", isAdmin);
-        return await command.ExecuteScalarAsync(ct) is Guid;
+        return await command.ExecuteScalarAsync(ct) as Guid?;
     }
 
-    public async Task<IReadOnlyList<ChannelMessage>?> ListMessagesAsync(Guid channelId, Guid userId, CancellationToken ct)
+    public async Task<CommunityChannel?> RenameChannelAsync(Guid channelId, string name, Guid userId, bool isAdmin, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("""
+            UPDATE community_channels c SET name=@name FROM community_servers s
+            WHERE c.id=@channel AND c.server_id=s.id
+              AND (c.created_by=@user OR s.owner_id=@user OR @admin)
+            RETURNING c.id,c.server_id,c.name,c.kind,c.created_by,c.created_at
+            """, connection);
+        command.Parameters.AddWithValue("channel", channelId);
+        command.Parameters.AddWithValue("name", name);
+        command.Parameters.AddWithValue("user", userId);
+        command.Parameters.AddWithValue("admin", isAdmin);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? ReadChannel(reader) : null;
+    }
+
+    // Remove outra pessoa do servidor (dono ou admin). Devolve também as salas de voz do servidor, de onde ela precisa cair.
+    public async Task<(RemoveMemberResult Result, IReadOnlyList<Guid> VoiceChannelIds)> RemoveServerMemberAsync(Guid serverId, Guid memberId, Guid userId, bool isAdmin, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        await using (var access = new NpgsqlCommand("SELECT owner_id FROM community_servers WHERE id=@server", connection, transaction))
+        {
+            access.Parameters.AddWithValue("server", serverId);
+            if (await access.ExecuteScalarAsync(ct) is not Guid ownerId || (ownerId != userId && !isAdmin)) return (RemoveMemberResult.NotAllowed, []);
+            if (ownerId == memberId) return (RemoveMemberResult.Owner, []);
+        }
+        await using (var delete = new NpgsqlCommand("DELETE FROM server_members WHERE server_id=@server AND user_id=@member", connection, transaction))
+        {
+            delete.Parameters.AddWithValue("server", serverId);
+            delete.Parameters.AddWithValue("member", memberId);
+            if (await delete.ExecuteNonQueryAsync(ct) == 0) return (RemoveMemberResult.NotMember, []);
+        }
+        var voiceChannelIds = new List<Guid>();
+        await using (var channels = new NpgsqlCommand("SELECT id FROM community_channels WHERE server_id=@server AND kind='voice'", connection, transaction))
+        {
+            channels.Parameters.AddWithValue("server", serverId);
+            await using var reader = await channels.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct)) voiceChannelIds.Add(reader.GetGuid(0));
+        }
+        await transaction.CommitAsync(ct);
+        return (RemoveMemberResult.Removed, voiceChannelIds);
+    }
+
+    public async Task<IReadOnlyList<ChannelMessage>?> ListMessagesAsync(Guid channelId, Guid userId, DateTimeOffset? before, Guid? beforeId, CancellationToken ct)
     {
         if (!await CanAccessChannelAsync(channelId, userId, ct)) return null;
         var messages = new List<ChannelMessage>();
@@ -191,9 +237,12 @@ public sealed partial class AppDatabase
             FROM channel_messages m JOIN users u ON u.id=m.user_id
             LEFT JOIN channel_messages reply ON reply.id=m.reply_to_message_id
             LEFT JOIN users reply_user ON reply_user.id=reply.user_id
-            WHERE m.channel_id=@channel ORDER BY m.created_at DESC LIMIT 100
+            WHERE m.channel_id=@channel AND (@before IS NULL OR (m.created_at,m.id)<(@before,@beforeId))
+            ORDER BY m.created_at DESC, m.id DESC LIMIT 100
             """, connection);
         command.Parameters.AddWithValue("channel", channelId);
+        command.Parameters.AddWithValue("before", NpgsqlTypes.NpgsqlDbType.TimestampTz, (object?)before?.ToUniversalTime() ?? DBNull.Value);
+        command.Parameters.AddWithValue("beforeId", NpgsqlTypes.NpgsqlDbType.Uuid, beforeId ?? Guid.Empty);
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct)) messages.Add(ReadMessage(reader));
         await reader.CloseAsync();
@@ -249,6 +298,28 @@ public sealed partial class AppDatabase
         command.Parameters.AddWithValue("body", body);
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? ReadMessage(reader) : null;
+    }
+
+    // Apaga a mensagem se for da própria pessoa, do dono do servidor ou de um admin. Devolve quem tinha sido mencionado nela
+    // (as menções caem em cascata) ou null se não existe/não pode. As respostas a ela ficam, sem a citação.
+    public async Task<IReadOnlyList<Guid>?> DeleteMessageAsync(Guid channelId, Guid messageId, Guid userId, bool isAdmin, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("""
+            WITH removed AS (
+              DELETE FROM channel_messages m USING community_channels c, community_servers s
+              WHERE m.id=@message AND m.channel_id=@channel AND c.id=m.channel_id AND s.id=c.server_id
+                AND (@admin OR ((m.user_id=@user OR s.owner_id=@user)
+                  AND EXISTS(SELECT 1 FROM server_members sm WHERE sm.server_id=s.id AND sm.user_id=@user)))
+              RETURNING m.id
+            )
+            SELECT ARRAY(SELECT n.recipient_user_id FROM chat_mentions n WHERE n.channel_message_id=removed.id) FROM removed
+            """, connection);
+        command.Parameters.AddWithValue("message", messageId);
+        command.Parameters.AddWithValue("channel", channelId);
+        command.Parameters.AddWithValue("user", userId);
+        command.Parameters.AddWithValue("admin", isAdmin);
+        return await command.ExecuteScalarAsync(ct) as Guid[];
     }
 
     public async Task<bool> UpsertVoicePresenceAsync(Guid channelId, Guid userId, int level, bool muted, bool outputMuted, bool screenSharing, bool syncSession, bool syncSessionConductor, CancellationToken ct)

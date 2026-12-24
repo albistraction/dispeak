@@ -27,4 +27,5 @@ export type DeleteTarget =
   | { kind: "server"; id: string; name: string }
   | { kind: "leave-server"; id: string; name: string }
   | { kind: "channel"; id: string; serverId: string; name: string; channelKind: "text" | "voice" }
+  | { kind: "member"; id: string; serverId: string; name: string }
   | { kind: "friend"; id: string; name: string };

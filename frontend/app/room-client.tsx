@@ -1,8 +1,8 @@
 "use client";
 
-import { FormEvent, type PointerEvent as ReactPointerEvent, Suspense, forwardRef, lazy, useCallback, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react";
+import { FormEvent, type PointerEvent as ReactPointerEvent, Suspense, forwardRef, lazy, useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { RiExternalLinkFill, RiPictureInPictureExitFill, RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiArrowDownSFill, RiAttachmentFill, RiPencilFill, RiEmotionFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill, RiVideoOnFill, RiVideoOffFill, RiMovieFill, RiSoundModuleFill, RiLayoutColumnFill, RiLayoutGridFill, RiErrorWarningFill, RiLoader4Fill, RiRefreshFill, RiRestartFill, RiHistoryFill, RiPulseFill, RiChat3Fill, RiUserAddFill, RiLayoutTop2Fill, RiMore2Fill, RiCollapseDiagonalFill } from "@remixicon/react";
+import { RiExternalLinkFill, RiPictureInPictureExitFill, RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiArrowDownSFill, RiAttachmentFill, RiPencilFill, RiEmotionFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill, RiVideoOnFill, RiVideoOffFill, RiMovieFill, RiSoundModuleFill, RiLayoutColumnFill, RiLayoutGridFill, RiDeleteBinFill, RiErrorWarningFill, RiLoader4Fill, RiRefreshFill, RiRestartFill, RiHistoryFill, RiPulseFill, RiChat3Fill, RiUserAddFill, RiLayoutTop2Fill, RiMore2Fill, RiCollapseDiagonalFill } from "@remixicon/react";
 import type { EmojiSelection } from "./complete-emoji-picker";
 import { ApiError, api, apiUrl } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
@@ -55,6 +55,7 @@ import { SourceTile } from "./room-client/source-tile";
 import { CallGrid, CallMembersRow, CallStreamVideo, CallTile, type TileStreamController } from "./room-client/call-grid";
 import { CALL_STAGE_IDLE_MS, arrangeCallTiles, buildCallTiles, pickDefaultFocusTile, splitViewTiles, type CallGridParticipant, type CallGridSource, type CallGridTile, type CallStreamTile } from "./room-client/call-grid-layout";
 import { StreamPicker } from "./room-client/stream-picker";
+import { MESSAGE_PAGE_SIZE, mergeLatestPage, newestUnknownMessages, olderPagePath, prependOlderPage } from "./room-client/message-history";
 import { useCallSpeakerRanks } from "./room-client/use-call-speaker-ranks";
 import { ScreenShareDialog } from "./room-client/screen-share-dialog";
 import { aggregateCallStatus, classifyTicketFailure, closeCodeForcesFreshSession, computeBackoffDelayMs, decideOfferCollision, decideSessionResumption, iceCandidateMatchesRemoteDescription, iceRouteIsStable, isPolitePeer, offerComesFromNewConnection, offerResendDelayMs, offerRestartsIce, perPeerStatus, resumeSessionIdFor, shouldForceRelay, shouldHardResetVoice, shouldTeardownAfterSignalingLoss, type SignalingPhase } from "./room-client/connection-recovery";
@@ -93,7 +94,7 @@ const EMPTY_CALL_PARTICIPANTS: CallGridParticipant[] = [];
 type PendingAttachment = { id: string; kind: PendingAttachmentKind; name: string; size: number; previewUrl: string | null; status: "uploading" | "ready" | "failed"; url: string | null };
 
 type SpeakingProbe = { stream: MediaStream; source: MediaStreamAudioSourceNode; analyser: AnalyserNode; samples: Float32Array<ArrayBuffer>; state: SpeakingState; boost: PlaybackBoostState; userId: string; reported: boolean };
-const GIF_DISCOVERY_TERMS = ["GIFs em alta", "hello", "lol", "love", "happy birthday"];
+const GIF_DISCOVERY_TERMS = ["GIFs em alta", "Oi", "Rindo", "Amor", "Parabéns"];
 const GIF_FAVORITES_KEY = "dispeak-gif-favorites";
 const CompleteEmojiPicker = lazy(() => import("./complete-emoji-picker"));
 
@@ -258,7 +259,7 @@ const callBarActionClass = (active: boolean) => `${CALL_BAR_BUTTON_CLASS} ${CALL
 function playerControlsPinned(player: HTMLElement | null, popoverHost: HTMLElement | null) { const focused = document.activeElement; return Boolean(popoverHost?.childElementCount) || Boolean(player && focused && player.contains(focused) && focused.matches(":focus-visible")); }
 
 const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomClient(
-  { user, channel, activeVoiceChannelId, callRoomId = channel.id, stageMenuItems, messageScope = "channel", voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup, onToggleMic, onToggleOutput, audioMenu = "", onToggleAudioMenu, soundboardOpen = false, onToggleSoundboard, onFullscreenPopoverHost, onCallBarPopoverHost, onReturnToCall, soundboardVolume = DEFAULT_SOUNDBOARD_PREFS.volume, soundboardMuted = false, onSoundboardActivity, navigationSlot, headerActions, channelTopic, authorDirectory, callParticipants = EMPTY_CALL_PARTICIPANTS, onInviteToCall, onOpenParticipantMenu, onSpeakingChange, onCallConnectionStateChange, prioritizeSpeakers = false, showNonVideoParticipants = true, qualityReports: qualityReportsOn = true },
+  { user, channel, activeVoiceChannelId, callRoomId = channel.id, stageMenuItems, messageScope = "channel", canModerateMessages = false, voiceSettings, directPeerName, directPeerId, masterVolume = 1, memberVolumes = EMPTY_MEMBER_VOLUMES, micGain = 1, onOpenProfile, onStartPrivateCall, onOpenMembers, membersPanelOpen = false, onVoicePresenceUpsert, onVoicePresenceRemove, onLocalVoiceActivity, onMediaStateChange, onVoiceChannelUnavailable, mobileVoiceLabel, mobileVoiceHangupTitle, onMobileVoiceHangup, onToggleMic, onToggleOutput, audioMenu = "", onToggleAudioMenu, soundboardOpen = false, onToggleSoundboard, onFullscreenPopoverHost, onCallBarPopoverHost, onReturnToCall, soundboardVolume = DEFAULT_SOUNDBOARD_PREFS.volume, soundboardMuted = false, onSoundboardActivity, navigationSlot, headerActions, channelTopic, authorDirectory, callParticipants = EMPTY_CALL_PARTICIPANTS, onInviteToCall, onOpenParticipantMenu, onSpeakingChange, onCallConnectionStateChange, prioritizeSpeakers = false, showNonVideoParticipants = true, qualityReports: qualityReportsOn = true },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -292,6 +293,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // Transmissões abertas em outra janela (about:blank do mesmo documento, desenhado por portal).
   const popoutWindowsRef = useRef(new Map<string, Window>());
   const chatLogRef = useRef<HTMLDivElement>(null);
+  // Rolagem do chat: acompanha o fim só se a pessoa já estava nele; ao entrar uma página antiga por cima, a leitura não sai do lugar.
+  const chatPinnedToEndRef = useRef(true);
+  const chatViewKeyRef = useRef("");
+  const olderPageAnchorRef = useRef<{ height: number; top: number } | null>(null);
+  const messageEndpointRef = useRef("");
   const screenVolumeRef = useRef(1);
   const previousScreenVolumeRef = useRef(1);
   const screenStreamRef = useRef<MediaStream | null>(null);
@@ -681,6 +687,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [reactionTab, setReactionTab] = useState<"emoji" | "sticker">("emoji");
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
   const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null);
+  const [historyComplete, setHistoryComplete] = useState(true);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [pendingRemoval, setPendingRemoval] = useState<{ kind: "message"; message: ChatMessage } | { kind: "sticker"; sticker: UserSticker } | null>(null);
+  const [removing, setRemoving] = useState(false);
   const [editBody, setEditBody] = useState("");
   const [mediaSearch, setMediaSearch] = useState("");
   const [stickerComposerOpen, setStickerComposerOpen] = useState(false);
@@ -935,6 +945,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     let timer: number | null = null;
     let failures = 0;
     knownMessageIdsRef.current = null;
+    messageEndpointRef.current = messageEndpoint;
     const loadMessages = async () => {
       try {
         const result = await api<{ messages: ChatMessage[] }>(messageEndpoint);
@@ -942,9 +953,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
         failures = 0;
         const known = knownMessageIdsRef.current;
         // menção a mim toca "mention" pelo workspace (notificação); aqui só a mensagem comum da conversa aberta
-        if (known && result.messages.some((item) => !known.has(item.id) && item.userId !== user.id && !messageMentionsUsername(item.body, user.username))) playUiSound(messageScope === "direct" ? "message-direct" : "message");
+        if (known && newestUnknownMessages(result.messages, known).some((item) => item.userId !== user.id && !messageMentionsUsername(item.body, user.username))) playUiSound(messageScope === "direct" ? "message-direct" : "message");
         knownMessageIdsRef.current = new Set(result.messages.map((item) => item.id));
-        setMessages(result.messages);
+        // primeira carga desta conversa: troca tudo; depois, o histórico já carregado continua por cima
+        if (known) setMessages((current) => mergeLatestPage(current, result.messages));
+        else { setMessages(result.messages); setHistoryComplete(result.messages.length < MESSAGE_PAGE_SIZE); }
       } catch { failures += 1; }
       finally {
         setLoadedMessagesEndpoint(messageEndpoint);
@@ -1040,6 +1053,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   useEscapeClose(Boolean(vote), () => setVote(null));
   useEscapeClose(shareModal, () => { setShareCaptureError(""); setShareModal(false); });
   useEscapeClose(syncModal, closeSyncModal);
+  useEscapeClose(Boolean(pendingRemoval) && !removing, () => setPendingRemoval(null));
   // Esc com uma fonte ampliada volta para a grade — nunca em tela cheia (o Esc é do navegador),
   // digitando, ou com algum modal/popover aberto (o Esc é dele).
   const escapeReturnsToGrid = (focusedBroadcast || Boolean(pinnedTile)) && callTiles.length > 1 && !playerFullscreen && !shareModal && !syncModal && !vote && !liveSourcePickerOpen && !filmesJrEpisodesOpen;
@@ -1065,10 +1079,20 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     api<{ stickers: UserSticker[] }>("/api/stickers").then((result) => setStickers(result.stickers)).catch(() => undefined);
   }, []);
 
-  useEffect(() => {
+  const firstMessageId = messages[0]?.id ?? "";
+  const lastMessage = messages.at(-1);
+  const lastMessageId = lastMessage?.id ?? "";
+  const lastMessageIsMine = lastMessage?.userId === user.id;
+  useLayoutEffect(() => {
     const log = chatLogRef.current;
-    if (log) log.scrollTop = log.scrollHeight;
-  }, [channel.id, messageSearch, messages.length]);
+    if (!log) return;
+    const anchor = olderPageAnchorRef.current;
+    olderPageAnchorRef.current = null;
+    if (anchor) { log.scrollTop = anchor.top + log.scrollHeight - anchor.height; return; }
+    const viewKey = `${channel.id}|${messageSearch}|${loadedMessagesEndpoint}`;
+    if (chatViewKeyRef.current !== viewKey || chatPinnedToEndRef.current || lastMessageIsMine) { log.scrollTop = log.scrollHeight; chatPinnedToEndRef.current = true; }
+    chatViewKeyRef.current = viewKey;
+  }, [channel.id, messageSearch, loadedMessagesEndpoint, firstMessageId, lastMessageId, lastMessageIsMine]);
 
   useEffect(() => {
     if (!chatToolsOpen || chatMediaTab !== "gifs") return;
@@ -7385,11 +7409,54 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     }
   }
 
+  async function loadOlderMessages() {
+    const oldest = messages[0];
+    if (!oldest || loadingOlder || historyComplete || loadedMessagesEndpoint !== messageEndpoint) return;
+    setLoadingOlder(true);
+    try {
+      const result = await api<{ messages: ChatMessage[] }>(olderPagePath(messageEndpoint, oldest));
+      if (messageEndpointRef.current !== messageEndpoint) return;
+      const log = chatLogRef.current;
+      if (log && result.messages.length) olderPageAnchorRef.current = { height: log.scrollHeight, top: log.scrollTop };
+      setMessages((current) => prependOlderPage(current, result.messages));
+      setHistoryComplete(result.messages.length < MESSAGE_PAGE_SIZE);
+    } catch (caught) {
+      setNotice({ kind: "error", title: caught instanceof Error ? caught.message : "Não foi possível carregar as mensagens anteriores." });
+    } finally { setLoadingOlder(false); }
+  }
+
+  function handleChatScroll() {
+    const log = chatLogRef.current;
+    if (log) chatPinnedToEndRef.current = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  }
+
+  async function confirmRemoval() {
+    if (!pendingRemoval || removing) return;
+    setRemoving(true);
+    try {
+      if (pendingRemoval.kind === "message") {
+        const { id } = pendingRemoval.message;
+        await api<void>(`${messageEndpoint}/${id}`, { method: "DELETE" });
+        setMessages((current) => current.filter((item) => item.id !== id).map((item) => item.replyTo?.id === id ? { ...item, replyTo: null } : item));
+        if (editingMessage?.id === id) cancelEditing();
+        if (replyingTo?.id === id) setReplyingTo(null);
+      } else {
+        const { id } = pendingRemoval.sticker;
+        await api<void>(`/api/stickers/${id}`, { method: "DELETE" });
+        setStickers((current) => current.filter((item) => item.id !== id));
+      }
+      setPendingRemoval(null);
+    } catch (caught) {
+      setNotice({ kind: "error", title: caught instanceof Error ? caught.message : "Não foi possível apagar." });
+    } finally { setRemoving(false); }
+  }
+
   function focusReferencedMessage(messageId: string) {
     const target = document.getElementById(`message-${messageId}`);
-    target?.scrollIntoView({ behavior: "smooth", block: "center" });
-    target?.classList.add("message-highlight");
-    window.setTimeout(() => target?.classList.remove("message-highlight"), 1400);
+    if (!target) { setNotice(historyComplete ? "Essa mensagem não está mais na conversa." : "Essa mensagem é mais antiga. Carregue as anteriores no começo da conversa."); return; }
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    target.classList.add("message-highlight");
+    window.setTimeout(() => target.classList.remove("message-highlight"), 1400);
   }
 
   function insertMention(candidate: MentionCandidate) {
@@ -7861,7 +7928,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           {isConnectedToVoice && !playerFullscreen && <div className={`call-controls-wrap relative shrink-0 ${STAGE_CHROME_MOTION} ${callStageHidden ? "pointer-events-none translate-y-3 opacity-0" : ""}`}><div ref={onCallBarPopoverHost} className="call-bar-popover-host absolute bottom-full left-1/2 z-[600] h-0 w-0" /><div className="call-controls-bar flex flex-wrap items-center justify-center gap-2 pt-1" role="toolbar" aria-label="Controles da chamada">{renderCallControls()}</div><div ref={setStreamButtonsHost} className="call-stream-buttons flex items-center justify-center gap-2 pt-2 empty:hidden md:absolute md:bottom-0 md:right-3 md:top-1 md:pt-0" /></div>}
         </section>
         <section className={`chat-terminal primary-chat flex min-h-0 flex-1 flex-col min-w-0 ${broadcastActive && chatOpenDuringBroadcast ? "md:h-full md:min-h-0 md:border-l md:border-stone-800" : ""}`} hidden={broadcastActive && !chatOpenDuringBroadcast}>
-          <div className={`thin-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden min-w-0 bg-white pb-3 pt-1 dark:bg-stone-800`} ref={chatLogRef}>{visibleMessages.length === 0 && loadedMessagesEndpoint !== messageEndpoint ? <DeferredSkeleton><MessageSkeleton rows={8} /></DeferredSkeleton> : visibleMessages.length === 0 ? <div className="grid h-full place-content-center text-center text-xs text-stone-400">{messageSearch.trim() ? "Nenhuma mensagem encontrada nesta conversa." : <><b className="block text-sm font-semibold text-stone-700 dark:text-stone-200">{messageScope === "direct" ? channel.name : `#${channel.name}`} ainda não tem mensagens</b>Escreva a primeira no campo abaixo.</>}</div> :
+          <div className={`thin-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden min-w-0 bg-white pb-3 pt-1 [overflow-anchor:none] dark:bg-stone-800`} ref={chatLogRef} onScroll={handleChatScroll}>{!historyComplete && loadedMessagesEndpoint === messageEndpoint && !messageSearch.trim() && <div className="flex justify-center pt-3"><Button size="sm" variant="ghost" disabled={loadingOlder} onClick={() => void loadOlderMessages()}>{loadingOlder ? "Carregando…" : "Carregar mensagens anteriores"}</Button></div>}{visibleMessages.length === 0 && loadedMessagesEndpoint !== messageEndpoint ? <DeferredSkeleton><MessageSkeleton rows={8} /></DeferredSkeleton> : visibleMessages.length === 0 ? <div className="grid h-full place-content-center text-center text-xs text-stone-400">{messageSearch.trim() ? "Nenhuma mensagem encontrada nesta conversa." : <><b className="block text-sm font-semibold text-stone-700 dark:text-stone-200">{messageScope === "direct" ? channel.name : `#${channel.name}`} ainda não tem mensagens</b>Escreva a primeira no campo abaixo.</>}</div> :
             // a lista rola por teclado: precisa entrar na ordem de Tab mesmo sem ser um widget interativo
             // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
             <ol className="grid grid-cols-[minmax(0,1fr)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-500" tabIndex={0} aria-label={messageScope === "direct" ? `Mensagens com ${directPeerName ?? channel.name}` : `Mensagens em ${channel.name}`}>{visibleMessages.map((item, index) => {
@@ -7876,6 +7943,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 <IconButton size="sm" onClick={(event) => openReactionPicker(item.id, event.currentTarget)} aria-label="Mais reações" title="Mais reações"><RiEmotionFill className="h-3.5 w-3.5" /></IconButton>
                 <IconButton size="sm" onClick={() => startReply(item)} aria-label="Responder" title="Responder"><RiReplyFill className="h-3.5 w-3.5" /></IconButton>
                 {item.userId === user.id && Boolean(item.body) && <IconButton size="sm" onClick={() => startEditing(item)} aria-label="Editar mensagem" title="Editar mensagem"><RiPencilFill className="h-3.5 w-3.5" /></IconButton>}
+                {(item.userId === user.id || canModerateMessages) && <IconButton size="sm" className="hover:text-danger-600 dark:hover:text-danger-400" onClick={() => setPendingRemoval({ kind: "message", message: item })} aria-label="Apagar mensagem" title="Apagar mensagem"><RiDeleteBinFill className="h-3.5 w-3.5" /></IconButton>}
                 {preferences.developerMode && <IconButton size="sm" onClick={() => void navigator.clipboard.writeText(item.id).then(() => setNotice("ID da mensagem copiado."), () => setNotice("Não foi possível copiar o ID da mensagem."))} aria-label="Copiar ID da mensagem" title="Copiar ID da mensagem"><RiFileCopyFill className="h-3.5 w-3.5" /></IconButton>}
               </nav>
               {/* faixa de 72px (2 de borda + 70): avatar 40 a 16 da borda, ou o horário no hover nas continuações; no modo compacto não há avatar e o horário da primeira do grupo fica sempre visível */}
@@ -7894,6 +7962,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             </article>
           </li>; })}</ol>}</div>
           <MediaViewer media={viewerMedia} onClose={closeViewer} />
+          <Dialog open={Boolean(pendingRemoval)} onClose={() => { if (!removing) setPendingRemoval(null); }} closeDisabled={removing} title={pendingRemoval?.kind === "sticker" ? "Apagar figurinha?" : "Apagar mensagem?"} description={pendingRemoval?.kind === "sticker" ? "Ela sai da sua lista. As que você já enviou continuam nas conversas." : "Ela some para todo mundo e não dá para desfazer."} footer={<><Button disabled={removing} onClick={() => setPendingRemoval(null)}>Cancelar</Button><Button variant="danger" disabled={removing} onClick={() => void confirmRemoval()}>{removing ? "Apagando…" : "Apagar"}</Button></>}>
+            {pendingRemoval?.kind === "sticker" ? <img className="mx-auto h-24 w-24 object-contain" src={displayedMediaUrl(pendingRemoval.sticker.url)} alt={pendingRemoval.sticker.name} /> : pendingRemoval && <blockquote className="rounded-lg bg-stone-100 px-3 py-2 text-sm dark:bg-white/5"><b className="block font-semibold">{pendingRemoval.message.displayName}</b><span className="line-clamp-4 whitespace-pre-wrap break-words text-stone-600 dark:text-stone-300">{pendingRemoval.message.body || mediaKindLabel(pendingRemoval.message.mediaKind)}</span></blockquote>}
+          </Dialog>
           {reactionPicker && <aside className="message-reaction-picker fixed z-[600] animate-menu-in origin-bottom-left w-72 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl dark:border-stone-700 dark:bg-stone-900" role="dialog" aria-label="Escolher reação" style={{ left: reactionPicker.left, top: reactionPicker.top }}>
             <header className="flex items-center border-b border-stone-200 dark:border-stone-800"><button type="button" className={`flex-1 px-3 py-2 text-xs font-medium ${reactionTab === "emoji" ? "border-b-2 border-brand-500 text-brand-700 dark:text-brand-300" : "text-stone-500"}`} onClick={() => setReactionTab("emoji")}>Emoji</button><button type="button" className={`flex-1 px-3 py-2 text-xs font-medium ${reactionTab === "sticker" ? "border-b-2 border-brand-500 text-brand-700 dark:text-brand-300" : "text-stone-500"}`} onClick={() => setReactionTab("sticker")}>Figurinhas</button><IconButton size="sm" className="mr-1" onClick={closeReactionPicker} aria-label="Fechar"><RiCloseFill className="h-3.5 w-3.5" /></IconButton></header>
             {reactionTab === "emoji" ? <div className="h-72"><Suspense fallback={<EmojiGridSkeleton />}><CompleteEmojiPicker onSelect={(emoji) => void toggleMessageReaction(reactionPicker.messageId, "emoji", emoji.emoji, true)} onClose={closeReactionPicker} /></Suspense></div> : <div className="grid max-h-72 grid-cols-4 gap-1 overflow-y-auto p-2">{stickers.map((sticker) => <button type="button" className="aspect-square rounded-lg p-1.5 hover:bg-stone-100 dark:hover:bg-white/5" key={sticker.id} onClick={() => void toggleMessageReaction(reactionPicker.messageId, "sticker", sticker.url, true)}><img className="h-full w-full object-contain" src={displayedMediaUrl(sticker.url)} alt={sticker.name} /></button>)}{stickers.length === 0 && <p className="col-span-4 p-3 text-center text-xs text-stone-400">Crie uma figurinha no botão de mídia para reagir com ela.</p>}</div>}
@@ -7922,7 +7993,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                   <Button variant="primary" size="sm" disabled={!stickerName.trim() || !stickerUrl.trim() || mediaUploading} onClick={() => void addSticker()}>Salvar figurinha</Button>
                 </div>}
                 <div className="thin-scroll grid min-h-0 flex-1 grid-cols-4 gap-1 overflow-y-auto px-2 pb-2">
-                  {stickers.filter((sticker) => sticker.name.toLocaleLowerCase("pt-BR").includes(mediaSearch.trim().toLocaleLowerCase("pt-BR"))).map((sticker) => <button type="button" className="relative aspect-square overflow-hidden rounded-lg p-1.5 hover:bg-stone-100 dark:hover:bg-white/5" key={sticker.id} onClick={() => void sendSticker(sticker)}><img className="h-full w-full object-contain" src={displayedMediaUrl(sticker.url)} alt={sticker.name} /></button>)}
+                  {stickers.filter((sticker) => sticker.name.toLocaleLowerCase("pt-BR").includes(mediaSearch.trim().toLocaleLowerCase("pt-BR"))).map((sticker) => <div className="group/sticker relative aspect-square" key={sticker.id}><button type="button" className="h-full w-full overflow-hidden rounded-lg p-1.5 hover:bg-stone-100 dark:hover:bg-white/5" onClick={() => void sendSticker(sticker)}><img className="h-full w-full object-contain" src={displayedMediaUrl(sticker.url)} alt={sticker.name} /></button><button type="button" className="absolute right-1 top-1 grid h-6 w-6 place-items-center rounded-md bg-white text-stone-500 opacity-0 shadow transition-opacity hover:text-danger-600 focus-visible:opacity-100 group-hover/sticker:opacity-100 dark:bg-stone-800 dark:text-stone-300 dark:hover:text-danger-400" onClick={() => setPendingRemoval({ kind: "sticker", sticker })} aria-label={`Apagar figurinha ${sticker.name}`} data-tooltip="Apagar figurinha"><RiDeleteBinFill className="h-3.5 w-3.5" /></button></div>)}
                   {stickers.length === 0 && !stickerComposerOpen && <p className="col-span-4 p-3 text-center text-xs text-stone-400">Você ainda não criou nenhuma figurinha.</p>}
                 </div>
               </div>}
