@@ -8,6 +8,7 @@ export const POPOUT_NAME_PREFIX = "dispeak-popout-";
 export const POPOUT_CLOSED_POLL_MS = 500;
 export const POPOUT_MAX_WIDTH = 1280;
 export const POPOUT_MIN_WIDTH = 480;
+export const POPOUT_CASCADE_STEP = 48;
 
 export type PopoutScreen = { availWidth: number; availHeight: number; availLeft?: number; availTop?: number };
 export type PopoutSourceInfo = { kind: "screen" | "camera" | "sync"; hasStream: boolean };
@@ -18,14 +19,20 @@ export function popoutWindowName(sourceId: string) { return `${POPOUT_NAME_PREFI
 /** Só fonte com MediaStream vai para outra janela: tela ou webcam. A sessão sincronizada toca num <video>/iframe próprio. */
 export const popoutEligible = (source: PopoutSourceInfo | null | undefined) => Boolean(source && source.hasStream && source.kind !== "sync");
 
-/** 60% da área útil do monitor da janela principal, em 16:9, centralizada nele. */
-export function popoutFeatures(screen: PopoutScreen) {
+/** Primeiro lugar livre da cascata (0 = centro): fechar uma do meio libera o lugar dela. */
+export function nextPopoutSlot(usedSlots: Iterable<number>) { const used = new Set(usedSlots); let slot = 0; while (used.has(slot)) slot += 1; return slot; }
+
+/** 60% da área útil do monitor da janela principal, em 16:9, centralizada nele. Com outra já aberta (`slot` > 0) desce em
+ *  diagonal: no mesmo lugar, a segunda cobria a primeira por inteiro e parecia que só uma tinha aberto. */
+export function popoutFeatures(screen: PopoutScreen, slot = 0) {
   const availWidth = Math.max(320, screen.availWidth || 0), availHeight = Math.max(240, screen.availHeight || 0);
   const width = Math.round(Math.min(POPOUT_MAX_WIDTH, Math.max(POPOUT_MIN_WIDTH, availWidth * 0.6), availWidth));
   const height = Math.round(Math.min(width * 9 / 16, availHeight));
   const left = Math.round((screen.availLeft ?? 0) + (availWidth - width) / 2);
   const top = Math.round((screen.availTop ?? 0) + (availHeight - height) / 2);
-  return `popup=yes,width=${width},height=${height},left=${left},top=${top}`;
+  const places = Math.floor(Math.min(availWidth - width, availHeight - height) / 2 / POPOUT_CASCADE_STEP) + 1;
+  const shift = (slot % places) * POPOUT_CASCADE_STEP;
+  return `popup=yes,width=${width},height=${height},left=${left + shift},top=${top + shift}`;
 }
 
 export const popoutDocumentTitle = (label: string) => `${label.trim() || "Transmissão"} — Dispeak`;

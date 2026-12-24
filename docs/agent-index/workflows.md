@@ -156,6 +156,10 @@ Tudo pelo datachannel da malha (`broadcastWire`), sem backend:
    episódio; `ended` abre o item seguinte com um novo `sync_start`, de modo que
    todos trocam juntos sem expor a conta do catálogo.
 6. `sync_stop` encerra a sessão para todos.
+7. A sessão pertence à chamada em que foi aberta: sair ou trocar de sala a encerra
+   localmente (limpeza do efeito de `activeVoiceChannelId`), porque o `RoomClient`
+   continua montado. Se quem saiu era o condutor, o backend apaga o snapshot e avisa
+   quem ficou (`sync_state` com `active: false`).
 
 ## Upload e exibição de mídia `[MODULE:MEDIA]`
 

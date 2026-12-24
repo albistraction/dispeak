@@ -527,6 +527,8 @@ em `tests/stream-popout.test.mjs`).
   (estilos e `data-theme` copiados) com o mesmo MediaStream em `srcObject`.
   Fecha quando a fonte acaba, ao sair da chamada, ao desmontar ou no
   `pagehide` da página; fechar pela própria janela volta ao player normal.
+  Várias ao mesmo tempo: cada uma nasce deslocada da anterior (`nextPopoutSlot`),
+  e a fileira de miniaturas tem o mesmo controlador da grade.
   Na grade/no palco a fonte vira uma capa "Assistindo em outra janela" com
   "Trazer de volta". No Dispeak Desktop, ver [desktop.md](desktop.md).
 - **Miniplayer** (`room-client/miniplayer.tsx`, posição em

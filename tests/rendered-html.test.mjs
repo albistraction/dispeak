@@ -2526,7 +2526,7 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   assert.match(room, /<header className=\{`call-stage-header absolute inset-x-0 top-0 z-\[8\] flex h-12/);
   assert.ok(room.includes("{ id: \"invite\", label: \"Convidar para a sala de voz\", icon: <RiUserAddFill />, onSelect: onInviteToCall }"));
   assert.match(room, /hidden=\{broadcastActive\}>/);
-  assert.match(grid, /<li key=\{tile\.id\} className="shrink-0" style=\{\{ width: tileWidth, height \}\}><CallTile tile=\{tile\} onSelect=\{onSelect\} onStopWatching=\{onStopWatching\} avatarSize="md"/);
+  assert.match(grid, /<li key=\{tile\.id\} className="shrink-0" style=\{\{ width: tileWidth, height \}\}><CallTile tile=\{tile\} onSelect=\{onSelect\} onStopWatching=\{onStopWatching\} controller=\{controllerFor\?\.\(tile\)\} avatarSize="md"/);
   // voltar para a grade: botão no cabeçalho e Esc (fora da tela cheia e de campos de texto)
   assert.match(room, /aria-label="Ver em grade" title="Ver em grade \(Esc\)"><RiLayoutGridFill/);
   assert.match(room, /function showCallGrid\(\) \{ cancelLiveWatch\(\); selectFallbackSource\(\); setCallGrid\(true\); \}/);

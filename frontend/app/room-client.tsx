@@ -76,7 +76,7 @@ import { StreamAudioControl } from "./room-client/stream-audio-control";
 import { audibleScreenIdsFor, controllerActions } from "./room-client/media-controller-state";
 import { Miniplayer } from "./room-client/miniplayer";
 import { StreamPopoutWindow } from "./room-client/stream-popout-window";
-import { miniplayerSourceFor, popoutFeatures, popoutPictureInPictureTarget, popoutWindowName, popoutsToClose, screensToStopWatching, type PopoutScreen } from "./room-client/stream-popout";
+import { miniplayerSourceFor, nextPopoutSlot, popoutFeatures, popoutPictureInPictureTarget, popoutWindowName, popoutsToClose, screensToStopWatching, type PopoutScreen } from "./room-client/stream-popout";
 import { STREAM_VOLUMES_STORAGE_KEY, clampVolume, defaultStreamVolumeFrom, parseStreamVolumes, playbackBlockedBy, serializeStreamVolumes, streamVolumeKey, streamVolumeOf, toggledStreamVolume, withStreamVolume, type StreamVolumes } from "./room-client/stream-volume";
 import { audioCountersDelta, lossPercentBetween, lowUploadNotice, median, readInboundAudio, readOutboundVideoBytes, readSelectedPair, summarizeUploadTest, worstRoute, type AudioCounters, type ConnectionTestResult } from "./room-client/network-diagnostics";
 import { PRIORITY_SAMPLE_MS, UPLOAD_CEILING_IDLE, UPLOAD_LOW_RATIO, VOICE_PRIORITY_IDLE, effectiveScreenKbps, screenCeilingReason, stepUploadCeiling, stepVoicePriority, uploadSaturationSuspected, type CeilingReason } from "./room-client/voice-priority";
@@ -292,6 +292,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const defaultStreamVolumeRef = useRef(1);
   // Transmissões abertas em outra janela (about:blank do mesmo documento, desenhado por portal).
   const popoutWindowsRef = useRef(new Map<string, Window>());
+  const popoutSlotsRef = useRef(new Map<string, number>());
   const chatLogRef = useRef<HTMLDivElement>(null);
   // Rolagem do chat: acompanha o fim só se a pessoa já estava nele; ao entrar uma página antiga por cima, a leitura não sai do lugar.
   const chatPinnedToEndRef = useRef(true);
@@ -2003,6 +2004,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       presenceConfirmedRef.current = false;
       forceFreshSessionRef.current = false;
       nextReconnectAtRef.current = null;
+      // A sessão sincronizada é desta chamada: este componente continua montado ao trocar de sala, e sem isto o filme
+      // seguia junto e era anunciado na chamada seguinte. Só local: quem fica recebe o fim pelo backend (saída do condutor).
+      stopSyncSession(false);
+      closeSyncModal();
+      setVote(null);
       closeVoiceMesh();
       stopCurrentScreen(false);
       void stopCamera(false);
@@ -4827,10 +4833,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   function openStreamPopout(sourceId: string) {
     const existing = popoutWindowsRef.current.get(sourceId);
     if (existing && !existing.closed) { existing.focus(); return; }
+    const openIds = openPopoutIds();
+    const slot = nextPopoutSlot([...popoutSlotsRef.current].filter(([id]) => openIds.has(id)).map(([, used]) => used));
     let win: Window | null = null;
-    try { win = window.open("", popoutWindowName(sourceId), popoutFeatures(window.screen as Screen & PopoutScreen)); } catch { win = null; }
+    try { win = window.open("", popoutWindowName(sourceId), popoutFeatures(window.screen as Screen & PopoutScreen, slot)); } catch { win = null; }
     if (!win) { popoutFallback(sourceId); return; }
     popoutWindowsRef.current.set(sourceId, win);
+    popoutSlotsRef.current.set(sourceId, slot);
     setStreamPopouts((current) => [...current.filter((item) => item.id !== sourceId), { id: sourceId, win }]);
   }
 
@@ -7922,7 +7931,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             {onInviteToCall && <button type="button" className={CALL_PILL_BUTTON_CLASS} onClick={onInviteToCall}><RiUserAddFill className="h-4 w-4" />Convidar</button>}
             {isCurrentVoiceChannel && !syncSession && <button type="button" className={CALL_PILL_BUTTON_CLASS} onClick={() => void runOutsidePlayerFullscreen(requestSyncSessionToggle)}><RiMovieFill className="h-4 w-4" />Escolher atividade</button>}
           </div>}
-          {!callGridActive && callStripTiles.length > 0 && <CallMembersRow tiles={callStripTiles} onSelect={selectCallTile} onStopWatching={stopWatchingBroadcast} localUserId={user.id} onParticipantMenu={onOpenParticipantMenu ? (participant, anchor) => onOpenParticipantMenu(participant.userId, participant.displayName, anchor) : undefined} />}
+          {!callGridActive && callStripTiles.length > 0 && <CallMembersRow tiles={callStripTiles} onSelect={selectCallTile} onStopWatching={stopWatchingBroadcast} controllerFor={tileController} localUserId={user.id} onParticipantMenu={onOpenParticipantMenu ? (participant, anchor) => onOpenParticipantMenu(participant.userId, participant.displayName, anchor) : undefined} />}
           {/* Host centralizado acima da barra: menus de mic/fone e soundboard abertos POR ESTA barra
               entram aqui por portal (workspace-client.tsx, origin "call"), não no painel da sidebar. */}
           {isConnectedToVoice && !playerFullscreen && <div className={`call-controls-wrap relative shrink-0 ${STAGE_CHROME_MOTION} ${callStageHidden ? "pointer-events-none translate-y-3 opacity-0" : ""}`}><div ref={onCallBarPopoverHost} className="call-bar-popover-host absolute bottom-full left-1/2 z-[600] h-0 w-0" /><div className="call-controls-bar flex flex-wrap items-center justify-center gap-2 pt-1" role="toolbar" aria-label="Controles da chamada">{renderCallControls()}</div><div ref={setStreamButtonsHost} className="call-stream-buttons flex items-center justify-center gap-2 pt-2 empty:hidden md:absolute md:bottom-0 md:right-3 md:top-1 md:pt-0" /></div>}

@@ -41,3 +41,18 @@ test("room-client manda o heartbeat pelo builder e liga o `ended` antes do await
   const stop = room.slice(room.indexOf("async function stopCurrentScreen("), room.indexOf("stopCurrentScreenRef.current = stopCurrentScreen"));
   assert.ok(stop.indexOf("sendMediaPresence()") < stop.indexOf("await "), "presença sem tela sai antes dos awaits da parada");
 });
+
+// A sessão sincronizada seguia a pessoa ao trocar de sala (2026-12-24): o RoomClient continua montado, então a saída da
+// chamada precisa encerrá-la antes de a próxima malha abrir (dataChannel.onopen reanuncia a sessão de quem conduz).
+test("sair da chamada encerra a sessão sincronizada e não a leva para a próxima", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const room = await readFile(new URL("../frontend/app/room-client.tsx", import.meta.url), "utf8");
+  const end = room.indexOf("  }, [activeVoiceChannelId]);", room.indexOf("const checkStuckVoice"));
+  const cleanup = room.slice(room.lastIndexOf("    return () => {", end), end);
+  assert.match(cleanup, /connection\.dispose\(\)/, "recorte errado: não é a limpeza da conexão de voz");
+  const stop = cleanup.indexOf("stopSyncSession(false);");
+  assert.ok(stop > cleanup.indexOf('localSessionIdRef.current = "";'), "só depois de soltar a sessão de voz: não pode anunciar nada na sinalização");
+  assert.ok(stop < cleanup.indexOf("closeVoiceMesh();"), "antes de a malha fechar e a fila de intenções ser descartada");
+  assert.match(cleanup, /closeSyncModal\(\);/);
+  assert.match(cleanup, /setVote\(null\);/);
+});

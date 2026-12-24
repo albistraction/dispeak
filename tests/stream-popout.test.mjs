@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { POPOUT_NAME_PREFIX, popoutDocumentTitle, popoutEligible, popoutFeatures, popoutPictureInPictureTarget, popoutWindowName, popoutsToClose, miniplayerSourceFor, screensToStopWatching } from "../frontend/app/room-client/stream-popout.ts";
+import { POPOUT_NAME_PREFIX, popoutDocumentTitle, popoutEligible, popoutFeatures, popoutPictureInPictureTarget, popoutWindowName, popoutsToClose, miniplayerSourceFor, nextPopoutSlot, screensToStopWatching } from "../frontend/app/room-client/stream-popout.ts";
 import { audibleScreenIdsFor, controllerActions, controllerPinned, controllerVisible } from "../frontend/app/room-client/media-controller-state.ts";
 
 const root = new URL("../", import.meta.url);
@@ -30,6 +30,16 @@ test("outra janela: 16:9, 60% da área útil e centralizada no monitor da janela
   assert.equal(popoutFeatures({ availWidth: 1920, availHeight: 1040, availLeft: 0, availTop: 0 }), "popup=yes,width=1152,height=648,left=384,top=196");
   assert.equal(popoutFeatures({ availWidth: 2560, availHeight: 1400, availLeft: -2560, availTop: 0 }), "popup=yes,width=1280,height=720,left=-1920,top=340", "segundo monitor à esquerda");
   assert.match(popoutFeatures({ availWidth: 0, availHeight: 0 }), /^popup=yes,width=\d+,height=\d+,left=-?\d+,top=-?\d+$/);
+});
+
+test("duas transmissões em outras janelas: a segunda abre deslocada, nunca em cima da primeira", () => {
+  const screen = { availWidth: 1920, availHeight: 1040, availLeft: 0, availTop: 0 };
+  assert.equal(popoutFeatures(screen, 1), "popup=yes,width=1152,height=648,left=432,top=244");
+  const places = Array.from({ length: 12 }, (_, slot) => popoutFeatures(screen, slot).match(/\d+/g).map(Number));
+  for (const [width, height, left, top] of places) assert.ok(left + width <= 1920 && top + height <= 1040, "sempre inteira no monitor");
+  assert.equal(nextPopoutSlot([]), 0);
+  assert.equal(nextPopoutSlot([0, 1]), 2);
+  assert.equal(nextPopoutSlot([1]), 0, "fechar a primeira libera o lugar dela");
 });
 
 test("outra janela: título em pt-BR e fechamento quando a fonte acaba ou a pessoa sai da chamada", () => {
