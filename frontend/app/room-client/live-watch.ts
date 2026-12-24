@@ -6,7 +6,8 @@
 // se demorar e, se nunca chegar, mostrar um erro claro com "Tentar de novo".
 // Pura (sem DOM nem React) para o teste executar (tests/live-watch.test.mjs).
 export type LiveWatchKind = "screen" | "camera" | "sync";
-export type LiveWatchRequest = { userId: string; kind: LiveWatchKind };
+/** `inGrid`: pedido feito em "Só transmissões" — a tela entra lado a lado na grade, sem abrir o player ampliado. */
+export type LiveWatchRequest = { userId: string; kind: LiveWatchKind; inGrid?: boolean };
 export type LiveWatchState =
   | { phase: "idle" }
   | { phase: "connecting"; request: LiveWatchRequest; startedAt: number; attempt: number }

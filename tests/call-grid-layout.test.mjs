@@ -167,6 +167,40 @@ test("pickDefaultFocusTile: primeira tela, senão quem falou por último, senão
   assert.equal(pickDefaultFocusTile([], "ana"), null);
 });
 
+test("splitViewTiles: só telas, e na grade apenas as escolhidas lado a lado", () => {
+  const { splitViewTiles } = layoutModule;
+  const ids = (list) => list.map((tile) => tile.id);
+  const split = (tiles, hidden = [], connectingUserId = null) => splitViewTiles(tiles, { hiddenIds: new Set(hidden), connectingUserId });
+  const camera = { kind: "stream", id: "cam", focusId: "cam", source: { id: "cam", userId: "fora", displayName: "fora", kind: "camera", stream: { id: "cam" }, local: false } };
+  const others = [{ kind: "sync", id: "sync", focusId: "sync", title: "Filme" }, camera, personTile("ana")];
+  const mine = screenTile("local-screen", "eu");
+  mine.source.local = true;
+  const none = split([...others, screenTile("s1", "ana", false), screenTile("s2", "bia", false)]);
+  assert.deepEqual(ids(none.screens), ["s1", "s2"], "sessão, webcam e participante ficam de fora");
+  assert.deepEqual(ids(none.shown), ["s1", "s2"], "nada escolhido: as capas aparecem para escolher");
+  const tiles = [screenTile("s1", "ana"), screenTile("s2", "bia"), screenTile("s3", "caio", false)];
+  assert.deepEqual(ids(split(tiles).shown), ["s1", "s2"], "assistidas lado a lado; a não assistida fica só no seletor");
+  assert.deepEqual(ids(split(tiles, ["s1"]).shown), ["s2"]);
+  assert.deepEqual(ids(split(tiles, [], "caio").shown), ["s1", "s2", "s3"], "a que está conectando já ocupa a vaga");
+  assert.deepEqual(ids(split([mine, screenTile("s1", "ana", false)]).shown), ["local-screen", "s1"], "a minha tela não conta como escolha");
+  assert.deepEqual(ids(split([mine], ["local-screen"]).shown), []);
+  assert.deepEqual(split(others), { screens: [], shown: [] });
+});
+
+test("fitCallGrid: em Só transmissões uma tela sozinha ocupa a área toda", () => {
+  assert.equal(layoutModule.fitCallGrid(1, 1600, 900, undefined, Infinity).tileWidth, 1550);
+});
+
+test("Só transmissões no código: o Assistir abre na grade e a tela escondida fica muda", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const room = await readFile(new URL("../frontend/app/room-client.tsx", import.meta.url), "utf8");
+  assert.match(room, /requestLiveWatch\(tile\.source\.userId, "screen", true\)/);
+  assert.match(room, /if \(state\.request\.inGrid\) \{ cancelLiveWatch\(\); return true; \}/);
+  assert.match(room, /const liveWatchActive = liveWatch\.phase !== "idle" && !liveWatch\.request\.inGrid && !focusedBroadcast;/);
+  assert.match(room, /\.filter\(\(id\) => !\(streamsOnly && callGridActive && !callViewMinimized && hiddenSplitIds\.has\(id\) && !poppedOutIds\.has\(id\)\)\)/);
+  assert.match(room, /aria-pressed=\{streamsOnly\} onClick=\{toggleStreamsOnly\} aria-label="Só transmissões"/);
+});
+
 test("arrangeCallTiles: telas primeiro, ordem estável e sem quem está sem vídeo quando pedido", () => {
   const { arrangeCallTiles } = layoutModule;
   const camera = { id: "s9:cam", userId: "bia", displayName: "bia", kind: "camera", stream: { id: "cam" }, local: false };
@@ -244,7 +278,7 @@ test("grade e Foco no código: +K, divisor acessível, preferências lembradas e
   const workspace = await read("frontend/app/workspace-client.tsx");
   const hook = await read("frontend/app/room-client/use-call-speaker-ranks.ts");
   // grade: ResizeObserver + fitCallGrid, margem e espaço vindos do cálculo, +K abre o Foco
-  assert.match(grid, /const fit = fitCallGrid\(tiles\.length \+ \(trailing \? 1 : 0\), size\.width, size\.height\);/);
+  assert.match(grid, /const fit = fitCallGrid\(tiles\.length \+ \(trailing \? 1 : 0\), size\.width, size\.height, undefined, streamsOnly \? Infinity : undefined\);/);
   assert.match(grid, /style=\{\{ padding: `\$\{fit\.paddingY\}px \$\{fit\.paddingX\}px` \}\}/);
   assert.match(grid, /className="call-grid-overflow [^"]*"[^>]*onClick=\{onShowOverflow\}><span[^>]*>\+\{fit\.hiddenCount\}<\/span>/);
   // quadradinho inteiro é botão: fixa ou solta (Enter/Espaço nativos do <button>)

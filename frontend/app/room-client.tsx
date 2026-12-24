@@ -2,7 +2,7 @@
 
 import { FormEvent, type PointerEvent as ReactPointerEvent, Suspense, forwardRef, lazy, useCallback, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { RiExternalLinkFill, RiPictureInPictureExitFill, RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiArrowDownSFill, RiAttachmentFill, RiPencilFill, RiEmotionFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill, RiVideoOnFill, RiVideoOffFill, RiMovieFill, RiSoundModuleFill, RiLayoutGridFill, RiErrorWarningFill, RiLoader4Fill, RiRefreshFill, RiRestartFill, RiHistoryFill, RiPulseFill, RiChat3Fill, RiUserAddFill, RiLayoutTop2Fill, RiMore2Fill, RiCollapseDiagonalFill } from "@remixicon/react";
+import { RiExternalLinkFill, RiPictureInPictureExitFill, RiCastFill, RiHashtag, RiMicFill, RiMicOffFill, RiHeadphoneFill, RiPauseFill, RiPhoneFill, RiPlayFill, RiSkipForwardFill, RiVolumeUpFill, RiVolumeMuteFill, RiStarFill, RiArrowDownSFill, RiAttachmentFill, RiPencilFill, RiEmotionFill, RiGroupFill, RiPlayListFill, RiImageFill as ImageIcon, RiAccountCircleFill, RiReplyFill, RiSearchFill, RiStopFill, RiCloseFill, RiVideoOnFill, RiVideoOffFill, RiMovieFill, RiSoundModuleFill, RiLayoutColumnFill, RiLayoutGridFill, RiErrorWarningFill, RiLoader4Fill, RiRefreshFill, RiRestartFill, RiHistoryFill, RiPulseFill, RiChat3Fill, RiUserAddFill, RiLayoutTop2Fill, RiMore2Fill, RiCollapseDiagonalFill } from "@remixicon/react";
 import type { EmojiSelection } from "./complete-emoji-picker";
 import { ApiError, api, apiUrl } from "./api-client";
 import ChatVoiceNote from "./chat-voice-note";
@@ -53,7 +53,8 @@ import { InviteMessageEmbed, extractInviteLink } from "./room-client/invite-mess
 import { MediaTile } from "./room-client/media-tile";
 import { SourceTile } from "./room-client/source-tile";
 import { CallGrid, CallMembersRow, CallStreamVideo, CallTile, type TileStreamController } from "./room-client/call-grid";
-import { CALL_STAGE_IDLE_MS, arrangeCallTiles, buildCallTiles, pickDefaultFocusTile, type CallGridParticipant, type CallGridSource, type CallGridTile } from "./room-client/call-grid-layout";
+import { CALL_STAGE_IDLE_MS, arrangeCallTiles, buildCallTiles, pickDefaultFocusTile, splitViewTiles, type CallGridParticipant, type CallGridSource, type CallGridTile, type CallStreamTile } from "./room-client/call-grid-layout";
+import { StreamPicker } from "./room-client/stream-picker";
 import { useCallSpeakerRanks } from "./room-client/use-call-speaker-ranks";
 import { ScreenShareDialog } from "./room-client/screen-share-dialog";
 import { aggregateCallStatus, classifyTicketFailure, closeCodeForcesFreshSession, computeBackoffDelayMs, decideOfferCollision, decideSessionResumption, iceCandidateMatchesRemoteDescription, iceRouteIsStable, isPolitePeer, offerComesFromNewConnection, offerResendDelayMs, offerRestartsIce, perPeerStatus, resumeSessionIdFor, shouldForceRelay, shouldHardResetVoice, shouldTeardownAfterSignalingLoss, type SignalingPhase } from "./room-client/connection-recovery";
@@ -634,6 +635,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const [callGridOpen, setCallGridOpen] = useState(false);
   // Foco sem player: id do quadradinho em destaque (participante sem webcam ou tela ainda não assistida). Fonte com player usa selectedBroadcastId.
   const [pinnedTileId, setPinnedTileId] = useState("");
+  // "Só transmissões": a grade mostra apenas telas. Escondidas = as que não dá para deixar de baixar (a minha, as recebidas por P2P).
+  const [streamsOnly, setStreamsOnly] = useState(false);
+  const [hiddenSplitIds, setHiddenSplitIds] = useState<ReadonlySet<string>>(new Set());
   const [micMuted, setMicMuted] = useState(false);
   const [outputMuted, setOutputMutedState] = useState(false);
   const [screenVolume, setScreenVolume] = useState(1);
@@ -784,7 +788,11 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   // A grade só existe com voz conectada: fora da chamada o pedido de grade fica guardado e
   // volta sozinho na próxima entrada.
   // Pedido de "Assistir" em andamento abre o player na hora (em "Conectando…"), antes da mídia chegar.
-  const liveWatchActive = liveWatch.phase !== "idle" && !focusedBroadcast;
+  // (o pedido feito em "Só transmissões" abre dentro da grade, sem o player).
+  const liveWatchActive = liveWatch.phase !== "idle" && !liveWatch.request.inGrid && !focusedBroadcast;
+  const splitConnectingUserId = liveWatch.phase === "connecting" && liveWatch.request.inGrid ? liveWatch.request.userId : null;
+  const splitView = splitViewTiles(callTiles, { hiddenIds: hiddenSplitIds, connectingUserId: splitConnectingUserId });
+  const gridTiles = streamsOnly ? splitView.shown : displayTiles;
   const liveWatchName = liveWatch.phase === "idle" ? "" : callParticipants.find((item) => item.userId === liveWatch.request.userId)?.displayName ?? "";
   // Destaque sem player (Foco): some sozinho — e a grade volta — quando o quadradinho fixado sai da chamada ou a tela dele termina.
   const pinnedTile = callGridOpen && isConnectedToVoice && !focusedBroadcast && !liveWatchActive && pinnedTileId ? callTiles.find((tile) => tile.id === pinnedTileId) ?? null : null;
@@ -796,7 +804,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const aloneInCall = callGridActive && callTiles.length === 1 && callTiles[0].kind === "participant";
   const callStageHidden = stageIdle && broadcastActive;
   // Fileira de membros do Foco: todos os outros, na ordem da grade, sem repetir o destaque (nem segundo <video> para a fonte ampliada).
-  const callStripTiles = displayTiles.filter((tile) => tile.focusId !== selectedBroadcastId && tile.id !== pinnedTile?.id);
+  const callStripTiles = (streamsOnly ? splitView.screens : displayTiles).filter((tile) => tile.focusId !== selectedBroadcastId && tile.id !== pinnedTile?.id);
   const focusedStreamTrack = focusedBroadcast && selectedBroadcastId !== "sync" ? callSources.find((source) => source.id === selectedBroadcastId)?.stream?.getVideoTracks()[0] ?? null : null;
   // Depuração da transmissão para todos (decisão do dono, 2026-11-10): o painel só lê getStats local, nada vai ao servidor.
   // A exceção é o relatório automático de transmissão ruim (ADR 0006, qualityTick abaixo), com aviso e opção de desligar.
@@ -822,7 +830,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const miniplayerSync = callViewMinimized && miniplayerSourceId === "sync" && Boolean(syncSession);
   const miniplayerAvailable = Boolean(miniplayerSource) || miniplayerSync;
   // Telas que tocam áudio agora: a ampliada, a fixada no Foco, todas as assistidas na grade, as de outra janela e a do miniplayer.
-  const audibleScreenIds = audibleScreenIdsFor({ screenIds: remoteBroadcasts.filter((item) => item.kind === "screen").map((item) => item.id), poppedOutIds, minimized: callViewMinimized, miniplayerSourceId, stageActive: broadcastActive, selectedId: selectedBroadcastId, pinnedId: pinnedTile?.kind === "stream" ? pinnedTile.id : "", gridActive: callGridActive, pictureInPictureId: streamPictureInPicture ? selectedBroadcastId : "" });
+  const audibleScreenIds = audibleScreenIdsFor({ screenIds: remoteBroadcasts.filter((item) => item.kind === "screen").map((item) => item.id).filter((id) => !(streamsOnly && callGridActive && !callViewMinimized && hiddenSplitIds.has(id) && !poppedOutIds.has(id))), poppedOutIds, minimized: callViewMinimized, miniplayerSourceId, stageActive: broadcastActive, selectedId: selectedBroadcastId, pinnedId: pinnedTile?.kind === "stream" ? pinnedTile.id : "", gridActive: callGridActive, pictureInPictureId: streamPictureInPicture ? selectedBroadcastId : "" });
   const audibleScreensKey = audibleScreenIds.join("|");
   const playerSourceKind = viewingSyncSession ? "sync" : selectedRemoteBroadcast?.kind ?? (selectedBroadcastId === "local-camera" ? "camera" : "screen");
   const playerActions = controllerActions({ kind: playerSourceKind, local: selectedBroadcastId === "local-screen" || selectedBroadcastId === "local-camera", hasStream: liveSourceIds.has(selectedBroadcastId), stoppable: Boolean(selectedRemoteBroadcast) && announcedScreens.some((item) => item.id === selectedBroadcastId), youtube: viewingSyncSession && syncSession?.kind === "youtube", conductor: Boolean(syncSession?.conductor) }, { variant: "player", popoutSupported: true, pictureInPictureSupported: true });
@@ -6850,6 +6858,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     if (state.phase === "idle") return false;
     const match = matchLiveWatch(state.request, { localUserId: user.id, remote: remoteBroadcastsRef.current, localScreen: Boolean(screenStreamRef.current), localCamera: Boolean(cameraStreamRef.current), sync: Boolean(syncSessionRef.current) });
     if (!match) return false;
+    if (state.request.inGrid) { cancelLiveWatch(); return true; } // já está na grade: não amplia
     if (match.type === "sync") selectSyncView();
     else if (match.type === "local") {
       const stream = match.kind === "screen" ? screenStreamRef.current : cameraStreamRef.current;
@@ -6880,10 +6889,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (voicePeerInfoBySessionRef.current.has(item.sessionId)) requestScreenMeshFallback(item.sessionId, item.streamId);
   }
 
-  function requestLiveWatch(userId: string, kind: "screen" | "camera" | "sync") {
+  function requestLiveWatch(userId: string, kind: "screen" | "camera" | "sync", inGrid = false) {
     setLiveSourcePickerOpen(false);
     setPinnedTileId("");
-    setLiveWatch(startLiveWatch({ userId, kind }, Date.now()));
+    setLiveWatch(startLiveWatch({ userId, kind, inGrid }, Date.now()));
     if (!fulfillPendingLiveWatch() && kind === "screen" && !endLiveWatchIfScreenGone(userId)) {
       requestMissingScreenAnnouncement(userId);
       subscribeAnnouncedScreen(userId);
@@ -7134,6 +7143,33 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     cancelLiveWatch();
     selectFallbackSource();
     setPinnedTileId(tile.id);
+  }
+
+  // "Só transmissões" (cabeçalho do palco): liga na grade, mesmo vindo de uma tela ampliada; desliga mostrando todo mundo de novo.
+  function toggleStreamsOnly() {
+    const next = !streamsOnly;
+    cancelLiveWatch();
+    setHiddenSplitIds(new Set());
+    setStreamsOnly(next);
+    if (next) showCallGrid();
+  }
+
+  // Põe ou tira uma tela da grade. Tirar para de baixar; o que não tem assinatura para soltar (a minha tela, P2P) só se esconde.
+  function toggleSplitStream(tile: CallStreamTile) {
+    if (!tile.source.stream) {
+      if (tile.source.userId !== splitConnectingUserId) requestLiveWatch(tile.source.userId, "screen", true);
+      return;
+    }
+    const hide = !hiddenSplitIds.has(tile.id);
+    if (hide) stopWatchingBroadcast(tile.id);
+    const stillReceiving = tile.source.local || remoteBroadcastsRef.current.some((item) => item.id === tile.id);
+    setHiddenSplitIds((current) => { const next = new Set(current); if (hide && stillReceiving) next.add(tile.id); else next.delete(tile.id); return next; });
+  }
+
+  // Na grade de "Só transmissões", a capa abre ali mesmo; a tela que já toca amplia, como na grade comum.
+  function selectGridTile(tile: CallGridTile) {
+    if (streamsOnly && tile.kind === "stream" && !tile.source.stream) toggleSplitStream(tile);
+    else selectCallTile(tile);
   }
 
   // Grade → Foco sem nada fixado (botão do cabeçalho e o "+K"): a primeira tela; senão quem falou por último; senão o primeiro
@@ -7680,12 +7716,13 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
             <span aria-hidden="true" className="shrink-0 text-stone-400">{messageScope === "direct" ? <RiPhoneFill className="h-5 w-5" /> : channel.kind === "text" ? <RiHashtag className="h-5 w-5" /> : <RiVolumeUpFill className="h-5 w-5" />}</span>
             <h2 className="min-w-0 truncate text-base font-semibold leading-5 text-white">{messageScope === "direct" ? directPeerName ?? channel.name : channel.name}</h2>
             <span className="hidden h-5 w-px shrink-0 bg-white/20 md:block" aria-hidden="true" />
-            <p className="hidden min-w-0 truncate text-sm text-stone-400 md:block">{callGridActive ? `${callParticipants.length} ${callParticipants.length === 1 ? "pessoa" : "pessoas"} na chamada` : pinnedTile ? (pinnedTile.kind === "participant" ? `${pinnedTile.participant.displayName} em destaque` : pinnedTile.kind === "stream" ? `${pinnedTile.source.displayName} — tela` : "Sessão sincronizada") : viewingSyncSession ? (syncSession?.conductor ? "Sessão sincronizada · você conduz" : "Sessão sincronizada") : selectedRemoteBroadcast ? `${selectedRemoteBroadcast.displayName} — ${selectedRemoteBroadcast.kind === "screen" ? "tela" : "webcam"}` : "Transmissão ao vivo"}</p>
+            <p className="hidden min-w-0 truncate text-sm text-stone-400 md:block">{callGridActive && streamsOnly ? "Só transmissões" : callGridActive ? `${callParticipants.length} ${callParticipants.length === 1 ? "pessoa" : "pessoas"} na chamada` : pinnedTile ? (pinnedTile.kind === "participant" ? `${pinnedTile.participant.displayName} em destaque` : pinnedTile.kind === "stream" ? `${pinnedTile.source.displayName} — tela` : "Sessão sincronizada") : viewingSyncSession ? (syncSession?.conductor ? "Sessão sincronizada · você conduz" : "Sessão sincronizada") : selectedRemoteBroadcast ? `${selectedRemoteBroadcast.displayName} — ${selectedRemoteBroadcast.kind === "screen" ? "tela" : "webcam"}` : "Transmissão ao vivo"}</p>
             {!callGridActive && <StreamViewersBadge viewers={focusedScreenViewers} className="shrink-0" />}
             <div className="ml-auto flex shrink-0 items-center gap-2">
               {audioPlaybackBlocked && <Button size="sm" variant="primary" onClick={() => void playRemoteAudio()}>Ativar áudio</Button>}
               {(focusedBroadcast || pinnedTile) && callTiles.length > 1 && <IconButton size="sm" className={STAGE_HEADER_BUTTON_CLASS} onClick={showCallGrid} aria-label="Ver em grade" title="Ver em grade (Esc)"><RiLayoutGridFill className="h-5 w-5" /></IconButton>}
-              {callGridActive && callTiles.length > 1 && <IconButton size="sm" className={STAGE_HEADER_BUTTON_CLASS} onClick={enterCallFocus} aria-label="Modo foco" title="Modo foco: um em destaque e os outros embaixo"><RiLayoutTop2Fill className="h-5 w-5" /></IconButton>}
+              {isConnectedToVoice && !liveWatchActive && (streamsOnly || splitView.screens.length > 0) && <IconButton size="sm" active={streamsOnly} className={STAGE_HEADER_BUTTON_CLASS} aria-pressed={streamsOnly} onClick={toggleStreamsOnly} aria-label="Só transmissões" title={streamsOnly ? "Mostrar todo mundo" : "Só transmissões: escolha quais ver lado a lado"}><RiLayoutColumnFill className="h-5 w-5" /></IconButton>}
+              {callGridActive && callTiles.length > 1 && (!streamsOnly || gridTiles.length > 0) && <IconButton size="sm" className={STAGE_HEADER_BUTTON_CLASS} onClick={enterCallFocus} aria-label="Modo foco" title="Modo foco: um em destaque e os outros embaixo"><RiLayoutTop2Fill className="h-5 w-5" /></IconButton>}
               <IconButton size="sm" active={chatOpenDuringBroadcast} className={STAGE_HEADER_BUTTON_CLASS} aria-pressed={chatOpenDuringBroadcast} onClick={() => setChatOpenDuringBroadcast((open) => !open)} aria-label={chatOpenDuringBroadcast ? "Ocultar chat" : "Abrir chat"} title={chatOpenDuringBroadcast ? "Ocultar chat" : "Abrir chat"}><RiChat3Fill className="h-5 w-5" /></IconButton>
               <IconButton size="sm" className={STAGE_HEADER_BUTTON_CLASS} onClick={closeBroadcastPanel} aria-label={callGridActive || pinnedTile ? "Fechar grade da chamada" : "Fechar player ao vivo"} title={callGridActive || pinnedTile ? "Fechar painel" : "Fechar player"}><RiCollapseDiagonalFill className="h-5 w-5" /></IconButton>
               <StageMenu triggerClassName={STAGE_HEADER_BUTTON_CLASS} items={[
@@ -7810,7 +7847,9 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
           <div className="flex min-h-[30px] items-center justify-between gap-3.5 rounded-lg bg-stone-900 px-3 py-1.5 text-xs text-stone-400" hidden={callGridActive || Boolean(pinnedTile)}>
             <div className="truncate">{viewingSyncSession && syncSession ? <>{syncSession.kind === "youtube" ? "Player oficial do YouTube" : "URL direta"} • mídia não passa pelo Dispeak{syncSession.conductor && ` • ${Object.keys(syncReady).length} ${Object.keys(syncReady).length === 1 ? "conectado" : "conectados"}`}</> : selectedBroadcastId === "local-screen" ? <>Transmissão local • até Full HD/{screenTargetFpsRef.current} fps • áudio {screenHasAudio ? "ligado" : "indisponível/desligado"}{screenBottleneck && <span className="text-warn-300"> • gargalo: {SCREEN_BOTTLENECK_LABELS[screenBottleneck]}</span>}</> : "Transmissão selecionada"}</div>
           </div>
-          {callGridActive && <CallGrid tiles={displayTiles} onSelect={selectCallTile} onStopWatching={stopWatchingBroadcast} controllerFor={tileController} onShowOverflow={enterCallFocus} localUserId={user.id} onParticipantMenu={onOpenParticipantMenu ? (participant, anchor) => onOpenParticipantMenu(participant.userId, participant.displayName, anchor) : undefined} />}
+          {callGridActive && (!streamsOnly || gridTiles.length > 0) && <CallGrid tiles={gridTiles} streamsOnly={streamsOnly} connectingUserId={splitConnectingUserId} onSelect={selectGridTile} onStopWatching={stopWatchingBroadcast} controllerFor={tileController} onShowOverflow={enterCallFocus} localUserId={user.id} onParticipantMenu={onOpenParticipantMenu ? (participant, anchor) => onOpenParticipantMenu(participant.userId, participant.displayName, anchor) : undefined} />}
+          {callGridActive && streamsOnly && gridTiles.length === 0 && splitView.screens.length > 0 && <p className="grid min-h-[340px] flex-1 place-items-center text-sm text-stone-400">Escolha abaixo uma transmissão para ver na grade.</p>}
+          {callGridActive && streamsOnly && <StreamPicker screens={splitView.screens} shownIds={new Set(gridTiles.map((tile) => tile.id))} connectingUserId={splitConnectingUserId} failure={liveWatch.phase === "failed" && liveWatch.request.inGrid ? { title: liveWatchTitle(liveWatch), description: liveWatchDescription(liveWatch, liveWatchName), onRetry: liveWatch.reason === "ended" ? undefined : retryLiveWatchNow } : null} onToggle={toggleSplitStream} onShowEveryone={toggleStreamsOnly} />}
           {/* sozinho na chamada: dois botões pequenos logo acima da barra, no lugar do cartão de convite */}
           {aloneInCall && (onInviteToCall || (isCurrentVoiceChannel && !syncSession)) && <div className={`call-empty-actions flex shrink-0 flex-wrap items-center justify-center gap-2 ${STAGE_CHROME_MOTION} ${callStageHidden ? "pointer-events-none translate-y-3 opacity-0" : ""}`}>
             {onInviteToCall && <button type="button" className={CALL_PILL_BUTTON_CLASS} onClick={onInviteToCall}><RiUserAddFill className="h-4 w-4" />Convidar</button>}

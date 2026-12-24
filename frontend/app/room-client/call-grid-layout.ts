@@ -40,7 +40,7 @@ export type CallGridFit = CallGridLayout & { gap: number; paddingX: number; padd
 
 /** Maior grade 16:9 que cabe em `width`×`height` (já descontada a margem) com quadradinhos de pelo menos `minWidth`: tenta N, N−1, N−2… vagas.
  *  Nem duas cabem no mínimo: desenha até duas do tamanho que der (um quadradinho + "+K"), para nunca sumir com tudo. */
-export function fitCallGrid(count: number, width: number, height: number, minWidth = CALL_TILE_MIN_WIDTH): CallGridFit {
+export function fitCallGrid(count: number, width: number, height: number, minWidth = CALL_TILE_MIN_WIDTH, soloMaxWidth = CALL_SOLO_MAX_WIDTH): CallGridFit {
   const padding = callGridPadding(width, height);
   const innerWidth = width - padding.x * 2, innerHeight = height - padding.y * 2;
   const empty: CallGridFit = { columns: 0, rows: 0, tileWidth: 0, tileHeight: 0, gap: callGridGap(count), paddingX: padding.x, paddingY: padding.y, slots: 0, visibleCount: 0, hiddenCount: 0 };
@@ -50,7 +50,7 @@ export function fitCallGrid(count: number, width: number, height: number, minWid
   if (slots < 2) slots = Math.min(count, 2);
   const gap = callGridGap(slots);
   const fitted = bestGridLayout(slots, innerWidth, innerHeight, gap);
-  const layout = slots === 1 && fitted.tileWidth > CALL_SOLO_MAX_WIDTH ? { ...fitted, tileWidth: CALL_SOLO_MAX_WIDTH, tileHeight: Math.floor(CALL_SOLO_MAX_WIDTH / CALL_GRID_ASPECT) } : fitted;
+  const layout = slots === 1 && fitted.tileWidth > soloMaxWidth ? { ...fitted, tileWidth: soloMaxWidth, tileHeight: Math.floor(soloMaxWidth / CALL_GRID_ASPECT) } : fitted;
   const visibleCount = slots === count ? count : slots - 1;
   return { ...layout, gap, paddingX: padding.x, paddingY: padding.y, slots, visibleCount, hiddenCount: count - visibleCount };
 }
@@ -158,6 +158,17 @@ export function arrangeCallTiles(tiles: CallGridTile[], options: { showNonVideo?
     people.sort((left, right) => order(left) - order(right));
   }
   return [...media, ...people];
+}
+
+export type CallStreamTile = Extract<CallGridTile, { kind: "stream" }>;
+
+/** "Só transmissões": `screens` são todas as telas ativas (o seletor); `shown` são as que ocupam a grade — as assistidas que não
+ *  foram escondidas e a que está conectando. Sem nenhuma tela de outra pessoa escolhida, as capas entram também, para escolher ali. */
+export function splitViewTiles(tiles: readonly CallGridTile[], options: { hiddenIds: ReadonlySet<string>; connectingUserId: string | null }): { screens: CallStreamTile[]; shown: CallStreamTile[] } {
+  const screens = tiles.filter((tile): tile is CallStreamTile => tile.kind === "stream" && tile.source.kind === "screen");
+  const chosen = (tile: CallStreamTile) => tile.source.stream ? !options.hiddenIds.has(tile.id) : tile.source.userId === options.connectingUserId;
+  const choosing = !screens.some((tile) => !tile.source.local && chosen(tile));
+  return { screens, shown: screens.filter((tile) => chosen(tile) || (choosing && !tile.source.stream)) };
 }
 
 /** Destaque ao entrar no Foco sem nada fixado: a primeira tela transmitida; senão quem falou por último; senão o primeiro participante. */

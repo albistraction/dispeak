@@ -14,6 +14,9 @@ test("o pedido começa conectando, na primeira tentativa, com o título de carre
 });
 
 test("tempo esgotado: repete o pedido uma vez e só então mostra o erro", () => {
+  const inGrid = startLiveWatch({ userId: "ana", kind: "screen", inGrid: true }, 0);
+  assert.equal(liveWatchTimedOut(inGrid, 12_000).next.request.inGrid, true, "a segunda tentativa continua na grade");
+  assert.equal(retryLiveWatch(inGrid, 0).request.inGrid, true, "Tentar de novo também");
   let state = startLiveWatch({ userId: "ana", kind: "screen" }, 0);
   const first = liveWatchTimedOut(state, 12_000);
   assert.equal(first.action, "retry");

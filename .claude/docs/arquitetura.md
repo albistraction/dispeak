@@ -454,6 +454,13 @@ reaproveitam os `MediaStream` que já chegam pela malha/SFU.
   Shift 64, Home/End) entre 64 e 40% do palco; altura e "Esconder/Mostrar
   membros" lembrados (`concord-call-members-row-height`,
   `concord-call-members-row-hidden`, sempre com try/catch).
+- **Só transmissões** (2026-12-23, `streamsOnly`): botão no cabeçalho do palco
+  que deixa na grade apenas telas (`splitViewTiles`), com o seletor
+  `StreamPicker` embaixo. Marcar uma tela pede `requestLiveWatch` com
+  `inGrid`, que assina a mídia sem abrir o player; desmarcar cancela a
+  assinatura. O que não tem assinatura para cancelar (a própria tela, cópia
+  P2P) só sai da grade (`hiddenSplitIds`) e fica mudo. Clicar numa tela que já
+  toca amplia, e a grade volta no mesmo modo. Vale até desligar ou recarregar.
 - **Fora de escopo**: participante com webcam fixado continua indo
   para o player (como antes), e o vídeo da webcam continua `cover` nos
   quadradinhos.

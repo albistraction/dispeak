@@ -740,7 +740,7 @@ test("mantém as fontes independentes, elimina transmissões fantasmas e organiz
   // uma faixa viva (a tela voltou do fallback P2P para o SFU e trocou as faixas no lugar).
   assert.match(room, /event\.track\.kind === "video"\) \{\s*if \(!stream\.getVideoTracks\(\)\.some\(\(track\) => track\.readyState === "live"\)\) removeRemoteBroadcast\(broadcastId\)/);
   // a faixa de baixo nunca repete a fonte ampliada (sem segundo <video> para o mesmo stream)
-  assert.match(room, /const callStripTiles = displayTiles\.filter\(\(tile\) => tile\.focusId !== selectedBroadcastId && tile\.id !== pinnedTile\?\.id\)/);
+  assert.match(room, /const callStripTiles = \(streamsOnly \? splitView\.screens : displayTiles\)\.filter\(\(tile\) => tile\.focusId !== selectedBroadcastId && tile\.id !== pinnedTile\?\.id\)/);
   assert.match(room, /for \(const item of remoteBroadcasts\) callSources\.push\(\{ id: item\.id/);
   assert.match(room, /if \(selectedViewRef\.current === incoming\.id \|\| replacesSelected\) selectBroadcast/);
   assert.doesNotMatch(room, /if \(\(!selectedViewRef\.current && !syncSessionRef\.current\) \|\| selectedViewRef\.current === incoming\.id/);
@@ -2467,7 +2467,7 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   assert.match(layout, /export function bestGridLayout\(count: number, width: number, height: number, gap = CALL_GRID_GAP/);
   assert.match(grid, /new ResizeObserver\(/);
   assert.match(grid, /observer\.disconnect\(\)/);
-  assert.match(layout, /export function fitCallGrid\(count: number, width: number, height: number, minWidth = CALL_TILE_MIN_WIDTH\)/);
+  assert.match(layout, /export function fitCallGrid\(count: number, width: number, height: number, minWidth = CALL_TILE_MIN_WIDTH, soloMaxWidth = CALL_SOLO_MAX_WIDTH\)/);
   assert.match(grid, /className="flex flex-wrap content-center justify-center" style=\{\{ gap: fit\.gap, width: fit\.columns \* fit\.tileWidth \+ \(fit\.columns - 1\) \* fit\.gap \}\}/);
   // quadradinho: rounded-lg, avatar no centro, pílula de nome, anel de fala com token da marca (nunca verde de terceiros), "Ao vivo" em tela
   assert.match(grid, /group @container relative block aspect-video overflow-hidden rounded-\[10px\]/);
@@ -2505,7 +2505,7 @@ test("grade da chamada: quadradinhos 16:9 de participantes e transmissões, com 
   assert.match(room, /const broadcastOpen = focusedBroadcast \|\| liveWatchActive \|\| callGridActive \|\| Boolean\(pinnedTile\);\s*\/\/[^\n]*\n\s*const broadcastActive = broadcastOpen && !callViewMinimized;/);
   assert.match(room, /className="player-shell relative min-h-\[340px\] flex-1 overflow-hidden rounded-xl bg-black" hidden=\{callGridActive\}/);
   // (2026-10-30) "⋯" por participante abre o menu de volume do workspace; sozinho na chamada, a dica "Convide amigos" ocupa uma vaga
-  assert.match(room, /\{callGridActive && <CallGrid tiles=\{displayTiles\} onSelect=\{selectCallTile\} onStopWatching=\{stopWatchingBroadcast\} controllerFor=\{tileController\} onShowOverflow=\{enterCallFocus\} localUserId=\{user\.id\} onParticipantMenu=\{onOpenParticipantMenu \?/);
+  assert.match(room, /\{callGridActive && \(!streamsOnly \|\| gridTiles\.length > 0\) && <CallGrid tiles=\{gridTiles\} streamsOnly=\{streamsOnly\} connectingUserId=\{splitConnectingUserId\} onSelect=\{selectGridTile\} onStopWatching=\{stopWatchingBroadcast\} controllerFor=\{tileController\} onShowOverflow=\{enterCallFocus\} localUserId=\{user\.id\} onParticipantMenu=\{onOpenParticipantMenu \?/);
   assert.match(room, /const aloneInCall = callGridActive && callTiles\.length === 1 && callTiles\[0\]\.kind === "participant";/);
   // (2026-12-20) o cartão tracejado saiu: sozinho, dois botões pequenos acima da barra (Convidar, Escolher atividade)
   assert.doesNotMatch(room, /call-invite-tile|Convide amigos/);
