@@ -19,7 +19,7 @@ import { EMPTY_SCREEN_WATCHERS, applyWatchState, dropWatcherSession, normalizeWa
 import { StreamViewersBadge } from "./room-client/stream-viewers-badge";
 import { convertEmoticons, formatClockTime, readAppPreferences } from "./workspace-client/app-preferences";
 import { useAppPreferences } from "./workspace-client/use-app-preferences";
-import { SYNC_HEARTBEAT_MS, catalogDurationSeconds, correctionFor, expectedPosition, extractYouTubeVideoId, formatPosition, normalizeCatalogPlaybacks, normalizeMediaUrl, sameCatalogPlayback, shouldReloadSyncMedia } from "./playback-sync";
+import { SYNC_HEARTBEAT_MS, catalogDurationSeconds, correctionFor, expectedPosition, extractYouTubeVideoId, formatPosition, needsSecureSource, normalizeCatalogPlaybacks, normalizeMediaUrl, sameCatalogPlayback, shouldReloadSyncMedia, shouldResolveAfterError } from "./playback-sync";
 import { playUiSound, primeUiSounds } from "./ui-sounds";
 import { captureFpsCeiling, displayAudioConstraints, displayVideoConstraints, shareAudioIncludesCallVoices, type BrowserCaptureFps } from "./screen-capture";
 import { ensureConcordDesktopBridge, isConcordDesktop, type CaptureErrorInfo, type CaptureSource, type CaptureState } from "./concord-desktop";
@@ -569,6 +569,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   const connectionTestRef = useRef<Promise<ConnectionTestResult> | null>(null);
   const syncMediaRef = useRef<SyncMedia | null>(null);
   const syncSessionRef = useRef<SyncSession | null>(null);
+  const syncSourceResolvedAtRef = useRef(Number.NEGATIVE_INFINITY); // última busca do endereço seguro do vídeo (playback-sync.ts)
   // Epoch do anúncio de sessão sincronizada pelo WebSocket (plano de controle
   // confiável) — reaproveita o próprio session.id: já é gerado uma vez por
   // `crypto.randomUUID()` no início de cada sessão/troca de condutor (ver
@@ -5379,15 +5380,52 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
     const player = videoRef.current;
     if (player) {
       player.srcObject = null;
-      player.src = mediaUrl;
       player.volume = screenVolumeRef.current;
       player.muted = screenVolumeRef.current === 0 || selectedViewRef.current !== "sync";
-      player.load();
+      syncSourceResolvedAtRef.current = Number.NEGATIVE_INFINITY;
+      if (needsSecureSource(mediaUrl, window.location.protocol)) {
+        player.removeAttribute("src");
+        player.load();
+        void loadSecureSyncSource(chosen);
+      } else {
+        player.src = mediaUrl;
+        player.load();
+      }
     }
     setSyncDuration(0);
     setSyncPlayerPaused(true);
     setSyncModal(false);
     return chosen;
+  }
+
+  // O endereço seguro é temporário e de cada pessoa: vale só neste player. A sala continua compartilhando o link original.
+  async function loadSecureSyncSource(media: SyncMedia) {
+    syncSourceResolvedAtRef.current = Date.now();
+    const resolved = await api<{ url: string }>("/api/media/resolve", { method: "POST", body: JSON.stringify({ url: media.url }) }).catch(() => null);
+    const player = videoRef.current;
+    if (syncMediaRef.current !== media || !player) return; // trocou de vídeo ou saiu da chamada enquanto buscava
+    if (!resolved) { failSyncSource(); return; }
+    player.src = resolved.url;
+    player.load();
+  }
+
+  function failSyncSource() {
+    syncMediaRef.current = null;
+    setSyncMedia(null);
+    setNotice("Esse endereço não pôde ser reproduzido. Use uma URL direta de vídeo compatível com o navegador.");
+  }
+
+  function handleSyncError() {
+    const media = syncMediaRef.current;
+    const player = videoRef.current;
+    if (!syncSessionRef.current || !media || !player) return;
+    if (!shouldResolveAfterError(syncSourceResolvedAtRef.current, Date.now())) { failSyncSource(); return; }
+    // Caiu no meio do filme: quem conduz retoma do mesmo ponto; os outros seguem pelo heartbeat.
+    if (syncSessionRef.current.conductor && player.currentTime > 0) {
+      catalogResumeSeekRef.current = player.currentTime;
+      syncAutoplayRef.current = !player.paused;
+    }
+    void loadSecureSyncSource(media);
   }
 
   function startSyncSession(rawUrl: string, preferredTitle?: string) {
@@ -7826,7 +7864,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
               onDurationChange={handleSyncMetadata}
               onCanPlay={handleSyncCanPlay}
               onEnded={handleSyncEnded}
-              onError={() => { if (syncSessionRef.current) { syncMediaRef.current = null; setSyncMedia(null); setNotice("Esse endereço não pôde ser reproduzido. Use uma URL direta de vídeo compatível com o navegador."); } }}
+              onError={handleSyncError}
             >
               {/* O conteúdo é tela compartilhada ou mídia remota, então não há legenda para embutir. */}
               <track kind="captions" label="Sem legendas disponíveis" />

@@ -38,15 +38,17 @@ public sealed class MediaProxyService(HttpClient client)
         return new(target.ToArray(), isTextAttachment ? ChatAttachmentRules.TextContentType : contentType);
     }
 
-    private static bool IsPrivate(IPAddress address)
+    internal static bool IsPrivate(IPAddress address)
     {
+        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
         if (IPAddress.IsLoopback(address) || address.IsIPv6LinkLocal || address.IsIPv6SiteLocal) return true;
         var bytes = address.MapToIPv6().GetAddressBytes();
         if (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
         {
             bytes = address.GetAddressBytes();
             return bytes[0] is 0 or 10 or 127 || (bytes[0] == 169 && bytes[1] == 254)
-                || (bytes[0] == 172 && bytes[1] is >= 16 and <= 31) || (bytes[0] == 192 && bytes[1] == 168);
+                || (bytes[0] == 172 && bytes[1] is >= 16 and <= 31) || (bytes[0] == 192 && bytes[1] == 168)
+                || (bytes[0] == 100 && bytes[1] is >= 64 and <= 127);
         }
         return (bytes[0] & 0xfe) == 0xfc;
     }

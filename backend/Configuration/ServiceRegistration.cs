@@ -33,6 +33,9 @@ internal static class ServiceRegistration
         builder.Services.AddHttpClient<EmailSender>();
         builder.Services.AddHttpClient<MediaProxyService>(client => client.Timeout = TimeSpan.FromSeconds(8))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+        builder.Services.AddSingleton<MediaHostProbe>();
+        builder.Services.AddHttpClient<SecureMediaResolver>(client => client.Timeout = TimeSpan.FromSeconds(8))
+            .ConfigurePrimaryHttpMessageHandler(services => SecureMediaResolver.CreateHandler(services.GetRequiredService<MediaHostProbe>()));
         builder.Services.AddHttpClient<GiphyGifService>(client =>
         {
             client.BaseAddress = new Uri("https://api.giphy.com/");

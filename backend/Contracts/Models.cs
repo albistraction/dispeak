@@ -85,6 +85,7 @@ public sealed record PrivateCall(Guid Id, Guid ConversationId, Guid CallerId, st
 public sealed record DirectMessage(Guid Id, Guid ConversationId, Guid UserId, string DisplayName, string Body, DateTimeOffset CreatedAt, string? MediaUrl, string? MediaKind, IReadOnlyList<MessageReaction>? Reactions = null, DateTimeOffset? EditedAt = null, MessageReply? ReplyTo = null);
 public sealed record CreateStickerRequest(string Name, string Url);
 public sealed record ImportMediaRequest(string? Url);
+public sealed record ResolveMediaRequest(string? Url);
 public sealed record UserSticker(Guid Id, Guid UserId, string Name, string Url, DateTimeOffset CreatedAt);
 public sealed record VoicePresenceRequest(int Level, bool Muted, bool OutputMuted, bool ScreenSharing = false, bool SyncSession = false, bool SyncSessionConductor = false);
 // SessionId identifica a conexão WebSocket individual (ver VoiceSignalingRegistry.Client)

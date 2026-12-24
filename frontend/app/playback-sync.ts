@@ -60,6 +60,21 @@ export function catalogDurationSeconds(durationMinutes: number | null | undefine
   return durationMinutes > 360 ? Math.round(durationMinutes) : Math.round(durationMinutes * 60);
 }
 
+export const SYNC_SOURCE_RETRY_MS = 30_000;
+
+/** Página HTTPS não toca vídeo http://: o endereço seguro precisa ser descoberto antes de carregar. */
+export function needsSecureSource(mediaUrl: string, pageProtocol: string): boolean {
+  return pageProtocol === "https:" && mediaUrl.startsWith("http:");
+}
+
+/**
+ * Erro do player: vale procurar o endereço seguro (link que redireciona, ou endereço temporário vencido no meio do filme)?
+ * Uma busca a cada 30 s; se o endereço recém-descoberto também falha, o erro é definitivo.
+ */
+export function shouldResolveAfterError(lastResolvedAt: number, now: number): boolean {
+  return now - lastResolvedAt >= SYNC_SOURCE_RETRY_MS;
+}
+
 // Um `sync_start` pode chegar novamente quando o datachannel é recriado. Se a
 // sessão e a mídia são as mesmas, recarregar o elemento <video> o devolveria a
 // 00:00 antes do próximo heartbeat.

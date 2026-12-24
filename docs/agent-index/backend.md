@@ -48,6 +48,7 @@ por arquivo.
 | `[SYMBOL:ChatTypingRegistry]` | [`ChatTypingRegistry.cs`](../../backend/Realtime/ChatTypingRegistry.cs) | indicador de digitação em memória, TTL implícito de 4s |
 | `[SYMBOL:CloudflareTurnService]` | [`CloudflareTurnService.cs`](../../backend/Integrations/CloudflareTurnService.cs) | troca segredo TURN por credenciais efêmeras; filtra resposta para aceitar só host Cloudflare |
 | `[SYMBOL:CloudflareR2Service]` | [`CloudflareR2Service.cs`](../../backend/Integrations/CloudflareR2Service.cs) | upload de mídia, detecção real de tipo por magic number |
+| `[SYMBOL:SecureMediaResolver]` | [`SecureMediaResolver.cs`](../../backend/Integrations/SecureMediaResolver.cs) | endereço HTTPS final de um vídeo que redireciona; só cabeçalhos, IP conferido também na conexão |
 | `[SYMBOL:MediaProxyService]` | [`MediaProxyService.cs`](../../backend/Integrations/MediaProxyService.cs) | download proxy com defesa SSRF (resolve DNS, rejeita IP privado/loopback/link-local) |
 | `[SYMBOL:GiphyGifService]` / `[SYMBOL:YouTubeSearchService]` | respectivos | proxies de busca externa, degradação graciosa sem chave |
 | `[SYMBOL:EmailSender]` | [`EmailSender.cs`](../../backend/Integrations/EmailSender.cs) | e-mail de aprovação via Resend, não lança se falhar |

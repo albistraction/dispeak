@@ -17,6 +17,15 @@ internal static class MediaEndpoints
             return Results.File(result.Data, result.ContentType);
         });
 
+        // Link de vídeo que redireciona para http://: devolve o endereço HTTPS do mesmo arquivo. Só cabeçalhos; o vídeo não passa
+        // por aqui. POST porque o link do catálogo carrega credencial e não pode ir para query string nem log.
+        app.MapPost("/api/media/resolve", async (ResolveMediaRequest input, AppDatabase db, SecureMediaResolver resolver, HttpContext context, CancellationToken ct) =>
+        {
+            if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();
+            var url = await resolver.ResolveAsync(input.Url ?? "", ct);
+            return url is null ? Results.NotFound(new { message = "Esse vídeo não tem um endereço seguro que o navegador aceite." }) : Results.Ok(new { url });
+        }).RequireRateLimiting("media-search");
+
         app.MapGet("/api/gifs/search", async (string? q, string? pos, AppDatabase db, GiphyGifService giphy, HttpContext context, CancellationToken ct) =>
         {
             if (await CurrentUser(context, db, ct) is null) return Results.Unauthorized();

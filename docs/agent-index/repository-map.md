@@ -50,6 +50,7 @@ finneCall/
 │   │   ├── CloudflareTurnService.cs   # credenciais TURN efêmeras
 │   │   ├── CloudflareSfuService.cs    # proxy autenticado da negociação SFU
 │   │   ├── CloudflareR2Service.cs     # upload de mídia (S3-compatível), valida bytes reais
+│   │   ├── SecureMediaResolver.cs     # endereço HTTPS de vídeo que redireciona (só cabeçalhos)
 │   │   ├── MediaProxyService.cs       # proxy de download de mídia com defesa SSRF
 │   │   ├── GiphyGifService.cs         # busca de GIFs (Giphy)
 │   │   ├── YouTubeSearchService.cs    # busca de vídeos (YouTube Data API)

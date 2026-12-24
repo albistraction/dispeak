@@ -796,6 +796,14 @@ outros participantes; nenhum byte do vídeo passa pelo backend ou pelo
 WebRTC. O Bearer da FilmesJr nunca é enviado. Portanto a URL de reprodução
 precisa funcionar diretamente ou ser assinada pela API de origem.
 
+Link que redireciona para `http://` (2026-12-24): a página é HTTPS e o navegador não toca vídeo
+`http://` nela, embora o mesmo link abra numa aba. `loadSecureSyncSource` pede o endereço seguro a
+`[ENDPOINT:POST:/api/media/resolve]` antes de carregar (link `http://`) ou no primeiro erro do player.
+O backend segue até 5 redirecionamentos lendo só cabeçalhos e, se o destino for `http://`, tenta HTTPS no
+mesmo host e depois no nome do certificado, aceito só com o mesmo primeiro rótulo e o mesmo IP. O endereço
+é temporário e vale só no player de quem pediu: a sala compartilha o link original. Se vencer no meio do
+filme, o erro dispara nova busca (no máximo uma a cada 30 s). Sem HTTPS na origem, o vídeo não toca.
+
 Continuar de onde parou (2026-11-10): a API FilmesJr não expõe histórico por
 usuário (a conta é única, do backend), então o Dispeak guarda o progresso por sala
 da chamada em `filmesjr_progress` (`GET`/`PUT /api/filmesjr/rooms/{roomId}/progress/{titleId}`).

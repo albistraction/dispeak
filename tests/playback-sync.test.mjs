@@ -5,6 +5,8 @@ import {
   SYNC_MAX_RATE_ADJUST,
   SYNC_SOFT_DRIFT_SECONDS,
   catalogDurationSeconds,
+  needsSecureSource,
+  shouldResolveAfterError,
   correctionFor,
   expectedPosition,
   extractYouTubeVideoId,
@@ -172,4 +174,25 @@ test("formata posições impossíveis como zero em vez de NaN na tela", () => {
   for (const ruim of [NaN, Infinity, -5, undefined, null]) {
     assert.equal(formatPosition(ruim), "0:00", `entrada: ${ruim}`);
   }
+});
+
+test("vídeo http:// em página https:// passa pela busca do endereço seguro", () => {
+  assert.equal(needsSecureSource("http://origem.example/filme.mp4", "https:"), true);
+  assert.equal(needsSecureSource("https://origem.example/filme.mp4", "https:"), false);
+  assert.equal(needsSecureSource("http://origem.example/filme.mp4", "http:"), false, "em desenvolvimento a página é http e o vídeo toca direto");
+});
+
+test("erro do player busca o endereço seguro uma vez e não entra em laço", () => {
+  assert.equal(shouldResolveAfterError(Number.NEGATIVE_INFINITY, 1_000), true, "https que redireciona para http só falha ao carregar");
+  assert.equal(shouldResolveAfterError(1_000, 5_000), false, "o endereço recém-descoberto também falhou");
+  assert.equal(shouldResolveAfterError(1_000, 3_600_000), true, "endereço temporário vencido no meio do filme");
+});
+
+test("a sala compartilha o link original, nunca o endereço temporário", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const room = await readFile(new URL("../frontend/app/room-client.tsx", import.meta.url), "utf8");
+  const load = room.slice(room.indexOf("async function loadSecureSyncSource("), room.indexOf("function failSyncSource("));
+  assert.match(load, /if \(syncMediaRef\.current !== media \|\| !player\) return;/);
+  assert.match(load, /player\.src = resolved\.url;/);
+  assert.doesNotMatch(load, /broadcastWire|setSyncUrl|syncSessionRef\.current = /);
 });
