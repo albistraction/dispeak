@@ -27,7 +27,7 @@ Tudo em [`backend/`](../../backend), um único projeto e namespace
 | [`Integrations/`](../../backend/Integrations) | clientes de terceiros (Cloudflare, Giphy, YouTube, Resend…) | — **nunca o banco** |
 | [`Realtime/`](../../backend/Realtime) | sinalização de voz, backplane, hub de workspace, registries | Data (só a ponte), Contracts |
 | [`Domain/`](../../backend/Domain) | regras puras (`ServerProfileRules`, `ServerRoleRules`) | nada |
-| [`Services/`](../../backend/Services) | hosted services e utilitários (`SessionCleanupService`, `PasswordHasher`) | Data |
+| [`Services/`](../../backend/Services) | hosted services e utilitários (`SessionCleanupService`, `PresenceExpiryService`, `PasswordHasher`) | Data |
 | [`Contracts/`](../../backend/Contracts) | DTOs `sealed record` (`Models.cs`) | nada |
 
 As fronteiras `Data` ↛ HTTP, `Integrations` ↛ banco e "rota só em

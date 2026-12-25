@@ -1181,6 +1181,18 @@ test("mantém ações de canais consistentes e mostra apenas conversas privadas 
   assert.match(profileAvatar, /<i className=\{`absolute -bottom-0\.5 -right-0\.5 h-2\.5 w-2\.5 rounded-full ring-2 ring-white dark:ring-stone-900/);
 });
 
+test("a conversa privada mostra o status real do amigo, na lista e no cabeçalho", async () => {
+  const workspace = await readFile(new URL("frontend/app/workspace-client.tsx", root), "utf8");
+  const room = await readFile(new URL("frontend/app/room-client.tsx", root), "utf8");
+  const profileAvatar = await readFile(new URL("frontend/app/workspace-client/profile-avatar.tsx", root), "utf8");
+  assert.match(workspace, /<PresenceRing status=\{friendPresence\(item\.otherUserId\)\}/);
+  assert.match(workspace, /directPeerPresence=\{friendPresence\(direct\.otherUserId\)\}/);
+  assert.match(room, /<PresenceRing status=\{directPeerPresence\}/);
+  // a bolinha do cabeçalho era verde fixa, mesmo com o amigo offline
+  assert.doesNotMatch(room, /<i className="h-2\.5 w-2\.5 shrink-0 rounded-full bg-brand-500" \/>/);
+  assert.match(profileAvatar, /invisible: "border-2 border-stone-400/);
+});
+
 test("configurações pessoais e do servidor são camadas da mesma casca (SettingsShell)", async () => {
   // Desde 2026-10-26 as configurações pessoais saíram do Dialog de 680 com nav
   // de duas abas: são a SettingsLayer (barra lateral + conteúdo) e o perfil é

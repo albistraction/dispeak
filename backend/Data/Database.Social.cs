@@ -167,6 +167,20 @@ public sealed partial class AppDatabase
         return after is null ? null : new PresenceTouch(after, after != before);
     }
 
+    /// <summary>Presença efetiva de quem deu sinal de vida há pouco; quem falta está offline. A folga além dos 90 s é só para limitar a leitura.</summary>
+    public async Task<IReadOnlyDictionary<Guid, string>> ListRecentPresenceAsync(CancellationToken ct)
+    {
+        var presence = new Dictionary<Guid, string>();
+        await using var connection = await _dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("""
+            SELECT user_id,presence_status FROM effective_user_presence
+            WHERE user_id IN (SELECT user_id FROM user_presence_sessions WHERE last_seen >= now() - interval '5 minutes')
+            """, connection);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct)) presence[reader.GetGuid(0)] = reader.GetString(1);
+        return presence;
+    }
+
     private static async Task<string?> EffectivePresenceAsync(NpgsqlConnection connection, Guid userId, CancellationToken ct)
     {
         await using var status = new NpgsqlCommand("SELECT presence_status FROM effective_user_presence WHERE user_id=@user", connection);

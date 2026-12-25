@@ -484,7 +484,9 @@ sala e o cliente recarrega só as salas daquele servidor (`applyServerChannels`)
 vai a quem foi removido por `DELETE /api/servers/{serverId}/members/{memberId}`: o cliente sai da voz e tira o servidor da
 barra; `VoiceSignalingRegistry.DisconnectUserAsync` fecha a voz com 4004, só nesta réplica. O heartbeat de presença e a
 saída (`backend/Endpoints/ProfileEndpoints.cs`) enviam `members_changed` e `social_changed` quando a presença efetiva
-MUDA. Limitação: quem cai sem avisar só aparece offline no próximo evento, porque o vencimento de 90 s não gera aviso.
+MUDA. O que muda só pelo tempo (90 s sem sinal de vida, 5 min sem interação) é avisado por
+[`PresenceExpiryService`](../../backend/Services/PresenceExpiryService.cs), que compara as presenças a cada 15 s em cada
+réplica: quem cai sem fechar o app aparece offline em até ~105 s.
 
 **Origem dos eventos** — a maioria nasce direto no handler REST que já
 mutava o dado (ex.: `POST /api/friends/requests` empurra `social_changed`

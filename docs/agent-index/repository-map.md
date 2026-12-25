@@ -67,7 +67,7 @@ finneCall/
 │   │   ├── ChatTypingRegistry.cs      # indicador de digitação (em memória, TTL de 4s)
 │   │   └── IceStunServers.cs          # STUN de ICE_STUN_URLS
 │   ├── Domain/                        # regras puras (ServerProfileRules, ServerRoleRules)
-│   ├── Services/                      # SessionCleanupService, PasswordHasher (PBKDF2-SHA256)
+│   ├── Services/                      # SessionCleanupService, PresenceExpiryService, PasswordHasher (PBKDF2-SHA256)
 │   ├── Contracts/
 │   │   └── Models.cs                  # DTOs (record) de request/response
 │   ├── Circulo.Api.csproj

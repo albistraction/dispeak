@@ -80,7 +80,7 @@ internal static class ProfileEndpoints
         return app;
     }
 
-    private static async Task PushPresenceChangeAsync(Guid userId, AppDatabase db, WorkspaceRealtimeRegistry realtime, CancellationToken ct)
+    internal static async Task PushPresenceChangeAsync(Guid userId, AppDatabase db, WorkspaceRealtimeRegistry realtime, CancellationToken ct)
     {
         await realtime.PushToUsersAsync(await db.ListFellowServerMemberIdsAsync(userId, ct), "members_changed");
         await realtime.PushToUsersAsync(await db.ListFriendIdsAsync(userId, ct), "social_changed");

@@ -77,6 +77,7 @@ internal static class ServiceRegistration
         builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(15));
         builder.Services.AddHostedService<VoiceSignalingHostedService>();
         builder.Services.AddHostedService<SessionCleanupService>();
+        builder.Services.AddHostedService<PresenceExpiryService>();
         // Relatório automático de transmissão ruim (ADR 0006): manda os relatórios prontos por e-mail, no máximo 5 em 24 h.
         builder.Services.AddHostedService<QualityReportService>();
         builder.Services.AddHostedService<SignalingMetricsReporter>();

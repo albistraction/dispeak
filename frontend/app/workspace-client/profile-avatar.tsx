@@ -14,7 +14,8 @@ export function ProfileAvatar({ name, url, accent, size = "md", className = "" }
   );
 }
 
-export const PRESENCE_DOT_CLASS: Record<PresenceStatus, string> = { online: "bg-brand-500 dark:bg-brand-400", away: "bg-warn-500", busy: "bg-danger-500", do_not_disturb: "bg-danger-600", invisible: "bg-stone-400" };
+/* offline é um anel vazado: a diferença para "disponível" não pode depender só da cor */
+export const PRESENCE_DOT_CLASS: Record<PresenceStatus, string> = { online: "bg-brand-500 dark:bg-brand-400", away: "bg-warn-500", busy: "bg-danger-500", do_not_disturb: "bg-danger-600", invisible: "border-2 border-stone-400 bg-white dark:bg-stone-900" };
 
 export function PresenceRing({ status, children, dotClassName = "" }: { status: PresenceStatus; children: ReactNode; dotClassName?: string }) {
   return <span className="relative inline-flex shrink-0">{children}<i className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white dark:ring-stone-900 ${PRESENCE_DOT_CLASS[status]} ${dotClassName}`} aria-hidden="true" /></span>;

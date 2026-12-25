@@ -3,6 +3,7 @@ import type { StageMenuItem } from "./stage-menu";
 import type { SfuTrackDescriptor } from "../cloudflare-sfu";
 import type { VoiceSettings } from "../voice-settings";
 import type { User, VoiceMember } from "../workspace-client";
+import type { PresenceStatus } from "../workspace-client/types";
 import type { VoiceChain } from "./voice-chain";
 import type { VoiceGateLevel } from "./voice-gate-worklet";
 import type { CallGridParticipant } from "./call-grid-layout";
@@ -262,6 +263,8 @@ export type RoomClientProps = {
   canModerateMessages?: boolean;
   directPeerName?: string;
   directPeerId?: string;
+  /** Status do amigo no cabeçalho da conversa; sem ele, offline (nunca "disponível" por padrão). */
+  directPeerPresence?: PresenceStatus;
   masterVolume?: number;
   memberVolumes?: Record<string, number>;
   micGain?: number;

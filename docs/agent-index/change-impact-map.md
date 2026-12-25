@@ -74,6 +74,7 @@ Alterar a máquina de conexão de sinalização de voz (época/fases/single-flig
 ```text
 Alterar presença geral / user_presence_sessions / effective_user_presence
 → workspace-client.tsx (atividade local, heartbeat de 20s e pagehide)
+→ PresenceExpiryService.cs (avisa a mudança que vem só do tempo: 90 s sem sinal, 5 min parado)
 → Database.Social.cs + Database.Communities.cs (status efetivo em amigos, perfis e membros)
 → status manual em users.presence_status continua sendo preferência, não prova de conexão
 → preservar agregação por sessão para uma aba inativa não esconder outra ainda ativa
