@@ -440,7 +440,8 @@ O log da transmissão (`stream-log.ts`, "Copiar log" no painel de depuração)
 traz campos por camada no envio (`fRes`, `fEnc`, `fKbps`, `fTgtKbps`, `fLim`,
 `fResChg`, `fActive`, `fImpl`, `fHw`, idem `h…`, mais `availKbps` e `ceilKbps`)
 e, em quem assiste, `res`, `resChg`, `key`, `rid` (quando exposto) e
-`availInKbps`. O teto pelo upload (`stepUploadCeiling`) compara a estimativa
+`availInKbps`. O som da própria tela entra em campos `a*` na linha de envio (ver a tabela em
+[`docs/transmissao.md`](../transmissao.md#como-ler-o-relatório)). O teto pelo upload (`stepUploadCeiling`) compara a estimativa
 com o envio somado das camadas (`sentKbpsAllLayers`).
 
 ## Criptografia ponta a ponta no SFU (ADR 0004)

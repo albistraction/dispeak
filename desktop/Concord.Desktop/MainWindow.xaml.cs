@@ -107,6 +107,7 @@ public partial class MainWindow : Window
         // reiniciado) nasce na prioridade normal: reaplica a proteção em curso.
         core.Environment.ProcessInfosChanged += (_, _) => ApplyWebViewPriority();
         _coordinator.SamplesCaptured += (_, samples) => _audioBridge.PublishSamples(samples.Span);
+        _coordinator.AudioGlitched += (_, _) => _audioBridge.RegisterWindowsGlitch();
         _coordinator.FrameCaptured += (_, frame) => _videoBridge.PublishFrame(frame.Width, frame.Height, frame.Pixels.Span, frame.TimestampMicros, frame.Format);
 
         var httpClient = new HttpClient();

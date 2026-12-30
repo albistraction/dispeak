@@ -13,6 +13,7 @@ public sealed class FakeProcessLoopbackAudioEngine : IProcessLoopbackAudioEngine
     public event EventHandler? TargetProcessExited;
     public event EventHandler<double>? AudioLevelChanged;
     public event EventHandler<ReadOnlyMemory<float>>? SamplesCaptured;
+    public event EventHandler? AudioGlitched;
     public event EventHandler<string>? Diagnostic;
     public event EventHandler<string>? CaptureFailed;
 
@@ -38,6 +39,7 @@ public sealed class FakeProcessLoopbackAudioEngine : IProcessLoopbackAudioEngine
     public void SimulateProcessExit() => TargetProcessExited?.Invoke(this, EventArgs.Empty);
     public void SimulateDiagnostic(string message) => Diagnostic?.Invoke(this, message);
     public void SimulateSamples(float[] samples) => SamplesCaptured?.Invoke(this, samples);
+    public void SimulateGlitch() => AudioGlitched?.Invoke(this, EventArgs.Empty);
     public void SimulateLevel(double level) => AudioLevelChanged?.Invoke(this, level);
     public void SimulateCaptureFailed(string reason) { IsCapturing = false; CaptureFailed?.Invoke(this, reason); }
 

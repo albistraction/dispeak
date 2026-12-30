@@ -29,6 +29,7 @@ public sealed class WasapiProcessLoopbackEngine : IProcessLoopbackAudioEngine
     public event EventHandler? TargetProcessExited;
     public event EventHandler<double>? AudioLevelChanged;
     public event EventHandler<ReadOnlyMemory<float>>? SamplesCaptured;
+    public event EventHandler? AudioGlitched;
     public event EventHandler<string>? Diagnostic;
     public event EventHandler<string>? CaptureFailed;
 
@@ -165,6 +166,7 @@ public sealed class WasapiProcessLoopbackEngine : IProcessLoopbackAudioEngine
         var sourceSampleRate = (int)format.nSamplesPerSec;
         var bytesPerSample = format.wBitsPerSample / 8;
 
+        var firstPacket = true; // o primeiro pacote costuma vir marcado como descontínuo sem ser falha
         var waitHandles = new WaitHandle[] { sampleReadyEvent, token.WaitHandle };
         while (!token.IsCancellationRequested)
         {
@@ -179,13 +181,20 @@ public sealed class WasapiProcessLoopbackEngine : IProcessLoopbackAudioEngine
 
                 try
                 {
-                    if ((flags & WasapiNativeMethods.AUDCLNT_BUFFERFLAGS_SILENT) == 0 && numFrames > 0)
+                    if (!firstPacket && (flags & WasapiNativeMethods.AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0) AudioGlitched?.Invoke(this, EventArgs.Empty);
+                    firstPacket = false;
+                    if (numFrames > 0)
                     {
                         var sampleCount = (int)numFrames * sourceChannels;
                         var sourceSamples = ArrayPool<float>.Shared.Rent(sampleCount);
                         try
                         {
-                            if (bytesPerSample == 4)
+                            if ((flags & WasapiNativeMethods.AUDCLNT_BUFFERFLAGS_SILENT) != 0)
+                            {
+                                // Silêncio também é publicado: pular o pacote esvaziava a fila da página a cada pausa do som.
+                                Array.Clear(sourceSamples, 0, sampleCount);
+                            }
+                            else if (bytesPerSample == 4)
                             {
                                 Marshal.Copy(dataPointer, sourceSamples, 0, sampleCount);
                             }

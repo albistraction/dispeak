@@ -19,7 +19,7 @@ public sealed class NativeAudioBridge : IDisposable
 {
     public const int SampleRate = 48_000;
     public const int Channels = 2;
-    public const int HeaderBytes = 16; // [0..4) writeFrameCounter, [4..8) sampleRate, [8..12) channels, [12..16) overrunCount
+    public const int HeaderBytes = 32; // [0..4) writeFrameCounter, [4..8) sampleRate, [8..12) channels, [12..16) overrunCount, [16..20) falhas do Windows, resto reservado
     private const int CapacityFrames = SampleRate; // 1s de fôlego — generoso para variação de agendamento sem estourar
 
     private readonly CoreWebView2 _core;
@@ -27,6 +27,7 @@ public sealed class NativeAudioBridge : IDisposable
     private IntPtr _bufferPointer;
     private uint _writeFrameCounter;
     private uint _overrunCount;
+    private uint _windowsGlitchCount;
 
     public NativeAudioBridge(CoreWebView2 core) => _core = core;
 
@@ -61,6 +62,7 @@ public sealed class NativeAudioBridge : IDisposable
         WriteHeaderInt32(4, SampleRate);
         WriteHeaderInt32(8, Channels);
         WriteHeaderInt32(12, 0); // overrunCount
+        WriteHeaderInt32(16, unchecked((int)_windowsGlitchCount));
 
         var additionalData = $$"""{"capacityFrames":{{CapacityFrames}},"sampleRate":{{SampleRate}},"channels":{{Channels}},"headerBytes":{{HeaderBytes}}}""";
         _core.PostSharedBufferToScript(_sharedBuffer, CoreWebView2SharedBufferAccess.ReadOnly, additionalData);
@@ -102,6 +104,13 @@ public sealed class NativeAudioBridge : IDisposable
         unsafe { Volatile.Write(ref *(int*)_bufferPointer, unchecked((int)_writeFrameCounter)); }
     }
 
+    /// <summary>O Windows perdeu som antes de entregar à captura: a página põe o contador no log da transmissão.</summary>
+    public void RegisterWindowsGlitch()
+    {
+        _windowsGlitchCount++;
+        if (_sharedBuffer is not null) WriteHeaderInt32(16, unchecked((int)_windowsGlitchCount));
+    }
+
     private void RegisterOverrun()
     {
         _overrunCount++;
@@ -127,6 +136,7 @@ public sealed class NativeAudioBridge : IDisposable
         _bufferPointer = IntPtr.Zero;
         _writeFrameCounter = 0;
         _overrunCount = 0;
+        _windowsGlitchCount = 0;
     }
 
     public void Dispose()

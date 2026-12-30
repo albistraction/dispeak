@@ -2,6 +2,7 @@
 // da mesma faixa (mais os contadores do worker de E2EE). Puro, sem DOM (tests/stream-log.test.mjs). Só lê
 // estatística local; sai do navegador só o que a pessoa copiar e colar e, com transmissão ruim de verdade, o relatório
 // automático (quality-report.ts, ADR 0006) — as mesmas linhas, nunca mídia, IP ou candidato ICE.
+import type { DesktopAudioStats } from "../desktop-capture-audio";
 import type { E2eeCounters } from "./e2ee";
 
 type RawStats = { type?: string; kind?: string; mediaType?: string; id?: string; [key: string]: unknown };
@@ -268,15 +269,17 @@ export function streamLogEntry(previous: StreamLogCounters | null, next: StreamL
 export const STREAM_LOG_LIMIT = 600;
 
 /** Estado de quem lê o log segundo a segundo: a leitura anterior de cada fonte (vídeo, E2EE, som da tela). */
-export type StreamLogReader = { counters: StreamLogCounters | null; e2ee: E2eeCounters | null; audio: ScreenAudioSnapshot | null };
-export const streamLogReaderIdle = (): StreamLogReader => ({ counters: null, e2ee: null, audio: null });
+export type StreamLogReader = { counters: StreamLogCounters | null; e2ee: E2eeCounters | null; audio: ScreenAudioSnapshot | null; sharedAudio: SharedAudioSnapshot | null };
+export const streamLogReaderIdle = (): StreamLogReader => ({ counters: null, e2ee: null, audio: null, sharedAudio: null });
 
 /** Um segundo do log a partir de uma leitura nova: usado pelo painel de depuração e pelo coletor do relatório automático
- *  (quality-report.ts), que leem do mesmo jeito. `audio` undefined = a fonte não tem som de tela (minha tela, webcam). */
-export function stepStreamLog(reader: StreamLogReader, counters: StreamLogCounters, e2ee: E2eeCounters | null, audio: ScreenAudioSnapshot | null | undefined, wallClock = Date.now()): { reader: StreamLogReader; entry: StreamLogEntry | null } {
+ *  (quality-report.ts), que leem do mesmo jeito. `audio` undefined = a fonte não tem som de tela (minha tela, webcam).
+ *  `sharedAudio`: o som da MINHA tela; undefined = a fonte não é a minha tela. */
+export function stepStreamLog(reader: StreamLogReader, counters: StreamLogCounters, e2ee: E2eeCounters | null, audio: ScreenAudioSnapshot | null | undefined, wallClock = Date.now(), sharedAudio?: SharedAudioSnapshot | null): { reader: StreamLogReader; entry: StreamLogEntry | null } {
   const base = streamLogEntry(reader.counters, counters, e2ee, reader.e2ee, wallClock);
-  const entry = base && audio !== undefined ? { ...base, ...screenAudioFields(reader.audio, audio, reader.counters ? counters.timestamp - reader.counters.timestamp : 1000) } : base;
-  return { reader: { counters, e2ee: e2ee ? { ...e2ee } : null, audio: audio === undefined ? reader.audio : audio }, entry };
+  const withShared = base && sharedAudio !== undefined ? { ...base, ...sharedAudioFields(reader.sharedAudio, sharedAudio) } : base;
+  const entry = withShared && audio !== undefined ? { ...withShared, ...screenAudioFields(reader.audio, audio, reader.counters ? counters.timestamp - reader.counters.timestamp : 1000) } : withShared;
+  return { reader: { counters, e2ee: e2ee ? { ...e2ee } : null, audio: audio === undefined ? reader.audio : audio, sharedAudio: sharedAudio === undefined ? reader.sharedAudio : sharedAudio }, entry };
 }
 
 /** Acrescenta a linha e corta o começo além de `limit` (no lugar). */
@@ -351,5 +354,61 @@ export function screenAudioFields(previous: ScreenAudioSnapshot | null, next: Sc
   };
   const shouldPlay = next.streamVolume > 0 && next.tracks > 0;
   fields.aProblem = shouldPlay && (!next.audible || (next.element !== "playing" && next.element !== "player") || next.elementMuted === true || next.stale || next.blocked || bytes === 0);
+  return fields;
+}
+
+// ── Áudio da MINHA tela no log (2026-12-30: "o áudio pipoca depois de alguns minutos") ─────────────────────────────────
+// Separa onde o som falha: no Windows antes do Dispeak (aWinGlitch), na página travada (aLate), na fila entre a captura
+// nativa e a transmissão (aGaps) ou no envio (aSrcMs, aLossPct). Só números; o som não entra no log.
+
+export type SharedAudioSnapshot = {
+  /** performance do getStats(), em ms */
+  timestamp: number;
+  bytes: number;
+  packets: number;
+  /** media-source.totalSamplesDuration (s) e audioLevel: o que a captura entregou ao envio */
+  sourceSeconds: number | null;
+  level: number | null;
+  /** perda reportada por quem recebe (remote-inbound-rtp.fractionLost, 0–1) */
+  remoteLoss: number | null;
+  /** faixa de áudio `muted`: a captura parou de entregar som */
+  trackMuted: boolean;
+  /** só na captura nativa do app de Windows */
+  native: DesktopAudioStats | null;
+};
+
+export function readSharedAudio(report: Iterable<RawStats>, trackMuted: boolean, native: DesktopAudioStats | null): SharedAudioSnapshot | null {
+  const audio = [...report].filter((stat) => (stat.kind ?? stat.mediaType) === "audio");
+  const rtp = audio.find((stat) => stat.type === "outbound-rtp");
+  if (!rtp) return null;
+  const source = audio.find((stat) => stat.type === "media-source");
+  return {
+    timestamp: num(rtp.timestamp), bytes: num(rtp.bytesSent), packets: num(rtp.packetsSent),
+    sourceSeconds: opt(source?.totalSamplesDuration), level: opt(source?.audioLevel),
+    remoteLoss: opt(audio.find((stat) => stat.type === "remote-inbound-rtp")?.fractionLost), trackMuted, native,
+  };
+}
+
+/** Campos `a*` da linha de quem transmite. `aProblem` = o som falhou neste segundo em algum ponto deste computador. */
+export function sharedAudioFields(previous: SharedAudioSnapshot | null, next: SharedAudioSnapshot | null): Record<string, string | number | boolean | null> {
+  if (!next) return { aud: "sem-som" };
+  const elapsed = previous ? (next.timestamp - previous.timestamp) / 1000 : 0;
+  // contador que voltou = faixa republicada: sem taxa neste segundo
+  const rate = (now: number | null, before: number | null | undefined) => now === null || before === null || before === undefined || !(elapsed > 0) || now < before ? null : (now - before) / elapsed;
+  const kbps = rate(next.bytes, previous?.bytes), packets = rate(next.packets, previous?.packets), source = rate(next.sourceSeconds, previous?.sourceSeconds);
+  const fields: Record<string, string | number | boolean | null> = {
+    aKbps: kbps === null ? null : round((kbps * 8) / 1000), aPkts: packets === null ? null : round(packets),
+    aSrcMs: source === null ? null : round(source * 1000), aLevel: next.level === null ? null : round(next.level, 3),
+    aLossPct: next.remoteLoss === null ? null : round(next.remoteLoss * 100, 1), aTrackMuted: next.trackMuted, aNative: next.native !== null, aProblem: false,
+  };
+  const now = next.native, before = previous?.native;
+  if (!now) return fields;
+  const delta = (key: "gaps" | "gapFrames" | "skippedFrames" | "latePolls" | "captured") => before && now[key] >= before[key] ? now[key] - before[key] : 0;
+  const glitches = now.windowsGlitches === null ? null : before?.windowsGlitches === null || before === null || before === undefined ? 0 : Math.max(0, now.windowsGlitches - before.windowsGlitches);
+  Object.assign(fields, {
+    aCapMs: round(delta("captured") / 48), aQueueMs: round(now.queueFrames / 48), aRatePpm: now.correctionPpm,
+    aGaps: delta("gaps"), aGapMs: round(delta("gapFrames") / 48), aSkipMs: round(delta("skippedFrames") / 48), aLate: delta("latePolls"), aWinGlitch: glitches,
+  });
+  fields.aProblem = delta("gaps") > 0 || delta("skippedFrames") > 0 || (glitches ?? 0) > 0;
   return fields;
 }

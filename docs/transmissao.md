@@ -104,6 +104,11 @@ assíncrona confere a sua época antes de agir.
 | `localCandidate: "relay"` com `relayProtocol: "tls"` | rede restritiva (UDP bloqueado): funciona, mais latência |
 | `e2eeStats.droppedNoKey` crescendo | a chave de quem transmite não chegou (datachannel com esse par fechado?) |
 | `e2eeStats.droppedInvalid` > 0 | chave errada ou quadro adulterado |
+| `aWinGlitch` > 0 no "Copiar log" de quem transmite | o Windows perdeu som antes do Dispeak: driver, fone USB/Bluetooth, efeitos de som ou PC sobrecarregado |
+| `aGaps` > 0 com `aLate` > 0 | a página do app travou e a fila de som secou: CPU saturada |
+| `aGaps` > 0 com `aLate` = 0 e `aCapMs` bem abaixo de 1000 | a captura nativa entregou menos som do que devia |
+| `aSrcMs` bem abaixo de 1000 (navegador, `aNative: false`) | a captura do navegador entregou menos som do que devia |
+| campos `a*` normais e som ruim para quem assiste | rede ou receptor (`aLossPct`; `aConcealPct` no log de quem assiste) — ou o som já chegou ruim à captura |
 | transporte `failed` sem TURN configurado | infraestrutura: falta TURN |
 
 ## Troubleshooting
@@ -117,6 +122,9 @@ assíncrona confere a sua época antes de agir.
   `simulcast: true` nos `sfuTracks` do anúncio e `rid` nas faixas de saída de quem transmite.
 - **Voz picotando durante a transmissão**: `stepVoicePriority` deveria baixar o teto da tela (popover mostra o
   motivo). `concealedPercent` alto na voz com perda baixa = jitter.
+- **Som da tela pipocando depois de alguns minutos**: quem transmite liga o painel de depuração na própria tela, espera
+  a falha e usa "Copiar log"; os campos `a*` (tabela acima) dizem se foi o Windows, a página, a fila ou a rede. Se
+  Discord e outros programas também falham nesse PC, a causa é o PC.
 
 ## Testes
 

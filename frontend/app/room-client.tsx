@@ -25,7 +25,7 @@ import { SYNC_HEARTBEAT_MS, catalogDurationSeconds, correctionFor, expectedPosit
 import { playUiSound, primeUiSounds } from "./ui-sounds";
 import { captureFpsCeiling, displayAudioConstraints, displayVideoConstraints, shareAudioIncludesCallVoices, type BrowserCaptureFps } from "./screen-capture";
 import { ensureConcordDesktopBridge, isConcordDesktop, type CaptureErrorInfo, type CaptureSource, type CaptureState } from "./concord-desktop";
-import { createDesktopGameAudioTrack } from "./desktop-capture-audio";
+import { createDesktopGameAudioTrack, desktopAudioStats } from "./desktop-capture-audio";
 import { createDesktopGameVideoTrack } from "./desktop-capture-video";
 import { CloudflareSfuSession, type SfuConnectionPhase, type SfuPublication, type SfuSubscribeOptions, type SfuTrackDescriptor } from "./cloudflare-sfu";
 import { sfuProxyFailureOf } from "./room-client/sfu-recovery";
@@ -68,7 +68,7 @@ import { buildVoiceChain, type PackageWorklet, type SuppressorWasm, type VoiceCh
 import { StreamDebugOverlay } from "./room-client/stream-debug-overlay";
 import { applyOutputToElement, onOutputDeviceChange, routedOutput } from "./audio-output";
 import { STREAM_DEBUG_STORAGE_KEY, outboundUsesHardware, readVideoStats, sentKbpsAllLayers, topLayerSoftwareFallback, type StreamStatsSnapshot } from "./room-client/stream-stats";
-import { appendStreamLog, formatStreamLog, readScreenAudioInbound, readStreamLogCounters, stepStreamLog, streamLogReaderIdle, type ScreenAudioSnapshot, type StreamLogEntry } from "./room-client/stream-log";
+import { appendStreamLog, formatStreamLog, readScreenAudioInbound, readSharedAudio, readStreamLogCounters, stepStreamLog, streamLogReaderIdle, type ScreenAudioSnapshot, type SharedAudioSnapshot, type StreamLogEntry } from "./room-client/stream-log";
 import { appendWatchLog, sanitizeDiagnosticError, selectedPairType, senderWatchEntry, senderWatchSummary, watchFailureReportable, watchFailureSummary, watchLogEntry, watchReportStreamId, type SenderWatchSnapshot, type WatchProbe } from "./room-client/watch-report";
 import { QUALITY_LOG_LIMIT, QUALITY_RING_SECONDS, QUALITY_TAIL_MS, parseQualityReportRequest, qualityAnswerSummary, qualityBroadcastKey, qualityReportBody, qualitySummary, qualityWatchIdle, stepQualityWatch, viewerSeesScreen, type QualityReportBody, type QualitySource } from "./room-client/quality-report";
 import { BOTTLENECK_NOTICE_IDLE, CAPTURE_ADAPTATION_IDLE, CAPTURE_FALLBACK_FPS, SCREEN_BOTTLENECK_LABELS, SCREEN_BOTTLENECK_NOTICES, captureFpsBetween, diagnoseScreenBottleneck, markBottleneckAnnounced, pushScreenSample, stepBottleneckNotice, stepCaptureAdaptation, type ScreenBottleneck, OUTBOUND_RECOVERY_GATE_IDLE, evaluateOutboundStall, readOutboundProbe, stepOutboundRecoveryGate, type OutboundStallState, nativeSourceExpectsMotion, type NativeCaptureReading, withSourceMinimized } from "./room-client/stream-health";
@@ -1254,9 +1254,10 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
       if (source.trackId !== item.track.id) { source.trackId = item.track.id; source.reader = streamLogReaderIdle(); }
       const report = await getStreamTrackStats(item.track).catch(() => null);
       const audio = item.direction === "in" ? await readScreenAudioSnapshot().catch(() => null) : undefined;
+      const sharedAudio = item.direction === "out" ? await readSharedAudioSnapshot().catch(() => null) : undefined;
       if (!isActive()) return;
       const counters = report ? readStreamLogCounters(report.values(), item.direction === "out" ? screenCeiling?.kbps ?? null : null) : null;
-      const step = counters ? stepStreamLog(source.reader, counters, sfuSessionRef.current?.e2eeStats ?? null, audio) : null;
+      const step = counters ? stepStreamLog(source.reader, counters, sfuSessionRef.current?.e2eeStats ?? null, audio, Date.now(), sharedAudio) : null;
       if (counters && step) {
         source.meta = { codec: counters.codec, implementation: counters.implementation, hardware: counters.hardware };
         source.reader = step.reader;
@@ -3281,6 +3282,19 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
   }
 
   /** Foto do som da tela ampliada para o log da transmissão (campos a* — ver stream-log.ts). null = não é tela de outra pessoa. */
+  /** Som da minha tela neste segundo, para o log; null = transmitindo sem som. */
+  async function readSharedAudioSnapshot(): Promise<SharedAudioSnapshot | null> {
+    const track = screenStreamRef.current?.getAudioTracks().find((current) => current.readyState === "live");
+    if (!track) return null;
+    const reports = [await sfuSessionRef.current?.getTrackStats(track) ?? null];
+    for (const peer of voiceMeshPeersRef.current.values()) reports.push(await peer.getStats(track).catch(() => null));
+    for (const report of reports) {
+      const snapshot = report ? readSharedAudio(report.values(), track.muted, desktopAudioStats(track)) : null;
+      if (snapshot) return snapshot;
+    }
+    return null;
+  }
+
   async function readScreenAudioSnapshot(): Promise<ScreenAudioSnapshot | null> {
     const item = remoteBroadcastsRef.current.find((broadcast) => broadcast.id === selectedViewRef.current);
     if (!item || item.kind !== "screen") return null;
@@ -7887,7 +7901,7 @@ const RoomClient = forwardRef<RoomClientHandle, RoomClientProps>(function RoomCl
                 {liveWatch.phase === "failed" && <div className="flex gap-2"><Button size="sm" variant="primary" onClick={retryLiveWatchNow}><RiRefreshFill className="h-4 w-4" /> Tentar de novo</Button><Button size="sm" className="bg-white/10 text-white hover:bg-white/20" onClick={closeBroadcastPanel}>Fechar</Button></div>}
               </div>
             </div>}
-            {streamDebug && debugStreamTrack && <StreamDebugOverlay track={debugStreamTrack} getReport={getStreamTrackStats} getE2eeStats={() => sfuSessionRef.current?.e2eeStats ?? null} getScreenAudio={selectedRemoteBroadcast?.kind === "screen" ? readScreenAudioSnapshot : undefined} bottleneck={selectedBroadcastId === "local-screen" ? screenBottleneck : undefined} ceiling={selectedBroadcastId === "local-screen" ? screenCeiling : undefined} />}
+            {streamDebug && debugStreamTrack && <StreamDebugOverlay track={debugStreamTrack} getReport={getStreamTrackStats} getE2eeStats={() => sfuSessionRef.current?.e2eeStats ?? null} getScreenAudio={selectedRemoteBroadcast?.kind === "screen" ? readScreenAudioSnapshot : undefined} getSharedAudio={selectedBroadcastId === "local-screen" ? readSharedAudioSnapshot : undefined} bottleneck={selectedBroadcastId === "local-screen" ? screenBottleneck : undefined} ceiling={selectedBroadcastId === "local-screen" ? screenCeiling : undefined} />}
             {broadcastActive && <BrandMark className="pointer-events-none absolute bottom-16 right-4 z-[3] h-8 w-9 opacity-25" />}
             {selectedPoppedOut && <div className="stream-popped-out absolute inset-0 z-[5] grid place-items-center p-5 text-center"><div className="grid justify-items-center gap-3"><span className="grid h-14 w-14 place-items-center rounded-full bg-white/10 text-stone-100"><RiExternalLinkFill className="h-7 w-7" /></span><h2 className="text-base font-semibold text-stone-100">Assistindo em outra janela</h2><p className="max-w-xs text-sm text-stone-400">{playerLabel} está aberta numa janela separada — arraste para outro monitor ou deixe em tela cheia por lá.</p><Button size="sm" className="bg-white/10 text-white hover:bg-white/20" onClick={() => closeStreamPopout(selectedBroadcastId)}><RiPictureInPictureExitFill className="h-4 w-4" /> Trazer de volta</Button></div></div>}
             {/* Em tela cheia só o .player-shell fica visível — o painel do usuário (workspace-client.tsx)

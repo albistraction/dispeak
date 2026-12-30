@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { formatStreamLog, readStreamLogCounters, streamLogEntry } from "../frontend/app/room-client/stream-log.ts";
+import { formatStreamLog, readSharedAudio, readStreamLogCounters, sharedAudioFields, stepStreamLog, streamLogEntry, streamLogReaderIdle } from "../frontend/app/room-client/stream-log.ts";
 
 const root = new URL("../", import.meta.url);
 
@@ -173,4 +173,38 @@ test("áudio da tela no log: aponta o <audio> pausado, a faixa velha e o pacote 
   assert.equal(screenAudioFields(base, { ...base }, 1000).aProblem, true, "nenhum byte de áudio chegou no segundo");
   assert.equal(screenAudioFields(base, { ...next, streamVolume: 0, elementMuted: true }, 1000).aProblem, false, "mudo de propósito não é problema");
   assert.deepEqual(screenAudioFields(null, null, 1000), { aud: "sem-tela" });
+});
+
+// 2026-12-30 ("o áudio pipoca depois de alguns minutos"): o log de quem transmite diz em que ponto o som falha.
+test("áudio da minha tela no log: separa falha do Windows, da fila e da rede", () => {
+  const report = (timestamp, seconds) => [
+    { type: "outbound-rtp", kind: "audio", timestamp, bytesSent: seconds * 16_000, packetsSent: seconds * 50 },
+    { type: "media-source", kind: "audio", audioLevel: 0.25, totalSamplesDuration: seconds },
+    { type: "remote-inbound-rtp", kind: "audio", fractionLost: 0.02 },
+  ];
+  const native = { captured: 48_000, gaps: 0, gapFrames: 0, skippedFrames: 0, queueFrames: 2880, correctionPpm: -40, latePolls: 0, windowsGlitches: 3 };
+  const first = readSharedAudio(report(1000, 1), false, native);
+  const ok = sharedAudioFields(first, readSharedAudio(report(2000, 2), false, { ...native, captured: 96_000 }));
+  assert.deepEqual(ok, { aKbps: 128, aPkts: 50, aSrcMs: 1000, aLevel: 0.25, aLossPct: 2, aTrackMuted: false, aNative: true, aProblem: false, aCapMs: 1000, aQueueMs: 60, aRatePpm: -40, aGaps: 0, aGapMs: 0, aSkipMs: 0, aLate: 0, aWinGlitch: 0 });
+  const windows = sharedAudioFields(first, readSharedAudio(report(2000, 2), false, { ...native, windowsGlitches: 5 }));
+  assert.equal(windows.aWinGlitch, 2);
+  assert.equal(windows.aProblem, true);
+  const queue = sharedAudioFields(first, readSharedAudio(report(2000, 2), false, { ...native, gaps: 1, gapFrames: 4800, latePolls: 1 }));
+  assert.deepEqual([queue.aGaps, queue.aGapMs, queue.aLate, queue.aProblem], [1, 100, 1, true]);
+  const browser = sharedAudioFields(readSharedAudio(report(1000, 1), false, null), readSharedAudio(report(2000, 1.9), false, null));
+  assert.equal(browser.aNative, false);
+  assert.equal(browser.aSrcMs, 900, "a captura do navegador entregou menos som do que o segundo tem");
+  assert.equal(readSharedAudio([], false, null), null);
+  assert.deepEqual(sharedAudioFields(null, null), { aud: "sem-som" });
+});
+
+test("log de quem transmite: os campos do som entram na linha, sem mexer no `problem` que dispara o relatório", () => {
+  const video = (timestamp, frames) => readStreamLogCounters([{ id: "F", type: "outbound-rtp", kind: "video", timestamp, frameWidth: 10, frameHeight: 10, bytesSent: frames, framesEncoded: frames, framesSent: frames }]);
+  const native = { captured: 0, gaps: 0, gapFrames: 0, skippedFrames: 0, queueFrames: 0, correctionPpm: 0, latePolls: 0, windowsGlitches: null };
+  const shared = (timestamp, gaps) => ({ timestamp, bytes: 0, packets: 0, sourceSeconds: null, level: null, remoteLoss: null, trackMuted: false, native: { ...native, gaps } });
+  const { reader } = stepStreamLog(streamLogReaderIdle(), video(0, 0), null, undefined, 0, shared(0, 0));
+  const { entry } = stepStreamLog(reader, video(1000, 30), null, undefined, 0, shared(1000, 1));
+  assert.equal(entry.aProblem, true);
+  assert.equal(entry.problem, false);
+  assert.equal(entry.aWinGlitch, null, "app antigo não informa");
 });

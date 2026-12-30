@@ -55,6 +55,22 @@ public class NativeCaptureCoordinatorTests
         Assert.True(coordinator.IsCapturing);
     }
 
+    [Fact]
+    public async Task AudioGlitched_IsForwardedOnlyWhileTheCaptureIsActive()
+    {
+        var audio = new FakeProcessLoopbackAudioEngine();
+        var coordinator = new NativeCaptureCoordinator(() => audio, () => new FakeWindowVideoCaptureEngine(), SessionId);
+        var glitches = 0;
+        coordinator.AudioGlitched += (_, _) => glitches++;
+        await coordinator.StartAsync(MakeTarget(), SessionId, CancellationToken.None);
+
+        audio.SimulateGlitch();
+        await coordinator.StopAsync();
+        audio.SimulateGlitch();
+
+        Assert.Equal(1, glitches);
+    }
+
     private static async Task WaitUntil(Func<bool> condition)
     {
         for (var i = 0; i < 200 && !condition(); i++) await Task.Delay(10);

@@ -57,6 +57,8 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
 
     public event EventHandler<CaptureStateSnapshot>? StateChanged;
     public event EventHandler<ReadOnlyMemory<float>>? SamplesCaptured;
+    /// <summary>O Windows perdeu som na captura em curso (ver <see cref="IProcessLoopbackAudioEngine.AudioGlitched"/>).</summary>
+    public event EventHandler? AudioGlitched;
     public event EventHandler<VideoFrameCaptured>? FrameCaptured;
     /// <summary>Quadros/s da fonte e da publicação, uma vez por segundo (ver <see cref="CaptureRate"/>).</summary>
     public event EventHandler<CaptureRate>? RateMeasured;
@@ -246,6 +248,7 @@ public sealed class NativeCaptureCoordinator : IAsyncDisposable
             Emit(CaptureLifecycleState.Capturing, target.ProcessId, level, null, audioAvailable: true);
         };
         audio.SamplesCaptured += (_, samples) => { if (IsActiveGeneration(generation)) SamplesCaptured?.Invoke(this, samples); };
+        audio.AudioGlitched += (_, _) => { if (IsActiveGeneration(generation)) AudioGlitched?.Invoke(this, EventArgs.Empty); };
         audio.CaptureFailed += (_, _) => _ = RestartAudioAsync(audio, target, generation, restartsLeft);
     }
 

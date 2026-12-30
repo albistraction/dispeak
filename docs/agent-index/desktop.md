@@ -108,7 +108,9 @@ tick (um tick atrasado pela thread principal da página não perde quadro). O
 JS aceita as versões 1 ("último quadro vence"), 2 (só BGRA, app 1.0.4 e
 anteriores) e 3; uma página que só lê a 1 ignora o buffer novo (sem
 `capacityBytes`) e uma que só lê a 2 ignora a 3 (em vez de pintar NV12 como
-BGRA), então **publique o frontend antes do app desktop**. Do lado JS, o áudio alimenta um `AudioWorklet` →
+BGRA), então **publique o frontend antes do app desktop**. O cabeçalho do ring de áudio tem 32 bytes (16 nos apps antigos): `[16..20)`
+conta as falhas que o Windows sinalizou na captura (`AudioGlitched`). Do lado JS, o áudio alimenta um `AudioWorklet` (que
+mantém ~60 ms de folga e ajusta a velocidade de leitura, porque a captura e o `AudioContext` têm relógios diferentes) →
 `MediaStreamAudioDestinationNode` → `MediaStreamTrack`; o vídeo alimenta um
 `MediaStreamTrackGenerator` (Breakout Box) com `VideoFrame`s construídos a
 partir dos bytes NV12 (dois planos em `layout`, `colorSpace` BT.709 limitado)
